@@ -50,11 +50,14 @@ type Attestation struct {
 	HomePublic *bool `json:"home_public,omitempty"`
 	// OwnerKeyList says whether a key list was ever kept for the owner (#1494): KeyListNever or
 	// KeyListListed, omitted whenever that is not sure. A host counts a missing value as unsure.
-	OwnerKeyList string              `json:"owner_key_list,omitempty"`
-	Trusted      []directory.Trusted `json:"trusted"`
-	Cut          bool                `json:"cut"`
-	Iat          int64               `json:"iat"`
-	Exp          int64               `json:"exp"`
+	OwnerKeyList string `json:"owner_key_list,omitempty"`
+	// Remarks says this login's people consumers carry people's remarks (#770, the hello's
+	// `remarks`), omitted when not: the console sends none to an agent without it.
+	Remarks bool                `json:"remarks,omitempty"`
+	Trusted []directory.Trusted `json:"trusted"`
+	Cut     bool                `json:"cut"`
+	Iat     int64               `json:"iat"`
+	Exp     int64               `json:"exp"`
 }
 
 // The values of Attestation.OwnerKeyList. Words and no bool, so that no reader takes a missing

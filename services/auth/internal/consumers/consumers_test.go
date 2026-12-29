@@ -410,7 +410,7 @@ func match(filter, subject string) bool {
 // read the ask state record beside it (TestAnAgentReadsTheAskStatesOfItsGrantedChannels).
 func TestNoAgentConsumerDeliversAnAskRecord(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats"}}
-	for _, w := range m.desired("agent-a", "alice", "home", []string{"home", "ga"}, true) {
+	for _, w := range m.desired("agent-a", "alice", "home", []string{"home", "ga"}, true, true) {
 		for _, f := range w.filters {
 			for _, s := range []string{"presence.ask.home.agent-b", "presence.ask.ga.agent-a", "stats.agent-b"} {
 				if match(f, s) {
@@ -441,7 +441,7 @@ func TestAnAgentReadsNoPlanBRecord(t *testing.T) {
 func presenceGets() func(string) bool {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats"}}
 	return func(s string) bool {
-		for _, w := range m.desired("agent-a", "alice", "home", []string{"home", "ga"}, true) {
+		for _, w := range m.desired("agent-a", "alice", "home", []string{"home", "ga"}, true, true) {
 			for _, f := range w.filters {
 				if match(f, s) {
 					return w.presence
@@ -512,7 +512,7 @@ func TestMissingStatsRightsAreNamed(t *testing.T) {
 func TestTheGoalsConsumerIsTheHomesOnly(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats", Goals: "goals"}}
 	var goals []spec
-	for _, w := range m.desired("agent-a", "alice", "home", []string{"home", "ga"}, true) {
+	for _, w := range m.desired("agent-a", "alice", "home", []string{"home", "ga"}, true, true) {
 		if w.goals {
 			goals = append(goals, w)
 		}
@@ -529,7 +529,7 @@ func TestTheGoalsConsumerIsTheHomesOnly(t *testing.T) {
 		t.Errorf("deliver policy %v", c.DeliverPolicy)
 	}
 	for _, home := range []string{"", "ga", "elsewhere"} {
-		for _, w := range m.desired("agent-a", "alice", home, []string{"home"}, true) {
+		for _, w := range m.desired("agent-a", "alice", home, []string{"home"}, true, true) {
 			if w.goals {
 				t.Errorf("home %q: a goal consumer", home)
 			}
@@ -542,7 +542,7 @@ func TestTheGoalsConsumerIsTheHomesOnly(t *testing.T) {
 func TestThePresenceConsumerDeliversItsOwnersNotice(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats"}}
 	var filters []string
-	for _, w := range m.desired("agent-a", "alice", "home", []string{"home"}, true) {
+	for _, w := range m.desired("agent-a", "alice", "home", []string{"home"}, true, true) {
 		if w.presence {
 			filters = w.filters
 		}
@@ -564,7 +564,7 @@ func TestThePresenceConsumerDeliversItsOwnersNotice(t *testing.T) {
 	}
 	// The subject token form: a dotted anchor is written with "~".
 	filters = nil
-	for _, w := range m.desired("agent-a", "alice.example", "home", []string{"home"}, true) {
+	for _, w := range m.desired("agent-a", "alice.example", "home", []string{"home"}, true, true) {
 		if w.presence {
 			filters = w.filters
 		}
@@ -581,7 +581,7 @@ func TestThePresenceConsumerDeliversItsOwnersNotice(t *testing.T) {
 	// An anchor that is no lower-case username gives "-", as the publisher's
 	// ownerToken does, so the filter still matches what the service publishes.
 	filters = nil
-	for _, w := range m.desired("agent-a", "Alice", "home", []string{"home"}, true) {
+	for _, w := range m.desired("agent-a", "Alice", "home", []string{"home"}, true, true) {
 		if w.presence {
 			filters = w.filters
 		}
@@ -604,7 +604,7 @@ func TestThePresenceConsumerDeliversItsOwnersNotice(t *testing.T) {
 func TestThePresenceConsumerDeliversTheBotRecords(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats"}}
 	var filters []string
-	for _, w := range m.desired("agent-a", "alice", "home", []string{"home"}, true) {
+	for _, w := range m.desired("agent-a", "alice", "home", []string{"home"}, true, true) {
 		if w.presence {
 			filters = w.filters
 		}
@@ -651,7 +651,7 @@ func TestAPersonReadsTheNoticesOfItsOwnAnchorOnly(t *testing.T) {
 		}
 	}
 	// An agent's filter is unchanged: its owner's notices, as before.
-	for _, w := range m.desired("agent-a", "alice.example", "", nil, true) {
+	for _, w := range m.desired("agent-a", "alice.example", "", nil, true, true) {
 		for _, f := range w.filters {
 			if strings.Contains(f, ".notice.") && !strings.HasPrefix(f, "presence.notice.alice~example.") {
 				t.Errorf("agent filter %q", f)

@@ -1,6 +1,6 @@
 """The bus word `ANSWER` (RT-6.14 step 2, ADR-014's amendment of 2026-12-28, #1787): what the server
-remembers of a person's last post in each thread, so that it sets the word on the agent's first answer to it
-and knows whether the coordinator still has to read that answer.
+remembers of a person's last post in each thread, a console remark (RT-6.11 step 14) included, so that it sets
+the word on the agent's first answer to it and knows whether the coordinator still has to read that answer.
 
 In memory and bounded: a question the server did not see arrive, or one from before a restart, is not known
 and its answer stays a plain reply. The word proves nothing: anyone can write it."""
@@ -11,6 +11,7 @@ import re
 from collections import OrderedDict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from . import a2a, departed, tasks
 from .model import Post
@@ -33,6 +34,7 @@ class Question:
     asker: str  # the person's username
     to_agent: bool  # it named an agent that was awake then, or stands in the thread of one
     answered: bool = False  # by this agent
+    remark: str = ""  # the id of the console remark it is (RT-6.11 step 14), "" for a post
 
 
 @dataclass
@@ -111,6 +113,14 @@ def to_crown(question: Question | None, message: str, here: bool, me: str, own: 
     if departed.mentioned(message, me, own):
         return True
     return not here and not (question is not None and question.to_agent)
+
+
+def with_remark(question: Question | None, props: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The reply's props with the console remark it follows (`answers_remark`): this host took it, so the
+    bridge's answer card may name its person (RT-6.36 step 10)."""
+    if question is None or not question.remark:
+        return props
+    return {**(props or {}), f"{a2a.user_prefix()}answers_remark": question.remark}
 
 
 def used(question: Question | None, message: str) -> None:

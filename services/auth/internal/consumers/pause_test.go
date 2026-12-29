@@ -25,7 +25,7 @@ func TestThePeoplesSinceKeyCountsForAGrantedChannel1363(t *testing.T) {
 func TestTheSinceKeyOfEachConsumer1363(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence"}}
 	keys := map[string]string{}
-	for _, w := range m.desired("a1", "ann", "home", []string{"home"}, false) {
+	for _, w := range m.desired("a1", "ann", "home", []string{"home"}, false, true) {
 		keys[w.name] = w.sinceKey()
 	}
 	want := map[string]string{"a1_ch_home": "home", "a1_hu_home": "@hu.home", "a1_dm": "@dm", "a1_presence": ""}

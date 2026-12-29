@@ -1,8 +1,9 @@
 package main
 
 import (
+	"maps"
 	"net/http"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,6 +32,8 @@ type health struct {
 	// (RT-6.42 step 14): named in the body, never a reason for a 503
 	mu      sync.Mutex
 	unnoted map[string]bool
+	// the same for the console texts' filter (ADR-031)
+	uncopied map[string]bool
 }
 
 // useRequests names the request scaffold in the probe. A scaffold that is off (a nil handler) stays
@@ -44,32 +47,43 @@ func (h *health) useRequests(rq *requests.Handler) {
 
 // answersMissing is a home's FilterCheck's callback: whether its consumer
 // misses the console answers' filter, as its last check that read it found.
-func (h *health) answersMissing(home string, missing bool) {
+func (h *health) answersMissing(home string, missing bool) { h.note(&h.unnoted, home, missing) }
+
+// textsMissing is answersMissing for the console texts' filter.
+func (h *health) textsMissing(home string, missing bool) { h.note(&h.uncopied, home, missing) }
+
+// consoleMissing tells both at once: false for a home no longer read.
+func (h *health) consoleMissing(home string, missing bool) {
+	h.answersMissing(home, missing)
+	h.textsMissing(home, missing)
+}
+
+func (h *health) note(set *map[string]bool, home string, missing bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.unnoted == nil {
-		h.unnoted = map[string]bool{}
+	if *set == nil {
+		*set = map[string]bool{}
 	}
 	if missing {
-		h.unnoted[home] = true
+		(*set)[home] = true
 	} else {
-		delete(h.unnoted, home)
+		delete(*set, home)
 	}
 }
 
-// unnotedLines is one line per home whose console answers are not noted,
-// sorted by name.
-func (h *health) unnotedLines() string {
+// missingLines is one line per home whose console answers are not noted, then
+// one per home whose console texts are not copied, each sorted by name.
+func (h *health) missingLines() string {
 	h.mu.Lock()
-	homes := make([]string, 0, len(h.unnoted))
-	for home := range h.unnoted {
-		homes = append(homes, home)
-	}
-	h.mu.Unlock()
-	sort.Strings(homes)
+	defer h.mu.Unlock()
 	var b strings.Builder
-	for _, home := range homes {
-		b.WriteString("answers not noted: ~" + home + "\n")
+	for _, l := range []struct {
+		says  string
+		homes map[string]bool
+	}{{"answers not noted: ~", h.unnoted}, {"texts not copied: ~", h.uncopied}} {
+		for _, home := range slices.Sorted(maps.Keys(l.homes)) {
+			b.WriteString(l.says + home + "\n")
+		}
 	}
 	return b.String()
 }
@@ -105,9 +119,9 @@ func (h *health) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	if s := h.team.Load(); s != nil && *s != "" {
 		b.WriteString(*s + "\n")
 	}
-	// A home's consumer without the answers' filter leaves its console answers
-	// unnoted; the home's posts still go through, so never a 503.
-	b.WriteString(h.unnotedLines())
+	// A home's consumer without the answers' or the texts' filter leaves them
+	// out of Mattermost; the home's posts still go through, so never a 503.
+	b.WriteString(h.missingLines())
 	status := http.StatusOK
 	if h.failed.Load() || h.stuck.Load() > 0 {
 		status = http.StatusServiceUnavailable

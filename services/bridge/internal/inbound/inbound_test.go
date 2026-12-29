@@ -430,6 +430,10 @@ func TestWhatIsNoPersonsOwnPostIsDropped(t *testing.T) {
 		{PostID: pid(7), UserID: aliceID, ChannelID: cid, Message: "changed", CreateAt: at, EditAt: at},
 		{PostID: pid(8), UserID: aliceID, ChannelID: elsewID, Message: "elsewhere", CreateAt: at},
 		{PostID: "not-an-id", UserID: aliceID, ChannelID: cid, Message: "x", CreateAt: at},
+		// the bridge's copy of a person's console text (ADR-031) never comes back
+		{PostID: pid(9), UserID: botID, ChannelID: cid, RootID: pid(8), CreateAt: at,
+			Message: "@alice wrote in the console at 2026-12-05 13:03:07 UTC:\n> go",
+			Props:   map[string]any{"a2a.nats_id": "n1:home:9"}},
 	} {
 		r.send(p)
 	}

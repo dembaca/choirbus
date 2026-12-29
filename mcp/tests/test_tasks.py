@@ -994,6 +994,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # point 3 of the hourly check cut to "never one waiting on a human or a review" (the budget); recomputed.
 # fix/plugin-own-server (RT-6.17, RT-6.48) in chain/0134-console: the OpenCode plugin's and the pi extension's refusal
 # sentences (another installation's server, another session's), and the neutral title "Choirbus: warning"; recomputed.
+# #770: the instructions and SKILL.md say a console remark approves nothing (RT-6.11 step 14), other words
+# shortened for room; a pushed tag of a remark carries `remark_by_trusted`.
 _MODEL_TEXT_SHA256 = "6d7e6e6d3ab39c6d7445e472d835433165401679d522622fc83191e8b55cf160"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).

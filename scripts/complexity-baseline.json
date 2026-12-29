@@ -32,7 +32,6 @@
   "mcp/src/choirbus/channel.py::notification": [16],
   "mcp/src/choirbus/channel.py::recheck": [16],
   "mcp/src/choirbus/channel.py::run": [22],
-  "mcp/src/choirbus/channel.py::wake_reason": [16],
   "mcp/src/choirbus/debug.py::_wake": [18],
   "mcp/src/choirbus/debug.py::attachment": [19],
   "mcp/src/choirbus/departed.py::gone": [36],

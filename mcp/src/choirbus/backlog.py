@@ -234,6 +234,7 @@ class Item:
     # Dropped, though it may be its person's last word (`_unsure`), or a reply that goes on (`_reply_in_doubt`), or a
     # withdrawal of an answer that is missing (`_takes_nothing`): where the agent holds an earlier answer, the ask lapses.
     unsure: bool = False
+    remark: bool = False  # a console remark (RT-6.11 step 14), a POST that no other path brings
     # Of a withdrawal (_undone): when the unheard answer it takes back was given, and the person's latest unheard
     # one that said something else (0: none).
     unheard: tuple[float, float] = (0.0, 0.0)
@@ -958,7 +959,8 @@ class Backlog:
 
     def _lapsed(self, ch: str, processed: int, today: int) -> list[Item]:
         """`lapsed`, and in stream order with it the posts on no open ask from while no process ran (`_while_off`):
-        marked CUT, of which the port keeps a mention alone (#1645). A live
+        marked CUT, of which the port keeps a mention alone (#1645), and so is a console remark on an open ask, which
+        approves nothing and is in no history (it goes on `stale`). A live
         answer that is not sure lapses too (`_doubtful`), with its ask where the agent holds an earlier one of that
         person (`_unsure`), and so does the ask of a withdrawal that finds nothing to take back (`_takes_nothing`). A reply on an open ask of which that holds, or read back, goes on marked REPLY, and its
         ask lapses where the agent holds an answer (`_reply_in_doubt`). What ends an answer
@@ -969,7 +971,7 @@ class Backlog:
         replies = [replace(i, live=False, unsure=True) for i in c.items if _reply_in_doubt(c, i, processed)]
         keep = [_read_back(c, i) for i in _others(lapsed(c.items, today), replies) if not _doubtful(c, i)] + replies
         keep += self._ends_read_back(ch, c, processed)
-        cut = [i for i in _others(c.items, keep) if _while_off(i, processed) and i.target not in c.asks]
+        cut = [i for i in _others(c.items, keep) if _while_off(i, processed) and (i.remark or i.target not in c.asks)]
         c.off.update({i.seq: CUT for i in cut} | {i.seq: REPLY for i in replies})
         if not c.sure:
             keep = _backs_marked(keep, c.items, processed)

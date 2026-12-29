@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import { mockApi } from "../api/mock"
 import type { AgentCard, Ask } from "../api/types"
-import { Detail } from "./Detail"
+import { Detail, PostRow } from "./Detail"
 
 function card(extra: Partial<AgentCard> = {}): AgentCard {
   return {
@@ -32,6 +32,15 @@ describe("the drawer's on-the-bus-since time (#367, RT-6.43)", () => {
   })
 })
 
+describe("the drawer's posts (#1644, RT-6.43 step 17)", () => {
+  it("shows the number and the curve the card states, nothing without one", () => {
+    const html = shown(card({ ownOrTrusted: true, posts24h: 37, postCurve: Array<number>(12).fill(2) }))
+    expect(html).toContain("<b>37</b> today")
+    expect(html).toContain('aria-label="posts in the last hour"')
+    expect(shown(card({ ownOrTrusted: true, posts24h: null }))).not.toContain("posts today")
+  })
+})
+
 describe("an expired ask in the drawer (#1820)", () => {
   const late: Ask = {
     id: "a3", by: "agent-a", displayName: "agent-a", home: "dev", kind: "approval", human: "dion", need: "Too late?",
@@ -56,11 +65,50 @@ describe("an expired ask in the drawer (#1820)", () => {
   })
 })
 
-describe("the drawer's posts (#1644, RT-6.43 step 17)", () => {
-  it("shows the number and the curve the card states, nothing without one", () => {
-    const html = shown(card({ ownOrTrusted: true, posts24h: 37, postCurve: Array<number>(12).fill(2) }))
-    expect(html).toContain("<b>37</b> today")
-    expect(html).toContain('aria-label="posts in the last hour"')
-    expect(shown(card({ ownOrTrusted: true, posts24h: null }))).not.toContain("posts today")
+// #1464: a post keeps its formatting, through the asks' renderer.
+describe("a post in a thread (#1464)", () => {
+  const row = (message: string, truncated?: boolean) =>
+    renderToStaticMarkup(<PostRow post={{ id: "p", rootId: null, author: "a", at: 0, message, truncated }} />)
+
+  it("keeps lists, code blocks, tables and quotes, the bus word as its chip", () => {
+    const html = row("`RESULT` · **done**\n\n- one\n\n```sh\nls *.py\n```\n| a | b |\n|---|---|\n| 1 | 2 |\n> q")
+    expect(html).toContain(">RESULT</span>")
+    expect(html).toContain('<div class="md thread__message"><p><strong>done</strong></p><ul>')
+    expect(html).toContain('<code><span class="wrap-start"></span>ls <span class="wrap-word">*.py</span></code></pre><div class="md__table"')
+    expect(html).toContain("<blockquote><p>q</p></blockquote>")
+    expect(html).not.toContain("truncated")
   })
+
+  it("stays text: markup in a post is never HTML, and no image loads", () => {
+    const html = row("<img src=x onerror=alert(1)> ![i](https://e.example/t.png)")
+    expect(html).not.toContain("<img")
+    expect(html).toContain("&lt;img src=x onerror=alert(1)&gt; ![i](https://e.example/t.png)")
+  })
+
+  const MARK = '<span class="thread__cut">truncated</span></div></li>'
+
+  it("closes a code block the cut left open and marks the cut outside it", () => {
+    expect(row("Run:\n```sh\nrm -r bui", true)).toContain(
+      '<code><span class="wrap-start"></span>rm <span class="wrap-word">-r</span> bui</code></pre></div>' + MARK)
+  })
+
+  it("closes a table the cut left open and marks the cut outside it", () => {
+    const html = row("| a | b |\n|---|---|\n| 1 | 2 |\n| thr", true)
+    expect(html).toContain('<td>thr</td><td colSpan="1"></td></tr></tbody></table></div></div>' + MARK)
+  })
+
+  it("is linear on one very long line", () => {
+    const cost = (n: number) => {
+      const text = "*a ~~b **c [d](https://e.example) `f` ".repeat(n)
+      let best = Infinity
+      for (let i = 0; i < 3; i++) {
+        const t0 = performance.now()
+        row(text)
+        best = Math.min(best, performance.now() - t0)
+      }
+      return Math.max(best, 0.5) / n
+    }
+    cost(500) // warm-up
+    expect(cost(4_000) / cost(500)).toBeLessThan(3)
+  }, 30_000)
 })

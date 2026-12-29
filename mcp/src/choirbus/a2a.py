@@ -329,11 +329,11 @@ def system_key() -> str:
 USER_PROPS_MAX = 2000  # serialised characters
 
 
-# The keys the bridge sets on its copies (`services/bridge/internal/mirror`): a caller may not
+# The keys the bridge sets on its copies or reads of the server (`services/bridge/internal/mirror`): a caller may not
 # claim one. A forged `<prefix>nats_id` would make a session take another agent's post for a copy
 # of its own and drop it, or re-root a person's reply onto its ask (#441's Fable read).
 BRIDGE_KEYS = frozenset({"nats_id", "nats_root", "shown_as", "ask_card", "ask_answers", "ask_to",
-                         "ask_signed", "ask_request", "a2a_kind"})
+                         "ask_signed", "ask_request", "a2a_kind", "answers_remark"})
 
 
 def user_props(raw: object) -> tuple[dict[str, Any], str]:

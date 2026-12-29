@@ -33,7 +33,7 @@ import (
 // the owner's go of 2026-11-29), and on <bus>.ans.<home>.<anchor>, an answer
 // to an ask, for each home where an agent that is the person's or trusts the
 // person directly asks (issue 285, the owner's go of 2026-11-29, ask
-// n1:ai-agent-bus-dev:2341; Persons.Answerable), and on <bus>.remark.<home>.<anchor>,
+// n1:ai-agent-bus-dev:2341; Persons.Answerable), and on <bus>.note.<home>.<anchor>,
 // a remark in the same homes (#770), from any login the Keycloak session still
 // renews (#1167, answerRight). The asking agent's MCP server
 // checks the answer (RT-6.11, the MCP side in PR #392). No JetStream API, no inbox: what the
@@ -220,11 +220,11 @@ func loginOf(key string) string { return strings.ToLower(key) }
 const AnswerToken = "ans"
 
 // RemarkToken is the second token of a person's remark in an ask's thread,
-// <bus>.remark.<home>.<anchor> (#770, ADR-031 point 2): a subject of its own beside
+// <bus>.note.<home>.<anchor> (#770, ADR-031 point 2): a subject of its own beside
 // the answer's, so nothing on it is ever decoded as an answer, and on the same
 // credential, for the same homes and within the same window. The sender is the
 // last token, the person's anchor.
-const RemarkToken = "remark"
+const RemarkToken = consumers.RemarkToken
 
 // RelayToken is the second token of the DM relay's replies,
 // <prefix>.relay.dm.<agent>.<user id> (#460, RT-6.47): the bridge's credential
