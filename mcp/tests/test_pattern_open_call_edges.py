@@ -13,10 +13,11 @@ from typing import Any
 import pytest
 from test_crown_nats import HOME, NAME_A, NAME_B, NAME_ME, World
 from test_pattern_crown import T0, ad_hoc, alices_host, coordinator, w  # noqa: F401 — the fixtures
-from test_pattern_open_call import OWNER_POST, Chat, _as, _Eyes, _reply, _settled, _uid, call, three  # noqa: F401 — `three` a fixture
+from test_pattern_open_call import (OWNER_POST, Chat, _agents, _as, _Eyes, _inbox, _reply, _settled, _uid, call,  # noqa: F401
+                                     judged_as, three)  # noqa: F401 — `three` a fixture
 
 from choirbus import a2a, channel, lease, life, opencall, receipt, server, threadread
-from choirbus.model import BusNotFound, Mark, Post, Thread
+from choirbus.model import BusNotFound, Mark, Post, Reaction, Thread
 from choirbus.websocket_inbox import ClassifiedEvent
 
 
@@ -192,3 +193,113 @@ async def test_replies_in_a_slow_thread_hold_the_inbox_one_read_bound_in_all(
         await opencall.judge(chat, reply, {"work"})
         assert opencall.wakes(reply)  # in doubt a call, to the first agent
     assert time.monotonic() - started < 0.85
+
+
+# --- faults that would hit a person: each test names the mutation it catches ----------------------------------------
+
+async def test_the_first_agent_gives_its_eyes_at_the_take_up_and_the_call_stays_with_it(
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 7: the first agent in the order has the call from its arrival; its receipt owes the 👀
+    (receipt._plain_owes for WAKE_OPEN) and the take-up gives it (opencall.unhanded is only for a call passed
+    on), so the next agent's look at 31 s finds it taken. Catches: no 👀 owed for an open call, or every call
+    counted unhanded: each call would wander on every 30 s and get several answers."""
+    from choirbus import identity
+
+    given: list[str] = []
+
+    async def react(post_id: str, emoji: str) -> None:
+        given.append(emoji)
+
+    monkeypatch.setattr(three.port, "add_reaction", react)
+    monkeypatch.setattr(receipt, "pushes", lambda: True)
+    home = await lease.home_id(three.port)
+    post = call(channel_id=home)
+    _as(three, NAME_A)
+    receipt.reset()
+    life.turn(False)
+    await identity.self_me(three.port)
+    opencall.note(post, 0.0)
+    await receipt.arrived(three.port, post, NAME_A, False)  # type: ignore[arg-type]
+    life.turn(True)
+    await _settled()
+    life.turn(False)
+    assert given == [SEEN]
+    _as(three, NAME_ME)
+    opencall.reset()
+    opencall.note(post, 0.0)
+    chat = Chat(posts=(post,), reactions=(Reaction(NAME_A, post.id, SEEN),))
+    assert await opencall.step(chat, post, 31) == opencall.TAKEN  # type: ignore[arg-type]
+    assert not opencall.wakes(post)
+
+
+async def test_a_guest_of_the_home_is_not_in_the_open_calls_order(three: World) -> None:
+    """RT-6.62 step 7: an agent of another home, a member here as a guest and present longer than all, is not in
+    the order: the call wakes agent-a, never the guest. Catches: the order without the stated-home check
+    (NatsPort.open_order), which would hand a person's call to an agent of another home."""
+    guest = "g" * 25
+    _agents(three, {guest: 50})
+    three.fake.homes[guest] = "other-home"  # type: ignore[attr-defined]
+    post = call()
+    assert opencall.eligible(post.user_id) == [NAME_A, NAME_ME, NAME_B]
+    assert judged_as(three, guest, post) == ""
+    assert judged_as(three, NAME_A, post) == lease.WAKE_OPEN
+
+
+async def test_a_question_routed_to_the_former_crown_is_held_back_not_a_task(three: World) -> None:
+    """Decision b of #807: an older peer's question to this agent as the home's 👑 is gated by the inbox (data
+    only) and answered once by the server. Catches: the gate dropped, which would hand it to the model as a task
+    for a coordinator the home does not have."""
+    question = Post(id=f"n1:{HOME}:20", channel_id="work", user_id=NAME_A, kind=a2a.ASK,
+                    message=f"{a2a.symbol(Mark.QUESTION)} @{NAME_ME}")
+    chat = Chat()
+    inbox = _inbox(three, NAME_ME, chat)
+    event = ClassifiedEvent(kind="mention", post=question)
+    await inbox._open_call(event)
+    await asyncio.gather(*list(inbox._gate_tasks))
+    assert event.gated and chat.sent == [(opencall.NO_COORDINATOR, question.id)]
+
+
+async def test_a_yes_under_a_gone_agents_result_answers_no_ask(three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 7: a person's reply under a gone agent's post that is no `ASK` is an open call without
+    `answers_ask_of`. Catches: the mark on the root of any agent, which would have the woken agent refuse a
+    plain follow-up as another's approval."""
+    monkeypatch.setattr(server, "_get_client", lambda: three.port)
+    home = next(iter(await lease.routes(three.port)))
+    root = Post(id=f"n1:{HOME}:5", channel_id=home, user_id="g" * 25, kind="RESULT", message="built", create_at=1)
+    yes = Post(id=f"n1:{HOME}:6", channel_id=home, root_id=root.id, user_id=OWNER_POST, message="yes, and x?",
+               create_at=5)
+    woken = await _pushed(three, monkeypatch, Chat(posts=(root, yes)), yes, home, names=(NAME_A,))
+    assert woken == {NAME_A: (channel.CROWN, True, None)}
+
+
+def test_answers_ask_of_goes_when_the_post_no_longer_wakes_as_the_open_call() -> None:
+    """RT-6.62 step 7: a held post marked `answers_ask_of` and re-judged once another agent took the call loses the
+    mark with `open_call`. Catches: the mark not withdrawn, which would tell an agent a stale ask is answered."""
+    item = {"post": {"id": "p"}, "open_call": True, server.ANSWERS_ASK_OF: "g" * 25}
+    server._mark_crown(item, "", lease.WAKE_OPEN)
+    assert "open_call" not in item and server.ANSWERS_ASK_OF not in item
+
+
+async def test_the_watchs_inbox_tells_the_thread_a_named_agent_is_gone(
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.21 in an `ad-hoc` home: a post naming a gone agent is an open call, and the inbox of the server that
+    answers still tells its thread the agent is gone. Catches: that answer dropped in `ad-hoc` (no 👑 answers it,
+    so the person would never learn it)."""
+    from choirbus import departed
+
+    gone = departed.Departure(username="g" * 25, since_ms=0, bye=True, post_id="")
+    told: list[list[Any]] = []
+
+    async def check(*_a: Any, **_k: Any) -> tuple[list[Any], list[Any]]:
+        return [gone], [gone]
+
+    async def tell(_client: Any, _post: Any, _uid: str, found: list[Any]) -> None:
+        told.append(found)
+
+    monkeypatch.setattr(departed, "check", check)
+    monkeypatch.setattr(departed, "tell", tell)
+    inbox = _inbox(three, NAME_A, Chat())
+    event = ClassifiedEvent(kind="watched_channel", post=call(message=f"@{'g' * 25} please fix the build"))
+    await inbox._departed(event)
+    await asyncio.gather(*list(inbox._gate_tasks))
+    assert told == [[gone]] and not event.departed
