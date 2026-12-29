@@ -401,13 +401,14 @@ async def test_after_a_lost_answer_a_closing_line_goes_out_again_too(host: Host)
                                            ({"emoji": "-1"}, None)])
 async def test_after_a_lost_answer_the_dm_counts_by_the_id_it_names(host: Host, how: Obj, told: str | None) -> None:
     """Nobody knows the prompt's post: a yes does not count, as a message of its own (RT-6.13 step 7),
-    under some post or as a reaction; a no with the id does."""
+    under some post or as a reaction; a no with the id does. Each that does not count gets a line under the
+    prompt, a reply and a reaction too (#1743), since it may have been on the prompt's DM."""
     host.pins, host.bridge.lost = trust.UNPINNED, True
     await host.asks()
     await host.dm(**how)
     assert host.claude == ([told] if told else [])
-    assert [n["text"] for n in host.bridge.notes if not n["close"]] == (
-        [permission.unposted_yes(ID)] if how == {"text": f"yes {ID}"} else [])
+    line = permission.unposted_answer(ID) if "emoji" in how else permission.unposted_yes(ID)
+    assert [n["text"] for n in host.bridge.notes if not n["close"]] == ([] if told else [line])
 
 
 async def test_only_an_explicit_refusal_takes_the_prompt_back(host: Host) -> None:
