@@ -73,9 +73,9 @@ class Session:
         return self.bus.backlog
 
     async def comes(self, seq: int, what: str, minutes: float = NOW, pending: int = 0, who: str = "dembaca") -> None:
-        """A reaction, `back <emoji>` its withdrawal, a `reply`, or what cannot be read: `unread`, `unread console`."""
+        """A reaction, `back <emoji>` its withdrawal, a `reply` or `reply again`, or what cannot be read: `unread`, `unread console`."""
         self.number += 1
-        body = _post(SEQ, "s") if what == "reply" else (
+        body = _post(SEQ, "s" if what == "reply" else "t") if what.startswith("reply") else (
             _back_body(SEQ, what[5:]) if what.startswith("back ") else _reaction_body(SEQ, what))
         body = b"no event" if what.startswith("unread") else body
         word = "ans" if what == "unread console" else "hu"
@@ -374,6 +374,52 @@ async def test_not_where_the_person_said_more_after_it(begin: Begin, what: str, 
 @unread
 async def test_but_where_another_answer_was_taken_back_it_lapses(begin: Begin, what: str) -> None:
     s = await _read_from_the_ask(begin, [TWO, THREE], [what, f"back {TWO}"])
+    assert "ask_lapsed" in await s.told() and asks.lapsed(ME, ASK_ID)
+
+
+REPLIED = pytest.mark.parametrize("said", [["reply", "+1", "back +1"], ["+1", "reply", "back +1"]],
+                                  ids=["reply first", "reply between"])
+
+
+@unread
+@REPLIED
+@pytest.mark.parametrize("heard", [0, 1, 2], ids=["none heard", "one heard", "two heard"])
+async def test_a_reply_is_taken_back_by_no_withdrawal(begin: Begin, what: str, said: list[str], heard: int) -> None:
+    """The ask lapses though every reaction was taken back; where the agent holds none of it, it waits on."""
+    s = await _read_from_the_ask(begin, said[:heard], [*said[heard:], what], None)
+    told = await s.told()
+    assert ("ask_lapsed" in told) == asks.lapsed(ME, ASK_ID) == (heard > 0), told
+    assert ASK_ID not in asks._read_answered(ME)
+
+
+@unread
+@REPLIED
+async def test_a_withdrawal_the_agent_heard_opened_the_ask_again(begin: Begin, what: str, said: list[str]) -> None:
+    """It says that no earlier answer approves any more (RT-6.11 step 3): nothing is left to lapse."""
+    s = await _read_from_the_ask(begin, said, [what], None)
+    assert await s.told() == [] and not asks.lapsed(ME, ASK_ID) and ASK_ID not in asks._read_answered(ME)
+
+
+@unread
+@pytest.mark.parametrize(("then", "told"), [(["+1"], ["yes"]), (["-1"], ["no"]), (["reply again"], ["mention"]),
+                                            (["+1", "back +1"], [])], ids=["a yes", "a no", "a reply", "a yes taken back"])
+async def test_after_a_reply_a_new_answer_alone_keeps_the_ask(begin: Begin, what: str, then: list[str],
+                                                              told: list[str]) -> None:
+    s = await _read_from_the_ask(begin, ["reply"], [what, *then], None)
+    got, keeps = await s.told(), told in (["yes"], ["no"])
+    assert asks.lapsed(ME, ASK_ID) != keeps and [t for t in got if t != "ask_lapsed"] == told, got
+
+
+@unread
+async def test_a_reply_this_process_handed_over_is_taken_back_by_none_either(begin: Begin, what: str) -> None:
+    s = await _open_channel(begin)
+    await s.comes(61, "reply")
+    assert await s.told() == ["mention"]
+    s.backlog.lost()
+    s.logs_in(whole=True)
+    for seq, one in enumerate(["reply", "+1", "back +1", what], start=61):
+        await s.comes(seq, one, 9.0, pending=64 - seq)
+    await _tick(s.bus)
     assert "ask_lapsed" in await s.told() and asks.lapsed(ME, ASK_ID)
 
 
