@@ -836,6 +836,19 @@ class Pending:
 CLOSED_POSTS_MAX = 256  # the posts of closed prompts a relay remembers (RT-6.67 step 9)
 
 
+async def _request_over(pending: Pending, within: float | None, deadline: float | None) -> bool:
+    """Waits for the request of `pending` to be over. False when the time of `Relay.settled` ran out first,
+    at once when its `within` is 0."""
+    if within is not None and within <= 0:
+        return False
+    try:
+        await asyncio.wait_for(pending.asked.wait(),
+                               None if deadline is None else max(0.0, deadline - time.monotonic()))
+    except asyncio.TimeoutError:
+        return False
+    return True
+
+
 class Relay:
     """Open prompts of this session, by request id and by prompt post."""
 
@@ -915,14 +928,9 @@ class Relay:
         for rid, pending in list(self.pending.items()):
             if self.knows(post_id):  # open or closed: no request still out names it
                 return True
-            if request_id in ("", rid) and pending.awaited_by(sender):
-                if within is not None and within <= 0:
-                    return False
-                try:
-                    await asyncio.wait_for(pending.asked.wait(),
-                                           None if deadline is None else max(0.0, deadline - time.monotonic()))
-                except asyncio.TimeoutError:
-                    return False
+            if (request_id in ("", rid) and pending.awaited_by(sender)
+                    and not await _request_over(pending, within, deadline)):
+                return False
         return True
 
     def hold(self, sender: str, answer: Any) -> bool:

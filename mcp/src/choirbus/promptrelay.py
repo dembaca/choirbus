@@ -382,6 +382,20 @@ async def _no_open_prompt(port: Any, rid: str, anchor: str, answer: tuple[natsbu
         await tell(anchor, message, at, f"{line} {persondm.WHOLE_SENTENCE}")
 
 
+async def _no_verdict(port: Any, anchor: str, message: natsbus.PersonMessage) -> None:
+    """A person's message that is no verdict: only a reaction that means one is told about."""
+    # a reaction on a closed prompt's post is surely not on one whose post is not known
+    if message.kind == "reaction" and _meant(message.emoji) and not _relay.knows(message.mm):
+        await _tell_unposted(port, anchor)
+
+
+async def _not_counted(port: Any, rid: str, pending: permission.Pending, behavior: str, refused: str) -> None:
+    """A verdict that does not count: the log says why."""
+    permission.note("verdict refused", rid, pending.tool, refused)
+    if behavior == "allow":  # where the right person's yes did not count: say why, the prompt stays open
+        await _tell_refused_yes(port, rid, pending, refused)
+
+
 async def _permission_answer(anchor: str, message: natsbus.PersonMessage, at: float, *, wait: bool = True) -> None:
     """A person's direct message the bridge carried (plan B piece 10, RT-6.13 step 7), with the bus
     server's time of it: a verdict only from the very person the prompt went to, one of this session's
@@ -396,9 +410,7 @@ async def _permission_answer(anchor: str, message: natsbus.PersonMessage, at: fl
         return  # judged when that request is over (_judge_held)
     verdict = _verdict_of(message)
     if verdict is None:
-        # a reaction on a closed prompt's post is surely not on one whose post is not known
-        if message.kind == "reaction" and _meant(message.emoji) and not _relay.knows(message.mm):
-            await _tell_unposted(port, anchor)
+        await _no_verdict(port, anchor, message)
         return
     behavior, rid = verdict
     pending = _relay.get(rid)
@@ -408,9 +420,7 @@ async def _permission_answer(anchor: str, message: natsbus.PersonMessage, at: fl
         return
     refused = _verdict_refused(port, anchor, (message, at), behavior, pending)
     if refused:
-        permission.note("verdict refused", rid, pending.tool, refused)
-        if behavior == "allow":  # where the right person's yes did not count: say why, the prompt stays open
-            await _tell_refused_yes(port, rid, pending, refused)
+        await _not_counted(port, rid, pending, behavior, refused)
         return
     await _permission_sent(port, rid, pending, behavior)
 
