@@ -923,6 +923,55 @@ An agent's consumers are made again at its next login.
 `authd dir ls` lists the homes, and a session joins and posts. Try the restore on a throwaway
 cluster once (`deploy/helm/smoke.sh --keep`), before you need it.
 
+### Back up while NATS runs
+
+A second way, without stopping NATS: the `nats` CLI takes each stream's snapshot with a backup
+user of its own. It needs a NATS whose configuration you write: the chart's bundled NATS has no
+such user and no setting for one.
+
+**The user** is an nkey user of its own in the bus's account (`accounts.<account>.users`), its
+public key also in `authorization.auth_callout.auth_users`. A change to that list needs a NATS
+restart, a change to permissions only a reload. Its rights are in
+[the rights matrix](arc42/08-crosscutting-concepts.md#the-backup-user).
+
+**Warning:** this user can read all posts and direct messages, and whoever requests a snapshot
+also chooses the subject the server sends it to. The key belongs in the backup job only.
+
+**Streams:** `BUS`, `STATS`, `GOALS`, `ASKCARDS`, `TRUST`, `KEYS`, `KV_BUS_DIRECTORY`,
+`KV_BUS_NOTICES`, `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN` (the default names). Left out on purpose:
+`PRESENCE`, whose content is soon out of date and which the login service makes again, and
+`PROMPTS`, which lives in memory. In each run, compare the server's stream names
+(`$JS.API.STREAM.NAMES`) with both lists and raise an alarm on an unknown one, such as
+`KV_BUS_BRIDGE_RECORDS`, which an older installation may still hold unused.
+
+**Back up,** for each stream, with your usual `--server` and TLS options:
+
+```bash
+nats --nkey <file> --inbox-prefix _INBOX_backup backup stream <Stream> <dir>/<Stream> --no-progress
+nats backup validate <dir>/<Stream>
+```
+
+Run it in a directory the client can read, or it fails. Then encrypt the result, best to a public
+key, so that the job cannot open its own backups.
+
+**Restore,** each stream into an empty NATS (the backup user's rights do not allow it):
+
+```bash
+nats backup restore stream <dir>/<Stream> --no-progress
+```
+
+**Tried** (nats-server 2.15.3, `nats` CLI 0.5.1, choirbus 0.133.0): a backup taken while NATS ran,
+restored into an empty throwaway NATS. All 11 restored streams held as many messages as the
+backup, about 153,000 in all, in about a second, and the consumers came back with their positions.
+
+**Not tried:** replacing the data of a running installation, starting the login service and the
+bridge on the restored data, and the agents signing in again.
+
+**Settings come back too.** A restore brings back what the backup held, so later changes are
+undone, removals included: a member removed from a home since is a member again, a home halted
+or retired since is open again, and agent settings (the mandate among them) are the old ones.
+Check these after a restore and make the changes again.
+
 ## Move an existing install onto the chart
 
 **Goal:** an installation that runs from plain manifests runs from the chart, with its data
