@@ -202,6 +202,20 @@ func TestRT667TheLineOnAnEditedYesIsTriedAgain(t *testing.T) {
 	}
 }
 
+// RT-6.67 steps 1 and 7: an edited yes from one who may write rests as theirs
+// while its line fails, so past the resting bound it is given up with the
+// notice, not as a stranger's (#1784).
+func TestRT667AnEditedYesWhoseLineFailsRestsAsOneWhoMayWrite(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.bot.createErr = &mm.StatusError{Status: http.StatusServiceUnavailable, Err: errors.New("503")}
+	p := editedPost(r, alice, dmA, "edyes", "yes abcde")
+	r.run(FreshEvery)
+	if d := r.h.bots[agent].rests[dmA]; d == nil || !d.said || d.first.ID != p.ID {
+		t.Fatalf("the rest %+v", d)
+	}
+}
+
 // RT-6.67 steps 5 and 7: one who may not write to the agent gets `other` for an
 // edited yes, as for any post, and no line.
 func TestRT667AStrangersEditedYesGetsOther(t *testing.T) {

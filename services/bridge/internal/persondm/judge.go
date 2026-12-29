@@ -109,6 +109,7 @@ func (h *Handler) editedYes(ctx context.Context, b *botState, channel string, p 
 	if _, ok, err := h.writer(ctx, b, channel, p); err != nil || !ok {
 		return err
 	}
+	h.wroteYes(p.ID) // rests as one who may write while the line fails (step 1)
 	if h.Edited != nil {
 		h.take(ctx)
 		posted, err := h.Edited.TellUnless(ctx, p, h.carried(channel, p), func(ctx context.Context, text string) error {
