@@ -46,6 +46,11 @@ def _takeable_here(h: Held, digest_now: str) -> bool:
     return h.takeable(digest_now) and h.key not in foreignentry._handed
 
 
+def not_handed(entry: str) -> None:
+    """What `take` gave out reached no agent (the session ended meanwhile): the next session hands it over."""
+    foreignentry._handed.discard(entry)
+
+
 def handed_here(entry: str) -> bool:
     """This process handed the released post to its agent already (`take`)."""
     return entry in foreignentry._handed

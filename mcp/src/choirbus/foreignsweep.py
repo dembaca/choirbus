@@ -50,7 +50,8 @@ post_ask: Callable[[Any, Ask], Awaitable[str]] | None = None
 
 async def ask_waiting(g: Any) -> None:
     """The held posts that wait for an ask's slot, oldest first, judged again (`rejudge`): asked about,
-    passed, or held quietly (ADR-045 point 4)."""
+    passed, or held quietly (ADR-045 point 4), by the session that runs now (`Gate.now`)."""
+    g = g.now()
     waiting = sorted((h for h in foreignhold.held_for(g.me).values() if h.waits_for_slot),
                      key=lambda h: h.at)
     for held in waiting:
@@ -77,11 +78,12 @@ async def sweep(g: Any) -> None:
     every held entry is judged again too, until none of them waits to be judged; then the posts that wait for a
     slot are asked about. One sweep per agent at a time: two connects in a row ask nothing twice."""
     if g.me in _SWEEPING:
+        g.once_in(_SWEEP, RETRY_SEC, g.sweep)  # it may be that of a session that ended: this one's own comes after it
         return
     _SWEEPING.add(g.me)
     try:
         first = g.me not in _SWEPT
-        if await sweep_once(g, first) and first:
+        if await sweep_once(g, first) and first and not g.over:
             _SWEPT.add(g.me)
         await g.ask_waiting()
     finally:
@@ -177,7 +179,8 @@ async def write_asked(g: Any, held: Held, sent: Sent) -> bool:
         if await off_loop(foreignopenask.asked, held.key, sent):
             return True
     except foreignhold.Busy:
-        g.once_in(f" asked {held.post} {sent.slot}", RETRY_SEC, lambda: write_asked(g, held, sent))
+        g.once_in(f" asked {held.post} {sent.slot}", RETRY_SEC, lambda: write_asked(g, held, sent),
+                  closed=True)
         return True
     if closed := await close_open(g.client, replace(held, ask=sent.ask)):
         _tell_of_the_next(g, held.key, closed)
@@ -206,7 +209,8 @@ async def free_slot(g: Any, held: Held, slot: int, again: bool = False) -> None:
     try:
         await off_loop(foreignopenask.unreserve, held.key, slot)
     except foreignhold.Busy:
-        g.once_in(f" free {held.post} {slot}", RETRY_SEC, lambda: free_slot(g, held, slot, again=True))
+        g.once_in(f" free {held.post} {slot}", RETRY_SEC, lambda: free_slot(g, held, slot, again=True),
+                  closed=True)
         return
     if again:
         await g.ask_waiting()
@@ -217,7 +221,7 @@ async def write_later(g: Any, post: str, fn: Callable[..., Any], **fields: Any) 
     try:
         await off_loop(fn, post, **fields)
     except foreignhold.Busy:
-        g.once_in(" note " + post, RETRY_SEC, lambda: off_loop(fn, post, **fields))
+        g.once_in(" note " + post, RETRY_SEC, lambda: off_loop(fn, post, **fields), closed=True)
 
 
 @dataclass(frozen=True)
@@ -422,7 +426,8 @@ def queued(g: Any, event: Any) -> None:
     that entry counts as handed on in this process from now (`foreignhandover.queued`), never before; one held back
     is told to the agent from now (`Gate.told`)."""
     if g.over:
-        return  # the session ended meanwhile: its queue reaches nobody, the next one judges the post
+        g.now().keep_sweeping()  # the session ended meanwhile: its queue reaches nobody, the next one judges the post
+        return
     pid = event.post.id
     entry = foreignentry.key(g.me, pid)
     flying, mine = g.flying(entry, event), g._acting.get(pid)
