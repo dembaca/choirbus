@@ -205,14 +205,25 @@ class Gate:
         self._wait_unkept(event, channel_type)
 
     async def _judge_unkept(self) -> None:
-        waiting, self._unkept, task = self._unkept, {}, asyncio.current_task()
-        self._judging.add(task)
+        waiting, self._unkept = self._unkept, {}
         try:
             while waiting:
-                await self._judge_waiting(*waiting.pop(next(iter(waiting))))
+                pid = next(iter(waiting))
+                await self._judge_waiting(*waiting[pid])
+                del waiting[pid]
+        except asyncio.CancelledError:  # `rests`
+            if self._came_through(pid):
+                del waiting[pid]
+            elif not waiting[pid][0].edited:
+                self.inbox._seen_ids.add(pid)  # it comes from here, not also where it is read again
+            raise
         finally:
-            self._judging.discard(task)
-            self._unkept = waiting | self._unkept  # what a cancel (`rests`) left
+            self._unkept = waiting | self._unkept
+
+    def _came_through(self, pid: str) -> bool:
+        """The post waits in the agent's queue, or was handed over from its entry."""
+        return (any(e.post.id == pid for e in self.inbox._waiting())
+                or foreignhandover.settled_here(foreignentry.key(self.me, pid)))
 
     async def _judge_waiting(self, event: Any, channel_type: str | None) -> None:
         try:
@@ -256,8 +267,9 @@ class Gate:
         def start() -> None:
             self._timers.pop(key, None)
             task = asyncio.ensure_future(job())
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+            for running in (self._tasks, self._judging) if key == _UNKEPT else (self._tasks,):
+                running.add(task)
+                task.add_done_callback(running.discard)
         self._timers[key] = (loop, loop.call_later(sec, start))
 
     # --- one way to judge a kept post again --------------------------------------------------------------------
