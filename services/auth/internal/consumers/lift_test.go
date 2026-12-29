@@ -13,7 +13,7 @@ import (
 )
 
 // RT-6.35 step 3a: a pause is lifted explicitly at its end. These tests read that a pause_until is
-// gone (or not); a server whose own wake-up comes too early is not needed for it.
+// gone (or not).
 
 // liftPause is the labs' PauseAfterLoss; the people's and the direct messages' consumers 1.5 times it.
 const liftPause = 400 * time.Millisecond

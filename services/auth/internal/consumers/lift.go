@@ -8,14 +8,11 @@ import (
 	"time"
 )
 
-// A pause is lifted explicitly at its end (RT-6.35 step 3a). nats-server wakes a paused consumer
-// once, when its timer (the monotonic clock) runs out, and the delivery loop it wakes then reads
-// the wall clock: where that is still a hair before pause_until the loop goes back to sleep until
-// the next message its filter takes. A changed pause wakes the loop too, and without a
-// pause_until it reads no clock. So LiftPauses takes every pause off once it is over.
+// A pause is lifted explicitly at its end (RT-6.35 step 3a): LiftPauses takes
+// every pause off once the server says that it is over.
 //
 // What this service remembers (Manager.pauses) only says when to look. Whether a pause is over
-// the server says, in the consumer's own state and by the one clock its delivery loop reads
+// the server says, in the consumer's own state and by its own clock
 // (liftOver): a pause that still runs, a newer one of a consumer made anew among them, is never
 // lifted but looked at again at its end. The look and the lift hold the agent's lock, so no login
 // of this instance makes the consumer anew between them. JetStream's pause request takes no
