@@ -351,7 +351,7 @@ PROVEN = {
         # test/edited-catchup on chain/0134-dm: both sides above, recomputed
         # ... and an entry that cannot be read and waits so lets its person's yes lapse; the tags pass again
         # Helpers split out of asks, backlog and `NatsBus`, no behaviour: the tags pass again
-        "30dec238da3326d85cfdf9070e2d23711cf8911d3e7dbb16eccf6ec45c38cf0c",
+        "13d106c3b696eb140eea2c5bf97a6e69beb6239d3711e26544de3c959994dc0f",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
