@@ -209,7 +209,8 @@ async def _waiting_asks(client: ChatPort, here: Collection[str]) -> dict[str, se
 
 
 def _own_waiting(uid: str) -> set[str]:
-    return {a[0] for a in asks.waiting(uid)}
+    """This session's own open asks: those to a human, and its questions to the 👑 (asks.waiting leaves them out)."""
+    return {a[0] for a in (*asks.waiting(uid), *asks.questions_open(uid))}
 
 
 def _may_wait(p: Post, nats: str, waits: Collection[str] | None, now_ms: int) -> bool:

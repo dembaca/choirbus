@@ -14,7 +14,7 @@ import test_foreign_unattested as unattested
 from test_copy_after_restart import ALIAS, BOTS, ME, MY_BOT, OWNER_ACCOUNT, SIBLING, SIBLINGS_BOT, STRANGER, copy, mm, restarted  # noqa: F401
 from test_natsbus import FakeMsg, _reply
 
-from choirbus import a2a, askstate, lease, stall, tasks
+from choirbus import a2a, asks, askstate, lease, stall, tasks
 from choirbus.mmjson import post_of
 from choirbus.natsbus import Message, encode, encode_claim
 
@@ -229,6 +229,17 @@ async def test_an_open_ask_stays_as_it_was(restarted: Any, rows: list[Row], reco
     assert _shown(after) == _shown(before) and len(before.found) == len(rows) - (ITS_ACK in rows)
     assert before.found[0]["what"] == ("question" if rows == [QUESTION] else "ask")
     assert before.found[0]["title"] == CARD[0]["title"]
+
+
+@pytest.mark.parametrize("row", [QUESTION, PLEASE], ids=["to the crown", "to a human"])
+@pytest.mark.parametrize("still", [True, False], ids=["open", "closed"])
+async def test_an_ask_of_this_session_goes_by_its_own_file(restarted: Any, row: Row, still: bool) -> None:  # noqa: F811
+    """A question it asked the crown before it took the crown itself is in the file as well (RT-6.25 step 3)."""
+    before, h = await _asked_before(restarted, (3, "me", *row[2:]))
+    if still:
+        asks.add(h.p.me, "n1:home:3", "me" if row is QUESTION else ME, question=ME if row is QUESTION else "", title="Which port?")
+    after = await _look(h)
+    assert _shown(after) == (_shown(before) if still else []) and len(before.found) == 1
 
 
 @pytest.mark.parametrize("row", [QUESTION, PLEASE], ids=["to the crown", "to a human"])
