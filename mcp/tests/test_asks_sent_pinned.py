@@ -66,7 +66,7 @@ def test_the_mark_is_kept_for_every_open_ask_not_for_the_newest_fifty(pin: list[
     pin[0] = trust.UNPINNED
     for i in range(asks.TITLES + 5):
         asks.add("bot1", f"later{i}", "alice", f"later{i}", title=f"later {i}", card={"decision": "go"})
-    assert "ask1" not in asks.titles("bot1") and _refused("reaction", YES)
+    assert "ask1" in asks.titles("bot1") and _refused("reaction", YES)
 
 
 def test_an_ask_sent_before_the_host_pinned_is_judged_by_the_pin_now(pin: list[trust.State]) -> None:
