@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,7 @@ COMPACTIONS_DUE = 2
 CTX_DUE = 60
 REQUEST_EVERY_SEC = 4 * 3600
 HANDOFF_CHARS = 600  # of the kept IDLE, as turnend._posts cuts a post
-_PENDING = "pending"
+_PENDING = f"pending:{uuid.uuid4().hex}"  # asked, the post on its way in this process
 
 
 async def _no_sink(_why: str) -> str:
@@ -41,6 +42,14 @@ async def _no_sink(_why: str) -> str:
 
 # Set by server.py: posts the ask to the person, returns its id ("" for none).
 sink: Callable[[str], Awaitable[str]] = _no_sink
+
+
+async def _no_mark(_ask: str) -> None:
+    pass
+
+
+# Set by server.py: marks an ask closed by a `/clear` with its ✅.
+closed: Callable[[str], Awaitable[None]] = _no_mark
 
 
 def path(uid: str) -> Path:
@@ -57,13 +66,26 @@ def _read(uid: str) -> dict[str, Any]:
     return got if isinstance(got, dict) else {}
 
 
-def _write(uid: str, state: dict[str, Any]) -> None:
+def _write(uid: str, state: dict[str, Any]) -> bool:
+    """Whether the state was kept: nothing is asked that cannot be noted as asked."""
     if not uid:
-        return
+        return False
     try:
         session_file.write_private(path(uid), json.dumps(state))
     except OSError as exc:
         log.info("context state not kept: %s", exc)
+        return False
+    return True
+
+
+def _asked(state: dict[str, Any]) -> str:
+    """The ask of this context ("" for none): a post an earlier process never noted is none."""
+    asked = str(state.get("asked") or "")
+    return "" if asked.startswith("pending") and asked != _PENDING else asked
+
+
+def _open_resets(uid: str) -> list[str]:
+    return [ask for ask in asks.open_asks(uid) if asks.is_reset(uid, ask)]
 
 
 def compacted(uid: str) -> None:
@@ -107,11 +129,12 @@ def step(uid: str, ctx: float | None, quiet: bool, now: float | None = None) -> 
     is posted, else ("", ""). Either is noted here, so it happens once per context."""
     now = time.time() if now is None else now
     state = _read(uid)
-    if quiet and state.get("ready") and not state.get("asked"):
-        _write(uid, state | {"asked": _PENDING})
-        return "ask", str(state.get("why", ""))
-    if why := due(uid, ctx, quiet, now):
-        _write(uid, state | {"prepared": True, "why": why, "last": now})
+    if quiet and state.get("ready") and not _asked(state):
+        if out := _open_resets(uid):  # posted, but the process ended before it noted it
+            _write(uid, state | {"asked": out[-1]})
+        elif _write(uid, state | {"asked": _PENDING}):
+            return "ask", str(state.get("why", ""))
+    elif (why := due(uid, ctx, quiet, now)) and _write(uid, state | {"prepared": True, "why": why, "last": now}):
         return "prepare", why
     return "", ""
 
@@ -121,31 +144,33 @@ async def request(uid: str, why: str) -> None:
     try:
         ask = await sink(why)
     except Exception as exc:  # noqa: BLE001 — the next turn end tries again
-        log.info("the ask for /clear was not posted: %s", exc)
-        ask = ""
+        log.info("the ask for /clear failed: %s", exc)
+        ask = (_open_resets(uid) or [""])[-1]  # it failed after the ask was out: not asked twice
     state = _read(uid)
     if state.get("asked") == _PENDING:
         _write(uid, state | {"asked": ask})
-    elif ask:
-        asks.resolve(uid, ask)  # a `/clear` came while it went out
+    elif ask and asks.resolve(uid, ask):  # a `/clear` came while it went out
+        try:
+            await closed(ask)
+        except Exception as exc:  # noqa: BLE001 — the ask is closed all the same
+            log.info("the ask for /clear is closed, not marked: %s", type(exc).__name__)
 
 
-def done(uid: str) -> str:
-    """The server saw the `/clear`: a new context. The open ask closes and its id is returned (""
-    for none); the time of the last request and the kept handoff stay."""
-    state = _read(uid)
-    ask = str(state.get("asked") or "")
-    _write(uid, {k: v for k, v in state.items() if k in ("last", "handoff")})
-    if ask and ask != _PENDING and asks.is_open(uid, ask):
-        asks.resolve(uid, ask)
-        return ask
-    return ""
+def done(uid: str) -> list[str]:
+    """The server saw the `/clear`: a new context. Every open ask for one closes, noted here or not,
+    and their ids are returned; the time of the last request and the kept handoff stay."""
+    _write(uid, {k: v for k, v in _read(uid).items() if k in ("last", "handoff")})
+    return [ask for ask in _open_resets(uid) if asks.resolve(uid, ask)]
 
 
 async def reaction(client: Any, uid: str, ask: str, person: str, emoji: str) -> None:
     """A reaction on the server's ask: a trusted human's 👎 closes it, not again in this context
     (the state stays as asked). Every other answer changes nothing, and none reaches the model."""
-    if asks.answer_of(emoji) != "no" or person not in await client.trusted_humans():
-        return
-    if asks.resolve(uid, ask):
+    try:
+        if asks.answer_of(emoji) != "no" or person not in await client.trusted_humans():
+            return
+        # the ✅ first: one that fails leaves the ask open, for the next 👎 or the `/clear`
         await client.add_reaction(ask, a2a.done_reaction())
+        asks.resolve(uid, ask)
+    except Exception as exc:  # noqa: BLE001 — never ends the reader that brought the reaction
+        log.info("answer to the ask for /clear not taken: %s", type(exc).__name__)

@@ -5,7 +5,6 @@ no answer to that ask approves anything."""
 from __future__ import annotations
 
 import asyncio
-import json
 import time
 from types import SimpleNamespace
 from typing import Any
@@ -13,7 +12,8 @@ from typing import Any
 import pytest
 from test_ask_queue import BOT, HUMAN, WORK, _ask, bus  # noqa: F401
 
-from choirbus import a2a, asks, background, contextreset, foreigngate, hookapi, nats_port, server, slim, tasks, usage
+from choirbus import (a2a, asks, background, compose, contextreset, foreigngate, gate, homeaccess, hookapi, lease, nats_port,
+                      ownpost, server, session_file, slim, tasks, usage, websocket_inbox)
 from choirbus.mmjson import post_of
 from choirbus.websocket_inbox import ClassifiedEvent
 
@@ -144,7 +144,7 @@ async def test_a_reply_approves_nothing_and_answers_no_other_ask(bus, said):
     assert "unsigned" not in item and "signature_waived" not in item
     assert asks._read_answered(BOT) == set()
     assert [a[0] for a in asks.waiting(BOT)] == [first["ask"]]
-    assert server._may_approve(BOT, ask, "trusted_human", {}) is False
+    assert server._may_approve(BOT, ask, gate.TRUSTED, {}) is False
     assert not asks.approval_open(BOT, ask, thread=True)
     assert ask not in asks.held_asks(BOT)
 
@@ -154,14 +154,163 @@ async def test_no_reaction_reaches_the_model_and_only_a_trusted_no_closes(bus, v
     """RT-6.68: 👍, the console's answer too, changes nothing; only a trusted human's 👎 closes."""
     first = await _ask(need="Merge #61?")
     ask = await _reset_ask()
-    gate = foreigngate.Gate(SimpleNamespace(_bot_user_id=BOT, client=bus))
+    reader = _gate(bus)
     for person, emoji in ((HUMAN, "+1"), (HUMAN, "white_check_mark"), (STRANGER, "-1")):
-        assert await gate.for_model(ask, person, emoji) is False
+        assert await reader.for_model(ask, person, emoji) is False
         assert asks.is_open(BOT, ask)
     assert asks._read_answered(BOT) == set() and asks.is_open(BOT, first["ask"])
-    assert await gate.for_model(ask, HUMAN, "-1") is False
+    assert await reader.for_model(ask, HUMAN, "-1") is False
     assert not asks.is_open(BOT, ask) and (ask, a2a.done_reaction()) in bus.reacted
     assert asks.is_open(BOT, first["ask"])
+
+
+def _gate(bus) -> foreigngate.Gate:
+    return foreigngate.Gate(SimpleNamespace(_bot_user_id=BOT, client=bus))
+
+
+@pytest.mark.parametrize("fails", ["add_reaction", "trusted_humans"])
+async def test_a_failing_no_never_ends_the_reader_and_leaves_the_ask_open(bus, monkeypatch, fails):
+    """RT-6.68 step 4: a later 👎 or the /clear still closes it with its ✅."""
+    ask = await _reset_ask()
+
+    async def down(*_a):
+        raise RuntimeError("down")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(bus, fails, down)
+        assert await _gate(bus).for_model(ask, HUMAN, "-1") is False
+    assert asks.is_open(BOT, ask)
+    await _gate(bus).for_model(ask, HUMAN, "-1")
+    assert not asks.is_open(BOT, ask) and (ask, a2a.done_reaction()) in bus.reacted
+
+
+async def test_a_reaction_on_it_is_no_news_and_no_withdrawal(bus, monkeypatch):
+    """RT-6.68 step 4: neither the Stop hook's count of new reactions nor a taken-back answer sees it."""
+    first = await _ask(need="Merge #61?")
+    ask = await _reset_ask()
+
+    async def uid(_client):
+        return BOT
+
+    async def reactions(pid):
+        return [SimpleNamespace(user_id=HUMAN, emoji_name="+1", create_at=5)] if pid == ask else []
+
+    monkeypatch.setattr(hookapi, "_uid", uid)
+    monkeypatch.setattr(bus, "reactions", reactions)
+    assert (await hookapi.ask_reactions(bus, {}, {}))[1] == {"fresh": 0}
+    inbox = SimpleNamespace(_bot_user_id=BOT)
+    assert websocket_inbox.WebSocketInbox._own_open_ask(inbox, first["ask"]) is True
+    assert websocket_inbox.WebSocketInbox._own_open_ask(inbox, ask) is False
+
+
+async def test_the_servers_ask_counts_as_no_ask_of_the_agent(bus, monkeypatch):
+    """RT-6.68 step 3: not in the status line's count, nor in the line after a home came back."""
+    first = await _ask(need="Merge #61?")
+    await _reset_ask()
+    assert homeaccess.open_titles(BOT) == ["Merge #61?"] and first
+    monkeypatch.setattr(server.identity, "nats_name", lambda _client: BOT)
+    bus.work_channel_name = "proj"
+    monkeypatch.setattr(server, "_status_conn", lambda _client: ("online", None))
+    monkeypatch.setattr(server.lease, "nats_agents_here", lambda _home: 1)
+    assert (await server._status_fields())["asks"] == 1
+
+
+async def test_it_undoes_no_idle_of_the_agent(bus, monkeypatch):
+    """RT-6.68 step 3: the server's post is not the agent's own, so the sign-off stands."""
+
+    class _Port:
+        def __getattr__(self, name):
+            return getattr(bus, name)
+
+        async def post(self, message, *, channel_id=None, root_id=None, props=None, file_ids=()):
+            return await bus.post(message, channel_id=channel_id, root_id=root_id, props=props)
+
+    me = await server.identity.self_me(bus)
+
+    async def self_me(_client):
+        return me
+
+    monkeypatch.setattr(server.identity, "self_me", self_me)
+    monkeypatch.setattr(compose.identity, "key_now", lambda _port: BOT)
+    client = compose.Remembered(_Port())
+    monkeypatch.setattr(server, "_get_client", lambda: client)
+    await client.post("IDLE · done: x")
+    before = ownpost.read(BOT)
+    assert ownpost.signed_off(before["MSG"], before)
+    await _reset_ask()
+    assert ownpost.read(BOT) == before
+
+
+# --- a restart, a failing post, a state folder that cannot be written ----------------------
+
+def _restart(monkeypatch) -> None:
+    monkeypatch.setattr(contextreset, "_PENDING", "pending:the next process")
+
+
+def test_a_restart_before_the_post_asks_again(monkeypatch):
+    _until_asking()
+    assert contextreset.step(BOT, None, True) == ("", "")
+    _restart(monkeypatch)
+    assert contextreset.step(BOT, None, True)[0] == "ask"
+
+
+@pytest.mark.parametrize("turn_end_first", [True, False])
+async def test_a_restart_after_the_post_asks_once_and_the_clear_closes_it(bus, monkeypatch, turn_end_first):
+    _until_asking()
+    ask = await server._post_reset_ask("why")  # out, and the process ended before it noted it
+    _restart(monkeypatch)
+    if turn_end_first:
+        assert contextreset.step(BOT, None, True) == ("", "")
+    assert contextreset.done(BOT) == [ask]
+    assert asks.open_asks(BOT) == []
+
+
+async def test_a_post_that_fails_after_the_ask_is_out_asks_no_second_time(bus, monkeypatch):
+    _until_asking()
+    real = contextreset.sink
+
+    async def fails(why):
+        await real(why)
+        raise RuntimeError("the link")
+
+    monkeypatch.setattr(contextreset, "sink", fails)
+    await contextreset.request(BOT, "why")
+    assert contextreset.step(BOT, None, True) == ("", "")
+    assert len(bus.posted) == 1
+
+
+def _unwritable(monkeypatch) -> None:
+    def refused(*_a, **_kw):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(session_file, "write_private", refused)
+
+
+def test_nothing_is_asked_while_the_state_cannot_be_written(monkeypatch):
+    """RT-6.68: else the Stop hook would hold the agent at every stop."""
+    with monkeypatch.context() as patch:
+        _unwritable(patch)
+        assert contextreset.step(BOT, 70, True) == ("", "")
+    assert contextreset.step(BOT, 70, True)[0] == "prepare"
+    contextreset.posted(BOT, "i", "IDLE · x", 1)
+    _unwritable(monkeypatch)
+    assert contextreset.step(BOT, None, True) == ("", "")
+
+
+async def test_a_queued_ask_is_not_spent_by_another_ask_going_out_meanwhile(bus, monkeypatch):
+    """RT-6.11 step 2 with RT-6.68: the queued entry's post fails while the server's ask is added."""
+    first = await _ask(need="Merge #61?")
+    await _ask(need="Archive #60?")
+    real = bus.post
+
+    async def refused(*_a, **_kw):
+        asks.add(BOT, "o" * 26, "dembaca", title="another")
+        raise RuntimeError("refused")
+
+    monkeypatch.setattr(bus, "post", refused)
+    await server.resolve_ask(first["ask"])
+    assert [e["need"] for e in asks.queued(BOT)] == ["Archive #60?"]
+    monkeypatch.setattr(bus, "post", real)
 
 
 async def test_the_card_of_the_answer_says_it_approves_nothing(bus):
@@ -221,25 +370,50 @@ async def test_only_claude_codes_compactions_count_and_only_it_is_asked(bus, mon
     for _ in range(2):
         await hookapi.handoff(bus, {"runtime": "claude-code"}, {})
     assert contextreset.due(BOT, None, True) != ""
-    monkeypatch.setattr(server, "_client_kind", "codex")
     background.record((0, 0))
-    assert json.loads(json.dumps((await hookapi.context_reset(bus, {}, {}))[1])) == {"action": "none"}
+
+    async def action(kind: str) -> str:
+        monkeypatch.setattr(server, "_client_kind", kind)
+        return (await hookapi.context_reset(bus, {}, {}))[1]["action"]
+
+    assert await action(server.CLAUDE_CODE) == "none"  # not announced
+    ownpost.record(BOT, WORK, post_of({"id": "h" * 26, "user_id": BOT, "channel_id": WORK,
+                                       "message": "HELLO · agent-worker", "create_at": 1}))
+    assert await action("codex") == "none"
+    lease.set_left(True)
+    try:
+        assert await action(server.CLAUDE_CODE) == "none"  # it left
+    finally:
+        lease.set_left(False)
+    assert await action(server.CLAUDE_CODE) == "prepare"
     background.clear()
 
 
 
-async def test_a_clear_while_the_ask_goes_out_closes_it(bus, monkeypatch):
+@pytest.mark.parametrize("recorded", [True, False])
+async def test_a_clear_while_the_ask_goes_out_closes_it_with_its_mark(bus, monkeypatch, recorded):
+    """RT-6.68 step 5: before the ask is recorded as open, the server's `done` cannot see it."""
     _until_asking()
-    real = contextreset.sink
+    real_sink, real_post = contextreset.sink, bus.post
 
     async def cleared(why):
-        ask = await real(why)
-        contextreset.done(BOT)
+        ask = await real_sink(why)
+        for pid in contextreset.done(BOT):
+            await bus.add_reaction(pid, a2a.done_reaction())
         return ask
 
-    monkeypatch.setattr(contextreset, "sink", cleared)
+    async def post(*args, **kwargs):
+        got = await real_post(*args, **kwargs)
+        contextreset.done(BOT)
+        return got
+
+    if recorded:
+        monkeypatch.setattr(contextreset, "sink", cleared)
+    else:
+        monkeypatch.setattr(bus, "post", post)
     await contextreset.request(BOT, "why")
     assert bus.posted and asks.open_asks(BOT) == []
+    assert [e for _, e in bus.reacted] == [a2a.done_reaction()]
 
 
 @pytest.mark.parametrize(("came", "cleared"), [("clear", 1), ("resume", 0)])

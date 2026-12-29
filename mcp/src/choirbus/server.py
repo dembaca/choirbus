@@ -2095,7 +2095,7 @@ async def _status_fields() -> dict[str, Any]:
             "home": f"~{client.work_channel_name}" if client.work_channel_name else None,
             "crown": online and lease.crown_held(name),
             "agents": lease.nats_agents_here(client.work_channel_name) if online else 0,
-            "asks": len(asks.open_asks(name)) if name else 0}
+            "asks": len(asks.agent_asks(name)) if name else 0}
 
 
 def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
@@ -3892,7 +3892,7 @@ async def _post_queued(client: ChatPort, me: Any, key: str,
         e = queue[0] if queue else None
         if e is None or (e := asks.claim(me.id, e.get("id", ""))) is None:
             return None
-        before = set(asks.open_asks(me.id))
+        sent: list[str] = []  # this entry's own ask once out: others are asked meanwhile
         try:
             route = await _ask_route(client, me, e["kind"], bool(e.get("only_human")))
             coord = route.pop("to", "")
@@ -3912,15 +3912,14 @@ async def _post_queued(client: ChatPort, me: Any, key: str,
                 blocking=e["blocking"], answers=answers,
                 root_id=e.get("link", ""),
                 human=e["who"] if coord else "", kind=str(e.get("kind") or ""),
-                typed=_typed_of(e), approval=e.get("approval", ""))
+                typed=_typed_of(e), approval=e.get("approval", ""), on_sent=sent.append)
         except Exception as exc:
-            posted = set(asks.open_asks(me.id)) - before
-            if not posted:
+            if not sent:
                 asks.unclaim(me.id, e)  # nothing went out: it waits for the next try
                 raise
             # The ask is out, a later step failed (its link): spent, not posted twice.
-            log.info("queued ask %s: posted as %s, then: %s", e.get("id"), sorted(posted), exc)
-            out = {"ask": sorted(posted)[0]}
+            log.info("queued ask %s: posted as %s, then: %s", e.get("id"), sent[0], exc)
+            out = {"ask": sent[0]}
             target, head = e["who"], _headline(e["need"])[0]
     left = len(asks.queued(me.id, key))
     try:
@@ -3944,7 +3943,8 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
                     blocking: bool, answers: list[str], root_id: str,
                     human: str = "", forwarded: bool = False, kind: str = "",
                     typed: askclass.Typed | None = None, approval: str = "",
-                    request: str = "") -> dict[str, Any]:
+                    request: str = "",
+                    on_sent: Callable[[str], None] = lambda _id: None) -> dict[str, Any]:
     """Post and record an ask to `to` (RT-6.11 step 1); with human, a
     question to the 👑 `to` that falls back to that human (RT-6.25 step 3).
     approval: its approval class (approvalclass.classify), "" for Host (RT-6.11 step 12).
@@ -3993,6 +3993,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
     # a later post in a shared thread; too late after 24 h (RT-6.11).
     pinned = trust.pinned()  # as the ask goes out (#1397)
     post = await client.post(text, props=shown)
+    on_sent(post.id)
     asks.add(me.id, post.id, to, post.id, title=head, question=human, blocking=blocking,
              answers=answers or None, kind=kind, at=post.create_at / 1000 if post.create_at else 0,
              # RT-6.43 step 5: the card as posted, for the record on NATS (the console server
@@ -4068,14 +4069,19 @@ async def _post_reset_ask(why: str) -> str:
     return str(out["ask"])
 
 
+async def _mark_reset_done(ask: str) -> None:
+    await _get_client().add_reaction(ask, a2a.done_reaction())
+
+
 contextreset.sink = _post_reset_ask
+contextreset.closed = _mark_reset_done
 
 
 async def _context_cleared(client: ChatPort) -> None:
     """RT-6.68: a `/clear` was seen: the ask for it closes and the count starts anew."""
     try:
         usage.forget_ctx()
-        if ask := contextreset.done(await identity.self_key(client)):
+        for ask in contextreset.done(await identity.self_key(client)):
             _in_background(client.add_reaction(ask, a2a.done_reaction()))
     except Exception as exc:  # noqa: BLE001 — the hand-over goes on
         log.info("context reset not noted: %s", type(exc).__name__)
