@@ -6974,7 +6974,8 @@ and "the console wins silently" (a person who set a value would not learn that i
 n1:ai-agent-bus-dev:13018), point 4 amended the same day (n1:ai-agent-bus-dev:13243) and on
 2026-12-23 (#1383, the end of this decision); built 0.115.0
 ([#745](https://github.com/dembaca/choirbus/issues/745)) but for point 4's check on a pinned host. An interim step on the way to
-ADR-025, which it does not change.
+ADR-025, which it does not change. Since 0.134.0 the console no longer sets the ask mode
+([#1867](https://github.com/dembaca/choirbus/issues/1867)); the login service's route and `authd dir agents` still do.
 
 **Context:**
 
