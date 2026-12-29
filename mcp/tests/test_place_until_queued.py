@@ -12,14 +12,17 @@ from typing import Any
 
 import pytest
 from fakes import WORK
+from test_backlog_tried_again import _post
+from test_console_answer import ASK_ID, SEQ
 from test_copy_after_restart import SIBLINGS_BOT, Host, asked, copy, mm, restarted, start  # noqa: F401 — the fixtures
 from test_foreign_unattested import SIBLING, _settled
 from test_leave_rejoin_live import HOME
 from test_missing_post_handed import _brings, _held, _ids, _key, _marked, _next, _opened
+from test_nats_port import ME
 from test_natsbus import FakeMsg, _reply, until
 from test_two_people_marks import _hu, _post_body, _wired
 
-from choirbus import (backlog, foreignentry, foreigngate, foreignjudge, foreignopenask, foreignrequests, foreignsweep,
+from choirbus import (asks, backlog, comeback, foreignentry, foreigngate, foreignjudge, foreignopenask, foreignrequests, foreignsweep,
                       watermark)
 from choirbus.natsbus import Message, encode
 from choirbus.websocket_inbox import WebSocketInbox
@@ -124,7 +127,13 @@ async def test_a_persons_post(
             got = await w.inbox.take(timeout_sec=1)
             assert [e.post.id[:2] for e in got] == ["30", "31"][step in BEFORE:]
             await w.inbox.ack(got)
-            ends = step in BEFORE  # not judged: it is for the next process
+            if step in BEFORE:  # not judged
+                assert backlog.load_marks(path).seq == {"home": 29}
+                await w.inbox._foreign._judge_unkept()
+                got = w.inbox.unhanded()
+                assert [(e.post.id[:2], e.replayed) for e in got] == ([("30", True)] if how == "an error" else [])
+                await w.inbox.ack(await w.inbox.take(timeout_sec=0.01) if got else [])
+                ends = not got  # after a cancel it is for the next process
             assert backlog.load_marks(path).seq == {"home": 29 if ends else 31}
     finally:
         await w.inbox.close()
@@ -144,7 +153,7 @@ async def test_what_the_gate_brings_back_itself_does_not_wait_in_the_queue_besid
             agent=h.p.me, at=int(time.time()))
     elif kept:
         inbox._foreign.fly(foreignentry.key(h.p.me, event.post.id), event)
-    inbox._broken_off(event, judged=True)
+    inbox._broken_off(event, "O", judged=True, error=True)
     assert [e.post.id for e in h.events()] == ([] if kept else _ids(HOME, 9))
 
 
@@ -155,7 +164,7 @@ async def test_an_edit_not_judged_does_not_bring_its_post_again(restarted: Any, 
     await _says(h, 1, 9)
     (event,) = await h.p.inbox.take(timeout_sec=0.01)
     event.edited = edited
-    h.p.inbox._broken_off(event, judged=False)
+    h.p.inbox._broken_off(event, "O", judged=False, error=True)
     assert (event.post.id in h.p.inbox._seen_ids) == edited
 
 
@@ -244,3 +253,26 @@ async def test_one_that_could_not_be_announced_waits_in_the_queue_once(restarted
     h.p.inbox.on_queue = fails
     await _says(h, 1, 9)
     assert [e.post.id for e in h.events()] == _ids(HOME, 9) and not h.p.inbox._reader.done()
+
+
+@pytest.mark.parametrize("asks_file", ["read", "not read", "no ask"])
+async def test_a_reply_judged_again_after_an_error_approves_nothing(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, asks_file: str) -> None:
+    """Its person may have said more meanwhile. Under no open ask it comes as any post does."""
+    w, bus, _b = _wired(monkeypatch, tmp_path / "m.json")
+    if asks_file == "no ask":
+        asks.resolve(ME, ASK_ID)
+    try:
+        await w.inbox.ensure_connected()
+        _breaks_once(monkeypatch, w.inbox._foreign, "judge")
+        await bus._on_person_deliver("home", "bus.hu.home.dembaca", _hu(bus, 80, 1), _post(SEQ, "y"))
+        await _settled()
+        assert w.inbox.unhanded() == []
+        if asks_file == "not read":
+            monkeypatch.setattr(asks, "readable", lambda uid: False)
+        w.inbox._foreign.judge_anew(*w.inbox._foreign._unkept.popitem()[1])
+        await w.inbox._foreign._judge_unkept()
+        (event,) = w.inbox.unhanded()
+        assert event.replayed and event.stale == ("" if asks_file == "no ask" else comeback.UNSURE)
+    finally:
+        await w.inbox.close()

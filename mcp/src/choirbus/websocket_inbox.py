@@ -850,21 +850,25 @@ class WebSocketInbox:
                 await self._receipt(event, event.kind, channel_type)
             self._foreign.queued(event)  # RT-6.63 step 7: a post handed on counts once it is in the queue
             self._queue_now(event)
-        except BaseException:
-            self._broken_off(event, judged)
+        except BaseException as exc:
+            self._broken_off(event, channel_type, judged, error=isinstance(exc, Exception))
             raise
         finally:
             self._foreign.done(event)
             backlog.let_go(event.mark)
 
-    def _broken_off(self, event: ClassifiedEvent, judged: bool) -> None:
-        """An error or a cancel ended the event's way to the queue: one the gate has judged waits there all the same, so
-        it keeps its place until the agent has it; one it has not is read again by the next connection or process. Not
-        one the gate's entry brings back."""
+    def _broken_off(self, event: ClassifiedEvent, channel_type: str | None, judged: bool, *, error: bool) -> None:
+        """An `error` or a cancel ended the event's way to the queue: one the gate has judged waits there all the same, so
+        it keeps its place until the agent has it; one it has not is read again by the next connection or process, but one
+        whose place no connection brings again (`mark`) is judged again here after an error. Not one the gate's entry
+        brings back."""
         if self._foreign.keeps(event):
             return
         if judged:
             self._queue_now(event)
+            return
+        if error and event.mark is not None:
+            self._foreign.judge_anew(event, channel_type)
             return
         backlog.queued(event.mark)
         if not event.edited:
