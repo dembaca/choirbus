@@ -68,7 +68,8 @@ which come from the directory's membership, not from a bot's.
 Suggested prefixes in threads: `HELLO` (session announcement), `TASK` (a
 top-level post whose thread is the task), `ACK`, `PROGRESS`, `BLOCKED`,
 `RESULT` (or `PR #n`), `IDLE` (turn ended, unreachable until resumed), `BYE`
-(sign-off), `HANDOVER` / `DELEGATE` (coordinator), `DONE` / `CANCEL`. As the
+(sign-off), `HANDOVER` / `DELEGATE` (coordinator), `DONE` / `CANCEL`, and
+`ANSWER` (an agent's answer to a person; the server sets it). As the
 first word of a post they are machine-readable: the MCP server keeps each
 task's state from them and writes `props.a2a` (an A2A TaskState and an intent)
 on its own posts (`post_message` and `reply_in_thread` take the word as

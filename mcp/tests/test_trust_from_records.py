@@ -777,7 +777,7 @@ def test_the_attestation_history_window_and_its_bounds() -> None:
 
     from choirbus import natsbus
 
-    bus = SimpleNamespace(_attest={})
+    bus = SimpleNamespace(name="", _own_attested=False, _attest={})
     keep = natsbus.NatsBus._keep_attestation
     cover = natsbus.NatsBus.attestation_covering
     att = Attestation("u1", "alice", ALICE, False, 2_000.0)
@@ -844,7 +844,7 @@ def test_an_older_record_never_stands_in_for_a_newer_one_that_did_not_reach_the_
 
     from choirbus import natsbus
 
-    bus = SimpleNamespace(_attest={})
+    bus = SimpleNamespace(name="", _own_attested=False, _attest={})
     older = Attestation("u1", "alice", ALICE, False, 2_000.0)
     newer = Attestation("u1", "alice", ALICE + (("u7", "dave"),), False, 1_150.0)
     natsbus.NatsBus._keep_attestation(bus, NAME_A, 1, 1_000.0, older)  # type: ignore[arg-type]

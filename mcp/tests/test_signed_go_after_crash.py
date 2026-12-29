@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 from test_approvals import _effect, _facts
 from test_console_answer import ASK_ID, SEQ, World
+from test_natsbus import attested
 from test_pinning import NOW, ORIGIN, OWN, OWN_PHONE, RP
 from test_pinning import OWNER as SIGNER
 from test_signed_approval_answer import OWNER, _approval, _world
@@ -451,7 +452,7 @@ def _process(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, first: bool) -> tu
     w, bus, b = _wired(monkeypatch, tmp_path / "m.json", None if first else {"home": [SEQ]}, ask=False)
     w.port._nonces = NonceStore(keystore.HostFile(tmp_path / "login"))
     if not first:
-        bus.attestation_known = lambda agent: True
+        attested(bus)
         bus._presence_read = True
         b.cuts_id = "a" * 32
         b.cut = (b.cuts_id, frozenset())

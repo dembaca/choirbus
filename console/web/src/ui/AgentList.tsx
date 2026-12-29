@@ -1,17 +1,20 @@
 import type { AgentCard, AgentStatsRow, Ask, Group, GroupBy, GroupsAnswer, Scope } from "../api/types"
 import { AddAgentButton } from "./AddAgent"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useContext, useEffect, useMemo, useRef, useState } from "react"
 import { ChevronDown, ChevronRight } from "lucide-react"
 import { since } from "../clock"
 import { termHolds } from "./agentSearch"
 import { DEFAULT_PREFS, isFolded, type Prefs } from "../prefs"
 import {
-  NO_LAST_POST, agentName, harnessAndModel, harnessLabel, readableName, rowTokensToday,
+  NO_LAST_POST, agentName, harnessAndModel, harnessLabel, isOpen, readableName, rowTokensToday,
   stateClass, stateText, todayText, tokenCount, tokensToday,
   type ShownName,
 } from "./agents"
 import { CrownIcon, GuestIcon, SearchIcon } from "./icons"
-import { stopped, useReading } from "./BusReading"
+import { LiveContext, stopped, useReading } from "./BusReading"
+import { Led } from "./Led"
+import { PostCount, agentPosts, homePosts, type Posts } from "./PostCount"
+import { agentLight, homeLights, type Light, type Lit } from "../live"
 import "./AgentList.css"
 
 /** An empty value in the list: a dash, quieter than "n/a" in a dense table. */
@@ -191,7 +194,7 @@ function Empty({ searching, scope }: { searching: boolean; scope: Scope }) {
  * drawer. Read-only (ADR-015 stage 1). */
 export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_PREFS,
                             onPrefs, query, onQuery, selected = null, panelFolded = false,
-                            onOpenAgent, onVisible, onAddAgent }: {
+                            lit, onOpenAgent, onVisible, onAddAgent }: {
   /** The groups of `GET /v1/groups`; null until the first answer. */
   answer: GroupsAnswer | null
   cards: AgentCard[]
@@ -207,6 +210,8 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
   onQuery: (query: string) => void
   /** The agent whose drawer is open. */
   selected?: string | null
+  /** The agents that are lit (#1644). */
+  lit?: Lit
   /** The "At a glance" panel is folded: each row gains a fourth column. */
   panelFolded?: boolean
   onOpenAgent: (card: AgentCard) => void
@@ -214,6 +219,8 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
   onVisible?: (names: string[]) => void
 }) {
   const byName = useMemo(() => new Map(cards.map((c) => [c.name, c])), [cards])
+  const homes = useMemo(() => homeLights(cards, lit), [cards, lit])
+  const posts = useMemo(() => homePosts(cards), [cards])
   const searching = query.trim() !== ""
   const reading = useReading()
   const [quietOpen, setQuietOpen] = useState(false)
@@ -223,7 +230,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
   const hold = useMemo(() => orderHold(setHeld, () => lastRank.current), [])
   useEffect(() => hold.stop, [hold])
   const waiting = useMemo(
-    () => new Set(asks.filter((a) => a.forMe === true && a.end !== "answered").map((a) => a.by)), [asks])
+    () => new Set(asks.filter((a) => a.forMe === true && isOpen(a)).map((a) => a.by)), [asks])
 
   let shown: Shown[] = []
   let quiet: Shown[] = []
@@ -292,7 +299,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
       <section className="agents" aria-label="Agents"
         onPointerEnter={hold.onPointerEnter} onPointerMove={hold.onPointerMove} onPointerLeave={hold.onPointerLeave}>
         {shown.map((s) => (
-          <GroupBlock key={s.group.key} item={s} by={prefs.by} stats={stats} waiting={waiting}
+          <GroupBlock key={s.group.key} item={s} by={prefs.by} stats={stats} waiting={waiting} lit={lit} homes={homes} posts={posts}
             selected={selected} panelFolded={panelFolded}
             onFold={(f) => fold(s.group, f)} onOpenAgent={onOpenAgent} />
         ))}
@@ -305,7 +312,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
           </button>
         )}
         {quietOpen && quiet.map((s) => (
-          <GroupBlock key={s.group.key} item={s} by={prefs.by} stats={stats} waiting={waiting}
+          <GroupBlock key={s.group.key} item={s} by={prefs.by} stats={stats} waiting={waiting} lit={lit} homes={homes} posts={posts}
             selected={selected} panelFolded={panelFolded}
             onFold={(f) => fold(s.group, f)} onOpenAgent={onOpenAgent} />
         ))}
@@ -339,11 +346,32 @@ function OlderNote({ than }: { than?: string }) {
   return than ? <span className="chip">older than {than}</span> : null
 }
 
-function GroupBlock({ item, by, stats, waiting, selected, panelFolded, onFold, onOpenAgent }: {
+/** A home's light in its group's header, whatever the search holds; no other grouping has one. */
+function HomeLed({ by, home, homes }: { by: GroupBy; home: string; homes: ReadonlyMap<string, Light> }) {
+  return by === "home" ? <Led light={homes.get(home) ?? "none"} /> : null
+}
+
+/** The title of a group's tokens of today: what they sum, over how many agents. */
+function tokenTitleOf(g: Shown["group"], day: ReturnType<typeof tokensToday>, covered: number): string {
+  if (day === null) return "No agent you may see numbers of (own or trusted) states tokens today"
+  return g.tokensEq !== null
+    ? `${day.title}, of the agents you may see numbers of (own or trusted): ${covered} of the ${g.tokensSeen} agents you may see numbers of state the split`
+    : `${day.title}; summed over the agents you may see numbers of (own or trusted): ${covered} of the ${g.tokensSeen} state tokens`
+}
+
+/** An agent waits for the operator: an ask of it waits, or its card says so. */
+function waitsOn(card: AgentCard, waiting: ReadonlySet<string>): boolean {
+  return waiting.has(card.name) || (card.asksForOperator ?? 0) > 0
+}
+
+function GroupBlock({ item, by, stats, waiting, lit, homes, posts, selected, panelFolded, onFold, onOpenAgent }: {
   item: Shown
   by: GroupBy
   stats: ReadonlyMap<string, AgentStatsRow> | null
   waiting: ReadonlySet<string>
+  lit: Lit | undefined
+  homes: ReadonlyMap<string, Light>
+  posts: ReadonlyMap<string, Posts>
   selected: string | null
   panelFolded: boolean
   onFold: (folded: boolean) => void
@@ -352,11 +380,7 @@ function GroupBlock({ item, by, stats, waiting, selected, panelFolded, onFold, o
   const { group: g, cards, guests, folded } = item
   const day = tokensToday(g.tokensEq, g.tokens, g.tokensEqRaw)
   const covered = g.tokensEq !== null ? g.tokensEqAgents : g.tokensAgents
-  const tokenTitle = day === null
-    ? "No agent you may see numbers of (own or trusted) states tokens today"
-    : g.tokensEq !== null
-      ? `${day.title}, of the agents you may see numbers of (own or trusted): ${covered} of the ${g.tokensSeen} agents you may see numbers of state the split`
-      : `${day.title}; summed over the agents you may see numbers of (own or trusted): ${covered} of the ${g.tokensSeen} state tokens`
+  const tokenTitle = tokenTitleOf(g, day, covered)
   return (
     <div className="group">
       {by !== "none" ? (
@@ -365,12 +389,14 @@ function GroupBlock({ item, by, stats, waiting, selected, panelFolded, onFold, o
           <span className="group__chev" aria-hidden="true">
             {folded ? <ChevronRight size={14} /> : <ChevronDown size={14} />}
           </span>
+          <HomeLed by={by} home={g.key} homes={homes} />
           <span className="group__name mono" title={g.label}>{g.label}</span>
           <OlderNote than={g.olderThan} />
           <StateBar states={g.states} total={g.total} />
           <span className="group__facts muted">{g.reachable} of {g.total} reachable</span>
           {g.working > 0 && <span className="group__facts muted">{g.working} working</span>}
           {g.asksForYou > 0 && <span className="chip chip--for-me">{g.asksForYou} for you</span>}
+          <span className="group__posts">{by === "home" && <PostCount of={posts.get(g.key)} />}</span>
           <span className="group__tokens muted" title={tokenTitle}>
             {day === null ? EMPTY : `${todayText(day)} tokens today`}
             {day !== null && covered < g.total && (
@@ -382,13 +408,13 @@ function GroupBlock({ item, by, stats, waiting, selected, panelFolded, onFold, o
       {(!folded || by === "none") && (
         <ul className="rows">
           {cards.map((card) => (
-            <AgentRow key={card.name} card={card} by={by} stats={stats}
-              waits={waiting.has(card.name) || (card.asksForOperator ?? 0) > 0}
+            <AgentRow key={card.name} card={card} by={by} stats={stats} light={agentLight(card, lit)}
+              waits={waitsOn(card, waiting)}
               panelFolded={panelFolded} selected={card.name === selected} onOpen={onOpenAgent} />
           ))}
           {guests.map((card) => (
-            <AgentRow key={`guest:${card.name}`} card={card} by={by} stats={stats} guestOf={g.label}
-              waits={waiting.has(card.name) || (card.asksForOperator ?? 0) > 0}
+            <AgentRow key={`guest:${card.name}`} card={card} by={by} stats={stats} guestOf={g.label} light={agentLight(card, lit)}
+              waits={waitsOn(card, waiting)}
               panelFolded={panelFolded} selected={card.name === selected} onOpen={onOpenAgent} />
           ))}
         </ul>
@@ -404,13 +430,41 @@ function RowMark({ card, guest }: { card: AgentCard; guest: boolean }) {
   return card.crown ? <span className="crown"><CrownIcon label="coordinator" /></span> : null
 }
 
-/** One agent: three columns of three lines (a fourth with the panel folded).
+/** The statistics state the posts or the tool calls of the last 24 hours. */
+function statsStated(row: AgentStatsRow | null): row is AgentStatsRow {
+  return row !== null && (row.posts24h !== null || row.tools24h !== null)
+}
+
+/** The statistics' tool calls, and their posts where the presence states none. */
+function StatsLine({ posts, row }: { posts: Posts | null; row: AgentStatsRow }) {
+  return (
+    <span title={`${posts ? "" : "posts and "}tool calls of the last 24 hours`}>
+      {posts ? "" : `${row.posts24h ?? "n/a"} posts · `}{row.tools24h ?? "n/a"} tool calls</span>
+  )
+}
+
+/** The last column: the posts, and with the panel folded the tool calls and the human. The posts of the
+ * statistics stand in where the presence states none (an older MCP server). */
+function TodayCell({ card, row, wide, owner }: { card: AgentCard; row: AgentStatsRow | null; wide: boolean; owner: boolean }) {
+  // without the bus the presence's number is hidden (PostCount): then the statistics' one stands
+  const posts = useContext(LiveContext) ? agentPosts(card) : null
+  return (
+    <div className="agents__today small muted">
+      <PostCount of={posts} />
+      {wide && statsStated(row) && <StatsLine posts={posts} row={row} />}
+      {wide && owner && card.for && <span title="the responsible human">{card.for}</span>}
+    </div>
+  )
+}
+
+/** One agent: four columns of up to three lines (more in the last with the panel folded).
  * What the list is grouped by is not repeated in the row. A field the API does
  * not carry is left out, never invented. */
-function AgentRow({ card, by, stats, waits, panelFolded, selected, onOpen, guestOf }: {
+function AgentRow({ card, by, stats, light, waits, panelFolded, selected, onOpen, guestOf }: {
   card: AgentCard
   by: GroupBy
   stats: ReadonlyMap<string, AgentStatsRow> | null
+  light: Light
   waits: boolean
   panelFolded: boolean
   selected: boolean
@@ -430,6 +484,7 @@ function AgentRow({ card, by, stats, waits, panelFolded, selected, onOpen, guest
       data-agent={card.name} onClick={() => onOpen(card)}>
       <div className="agents__who">
         <span className="agents__name">
+          <Led light={light} />
           <button type="button" className="linkish mono agents__clip" title={nameTitle(card)}
             aria-current={selected ? "true" : undefined}
             onClick={(e) => { e.stopPropagation(); onOpen(card) }}>
@@ -463,15 +518,7 @@ function AgentRow({ card, by, stats, waits, panelFolded, selected, onOpen, guest
           ? <span className="agents__task-text" title={card.task}>{card.task}</span>
           : <span className="muted">{EMPTY}</span>}
       </div>
-      {panelFolded && (
-        <div className="agents__today small muted">
-          {row && (row.posts24h !== null || row.tools24h !== null) && (
-            <span title="posts and tool calls of the last 24 hours">
-              {row.posts24h ?? "n/a"} posts · {row.tools24h ?? "n/a"} tool calls</span>
-          )}
-          {by !== "owner" && card.for && <span title="the responsible human">{card.for}</span>}
-        </div>
-      )}
+      <TodayCell card={card} row={row} wide={panelFolded} owner={by !== "owner"} />
     </li>
   )
 }

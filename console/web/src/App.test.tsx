@@ -46,6 +46,8 @@ describe("a post's bus word", () => {
   it("is one of the bus's words, any other capital word stays text", () => {
     expect(busWord("RESULT: merged")).toEqual({ word: "RESULT", rest: "merged" })
     expect(busWord("HANDOVER to agent-b")).toEqual({ word: "HANDOVER", rest: "to agent-b" })
+    expect(busWord("`ANSWER` · half done")).toEqual({ word: "ANSWER", rest: "half done" })
+    expect(busWord("CANCEL: not needed")).toEqual({ word: "CANCEL", rest: "not needed" })
     expect(busWord("NATS is down")).toEqual({ word: null, rest: "NATS is down" })
     expect(busWord("PR #182 merged")).toEqual({ word: null, rest: "PR #182 merged" })
   })

@@ -34,6 +34,7 @@ old one dropped when it starts. Hosts need nothing for this: every earlier one i
 ([RT-6.41](../arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list)).
 A 0.132.x host keeps working with the new login service: after a lost connection its presence consumer is made anew and
 paused for 10 s, so its crown view is unknown for about 10 s and it may log "announcing memberships anyway" once;
+people's posts and direct messages follow about 5 s later, the lead the session's own attestation has over them;
 nothing is lost, and updating the hosts removes the warning
 ([RT-6.35 step 3b](../arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers)).
 
@@ -113,7 +114,8 @@ consumer has its start by sequence: the login service gives it one when it makes
 older login service made at the agent's next start (any restart or `/mcp` reconnect) once it has delivered anything;
 until then a running agent keeps today's behaviour, and restarting the agents only brings the fix sooner.
 
-**Keep the clocks in step** (#1363). After a lost connection the new consumers wait 10 s by the login service's
+**Keep the clocks in step** (#1363). After a lost connection the new consumers wait 10 s (from 0.133.0 those with people's posts and
+direct messages 15 s) by the login service's
 clock, and the NATS server ends the wait by its own
 ([RT-6.35 step 3a](../arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers)).
 

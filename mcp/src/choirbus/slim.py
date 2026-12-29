@@ -199,7 +199,7 @@ _APPROVER_KEYS = ("not_approver", "edited_hint")
 _NOT_CARD = ("reactions", "reactions_total", *_APPROVER_KEYS, *_FOREIGN_KEYS)
 
 # RT-6.42 step 1: what an agent does with a trusted human's edited post (`edited_hint`), on the event
-# (server._approver_marks) and on the reads alike.
+# (server._edited_marks) and on the reads alike.
 EDITED_HINT = ("this post was edited, and a yes counts only from a post never edited, a no always: a yes in it "
                "approves nothing; where it says yes to your ask, close that ask with resolve_ask and ask again in "
                "a new one (RT-6.42 step 1)")
@@ -317,7 +317,7 @@ def _approver_marks(p: Post, trusted: Mapping[str, str],
                     unapproved: AbstractSet[tuple[str, ...]]) -> dict[str, Any]:
     """A trusted human's post that approves nothing, shown `not_approver`: one judged so as it came (RT-6.42 step
     9), or one edited, with `edited_hint` (step 1: a yes counts only from a post never edited, a no always; as the
-    event marks it, server._approver_marks). Someone else's approves nothing anyway: no mark."""
+    event marks it, server._edited_marks). Someone else's approves nothing anyway: no mark."""
     if p.user_id not in trusted:
         return {}
     if p.edit_at:

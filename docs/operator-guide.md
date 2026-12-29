@@ -32,7 +32,8 @@ Helm release `choirbus` in the namespace `choirbus`.
 - **Certificates** for NATS and the login service's admin API: your own Secrets, or
   cert-manager.
 - **Synchronized clocks** (NTP) on the nodes that run NATS and the login service. From 0.132.0,
-  after an agent's connection was lost, its new consumers wait 10 s before they deliver
+  after an agent's connection was lost, its new consumers wait 10 s before they deliver, from 0.133.0 those with people's posts and direct
+  messages 15 s
   ([RT-6.35 step 3a](arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers)).
   The login service sets that time by its own clock, and the NATS server reads it by its clock,
   so a skew between them shortens or lengthens the wait by as much. Keep it well under a second
@@ -971,7 +972,8 @@ rights as today. Rehearse it on a copy of the volume, never on the only one.
 | every login refused after a restart | login service | `auth.directoryImported` is true and the directory is missing or unmarked: restore the volume (*Back up and restore*) |
 | `bridge resource not made` | login service | its JetStream user cannot create the bridge's buckets: grant `$JS.API.STREAM.CREATE` and `.INFO` on both |
 | `the permission prompts are off: …`, likewise `the ask cards`, `the goal records`, `the trust objects`, `the key list records` | login service | the line names what is missing: the stream's rights, or room in JetStream (`PROMPTS` needs 4 MiB of memory store). Everything else runs; the service makes the stream once a reload grants it |
-| the console says "The console cannot read the bus right now." to one person; `too many logins of this person: 8` | login service's log; the console's says `cannot connect` | the person has `CB_AUTH_PERSON_MAX_LOGINS` (8) console logins already; one ended counts for about 15 minutes more. Wait, or raise the number (at most 64). Meanwhile the direct message and the terminal answer a permission prompt |
+| the console says "The console cannot read the bus right now." to one person; `too many logins of this person: 8` | login service's log; the console's says `cannot connect` | the person has `CB_AUTH_PERSON_MAX_LOGINS` (8) console logins already; one ended counts for about 15 minutes more. Wait with the page open: the console tries once a minute for 15 minutes, a member's login as an operator's, and the page comes back by itself; after that sign in again. Or raise the number (at most 64). Meanwhile the direct message and the terminal answer a permission prompt |
+| every agent behind one source address stays off the bus after a restart of NATS, while NATS runs; each new connection is closed at once | the limiter in front of NATS; the hosts' logs show connects failing again and again | the limit per source address in front of NATS does not hold all hosts behind that address at once: each tries again up to about 16 times a minute. Raise the limit or exempt the shared address ([before NATS faces the internet](guides/install-guide.md#before-nats-faces-the-internet), #1819) |
 | `the trust stream is over three quarters full` | login service | `nats stream info TRUST` and who publishes; when full, the oldest message goes |
 | `answers not noted: ~<home>` | bridge `/healthz` body, an error line in its log | a home's consumer lacks the answers filter: run the `nats consumer edit` the log line names. `/healthz` stays 200 on purpose: alert on the line |
 | the bridge's readiness stays 503 | bridge | one home is stuck: its log names it (often a channel of that name the bridge did not make) |

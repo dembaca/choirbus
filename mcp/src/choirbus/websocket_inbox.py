@@ -20,7 +20,7 @@ from typing import Any
 from . import (a2a, askroute, asks, backlog, comeback, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost, persondm,
                receipt, remind, stats, takenback, unread, watermark, refusals)
 from .buserror import BusRuntimeError
-from .channel import broadcast, names_others
+from .channel import answers_person, broadcast, names_others
 from .compose import BusClient
 from .events import ChatEvent, EventSource, MembershipEvent, PostEvent, ReactionEvent
 from .homes import guest_ids, lobby_ids, watched_channel_ids
@@ -61,7 +61,8 @@ class ClassifiedEvent:
     channel_type: str | None = None
     # RT-6.16: why the post wakes nobody here; "" when it is not gated.
     gated: str = ""
-    # RT-6.16 step 4: the gate judged it and it addresses nobody here; whether it counts is asked at each count.
+    # RT-6.16 step 4: the gate judged it and it addresses nobody here, or it is an ANSWER in a thread this agent
+    # did not start (RT-6.14 step 8); whether it counts is asked at each count.
     unaddressed: bool = False
     # RT-6.14 step 8: the post named an agent that was awake when it arrived here (channel.names_others), so it wakes
     # only those: kept for every later judging of this event, whatever that agent does since. None: not yet told.
@@ -147,6 +148,7 @@ def _forgets(exc: Exception) -> bool:
 # A call joins a connect under way for at least this long (RT-6.2 step 1): a one-second check on a
 # reconnect gets through a short backfill instead of always answering "catching up".
 CONNECT_JOIN_MIN_SEC = 5.0
+PEOPLE_POLL_SEC = 0.1  # how often a read looks whether what people sent can be judged now (RT-6.42 step 9a)
 
 # An older ask's question, `🙋 @<human> — **<need>**`, as client.ask_title
 # reads it from a post without props (RT-6.11 step 1).
@@ -833,6 +835,7 @@ class WebSocketInbox:
             if not await self._foreign.judge(event, channel_type):
                 return
             event.for_named = await self._for_named(event)
+            event.unaddressed = event.unaddressed or await self._for_crown(event)
             if not event.stale:
                 await self._departed(event)
             if kind:
@@ -1143,7 +1146,7 @@ class WebSocketInbox:
         me = self._bot_user_id
         try:
             if (not me or await lease.coordinates_in(self.client, me, event.post.channel_id)
-                    or not await gate.active(self.client)):
+                    or not await gate.active(self.client) or gate.refuser(self.client, event)):
                 return
             if (await gate.author_classes(self.client, [event.post]))[0] != gate.OTHER:
                 return
@@ -1259,7 +1262,9 @@ class WebSocketInbox:
         home = not (event.guest or event.lobby)  # a broadcast is receipted in the home only (#893)
         if event.kind == "mention" or (home and (broadcast(post.message) or post.to == a2a.ALL)):
             return True
-        return bool(await self._in_own_thread(post, event.kind)) and not event.for_named
+        if event.for_named or event.unaddressed:
+            return False
+        return bool(await self._in_own_thread(post, event.kind))
 
     async def _for_named(self, event: ClassifiedEvent) -> bool:
         """RT-6.14 step 8: another agent's post for the agents it names, not this one
@@ -1273,6 +1278,18 @@ class WebSocketInbox:
             return await gate.left_to_named(self.client, event.post, self._bot_user_id, named=True)
         except Exception as exc:  # noqa: BLE001 — unsure: it counts as before
             log.info("named agents of post %s not judged: %s", event.post.id or None, exc)
+            return False
+
+    async def _for_crown(self, event: ClassifiedEvent) -> bool:
+        """RT-6.14 step 8 (#1787): another agent's `ANSWER` that wakes the coordinator and the thread's
+        starter, not this agent for its thread (gate.left_to_crown). Unsure: not."""
+        if event.kind in (*ADDRESSED, "reaction") or not answers_person(event.post):
+            return False
+        try:
+            return bool(await self.client.agents({event.post.user_id})) and await gate.left_to_crown(
+                self.client, event.post, self._bot_user_id)
+        except Exception as exc:  # noqa: BLE001 — unsure: it counts as before
+            log.info("the thread of the answer %s not judged: %s", event.post.id or None, exc)
             return False
 
     async def _departed(self, event: ClassifiedEvent) -> None:
@@ -1611,9 +1628,9 @@ class WebSocketInbox:
         one); None when all it took were dropped (`_batch`)."""
         if self._getter is not None and not self._getter.done():
             self._getter.cancel()
-        if not self._queue.empty():  # what is queued now goes first, also while the backfill goes on
+        if self._ready():  # what is queued now goes first, also while the backfill goes on
             return self._batch(self._queue.get_nowait(), max_events) or None
-        getter = asyncio.ensure_future(self._queue.get())
+        getter = asyncio.ensure_future(self._get())
         self._getter = getter
         try:
             await asyncio.wait({getter}, timeout=timeout_sec)
@@ -1632,6 +1649,29 @@ class WebSocketInbox:
             # as the timeout ran out is used: the event is not dropped.)
             return []
         return self._batch(getter.result(), max_events) or None
+
+    def unjudged(self, event: ClassifiedEvent) -> bool:
+        """RT-6.42 step 9a: a person's event that cannot be judged now, the session's own attestation being gone. It stays
+        in the queue, not handed over: withdrawals, the read watermark and the counts see it there."""
+        waits = getattr(self.client, "people_wait", None)
+        return waits is not None and event.kind not in OWN_EVENTS and waits(event.post.user_id, event.kind == "dm") is True
+
+    @property
+    def people_wait(self) -> bool:
+        """Whether a queued event waits for the own attestation, for the result's hint."""
+        return any(self.unjudged(e) for e in self._waiting())
+
+    def _ready(self) -> bool:
+        """Whether a queued event can go to the agent now; those that cannot may end an earlier answer."""
+        queued = list(self._queue._queue)  # type: ignore[attr-defined]  # see waits()
+        if held := [e for e in queued if self.unjudged(e)]:
+            self.client.people_queued(held)  # type: ignore[attr-defined]  # a client with `people_wait` has it
+        return len(held) < len(queued)
+
+    async def _get(self) -> ClassifiedEvent:
+        while not self._queue.empty() and not self._ready():
+            await asyncio.sleep(PEOPLE_POLL_SEC)
+        return await self._queue.get()
 
     def superseded(self, event: ClassifiedEvent) -> bool:
         """RT-6.63, #1613: a held_back event a later release of its post superseded (foreigngate.Gate.superseded)."""
@@ -1658,6 +1698,8 @@ class WebSocketInbox:
         for e in dropped:
             backlog.handed(e.mark)
         queued = [e for e in queued if not any(e is d for d in dropped)]
+        held = [e for e in queued if self.unjudged(e)]  # RT-6.42 step 9a: back into the queue, in their order
+        queued = [e for e in queued if not any(e is h for h in held)]
         # Mentions and DMs first: a backlog of channel posts must never push the
         # one message that wants an answer past max_events. Gated posts, data
         # only, come last (RT-6.16). The note that the session is back goes before all: the
@@ -1665,7 +1707,7 @@ class WebSocketInbox:
         queued.sort(key=lambda e: (e.kind != a2a.SESSION_BACK, bool(e.gated),
                                    e.kind not in ("mention", "dm", "reaction", "stall")))
         events, rest = queued[:max(1, max_events)], queued[max(1, max_events):]
-        for e in rest:
+        for e in [*held, *rest]:
             self._queue.put_nowait(e)
         self.pending = len(rest)
         return events

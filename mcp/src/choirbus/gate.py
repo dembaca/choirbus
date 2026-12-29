@@ -62,6 +62,12 @@ def author_class(post: Post, trusted: Mapping[str, str], agents: set[str],
     return FOREIGN if uid in foreign else AGENT
 
 
+def refuser(client: ChatPort, event: Any) -> str:
+    """RT-6.42 step 9b: the name of the owner whose reaction only refuses while their keys are not read, "" else."""
+    said = getattr(client, "refuser", None)
+    return said(event.post.user_id, event.raw or {}) if said is not None and event.kind == "reaction" else ""
+
+
 TRUSTED_VARS = owners.TRUSTED_VARS
 
 
@@ -374,6 +380,16 @@ async def left_to_named(client: ChatPort, post: Post, uid: str, named: bool | No
         return False
     if not (post.root_id and channel.wakes_starter(post)):
         return True
+    got = await in_thread(client, post.root_id, uid)
+    return got is not None and not got[1]
+
+
+async def left_to_crown(client: ChatPort, post: Post, uid: str) -> bool:
+    """RT-6.14 step 8 (#1787): an agent's post (the caller knows the author) is an `ANSWER` that wakes the
+    coordinator and its thread's starter, and `uid` did not start the thread. An unreadable thread: not
+    left, it wakes as before."""
+    if not (post.root_id and channel.answers_person(post)):
+        return False
     got = await in_thread(client, post.root_id, uid)
     return got is not None and not got[1]
 

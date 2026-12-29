@@ -139,7 +139,7 @@ func (h *Handler) carried(channel string, p mm.Post) func() bool {
 	return func() bool { return h.Claims.Carried(channel, p) }
 }
 
-// wroteYes notes that writer said yes for the post (giveUp's `aged`).
+// wroteYes notes that writer said yes for the post (dmRest.said, giveUp's `aged`).
 func (h *Handler) wroteYes(post string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()

@@ -36,8 +36,8 @@ from . import config
 from . import (
     __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, comeback, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
     hookapi,
-    follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, remnants,
-    owners, ownpost, permission, persondm, promptrelay, rebind,
+    follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, questions, remnants,
+    owners, ownpost, permission, persondm, postcount, promptrelay, rebind,
     identity, joined, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, takenback, tasks, threadread, trust,
     unanswered, unread, usage, waiver, workspace_project,
     natsfiles,
@@ -482,11 +482,27 @@ def wire_nats(port: Any) -> None:
     port.on_permission = promptrelay._permission_answer  # plan B piece 10: the verdict over NATS (RT-6.13)
     port.on_permission_verdict = promptrelay._permission_verdict  # and from the console (RT-6.13 step 11)
     port.permission_claims = promptrelay.claims  # RT-6.67 step 9: a reply under a prompt is no `dm`
+    port.on_lapse = _answer_lapses  # RT-6.42 step 9a
     asks.on_change = port.asks_changed
     port.hint_source = askhint.BOOK.items  # #1265, RT-6.11 step 11
     askhint.BOOK.on_change = port.asks_changed
     port.waived_source = _waived_asks
     stats.nats_publish = port.publish_stats
+
+
+LAPSED = ("The answer to your ask {ask} ({title}) approves nothing any more: a later one there cannot be judged yet, since "
+          "the login service's attestation of this session is missing. Stop what it approved and tell your human what was "
+          "already done. The later answer comes by itself once it can be judged: go by that one, or ask again.")
+
+
+def _answer_lapses(ask: str) -> None:
+    """RT-6.42 step 9a: the answer the open `ask` has ends, since a later one there waits unjudged: the ask is open
+    again, with its reminders, and the agent is told by an event that wakes it."""
+    uid = stats.bot_id()
+    if uid and takenback.lapse(uid, ask):
+        _stall_event(LAPSED.format(ask=ask, title=asks.titles(uid).get(ask, "")))  # first: told once, whatever fails after
+        remind.resume(uid, ask)
+        askhint.BOOK.drop(ask)
 
 
 def _waived_asks(level: approvallevel.Level) -> list[str]:
@@ -528,7 +544,8 @@ def _presence_card(home: str = "") -> natsbus.PresenceCard:
     last posted in its home, the channel id `home` (NatsPort.home_id), and the roster's
     numbers and version as the status text states them (`usage.segments`, `release.segment`,
     read back by the roster of a home on plan B piece 2), and when this process's bus
-    started (`since`, #367). natsbus bounds each field."""
+    started (`since`, #367), and how often the agent posted there in the last 24 hours, with the
+    last hour's curve (postcount, #1644). natsbus bounds each field."""
     me = stats.bot_id()
     # this process's announce, else the one a server before it kept in the same session
     # (a resumed session announces no more, #352)
@@ -537,6 +554,7 @@ def _presence_card(home: str = "") -> natsbus.PresenceCard:
     # console's HELLO thread, none for a record of another channel
     kept = ownpost.read(me) if me and home else {}
     hello_post = natsbus.card_hello(kept.get("HELLO")) if kept.get("CHANNEL") == home else None
+    posts, curve = postcount.stated(me, home, kept) or (None, None)
     return natsbus.PresenceCard(harness=stats.harness(), model=hello.get("model"),
                                 task=hello.get("task"), branch=hello.get("branch"),
                                 # #665: until an announce states one, the workspace's own remote
@@ -551,7 +569,8 @@ def _presence_card(home: str = "") -> natsbus.PresenceCard:
                                 background=_background_pair(),
                                 hello=hello_post,
                                 capabilities=hello.get("capabilities") or None,
-                                silent=lease.silent_sign(me) if me else None)
+                                silent=lease.silent_sign(me) if me else None,
+                                posts=posts, post_curve=curve)
 
 
 def _background_pair() -> tuple[int, int] | None:
@@ -1057,7 +1076,8 @@ async def _wake_waiting() -> tuple[list[str], list[dict[str, Any]]] | None:
     while there is no inbox to judge (not connected, nothing queued). Only looks."""
     if _inbox is None:
         return None
-    events = [e for e in _inbox.unhanded() if e.kind not in OWN_EVENTS]  # counted apart
+    # the own events are counted apart; what cannot be judged yet wakes once it can (RT-6.42 step 9a)
+    events = [e for e in _inbox.unhanded() if e.kind not in OWN_EVENTS and not _inbox.unjudged(e)]
     if not events:
         return ([], []) if _inbox.connected else None
     return await _judged(await _wake_items(events))
@@ -1190,7 +1210,7 @@ async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
     coordinators: set[str] = set(crown or ())
     try:  # who may close any task: the crown holder (RT-6.14 step 3)
         if crown is None:
-            coordinators = {r.username for r in await lease.roster(client) if r.coordinator}
+            coordinators = tasks.coordinators(await lease.roster(client))
     except Exception as exc:  # noqa: BLE001
         log.info("task rows without the roster: %s", exc)
     follows = await _followed_roots(client, roots, untrusted, home)
@@ -1313,7 +1333,7 @@ async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
                 # as an approval would be - never by a post's time (#438).
                 foreign = (await owners.foreign(client, tasks.ask_closers(posts))
                            if await gate.active(client) else {})
-                row["tasks"] = await _tasks(client, posts, names, {crown} - {""},
+                row["tasks"] = await _tasks(client, posts, names, tasks.coordinators(agents),
                                             home=ch["role"] == "home")
                 row["asks"], gone = await _live_asks(client, posts, names, trusted, set(foreign), agents,
                                                      _guest_id(ch))
@@ -1736,6 +1756,8 @@ def _anchor_of(uid: str) -> str:
 
 
 NO_BOT_ATTESTATION = "none (no fresh attestation of this session from the login service over NATS)"
+# RT-6.42 step 9a
+PEOPLE_WAIT = "; what people post and answer waits until it is there: then it comes by itself, in order"
 
 
 async def _no_bot_trust(client: BusClient) -> dict[str, Any]:
@@ -1759,6 +1781,8 @@ async def _no_bot_trust(client: BusClient) -> dict[str, Any]:
         own = None
     label = ("valid (the login service's attestation of this session over NATS)" if own is not None
              else NO_BOT_ATTESTATION)
+    if port is not None and port.people_overdue():
+        label += PEOPLE_WAIT
     return {"trusted_humans": {"humans": humans, "source": source}, "attestation": label}
 
 
@@ -1784,6 +1808,12 @@ def _on_the_bus(client: BusClient) -> bool:
     on the bus, and `for_person` says why once the start gave up the first time (RT-6.48 step 20)."""
     port = compose.nats_port_of(client)
     return bool(identity.key_now(client)) and (port is None or port.started) and not _offline(client)
+
+
+def _link_line(client: BusClient | None) -> dict[str, Any]:
+    """NatsPort.link: `connected` and `down_since` of a session on NATS (#1819, RT-6.36 step 2), else nothing."""
+    port = compose.nats_port_of(client) if client is not None else None
+    return port.link() if port is not None else {}
 
 
 def _offline(client: BusClient) -> str:
@@ -1843,7 +1873,7 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
     why = f" ({state['reason']})" if state["state"] not in ("token", "none") else ""
     out: dict[str, Any] = {
         **_person_line(),
-        "version": VERSION, "on_bus": up, "login": state,
+        "version": VERSION, "on_bus": up, **_link_line(client), "login": state,
         **({} if up else {"reason": f"the NATS bus is not up yet{why}"}),
         "announced": _announced(identity.nats_name(client) or ""),  # #665
         "home": client.work_channel_name, "guests": list(getattr(client, "guest_channel_names", ())),
@@ -1863,7 +1893,7 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
         **({"key_store": ks} if (ks := keystore.info()) else {}),
         **await _no_bot_trust(client),
         **_joined_warning(_hook_warning().get("warning", ""), *hookapi.standing_notes(),  # #1458
-                          sandbox.old_host_warning(), attest.keys_warning(),
+                          sandbox.old_host_warning(), attest.keys_warning(), hostsettings.certificate_warning(),
                           *lease.nats_notes()),  # incl. the closed homes
     }
     out.update(_own_home_reason(client))
@@ -1963,7 +1993,7 @@ def _off_how(client: BusClient | None = None) -> str:
     if STALE:
         return STALE_HOW
     if hostsettings.gate():
-        return hostsettings.HOW
+        return hostsettings.how()
     if client is not None and compose.has_nats_side(client):
         if _offline(client):
             return OFFLINE_HOW
@@ -2020,7 +2050,8 @@ def _status_off_why() -> str:
     if STALE:
         return "stale"
     if gated := hostsettings.gate():
-        return "fingerprint" if "fingerprint" in gated.lower() else "settings"
+        # settings not fetched are no fingerprint problem (RT-6.48 step 10)
+        return "fingerprint" if "fingerprint" in gated.lower() and not hostsettings.unfetched() else "settings"
     return "setup"
 
 
@@ -2180,6 +2211,7 @@ async def bus_info_dict() -> dict[str, Any]:
         **_person_line(),
         "version": VERSION,
         "on_bus": False,
+        **_link_line(client),  # #1819: also off the bus, a running session says its connection
         "reason": _off_bus_reason(client, exc),
         "login": login_info(for_model=True),
         "how": _off_how(client),
@@ -2191,7 +2223,7 @@ async def bus_info_dict() -> dict[str, Any]:
         **await _trust_line(),  # RT-6.52: the pins, or the warning on a host without one
         **({"key_store": ks} if (ks := keystore.info()) else {}),  # RT-6.34 step 8
         **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
-                          sandbox.old_host_warning(), attest.keys_warning()),
+                          sandbox.old_host_warning(), attest.keys_warning(), hostsettings.certificate_warning()),
     }
 
 
@@ -3166,6 +3198,38 @@ async def _join_named(client: ChatPort, channel_id: str, channel_name: str, to: 
                             f"{type(exc).__name__}; channels are never created")
 
 
+async def _as_answer(client: ChatPort, message: str, root_id: str, to: str,
+                     notes: list[str]) -> tuple[str, questions.Question | None]:
+    """RT-6.14 step 2 (#1787): the reply with `ANSWER` first where it is this agent's first answer to a person's
+    last post in the thread, and that post; (message, None) for a direct message and where no person's post is
+    known. One for all agents keeps its text. After `_crown_alias` and `_unmention`: whom it names is final."""
+    everyone = to.strip().lower() == a2a.ALL
+    port = compose.nats_port_of(client)
+    question = port.questions.of(root_id) if port is not None and (everyone or not to.strip()) else None
+    if question is None or everyone:
+        return message, question
+    if questions.takes_word(question, message, await identity.self_name(client), identity.own_names(client)):
+        message = a2a.lead(message, a2a.ANSWER)
+        notes.append(f"kind {a2a.ANSWER} put first")
+    return message, question
+
+
+async def _to_crown(client: ChatPort, question: questions.Question | None, message: str, to: str,
+                    here: bool) -> bool:
+    """RT-6.14 step 2: whether this `ANSWER` leaves its intent out and so wakes the coordinator too; never a
+    direct message or a post for all agents."""
+    if to.strip() or a2a.word(message) != a2a.ANSWER:
+        return False
+    return questions.to_crown(question, message, here, await identity.self_name(client), identity.own_names(client))
+
+
+def _crown_mark(message: str, uid: str, here: bool) -> tuple[str, bool]:
+    """The text as it goes out and the `crown` of its props, from one check (RT-6.6 step 3): `here` is
+    `lease.crown_here` from before the files were taken, and the crown may have moved since."""
+    here = here and lease.crown_shown(uid)
+    return a2a.with_crown(message) if here else message, here
+
+
 async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "",
                       root_id: str = "", to: str = "", kind: str = "", *,
                       channel_name: str = "", props: dict[str, Any] | None = None,
@@ -3226,6 +3290,7 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
     guest = await _guest_target(client, channel_id, root_id)
     if not guest and a2a.word(message) == "BYE":
         message = ownpost.with_guest_threads(message, uid)  # RT-6.22
+    message, asked_by = await _as_answer(client, message, root_id, to, notes)
     message = a2a.styled(message)  # `IDLE` and a blank line after it (RT-6.14 step 2)
     here = await lease.crown_here(client, uid, channel_id, root_id)
     if removed:
@@ -3233,10 +3298,11 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
     ups, bad = await _take_files(client, files, channel_id, root_id)
     if bad:
         return _refusal(bad)
-    body = lease.with_crown(message, uid, here=here)
+    body, here = _crown_mark(message, uid, here)
     props_final: dict[str, Any] | None = a2a.with_user(
         a2a.props(message, a2a.ALL if everyone else "", crown=here,
-                  home=client.work_channel_name if guest else ""), extra)
+                  home=client.work_channel_name if guest else "",
+                  to_crown=await _to_crown(client, asked_by, message, to, here)), extra)
     if not nats_dm:  # a DM over NATS has no Mattermost post to carry the debug card
         props_final = await _with_debug(
             client, uid, props_final, channel_id=channel_id, root_id=root_id,
@@ -3301,6 +3367,7 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
     except BaseException:
         attach.give_back(ups)
         raise
+    questions.used(asked_by, message)
     await _posted(client, post)
     gate.saw(post)  # RT-6.6 step 5, RT-6.2 step 4: its own post counts in the thread record at once
     await _as_guest(client, uid, guest, post)
@@ -3340,8 +3407,8 @@ def _thread_root_bad(client: ChatPort, root_id: str) -> str:
         if port is not None and port.person_dm(root_id):
             return ""  # RT-6.67 step 11: a person's direct message is answered with a reply
         # A NATS direct message has no thread: its answer is a DM to its sender (RT-6.36 step 7); a person's
-        # that this server no longer knows (a restart) takes none either.
-        return _DM_NO_THREAD + "; a person's direct message from before this server's start takes no reply: they can write again, or ask them with ask_human; nothing sent"
+        # that this server does not hold (older than the 24 h a start reads again, #1770) takes none either.
+        return _DM_NO_THREAD + "; a person's direct message older than the 24 h this server reads again at its start takes no reply: they can write again, or ask them with ask_human; nothing sent"
     return _bad_id(post=root_id or "-")
 
 
@@ -3378,6 +3445,7 @@ async def reply_as_bot(client: ChatPort | None, root_id: str, message: str,
     message, removed = await _unmention(client, message)
     uid = await _my_id(client)
     guest = await _guest_target(client, channel_id, root_id)
+    message, asked_by = await _as_answer(client, message, root_id, to, notes)
     message = a2a.styled(message)  # `IDLE` and a blank line after it (RT-6.14 step 2)
     here = await lease.crown_here(client, uid, channel_id, root_id)
     if removed:
@@ -3386,14 +3454,17 @@ async def reply_as_bot(client: ChatPort | None, root_id: str, message: str,
     if bad:
         return _refusal(bad)
     stats.record("post", chars=len(message), w=_post_word(message))
+    body, here = _crown_mark(message, uid, here)
     try:
         post = await client.post(
-            lease.with_crown(message, uid, here=here),
+            body,
             channel_id=channel_id or None,
             root_id=root_id,
             props=await _with_debug(
                 client, uid, a2a.with_user(a2a.props(message, a2a.ALL if everyone else "", crown=here,
-                                                     home=client.work_channel_name if guest else ""), extra),
+                                                     home=client.work_channel_name if guest else "",
+                                                     to_crown=await _to_crown(client, asked_by, message, to, here)),
+                                           extra),
                 channel_id=channel_id, root_id=root_id, call=_changed(debug.call_line("reply_in_thread", notes, **given), notes)),
             **_file_ids(ups),
         )
@@ -3403,6 +3474,7 @@ async def reply_as_bot(client: ChatPort | None, root_id: str, message: str,
     except BaseException:
         attach.give_back(ups)
         raise
+    questions.used(asked_by, message)
     await _posted(client, post)
     gate.saw(post)  # RT-6.6 step 5, RT-6.2 step 4: its own post counts in the thread record at once
     await _as_guest(client, uid, guest, post)
@@ -4455,13 +4527,13 @@ async def _dm_thread(client: ChatPort, post_id: str, raw: bool) -> str:
     """get_thread for a direct message's id. A person's direct message this process handed on (RT-6.67 step 10)
     is read from the port's memory in full, as a thread of that one post, marked `task_only` and, where its
     event is, `replayed` and `stale`: a pushed tag ends at slim.BODY_MAX and names this tool for the rest. One
-    it no longer holds cannot be read again, and an
+    it does not hold (older than the 24 h a start reads again, #1770) cannot be read again, and an
     agent's direct message has no thread (RT-6.36 step 7): refused, nothing read."""
     port = compose.nats_port_of(client)
     post = port.known_post(post_id) if port is not None and port.person_dm(post_id) else None
     if post is None or not persondm.task_only(post):
-        return _refused("get_thread", _DM_NO_THREAD + "; a person's direct message from before this server's "
-                        "start cannot be read again: they can write again; nothing read")
+        return _refused("get_thread", _DM_NO_THREAD + "; a person's direct message older than the 24 h this "
+                        "server reads again at its start cannot be read again: they can write again; nothing read")
     uid = await _my_id(client)  # RT-6.63 step 5: a stranger's held direct message shows only who sent it
     held = await foreignview.hidden_to_read(client, [post], uid, whole=True)
     mark = {persondm.TASK_ONLY: True} | ({"cut": True} if post.raw.get("cut") else {}) | _dm_back_marks(port, post)
@@ -4628,11 +4700,22 @@ async def _handing_over(inbox: Any, events: list[Any]) -> AsyncIterator[None]:
     await inbox.ack(events)
 
 
+async def _items_judged(inbox: Any, events: list[Any], raw: bool = False) -> list[dict[str, Any]]:
+    """The taken events' items. Where the own attestation ran out meanwhile, a person's among them was perhaps judged
+    without it (RT-6.42 step 9a): all go back into the inbox, and `events` is empty."""
+    items = await _event_items(events, raw)
+    if any(inbox.unjudged(e) for e in events):
+        inbox.nack(events)
+        events.clear()
+        return []
+    return items
+
+
 async def _waited_result(inbox: Any, events: list[Any], raw: bool) -> str:
     """The result of wait_for_events for its claimed events. Everything that waits on the network
     comes before what books a hand-over (👀, the post to answer, the counters), so a cancel books
     nothing."""
-    payload = await _event_items(events, raw)
+    payload = await _items_judged(inbox, events, raw)
     await _view_before_judging(events)
     await _typing_for_task(events, payload)
     await _crown_events(events, payload)
@@ -4656,6 +4739,8 @@ async def _waited_result(inbox: Any, events: list[Any], raw: bool) -> str:
     except Exception as exc:  # noqa: BLE001 — a counter never fails the call
         log.warning("poll not counted: %s", type(exc).__name__)
     payload.extend(_catching_up_item(inbox, events))
+    if inbox.people_wait:  # RT-6.42 step 9a
+        payload.append({"kind": "hint", "text": "This session's attestation is missing" + PEOPLE_WAIT})
     more = getattr(inbox, "pending", 0)
     if events and more:
         # More than max_events were queued; mentions and DMs came first.
@@ -4954,6 +5039,10 @@ def _agent_marks(cls: str, post: Any, named: bool | None = None) -> dict[str, An
         marks["names_others"] = True  # RT-6.14 step 8: its thread sleeps (channel.for_the_named)
         if channel.wakes_starter(post):
             marks["starter_too"] = True
+    if channel.answers_person(post):
+        marks[channel.ANSWERS_PERSON] = True  # RT-6.14 step 8: the starter and the coordinator
+        if tasks.mentions(post.message) and not channel.names_agent(post):
+            marks[channel.NAMES_ITSELF] = True
     return marks
 
 
@@ -5216,6 +5305,19 @@ def _foreign_marks(e: Any) -> dict[str, Any]:
     return {"held_back": True} if getattr(e, "held_back", False) else {}
 
 
+def _names_now(client: Any, e: Any, trusted: Mapping[str, str]) -> Mapping[str, str]:
+    """Who is trusted for the event `e`: also the owner whose reaction only refuses (gate.refuser, RT-6.42 step 9b)."""
+    name = gate.refuser(client, e)
+    return {**trusted, e.post.user_id: name} if name else trusted
+
+
+async def _trusted_marks(client: Any, author: str, names: Mapping[str, str], trusted: Mapping[str, str]) -> dict[str, Any]:
+    out: dict[str, Any] = {"trusted_human": names[author]}
+    if author in trusted and await client.may_approve(author) is False:
+        out["not_approver"] = True  # RT-6.42 step 9: a person over NATS without a fresh approver record
+    return out
+
+
 def _class_now(e: Any, cls: str) -> str:
     """RT-6.65 step 8 (#1645): a trusted human's post from while the session was off comes back `stale` (every
     one but a reply on an open ask) and counts as anyone's: not from_trusted_human, so it is no task, approves
@@ -5249,17 +5351,10 @@ def _stale_marks(e: Any) -> dict[str, Any]:
 _NEVER_IN_A_DM = ("mandated", "mandated_by", "followed", "followed_by", "follow_pending", "not_followed")
 
 
-async def _approver_marks(client: Any, author: str, e: Any) -> dict[str, Any]:
-    """A trusted human's event that approves nothing: `not_approver` for a person over NATS without a fresh
-    approver record (RT-6.42 step 9), `edited`, `not_approver` and `edited_hint` for a post edited before it came
-    (_edited)."""
-    marks: dict[str, Any] = {}
-    if await client.may_approve(author) is False:
-        marks["not_approver"] = True
-    if _edited(e):
-        # RT-6.11, RT-6.42 step 1: approves nothing, and the hint says what to do with the ask
-        marks |= {"edited": True, "not_approver": True, "edited_hint": EDITED_HINT}
-    return marks
+def _edited_marks(e: Any) -> dict[str, Any]:
+    """RT-6.11, RT-6.42 step 1: a trusted human's post edited before it came (_edited) approves nothing:
+    `edited`, `not_approver` and `edited_hint`, which says what to do with the ask (beside _trusted_marks)."""
+    return {"edited": True, "not_approver": True, "edited_hint": EDITED_HINT} if _edited(e) else {}
 
 
 def _edited(e: Any) -> bool:
@@ -5324,12 +5419,13 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         # so this, not anything a message says about itself, names a trusted
         # human or an agent. A webhook post is neither, whose account it names.
         foreign = foreign_of(e)
-        cls = _class_now(e, gate.author_class(e.post, trusted, agents, foreign))
+        names = _names_now(client, e, trusted)
+        cls = _class_now(e, gate.author_class(e.post, names, agents, foreign))
         item: dict[str, Any] = {"kind": e.kind, "from_trusted_human": cls == gate.TRUSTED,
                                 "from_agent": cls in gate.AGENTS}
         if cls == gate.TRUSTED:
-            item["trusted_human"] = trusted[author]
-            item |= await _approver_marks(client, author, e)
+            item |= await _trusted_marks(client, author, names, trusted)
+            item |= _edited_marks(e)
         if cls == gate.FOREIGN:
             # ADR-001: another owner's agent, or one whose owner is not known now: a request,
             # never a task, unless it routes a thread one of my trusted humans started.
@@ -5527,16 +5623,22 @@ async def _view_before_judging(events: list[Any]) -> None:
 
 
 async def _push_addressed(item: dict[str, Any], *, unsure: bool = True, look: bool = False) -> bool:
-    """Whether the pusher wakes the agent with item now (RT-6.12 step 3).
+    """Whether the pusher wakes the agent with item now (RT-6.12 step 3), _push_reason."""
+    return bool(await _push_reason(item, unsure=unsure, look=look))
+
+
+async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool = False) -> str:
+    """Why the pusher wakes the agent with item now (channel.wake_reason), "" where it does not.
     unsure: the answer where the bot or the thread cannot be read; the
     re-check of held posts (`_crown_returned`) keeps them held then. look: asked for
     /v1/wake, which hands nothing over (joined.mark)."""
+    in_doubt = channel.ADDRESSED if unsure else ""
     if item.get("gated"):
-        return False  # data for the digest (RT-6.16)
+        return ""  # data for the digest (RT-6.16)
     try:
         uid = await lease._user_id(_get_client())
     except Exception:  # noqa: BLE001 — unsure: wake rather than hold
-        return unsure
+        return in_doubt
     root = slim.root_of(item)
     event = getattr(item, "event", None)
     await _view_before_judging([] if event is None or look else [event])  # /v1/wake does not wait (#1577)
@@ -5544,11 +5646,11 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True, look: bo
     # post wakes the first agent of its author's circle, the holder only where none comes first.
     wake = _plain_wake(uid, event.post if event is not None else None)
     if _new_agent_wakes(item, event, wake, uid, look):
-        return True  # RT-6.6 step 15: a new agent without a task wakes the holder; marked before any early return
+        return channel.ADDRESSED  # RT-6.6 step 15: a new agent without a task wakes the holder; marked before any early return
     mine = await _in_my_thread(item, uid)
     if mine is None:
         if unsure:
-            return True
+            return in_doubt
         mine = False
     crown = bool(wake)
     why = channel.wake_reason(item, coordinator=crown, in_my_thread=mine,
@@ -5556,7 +5658,7 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True, look: bo
                               routes=await lease.routes(_get_client()) if crown else None,
                               agent_thread=crown and await _agent_thread(item, uid, wake))
     _mark_crown(item, why, wake)
-    return bool(why)
+    return why
 
 
 def _plain_wake(uid: str, post: Any) -> str:
@@ -5578,10 +5680,11 @@ def _mark_crown(item: dict[str, Any], why: str, wake: str = lease.WAKE_CROWN) ->
     crown holder says so (for_crown, in the tag for_crown="true"): its to answer or route.
     Never a human's reply in another agent's thread: that agent's (_agent_thread). RT-6.53
     step 6: one that wakes it as the first agent of its author's circle, not as the holder,
-    says for_circle instead: its to answer."""
+    says for_circle instead: its to answer. Never an agent's `ANSWER` to a person (RT-6.14
+    step 8): the coordinator owes it nothing and acts only if the question stayed open."""
     item.pop("for_crown", None)
     item.pop("for_circle", None)
-    if why == channel.CROWN:
+    if why == channel.CROWN and not item.get(channel.ANSWERS_PERSON):
         item["for_circle" if wake == lease.WAKE_CIRCLE else "for_crown"] = True
 
 
@@ -5624,10 +5727,6 @@ async def _mark_returned(e: Any, item: dict[str, Any], uid: str, wake: str, rout
         _mark_crown(item, "")
 
 
-async def _wakes_now(item: dict[str, Any]) -> bool:
-    return await _push_addressed(item, unsure=False)
-
-
 async def _crown_returned() -> None:
     """RT-6.12 step 3: the crown passed to this agent (RT-6.6 step 6), or the circles of
     the holder and the standing agents changed while it stands (RT-6.53 step 6), so the
@@ -5639,11 +5738,11 @@ async def _crown_returned() -> None:
 
 async def _wakes_unworked(item: dict[str, Any]) -> bool:
     """A held post as the crown or a circle moves: one that wakes the agent only as for_crown or
-    for_circle stays for the digest once an agent has dealt with it (hookapi.worked_on, #1614)."""
-    if not await _wakes_now(item):
-        return False
-    if not _woken_plain(item) or not await _worked_on(item):
-        return True
+    for_circle, or as an `ANSWER`, which has neither mark, stays for the digest once an agent has
+    dealt with it (hookapi.worked_on, #1614)."""
+    why = await _push_reason(item, unsure=False)
+    if why != channel.CROWN or not await _worked_on(item):
+        return bool(why)
     _mark_crown(item, "")
     return False
 
@@ -5707,7 +5806,7 @@ async def _push_wait(timeout: float) -> list[dict[str, Any]]:
     inbox = _get_inbox()
     events = await inbox.take(timeout_sec=timeout, max_events=10)
     try:
-        items = await _event_items(events)
+        items = await _items_judged(inbox, events)
     except BaseException:
         inbox.nack(events)
         raise
@@ -5948,6 +6047,7 @@ def _cleanup_on_exit() -> None:
         log.info("BYE: %s", ownpost.bye_sync(_client, identity.key_now(_client)))
     except Exception as exc:  # noqa: BLE001 — never block teardown
         log.info("BYE skipped: %s", exc)
+    postcount.flush()  # the goodbye is a post too; os._exit waits for no thread
     try:  # RT-6.9 step 2: the last part went on NATS or is lost; no chat line (#542)
         log.info("overhead stats: %s", stats.end(stats.final(VERSION, _fixed())))
     except Exception as exc:  # noqa: BLE001 — never block teardown

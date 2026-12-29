@@ -13,7 +13,7 @@ from types import MappingProxyType
 from typing import Any
 
 import pytest
-from test_natsbus import _unit_bus
+from test_natsbus import _unit_bus, attested
 from test_permission_prompt_vectors import read_note, read_prompt
 from test_pinning import ORIGIN, RP, Dev
 from ask_world import ALL_PIECES
@@ -172,6 +172,7 @@ class Host:
         self._seq += 1
         raw = body if isinstance(body, bytes) else json.dumps(body).encode()
         reply = f"$JS.ACK.BUS.{self.bus.name}_hu_{home}.1.{self._seq}.{self._seq}.{int(time.time() * 1e9)}.0"
+        attested(self.bus, time.time())  # by the clock of the case (RT-6.42 step 9a)
         await self.bus._on_person_deliver(home, f"bus.ans.{home}.{sender}", reply, raw)
 
     async def settle(self) -> None:
