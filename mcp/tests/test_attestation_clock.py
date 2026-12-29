@@ -44,6 +44,8 @@ async def _outage(lane: Lane, monkeypatch: pytest.MonkeyPatch, text: str, who: s
     """The connection is lost until after the attestation's end; `who` writes meanwhile, and the bridge's history brings
     it on the next connection while the consumers are still paused."""
     monkeypatch.setattr(natsbus, "reconnect_waits", lambda jitter=None, cap=0.0: iter(lambda: LEFT + 1.5, None))
+    # a server that is away takes reconnect.Schedule's waits (#1819), not `reconnect_waits`
+    monkeypatch.setattr(lane.bus._reconnect, "wait", lambda now: LEFT + 1.5)
     port, now = lane.w.port, int(time.time())
     await lane.w.rig.admin.publish(f"presence.bridge.{HOME}.v1", json.dumps(
         {"v": 1, "home": HOME, "people": True, "iat": now, "exp": now + 900}).encode())
