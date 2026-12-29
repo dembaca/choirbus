@@ -57,7 +57,7 @@ func TestWhichConsumersWaitWhileTheOldOneIsBound(t *testing.T) {
 	bound.PushBound = true
 	posts := map[string]bool{"a1_ch_home": true, "a1_hu_home": true, "a1_dm": true}
 	seen := 0
-	for _, w := range m.desired("a1", "ann", "home", []string{"home"}, true) {
+	for _, w := range m.desired("a1", "ann", "home", []string{"home"}, true, true) {
 		waits := func(ci *consumerInfo, freshSession bool) bool {
 			return lostOf(m.pausedIfBound(context.Background(), w, ci, freshSession))
 		}
