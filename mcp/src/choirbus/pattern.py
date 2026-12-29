@@ -1,4 +1,4 @@
-"""A home's organisation pattern, as its owner signed it (ADR-026 point 3, #807): read and shown, no effect yet.
+"""A home's organisation pattern, as its owner signed it (ADR-026 point 3, #807): read, shown, and in `ad-hoc` no crown.
 
 The owner's console login publishes a `pattern` record (signedobj.py) on the follow's trust carrier
 (`<trust>.<home>.<owner anchor>`, RT-6.54 step 2): `coordinator`, today's crown, or `ad-hoc`, no crown. A record
@@ -16,9 +16,11 @@ service's attestation of this agent (`bind`) names the session's home as `home` 
 signer and to the attestation's `owner_anchor`; never the crown holder's record (`CrownView.home_owner`), which is
 empty once nobody holds. Anything in doubt is `coordinator`, today's behaviour.
 
-Nothing routes or wakes by it yet: the crown, waking and asks behave as before, and `bus_info.pattern` says so
-(`effect`). `ready` (the bounded wait from a connection's trust subscribe, anew only after an interrupted reading or
-an opening whose connection never stood) is for the crown's claim, which does not ask it yet.
+Its one effect so far (RT-6.62 step 6): while `ad-hoc` counts (`no_crown`), the crown's tick claims nothing,
+withdraws this agent's claim and a holder hands the crown to nobody (lease._adhoc_tick), and ask mode `coordinator`
+falls back to `direct` (askroute.mode); `bus_info.pattern.effect` says so. The open call, the counted `ACK` and the
+watch are not built yet. `ready` (the bounded wait from a connection's trust subscribe, anew only after an
+interrupted reading or an opening whose connection never stood) gates the crown's first claim (`waits`, step 5a).
 """
 from __future__ import annotations
 
@@ -38,10 +40,12 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 COORDINATOR = "coordinator"
+AD_HOC = "ad-hoc"
 HOMES_MAX = 64      # homes a record is kept for; the one with the oldest record goes first
 NOTED_MAX = 256     # log lines kept once each; the oldest goes first
 WAIT_SEC = 30.0     # the bounded wait from the opening of the trust consumer (ADR-026 point 3)
-EFFECT = "none yet"  # bus_info.pattern.effect: no routing, waking or ask reads the record yet
+EFFECT_NO_CROWN = "no crown"  # bus_info.pattern.effect while ad-hoc counts (RT-6.62 step 6)
+EFFECT_NONE = "none"  # coordinator, or no record that counts: today's crown
 
 
 @dataclass(frozen=True)
@@ -220,7 +224,7 @@ def ready(now: float | None = None) -> bool:
     """Whether this connection's wait is over: a delivery with pending 0 came, the carrier is refused to this
     connection (a refusal counts only once it `stood`: before, `follow.carrier` may still hold the previous
     connection's verdict), or `WAIT_SEC` passed since `opened`. True stays true until an `opened` that starts the
-    wait anew. Nothing asks it yet (the crown's claim will)."""
+    wait anew. The crown's claim waits for it (`waits`)."""
     global _ready
     if not _ready:
         seen = follow.carrier_state()
@@ -228,6 +232,12 @@ def ready(now: float | None = None) -> bool:
         _ready = (seen.caught_up or (seen.denied and _stood)
                   or (_opened is not None and now - _opened >= WAIT_SEC))
     return _ready
+
+
+def waits(now: float | None = None) -> bool:
+    """Whether the crown's claim waits (RT-6.62 step 5a): a connection opened its trust consumer and the wait is
+    not over. Before any opening (no NATS connection yet, nothing can be claimed) nothing waits here."""
+    return _opened is not None and not ready(now)
 
 
 # --- what counts --------------------------------------------------------------------------------------------
@@ -291,10 +301,18 @@ def _utc(at: int) -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
 
 
+def no_crown(now: float | None = None) -> bool:
+    """Whether `ad-hoc` counts for this session's home now (RT-6.62 steps 5 and 6): no crown. Anything in
+    doubt is `coordinator` (`current`), today's crown."""
+    rec, _why = current(now)
+    return rec is not None and rec.pattern == AD_HOC
+
+
 async def info(now: float | None = None) -> Mapping[str, Any]:
     """bus_info's `pattern`: the pattern, who signed it, until when, whether it counts and otherwise why, and
-    that it has no effect yet."""
+    what it does (`effect`: "no crown" while `ad-hoc` counts, else "none")."""
     rec, why = await asyncio.to_thread(current, now)
     if rec is None:
-        return {"pattern": COORDINATOR, "counts": False, "why": why, "effect": EFFECT}
-    return {"pattern": rec.pattern, "by": rec.by, "until": _utc(rec.until), "counts": True, "effect": EFFECT}
+        return {"pattern": COORDINATOR, "counts": False, "why": why, "effect": EFFECT_NONE}
+    effect = EFFECT_NO_CROWN if rec.pattern == AD_HOC else EFFECT_NONE
+    return {"pattern": rec.pattern, "by": rec.by, "until": _utc(rec.until), "counts": True, "effect": effect}

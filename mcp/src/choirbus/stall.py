@@ -287,14 +287,7 @@ def digest(found: Sequence[Mapping[str, Any]], quiet_ms: int, now: float,
     if guests:  # the quiet times differ per channel: none in the head
         head = (f"Stall: {len(found)} open, items marked ~channel are in the guest channels of "
                 f"your mandate ({', '.join('~' + g for g in guests)}), the others in your home:")
-    lines = [head]
-    for i in found[:MAX_ITEMS]:
-        t = str(i.get("title") or "")
-        title = f' "{t[:TITLE - 1] + "…" if len(t) > TITLE else t}"' if t else ""
-        where = f"~{i['channel']}: " if i.get("channel") else ""
-        lines.append(f"- {where}{i['what']} {i['id']}{title} · next: {i['next']} · last: {i['last'] or '–'}"[:LINE])
-    if len(found) > MAX_ITEMS:
-        lines.append(f"- … and {len(found) - MAX_ITEMS} more (coordinator(\"tasks\"))")
+    lines = [head, *_item_lines(found)]
     lines.append("Per item nudge exactly one addressee in its thread (coordinator.md), "
                  "in the channel the item is from; if the wait is fine, do nothing."
                  if guests else
@@ -302,6 +295,45 @@ def digest(found: Sequence[Mapping[str, Any]], quiet_ms: int, now: float,
                  "if the wait is fine, do nothing.")
     text = "\n".join(lines)
     return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 1] + "…"
+
+
+def _item_lines(found: Sequence[Mapping[str, Any]]) -> list[str]:
+    """One line per open item, capped at MAX_ITEMS (the digest's and the handover's)."""
+    lines = []
+    for i in found[:MAX_ITEMS]:
+        t = str(i.get("title") or "")
+        title = f' "{t[:TITLE - 1] + "…" if len(t) > TITLE else t}"' if t else ""
+        where = f"~{i['channel']}: " if i.get("channel") else ""
+        lines.append(f"- {where}{i['what']} {i['id']}{title} · next: {i['next']} · last: {i['last'] or '–'}"[:LINE])
+    if len(found) > MAX_ITEMS:
+        lines.append(f"- … and {len(found) - MAX_ITEMS} more (coordinator(\"tasks\"))")
+    return lines
+
+
+# The holder's last post when its home's pattern becomes `ad-hoc` (RT-6.62 step 6).
+NO_CROWN_HANDOVER = "HANDOVER to nobody: this home has no coordinator now (its pattern is ad-hoc, RT-6.62)"
+
+
+def handover_text(found: Sequence[Mapping[str, Any]] | None) -> str:
+    """The holder's stall digest as a `HANDOVER` to nobody (RT-6.62 step 6): what is open, with who is next;
+    `found` None: the open items could not be read."""
+    if found is None:
+        return f"{NO_CROWN_HANDOVER}; the open items could not be read (coordinator(\"tasks\"))."
+    head = f"{NO_CROWN_HANDOVER}; {len(found)} open:" if found else f"{NO_CROWN_HANDOVER}; nothing open."
+    text = "\n".join([head, *_item_lines(found)])
+    return text if len(text) <= MAX_TEXT else text[: MAX_TEXT - 1] + "…"
+
+
+async def handover(client: ChatPort, uid: str, now: float | None = None) -> str:
+    """The text of the holder's `HANDOVER` to nobody (RT-6.62 step 6): the home's open items as the stall check
+    finds them (`_look`), whether a wake is due or not; nothing of the stall state is written. A read that fails
+    still gives the text: the crown goes all the same."""
+    try:
+        look = await _look(client, uid, time.time() if now is None else now)
+    except Exception as exc:  # noqa: BLE001 — said in the text
+        log.info("stall: the open items for the HANDOVER to nobody not read: %s", exc)
+        return handover_text(None)
+    return handover_text(look.found if look is not None else [])
 
 
 # --- the state ---------------------------------------------------------------------

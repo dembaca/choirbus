@@ -232,6 +232,9 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     # The crown's handover over NATS (RT-6.38 step 12): the named agent, the step-asides done.
     monkeypatch.setattr(_lease, "_handover_to", None)
     monkeypatch.setattr(_lease, "_stepped_aside", set())
+    # No crown in `ad-hoc` (RT-6.62 step 6): the withdrawal and the holder's HANDOVER to nobody, once each.
+    monkeypatch.setattr(_lease, "_adhoc_withdrawn", False)
+    monkeypatch.setattr(_lease, "_adhoc_handed", False)
     # Plan B piece 9: the status the presence states, and the warning about piece 2.
     monkeypatch.setattr(_lease, "_shown", None)
     # The status is shown by the bridge in every home (ADR-032, #831): the chat fake of the test

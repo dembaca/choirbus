@@ -1926,7 +1926,7 @@ async def _home_records(client: BusClient, uid: str) -> dict[str, Any]:
              ("follow", lambda: follow.info(client)), ("debug", lambda: debug.info(client)),
              ("signed_approvals", approvallevel.info),  # RT-6.52 step 12: None on a host without pins
              ("foreign_requests", foreignrecord.info),  # RT-6.52 step 1d, RT-6.63
-             ("pattern", pattern.info))  # ADR-026 point 3: read and shown, no effect yet
+             ("pattern", pattern.info))  # ADR-026 point 3, RT-6.62 step 10: and its effect
     for key, read in reads:
         try:
             if (got := await read()) is not None:

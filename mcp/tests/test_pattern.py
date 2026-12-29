@@ -2,7 +2,7 @@
 count, the start's bounded wait (`ready`) and `bus_info.pattern`. A row per row of the scenario's error table for the
 record, the carrier, the host's check, the session's own login record and the wait, and beside them another owner's
 host, a replayed older record, `iat` in the future and an attestation without `home_owner`. Nothing routes by the
-record yet: `bus_info.pattern.effect` says so."""
+record but the crown (test_pattern_crown.py): `bus_info.pattern.effect` says which."""
 from __future__ import annotations
 
 import asyncio
@@ -407,12 +407,13 @@ def test_the_bus_hands_over_its_own_attestation_only_with_a_home_word() -> None:
     assert natsbus.NatsBus._pattern_attestation(bus) is None  # type: ignore[arg-type]
 
 
-def test_bus_info_says_the_pattern_and_that_it_has_no_effect_yet() -> None:
+def test_bus_info_says_the_pattern_and_its_effect() -> None:
+    """RT-6.62 step 10 (#807): `effect` is "no crown" while `ad-hoc` counts (step 6), "none" otherwise."""
     offer(signed(rec()))
     assert asyncio.run(pattern.info(AT)) == {"pattern": "ad-hoc", "by": ALICE, "until": "2027-02-14T08:00:00Z",
-                                             "counts": True, "effect": "none yet"}
+                                             "counts": True, "effect": "no crown"}
     pattern.bind(lambda: replace(OWN_ATT, home_owner=""))
-    assert asyncio.run(pattern.info(AT)) == {"pattern": "coordinator", "counts": False, "effect": "none yet",
+    assert asyncio.run(pattern.info(AT)) == {"pattern": "coordinator", "counts": False, "effect": "none",
                                              "why": f"the login service names no owner of ~{HOME}"}
     client: Any = SimpleNamespace()
-    assert asyncio.run(server._home_records(client, "me"))["pattern"]["effect"] == "none yet"
+    assert asyncio.run(server._home_records(client, "me"))["pattern"]["effect"] == "none"

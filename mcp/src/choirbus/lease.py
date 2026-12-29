@@ -325,6 +325,10 @@ class NatsSource(Protocol):
 
     async def claim(self, home: str, take: bool = False, to: str = "", renew: bool = False) -> None: ...
 
+    async def withdraw(self, home: str) -> None:
+        """Withdraw this agent's crown claim in `home` (RT-6.62 step 6, RT-6.38 step 1)."""
+        ...
+
     def own_echo_age(self) -> float:
         """Seconds since this agent's own presence last came back over NATS (#539)."""
         ...
@@ -2065,7 +2069,7 @@ async def nats_beat(client: ChatPort) -> None:
             if not session_file.key_ok(uid) or state.kind != "ok" or state.view is None or source is None:
                 return
             view = state.view
-            if view.held:
+            if view.held and not await _no_crown():  # in `ad-hoc` the tick hands it to nobody (RT-6.62 step 6)
                 rows = _at_home(await _rows(client, await home_id(client), client.work_channel_name),
                                 client.work_channel_name)
                 links = await _linked_owned(client, source, rows)
@@ -2147,12 +2151,14 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
         holder = next((r for r in rows if links.get(str(r["id"])) == view.holder), None) if view.holder else None
         return str(holder["username"]) if holder else ""
     if action == "take":
-        return await _take_nats(source, name, view, rows, links, arm)
+        return NO_CROWN_TAKE if await _no_crown() else await _take_nats(source, name, view, rows, links, arm)
     if action == "release":
         return await _release_nats(client, source, uid, view, rows, links, now, to)
+    if await _adhoc_tick(client, source, uid, name, view, now):
+        return ""  # RT-6.62 step 6: no crown in `ad-hoc`
 
     # tick: claim, then arm or drop the mirror.
-    if view.member and (view.claim_age is None or view.claim_age > CLAIM_RENEW_SEC):
+    if await _claim_due(view):
         await source.claim(name, renew=True)  # keeps its place (RT-6.38 step 1)
         state = nats_state()
         if state.kind != "ok" or state.view is None:
@@ -2176,6 +2182,99 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
     if cid not in _header_line and crown_held(uid):
         await _header(client, cid, uid)  # once per process while holding (step 7)
     return ""
+
+
+# --- no crown in `ad-hoc` (RT-6.62 steps 5a, 6 and 11, ADR-026, #807) ---------------------------
+
+NO_CROWN_TAKE = "no crown: this home's pattern is ad-hoc, nobody holds it (RT-6.62)"
+# This agent's claim is withdrawn for the `ad-hoc` that counts now; the holder's HANDOVER to nobody is posted.
+_adhoc_withdrawn = False
+_adhoc_handed = False
+
+
+async def _no_crown() -> bool:
+    """Whether the home's pattern `ad-hoc` counts for this session (pattern.no_crown; else `coordinator`)."""
+    from . import pattern  # here: pattern imports follow, which imports lease
+
+    return await asyncio.to_thread(pattern.no_crown)
+
+
+async def _claim_due(view: CrownView) -> bool:
+    """The tick claims (RT-6.38 step 1): a member without a claim or with one older than CLAIM_RENEW_SEC, once
+    the bounded wait for the trust carrier is over (RT-6.62 step 5a), so a start in `ad-hoc` makes no claim."""
+    if not view.member or (view.claim_age is not None and view.claim_age <= CLAIM_RENEW_SEC):
+        return False
+    from . import pattern
+
+    return not pattern.waits()
+
+
+def _handing_over(view: CrownView) -> bool:
+    """A handover this agent gave still counts (CrownView.handover: its taker's take is pending): its
+    withdrawal would drop it (natsbus._drop_handover), so it waits (RT-6.62 step 6: the taker keeps the crown)."""
+    return view.handover is not None and view.handover[0] == view.me
+
+
+async def _adhoc_tick(client: ChatPort, source: NatsSource, uid: str, name: str, view: CrownView, now: int) -> bool:
+    """RT-6.62 step 6 at the tick: while `ad-hoc` counts, a holder posts its stall digest once as a `HANDOVER`
+    to nobody, its mirror ends before the withdrawal (#1806), and this agent's claim is withdrawn once, again
+    only for a claim seen since; nothing is claimed. False otherwise (step 11: the tick claims again)."""
+    global _adhoc_withdrawn, _adhoc_handed
+    if not await _no_crown():
+        if _adhoc_withdrawn:
+            log.info("crown: the home's pattern is coordinator again, the tick claims (RT-6.62 step 11)")
+        _adhoc_withdrawn = _adhoc_handed = False
+        return False
+    await _adhoc_leave(client, uid, view, now)
+    if (_adhoc_withdrawn and view.claim_age is None) or _handing_over(view):
+        return True
+    try:
+        await _withdraw(source, name, left=view.held)
+    except Exception as err:  # noqa: BLE001 — the bus gone or a timeout: tried again at the next tick (#1836)
+        log.warning("crown: the withdrawal failed (%s); tried again at the next tick (RT-6.62)", type(err).__name__)
+        return True
+    _adhoc_withdrawn = True
+    log.info("crown: claim withdrawn, this home's pattern is ad-hoc (RT-6.62 step 6)")
+    return True
+
+
+async def _adhoc_leave(client: ChatPort, uid: str, view: CrownView, now: int) -> None:
+    """RT-6.62 step 6: a holder posts its HANDOVER to nobody once; its mirror, or one still running, ends
+    before the withdrawal (#1806)."""
+    global _adhoc_handed
+    if view.held and not _adhoc_handed:
+        _adhoc_handed = True  # once, posted or not: the release does not wait for it
+        await _post_no_crown(client, uid)
+    if view.held or _coord(uid).get("CROWN_UNTIL", 0) > now:
+        if view.held:
+            crownlog.note("lost", "release")
+        _mirror_off(uid, now)
+        await _render(client)
+
+
+async def _withdraw(source: NatsSource, name: str, *, left: bool) -> None:
+    """As _claim_again, a withdrawal: no unknown view keeps a crown for it from here; `left` (it held it) is
+    its own leaving, told only once the withdrawal returned."""
+    global _nats_mine_at
+    _nats_mine_at = 0.0
+    await source.withdraw(name)
+    _forget_handover()
+    if left:
+        crownmove.left()
+
+
+async def _post_no_crown(client: ChatPort, uid: str) -> None:
+    """The holder's stall digest as a `HANDOVER` to nobody (RT-6.62 step 6). Never raises."""
+    from . import stall  # here: stall imports lease
+
+    try:
+        text = await stall.handover(client, uid)
+        stats.record("post", chars=len(text), w="other")
+        await client.post(text, channel_id=await home_id(client), props=a2a.props(text, kind="HANDOVER"))
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — the crown goes all the same
+        log.info("the HANDOVER to nobody was not posted: %s", exc)
 
 
 # --- the handover over NATS (RT-6.38 step 12, #454) ---------------------------------------

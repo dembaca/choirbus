@@ -4616,7 +4616,8 @@ class NatsBus:
         """Withdraw this agent's crown claim in a channel (RT-6.38 step 1, #1573): the JSON text
         `"withdrawn"` on its claim subject. The bus forgets its own claim at once, so the claim
         that follows is a plain one without `since` (NatsPort._renewal_since names none without a
-        claim of its own). Only tests call it: coordinator("release") does not use it yet (#807)."""
+        claim of its own). The tick calls it while the home's pattern `ad-hoc` counts (RT-6.62 step 6,
+        lease._adhoc_tick); coordinator("release") does not."""
         ch = self._sendable(channel)
         await self._publish(f"{self._s.presence}.crown.{ch}.{self.name}", encode_withdrawal())
         self._forget_claim(ch, self.name)
@@ -5156,8 +5157,8 @@ class NatsBus:
         whichever connection it arrives, a record seen twice changes nothing (#1350). Any other kind (an `owner-key`, `key-added`, `key-removed` an older console
         sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038).
         A `chat-approvals` is judged and remembered (approvallevel.offer, RT-6.52 step 12), a
-        `foreign-requests` kept (foreignrecord.offer, RT-6.52 step 1d), a `pattern` judged and kept with
-        no effect yet (pattern.offer, ADR-026 point 3), an unsigned record of the two kinds
+        `foreign-requests` kept (foreignrecord.offer, RT-6.52 step 1d), a `pattern` judged and kept, whose
+        `ad-hoc` ends the crown (pattern.offer, RT-6.62 step 6), an unsigned record of the two kinds
         that may be one apart from them (unsigned.offer, RT-6.64).
         A message that is not the TRUST consumer's is dropped."""
         from . import follow  # it imports the crown's view (lease), which this module must not

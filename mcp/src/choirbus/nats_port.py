@@ -573,6 +573,8 @@ class BusLike(Protocol):
 
     async def claim(self, channel: str, take: bool = False, to: str = "", since: float = 0.0) -> None: ...
 
+    async def withdraw(self, channel: str) -> None: ...
+
     def claim_seen(self, channel: str) -> dict[str, float]: ...
 
     def claim_info(self, channel: str) -> dict[str, tuple[int, float]]: ...
@@ -6941,6 +6943,11 @@ class NatsPort:
             if (bus.claim_info(home).get(bus.name), bus.claim_seen(home).get(bus.name)) != before:
                 return
             await asyncio.sleep(0.05)
+
+    async def withdraw(self, home: str) -> None:
+        """Withdraw this agent's crown claim in `home` (RT-6.62 step 6: no crown in `ad-hoc`): the JSON text
+        `"withdrawn"` on its claim subject (natsbus.NatsBus.withdraw), which forgets the own claim at once."""
+        await self._require().withdraw(home)
 
     # --- plan B piece 10: permission prompts by DM over the bridge (RT-6.13 step 7) -------
     def piece10(self) -> bool:
