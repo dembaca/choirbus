@@ -46,3 +46,35 @@ func TestAfterLossMarksOnlyALostConnection1363(t *testing.T) {
 		t.Fatal("a login after a lost connection is not marked")
 	}
 }
+
+// Which consumers wait where the old one still has a subscriber and the login says no lost: at a new
+// session's login every one, at any other only a channel's, its people's and the direct messages'. The
+// presence consumer brings the attestation and the crown: it, the goals, the trust objects and the key
+// lists never wait at a renewal.
+func TestWhichConsumersWaitWhileTheOldOneIsBound(t *testing.T) {
+	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Goals: "goals", Trust: "trust"}, log: slog.New(slog.DiscardHandler)}
+	bound, free := &consumerInfo{}, &consumerInfo{}
+	bound.PushBound = true
+	posts := map[string]bool{"a1_ch_home": true, "a1_hu_home": true, "a1_dm": true}
+	seen := 0
+	for _, w := range m.desired("a1", "ann", "home", []string{"home"}, true) {
+		waits := func(ci *consumerInfo, freshSession bool) bool {
+			return lostOf(m.pausedIfBound(context.Background(), w, ci, freshSession))
+		}
+		if !waits(bound, true) {
+			t.Errorf("%s does not wait at a new session's login", w.name)
+		}
+		if got := waits(bound, false); got != posts[w.name] {
+			t.Errorf("%s waits at a renewal: %v, want %v", w.name, got, posts[w.name])
+		}
+		if waits(free, true) || waits(free, false) || waits(nil, true) || waits(nil, false) {
+			t.Errorf("%s waits although nothing is bound", w.name)
+		}
+		if w.presence || w.goals || w.trust || w.keys {
+			seen++
+		}
+	}
+	if seen != 4 {
+		t.Fatalf("%d of the four consumers of records seen", seen)
+	}
+}
