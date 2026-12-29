@@ -52,7 +52,7 @@ class Session:
         self.w.port.on_ask_lapsed = lambda: asklapse.tell(ME)
         bus, port = self.bus, self.w.port
         bus.agent_has, bus.lapse_ask, bus.bears_on_ask = port._agent_has, port._lapse_ask, port._bears_on_ask
-        bus.answered_asks, bus.may_count = port._answered_asks, port._may_count
+        bus.answered_asks, bus.may_count, bus.yes_of = port._answered_asks, port._may_count, port._yes_of
         bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
         bus._presence_read = True
         b.offset, b.is_no = 0.0, port._is_no
@@ -73,13 +73,15 @@ class Session:
         return self.bus.backlog
 
     async def comes(self, seq: int, what: str, minutes: float = NOW, pending: int = 0, who: str = "dembaca") -> None:
-        """A reaction, `back <emoji>` its withdrawal, or a `reply`."""
+        """A reaction, `back <emoji>` its withdrawal, a `reply`, or what cannot be read: `unread`, `unread console`."""
         self.number += 1
         body = _post(SEQ, "s") if what == "reply" else (
             _back_body(SEQ, what[5:]) if what.startswith("back ") else _reaction_body(SEQ, what))
+        body = b"no event" if what.startswith("unread") else body
+        word = "ans" if what == "unread console" else "hu"
         ns = int((time.time() - minutes * 60) * 1e9)
         reply = f"$JS.ACK.BUS.{self.bus.name}_hu_home.1.{seq}.{self.number}.{ns}.{pending}"
-        await self.bus._on_person_deliver("home", f"bus.hu.home.{who}", reply, body)
+        await self.bus._on_person_deliver("home", f"bus.{word}.home.{who}", reply, body)
         await asyncio.sleep(0.05)
 
     async def told(self) -> list[str]:
@@ -299,3 +301,109 @@ def test_an_ask_answered_by_a_reply_is_held_for_whoever_takes_it_back() -> None:
     assert asks.holds(ME, ASK_ID, "u", {"no"}, ends=True) and asks.holds(ME, ASK_ID, "u", {"yes"}, ends=False)
     takenback.counted(ME, (ASK_ID, "bob"), asks.Word("yes", 5), True)
     assert asks.holds(ME, ASK_ID, "u", {"no"}, ends=True) and not asks.holds(ME, ASK_ID, "u", {"yes"}, ends=False)
+
+
+# --- an entry that cannot be read: in doubt the yes lapses ------------------------------------------------
+
+unread = pytest.mark.parametrize("what", ["unread", "unread console"])
+
+
+@unread
+@pytest.mark.parametrize("heard", [True, False], ids=["heard", "still in the inbox"])
+@pytest.mark.parametrize("yes", ["+1", THREE, "reply"])
+async def test_in_doubt_a_live_yes_lapses(begin: Begin, what: str, heard: bool, yes: str) -> None:
+    """The agent is told that the ask lapsed, never that its person took something back."""
+    s = await _open_channel(begin)
+    await s.comes(61, yes)
+    if heard:
+        assert len(await s.told()) == 1
+    await s.comes(62, what)
+    got = await s.told()
+    assert "ask_lapsed" in got and "withdrawn" not in got and "yes" not in got and "choice 3" not in got
+    assert asks.lapsed(ME, ASK_ID) and s.bus._last_seq["hu.home"] == 62
+
+
+async def _open_channel(begin: Begin, given: list[str] | None = None) -> Session:
+    """Its backlog has its verdict: what comes now is handed on as it comes."""
+    s = await begin(given or [])
+    s.logs_in(whole=True)
+    await s.comes(60 + len(given or []), "eyes")
+    assert await _tick(s.bus) and not s.backlog.holds("home")
+    await s.told()
+    return s
+
+
+@unread
+async def test_a_live_yes_after_it_counts(begin: Begin, what: str) -> None:
+    s = await _open_channel(begin)
+    await s.comes(61, what)
+    await s.comes(62, "+1")
+    assert await s.told() == ["yes"] and not asks.lapsed(ME, ASK_ID)
+
+
+@unread
+@pytest.mark.parametrize(("who", "said"), [("bob", ["+1"]), ("dembaca", ["-1"]), ("dembaca", ["+1", "back +1"])],
+                         ids=["the yes of another", "a no", "a yes taken back"])
+async def test_what_else_the_agent_heard_stands(begin: Begin, what: str, who: str, said: list[str]) -> None:
+    s = await _open_channel(begin)
+    for n, one in enumerate(said, start=61):
+        await s.comes(n, one)
+        assert len(await s.told()) == 1
+    await s.comes(70, what, who=who)
+    assert await s.told() == [] and not asks.lapsed(ME, ASK_ID)
+
+
+@unread
+@pytest.mark.parametrize("whole", [True, False])
+async def test_in_doubt_a_yes_the_process_before_handed_over_lapses(begin: Begin, what: str, whole: bool) -> None:
+    s = await begin(["+1"])
+    s.logs_in(whole=whole)
+    await s.comes(61, what, 9.0)
+    assert await _tick(s.bus)
+    assert await s.told() == ["ask_lapsed"] and asks.lapsed(ME, ASK_ID) and _position(s) == {"home": 61}
+
+
+@unread
+@pytest.mark.parametrize(("then", "told"), [("+1", []), ("white_check_mark", ["yes"]), ("-1", ["no"]), ("back +1", ["withdrawn"])],
+                         ids=["the same yes", "a yes", "a no", "taken back"])
+async def test_not_where_the_person_said_more_after_it(begin: Begin, what: str, then: str, told: list[str]) -> None:
+    s = await _read_from_the_ask(begin, ["+1"], [what, then], None)
+    assert await s.told() == told and not asks.lapsed(ME, ASK_ID)
+
+
+@unread
+async def test_but_where_another_answer_was_taken_back_it_lapses(begin: Begin, what: str) -> None:
+    s = await _read_from_the_ask(begin, [TWO, THREE], [what, f"back {TWO}"])
+    assert "ask_lapsed" in await s.told() and asks.lapsed(ME, ASK_ID)
+
+
+async def _read_from_the_ask(begin: Begin, heard: list[str], since: list[str],
+                             answers: list[str] | None = CHOICES) -> Session:
+    """The agent `heard` this after the ask; the next process reads that and what came `since` back, whole."""
+    s = await begin([], answers)
+    s.logs_in(whole=True)
+    entries = [(SEQ + n, what, OLD - n) for n, what in enumerate([*heard, *since], start=1)]
+    for entry in entries[:len(heard)]:
+        await s.comes(*entry)
+        await _tick(s.bus)
+        assert len(await s.told()) == 1
+    await s.restarts()
+    s.logs_in(whole=True)
+    for entry in entries:
+        await s.comes(*entry, pending=entries[-1][0] - entry[0])
+    assert await _tick(s.bus)
+    return s
+
+
+@unread
+async def test_the_position_stays_before_it_until_the_asks_can_be_read(begin: Begin, what: str,
+                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+    s = await _open_channel(begin)
+    await s.comes(61, "+1")
+    assert await s.told() == ["yes"]
+    yes_of, s.bus.yes_of = s.bus.yes_of, lambda ch, anchor: None
+    await s.comes(62, what)
+    assert _position(s) == {"home": 61} and not asks.lapsed(ME, ASK_ID)
+    s.bus.yes_of = yes_of
+    s.bus._lapses_again()
+    assert asks.lapsed(ME, ASK_ID) and _position(s) == {"home": 62}
