@@ -34,7 +34,7 @@ from choirbus import askhint, ids, natsbus, release, usage
 from choirbus.natsbus import (
     CHANNEL_RE, Attestation, agent_ok, decode_attestation,
     AskRecord, PresenceCard, card_block, card_text, decode_ask_record, decode_claim,
-    decode_presence,
+    crown_despite_adhoc, decode_presence, home_pattern,
     decode_presence_bot, decode_presence_card, decode_presence_name,
     owner_of_token, owner_token,
     parse_ack,
@@ -622,6 +622,7 @@ class Fleet:
             "model": stated.model or "",
             "task": stated.task or "",
             **_announced(stated, agent in crowns, self.home_of(agent)),
+            **self._pattern_marks(agent, crowns.get(agent)),
             "for": record.owner_name if record else self._owners.get(agent, ""),
             "autonomous": False,
             "trusts": [name for _anchor, name in record.trusted] if record else [],
@@ -657,6 +658,19 @@ class Fleet:
                            if stated.background else None),
             "tasks": [],
         }
+
+    def _pattern_marks(self, agent: str, crown: str | None) -> dict[str, Any]:
+        """RT-6.62 step 10, for an agent on the bus: `pattern` "ad-hoc" as its presence states it for its
+        home, else null; `crownDespiteAdHoc`: it holds that home's crown, an agent of its owner's, and states
+        none while another there does (an older host)."""
+        home = self.home_of(agent)
+        if self.state_of(agent) == "offline":
+            return {"pattern": None, "crownDespiteAdHoc": False}
+        shown = home_pattern(self._cards.get(agent, PresenceCard()), self._fresh_attestation(agent), home)
+        despite = crown == home and crown_despite_adhoc(
+            agent, [a for a in self._members.get(home, {}) if self.state_of(a) != "offline"],
+            lambda a: self._cards.get(a, PresenceCard()), self._fresh_attestation, home)
+        return {"pattern": shown or None, "crownDespiteAdHoc": despite}
 
     def card(self, agent: str, anchor: str | None = None) -> dict[str, Any] | None:
         for card in self.cards(anchor):

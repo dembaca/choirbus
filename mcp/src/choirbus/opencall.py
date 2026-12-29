@@ -226,12 +226,9 @@ def watch() -> str:
 
 def speaks_adhoc(card: Any, att: Any, home: str) -> bool:
     """An agent's presence says it runs `ad-hoc` in `home` (its `pattern`, RT-6.62 step 10), read through
-    natsbus.home_pattern (the home and its owner checked against the login record) where that exists, else the
-    card's own field; a card without it (an older host) says no."""
-    read = getattr(natsbus, "home_pattern", None)
-    if read is not None:
-        return bool(read(card, att, home) == "ad-hoc")
-    return getattr(card, "pattern", None) == "ad-hoc"
+    natsbus.home_pattern (the home and its owner checked against the login record); a card without it (an older
+    host) says no."""
+    return natsbus.home_pattern(card, att, home) == "ad-hoc"
 
 
 def _home_owner() -> str:

@@ -628,7 +628,7 @@ def roster(rows: list[RosterEntry], posts: Sequence[Post], names: Mapping[str, s
     agent that reports them (ADR-008); agents with one `limit_5h.resets_at`
     are on one subscription and get the same `limit_shared`
     {group, agents} (group: 1, 2, … in row order; agents: how many).
-    `version` and `source` (RT-6.30): see the row below."""
+    `version` and `source` (RT-6.30), `pattern` and `crown_despite_ad_hoc` (RT-6.62): see the row below."""
     cards = _cards(posts, names)
     out = []
     for r in rows:
@@ -641,6 +641,8 @@ def roster(rows: list[RosterEntry], posts: Sequence[Post], names: Mapping[str, s
                # A guest that holds its own home's crown (ADR-002).
                "crown": f"{a2a.symbol(Mark.CROWN)} of ~{r.crown_of}" if r.crown_of else None,
                "role": meta.get("role"), **_current(r, card),
+               # RT-6.62 step 10: an `ad-hoc` home; and an owner's older host that still wears the 👑 there
+               "pattern": r.pattern, "crown_despite_ad_hoc": r.crown_despite_ad_hoc,
                "skills": [s.get("name") for s in card.get("skills") or []] or None,
                # RT-6.30: the version its status names, else its HELLO card's;
                # source "unsigned", "plugin" or an older server's "unchecked"; none: unknown.

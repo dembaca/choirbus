@@ -355,21 +355,15 @@ def test_the_watch_is_the_first_owner_agent_whose_presence_says_ad_hoc(three: Wo
     assert opencall.watch() == NAME_A
 
 
-def test_speaks_adhoc_reads_the_presence_s_pattern(monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.62 step 10's presence field `pattern`, only `"ad-hoc"` or absent: natsbus.home_pattern where it exists
-    (the home and owner checked), else the card's field; an older card without it says no."""
-    monkeypatch.delattr(natsbus, "home_pattern", raising=False)
-    assert opencall.speaks_adhoc(SimpleNamespace(pattern="ad-hoc"), None, HOME)
-    assert not opencall.speaks_adhoc(SimpleNamespace(pattern=None), None, HOME)
-    assert not opencall.speaks_adhoc(natsbus.PresenceCard(since=1), None, HOME)
-    seen: list[tuple[Any, Any, str]] = []
-
-    def home_pattern(card: Any, att: Any, home: str) -> str:
-        seen.append((card, att, home))
-        return ""
-
-    monkeypatch.setattr(natsbus, "home_pattern", home_pattern, raising=False)
-    assert not opencall.speaks_adhoc(SimpleNamespace(pattern="ad-hoc"), "att", HOME) and seen[0][1:] == ("att", HOME)
+def test_speaks_adhoc_reads_the_presence_s_pattern() -> None:
+    """RT-6.62 step 10's presence field `pattern`, only `"ad-hoc"` or absent, read through natsbus.home_pattern:
+    it counts only with a login record of the home's owner in this home; an older card without it says no."""
+    own = natsbus.Attestation("alice", "alice", (), False, T0 + 900, home=HOME, home_owner="alice")
+    card = natsbus.PresenceCard(pattern="ad-hoc")
+    assert opencall.speaks_adhoc(card, own, HOME)
+    assert not opencall.speaks_adhoc(natsbus.PresenceCard(since=1), own, HOME)
+    assert not opencall.speaks_adhoc(card, None, HOME)
+    assert not opencall.speaks_adhoc(card, own, "another-home")
 
 
 NAME_GONE = "g" * 25  # an agent that has left the bus: no presence, not in the roster

@@ -2610,6 +2610,7 @@ class NatsPort:
         view = self.crown_view(home)
         holder = view.holder if view is not None else ""
         rows = []
+        older = _older_crown(bus, holder, home)
         for name in bus.member_names(home):
             presence = bus.presence_of(name)
             if presence == "offline":
@@ -2633,7 +2634,10 @@ class NatsPort:
                          "home": home if at_home else "", "guest": not at_home, "live": True, "until_ms": 0, "reachable": reachable,
                          "crown": reachable and bool(holder) and holder == name, "nats": True,
                          "background": _background_words(card),
-                         "stated": _stated(card), **_silence(card)})
+                         "stated": _stated(card), **_silence(card),
+                         # RT-6.62 step 10: shown in the roster, read by no rule here
+                         "pattern": natsbus.home_pattern(card, bus.attestation_of(name), home),
+                         "crown_despite_ad_hoc": name == older})
         return rows
 
     async def _directory_id(self, name: str) -> str:
@@ -7581,6 +7585,14 @@ def _stated(card: natsbus.PresenceCard) -> dict[str, str]:
     """#688: what the presence card states now (model, task, branch), the roster's source over
     NATS, where a second announce's reply card does not cross; '' for a field it leaves out."""
     return {"model": card.model or "", "task": card.task or "", "branch": card.branch or ""}
+
+
+def _older_crown(bus: Any, holder: str, home: str) -> str:
+    """`holder` when it wears the crown of `home` despite its `ad-hoc` (natsbus.crown_despite_adhoc), else ''."""
+    listening = [a for a in bus.member_names(home) if bus.presence_of(a) != "offline"]
+    if holder and natsbus.crown_despite_adhoc(holder, listening, bus.card_of, bus.attestation_of, home):
+        return holder
+    return ""
 
 
 def _background_words(card: natsbus.PresenceCard) -> str:
