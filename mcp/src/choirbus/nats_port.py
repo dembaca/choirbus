@@ -5207,6 +5207,12 @@ class NatsPort:
             return {}
         return held_in_records(posts, bus.ask_states(), lambda p: p.user_id)  # an agent's post: its name
 
+    async def asks_waiting(self) -> dict[str, set[str]]:
+        bus = self._live()
+        return {agent: {a.mm for a in states if not a.answered}
+                for agent, states in (bus.ask_states() if bus is not None else {}).items()
+                if len(states) < askstate.STATE_MAX}
+
     async def unapproved(self, posts: Sequence[Post]) -> set[tuple[str, ...]]:
         """What of these came over NATS from a person without a fresh approver record, as
         the event was judged (RT-6.42 step 9): a post by its Mattermost id, a reaction by

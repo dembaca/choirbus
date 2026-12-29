@@ -361,6 +361,21 @@ only the watch against a stolen token, never this limit. A halted or retired hom
 agent (`<presence>.homestate.<agent>.v1` says why), carried by no bridge
 (`bridgeHomes`) and in no person's trust homes (`Persons.ownedHomes`).
 
+#### The backup user
+
+Optional, made by whoever runs the NATS, for a backup taken while it runs
+([back up while NATS runs](../operator-guide.md#back-up-while-nats-runs)): a static nkey user of
+the bus's account, listed in `auth_users`. Neither the login service issues it nor does the example
+configuration or the chart hold it, so it has no column above.
+
+| Right | Subjects |
+|-------|----------|
+| publish | `$JS.API.STREAM.NAMES`; per backed-up stream `$JS.API.STREAM.INFO.<stream>`, `$JS.API.STREAM.SNAPSHOT.<stream>`, `$JS.SNAPSHOT.ACK.<stream>.>` |
+| subscribe | `_INBOX_backup.>` |
+
+It can read every post and direct message the backed-up streams hold, and a snapshot request names
+the subject the server sends the data to.
+
 ### Console functions by role
 
 What a person can do in the console, by who they are (ADR-015, ADR-035; since 0.131.0, #1341).
