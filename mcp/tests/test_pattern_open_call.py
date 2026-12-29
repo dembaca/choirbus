@@ -72,7 +72,7 @@ def _as(world: World, name: str) -> None:
 
 
 def call(at_ms: int = 1_000_000, by: str = OWNER_POST, message: str = "please fix the build", **kw: Any) -> Post:
-    return Post(id=f"n1:{HOME}:10", channel_id="work", user_id=by, create_at=at_ms, message=message, **kw)
+    return Post(id=f"n1:{HOME}:10", **{"channel_id": "work", **kw}, user_id=by, create_at=at_ms, message=message)
 
 
 def at(post: Post, sec: float) -> float:
@@ -676,3 +676,59 @@ def test_wait_for_events_names_the_open_call_mark() -> None:
     text = Path(server.__file__).read_text()
     head = text[text.index("async def wait_for_events("):]
     assert "open_call (ad-hoc: take" in head[:head.index('"""', head.index('"""') + 3)]
+
+
+def test_the_pass_on_re_judges_the_held_posts() -> None:
+    """RT-6.62 step 7: server.py hands opencall the re-judging of its held posts (as lease.on_crown) and its
+    turn's end (life.on_take_up), and pattern its change; without them a call passed on would wait for the digest."""
+    assert server._crown_returned in opencall._on_due
+    assert server._open_turn_end in life._taken
+    assert lease.pattern_changed in pattern._on_change and server._pattern_turned in lease._on_pattern
+
+
+async def test_through_the_inbox_three_agents_the_second_is_woken_after_the_wait(
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 7 through the inbox with three agents: on this agent's server (second in the order) a live call
+    wakes it not at once but after the wait, by the looks the inbox started; agent-b's turn is not reached yet."""
+    from choirbus.websocket_inbox import ClassifiedEvent
+
+    monkeypatch.setattr(opencall, "WAIT_SEC", 0.3)
+    post = call()
+    inbox = _inbox(three, NAME_ME, Chat(posts=(post,)))
+    await inbox._classified(ClassifiedEvent(kind="watched_channel", post=post), "O", "watched_channel")
+    assert lease.plain_wake(NAME_ME, post.user_id, post) == ""
+    await asyncio.sleep(0.45)
+    assert lease.plain_wake(NAME_ME, post.user_id, post) == lease.WAKE_OPEN
+
+
+async def test_the_push_wakes_the_agent_an_open_call_chose_marked_open_call(
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 7 in server._push_reason: the call noted for agent-a wakes it marked `open_call`; on this
+    agent's server the same post stays held."""
+    from choirbus.websocket_inbox import ClassifiedEvent
+
+    monkeypatch.setattr(server, "_get_client", lambda: three.port)
+    home_id = next(iter(await lease.routes(three.port)))
+    post = call(channel_id=home_id)
+
+    async def reason(name: str) -> tuple[str, dict[str, Any]]:
+        _as(three, name)
+        opencall.reset()
+        opencall.note(post)
+        item = server._PushItem({"kind": "watched_channel", "from_trusted_human": True, channel.CHANNEL_ID: home_id,
+                                 "post": {"id": post.id, "root_id": "", "message": post.message}})
+        item.event = ClassifiedEvent(kind="watched_channel", post=post)
+        monkeypatch.setattr(lease, "_user_id", _uid(name))
+        return await server._push_reason(item, unsure=False), item
+
+    why, item = await reason(NAME_A)
+    assert why == channel.CROWN and item.get("open_call") and not item.get("for_crown")
+    why, item = await reason(NAME_ME)
+    assert why == "" and not item.get("open_call")
+
+
+def _uid(name: str) -> Any:
+    async def user_id(client: Any) -> str:
+        return name
+
+    return user_id
