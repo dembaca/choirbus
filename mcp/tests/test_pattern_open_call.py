@@ -984,3 +984,18 @@ async def test_a_persons_answer_under_a_gone_agents_ask_wakes_one_marked_answers
     assert woken == {NAME_A: (channel.CROWN, True, NAME_GONE), NAME_ME: ("", None, None), NAME_B: ("", None, None)}
     assert root.id not in asks._read(NAME_A)[0]
     assert channel.notification({**item, "answers_ask_of": NAME_GONE})["meta"]["answers_ask_of"] == NAME_GONE
+
+
+async def test_a_follow_up_goes_to_the_agent_that_marked_the_root_eyes(three: World) -> None:
+    """RT-6.62 step 7, #807: this agent took the owner's root call with 👀 but has not posted yet; the owner's
+    follow-up in that thread is an open call that goes to this agent first, not to agent-a, first in the order."""
+    root = call(message="the build")
+    reply = _reply(root)
+    chat = Chat(posts=(root, reply), reactions=(Reaction(NAME_ME, root.id, a2a.receipt_reaction(Mark.SEEN)),))
+    woken = {}
+    for name in (NAME_A, NAME_ME):
+        _as(three, name)
+        opencall.reset()
+        await opencall.judge(chat, reply, {"work"})
+        woken[name] = lease.plain_wake(name, reply.user_id, reply)
+    assert woken == {NAME_A: "", NAME_ME: lease.WAKE_OPEN}

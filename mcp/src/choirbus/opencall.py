@@ -68,6 +68,7 @@ class Call:
     ended: bool = False
     handed: bool = False
     ask_of: str = ""  # the (gone) agent whose ask the reply-call answers (`ask_of`)
+    first: str = ""   # the agent that marked the thread's root 👀: first in the order (`_names`)
 
 
 _calls: dict[str, Call] = {}  # insertion order = age
@@ -122,31 +123,36 @@ def _names_here(post: Post) -> bool:
     return here is None or any(n in here for n in named)
 
 
-async def _is_call_now(client: ChatPort, post: Post) -> tuple[bool, str]:
+async def _is_call_now(client: ChatPort, post: Post) -> tuple[bool, str, str]:
     """`is_call`, or a person's reply (RT-6.62 step 7) that names no agent here and wakes no awake agent of its
     thread (`_reply_call`): its author gone, or a thread with no agent in it. Beside it the agent whose ask the
-    reply answers ('' none)."""
+    reply answers and the agent that marked its root 👀 ('' none, `_reply_call`)."""
     if is_call(post):
-        return True, ""
+        return True, "", ""
     if not post.root_id or not post.user_id.startswith(lease.PERSON) or not _own_post(post) or _names_here(post):
-        return False, ""
+        return False, "", ""
     return await _reply_call(client, post)
 
 
-async def _reply_call(client: ChatPort, post: Post) -> tuple[bool, str]:
+async def _reply_call(client: ChatPort, post: Post) -> tuple[bool, str, str]:
     """Whether the reply is a call: no awake agent of the order started its thread or posted in it (a server's own
     post aside), which the reply wakes as its thread (RT-6.2 step 4), as today. A thread that cannot be read (its
     root older than the session's memory, a slow bridge: `_thread_posts`) wakes nobody as its thread: in doubt the
     reply is a call. Beside it the agent whose ask (`ASK`) is the thread's root: the reply answers that agent's
-    ask, never one of the agent the call wakes (`ask_of`)."""
+    ask, never one of the agent the call wakes (`ask_of`); and the first awake agent of the order that marked the
+    root 👀 (it took the root, but has not posted yet): the call goes to it first (`_names`)."""
     asleep = lease.asleep_names()
     awake = {name for name, *_rest in lease.open_order() if name not in asleep}
     posts = await _thread_posts(client, post.root_id)
     if any(p.user_id in awake for p in posts if not a2a.system(p)):
-        return False, ""
+        return False, "", ""
     root = next((p for p in posts if p.id == post.root_id), None)
     asked = root is not None and root.kind == a2a.ASK and not root.user_id.startswith(lease.PERSON)
-    return True, root.user_id if asked and root is not None else ""
+    seen = a2a.receipt_reaction(Mark.SEEN)
+    eyes = {r.user_id for r in await _read(client.reactions(post.root_id), f"the reactions of {post.root_id}") or ()
+            if r.emoji_name == seen}
+    first = next((name for name, *_rest in lease.open_order() if name in eyes and name in awake), "")
+    return True, root.user_id if asked and root is not None else "", first
 
 
 async def _read(what: Awaitable[T], about: str) -> T | None:
@@ -224,17 +230,25 @@ def _home_owner() -> str:
     return pattern.home_owner()
 
 
-def note(post: Post, now: float | None = None) -> Call:
-    """Follow `post` as an open call from now (its arrival here); the first eligible agent's turn is at once."""
+def note(post: Post, now: float | None = None, *, first: str = "") -> Call:
+    """Follow `post` as an open call from now (its arrival here); the first agent's turn (`_names`, `first` the agent
+    that marked its thread's root 👀) is at once."""
     got = _calls.get(post.id)
     if got is not None:
         return got
-    call = _calls[post.id] = Call(post, time.monotonic() if now is None else now)
+    call = _calls[post.id] = Call(post, time.monotonic() if now is None else now, first=first)
     while len(_calls) > KEPT:
         del _calls[next(iter(_calls))]
     me = lease.own_name()
-    call.due = bool(me) and eligible(post.user_id)[:1] == [me]
+    call.due = bool(me) and _names(call)[:1] == [me]
     return call
+
+
+def _names(call: Call) -> list[str]:
+    """`eligible` for the call, the agent that marked its thread's root 👀 (`first`) in front: a person's follow-up
+    in a thread that agent took goes to it first."""
+    names = eligible(call.post.user_id)
+    return [call.first, *[n for n in names if n != call.first]] if call.first in names else names
 
 
 def wakes(post: Post) -> bool:
@@ -353,7 +367,7 @@ async def step(client: ChatPort, post: Post, now: float | None = None) -> str:
     early = _not_here(post, me, order, age)
     if early:
         return early
-    names = eligible(post.user_id)
+    names = _names(call)
     signs = await _signs(client, call)
     if _taken(call, me, signs):
         return TAKEN
@@ -465,13 +479,13 @@ async def judge(client: ChatPort, post: Post, home: Collection[str]) -> None:
     try:
         if post.channel_id not in home or post.id in _calls or not lease._no_crown_now():
             return
-        is_one, asker = await _is_call_now(client, post)
+        is_one, asker, first = await _is_call_now(client, post)
         if not is_one:
             return
         if not trusted_by_any(post.user_id):
             _untrusted_call(client, post)
             return
-        note(post).ask_of = asker
+        note(post, first=first).ask_of = asker
         _follow(client, post)
     except asyncio.CancelledError:
         raise
