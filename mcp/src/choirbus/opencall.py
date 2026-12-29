@@ -204,13 +204,13 @@ def trusted_by_any(author: str) -> bool:
 def watch() -> str:
     """The server that answers a call nobody took (RT-6.62 step 9's order): the first of the home owner's agents in
     the open call's order, awake or not, whose presence says it runs the open call (`speaks_adhoc`: an older host
-    does not); while no presence of the order says so yet (hosts before the field), the first of them. '' when
-    none is known."""
+    does not); while no presence of the owner's agents says so yet (hosts before the field), the first of them.
+    '' when none is known."""
     owner = _home_owner()
     order = lease.open_order()
     own = [(name, adhoc) for name, o, _c, adhoc in order if owner and o == owner]
-    if any(adhoc for *_, adhoc in order):
-        return next((name for name, adhoc in own if adhoc), "")
+    if any(adhoc for _name, adhoc in own):  # another owner's agent saying it chooses nothing here
+        return next(name for name, adhoc in own if adhoc)
     return own[0][0] if own else ""
 
 

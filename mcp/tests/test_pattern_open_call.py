@@ -999,3 +999,12 @@ async def test_a_follow_up_goes_to_the_agent_that_marked_the_root_eyes(three: Wo
         await opencall.judge(chat, reply, {"work"})
         woken[name] = lease.plain_wake(name, reply.user_id, reply)
     assert woken == {NAME_A: "", NAME_ME: lease.WAKE_OPEN}
+
+
+def test_another_owners_card_saying_ad_hoc_does_not_empty_the_watch(three: World,
+                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 7: only the owner's agents' presences choose the watch; bob's agent saying `ad-hoc` while none
+    of the owner's does leaves the first of the owner's agents, not nobody."""
+    _agents(three, {NAME_F: 50}, owners={NAME_F: BOB})
+    monkeypatch.setattr(opencall, "speaks_adhoc", lambda card, att, home: card.since == 50)
+    assert opencall.watch() == NAME_A
