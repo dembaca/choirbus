@@ -146,6 +146,20 @@ async def test_one_sender_cannot_push_out_anothers_eyes(world: NatsPort, monkeyp
     assert [mm for _ch, mm in world._mm_reacts if mm != PERSON_POST] == ["n" * 26, "o" * 26]
 
 
+async def test_a_senders_overflow_drops_only_its_own_reactions_on_a_shared_post(
+        world: NatsPort, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Past MM_REACTS_PER_SENDER posts a sender loses only its own reactions on its least recently touched post:
+    another agent's 👀 on that post stays."""
+    monkeypatch.setattr(nats_port, "MM_REACTS_PER_SENDER", 2, raising=False)
+    flood = "c" * 25
+    await _react(world, by=flood)
+    await _react(world)
+    for post in ("f" * 26, "g" * 26):
+        await _react(world, by=flood, post=post)
+    assert world._mm_reacts[("home", PERSON_POST)].keys() == {(EYES, OTHER)}
+    assert _eyes(await world.reactions(PERSON_POST)) == {OTHER}
+
+
 async def test_a_post_keeps_at_most_max_reactions_and_a_kept_one_is_renewed(
         world: NatsPort, monkeypatch: pytest.MonkeyPatch) -> None:
     """At most MAX_REACTIONS distinct (emoji, sender) per post: a further sender's is not kept; a sender already
