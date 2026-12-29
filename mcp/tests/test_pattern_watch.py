@@ -380,3 +380,61 @@ async def test_the_heartbeats_watch_never_raises_where_choosing_the_watch_fails(
         monkeypatch.setattr(mod, name, tick)
     assert await stall.watch(Chat()) is None  # type: ignore[arg-type]
     assert len(ran) == 5
+
+
+# --- each item's own backoff, by the marks standing in the home (RT-6.62 step 9) -----------------------------
+
+def watch_key() -> str:
+    return f"{a2a.user_prefix()}watch"
+
+
+def task(n: int, ago: float = 60, by: str = NAME_B) -> Post:
+    return Post(id=f"n1:{HOME}:{n}", channel_id="work", user_id=by, kind="TASK", create_at=at_min(ago),
+                message=f"TASK · fix part {n}")
+
+
+def stand_all(chat: Chat, sent: list[dict[str, Any]], ago: float = 0, by: str = NAME_ME) -> None:
+    """The reminders posted are in the home now, by `by`, as every server's next read finds them."""
+    for s in sent:
+        chat.posts.append(Post(id=f"n1:{HOME}:{1000 + len(chat.posts)}", channel_id="work", root_id=s["root_id"],
+                               user_id=by, create_at=at_min(ago), message=s["message"], props=s["props"]))
+
+
+async def test_a_new_persons_post_comes_first_behind_eight_old_tasks_capped_at_eight(three: World) -> None:
+    """RT-6.62 step 9: per round at most 8 reminders, people's posts first: a new trusted person's post is not
+    starved behind eight old TASKs nobody took. Each reminder carries its mark, the item's id and number."""
+    tasks_ = [task(20 + n, ago=120 - n) for n in range(8)]
+    post = person(40, ago=30)
+    sent = await reminded(Chat(*tasks_, post))
+    assert len(sent) == 8
+    assert sent[0]["root_id"] == post.id
+    assert sent[0]["props"][watch_key()] == f"{post.id}#1"
+    assert all("@" not in s["message"] for s in sent)
+
+
+async def test_something_new_does_not_restart_the_old_items_backoff(three: World) -> None:
+    """RT-6.62 step 9: each item keeps its own backoff, from its marks in the home: a new TASK gets its first
+    reminder, the five reminded ones wait for their own next (20 min), not again at once."""
+    old = [task(50 + n) for n in range(5)]
+    chat = Chat(*old)
+    first = await reminded(chat)
+    assert len(first) == 5
+    stand_all(chat, first)
+    chat.posts.append(task(60, ago=-5))  # a new TASK 5 min later: activity, the quiet starts again
+    later = await reminded(chat, after_min=16)
+    assert [s["root_id"] for s in later] == [f"n1:{HOME}:60"]
+    again = await reminded(chat, after_min=21)
+    assert {s["props"][watch_key()] for s in again} >= {f"{p.id}#2" for p in old}
+
+
+@pytest.mark.parametrize("by", [NAME_A, NAME_F, "hu:stranger"])
+async def test_only_a_mark_by_an_agent_of_the_owner_counts(three: World, by: str) -> None:
+    """RT-6.62 step 9: anyone can write props, so a mark counts toward an item's backoff only when an agent of
+    the home's owner posted it: another owner's agent's (agent-f, bob's) or a person's leaves the item due."""
+    post = person(70)
+    chat = Chat(post)
+    person_ = by.startswith(lease.PERSON)  # a person's mark as a root post: a reply would answer the post
+    chat.posts.append(Post(id=f"n1:{HOME}:71", channel_id="work", root_id="" if person_ else post.id, user_id=by,
+                           create_at=at_min(1), message="🔔", props={watch_key(): f"{post.id}#1"}))
+    marks = [s["props"][watch_key()] for s in await reminded(chat, after_min=15) if s["root_id"] == post.id]
+    assert marks == ([] if by == NAME_A else [f"{post.id}#1"])

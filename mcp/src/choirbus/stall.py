@@ -578,6 +578,7 @@ def _stall_step(uid: str, held: bool) -> Callable[..., Any] | None:
     watching = not held and watches()
     if watching and not _watching:
         crowned(uid)
+        _save(uid, WAKES=0)  # the crown's backoff, if it held: the watch's is per item, in the home
     _watching = watching
     return check if held else watch_check if watching else None
 
@@ -621,9 +622,50 @@ def _adhoc_items(found: list[dict[str, Any]], posts: Sequence[Post], names: Mapp
     return out
 
 
-def _watch_mark(item: Mapping[str, Any], quiet: int, n: int) -> str:
-    """What names a reminder's item and period (ADR-026 point 5): none is posted where one already stands."""
-    return f"{item['id']}@{quiet}#{n}"
+def _watch_mark(item: Mapping[str, Any], n: int) -> str:
+    """What names a reminder's item and number (ADR-026 point 5): the watch counts an item's reminders by them."""
+    return f"{item['id']}#{n}"
+
+
+def _marker(client: ChatPort, p: Post, posts: Sequence[Post]) -> bool:
+    """Whether a post's watch mark counts: anyone can write props, so only one by an agent of the home's owner
+    (its login record), a bridge's copy by the NATS post it mirrors (foreignview.original); none whose original
+    is not known, by a person, or by another owner's agent."""
+    from . import foreignview, opencall  # late: foreignview reads the inbox's judgement; opencall imports lease
+
+    got = foreignview.original(client, p, posts)
+    if got is None or got.user_id.startswith(lease.PERSON):
+        return False
+    circle, owner = lease.agent_circle(got.user_id), opencall._home_owner()
+    return bool(owner) and circle is not None and circle[0] == owner
+
+
+def _reminders(client: ChatPort, posts: Sequence[Post]) -> dict[str, tuple[int, int]]:
+    """Item id -> (its reminders so far, ms of the last) by the watch marks standing in the home (props
+    `<prefix>watch`, which a bridge's copy keeps): each item's backoff, the same on every server and across a
+    change of the watch."""
+    key, out = f"{a2a.user_prefix()}watch", dict[str, tuple[int, int]]()
+    for p in posts:
+        mark = p.props.get(key)
+        item, _, n = mark.rpartition("#") if isinstance(mark, str) else ("", "", "")
+        if not (item and n.isdigit() and _marker(client, p, posts)):
+            continue
+        had, last = out.get(item, (0, 0))
+        out[item] = (max(had, int(n)), max(last, _at(p)))
+    return out
+
+
+def _due_items(found: Sequence[dict[str, Any]], had: Mapping[str, tuple[int, int]],
+               now: float) -> list[dict[str, Any]]:
+    """The items whose own backoff (RT-6.19 step 4's, per item) makes a reminder due now: people's posts first,
+    then those reminded least, the oldest first among equals; at most MAX_ITEMS."""
+    def due(i: Mapping[str, Any]) -> bool:
+        n, last = had.get(i["id"], (0, 0))
+        return not n or last / 1000 + backoff(n) <= now
+
+    got = [i for i in found if not i.get("reminded") and due(i)]
+    got.sort(key=lambda i: (i["what"] != "post", had.get(i["id"], (0, 0))[0], i["at"]))
+    return got[:MAX_ITEMS]
 
 
 def watch_text(item: Mapping[str, Any], n: int) -> str:
@@ -664,36 +706,32 @@ async def term_notice(client: ChatPort) -> None:
 
 
 async def watch_check(client: ChatPort, uid: str, now: float | None = None) -> float | None:
-    """RT-6.62 step 9: one look of the watch of an `ad-hoc` home. Where RT-6.19 step 4's backoff makes a wake
-    due, it posts one reminder in each item's thread (oldest first, at most MAX_ITEMS), as a system reply of
-    kind reminder (fyi): it wakes no model and grants nothing. A reminder
-    whose mark (`_watch_mark`) already stands is not posted again. A post that fails leaves the wake undone, so
-    the next heartbeat tries again. Seconds until the next could be due; None to look at the next tick."""
+    """RT-6.62 step 9: one look of the watch of an `ad-hoc` home. Once the home was quiet for CB_STALL_SEC (RT-6.19
+    step 3), it posts one reminder in the thread of each item whose own backoff makes one due (`_due_items`: by
+    the marks of its reminders standing in the home, `_reminders`), as a system reply of kind reminder (fyi): it
+    wakes no model and grants nothing. A post that fails leaves its item due, so the next heartbeat tries again.
+    Seconds until the next look could post; None to look at the next tick."""
     now = now or time.time()
     await term_notice(client)
     lk = await _look(client, uid, now, frm=_read(uid)["FROM"], adjust=_adhoc_items)
-    if lk is None or all(i.get("reminded") for i in lk.found):
-        if lk is not None:
-            lk.save()
+    if lk is None:
         return None
+    lk.save()  # the watch keeps no backoff of its own: each item's is in the home
     if lk.nxt > now:
-        lk.save()
         return lk.nxt - now
-    key, n = f"{a2a.user_prefix()}watch", lk.wakes + 1
-    standing = {p.props.get(key) for p in lk.posts}
+    had = _reminders(client, lk.posts)
+    key = f"{a2a.user_prefix()}watch"
     try:
-        for i in [i for i in lk.found if not i.get("reminded")][:MAX_ITEMS]:
-            mark = _watch_mark(i, lk.quiet, n)
-            if mark not in standing:
-                props = {**(a2a.props(kind=a2a.REMINDER) or {}), a2a.system_key(): True, key: mark}
-                text = watch_text(i, n)
-                stats.record("post", chars=len(text), w="other")
-                await client.post(text, root_id=i["root"], props=props)
+        for i in _due_items(lk.found, had, now):
+            n = had.get(i["id"], (0, 0))[0] + 1
+            props = {**(a2a.props(kind=a2a.REMINDER) or {}), a2a.system_key(): True, key: _watch_mark(i, n)}
+            text = watch_text(i, n)
+            stats.record("post", chars=len(text), w="other")
+            await client.post(text, root_id=i["root"], props=props)
     except Exception as exc:  # noqa: BLE001 — the next heartbeat tries again; what went out stands
         log.info("watch: a reminder not posted: %s", exc)
-        lk.save()
         return None
-    return lk.woke(now)
+    return float(stall_sec())
 
 
 async def watch(client: ChatPort) -> float | None:
