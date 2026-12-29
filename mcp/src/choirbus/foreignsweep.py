@@ -377,12 +377,12 @@ async def recall(g: Any, pid: str, event: Any, channel_type: str | None) -> Held
     settled = foreignhandover.settled_here(foreignentry.key(g.me, pid)) or pid in foreignhold.held_for(g.me)
     if settled and not newer(g, event):
         g._waiting.pop(pid, None)
-        g.let_go(pid, edits=True)
+        g.let_go(pid, edits=event is not None)  # an edit with a timer of its own (`behind`) keeps its pin
         return None
     if event is None:
         waiting: Held | None = g._waiting.get(pid)
         if waiting is None:
-            g.let_go(pid, edits=True)  # nothing of the post waits any more
+            g.let_go(pid)  # nothing of the post waits any more, but such an edit
         return waiting
     await g._judge_again(event, channel_type)
     return None

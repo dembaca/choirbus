@@ -716,6 +716,22 @@ async def test_the_pin_of_an_older_edit_goes_with_the_newer_one(one: One, ends: 
     assert len(one.states()) == 1 and position.passed == [mark] and one.g._pins == {}
 
 
+@pytest.mark.parametrize("entry", ["gone", "answered no"])
+async def test_an_edit_that_still_waits_keeps_the_position(one: One, entry: str) -> None:
+    """RT-6.65: a sweep comes to the post without its event and finds nothing to do: the edit is judged from a timer
+    of its own, so its pin stays."""
+    await one.waits("mention")
+    position, mark = _pinned(one)
+    one.g.behind(_edited(one, mark=mark), None)
+    if entry == "gone":
+        foreignhold.drop(one.key)
+    else:
+        foreignhold.update(one.key, later=False, answer="no")
+    one.g._waiting.clear()
+    await asyncio.wait_for(one.g.safely(one.post), 10)
+    assert mark.held and position.passed == [] and one.post in one.g._timers
+
+
 async def test_a_new_process_tells_once_that_a_post_is_held_back(one: One) -> None:
     """The kept entry says that the post is held; a replay in the same process tells the agent no second time."""
     await one.waits("mention")
