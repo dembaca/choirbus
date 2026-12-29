@@ -468,3 +468,22 @@ async def test_an_answer_the_watch_cannot_place_counts_as_taken(three: World, mo
     real = lease.agent_circle
     monkeypatch.setattr(lease, "agent_circle", lambda a: None if a in (gone, bridge) else real(a))
     assert await reminded(Chat(post, reply)) == []
+
+
+@pytest.mark.parametrize("case", ["eyes", "agent-line"])
+async def test_a_post_naming_an_agent_ends_at_its_eyes_and_agents_lines_stay_out(three: World, case: str) -> None:
+    """RT-6.62 step 9: a person's "@agent-b thanks!" ends once agent-b marked it 👀; an agent's line naming
+    another (a PROGRESS) is no item of the watch: only agents' TASKs and trusted persons' posts are."""
+    if case == "eyes":
+        post = person(95, message=f"@{NAME_B} thanks!",
+                      reactions=(Reaction(NAME_B, f"n1:{HOME}:95", a2a.receipt_reaction(Mark.SEEN)),))
+    else:
+        post = Post(id=f"n1:{HOME}:95", channel_id="work", user_id=NAME_A, kind="PROGRESS", create_at=at_min(30),
+                    message=f"PROGRESS · @{NAME_B} the parser is yours next")
+    assert await reminded(Chat(post)) == []
+
+
+async def test_a_persons_post_naming_an_agent_without_its_eyes_is_still_reminded(three: World) -> None:
+    """RT-6.62 step 9: without the named agent's 👀 the person's post naming it stays an item."""
+    post = person(96, message=f"@{NAME_B} please look at the parser")
+    assert [s["root_id"] for s in await reminded(Chat(post))] == [post.id]

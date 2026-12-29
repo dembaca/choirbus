@@ -622,6 +622,17 @@ def _ended_by_author(p: Post, by_thread: Mapping[str, Sequence[Post]]) -> bool:
         for q in by_thread.get(p.thread, ()))
 
 
+def _addressed_done(i: Mapping[str, Any], by_id: Mapping[str, Post]) -> bool:
+    """RT-6.19 step 2's post naming an agent, which the watch leaves out: an agent's (only its `TASK`s are the
+    watch's, as task items), or a person's once the agent it names marked it 👀."""
+    p = by_id.get(i["id"]) if i["what"] == "post" else None
+    if p is None:
+        return False
+    seen = a2a.receipt_reaction(Mark.SEEN)
+    return not p.user_id.startswith(lease.PERSON) or any(
+        r.user_id == i["next"] and r.emoji_name == seen for r in p.reactions)
+
+
 def _adhoc_items(found: list[dict[str, Any]], posts: Sequence[Post], names: Mapping[str, str],
                  now_ms: int, client: ChatPort | None = None) -> list[dict[str, Any]]:
     """The watch's items (RT-6.62 step 9): RT-6.19 step 2's, an open task nobody took naming its author as next,
@@ -638,6 +649,7 @@ def _adhoc_items(found: list[dict[str, Any]], posts: Sequence[Post], names: Mapp
     calls = [{"what": "post", "id": p.id, "title": tasks.title(p.message), "next": f"{author(p.id)} (its author)",
               "last": f"{author(p.id)} {_hhmm(_at(p))}", "at": _at(p)}
              for p in posts if now_ms - _at(p) <= ADDRESSED_KEEP_SEC * 1000 and _untaken(p, by_thread, client)]
+    found = [i for i in found if not _addressed_done(i, by_id)]
     out = sorted([i for i in [*found, *calls] if i["id"] not in by_id or not _ended_by_author(by_id[i["id"]], by_thread)],
                  key=lambda i: i["at"])
     for i in out:
