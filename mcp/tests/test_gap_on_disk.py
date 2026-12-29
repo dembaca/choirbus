@@ -72,8 +72,10 @@ def test_every_write_keeps_them(write: Callable[[], Any], damaged: bool) -> None
 
 @pytest.mark.parametrize("ranges, kept", [
     ([(6, 7), (8, 9)], [(6, 9)]), ([(6, 9), (7, 8)], [(6, 9)]), ([(6, 7), (7, 12)], [(6, 12)]),
-    ([(1, 2), (10, 11), (20, 21), (30, 31), (33, 34)], [(1, 2), (10, 11), (20, 21), (30, 34)]),
-    ([(1, 2), (5, 6), (20, 21), (30, 31), (40, 41), (60, 61)], [(1, 6), (20, 31), (40, 41), (60, 61)])])
+    ([(n, n) for n in range(10, 330, 10)], [(n, n) for n in range(10, 330, 10)]),
+    ([(n, n) for n in (*range(10, 330, 10), 45)], [*((n, n) for n in (10, 20, 30)), (40, 45), *((n, n) for n in range(50, 330, 10))]),
+    ([(n, n) for n in (*range(10, 330, 10), 45, 77)],
+     [*((n, n) for n in (10, 20, 30)), (40, 45), (50, 50), (60, 60), (70, 70), (77, 80), *((n, n) for n in range(90, 330, 10))])])
 def test_ranges_that_touch_or_are_too_many_become_one(ranges: list[tuple[int, int]], kept: list[tuple[int, int]]) -> None:
     for r in ranges:
         _add(r)
@@ -167,6 +169,39 @@ def test_a_file_that_cannot_be_read_keeps_its_marks(request: pytest.FixtureReque
     watermark.advance(UID, MARK, "n1:home:10", 3000)
     watermark._unwritten.clear()  # the next process
     assert watermark.missing(UID, "home") == ((2, 3), (6, 7)) and GAP not in watermark.read(UID)
+
+
+@pytest.mark.parametrize("write", [
+    lambda: watermark.advance(UID, "other:nats", "n1:other:4", 3000),
+    lambda: watermark.hold(UID, "other:nats", 3000, "n1:other:4"),
+    lambda: watermark.gap_over(UID, "home", 5, 7),
+    lambda: watermark.first(UID, "other", "n1:other:4", 3000),
+    lambda: watermark.born(UID, _now()),
+], ids=["advance", "hold", "gap_over", "first", "born"])
+def test_so_does_every_other_write(request: pytest.FixtureRequest, write: Callable[[], Any]) -> None:
+    """The other lanes' marks, the ranges, and what is kept once: the session's start and a lane's first post."""
+    watermark.born(UID, 500)
+    watermark.first(UID, "home", "n1:home:1", 600)
+    watermark.advance(UID, MARK, "n1:home:9", 2000)
+    _add((2, 3))
+    kept = watermark.path(UID).read_text().splitlines()
+    readable = request.getfixturevalue("unreadable")
+    _add((6, 7))
+    write()
+    readable()
+    assert watermark.path(UID).read_text().splitlines() == kept
+    watermark.advance(UID, "last:nats", "n1:last:1", 4000)
+    watermark._unwritten.clear()  # the next process
+    assert {*kept} <= {*watermark.path(UID).read_text().splitlines()}
+
+
+def test_what_was_written_meanwhile_counts_in_this_process(request: pytest.FixtureRequest) -> None:
+    watermark.advance(UID, MARK, "n1:home:9", 2000)
+    readable = request.getfixturevalue("unreadable")
+    watermark.advance(UID, MARK, "n1:home:10", 3000)
+    assert watermark.at(UID, MARK) == 3000 and not watermark.advance(UID, MARK, "n1:home:10", 3000)
+    readable()
+    assert watermark.at(UID, MARK) == 3000
 
 
 @pytest.mark.parametrize("line", ["@gap.home.6 n1:other:7 {now}", "@gap.home.9 n1:home:7 {now}", "@gap.home.6 n1:home:7",

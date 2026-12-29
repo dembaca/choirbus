@@ -5,6 +5,8 @@ the post, or until it shows that nothing in it is for the agent."""
 from __future__ import annotations
 
 import time
+from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -15,7 +17,8 @@ from test_foreign_unattested import STRANGER, TEXT, _settled, asked, start  # no
 from test_person_dm import dm  # noqa: F401 — the fixture
 from test_natsbus import FakeMsg, _reply
 
-from choirbus import a2a, backlog, comeback, foreignarrival, foreigngate, latepost, watermark
+from choirbus import (a2a, backlog, comeback, foreignarrival, foreignentry, foreigngate, foreignhandover, foreignhold,
+                      foreignjudge, foreignopenask, foreignrequests, foreignrewind, foreignsweep, latepost, watermark)
 from choirbus.nats_port import _since_from_read_mark
 from choirbus.natsbus import DM_SINCE, Message, encode
 from choirbus.watermark import NATS_LANE
@@ -158,16 +161,109 @@ async def test_a_persons_direct_message_keeps_its_place_alike(dm: Any) -> None: 
     assert watermark.missing(me, DM_SINCE) == ()
 
 
-async def test_after_a_post_the_gate_released_the_mark_returns(restarted: Any) -> None:  # noqa: F811
-    """One the agent had not missed, from before the mark (RT-6.63 step 7): it holds the mark until it is collected."""
-    me = await _marked(restarted)
-    h = await restarted(opens=False)
-    await _brings(h, 4, 5, 6, 7, 8)
-    assert await _opened(h) == []
-    post = h.p.port.known_post("n1:home:4")
-    await h.p.inbox._put(foreigngate._again(h.p.inbox.client, kind="mention", post=post, request_ok=True))
+def _request(h: Host) -> bytes:
+    return encode(Message("post", f"@{h.p.me} {TEXT}"))
+
+
+async def _held(h: Host) -> foreignhold.Held:
+    """A stranger's request 5 among an own agent's posts 4 to 8: held, all else collected, the mark at 8."""
+    await _brings(h, 4, 5, 6, 7, 8, upto=3, sender=STRANGER, data=_request(h))
+    await _opened(h)
     await h.p.inbox.ack(await h.p.inbox.take(timeout_sec=0.01))
+    assert watermark.read(h.p.me)[_key(HOME)] == _mark(HOME, 8)
+    return foreignhold.held_for(h.p.me)["n1:home:5"]
+
+
+@pytest.mark.parametrize("way", ["released", "handed on"])
+@pytest.mark.parametrize("ends", ["in the queue", "taken", "collected"])
+async def test_what_the_gate_hands_over_moves_no_mark_and_its_entry_brings_it_back(
+        restarted: Any, monkeypatch: pytest.MonkeyPatch, way: str, ends: str) -> None:  # noqa: F811
+    """RT-6.63 step 7: until the agent collected it the next process hands it over again, and nothing beside it."""
+    h = await restarted(record=(), opens=False)
+    held = await _held(h)
+    gate, me = h.p.inbox._foreign, h.p.me
+    if way == "released":
+        claimed = foreignopenask.answer_once(held.key, held.ask, foreignentry.ONCE)
+        assert claimed is not None and await gate.release(claimed)
+    else:
+        real = foreignjudge.verdict
+
+        async def allowed(a: Any) -> Any:
+            return replace(await real(a), got=foreignrequests.REQUEST_OK)
+        monkeypatch.setattr(foreignjudge, "verdict", allowed)  # the person's setting lets the stranger through now
+        await gate.rejudge(held.post)
+        assert [o.post for o in foreignhandover.out_for(me)] == _ids(HOME, 5)
+    assert [e.post.id for e in h.events()] == _ids(HOME, 5) and watermark.read(me)[_key(HOME)] == _mark(HOME, 8)
+    got = await h.p.inbox.take(timeout_sec=0.01) if ends != "in the queue" else []
+    if ends == "collected":
+        await h.p.inbox.ack(got)
+        await _settled()
     assert watermark.read(me)[_key(HOME)] == _mark(HOME, 8)
+    await h.p.end()
+    since, upto = foreignrewind.rewind({HOME: (8, 1)}, me, HOME)
+    assert (since[HOME][0], upto) == ((8, {}) if ends == "collected" else (4, {HOME: 8}))
+    after = await restarted(opens=False)
+    await _brings(after, 5, 6, 7, 8, sender=STRANGER, data=_request(after))
+    await _opened(after)
+    assert [e.post.id for e in after.events() if not e.held_back] == ([] if ends == "collected" else _ids(HOME, 5))
+
+
+async def test_the_mark_waits_for_a_direct_message_the_gate_hands_over(restarted: Any) -> None:  # noqa: F811
+    """No entry brings one back, since that lane is read again from its mark alone: what comes later moves it once the
+    agent has the earlier one."""
+    me = await _marked(restarted, lane=DM_SINCE)
+    h = await restarted(opens=False)
+    await _brings(h, 4, 5, 6, 7, 8, lane=DM_SINCE)
+    assert await _opened(h) == []
+    post = h.p.port.known_post("n1:@dm:5")
+    await h.p.inbox._put(foreigngate._again(h.p.inbox.client, kind="dm", post=post, owed=foreignsweep.entry_owes(post)))
+    await _brings(h, 9, lane=DM_SINCE, first=6)
+    got = await h.p.inbox.take(timeout_sec=0.01)
+    assert [e.post.id for e in got] == _ids(DM_SINCE, 5, 9)
+    await h.p.inbox.ack(got[1:])
+    assert watermark.read(me)[watermark.DM_LANE] == _mark(DM_SINCE, 8)
+    await h.p.inbox.ack(got[:1])
+    assert watermark.read(me)[watermark.DM_LANE] == _mark(DM_SINCE, 9)
+
+
+# --- from before the session, and the stream's first post ------------------------------------------------------------
+
+async def _starts_at(restarted: Any, seq: int) -> str:  # noqa: F811
+    """A session that began just before the post `seq` and read nothing of the home until 8: its marks."""
+    h = await restarted(opens=False)
+    marks = watermark.read(h.p.me)
+    watermark._write(h.p.me, marks | {watermark.BORN: watermark.Mark("-", int((BEGAN + seq) * 1000) + watermark.BORN_SLACK_MS)})
+    await h.p.end()
+    return str(h.p.me)
+
+
+@lanes
+async def test_a_range_without_a_start_brings_nothing_from_before_the_session(
+        restarted: Any, lane: str) -> None:  # noqa: F811
+    """A lane without a cursor whose first events are missing: its range begins at 1, the session at 6."""
+    me = await _starts_at(restarted, 6)
+    h = await restarted(opens=False)
+    bus, port = h.p.bus, h.p.port
+    bus.on_gap, bus.on_gap_over = port._gap_kept, port._gap_ended
+    bus._gap_noted(lane, SimpleNamespace(login="", ack=SimpleNamespace(stream_seq=8, consumer_seq=8)))
+    assert watermark.missing(me, lane) == ((1, 7),)
+    watermark.advance(me, _key(lane), *_mark(lane, 8))
+    await h.p.end()
+    assert await _next(restarted, lane) == (_ids(lane, 6, 7), 8)
+    assert await _next(restarted, lane) == ([], 8)
+
+
+async def test_the_stream_s_first_post_alone_begins_no_replay(restarted: Any) -> None:  # noqa: F811
+    """No login can start before it: what is missing after it comes, its own place stays for its copy."""
+    me = await _marked(restarted, (1, 5))
+    marks = {HOME: (8, 1)}
+    assert latepost.rewind(marks, {}, me, marks) == ({HOME: (1, 1)}, {HOME: 8})
+    assert latepost.Owed(lambda *a: watermark.gap_over(me, *a)).passed(HOME, 1, 8) is False
+    assert watermark.missing(me, HOME) == ((1, 1),) and latepost.rewind(marks, {}, me, marks) == (marks, {})
+    h = await restarted(copy(1, SIBLINGS_BOT, "post 1"), copy(4, SIBLINGS_BOT, "post 4"), opens=False)
+    assert [e.post.id for e in await _opened(h)] == [mm(1)]
+    await h.p.inbox.ack(await h.p.inbox.take(timeout_sec=0.01))
+    assert watermark.missing(me, HOME) == ()
 
 
 # --- nothing in it for the agent -------------------------------------------------------------------------------------

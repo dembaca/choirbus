@@ -3856,7 +3856,7 @@ class NatsPort:
         if ch != DM_SINCE:
             self._start_dm_mark(seq, post.create_at)
         if self._replayed_for_gate(ch, seq, post.create_at):
-            if (late := self._late(ch, seq)) is not None:
+            if (late := self._late(ch, seq, post.create_at)) is not None:
                 self._tell_late(PostEvent(post=self.with_links(post), channel_type="D" if ch == DM_SINCE else None,
                                           edited=False, replayed=True, mark=late))
             return
@@ -6255,14 +6255,17 @@ class NatsPort:
         self._rewound.pop(ch, None)  # past the replay: from here on as always
         return False
 
-    def _late(self, ch: str, seq: int) -> latepost.Late | None:
-        """What keeps the place of a post of the replay that was missing (RT-6.35 step 3a); None for any other. Where a
-        line of the marks cannot be read, one outside the lines that can may have been missing too: it is not handed
-        on, which would be the whole replay, but its copy counts not as had (`_doubted`)."""
-        me = identity.key_now(self)
-        if watermark.within(watermark.noted(me, ch), seq):
+    def _late(self, ch: str, seq: int, created_ms: int) -> latepost.Late | None:
+        """What keeps the place of a post of the replay that was missing (RT-6.35 step 3a); None for any other, and for
+        one from before the session began. Where a line of the marks cannot be read, one outside the lines that can may
+        have been missing too: it is not handed on, which would be the whole replay, but its copy counts not as had
+        (`_doubted`)."""
+        marks = watermark.read(identity.key_now(self))
+        if watermark.before_start(marks, created_ms):
+            return None
+        if watermark.within(watermark.ranges_in(marks, ch), seq):
             return self._lates.pin(ch, seq)
-        if watermark.missing(me, ch) == watermark.ALL:
+        if watermark.GAP in marks:
             self._doubted.setdefault(ch, set()).add(seq)
         return None
 
@@ -7317,7 +7320,7 @@ class NatsPort:
         self._dms.carried(seq, persondm.Carried(ev.anchor, m.mm, m.mm_root or "", ms), m.files)
         self._keep_dm_post(seq, post)
         if self._replayed_for_gate(DM_SINCE, seq, ms):
-            if (late := self._late(DM_SINCE, seq)) is not None:
+            if (late := self._late(DM_SINCE, seq, ms)) is not None:
                 self._tell_late(PostEvent(post=self.with_links(post), channel_type="D", edited=False, mark=late,
                                           **({"replayed": True} | self.dm_read_back(post))))
                 return

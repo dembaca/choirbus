@@ -53,10 +53,11 @@ class Owed:
 def rewind(since: dict[str, tuple[int, int]], rewound: dict[str, int], uid: str,
            marks: dict[str, tuple[int, int]]) -> tuple[dict[str, tuple[int, int]], dict[str, int]]:
     """A new process reads a channel again from its oldest range up to the read mark (`marks`), so that what is missing
-    there comes; the rest of that replay is handed to nobody (`rewound`, as foreignrewind.rewind)."""
+    there comes; the rest of that replay is handed to nobody (`rewound`, as foreignrewind.rewind). No start lies before the
+    stream's first post, so a range of that one alone begins no replay: its copy stands for it."""
     since, rewound = dict(since), dict(rewound)
     for lane, (seq, at) in marks.items():
-        lows = [low for low, _ in watermark.noted(uid, lane) if low <= seq]
+        lows = [low for low, high in watermark.noted(uid, lane) if low <= seq and high > 1]
         if not lows or lane == watermark.DM_LANE:
             continue
         since[lane] = min(since[lane], (max(1, min(lows) - 1), at))
