@@ -1507,7 +1507,7 @@ class NatsPort:
                 bus.asks_known = self.asks_known  # RT-6.65 step 4
                 bus.open_asks = self._asks_by_channel
                 bus.agent_has, bus.may_count = self._agent_has, self._may_count
-                bus.answered_asks = self._answered_asks
+                bus.answered_asks, bus.yes_of = self._answered_asks, self._yes_of
                 bus.left_source = lambda: self.left  # RT-6.59 step 2: a leave stops this bus next (#1723)
                 bus.hint_source = self.hint_source
                 bus.waived_source = self.waived_source
@@ -4514,20 +4514,43 @@ class NatsPort:
     def _answered_asks(self, ch: str) -> list[int] | None:
         """RT-6.65 step 4: the session's open asks in `ch` that the agent holds an answer to (`_holds_any`), by stream
         sequence; None while the asks cannot be read. Never raises."""
+        return self._asks_where(ch, self._holds_any)
+
+    def _yes_of(self, ch: str, anchor: str) -> list[int] | None:
+        """RT-6.65 step 4: those to which the agent holds a yes of `anchor` (`_holds_yes`), as `_answered_asks`."""
+        return self._asks_where(ch, lambda key, target: self._holds_yes(key, target, anchor))
+
+    def _asks_where(self, ch: str, holds: Callable[[str, str], bool]) -> list[int] | None:
+        """The session's open asks in `ch` of which `holds` (state key, post id) says so."""
         key = identity.key_now(self)
         try:
             if not key:
                 return None
             asks.must_read(key)
-            return [s for s in _open_ask_seqs(key, time.time()).get(ch, ()) if self._holds_any(key, post_id(ch, s))]
+            return [s for s in _open_ask_seqs(key, time.time()).get(ch, ()) if holds(key, post_id(ch, s))]
         except Exception as exc:  # noqa: BLE001 — not known: asked again (NatsBus._lapses_again)
             log.info("nats: the answered asks were not read: %s", type(exc).__name__)
             return None
 
-    def _reply_waits(self, key: str, target: str) -> bool:
-        """Whether a reply of somebody who may approve, in the thread of the ask `target`, is on its way to the agent."""
+    def _reply_waits(self, key: str, target: str, of: str = "") -> bool:
+        """Whether a reply of somebody who may approve (`of`: of that person), in the thread of the ask `target`, is on
+        its way to the agent."""
         return any(target in asks.in_thread(key, root) and self._may_count(who.removeprefix(PERSON))
-                   for root, who in self._replies_out.values())
+                   for root, who in self._replies_out.values() if of in ("", who))
+
+    def _holds_yes(self, key: str, target: str, anchor: str) -> bool:
+        """Whether the agent holds an answer of `anchor`, who may approve, to its ask `target` that is no refusal and not
+        taken back: by the last word this process told of them, else as `asks.holds` knows it. A reply that nobody is
+        named for may be theirs, but not where somebody's reaction counted."""
+        if not self._may_count(anchor):
+            return False
+        if self._reply_waits(key, target, person_id(anchor)):
+            return True
+        ask, noes = self._ask_of(target), asks.noes(key, target)
+        told = self._held_answer(ask, anchor) if ask is not None else None
+        if told is not None:
+            return told[0] not in noes
+        return asks.holds(key, target, person_id(anchor), noes, ends=False)
 
     def _holds_any(self, key: str, target: str) -> bool:
         """Whether the agent holds an answer to its ask `target` that counted or whose person may approve, no refusal

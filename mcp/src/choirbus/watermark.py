@@ -124,7 +124,20 @@ def read(uid: str) -> dict[str, Mark]:
 
 def _left_out(uid: str, marks: dict[str, Mark]) -> dict[str, Mark]:
     """What the file does not have yet (`_unwritten`), beside the `marks` it has: of what is kept once, its own line stays."""
-    return {k: m for k, m in _unwritten.get(path(uid), {}).items() if not (k in marks and k.startswith((BORN, FIRST)))}
+    own = _unwritten.get(path(uid), {})
+    return _not_seen(own, marks) | {k: m for k, m in own.items() if not (k in marks and k.startswith((BORN, FIRST)))}
+
+
+def _not_seen(own: dict[str, Mark], marks: dict[str, Mark]) -> dict[str, Mark]:
+    """The file could not be read when the first post of a home came to this process, so no login asked for what follows the
+    mark that is in it: what lies between the two may be missing."""
+    out: dict[str, Mark] = {}
+    for key, mark in own.items():
+        was = marks.get(f"{key.removeprefix(FIRST)}{NATS_LANE}") if key.startswith(FIRST) else None
+        low, high = NATS_POST.fullmatch(was.post_id) if was else None, NATS_POST.fullmatch(mark.post_id)
+        if low and high and low["channel"] == high["channel"] and int(low["seq"]) + 1 < int(high["seq"]):
+            out |= _lines([Gap(low["channel"], int(low["seq"]) + 1, int(high["seq"]) - 1, int(time.time() * 1000))])
+    return out
 
 
 def _lines_in(file: Path) -> list[str] | None:

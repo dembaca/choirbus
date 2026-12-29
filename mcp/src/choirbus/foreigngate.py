@@ -28,7 +28,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
-from . import (a2a, asks, foreignanswer, foreignarrival, foreignask, foreignentry, foreignhandover, foreignhold, foreignjudge,
+from . import (a2a, asks, comeback, foreignanswer, foreignarrival, foreignask, foreignentry, foreignhandover, foreignhold, foreignjudge,
                foreignnames, foreignopenask, foreignrequests as fr, foreignsweep, gate)
 from .backlog import Retry
 from .foreignarrival import ADDRESSED, DECIDED, LATER, PASS, SKIP, _Arrival, _Author, _Verdict
@@ -192,12 +192,25 @@ class Gate:
             log.info("foreign requests: post %s is judged no more: more than %d wait unkept", gone, foreignsweep.UNKEPT_MAX)
         self.once_in(_UNKEPT, foreignsweep.RETRY_SEC, self._judge_unkept)
 
+    def judge_anew(self, event: Any, channel_type: str | None) -> None:
+        """An error ended the post's way before its verdict: judged again as one with no entry, `replayed`, since later ones
+        may come before it, and its place waits for it. A reply on an open ask, in doubt any reply, comes `stale` then: it
+        approves nothing, and a no in it is read (RT-6.65 step 4)."""
+        root = event.post.root_id
+        event.replayed = True
+        if root and (not asks.readable(self.me) or asks.in_thread(self.me, root)):
+            event.stale = event.stale or comeback.UNSURE
+        self._pin(event)
+        self._wait_unkept(event, channel_type)
+
     async def _judge_unkept(self) -> None:
         waiting, self._unkept = self._unkept, {}
         for event, channel_type in waiting.values():
             try:
                 await self._judge_again(event, channel_type)
-            except Exception as exc:  # noqa: BLE001 — the next ones are judged; this one waits again
+            except Exception as exc:  # noqa: BLE001 — the next ones are judged; this one waits again, but in the queue
+                if any(e is event for e in self.inbox._waiting()):
+                    continue
                 log.info("foreign requests: post %s not judged again: %s", event.post.id, type(exc).__name__)
                 self._wait_unkept(event, channel_type)
 
@@ -376,7 +389,12 @@ class Gate:
             return False  # handed over already, or changed
         self.handing(held.post)
         kind = foreignnames.kind_now(self.client, self.me, held.kind, post.message)  # by the names read now
-        await self.inbox._put(_again(self.client, kind=kind, post=post, request_ok=True, owed=foreignsweep.entry_owes(held.key, post)))
+        try:
+            await self.inbox._put(_again(self.client, kind=kind, post=post, request_ok=True, owed=foreignsweep.entry_owes(held.key, post)))
+        except BaseException:
+            foreignhandover.not_handed(held.key)
+            self.keep_sweeping()
+            raise
         await self.handed(post, held)
         return True
 
