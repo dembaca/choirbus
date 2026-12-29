@@ -801,6 +801,52 @@ async def test_an_answer_goes_on_where_the_store_cannot_be_read_after_it(one: On
     assert position.passed == [mark] and one.g._pins == {}
 
 
+@pytest.mark.parametrize("old", [False, True])
+async def test_a_released_post_that_cannot_be_read_keeps_the_position_for_a_day(one: One, old: bool) -> None:
+    await one.waits("mention")
+    await one.path("timer")
+    await one.gets()
+    position, mark = _pinned(one)
+    one.g._pin(one.event(mark=mark))
+
+    async def unread(*_a: Any) -> Any:
+        return UNREAD
+    one.mp.setattr(foreigngate, "original", unread)
+    await one.answer("two")
+    await _idle(one.g)
+    held = foreigngate._open_entry(one.g.me, one.post)
+    assert held is not None and held.pending and mark.held
+    if old:
+        held = dataclasses.replace(held, at=held.at - int(foreignentry.HELD_SEC))
+    await one.g.release(held)
+    assert position.passed == ([mark] if old else []) and (one.g._pins == {}) == old
+    now = foreigngate._open_entry(one.g.me, one.post)
+    assert now is not None and now.pending  # it still comes, by its entry
+
+
+async def test_what_this_process_handed_over_already_lets_the_position_go(one: One) -> None:
+    await one.waits("mention")
+    await one.path("timer")
+    position, mark = _pinned(one)
+    one.g._pin(one.event(mark=mark))
+    held = foreigngate._open_entry(one.g.me, one.post)
+    assert held is not None
+    one.mp.setattr(foreignhandover, "handed_here", lambda _key: True)
+    assert not await one.g.release(held) and position.passed == [mark]
+
+
+async def test_an_edit_judged_with_its_post_takes_its_own_pin_along(one: One) -> None:
+    await one.waits("mention")
+    await one.path("timer")
+    position, mark = _pinned(one)
+    edit = _edited(one, mark=mark)
+    one.g.behind(edit, None)
+    one.cancel_timer()
+    one.mp.setattr(foreignsweep, "newer", lambda *_a: False)
+    assert await foreignsweep.recall(one.g, one.post, None, None) is None and position.passed == []
+    assert await foreignsweep.recall(one.g, one.post, edit, None) is None and position.passed == [mark]
+
+
 async def test_whether_it_is_answered_is_read_again_a_few_times_only(one: One) -> None:
     def locked(_g: Any, _pid: str) -> None:
         raise foreignhold.Busy("locked")

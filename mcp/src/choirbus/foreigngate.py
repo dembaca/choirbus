@@ -672,8 +672,8 @@ class Gate:
 
     async def _release_later(self, held: Held, post: Any, tries: int, last: bool) -> None:
         log.info("released foreign request %s not read yet", held.post)
-        if post is None:
-            self.let_go(held.post)  # read, and not there: no position brings it back
+        if post is None or time.time() - held.at >= foreignentry.HELD_SEC:
+            self.let_go(held.post)  # not there, or not to be read for so long: its entry alone still brings it back
         if tries > 1:
             self.once_in(held.post, SWEEP_WAIT_SEC if last else foreignsweep.RETRY_SEC,
                          lambda: self._release_again(held.post, tries - 1, last))
