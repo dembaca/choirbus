@@ -735,10 +735,13 @@ async def test_tasks_say_how_far_back_peoples_posts_were_read(bus):
 
     reach = {"r": Reach(1_700_000_000_000, ERROR, "timed out")}
 
-    async def history_reach(channel_id=None):
-        return reach["r"]
+    orig = bus.posts_after
 
-    bus.history_reach = history_reach
+    async def posts_after_reach(since_ms, channel_id=None):
+        posts = await (orig(since_ms, channel_id=channel_id) if channel_id else orig(since_ms))
+        return posts, reach["r"]
+
+    bus.posts_after_reach = posts_after_reach
     out = json.loads(await server.coordinator("tasks"))
     assert out["read"]["kind"] == "partial" and "timed out" in out["read"]["text"]
     reach["r"] = Reach(1_700_000_000_000, CAP)

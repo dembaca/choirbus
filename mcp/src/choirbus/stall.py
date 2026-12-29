@@ -57,7 +57,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, asklapse, asks, debug, gate, lease, mandate, owners, pattern, remind, session_file, stats, tasks
+from . import a2a, asklapse, asks, debug, gate, history_cache, lease, mandate, owners, pattern, remind, session_file, stats, tasks
 from .model import Mark, Post
 
 if TYPE_CHECKING:
@@ -541,9 +541,8 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     now_ms = int(now * 1000)
     roster = lease.guest_roster(name) if chan else await lease.roster(client)
     st = _read(uid, chan)
-    posts = await (client.posts_after(tasks.since_ms(now), channel_id=chan) if chan
-                   else client.posts_after(tasks.since_ms(now)))
-    roots, failed = await _in_reach(client, chan, posts)
+    posts, reach = await history_cache.posts_with_reach(client, tasks.since_ms(now), chan or None)
+    roots, failed = _in_reach(reach, posts)
     from . import foreignview  # late: it reads the inbox's judgement
 
     posts = await foreignview.shown(client, posts, uid)  # RT-6.63 step 5: a held stranger's post is no item
@@ -599,16 +598,10 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
 PARTIAL, BLIND = "partial", "blind"  # #1861: how a look's history read failed
 
 
-async def _in_reach(client: ChatPort, chan: str, posts: Sequence[Post]) -> tuple[set[str] | None, str]:
-    """#1861 (RT-6.19 step 2): after a failed history read the roots of the threads that lie
-    inside the range read (None after a read that did not fail), and PARTIAL, or BLIND when not
-    even the newest page was read ("" for a read that did not fail)."""
-    read = getattr(client, "history_reach", None)
-    try:
-        reach = await read(chan or None) if read is not None else None
-    except Exception as exc:  # noqa: BLE001 — taken as whole
-        log.debug("stall: the history reach not read: %s", exc)
-        return None, ""
+def _in_reach(reach: Any, posts: Sequence[Post]) -> tuple[set[str] | None, str]:
+    """#1861 (RT-6.19 step 2): after a failed history read (`reach`, this very read's) the roots of
+    the threads that lie inside the range read (None after a read that did not fail), and PARTIAL,
+    or BLIND when not even the newest page was read ("" for a read that did not fail)."""
     if reach is None or not getattr(reach, "partial", False):
         return None, ""
     roots = {p.id for p in posts if not p.root_id and p.create_at >= reach.back_to_ms}

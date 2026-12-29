@@ -35,7 +35,7 @@ from pydantic import ValidationError
 from . import config
 from . import (
     __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, asklapse, askroute, asks, attach, attest, background, backlog, channel, compose, comeback, contextreset, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
-    hookapi,
+    hookapi, history_cache,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, questions, remnants,
     opencall, owners, ownpost, pattern, permission, persondm, postcount, promptrelay, rebind,
     identity, joined, login_notice, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, statuspost, takenback, tasks, threadread, trust,
@@ -1190,16 +1190,16 @@ async def _posted(client: ChatPort, post: Post) -> None:
 
 
 
-async def _work_posts(client: ChatPort, channel_id: str = "",
-                      known: dict[str, str] | None = None) -> tuple[list[Post], dict[str, str]]:
+async def _work_posts(client: ChatPort, channel_id: str = "", known: dict[str, str] | None = None,
+                      reach_out: list[Any] | None = None) -> tuple[list[Post], dict[str, str]]:
     """The work channel's (or channel_id's) posts of the task window, and the
     names of their authors and of those who reacted (an agent's ✅ closes an
     ask). `known`: names looked up before, which it adds to and does not ask
-    for again (RT-6.14 step 9)."""
-    if channel_id:
-        posts = await client.posts_after(tasks.since_ms(), channel_id=channel_id)
-    else:
-        posts = await client.posts_after(tasks.since_ms())
+    for again (RT-6.14 step 9). `reach_out` gets how far this very read of people's posts
+    reached (#1861, `history_cache.Reach`, None for a chat that keeps none)."""
+    posts, reach = await history_cache.posts_with_reach(client, tasks.since_ms(), channel_id or None)
+    if reach_out is not None:
+        reach_out.append(reach)
     # RT-6.63 step 5: a held stranger's post, blanked, is no task and no ask of theirs
     posts = await foreignview.shown(client, posts, await _my_id(client))
     reactors = {r.user_id for p in posts for r in p.reactions}
@@ -1211,20 +1211,12 @@ async def _work_posts(client: ChatPort, channel_id: str = "",
     return posts, {i: known[i] for i in ids if i in known}
 
 
-async def _reach_note(client: ChatPort, channel_id: str | None = None) -> dict[str, dict[str, str]]:
-    """The note on the last task window read (#1861, RT-6.14 step 3), as `{read: …}`: `{kind:
+def _reach_note(reach: history_cache.Reach | None) -> dict[str, dict[str, str]]:
+    """The note on this task window read (#1861, RT-6.14 step 3), as `{read: …}`: `{kind:
     partial, text}` when a history request failed or timed out, `{kind: read_back_to, text}` at
     the page cap; nothing for a whole window, and for a chat that keeps no reach."""
-    read = getattr(client, "history_reach", None)
-    if read is None:
-        return {}
-    try:
-        reach = await read(channel_id)
-    except Exception as exc:  # noqa: BLE001 — no note rather than no answer
-        log.debug("the history reach not read: %s", exc)
-        return {}
     note = reach.note() if reach is not None else None
-    return {"read": note} if isinstance(note, dict) else {}
+    return {"read": note} if note else {}
 
 
 def _post_times(posts: Sequence[Post]) -> dict[str, float]:
@@ -4646,7 +4638,8 @@ async def coordinator(action: str = "who", scope: str = "home", to: str = "") ->
         if away := lease.home_away():
             return _refused("coordinator", away)
         client = _get_client()
-        posts, names = await _work_posts(client)
+        reach: list[history_cache.Reach | None] = []
+        posts, names = await _work_posts(client, reach_out=reach)
         if action == "tasks":
             try:
                 trusted = await client.trusted_humans()
@@ -4661,7 +4654,7 @@ async def coordinator(action: str = "who", scope: str = "home", to: str = "") ->
             return _out("coordinator", {
                 "tasks": await _tasks(client, posts, names),
                 "asks": live + await _queued_rows(client), **gone,
-                **await _reach_note(client)})  # #1861: how far back people's posts were read
+                **_reach_note(*reach)})  # #1861: how far this read reached
         return _out("coordinator", await _roster_out(client, posts, names))
     if action not in ("who", "take", "release"):
         return _refused("coordinator", 'action must be "who", "take", "release", "tasks" or "roster"')
