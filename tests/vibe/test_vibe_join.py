@@ -80,7 +80,7 @@ def test_the_probe_log_keeps_one_word_of_state() -> None:
                 if w in join.state_of(lines)]
 
 
-#: Two invented logins, this session's and another's (kg43's probe, n1:ai-agent-bus-dev:63980).
+#: Two invented logins, this session's and another's.
 LINK_OWN, LINK_OTHER = "https://kc.example/realms/bus/mine", "https://kc.example/realms/bus/OTHER"
 
 
@@ -106,7 +106,7 @@ class _LoginServer(http.server.BaseHTTPRequestHandler):
 def test_the_script_sees_only_this_sessions_server(tmp_path: Path) -> None:
     """Whatever the shell that starts `vibe` holds — a Claude Code session id, another
     project, another endpoint, another state folder — the command shows this session's
-    login, never another session's (kg43's table): join.py scrubs those variables out of
+    login, never another session's: join.py scrubs those variables out of
     the script's environment. An inherited endpoint with the own server gone answers
     `not started yet`, which is right there too."""
     home, mine, other, plug, xdg = (tmp_path / n for n in ("home", "mine", "other", "plugin", "xdg"))
@@ -147,7 +147,7 @@ def test_the_script_sees_only_this_sessions_server(tmp_path: Path) -> None:
                              capture_output=True, timeout=30)
         return got.stdout
 
-    cases = {  # kg43's table: what the shell that starts `vibe` may hold
+    cases = {  # what the shell that starts `vibe` may hold
         "nothing": {},
         "a Claude Code session id": {"CLAUDE_CODE_SESSION_ID": "claude-1"},
         "a hook's session id": {"CB_HOOK_SESSION_ID": "claude-1"},
@@ -162,7 +162,7 @@ def test_the_script_sees_only_this_sessions_server(tmp_path: Path) -> None:
     own_file = state / f"endpoint-{key(str(mine))}.env"
     own_file.unlink()  # the own server is not up; an inherited endpoint points elsewhere
     out = ask({"CB_BUS_ENDPOINT": f"http://127.0.0.1:{alien}", "CB_BUS_KEY": "key"})
-    assert "has not started yet" in out, out
+    assert "No bus session answers here" in out, out
     assert LINK_OTHER not in out
 
 
@@ -310,7 +310,7 @@ def test_before_the_first_bus_tool_call() -> None:
         finally:
             vibe.end()
             model.shutdown()
-        assert "The bus session has not started yet" in history
+        assert "No bus session answers here" in history
         assert "/mcp" not in history, "the script's Claude-Code advice stays out"
         assert model.requests["main"] == [], "the prompt never reached the model"
 

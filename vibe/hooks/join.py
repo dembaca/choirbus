@@ -44,14 +44,14 @@ COMMAND = "/choirbus-join"
 ON_BUS = ("\u2713 On the bus", "! Still connected")     # the session is on the bus
 OFF_BUS = ("\u2717 Not on the bus", "\u21bb Joining again")  # it is not
 NO_SERVER = "No MCP server of this session answers"
-#: What the person reads instead of the script's no-server lines: the bus session starts with
-#: the agent's first bus tool call, and the script's fixes name Claude Code's /mcp, not Vibe.
-NOT_STARTED = ("The bus session has not started yet: the agent starts it with its first bus "
-               "tool call — send any message, then /choirbus-join again.")
+#: What the person reads instead of the script's no-server lines: true whether the bus session
+#: never started or its server died, and the script's fixes name Claude Code's /mcp, not Vibe.
+NOT_STARTED = ("No bus session answers here: the agent starts it with its first bus tool "
+               "call. Send any message, then type /choirbus-join again.")
 #: What never reaches the script (cli/choirbus-lib.sh reads each before CB_WORKSPACE): a
 #: shell that started `vibe` may hold another harness's or another session's leftovers,
-#: which would have the script show a login that is not this session's (kg43's probe,
-#: tests/vibe/test_vibe_join.py). CB_BUS_ENDPOINT/CB_BUS_KEY are the script's env fallback.
+#: which would have the script show a login that is not this session's
+#: (tests/vibe/test_vibe_join.py). CB_BUS_ENDPOINT/CB_BUS_KEY are the script's env fallback.
 SCRUB = ("CLAUDE_CODE_SESSION_ID", "CB_HOOK_SESSION_ID", "CLAUDE_PROJECT_DIR",
          "CURSOR_PROJECT_DIR", "CB_BUS_ENDPOINT", "CB_BUS_KEY", "OPENCODE_SESSION_ID",
          "PI_SESSION_ID", "XDG_STATE_HOME")
