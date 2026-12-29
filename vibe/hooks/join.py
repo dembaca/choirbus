@@ -15,7 +15,11 @@ the installer (scripts/vibe-probe-install.sh), and this adds the workspace of th
 mcp.json as CB_WORKSPACE, and CB_JOIN_URL and CB_SETTINGS_URL from it, whose values the
 script never prints. Nothing is marked shown (no POST /v1/login/shown): a call that hangs
 before the lines are printed would lose them to this process's alarm, and Claude Code's
-command makes none either. Stdlib only; run by probe-pre-agent.sh.
+command makes none either. Whatever `vibe` was started with, the script sees this session's
+server only: the variables of another harness's shell (a Claude Code session id, another
+project, an endpoint, another state folder) are SCRUBbed out, and without a server our own
+first line answers, not the script's Claude-Code advice. Stdlib only; run by
+probe-pre-agent.sh.
 """
 
 from __future__ import annotations
@@ -40,6 +44,17 @@ COMMAND = "/choirbus-join"
 ON_BUS = ("\u2713 On the bus", "! Still connected")     # the session is on the bus
 OFF_BUS = ("\u2717 Not on the bus", "\u21bb Joining again")  # it is not
 NO_SERVER = "No MCP server of this session answers"
+#: What the person reads instead of the script's no-server lines: the bus session starts with
+#: the agent's first bus tool call, and the script's fixes name Claude Code's /mcp, not Vibe.
+NOT_STARTED = ("The bus session has not started yet: the agent starts it with its first bus "
+               "tool call — send any message, then /choirbus-join again.")
+#: What never reaches the script (cli/choirbus-lib.sh reads each before CB_WORKSPACE): a
+#: shell that started `vibe` may hold another harness's or another session's leftovers,
+#: which would have the script show a login that is not this session's (kg43's probe,
+#: tests/vibe/test_vibe_join.py). CB_BUS_ENDPOINT/CB_BUS_KEY are the script's env fallback.
+SCRUB = ("CLAUDE_CODE_SESSION_ID", "CB_HOOK_SESSION_ID", "CLAUDE_PROJECT_DIR",
+         "CURSOR_PROJECT_DIR", "CB_BUS_ENDPOINT", "CB_BUS_KEY", "OPENCODE_SESSION_ID",
+         "PI_SESSION_ID", "XDG_STATE_HOME")
 
 
 def mcp_env() -> dict[str, str]:
@@ -83,6 +98,8 @@ def main() -> None:
         note("no script")  # probe-pre-agent.sh answers with its one plain line
         return
     env = dict(os.environ)
+    for name in SCRUB:  # another session's or another harness's leftovers never name ours
+        env.pop(name, None)
     env["CB_WORKSPACE"] = turn_end.workspace(payload)
     env |= mcp_env()
     arg = ["again"] if str(payload.get("prompt", "")) == f"{COMMAND} again" else []
@@ -95,8 +112,14 @@ def main() -> None:
     lines = [line for line in (got.stdout + got.stderr).splitlines() if line]
     if not lines:
         return
+    state = state_of(lines)
+    if state == "no server":
+        # Under Vibe this means the bus session has not started yet, and the script's fixes
+        # name Claude Code's /mcp; our sentence instead of the script's first line, the /mcp
+        # advice left out, the rest (the join, the last start, a refused console) stays.
+        lines = [NOT_STARTED] + [line for line in lines[1:] if "/mcp" not in line]
     print("\n".join(lines))
-    note(state_of(lines))
+    note(state)
 
 
 if __name__ == "__main__":
