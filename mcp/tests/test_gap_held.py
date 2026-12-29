@@ -67,9 +67,20 @@ async def test_what_was_dropped_goes_on_in_order_once_before_the_next(
     await alice.says(lane, "a")
     await alice.hears(lane, "a")
     service.misses, service.between = 2, lambda: alice.says(lane, "b")
-    alice.bus._last_gap_reconnect = time.monotonic() + 0.5  # so that two are dropped before the try
+    # The try is held back until both are dropped, however long the reconnect before it took.
+    dropped, real = asyncio.Event(), alice.bus._gap_reconnect_after
+
+    async def held_back(_wait: float) -> None:
+        await dropped.wait()
+        await real(0)
+
+    monkeypatch.setattr(alice.bus, "_gap_reconnect_after", held_back)
+    alice.bus._last_gap_reconnect = time.monotonic() + 3600
     await alice.next_login()
     await alice.says(lane, "c", "d")
+    await until(lambda: len(alice.bus._gap_held.get(lane, {})) == 2, timeout=10, what="both dropped")
+    assert alice.logins == 2
+    dropped.set()
     await until(lambda: alice.logins == 3 and alice.bus._connected, timeout=10, what="the new try")
     assert alice.got[lane] == ["a"]
     await alice.says(lane, "e", "f")
