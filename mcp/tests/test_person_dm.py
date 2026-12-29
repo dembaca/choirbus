@@ -22,8 +22,8 @@ from fakes import WORK
 from test_foreign_unattested import BOB, LIFE, ME, Process, _set, _settled, _there
 from test_natsbus import FakeLogin, FakeMsg, _reply, attested, until
 
-from choirbus import (askroute, comeback, foreignentry, foreigngate, foreignhold, gate, lease, mandate, nats_port, natsbus, natsfiles,
-                      permission, persondm, promptrelay, requests, server, waiver, watermark)
+from choirbus import (askroute, comeback, foreignentry, foreigngate, foreignhold, foreignsweep, gate, lease, mandate, nats_port,
+                      natsbus, natsfiles, permission, persondm, promptrelay, requests, server, waiver, watermark)
 from choirbus.foreignhold import Held
 from choirbus.model import FileInfo, Post, Thread
 from choirbus.natsbus import DM_SINCE, PersonEvent, PersonMessage, encode_presence
@@ -1641,10 +1641,13 @@ async def test_a_file_of_a_dm_is_data_and_task_only_whoever_sent_it(monkeypatch:
     assert "task_only" not in other and "task_only_hint" not in other and ("trust" in other) is not trusted
 
 
-async def test_a_dm_judged_again_keeps_stale_and_replayed(dm: Callable[[], Dm], asked: list[str]) -> None:  # noqa: F811
+@pytest.mark.parametrize("sweep_first", [False, True])
+async def test_a_dm_judged_again_keeps_stale_and_replayed(
+        dm: Callable[[], Dm], asked: list[str], sweep_first: bool) -> None:  # noqa: F811
     """The rule: a person's direct message written before this process was on the bus is `replayed` and `stale`
     however it is delivered, also when the foreign gate makes its event anew from the kept post (RT-6.63); one
-    written since is neither."""
+    written since is neither. The gate's sweep may hand the released post over before `release` does: it
+    arrives once, whichever path is first (#1824)."""
     p = dm()
     await _with_setting(p, (BOB,))
     old = await p.hears(5, "from before", anchor=CAROL, at=p.port._born_ms / 1000 - 600)
@@ -1658,7 +1661,10 @@ async def test_a_dm_judged_again_keeps_stale_and_replayed(dm: Callable[[], Dm], 
         assert (again.replayed, again.stale) == ((True, comeback.AWAY) if pid == old else (False, ""))
     held = p.kept(old)
     foreignhold.update(held.key, answer=foreignentry.ONCE, pending=True)  # the owner's "Once"
-    assert await gate_.release(p.kept(old))
+    waiting = p.kept(old)
+    if sweep_first:
+        await foreignsweep.sweep_once(gate_, False)
+    await gate_.release(waiting)  # True only when this very call handed the post over
     await _there(lambda: [e for e in p.events() if e.post.id == old and e.request_ok], "the released post", p.shown)
     [out] = [e for e in p.events() if e.post.id == old and e.request_ok]
     assert out.replayed is True and out.stale == comeback.AWAY
