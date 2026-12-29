@@ -379,15 +379,15 @@ def queued(g: Any, event: Any) -> None:
     as handed on in this process from now (`foreignhandover.queued`), never before."""
     entry = foreignentry.key(g.me, event.post.id)
     if g.flying(entry, event) and not event.held_back:
-        event.owed = entry_owes(event.post)
+        event.owed = entry_owes(entry, event.post)
         foreignhandover.queued(entry)
 
 
-def entry_owes(post: Any) -> bool:
+def entry_owes(entry: str, post: Any) -> bool:
     """The entry of a post handed over brings it back to a new process until the agent collected it: the home's consumer
     starts at it (foreignrewind), a person's is read from the history. Not a direct message, whose lane is read
-    again from its read mark alone: that mark passes none that waits."""
-    return dm_seq(post.id) is None
+    again from its read mark alone, and no entry of this session alone: there that mark passes none that waits."""
+    return dm_seq(post.id) is None and not foreignhold.only_here(entry)
 
 
 def done(g: Any, event: Any) -> None:
