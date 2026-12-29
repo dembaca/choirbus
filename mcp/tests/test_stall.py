@@ -1394,3 +1394,25 @@ async def test_an_alarm_sent_before_a_failed_deep_read_does_not_fire_again_after
     reach["r"] = Reach(0, DONE)
     await look(bus, after_min=2)
     assert len(bus.woken) == 1
+
+
+async def test_a_partial_look_with_a_smaller_list_keeps_the_backoff(bus):
+    """#1861, RT-6.19 steps 2 and 4: after a wake, activity, then quiet again, a look on a failed
+    deep read sees fewer items than the wake did; that says nothing about a change, so the backoff
+    goes on from the saved wake (no wake at once), and the quiet time is the whole read's."""
+    from choirbus.history_cache import DONE, ERROR, Reach
+
+    _two_tasks(bus)
+    reach = {"r": Reach(0, DONE)}
+
+    async def history_reach(channel_id=None):
+        return reach["r"]
+
+    bus.history_reach = history_reach
+    await look(bus)
+    assert len(bus.woken) == 1
+    wakes = stall._read(ME)["WAKES"]
+    bus.posts.append(post(5, EVE, "PROGRESS · still reading", -1))  # activity after the wake
+    reach["r"] = Reach(int((NOW - 30 * 60) * 1000), ERROR, "timed out")  # the old task drops out
+    await look(bus, after_min=12)  # quiet again for 11 min: CB_STALL_SEC passed, the backoff's 20 not
+    assert len(bus.woken) == 1 and stall._read(ME)["WAKES"] == wakes

@@ -177,7 +177,7 @@ async def test_a_post_touched_live_is_read_again_by_its_thread() -> None:
     ch.asked = []
     got = await walk(ch.read, cache.fresh("home"), 0, 25, touched=cache.marks("home"),
                      read_thread=ch.thread, commit=keep)
-    assert ch.threads == [_id(1)] and ch.asked == [""] and cache.marks("home") == frozenset()
+    assert ch.threads == [_id(1)] and ch.asked == [""] and not cache.marks("home")
     assert next(r for r in got.raws if r["id"] == _id(1))["metadata"]["reactions"][0]["create_at"] == 5
     del ch.posts[2]  # deleted meanwhile: the thread read does not show it
     cache.touched("home", _id(2))
@@ -280,11 +280,11 @@ async def test_a_reaction_that_comes_or_goes_during_a_running_walk_is_read_at_th
     cache.touched("home", _id(1))
     ch.hold.set()
     await running
-    assert cache.marks("home") == {_id(1)}  # the walk that ran read it before: the mark stays
+    assert set(cache.marks("home")) == {_id(1)}  # the walk that ran read it before: the mark stays
     got = await walk(ch.read, cache.fresh("home"), 0, 25, touched=cache.marks("home"),
                      read_thread=ch.thread, commit=_keep(cache))
     shown = next(r for r in got.raws if r["id"] == _id(1)).get("metadata", {}).get("reactions", [])
-    assert [r["emoji_name"] for r in shown] == after and cache.marks("home") == frozenset()
+    assert [r["emoji_name"] for r in shown] == after and not cache.marks("home")
 
 
 async def test_a_mark_outlives_a_newest_page_that_timed_out() -> None:
@@ -300,11 +300,11 @@ async def test_a_mark_outlives_a_newest_page_that_timed_out() -> None:
                      read_thread=ch.thread, commit=_keep(cache))
     reach = got.reach(0)
     assert reach.partial and reach.newest_failed and reach.back_to_ms > _raw(9)["create_at"]
-    assert len(got.raws) == 10 and cache.marks("home") == {_id(1)} and ch.threads == []
+    assert len(got.raws) == 10 and set(cache.marks("home")) == {_id(1)} and ch.threads == []
     ch.fail_at, ch.asked = None, []
     await walk(ch.read, cache.fresh("home"), 0, 25, touched=cache.marks("home"),
                read_thread=ch.thread, commit=_keep(cache))
-    assert ch.threads == [_id(1)] and cache.marks("home") == frozenset()
+    assert ch.threads == [_id(1)] and not cache.marks("home")
 
 
 async def test_a_failed_deep_page_with_a_range_reaches_back_only_as_far_as_the_fresh_pages() -> None:
@@ -339,7 +339,7 @@ async def test_marks_past_the_bound_drop_the_range_and_a_running_walk_keeps_noth
     gen = cache.gen("home")
     for i in range(history_cache.DIRTY_MAX + 1):
         cache.touched("home", _id(100 + i))
-    assert cache.fresh("home", now=1e12) is None and cache.marks("home") == frozenset()
+    assert cache.fresh("home", now=1e12) is None and not cache.marks("home")
     cache.put("home", Known([_raw(1)], DONE, at=1e12), gen)
     assert cache.fresh("home", now=1e12) is None
 
@@ -353,3 +353,30 @@ async def test_an_empty_page_counts_no_span_so_the_walk_goes_on_below() -> None:
     ch.fail_at = None
     again = await walk(ch.read, cache.fresh("home"), 0, 2, commit=_keep(cache))
     assert again.span == 2 and len(again.raws) == 6  # the newest page (nothing new) is no span
+
+
+async def test_a_second_change_on_a_marked_post_during_the_walk_below_is_read_at_the_next() -> None:
+    """#1861: the walk read the marked post's thread, then the person's ✅ on it is taken off again
+    while the walk goes on below the range: that walk's commit forgets only the change it read
+    (the marks count changes per post), and the next call reads the thread once more."""
+    ch, cache = Chan(10), Cache()
+    ch.posts[5] = _raw(5, **_check(["white_check_mark"]))
+    ch.fail_at = 3  # the range ends at a failed deep page: the next walk goes on below it
+    await walk(ch.read, None, 0, 25, commit=_keep(cache))
+    ch.fail_at, ch.asked = None, []
+    ch.posts[5] = _raw(5, **_check(["white_check_mark", "eyes"]))
+    cache.touched("home", _id(5))
+    ch.hold_from = 2  # the newest page answers; the walk below the range waits
+    running = asyncio.create_task(walk(ch.read, cache.fresh("home"), 0, 25, touched=cache.marks("home"),
+                                       read_thread=ch.thread, commit=_keep(cache)))
+    await asyncio.sleep(0.01)
+    assert ch.threads == [_id(5)] and ch.asked == ["", _id(4)]  # the thread read, then below
+    ch.posts[5] = _raw(5, **_check(["eyes"]))  # the ✅ taken off again, during the walk below
+    cache.touched("home", _id(5))
+    ch.hold.set()
+    await running
+    assert set(cache.marks("home")) == {_id(5)}  # the second change is still owed
+    got = await walk(ch.read, cache.fresh("home"), 0, 25, touched=cache.marks("home"),
+                     read_thread=ch.thread, commit=_keep(cache))
+    shown = next(r for r in got.raws if r["id"] == _id(5))["metadata"]["reactions"]
+    assert [r["emoji_name"] for r in shown] == ["eyes"] and not cache.marks("home")
