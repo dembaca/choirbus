@@ -636,3 +636,18 @@ async def test_after_a_reconnect_the_new_wait_does_not_hide_a_crown_that_passed_
     w.fake.presence[NAME_A] = "offline"
     assert lease._arm_why(NAME_ME) == "arm" and lease._new_reason("arm", due)
 
+
+async def test_the_heartbeat_ticks_when_the_carrier_wait_ends(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 5a: the tick came while the wait for the trust carrier ran, so it claimed nothing; when the
+    wait ends by its time ('wait') the heartbeat's wait ends too and the next tick claims, not a beat later."""
+    await _two(w, me_first=True)
+    follow.reset()  # the carrier not read
+    monkeypatch.setattr(pattern, "WAIT_SEC", 0.3)
+    pattern.opened()
+    await w.tick()
+    due = lease._arm_why(NAME_ME)  # the crown is this agent's, the tick held its claim back
+    assert pattern.waits() and due == "arm"
+    lease._note_beat(NAME_ME, due)
+    started = time.monotonic()
+    await asyncio.wait_for(lease._pause(10.0), 3)
+    assert time.monotonic() - started < 2 and lease._arm_why(NAME_ME) == "wait"

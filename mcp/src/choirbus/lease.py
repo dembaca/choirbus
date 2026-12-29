@@ -2314,11 +2314,12 @@ async def _adhoc_tick(client: ChatPort, source: NatsSource, uid: str, name: str,
     """RT-6.62 step 6 at the tick: while `ad-hoc` counts, a holder posts its stall digest once as a `HANDOVER`
     to nobody, its mirror ends before the withdrawal (#1806), and this agent's claim is withdrawn once, again
     only for a claim seen since; nothing is claimed. False otherwise (step 11: the tick claims again)."""
-    global _adhoc_withdrawn, _adhoc_handed, _pattern_seen
+    global _adhoc_withdrawn, _adhoc_handed, _pattern_seen, _pattern_waited
     from . import pattern
 
     _pattern_seen = _pattern_now()  # what this tick acts on (_pattern_moved)
-    if pattern.waits():
+    _pattern_waited = pattern.waits()  # _wait_ended
+    if _pattern_waited:
         return True  # step 5a: while a record may still come, nothing is reset, armed or claimed
     if not await _no_crown():
         if _adhoc_withdrawn:
@@ -3221,6 +3222,7 @@ def _mirror_ran_out(coord: dict[str, int]) -> bool:
 
 # RT-6.62: the pattern (no crown, the waits started) as the last tick acted on it, and as pattern_changed last told.
 _pattern_seen: tuple[bool, int] | None = None
+_pattern_waited = False  # the last tick waited for the trust carrier (_wait_ended)
 _pattern_told: tuple[bool, int] | None = None
 _on_pattern: list[Callable[[bool], None]] = []
 
@@ -3275,10 +3277,13 @@ def _pattern_moved() -> bool:
 
 
 def _arm_why(uid: str) -> str:
-    """Why _nats_arm_due ticks now: 'aside' (the step aside), 'back' (the hand-back), 'arm' (the mirror of a
-    crown the view gives this agent), 'pattern' (RT-6.62: the pattern changed since the last tick; after the
-    crown's own reasons, so a reconnect's new wait does not hide an 'arm' that comes once the view is read), ''
-    for none; the heartbeat's wait compares it before and after (#1806)."""
+    """Why _nats_arm_due ticks now: 'wait' (RT-6.62 step 5a: the wait for the carrier the last tick saw is over),
+    'aside' (the step aside), 'back' (the hand-back), 'arm' (the mirror of a crown the view gives this agent),
+    'pattern' (RT-6.62: the pattern changed since the last tick; after the crown's own reasons, so a reconnect's
+    new wait does not hide an 'arm' that comes once the view is read), '' for none; the heartbeat's wait compares
+    it before and after (#1806)."""
+    if _nats_home and _wait_ended():
+        return "wait"
     moved = "pattern" if _nats_home and _pattern_moved() else ""
     view = _ok_view(nats_state() if _nats_home else None)
     if view is None:
@@ -3294,6 +3299,13 @@ def _arm_why(uid: str) -> str:
     due = _mirror_ran_out(coord) and judged and not _silent(uid)
     return "arm" if due else moved
 
+
+def _wait_ended() -> bool:
+    """The last tick waited for the trust carrier (RT-6.62 step 5a) and the wait is over now: the claim comes now,
+    whatever reason that tick saw and could not act on (an 'arm' it held back)."""
+    from . import pattern  # here: pattern imports follow, which imports lease
+
+    return _pattern_waited and not pattern.waits()
 
 
 # The shortest wait between two rounds of the heartbeat (#1806).
@@ -3363,6 +3375,6 @@ async def _pause(sec: float) -> None:
         due = now_due
         moved.clear()  # no wait since the check above: nothing set in between is lost
         try:
-            await asyncio.wait_for(moved.wait(), min(left, _yield_left(_beat_uid) + 0.05))
+            await asyncio.wait_for(moved.wait(), min(left, _yield_left(_beat_uid) + 0.05, _wait_left() + 0.05))
         except TimeoutError:
             pass
