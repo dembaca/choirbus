@@ -705,7 +705,7 @@ def test_static_budget():
     # cleandoc: Python 3.13 strips a docstring's indentation, older ones don't.
     # + RT-6.14 step 9: scope="all", the overview across homes (#141)
     # + 70: release's `to` and its rule, the crown_moved event (ADR-007 amendment 2 points 2 and 3)
-    assert len(inspect.cleandoc(server.coordinator.__doc__)) <= 425 + 90 + 80 + 70 + 70  # + 70: `read` (#1861)
+    assert len(inspect.cleandoc(server.coordinator.__doc__)) <= 425 + 90 + 80 + 70 + 18  # + 18: `read` (#1861)
 
 
 # The MCP instructions per variant: (host-managed, hosted, unavailable) ×
@@ -1005,7 +1005,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # answer under a gone agent's ask, which approves nothing. #807 round 4: gone or asleep (or unknown), its asker
 # may act too.
 # The probe tree that merges the eight 0.134.0 chains (console, #770, #807 and the rest): recomputed.
-_MODEL_TEXT_SHA256 = "57d47362196881352cfe40ac26af1d712e375de1a30f8ad820ab4409870490f4"
+_MODEL_TEXT_SHA256 = "778521ac3a204bdc201d47977a783918e6b037e2b4ee614c49c7549e4ded2901"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

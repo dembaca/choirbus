@@ -4505,9 +4505,8 @@ async def coordinator(action: str = "who", scope: str = "home", to: str = "") ->
     action: "who" (current coordinator), "take" (on your ACK to a HANDOVER;
     waits until the holder releases or its lease runs out), "release" (right
     after the agent you handed over to ACKed; to: whom, else a pending take or
-    the agent it moved from), "tasks" (open tasks and asks)
-    or "roster" (reachable agents), one row each (RT-6.14); "tasks" adds
-    `read` when people's posts reach back less than 14 days. scope="all":
+    the agent it moved from), "tasks" (open tasks, asks; `read` if cut short)
+    or "roster" (reachable agents), one row each (RT-6.14). scope="all":
     both per channel you are in, with its crown, and asks per human.
     No crown: the oldest reachable peer takes it, else no_coordinator says why none may; a 💤 one loses it in 150 s. A move
     comes as event crown_moved. Holding it, read coordinator.md next to the skill.
