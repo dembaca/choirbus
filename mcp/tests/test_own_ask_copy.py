@@ -16,6 +16,7 @@ from test_copy_after_restart import (  # noqa: F401 — the fixtures of `restart
     BRIDGE_BOT,
     MY_BOT,
     SIBLINGS_BOT,
+    STRANGERS_BOT,
     Host,
     _collected,
     _plain,
@@ -184,6 +185,18 @@ async def test_where_the_asks_cannot_be_read_the_copy_comes(returned: Any, befor
         await h.remembers(h.p.me, 3, ASK)
     await _open(h)
     assert await _collected(h) == [mm(3)]
+
+
+@pytest.mark.parametrize("why", [pytest.param("unread", marks=not_root), "no name"])
+@pytest.mark.parametrize("user", [SIBLINGS_BOT, STRANGERS_BOT], ids=["an own agent's bot", "a stranger's agent's bot"])
+async def test_the_doubt_is_about_the_session_s_own_copies_alone(
+        returned: Any, monkeypatch: pytest.MonkeyPatch, user: str, why: str) -> None:
+    """What another agent posted and the marks cover is had, whatever the asks file holds."""
+    h = await returned(copy(4, user, "TASK done long ago"), copy(5, MY_BOT, ASK), state="unread" if why == "unread" else "open", mark=6)
+    if why == "no name":
+        h.p.port.asks_known = backlog.AsksKnown()
+    await _open(h)
+    assert await _collected(h) == [mm(5)]
 
 
 @not_root
