@@ -1629,10 +1629,9 @@ hosts), or everything at once per tenant; rejected for a flag per channel in the
    up, a no that reached the process while the attestation held, read only after it ran out, comes once the new
    attestation is there, once, and counts, and the ask's answer is the no (RT-6.42 step 9a). The stand-in differs
    from the login service there: it reads no `lost`, so it creates no consumer paused after a lost connection
-   (the login service: 10 s, the people's and the direct messages' 15 s, RT-6.35 step 3a; the stand-in's
-   `hold_channel`, a pause the row ends, is the closest), and the login service refuses a login whose
-   attestation it cannot write, so the variant with the attestation 8 s after the login models a delay the
-   login service does not produce.
+   (the login service: 10 s, the people's and the direct messages' 15 s, RT-6.35 step 3a), and the login
+   service refuses a login whose attestation it cannot write, so the variant with the attestation 8 s after
+   the login models a delay the login service does not produce.
 2. **Entry points on the ports**, no change of behaviour (PRs #237–#256, accepted 2026-11-22, Section 5.2).
 3. **NATS, the login service and the NATS adapter** with inbox, presence, roster and crown, a home switched by
    `CB_NATS_HOMES` (0.97.0, RT-6.34 to RT-6.38).

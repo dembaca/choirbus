@@ -261,16 +261,15 @@ def _ask_answer(ask: int, emoji: str = "+1") -> Any:
 async def _lab8(lab: LocalLab) -> dict[str, Any]:
     a, b, had, ask = await _first_process(lab)
     await a.end()  # a clean end: `bye`
-    reply_mm, dm_text = await _off_events(lab, a, ask)
     bridge, login = lab.bridge, lab.login
     assert bridge is not None and login is not None
-    login.hold_channel(a.name)
+    # the person's events are pushed once nothing holds the ended process's interest (#213)
+    await login.unbound(a.name, [f"hu_{natsrig.HOME}", "dm"])
+    reply_mm, dm_text = await _off_events(lab, a, ask)
     since = time.monotonic()
     await a.resume()
     # what a had comes back in the history read as the bridge's copies: the quiet counts from the answer
     second = await a.drain(quiet_sec=5, after=_answered(bridge, since, {scripted.mm_id("k", _seq(p)) for p in had}))
-    await login.lift(a.name)  # the home's NATS posts after the mark come again now: nothing for a
-    second += await a.drain(quiet_sec=3)
     return {"a": a, "b": b, "had": had, "ask": ask, "second": second, "reply": reply_mm, "dm": dm_text}
 
 
@@ -285,10 +284,9 @@ def _check_second(run: dict[str, Any]) -> None:
     assert reply.flag("replayed") and not reply.flag("stale"), reply.item  # an open ask's own rules (RT-6.65 step 8)
     dm = _one(second, "the person's DM", lambda x: x.item.get("kind") == "dm")
     assert dm.text == run["dm"] and dm.flag("replayed") and dm.flag("stale"), dm.item  # RT-6.67 step 10
-    # The copy of the own open ask arrives once: the backfill reads the history before the home's NATS
-    # posts come again (LabLogin.hold_channel), and of the copies of posts the session had by its marks
-    # the reads keep an open ask's alone (RT-6.36 step 4, RT-6.11 step 7); once the ask itself comes
-    # again from NATS it is not handed over a second time.
+    # The copy of the own open ask arrives once: of the copies of posts the session had by its marks the
+    # reads keep an open ask's alone (RT-6.36 step 4, RT-6.11 step 7). The marks are past the ask and
+    # nothing goes onto the home while a is off, so its original does not come again in this row.
     _one(second, "the copy of the own open ask", _own_ask_copy(ask))
     assert len(second) == 4, [x.item for x in second]
 

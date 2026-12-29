@@ -79,9 +79,6 @@ SEED_CHANNEL = "lab-seed"
 #: backfill still runs (`catching_up`), a hint (`hint`: the attestation is missing, an ask waits on
 #: a human), more were queued than it handed over (`more_pending`)
 CONTROL_KINDS = frozenset({"catching_up", "hint", "more_pending"})
-#: how long the next login of an agent a row holds (`LabLogin.hold_channel`) keeps its channel consumer
-#: paused at most, unless the row lifts the pause first (`LabLogin.lift`)
-HOLD_SEC = 60
 #: JetStream's error codes for a consumer that is not there, or there with another config
 NO_CONSUMER, CONSUMER_EXISTS = 10014, 10148
 
@@ -285,7 +282,7 @@ class LabLogin(Admin):
     login service produces no such delay: it refuses a login whose attestation it cannot write
     (callout/attest.go, `NATSAttester.Publish`). Nor does this stand-in read the hello's `lost`: the
     login service creates the consumers of a login after the connection broke off paused (consumers/pause.go,
-    10 s, the people's and the DMs' 15 s), this one only where a row asks (`hold_channel`).
+    10 s, the people's and the DMs' 15 s), this one never.
     `attested` notes each attestation written: (agent, `time.monotonic()`, its `exp`)."""
 
     def __init__(self, server: NatsServer, agents: list[Identity], attest_sec: int = ATTEST_SEC, *,
@@ -299,7 +296,6 @@ class LabLogin(Admin):
         self.attested: list[tuple[str, float, int]] = []
         self.hellos: list[dict[str, Any]] = []
         self._later: set[asyncio.Task[None]] = set()
-        self._hold: set[str] = set()
 
     async def close(self) -> None:
         for task in list(self._later):
@@ -329,27 +325,6 @@ class LabLogin(Admin):
         await self._recreate("TRUST", f"{agent}_trust", trust_consumer(agent, home), True)
         for stream, name, cfg in consumer_specs(agent, channels or [HOME], since):
             await self._recreate(stream, name, *_wanted(agent, stream, name, cfg, since))
-        if agent in self._hold:
-            self._hold.discard(agent)
-            until = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + HOLD_SEC))
-            await self.api(f"$JS.API.CONSUMER.PAUSE.BUS.{agent}_ch_{home}", {"pause_until": until})
-
-    def hold_channel(self, agent: str) -> None:
-        """The agent's next login leaves `<agent>_ch_<home>` paused (HOLD_SEC at most), paused before
-        the login is answered, so before the process subscribes: a row's way to have the resumed
-        process's backfill read the history before the home's NATS posts come again, until `lift`.
-        The login service pauses its consumers after a lost connection too, by time alone (10 s, the
-        people's and the DMs' 15 s: consumers/pause.go, RT-6.35 step 3a); here the row ends it."""
-        self._hold.add(agent)
-
-    async def lift(self, agent: str, home: str = HOME, timeout: float = 30.0) -> None:
-        """Ends the pause of `<agent>_ch_<home>` (`hold_channel`) and waits, at most `timeout` s,
-        until the consumer has delivered all it holds (nothing pending, nothing waiting for a
-        delivery)."""
-        name = f"{agent}_ch_{home}"
-        await self.api(f"$JS.API.CONSUMER.PAUSE.BUS.{name}", {})
-        await self.settled([name], lambda info: not info.get("paused") and not info.get("num_pending"),
-                           "delivered all it holds", timeout)
 
     async def unbound(self, agent: str, names: Collection[str], timeout: float = 30.0) -> None:
         """Waits, at most `timeout` s, until no push subscriber holds the agent's consumers `names`
