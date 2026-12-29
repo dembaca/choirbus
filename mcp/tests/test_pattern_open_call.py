@@ -416,6 +416,17 @@ async def test_a_post_naming_only_a_gone_agent_is_an_open_call(three: World) -> 
     assert not opencall.is_call(gone)
 
 
+def test_the_gone_name_does_not_keep_the_open_call_from_waking(three: World) -> None:
+    """RT-6.62 step 7: the push judges such a call as naming no agent (server._as_judged); judged by its names alone
+    it would be the gone agent's and wake nobody."""
+    item = {"kind": "watched_channel", "from_trusted_human": True, channel.CHANNEL_ID: "work",
+            "post": {"id": f"n1:{HOME}:10", "root_id": "", "message": f"@{NAME_GONE} please fix the build"}}
+    assert channel.wake_reason(item, coordinator=True, in_my_thread=False) == ""
+    judged = server._as_judged(item, lease.WAKE_OPEN)
+    assert channel.wake_reason(judged, coordinator=True, in_my_thread=False) == channel.CROWN
+    assert server._as_judged(item, lease.WAKE_CROWN) is item
+
+
 async def test_the_watchs_server_tells_the_thread_the_named_agent_is_gone(three: World) -> None:
     """RT-6.21 in an `ad-hoc` home (no 👑 answers it): the server that answers a call nobody took tells the thread
     that the named agent is gone; the others do not."""

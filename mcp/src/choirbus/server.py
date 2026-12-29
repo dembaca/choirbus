@@ -5648,12 +5648,18 @@ async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool 
             return in_doubt
         mine = False
     crown = bool(wake)
-    why = channel.wake_reason(item, coordinator=crown, in_my_thread=mine,
+    why = channel.wake_reason(_as_judged(item, wake), coordinator=crown, in_my_thread=mine,
                               my_root=bool(root) and root in _my_roots,
                               routes=await lease.routes(_get_client()) if crown else None,
                               agent_thread=crown and await _agent_thread(item, uid, wake))
     _mark_crown(item, why, wake)
     return why
+
+
+def _as_judged(item: dict[str, Any], wake: str) -> Mapping[str, Any]:
+    """The item as wake_reason judges it: an open call (RT-6.62 step 7) whose names are only agents that are gone
+    (opencall.is_call) names no agent that would take it from the open call."""
+    return {**item, channel.NAMES_ITSELF: True} if wake == lease.WAKE_OPEN else item
 
 
 async def _open_wake(event: Any, wake: str) -> str:
@@ -5747,7 +5753,7 @@ async def _mark_returned(e: Any, item: dict[str, Any], uid: str, wake: str, rout
         return
     root = slim.root_of(item)
     _mark_crown(item, channel.wake_reason(
-        {**item, channel.CHANNEL_ID: e.post.channel_id}, coordinator=True, in_my_thread=mine,
+        _as_judged({**item, channel.CHANNEL_ID: e.post.channel_id}, wake), coordinator=True, in_my_thread=mine,
         my_root=bool(root) and root in _my_roots, routes=routes,
         agent_thread=await _agent_thread(item, uid, wake)), wake)
     if _woken_plain(item) and (await _worked_on(item) or not await _still_open(e, wake)):
