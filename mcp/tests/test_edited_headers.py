@@ -237,7 +237,7 @@ def _yes(mm_at: int = 0, edit_at: int = 0, *, top: bool = True) -> PersonMessage
 
 
 @pytest.mark.parametrize("prompt_at, message, behavior, want", [
-    (0, _yes(), "allow", ""),  # an older bridge: the NATS times alone, as before
+    (0, _yes(), "allow", ""),  # an older bridge: the NATS times alone
     (0, _yes(mm_at=5), "allow", ""),
     (1000, _yes(), "allow", promptrelay.UNTIMED_ANSWER),  # the prompt's time and none for the answer
     (1000, _yes(top=False), "allow", promptrelay.UNTIMED_ANSWER),
@@ -289,7 +289,7 @@ async def test_the_prompt_takes_the_posts_mattermost_time_from_the_bridges_answe
 
 async def test_a_request_hands_back_the_headers_of_its_answer() -> None:
     """RT-6.13 step 7: `request` fills `headers` with those of the answer's first part, which only the bridge may
-    publish on `deliver.<agent>.req.<id>`; the body is read as before."""
+    publish on `deliver.<agent>.req.<id>`; the body is read as it is."""
     class Conn:
         def __init__(self) -> None:
             self.cb: Any = None

@@ -57,7 +57,7 @@ func TestRT667AYesCountsOnlyFromAPostNeverEditedAlsoInAPersonsDM(t *testing.T) {
 }
 
 // RT-6.13 step 7, RT-6.67 steps 7 and 9: a no counts also after an edit: an edited
-// `no <id>` no prompt claims is carried as before, and the person gets no line.
+// `no <id>` no prompt claims is carried, and the person gets no line.
 func TestRT667ANoIsCarriedAlsoAfterAnEditInAPersonsDM(t *testing.T) {
 	r := newRig(t)
 	r.started(t)
@@ -75,7 +75,7 @@ func TestRT667ANoIsCarriedAlsoAfterAnEditInAPersonsDM(t *testing.T) {
 // RT-6.13 step 7, RT-6.67 steps 7 and 9: after a bridge restart its permission
 // handler holds no prompt, and a yes from an edited post still counts for none:
 // the reader carries nothing, tells the person once and notes it as judged. An
-// edited no is carried as before.
+// edited no is carried.
 func TestRT667AfterARestartAnEditedYesIsNotCarriedAnEditedNoIs(t *testing.T) {
 	r := newRig(t)
 	r.h.Claims = &permission.Handler{Log: quiet, Now: r.c.Now} // restarted: no prompt open

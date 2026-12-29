@@ -49,7 +49,7 @@ PROVEN = {
     # RT-6.67 (#1756): `decode_presence_card` joined the readers (the presence that states `person_dm`); the
     # tags pass with it, v0.131.0 and v0.132.0 too. RT-6.37 step 6 (#1644): the card gained `posts` and
     # `post_curve`, keys an older reader ignores: the tags pass again. RT-6.42 step 1, RT-6.13 step 7: PersonMessage
-    # gained `edit_at` and `mm_at`, filled from the bridge's headers outside `decode_person`; the body is as before
+    # gained `edit_at` and `mm_at`, filled from the bridge's headers outside `decode_person`; the body is unchanged
     # and the tags pass again (both sides, recomputed)
     "natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card":
         "75d2314007a97e9827d2268523a4d9625de833da990d30f1e9f818cbf8ac2e44",
