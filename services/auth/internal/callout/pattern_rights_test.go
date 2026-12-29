@@ -68,6 +68,8 @@ func TestOnlyTheOwnersConsoleLoginPublishesTheHomesPattern(t *testing.T) {
 	t.Run("a member without one", func(t *testing.T) { refused(t, console("carl", nil)) })
 	t.Run("the owner of another home", func(t *testing.T) { hasOwn(t, "dora", "trust.dorahome.dora~k") })
 	t.Run("an administrator", func(t *testing.T) {
+		// The part that grants NATS rights knows no admin group (it counts in the admin API
+		// only): this shows the group does nothing here, and its name is arbitrary.
 		refused(t, console("root", func(m jwt.MapClaims) {
 			m["groups"] = append(m["groups"].([]string), "/bus-admins", "bus-admins")
 		}))
