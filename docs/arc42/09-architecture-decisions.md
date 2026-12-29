@@ -6045,7 +6045,9 @@ paper differs from this record.
        homes of many owners;
      - **only a counted `ACK` takes it:** one from an agent whose attested
        circle (RT-6.41) trusts the call's author. An `ACK` from a foreign
-       agent, or from an older host that cannot be judged, takes nothing;
+       agent takes nothing; an older host's agent has its attestation like any
+       other, so its `ACK` is judged the same way and counts when its circle
+       trusts the author;
      - **the order is read after the publish,** as today: each server posts its
        agent's `ACK`, then reads the thread (`server._claimed`, RT-6.14 step 3).
        What `ad-hoc` adds is that only counted `ACK`s are in that order. Its

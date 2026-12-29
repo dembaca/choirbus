@@ -3642,6 +3642,7 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 | 5a | A record arrives after the wait | It counts at the next tick; the claim made meanwhile is withdrawn (step 6) |
 | 5 | The signer is no longer the home's owner (a handover), the pins cannot be read, the carrier is not read to its end, the home is suspended as in RT-6.54 step 3 | `coordinator`; `bus_info.pattern.why` says which |
 | 6 | An older host of the owner does not know the kind | It claims and may hold the crown; `ad-hoc` hosts ignore it, other owners' hosts see it as holder; a plain post may get two answers; the switch's release names the version in its `Needs:` line |
+| 6 | An older host of the owner (before 0.134.0) still holds the crown while `ad-hoc` counts | A follow of that home's crown counts on other owners' hosts as before: it is the crown the person agreed to follow; accepted, covered by the release's `Needs:` lines |
 | 6 | An older reader sees a withdrawn claim | It drops the string and counts the old claim on until it ages out (up to 24 hours); reading withdrawals ships before the switch (0.133.0) |
 | 7 | The woken agent shows no 👀 and no `ACK` within 30 s (busy, gone) | The next agent in the order is woken; after the last, the thread says no agent took it, and the watch reminds its author |
 | 7 | A person of another circle whom the owner's agents also trust | Two agents wake: the open call and that person's own agent; the first counted `ACK` takes a task, a question may get two answers (ADR-026 point 8) |
