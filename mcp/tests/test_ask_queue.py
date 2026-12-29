@@ -268,6 +268,19 @@ async def test_a_question_queued_for_the_crown_goes_to_the_human_when_the_mode_i
 
 
 @pytest.mark.asyncio
+async def test_a_lapsed_open_ask_blocks_until_it_is_closed_and_the_hint_names_it(bus):
+    """RT-6.11 step 5: as an ask of more than 24 h; once it is closed the queue moves on."""
+    first = await _ask(need="Merge #61?")
+    behind = await _ask(need="Archive #60?")
+    assert behind["queued"] is True and asks.lapse(BOT, first["ask"], time.time())
+    out = await _ask(need="Tag it?")
+    assert out["posted"] is False and "lapsed" in out["hint"] and "24 h" not in out["hint"]
+    assert len(bus.posted) == 1
+    await server.resolve_ask(first["ask"])
+    assert len(bus.posted) == 2
+
+
+@pytest.mark.asyncio
 async def test_an_expired_open_ask_blocks_and_is_not_queued_behind(bus):
     first = await _ask(need="Merge #61?")
     asks._write(BOT, {first["ask"]: time.time() - asks.APPROVAL_SEC - 60}, set(),

@@ -10,12 +10,15 @@ import (
 	"github.com/nats-io/nats.go"
 )
 
-// loginSince is one credential of agent-a in dev (and the further channels) with the hello's since.
+// loginSince is one credential of agent-a in dev (and the further channels) with the hello's since,
+// on a new connection of the listener's (reconnected).
 func (l *raceLab) loginSince(since map[string]uint64, more ...string) {
 	l.t.Helper()
-	if err := l.m.Reconcile(l.ctx, "agent-a", "alice", "alice", append([]string{"dev"}, more...), "dev", since); err != nil {
-		l.t.Fatal(err)
-	}
+	l.reconnected(&l.sub, func() {
+		if err := l.m.Reconcile(l.ctx, "agent-a", "alice", "alice", append([]string{"dev"}, more...), "dev", since); err != nil {
+			l.t.Fatal(err)
+		}
+	})
 }
 
 // unhandled is a later login's since with the marker (#1446).
@@ -137,7 +140,7 @@ func TestAChannelGrantedWithTheMarkerStartsAtTheGrant1446(t *testing.T) {
 		if err != nil || string(msg.Data) != want {
 			t.Fatalf("ops delivered %v %v, want %q", msg, err, want)
 		}
-		l.loginSince(unhandled(nil), "ops") // pushed, never handed: it comes once more
+		l.reconnected(&ops, func() { l.loginSince(unhandled(nil), "ops") }) // pushed, never handed: it comes once more
 	}
 }
 
@@ -182,16 +185,15 @@ var lanes = []lane{
 	{SinceDM, "agent-a_dm", "bus.dm.agent-a.agent-b", DeliverPrefix + ".agent-a.dm"},
 }
 
-// laneLab is a raceLab with a subscription of its own on one lane, which a process's end drops.
+// laneLab is a raceLab that listens on one lane, until a process's end.
 type laneLab struct {
 	*raceLab
-	ln  lane
-	sub *nats.Subscription
+	ln lane
 }
 
 func newLaneLab(t *testing.T, ln lane) *laneLab {
 	l := &laneLab{raceLab: newRaceLab(t), ln: ln}
-	if err := l.raceLab.sub.Unsubscribe(); err != nil { // the lab's own listener on dev: the lane's alone listens
+	if err := l.sub.Unsubscribe(); err != nil { // the lab's listener on dev: the lane's alone listens
 		t.Fatal(err)
 	}
 	l.listen()
@@ -207,7 +209,7 @@ func (l *laneLab) listen() {
 	l.sub = sub
 }
 
-// end is a process's end: nobody listens on the lane until listen.
+// end is a process's end: nobody listens on the lane until the next login.
 func (l *laneLab) end() {
 	l.t.Helper()
 	if err := l.sub.Unsubscribe(); err != nil {
@@ -260,7 +262,6 @@ func TestAPostAnEarlierProcessHandledDoesNotComeAgain1446(t *testing.T) {
 			l.send("handled by process 1")
 			l.got("handled by process 1")
 			l.end()
-			l.listen()
 			l.loginSince(map[string]uint64{SincePresence: 1})
 			l.got("")
 			l.loginSince(unhandled(nil))
@@ -282,7 +283,6 @@ func TestPostsBetweenTwoProcessesComeOnce1446(t *testing.T) {
 			l.end()
 			l.send("between 1")
 			seq := l.send("between 2")
-			l.listen()
 			l.loginSince(map[string]uint64{SincePresence: 1})
 			l.got("between 1 between 2")
 			l.loginSince(map[string]uint64{ln.key: seq}) // handed: the cursor
@@ -329,7 +329,7 @@ func TestAnOlderServicesConsumerIsConvertedAtTheNextSessionStart1446(t *testing.
 	l.madeWithNewMessages("agent-a_ch_dev", "agent-a_dm")
 	seq := l.post("dev", "handled before the upgrade")
 	l.want("handled before the upgrade")
-	l.nextProcess(map[string]uint64{SincePresence: 1}) // the agent's next start
+	l.loginSince(map[string]uint64{SincePresence: 1}) // the agent's next start
 	l.wantStart("agent-a_ch_dev", nats.DeliverByStartSequencePolicy, seq+1)
 	l.wantStart("agent-a_dm", nats.DeliverNewPolicy, 0) // quiet: left as it was
 	l.want("")
@@ -337,22 +337,6 @@ func TestAnOlderServicesConsumerIsConvertedAtTheNextSessionStart1446(t *testing.
 	l.want("dropped")
 	l.loginSince(unhandled(nil))
 	l.want("dropped")
-}
-
-// nextProcess is the agent's next start as a new process: the old one's subscription ended
-// cleanly, so nothing is bound and the login pauses nothing (#1401); then the new one subscribes.
-func (l *raceLab) nextProcess(since map[string]uint64) {
-	l.t.Helper()
-	if err := l.sub.Unsubscribe(); err != nil {
-		l.t.Fatal(err)
-	}
-	_ = l.nc.Flush()
-	l.loginSince(since)
-	sub, err := l.nc.SubscribeSync(DeliverPrefix + ".agent-a.ch.dev")
-	if err != nil {
-		l.t.Fatal(err)
-	}
-	l.sub = sub
 }
 
 // madeWithNewMessages makes the consumers anew as an older login service did: new messages.

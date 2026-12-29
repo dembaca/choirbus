@@ -113,18 +113,18 @@ class One:
         self.queued: list[Any] = []
         self.memory: dict[str, Post] = {}
         self.tasks: list[asyncio.Task[Any]] = []
-        real_current, real_put, real_known = foreignarrival.current, WebSocketInbox._put, p.port.known_post
+        real_current, real_put, real_known = foreignarrival.current, WebSocketInbox._queue_now, p.port.known_post
 
         async def current(*a: Any, **k: Any) -> foreignrecord.Setting:
             if self.unread:
                 return foreignrecord.Setting(why="carrier unread", wait=True, home="home")
             return await real_current(*a, **k)
 
-        async def put(inbox: Any, event: Any) -> None:
+        def put(inbox: Any, event: Any) -> None:
             self.queued.append(event)
-            await real_put(inbox, event)
+            real_put(inbox, event)
         monkeypatch.setattr(foreignarrival, "current", current)
-        monkeypatch.setattr(WebSocketInbox, "_put", put)
+        monkeypatch.setattr(WebSocketInbox, "_queue_now", put)
         monkeypatch.setattr(p.port, "known_post", lambda pid: self.memory.get(pid) or real_known(pid))
 
     @property

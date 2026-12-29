@@ -55,7 +55,7 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, asks, debug, gate, lease, mandate, owners, remind, session_file, stats, tasks
+from . import a2a, asklapse, asks, debug, gate, lease, mandate, owners, remind, session_file, stats, tasks
 from .model import Mark, Post
 
 if TYPE_CHECKING:
@@ -524,7 +524,7 @@ async def watch(client: ChatPort) -> float | None:
     # RT-6.26 step 1: the home's pinned posts read again for a mandate; RT-6.31
     # step 2: the home's debug record read again; RT-6.9 step 2: a day's STATS part;
     # RT-6.6 step 7: the holder's header once the mode or the mandate changed.
-    for name, step in (("reminders", remind.tick), ("mandate", mandate.tick),
+    for name, step in (("lapsed asks", asklapse.tick), ("reminders", remind.tick), ("mandate", mandate.tick),
                        ("header", lease.header_tick), ("debug", debug.tick),
                        ("stats", stats.tick), ("stall", check)):
         if step is check and not held:

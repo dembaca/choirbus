@@ -8,7 +8,8 @@ package callout
 // process subscribed, and the key list's second write after the login came before that subscribe
 // too: the new session had none of them until its next credential. Now a new session's login makes
 // a consumer whose old one is still bound (PushBound) anew paused, as after `lost`; one whose old
-// connection was closed starts unpaused, as before. The rig is lost_posts_test.go's freeze on
+// connection was closed starts unpaused, as before. Any other login does so for the lanes of posts
+// alone (the last test). The rig is lost_posts_test.go's freeze on
 // keysrecord_test.go's lab, with the real directory's key list and attestation.
 
 import (
@@ -152,5 +153,45 @@ func TestANewSessionWithNothingBoundIsNotPaused1401(t *testing.T) {
 	}
 	if got := sessionState(take(bch, lostPause/2), agent); got != allThere {
 		t.Fatalf("at once the new session has %+v, want all of it", got)
+	}
+}
+
+// A renewal whose old connection still counts alive (no "@presence", no lost): only the channel's, its
+// people's and the direct messages' consumers wait. The presence consumer, which carries the
+// attestation and the crown, the key lists and the trust objects never do.
+func TestARenewalPausesOnlyTheLanesOfPostsWhileTheOldConnectionIsBound(t *testing.T) {
+	c := boundLab(t)
+	host, d := newHost(), &freezeDialer{}
+	a, err := c.loginVia("ann", host, Hello{Home: "home", Since: map[string]uint64{consumers.SincePresence: 1}}, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for n := range c.js.ConsumerNames("KEYS") {
+		a.name = strings.TrimSuffix(n, "_keys")
+	}
+	take(c.listen(a, sessionSubs(a.name)...), 500*time.Millisecond)
+	last := c.publish("bus.ch.home.agent-other", "p1")
+	made := map[string]time.Time{}
+	for _, bc := range boundConsumers {
+		_, made[bc.suffix] = c.pausedIn(bc.stream, a.name+bc.suffix)
+	}
+	d.conn.frozen.Store(true)
+	since := map[string]uint64{"home": last, consumers.SinceHu + "home": last, consumers.SinceDM: last}
+	if _, err := c.loginVia("ann", host, Hello{Home: "home", Since: since}, &freezeDialer{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, lane := range []string{"_ch_home", "_hu_home", "_dm"} {
+		if until, _ := c.pausedUntil(a.name + lane); until.IsZero() {
+			t.Errorf("%s is not paused while the old connection is bound", lane)
+		}
+	}
+	for _, bc := range boundConsumers {
+		until, created := c.pausedIn(bc.stream, a.name+bc.suffix)
+		if !until.IsZero() {
+			t.Errorf("%s waits until %v at a renewal", bc.suffix, until)
+		}
+		if anew := !created.Equal(made[bc.suffix]); anew != (bc.suffix != "_presence") {
+			t.Errorf("%s made anew: %v", bc.suffix, anew)
+		}
 	}
 }

@@ -135,6 +135,7 @@ def test_a_login_failure_backs_off_slower_than_a_server_that_is_away(monkeypatch
         bus._lost = False
         bus._stood = False
         bus._looks_until = 0.0
+        bus._gap_task = None
         bus._ready = asyncio.Event()
         bus._send_lock = asyncio.Lock()
         bus._reconnect = reconnect.Schedule()
@@ -1724,6 +1725,7 @@ async def test_connect_json_and_reconnect_with_fresh_token_and_since(
     bob, b_ev = await rig.agent("bob")
     alice, a_ev = await rig.agent("alice")
     # bob was first: no since, but a new session says it has not read the presence stream yet
+    assert natsbus.CUTS_ID_RE.fullmatch(hellos[0].pop("cuts"))  # every login's own id, for its channel record
     assert hellos[0] == {"token": "tok-1", "home": "home", "since": {"@presence": 1}}
     await alice.post("home", "one")
     await until(lambda: any(e.message.text == "one" for e in b_ev))

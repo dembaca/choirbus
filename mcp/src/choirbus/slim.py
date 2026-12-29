@@ -367,6 +367,11 @@ def _said(emoji: str, answers: list[str]) -> dict[str, str] | None:
     return {"answer": answer, **pair}
 
 
+def _over(p: Post) -> bool:
+    """Whether that ask lapsed, for all this session knows: also while its own asks file cannot be read."""
+    return asks.lapsed(p.user_id, p.id) or not asks.readable(p.user_id)
+
+
 def _card_caveats(p: Post, r: Reaction, unapproved: AbstractSet[tuple[str, ...]],
                   facts: dict[str, Any]) -> None:
     """Mark in `facts` why the answer `r` gave approves nothing, where the card can tell."""
@@ -378,8 +383,8 @@ def _card_caveats(p: Post, r: Reaction, unapproved: AbstractSet[tuple[str, ...]]
         for k in ("answer", "chosen"):
             facts.pop(k, None)
         facts["card_edited_after"] = True
-    elif r.create_at - p.create_at >= asks.APPROVAL_SEC * 1000:
-        facts["expired"] = True  # RT-6.11: a late answer approves nothing
+    elif r.create_at - p.create_at >= asks.APPROVAL_SEC * 1000 or _over(p):
+        facts["expired"] = True  # RT-6.11: a late answer approves nothing, nor any to an own ask that lapsed
 
 
 # How many reactions one slim post carries: enough to see who answered, small

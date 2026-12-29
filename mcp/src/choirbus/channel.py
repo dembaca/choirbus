@@ -321,7 +321,7 @@ _OWN_KINDS = ("mention", "dm", "reaction", "stall")
 
 def _addressed(item: Mapping[str, Any]) -> bool:
     """RT-6.2 step 4: for this agent or for all, outside a guest channel."""
-    return any((item.get("kind") in (*_OWN_KINDS, a2a.HOME_ACCESS, a2a.SESSION_BACK), item.get("to") == a2a.ALL,
+    return any((item.get("kind") in (*_OWN_KINDS, a2a.HOME_ACCESS, a2a.ASK_LAPSED, a2a.SESSION_BACK), item.get("to") == a2a.ALL,
                 item.get("departed"), item.get("not_here"),
                 broadcast(str((item.get("post") or {}).get("message", "")))))
 
@@ -508,7 +508,9 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
                 "home", "channels", "granted",  # home_access (RT-6.10 step 8)
                 "unsigned_hint",  # RT-6.52 (#1153): where a signed answer comes from
                 "withdrawn_hint",  # RT-6.11 step 3: the ask waits again, nothing done on it is undone
+                "lapsed_hint",  # RT-6.11: ask_lapsed: no answer to the ask holds, ask again
                 "stale_hint",  # RT-6.65 step 8: why a post read back is not trusted, and to ask again
+                "asks_unread_hint",  # RT-6.11: the asks file could not judge the answer: it approves nothing
                 "expired_hint",  # RT-6.56 step 5a (#1656): a signed approval that ran out before it was read
                 "signature_waived",  # RT-6.11 step 12: the answer needs no signature, by which level and setting; its words may say no
                 *joined.FIELDS):  # RT-6.6 step 15: a new agent's card (agent_joined)

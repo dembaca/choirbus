@@ -119,7 +119,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, consoleid, ctxhandover, denials, files, foreignview, gate, hellocard, homeaccess, identity, joined, lease, life, model, owners, ownpost, promptorigin,
+    a2a, asklapse, asks, attach, channel, consoleid, ctxhandover, denials, files, foreignview, gate, hellocard, homeaccess, identity, joined, lease, life, model, owners, ownpost, promptorigin,
     rebind, release,
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
@@ -954,8 +954,9 @@ async def me(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]
 
 
 def _home_waits() -> int:
-    """1 while the event that the own home came or went waits in the inbox (RT-6.10 step 8)."""
-    return 1 if homeaccess.waiting() else 0
+    """The server's own events that wait in the inbox as a message does: the own home came or went (RT-6.10 step 8),
+    an ask lapsed (RT-6.11)."""
+    return int(homeaccess.waiting()) + int(asklapse.waiting())
 
 
 async def pending(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:

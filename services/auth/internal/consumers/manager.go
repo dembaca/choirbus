@@ -1090,7 +1090,6 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 		return err
 	}
 	seq, restart := restartOf(key, starts, ci, freshSession)
-	addCtx := m.pausedIfBound(ctx, ci, freshSession) // read before the old one is deleted (#1401)
 	if ci != nil {
 		if ci.Config.Metadata[metaAgent] != agent {
 			return fmt.Errorf("consumer %s %w", w.name, errOtherAgent)
@@ -1125,7 +1124,8 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 	if err := m.startOf(ctx, cfg, startAt{key: key, seq: seq, restart: restart}); err != nil {
 		return err
 	}
-	if err := m.add(addCtx, w, cfg); err != nil {
+	// ci was read before the old one was deleted (#1401)
+	if err := m.add(m.pausedIfBound(ctx, w, ci, freshSession), w, cfg); err != nil {
 		return fmt.Errorf("consumer %s: %w", w.name, err)
 	}
 	return nil

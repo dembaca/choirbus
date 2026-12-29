@@ -127,6 +127,7 @@ import json
 import logging
 import re
 import secrets
+import threading
 import time
 from collections import OrderedDict, defaultdict
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
@@ -145,9 +146,11 @@ from . import (
     comeback,
     files,
     foreign_answers,
+    handover,
     hostsettings,
     outage,
     identity,
+    latepost,
     lease,
     links,
     natsbus,
@@ -165,6 +168,7 @@ from . import (
     session_file,
     signedobj,
     startstage,
+    stats,
     tasks,
     trust,
     unread,
@@ -226,6 +230,7 @@ _ASK_TO = "ask_to"  # the username the ask or its reminder mentions first: the o
 _MENTION_HEAD = re.compile(r"@([A-Za-z0-9._-]+)")
 MAX_SEEN_BOTS = 1000  # bot -> agent links once read from fresh records, for task rows only (bot_agents); the oldest forgotten
 BRIDGE_TTL_SEC = 300.0  # how long "CB_MM_BRIDGE_BOT is no bot account" holds before it is read again
+GAP_NOTE_SEC = 86400.0  # how long bus_info names posts that may be missing after a restart (RT-6.35 step 3a)
 COPY_READ_CAP = 1000  # Mattermost's most posts in one read after a time: a read this long may be cut
 COPY_SETTLE_SEC = 5.0  # a copy younger than this is not passed by the count (a replica may lag)
 ASK_AT_SLACK_SEC = 2.0  # an open ask's time against its post's in the memory (plan B piece 6)
@@ -430,6 +435,12 @@ class _HistoryError(Exception):
     """The bridge's history answer does not hold together: the read stays empty."""
 
 
+def _why(exc: Exception) -> str:
+    """For the log, why a history read failed: a refusal's own words, of anything else the type alone, since its text
+    may hold a post's words."""
+    return str(exc)[:200] if isinstance(exc, (_HistoryError, bridge_requests.RequestError)) else type(exc).__name__
+
+
 def held_in_records(posts: Sequence[Post], states: Mapping[str, list[askstate.AskState]],
                     asker: Callable[[Post], str]) -> dict[str, bool]:
     """ChatPort.held_by_askers over these ask state records: an ask post whose own agent's
@@ -606,18 +617,18 @@ def _open_ask_seqs(uid: str, now: float) -> dict[str, list[int]]:
 
 def _backlog_of(key: str, priors: dict[str, backlog.Marks],
                 channels: Iterable[str] | None = None,
-                heard: Callable[[str, backlog.Item], backlog.Heard] | None = None) -> backlog.Backlog | None:
+                is_no: Callable[[str, backlog.Item], bool] | None = None) -> backlog.Backlog | None:
     """The people's backlog of the session's state key (RT-6.65); None without a key or when it cannot be read.
     `priors` keeps the marks the process's first start found, so a start tried again reads no crash of its own;
     `channels` the ones the settings name: the positions of others are deleted (`Backlog.serves`);
-    `heard` what the agent has of a person's answers (`Backlog.heard`)."""
+    `is_no` whether an answer is its ask's no (`Backlog.is_no`)."""
     if not key:
         return None
     try:
         now = time.time()
         kept = backlog.Kept(backlog.marks_path(session_file.state_key(key)), priors.get(key))
         b = backlog.Backlog(kept, _open_ask_seqs(key, now), now)
-        b.heard = heard or b.heard
+        b.is_no = is_no or b.is_no
         if channels is not None:
             b.serves(channels)
     except Exception as exc:  # noqa: BLE001 — no backlog: the answers lapse as before
@@ -743,6 +754,7 @@ class _Keys:
         if key in self._at:
             return False
         self._at[key] = now
+        handover.undo(partial(self.drop, key))
         return True
 
     def drop(self, key: tuple[str, ...]) -> None:
@@ -757,9 +769,15 @@ class _Keys:
     def take_reaction(self, kind: str, mm: str, emoji: str, sender: str) -> bool:
         """A reaction's or unreaction's key; the opposite kind's is cleared, so a reaction
         taken back and given again counts again."""
-        other = "unreaction" if kind == "reaction" else "reaction"
-        self._at.pop((other, mm, emoji, sender), None)
+        other = ("unreaction" if kind == "reaction" else "reaction", mm, emoji, sender)
+        if (at := self._at.pop(other, None)) is not None:
+            handover.undo(partial(self._back, other, at))
         return self.take((kind, mm, emoji, sender))
+
+    def _back(self, key: tuple[str, ...], at: float) -> None:
+        """A key cleared for nothing, held again since `at`: among the oldest, so it is not kept past its time."""
+        self._at[key] = at
+        self._at.move_to_end(key, last=False)
 
 
 def _scalar(v: object) -> bool:
@@ -1207,6 +1225,7 @@ class NatsPort:
         self._answer_drops = natsbus.DropLog(log)  # once a minute per reason and home (RT-6.11 step 8)
         self._children: dict[str, set[int]] = {}  # root post id -> seqs of its replies (the count of _shown)
         self._echoes: dict[str, tuple[str, asyncio.Future[Post]]] = {}  # nonce -> (channel, future)
+        self._sent: set[int] = set()  # the stream sequences of the posts this process sent (_own_had)
         self._subs: list[asyncio.Queue[ChatEvent | NatsPortError | None]] = []
         self._dropped = 0  # events a full subscriber's queue lost
         self._capped = 0  # reactions dropped at MAX_REACTIONS
@@ -1221,6 +1240,8 @@ class NatsPort:
         # Plan B piece 6: people's replies in the thread of a NATS post (an ask's), by Mattermost id
         self._person_replies: OrderedDict[str, Post] = OrderedDict()
         self.questions = questions.Questions()  # a person's last post per thread, for `ANSWER` (RT-6.14 step 2)
+        # Those on their way to the agent, trusted as ever (not `stale`), by id: the root and the person (`told`)
+        self._replies_out: OrderedDict[str, tuple[str, str]] = OrderedDict()
         # Plan B piece 7: the channel of a Mattermost post the session saw (a person's post over
         # NATS, or any post from Mattermost), "" for a channel not over NATS; and per channel the
         # NATS senders of reactions on Mattermost posts, whose own bots' copies are the bridge's
@@ -1274,6 +1295,10 @@ class NatsPort:
         # gate's release and handed to nobody: channel (or `@dm`, RT-6.67 step 11) -> the mark's sequence and the
         # server time (ms) of its post.
         self._rewound: dict[str, tuple[int, int]] = {}
+        # RT-6.35 step 3a: what of it was missing (latepost), and what of it nobody can tell (channel -> sequences)
+        self._lates = latepost.Owed(lambda lane, after, upto: watermark.gap_over(identity.key_now(self), lane, after, upto))
+        self._unheard_late: dict[str, PostEvent] = {}  # those no inbox listened for yet, by post id
+        self._doubted: dict[str, set[int]] = {}
         self._rewind_done = False  # once per process: a reconnect reads nothing again
         self._backlog_prior: dict[str, backlog.Marks] = {}  # RT-6.65: the marks the first start found, per key
         # RT-6.65 step 8 (#1645): the people's posts from while the session was off. The thread reads of this
@@ -1293,6 +1318,9 @@ class NatsPort:
         # they came, for the reads (`unapproved`): key -> monotonic time, kept as long as an ask
         self._unapproved: OrderedDict[tuple[str, ...], float] = OrderedDict()
         self._nonces = approvals.NonceStore()  # RT-6.56: one signed approval approves one ask once
+        # RT-6.65 step 4: the nonce a console answer spent and that answer, when its hand-over failed after it
+        self._claimed: tuple[str, approvals.Binding | None] | None = None
+        self._claim_lock = threading.Lock()  # `_spend`: a cancelled claim ends before the next one looks
         # ... and those judged with one: plan B piece 4 judges every other event of a bound
         # Mattermost account at the read, by that account's record then (`unapproved`)
         self._approved: OrderedDict[tuple[str, ...], float] = OrderedDict()
@@ -1309,10 +1337,12 @@ class NatsPort:
         # set like card_source, read at every check of the bus. None: no record.
         self.ask_source: Callable[[], list[natsbus.OpenAsk]] | None = None
         # RT-6.65 step 4: the server's, set once ask_source can read this session's asks; None: nothing to wait for
-        self.asks_known: asyncio.Event | None = None
+        self.asks_known: backlog.AsksKnown | None = None
         # The unsigned answers this host dropped, for the hint record on
         # `<presence>.askhint.<home>.<name>` (#1265, RT-6.11 step 11); None: no record.
         self.hint_source: Callable[[], list[askhint.AskHint]] | None = None
+        # An ask lapsed (RT-6.11): the server tells the agent (asklapse).
+        self.on_ask_lapsed: Callable[[], None] = lambda: None
         # The open asks that need no signature at a level, for the presence (RT-6.52 step 13).
         self.waived_source: Callable[[Any], list[str]] | None = None
         # Plan B piece 6: the server's mention check (text -> text), run with the Mattermost
@@ -1489,12 +1519,15 @@ class NatsPort:
                               session=self._session, since=since, **self._bus_options)
                 self._bus = bus
                 bus.backlog = _backlog_of(key, self._backlog_prior, getattr(bus, "channels", None),
-                                          self._heard)  # RT-6.65: the people's backlog of its open asks
+                                          self._is_no)  # RT-6.65: the people's backlog of its open asks
                 bus.on_people_off = self._on_people_off  # RT-6.65 step 8: judged before any is handed on
+                bus.bears_on_ask = self._bears_on_ask  # RT-6.65 step 4: one that always fails is tried longer then,
+                bus.lapse_ask = self._lapse_ask  # ... and once it is given up its ask lapses (RT-6.11)
                 bus.on_people_overdue = self._on_people_overdue  # RT-6.42 step 9a
                 self._back_reads, self._back_floor = None, None  # a new start: its own thread reads
                 self._earlier(key)  # before this process posts or reads anything: what an earlier one left
                 bus.on_person_gap = self._person_gap
+                bus.on_gap, bus.on_gap_over = self._gap_kept, self._gap_ended  # RT-6.35 step 3a: on disk
                 bus.on_person_dm = self._on_person_dm  # plan B piece 10 (RT-6.13 step 7)
                 bus.person_dm = True  # RT-6.67 step 9: stated in every presence
                 bus.on_relay_dm = self._on_relay_dm  # RT-6.47: a DM the bridge relayed
@@ -1508,6 +1541,9 @@ class NatsPort:
                 bus.shown_source = lease.presence_shown  # plan B piece 9: None while it is off
                 bus.ask_source = self._asks
                 bus.asks_known = self.asks_known  # RT-6.65 step 4
+                bus.open_asks = self._asks_by_channel
+                bus.agent_has, bus.may_count = self._agent_has, self._may_count
+                bus.answered_asks, bus.yes_of = self._answered_asks, self._yes_of
                 bus.left_source = lambda: self.left  # RT-6.59 step 2: a leave stops this bus next (#1723)
                 bus.hint_source = self.hint_source
                 bus.waived_source = self.waived_source
@@ -1795,7 +1831,7 @@ class NatsPort:
             self._people_miss.pop(ch, None)
             for cid in {was.get(ch), now.get(ch)} - {None}:
                 watermark.restart(me, str(cid), at)
-                watermark.restart(me, f"{cid}{watermark.NATS_LANE}", at)
+                watermark.restart(me, f"{cid}{watermark.NATS_LANE}", at, ch)
         self._tell_channels("channel_access")
 
     async def _home_worked_off(self) -> str:
@@ -2077,6 +2113,7 @@ class NatsPort:
         named `done` or `told`, and the replay's own memory (`_replay_seen`) stays."""
         self._backlog_prior = {}
         self._keys = _Keys()
+        self._replies_out.clear()  # they went with the inbox's queue
 
     def _keep_floor(self) -> None:
         """The history's floor of this process, kept at its first leave: a new agent's rejoin reads marks of its
@@ -2117,8 +2154,10 @@ class NatsPort:
             if ev.mark is not None and _event_ms(ev) < _unheard_floor(ev, now):
                 ev.mark.settle()  # RT-6.65: older than the backfill reads: dropped, as the inbox would
         # By time; the inbox drops what its backfill read too (_seen_ids).
-        for ev in heapq.merge(people, self._unheard_dms.values(), key=_event_ms):
+        late = sorted(self._unheard_late.values(), key=_event_ms)
+        for ev in heapq.merge(people, self._unheard_dms.values(), late, key=_event_ms):
             q.put_nowait(ev)
+        self._unheard_late.clear()
         self._unheard_people.clear()
         self._unheard_dms.clear()
         self._subs.append(q)
@@ -2135,7 +2174,9 @@ class NatsPort:
             unread: list[PostEvent | ReactionEvent] = []
             while not q.empty():
                 ev = q.get_nowait()
-                if _of_person(ev):
+                if isinstance(ev, PostEvent) and isinstance(ev.mark, latepost.Late):
+                    self._keep_late(ev)
+                elif _of_person(ev):
                     unread.append(ev)
                 elif isinstance(ev, PostEvent) and parse_dm_id(ev.post.id) is not None:
                     self._keep_dm(ev)
@@ -2151,6 +2192,18 @@ class NatsPort:
             self._unheard_people.append(event)
             del self._unheard_people[:-MAX_UNHEARD_PEOPLE]
         self._tell(event)
+        handover.told()
+
+    def _tell_late(self, event: PostEvent) -> None:
+        """A post that was missing (RT-6.35 step 3a): to the subscribers, or kept for the next one while none listens.
+        No read mark moves: until the agent has it, its range on disk brings it again in the next server process."""
+        if not self._subs:
+            self._keep_late(event)
+        self._tell(event)
+
+    def _keep_late(self, event: PostEvent) -> None:
+        if len(self._unheard_late) < MAX_UNHEARD_DMS:  # the later ones are left to the next server process
+            self._unheard_late[event.post.id] = event
 
     def _tell_dm(self, event: PostEvent) -> None:
         """A direct message (RT-6.36 step 7): to the subscribers, or kept for the next one while none listens.
@@ -2891,14 +2944,27 @@ class NatsPort:
         ask = self._open_ask(home, seq)
         return ask is True and await self._agent_bot(user_id, home, {name})
 
-    def _open_ask(self, home: str, seq: int) -> bool | None:
-        """Whether the home's post `seq` is an open ask of this session (`_asks`, RT-6.11 step 7); None when
-        the asks cannot be read."""
+    def _open_ask(self, home: str, seq: int, *, waits: bool = False) -> bool | None:
+        """Whether the home's post `seq` is an open ask of this session (`_asks`, RT-6.11 step 7), with `waits` one no
+        trusted human answered yet; None when the asks cannot be read, or not yet: until the session has its name
+        (`asks_known`), and from a file that cannot be read, `_asks` has none, open or not."""
+        key = stats.bot_id()  # what `ask_source` reads them by (server._open_asks)
+        if self.asks_known is not None and not (self.asks_known.is_set() and key):
+            return None
         try:
-            return any(a.mm == post_id(home, seq) for a in self._asks())
+            asks.must_read(key)
+            return any(a.mm == post_id(home, seq) and not (waits and a.answered) for a in self._asks())
         except Exception as exc:  # noqa: BLE001 — unknown: the caller decides
             log.info("nats: the open asks were not read (%s)", type(exc).__name__)
             return None
+
+    def _first(self, home: str) -> int | None:
+        """The sequence of the first post that came to the session over the home's NATS lane, on disk
+        (watermark.began)."""
+        from . import watermark  # late, as everywhere here
+
+        cid, me = (self._ids or {}).get(home), identity.key_now(self)
+        return watermark.began(me, cid, home) if cid and me else None
 
     def _handed(self, home: str) -> tuple[int, int] | None:
         """The sequences of the home's NATS posts this session had by its marks on disk (watermark.handed,
@@ -2908,16 +2974,23 @@ class NatsPort:
         cid, me = (self._ids or {}).get(home), identity.key_now(self)
         return watermark.handed(me, cid, home) if cid and me else None
 
-    async def _had_before(self, post: Post, home: str, handed: tuple[int, int]) -> bool:
+    def _missing(self, home: str) -> tuple[tuple[int, int], ...]:
+        """The sequences of the home's NATS posts that may not have come (watermark.missing): none of them counts as had."""
+        return watermark.missing(identity.key_now(self), home)
+
+    async def _had_before(self, post: Post, home: str, handed: tuple[int, int],
+                          missing: tuple[tuple[int, int], ...]) -> bool:
         """RT-6.36 step 4, #1807: a copy of a post the session had by its marks on disk (`handed`), by an
         author only the bridge posts under: an agent's bot of the bridge's records (fresh, or kept 24 h for one
         that left, `_agent_bot`), whichever agent it is (the sender of a post before this process is not known).
         The prop alone hides nothing: a person's post, or any account no bot record names, is no such copy.
-        An open ask's copy stays (RT-6.11 step 7)."""
+        An open ask's copy stays (RT-6.11 step 7), where the asks cannot be read that of any post of the session's own,
+        and so does one of a post that may be `missing`."""
         got = parse_post_id(str(post.props.get(f"{self._s.props_prefix}{_NATS_ID}", "")))
-        if got is None or got[0] != home or not handed[0] <= got[1] <= handed[1]:
+        if got is None or got[0] != home or not handed[0] <= got[1] <= handed[1] or watermark.within(missing, got[1]):
             return False
-        if self._open_ask(home, got[1]) is not False:
+        ask = self._open_ask(home, got[1])
+        if ask or (ask is None and await self._own_copy(post, home) is not None):
             return False
         agent = self._recorded_agent(post.user_id)
         return bool(agent) and await self._agent_bot(post.user_id, home, {agent})
@@ -2939,20 +3012,57 @@ class NatsPort:
         events drop it, whether or not its NATS post came yet."""
         return await self._copy_of(post) is not None
 
-    async def _had(self, post: Post, handed: tuple[int, int] | None = None) -> bool:
+    async def _had(self, post: Post, handed: tuple[int, int] | None = None,
+                   missing: tuple[tuple[int, int], ...] = ()) -> bool:
         """A copy the reads drop: of a NATS post this session has (in its memory, or at or
-        below the highest sequence it received), or, with `handed` (the reads of what came after a
+        below the highest sequence it received and not `missing`), or, with `handed` (the reads of what came after a
         mark), one it had by its marks on disk (`_had_before`, #1807). A copy of one it never had
-        stays visible."""
+        stays visible, and with `handed` one of which it cannot be told (`_late`)."""
         seq = await self._copy_of(post)
         if seq is not None:
             name = await self.nats_name(post.channel_id)
-            if name is not None and (seq in self._posts.get(name, {}) or seq <= self._highest.get(name, -1)):
+            if handed is not None and name is not None and seq in self._doubted.get(name, ()):
+                return False
+            if name is not None and self._came(name, seq, missing):
                 return True
         if handed is None:
             return False
         home = await self.nats_name(post.channel_id)
-        return home is not None and await self._had_before(post, home, handed)
+        return home is not None and await self._had_before(post, home, handed, missing)
+
+    async def _had_after(self, post: Post, home: str, handed: tuple[int, int] | None,
+                         missing: tuple[tuple[int, int], ...]) -> bool:
+        """`_had` for a read of what came after a mark: a copy of the session's own post by `_own_had`, where that
+        can tell."""
+        own = await self._own_had(post, home, missing)
+        return own if own is not None else await self._had(post, handed, missing)
+
+    async def _own_had(self, post: Post, home: str, missing: tuple[tuple[int, int], ...]) -> bool | None:
+        """RT-6.36 step 4, RT-6.11 step 7: whether the copy of a post of the session's own is had; None for any other
+        post and where it cannot be told. What this process sent is had. Of what an earlier one sent the copy of an ask
+        that still waits is not, whether or not the ask came again over NATS, nor where the asks cannot be read; every
+        other is, from the first post on that came over the home's NATS lane, whatever that lane's read mark says: the
+        agent wrote it."""
+        seq = await self._own_copy(post, home)
+        if seq is None or seq in self._sent:
+            return None if seq is None else True
+        if self._open_ask(home, seq, waits=True) is not False:
+            return False
+        first = self._first(home)
+        return True if first is not None and seq >= first and not watermark.within(missing, seq) else None
+
+    async def _own_copy(self, post: Post, home: str) -> int | None:
+        """The sequence of the home's NATS post that `post` copies, where its author is the session's own bot by the
+        bridge's records (`_agent_bot`); None for any other post."""
+        got, bus = parse_post_id(str(post.props.get(f"{self._s.props_prefix}{_NATS_ID}", ""))), self._live()
+        if got is None or got[0] != home or bus is None:
+            return None
+        return got[1] if await self._agent_bot(post.user_id, home, {bus.name}) else None
+
+    def _came(self, home: str, seq: int, missing: tuple[tuple[int, int], ...]) -> bool:
+        """Whether this session has the post: in its memory, or not above the highest it received and not `missing`."""
+        return seq in self._posts.get(home, {}) or (
+            seq <= self._highest.get(home, -1) and not watermark.within(missing, seq))
 
     async def mirrored_reaction(self, reaction: Reaction, channel_id: str) -> bool:
         """A reaction in this session's NATS home of the bridge bot, or of the bot
@@ -2993,8 +3103,10 @@ class NatsPort:
         the session had by its marks on disk (#1807)."""
         if not await self._copiers(home):
             return posts
-        handed = self._handed(home) if after_mark else None
-        return [p for p in posts if not await self._had(p, handed)]
+        handed, missing = self._handed(home) if after_mark else None, self._missing(home)
+        if after_mark:
+            return [p for p in posts if not await self._had_after(p, home, handed, missing)]
+        return [p for p in posts if not await self._had(p, handed, missing)]
 
     async def copies_through(self, channel_id: str, since_ms: int) -> int:
         """How far the read watermark of this NATS home's Mattermost lane may pass the
@@ -3015,8 +3127,8 @@ class NatsPort:
         if len(raw) >= COPY_READ_CAP:
             return 0
         after = [p for p in raw if p.create_at > since_ms]
-        handed = self._handed(home)
-        marked = [(p.create_at, await self._had(p, handed)) for p in after]
+        handed, missing = self._handed(home), self._missing(home)
+        marked = [(p.create_at, await self._had_after(p, home, handed, missing)) for p in after]
         first_other = min((t for t, copy in marked if not copy), default=None)
         settled = int((time.time() - COPY_SETTLE_SEC) * 1000)
         return max((t for t, copy in marked
@@ -3647,7 +3759,7 @@ class NatsPort:
                         if not (isinstance(exc, bridge_requests.RequestError)
                                 and self._thread_not_in(exc)):
                             log.info("nats: where the post %s is was not read in ~%s (%s)", post_id,
-                                     ch, str(exc)[:200])
+                                     ch, _why(exc))
                         continue
                     # #481: found by the bridge's read in a channel that takes no piece-7 reply:
                     # the home would drop it (the same fallback the seen case refuses).
@@ -3830,6 +3942,7 @@ class NatsPort:
         entry = self._echoes.get(nonce) if isinstance(nonce, str) else None
         if entry is not None and entry[0] == ch and not entry[1].done() \
                 and self._bus is not None and ev.sender == self._bus.name:
+            self._sent.add(ev.stream_seq)
             entry[1].set_result(post)
         self._hand_post(post, ch, ev.stream_seq)
 
@@ -3839,6 +3952,9 @@ class NatsPort:
         if ch != DM_SINCE:
             self._start_dm_mark(seq, post.create_at)
         if self._replayed_for_gate(ch, seq, post.create_at):
+            if (late := self._late(ch, seq, post.create_at)) is not None:
+                self._tell_late(PostEvent(post=self.with_links(post), channel_type="D" if ch == DM_SINCE else None,
+                                          edited=False, replayed=True, mark=late))
             return
         self._note_first(ch, seq, post.create_at)
         tell = self._tell_dm if ch == DM_SINCE else self._tell
@@ -4098,6 +4214,8 @@ class NatsPort:
 
     def _replay_saw(self, key: tuple[str, ...]) -> None:
         """A person's event delivered (live or replayed): remembered by count for the replay."""
+        if key not in self._replay_seen:
+            handover.undo(partial(self._replay_seen.pop, key, None))
         self._replay_seen[key] = None
         self._replay_seen.move_to_end(key)
         while len(self._replay_seen) > REPLAY_SEEN_MAX:
@@ -4369,8 +4487,11 @@ class NatsPort:
                 # Plan B piece 6 (RT-6.11): a reply in the thread of an agent's NATS post (an ask's)
                 # is read with that thread (`thread`, the reminders' answer check).
                 self._person_replies[post.id] = post
+                handover.undo(partial(self._person_replies.pop, post.id, None))
                 while len(self._person_replies) > self._memory:
                     self._person_replies.popitem(last=False)
+                if not back.stale:
+                    self._reply_goes_out(post)
             await self._note_question(ev, post)
             self._tell_person(PostEvent(post=post, channel_type=None, edited=False, replayed=ev.replayed,
                                         stale=back.stale, mark=self._pin(ch, ev.stream_seq)))
@@ -4410,11 +4531,209 @@ class NatsPort:
             log.info("nats: whom a person's post asks is not known: %s", type(exc).__name__)
             return False
 
+    def _reply_goes_out(self, post: Post) -> None:
+        """A person's reply is on its way to the agent, where it may answer an ask (`_reply_waits`), until `told`."""
+        self._replies_out[post.id] = (post.root_id, post.user_id)
+        handover.undo(partial(self._replies_out.pop, post.id, None))
+        while len(self._replies_out) > self._memory:
+            self._replies_out.popitem(last=False)
+
     # --- a person's post from while the session was off (RT-6.65 step 8, #1645) -------------------
 
     def _backlog(self) -> backlog.Backlog | None:
         b = getattr(self._bus, "backlog", None)
         return b if isinstance(b, backlog.Backlog) else None
+
+    def backlog_stuck(self) -> backlog.Stuck | None:
+        """The people's backlog whose front entry fails every time (`NatsBus.backlog_stuck`), for bus_info
+        (lease.backlog_notes); None without one, and with no bus."""
+        read = getattr(self._bus, "backlog_stuck", None)  # a stand-in of a test has none
+        return read() if read is not None else None
+
+    def name_late(self) -> float:
+        """Since when what people write waits for the session's name (`backlog.AsksKnown.late`), for bus_info."""
+        return self.asks_known.late() if self.asks_known is not None and not self.left else 0.0
+
+    def _asks_by_channel(self) -> dict[str, list[int]]:
+        """`_open_ask_seqs` of the session, now that it has its name; raises where they cannot be read."""
+        key = identity.key_now(self)
+        asks.must_read(key)
+        return _open_ask_seqs(key, time.time())
+
+    def _agent_has(self, ch: str, i: backlog.Item) -> bool:
+        """RT-6.65 step 4: whether the agent holds an answer of the person of `i` on its ask in `ch` that `i` ends (a no,
+        a withdrawal) or, an answer itself, replaces: the last one this process told, which may still wait in the
+        inbox, else what reached the agent (`asks.holds`, a reply too). Not one that says the same, nor a plain no
+        for an answer. In doubt it does; but the answer of somebody who may not approve replaces none. For a reply:
+        whether it holds anybody's answer to that ask (`_holds_any`); for a withdrawal of what never arrived
+        (`unsure`): `_ended_unheard`."""
+        key, target = identity.key_now(self), post_id(ch, i.target)
+        if i.kind == backlog.UNREACTION and i.unsure:
+            return self._ended_unheard(key, target, i)
+        ends = i.kind == backlog.UNREACTION or self._is_no(ch, i)
+        if not (ends or self._may_count(i.anchor)):
+            return False
+        if not key or not asks.readable(key):
+            return True
+        if i.kind == backlog.POST:
+            return self._holds_any(key, target)
+        said = {_answer_key(i.emoji)} if i.kind != backlog.UNREACTION else set()
+        return self._holds_other(key, target, i.anchor, said, ends=ends)
+
+    def _holds_other(self, key: str, target: str, anchor: str, said: set[str], *, ends: bool) -> bool:
+        """Whether the agent holds an answer of `anchor` to its ask `target` that is none of `said`."""
+        ended = said | asks.noes(key, target) if said else said
+        ask = self._ask_of(target)
+        told = self._held_answer(ask, anchor) if ask is not None else None
+        if told is not None:
+            return told[0] not in ended
+        return asks.holds(key, target, person_id(anchor), ended, ends=ends)
+
+    def _ended_unheard(self, key: str, target: str, i: backlog.Item) -> bool:
+        """RT-6.65 step 4: the person took back an answer that is not in the backlog. Whether it may have ended one the agent
+        holds without the agent hearing it: another one of theirs, unless the one taken back reached the agent (its SEEN
+        key). Never by somebody who may not approve."""
+        if not self._may_count(i.anchor):
+            return False
+        if not key or not asks.readable(key):
+            return True
+        if asks.was_seen(key, asks.seen_key(target, person_id(i.anchor), i.emoji)):
+            return False
+        return self._holds_other(key, target, i.anchor, {_answer_key(i.emoji)}, ends=True)
+
+    def _answered_asks(self, ch: str) -> list[int] | None:
+        """RT-6.65 step 4: the session's open asks in `ch` that the agent holds an answer to (`_holds_any`), by stream
+        sequence; None while the asks cannot be read. Never raises."""
+        return self._asks_where(ch, self._holds_any)
+
+    def _yes_of(self, ch: str, anchor: str) -> list[int] | None:
+        """RT-6.65 step 4: those to which the agent holds a yes of `anchor` (`_holds_yes`), as `_answered_asks`."""
+        return self._asks_where(ch, lambda key, target: self._holds_yes(key, target, anchor))
+
+    def _asks_where(self, ch: str, holds: Callable[[str, str], bool]) -> list[int] | None:
+        """The session's open asks in `ch` of which `holds` (state key, post id) says so."""
+        key = identity.key_now(self)
+        try:
+            if not key:
+                return None
+            asks.must_read(key)
+            return [s for s in _open_ask_seqs(key, time.time()).get(ch, ()) if holds(key, post_id(ch, s))]
+        except Exception as exc:  # noqa: BLE001 — not known: asked again (NatsBus._lapses_again)
+            log.info("nats: the answered asks were not read: %s", type(exc).__name__)
+            return None
+
+    def _reply_waits(self, key: str, target: str, of: str = "") -> bool:
+        """Whether a reply of somebody who may approve (`of`: of that person), in the thread of the ask `target`, is on
+        its way to the agent."""
+        return any(target in asks.in_thread(key, root) and self._may_count(who.removeprefix(PERSON))
+                   for root, who in self._replies_out.values() if of in ("", who))
+
+    def _holds_yes(self, key: str, target: str, anchor: str) -> bool:
+        """Whether the agent holds an answer of `anchor`, who may approve, to its ask `target` that is no refusal and not
+        taken back: by the last word this process told of them, else as `asks.holds` knows it. A reply that nobody is
+        named for may be theirs, but not where somebody's reaction counted."""
+        if not self._may_count(anchor):
+            return False
+        if self._reply_waits(key, target, person_id(anchor)):
+            return True
+        ask, noes = self._ask_of(target), asks.noes(key, target)
+        told = self._held_answer(ask, anchor) if ask is not None else None
+        if told is not None:
+            return told[0] not in noes
+        return asks.holds(key, target, person_id(anchor), noes, ends=False)
+
+    def _holds_any(self, key: str, target: str) -> bool:
+        """Whether the agent holds an answer to its ask `target` that counted or whose person may approve, no refusal
+        and not taken back (`asks.held_by`), or a reply there is on its way to it (`_reply_waits`). Never to the
+        server's own ask for a held foreign request."""
+        if asks.is_foreign(key, target):
+            return False
+        if self._reply_waits(key, target):
+            return True
+        ask = self._ask_of(target)
+        said = self._answered.get((ask.mm, int(ask.asked)), {}) if ask is not None else {}
+        held = asks.held_by(key, target, {person_id(a): got[0] for a, got in said.items()})
+        return any(counted or not is_person(who) or self._may_count(who.removeprefix(PERSON))
+                   for who, counted in held.items())
+
+    def _may_count(self, anchor: str) -> bool:
+        """Whether an answer of `anchor` may count (`_person_approves`): in doubt it may, so while this session's own
+        attestation cannot be read; never one of an account bound to nobody."""
+        if anchor == natsbus.UNBOUND:
+            return False
+        unknown = self._live() is None or (self._piece4() and self._own_attestation() is None)
+        return unknown or self._person_approves(anchor)
+
+    def lapsed_asks(self) -> tuple[str, ...]:
+        """This session's open asks that lapsed (RT-6.11), for bus_info; never the server's own for a held foreign
+        request (RT-6.63 step 7)."""
+        key = identity.key_now(self)
+        try:
+            return tuple(sorted(pid for pid in asks.lapsed_asks(key) if not asks.is_foreign(key, pid)))
+        except UnicodeError:  # an asks file that cannot be read names none
+            return ()
+
+    def asks_unread(self) -> bool:
+        """Whether the session's asks file cannot be read now (RT-6.11), for bus_info."""
+        key = identity.key_now(self)
+        return bool(key) and not asks.readable(key)
+
+    def backlog_skipped(self) -> tuple[backlog.Skipped, ...]:
+        """What the bus skipped of the people's events (`NatsBus.backlog_skipped`), for bus_info."""
+        read = getattr(self._bus, "backlog_skipped", None)  # a stand-in of a test has none
+        return read() if read is not None else ()
+
+    def gaps_left(self) -> dict[str, float]:
+        """The lanes of which events may be missing -> since when (`NatsBus.gaps_left`), for bus_info; those on disk, an
+        earlier process's too, for GAP_NOTE_SEC."""
+        read = getattr(self._bus, "gaps_left", None)  # a stand-in of a test has none
+        out: dict[str, float] = read() if read is not None else {}
+        for g in watermark.gaps(watermark.read(identity.key_now(self))):
+            if g.at > (time.time() - GAP_NOTE_SEC) * 1000:
+                out[g.lane] = min(g.at / 1000, out.get(g.lane, g.at / 1000))
+        return out
+
+    def _gap_kept(self, lane: str, ranges: list[tuple[int, int]]) -> None:
+        """Posts of `lane` in `ranges` may be missing: on disk before a later one is handed on (RT-6.35 step 3a). Of a
+        replay up to the read mark only what was missing before is, and that is on disk."""
+        upto = self._rewound.get(lane, (0, 0))[0]
+        ranges = [(max(low, upto + 1), high) for low, high in ranges if high > upto]
+        if ranges:
+            watermark.gap(identity.key_now(self), lane, ranges, int(time.time() * 1000))
+
+    def _gap_ended(self, lane: str, after: int, upto: int) -> bool:
+        """So much of the lane's ranges ends, as far as the agent has what came (latepost.Owed). Of a channel's people
+        nothing up to the position the last process left: what is read again there is handed to nobody (RT-6.65)."""
+        prior = self._backlog_prior.get(identity.key_now(self))
+        if lane.startswith("hu.") and prior is not None:
+            after = max(after, prior.seq.get(lane[3:], 0))
+        return self._lates.passed(lane, after, upto)
+
+    def _bears_on_ask(self, ch: str, i: backlog.Item) -> bool:
+        """RT-6.65 step 4: whether the entry `i` of `ch` is on an ask of this session that is open and under 24 h now
+        (a reaction or its withdrawal, a console answer, a reply); in doubt it is."""
+        if not i.target:
+            return False
+        key = identity.key_now(self)
+        return not key or asks.open_on(key, post_id(ch, i.target), time.time())
+
+    def _lapse_ask(self, ch: str, i: backlog.Item, at: float) -> bool:
+        """RT-6.65 step 4: the entry `i` of `ch` was given up `at`, so the asks open then that it bears on lapse
+        (RT-6.11) and the agent is told (`on_ask_lapsed`). False while the asks file does not say so: tried again."""
+        key = identity.key_now(self)
+        if not i.target:
+            return True
+        if not key:
+            return False
+        post = post_id(ch, i.target)
+        if not (self._bears_on_ask(ch, i) or asks.lapsed(key, post)):
+            return True
+        kept = asks.lapse(key, post, at)
+        try:
+            self.on_ask_lapsed()
+        except Exception as exc:  # noqa: BLE001 — told at the next heartbeat (asklapse.tick)
+            log.info("nats: the agent was not told of a lapsed ask yet: %s", type(exc).__name__)
+        return kept
 
     def _reads(self) -> comeback.Reads:
         """The thread reads of this start (comeback.ROOTS_MAX threads, comeback.READ_SEC in all)."""
@@ -4535,19 +4854,21 @@ class NatsPort:
     def _person_entry(self, ev: natsbus.PersonEvent, post: Post,
                       names: tuple[str, str, frozenset[str]]) -> comeback.Entry:
         m = ev.message
-        return self._back_entry(post, ev.where, names, cut=ev.off == backlog.CUT,
-                                nats_root=post_id(ev.where, m.root) if m.root is not None else "",
-                                mm_root=m.mm_root or "", plain=ev.off == backlog.TODAY)
+        entry = self._back_entry(post, ev.where, names, cut=ev.off == backlog.CUT,
+                                 nats_root=post_id(ev.where, m.root) if m.root is not None else "",
+                                 mm_root=m.mm_root or "", plain=ev.off == backlog.TODAY)
+        if entry.cut and not entry.goes and not (m.root is None and self._asks_open(ev.where)):
+            return dataclasses.replace(entry, mm_root="")  # on no open ask for sure: no thread is read for it
+        return entry
 
-    def _heard(self, ch: str, i: backlog.Item) -> backlog.Heard:
-        """`Backlog.heard` from the session's asks file; an ask whose kind it does not name is an approval."""
-        me, ask = identity.key_now(self), post_id(ch, i.target)
-        rule = backlog.THUMBS
-        if asks.is_foreign(me, ask):
-            rule = backlog.RELEASE
-        elif len(asks.answers_of(me, ask)) > 2:
-            rule = backlog.QUESTION if asks.kinds(me).get(ask) == "question" else backlog.APPROVAL
-        return backlog.Heard(asks.heard_answer(me, ask, person_id(i.anchor)), rule)
+    def _asks_open(self, ch: str) -> bool:
+        """Whether the session has an open ask in `ch`; not while its asks cannot be read."""
+        key = identity.key_now(self)
+        return bool(key) and asks.readable(key) and ch in _open_ask_seqs(key, time.time())
+
+    def _is_no(self, ch: str, i: backlog.Item) -> bool:
+        """`Backlog.is_no`: whether an answer is a no to the session's ask it is on (`asks.noes`)."""
+        return i.kind != backlog.UNREACTION and _answer_key(i.emoji) in asks.noes(identity.key_now(self), post_id(ch, i.target))
 
     # RT-6.42 step 9a: the server ends the answer that open ask has, and tells the agent
     on_lapse: Callable[[str], None] | None = None
@@ -4594,7 +4915,7 @@ class NatsPort:
         todo: list[comeback.Entry] = []
         for ev in events:
             cid = ids.get(ev.where)
-            if cid is None or ev.message.kind != "post":
+            if cid is None or ev.message.kind != "post" or ev.off == backlog.REPLY:
                 continue
             todo.append(self._person_entry(ev, self._person_post(ev, cid), names))
             entries[ev.message.mm] = (ev.where, ev.stream_seq)
@@ -4607,12 +4928,23 @@ class NatsPort:
         counts as today after a crash) as `_on_people_off` judged it, or judged now where the bus did not ask
         ahead: `stale` where it comes. Where it cannot be judged it comes all the same, `stale`
         (comeback.UNJUDGED), as `read_back`'s:
-        `_on_person` took its key already, so a hand-over tried again would drop it. Never raises."""
-        if not ev.off:
-            return comeback.Verdict(True)
-        got = self._back.pop((ev.where, ev.stream_seq), None)
-        if got is not None:
-            return got
+        what cannot be judged once is asked about, not tried again. A reply on an open ask of a backlog that is not
+        whole comes `stale` (comeback.UNSURE); the bus let its ask lapse, but where the thread's read found the ask."""
+        if ev.off in ("", backlog.REPLY):
+            return comeback.Verdict(True, comeback.UNSURE if ev.off else "")
+        got = self._back.pop((ev.where, ev.stream_seq), None) or await self._judged_now(ev, post)
+        if got.stale == comeback.UNSURE:
+            self._unsure_under(ev, got.root)
+        return got
+
+    def _unsure_under(self, ev: natsbus.PersonEvent, root: str) -> None:
+        """The ask `root`, which the reply `ev` does not name itself, lapses as one it names (`NatsBus.lapses_unsure`)."""
+        ask, lapses = parse_post_id(root), getattr(self._bus, "lapses_unsure", None)  # a stand-in of a test has none
+        if ask is not None and lapses is not None:
+            lapses(ev.where, backlog.Item(ev.stream_seq, ev.anchor, backlog.POST, ask[1]))
+
+    async def _judged_now(self, ev: natsbus.PersonEvent, post: Post) -> comeback.Verdict:
+        """The verdict where the bus did not ask ahead. Never raises."""
         try:
             entry = self._person_entry(ev, post, await self._own_names())
             return (await comeback.judge([entry], self._reads()))[post.id]
@@ -4653,7 +4985,7 @@ class NatsPort:
         The session's start (`@born`, #1670) is no read mark, a new agent's own server may have written it: it is
         the floor then (`_floor_ms`)."""
         if self._was_here is None:
-            read = {k for k in watermark.read(key) if k != watermark.BORN and not k.startswith(watermark.FIRST)}
+            read = {k for k in watermark.read(key) if k != watermark.BORN and not k.startswith((watermark.FIRST, watermark.GAP))}
             self._was_here = not key or bool(read or ownpost.read(key))
         return self._was_here
 
@@ -4705,6 +5037,7 @@ class NatsPort:
         over by neither path again (`backlog.Backlog.told`, RT-6.65 step 8)."""
         if not post.id or not is_person(post.user_id):
             return
+        self._replies_out.pop(post.id, None)
         b = self._backlog()
         if b is not None:
             b.told(post.id)
@@ -4718,21 +5051,31 @@ class NatsPort:
     def _pin(self, ch: str, seq: int) -> backlog.Pin | None:
         """RT-6.65: the durable people position of `ch` stays before `seq` until the inbox lets the event go."""
         b = getattr(self._bus, "backlog", None)
-        return b.pin(ch, seq) if isinstance(b, backlog.Backlog) else None
+        if not isinstance(b, backlog.Backlog):
+            return None
+        mark = b.pin(ch, seq)
+        handover.undo(mark.settle)
+        return mark
 
     def _on_person_reaction(self, ev: natsbus.PersonEvent, cid: str) -> None:
         """_on_person's reaction or its removal (_on_taken_back): judged, kept for the reads and told, unless
         its key is held. A chat answer on an open ask of this session that repeats its person's
-        console answer is dropped (RT-6.11 step 8, _chat_answer_new)."""
+        console answer is dropped (RT-6.11 step 8, _chat_answer_new). An answer raises while the asks file
+        cannot be read, so it is tried again (RT-6.65 step 4)."""
         m, ch = ev.message, ev.where
         uid, ms = person_id(ev.anchor), int(ev.time * 1000)
         assert m.emoji is not None
+        if asks.is_answer(m.emoji):
+            asks.must_read(identity.key_now(self))
         if not self._keys.take_reaction(m.kind, m.mm, m.emoji, ev.anchor):
             return
         if m.kind == "reaction":
             self._replay_saw(("reaction", m.mm, m.emoji, ev.anchor))
         else:  # taken back: given again it counts again, also for the replay
-            self._replay_seen.pop(("reaction", m.mm, m.emoji, ev.anchor), None)
+            given = ("reaction", m.mm, m.emoji, ev.anchor)
+            if given in self._replay_seen:
+                handover.undo(partial(self._replay_saw, given))
+            self._replay_seen.pop(given, None)
         self._people_at[ch] = max(self._people_at.get(ch, 0), ms)
         seq = m.ref if m.ref is not None and self._on_nats(ch, m.ref) else None
         if m.kind == "unreaction":
@@ -4898,6 +5241,8 @@ class NatsPort:
         if a2a.answer_of(emoji) is None and a2a.choice_of(emoji) is None:
             return True  # a remark, no answer
         ask = self._ask_of(post_id(ch, seq))
+        if ask is not None:
+            handover.undo(partial(self._forget_answer, ask, anchor, self._held_answer(ask, anchor)))
         if ask is None or self._new_answer(ask, anchor, emoji, CHAT, self._person_approves(anchor)):
             return True
         self._answer_drops.warn(REPEAT, ch, "nats: dropped a reaction on an ask in ~%s: %s", ch, REPEAT,
@@ -4949,8 +5294,10 @@ class NatsPort:
         (natsbus.ask_card_sha256), with a choice the ask offers (console_emoji), and unless it
         repeats its person's last answer (_new_answer). The author is the subject's anchor, the time the
         stream's. Then it goes the reaction's way, `via: console`: trust, approver and the 24 h
-        are judged as for a chat reaction (server._event_items)."""
+        are judged as for a chat reaction (server._event_items). Raises while the asks file cannot be read, so the
+        answer is tried again (RT-6.65 step 4)."""
         ch, got = ev.where, ev.answer
+        asks.must_read(identity.key_now(self))
         cid = (await self._people_map()).get(ch)
         if cid is None:
             return "the channel is not known"
@@ -5035,6 +5382,7 @@ class NatsPort:
         mark = (anchor.lower(), _answer_key(emoji))
         if mark in told:
             return False
+        handover.undo(partial(told.discard, mark))
         if len(told) < MAX_REACTIONS:
             told.add(mark)
         return True
@@ -5104,17 +5452,31 @@ class NatsPort:
         ask, the person, the answer's stream sequence and server time). When the process ends after
         the claim and before the inbox hands the answer over, the next one gets it again (RT-6.65)
         and the claim lets exactly it pass once more; the inbox drops one that was handed over (its
-        key is in the asks file's SEEN)."""
+        key is in the asks file's SEEN). Within one process the claim passes once: a hand-over that failed or
+        was cancelled after it leaves the answer's nonce as spent for it (`_claimed`), for its next try alone."""
         before = self._held_answer(ask, anchor)
+        handover.undo(partial(self._forget_answer, ask, anchor, before))
         if not self._new_answer(ask, anchor, emoji, CONSOLE, self._person_approves(anchor), nonce is not None):
             return REPEAT
         if nonce is None:
             return ""
-        if await asyncio.to_thread(partial(self._nonces.claim, nonce[0], nonce[1], int(time.time()), binding=bound)):
+        claim = (nonce[0], bound)
+        if await asyncio.to_thread(self._spend, claim, nonce[1]):
+            self._claimed = None
+            handover.undo(partial(setattr, self, "_claimed", claim))
             return ""
         self._forget_answer(ask, anchor, before)
         _remember(self._spent_before, (ask.mm, anchor))  # #1596: signed once, not to be checked again
         return "the signed approval was used before"
+
+    def _spend(self, claim: tuple[str, approvals.Binding | None], exp: int) -> bool:
+        """Off the loop: whether the nonce passes for this answer, spent now or by a try of the same answer before.
+        `_claimed` is noted here, in the thread: a hand-over cancelled meanwhile never hears the result."""
+        with self._claim_lock:
+            if self._claimed != claim and not self._nonces.claim(claim[0], exp, int(time.time()), binding=claim[1]):
+                return False
+            self._claimed = claim
+            return True
 
     def _verify_proof(self, ask: natsbus.OpenAsk, got: natsbus.ConsoleAnswer, anchor: str,
                       card: str, bound: approvals.Binding | None = None) -> tuple[str, tuple[str, int] | None]:
@@ -5654,7 +6016,7 @@ class NatsPort:
                      if post is not None]
         except Exception as exc:  # noqa: BLE001 — a malformed answer maps to nothing
             log.warning("nats: the history read of ~%s did not map (%s): nothing read",
-                        channel, str(exc)[:200])
+                        channel, _why(exc))
             return []
         if since_ms is not None and since_ms > 0:
             posts = [post for post in posts if post.create_at >= since_ms]  # since, as Mattermost's
@@ -5731,7 +6093,7 @@ class NatsPort:
                      if post is not None]
         except Exception as exc:  # noqa: BLE001 — a malformed answer maps to nothing
             log.warning("nats: the history read of ~%s did not map (%s): nothing read",
-                        channel, str(exc)[:200])
+                        channel, _why(exc))
             if strict:
                 raise
             return [], False
@@ -5781,7 +6143,7 @@ class NatsPort:
             return await self._history_thread_at(channel, post_id)
         except Exception as exc:  # noqa: BLE001 — nothing read, never Mattermost
             log.warning("nats: the history read of thread %s in ~%s failed (%s): nothing read",
-                        post_id, channel, str(exc)[:200])
+                        post_id, channel, _why(exc))
             return Thread(post_id)
 
     async def _history_thread_at(self, channel: str, post_id: str) -> Thread:
@@ -6090,11 +6452,13 @@ class NatsPort:
 
     def _rewind(self, since: dict[str, tuple[int, int]], key: str) -> dict[str, tuple[int, int]]:
         """The first login's cursors, rewound once per process: the home's to its oldest held post (RT-6.63 step 7),
-        the DM lane's to the oldest DM a reply may answer (RT-6.67 step 11, #1770); `_rewound` says how far the
-        replay is handed to nobody."""
+        a channel's to its oldest range of missing posts (RT-6.35 step 3a), the DM lane's to the oldest DM a reply may
+        answer (RT-6.67 step 11, #1770); `_rewound` says how far the replay is handed to nobody."""
         from . import foreignrewind  # late: it reads the store
 
+        marks = since
         since, self._rewound = foreignrewind.rewind(since, key, self._s.home)
+        since, self._rewound = latepost.rewind(since, self._rewound, key, marks)
         since, mark = persondm.rewind(since, key)
         if mark is not None:
             self._rewound[DM_SINCE] = mark
@@ -6102,11 +6466,38 @@ class NatsPort:
 
     def _replayed_for_gate(self, ch: str, seq: int, created_ms: int) -> bool:
         """A post the rewound consumer replays (RT-6.63 step 7): kept in the memory, handed to nobody, since the
-        agent had it before (up to the read mark's sequence and time, or before this process without one)."""
+        agent had it before (up to the read mark's sequence and time, or before this process without one), but one that
+        was missing then (`_late`)."""
         if _in_replay(self._rewound.get(ch), seq, created_ms, self._born_ms):
             return True
         self._rewound.pop(ch, None)  # past the replay: from here on as always
         return False
+
+    def _late(self, ch: str, seq: int, created_ms: int) -> latepost.Late | None:
+        """What keeps the place of a post of the replay that was missing (RT-6.35 step 3a); None for any other, and for
+        one from before the session began. Where a line of the marks cannot be read, one outside the lines that can may
+        have been missing too: it is not handed on, which would be the whole replay, but its copy counts not as had
+        (`_doubted`)."""
+        marks = watermark.read(identity.key_now(self))
+        if watermark.before_start(marks, created_ms):
+            return None
+        if watermark.within(watermark.ranges_in(marks, ch), seq):
+            return self._lates.pin(ch, seq)
+        if watermark.GAP in marks:
+            self._doubted.setdefault(ch, set()).add(seq)
+        return None
+
+    async def late_copy(self, post: Post) -> latepost.Late | None:
+        """What keeps the place of a missing post whose copy `post` is, by an author only the bridge posts under
+        (`_had_before`); None for any other post."""
+        got = parse_post_id(str(post.props.get(f"{self._s.props_prefix}{_NATS_ID}", "")))
+        if got is None or not watermark.within(watermark.noted(identity.key_now(self), got[0]), got[1]):
+            return None
+        if await self.nats_name(post.channel_id) != got[0]:
+            return None
+        agent = self._recorded_agent(post.user_id)
+        ours = bool(agent) and await self._agent_bot(post.user_id, got[0], {agent})
+        return self._lates.pin(*got) if ours else None
 
     async def post_channel_id(self, post_id: str) -> str:
         got = parse_post_id(post_id)
@@ -7181,6 +7572,10 @@ class NatsPort:
             watermark.reply_from(me, dm_post_id(first), ms)  # RT-6.67 step 11: where the next process reads again
         self._keep_dm_post(seq, post)
         if self._replayed_for_gate(DM_SINCE, seq, ms):
+            if (late := self._late(DM_SINCE, seq, ms)) is not None:
+                self._tell_late(PostEvent(post=self.with_links(post), channel_type="D", edited=False, mark=late,
+                                          **({"replayed": True} | self.dm_read_back(post))))
+                return
             await self._hold_replayed(post)
             return  # RT-6.63 step 7: read again for a held post's release, handed to nobody
         self._tell_dm(PostEvent(post=self.with_links(post), channel_type="D", edited=False,
