@@ -4,6 +4,7 @@ ask itself over NATS or the bridge's history."""
 
 from __future__ import annotations
 
+import asyncio
 import time
 from typing import Any
 
@@ -206,6 +207,19 @@ async def test_an_own_copy_of_a_post_that_may_be_missing_comes(returned: Any) ->
     watermark.gap(h.p.me, "home", [(2, 6)], int(time.time() * 1000))
     await _open(h)
     assert await _collected(h) == [mm(3)]
+
+
+async def test_the_copy_of_an_open_ask_stays_away_from_the_process_that_sent_it(returned: Any) -> None:
+    """Its own post came back to it over NATS: a later read of the history hands it nothing of that."""
+    h = await returned()
+    port, nonce = h.p.port, "0" * 16
+    port._echoes[nonce] = (HOME, asyncio.get_running_loop().create_future())
+    await h.remembers(h.p.me, 3, ASK, props={f"{port._s.props_prefix}{nats_port._NONCE}": nonce})
+    assert port._echoes[nonce][1].done()
+    await h.remembers(SIBLING, 8, "later")
+    await _open(h)
+    h.history[:] = [copy(3, MY_BOT, ASK), _plain(7)]
+    assert sorted(await _again(h)) == [mm(7), "n1:home:8"]
 
 
 async def test_the_copy_of_an_ask_this_process_sent_does_not_come(home: Home) -> None:  # noqa: F811
