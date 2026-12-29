@@ -1356,12 +1356,6 @@ class Rig:
         return bus, events
 
 
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
-
-
 def _server_binary() -> str | None:
     return os.environ.get("CB_NATS_SERVER") or shutil.which("nats-server")
 
@@ -1405,27 +1399,14 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
             f'"req.*.{n}", '
             f'"{f"presence.{n}" if w == "carol" else f"presence.{w}.{n}"}"]}}, '
             f'subscribe: {{allow: ["deliver.{n}.>"]{deny}}}}}}}')
-    port = _free_port()
-    ws_port = _free_port()
-    conf = tmp_path / "nats.conf"
-    conf.write_text(f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
+    proc, (port, ws_port) = natsproc.start(binary, tmp_path / "nats.conf", lambda port, ws_port: (
+                    f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
                     f'websocket {{ port: {ws_port}\n host: 127.0.0.1\n no_tls: true }}\n'
-                    f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n')
-    proc = natsproc.popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n'), ports=2)
     admin = NatsClient()
     try:
         url = f"nats://127.0.0.1:{port}"
-        # nats-py waits reconnect_time_wait (2 s) before it retries a server that does not
-        # listen yet, which every rig paid at its start (#1484).
-        for _ in range(100):
-            try:
-                await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False,
-                                    reconnect_time_wait=0.1)
-                break
-            except Exception:
-                await asyncio.sleep(0.1)
-        else:
-            pytest.fail("nats-server did not start")
+        await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False)
         for name, cfg in (("BUS", BUS_STREAM), ("PRESENCE", PRESENCE_STREAM)):
             await _api(admin, f"$JS.API.STREAM.CREATE.{name}", cfg)
         r = Rig(url, admin, names, logins, ws_url=f"ws://127.0.0.1:{ws_port}")
@@ -1458,25 +1439,15 @@ async def wss_rig(tmp_path: Path) -> AsyncIterator[tuple[Rig, Path]]:
             f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: '
             f'["bus.ch.home.{n}", "presence.crown.home.{n}", "presence.member.home.{n}", '
             f'"bus.dm.*.{n}", "presence.{w}.{n}"]}}, subscribe: {{allow: ["deliver.{n}.>"]}}}}}}')
-    port, wss_port = _free_port(), _free_port()
-    conf = tmp_path / "nats-wss.conf"
-    conf.write_text(f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
+    proc, (port, wss_port) = natsproc.start(binary, tmp_path / "nats-wss.conf", lambda port, wss_port: (
+                    f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
                     f'websocket {{ port: {wss_port}\n host: 127.0.0.1\n tls {{ cert_file: "{cert}", '
                     f'key_file: "{key}" }} }}\n'
-                    f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n')
-    proc = natsproc.popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n'), ports=2)
     admin = NatsClient()
     try:
         url = f"nats://127.0.0.1:{port}"
-        for _ in range(100):
-            try:
-                await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False,
-                                    reconnect_time_wait=0.1)
-                break
-            except Exception:
-                await asyncio.sleep(0.1)
-        else:
-            pytest.fail("nats-server did not start")
+        await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False)
         for name, cfg in (("BUS", BUS_STREAM), ("PRESENCE", PRESENCE_STREAM)):
             await _api(admin, f"$JS.API.STREAM.CREATE.{name}", cfg)
         r = Rig(url, admin, names, logins, ws_url=f"wss://127.0.0.1:{wss_port}")
@@ -3810,23 +3781,15 @@ async def test_a_connect_over_the_servers_control_line_live(tmp_path: Path) -> N
     procs: list[subprocess.Popen[bytes]] = []
 
     def server(limit: int) -> str:
-        port = _free_port()
-        conf = tmp_path / f"control-line-{limit}.conf"
-        conf.write_text(f"port: {port}\nhost: 127.0.0.1\nmax_control_line: {limit}\n")
-        procs.append(natsproc.popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL))
+        proc, (port,) = natsproc.start(binary, tmp_path / f"control-line-{limit}.conf", lambda port: (
+            f"port: {port}\nhost: 127.0.0.1\nmax_control_line: {limit}\n"))
+        procs.append(proc)
         return f"nats://127.0.0.1:{port}"
 
     async def connect(url: str, token: str) -> NatsClient:
-        for _ in range(100):
-            nc = NatsClient()
-            try:
-                await nc.connect(url, token=token, allow_reconnect=False, connect_timeout=2,
-                                 reconnect_time_wait=0.1)
-                return nc
-            except (OSError, nats.errors.NoServersError):  # not listening yet
-                await asyncio.sleep(0.1)
-        pytest.fail("nats-server did not start")
+        nc = NatsClient()
+        await nc.connect(url, token=token, allow_reconnect=False, connect_timeout=2)
+        return nc
 
     token = "t" * 12_000
     try:

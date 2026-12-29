@@ -28,7 +28,7 @@ from test_pinning import OWN
 from test_renewal_drain import _renew
 from test_signed_approval_answer import TYPED, _approval
 
-from choirbus import asks, backlog, compose, nats_port, natsbus, ownerkeys, server, stall, trust
+from choirbus import asks, backlog, nats_port, natsbus, ownerkeys, server, stall, trust
 from choirbus.nats_port import person_id
 from choirbus.natsbus import DM_SINCE, NatsBus, PersonEvent
 from choirbus.signedobj import b64u
@@ -517,8 +517,7 @@ async def test_the_next_process_reads_what_waited_and_waits_as_well(lane: Lane, 
     await lane.waits()
     await lane.w.mention("meanwhile")
     await lane.read(count=1)
-    await server._stop_nats_start()
-    await compose.stop_nats(server._client)
+    await lane.w.end()
     marks = backlog.load_marks(backlog.marks_path(lane.w.me))
     assert marks.seq[HOME] == seq - 1 and seq not in marks.done.get(HOME, [])
     server._start_nats()
@@ -540,8 +539,7 @@ async def test_a_new_process_without_an_own_attestation_waits_for_a_signed_no(pi
     await pinned.signs("go")
     assert [i["answer"] for i in await pinned.read(count=1)] == ["yes"]
     card, proof = _approval(pinned.w, answer="no", signer=OWNER, nonce=b64u(bytes([2] * 16)))
-    await server._stop_nats_start()
-    await compose.stop_nats(server._client)
+    await pinned.w.end()
     await pinned.w.rig.admin.publish(f"presence.attest.{pinned.w.me}.v1", b"{}")  # none of its own; bob's is there
     await pinned.answers("no", card, proof, OWNER)
     monkeypatch.setattr(backlog, "SETTLE_SEC", SOON)
@@ -646,8 +644,7 @@ async def test_a_yes_the_process_before_handed_on_lapses(lane: Lane, monkeypatch
     """RT-6.65: what waits is the backlog of the next process."""
     await lane.says("yes")
     await lane.read(count=1)
-    await server._stop_nats_start()
-    await compose.stop_nats(server._client)
+    await lane.w.end()
     now = int(time.time())
     await lane.w.rig.admin.publish(f"presence.attest.{lane.w.me}.v1", json.dumps({
         "v": 1, "agent": lane.w.me, "home": HOME, "owner": {"anchor": OWNER, "name": OWNER}, "iat": now - 60, "exp": now - 1,

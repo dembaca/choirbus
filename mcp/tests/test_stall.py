@@ -681,7 +681,7 @@ async def test_without_activity_the_oldest_item_starts_the_quiet(bus, monkeypatc
     oldest open item starts it."""
     bus.posts += [post(1, UNTRUSTED, "hello", 60), post(2, ME, "TASK · Fix the parser · @agent-bob", 3)]
     assert stall.quiet_since(bus.posts, ["other", "agent"], ME) == (0, bus.posts[1].create_at)
-    monkeypatch.setattr(stall, "quiet_since", lambda posts, classes, uid: (0, 0))
+    monkeypatch.setattr(stall, "quiet_since", lambda *_a: (0, 0))
     assert await _wakes(bus, range(0, 9)) == [7]
     assert stall._read(ME)["QUIET"] == bus.posts[1].create_at
 
