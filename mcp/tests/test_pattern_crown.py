@@ -398,7 +398,8 @@ async def test_the_owners_agents_switch_one_after_another(w: World, monkeypatch:
             await w.tick()
         else:
             w.fake.claims[HOME].pop(name, None)  # that host withdrew at its tick; this one has not ticked since
-    assert told == [] and not any(CROWN in p and "moved" in p for p in posts(w))
+    assert [f for _t, f in told if f.get("to")] == [] and not any(CROWN in p and "moved" in p for p in posts(w))
+    assert len([t for t, _f in told if t.startswith("Your crown ended")]) == (1 if place == 0 else 0)
     assert len(handovers(w)) == (1 if place == 0 else 0) and not wears_crown(w)
     assert w.fake.claims[HOME] == {} and w.fake.withdrawn == [HOME]  # type: ignore[attr-defined]
 
@@ -490,7 +491,7 @@ async def test_a_withdrawal_that_raised_but_landed_tells_no_move(w: World, monke
     fake.withdraw = kept
     await w.tick()
     await w.tick()
-    assert told == [] and len(handovers(w)) == 1 and not wears_crown(w)
+    assert [f for _t, f in told if f.get("to")] == [] and len(handovers(w)) == 1 and not wears_crown(w)
     assert NAME_ME not in fake.claims[HOME]
 
 
@@ -515,7 +516,7 @@ async def test_after_the_way_back_a_real_loss_is_told(w: World, monkeypatch: pyt
     assert wears_crown(w)
     w.fake.claims[HOME][NAME_A] = (1, w.fake.server_now)  # the crown moves to agent-a, by no release
     await w.tick()
-    assert [f.get("to_me") for _t, f in told] == [False]
+    assert [f.get("to_me") for _t, f in told if f.get("to")] == [False]
 
 
 async def test_a_release_whose_take_has_not_come_keeps_the_crown_for_its_taker(w: World) -> None:
@@ -551,7 +552,7 @@ async def test_back_with_another_holder_no_move_from_this_agent_is_told(w: World
     await w.tick()
     await w.tick()
     view = w.view()
-    assert view is not None and view.holder == NAME_A and told == []
+    assert view is not None and view.holder == NAME_A and [f for _t, f in told if f.get("to")] == []
 
 
 async def test_a_second_switch_posts_a_second_handover(w: World) -> None:
@@ -583,3 +584,17 @@ async def test_the_crown_beat_waits_for_the_tick_s_lock(w: World) -> None:
         await asyncio.sleep(0.1)
         assert not beat.done()
     await asyncio.wait_for(beat, 5)
+
+
+async def test_the_holder_is_told_its_crown_ended_and_who_names_ad_hoc(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 6 (#807): the holder's model is told once that its crown ended for `ad-hoc`; `who` names
+    nobody, an older host's crown neither, and says why."""
+    await _two(w, me_first=True)
+    await w.tick()
+    told = moves(monkeypatch)
+    ad_hoc()
+    await w.tick()
+    await w.tick()
+    assert [t for t, _f in told if t.startswith("Your crown ended")] == [told[0][0]] and "ad-hoc" in told[0][0]
+    assert await lease.command(w.port, "who") == ""  # type: ignore[arg-type]
+    assert lease.no_coordinator(HOME) == lease.NO_CROWN_WHO

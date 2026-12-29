@@ -160,6 +160,17 @@ def props(old: Agent, new: Agent, why: str) -> dict[str, Any]:
     return a2a.crown_moved_props(old.name, new.name, why)
 
 
+def ended(me: str, why: str) -> None:
+    """This agent's event: its crown ended and nobody holds one (RT-6.62 step 6, `ad-hoc`). Never raises."""
+    fields: dict[str, Any] = {"to_me": False, "from": me, "to": "", "why": why, "intent": a2a.FYI}
+    text = (f"Your crown ended: {why}. Nobody coordinates this home now; a person's post or a TASK naming nobody "
+            "comes to one agent marked open_call, taken with ACK.")
+    try:
+        sink(text, fields)
+    except Exception as exc:  # noqa: BLE001 — the HANDOVER is out all the same
+        log.info("the crown's end not told to the agent: %s", type(exc).__name__)
+
+
 def tell(*, to_me: bool, old: Agent, new: Agent, why: str) -> None:
     """This agent's event: the crown moved from `old` to `new`, to this agent (to_me) or away
     from it. Never raises."""

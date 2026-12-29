@@ -572,9 +572,16 @@ def no_coordinator(name: str) -> str:
         return f"no crown: {HINT_NATS_DOWN}{why}"
     if state.kind != "ok" or state.view is None:
         return f"the NATS crown cannot be read now{why}"
+    if _no_crown_now():
+        return NO_CROWN_WHO
     if state.view.holder:
         return ""
     return f"nobody stands: {nobody_why(state.view)}"
+
+
+# RT-6.62 step 6: why `who`, the roster and `@crown-<home>` name no coordinator in an `ad-hoc` home.
+NO_CROWN_WHO = ("no crown: this home's pattern is ad-hoc, nobody coordinates; a person's post or a TASK naming nobody "
+                "comes to one agent as open_call (RT-6.62)")
 
 
 async def channel_over_nats(client: Any, channel_id: str = "") -> bool:
@@ -2196,8 +2203,7 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
             await _header(client, cid, uid)
 
     if action == "who":
-        holder = next((r for r in rows if links.get(str(r["id"])) == view.holder), None) if view.holder else None
-        return str(holder["username"]) if holder else ""
+        return await _who(view, rows, links)
     if action == "take":
         return NO_CROWN_TAKE if await _no_crown() else await _take_nats(source, name, view, rows, links, arm)
     if action == "release":
@@ -2254,6 +2260,15 @@ async def _crownless() -> bool:
     from . import pattern
 
     return pattern.waits() or await _no_crown()
+
+
+async def _who(view: CrownView, rows: list[dict[str, Any]], links: Mapping[str, str]) -> str:
+    """`who` over NATS: the holder's username; '' while `ad-hoc` counts (an older host's crown is none there,
+    RT-6.62 step 6; no_coordinator says why) or nobody holds."""
+    if not view.holder or await _no_crown():
+        return ""
+    holder = next((r for r in rows if links.get(str(r["id"])) == view.holder), None)
+    return str(holder["username"]) if holder else ""
 
 
 async def _moves_unless_crownless(client: ChatPort, uid: str, view: CrownView, rows: list[dict[str, Any]],
@@ -2317,6 +2332,7 @@ async def _adhoc_leave(client: ChatPort, uid: str, view: CrownView, now: int) ->
     if worn and not _adhoc_handed:
         _adhoc_handed = True  # once, posted or not: the release does not wait for it
         await _post_no_crown(client, uid)
+        crownmove.ended(view.me, "this home's pattern is ad-hoc, no crown (RT-6.62)")
     if worn and not _adhoc_lost:
         crownlog.note("lost", "release")  # once per hold, also while a withdrawal keeps failing
     _adhoc_lost = view.held
