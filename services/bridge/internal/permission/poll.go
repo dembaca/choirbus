@@ -318,11 +318,22 @@ func (h *Handler) Claims(dm string, post mm.Post) bool {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.openClaimsLocked(dm, post) || h.closedClaimsLocked(dm, post)
+}
+
+// openClaimsLocked says whether a posted open prompt in the DM dm claims post; under h.mu.
+func (h *Handler) openClaimsLocked(dm string, post mm.Post) bool {
 	for k, p := range h.open {
 		if !p.pending && p.dm == dm && answers(answerRE(k.id), p, post) {
 			return true
 		}
 	}
+	return false
+}
+
+// closedClaimsLocked says whether a prompt in the DM dm, closed within ClosedClaims,
+// claims post written before its close, and drops the prompts closed longer ago; under h.mu.
+func (h *Handler) closedClaimsLocked(dm string, post mm.Post) bool {
 	now := h.now()
 	for k, c := range h.closed {
 		if now.Sub(c.at) > ClosedClaims {
