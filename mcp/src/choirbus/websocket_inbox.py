@@ -838,6 +838,7 @@ class WebSocketInbox:
         try:
             if not await self._foreign.judge(event, channel_type):
                 return
+            await self._stands_for(event)  # before it counts as judged: a copy without the post's place would come beside it
             judged = True
             event.for_named = await self._for_named(event)
             if not event.stale:
@@ -848,7 +849,7 @@ class WebSocketInbox:
                 # like a new post (#892).
                 await self._receipt(event, event.kind, channel_type)
             self._foreign.queued(event)  # RT-6.63 step 7: a post handed on counts once it is in the queue
-            await self._put(event)
+            self._queue_now(event)
         except BaseException:
             self._broken_off(event, judged)
             raise
@@ -997,11 +998,7 @@ class WebSocketInbox:
         if self._is_back(event.post.id, event.post.create_at):
             return  # its pin goes with the step (backlog.let_go)
         backlog.queued(event.mark)  # RT-6.65: until it is handed over
-        await self._queue.put(event)
-        try:
-            self._queued()
-        except Exception as exc:  # noqa: BLE001 — it is queued: no failed hand-over, or it would come twice
-            log.info("a queued reaction was not announced: %s", type(exc).__name__)
+        self._announce(event)
 
     def _is_back(self, key: str, at: int) -> bool:
         """Whether the reaction `key` given at `at` was taken back since (RT-6.11 step 3)."""
@@ -1563,18 +1560,24 @@ class WebSocketInbox:
             return
         watermark.hold(self._bot_user_id, lane, post.create_at, post.id)
 
-    async def _stands_for(self, event: ClassifiedEvent) -> bool:
-        """The bridge's copy of a post that was missing (`NatsPort.late_copy`) stands for it: the range ends once the
-        agent has the copy, and the post itself is dropped as seen where it still comes. False: it came before."""
+    async def _stands_for(self, event: ClassifiedEvent) -> None:
+        """The bridge's copy of a post that was missing (`NatsPort.late_copy`) gets its place: the range ends once the
+        agent has the copy."""
         late = getattr(self.client, "late_copy", None) if event.mark is None and event.kind != "reaction" else None
-        if late is None or (mark := await late(event.post)) is None:
-            return True
-        if (original := f"n1:{mark.ch}:{mark.seq}") in self._seen_ids:
-            self.handled(event.post)
+        if late is not None and (mark := await late(event.post)) is not None:
+            event.mark, event.replayed = mark, True
+
+    def _came_before(self, event: ClassifiedEvent) -> bool:
+        """Whether the post that `event`, its copy, stands for (`_stands_for`) came by now; else it is dropped as seen
+        where it still comes."""
+        if not isinstance(event.mark, latepost.Late):
             return False
+        original = f"n1:{event.mark.ch}:{event.mark.seq}"
+        if original != event.post.id and original in self._seen_ids:
+            event.mark = None  # the place is the post's
+            return True
         self._seen_ids.add(original)
-        event.mark, event.replayed = mark, True
-        return True
+        return False
 
     async def _put(self, event: ClassifiedEvent) -> None:
         """Queue an event. A post queued behind the read watermark (it was on
@@ -1584,18 +1587,28 @@ class WebSocketInbox:
         would count again what was handed over after it. Nor does a post that was missing
         (latepost.under_mark): its range on disk brings it again; nor one the foreign gate hands over (`owed`): its
         entry does."""
-        if await self._stands_for(event):
-            self._queue_now(event)
+        await self._stands_for(event)
+        self._queue_now(event)
 
     def _queue_now(self, event: ClassifiedEvent) -> None:
+        if self._came_before(event):
+            self.handled(event.post)
+            return
         if _holds_mark(event) and not event.edited and event.post.channel_id:
             try:
                 self._hold(_lane(event.post), event.post)
             except Exception as exc:  # noqa: BLE001
                 log.warning("read watermark not held: %s", exc)
         backlog.queued(event.mark)  # RT-6.65: until it is handed over
+        self._announce(event)
+
+    def _announce(self, event: ClassifiedEvent) -> None:
+        """Puts `event` into the queue, and says so."""
         self._queue.put_nowait(event)
-        self._queued()
+        try:
+            self._queued()
+        except Exception as exc:  # noqa: BLE001 — it is queued: no failed hand-over, or it would come twice
+            log.info("a queued event was not announced: %s", type(exc).__name__)
 
     async def wait_for_events(
         self,

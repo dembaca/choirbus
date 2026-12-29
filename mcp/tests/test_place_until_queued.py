@@ -6,23 +6,27 @@ from __future__ import annotations
 import asyncio
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
-from test_copy_after_restart import Host, asked, restarted, start  # noqa: F401 — the fixtures of `restarted`
+from fakes import WORK
+from test_copy_after_restart import SIBLINGS_BOT, Host, asked, copy, mm, restarted, start  # noqa: F401 — the fixtures
 from test_foreign_unattested import SIBLING, _settled
 from test_leave_rejoin_live import HOME
-from test_missing_post_handed import _brings, _ids, _key, _marked, _next, _opened
+from test_missing_post_handed import _brings, _held, _ids, _key, _marked, _next, _opened
 from test_natsbus import FakeMsg, _reply, until
 from test_two_people_marks import _hu, _post_body, _wired
 
-from choirbus import backlog, foreignentry, foreigngate, watermark
+from choirbus import (backlog, foreignentry, foreigngate, foreignjudge, foreignopenask, foreignrequests, foreignsweep,
+                      watermark)
 from choirbus.natsbus import Message, encode
 from choirbus.websocket_inbox import WebSocketInbox
 
-STEPS = ["_for_named", "_departed", "_receipt", "_stands_for"]  # between the gate's verdict and the queue
-ALL = ["judge", *STEPS]  # and before it
+STEPS = ["_for_named", "_departed", "_receipt"]  # between the gate's verdict and the queue
+BEFORE = ["judge", "_stands_for"]  # not judged yet, or not known yet whose place it keeps
+ALL = [*BEFORE, *STEPS]
 steps = pytest.mark.parametrize("step", ALL)
 hows = pytest.mark.parametrize("how", ["an error", "a cancel"])
 
@@ -118,9 +122,9 @@ async def test_a_persons_post(
             await w.inbox.ensure_connected()
             await says(31, 3)
             got = await w.inbox.take(timeout_sec=1)
-            assert [e.post.id[:2] for e in got] == ["30", "31"][step == "judge":]
+            assert [e.post.id[:2] for e in got] == ["30", "31"][step in BEFORE:]
             await w.inbox.ack(got)
-            ends = step == "judge"  # not judged: it is for the next process
+            ends = step in BEFORE  # not judged: it is for the next process
             assert backlog.load_marks(path).seq == {"home": 29 if ends else 31}
     finally:
         await w.inbox.close()
@@ -153,3 +157,90 @@ async def test_an_edit_not_judged_does_not_bring_its_post_again(restarted: Any, 
     event.edited = edited
     h.p.inbox._broken_off(event, judged=False)
     assert (event.post.id in h.p.inbox._seen_ids) == edited
+
+
+# --- once, whatever breaks ----------------------------------------------------------------------------------------------
+
+def _breaks_once(monkeypatch: pytest.MonkeyPatch, where: Any, step: str) -> None:
+    real, left = getattr(where, step), [None]
+
+    async def once(*a: Any) -> Any:
+        if left:
+            left.pop()
+            raise RuntimeError("broke off")
+        return await real(*a)
+    monkeypatch.setattr(where, step, once)
+
+
+@pytest.mark.parametrize("step", STEPS[:2])
+async def test_one_that_waits_in_the_queue_is_not_judged_again(restarted: Any, monkeypatch: pytest.MonkeyPatch,  # noqa: F811
+                                                                step: str) -> None:
+    h = await restarted(opens=False)
+    await _opened(h)
+    await _says(h, 1, 9)
+    (event,) = await h.p.inbox.take(timeout_sec=0.01)
+    await h.p.inbox.ack([event])
+    gate = h.p.inbox._foreign
+    gate._wait_unkept(event, "O")
+    _breaks_once(monkeypatch, h.p.inbox, step)
+    for _again in range(2):
+        await gate._judge_unkept()
+    assert [e.post.id for e in h.events()] == _ids(HOME, 9) and not gate._unkept
+
+
+@pytest.mark.parametrize("ends", [True, False], ids=["the process ends", "the process goes on"])
+@pytest.mark.parametrize("step", ["late_copy", "_for_named", "_departed"])
+async def test_a_missing_post_and_its_copy_come_as_one(restarted: Any, monkeypatch: pytest.MonkeyPatch, step: str,  # noqa: F811
+                                                       ends: bool) -> None:
+    me = await _marked(restarted, (5, 5))
+    h = await restarted(copy(5, SIBLINGS_BOT, "post 5"), opens=False)
+    (read,) = await h.p.port.channel_posts(WORK, since_ms=1)
+    h.history.clear()
+    await _opened(h)
+    _breaks_once(monkeypatch, h.p.port if step == "late_copy" else h.p.inbox, step)
+    with pytest.raises(RuntimeError, match="broke off"):
+        await h.p.inbox._backfill_one(read, "O")
+    if not ends:
+        await _brings(h, 4, 5, 6, 7, 8)
+        assert [e.post.id for e in h.events()] == (_ids(HOME, 5) if step == "late_copy" else [mm(5)])
+        await h.p.inbox.ack(await h.p.inbox.take(timeout_sec=0.01))
+    assert watermark.missing(me, HOME) == (((5, 5),) if ends else ())
+    await h.p.end()
+    assert await _next(restarted, HOME) == (_ids(HOME, 5) if ends else [], 8)
+
+
+@pytest.mark.parametrize("way", ["released", "handed on"])
+async def test_what_the_gate_hands_over_comes_in_this_process_all_the_same(
+        restarted: Any, monkeypatch: pytest.MonkeyPatch, way: str) -> None:  # noqa: F811
+    h = await restarted(record=(), opens=False)
+    held = await _held(h)
+    gate = h.p.inbox._foreign
+    _breaks_once(monkeypatch, h.p.port, "late_copy")
+    if way == "released":
+        claimed = foreignopenask.answer_once(held.key, held.ask, foreignentry.ONCE)
+        assert claimed is not None
+        with pytest.raises(RuntimeError, match="broke off"):
+            await gate.release(claimed)
+    else:
+        real = foreignjudge.verdict
+
+        async def allowed(a: Any) -> Any:
+            return replace(await real(a), got=foreignrequests.REQUEST_OK)
+        monkeypatch.setattr(foreignjudge, "verdict", allowed)
+        await gate.safely(held.post)
+    assert h.events() == []
+    for _again in range(2):
+        await foreignsweep.sweep_once(gate, False)
+        await _settled()
+    assert [e.post.id for e in h.events() if not e.held_back] == _ids(HOME, 5)
+
+
+async def test_one_that_could_not_be_announced_waits_in_the_queue_once(restarted: Any) -> None:  # noqa: F811
+    h = await restarted(opens=False)
+    await _opened(h)
+
+    def fails() -> None:
+        raise RuntimeError("not announced")
+    h.p.inbox.on_queue = fails
+    await _says(h, 1, 9)
+    assert [e.post.id for e in h.events()] == _ids(HOME, 9) and not h.p.inbox._reader.done()

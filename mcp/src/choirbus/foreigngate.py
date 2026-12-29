@@ -197,7 +197,9 @@ class Gate:
         for event, channel_type in waiting.values():
             try:
                 await self._judge_again(event, channel_type)
-            except Exception as exc:  # noqa: BLE001 — the next ones are judged; this one waits again
+            except Exception as exc:  # noqa: BLE001 — the next ones are judged; this one waits again, but in the queue
+                if any(e is event for e in self.inbox._waiting()):
+                    continue
                 log.info("foreign requests: post %s not judged again: %s", event.post.id, type(exc).__name__)
                 self._wait_unkept(event, channel_type)
 
@@ -376,7 +378,12 @@ class Gate:
             return False  # handed over already, or changed
         self.handing(held.post)
         kind = foreignnames.kind_now(self.client, self.me, held.kind, post.message)  # by the names read now
-        await self.inbox._put(_again(self.client, kind=kind, post=post, request_ok=True, owed=foreignsweep.entry_owes(held.key, post)))
+        try:
+            await self.inbox._put(_again(self.client, kind=kind, post=post, request_ok=True, owed=foreignsweep.entry_owes(held.key, post)))
+        except BaseException:
+            foreignhandover.not_handed(held.key)
+            self.keep_sweeping()
+            raise
         await self.handed(post, held)
         return True
 
