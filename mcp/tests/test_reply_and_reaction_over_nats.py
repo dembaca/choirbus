@@ -251,7 +251,10 @@ async def test_only_posts_after_hangs_the_unseen_root_back(monkeypatch: pytest.M
     async def history(*_a: Any, **_k: Any) -> list[Post]:
         return [root]
 
-    monkeypatch.setattr(port, "_history_back", history)
+    async def history_back(*_a: Any, **_k: Any) -> tuple[list[Post], None]:
+        return [root], None  # #1861: the newest-first read returns its reach beside the posts
+
+    monkeypatch.setattr(port, "_history_back", history_back)
     monkeypatch.setattr(port, "_history_posts", history)
     monkeypatch.setattr(port, "_history_recent", lambda *_a, **_k: history())
     done = lambda ps: next(p for p in ps if p.message.startswith("`DONE`"))  # noqa: E731
