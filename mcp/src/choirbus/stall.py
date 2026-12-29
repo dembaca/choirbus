@@ -77,6 +77,7 @@ NOBODY_TOOK = "nobody: assign it"  # items' `next` for an open task nobody took
 LINE = 200
 TITLE = 60
 MAX_TEXT = 2000
+RETRY_SEC = 120.0  # #1861: after a failed history read the next look comes this soon
 
 # Set by server.py: queue an event for the agent (False: no inbox yet, try
 # again at the next tick), and whether one still waits to be collected.
@@ -491,9 +492,10 @@ class _Look:
     the quiet period (RT-6.19 steps 2 to 4); `posts` the posts it read."""
 
     def __init__(self, uid: str, chan: str, name: str, found: list[dict[str, Any]],
-                 quiet: int, wakes: int, nxt: float, posts: Sequence[Post] = ()) -> None:
+                 quiet: int, wakes: int, nxt: float, posts: Sequence[Post] = (), failed: bool = False) -> None:
         self.uid, self.chan, self.name, self.found = uid, chan, name, found
         self.quiet, self.wakes, self.nxt, self.posts = quiet, wakes, nxt, posts
+        self.failed = failed  # the history read failed (#1861): the next look comes in RETRY_SEC
 
     def save(self) -> None:
         """No wake at this look: what the last one left stays."""
@@ -530,6 +532,7 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     st = _read(uid, chan)
     posts = await (client.posts_after(tasks.since_ms(now), channel_id=chan) if chan
                    else client.posts_after(tasks.since_ms(now)))
+    posts, failed = await _in_reach(client, chan, posts)
     from . import foreignview  # late: it reads the inbox's judgement
 
     posts = await foreignview.shown(client, posts, uid)  # RT-6.63 step 5: a held stranger's post is no item
@@ -578,7 +581,27 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     wakes, nxt = _due(st, _list_key(found), quiet)
     # Own posts and a fresh crown only push the next wake out; the backoff goes on.
     nxt = max(nxt, own / 1000 + stall_sec() if own else 0.0, frm)
-    return _Look(uid, chan, name, found, quiet, wakes, nxt, posts)
+    return _Look(uid, chan, name, found, quiet, wakes, nxt, posts, failed)
+
+
+async def _in_reach(client: ChatPort, chan: str, posts: list[Post]) -> tuple[list[Post], bool]:
+    """#1861 (RT-6.19 step 2): after a failed history read only the posts inside the range read
+    count; one older than its lower bound is neither open nor done. With whether it failed."""
+    read = getattr(client, "history_reach", None)
+    try:
+        reach = await read(chan or None) if read is not None else None
+    except Exception as exc:  # noqa: BLE001 — taken as whole
+        log.debug("stall: the history reach not read: %s", exc)
+        return posts, False
+    if reach is None or not getattr(reach, "partial", False):
+        return posts, False
+    return [p for p in posts if p.create_at >= reach.back_to_ms], True
+
+
+def _read_whole(looks: list[_Look]) -> tuple[list[_Look], list[float]]:
+    """#1861: the looks whose history read did not fail, and a wait of RETRY_SEC when one did:
+    such a look wakes nobody and saves nothing; it is read again soon."""
+    return [lk for lk in looks if not lk.failed], [RETRY_SEC] if any(lk.failed for lk in looks) else []
 
 
 async def check(client: ChatPort, uid: str, now: float | None = None) -> float | None:
@@ -604,7 +627,7 @@ async def check(client: ChatPort, uid: str, now: float | None = None) -> float |
                 looks.append(lk)
         except Exception as exc:  # noqa: BLE001 — that guest is left out, its state kept
             log.info("stall: ~%s not read: %s", g["name"], exc)
-    waits: list[float] = []
+    looks, waits = _read_whole(looks)
     due: list[_Look] = []
     for lk in looks:
         if all(i.get("reminded") for i in lk.found):
@@ -868,6 +891,8 @@ async def watch_check(client: ChatPort, uid: str, now: float | None = None) -> f
                      adjust=lambda found, posts, names, now_ms: _adhoc_items(found, posts, names, now_ms, client))
     if lk is None:
         return None
+    if lk.failed:
+        return RETRY_SEC  # #1861: no reminder judged on a failed history read; it is read again soon
     lk.save()  # the watch keeps no backoff of its own: each item's is in the home
     if lk.nxt > now:
         return lk.nxt - now
