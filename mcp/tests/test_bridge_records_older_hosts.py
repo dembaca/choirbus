@@ -53,7 +53,8 @@ PROVEN = {
     # the tags pass again
     ("natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card"
      "+decode_console_answer"):
-        "3188ae037179e95aceb116a6c2f27f4850c312e8ecfeef58d9dca6bcefef2eb3",
+        # the digest is drawn on the probe tree that merges the eight 0.134.0 chains: the tags pass
+        "7d178223e97663e40708978736b6d4d608239f3f611f4cfd853de77d10a180f1",
     # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
     # which this walk reaches; no reader of a bridge record changed: the tags pass again
     "requests.py _decode_answer":
@@ -374,7 +375,8 @@ PROVEN = {
         # the digest is drawn on chain/0134-ad-hoc, the tree that merges feat/807-display (the presence's
         # `pattern`, RT-6.62 step 10) with the open call's review fixes: the tags pass
         # #807 round 5: `pattern.offer` tells no change, the carrier's end does on the loop: the tags pass again
-        "5ae0f4fbca2ec51ff6dcab963b7b12ca210e509b833d8a436c18cc7890262172",
+        # the digest is drawn on the probe tree that merges the eight 0.134.0 chains: the tags pass
+        "e2464848d7fe9cdf9374eb5d2bbd04ad8e16984cfa46932fd40b8ccfe311299f",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
