@@ -547,8 +547,6 @@ def test_the_drain_reaches_the_model(drained: Run) -> None:
     assert drained.told_model(DRAIN_REASON), str(drained)
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError,
-                   reason="review of #532, point 11: the drain marker is never removed")
 def test_the_drain_acts_once(drained: Run) -> None:
     refused = drained.told_model(DRAIN_REASON)
     if not refused:

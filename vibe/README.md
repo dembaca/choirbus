@@ -43,30 +43,37 @@ vibe/
 ## Install (probe, from a checkout)
 
 The plugin is installed per project, into `<project>/.vibe/plugins`: its bus session serves
-that one folder. You need `uv`, Vibe and a checkout that stays where it is, since the server
-runs from it. In your own terminal, with your values:
+that one folder. You need `uv` and Vibe. The server runs from the checkout for as long as the
+plugin is installed, so give it a checkout folder of its own, outside the project and outside
+every folder an agent works in: an agent that changes it changes the server. In your own
+terminal, with your values:
 
 ```bash
-# 1. the settings; only the first is required by the installer
+# 1. a checkout of its own, from a clone you have; the branch until this is merged
+cd /ABS/PATH/clone && git fetch origin
+git worktree add --detach /ABS/PATH/choirbus-vibe origin/feat/532-vibe-install
+
+# 2. the settings
 export CB_AGENT_HOMES='<home>'                    # the home, then guest channels
 export CB_JOIN_URL='https://<console>/join/<home>?owner=<you>'   # from the console's "Add agent"
+export CB_RESPONSIBLE_HUMAN='<you>'               # required beside CB_JOIN_URL, see below
 export CB_TRUSTED_HUMANS='<you>'                  # whose yes counts for your agents
 # and, where you use them: CB_SETTINGS_FINGERPRINT, CB_SETTINGS_URL,
-# CB_RESPONSIBLE_HUMAN, CB_AGENT_LOBBY, CB_NATS_CA_FILE
+# CB_AGENT_LOBBY, CB_NATS_CA_FILE
 
-# 2. install into the project
-cd /ABS/PATH/choirbus
+# 3. install into the project
+cd /ABS/PATH/choirbus-vibe
 scripts/vibe-probe-install.sh --checkout "$PWD" --workspace /ABS/PATH/project
 
-# 3. start a new session, in the project's folder itself
+# 4. start a new session, in the project's folder itself
 cd /ABS/PATH/project && vibe
 ```
 
-4. Vibe asks "Trust this folder?": choose "Trust folder". It reads a project's
+5. Vibe asks "Trust this folder?": choose "Trust folder". It reads a project's
    `.vibe/plugins` only in a trusted folder; without that the plugin is not there. If
    you once chose "Don't trust", Vibe does not ask again:
    `vibe --trust` trusts the folder for that one session.
-5. Send a first message. The agent then calls `bus_info`, which starts the bus session. If a
+6. Send a first message. The agent then calls `bus_info`, which starts the bus session. If a
    login waits, it shows you the link and the code.
 
 `/plugins` and `/hooks` in Vibe list what was loaded. A session that already runs keeps the
@@ -77,10 +84,15 @@ What the installer does:
 - **Settings** come from its environment alone, are written unchanged into the installed
   `mcp.json` (Vibe hands a plugin's server none of the session's `CB_*` values) and are
   printed. It never makes up a value: without `CB_AGENT_HOMES` it stops, and a
-  `CB_SETTINGS_FINGERPRINT` is written only when you set one. Any other `CB_*` name it finds,
+  `CB_SETTINGS_FINGERPRINT` is written only when you set one. With `CB_JOIN_URL` but without
+  `CB_RESPONSIBLE_HUMAN` it stops too: under Vibe the login's link and code pass through the
+  model, so the server does not take your name from the URL's `?owner=`, and the installer does
+  not either. Any other `CB_*` name it finds,
   `CB_NATS_URL` for one, is named and not written.
 - **The server's environment** is built first, so that the server starts within the 10 s Vibe
-  gives it. After a `git pull` in the checkout, run the install again.
+  gives it. To update, run
+  `git fetch origin && git checkout --detach origin/feat/532-vibe-install` in the checkout and
+  the install again.
 - **Replacing** is safe: the new copy is built and checked beside the old one. If anything
   fails, the old install stays.
 

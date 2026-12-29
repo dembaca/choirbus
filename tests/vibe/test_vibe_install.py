@@ -137,6 +137,16 @@ def test_it_stops_without_a_home(machine: Machine, homes: str) -> None:
     assert not (machine.project / ".vibe").exists()
 
 
+@pytest.mark.parametrize("human", [{}, {"CB_RESPONSIBLE_HUMAN": " "}])
+def test_a_join_url_needs_the_person_named_beside_it(machine: Machine, human: dict[str, str]) -> None:
+    got = machine.install(settings={"CB_JOIN_URL": "https://console.invalid/join/lab?owner=alex", **human})
+    assert got.returncode == 1
+    assert "pass through the model" in got.stderr
+    assert "export CB_RESPONSIBLE_HUMAN=" in got.stderr
+    assert "alex" not in got.stdout + got.stderr  # the URL's word is never offered as the person's own
+    assert not (machine.project / ".vibe").exists()
+
+
 def test_a_flag_sets_no_setting(machine: Machine) -> None:
     got = machine.install("--agent-homes", "lab")
     assert got.returncode == 2 and "unknown option" in got.stderr

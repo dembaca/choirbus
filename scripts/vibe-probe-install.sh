@@ -21,8 +21,8 @@ Usage: vibe-probe-install.sh --checkout DIR --workspace DIR [--source DIR] [--ve
                ~/.cache/choirbus, as server.sh computes)
 
 The settings are read from the environment: CB_AGENT_HOMES (required: the home first, then
-the guest channels), CB_JOIN_URL, CB_SETTINGS_URL, CB_SETTINGS_FINGERPRINT,
-CB_RESPONSIBLE_HUMAN, CB_TRUSTED_HUMANS, CB_AGENT_LOBBY, CB_NATS_CA_FILE.
+the guest channels), CB_JOIN_URL, CB_RESPONSIBLE_HUMAN (required beside CB_JOIN_URL),
+CB_SETTINGS_URL, CB_SETTINGS_FINGERPRINT, CB_TRUSTED_HUMANS, CB_AGENT_LOBBY, CB_NATS_CA_FILE.
 EOF
 }
 
@@ -58,6 +58,13 @@ fi
 
 [[ "${CB_AGENT_HOMES:-}" == *[![:space:]]* ]] ||
   die "CB_AGENT_HOMES is not set, so the session would have no home on the bus. Set it first, e.g. export CB_AGENT_HOMES=<home>. Nothing was installed."
+# The server's own rule (hostjoin.client_named), told now instead of in the first session.
+# The name is never taken from the URL: it has to be the person's own word.
+if [ -n "${CB_JOIN_URL:-}" ] && [[ "${CB_RESPONSIBLE_HUMAN:-}" != *[![:space:]]* ]]; then
+  die "CB_JOIN_URL is set, but CB_RESPONSIBLE_HUMAN is not. Under Vibe the login's link and code pass through the model, so the server does not take your name from the URL's ?owner= and would stay off the bus. Set your own username yourself, then run this again:
+  export CB_RESPONSIBLE_HUMAN='<your username>'
+Nothing was installed."
+fi
 case "${CB_NATS_CA_FILE:-/}" in
   /*) ;;
   *) die "CB_NATS_CA_FILE must be an absolute path: the server starts in another directory" ;;
