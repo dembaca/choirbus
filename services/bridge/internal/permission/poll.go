@@ -344,14 +344,26 @@ func (h *Handler) Claims(dm string, post mm.Post) bool {
 func (h *Handler) Carried(dm string, post mm.Post) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	return h.openCarriedLocked(dm, post.ID) || h.closedCarriedLocked(dm, post.ID)
+}
+
+// openCarriedLocked says whether an open prompt in the DM dm carried post or is
+// carrying it now; under h.mu.
+func (h *Handler) openCarriedLocked(dm, post string) bool {
 	for _, p := range h.open {
-		if p.dm == dm && p.carriedLocked(post.ID) {
+		if p.dm == dm && p.carriedLocked(post) {
 			return true
 		}
 	}
+	return false
+}
+
+// closedCarriedLocked says whether a prompt in the DM dm, closed within ClosedClaims,
+// carried post; under h.mu.
+func (h *Handler) closedCarriedLocked(dm, post string) bool {
 	now := h.now()
 	for _, c := range h.closed {
-		if now.Sub(c.at) <= ClosedClaims && c.p.dm == dm && c.p.carriedLocked(post.ID) {
+		if now.Sub(c.at) <= ClosedClaims && c.p.dm == dm && c.p.carriedLocked(post) {
 			return true
 		}
 	}
