@@ -72,6 +72,7 @@ class Call:
     ask_of: str = ""  # the agent (gone or asleep) whose ask the reply-call answers (`ask_of`)
     first: str = ""   # the agent that marked the thread's root 👀: first in the order (`_names`)
     unchecked: bool = False  # noted while the order could not be read: the first look with it judges it (`_check`)
+    doubted: bool = False  # a look found `ad-hoc` in doubt: the first look after it counts the pass-on anew
 
 
 _calls: dict[str, Call] = {}  # insertion order = age
@@ -422,13 +423,21 @@ async def taken(client: ChatPort, post: Post) -> bool:
 
 async def step(client: ChatPort, post: Post, now: float | None = None) -> str:
     """One look at an open call (`now` monotonic): TAKEN, PASSED (this agent's turn came now), NONE_LEFT (the
-    watch answered), WAITING (look again later) or DONE (nothing more for this server, also once the home is back
-    to `coordinator`: the crown takes its posts). The order or this session's name not readable now: WAITING, the
-    next look tries again."""
+    watch answered), WAITING (look again later) or DONE (nothing more for this server, also once the home is surely
+    back to `coordinator`: the crown takes its posts, and the call is forgotten, so a later `ad-hoc` follows it
+    anew). `ad-hoc` in doubt (a lost connection until the replay is through), the order or this session's name not
+    readable now: WAITING, no pass-on and no answer, the next look tries again; after a doubt the pass-on counts
+    from the first look that finds `ad-hoc` again."""
     if not lease._no_crown_now():
+        if not _coordinator_sure():
+            note(post).doubted = True
+            return WAITING
+        _calls.pop(post.id, None)
         return DONE
     now = time.monotonic() if now is None else now
     call, me, order = note(post, now), lease.own_name(), lease.open_order()
+    if call.doubted:  # the pass-on counts from this look: none is due at once after a long doubt (two answers)
+        call.doubted, call.since = False, now
     age = now - call.since
     early = _not_here(post, me, order, age)
     if early:
@@ -446,6 +455,17 @@ async def step(client: ChatPort, post: Post, now: float | None = None) -> str:
                                                                                             bool(names)):
         out = NONE_LEFT
     return DONE if age > WAIT_SEC * (len(order) + LINGER) else out
+
+
+def _coordinator_sure() -> bool:
+    """pattern.coordinator_sure, in doubt False: the looks go on (RT-6.62 step 7)."""
+    from . import pattern  # here: pattern imports follow, which imports lease
+
+    try:
+        return pattern.coordinator_sure()
+    except Exception as exc:  # noqa: BLE001 — in doubt the call stays followed
+        log.info("the home's pattern not read: %s", type(exc).__name__)
+        return False
 
 
 async def _check(client: ChatPort, call: Call) -> bool:

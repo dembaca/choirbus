@@ -17,7 +17,7 @@ from test_pattern_crown import T0, ad_hoc, alices_host, coordinator, w  # noqa: 
 from test_pattern_open_call import (OWNER_POST, Chat, _agents, _as, _Eyes, _inbox, _reply, _settled, _uid, call,  # noqa: F401
                                      judged_as, three)  # noqa: F401 — `three` a fixture
 
-from choirbus import a2a, asks, channel, lease, life, opencall, receipt, server, threadread
+from choirbus import a2a, asks, channel, follow, lease, life, opencall, receipt, server, threadread
 from choirbus.model import BusNotFound, Mark, Post, Reaction, Thread
 from choirbus.websocket_inbox import ClassifiedEvent
 
@@ -193,6 +193,53 @@ async def test_back_to_coordinator_the_looks_end_without_the_watchs_answer(three
     assert await opencall.step(chat, post, 95) == opencall.DONE
     await opencall.drain()
     assert chat.sent == []
+    assert not opencall.followed(post.id)  # forgotten: a later switch to ad-hoc follows it anew
+    ad_hoc(70)
+    await opencall.judge(chat, post, {"work"})
+    [t.cancel() for t in opencall._tasks.values()]
+    assert opencall.followed(post.id)
+
+
+async def test_a_short_connection_loss_does_not_end_the_looks(three: World) -> None:  # noqa: F811
+    """RT-6.62 step 7: after a lost connection `ad-hoc` is in doubt until the login service's replay is through
+    (follow.lost); a look then neither ends the call nor passes it on. Once the replay is through the second agent's
+    turn comes as before: the call is not lost when every server reconnects at once."""
+    post = call()
+    chat = Chat(posts=(post,))
+    _as(three, NAME_ME)
+    await opencall.judge(chat, post, {"work"})
+    [t.cancel() for t in opencall._tasks.values()]
+    since = opencall._calls[post.id].since
+    follow.replayed()
+    follow.lost()
+    assert not lease._no_crown_now()
+    assert await opencall.step(chat, post, since + 35) == opencall.WAITING
+    assert opencall.followed(post.id) and not opencall.wakes(post)
+    follow.delivered(0, first=True)
+    assert await opencall.step(chat, post, since + 36) == opencall.WAITING  # the pass-on counts from here
+    assert await opencall.step(chat, post, since + 67) == opencall.PASSED
+    assert opencall.wakes(post)
+
+
+async def test_after_a_long_doubt_the_later_agents_are_not_due_at_once(three: World) -> None:  # noqa: F811
+    """RT-6.62 step 7: `ad-hoc` in doubt for 65 s (a lost connection, the replay not through); the first look after it
+    counts the pass-on anew, so this agent and agent-b are not both due at once (two answers), this agent 30 s
+    after that look."""
+    out = {}
+    for name in (NAME_ME, NAME_B):
+        opencall.reset()
+        _as(three, name)
+        post = call()
+        chat = Chat(posts=(post,))
+        opencall.note(post, 0.0)
+        follow.replayed()
+        follow.lost()
+        looks = [await opencall.step(chat, post, 10)]
+        follow.delivered(0, first=True)
+        looks += [await opencall.step(chat, post, 75), await opencall.step(chat, post, 106)]
+        out[name] = looks
+    assert out == {NAME_ME: [opencall.WAITING, opencall.WAITING, opencall.PASSED],
+                   NAME_B: [opencall.WAITING, opencall.WAITING, opencall.WAITING]}
 
 
 def _item(post: Post, home: str) -> Any:

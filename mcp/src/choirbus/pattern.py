@@ -363,6 +363,36 @@ def home_owner() -> str:
     return own.home_owner if own is not None else ""
 
 
+def coordinator_sure(now: float | None = None) -> bool:
+    """Whether `coordinator` surely counts for this session's home now (RT-6.62 step 7: the open call's looks end
+    there): the carrier read to its end, the session's own login record naming its home and owner, and its kept
+    record saying `coordinator`, run out, or none kept. In doubt (a lost connection until the replay is through,
+    no own login record, a record that no longer verifies) False, though `no_crown` is False then too."""
+    now = time.time() if now is None else now
+    own = _own()
+    home, why = _home_gap(own)
+    if why or own is None:
+        return False
+    state = trust.load()
+    if not state.pinned or state.problem or _carrier_gap() or home in _suspended:
+        return False
+    return _kept_ends(home, own, state, now)
+
+
+def _kept_ends(home: str, own: Attestation, state: trust.State, now: float) -> bool:
+    """`coordinator_sure`'s last test: the kept record for `home` lets `ad-hoc` count no longer."""
+    c = _kept.get(home)
+    if c is None:
+        return True
+    try:
+        rec = _record(c, state, int(now))
+    except SignedObjectError:
+        return False
+    if rec.until <= now:
+        return True
+    return rec.pattern == COORDINATOR and rec.signer == own.home_owner == own.owner_anchor
+
+
 def no_crown(now: float | None = None) -> bool:
     """Whether `ad-hoc` counts for this session's home now (RT-6.62 steps 5 and 6): no crown. Anything in
     doubt is `coordinator` (`current`), today's crown."""
