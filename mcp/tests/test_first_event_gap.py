@@ -15,6 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import nats.errors
 import pytest
 from test_leave_rejoin_live import _channel_record
 from test_lost_posts import _people, _person
@@ -26,6 +27,7 @@ from choirbus.natsbus import DM_SINCE, HU_SINCE, UNHANDLED_KEY, Message, NatsBus
 HU, CH, DM = "hu.home", "home", DM_SINCE
 LANES = pytest.mark.parametrize("lane", [HU, CH, DM], ids=["people", "agents", "dms"])
 PAUSE_SEC = 0.6  # the login service's is 10 s
+LANE_SUBJECTS = ("ch.home", "hu.home", "dm")
 
 
 class Service:
@@ -64,8 +66,11 @@ class Service:
         if first:
             (presence,) = [c for s, _n, c in _consumer_specs(self.name, ["home"], {}) if s == "PRESENCE"]
             await self._make("PRESENCE", presence)
-        subs = [await self.rig.admin.subscribe(f"deliver.{self.name}.{x}") for x in ("ch.home", "hu.home", "dm")] if self.misses else []
+        if hello.get("lost"):
+            await self._deaf()
+        subs = [await self.rig.admin.subscribe(f"deliver.{self.name}.{x}") for x in LANE_SUBJECTS] if self.misses else []
         await self.rig.admin.flush()
+        pushes = 0
         last = (await _api(self.rig.admin, "$JS.API.STREAM.INFO.BUS"))["state"]["last_seq"]
         for key, cfg in self._specs().items():
             start = since.get(key) or (self.starts.get(key) if UNHANDLED_KEY in since and key not in self.kept else None)
@@ -75,9 +80,9 @@ class Service:
                 if hello.get("lost") and not self.misses:
                     at = time.time() + PAUSE_SEC
                     cfg["pause_until"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(at)) + f".{int(at % 1 * 1e6):06d}Z"
-                await self._make("BUS", cfg)
+                pushes += await self._make("BUS", cfg)
         if subs:
-            await asyncio.sleep(0.4)
+            await until(lambda: sum(s.pending_msgs for s in subs) >= pushes, timeout=10, what=f"{pushes} events that go missing")
             self.missed += sum(s.pending_msgs for s in subs)
             for s in subs:
                 await s.unsubscribe()
@@ -89,10 +94,27 @@ class Service:
     async def records(self, echo: bool) -> None:
         await _channel_record(self.rig.admin, self.name, {"for": self.hellos[-1]["cuts"], "channels": []} if echo else None)
 
-    async def _make(self, stream: str, cfg: dict[str, Any]) -> None:
+    async def _deaf(self) -> None:
+        """Waits until the server has dropped the lost connection's subscriptions, however late it does. The login service's
+        pause covers that time (10 s); one of PAUSE_SEC need not: what a consumer pushes meanwhile would be missing."""
+        for x in LANE_SUBJECTS:
+            end = time.monotonic() + 10
+            while time.monotonic() < end:
+                try:
+                    await self.rig.admin.request(f"deliver.{self.name}.{x}", b"", timeout=0.05)
+                except nats.errors.NoRespondersError:
+                    break
+                except nats.errors.TimeoutError:
+                    continue
+            else:
+                raise AssertionError(f"timed out: the lost connection still has its subscription to {x}")
+
+    async def _make(self, stream: str, cfg: dict[str, Any]) -> int:
+        """The consumer made anew; how many events it has to push."""
         name = cfg["durable_name"]
         await self.rig.admin.request(f"$JS.API.CONSUMER.DELETE.{stream}.{name}", b"", timeout=5)
-        await _api(self.rig.admin, f"$JS.API.CONSUMER.CREATE.{stream}.{name}", {"stream_name": stream, "config": cfg})
+        made = await _api(self.rig.admin, f"$JS.API.CONSUMER.CREATE.{stream}.{name}", {"stream_name": stream, "config": cfg})
+        return int(made["num_pending"] + made["delivered"]["consumer_seq"])
 
 
 class Alice:
@@ -130,7 +152,10 @@ class Alice:
         await self.rig.admin.flush()
 
     async def hears(self, lane: str, *texts: str) -> None:
-        await until(lambda: self.got[lane][-len(texts):] == list(texts), timeout=10, what=f"{texts}, not {self.got[lane]}")
+        await until(lambda: self.got[lane][-len(texts):] == list(texts), timeout=10, what=f"{texts}",
+                    last=lambda: {"got": self.got[lane], "logins": self.logins, "missed": self.service.missed,
+                                  "missing": self.bus.gaps_left(), "read again": self.bus._stale,
+                                  "held": {k: list(v) for k, v in self.bus._gap_held.items()}})
 
     async def next_login(self, renewal: bool = False) -> None:
         was = self.bus._nc
