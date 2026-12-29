@@ -843,3 +843,21 @@ async def test_a_bridge_copy_of_an_agents_post_counts_as_that_agent_where_known(
     opencall.reset()
     late = Post(**{**vars(reply), "create_at": 1_000_000})
     assert await opencall.taken(chat, late) == (memory == "known")
+
+
+@pytest.mark.parametrize("sign", ["eyes", "nothing"])
+async def test_another_owners_older_agent_first_in_the_order_takes_by_its_eyes_or_passes_on(
+        three: World, sign: str) -> None:
+    """RT-6.62 step 7, #807: an agent of bob whose circle trusts alice, on an older host (its presence states no
+    pattern), is first in the order: it is the call's first agent; its 👀 takes the call on the owner's servers,
+    and without a sign the call passes on to agent-a after 30 s."""
+    _agents(three, {NAME_F: 50}, owners={NAME_F: BOB})
+    _trusts_alice(three, NAME_F)
+    post = call()
+    assert opencall.eligible(post.user_id)[0] == NAME_F
+    eyes = (Reaction(NAME_F, post.id, a2a.receipt_reaction(Mark.SEEN)),) if sign == "eyes" else ()
+    chat = Chat(posts=(post,), reactions=eyes)
+    assert judged_as(three, NAME_A, post) == ""
+    want = opencall.TAKEN if sign == "eyes" else opencall.PASSED
+    assert await opencall.step(chat, post, at(post, 31)) == want
+    assert (lease.plain_wake(NAME_A, post.user_id, post) == lease.WAKE_OPEN) == (sign == "nothing")
