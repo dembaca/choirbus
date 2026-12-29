@@ -895,6 +895,10 @@ class Backlog:
         dropped = dropped if whole else _unsure(dropped, keep, processed)
         return keep, _unread(dropped, items, keep, processed, whole)
 
+    def _is_yes(self, ch: str, i: Item) -> bool:
+        """An answer that is no refusal, whatever it picks."""
+        return i.answer and i.kind != UNREACTION and not self.is_no(ch, i)
+
     def _in_doubt(self, ch: str, c: _Channel, keep: list[Item]) -> list[Item]:
         """`keep` without the yes on an open ask after which something of its person came that cannot be read, which is
         dropped itself: in doubt the yes lapses. A reply there goes on marked REPLY. A no and a withdrawal stand, and so
@@ -902,7 +906,7 @@ class Backlog:
         before = [i for i in _before_unread(keep, c.items) if i.target in c.asks]
         replies = [replace(i, live=False) for i in before if i.kind == POST]
         c.off.update({i.seq: REPLY for i in replies})
-        yes = [i for i in before if i.answer and i.kind != UNREACTION and not self.is_no(ch, i)]
+        yes = [i for i in before if self._is_yes(ch, i)]
         gone = [*yes, *replies, *(i for i in keep if i.kind == UNREAD)]
         return sorted([*_others(keep, gone), *replies], key=lambda i: i.seq)
 
