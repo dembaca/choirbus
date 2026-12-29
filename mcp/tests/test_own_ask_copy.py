@@ -199,6 +199,18 @@ async def test_the_doubt_is_about_the_session_s_own_copies_alone(
     assert await _collected(h) == [mm(5)]
 
 
+async def test_a_session_that_lost_its_name_does_not_know_its_asks(returned: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The asks are read under the name `server._open_asks` goes by: without one it has none, open or not."""
+    h = await returned(copy(3, MY_BOT, ASK))
+    h.p.port.asks_known = backlog.AsksKnown()
+    h.p.port.asks_known.set()
+    assert h.p.port._open_ask("home", 3) is True
+    monkeypatch.setattr(stats, "bot_id", lambda: "")
+    assert server._open_asks() == [] and h.p.port._open_ask("home", 3) is None
+    await _open(h)
+    assert await _collected(h) == [mm(3)]
+
+
 @not_root
 async def test_nothing_is_approved_by_asks_that_cannot_be_read(returned: Any) -> None:
     h = await returned(state="unread")
