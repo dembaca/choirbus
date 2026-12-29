@@ -294,6 +294,19 @@ def _suspend(c: pinning.Checked, exc: SignedObjectError, sender: str) -> None:
         log.warning("follow: ~%s suspended, a newer record could not be judged here: %s", home, exc)
 
 
+@dataclass(frozen=True)
+class Carrier:
+    """What is known of the trust carrier now, for its other readers (pattern.py)."""
+
+    denied: bool     # the login service denies this connection the carrier
+    delivered: bool  # it delivered anything at all since this server's start
+    caught_up: bool  # a delivery with pending 0 came, and no loss or denial set that back since
+
+
+def carrier_state() -> Carrier:
+    return Carrier(_denied, _delivered, _caught_up)
+
+
 def carrier_unread() -> str:
     """Why a record that loosens approvals cannot count by what is known of the carrier, "" when it can
     (approvallevel.py). Stricter than what a follow needs: after a lost connection or a denial the

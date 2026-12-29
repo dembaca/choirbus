@@ -320,7 +320,21 @@ PROVEN = {
         # #1644 and #311 on dev 01c840808: the tags pass
         # CodeScene (#1819): `_presence_gap_due` checks its two reasons to stay quiet one by one, which this
         # walk reaches; no reader's behaviour: the tags pass again
-        "b004d658a86ac6bc60dac78093da0b6f1f555d18931f0b8c219344a5fa7b9475",
+        # #807 (0.134.0, ADR-026 point 3): signedobj gained the kind `pattern` and pinning its proofs, which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        # #807 (0.134.0, ADR-026 point 3): the trust handler hands a pattern record to pattern.py, which this walk
+        # reaches through natsbus; no reader of a bridge record changed: the tags pass again
+        # #807 review: pattern.py's wait restarts at each connection's trust subscribe (`opened`), which this walk
+        # reaches through natsbus; no reader of a bridge record changed: the tags pass again
+        # #807 second review: the wait starts anew only after an interrupted reading, a pattern counts only on its
+        # signer's subject, a tie of one second keeps the held record; no reader of a bridge record changed: the
+        # tags pass again
+        # #807 third review: the wait is kept only after an opening that stood (`pattern.stood`), a refusal counts
+        # only once the connection stood, a tie of one second is a total order; no reader of a bridge record
+        # changed: the tags pass again
+        # the digest is drawn on chain/0134-ad-hoc, the tree that merges #807's ADR texts and its pattern
+        # record on dev f952bc6e6: the tags pass
+        "f00d50ac6873adf69bd42532815a13ddf468cf3bc6198c4a8e9d3e0dc5087fb0",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
