@@ -83,6 +83,13 @@ def left() -> None:
     _left, _held_at = True, None
 
 
+def withdrawn() -> None:
+    """This agent withdraws its claim (RT-6.62 step 6): no hold of it is remembered, so no move is told for its
+    leaving, and the way back to `coordinator` starts with no holder seen (a loss after it is told again)."""
+    global _seen, _left, _came_from, _went_to, _gained_at, _held_at
+    _seen, _left, _came_from, _went_to, _gained_at, _held_at = None, False, None, None, None, None
+
+
 def gained(me: Agent, *, own: bool, fresh: bool = False) -> Agent | None:
     """This agent's view names it as holder. own: by its own take; fresh: a new hold for certain
     (a Mattermost claim), not a view read again. Returns the holder it moved from when this is a

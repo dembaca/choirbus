@@ -2273,14 +2273,16 @@ async def _adhoc_leave(client: ChatPort, uid: str, view: CrownView, now: int) ->
 
 
 async def _withdraw(source: NatsSource, name: str, *, left: bool) -> None:
-    """As _claim_again, a withdrawal: no unknown view keeps a crown for it from here; `left` (it held it) is
-    its own leaving, told only once the withdrawal returned."""
+    """As _claim_again, a withdrawal: no unknown view keeps a crown for it from here. Unlike a claim (#1836) the
+    moves are forgotten before the publish: a withdrawal that lands though it raised is this agent's own leaving,
+    and the way back to `coordinator` starts with no holder seen (crownmove.withdrawn). `left`: it held it."""
     global _nats_mine_at
     _nats_mine_at = 0.0
+    crownmove.withdrawn()
     await source.withdraw(name)
     _forget_handover()
     if left:
-        crownmove.left()
+        log.info("crown: left by the withdrawal (RT-6.62 step 6)")
 
 
 async def _post_no_crown(client: ChatPort, uid: str) -> None:

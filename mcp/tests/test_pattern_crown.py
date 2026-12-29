@@ -469,3 +469,50 @@ async def test_a_reconnect_during_the_wait_arms_nothing_and_resets_nothing(w: Wo
     fake.withdraw = kept
     await w.tick()
     assert not wears_crown(w) and len(handovers(w)) == 1 and fake.withdrawn == [HOME]
+
+
+async def test_a_withdrawal_that_raised_but_landed_tells_no_move(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 6 (#807): the withdrawal arrives but the publish raises; the next ticks tell the model no
+    "crown moved from you" and post one HANDOVER only."""
+    await _two(w, me_first=True)
+    await w.tick()
+    told = moves(monkeypatch)
+    ad_hoc()
+    fake: Any = w.fake
+    kept = fake.withdraw
+
+    async def lands_then_raises(channel: str) -> None:
+        await kept(channel)
+        raise TimeoutError
+
+    fake.withdraw = lands_then_raises
+    await w.tick()
+    fake.withdraw = kept
+    await w.tick()
+    await w.tick()
+    assert told == [] and len(handovers(w)) == 1 and not wears_crown(w)
+    assert NAME_ME not in fake.claims[HOME]
+
+
+@pytest.mark.parametrize("through_adhoc", [True, False])
+async def test_after_the_way_back_a_real_loss_is_told(w: World, monkeypatch: pytest.MonkeyPatch,
+                                                      through_adhoc: bool) -> None:
+    """RT-6.62 step 11 (#807): after `ad-hoc` and back to `coordinator` this agent holds again; a later loss
+    to another agent (no release of its own) is told as a move from it, as without the switch."""
+    await _two(w, me_first=True)
+    w.fake.claims[HOME].pop(NAME_A)
+    await w.tick()
+    assert wears_crown(w)
+    told = moves(monkeypatch)
+    if through_adhoc:
+        ad_hoc()
+        await w.tick()
+        coordinator(60)
+        await w.tick()
+        lease._save_coord(NAME_ME, 0, 0, 0)
+        await w.tick()
+        await w.tick()
+    assert wears_crown(w)
+    w.fake.claims[HOME][NAME_A] = (1, w.fake.server_now)  # the crown moves to agent-a, by no release
+    await w.tick()
+    assert [f.get("to_me") for _t, f in told] == [False]
