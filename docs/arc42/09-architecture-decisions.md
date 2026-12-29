@@ -2683,6 +2683,12 @@ the home opening and closing by pointer and Escape. A chip's × removes by id, s
 takes it and keeps members the owner's alone; a member without a resolved name has no username to remove
 by. Unsaved input keeps the home open with no confirmation dialog.
 
+**Addition (2026-12-29): a home's `ad-hoc` on its row (0.134.0, #807).** An agent's card carries `pattern`
+and `crownDespiteAdHoc` as the presences and the login records show them
+([RT-6.62 step 10](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)); an own home's
+row on the Manage page shows an `ad-hoc` chip and, beside the 👑, the owner's older host that still wears it.
+Display only: no function or route is added or gated.
+
 **Note 2026-12-25 (#1598): a send under way is shown.** From the tap on a button that answers (an ask's "Send", a foreign
 request's "Yes, and here", "Once" and "No", a permission prompt's "Allow" and "Deny") until the console's answer, the
 buttons give way to "Sending…", announced to screen readers; a failure brings them back with its reason. Nothing that is

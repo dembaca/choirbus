@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest"
 import type { AgentCard, HomeAct, HomeRecord, HomesAnswer } from "../api/types"
 import { NAV, VIEW_LABEL, TopBar } from "./TopBar"
 import { asPlace, placeOfSearch } from "../nav"
-import { AdminLater, ADMIN_TEXT, noAgentsText, agentCounts, agentsText, CoordinationSettings, DebugSection, countText, CreateForm, Homes,
+import { AdminLater, ADMIN_TEXT, noAgentsText, adHocOf, agentCounts, agentsText, CoordinationSettings, DebugSection, countText, CreateForm, Homes,
   HomeActions, HomeRow, homeDirty, MembersSetting, Inbox, chatPeopleLine, mandateEnd, mandateLook, OwnedRows, retiredText, taskHomes, ago, OFF_TEXT, PurposeSetting, RETIRE_TEXT, personName, Tabs, YourHomes } from "./Homes"
 import { OtherHomes } from "./TrustFollow"
 import { hitOf, openAfterClick, type Hit } from "./homeClose"
@@ -198,6 +198,21 @@ describe("the Homes page", () => {
     expect([count("alpha"), count("beta"), count("gamma"), count("~beta")]).toEqual([2, 1, 0, 1])
     expect(agentCounts(undefined)).toBeUndefined()
     expect([agentsText(0), agentsText(1), agentsText(4), agentsText(undefined)]).toEqual(["no agent yet", "1 agent", "4 agents", null])
+  })
+
+  it("shows a home's ad-hoc from its cards and who still wears the crown there (RT-6.62 step 10)", () => {
+    const card = (over: Partial<AgentCard>) => ({ home: "alpha", state: "idle", displayName: "x", ...over }) as AgentCard
+    expect(adHocOf(undefined, "alpha")).toBeNull()
+    expect(adHocOf([card({}), card({ home: "beta", pattern: "ad-hoc" }), card({ state: "offline", pattern: "ad-hoc" })], "alpha")).toBeNull()
+    expect(adHocOf([card({ pattern: "ad-hoc" })], "~alpha")).toEqual({})
+    const adHoc = adHocOf([card({ pattern: "ad-hoc" }), card({ displayName: "old-one", crownDespiteAdHoc: true })], "alpha")
+    expect(adHoc).toEqual({ crowned: "old-one" })
+    const row = (over: { adHoc?: { crowned?: string } | null }) => renderToStaticMarkup(
+      <HomeRow home={home()} names={names} open={false} onEdit={noop} onAct={noop} confirm={() => false} {...over} />)
+    expect(row({ adHoc })).toContain(">ad-hoc<")
+    expect(row({ adHoc })).toContain("still old-one")
+    expect(row({ adHoc: {} })).not.toContain("still ")
+    expect(row({})).not.toContain("ad-hoc")
   })
 
   it("lists the homes she belongs to, read-only, with the owner's name and a closed state (#927)", () => {

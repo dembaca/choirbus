@@ -305,6 +305,10 @@ export interface AgentCard {
   state: AgentState
   /** The crown is a mark on the card, not a column (ADR-015 point 6). */
   crown: boolean
+  /** RT-6.62 step 10: "ad-hoc" while the agent's host counts its home's pattern. */
+  pattern?: "ad-hoc" | null
+  /** It wears the crown of an `ad-hoc` home of its owner and states no pattern (an older host). */
+  crownDespiteAdHoc?: boolean
   /** null: not on the wire (an older MCP server states no card's data in its
    * presence). Harness, model, task, branch and open asks are self-stated
    * (RT-6.37): shown as text, never trusted. */
