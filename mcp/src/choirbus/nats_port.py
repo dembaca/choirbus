@@ -5965,6 +5965,13 @@ class NatsPort:
                               "did not give its thread")
         return thread
 
+    def thread_in_memory(self, root_id: str) -> list[Post]:
+        """The posts of `root_id`'s thread this session's memory holds, oldest first, [] for none; asks nobody. The
+        open call's reading where `thread` cannot give it (its root fell out of the memory, RT-6.62 step 7)."""
+        got = parse_post_id(root_id)
+        ch = got[0] if got is not None else self._mm_post_channel.get(root_id)
+        return self._memory_thread(ch, root_id) if ch is not None and ch in self._posts else []
+
     def _memory_thread(self, ch: str, root: str) -> list[Post]:
         """The thread's posts this session's memory holds, people's replies among them (plan B
         piece 6), oldest first."""

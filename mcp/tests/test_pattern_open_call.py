@@ -21,7 +21,7 @@ from test_pattern_crown import T0, ad_hoc, alices_host, coordinator, w  # noqa: 
 from unsigned_world import ALICE, BOB
 
 from choirbus import a2a, channel, departed, hookapi, lease, life, natsbus, opencall, pattern, receipt, server, tasks
-from choirbus.model import Mark, Post, Reaction, Thread
+from choirbus.model import BusNotFound, Mark, Post, Reaction, Thread
 
 OWNER_POST = "hu:" + ALICE  # the home owner, a trusted human (dembaca-like)
 NAME_F = "f" * 25           # an agent of another owner (bob), trusting only bob
@@ -403,6 +403,57 @@ async def test_a_persons_reply_in_an_awake_agents_thread_stays_that_agents(three
         opencall.reset()
         await opencall.judge(Chat(posts=(root, reply)), reply, {"work"})
         assert lease.plain_wake(name, reply.user_id, reply) == ""
+
+
+class _Unreadable(Chat):
+    """A thread the host cannot read: its root is older than the session's NATS memory (NatsPort.thread)."""
+
+    async def thread(self, post_id: str) -> Thread:
+        raise BusNotFound("the thread's root is no longer in this session's NATS memory")
+
+
+async def test_a_reply_in_a_thread_the_host_cannot_read_is_a_call_passed_on_to_the_end(three: World) -> None:
+    """RT-6.62 step 7, #807: a person's reply whose thread cannot be read is, in doubt, a call: it wakes the first
+    agent, after 30 s with nothing readable the second, and once none is left the watch answers once."""
+    reply = _reply(call(by=NAME_B, message="RESULT: built"))
+    chat = _Unreadable()
+    _as(three, NAME_A)
+    await opencall.judge(chat, reply, {"work"})
+    assert lease.plain_wake(NAME_A, reply.user_id, reply) == lease.WAKE_OPEN
+    _as(three, NAME_ME)
+    opencall.reset()
+    assert await opencall.step(chat, reply, at(reply, 31)) == opencall.PASSED
+    assert lease.plain_wake(NAME_ME, reply.user_id, reply) == lease.WAKE_OPEN
+    _as(three, NAME_A)
+    opencall.reset()
+    assert await opencall.step(chat, reply, at(reply, 91)) == opencall.NONE_LEFT
+    assert [m for m, _root in chat.sent] == [opencall.BUSY.format(who="dembaca")]
+
+
+class _Slow(Chat):
+    """A thread the bridge gives slowly (a Mattermost thread of a NatsPort)."""
+
+    async def thread(self, post_id: str) -> Thread:
+        await asyncio.sleep(60)
+        return await super().thread(post_id)
+
+
+async def test_a_slow_thread_holds_the_inbox_at_most_the_read_bound_and_is_a_call(
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 7: the inbox awaits the judging of a reply; a thread read that takes longer than READ_SEC (3 s)
+    counts as unreadable, so the inbox moves on and the reply is a call (here with the bound at 0.2 s)."""
+    from choirbus.websocket_inbox import ClassifiedEvent
+
+    assert opencall.READ_SEC == 3.0
+    monkeypatch.setattr(opencall, "READ_SEC", 0.2)
+    root = call(by=NAME_B, message="RESULT: built")
+    reply = _reply(root)
+    inbox = _inbox(three, NAME_A, _Slow(posts=(root, reply)))
+    started = time.monotonic()
+    await asyncio.wait_for(inbox._classified(ClassifiedEvent(kind="watched_channel", post=reply), "O",
+                                             "watched_channel"), 5)
+    assert time.monotonic() - started < 2
+    assert lease.plain_wake(NAME_A, reply.user_id, reply) == lease.WAKE_OPEN
 
 
 async def test_a_post_naming_only_a_gone_agent_is_an_open_call(three: World) -> None:

@@ -32,7 +32,7 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Collection, Coroutine
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from . import a2a, gate, lease, life, natsbus, stats, tasks
 from .model import Mark
@@ -43,10 +43,12 @@ if TYPE_CHECKING:
     from .port import ChatPort
 
 log = logging.getLogger(__name__)
+T = TypeVar("T")
 
 WAIT_SEC = 30.0  # the pass-on: no 👀 and no counted take within this long, the next agent is woken (ADR-026 point 5)
 LINGER = 10      # looks go on this many WAIT_SEC past the order's last place: a take still ends a turn passed on
 MAX_SEC = 3600.0  # and never longer than this, whatever the order
+READ_SEC = 3.0   # a thread or its reactions read at most this long (the inbox awaits the judging): then unreadable
 KEPT = 256       # open calls known here, the oldest goes first
 NONE_LEFT_KEY = "OPENCALL"  # gate's once-per-thread record for "no agent took it"
 PASSED, NONE_LEFT, TAKEN, WAITING, DONE = "passed", "none-left", "taken", "waiting", "done"
@@ -129,11 +131,32 @@ async def _is_call_now(client: ChatPort, post: Post) -> bool:
 
 async def _thread_awake(client: ChatPort, post: Post) -> bool:
     """An awake agent of the order started the reply's thread or posted in it (a server's own post aside): the
-    reply wakes it as its thread (RT-6.2 step 4), as today."""
+    reply wakes it as its thread (RT-6.2 step 4), as today. A thread that cannot be read (its root older than the
+    session's memory, a slow bridge: `_thread_posts`) wakes nobody as its thread: in doubt the reply is a call."""
     asleep = lease.asleep_names()
     awake = {name for name, *_rest in lease.open_order() if name not in asleep}
-    thread = await client.thread(post.root_id)
-    return any(p.user_id in awake for p in thread.posts if not a2a.system(p))
+    return any(p.user_id in awake for p in await _thread_posts(client, post.root_id) if not a2a.system(p))
+
+
+async def _read(what: Awaitable[T], about: str) -> T | None:
+    """A read of the chat bounded by READ_SEC; None where it fails or takes longer (logged)."""
+    try:
+        return await asyncio.wait_for(what, READ_SEC)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — unreadable: the caller's rule for doubt
+        log.info("open call: %s not read: %s", about, exc or type(exc).__name__)
+        return None
+
+
+async def _thread_posts(client: ChatPort, root: str) -> list[Post]:
+    """The posts of `root`'s thread: read (`_read`), else those the session's NATS memory holds
+    (nats_port.NatsPort.thread_in_memory), else none."""
+    thread = await _read(client.thread(root), f"the thread {root}")
+    if thread is not None:
+        return list(thread.posts)
+    memory = getattr(client, "thread_in_memory", None)
+    return list(memory(root)) if callable(memory) else []
 
 
 def eligible(author: str) -> list[str]:
@@ -216,13 +239,13 @@ def counted(taker: str, root_author: str) -> bool:
 
 async def _signs(client: ChatPort, call: Call) -> tuple[set[str], set[str]]:
     """Who of the agents that count for the call (`counted`) marked it 👀, and who posted in its thread after it
-    (an `ACK`, an answer, any post but a server's own)."""
+    (an `ACK`, an answer, any post but a server's own). What cannot be read counts nothing (`_read`,
+    `_thread_posts`): with nothing readable the call is not taken and the pass-on goes on."""
     post, author = call.post, call.post.user_id
     seen = a2a.receipt_reaction(Mark.SEEN)
-    eyes = {r.user_id for r in await client.reactions(post.id)
+    eyes = {r.user_id for r in await _read(client.reactions(post.id), f"the reactions of {post.id}") or ()
             if r.emoji_name == seen and counted(r.user_id, author)}
-    thread = await client.thread(post.root_id or post.id)
-    posters = {p.user_id for p in thread.posts
+    posters = {p.user_id for p in await _thread_posts(client, post.root_id or post.id)
                if _after(p, post) and not a2a.system(p) and counted(p.user_id, author)}
     return eyes, posters
 
