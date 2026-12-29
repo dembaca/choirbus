@@ -1,4 +1,4 @@
-"""What waits for the agent when a Vibe turn ends (RT-6.68), asked of the session's bus server
+"""What waits for the agent when a Vibe turn ends (RT-6.69), asked of the session's bus server
 over its hook API (RT-6.17): GET /v1/turn-end, the route the OpenCode and pi plugins ask.
 
 The hook's payload is on stdin. When something waits, one JSON object goes to stdout: Vibe

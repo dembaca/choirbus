@@ -16,7 +16,7 @@ Two runs have the real bus server in place of the dummy, put there by the real i
 without a bus or a login. Its environment is built by `uv` from the person's uv cache; what the
 cache lacks, `uv` downloads.
 
-The runs in which something waits at a turn's end (RT-6.68) have a stand-in for the server's hook
+The runs in which something waits at a turn's end (RT-6.69) have a stand-in for the server's hook
 API: without a bus the real one has nothing to say. The same hook against the server's own hook
 API, without Vibe: mcp/tests/test_vibe_turn_end.py.
 """
@@ -667,7 +667,7 @@ def came(run: Run) -> list[str]:
 
 
 def test_what_waits_reaches_the_model_as_a_message(waiting: Run) -> None:
-    """RT-6.68"""
+    """RT-6.69"""
     assert waiting.status == 0, str(waiting)
     told = [m["role"] for m in waiting.requests["main"][-1]["messages"]
             if DRAIN["reason"] in str(m.get("content")) or ANSWER["reason"] in str(m.get("content"))]
@@ -677,7 +677,7 @@ def test_what_waits_reaches_the_model_as_a_message(waiting: Run) -> None:
 
 
 def test_a_post_is_marked_only_after_the_model_was_told(waiting: Run) -> None:
-    """RT-6.68: also that the rounds of one turn are counted as one turn's."""
+    """RT-6.69: also that the rounds of one turn are counted as one turn's."""
     assert [c["path"] for c in waiting.bus] == ["/v1/turn-end"] * 2 + ["/v1/reminded", "/v1/turn-end"]
     assert [c["query"].split("&")[0] for c in waiting.bus if c["query"]] == ["drains=0", "drains=1", "drains=1"]
     marked = waiting.bus[2]
@@ -686,7 +686,7 @@ def test_a_post_is_marked_only_after_the_model_was_told(waiting: Run) -> None:
 
 
 def test_a_turn_ends_after_vibes_three_retries(endless: Run) -> None:
-    """RT-6.68: the fourth end asks the server nothing."""
+    """RT-6.69: the fourth end asks the server nothing."""
     assert endless.status == 0, str(endless)
     assert endless.told_model(DRAIN["reason"]) == RETRIES
     assert len(endless.bus) == RETRIES
@@ -694,7 +694,7 @@ def test_a_turn_ends_after_vibes_three_retries(endless: Run) -> None:
 
 
 def test_a_reason_vibe_dropped_marks_nothing(crowded: Run) -> None:
-    """RT-6.68: Vibe drops our retry because another hook used them up."""
+    """RT-6.69: Vibe drops our retry because another hook used them up."""
     assert crowded.status == 0, str(crowded)
     assert crowded.told_model(OTHER_REASON) == RETRIES
     assert came(crowded) == ["answer"], str(crowded)
@@ -703,19 +703,19 @@ def test_a_reason_vibe_dropped_marks_nothing(crowded: Run) -> None:
 
 
 def test_without_an_answer_the_turn_ends(unanswered: Run) -> None:
-    """RT-6.68"""
+    """RT-6.69"""
     assert unanswered.status == 0, str(unanswered)
     assert came(unanswered) == ["status 0"]
     assert len(unanswered.requests["main"]) == 1
 
 
 def test_without_a_server_the_turn_ends(turn: Run, real_server: Run) -> None:
-    """RT-6.68: a server that knows no bus serves no hook API either."""
+    """RT-6.69: a server that knows no bus serves no hook API either."""
     assert came(turn) == came(real_server) == ["no server"]
 
 
 def test_the_hook_asks_the_real_server(gated_server: Run) -> None:
-    """RT-6.68: found by the endpoint file the real server wrote; off the bus it says 503."""
+    """RT-6.69: found by the endpoint file the real server wrote; off the bus it says 503."""
     assert came(gated_server) == ["status 503"], str(gated_server)
     assert gated_server.status == 0, str(gated_server)
 

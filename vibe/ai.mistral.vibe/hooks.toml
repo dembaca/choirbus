@@ -41,7 +41,7 @@ type = "post_agent"
 match = "main"
 command = 'sh "$PLUGIN_ROOT/hooks/turn-end.sh"'
 timeout = 10.0
-description = "Ask the bus server whether something waits for the agent; if so the turn goes on with the server's message (RT-6.68)"
+description = "Ask the bus server whether something waits for the agent; if so the turn goes on with the server's message (RT-6.69)"
 
 [[hooks]]
 name = "choirbus-vibe-probe-pre-tool"

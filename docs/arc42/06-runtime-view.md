@@ -3853,7 +3853,7 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 
 ---
 
-## 6.68 Vibe asks the bus at the end of a turn
+## 6.69 Vibe asks the bus at the end of a turn
 
 **Purpose:** Mistral Vibe 3.2.1 runs a plugin's hooks. The native Vibe plugin (a probe, #532, [vibe/README.md](../../vibe/README.md)) uses one of them for the first two checks of the Stop hook (RT-6.2 steps 1–2): before a turn ends it asks the session's MCP server over the hook API (RT-6.17) whether something waits for the agent. The server decides and words it, as for OpenCode (RT-6.20 step 4) and pi (RT-6.27 step 4).
 

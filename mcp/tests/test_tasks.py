@@ -987,9 +987,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1756 (RT-6.67): SKILL.md's approval bullet names no DM (a DM is `task_only`), its DM line "No DM approves anything".
 # #1756, the host's side: the instructions' sentence on a person's dm (`task_only`, answered with reply_in_thread) and
 # the pushed tag's `task_only` mark; on top of the line above.
-# #532 (RT-6.68): SKILL.md names the scenario, runtime-no-hooks.md says that Vibe's plugin reminds the agent as a
+# #532 (RT-6.69): SKILL.md names the scenario, runtime-no-hooks.md says that Vibe's plugin reminds the agent as a
 # turn ends; the hook's own words are turnend.py's, unchanged.
-_MODEL_TEXT_SHA256 = "51357803732b954067af9446e26c79a3e4a230397c1120917b5fbcd4ba170624"
+_MODEL_TEXT_SHA256 = "4f1cd634b5f51c6cc91e2dd03c5f1df58067f81fc95c6ec95ad40402ef4f1124"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

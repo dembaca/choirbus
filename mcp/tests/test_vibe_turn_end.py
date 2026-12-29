@@ -1,4 +1,4 @@
-"""RT-6.68 the Vibe plugin's turn-end hook (vibe/hooks/turn-end.sh) against the server's own hook
+"""RT-6.69 the Vibe plugin's turn-end hook (vibe/hooks/turn-end.sh) against the server's own hook
 API, with a stand-in only for the chat behind it: no Vibe, no bus. The hook in a real Vibe is
 checked in tests/vibe/test_vibe_e2e.py."""
 
@@ -128,7 +128,7 @@ def asked_something():
 
 
 async def test_what_waits_holds_the_turn_with_the_servers_words(vibe, serve, waits):
-    """RT-6.68: unread messages hold the turn, three times at most; with nothing left it ends."""
+    """RT-6.69: unread messages hold the turn, three times at most; with nothing left it ends."""
     await serve(chat())
     waits["dm"] = 2
     got = await vibe.turn_ends()
@@ -143,7 +143,7 @@ async def test_what_waits_holds_the_turn_with_the_servers_words(vibe, serve, wai
 
 
 async def test_a_fourth_retry_is_never_asked_for(vibe, serve, waits):
-    """RT-6.68: Vibe drops a fourth deny unseen, so the server is not asked then: a sign-off it
+    """RT-6.69: Vibe drops a fourth deny unseen, so the server is not asked then: a sign-off it
     would count as asked waits for the next turn."""
     await serve(chat("WORKING · on it"))
     waits["dm"] = 1
@@ -156,7 +156,7 @@ async def test_a_fourth_retry_is_never_asked_for(vibe, serve, waits):
 
 
 async def test_a_post_counts_as_told_only_once_the_model_read_it(vibe, serve, waits):
-    """RT-6.68: the posts a reason names are marked at the next end of the same turn. A new turn
+    """RT-6.69: the posts a reason names are marked at the next end of the same turn. A new turn
     without that end means Vibe dropped the retry or the person stopped it: asked again."""
     await serve(chat())
     asked_something()
@@ -186,7 +186,7 @@ async def test_sessions_keep_their_own_count(vibe, serve, waits):
 
 
 async def test_the_server_is_found_by_the_workspace_the_installer_wrote(vibe, serve, waits):
-    """RT-6.68: a session in a folder below the project still asks the project's server."""
+    """RT-6.69: a session in a folder below the project still asks the project's server."""
     await serve(chat())
     waits["dm"] = 1
     config = json.loads((vibe.root / "mcp.json").read_text())
@@ -198,7 +198,7 @@ async def test_the_server_is_found_by_the_workspace_the_installer_wrote(vibe, se
 
 
 async def test_off_the_bus_the_turn_ends(vibe, serve, waits):
-    """RT-6.68: no server, no bus session (503) and a key that is not the server's hold nothing."""
+    """RT-6.69: no server, no bus session (503) and a key that is not the server's hold nothing."""
     waits["dm"] = 1
     assert await vibe.turn_ends() == {}
     api = await serve(None)
@@ -223,7 +223,7 @@ async def test_a_broken_answer_ends_the_turn(vibe, reply):
 
 
 async def test_a_server_that_does_not_answer_ends_the_turn_in_the_hooks_time(vibe):
-    """RT-6.68: within the 10 s of hooks.toml, so Vibe shows no failed hook."""
+    """RT-6.69: within the 10 s of hooks.toml, so Vibe shows no failed hook."""
     gone = asyncio.Event()
 
     async def silent(reader, writer):
@@ -240,7 +240,7 @@ async def test_a_server_that_does_not_answer_ends_the_turn_in_the_hooks_time(vib
 
 
 async def test_without_a_place_for_its_state_the_turn_ends(vibe, serve, waits):
-    """RT-6.68: uncounted retries could loop, so none is asked for."""
+    """RT-6.69: uncounted retries could loop, so none is asked for."""
     await serve(chat())
     waits["dm"] = 1
     (vibe.data / "turn-end").write_text("in the way")

@@ -7,7 +7,7 @@ with the `ai.mistral.vibe` extension; Vibe skips the hooks of a Claude Code
 plugin, so the plugin is native even though the repository root also ships
 the Claude Code one.
 
-State: **probe** (issue #532). The turn-end hook asks the bus ([RT-6.68](../docs/arc42/06-runtime-view.md#668-vibe-asks-the-bus-at-the-end-of-a-turn));
+State: **probe** (issue #532). The turn-end hook asks the bus ([RT-6.69](../docs/arc42/06-runtime-view.md#669-vibe-asks-the-bus-at-the-end-of-a-turn));
 the other hooks are probes. What works and
 what is still a placeholder is written per hook in `ai.mistral.vibe/hooks.toml`
 and in the `hooks/` scripts.
@@ -48,7 +48,7 @@ Before the agent's turn ends, a hook asks the session's bus server whether somet
 unread messages, a post without an answer in its thread, a due `IDLE`. If so, the server's
 words arrive as a message in the session and the turn goes on, three times at most. If the
 server does not answer, the turn ends normally. The steps and what happens when one fails:
-[RT-6.68](../docs/arc42/06-runtime-view.md#668-vibe-asks-the-bus-at-the-end-of-a-turn).
+[RT-6.69](../docs/arc42/06-runtime-view.md#669-vibe-asks-the-bus-at-the-end-of-a-turn).
 What comes after the turn's end waits for your next prompt. Run one Vibe session per project:
 a second one there would ask the first one's server.
 
