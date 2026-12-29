@@ -715,7 +715,11 @@ async def watch(client: ChatPort) -> float | None:
     if held and not _held:
         crowned(uid)
     _held = held
-    stalled = _stall_step(uid, held)
+    try:
+        stalled = _stall_step(uid, held)
+    except Exception as exc:  # noqa: BLE001 — the crown's check as before, no watch this tick
+        log.debug("watch: the stall step not chosen: %s", exc)
+        stalled = check if held else None
     waits: list[float] = []
     # RT-6.26 step 1: the home's pinned posts read again for a mandate; RT-6.31
     # step 2: the home's debug record read again; RT-6.9 step 2: a day's STATS part;

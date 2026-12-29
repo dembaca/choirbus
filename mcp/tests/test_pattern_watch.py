@@ -352,3 +352,31 @@ async def test_a_coordinator_record_gets_no_notice(three: World, alices_host: An
     chat = Chat()
     await stall.term_notice(chat)  # type: ignore[arg-type]
     assert notices(chat) == []
+
+
+async def test_the_heartbeats_watch_never_raises_where_choosing_the_watch_fails(
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """stall.watch promises never to raise: a failing choice of the watch (opencall.watch, the pattern read) leaves
+    the other steps running and the watch out for this tick."""
+    async def uid(client: Any) -> str:
+        return NAME_ME
+
+    async def none(*_a: Any) -> None:
+        return None
+
+    def broken() -> bool:
+        raise RuntimeError("the order not read")
+
+    monkeypatch.setattr(lease, "_user_id", uid)
+    monkeypatch.setattr(lease, "home_id", none)
+    monkeypatch.setattr(stall, "watches", broken)
+    ran: list[str] = []
+
+    async def tick(client: Any, u: str) -> None:
+        ran.append(u)
+
+    from choirbus import debug, mandate, remind, stats
+    for mod, name in ((remind, "tick"), (mandate, "tick"), (lease, "header_tick"), (debug, "tick"), (stats, "tick")):
+        monkeypatch.setattr(mod, name, tick)
+    assert await stall.watch(Chat()) is None  # type: ignore[arg-type]
+    assert len(ran) == 5
