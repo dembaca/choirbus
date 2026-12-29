@@ -1246,6 +1246,14 @@ async def server_has_subs(nc: NatsClient) -> None:
     await NatsBus._sync(nc)
 
 
+def attested(bus: NatsBus, at: float = 0.0) -> NatsBus:
+    """`bus` with a fresh attestation of its own, which what people send waits for (RT-6.42 step 9a);
+    written `at` the server's time, now without it."""
+    bus._keep_attestation(bus.name, 1, at or time.time(), natsbus.Attestation(
+        owner_anchor="alice", owner_name="alice", trusted=(("alice", "alice"), ("dembaca", "dembaca")), cut=False, exp=1e12))
+    return bus
+
+
 class Rig:
     def __init__(self, url: str, admin: NatsClient, names: dict[str, str], logins: dict[str, FakeLogin],
                  ws_url: str = "") -> None:

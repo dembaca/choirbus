@@ -116,7 +116,17 @@ def _held(client: Port, event: Any | None = None) -> tuple[Post, Held]:
 
 def _react(g: foreigngate.Gate, held: Held, emoji: str, user: str = OWNER_ID) -> bool:
     asks.add(AGENT, held.ask, "dembaca", kind="question")
-    return asyncio.run(g.for_model(held.ask, user, emoji))
+    return _through(g, held.ask, user, emoji)
+
+
+def _through(g: foreigngate.Gate, ask: str, user: str, emoji: str) -> bool:
+    """The reaction judged, and the tasks it started (the next asks) through."""
+    async def run() -> bool:
+        got = await g.for_model(ask, user, emoji)
+        while tasks := [t for t in g._tasks if not t.done()]:
+            await asyncio.gather(*tasks)
+        return got
+    return asyncio.run(run())
 
 
 def _restart() -> None:
@@ -356,7 +366,7 @@ def test_a_post_edited_after_the_hold_is_released_by_the_next_once(gatehost: Sim
     for asked, delivered in ((2, []), (2, [edited.message]), (2, [edited.message])):
         ask = foreignhold.held_for(AGENT).get(original.id, held).ask
         asks.add(AGENT, ask, "dembaca", kind="question")
-        asyncio.run(g.for_model(ask, OWNER_ID, "two"))
+        _through(g, ask, OWNER_ID, "two")
         assert (len(gatehost.asked), [e.post.message for e in g.inbox.queued]) == (asked, delivered)
 
 
@@ -429,14 +439,17 @@ def test_the_home_s_consumer_starts_at_the_oldest_open_entry_and_hands_over_noth
     foreignhold.hold(Held(post="n1:@dm:3", root="", channel="", kind="dm", source="agent", who="a", anchor="",
                           home=HOME, agent=AGENT, at=int(time.time())))   # a DM: its lane is never rewound
     got, upto = foreignrewind.rewind(since, AGENT, HOME)
-    assert got == {HOME: (11, 512), "other": (9, 1)} and upto == {HOME: 40}
-    assert foreignrewind.rewind({}, AGENT, HOME)[1] == {HOME: 0}             # no read mark: before the process
+    assert got == {HOME: (11, 512), "other": (9, 1)} and upto == {HOME: (40, 1_000)}
+    assert foreignrewind.rewind({}, AGENT, HOME)[1] == {HOME: (0, 0)}             # no read mark: before the process
     assert foreignrewind.rewind({HOME: (5, 1)}, AGENT, HOME) == ({HOME: (5, 1)}, {})  # the mark is before it
-    port = SimpleNamespace(_rewound={HOME: 40}, _born_ms=10_000)
+    port = SimpleNamespace(_rewound={HOME: (40, 1_000)}, _born_ms=10_000)
     seen = nats_port.NatsPort._replayed_for_gate
-    assert seen(port, HOME, 12, 0) and seen(port, HOME, 40, 0)              # kept in memory, handed to nobody
+    assert seen(port, HOME, 12, 0) and seen(port, HOME, 40, 1_000)          # kept in memory, handed to nobody
     assert not seen(port, HOME, 41, 0) and not port._rewound                # past the mark: as always
-    port._rewound = {HOME: 0}
+    port._rewound = {HOME: (40, 1_000)}
+    assert seen(port, HOME, 3, 1_001)                                       # the mark held 1 ms before a waiting post
+    assert not seen(port, HOME, 3, 1_002) and not port._rewound             # newer than the mark: a stream made anew
+    port._rewound = {HOME: (0, 0)}
     assert seen(port, HOME, 3, 9_999) and not seen(port, HOME, 4, 10_001)
 
 

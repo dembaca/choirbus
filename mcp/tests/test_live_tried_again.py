@@ -20,7 +20,7 @@ from test_backlog_tried_again import ALWAYS, SKIPPED, THEN, WITHDRAWN, YES, _bre
 from test_console_answer import ASK_ID, SEQ, World
 from test_lost_posts import PAUSE_SEC, _drop, _make_people, _person, _service
 from test_nats_port import ME
-from test_natsbus import Rig, _unit_bus, until
+from test_natsbus import Rig, _unit_bus, attested, until
 from test_signed_approval_answer import OWNER
 from test_signed_go_after_crash import _process, _signed_go
 from test_two_people_marks import _reaction_body, _wired
@@ -275,7 +275,7 @@ async def test_channels_that_fail_at_once_count_apart_and_from_the_backlog(tmp_p
 
     bus._on_person = on_person
     bus.bears_on_ask = lambda ch, i: False
-    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    attested(bus)
     bus._presence_read = True
     bus.backlog = b = backlog.Backlog(tmp_path / "m.json", {"third": [SEQ]})
     b.cuts_id = "a" * 32
@@ -313,7 +313,7 @@ async def test_a_post_cancelled_on_its_way_arrives_by_the_next_connection_as_liv
         reached.set()
         await asyncio.Event().wait()
     port._with_files = hangs  # type: ignore[method-assign]
-    body, now = json.dumps(json.loads(_post(mm="f")) | {"files": ["x" * 26]}).encode(), time.time_ns()
+    body, now = json.dumps(json.loads(_post(mm="f")) | {"files": ["w" * 26]}).encode(), time.time_ns()
     live.lane.comes(60, body, at_ns=now)
     await asyncio.wait_for(reached.wait(), 5)
     await live.reconnects()
@@ -450,4 +450,4 @@ async def test_a_stop_while_it_waits_ends_the_tries_and_leaves_the_cursor_before
     await asyncio.wait_for(alice.stop(), 10)
     n = len(calls)
     await asyncio.sleep(0.1)
-    assert len(calls) == n and set(calls) == {calls[0]} and "hu.home" not in alice._last_seq
+    assert len(calls) == n and set(calls) == {calls[0]} and alice._last_seq.get("hu.home", 0) < calls[0]

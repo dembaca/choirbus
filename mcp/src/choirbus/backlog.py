@@ -68,7 +68,7 @@ log = logging.getLogger(__name__)
 WINDOW_SEC = 24 * 3600   # an ask older than this is answered too late (asks.APPROVAL_SEC)
 CRASH_SEC = 3600.0       # after a crash the consumer would still run so long (RT-6.35 step 7)
 CLOCK_BACK_SEC = 60.0    # a crash whose last sign of life lies up to this far ahead is fresh still: a clock set back
-SETTLE_SEC = 30.0        # the backlog is whole within this, or its answers lapse (10 s of it the pause)
+SETTLE_SEC = 30.0        # the backlog is whole within this, or its answers lapse (15 s of it the pause)
 NAME_LATE_SEC = 30.0     # a wait for the session's name is logged and named in bus_info from then on
 SKEW_SEC = 5.0           # stored up to this long before the login is new still: a local clock ahead delivers
 DONE_CAP = 256           # the events past the durable position the file names as handled; past it the position moves
@@ -832,6 +832,10 @@ class Backlog:
     def _skipped(self, c: _Channel, item: Item) -> bool:
         """A reconnect's repeat, done by the previous process, or at or before the start (`_before`)."""
         return item.seq in c.seen or item.seq in c.skip or self._before(c, item)
+
+    def held(self) -> dict[str, list[Item]]:
+        """What waits for its verdict, per channel."""
+        return {ch: list(self._chans[ch].items) for ch in self._waiting()}
 
     def holds(self, ch: str) -> bool:
         c = self._chans.get(ch)

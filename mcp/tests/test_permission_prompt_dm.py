@@ -22,8 +22,8 @@ from typing import Any
 import pytest
 from fakes import WORK
 from test_nats_port import ME
-from test_natsbus import (FakeLogin, FakeMsg, Rig, _api, _consumer_specs, _presence_reply, _reply, _unit_bus, until,
-                          server_has_subs)
+from test_natsbus import (FakeLogin, FakeMsg, Rig, _api, _consumer_specs, _presence_reply, _reply, _unit_bus, attested,
+                          until, server_has_subs)
 from record_rig import _record
 from ask_world import _att
 from reply_world import Carrier, _world
@@ -680,6 +680,7 @@ class _Presences:
 
 def _bus_and_clocks(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, _Clocks, _Presences]:
     clocks, (bus, _) = _Clocks(monkeypatch), _unit_bus()
+    attested(bus, NOW)
     return bus, clocks, _Presences(bus)
 
 
@@ -916,6 +917,7 @@ async def test_unit_a_persons_dm_on_the_dm_consumer_reaches_the_callback_strictl
     """RT-6.13 step 7: `<bus>.hu.dm.<name>.<anchor>` on `<name>_dm`, the person the subject's last
     token; another agent's lane, a malformed body and a repeat are dropped; the cursor passes it."""
     bus, events = _unit_bus()
+    attested(bus)
     got: list[natsbus.PersonEvent] = []
     bus.on_person_dm = got.append
     body = json.dumps({"v": 1, "kind": "post", "text": "yes abcde", "name": "dembaca", "mm": ANSWER,
@@ -936,6 +938,7 @@ async def test_unit_a_persons_dm_carries_the_servers_time_and_moves_the_buss_clo
     in when the callback runs. So a prompt added after a direct message was delivered is never older than
     that message, whatever the host's clock says."""
     bus, _ = _unit_bus()
+    attested(bus)
     seen: list[tuple[float, float]] = []
     bus.on_person_dm = lambda ev: seen.append((ev.time, bus.server_now))
     body = json.dumps({"v": 1, "kind": "post", "text": "yes abcde", "name": "dembaca", "mm": ANSWER,

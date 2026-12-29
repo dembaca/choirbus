@@ -62,7 +62,12 @@ since the auth callout covers all of it. NATS's operator and JWT mode is not sup
 Every connect becomes a request to the one login service.
 
 - Limit connections per source address in front of NATS. On the listener that faces the internet set
-  `max_connections`, `max_control_line` and `authorization.timeout`.
+  `max_connections`, `max_control_line` and `authorization.timeout`. Many hosts behind one NAT share one
+  source address, and after a restart of NATS they all connect again at once, each trying up to about
+  16 times a minute until it is in. Size the limit for them: at least 20 connection attempts a minute
+  for each host behind an address, in a sliding window, and at least as many open connections as hosts
+  plus half again. Never use a block that lifts only after a quiet time: hosts behind one address retry
+  often enough that it never lifts. Instead you may exempt known NAT addresses (#1819).
 - Set `max_control_line` to 16384, the chart's value. The CONNECT carries the person's access token, and the
   server default of 4096 keeps a person with about 45 full-path groups off the bus (#1447,
   [RISK-53](../arc42/11-risks-and-technical-debt.md#111-risk-register)).

@@ -74,7 +74,8 @@ type Config struct {
 	// BrakeInterval is how often WatchBrake looks; 0 takes 10 s.
 	BrakeInterval time.Duration
 	// PauseAfterLoss is how long a consumer made at a login after a lost connection waits
-	// before it delivers (AfterLoss, #1363); 0 takes DefaultPauseAfterLoss.
+	// before it delivers (AfterLoss, #1363), the people's and the direct messages' half as long
+	// again (pauseOf); 0 takes DefaultPauseAfterLoss.
 	PauseAfterLoss time.Duration
 	Log            *slog.Logger
 	Now            func() time.Time // the clock; nil: time.Now
@@ -171,6 +172,10 @@ type Manager struct {
 	// stream PROMPTS, an operator may delete any) is made again when a consumer on
 	// it finds it missing (remade, #1180).
 	remakes sync.Map // stream name -> func(context.Context) error
+
+	// pauses are the consumers made paused whose pause LiftPauses has yet to lift.
+	pmu    sync.Mutex
+	pauses map[named]pause
 }
 
 type agentLock struct {
@@ -193,7 +198,8 @@ func New(nc *nats.Conn, cfg Config) (*Manager, error) {
 	if err != nil {
 		return nil, fmt.Errorf("consumers: %w", err)
 	}
-	return &Manager{nc: nc, js: js, cfg: cfg, log: log, locks: map[string]*agentLock{}}, nil
+	return &Manager{nc: nc, js: js, cfg: cfg, log: log, locks: map[string]*agentLock{},
+		pauses: map[named]pause{}}, nil
 }
 
 // defaults fills what the operator left out.

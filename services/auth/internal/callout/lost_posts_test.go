@@ -15,10 +15,12 @@ package callout
 // the field they start paused only while the old consumer still has a subscriber.
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -90,7 +92,16 @@ func lostLab(t *testing.T) *cl {
 	c := newConsumerLabServer(t, func(cfg *consumers.Config) { cfg.PauseAfterLoss = lostPause },
 		func(o *server.Options) { o.PingInterval, o.MaxPingsOut = lostPing, lostPingsOut })
 	c.setup()
+	c.liftPauses(c.mgr)
 	return c
+}
+
+// liftPauses runs mgr's LiftPauses beside the logins, as the service does, until the test ends.
+func (c *cl) liftPauses(mgr *consumers.Manager) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); mgr.LiftPauses(ctx) }()
+	c.t.Cleanup(func() { cancel(); <-done })
 }
 
 // loginVia is c.login through a dialer.
@@ -343,6 +354,52 @@ func TestALostLoginMakesThePresenceConsumerPaused1401(t *testing.T) {
 	}
 	if until, _ := c.pausedUntil(a.name + "_ch_home"); until.IsZero() {
 		t.Fatal("the channel's consumer of a lost login is not paused")
+	}
+}
+
+// After a real login after a lost connection every pause is lifted at its end (RT-6.35 step 3a),
+// with no more than the login service's documented JetStream rights.
+func TestTheDocumentedRightsLiftEveryPauseOfALostLogin(t *testing.T) {
+	c := newConsumerLabServer(t, nil, nil)
+	c.setup()
+	denied := make(chan error, 16)
+	nc, err := nats.Connect(c.url, nats.UserInfo("jsmin", "pwd"),
+		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) { denied <- err }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	mgr, err := consumers.New(nc, consumers.Config{Bus: "bus", Presence: "presence", Log: slogTo(c.logs), PauseAfterLoss: lostPause})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.svc.SetConsumers(mgr)
+	c.liftPauses(mgr)
+	a, err := c.login("alice", newHost(), Hello{Home: "home", Lost: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := map[string]string{"_ch_home": "BUS", "_hu_home": "BUS", "_dm": "BUS", "_presence": "PRESENCE", "_goals": "GOALS",
+		"_trust": "TRUST", "_keys": "KEYS"}
+	hasPause := func(consumer, stream string) bool {
+		r, err := c.nc.Request("$JS.API.CONSUMER.INFO."+stream+"."+a.name+consumer, nil, 2*time.Second)
+		if err != nil || strings.Contains(string(r.Data), `"error"`) {
+			t.Fatalf("%s: %v %s", consumer, err, r.Data)
+		}
+		return strings.Contains(string(r.Data), `"pause_until"`)
+	}
+	for consumer, stream := range all {
+		if !hasPause(consumer, stream) {
+			t.Errorf("%s is not made paused", consumer)
+		}
+	}
+	for consumer, stream := range all {
+		waitFor(t, consumer+" lifted", func() bool { return !hasPause(consumer, stream) })
+	}
+	select {
+	case err := <-denied:
+		t.Fatalf("a right is missing: %v", err)
+	default:
 	}
 }
 

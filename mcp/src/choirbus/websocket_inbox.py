@@ -95,9 +95,10 @@ class ClassifiedEvent:
     request_ok: bool = False
     # ... or one held back: its post is blanked to "held back, from <who>", and it is gated.
     held_back: bool = False
-    # ... and when, in this process's order of holds and hand-overs (foreigngate.stamp): a release of the post
-    # after it supersedes the event, dropped where it would reach the agent (Gate.superseded; #1613).
+    # ... its number among this process's holds (Gate.blanked), and whether the post was handed over since: then
+    # the event is dropped where it would reach the agent (Gate.superseded; #1613).
     held_stamp: int = 0
+    handed_since: bool = False
     # RT-6.63 step 7: the foreign gate's entry brings the post back until it is collected (foreignsweep.entry_owes), so the
     # lane's read mark, which may be past it, neither waits for it nor goes back.
     owed: bool = False
@@ -152,6 +153,7 @@ def _forgets(exc: Exception) -> bool:
 # reconnect gets through a short backfill instead of always answering "catching up".
 CONNECT_JOIN_MIN_SEC = 5.0
 TRIES, TRY_AGAIN_SEC = 5, 0.5  # an answer or a withdrawal whose hand-over fails (RT-6.65 step 4), as natsbus.BACKLOG_STUCK_AFTER and _TICK_SEC
+PEOPLE_POLL_SEC = 0.1  # how often a read looks whether what people sent can be judged now (RT-6.42 step 9a)
 
 # An older ask's question, `🙋 @<human> — **<need>**`, as client.ask_title
 # reads it from a post without props (RT-6.11 step 1).
@@ -527,6 +529,7 @@ class WebSocketInbox:
         self._catch_left = 0
         self._told = comeback.Told()
         self._seen_ids |= self._told.earlier(self.client)  # RT-6.65 step 8: handed over before, by either path
+        self._foreign.begins()  # RT-6.63 step 7: before the first event, so nothing this session hands on comes twice
         await self._before_backfill()
         self._reader = asyncio.create_task(self._read_loop())
         await self._backfill()
@@ -849,9 +852,12 @@ class WebSocketInbox:
                 # that newly wakes this agent (it passed `_edit_may_wake`, once per post) is receipted
                 # like a new post (#892).
                 await self._receipt(event, event.kind, channel_type)
-            self._foreign.queued(event)  # RT-6.63 step 7: a post handed on counts once it is in the queue
-            self._queue_now(event)
+            if self._foreign.queued(event):  # RT-6.63 step 7: a post handed on counts once it is in the queue
+                self._queue_now(event)
+            else:
+                self._foreign.broken_off(event, channel_type)  # the session ended meanwhile
         except BaseException as exc:
+            self._foreign.broken_off(event, channel_type)  # RT-6.63 step 7: a cancel too, the post is looked at again
             self._broken_off(event, channel_type, judged, error=isinstance(exc, Exception))
             raise
         finally:
@@ -866,6 +872,7 @@ class WebSocketInbox:
         if self._foreign.keeps(event):
             return
         if judged:
+            self._foreign.queued(event)  # what the gate held for the post goes with it
             self._queue_now(event)
             return
         if error and event.mark is not None:
@@ -1216,7 +1223,7 @@ class WebSocketInbox:
         me = self._bot_user_id
         try:
             if (not me or await lease.coordinates_in(self.client, me, event.post.channel_id)
-                    or not await gate.active(self.client)):
+                    or not await gate.active(self.client) or gate.refuser(self.client, event)):
                 return
             if (await gate.author_classes(self.client, [event.post]))[0] != gate.OTHER:
                 return
@@ -1724,9 +1731,9 @@ class WebSocketInbox:
         one); None when all it took were dropped (`_batch`)."""
         if self._getter is not None and not self._getter.done():
             self._getter.cancel()
-        if not self._queue.empty():  # what is queued now goes first, also while the backfill goes on
+        if self._ready():  # what is queued now goes first, also while the backfill goes on
             return self._batch(self._queue.get_nowait(), max_events) or None
-        getter = asyncio.ensure_future(self._queue.get())
+        getter = asyncio.ensure_future(self._get())
         self._getter = getter
         try:
             await asyncio.wait({getter}, timeout=timeout_sec)
@@ -1745,6 +1752,29 @@ class WebSocketInbox:
             # as the timeout ran out is used: the event is not dropped.)
             return []
         return self._batch(getter.result(), max_events) or None
+
+    def unjudged(self, event: ClassifiedEvent) -> bool:
+        """RT-6.42 step 9a: a person's event that cannot be judged now, the session's own attestation being gone. It stays
+        in the queue, not handed over: withdrawals, the read watermark and the counts see it there."""
+        waits = getattr(self.client, "people_wait", None)
+        return waits is not None and event.kind not in OWN_EVENTS and waits(event.post.user_id, event.kind == "dm") is True
+
+    @property
+    def people_wait(self) -> bool:
+        """Whether a queued event waits for the own attestation, for the result's hint."""
+        return any(self.unjudged(e) for e in self._waiting())
+
+    def _ready(self) -> bool:
+        """Whether a queued event can go to the agent now; those that cannot may end an earlier answer."""
+        queued = list(self._queue._queue)  # type: ignore[attr-defined]  # see waits()
+        if held := [e for e in queued if self.unjudged(e)]:
+            self.client.people_queued(held)  # type: ignore[attr-defined]  # a client with `people_wait` has it
+        return len(held) < len(queued)
+
+    async def _get(self) -> ClassifiedEvent:
+        while not self._queue.empty() and not self._ready():
+            await asyncio.sleep(PEOPLE_POLL_SEC)
+        return await self._queue.get()
 
     def superseded(self, event: ClassifiedEvent) -> bool:
         """RT-6.63, #1613: a held_back event a later release of its post superseded (foreigngate.Gate.superseded)."""
@@ -1771,6 +1801,8 @@ class WebSocketInbox:
         for e in dropped:
             backlog.handed(e.mark)
         queued = [e for e in queued if not any(e is d for d in dropped)]
+        held = [e for e in queued if self.unjudged(e)]  # RT-6.42 step 9a: back into the queue, in their order
+        queued = [e for e in queued if not any(e is h for h in held)]
         # Mentions and DMs first: a backlog of channel posts must never push the
         # one message that wants an answer past max_events. Gated posts, data
         # only, come last (RT-6.16). The note that the session is back goes before all: the
@@ -1778,7 +1810,7 @@ class WebSocketInbox:
         queued.sort(key=lambda e: (e.kind != a2a.SESSION_BACK, bool(e.gated),
                                    e.kind not in ("mention", "dm", "reaction", "stall")))
         events, rest = queued[:max(1, max_events)], queued[max(1, max_events):]
-        for e in rest:
+        for e in [*held, *rest]:
             self._queue.put_nowait(e)
         self.pending = len(rest)
         return events

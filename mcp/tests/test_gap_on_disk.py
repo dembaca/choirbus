@@ -305,7 +305,7 @@ async def test_a_replay_hands_on_what_was_missing(restarted: Any, monkeypatch: p
     """RT-6.63 step 7: what the consumer brings again for a held post is handed to nobody, but what the agent never had."""
     await _process_with_a_gap(restarted)
     after = await restarted(_plain(9))
-    after.p.port._rewound = {"home": 8}
+    after.p.port._rewound = {"home": (8, int(time.time() * 1000))}
     for seq in range(4, 9):
         await after.remembers(SIBLING, seq, f"post {seq}")
     await _settled()
@@ -316,7 +316,7 @@ async def _replays(h: Host, upto: int, sender: str = SIBLING, text: str = "post 
     """The home's consumer starts at 4 for a post still held (foreignrewind.rewind) and brings 4 to 8, each with its
     own time; what waits for the agent then."""
     bus, port = h.p.bus, h.p.port
-    bus.on_gap, bus.on_gap_over, port._rewound = port._gap_kept, port._gap_ended, {"home": upto}
+    bus.on_gap, bus.on_gap_over, port._rewound = port._gap_kept, port._gap_ended, {"home": (upto, int((BEGAN + upto) * 1000) if upto else 0)}
     bus._last_seq["home"] = 3
     _logs_in(bus)
     for n, seq in enumerate(range(4, 9), 1):

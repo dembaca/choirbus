@@ -268,4 +268,4 @@ def test_after_no_the_held_back_event_still_arrives(env: Any, monkeypatch: pytes
     mine = [e for e in got if e.post.id == post.id]
     assert [(e.held_back, e.request_ok) for e in mine] == [(True, False)], mine
     assert mine[0].gated and SECRET not in mine[0].post.message
-    assert post.id not in i._foreign._handed_at and not i.superseded(mine[0])
+    assert not mine[0].handed_since and not i.superseded(mine[0])

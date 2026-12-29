@@ -10,14 +10,21 @@ of the post says it too: a task at most, never an approval, whoever wrote it.
 The agent answers with `reply_in_thread` on that post: a request to the bridge on `<req>.persondm.<agent>`
 (`payload`), only while the bridge's signal names `PIECE`, never while that sender's direct message is held back
 (RT-6.63, `held`) and never later than `REPLY_SEC` after the person's last carried one. A request the bridge
-answers with `retry`, or not at all, goes again under the same request id (`RETRY_MORE`, `RETRY_SEC`). What this
-process carried is kept here in memory only (`Lane`): after a restart a post from before it takes no reply and
-cannot be read again, and the refusal says that the person can write again. The relay's line that no prompt is
+answers with `retry`, or not at all, goes again under the same request id (`Resends`: after `retry` with the
+growing pauses of `BUSY_PAUSES`, the last one again, until `SEND_BY`; after no answer `RETRY_MORE` times
+`RETRY_SEC` apart), so the last answer is due within `BUSY_FOR_SEC` of the first send. What this
+process carried is kept in memory (`Lane`), with no text, name or Mattermost id on disk: the marks file keeps
+only where the posts a reply may still answer begin, a stream sequence (`watermark.reply_from`, #1770). A new
+process's first login starts the DM lane there (`rewind`), and the posts up to the `@dm` read mark come again
+handed to nobody: they fill the `Lane` and the memory, so a reply and `get_thread` answer them as before the
+restart, held-back senders still refused (RT-6.63). One older than REPLY_SEC at the start, or past the memory's
+bound, takes no reply, and the refusal says that the person can write again. The relay's line that no prompt is
 open goes into the DM the same way, once per person in `NO_PROMPT_SEC` (`Lane.tell`).
 """
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections import OrderedDict
 from dataclasses import dataclass
@@ -25,8 +32,9 @@ from typing import Any
 
 from . import foreignhold, permission, watermark
 from .foreignmark import anchor as _anchor
-from .ids import _ID
-from .natsbus import PersonMessage
+from .ids import _ID, dm_seq
+from .natsbus import DM_SINCE, PersonMessage
+from .requests import REQUEST_SEC
 
 PIECE = 15  # the bridge's signal names it while it takes the `reply` op (RT-6.67 step 11)
 KIND = "persondm"  # the request's kind: `<req>.persondm.<agent>`
@@ -37,12 +45,61 @@ CARRIED_MAX = 256  # the direct messages, and the people, this process remembers
 FILES_MAX = 1024
 NO_PROMPT_SEC = 600  # the relay's "no open permission prompt" line goes into a person's DM this often at most
 WHOLE_SENTENCE = "To tell the agent something, write it as a whole sentence."  # what that line adds (step 9)
-RETRY_MORE = 2  # so often the host sends a reply again, under the same request id, after the bridge's `retry`
-RETRY_SEC = 2.0  # or its silence, this far apart (RT-6.67 step 11): three sends of one id at most
+RETRY_MORE = 2  # so often the host sends a reply again, under the same request id, after the bridge's silence
+RETRY_SEC = 2.0  # (or a send that never got onto the connection), this far apart (RT-6.67 step 11)
+# After the bridge's `retry` (busy, or not ready after its start: it waits about 35 s for its old consumers to go,
+# then reads the attestations, #1816) the pauses before each send again of the same request id, the last one
+# repeated. Every pause, after silence too, is clipped to what is left until SEND_BY after the first send, and
+# none shorter than MIN_PAUSE is taken: sends at 0, 2, 5, 10, 18, 30, 45 and 50 s at most, and the last one's
+# answer (requests.REQUEST_SEC) is due by BUSY_FOR_SEC, so one tool call stays below a minute (Mistral Vibe's
+# budget for a program is 60 s). Eight sends stay inside the bridge's 18 attempts a minute per agent, which
+# count every resend (`allowAttempt`); its 6 replies a minute count a request id once (`allowReply` skips an id
+# already counted), and its 15 minutes' memory of an id outlasts the resends.
+BUSY_PAUSES = (2.0, 3.0, 5.0, 8.0, 12.0, 15.0)
+BUSY_FOR_SEC = 55.0
+SEND_BY = BUSY_FOR_SEC - REQUEST_SEC
+MIN_PAUSE = 1.0
 
 MARK_NOTE = ("your read mark for direct messages is older than the bus's 14 days of history: a direct message "
              "sent to you before then while this session was off may be lost, and nothing says which (RT-6.67 "
              "step 13)")
+
+
+def _clock() -> float:
+    """The clock of `Resends` (the tests' seam)."""
+    return time.monotonic()
+
+
+async def _sleep(sec: float) -> None:
+    """The pause of `Resends.wait` (the tests' seam)."""
+    await asyncio.sleep(sec)
+
+
+class Resends:
+    """When one reply's request goes again under its request id (RT-6.67 step 11): after the bridge's `retry` the
+    next of BUSY_PAUSES (the last one again), after any other doubt RETRY_SEC, at most RETRY_MORE times; each
+    pause clipped to what is left until SEND_BY after the first send, none below MIN_PAUSE; `once`: never."""
+
+    def __init__(self, once: bool = False) -> None:
+        self._once, self._began, self._busy, self._silent = once, _clock(), 0, 0
+
+    def pause(self, busy: bool) -> float | None:
+        """The pause before the next send after one that ended so (`busy`: the bridge's `retry`); None: no more."""
+        if self._once:
+            return None
+        if busy:
+            wait = BUSY_PAUSES[min(self._busy, len(BUSY_PAUSES) - 1)]
+            self._busy += 1
+        else:
+            self._silent += 1
+            if self._silent > RETRY_MORE:
+                return None
+            wait = RETRY_SEC
+        left = self._began + SEND_BY - _clock()
+        return min(wait, left) if left >= MIN_PAUSE else None
+
+    async def wait(self, sec: float) -> None:
+        await _sleep(sec)
 
 
 @dataclass(frozen=True)
@@ -78,6 +135,10 @@ class Lane:
 
     def of(self, seq: int | None) -> Carried | None:
         return self._posts.get(seq) if seq is not None else None
+
+    def reply_start(self, now_ms: int) -> int | None:
+        """The stream sequence of the oldest carried post no older than REPLY_SEC at `now_ms`, None for none."""
+        return min((seq for seq, dm in self._posts.items() if now_ms - dm.at <= REPLY_SEC * 1000), default=None)
 
     def last(self, anchor: str) -> int:
         """The server's time (ms) of the person's last carried direct message, 0 for none known."""
@@ -132,6 +193,24 @@ def held(agent: str, anchor: str) -> bool:
     who = _anchor(anchor) or anchor
     return any(h.kind == "dm" and not h.released and (_anchor(h.person()) or h.person()) == who
                for h in foreignhold.held_for(agent).values())
+
+
+def rewind(since: dict[str, tuple[int, int]], key: str,
+           now: float | None = None) -> tuple[dict[str, tuple[int, int]], tuple[int, int] | None]:
+    """Where a new process's DM consumer starts (RT-6.67 step 11, #1770): at the oldest person's direct message
+    a reply may still answer (`watermark.reply_from`), when the `@dm` read mark in `since` lies past it and the
+    newest of them is within REPLY_SEC. Returns the cursors and the read mark (its sequence and its post's server
+    time), up to which the replay is handed to nobody; None: no rewind (no such post, or no read mark: nothing is
+    known handed)."""
+    mark = watermark.read(key).get(watermark.REPLY_FROM) if key else None
+    seq = dm_seq(mark.post_id) if mark is not None else None
+    at = time.time() if now is None else now
+    if mark is None or seq is None or at * 1000 - mark.at > REPLY_SEC * 1000:
+        return since, None
+    read = since.get(DM_SINCE, (0, 0))
+    if seq <= 1 or read[0] < seq:
+        return since, None  # nothing handed there yet: the consumer reads it anyway
+    return {**since, DM_SINCE: (seq - 1, mark.at)}, read
 
 
 def too_late(last_ms: int, now_ms: int) -> bool:

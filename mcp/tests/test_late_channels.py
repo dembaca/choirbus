@@ -434,7 +434,9 @@ async def test_two_renewals_in_quick_succession_end_in_the_last_ones_state(make:
     await w.renew("home", "guest")
     await w.renew("home", "lobby")
     await until(lambda: w.port._extra_ids() == {"lobby": LOBBY_ID}, what="the last record")
-    await until(lambda: w.port._others_was == {"lobby": LOBBY_ID}, what="the change worked off")
+    await until(lambda: w.port._others_was == {"lobby": LOBBY_ID}, what="the change taken")
+    async with asyncio.timeout(10), w.port._others_lock:
+        pass  # the changes taken are told in order under this lock: the last one is in the inbox now
     last: dict[str, str] = {}  # each change told, or both of a channel passed over: the last word is right
     for e in await w.inbox.take(timeout_sec=1, max_events=10):
         last[str(e.raw["channels"])] = str(e.raw["granted"])

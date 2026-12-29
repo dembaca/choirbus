@@ -15,6 +15,7 @@ import pytest
 from test_backlog_tried_again import _breaks, _post, _tick
 from test_console_answer import ASK_ID, SEQ, World, _trust
 from test_nats_port import ME
+from test_natsbus import attested
 from test_two_people_marks import _reaction_body, _wired
 from test_withdrawn_marks import _back_body
 
@@ -53,7 +54,7 @@ class Session:
         bus, port = self.bus, self.w.port
         bus.agent_has, bus.lapse_ask, bus.bears_on_ask = port._agent_has, port._lapse_ask, port._bears_on_ask
         bus.answered_asks, bus.may_count, bus.yes_of = port._answered_asks, port._may_count, port._yes_of
-        bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+        attested(bus)
         bus._presence_read = True
         b.offset, b.is_no = 0.0, port._is_no
         self.logs_in()

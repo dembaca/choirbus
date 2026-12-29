@@ -4,10 +4,11 @@ after each connect, every RETRY_SEC while an entry is open, and after each post 
 (`Gate.safely`)."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from . import foreignarrival, foreignentry, foreignhandover, foreignhold, foreignopenask, foreignslot
@@ -50,7 +51,8 @@ post_ask: Callable[[Any, Ask], Awaitable[str]] | None = None
 
 async def ask_waiting(g: Any) -> None:
     """The held posts that wait for an ask's slot, oldest first, judged again (`rejudge`): asked about,
-    passed, or held quietly (ADR-045 point 4)."""
+    passed, or held quietly (ADR-045 point 4), by the session that runs now (`Gate.now`)."""
+    g = g.now()
     waiting = sorted((h for h in foreignhold.held_for(g.me).values() if h.waits_for_slot),
                      key=lambda h: h.at)
     for held in waiting:
@@ -77,11 +79,12 @@ async def sweep(g: Any) -> None:
     every held entry is judged again too, until none of them waits to be judged; then the posts that wait for a
     slot are asked about. One sweep per agent at a time: two connects in a row ask nothing twice."""
     if g.me in _SWEEPING:
+        g.once_in(_SWEEP, RETRY_SEC, g.sweep)  # it may be that of a session that ended: this one's own comes after it
         return
     _SWEEPING.add(g.me)
     try:
         first = g.me not in _SWEPT
-        if await sweep_once(g, first) and first:
+        if await sweep_once(g, first) and first and not g.over:
             _SWEPT.add(g.me)
         await g.ask_waiting()
     finally:
@@ -111,8 +114,7 @@ async def sweep_once(g: Any, first: bool) -> bool:
     """Each entry one step on (`_step`); True when none of them waits to be judged."""
     stays = False
     entries = sorted(foreignhold.held_for(g.me).values(), key=lambda h: h.at)
-    # one displaced before its step is still judged; one a path is acting on just now is that path's
-    g._waiting.update({h.post: h for h in entries if h.later and h.post not in g._acting})
+    g._waiting.update({h.post: h for h in entries if h.later})  # one displaced before its step is still judged
     for held in entries:
         stays = await step(g, held, first) == foreignarrival.LATER or stays
     for out in foreignhandover.out_for(g.me):
@@ -178,7 +180,8 @@ async def write_asked(g: Any, held: Held, sent: Sent) -> bool:
         if await off_loop(foreignopenask.asked, held.key, sent):
             return True
     except foreignhold.Busy:
-        g.once_in(f" asked {held.post} {sent.slot}", RETRY_SEC, lambda: write_asked(g, held, sent))
+        g.once_in(f" asked {held.post} {sent.slot}", RETRY_SEC, lambda: write_asked(g, held, sent),
+                  closed=True)
         return True
     if closed := await close_open(g.client, replace(held, ask=sent.ask)):
         _tell_of_the_next(g, held.key, closed)
@@ -207,7 +210,8 @@ async def free_slot(g: Any, held: Held, slot: int, again: bool = False) -> None:
     try:
         await off_loop(foreignopenask.unreserve, held.key, slot)
     except foreignhold.Busy:
-        g.once_in(f" free {held.post} {slot}", RETRY_SEC, lambda: free_slot(g, held, slot, again=True))
+        g.once_in(f" free {held.post} {slot}", RETRY_SEC, lambda: free_slot(g, held, slot, again=True),
+                  closed=True)
         return
     if again:
         await g.ask_waiting()
@@ -218,7 +222,7 @@ async def write_later(g: Any, post: str, fn: Callable[..., Any], **fields: Any) 
     try:
         await off_loop(fn, post, **fields)
     except foreignhold.Busy:
-        g.once_in(" note " + post, RETRY_SEC, lambda: off_loop(fn, post, **fields))
+        g.once_in(" note " + post, RETRY_SEC, lambda: off_loop(fn, post, **fields), closed=True)
 
 
 @dataclass(frozen=True)
@@ -292,30 +296,70 @@ def _handed_on(a: Any) -> Held | None:
     return next((h for h in foreignhandover.out_for(a.me) if h.key == entry), None)
 
 
-def handed_on_here(a: Any) -> bool:
-    """An entry handed on and not collected (`out`): this very hand-on judges it as today; one whose post is in the
-    agent's queue already, or that another path hands on now, is not handed on twice; else this arrival (a replay)
-    hands it on, in flight until the end of its way (`Gate.done`), and the sweep leaves it alone meanwhile."""
+def handed_on_here(a: Any) -> str:
+    """An entry handed on and not collected (`out`): this very hand-on judges it as today ("" here); one whose post
+    is in the agent's queue already, or that another path hands on now, is not handed on twice (SKIP); else this
+    arrival (a replay) hands it on, in flight until the end of its way (`Gate.done`), and the sweep leaves it alone
+    meanwhile. An edit the agent does not have (`newer`) is judged by itself, after that hand-on (LATER)."""
     out = _handed_on(a)
-    if out is None:
-        return False
-    if a.gate.flying(out.key, a.event):
-        return False
-    if a.gate.flying(out.key) or foreignhandover.settled_here(out.key):
-        return True
-    a.gate.fly(out.key, a.event)
-    return False
+    if out is None or a.gate.flying(out.key, a.event):
+        return ""
+    flying = a.gate.flying(out.key)
+    if not (flying or foreignhandover.settled_here(out.key)):
+        a.gate.fly(out.key, a.event)
+        return ""
+    if not newer(a.gate, a.event):
+        return foreignarrival.SKIP
+    if flying:
+        return str(a.gate.behind_flight(a.event, a.channel_type))
+    return ""
 
 
-def claim(a: Any, waited: bool) -> bool:
-    """The post is this arrival's to act on: it takes it off the waiting ones (`Gate.wait` puts it back where it
-    is not judged yet). False where this process waited for it when the arrival began and another path took it.
-    Until the arrival is done no sweep counts it as waiting."""
-    pid = a.event.post.id
-    mine = a.gate._waiting.pop(pid, None) is not None or not waited
-    if mine:
-        a.gate._acting[pid] = a.event
-    return mine
+def anothers(a: Any) -> bool:
+    """The entry is handed on (`out`) by another path than this arrival, and the agent has not collected it."""
+    out = _handed_on(a)
+    return out is not None and not a.gate.flying(out.key, a.event)
+
+
+def newer(g: Any, event: Any) -> bool:
+    """An edit of a post this process handed on that is not the text it handed on: it may name the agent anew."""
+    return event is not None and event.edited and not g.was_queued(event, held=False)
+
+
+# --- one path at a time judges and writes a post ----------------------------------------------------------------
+
+@dataclass(frozen=True)
+class Turn:
+    """The one path that judges and writes a post now, `text` the digest of what it judges; `over` once it is at the
+    end of its way."""
+
+    event: Any
+    text: str
+    over: asyncio.Event = field(default_factory=asyncio.Event)
+
+
+async def turn(g: Any, event: Any) -> bool:
+    """The post is this arrival's alone from here to the end of its way (`give_back`), before it reads the store: a
+    path of the gate's own (judged again, or a hand-on) waits for the one that has it, however that one ends, then
+    judges by what that one left. False after RETRY_SEC, and at once for one from the inbox's reader, which holds up
+    no other event: judged again by its timer. Whoever has a turn waits for no other."""
+    pid = event.post.id
+    waits = event.rejudged or g.flying(foreignentry.key(g.me, pid), event)
+    end = time.monotonic() + (RETRY_SEC if waits else 0.0)
+    while (other := g._acting.get(pid)) is not None:
+        try:
+            await asyncio.wait_for(other.over.wait(), max(end - time.monotonic(), 0.0))
+        except TimeoutError:
+            return False
+    g._acting[pid] = Turn(event, foreignentry.digest(event.post))
+    return True
+
+
+def give_back(g: Any, event: Any) -> None:
+    mine = g._acting.get(event.post.id)
+    if mine is not None and mine.event is event:
+        del g._acting[event.post.id]
+        mine.over.set()
 
 
 def due(g: Any, held: Held) -> bool:
@@ -323,14 +367,18 @@ def due(g: Any, held: Held) -> bool:
     if held.releasable(time.time()):
         return True
     g._waiting.pop(held.post, None)
+    g.let_go(held.post, edits=True)
     return False
 
 
 async def recall(g: Any, pid: str, event: Any, channel_type: str | None) -> Held | None:
     """No open entry of `pid`, and none in the store: its waiting one may be displaced. With its event it is
-    judged from the timer; without one, the entry this process waits for stands in, unless it handed the post on."""
-    if pid in foreignhold.held_for(g.me) or foreignhandover.settled_here(foreignentry.key(g.me, pid)):
+    judged from the timer; without one, the entry this process waits for stands in, unless it handed the post on
+    (an edit since is judged all the same, `newer`)."""
+    settled = foreignhandover.settled_here(foreignentry.key(g.me, pid)) or pid in foreignhold.held_for(g.me)
+    if settled and not newer(g, event):
         g._waiting.pop(pid, None)
+        g.let_go(pid, edits=True)
         return None
     if event is None:
         waiting: Held | None = g._waiting.get(pid)
@@ -346,7 +394,7 @@ def _displaced(me: str, kept: Held) -> bool:
 
 
 async def taken_first(a: Any, kept: Held | None, v: Any, passes: bool) -> bool:
-    """A post not judged yet that passes now, whose entry another path took first (`foreignhandover.settle`); this
+    """A post not judged yet that passes now, whose entry another process took first (`foreignhandover.settle`); this
     arrival hands it on otherwise, in flight from before the mark (`Gate.fly`) to the end of its way. One whose
     entry was only displaced meanwhile is this arrival's too."""
     if kept is None or not passes:
@@ -357,7 +405,7 @@ async def taken_first(a: Any, kept: Held | None, v: Any, passes: bool) -> bool:
         took = await off_loop(foreignhandover.settle, kept.key, later=True)
     finally:
         if not took:
-            a.gate.done(a.event)  # not marked (another path's, displaced, or not written): not in flight
+            land(a.gate, a.event)  # not marked (another process's, displaced, or not written): not in flight
     return not (took or _displaced(a.me, kept))
 
 
@@ -374,11 +422,28 @@ def flying(g: Any, entry: str, event: Any = None) -> bool:
     return any(e is event for e in events) if event is not None else bool(events)
 
 
-def queued(g: Any, event: Any) -> None:
-    """The inbox puts `event` in the agent's queue: where it hands on an entry marked `out`, that entry counts
-    as handed on in this process from now (`foreignhandover.queued`), never before."""
-    entry = foreignentry.key(g.me, event.post.id)
-    if g.flying(entry, event) and not event.held_back:
+def queued(g: Any, event: Any) -> bool:
+    """The inbox puts `event` in the agent's queue: the post waits no more. Where it hands on an entry marked `out`,
+    that entry counts as handed on in this process from now (`foreignhandover.queued`), never before; one held back
+    is told to the agent from now (`Gate.told`). False: not handed on, the session ended meanwhile and its queue
+    reaches nobody; the next one judges the post, or this inbox opened again (`broken_off`)."""
+    pid = event.post.id
+    entry = foreignentry.key(g.me, pid)
+    if g.over and not event.held_back:  # "held back" hands nothing on, and is told where this inbox opens again
+        g.now().keep_sweeping()  # the next session judges the post
+        return not its_own(g, event)
+    flying, mine = g.flying(entry, event), g._acting.get(pid)
+    if (g._waiting.pop(pid, None) is not None or flying) and mine is not None and not g.superseded(event):
+        g.note_queued(pid, mine.text, event.held_back)
+    if not event.held_back:
+        _goes_on(g, event, entry if flying else "")
+    return True
+
+
+def _goes_on(g: Any, event: Any, entry: str) -> None:
+    """`event`, not held back, is queued: its pins go with it, and the `entry` it hands on counts as handed on."""
+    g.pins_queued(event)
+    if entry:
         event.owed = entry_owes(entry, event.post)
         foreignhandover.queued(entry)
 
@@ -390,13 +455,33 @@ def entry_owes(entry: str, post: Any) -> bool:
     return dm_seq(post.id) is None and not foreignhold.only_here(entry)
 
 
+def its_own(g: Any, event: Any) -> bool:
+    """The gate waits for the post, or `event` hands its entry on: either brings it back by itself."""
+    return event.post.id in g._waiting or g.flying(foreignentry.key(g.me, event.post.id), event)
+
+
+def broken_off(g: Any, event: Any, channel_type: str | None) -> None:
+    """An error or a cancel ended `event`'s way: a post that still waits, or that it was handing on, is looked at
+    again, from its timer and by the sweep, with nothing of the verdict it had; the people position waits for it."""
+    if its_own(g, event):
+        g._pin(event)
+        again = None if event.held_back else replace(event, request_ok=False, gated="", unaddressed=False)
+        g.look_again(again, channel_type, event.post.id)
+        keep_sweeping(g)
+
+
 def done(g: Any, event: Any) -> None:
-    """`event` went the inbox's way to its end, or was cancelled: no longer in flight."""
-    if g._acting.get(event.post.id) is event:
-        del g._acting[event.post.id]
+    """`event` went the inbox's way to its end, or was cancelled: no longer in flight, its turn over."""
+    give_back(g, event)
+    land(g, event)
+
+
+def land(g: Any, event: Any) -> None:
+    """`event` hands on no entry any more; its turn goes on."""
     entry = foreignentry.key(g.me, event.post.id)
     events = [e for e in g._handing.get(entry, []) if e is not event]
     if events:
         g._handing[entry] = events
     else:
         g._handing.pop(entry, None)
+        g.landed(event.post.id)

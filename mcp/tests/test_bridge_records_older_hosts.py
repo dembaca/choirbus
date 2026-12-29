@@ -326,7 +326,12 @@ PROVEN = {
         # ... and ends a range of what may be missing only as far as the lane was read again whole: the same
         # RT-6.65 step 4: `_backlog_item` counts an entry that cannot be read as read; the tags pass again
         # an entry that cannot be read is told from a verdict (`_backlog_item`), which this walk reaches: the tags pass again
-        "5312f9ecdce0e91cd8f2244924a3acaeabb60d4bec3038f6b4f43e453f384339",
+        # RT-6.65 step 4: a choice also replaces an answer that only the asks file names (`Backlog.heard`,
+        # `asks.heard_answer`), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # RT-6.42 steps 9a, 9b: what people send waits for the own attestation (`NatsBus.people_known`), which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again
+        # ... and an entry that cannot be read and waits so lets its person's yes lapse; the tags pass again
+        "5ae0f4fbca2ec51ff6dcab963b7b12ca210e509b833d8a436c18cc7890262172",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

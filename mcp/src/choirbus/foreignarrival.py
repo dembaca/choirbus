@@ -16,6 +16,8 @@ if TYPE_CHECKING:
 log = logging.getLogger("choirbus.foreigngate")  # the gate's logger: its lines keep their name
 current = foreignrecord.current  # the setting in force; the tests set their own
 PASS, DECIDED, LATER = "", "decided", "later"  # what `arrive` says
+TOLD = "told"  # held, its ask not answered, and the agent told already: like SKIP, but its position waits (RT-6.65)
+OLD = "old"  # the text before an edit that had its turn: the post is the edit's
 SKIP = "skip"  # a bridge's copy of a NATS post kept or held: never delivered (no second delivery, no text)
 ADDRESSED = ("mention", "dm")
 

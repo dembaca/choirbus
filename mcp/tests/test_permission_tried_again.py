@@ -12,6 +12,7 @@ from typing import Any
 
 import pytest
 from prompt_host import ANSWER, HOME, ID, OWNER, Host, deny, once, ref_of, signed
+from test_natsbus import attested
 
 from choirbus import lease, natsbus, promptrelay, trust
 
@@ -44,6 +45,7 @@ class Fails:
 async def _dm(host: Host, seq: int, text: str) -> None:
     """The owner's direct message on the agent's DM consumer, 5 s after the newest time the bus has seen."""
     host.fake.server_now += 5
+    attested(host.bus, host.fake.server_now)
     body = {"v": 1, "kind": "post", "text": text, "name": "ann", "mm": ANSWER, "files": 0}
     reply = f"$JS.ACK.BUS.{host.bus.name}_dm.1.{seq}.{seq}.{int(host.fake.server_now * 1e9)}.0"
     await asyncio.wait_for(host.bus._on_deliver(

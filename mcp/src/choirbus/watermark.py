@@ -40,6 +40,11 @@ people, `@dm`) of which posts may be missing (gap(), RT-6.35 step 3a), each for 
 joined of several from the youngest on. gap() leaves at most GAPS_MAX a lane; what the agent collects may split one until the
 rest is collected too (latepost.Owed). None of them counts as had (missing()). A line nobody can read may be one of these: it
 stays as ``@gap``, and nothing counts as had by the marks; so it is with a file that cannot be read.
+
+``@dmreply`` (reply_from(), #1770) names the stream sequence of the oldest person's direct
+message the session carried within 24 h of its newest one, with that newest one's time: the
+next server reads the DM lane again from there, so a reply can still answer them (RT-6.67
+step 11). An older version's server drops the line when it writes the marks.
 """
 
 from __future__ import annotations
@@ -67,13 +72,17 @@ DM_LANE = "@dm"
 BORN = "@born"
 # The first post that came over a home's NATS lane, `@first.<channel id>` (first, #1807).
 FIRST = "@first."
+# Where the next server process reads the DM lane again so a reply can still answer a person's DM (RT-6.67
+# step 11, #1770): the stream sequence of the oldest one this process carried within 24 h, with the newest's time
+# (reply_from). A sequence and a time, never a text, a name or a Mattermost id.
+REPLY_FROM = "@dmreply"
 BORN_SLACK_MS = 60_000  # this host's clock against a post's server's: just before the start counts as after
 # Where posts of a lane may be missing, `@gap.<lane>.<low>`; alone: a line that cannot be read (read).
 GAP = "@gap"
 GAPS_MAX = 32  # ranges per lane; beyond it the two nearest become one, and what lies between them counts as missing too
 GAP_KEEP_MS = 14 * 86_400_000  # the BUS stream's history
 ALL = ((0, sys.maxsize),)  # `missing` where it cannot be told
-_KEY = re.compile(r"@dm|@born|@gap|@first\.[a-z0-9]{1,64}|[a-z0-9]{1,64}(?::nats)?")
+_KEY = re.compile(r"@dmreply|@dm|@born|@gap|@first\.[a-z0-9]{1,64}|[a-z0-9]{1,64}(?::nats)?")
 _GAP_KEY = re.compile(r"@gap\.(@dm|(?:hu\.)?[a-z0-9_-]+)\.([0-9]{1,19})")
 _GAP_END = re.compile(r"n1:(@dm|(?:hu\.)?[a-z0-9_-]+):([0-9]{1,19})")
 # Where a lane started anew in this process, by the marks' file and the lane (restart).
@@ -348,6 +357,20 @@ def began(uid: str, channel_id: str, channel: str) -> int | None:
     """The stream sequence of the first NATS post of the home that came to the session (first()); None while it is
     not on disk or names another channel."""
     return _seq_at(read(uid).get(f"{FIRST}{channel_id}"), channel)
+
+
+def reply_from(uid: str, post_id: str, newest: int) -> None:
+    """The person's direct messages a reply may still answer begin at `post_id` (`n1:@dm:<seq>`), the newest of
+    them at `newest` (ms; RT-6.67 step 11, #1770). Written only when it changed, and never for an older newest: a
+    replay of old DMs that a process does not see to its end leaves the mark of what came later."""
+    if not (uid and NATS_DM.fullmatch(post_id or "") and newest > 0):
+        return
+    marks = read(uid)
+    if newest < marks.get(REPLY_FROM, Mark("", 0)).at:
+        return
+    if marks.get(REPLY_FROM) != (mark := Mark(post_id, newest)):
+        marks[REPLY_FROM] = mark
+        _write(uid, marks)
 
 
 def handed(uid: str, channel_id: str, channel: str) -> tuple[int, int] | None:

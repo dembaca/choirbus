@@ -233,16 +233,18 @@ def _full(s: _State, person: str) -> bool:
     return sum(1 for o in s.held.values() if not o.answer and not o.later and o.person() == person) >= PER_PERSON
 
 
-def hold(h: Held, now: float | None = None) -> bool:
+def hold(h: Held, now: float | None = None, *, handed_on: bool = False) -> bool:
     """Keep `h`, unless that post is held already (a post that waited to be judged, `later`, is replaced); True when
-    the store keeps it (an ask may go out). False also for a person with PER_PERSON unanswered entries: the post is
-    held all the same, with no entry and no ask."""
+    the store keeps it (an ask may go out). One handed on (`out`) is replaced only by its own hand-on, held again
+    (`handed_on`). False also for a person with PER_PERSON unanswered entries: the post is held all the same, with
+    no entry and no ask."""
     took: list[bool] = []
 
     def put(s: _State) -> None:
         kept = s.held.get(h.key)
-        if kept is not None and not kept.later and not kept.out:  # one handed on and held again: replaced
-            took.append(True)
+        if kept is not None and not kept.later and not (kept.out and handed_on):
+            if not kept.out:
+                took.append(True)
             return
         if _full(s, h.person()):
             if kept is not None and kept.later:

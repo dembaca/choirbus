@@ -19,7 +19,7 @@ import nats.errors
 import pytest
 from test_leave_rejoin_live import _channel_record
 from test_lost_posts import _people, _person
-from test_natsbus import Rig, _api, _consumer_specs, _reply, _unit_bus, rig, until  # noqa: F401 — the fixture
+from test_natsbus import Rig, _api, _consumer_specs, _reply, _unit_bus, attested, rig, until  # noqa: F401 — the fixture
 
 from choirbus import backlog, lease, natsbus, nats_port
 from choirbus.natsbus import DM_SINCE, HU_SINCE, UNHANDLED_KEY, Message, NatsBus, NatsSettings, encode
@@ -127,6 +127,7 @@ class Alice:
         self.bus = NatsBus(NatsSettings(servers=(rig.url,), home="home"), rig.logins["alice"], "alice",
                            lambda ev: self.got[ev.where].append(ev.message.text),
                            on_person=lambda ev: self.got[HU].append(ev.message.text), **{"heartbeat_sec": 0.2, **kw})
+        attested(self.bus)
         self.bus.answered_asks = lambda _ch: list(self.answered)
         self.bus.lapse_ask = self._lapse
 

@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from test_first_event_gap import CH, HU, LANES, Alice, Service, _at, _held, _logs_in, _record
-from test_natsbus import Rig, _reply, _unit_bus, rig, until  # noqa: F401 — the fixture
+from test_natsbus import Rig, _reply, _unit_bus, attested, rig, until  # noqa: F401 — the fixture
 from test_people_over_nats import _hu_reply
 
 from choirbus import backlog, natsbus
@@ -24,6 +24,7 @@ class Lane:
     def __init__(self, lane: str = CH, cursor: int = 5, **kw: Any) -> None:
         self.lane, self.got, self.marked, self.noted = lane, [], [], []  # type: ignore[var-annotated]
         self.bus, self.events = _unit_bus(gap_reconnect_sec=0, **kw)
+        attested(self.bus)
         self.bus._on_event = lambda ev: self.got.append(ev.message.text)
         self.bus._on_person = lambda ev: (self.got.append(ev.message.text or ev.message.emoji),
                                           self.marked.append((ev.replayed, ev.off)))[0]
