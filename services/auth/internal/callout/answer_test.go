@@ -580,11 +580,14 @@ func TestAFilterThatComesLaterBringsNoRemarkBehindTheCursor(t *testing.T) {
 				}
 				cursor = md.Sequence.Stream
 			}
-			if _, err = c.login("bob", host, Hello{Home: "home", Remarks: remarksField(true),
+			durable := bob.name + "_hu_home"
+			bob.nc.Close() // as a host does before a renewal's login
+			waitFor(t, "the old connection's end", func() bool { return !c.info("BUS", durable).PushBound })
+			if bob, err = c.login("bob", host, Hello{Home: "home", Remarks: remarksField(true),
 				Since: map[string]uint64{consumers.SinceHu + "home": cursor}}); err != nil {
 				t.Fatal(err)
 			}
-			got := take(sub, time.Second)
+			got := take(c.listen(bob, "deliver."+bob.name+".hu.home"), time.Second)
 			if arrived := len(got) == 1 && string(got[0].Data) == "remark"; arrived == later {
 				t.Fatalf("delivered %d", len(got))
 			}
