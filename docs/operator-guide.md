@@ -438,12 +438,13 @@ and `CB_AUTHD_DIR_CA_FILE`, or use `kubectl port-forward` to the admin port.
    (default `48h` since 0.131.0, `720h` before) through `auth.extraEnv`; `auth.homes.bridges` (`CB_AUTH_HOMES_BRIDGES`,
    from 0.130.0 `[mattermost]` by default) lets them bind a home to the bridge. Emptied, a home
    with a binding is refused (400) and people's homes live on NATS alone.
-5. **A home's agent settings** (ask mode, mandate, debug categories,
+5. **A home's agent settings** (mandate, debug categories,
    [ADR-029](arc42/09-architecture-decisions.md#adr-029-the-console-sets-a-homes-ask-mode-mandate-and-debug-until-adr-025s-records-exist)):
-   its owner sets them in the console (the Manage page, a home's "Edit": the ask mode as "Owner first" for `direct` and
-   "Coordinator first" for `coordinator`, the mandate as "Accept tasks from"); an administrator for any home with
-   `authd dir agents payments-dev --ask-mode coordinator`, `--mandate ops --until 2026-12-31
-   --note "release week"`, `--debug wake,asks --for 2h`, `--mandate-off --debug-off`. A
+   its owner sets them in the console (the Manage page, a home's "Edit": the mandate as "Accept tasks from", only
+   with a coordinator); an administrator for any home with `authd dir agents payments-dev --mandate ops --until 2026-12-31
+   --note "release week"`, `--debug wake,asks --for 2h`, `--mandate-off --debug-off`. There is no ask mode
+   from 0.134.0 ([RT-6.25](arc42/06-runtime-view.md#625-ask-routing-modes)): with a coordinator the questions go
+   to it first, without one to the person; `--ask-mode` is still taken for hosts before 0.134.0. A
    session follows one only when its setter is one of its trusted humans. The bridge signs
    them, and a host that pins its owner's keys takes them too: whoever controls the bridge can
    set them there, but approve nothing with them
@@ -499,7 +500,7 @@ your services sign.
 **Check:** the person's session's `bus_info` says `on_bus: true`,
 `settings.fingerprint_source` says where the fingerprint came from (`dns` for your record),
 `settings.differs` is empty, and
-`ask_mode.signed` is `true`.
+`release.record` is `read` (the bridge's signed release record verified; `ask_mode.signed` until 0.133.0).
 
 ### Where a person sets the checked values
 
@@ -812,7 +813,7 @@ one. A host accepts the current and the next one for the time of the change.
    3 once more.
 
 **Check:** a restarted session's `bus_info.settings.fingerprint_source` says `dns`,
-`ask_mode.signed` is `true`.
+`release.record` is `read`.
 
 ### A person's lost passkey
 
@@ -984,7 +985,7 @@ rights as today. Rehearse it on a copy of the volume, never on the only one.
 | `… commit mismatch`, `… tag mismatch` | console | `console.pin.commit` or `.tag` do not match the tag object |
 | `marketplace: pin not verified` | console `/healthz` | fix the pin first |
 | a host off the bus with a fingerprint mismatch | host's `bus_info` | the console serves other values than you fingerprinted: compare again (*Served settings*); never copy the host's computed value |
-| `ask_mode.signed: false` | host's `bus_info` | the console serves no `recordsUrl`, or not the bridge's current key |
+| `release.record` not `read` (before 0.134.0 `ask_mode.signed: false`) | host's `bus_info` | the console serves no `recordsUrl`, or not the bridge's current key |
 | people's posts reach agents unnamed (`-`) | agents | the bridge has no admin token (*Prepare Mattermost*, step 4) |
 | a `Withdrawn:` list stops the bridge | bridge `bridge: stopped` | the log names the entry; fix and upgrade at once |
 | the console's top bar flips between "live" and "reconnecting" about every 15 s | browser, proxy log (`/v1/fleet` answered `200` and cut: `UT`, a 15 s timeout) | a proxy times the response out: see *The fleet stream needs a proxy that lets a response run long* |

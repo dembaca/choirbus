@@ -250,7 +250,7 @@ impact classes with the classes of what an agent asks for.
 
 ## ADR-005: Ask routing modes
 
-**Status:** Accepted 2026-11-01; `direct` and `coordinator` built 0.67.0, the signed record (phase 2) 0.68.0, set in the console since 0.115.0 (ADR-029): RT-6.25; `delegated` obsolete with ADR-004; standing approvals not built (ADR-025).
+**Status:** Accepted 2026-11-01; `direct` and `coordinator` built 0.67.0, the signed record (phase 2) 0.68.0, set in the console since 0.115.0 (ADR-029): RT-6.25; `delegated` obsolete with ADR-004; standing approvals not built (ADR-025). Amended 2026-12-29 (#1867, below): no mode since 0.134.0, the home's organisation pattern decides.
 
 **Context:** The more agents run, the more asks reach the human, one at a
 time (RT-6.11), and progress stalls. Most asks are no approvals: which
@@ -333,6 +333,18 @@ into `host`, `effect` and `approach`.
 
 **Open questions:** How the human sees what the coordinator answered
 (proposal: a digest of its answers, each with the ask).
+
+**Amendment of 2026-12-29 (#1867, the owner's decision; built 0.134.0): no ask mode.** The organisation
+pattern (ADR-026) makes the choice point 2 made per home: a home with a coordinator has somebody to ask,
+one without (`ad-hoc`) has not. So with a coordinator every agent's question goes to it first, in every
+home and whatever was set before; without one every question goes to the person at once. Point 1 holds
+unchanged: approvals, `only_human` questions and the coordinator's own asks go to the person, a question
+the coordinator leaves unanswered for 15 minutes goes to the person, and a coordinator of another owner
+is not asked. The modes `direct` and `coordinator`, `CB_ASK_ROUTE`, the `ask-mode …` post and the signed
+mode record of phase 2 decide nothing on a host from 0.134.0; the console neither shows nor sets the mode.
+Hosts before 0.134.0 keep reading the record, which the login service and the bridge keep for them until
+a later release ([RT-6.25 steps 2 and 8](06-runtime-view.md#625-ask-routing-modes)). A home that had
+"Owner first" (`direct`) or nothing set now sends questions to its coordinator first.
 
 ---
 
@@ -5030,7 +5042,7 @@ once.
 
 ## ADR-025: The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets ask mode, mandate and debug through the login service (ADR-029). The last design of the goal *no-remote-control* (ADR-020, its consequences). Amended by ADR-038 (2026-12-18): the `choirbus-trust records off` below was never built, and from 0.130.0 there is no command at the host; a record ends in the console or by its term only; the end at the terminal is withdrawn. Amended 2026-12-23 (#1383, the end of this decision): a pinned host still takes the bridge's records. The amendment of 2026-12-23 at the end (#1379, which approvals need a signature, per home) is accepted and built: the host from 0.132.0, and the console's Manage page that signs it. The amendment of 2026-12-24 at the end (#1494, without a passkey, a person's own settings count unsigned) is accepted for 0.133.0 and not built.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets mandate and debug through the login service (ADR-029). Amended 2026-12-29 (#1867, ADR-005's amendment): there is no ask mode from 0.134.0, so no record of this decision sets one; what it says of the ask mode is history. The last design of the goal *no-remote-control* (ADR-020, its consequences). Amended by ADR-038 (2026-12-18): the `choirbus-trust records off` below was never built, and from 0.130.0 there is no command at the host; a record ends in the console or by its term only; the end at the terminal is withdrawn. Amended 2026-12-23 (#1383, the end of this decision): a pinned host still takes the bridge's records. The amendment of 2026-12-23 at the end (#1379, which approvals need a signature, per home) is accepted and built: the host from 0.132.0, and the console's Manage page that signs it. The amendment of 2026-12-24 at the end (#1494, without a passkey, a person's own settings count unsigned) is accepted for 0.133.0 and not built.
 
 **Built as / notes:**
 - It builds on the classes of ADR-021, the signed objects and checks of ADR-022, the homes and administrator's acts of ADR-023 and the pins of ADR-024.
@@ -7057,6 +7069,13 @@ picks the home under "Accept tasks from" from their own homes and those they bel
 name; a home the record already names stays selectable. It names the ask modes "Owner first" (`direct`) and
 "Coordinator first" (`coordinator`). The record, the `agents` act and what hosts read are unchanged
 ([RT-6.50 step 10](06-runtime-view.md#650-a-persons-own-homes)).
+
+**Amended 2026-12-29 (#1867, ADR-005's amendment; 0.134.0):** the ask mode is gone: hosts from 0.134.0 read
+it no more and the console neither shows nor sets it; the home's organisation pattern decides (ADR-026). The
+console sets the mandate and debug as before; "Accept tasks from" stands only with a coordinator, and a
+mandate counts for nothing on the hosts while the home has none (RT-6.62 step 6), kept for a switch back.
+What the login service and the bridge hold of the mode stays in 0.134.0 for older hosts and goes in a later
+release.
 
 ---
 

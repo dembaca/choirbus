@@ -86,7 +86,7 @@ addresses. The bridge's signed records go behind the same host name, on 443 unde
 (the owner's answer of 2026-12-06, bus ask n1:ai-agent-bus-dev:9709), so the one-host rule
 holds; the reverse proxy in front of 443 sends `GET /register/v1/…` to the bridge's main
 listener. The slash commands' `POST` routes and their listener are gone since 0.115.0
-(ADR-029): a home's owner sets the ask mode, mandate and debug in the console.
+(ADR-029): a home's owner sets the mandate and debug in the console (the ask mode until 0.133.0, RT-6.25).
 
 With `nats.exporter.enabled` (0.133.0, ADR-044) an exporter sidecar reads NATS's monitoring listener on `127.0.0.1:8222` too, which is then written whatever the probe's type, and serves `/metrics` on 7777 to the peers of `networkPolicy.nats.metricsFrom` only ([section 8.4](08-crosscutting-concepts.md#84-metrics-of-the-central-components)).
 Also off by default, the chart renders the scrape objects, the alert rules and Grafana dashboard
