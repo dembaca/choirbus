@@ -5678,8 +5678,8 @@ async def _ack_settled(event: Any) -> None:
 
 async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool = False) -> str:
     """Why the pusher wakes the agent with item now (channel.wake_reason), "" where it does not.
-    unsure: the answer where the bot or the thread cannot be read; the
-    re-check of held posts (`_crown_returned`) keeps them held then. look: asked for
+    unsure: the answer where the bot or the thread cannot be read (for the thread:
+    _wakes_in_doubt); the re-check of held posts (`_crown_returned`) keeps them held then. look: asked for
     /v1/wake, which hands nothing over (joined.mark)."""
     in_doubt = channel.ADDRESSED if unsure else ""
     _settle_ack(item)
@@ -5698,7 +5698,7 @@ async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool 
         return channel.ADDRESSED  # RT-6.6 step 15: a new agent without a task wakes the holder; marked before any early return
     mine = await _in_my_thread(item, uid)
     if mine is None:
-        if unsure and not _open_followed(event):
+        if unsure and _wakes_in_doubt(item, event):
             return in_doubt
         mine = bool(root) and asks.is_open(uid, root)  # RT-6.62 step 7: the thread of its own open ask stays its own
     crown = bool(wake)
@@ -5723,6 +5723,12 @@ def _open_followed(event: Any) -> bool:
     """RT-6.62 step 7: while `ad-hoc` counts, a post followed as an open call is the open call's to wake: a thread
     that cannot be read is no agent's own then, or every agent would wake for it."""
     return event is not None and opencall.followed(event.post.id) and lease._no_crown_now()
+
+
+def _wakes_in_doubt(item: Mapping[str, Any], event: Any) -> bool:
+    """Whether a post whose thread cannot be read wakes for that doubt: not an open call (_open_followed), nor one
+    that waits for the digest anyway (channel.quiet_in_doubt, #1858)."""
+    return not (_open_followed(event) or (slim.root_of(item) and channel.quiet_in_doubt(item)))
 
 
 def _as_judged(item: dict[str, Any], wake: str) -> Mapping[str, Any]:
