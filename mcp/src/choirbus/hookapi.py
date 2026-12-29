@@ -1985,8 +1985,8 @@ async def context_reset(client: ChatPort, query: Mapping[str, str], body: Mappin
     from . import background, server  # server: loaded by now, imported here against a cycle
 
     none = {"action": "none"}
-    if not server.is_claude_code() or lease.has_left():
-        return 200, none
+    if not server.is_claude_code() or lease.has_left() or lease.home_away():
+        return 200, none  # away: no IDLE can be posted, so the one request per context is not used up
     uid = await _uid(client)
     if not ownpost.read(uid).get("HELLO"):
         return 200, none

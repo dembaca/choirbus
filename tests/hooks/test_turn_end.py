@@ -1389,3 +1389,21 @@ def test_a_long_session_is_asked_for_its_handoff_also_on_a_turn_the_bus_started(
     assert run("cli/choirbus-post.sh", "--kind", "IDLE", "IDLE · done: x").code == 0
     assert run(STOP, stdin=quiet, CB_LISTEN_SEC="0").passed
     assert len(posted) == 1
+
+
+def test_the_handoff_request_is_the_turns_sign_off_and_marks_the_answer_due(mm, run, monkeypatch):
+    """RT-6.68 step 2 with RT-6.2 step 2: an unanswered post and the handoff request share one block; the post
+    is marked reminded, and no sign-off is asked on top in the same turn, also where its interval is over."""
+    monkeypatch.setattr(server, "_client_kind", "claude-code")
+    quiet = json.dumps({"background_tasks": []})
+    assert run("cli/choirbus-post.sh", "HELLO working on x").code == 0
+    assert run("hooks/after-compact.sh").code == 0
+    assert run("hooks/after-compact.sh").code == 0
+    mm.own_post("HELLO working on x")
+    unanswered(run)
+    r = run(STOP, stdin=quiet, CB_LISTEN_SEC="0")
+    assert r.blocked and r.reason.index(f"post {ASKED} by dembaca") < r.reason.index("Then: ")
+    assert "run long" in r.reason
+    assert " 1\n" in (run.state_dir / f"unanswered-{ME}.env").read_text()
+    monkeypatch.setenv("CB_IDLE_ASK_SEC", "0")
+    assert run(STOP, stdin=quiet, CB_LISTEN_SEC="0", CB_IDLE_ASK_SEC="0").passed

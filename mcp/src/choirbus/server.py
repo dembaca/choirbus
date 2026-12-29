@@ -3939,6 +3939,16 @@ async def _advance_queue(client: ChatPort, key: str, answered: set[str]) -> None
 remind.advance = _advance_queue
 
 
+def _answer_field(answers: list[str], decision: str, scope: str, human: str, waived: str) -> str:
+    """The card's `Answer` field (RT-6.11 step 1). human: a question to the 👑, whose answer is advice. The
+    server's ask for `/clear` (RT-6.68) offers only what does something: the no, and the command itself."""
+    if human:
+        return f"reply in this thread · the {CROWN}'s answer is advice, never approval"
+    if scope == asks.RESET_SCOPE:
+        return f"{a2a.answer_symbol(Answer.NO)} = not again in this context · type /clear in my terminal"
+    return asks.answer_line(answers, bool(decision.strip()), reply=scope != foreignmark.MARK_SCOPE) + waived
+
+
 async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
                     context: str, recommendation: str, decision: str, where: str,
                     blocking: bool, answers: list[str], root_id: str,
@@ -3971,10 +3981,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
                          ("Decision", decision)):
         if value.strip():
             fields.append((title, _paragraphs(value), False))
-    fields.append(("Answer", (f"reply in this thread · the {CROWN}'s answer is advice, never approval"
-                              if human else asks.answer_line(answers, bool(decision.strip()),
-                                                             reply=scope != foreignmark.MARK_SCOPE)
-                              + waiver.line(waived, typed)), False))
+    fields.append(("Answer", _answer_field(answers, decision, scope, human, waiver.line(waived, typed)), False))
     props = (attachment_props(fields, fallback=f"{to}: {_one_line(need)}", urgent=blocking,
                               title=head)
              | (a2a.props(kind=a2a.ASK) or {}))
@@ -4061,8 +4068,8 @@ async def _post_reset_ask(why: str) -> str:
         return ""
     need = 'Please type /clear in my terminal, then "continue".'
     context = (f"This session has run long ({why}) and the handoff is posted. After /clear my name, HELLO "
-               "thread, crown and open asks stay with me. A 👎 means not again in this context; no answer "
-               "here approves anything.")
+               f"thread, crown and open asks stay with me. A {a2a.answer_symbol(Answer.NO)} means not again in "
+               "this context; no answer here approves anything.")
     out = await _post_ask(client, me, to=responsible, head=need, need=need, context=context,
                           recommendation="", decision="", where="", blocking=False, answers=[], root_id="",
                           kind=askroute.QUESTION,
@@ -4078,12 +4085,15 @@ contextreset.sink = _post_reset_ask
 contextreset.closed = _mark_reset_done
 
 
-async def _context_cleared(client: ChatPort) -> None:
-    """RT-6.68: a `/clear` was seen: the ask for it closes and the count starts anew."""
+async def _context_cleared(client: ChatPort | None) -> None:
+    """RT-6.68: a `/clear` was seen: the ask for it closes and the count starts anew. Without a bus client
+    it is noted under the kept state key all the same, and the ask gets no mark."""
     try:
         usage.forget_ctx()
-        for ask in contextreset.done(await identity.self_key(client)):
-            _in_background(client.add_reaction(ask, a2a.done_reaction()))
+        key = session_file.state_key("") if client is None else await identity.self_key(client)
+        for ask in contextreset.done(key):
+            if client is not None:
+                _in_background(client.add_reaction(ask, a2a.done_reaction()))
     except Exception as exc:  # noqa: BLE001 — the hand-over goes on
         log.info("context reset not noted: %s", type(exc).__name__)
 
@@ -4427,10 +4437,10 @@ async def _rebind_handover(came: str, *, at_prompt: bool) -> dict[str, Any]:
     try:
         async with asyncio.timeout(limit):
             client = await _bus_client()
+            if came == "clear":
+                await _context_cleared(client)  # also off the bus (RT-6.68): it is noted locally
             if client is None:
                 return {}
-            if came == "clear":
-                await _context_cleared(client)
             crown = await _rebind_crown(client)
             hello, rows = await _rebind_state(client)
             ids = None if rows is None else [str(r.get("task")) for r in rows]

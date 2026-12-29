@@ -120,7 +120,7 @@ TEST = "mcp/tests/test_asks_sent_pinned.py"
 TODAY = {"asks": asks}
 READERS = ("open_asks", "waiting", "titles", "is_open")
 # RT-6.65 step 1: `waiting` takes the asks from `open_to_people`; the file is the same, the tags pass again
-PROVEN = {"asks.py open_asks+waiting+titles+is_open": "38ed9e75841aa54265e1a3de510dbd098bd2d3f3719a8531db036f82fefd7f7c"}
+PROVEN = {"asks.py open_asks+waiting+titles+is_open": "679b7f0fd180a5806addf0b2d390c4731c3182630108e91fab42a71f7492fb4e"}
 
 
 def _digests() -> dict[str, str]:

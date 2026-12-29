@@ -91,7 +91,7 @@ def _open_resets(uid: str) -> list[str]:
 def compacted(uid: str) -> None:
     """One compaction more since the last `/clear`."""
     state = _read(uid)
-    _write(uid, state | {"compactions": int(state.get("compactions", 0)) + 1})
+    _write(uid, state | {"compactions": int(state.get("compactions") or 0) + 1})
 
 
 def posted(uid: str, post_id: str, message: str, at_ms: int) -> None:
@@ -101,7 +101,7 @@ def posted(uid: str, post_id: str, message: str, at_ms: int) -> None:
         return
     state = _read(uid)
     state["handoff"] = {"id": post_id, "at": at_ms, "message": message[:HANDOFF_CHARS]}
-    if state.get("prepared") and not state.get("asked"):
+    if state.get("prepared"):
         state["ready"] = True
     _write(uid, state)
 
@@ -117,9 +117,9 @@ def due(uid: str, ctx: float | None, quiet: bool, now: float | None = None) -> s
     state = _read(uid)
     if not uid or not quiet or state.get("prepared"):
         return ""
-    if (time.time() if now is None else now) - float(state.get("last", 0)) < REQUEST_EVERY_SEC:
+    if (time.time() if now is None else now) - float(state.get("last") or 0) < REQUEST_EVERY_SEC:
         return ""
-    if (count := int(state.get("compactions", 0))) >= COMPACTIONS_DUE:
+    if (count := int(state.get("compactions") or 0)) >= COMPACTIONS_DUE:
         return f"{count} compactions since the last /clear"
     return f"context at {round(ctx)} %" if ctx is not None and ctx >= CTX_DUE else ""
 

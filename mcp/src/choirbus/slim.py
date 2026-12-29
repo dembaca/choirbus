@@ -280,6 +280,7 @@ async def _facts(client: ChatPort, posts: Sequence[Post], users: dict[str, str],
             out[p.id] = _reactions(p, users, trusted, unapproved)
         if p.user_id in trusted and ("post", p.id) in unapproved:
             out.setdefault(p.id, {})["not_approver"] = True
+    await _mark_reset_replies(client, posts, out)
     asks_only = [p for p in posts if p.kind == a2a.ASK]
     if not asks_only:
         return out
@@ -303,6 +304,17 @@ async def _facts(client: ChatPort, posts: Sequence[Post], users: dict[str, str],
             facts["answers"] = answers
         await _judged_answer(p, answers, trusted, unapproved, facts, judge)
     return {pid: facts for pid, facts in out.items() if facts}
+
+
+async def _mark_reset_replies(client: ChatPort, posts: Sequence[Post], out: dict[str, Any]) -> None:
+    """RT-6.68: no answer to the server's ask approves anything, so a reply under it is `not_approver`
+    here as in wait_for_events and on the card."""
+    if not (replies := [p for p in posts if p.root_id]):
+        return
+    uid = await _own_id(client)
+    for p in replies:
+        if uid and p.user_id != uid and asks.is_reset(uid, p.root_id):
+            out.setdefault(p.id, {})["not_approver"] = True
 
 
 async def _judged_answer(p: Post, answers: list[str], trusted: Mapping[str, str],

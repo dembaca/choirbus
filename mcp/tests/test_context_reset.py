@@ -12,9 +12,10 @@ from typing import Any
 import pytest
 from test_ask_queue import BOT, HUMAN, WORK, _ask, bus  # noqa: F401
 
-from choirbus import (a2a, asks, background, compose, contextreset, foreigngate, gate, homeaccess, hookapi, lease, nats_port,
-                      ownpost, server, session_file, slim, tasks, usage, websocket_inbox)
+from choirbus import (a2a, asks, background, compose, contextreset, denials, foreigngate, gate, homeaccess, hookapi, lease,
+                      nats_port, ownpost, server, session_file, slim, tasks, usage, websocket_inbox)
 from choirbus.mmjson import post_of
+from choirbus.symbols import Answer
 from choirbus.websocket_inbox import ClassifiedEvent
 
 STRANGER = "s" * 26
@@ -321,6 +322,60 @@ async def test_the_card_of_the_answer_says_it_approves_nothing(bus):
     assert facts["answer_not_approver"] is True
 
 
+# --- no answer to the server's ask approves anything ---------------------------------------
+
+async def test_no_answer_approves_anything_after_fifty_newer_asks(bus):
+    """RT-6.68 with RT-6.11: the server's ask stays open and keeps its mark however many newer asks there are."""
+    ask = await _reset_ask()
+    for i in range(51):
+        asks.add(BOT, f"n1:proj:{i}", "dembaca", f"n1:proj:{i}", title="t", card={"context": "c"})
+        asks.resolve(BOT, f"n1:proj:{i}")
+    assert asks.open_asks(BOT) == [ask] and asks.is_reset(BOT, ask)
+    assert await _gate(bus).for_model(ask, HUMAN, "+1") is False
+    (item,) = await server._event_items([_event("watched_channel", ask, "yes, go")])
+    assert item["not_approver"] is True
+
+
+async def test_no_answer_approves_anything_read_by_get_thread(bus):
+    """RT-6.68 step 4: a reply under the server's ask is not_approver there too, as the event and the card say;
+    a reply under an ask of the agent's own is not, and the agent's own reply is not marked."""
+    first = await _ask(need="Merge #61?")
+    ask = await _reset_ask()
+    under = _event("watched_channel", ask, "yes, go").post
+    own = post_of({"id": "o" * 26, "user_id": BOT, "channel_id": WORK, "message": "seen", "root_id": ask,
+                   "create_at": 2})
+    other = post_of({"id": "q" * 26, "user_id": HUMAN, "channel_id": WORK, "message": "yes",
+                     "root_id": first["ask"], "create_at": 3})
+    got, mine, theirs = await slim.posts(bus, [under, own, other])
+    assert got["not_approver"] is True
+    assert "not_approver" not in mine and "not_approver" not in theirs
+
+
+async def test_the_card_offers_only_what_does_something(bus):
+    """RT-6.68 step 3: no "yes" and no "reply in this thread" on the server's ask."""
+    await _reset_ask()
+    fields = {f["title"]: f["value"] for f in bus.posted[-1]["props"]["attachments"][0]["fields"]}
+    assert fields["Answer"] == f"{a2a.answer_symbol(Answer.NO)} = not again in this context · type /clear in my terminal"
+    assert a2a.ask_answers(fields["Answer"]) == []
+
+
+async def test_the_servers_ask_is_no_ask_after_a_refusal(bus):
+    """RT-6.68 step 3 with #1100: after an auto-mode denial the hint on ask_human stands."""
+    ms = int((time.time() - 30) * 1000)
+    await _reset_ask()
+    assert not denials.asked_since(BOT, ms)
+    await _ask(need="Merge #61?")
+    assert denials.asked_since(BOT, ms)
+
+
+async def test_a_state_with_nulls_still_counts():
+    """RT-6.68 step 1: a `null` in the state file takes nothing down, the compaction hand-over least."""
+    session_file.write_private(contextreset.path(BOT), '{"compactions": null, "last": null}')
+    assert contextreset.due(BOT, None, True) == ""
+    _compact()
+    assert "2 compactions" in contextreset.due(BOT, None, True)
+
+
 # --- the /clear ---------------------------------------------------------------------------
 
 async def test_the_clear_closes_the_ask_and_brings_asks_and_handoff_back(bus, monkeypatch):
@@ -351,6 +406,26 @@ async def test_the_clear_closes_the_ask_and_brings_asks_and_handoff_back(bus, mo
     assert ask not in text
     crowned = await server._after_clear(bus, "crown note")
     assert first["ask"] not in crowned and "Archive #60?" in crowned  # the crown's note lists the open ones
+
+
+async def test_a_clear_off_the_bus_is_noted(bus, monkeypatch):
+    """RT-6.68 step 5: without a bus client the ask closes and the count starts anew, under the kept key."""
+    monkeypatch.setattr(session_file, "_nats_name", (BOT, "proj"))
+    ask = await _reset_ask()
+
+    async def none():
+        return None
+
+    monkeypatch.setattr(server, "_bus_client", none)
+    assert await server._rebind_handover("clear", at_prompt=False) == {}
+    assert not asks.is_open(BOT, ask) and contextreset._read(BOT).keys() <= {"last", "handoff"}
+
+
+def test_a_session_that_ends_takes_its_context_state_along():
+    """RT-6.68: context-<key>.json goes with the session's other records."""
+    _compact()
+    ownpost.remove(BOT)
+    assert not contextreset.path(BOT).exists()
 
 
 # --- the route ----------------------------------------------------------------------------
@@ -385,7 +460,12 @@ async def test_only_claude_codes_compactions_count_and_only_it_is_asked(bus, mon
         assert await action(server.CLAUDE_CODE) == "none"  # it left
     finally:
         lease.set_left(False)
+    monkeypatch.setattr(lease, "home_away", lambda: "not granted")
+    assert await action(server.CLAUDE_CODE) == "none"  # away: no IDLE can be posted, and it is not used up
+    monkeypatch.setattr(lease, "home_away", lambda: "")
+    assert not ownpost.read(BOT).get("IDLE_ASKED")
     assert await action(server.CLAUDE_CODE) == "prepare"
+    assert ownpost.read(BOT).get("IDLE_ASKED")  # the handoff is the IDLE: no second request
     background.clear()
 
 
