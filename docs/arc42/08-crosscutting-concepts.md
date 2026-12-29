@@ -268,6 +268,13 @@ login's error. The bridge's two buckets have their own configuration
 | `KV_BUS_BRIDGE`, `KV_BUS_BRIDGE_SEEN` | buckets | the bridge's state (with `pdm.w.<agent>`, a bot's DM watermark and the marks of its resting DMs, `pdm.s`, the DM reader's first start, `pdm.n.<agent>.<account>`, the last notice to a person, `pdm.l.<agent>.<anchor hash>`, the person's last DM carried to the agent, which a reply needs within 24 h, `pdm.c.<post>`, a carried DM with files, 14 days, and `pdm.ci`, their index for the sweep) and the people's events it carried (with `pdm.<post>`, a DM judged: `c <agent> <channel>` carried, `n` only answered) | the bridge (the login service makes them when missing) | the bridge | | [RT-6.42](06-runtime-view.md#642-peoples-posts-onto-nats), [RT-6.67](06-runtime-view.md#667-a-persons-dm-to-an-agent) |
 | `$SYS.REQ.USER.AUTH` | none | the auth callout's requests | the NATS server | the login service's callout user (account `AUTH`), which answers each once | | [RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) |
 
+**Proposed, not built (#807):** a home's pattern record, kind `pattern`, signed by the home's owner, on the follow
+record's subject `<trust>.<home>.<anchor>` in `TRUST`. Built ahead of it (read from 0.133.0, #1573; only tests send it):
+a withdrawn crown claim, the JSON text `"withdrawn"`, on `<presence>.crown.<home>.<agent>`. Neither needs a new subject,
+stream, right or limit: [the pattern record
+(ADR-026)](09-architecture-decisions.md#adr-026-organisation-patterns-per-home-and-what-a-pattern-may-not-change),
+[RT-6.62](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record).
+
 ### Rights matrix
 
 Rows as in the directory. **pub**: may publish; **sub**: may subscribe; **reads**:
