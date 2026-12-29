@@ -783,3 +783,31 @@ def _uid(name: str) -> Any:
         return name
 
     return user_id
+
+
+async def test_the_push_holds_a_call_passed_on_while_the_turn_runs_and_a_gone_name_wakes_all_the_same(
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 step 7 in server._push_reason, the path of every channel session: a call naming only a gone agent
+    wakes the agent it chose (`_as_judged`: the gone name does not make it the named agent's); once the pass-on
+    brought it during a turn, the push holds it to the turn's end (`_open_wake`, opencall.held)."""
+    from choirbus.websocket_inbox import ClassifiedEvent
+
+    monkeypatch.setattr(server, "_get_client", lambda: three.port)
+    home_id = next(iter(await lease.routes(three.port)))
+    text = f"@{NAME_GONE} please fix the build"
+    post = call(channel_id=home_id, message=text)
+    _as(three, NAME_A)
+    opencall.reset()
+    opencall.note(post)
+    monkeypatch.setattr(lease, "_user_id", _uid(NAME_A))
+
+    def item() -> Any:
+        got = server._PushItem({"kind": "watched_channel", "from_trusted_human": True, channel.CHANNEL_ID: home_id,
+                                "post": {"id": post.id, "root_id": "", "message": text}})
+        got.event = ClassifiedEvent(kind="watched_channel", post=post)
+        return got
+
+    assert await server._push_reason(item(), unsure=False) == channel.CROWN
+    opencall._calls[post.id].passed = True
+    monkeypatch.setattr(life, "in_turn", lambda: True)
+    assert await server._push_reason(item(), unsure=False) == ""
