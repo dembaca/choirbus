@@ -333,7 +333,7 @@ def _after(p: Post, call: Post) -> bool:
 def _taken(call: Call, me: str, signs: tuple[set[str], set[str]]) -> bool:
     """Whether the call is no longer this agent's to wait for or to take: any other counted agent's 👀 or post,
     from whatever place in the order, since a 👀 for a call passed on comes only at its real hand-over to the model
-    (`unhanded`); once its turn came that ends the turn for good (`ended`). Hand-overs that cross all keep it: a short
+    (`unhanded`); once its turn came that ends the turn for good (`ended`), whatever a later read finds. Hand-overs that cross all keep it: a short
     window, but where every busy agent's turn ends before any new one begins, each answers. Its own post ends the
     looks."""
     eyes, posters = signs
@@ -342,7 +342,7 @@ def _taken(call: Call, me: str, signs: tuple[set[str], set[str]]) -> bool:
     taken = bool(posters or eyes - {me})
     if call.due and taken:  # once taken, it stays taken: an older read that ends later, or a failed one, finds nothing
         call.ended = True
-    return taken
+    return taken or call.ended
 
 
 UNKNOWN = "unknown"  # `ask_of` where the thread's root cannot be read

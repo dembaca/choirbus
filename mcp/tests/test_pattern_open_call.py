@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from test_crown_nats import HOME, NAME_A, NAME_B, NAME_ME, World, claimant
 from test_pattern_crown import T0, ad_hoc, alices_host, coordinator, w  # noqa: F401 — the fixtures
-from test_pattern import rec
+from test_pattern import OWN_ATT, rec
 from unsigned_world import ALICE, BOB, signed
 
 from choirbus import a2a, channel, departed, hookapi, lease, life, natsbus, opencall, pattern, receipt, server, tasks
@@ -758,6 +758,47 @@ async def test_a_switch_to_ad_hoc_from_the_carrier_rejudges_the_held_posts_and_t
     assert lease._input_event().is_set() and sent == [1]
     await asyncio.gather(*list(server._background))
     assert rejudged == [1] and lease.plain_wake(NAME_A, post.user_id, post) == lease.WAKE_OPEN
+
+
+async def test_the_own_login_record_after_the_carriers_end_rejudges_the_held_posts_once(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """RT-6.62 steps 5a and 7 at the start: the trust carrier is read to its end with the `ad-hoc` record, while
+    the session's own login record has not come yet (in doubt `coordinator`); a post is held. The own record comes
+    on the presence feed, which tells the pattern nothing: the next tick does (lease._adhoc_tick), so the held
+    post is judged as an open call, once; a second tick changes nothing."""
+    from choirbus.websocket_inbox import ClassifiedEvent
+
+    _agents(w, {NAME_A: 100, NAME_ME: 200, NAME_B: 300})
+    _as(w, NAME_A)
+    own: list[Any] = [None]
+    pattern.bind(lambda: own[0])
+    monkeypatch.setattr(lease, "_on_pattern", [server._pattern_turned])
+    post = call()
+    item = server._PushItem({"post": {"id": post.id}})
+    item.event = ClassifiedEvent(kind="watched_channel", post=post)
+    monkeypatch.setattr(server, "_pusher", SimpleNamespace(held=[item]))
+    monkeypatch.setattr(server, "_inbox", SimpleNamespace(watched_channel_ids={"work"}))
+    monkeypatch.setattr(server, "_get_client", lambda: Chat(posts=(post,)))
+    rejudged: list[int] = []
+
+    async def crown_returned() -> None:
+        rejudged.append(1)
+
+    monkeypatch.setattr(server, "_crown_returned", crown_returned)
+    lease.pattern_changed()  # the start: no own record yet
+    assert pattern.offer(signed(rec("ad-hoc", 0)), T0, sender=ALICE)
+    pattern.carrier_moved()  # the carrier's last message: still `coordinator` without the own record
+    assert not pattern.no_crown(T0)
+    await w.tick()
+    await asyncio.gather(*list(server._background))
+    assert rejudged == []
+    own[0] = OWN_ATT  # the own login record arrives (natsbus: no word to the pattern)
+    await w.tick()
+    await asyncio.gather(*list(server._background))
+    assert rejudged == [1] and lease.plain_wake(NAME_A, post.user_id, post) == lease.WAKE_OPEN
+    await w.tick()
+    await asyncio.gather(*list(server._background))
+    assert rejudged == [1]
 
 
 def test_wait_for_events_names_the_open_call_mark() -> None:

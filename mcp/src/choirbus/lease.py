@@ -2315,10 +2315,12 @@ def _handing_over(view: CrownView) -> bool:
 async def _adhoc_tick(client: ChatPort, source: NatsSource, uid: str, name: str, view: CrownView, now: int) -> bool:
     """RT-6.62 step 6 at the tick: while `ad-hoc` counts, a holder posts its stall digest once as a `HANDOVER`
     to nobody, its mirror ends before the withdrawal (#1806), and this agent's claim is withdrawn once, again
-    only for a claim seen since; nothing is claimed. False otherwise (step 11: the tick claims again)."""
+    only for a claim seen since; nothing is claimed. False otherwise (step 11: the tick claims again). A change of the
+    pattern not told yet (pattern_changed) is told first."""
     global _adhoc_withdrawn, _adhoc_handed, _pattern_seen, _pattern_waited
     from . import pattern
 
+    pattern_changed()  # a change no carrier delivery told (the own login record after the carrier's end): told now
     _pattern_seen = _pattern_now()  # what this tick acts on (_pattern_moved)
     _pattern_waited = pattern.waits()  # _wait_ended
     if _pattern_waited:

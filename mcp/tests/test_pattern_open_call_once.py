@@ -1,6 +1,9 @@
 """The open call's one-time answers and its end (RT-6.62 step 7, ADR-026 point 5): an answer claimed but not posted
-(the look cancelled, the host gone between claim and post) is posted by a later look, two answers rather than none;
-a call once taken stays taken, whatever read comes last; two judgings of one post keep the first.
+(the look cancelled, the host gone between claim and post) frees its claim, two answers rather than none. "No agent
+took it" comes with the next look (`_follow`); the untrusted author's and the "no coordinator" answer have no looks
+of their own: they come when the post is judged again (read back, a held post when `ad-hoc` begins), which these
+tests call by hand. A call once taken stays taken, whatever read comes last, and is never told nobody took it; two
+judgings of one post keep the first.
 
 On the worlds of test_pattern_open_call.py (agent-a oldest, this agent, agent-b; all the owner's).
 """
@@ -163,3 +166,25 @@ async def test_two_judgings_of_one_post_keep_the_first(three: World) -> None:  #
     await asyncio.wait_for(live, LIMIT_SEC)
     [t.cancel() for t in opencall._tasks.values()]
     assert not opencall._calls[reply.id].unchecked and opencall.wakes(reply)
+
+
+async def test_a_taken_call_is_never_told_nobody_took_it_when_later_reads_fail(three: World) -> None:  # noqa: F811
+    """RT-6.62 step 7: the hand-over's read finds agent-b's 👀 (the call taken); every later read fails. The looks
+    find it taken, end there, and the watch never says that no agent took it."""
+    post = call()
+
+    class Flaky(Chat):
+        fail = False
+
+        async def reactions(self, post_id: str) -> list[Reaction]:
+            if self.fail:
+                raise RuntimeError("the bus away")
+            return [Reaction(NAME_B, post.id, a2a.receipt_reaction(Mark.SEEN))]
+
+    _as(three, NAME_A)
+    chat = Flaky(posts=(post,))
+    opencall.note(post, 0.0)
+    assert not await asyncio.wait_for(opencall.still_open(chat, post.id), LIMIT_SEC)
+    chat.fail = True
+    got = [await asyncio.wait_for(opencall.step(chat, post, t), LIMIT_SEC) for t in (40.0, 100.0, 130.0)]
+    assert got == [opencall.TAKEN] * 3 and chat.sent == []
