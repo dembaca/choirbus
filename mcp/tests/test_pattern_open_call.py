@@ -1008,3 +1008,29 @@ def test_another_owners_card_saying_ad_hoc_does_not_empty_the_watch(three: World
     _agents(three, {NAME_F: 50}, owners={NAME_F: BOB})
     monkeypatch.setattr(opencall, "speaks_adhoc", lambda card, att, home: card.since == 50)
     assert opencall.watch() == NAME_A
+
+
+def test_a_bridge_copy_or_a_system_post_is_no_call(three: World) -> None:
+    """RT-6.62 step 7: a bridge's copy of a post (its original is the call) and a system post wake nobody as a call;
+    the owner's own plain post does."""
+    assert opencall.is_call(call())
+    copy = Post(**{**vars(call()), "id": "mmcopy0000000000000000000b",
+                   "props": {f"{a2a.user_prefix()}nats_id": f"n1:{HOME}:10"}})
+    system = call(props={a2a.system_key(): True})
+    assert not opencall.is_call(copy) and not opencall.is_call(system)
+
+
+def test_the_authors_own_ack_counts_nothing(three: World) -> None:
+    """RT-6.62 step 8: an agent's `TASK` taken by its own author's `ACK` is not taken: only another counted agent's."""
+    assert opencall.counted(NAME_B, OWNER_POST)
+    assert not opencall.counted(NAME_B, NAME_B)
+
+
+async def test_the_watchs_answer_is_not_repeated(three: World) -> None:
+    """RT-6.62 step 7: the watch says once that no agent took the call, however many looks follow."""
+    post = call()
+    chat = Chat(posts=(post,))
+    _as(three, NAME_A)
+    assert await opencall.none_left(chat, post, True)
+    assert not await opencall.none_left(chat, post, True)
+    assert len(chat.sent) == 1
