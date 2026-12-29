@@ -241,3 +241,22 @@ async def test_the_gate_for_foreign_requests_judges_a_mandated_task_later_until_
     assert await foreignjudge.tasks_of(c, [mine]) == {mine.id: foreignarrival.LATER}
     monkeypatch.setattr(pattern, "waits", lambda now=None: False)
     assert await foreignjudge.tasks_of(c, [mine]) == {mine.id: "a task by the home's mandate"}
+
+
+async def test_the_gate_for_foreign_requests_judges_a_mandated_task_while_the_pattern_is_read(monkeypatch):
+    """RT-6.62 step 6, RT-6.63 step 2: a mandate counts only once the home's pattern is read; a post the
+    gate for foreign requests judges while it is being read is a task or judged later, never neither."""
+    from choirbus import follow, foreignarrival, foreignjudge, pattern
+
+    c = _chat(monkeypatch)
+    mine = _nats_post(HOLDER_NAME, 7)
+    state = {"waits": True}
+    monkeypatch.setattr(pattern, "waits", lambda now=None: state["waits"])
+    real = follow.judge
+
+    async def read_meanwhile(*a, **k):
+        state["waits"] = False
+        return await real(*a, **k)
+
+    monkeypatch.setattr(follow, "judge", read_meanwhile)
+    assert await foreignjudge.tasks_of(c, [mine]) == {mine.id: foreignarrival.LATER}

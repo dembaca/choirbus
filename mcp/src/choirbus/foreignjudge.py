@@ -130,13 +130,14 @@ async def tasks_of(client: ChatPort, posts: list[Any]) -> dict[str, str]:
         return {}
     from . import follow, mandate  # late: they import the crown's view
 
+    unread = await mandate.unread_pattern(client, posts)  # first: before the mandate's own judgement
     out = dict.fromkeys(await mandate.judge(client, posts), "a task by the home's mandate")
     rest = [p for p in posts if p.id not in out]
     unsure: dict[str, dict[str, str]] = {}
     out.update(dict.fromkeys(await follow.judge(client, rest, unsure=unsure) if rest else {},
                              "a task of a followed crown"))
     out.update({p.id: LATER for p in rest if p.id not in out and "follow_pending" in unsure.get(p.id, {})})
-    out.update(dict.fromkeys(await mandate.unread_pattern(client, [p for p in rest if p.id not in out]), LATER))
+    out.update({pid: LATER for pid in unread if pid not in out})
     return out
 
 
