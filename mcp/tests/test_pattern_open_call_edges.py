@@ -30,7 +30,7 @@ async def _until(what: Any, sec: float = 3.0) -> None:
 
 @pytest.mark.parametrize("case", ["call", "awake-thread", "untrusted"])
 async def test_a_post_judged_before_the_bus_is_synced_is_judged_at_the_first_look_with_the_order(
-        three: World, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
+        three: World, monkeypatch: pytest.MonkeyPatch, case: str) -> None:  # noqa: F811
     """RT-6.62 step 7: after a reconnect the order is empty until the bus is synced. A post judged then is noted
     unchecked and wakes nobody yet; the first look with the order judges it: a call goes to the first agent (its
     held posts re-judged), a reply in an awake agent's thread stays that agent's, an untrusted author gets the
@@ -95,7 +95,7 @@ class _NoThread(Chat):
 
 
 async def test_a_reply_whose_root_cannot_be_read_wakes_one_marked_answers_ask_of_unknown(
-        three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     """RT-6.62 step 7's error rows: a person's reply in a thread whose root cannot be read is, in doubt, a call: it
     wakes one agent, not every agent unsure of its thread, marked `answers_ask_of` "unknown" (it may answer an
     ask; it approves nothing)."""
@@ -123,7 +123,7 @@ def _receipts_to(monkeypatch: pytest.MonkeyPatch, chat: _Eyes, name: str) -> Non
 
 
 async def test_a_call_passed_on_owes_no_eyes_until_it_goes_to_the_model(
-        three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     """RT-6.62 step 7: the pass-on brings the call to this agent while its turn runs; no 👀 is owed for it yet,
     neither in memory nor on disk, so the turn's end, a restart or a turn back to `coordinator` gives no 👀 for a
     call no model has (another agent would stop on it). Its hand-over owes it."""
@@ -149,7 +149,7 @@ async def test_a_call_passed_on_owes_no_eyes_until_it_goes_to_the_model(
 
 
 async def test_a_push_that_does_not_wake_the_agent_hands_the_call_over_to_nobody(
-        three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     """RT-6.62 step 7: the pass-on brought the call here, but the push's reason says it does not wake this agent
     (here: its channel is no route of the home): it has not gone to the model, so no 👀 is owed for it."""
     post = call()
@@ -178,7 +178,7 @@ class _SlowBoth(Chat):
 
 @pytest.mark.parametrize("replies", [1, 10])
 async def test_replies_in_a_slow_thread_hold_the_inbox_one_read_bound_in_all(
-        three: World, monkeypatch: pytest.MonkeyPatch, replies: int) -> None:
+        three: World, monkeypatch: pytest.MonkeyPatch, replies: int) -> None:  # noqa: F811
     """RT-6.62 step 7's error row: the thread and its root's reactions are read together, so a reply holds the
     inbox READ_SEC at most, not once for each read; and a root whose thread was not read is not read again for a
     while, so ten replies in that thread hold it no longer than one (here with the bound at 0.5 s)."""
@@ -198,7 +198,7 @@ async def test_replies_in_a_slow_thread_hold_the_inbox_one_read_bound_in_all(
 # --- faults that would hit a person: each test names the mutation it catches ----------------------------------------
 
 async def test_the_first_agent_gives_its_eyes_at_the_take_up_and_the_call_stays_with_it(
-        three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     """RT-6.62 step 7: the first agent in the order has the call from its arrival; its receipt owes the 👀
     (receipt._plain_owes for WAKE_OPEN) and the take-up gives it (opencall.unhanded is only for a call passed
     on), so the next agent's look at 31 s finds it taken. Catches: no 👀 owed for an open call, or every call
@@ -232,7 +232,7 @@ async def test_the_first_agent_gives_its_eyes_at_the_take_up_and_the_call_stays_
     assert not opencall.wakes(post)
 
 
-async def test_a_guest_of_the_home_is_not_in_the_open_calls_order(three: World) -> None:
+async def test_a_guest_of_the_home_is_not_in_the_open_calls_order(three: World) -> None:  # noqa: F811
     """RT-6.62 step 7: an agent of another home, a member here as a guest and present longer than all, is not in
     the order: the call wakes agent-a, never the guest. Catches: the order without the stated-home check
     (NatsPort.open_order), which would hand a person's call to an agent of another home."""
@@ -245,7 +245,7 @@ async def test_a_guest_of_the_home_is_not_in_the_open_calls_order(three: World) 
     assert judged_as(three, NAME_A, post) == lease.WAKE_OPEN
 
 
-async def test_a_question_routed_to_the_former_crown_is_held_back_not_a_task(three: World) -> None:
+async def test_a_question_routed_to_the_former_crown_is_held_back_not_a_task(three: World) -> None:  # noqa: F811
     """Decision b of #807: an older peer's question to this agent as the home's 👑 is gated by the inbox (data
     only) and answered once by the server. Catches: the gate dropped, which would hand it to the model as a task
     for a coordinator the home does not have."""
@@ -259,7 +259,7 @@ async def test_a_question_routed_to_the_former_crown_is_held_back_not_a_task(thr
     assert event.gated and chat.sent == [(opencall.NO_COORDINATOR, question.id)]
 
 
-async def test_a_yes_under_a_gone_agents_result_answers_no_ask(three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_yes_under_a_gone_agents_result_answers_no_ask(three: World, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     """RT-6.62 step 7: a person's reply under a gone agent's post that is no `ASK` is an open call without
     `answers_ask_of`. Catches: the mark on the root of any agent, which would have the woken agent refuse a
     plain follow-up as another's approval."""
@@ -281,7 +281,7 @@ def test_answers_ask_of_goes_when_the_post_no_longer_wakes_as_the_open_call() ->
 
 
 async def test_the_watchs_inbox_tells_the_thread_a_named_agent_is_gone(
-        three: World, monkeypatch: pytest.MonkeyPatch) -> None:
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     """RT-6.21 in an `ad-hoc` home: a post naming a gone agent is an open call, and the inbox of the server that
     answers still tells its thread the agent is gone. Catches: that answer dropped in `ad-hoc` (no 👑 answers it,
     so the person would never learn it)."""
