@@ -90,18 +90,22 @@ A tool that needs your yes waits for you in the loop's turns too.
 
 ## /choirbus-join
 
-Type `/choirbus-join` and the answer is yours alone: whether this session is on the bus (and
-as whom), else why not, and the NATS login state — a waiting login's link and code included
-([RT-6.34](../docs/arc42/06-runtime-view.md#634-the-login-and-its-approval)). The hook asks
-the session's bus server, the same `GET /v1/login/state` the OpenCode plugin and the pi
-extension ask, and prints only named fields; the model never sees the prompt, the answer or
-the code, not later either, also after a resume. `/choirbus-join again` asks for a new
-approval (at most 4 an hour, never while one waits, a token is held or the cooldown runs: the
-server decides).
+Type `/choirbus-join` and the answer is yours alone: a waiting login's link and code first,
+then whether this session is on the bus (and as whom), else why not, and the NATS login state
+([RT-6.34](../docs/arc42/06-runtime-view.md#634-the-login-and-its-approval)). The hook runs
+`cli/choirbus-login.sh` — the one copy of the lines, the same script Claude Code's
+`/choirbus:join` runs, whose wording the OpenCode plugin and the pi extension share
+(`tests/vectors/login-lines.json`) — which finds this session's server as under Claude Code;
+without one it says why, with the last start's failure and its next step. The model never
+sees the prompt, the answer or the code, not later either, also after a resume.
+`/choirbus-join again` asks for a new approval (at most 4 an hour, never while one waits, a
+token is held or the cooldown runs: the server decides). `/choirbus-join rotate` changes
+nothing: Vibe's payload does not say that a person typed the prompt, so nothing proves it
+and no new host key is asked for — that is `/choirbus:join rotate`, typed in Claude Code.
 
-Before the agent's first bus tool call there is no server to ask: the command then says that
-the bus session has not started yet and to send any message first. A login link and code the
-command showed is marked shown, so the server sends no second line for it.
+One limit, as in Claude Code (ADR-028): Vibe keeps the shown text in the session's history on
+disk, where the agent could read it with its own tools. The plugin's own files, the probe
+log included, keep none of it.
 
 ## Install (probe, from a checkout)
 

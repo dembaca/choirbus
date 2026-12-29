@@ -3879,7 +3879,7 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 | Step | Failure | System Response |
 |------|---------|----------------|
 | 1 | No server: the agent has called no bus tool yet, so Vibe has not started it for good, or it has no bus settings and serves no hook API | The turn ends as without the plugin |
-| 2 | No bus session (`503`), another key (`401`), a broken answer, or none within 8 s | The turn ends normally; the next one asks again. The waiting login line a `503` carries (#198) is not shown: under Vibe the agent gives the link and code (`bus_info`), and the person can type `/choirbus-join` (the pre_agent hook answers it from `GET /v1/login/state`, RT-6.34 step 10) |
+| 2 | No bus session (`503`), another key (`401`), a broken answer, or none within 8 s | The turn ends normally; the next one asks again. The waiting login line a `503` carries (#198) is not shown: under Vibe the agent gives the link and code (`bus_info`), and the person can type `/choirbus-join` (the pre_agent hook runs `cli/choirbus-login.sh`, RT-6.34 step 10). One limit, as in Claude Code (ADR-028): Vibe keeps the shown text in the session's history on disk, where the agent could read it; the plugin's own files, the probe log included, keep none of it |
 | 2 | Two Vibe sessions in one project | The second one's hook finds the first one's server, as under pi: run one session per folder |
 | 3 | `vibe -p --max-turns N` and no step is left for a retry | Vibe fails the turn and names the hook and its reason; nothing is marked |
 | 4 | Another hook used up the three retries | Vibe drops the reason; posts stay due and messages unread. A sign-off dropped this way is asked again only after `CB_IDLE_ASK_SEC` |

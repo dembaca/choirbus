@@ -11,7 +11,8 @@
 umask 077
 
 # The installer names the Python of the server's environment here
-# (scripts/vibe-probe-install.sh); without it, python3 of the PATH.
+# (scripts/vibe-probe-install.sh); without it, python3 of the PATH. It names the checkout's
+# cli/choirbus-login.sh too (CB_LOGIN_SCRIPT, the one copy of /choirbus-join's lines).
 if [ -f "${PLUGIN_ROOT}/hooks/probe-env.sh" ]; then
   . "${PLUGIN_ROOT}/hooks/probe-env.sh"
 fi

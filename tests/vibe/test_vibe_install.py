@@ -105,6 +105,11 @@ def test_paths_are_quoted_where_they_become_shell_code(machine: Machine) -> None
                            str(machine.plugin / "hooks/probe-env.sh")], cwd=machine.top,
                           capture_output=True, text=True, check=True).stdout
     assert said == f"{venv}/bin/python"
+    # The one copy of /choirbus-join's lines, run by the pre_agent hook (join.py)
+    script = subprocess.run(["sh", "-c", '. "$1" && printf %s "$CB_LOGIN_SCRIPT"', "sh",
+                             str(machine.plugin / "hooks/probe-env.sh")], cwd=machine.top,
+                            capture_output=True, text=True, check=True).stdout
+    assert script == f"{ROOT}/cli/choirbus-login.sh"
     assert not list(machine.top.rglob("pwned"))
 
 
