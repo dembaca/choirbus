@@ -396,14 +396,15 @@ async def _read_from_the_ask(begin: Begin, heard: list[str], since: list[str],
 
 
 @unread
-async def test_the_position_stays_before_it_until_the_asks_can_be_read(begin: Begin, what: str,
-                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("who", ["dembaca", "bob"])
+async def test_the_position_stays_before_it_until_the_asks_can_be_read(begin: Begin, what: str, who: str) -> None:
+    """Then only the yes of its own person lapses."""
     s = await _open_channel(begin)
     await s.comes(61, "+1")
     assert await s.told() == ["yes"]
     yes_of, s.bus.yes_of = s.bus.yes_of, lambda ch, anchor: None
-    await s.comes(62, what)
+    await s.comes(62, what, who=who)
     assert _position(s) == {"home": 61} and not asks.lapsed(ME, ASK_ID)
     s.bus.yes_of = yes_of
     s.bus._lapses_again()
-    assert asks.lapsed(ME, ASK_ID) and _position(s) == {"home": 62}
+    assert asks.lapsed(ME, ASK_ID) == (who == "dembaca") and _position(s) == {"home": 62}
