@@ -325,7 +325,7 @@ PROVEN = {
         # ... and ends a range of what may be missing only as far as the lane was read again whole: the same
         # RT-6.65 step 4: `_backlog_item` counts an entry that cannot be read as read; the tags pass again
         # an entry that cannot be read is told from a verdict (`_backlog_item`), which this walk reaches: the tags pass again
-        "e515512c8e07ffc08f90810902ffc2d9e2b9201b85d5ccdd1ae4d55dbe0864bb",
+        "798ba00e000f43fcd7e03b7ab28619bde43d69c5d1e1155a632129de76bcd445",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
