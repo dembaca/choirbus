@@ -96,12 +96,12 @@ describe("the open asks on top", () => {
     agentGone: false, threadId: id, answers: [], chosen: null, ...extra,
   })
 
-  it("puts the operator's first, then those it may answer, then the oldest", () => {
+  it("puts the operator's first, then those it may answer, then the oldest; an expired one is not open (#1820)", () => {
     const rows = openAsksFirst([
       ask("old", 1), ask("mine", 5, { forMe: true }), ask("answered", 0, { end: "answered" }),
       ask("may", 4, { mayAnswer: true }), ask("expired", 2, { end: "expired" }),
     ])
-    expect(rows.map((a) => a.id)).toEqual(["mine", "may", "old", "expired"])
+    expect(rows.map((a) => a.id)).toEqual(["mine", "may", "old"])
   })
 })
 

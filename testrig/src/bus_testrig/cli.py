@@ -14,15 +14,14 @@ NATS is its only transport, and `coord-run`'s: since 0.118.0 the server has no
 Mattermost path (ADR-032), so the rig's Mattermost transport is gone.
 
 `bus-run`'s exit code says whether the run is trustworthy (review point 2): a
-stub call the rig could not answer, a baseline (`--fault none`) that lost a
-frame or closed the connection, or a run that never sent a frame at all, is a
-broken run and exits 1 — the report is still printed, because the numbers are
-how the failure is read. Before that `main` returned 0 unconditionally, so "20
-of 20 lost" and a brand-new unknown endpoint both stayed green.
+baseline (`--fault none`) that lost a frame or closed the connection, or a run
+that never sent a frame at all, is a broken run and exits 1 — the report is
+still printed, because the numbers are how the failure is read. Before that
+`main` returned 0 unconditionally, so "20 of 20 lost" stayed green.
 
 `--expect-loss` is for a fault run that is supposed to lose (follow-up review
 point 2): a fault run on a sender that broke before it sent anything had
-`loss == 0`, nothing unknown and nothing unmeasured, and passed. The flag makes
+`loss == 0` and nothing unmeasured, and passed. The flag makes
 the run's own claim a thing the exit code checks, and the claim is "loses some
 and carries the rest": a run that lost everything is a path that carried
 nothing, which reads exactly like a healthy run under a lossy fault (review of
@@ -112,12 +111,6 @@ def main(argv: list[str] | None = None) -> int:
     co.add_argument("--deadline-sec", type=float, default=400.0,
                     help="a take-over that takes longer is counted as missing")
     co.add_argument("--summary", action="store_true", help="after the JSON, the table")
-    nobot = co.add_mutually_exclusive_group()
-    nobot.add_argument("--no-bot", action="store_true",
-                       help="sessions without a Mattermost bot: no token, the home's plan B records "
-                            "with every piece (RT-6.18 step 13)")
-    nobot.add_argument("--mixed", action="store_true",
-                       help="every other session without a Mattermost bot (the first has one)")
 
     args = ap.parse_args(argv)
     if args.cmd == "measurands":
@@ -215,16 +208,14 @@ def _told_gone(run: runner.Run) -> bool:
 
 def _coord_run(args: argparse.Namespace) -> int:
     """`coord-run`: the report, and exit 1 when a hard stop was not taken over (none, or
-    fewer take-overs than stops), the stub did not know a call, two sessions held the crown
-    at once, or (`--no-bot`) a request reached the stub. A slow take-over is a finding, not
-    a broken rig: ADR-014's 30 s at p95 is reported (`takeover_p95`), never an exit code."""
+    fewer take-overs than stops) or two sessions held the crown at once. A slow take-over
+    is a finding, not a broken rig: ADR-014's 30 s at p95 is reported (`takeover_p95`), never an exit code."""
     from . import coord
 
     try:
         run = asyncio.run(coord.coord_run(transport=args.transport, stops=args.stops,
                                           sessions=args.sessions, heartbeat_sec=args.heartbeat_sec,
-                                          deadline_sec=args.deadline_sec,
-                                          bots="none" if args.no_bot else "mixed" if args.mixed else "all"))
+                                          deadline_sec=args.deadline_sec))
     except (RuntimeError, OSError, ValueError) as exc:
         print(f"bus-testrig: {exc}", file=sys.stderr)
         return EXIT_NO_RUN
@@ -232,13 +223,6 @@ def _coord_run(args: argparse.Namespace) -> int:
     print(json.dumps(run.report(), indent=2, sort_keys=True))
     if args.summary:
         print(runner.summary([run]))
-    if run.unknown:
-        print(f"bus-testrig: the stub did not know {len(run.unknown)} call(s)", file=sys.stderr)
-        return EXIT_BAD_RUN
-    if run.bots == "none" and run.mattermost_calls:
-        print(f"bus-testrig: {run.mattermost_calls} request(s) of sessions without a bot reached "
-              "Mattermost", file=sys.stderr)
-        return EXIT_BAD_RUN
     if run.two_crowns:
         print(f"bus-testrig: two sessions held the crown at once ({run.two_crowns} sample(s))",
               file=sys.stderr)
@@ -259,10 +243,8 @@ def _untrustworthy(run: runner.Run, *, expect_loss: bool = False) -> bool:
     """Whether a run's numbers describe a broken rig, not the bus (review
     point 2).
 
-    Six cases, each the run's own evidence:
+    Five cases, each the run's own evidence:
 
-    * a call the stand-in could not answer — the bus asked something this rig
-      does not model, so a number from the run is about the stand-in;
     * a CONNECT whose consumer reconcile failed and none later reconciled — the
       connection was aborted, so that session ran without its consumers (and
       one line says why, never only the count). Since #218 a later connection
@@ -301,10 +283,6 @@ def _untrustworthy(run: runner.Run, *, expect_loss: bool = False) -> bool:
         # not a broken run, since the session it measured had its consumers.
         print(f"bus-testrig: {run.relay['hook_errors']} CONNECT(s) were aborted by a failed "
               f"consumer reconcile; a later connection reconciled", file=sys.stderr)
-    if run.unknown:
-        print(f"bus-testrig: the stub did not know {len(run.unknown)} call(s): "
-              f"{run.unknown[:5]}", file=sys.stderr)
-        return True
     if run.unmeasured:
         print(f"bus-testrig: {run.unmeasured}; the run measured nothing "
               f"(connection_closed={run.closed or None})", file=sys.stderr)

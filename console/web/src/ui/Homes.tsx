@@ -53,15 +53,10 @@ export interface AgentsDraft {
 }
 const AGENTS_EMPTY: AgentsDraft = {}
 
-/** "set by <name> <time>" for a setting's record, or "not set". */
-export function setBy(who: AgentsBy | undefined): string {
-  // `by` is the setter's username as the login service wrote it, no sub to look up
-  return who ? `set by ${who.by}` : "not set"
-}
-
-/** `setBy` with the full time of the record as its tooltip. */
+/** " (set by <name>)" with the record's full time as its tooltip; nothing while nobody has set it (#1800). */
 function SetBy({ who }: { who: AgentsBy | undefined }) {
-  return <span title={who?.at}>{setBy(who)}</span>
+  // `by` is the setter's username as the login service wrote it, no sub to look up
+  return who ? <> (<span title={who.at}>set by {who.by}</span>)</> : null
 }
 
 /** The categories of a debug setting that has not run out at `now` (ms). */
@@ -157,7 +152,7 @@ function AskModeSetting({ h, a, d, set, onAct }: SettingProps) {
   const mode = d.mode ?? a?.ask_mode ?? "direct"
   return (
     <div className="homes-setting">
-      <span className="homes-setting__now">Ask mode: {askModeName(a?.ask_mode)} (<SetBy who={a?.ask_mode_by} />)</span>
+      <span className="homes-setting__now">Ask mode: {askModeName(a?.ask_mode)}<SetBy who={a?.ask_mode_by} /></span>
       <div className="homes-field">
         <select aria-label={`Ask mode of ${h}`} value={mode}
           onChange={(e) => { set({ mode: e.target.value === "coordinator" ? "coordinator" : "direct" }) }}>
@@ -176,7 +171,7 @@ function MandateNow({ m, now }: { m?: HomeAgents["mandate"]; now: number }) {
   return (
     <>
       <span className="homes-setting__now">
-        Accept tasks from: {m ? <><Crown /> of {mandateText(m)} (<SetBy who={m} />)</> : "Coordinator"}
+        Accept tasks from: {m ? <><Crown /> of {mandateText(m)}<SetBy who={m} /></> : "Coordinator"}
         {m && <> <MandateMark m={m} now={now} /></>}
       </span>
     </>
@@ -253,7 +248,7 @@ function DebugSetting({ h, a, d, set, onAct, now }: SettingProps & { now: number
   const live = debugNow(a, now)
   const cats = d.cats ?? live
   const forSec = d.forSec ?? 3600
-  const shown = live.length > 0 && a?.debug ? <>{`${live.join(", ")} until ${a.debug.until}`} (<SetBy who={a.debug} />)</> : "none"
+  const shown = live.length > 0 && a?.debug ? <>{`${live.join(", ")} until ${a.debug.until}`}<SetBy who={a.debug} /></> : "none"
   return (
     <div className="homes-setting">
       <span className="homes-setting__now">Debug: {shown}</span>

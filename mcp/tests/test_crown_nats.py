@@ -1890,6 +1890,35 @@ async def test_a_post_never_shows_the_crown_in_doubt(
     assert ("judged without the crown" in caplog.text) is (then == "stays unknown")
 
 
+@pytest.mark.parametrize("lost", ["another claim comes first", "its own release"])
+async def test_a_post_shortly_after_the_crown_was_lost_carries_no_crown(
+        w: World, monkeypatch: pytest.MonkeyPatch, lost: str) -> None:
+    """RT-6.6 step 5 (#666): the crown is gone by the claims while the local lease still runs, before the
+    next tick: the post has no 👑 in its text and none in its props."""
+    from choirbus.mmjson import post_of
+
+    sent: list[tuple[str, dict[str, Any]]] = []
+
+    async def post(message: str, **kw: Any) -> Post:
+        sent.append((message, kw.get("props") or {}))
+        return post_of({"id": "p" * 26, "message": message, "user_id": NAME_ME, "channel_id": WORK, "create_at": 1})
+
+    monkeypatch.setattr(w.port, "post", post)
+    await _two(w, me_first=True)
+    await w.tick()
+    await server.post_as_bot(w.port, "STATUS · merging")  # type: ignore[arg-type]
+    if lost == "another claim comes first":
+        claimant(w.fake, NAME_A, 1, bot_id=BOT_A, owner="alice")
+    else:
+        w.fake.claims[HOME][NAME_ME] = (99, w.fake.server_now)  # moved behind, as its release does
+    assert lease.crown_until(NAME_ME) > time.time()  # the local lease has not run out
+    await server.post_as_bot(w.port, "STATUS · merged")  # type: ignore[arg-type]
+    (before, crowned), (after, plain) = sent
+    crown = a2a.symbol(Mark.CROWN)
+    assert before.startswith(crown) and crowned["a2a"]["crown"]
+    assert crown not in after and "crown" not in plain.get("a2a", {})
+
+
 async def test_a_session_without_a_crown_mirror_does_not_wait(w: World, monkeypatch: pytest.MonkeyPatch) -> None:
     """Only a holder's post waits for an unknown view (#1577)."""
     monkeypatch.setattr(lease, "VIEW_WAIT_SEC", 30.0, raising=False)

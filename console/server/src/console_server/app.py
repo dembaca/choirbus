@@ -1278,11 +1278,13 @@ class Console:
         view = self._view(token)
         wake = asyncio.Event()
         view.wakes.add(wake)
+        view.page_opened()     # a refused first login is tried again only while a page is open
         if token:
             self._streams[token] = open_now + 1
 
         def done() -> None:
             view.wakes.discard(wake)
+            view.page_closed()
             if token:
                 left = self._streams.get(token, 1) - 1
                 if left > 0:
@@ -1836,7 +1838,7 @@ class Console:
         before. A login service before 0.125.0 issues the member's reader the send-only
         credential, with no own record: the reader ends its reading when no record came
         within RECORD_WAIT_SEC (``PersonReader._hold``), so it renews no credential every
-        minute; a refused member's reader is retried MEMBER_FIRST_SEC. Sends go over the
+        minute; a refused member's reader is retried as long as an operator's. Sends go over the
         send-only key either way (``View.trust_send``)."""
         s = self.settings
         view = View(s.presence_subject, s.stats_subject,

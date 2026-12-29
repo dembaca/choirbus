@@ -13,6 +13,7 @@ session is gone (the ``alive`` callback) or the browser walked away.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
@@ -25,6 +26,8 @@ DRAIN_SEC = 5.0          # one write may not block the server longer
 MAX_CONNECTIONS = 64     # before the login; a stream cap comes per session
 SSE_KEEPALIVE_SEC = 15.0
 MAX_POST_BODY = 4096     # the logout's form is empty; an answer's JSON at most 512 B
+DISCARD_MAX = 256 * 1024  # of a body over its cap: read after the 413, thrown away
+DISCARD_SEC = 1.0        # and no longer than this: the connection keeps its slot meanwhile
 
 REASONS = {200: "OK", 202: "Accepted", 206: "Partial Content", 303: "See Other",
            400: "Bad Request", 401: "Unauthorized", 403: "Forbidden",
@@ -36,11 +39,13 @@ REASONS = {200: "OK", 202: "Accepted", 206: "Partial Content", 303: "See Other",
 
 
 class Refusal(ValueError):
-    """A request refused before any handler, with its own status."""
+    """A request refused before any handler, with its own status, and the
+    bytes of its body the client may still be sending."""
 
-    def __init__(self, status: int, why: str) -> None:
+    def __init__(self, status: int, why: str, unread: int = 0) -> None:
         super().__init__(why)
         self.status = status
+        self.unread = unread
 
 
 @dataclass
@@ -179,7 +184,7 @@ class Httpd:
                             raise ValueError("Content-Length is no number")
                         cap = self.post_limits.get(urlsplit(parts[1]).path, MAX_POST_BODY)
                         if int(length) > cap:
-                            raise Refusal(413, "POST body too big")
+                            raise Refusal(413, "POST body too big", int(length))
                         if int(length):
                             # the answer's JSON is the one body a handler reads
                             # (RT-6.43 step 14), as a pseudo-header out of any
@@ -195,6 +200,7 @@ class Httpd:
             except (asyncio.TimeoutError, ValueError, ConnectionError,
                     asyncio.IncompleteReadError) as exc:
                 writer.write(Response(status=getattr(exc, "status", 400)).head())
+                await _discard(reader, getattr(exc, "unread", 0))
                 return
             query = dict(parse_qsl(urlsplit(parts[1]).query))
             route = urlsplit(parts[1]).path
@@ -224,6 +230,21 @@ class Httpd:
                 await writer.wait_closed()
             except (ConnectionError, OSError):
                 pass
+
+
+async def _discard(reader: asyncio.StreamReader, unread: int) -> None:
+    """A refused body, read and thrown away: a close with bytes still coming
+    resets the connection, and the client can lose the answer with it (#1783).
+    At most ``DISCARD_MAX`` bytes and ``DISCARD_SEC`` in all, so a slow or
+    endless sender is cut off."""
+    left = min(unread, DISCARD_MAX)
+    with contextlib.suppress(asyncio.TimeoutError, ConnectionError, OSError):
+        async with asyncio.timeout(DISCARD_SEC):
+            while left > 0:
+                got = await reader.read(left)
+                if not got:
+                    return
+                left -= len(got)
 
 
 def _header(headers: dict[str, str], line: bytes) -> None:

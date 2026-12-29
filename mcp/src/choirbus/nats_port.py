@@ -157,6 +157,7 @@ from . import (
     permission,
     persondm,
     promptoffer,
+    questions,
     records,
     refusals,
     release,
@@ -164,6 +165,7 @@ from . import (
     session_file,
     signedobj,
     startstage,
+    tasks,
     trust,
     unread,
     watermark,
@@ -1218,6 +1220,7 @@ class NatsPort:
         self._mm_post_channel: OrderedDict[str, str] = OrderedDict()  # Mattermost post id -> channel name
         # Plan B piece 6: people's replies in the thread of a NATS post (an ask's), by Mattermost id
         self._person_replies: OrderedDict[str, Post] = OrderedDict()
+        self.questions = questions.Questions()  # a person's last post per thread, for `ANSWER` (RT-6.14 step 2)
         # Plan B piece 7: the channel of a Mattermost post the session saw (a person's post over
         # NATS, or any post from Mattermost), "" for a channel not over NATS; and per channel the
         # NATS senders of reactions on Mattermost posts, whose own bots' copies are the bridge's
@@ -1510,6 +1513,7 @@ class NatsPort:
                 bus.waived_source = self.waived_source
                 bus.on_home_grant = self._on_home_grant  # RT-6.10 step 8
                 bus.on_synced = self._on_synced  # #1401: the held posts judged again
+                bus.on_presence_read = lease.crown_input  # #1806: a crown that passed is armed at once
                 bus.on_other_grants = self._on_home_grant
                 await bus.start()
                 try:  # a start that fails from here stops its bus: the retry starts the only one
@@ -1636,6 +1640,17 @@ class NatsPort:
                 f"lobby, so it gets in only with its home ~{self._s.home}, and access to that is missing: its owner "
                 "can add your person on the console's Homes page; the session keeps trying, without a restart")
 
+
+    def link(self) -> dict[str, Any]:
+        """bus_info's `connected` and `down_since` (#1819, RT-6.36 step 2): whether a connection to NATS
+        stands now, and since when (UTC, ISO 8601) the current outage lasts, its first loss, null while
+        connected. Unlike `on_bus`, which waits outage.NEUTRAL_SEC, it says a short drop at once."""
+        bus = self._live()
+        up = bool(getattr(bus, "connected", False))
+        state = getattr(bus, "outage", None)
+        since = None if up or state is None else state.down_since()
+        when = None if since is None else datetime.fromtimestamp(since, timezone.utc).isoformat(timespec="seconds")
+        return {"connected": up, "down_since": when}
 
     def offline(self) -> str:
         """Why a running session is not on the bus: without a connection for outage.NEUTRAL_SEC,
@@ -4356,10 +4371,44 @@ class NatsPort:
                 self._person_replies[post.id] = post
                 while len(self._person_replies) > self._memory:
                     self._person_replies.popitem(last=False)
+            await self._note_question(ev, post)
             self._tell_person(PostEvent(post=post, channel_type=None, edited=False, replayed=ev.replayed,
                                         stale=back.stale, mark=self._pin(ch, ev.stream_seq)))
             return
         self._on_person_reaction(ev, cid)
+
+    async def _note_question(self, ev: natsbus.PersonEvent, post: Post) -> None:
+        """RT-6.14 step 2: a person's post is what this agent answers next in its thread. One from while the
+        session was off was not seen arriving; one read back after an outage was, but who was awake then is
+        not known, so its answer wakes the coordinator too."""
+        to_agent = not (ev.off or ev.replayed) and await self._asked_an_agent(ev.where, post)
+        self.questions.arrived(post, None if ev.off else questions.Question(ev.message.name, to_agent))
+
+    async def _asked_an_agent(self, ch: str, post: Post) -> bool:
+        """The person's post names an agent awake now (tasks.live_roster), or stands in the thread of one that
+        is no foreign agent (RT-6.6 step 5), by what this session holds: no request, no wait. The roster is the
+        home's, so in another channel only this agent counts. A person this session does not trust asked none:
+        the gate holds the question back from the agent (RT-6.16). In doubt False: the coordinator wakes too."""
+        from . import gate  # gate reads the chat through this port
+
+        try:
+            if await gate.active(self) and post.user_id not in await self.trusted_humans():
+                return False
+            me, here = tasks.live_roster() or ("", {})
+            if ch != self._s.home:
+                here = {n: uid for n, uid in here.items() if uid == me}
+            if questions.named_awake(post.message, here):
+                return True
+            if not post.root_id:
+                return False
+            root = self.known_post(post.root_id) or self.questions.root(post.root_id)
+            found = questions.thread_agents(
+                root, [p for p in self._memory_thread(ch, post.root_id) if p.root_id], here)
+            with owners.no_wait():
+                return me in found or bool(found - set(await owners.foreign(self, found)))
+        except Exception as exc:  # noqa: BLE001 — in doubt the coordinator wakes too
+            log.info("nats: whom a person's post asks is not known: %s", type(exc).__name__)
+            return False
 
     # --- a person's post from while the session was off (RT-6.65 step 8, #1645) -------------------
 
@@ -6768,6 +6817,23 @@ class NatsPort:
                                holder_is=lease.holder_is(holder, me, circle, self._names, self._own_anchors()),
                                circles=_attested_circles([*order, holder], agents),
                                my_anchor=_holder_owner(agents.get(me))[1])
+
+    def guest_holder(self, channel: str) -> str | None:
+        """The reachable coordinator of a channel this session is a guest in, '' for none (RT-6.19 step 6):
+        the first claimant there that is a fresh member and stands by the home-wide rule (crown_view's,
+        lease.holder_order), when it is online. None while the bus cannot be read. A read only: a guest
+        claims no crown there (RT-6.38 step 1), and a pending handover is that home's own."""
+        bus = self._bus
+        if (bus is None or self._fatal is not None or not bus.connected or not bus.synced
+                or bus.own_echo_age() > natsbus.OWN_ECHO_SEC):
+            return None
+        info = bus.claim_info(channel)
+        order = natsbus.crown_candidates({a: seq for a, (seq, _) in info.items()}, bus.presence_snapshot(),
+                                         bus.server_now, partial(bus.is_member, channel),
+                                         at={a: t for a, (_, t) in info.items()})
+        records_on = self._records_on()
+        standing = lease.holder_order(order, {a: self._crown_owner(bus, a, records_on, channel) for a in order}).ids
+        return standing[0] if standing and bus.presence_of(standing[0]) == "online" else ""
 
     def _note_passed(self, passed: Sequence[str]) -> None:
         """Log once per change which claimants the crown passes over for want of a usable login

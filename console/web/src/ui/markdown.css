@@ -56,6 +56,9 @@
   background: var(--idle-bg);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+  /* the letters stand in their written order, as in the decision's box: a word's own box (wrap.css) does so too */
+  direction: ltr;
+  unicode-bidi: isolate-override;
 }
 .md pre code { padding: 0; background: none; }
 .md a { color: var(--task); text-decoration: underline; }

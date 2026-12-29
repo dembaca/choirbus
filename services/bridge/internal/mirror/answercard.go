@@ -54,8 +54,8 @@ const (
 // busWords are the bus's convention words (a2a.WORDS in the MCP server,
 // docs/protocol.md), which a host writes as a post's first word.
 var busWords = map[string]bool{"TASK": true, "DELEGATE": true, "ACK": true, "PROGRESS": true,
-	"BLOCKED": true, "WAITING": true, "RESULT": true, "DONE": true, "NO": true, "CANCEL": true,
-	"HELLO": true, "IDLE": true, "BYE": true, "HANDOVER": true, "ASSIGNMENTS": true}
+	"BLOCKED": true, "WAITING": true, "RESULT": true, "ANSWER": true, "DONE": true, "NO": true,
+	"CANCEL": true, "HELLO": true, "IDLE": true, "BYE": true, "HANDOVER": true, "ASSIGNMENTS": true}
 
 // keptWords are bus words that say something to a person ("NO – not trusted",
 // "WAITING for approval"): the card keeps them.

@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from "react"
-import { codeText, running, unseen } from "./gaps"
+import { codeLines, codeText, running, unseen } from "./gaps"
 import "./markdown.css"
 
 /* An ask's Markdown, rendered inert (#519, RT-6.43 step 6, ADR-015's addition of
@@ -460,13 +460,13 @@ function renderTable({ head, align, rows }: Table, key: number): ReactNode {
 }
 
 /** A code block with its info string (```` ```sh ````) shown as its first line. Its lines
- * wrap (markdown.css) and long white space in it is named (gaps.tsx, #1692), so that
+ * wrap as the decision's box does (wrap.tsx, #1815) and long white space in it is named (gaps.tsx, #1692), so that
  * nothing after it is pushed out of sight. */
 function renderCode(info: string, text: string, key: number): ReactNode {
   return (
     <pre key={key}>
       {info && <span className="md__info">{codeText(info)}{"\n"}</span>}
-      <code>{codeText(text, `${text}\n`)}</code>
+      <code>{codeLines(text)}</code>
     </pre>
   )
 }
