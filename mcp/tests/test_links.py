@@ -291,6 +291,81 @@ def test_ask_titles_outlive_resolve_capped_at_the_newest():
     assert asks.open_asks(bot) == []
 
 
+def test_the_card_of_an_open_ask_is_kept_past_the_newest():
+    """RT-6.11: however many newer asks there are, open or resolved, the card of an open one is kept;
+    once it is resolved it is cut like the others."""
+    bot = "c" * 26
+    card = {"context": "why", "decision": "what"}
+    first, second = "f" * 26, "g" * 26
+    asks.add(bot, first, "dembaca", first, card=card, typed={"class": "approach"})
+    asks.add(bot, second, "alice", second, card=card)
+    later = [f"{i:02d}" + "a" * 24 for i in range(asks.TITLES + 2)]
+    for i, pid in enumerate(later):
+        asks.add(bot, pid, "bob", pid, card=card)
+        if i % 2:
+            asks.resolve(bot, pid)
+    for pid in (first, second, later[0]):  # later[0]: older than the newest, and still open
+        assert asks.card(bot, pid)["context"] == "why"
+    assert asks.typed_class(bot, first) == "approach"
+    assert asks.card(bot, later[1])["context"] == ""  # resolved, older than the newest
+    asks.resolve(bot, first)
+    assert asks.card(bot, first)["context"] == "" and asks.card(bot, second)["context"] == "why"
+
+def _past_the_newest(**fields):
+    """An open ask with `fields`, then more than asks.TITLES newer ones with them, every second one resolved:
+    the bot, the open ask and the newer ids."""
+    bot, first = "d" * 26, "f" * 26
+    later = [f"{i:02d}" + "a" * 24 for i in range(asks.TITLES + 2)]
+    for i, pid in enumerate([first, *later]):
+        asks.add(bot, pid, "bob", pid, **fields)
+        if i and not i % 2:
+            asks.resolve(bot, pid)
+    return bot, first, later
+
+
+def _kept_of(read, bot: str, first: str, later: list[str]) -> None:
+    """`read(bot)` holds the open asks' entries, however old, and no resolved one older than the newest."""
+    got = read(bot)
+    assert first in got and later[0] in got and later[-1] in got
+    assert later[1] not in got  # resolved, older than the newest
+    assert list(got) == [p for p in [first, *later] if p in got]  # order kept
+    asks.resolve(bot, first)
+    assert first not in read(bot)
+
+
+def test_the_title_of_an_open_ask_is_kept_past_the_newest():
+    """RT-6.11, RT-6.15 step 2."""
+    _kept_of(asks.titles, *_past_the_newest(title="head"))
+
+
+def test_the_answers_of_an_open_ask_are_kept_past_the_newest():
+    """RT-6.11."""
+    bot, first, later = _past_the_newest(answers=["A", "B"])
+    _kept_of(lambda b: {p: v for p in [first, *later] if (v := asks.answers_of(b, p))}, bot, first, later)
+
+
+def test_the_kind_of_an_open_ask_is_kept_past_the_newest():
+    """RT-6.11, RT-6.43."""
+    _kept_of(asks.kinds, *_past_the_newest(kind="question"))
+
+
+def test_the_question_of_an_open_ask_is_kept_past_the_newest():
+    """RT-6.11, RT-6.25."""
+    _kept_of(asks.questions, *_past_the_newest(question="alice"))
+
+
+def test_the_chosen_answer_of_an_open_ask_is_kept_past_the_newest():
+    """RT-6.11, RT-6.43."""
+    bot, first = "d" * 26, "f" * 26
+    later = [f"{i:02d}" + "a" * 24 for i in range(asks.TITLES + 2)]
+    for i, pid in enumerate([first, *later]):
+        asks.add(bot, pid, "bob", pid)
+        assert asks.answered(bot, pid, chosen="B")
+        if i and not i % 2:
+            asks.resolve(bot, pid)
+    _kept_of(asks.chosen_answers, bot, first, later)
+
+
 
 
 # The vectors the MCP server and the bridge share (#627, `tests/vectors/links.json`): `out` is
