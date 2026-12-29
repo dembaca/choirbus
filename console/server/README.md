@@ -93,8 +93,10 @@ lost connection is taken again the same way.
 a number is missing (also one sent to a connection that was dead before a
 renewal), the server signs in once more with a new login key, whose
 consumers deliver the last records anew, then drops the old key: at most
-one attempt per session in 15 minutes, spread over all sessions; a new key
-that is refused or gets no answer leaves the old one in use. A notice counts
+one attempt per session and two per person in 15 minutes (per server
+process), spread over all sessions; a new key that is refused or gets no
+answer leaves the old one in use, and after a refusal no session tries one
+for 60 s. A notice counts
 as seen only when the server has confirmed it ([RT-6.43](../../docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)
 step 4). When Keycloak refuses the
 refresh (400 or 401; 408, 429 and 5xx are passing) or the refreshed

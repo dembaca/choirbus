@@ -175,6 +175,8 @@ class Fleet:
     _attests: dict[str, tuple[int, float, Attestation]] = field(default_factory=dict)
     # notice key -> (the owner's anchor key of its subject, the open record) (RT-6.34)
     _notices: dict[str, tuple[str, notices.NoticeRecord]] = field(default_factory=dict)
+    # the open notices of before the view was last cleared, until each comes again
+    _rebuilding: dict[str, tuple[str, notices.NoticeRecord]] = field(default_factory=dict)
     # notice keys a confirmed record or a delete was delivered for, the newest NOTICE_MAX
     _confirmed: dict[str, None] = field(default_factory=dict)
     count: Callable[[], None] | None = None   # the process-wide counter (#158, telemetry)
@@ -223,7 +225,14 @@ class Fleet:
     def forget(self) -> None:
         """A new login is in use (#1491): what its consumers rebuild from the last records goes."""
         self._forget_claims_and_asks()
+        self._forget_notices()
+
+    def _forget_notices(self) -> None:
+        """The notices are read anew: what was open stays confirmable until it comes again."""
+        self._rebuilding.update(self._notices)
         self._notices.clear()
+        while len(self._rebuilding) > NOTICE_MAX:
+            del self._rebuilding[next(iter(self._rebuilding))]
 
     def on_delivery(self, subject: str, data: bytes, reply: str | None,
                     stream: str, consumer: str, anew: bool = False) -> bool:
@@ -818,7 +827,7 @@ class Fleet:
         self._see(ack.time)
         if anew:
             # the consumer made anew (a reconnect): it delivers every record again
-            self._notices.clear()
+            self._forget_notices()
         t = subject.split(".")
         op = (headers or {}).get("KV-Operation", "")
         try:
@@ -839,6 +848,7 @@ class Fleet:
         if record.state != "open" or record.exp <= self.server_now:
             return self._drop_notice(key, confirmed=record.state != "open")
         self._confirmed.pop(key, None)
+        self._rebuilding.pop(key, None)
         self._notices[key] = (owner, record)
         while len(self._notices) > NOTICE_MAX:
             del self._notices[min(self._notices, key=lambda k: self._notices[k][1].iat)]
@@ -850,6 +860,7 @@ class Fleet:
             self._confirmed[key] = None
             while len(self._confirmed) > NOTICE_MAX:
                 del self._confirmed[next(iter(self._confirmed))]
+        self._rebuilding.pop(key, None)
         return self._notices.pop(key, None) is not None
 
     def notice_confirmed(self, key: str) -> bool:
@@ -879,6 +890,20 @@ class Fleet:
         """The keys of the operator's open notices, oldest first (what "Seen all" confirms)."""
         own = self._own_notices(anchor)
         return [k for k, _r in sorted(own.items(), key=lambda kv: kv[1].iat)]
+
+    def _rebuilding_keys(self, anchor: str | None) -> list[str]:
+        want = notices.anchor_key(anchor) if anchor else None
+        now = self.server_now
+        return [k for k, (owner, r) in self._rebuilding.items() if owner == want and r.exp > now]
+
+    def notice_confirmable(self, anchor: str | None, key: str) -> bool:
+        """Whether key is an open notice of the operator's own anchor, or was one when the view
+        was cleared and has not come again yet."""
+        return self.notice_open(anchor, key) or key in self._rebuilding_keys(anchor)
+
+    def confirmable_notice_keys(self, anchor: str | None) -> list[str]:
+        """What "Seen all" confirms: those not read again yet, then the open ones."""
+        return self._rebuilding_keys(anchor) + self.open_notice_keys(anchor)
 
     def notices(self, anchor: str | None) -> list[dict[str, Any]]:
         """The theft notices for the operator (RT-6.34, the ADR-015 addition of 2026-11-29),

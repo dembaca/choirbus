@@ -10,10 +10,10 @@ from typing import Any
 
 import pytest
 
-from console_server import early, nats_read, notices, relogin
+from console_server import auth, early, nats_read, notices, relogin
 from console_server.dedupe import Dedupe
-from console_server.nats_read import PersonReader
-from test_person import FakeConn, ack, online, reader_with, record, until
+from console_server.nats_read import PersonReader, View
+from test_person import SETTINGS, FakeConn, ack, online, reader_with, record, until
 
 C = "svc-own-name"
 ANCHOR = "ann~k"
@@ -40,17 +40,33 @@ def test_a_missing_number_is_a_gap_until_it_comes() -> None:
     assert not d.gap
 
 
-def test_no_gap_without_a_predecessor_for_repeats_or_in_a_new_run() -> None:
+def test_no_gap_for_repeats_or_in_a_new_run_read_from_1() -> None:
     d = Dedupe()
     d.join(1)
-    read(d, 1, (10, 7), (11, 8), (11, 8))       # the first number read has none before it
+    read(d, 1, (10, 1), (11, 2))
     d.join(2)
-    read(d, 2, (11, 8))
+    read(d, 2, (12, 3))
+    read(d, 1, (12, 3))                         # the overlap's repeat
     assert not d.gap
-    read(d, 2, (20, 12))
+    read(d, 2, (20, 6))
     assert d.gap
     read(d, 2, (20, 1), (21, 2))                # made anew: what was missing is delivered again
     assert not d.gap
+
+
+@pytest.mark.parametrize("first", [31, 2])
+def test_a_run_that_does_not_start_at_1_is_a_gap(first: int) -> None:
+    """A consumer made anew whose first deliveries came nowhere, and a quiet one whose first did."""
+    d = Dedupe()
+    d.join(1)
+    read(d, 1, (10, first))
+    assert d.gap
+    e = Dedupe()                                # the same after a run that was read whole
+    e.join(1)
+    read(e, 1, *((n, n) for n in range(1, 40)))
+    e.join(2)
+    read(e, 2, (99, first))
+    assert e.gap
 
 
 def test_the_old_consumers_late_delivery_on_the_newer_connection_is_no_gap() -> None:
@@ -98,7 +114,6 @@ def quick(monkeypatch):
 
 async def started(dialer: Dialer, limit: early.Limit | None = None, *, member: bool = False):
     async def renew(refresh: str):
-        from console_server import auth
         return auth.Tokens("fresh", refresh)
 
     r, view = reader_with(dialer, renew=renew, member=member)
@@ -315,3 +330,239 @@ async def test_a_sign_out_while_signing_in_wipes_both_keys() -> None:
     await r.aclose()
     assert new.key is None and r._key is None and not r.holds_secrets
     assert dialer.conns[0].is_closed
+
+
+# --- the lost start of a consumer, what is remembered, and the person's cap --------------------
+
+
+async def test_a_consumer_first_read_above_1_signs_in_anew() -> None:
+    dialer = Dialer()
+    r, _ = await started(dialer)
+    try:
+        await deliver(r, dialer.conns[0], "goals", 2)
+        await until(lambda: r.connects == 2)
+    finally:
+        await r.aclose()
+
+
+async def test_a_remembered_gap_of_a_consumer_read_anew_is_dropped() -> None:
+    dialer = Dialer()
+    r, _ = await started(dialer)
+    r.relogin.every = 0.4
+    try:
+        await deliver(r, dialer.conns[0], "presence", 1, 5)
+        await until(lambda: r.connects == 2)
+        await deliver(r, dialer.conns[1], "presence", 1, 5)
+        await until(lambda: r.relogin.wanted)
+        await deliver(r, dialer.conns[1], "presence", 1, 2, 3)     # made anew, read whole
+        await asyncio.sleep(0.8)
+        assert r.connects == 2 and len(dialer.conns) == 2 and not r.relogin.wanted
+    finally:
+        await r.aclose()
+
+
+async def test_a_refused_new_login_pauses_the_process() -> None:
+    limit = early.Limit(gap=0.001, burst=2)
+    dialer = Dialer("authz")
+    r, _ = await started(dialer, limit)
+    other = Dialer()
+    r2, _ = await started(other, limit)
+    try:
+        await deliver(r, dialer.conns[0], "presence", 1, 5)
+        await until(lambda: r.connects == 2)
+        await deliver(r2, other.conns[0], "presence", 1, 5)
+        await asyncio.sleep(0.3)
+        assert len(other.conns) == 1 and r2.relogin.wanted
+    finally:
+        await r.aclose()
+        await r2.aclose()
+
+
+def test_a_held_limit_gives_no_saved_up_slots_after_the_pause() -> None:
+    limit = early.Limit(gap=10.0, burst=2)
+    limit.hold(60.0, now=100.0)
+    assert [limit.reserve(now=100.0), limit.reserve(now=100.0)] == [60.0, 70.0]
+
+
+async def person_readers(limits: early.Limits, persons: list[str], dialers: list[Dialer]):
+    readers: list[PersonReader] = []
+
+    async def renew(refresh: str) -> auth.Tokens:
+        return auth.Tokens("fresh", refresh)
+
+    for person, dialer in zip(persons, dialers, strict=True):
+        view = View("presence")
+        r = PersonReader(SETTINGS, auth.Tokens("a", "r"), renew, view, until=time.time() + 3600,
+                         on_end=lambda: None, early_limits=limits, person=person)
+        r.dial = dialer  # type: ignore[method-assign,assignment]
+        r.start()
+        await until(lambda r=r: r.state.startswith("waiting: for the login"))
+        readers.append(r)
+    return readers
+
+
+async def test_one_persons_sessions_get_two_new_logins_in_15_minutes() -> None:
+    """Also one whose connection stood and whose subscribe failed: its consumers are held."""
+    limits = early.Limits(relogin=early.Limit(gap=0.001, burst=100))
+    dialers: list[Dialer] = [StuckDialer("fails"), Dialer(), Dialer(), Dialer(), Dialer()]
+    readers = await person_readers(limits, ["ann", "ann", "ann", "ann", "bo"], dialers)
+    try:
+        for r, dialer in zip(readers, dialers, strict=True):
+            await deliver(r, dialer.conns[0], "presence", 1, 5)
+            await asyncio.sleep(0.15)
+        new = [sum(at is not None for at in d.logins) for d in dialers]
+        assert new == [1, 1, 0, 0, 1]
+        assert all(r.relogin.wanted for r in readers[2:4])
+    finally:
+        for r in readers:
+            await r.aclose()
+
+
+def test_the_persons_cap_opens_again_after_its_window() -> None:
+    cap = early.PersonCap(most=2, window=900.0)
+    cap.take("ann", now=0.0)
+    cap.take("ann", now=100.0)
+    assert cap.wait("ann", now=200.0) == 700.0
+    assert cap.wait("bo", now=200.0) == 0.0
+    assert cap.wait("ann", now=900.0) == 0.0
+
+
+async def test_seen_on_a_notice_being_read_anew_goes_out_and_waits() -> None:
+    dialer = Dialer()
+    r, view = await started(dialer)
+    try:
+        await dialer.conns[0].subs[r.deliver_presence](record(r, 1))
+        await dialer.conns[0].subs[r.deliver_notices](notice(1))
+        view.fleet.forget()                                       # as a new login does
+        assert await view.confirm_notice(KEY, wait=0.3) == "sent"
+        assert await view.confirm_all_notices(wait=0.3) == ("sent", 1)
+        sent = [s for s, _ in dialer.conns[0].published]
+        assert sent[:2] == [f"notice.confirm.{ANCHOR}.{r.login}"] * 2
+        assert await view.confirm_notice("z" * 16) == "unknown"
+    finally:
+        await r.aclose()
+
+
+async def test_the_paced_seen_all_spends_no_slot_on_an_expired_notice(monkeypatch) -> None:
+    monkeypatch.setattr(nats_read, "SEEN_ALL_GAP_SEC", 0.01)
+    dialer = Dialer()
+    r, view = await started(dialer)
+    try:
+        await dialer.conns[0].subs[r.deliver_presence](record(r, 1))
+        assert await view._send_paced(ANCHOR, ["y" * 16])          # no such notice any more
+        assert dialer.conns[0].published == []
+    finally:
+        await r.aclose()
+
+
+# --- the switch itself ----------------------------------------------------------------------
+
+
+class Stuck(FakeConn):
+    """A connection whose presence subscription fails, or waits."""
+
+    def __init__(self, lost: Any, how: str) -> None:
+        super().__init__(lost)
+        self.how = how
+        self.reached = asyncio.Event()
+
+    async def subscribe(self, subject: str, cb: Any = None) -> None:
+        self.reached.set()
+        if self.how == "fails":
+            raise OSError("gone")
+        await asyncio.Event().wait()
+
+
+class StuckDialer(Dialer):
+    def __init__(self, how: str) -> None:
+        super().__init__()
+        self.how = how
+        self.stuck: list[Stuck] = []
+
+    async def __call__(self, access: str, lost: Any, at: relogin.Login | None = None) -> FakeConn:
+        conn = await super().__call__(access, lost, at)
+        if at is None:
+            return conn
+        self.stuck.append(Stuck(lost, self.how))
+        self.conns[-1] = self.stuck[-1]
+        return self.stuck[-1]
+
+
+async def test_a_subscribe_that_fails_at_the_switch_keeps_the_login_in_use() -> None:
+    dialer = StuckDialer("fails")
+    r, _ = await started(dialer)
+    try:
+        key, login = r._key, r.login
+        await deliver(r, dialer.conns[0], "presence", 1, 5)
+        await until(lambda: r.connects == 2)
+        new = dialer.logins[1]
+        assert new is not None and new.key is None and dialer.stuck[0].is_closed
+        assert r.login == login and r._key is key and r.running and r.relogin.wanted
+        assert not dialer.conns[-1].is_closed
+        # the login service holds the new login's consumers all the same: it counted for the person
+        assert len(r.relogin.persons._taken[r.relogin.person]) == 1
+    finally:
+        await r.aclose()
+
+
+async def test_a_sign_out_during_the_new_logins_subscribe_leaves_nothing() -> None:
+    dialer = StuckDialer("waits")
+    r, _ = await started(dialer)
+    await deliver(r, dialer.conns[0], "presence", 1, 5)
+    await until(lambda: bool(dialer.stuck))
+    await dialer.stuck[0].reached.wait()
+    new = dialer.logins[1]
+    assert new is not None
+    await r.aclose()
+    assert new.key is None and r._key is None
+    assert dialer.conns[0].is_closed and dialer.stuck[0].is_closed
+
+
+async def test_a_sign_out_while_the_replaced_connection_retires_leaves_nothing() -> None:
+    dialer = Dialer()
+    r, _ = await started(dialer)
+    old_key = r._key
+    async with r._answering:                       # retire waits for what is being sent
+        await deliver(r, dialer.conns[0], "presence", 1, 5)
+        await until(lambda: r._key is not old_key)
+        new = r._at
+        assert not dialer.conns[0].is_closed
+        await r.aclose()
+    assert new.key is None and r._key is None and not hasattr(old_key, "_seed")
+    assert all(c.is_closed for c in dialer.conns)
+
+
+async def test_an_answer_in_flight_during_the_switch_is_sent_on_the_old_connection() -> None:
+    class Slow(FakeConn):
+        gate: asyncio.Event | None = None
+
+        async def flush(self, *a: Any, **k: Any) -> None:
+            if self.gate is not None:
+                await self.gate.wait()
+            await super().flush()
+
+    class SlowDialer(Dialer):
+        async def __call__(self, access: str, lost: Any, at: relogin.Login | None = None) -> FakeConn:
+            await super().__call__(access, lost, at)
+            self.conns[-1] = Slow(lost)
+            return self.conns[-1]
+
+    dialer = SlowDialer()
+    r, _ = await started(dialer)
+    try:
+        await dialer.conns[0].subs[r.deliver_presence](record(r, 1))
+        old = dialer.conns[0]
+        assert isinstance(old, Slow)
+        old.gate = asyncio.Event()
+        answering = asyncio.create_task(r.send_answer("dev", lambda: b"x", "the answer"))
+        await until(lambda: bool(old.published))
+        login = r.login
+        await deliver(r, old, "goals", 2)
+        await until(lambda: r.login != login)
+        assert not old.is_closed                   # waited for
+        old.gate.set()
+        assert await answering == "sent"
+        await until(lambda: old.is_closed)
+        assert [s for s, _ in old.published] == [f"bus.ans.dev.{ANCHOR}"]
+    finally:
+        await r.aclose()

@@ -50,9 +50,10 @@ class Dedupe:
     ``anew`` says whether the delivery just taken is the first of a consumer made
     anew: the readers forget on that word alone.
 
-    ``gap`` says whether the current run's consumer sequences have a hole (#1491): the server
-    counts every delivery, so a number that came on no connection went missing. A late delivery
-    fills its hole, the first number read has none before it, and a new run starts without any."""
+    ``gap`` says whether the current run misses a consumer sequence (#1491): the server counts
+    every delivery of a consumer from 1, so a number up to the highest read that came on no
+    connection went missing, at the start of the run as in its middle. A late delivery fills its
+    hole, and a new run forgets the holes of the one before."""
 
     def __init__(self) -> None:
         self.consumer = ""
@@ -142,7 +143,7 @@ class Dedupe:
             for more in self._apart.values():
                 for first, last in more:
                     _add(ranges, first, last)
-        return len(ranges) > 1
+        return len(ranges) > 1 or bool(ranges) and ranges[0][0] > 1
 
     def _remember(self, key: tuple[int, int], conn: int) -> None:
         if len(self._seen) == self._seen.maxlen:

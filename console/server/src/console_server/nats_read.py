@@ -365,7 +365,8 @@ class View:
         return self.fleet.notices(self.anchor())
 
     async def confirm_notice(self, key: str, wait: float | None = None) -> str:
-        """The owner's "Seen" on one of their notices (RT-6.34): `unknown` when key is no
+        """The owner's "Seen" on one of their notices (RT-6.34), also on one the view is just
+        reading anew: `unknown` when key is no
         open notice of the operator's own anchor (another login's included: nothing is
         sent), `unavailable` with no live connection, else the confirmation is published and
         `confirmed` once a confirmed record or a delete of it came on this login's own
@@ -373,7 +374,7 @@ class View:
         answers nothing)."""
         wait = CONFIRM_WAIT_SEC if wait is None else wait
         anchor = self.anchor()
-        if not self.fleet.notice_open(anchor, key):
+        if not self.fleet.notice_confirmable(anchor, key):
             return "unknown"
         if self.reader is None or not await self.reader.confirm(key):
             return "unavailable"
@@ -393,7 +394,7 @@ class View:
         more (`sent`, n) at once. A call while the task runs sends nothing (`sent`)."""
         wait = CONFIRM_WAIT_SEC if wait is None else wait
         anchor = self.anchor()
-        keys = self.fleet.open_notice_keys(anchor)
+        keys = self.fleet.confirmable_notice_keys(anchor)
         if not keys:
             return "none", 0
         if self._seen_all_running():
@@ -447,12 +448,12 @@ class View:
         await self._send_paced(anchor, [k for k in keys if not self.fleet.notice_confirmed(k)])
 
     async def _send_paced(self, anchor: str | None, keys: list[str]) -> bool:
-        """One confirmation per SEEN_ALL_GAP_SEC, a key already confirmed skipped (it would spend a
+        """One confirmation per SEEN_ALL_GAP_SEC, a key already confirmed or expired skipped (it would spend a
         slot of the owner's rate for nothing); False at the first one the connection does not
         take (the next "Seen all" starts again from the open list)."""
         for key in keys:
             await asyncio.sleep(SEEN_ALL_GAP_SEC)
-            if self.fleet.notice_confirmed(key):
+            if self.fleet.notice_confirmed(key) or not self.fleet.notice_confirmable(anchor, key):
                 continue
             if self.reader is None or not await self.reader.confirm(key):
                 return False
@@ -1011,7 +1012,7 @@ class PersonReader(_Publisher):
     def __init__(self, settings: config.Settings, tokens: Tokens, renew: Renew,
                  view: View, until: float, on_end: Callable[[], None],
                  renew_sec: float = RENEW_SEC, member: bool = False,
-                 early_limits: early.Limits | None = None) -> None:
+                 early_limits: early.Limits | None = None, person: str = "") -> None:
         super().__init__(settings)
         self.member = member
         self.connect_name = MEMBER_READ_KIND if member else None
@@ -1044,7 +1045,10 @@ class PersonReader(_Publisher):
         self._askcards_logged = False
         self._prompts_logged = False
         self._hurry = asyncio.Event()           # a new login is due: no wait for a record
-        self.relogin = relogin.Relogin(self.early.limits.relogin, self._relogin_due)
+        limits = self.early.limits
+        # `person`: who logged in, for the cap over their sessions; without one, this session alone
+        self.relogin = relogin.Relogin(limits.relogin, limits.persons, person or self.public_key,
+                                       self._relogin_due, lambda: self._at.gap)
         self._gap_check: asyncio.TimerHandle | None = None
         self._retiring = False                  # a renewal's two connections are both read
         self._started = time.time()
@@ -1100,7 +1104,7 @@ class PersonReader(_Publisher):
         if self._next is not None:
             self._next.wipe()
         if self._key is not None:
-            self._key.wipe()
+            self._at.wipe()
             self._key = None
 
     async def _run(self) -> None:
@@ -1240,6 +1244,8 @@ class PersonReader(_Publisher):
         """The new login did not come: its key goes, the one in use stays; tried again later."""
         log.warning("console: login %.10s…: no new login (%s); the one in use goes on",
                     self.login, connect_reason(exc))
+        if "authorization" in str(exc).lower():
+            self.relogin.refused()
         if self._next is not None:
             self._next.wipe()
             self._next = None

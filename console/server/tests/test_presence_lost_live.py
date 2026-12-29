@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
 import subprocess
 
 import pytest
@@ -226,3 +227,84 @@ async def test_a_server_restart_with_nothing_lost_signs_nobody_in(rig) -> None: 
             await admin.close()
             proc.terminate()
             proc.wait(10)
+
+
+async def test_the_crown_is_current_again_after_a_consumer_was_made_anew_unread(rig) -> None:  # noqa: F811
+    """The login service makes a consumer anew at a renewal while the console's connection is dead
+    but counted alive: it counts from 1 again, so a first number read above 1 is a gap."""
+    admin: NatsClient = rig["admin"]
+    r: PersonReader = rig["good"]
+    proxy = Freezer(rig["url"])
+    r.settings = dataclasses.replace(r.settings, nats_url=await proxy.start())
+    agents = ["agent-one", "agent-two"]
+    name = f"person-alex_{r.login}_presence"
+    try:
+        for agent in agents:
+            await admin.publish(f"presence.dion.{agent}", encode_presence("online"))
+            await admin.publish(f"presence.member.dev.{agent}", b'{"v": 1}')
+        await admin.publish("presence.crown.dev.agent-one", natsbus.encode_claim())
+        await asyncio.sleep(0.01)
+        await admin.publish("presence.crown.dev.agent-two", natsbus.encode_claim())
+        await admin.flush()
+        await make_consumers(admin, r, mem=True)
+        await publish_record(admin, r)
+        r.renew_sec = 600.0
+        await the_new_login_is_made(rig, r)
+        login = r.login
+        r.start()
+        await until(lambda: r.view.fleet.synced and r.view.fleet.holder_of("dev") == "agent-one",
+                    what="agent-one's crown")
+        for _ in range(5):                 # read further than the new consumer's replay is long
+            await admin.publish("presence.dion.agent-one", encode_presence("online"))
+        await admin.flush()
+        await asyncio.sleep(0.3)
+        connects = r.connects
+        proxy.freeze()
+        await admin.publish("presence.crown.dev.agent-one", natsbus.encode_claim())  # the release
+        await admin.flush()
+        reply = await admin.request(f"$JS.API.CONSUMER.DELETE.PRESENCE.{name}", b"", timeout=5.0)
+        assert not json.loads(reply.data).get("error"), reply.data
+        await make_consumers(admin, r, mem=True)       # its replay goes to the frozen socket
+        await asyncio.sleep(0.5)
+        r.early.due.set()
+        await until(lambda: r.connects > connects and r.state == "reading", timeout=15, what="the renewal")
+        for agent in agents:
+            await admin.publish(f"presence.dion.{agent}", encode_presence("online"))
+        await admin.flush()
+        await until(lambda: r.login != login and r.view.fleet.holder_of("dev") == "agent-two",
+                    timeout=20, what="the new login's claims")
+    finally:
+        await proxy.close()
+
+
+async def test_a_consumer_made_anew_counts_from_1(rig) -> None:  # noqa: F811
+    """What the reader rests on, for a consumer that replays the last record of each subject and
+    one that replays from the start."""
+    admin: NatsClient = rig["admin"]
+    r: PersonReader = rig["good"]
+    got: list[tuple[str, int]] = []
+
+    async def cb(msg) -> None:
+        got.append((msg.subject.split(".")[0], natsbus.parse_ack(msg.reply).consumer_seq))
+
+    async def nothing() -> None:
+        return None
+
+    await admin.publish("presence.dion.agent-one", encode_presence("online"))
+    await admin.publish("stats.agent-one", b"{}")
+    await admin.flush()
+    await make_consumers(admin, r, mem=True)
+    nc = await r.dial("an-access", nothing)
+    try:
+        for deliver in (r.deliver_presence, r.deliver_stats):
+            await nc.subscribe(deliver, cb=cb)
+        await until(lambda: len(got) == 2, what="the first replay")
+        for stream, kind in (("PRESENCE", "presence"), ("STATS", "stats")):
+            reply = await admin.request(
+                f"$JS.API.CONSUMER.DELETE.{stream}.person-alex_{r.login}_{kind}", b"", timeout=5.0)
+            assert not json.loads(reply.data).get("error"), reply.data
+        await make_consumers(admin, r, mem=True)
+        await until(lambda: len(got) == 4, what="the replay of the new ones")
+        assert sorted(got) == [("presence", 1)] * 2 + [("stats", 1)] * 2
+    finally:
+        await nc.close()

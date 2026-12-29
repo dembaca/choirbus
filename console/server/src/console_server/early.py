@@ -114,6 +114,7 @@ class Limit:
     def __init__(self, gap: float = GAP_SEC, burst: int = BURST) -> None:
         self.gap, self.burst = gap, burst
         self._tat = 0.0       # when the slots given out so far are used up
+        self.held = 0.0       # no slot before this (monotonic)
 
     def reserve(self, max_wait: float = math.inf, now: float | None = None) -> float | None:
         """A slot: the seconds to wait for it, or None (nothing taken) when that is over
@@ -126,19 +127,49 @@ class Limit:
         self._tat = tat + self.gap
         return wait
 
+    def hold(self, sec: float, now: float | None = None) -> None:
+        """No slot for `sec` seconds, and none saved up for after."""
+        at = time.monotonic() if now is None else now
+        self.held = max(self.held, at + sec)
+        self._tat = max(self._tat, self.held + (self.burst - 1) * self.gap)
+
+
+class PersonCap:
+    """At most ``most`` in ``window`` seconds for one person, over all their sessions."""
+
+    def __init__(self, most: int = 2, window: float = 900.0) -> None:
+        self.most, self.window = most, window
+        self._taken: dict[str, list[float]] = {}
+
+    def wait(self, person: str, now: float | None = None) -> float:
+        """The seconds until `person` may take another; 0.0 when now."""
+        at = time.monotonic() if now is None else now
+        for who, times in list(self._taken.items()):
+            times[:] = [t for t in times if t + self.window > at]
+            if not times:
+                del self._taken[who]
+        times = self._taken.get(person, [])
+        return 0.0 if len(times) < self.most else times[-self.most] + self.window - at
+
+    def take(self, person: str, now: float | None = None) -> None:
+        self._taken.setdefault(person, []).append(time.monotonic() if now is None else now)
+
 
 class Limits:
     """The process's limits, shared by all sessions: ``home`` for the renewals an
     attestation asks for, ``answer`` for the safety net's, ``relogin`` for the new logins after
     missing deliveries (``relogin.Relogin``; each is replayed in full, so they are spread
-    further). All together stay at 0.6 of the login service's refill and 0.4 of its burst, the
-    rest for logins and scheduled renewals."""
+    further), with ``persons`` for how many of those one person's sessions get (a login counts
+    against the person's limit at the login service while its consumers last). All together stay
+    at 0.6 of the login service's refill and 0.4 of its burst, the rest for logins and scheduled
+    renewals."""
 
     def __init__(self, home: Limit | None = None, answer: Limit | None = None,
                  relogin: Limit | None = None) -> None:
         self.home = home or Limit()
         self.answer = answer or Limit()
         self.relogin = relogin or Limit(gap=10.0, burst=2)
+        self.persons = PersonCap()
 
 
 class Trigger:

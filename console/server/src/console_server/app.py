@@ -1884,7 +1884,8 @@ class Console:
             view.reader = PersonReader(s, tokens, view.keys.refresh, view,
                                        until=time.time() + s.session_sec,
                                        on_end=lambda: self.sessions.end(view),
-                                       member=not in_group, early_limits=self.early_limits)
+                                       member=not in_group, early_limits=self.early_limits,
+                                       person=operator.sub or operator.username)
         token = self.sessions.issue(operator, s.session_sec, view,
                                     per_person=SESSIONS_PER_OPERATOR,
                                     id_token=tokens.id_token)
