@@ -60,7 +60,7 @@ describe("an expired ask in the drawer (#1820)", () => {
   it("opened alone says it expired, without a mark whose it is", () => {
     const html = drawer(null, { ...late, agentGone: true }, [late])
     expect(html).toContain(">Expired ask</h2>")
-    expect(html).toContain("agent gone")
+    expect(html).toContain(">away</span>")
     for (const gone of ["Waiting on you", "for you", "may answer", "Answer it in"]) expect(html).not.toContain(gone)
   })
 })

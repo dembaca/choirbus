@@ -22,7 +22,8 @@ from test_natsbus import FakeLogin, Rig, _login_service, attested, until
 
 from choirbus import asks, backlog, foreignentry, foreigngate, foreignopenask, nats_port, natsbus, ownerkeys, server, trust
 from choirbus.backlog import ANSWER, POST, REACTION, UNREACTION, Backlog, Item, Marks
-from choirbus.natsbus import NatsBus, NatsSettings, PersonEvent, PersonMessage
+from choirbus.natsbus import (AnswerEvent, ConsoleAnswer, NatsBus, NatsSettings, PersonEvent,
+                              PersonMessage)
 
 YES, NO = "+1", "-1"
 ASK = 40
@@ -218,6 +219,26 @@ async def test_a_read_back_answer_from_someone_no_longer_trusted_approves_nothin
                                             replayed=True))
         ((e, item),) = await w.items()
         assert item["replayed"] is True and item["from_trusted_human"] is False
+        assert not server._ask_answer(e, item)
+        assert ASK_ID in [a[0] for a in asks.waiting(ME)]
+    finally:
+        await w.inbox.close()
+
+
+async def test_a_read_back_console_answer_from_someone_no_longer_trusted_approves_nothing(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same for an answer given on the console, the way an ended agent's ask is answered (#1547)."""
+    w = World(monkeypatch)
+    _trust(w, "alice")  # trusted when she answered
+    w.fake.approvers.add("alice")
+    w.fake.attestations[ME] = _att()  # the settings changed while the agent was away: alice is gone
+    try:
+        await w.inbox.ensure_connected()
+        await w.port._on_console_answer(AnswerEvent(
+            "home", "alice", 501, time.time() - 600,
+            ConsoleAnswer(SEQ, "go", w.card(ASK_ID)), replayed=True))
+        ((e, item),) = await w.items()
+        assert item["replayed"] is True and item["via"] == "console" and item["from_trusted_human"] is False
         assert not server._ask_answer(e, item)
         assert ASK_ID in [a[0] for a in asks.waiting(ME)]
     finally:

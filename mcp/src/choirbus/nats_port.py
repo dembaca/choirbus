@@ -1321,6 +1321,8 @@ class NatsPort:
         self.ask_source: Callable[[], list[natsbus.OpenAsk]] | None = None
         # RT-6.65 step 4: the server's, set once ask_source can read this session's asks; None: nothing to wait for
         self.asks_known: asyncio.Event | None = None
+        # The asks the record at a clean bye keeps for the console (#1547, RT-6.43 step 5).
+        self.bye_ask_source: Callable[[], list[natsbus.OpenAsk]] | None = None
         # The unsigned answers this host dropped, for the hint record on
         # `<presence>.askhint.<home>.<name>` (#1265, RT-6.11 step 11); None: no record.
         self.hint_source: Callable[[], list[askhint.AskHint]] | None = None
@@ -1521,6 +1523,7 @@ class NatsPort:
                 bus.ask_source = self._asks
                 bus.asks_known = self.asks_known  # RT-6.65 step 4
                 bus.left_source = lambda: self.left  # RT-6.59 step 2: a leave stops this bus next (#1723)
+                bus.bye_ask_source = self.bye_ask_source  # #1547: the asks kept at a clean bye
                 bus.hint_source = self.hint_source
                 bus.waived_source = self.waived_source
                 bus.on_home_grant = self._on_home_grant  # RT-6.10 step 8
