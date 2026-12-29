@@ -491,9 +491,14 @@ def _spared(u: Item, items: list[Item], keep: list[Item], whole: bool) -> frozen
     `whole`, on which every answer of theirs from before it was taken back: it has them all, since it begins at the ask.
     A reply there stands: no withdrawal takes it back."""
     on = {i.seq for i in keep}
-    mine = _groups(i for i in items if (i.answer or i.kind == POST) and i.anchor == u.anchor)
+    mine = _groups(i for i in items if i.anchor == u.anchor and _says(i))
     return frozenset(group[0].target for group in mine
                      if _anew(u.seq, group, on) or (whole and _all_back(u.seq, group)))
+
+
+def _says(i: Item) -> bool:
+    """An answer, its withdrawal or a reply; no remark."""
+    return i.answer or i.kind == POST
 
 
 def _anew(seq: int, group: list[Item], on: set[int]) -> bool:
