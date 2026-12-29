@@ -323,7 +323,8 @@ PROVEN = {
         # RT-6.35 step 3a: `NatsBus` holds what a lane drops for a new try and hands it on where the try does not bring it;
         # no older reader reaches it and no record changes: the tags pass, only the digest moves
         # ... and ends a range of what may be missing only as far as the lane was read again whole: the same
-        "608f282201f9a0d34420eae7f2a1be79a235e7b6a78d725ec1722a05da01e972",
+        # RT-6.65 step 4: `_backlog_item` counts an entry that cannot be read as read; the tags pass again
+        "dc75876d8335f518d56519ba4b340cd70bd3aaf59d20935c34ec7a734aa7ac02",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
