@@ -1815,18 +1815,22 @@ class WebSocketInbox:
         self.pending = len(rest)
         return events
 
+    def _note_reached(self, e: ClassifiedEvent) -> None:
+        """What the agent now knows of besides posts: a reaction, a lapsed ask, lines of a report."""
+        if e.kind == "reaction":
+            self._handed_reaction(e)
+        if e.kind == a2a.ASK_LAPSED:
+            asks.lapse_told(self._bot_user_id, (e.raw or {})["ask"])
+        if e.lines:
+            refusals.reports.handed(e.lines)
+
     async def deliver(self, events: list[ClassifiedEvent], *, typing: bool = True) -> None:
         """The events reached the agent (or what stands for it): the listener
         must not wake it for them again, the read watermark passes their posts
         (up to the oldest post still queued in that channel, which keeps counting
         as pending), and a mention or DM shows it typing."""
         for e in events:
-            if e.kind == "reaction":
-                self._handed_reaction(e)
-            if e.kind == a2a.ASK_LAPSED:
-                asks.lapse_told(self._bot_user_id, (e.raw or {})["ask"])
-            if e.lines:
-                refusals.reports.handed(e.lines)
+            self._note_reached(e)
         await self._hand_over(events)
         # Posts from watched channels often need no answer, so only a mention or
         # DM, which does, promises one; a gated one promises nothing (RT-6.16).
