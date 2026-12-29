@@ -355,7 +355,7 @@ PROVEN = {
         # `wait_ms`, which this walk reaches; no reader of a bridge record changed: the tags pass again
         # merged with the 0.134.0 permission-prompt chain (14ccf9ee2), the digest recomputed: the tags pass again
         # both chains in one tree: requests.py takes `headers` and `tell_wait`; recomputed, the tags pass
-        # with #1872's fix on requests.py: recomputed, the tags pass
+        # with #1872's fix in backlog.py, which this walk reaches: recomputed, the tags pass
         "e26b722d9a5dfff696753d8e869118e140223e9fcee25ea4735d7e1ba17ce603",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
