@@ -189,18 +189,24 @@ WORKS: Row = (4, "me", "task", ACTION, f"TASK @{SIBLING} build it")
 ITS_ACK: Row = (5, SIBLING, "ack", FYI, "ACK on it")
 
 
+def _as_sent(row: Row) -> Row:
+    """An ask goes out over NATS with its card's title in its text; any other row as it is."""
+    if row[2] != a2a.ASK:
+        return row
+    return (*row[:4], f"{row[4]} \u2014 **{CARD[0]['title']}**")
+
+
 async def _asked_before(restarted: Any, *rows: Row) -> tuple[stall._Look, Any]:  # noqa: F811
     """The check with the ask (the first row, with its card) over NATS, and the process after it with its copy."""
     h = await restarted()
+    under = {ITS_ACK: 4}  # the rows that are replies, and their thread's root
     for r in rows:
-        under = {"root": 4} if r is ITS_ACK else {}
-        row = r if r[2] != a2a.ASK else (*r[:4], f"{r[4]} \u2014 **{CARD[0]['title']}**")
-        await _original(h, row, **under)
+        await _original(h, _as_sent(r), **({"root": under[r]} if r in under else {}))
     before = await _look(h)
     await h.p.end()
     h = await _after(restarted, *rows)
     for raw, r in zip(h.history, rows, strict=True):
-        raw["root_id"] = mm(4) if r is ITS_ACK else ""
+        raw["root_id"] = mm(under[r]) if r in under else ""
     h.history[0]["props"]["attachments"] = CARD
     return before, h
 
