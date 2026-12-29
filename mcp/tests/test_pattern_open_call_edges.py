@@ -184,6 +184,29 @@ def _receipts_to(monkeypatch: pytest.MonkeyPatch, chat: _Eyes, name: str) -> Non
     monkeypatch.setattr(receipt, "pushes", lambda: True)
 
 
+async def test_a_post_held_when_ad_hoc_began_gets_the_first_agents_eyes_and_stays_with_it(
+        three: World, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+    """RT-6.62 step 7: a post held for the digest when `ad-hoc` begins is judged as a call then (server._adhoc_began),
+    after its arrival, which owed no receipt. The first agent's hand-over owes its 👀, so the second agent, 31 s
+    later, finds it taken: one answer, not two."""
+    post = call()
+    chat = _Eyes(posts=(post,))
+    _as(three, NAME_A)
+    _receipts_to(monkeypatch, chat, NAME_A)
+    life.turn(False)
+    await opencall.judge(chat, post, {"work"})
+    assert opencall.wakes(post)
+    opencall.hand_over(chat, post.id)
+    life.turn(True)
+    await _settled()
+    life.turn(False)
+    assert [r.emoji_name for r in chat.reacts] == [SEEN]
+    _as(three, NAME_ME)
+    opencall.reset()
+    opencall.note(post, 0.0)
+    assert await opencall.step(chat, post, 31) == opencall.TAKEN
+
+
 async def test_a_call_passed_on_owes_no_eyes_until_it_goes_to_the_model(
         three: World, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     """RT-6.62 step 7: the pass-on brings the call to this agent while its turn runs; no 👀 is owed for it yet,

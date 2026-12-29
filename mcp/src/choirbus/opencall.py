@@ -363,15 +363,16 @@ def hand_over(client: ChatPort, post_id: str) -> None:
     """server.py: the call goes to the model now (the push once it knows the call wakes the agent,
     wait_for_events): from here its 👀 may be given. One the pass-on brought here owes its 👀 only from now
     (receipt.owe_open_call), so a restart or a turn back to `coordinator` leaves none owed for a call no model
-    has; the first agent owes it from the arrival (receipt.arrived)."""
+    has; the first agent owes it from the arrival (receipt.arrived), and here too where the call was noted after
+    the arrival (a post held when `ad-hoc` began: server._adhoc_began), which receipt.arrived never owed; one
+    owed already stays owed once."""
     from . import receipt  # here: receipt imports lease
 
     call = _calls.get(post_id)
     if call is None or call.handed:
         return
     call.handed = True
-    if call.passed:
-        receipt.owe_open_call(client, call.post)
+    receipt.owe_open_call(client, call.post)
 
 
 def unhanded(post_id: str) -> bool:
