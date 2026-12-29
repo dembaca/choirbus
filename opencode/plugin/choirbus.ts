@@ -526,6 +526,18 @@ export async function busTarget(env: Env, directory: string, missing: () => void
   return null
 }
 
+// busTarget for one call: the server, and why there is none of this installation ("" else).
+async function lookUp(env: Env, directory: string, missing: () => void,
+                      client: { refused?: (reason: string) => void; consoleEnv?: () => Env; piSession?: string }) {
+  let why = ""
+  const target = await busTarget(env, directory, missing, (reason, gone) => {
+    why = reason
+    // an old file uses up no notice: the person is told of a server that runs
+    if (!gone) client.refused?.(reason)
+  }, client.consoleEnv?.() ?? env, client.piSession)
+  return { target, why }
+}
+
 export function hookApi(env: Env, directory: string, missing: () => void = () => {},
                         client: { session?: () => string; forbidden?: () => void;
                                   refused?: (reason: string) => void; consoleEnv?: () => Env;
@@ -533,12 +545,7 @@ export function hookApi(env: Env, directory: string, missing: () => void = () =>
   // signal: ends the call when it aborts (an unload, a shutdown), as the timeout does.
   let refusal = "" // why the last lookup found no server of this installation, else ""
   const call = async (method: "GET" | "POST", path: string, body?: Json, ms = QUICK_MS, signal?: AbortSignal): Promise<Json | null> => {
-    let why = ""
-    const target = await busTarget(env, directory, missing, (reason, gone) => {
-      why = reason
-      // an old file uses up no notice: the person is told of a server that runs
-      if (!gone) client.refused?.(reason)
-    }, client.consoleEnv?.() ?? env, client.piSession)
+    const { target, why } = await lookUp(env, directory, missing, client)
     refusal = why
     if (!target) return null
     const { endpoint, key } = target
