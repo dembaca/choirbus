@@ -67,6 +67,10 @@ log = logging.getLogger(__name__)
 KIND = "stall"
 OPEN = ("open", "active", "blocked", "review")
 ADDRESSED_KEEP_SEC = 86400
+# A person's item the watch never reminded rests only this long after its last activity (RT-6.62 step 9): a weekend
+# with every host off, or an agent at work for a day, would let the one day pass unreminded. Capped, since after a
+# restart old 👀 are missing (#1841): uncapped, every 👀-only post of the read's 14 days would get a reminder.
+NEVER_REMINDED_KEEP_SEC = 3 * 86400
 MAX_ITEMS = 8
 NOBODY_TOOK = "nobody: assign it"  # items' `next` for an open task nobody took
 LINE = 200
@@ -195,8 +199,10 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
           rows: Sequence[Mapping[str, Any]], agents: Mapping[str, str], now_ms: int,
           trusted: Collection[str] = (), me: str = "",
           foreign: Collection[str] = (), unapproved: Collection[tuple[str, ...]] = (),
-          over_nats: bool = False, held: Mapping[str, bool] = tasks.NO_HELD) -> list[dict[str, Any]]:
-    """The open items, longest quiet first: {what, id, title, next, last, at}; `held`: tasks.open_asks.
+          over_nats: bool = False, held: Mapping[str, bool] = tasks.NO_HELD,
+          keep_sec: int = ADDRESSED_KEEP_SEC) -> list[dict[str, Any]]:
+    """The open items, longest quiet first: {what, id, title, next, last, at}; `held`: tasks.open_asks; a post
+    naming an agent for `keep_sec` (the watch's: NEVER_REMINDED_KEEP_SEC, `_adhoc_items` cuts it).
     An ask still within its 24 h by `me` (the crown holder) or by an agent in
     `agents` (_agents) is marked reminded: that agent's server reminds the human
     (remind.py), so it is listed but wakes nobody (RT-6.19 step 2). So is a
@@ -261,7 +267,7 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
     for p in sorted(live, key=_at):
         pid = p.id
         kind = p.kind
-        if (cls.get(pid, gate.OTHER) == gate.OTHER or now_ms - _at(p) > ADDRESSED_KEEP_SEC * 1000
+        if (cls.get(pid, gate.OTHER) == gate.OTHER or now_ms - _at(p) > keep_sec * 1000
                 or kind in (a2a.ASK, a2a.PERMISSION, *a2a.SERVER_OWN)
                 or (kind in ("TASK", "DELEGATE") and not p.root_id)
                 or (cls[pid] in gate.AGENTS and p.intent == a2a.FYI)):
@@ -457,11 +463,12 @@ def _as_is(found: list[dict[str, Any]], posts: Sequence[Post], names: Mapping[st
 
 
 async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: str = "",
-                frm: float = 0.0, adjust: Adjust = _as_is) -> _Look | None:
+                frm: float = 0.0, adjust: Adjust = _as_is, keep_sec: int = ADDRESSED_KEEP_SEC) -> _Look | None:
     """One channel: the home (`chan` empty) or a guest where this coordinator's
     mandate stands (step 6). None for a guest whose home has a reachable coordinator of
     its own: that one looks first, this one only steps in when it is gone. `adjust`: the
-    watch's items in an `ad-hoc` home (RT-6.62 step 9, `_adhoc_items`), else the items as they are."""
+    watch's items in an `ad-hoc` home (RT-6.62 step 9, `_adhoc_items`, with its `keep_sec`), else the items as
+    they are."""
     if chan and lease.guest_crown(name):
         return None
     now_ms = int(now * 1000)
@@ -498,7 +505,7 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     found = adjust(items(posts, names, classes, rows, _agents(roster), now_ms, trusted,
                          me=names.get(uid, ""), foreign=set(foreign), unapproved=unapproved,
                          over_nats=await lease.channel_over_nats(client, chan),
-                         held={**await client.held_by_askers(posts), **asks.held_asks(uid)}),
+                         held={**await client.held_by_askers(posts), **asks.held_asks(uid)}, keep_sec=keep_sec),
                    posts, names, now_ms)
     if chan:
         for i in found:
@@ -645,10 +652,11 @@ def _addressed_done(i: Mapping[str, Any], by_id: Mapping[str, Post]) -> bool:
 def _adhoc_items(found: list[dict[str, Any]], posts: Sequence[Post], names: Mapping[str, str],
                  now_ms: int, client: ChatPort | None = None) -> list[dict[str, Any]]:
     """The watch's items (RT-6.62 step 9): RT-6.19 step 2's, an open task nobody took naming its author as next,
-    and every trusted person's open call of the last day nobody took, its author next; each with its thread. An
-    item is the watch's for one day from the last activity in its thread (`_last`), then it rests until something
-    new is written there; `coordinator("tasks")` still lists it."""
+    and every trusted person's open call nobody took, its author next; each with its thread. An item is the
+    watch's for one day from the last activity in its thread (`_last`), a person's never reminded for three
+    (`_awake`), then it rests until something new is written there; `coordinator("tasks")` still lists it."""
     by_id = {p.id: p for p in posts}
+    had = _reminders(client, posts) if client is not None else {}
     by_thread: dict[str, list[Post]] = {}
     for p in posts:
         by_thread.setdefault(p.thread, []).append(p)
@@ -659,9 +667,9 @@ def _adhoc_items(found: list[dict[str, Any]], posts: Sequence[Post], names: Mapp
 
     calls = [{"what": "post", "id": p.id, "title": tasks.title(p.message), "next": f"{author(p.id)} (its author)",
               "last": f"{author(p.id)} {_hhmm(_at(p))}", "at": _at(p)}
-             for p in posts if now_ms - _at(p) <= ADDRESSED_KEEP_SEC * 1000 and _untaken(p, by_thread, client)]
+             for p in posts if now_ms - _at(p) <= NEVER_REMINDED_KEEP_SEC * 1000 and _untaken(p, by_thread, client)]
     found = [i for i in found if not _addressed_done(i, by_id)]
-    awake = [i for i in [*found, *calls] if not i["at"] or now_ms - i["at"] <= ADDRESSED_KEEP_SEC * 1000]
+    awake = [i for i in [*found, *calls] if _awake(i, by_id.get(i["id"]), had, now_ms)]
     out = sorted([i for i in awake if i["id"] not in by_id or not _ended_by_author(by_id[i["id"]], by_thread)],
                  key=lambda i: i["at"])
     for i in out:
@@ -670,6 +678,13 @@ def _adhoc_items(found: list[dict[str, Any]], posts: Sequence[Post], names: Mapp
         got = by_id.get(i["id"])
         i["root"] = (got.root_id if got is not None else "") or i["id"]
     return out
+
+
+def _awake(i: Mapping[str, Any], p: Post | None, had: Mapping[str, tuple[int, int]], now_ms: int) -> bool:
+    """Whether an item is still the watch's (RT-6.62 step 9): one day from its last activity, three for a
+    person's item (post or `TASK`) the watch never reminded (NEVER_REMINDED_KEEP_SEC)."""
+    never = p is not None and p.user_id.startswith(lease.PERSON) and not had.get(i["id"], (0, 0))[0]
+    return not i["at"] or now_ms - i["at"] <= (NEVER_REMINDED_KEEP_SEC if never else ADDRESSED_KEEP_SEC) * 1000
 
 
 def _watch_mark(item: Mapping[str, Any], n: int) -> str:
@@ -767,7 +782,7 @@ async def watch_check(client: ChatPort, uid: str, now: float | None = None) -> f
     Seconds until the next look could post; None to look at the next tick."""
     now = now or time.time()
     await term_notice(client)
-    lk = await _look(client, uid, now, frm=_read(uid)["FROM"],
+    lk = await _look(client, uid, now, frm=_read(uid)["FROM"], keep_sec=NEVER_REMINDED_KEEP_SEC,
                      adjust=lambda found, posts, names, now_ms: _adhoc_items(found, posts, names, now_ms, client))
     if lk is None:
         return None

@@ -6084,8 +6084,13 @@ paper differs from this record.
      - It uses RT-6.19 step 4's backoff.
      - An item is the watch's for one day from the last activity in its
        thread, as a person's post is; only the watch's reminders are no
-       activity, other system posts are. After that day it rests until something
-       new is written there; `coordinator("tasks")` still lists it (#807).
+       activity, other system posts are. A person's item the watch never
+       reminded has three days instead (a weekend with every host off, an
+       agent at work for a day), one day again after its first reminder;
+       three, not more, since after a restart old 👀 are missing (#1841) and
+       every 👀-only post of the read's 14 days would get a reminder. After
+       that day it rests until something new is written there;
+       `coordinator("tasks")` still lists it (#807).
      - The watch grants nothing: no `for_crown`, no mandate, no routing of asks.
        When it leaves, the next in order watches.
    - **Untrusted plain posts** wake no model. The watch's server answers each

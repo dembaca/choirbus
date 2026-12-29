@@ -472,6 +472,24 @@ async def test_old_tasks_rest_after_a_day_without_activity(three: World) -> None
     assert await reminded(Chat(*[task(100 + n, ago=5 * 1440) for n in range(40)])) == []
 
 
+@pytest.mark.parametrize("item", ["post", "task"])
+async def test_a_persons_item_never_reminded_rests_after_three_days(three: World, item: str) -> None:
+    """RT-6.62 step 9: a person's post or `TASK` the watch never reminded is its for three days from the last
+    activity (all hosts off for 60 h: the reminder still comes), not past them; once reminded, one day again."""
+    def it(n: int, ago: float) -> Post:
+        return person(n, ago=ago) if item == "post" else task(n, ago=ago, by=OWNER_POST)
+
+    off = it(170, ago=60 * 60)
+    assert [s["root_id"] for s in await reminded(Chat(off))] == [off.id]
+    assert await reminded(Chat(off, standing(off, 1, ago=60))) == []
+    assert await reminded(Chat(it(171, ago=4 * 1440))) == []
+
+
+async def test_an_agents_item_never_reminded_rests_after_one_day(three: World) -> None:
+    """RT-6.62 step 9: an agent's `TASK` the watch never reminded rests one day after its last activity."""
+    assert await reminded(Chat(task(172, ago=25 * 60))) == []
+
+
 async def test_activity_in_a_thread_brings_its_task_back_for_its_day(three: World) -> None:
     """RT-6.62 step 9: something new in a resting task's thread (the owner asks) makes it the watch's again,
     for one day from that post; the other resting task stays out."""
