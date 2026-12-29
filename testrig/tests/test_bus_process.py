@@ -20,17 +20,14 @@ from pathlib import Path
 import pytest
 
 from bus_testrig.bus import (
-    SENDER_TOKEN,
     BusProcess,
     McpError,
     interpreter,
 )
 from bus_testrig import bus as bus_module
-from bus_testrig.stub import MattermostStub
 
-# The rig's Mattermost transport is gone: since 0.118.0 the server has no Mattermost path
-# (ADR-032, #831). These rows start the server beside the stub only for its handling as a
-# process (handshake, tool list, stop, state directory, environment); the runs are natsrig's.
+# These rows start the server without a NATS side, only for its handling as a process
+# (handshake, tool list, stop, state directory, environment); the runs are natsrig's.
 
 
 def _can_import() -> bool:
@@ -57,39 +54,32 @@ async def test_the_server_speaks_mcp_and_lists_the_bus_tools():
     """The acceptance: the real server starts, `initialize` and `tools/list`
     succeed, and the tool list is the bus's own — not an empty one a broken
     handshake could also produce."""
-    async with MattermostStub() as stub:
-        async with BusProcess(stub.url, token=SENDER_TOKEN) as bus:
-            assert "get_me" in bus.tools
-            assert "post_message" in bus.tools
-            assert "wait_for_events" in bus.tools
-
-
-
-
+    async with BusProcess() as bus:
+        assert "get_me" in bus.tools
+        assert "post_message" in bus.tools
+        assert "wait_for_events" in bus.tools
 
 
 @skip_no_bus
 async def test_a_tool_error_is_raised_not_returned():
     """The server wraps a failure in `isError`; a run that read that as a
     result would report frames it never sent (review point 8)."""
-    async with MattermostStub() as stub:
-        async with BusProcess(stub.url, token=SENDER_TOKEN) as bus:
-            with pytest.raises(McpError, match="Unknown tool"):
-                await bus.call("no_such_tool")
+    async with BusProcess() as bus:
+        with pytest.raises(McpError, match="Unknown tool"):
+            await bus.call("no_such_tool")
 
 
 @skip_no_bus
 async def test_stop_reaps_the_child():
     """No orphan is left behind: after `stop` the process is gone, and a second
     `stop` is a no-op rather than a signal to an unrelated pid."""
-    async with MattermostStub() as stub:
-        bus = BusProcess(stub.url, token=SENDER_TOKEN)
-        await bus.start()
-        proc = bus._proc
-        assert proc is not None and proc.returncode is None
-        await bus.stop()
-        assert proc.returncode is not None
-        await bus.stop()  # already reaped: nothing to signal
+    bus = BusProcess()
+    await bus.start()
+    proc = bus._proc
+    assert proc is not None and proc.returncode is None
+    await bus.stop()
+    assert proc.returncode is not None
+    await bus.stop()  # already reaped: nothing to signal
 
 
 @skip_no_bus
@@ -97,18 +87,17 @@ async def test_a_cancelled_stop_still_kills_the_child():
     """Review point at bus.py:114: the wait and the kill are a `try/finally`, so
     a `stop` cancelled while it waits still takes the child down, and the next
     `stop` finds it gone."""
-    async with MattermostStub() as stub:
-        bus = BusProcess(stub.url, token=SENDER_TOKEN)
-        await bus.start()
-        proc = bus._proc
-        assert proc is not None and proc.returncode is None
-        stopper = asyncio.create_task(bus.stop())
-        await asyncio.sleep(0)  # let it reach the wait
-        stopper.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await stopper
-        await bus.stop()
-        assert proc.returncode is not None
+    bus = BusProcess()
+    await bus.start()
+    proc = bus._proc
+    assert proc is not None and proc.returncode is None
+    stopper = asyncio.create_task(bus.stop())
+    await asyncio.sleep(0)  # let it reach the wait
+    stopper.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await stopper
+    await bus.stop()
+    assert proc.returncode is not None
 
 
 @skip_no_bus
@@ -116,13 +105,12 @@ async def test_the_state_directory_is_not_left_behind(tmp_path, monkeypatch):
     """Review point at bus.py:176: `mkdtemp` came before the probe, so a probe
     that failed left a directory behind. The probe now runs first, and a failed
     start leaves nothing."""
-    async with MattermostStub() as stub:
-        bus = BusProcess(stub.url, token=SENDER_TOKEN)
-        await bus.start()
-        state = bus._state
-        assert state and Path(state).is_dir()
-        await bus.stop()
-        assert not Path(state).exists(), state
+    bus = BusProcess()
+    await bus.start()
+    state = bus._state
+    assert state and Path(state).is_dir()
+    await bus.stop()
+    assert not Path(state).exists(), state
 
 
 @skip_no_bus
@@ -144,16 +132,13 @@ async def test_a_spawn_cancelled_after_the_temp_dir_still_removes_it(monkeypatch
 
     monkeypatch.setattr(tempfile, "mkdtemp", recording_mkdtemp)
     monkeypatch.setattr(asyncio, "create_subprocess_exec", cancelled)
-    async with MattermostStub() as stub:
-        bus = BusProcess(stub.url, token=SENDER_TOKEN)
-        with pytest.raises(asyncio.CancelledError):
-            await bus.start()
+    bus = BusProcess()
+    with pytest.raises(asyncio.CancelledError):
+        await bus.start()
     assert spawned, "the test did not reach the spawn"
     # Every directory it made is gone, and the instance holds none.
     assert [p for p in spawned if Path(p).exists()] == [], spawned
     assert bus._state == ""
-
-
 
 
 @skip_no_bus
@@ -177,7 +162,7 @@ async def test_stop_kills_the_whole_group_including_a_grandchild(tmp_path):
         f"open(tmp, 'w').write(f'{{os.getpid()}} {{grand.pid}}')\n"
         f"os.replace(tmp, {str(pids)!r})\n"
         "time.sleep(120)\n")
-    bus = BusProcess("http://127.0.0.1:1", token=SENDER_TOKEN)
+    bus = BusProcess()
     # The probe is what `start` would do first; there is no bus here, so the
     # interpreter is pinned and the module the child runs is this script.
     bus._proc = await asyncio.create_subprocess_exec(
@@ -290,18 +275,6 @@ def test_alive_counts_a_zombie_as_gone(monkeypatch):
     assert mod._alive(1234) is False
 
 
-
-
-
-
-
-
-
-
-
-
-
-
 @skip_no_bus
 def test_a_delivered_post_is_matched_by_id_or_by_its_text():
     """The fallback that review point 3 asked for, checked on the decision
@@ -387,15 +360,14 @@ def test_a_post_that_overtakes_its_sends_answer_is_matched_by_its_text_with_the_
 
 @skip_no_bus
 async def test_the_server_environment_carries_no_proxy(monkeypatch):
-    """Follow-up review point 4: the stub and the proxy are loopback, and the
-    server's own `httpx` reads `HTTP(S)_PROXY`, so an inherited proxy sent the
-    run's traffic to it and failed at `get_me`. The child is handed an
-    environment without those variables, in either case."""
+    """Follow-up review point 4: everything a run dials is loopback, and the
+    server's own `httpx` reads `HTTP(S)_PROXY`, so an inherited proxy would get
+    the run's traffic. The child is handed an environment without those
+    variables, in either case."""
     for name in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy",
                  "ALL_PROXY", "all_proxy"):
         monkeypatch.setenv(name, "http://127.0.0.1:9")
-    env = bus_module._clean_env("http://127.0.0.1:1", SENDER_TOKEN, "/nonexistent/state")
+    env = bus_module._clean_env("/nonexistent/state")
     left = [name for name in env if name.upper() in
             ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")]
     assert left == [], left
-    assert env["CB_MM_CHAT_URL"] == "http://127.0.0.1:1"
