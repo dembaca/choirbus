@@ -254,6 +254,9 @@ export interface HomesAnswer {
   /** The homes she is a member of, read-only; absent from a login service before 0.119.0. */
   member?: MemberHome[]
   names: Record<string, string>
+  /** The names of the retired homes the caller owns or is on the member list of, whatever the term (#1859);
+   * absent from a login service before 0.134.0 or while there is none. */
+  retired_names?: string[]
   /** The anchor of every member of the caller's own homes by `sub`, a dot kept (ADR-045 point 5): one map for
    * all homes, so who belongs to which stands in that home's `members`. Absent from a login service before
    * 0.132.0 or while it would be empty. */

@@ -5875,7 +5875,8 @@ the host tells them apart.
    level a captured console could also have a looser record signed while showing another (ADR-022's limits).
 10. **Rights and older parties.** No new subject or right: the person's own console login writes `<trust>.<home>.<anchor>`, once
    per home of their agents (one joined later signs until the record is sent there too; a home the console has seen as retired gets none
-   and is not named as lacking it, #1797, RT-6.52 step 1b). That home's agents, other members'
+   and is not named as lacking it, #1797, RT-6.52 step 1b; from 0.134.0 the login service names a person's retired homes in
+   `retired_names`, so a browser that missed the retirement knows it too, #1859, RT-6.50 step 4). That home's agents, other members'
    too, read it and so the names and levels of the homes listed. It shares the follow record's limits (8 KiB, 90 days, 32
    messages). **An older host** drops the unknown kind and asks for a signature at every level, "Off" too, without the line of
    point 6; an older bridge carries the line as text.
