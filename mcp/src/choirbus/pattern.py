@@ -130,6 +130,12 @@ def _changed() -> None:
             log.info("pattern: a change not passed on: %s", type(exc).__name__)
 
 
+def carrier_moved() -> None:
+    """The trust consumer delivered (NatsBus._on_trust_msg, after follow.delivered): a record offered before the
+    carrier was read to its end may count only now (RT-6.62 step 5a), so `on_change` is told again; it compares."""
+    _changed()
+
+
 def offer(raw: bytes, now: float | None = None, *, sender: str = "") -> bool:
     """An envelope from the carrier, passed on to `on_change` (`_offer`)."""
     got = _offer(raw, now, sender=sender)

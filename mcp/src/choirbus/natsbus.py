@@ -5161,7 +5161,7 @@ class NatsBus:
         `ad-hoc` ends the crown (pattern.offer, RT-6.62 step 6), an unsigned record of the two kinds
         that may be one apart from them (unsigned.offer, RT-6.64).
         A message that is not the TRUST consumer's is dropped."""
-        from . import follow  # it imports the crown's view (lease), which this module must not
+        from . import follow, pattern  # follow imports the crown's view (lease), which this module must not
 
         ack = parse_ack(msg.reply, TRUST_STREAM, f"{self.name}_trust")
         if ack is None:
@@ -5178,6 +5178,7 @@ class NatsBus:
         finally:
             # after the record itself: the last one of a replay counts with it
             follow.delivered(ack.pending, first=ack.consumer_seq == 1, since=since)
+            pattern.carrier_moved()  # RT-6.62 step 5a: a record offered before the end counts from now
         if not taken:
             log.debug("nats bus: a trust object of no kind this host reads dropped (seq %d)", ack.stream_seq)
 

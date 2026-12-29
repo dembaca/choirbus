@@ -598,3 +598,27 @@ async def test_the_holder_is_told_its_crown_ended_and_who_names_ad_hoc(w: World,
     assert [t for t, _f in told if t.startswith("Your crown ended")] == [told[0][0]] and "ad-hoc" in told[0][0]
     assert await lease.command(w.port, "who") == ""  # type: ignore[arg-type]
     assert lease.no_coordinator(HOME) == lease.NO_CROWN_WHO
+
+
+async def test_a_record_delivered_before_the_carrier_s_end_tells_the_change_after_it(
+        w: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.62 steps 5a and 6, after a start or a reconnect: the `ad-hoc` record comes in the replay's last message,
+    offered before that message marks the carrier read (follow.delivered). The change is told once after it: the
+    next tick at once, the presence sent, the held posts looked at again (lease.pattern_changed)."""
+    from choirbus import natsbus
+
+    sent: list[int] = []
+    monkeypatch.setattr(w.port, "presence_soon", lambda: sent.append(1))
+    turned: list[bool] = []
+    monkeypatch.setattr(lease, "_on_pattern", [turned.append])
+    follow.reset()  # reconnected: the carrier not read yet
+    lease.pattern_changed()
+    await w.tick()
+    sent.clear()
+    reply = "$JS.ACK.TRUST.me_trust.1.1.1." + str(int(T0) * 10**9) + ".0"
+    subject = "trust." + HOME + "." + ALICE.replace(".", "~")
+    await natsbus.NatsBus._on_trust_msg(  # type: ignore[arg-type]
+        SimpleNamespace(name="me", _later_login=False),
+        SimpleNamespace(reply=reply, data=signed(rec("ad-hoc", 0)), subject=subject))
+    assert pattern.no_crown(T0)
+    assert sent == [1] and turned == [True] and lease._arm_why(NAME_ME) == "pattern"
