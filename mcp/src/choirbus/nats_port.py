@@ -53,7 +53,7 @@ its own channel (RT-6.22 step 7, #430), so it stays in its thread; a
 reaction to a post not known is ignored. Reactions are kept by (post, emoji,
 sender); an unreaction removes the reaction of its own sender only. An agent's reaction on
 a person's post (a Mattermost id) is kept the same way per channel, at most MM_REACTS_MAX
-posts for MM_REACTS_SEC, and shown beside the bridge's history, which has no bot's (#845,
+posts (MM_REACTS_PER_SENDER of them with one sender's) for MM_REACTS_SEC, and shown beside the bridge's history, which has no bot's (#845,
 RT-6.62 step 7); a restart forgets them.
 
 The bridge's copies (RT-6.36 step 4). The central bridge (services/bridge) mirrors every
@@ -240,6 +240,7 @@ RELAY_NAMES_MAX = 1000  # bot ids whose username a relayed DM stated (RT-6.47)
 MM_REACTORS_MAX = 1000  # senders per channel of reactions on Mattermost posts (plan B piece 7)
 MM_REACTS_MAX = 2000  # Mattermost posts whose agents' reactions the session keeps for its reads (_mm_reacts)
 MM_REACTS_SEC = 86_400  # how long such a post's reactions are kept after its newest one (the watch's day)
+MM_REACTS_PER_SENDER = 250  # of those posts, at most this many with one sender's reactions: its oldest go first
 PERSON = "hu:"  # the author id of a person over NATS: PERSON + anchor (RT-6.42)
 PEOPLE_KEY_SEC = 3600.0  # how long a person's event key drops its repeat (RT-6.42 step 9)
 PEOPLE_KEYS_MAX = 100_000  # keys held at most; the oldest go first
@@ -3955,7 +3956,8 @@ class NatsPort:
 
     def _keep_mm_reaction(self, ch: str, mm: str, key: tuple[str, str], kind: str, ms: int) -> None:
         """Keep an agent's reaction on a Mattermost post, or drop it on its sender's unreaction:
-        at most MM_REACTS_MAX posts and MAX_REACTIONS each, none MM_REACTS_SEC after its newest."""
+        at most MM_REACTS_MAX posts, MM_REACTS_PER_SENDER of them with one sender's (`_one_sender_room`, so no
+        sender pushes out another's) and MAX_REACTIONS each, none MM_REACTS_SEC after its newest."""
         at = (ch, mm)
         if kind == "unreaction":
             gone = self._mm_reacts.get(at)
@@ -3964,6 +3966,7 @@ class NatsPort:
                 if not gone:
                     del self._mm_reacts[at]
             return
+        self._one_sender_room(at, key[1])
         bucket = self._mm_reacts.setdefault(at, {})
         self._mm_reacts.move_to_end(at)
         if key in bucket or len(bucket) < MAX_REACTIONS:
@@ -3974,6 +3977,20 @@ class NatsPort:
             if len(self._mm_reacts) <= MM_REACTS_MAX and max(oldest.values(), default=0) >= floor:
                 break
             self._mm_reacts.popitem(last=False)
+
+    def _one_sender_room(self, at: tuple[str, str], sender: str) -> None:
+        """Before `sender`'s reaction on a post `at` that holds none of its: where it has reactions kept on
+        MM_REACTS_PER_SENDER posts already, they go from the least recently touched of those posts."""
+        if any(uid == sender for _e, uid in self._mm_reacts.get(at, {})):
+            return
+        mine = [p for p, bucket in self._mm_reacts.items() if any(uid == sender for _e, uid in bucket)]
+        if len(mine) < MM_REACTS_PER_SENDER:
+            return
+        bucket = self._mm_reacts[mine[0]]
+        for k in [k for k in bucket if k[1] == sender]:
+            del bucket[k]
+        if not bucket:
+            del self._mm_reacts[mine[0]]
 
     def _with_kept_mm(self, ch: str, post_id: str, reactions: Iterable[Reaction]) -> list[Reaction]:
         """A Mattermost post's reactions as read in channel `ch`, with the agents' ones kept from NATS

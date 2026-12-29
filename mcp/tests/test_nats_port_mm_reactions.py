@@ -133,6 +133,19 @@ async def test_the_keep_is_bounded_by_posts_and_age(world: NatsPort, monkeypatch
     assert [mm for _ch, mm in world._mm_reacts] == [c * 26 for c in "cde"]  # the oldest went first
 
 
+async def test_one_sender_cannot_push_out_anothers_eyes(world: NatsPort, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The keep is bounded per sender too: one agent's reactions on many made-up posts push out its own oldest,
+    never another agent's 👀."""
+    monkeypatch.setattr(nats_port, "MM_REACTS_MAX", 5)
+    monkeypatch.setattr(nats_port, "MM_REACTS_PER_SENDER", 2, raising=False)
+    await _react(world)
+    flood = "c" * 25
+    for i in range(10):
+        await _react(world, by=flood, post=chr(ord("f") + i) * 26)
+    assert _eyes(await world.reactions(PERSON_POST)) == {OTHER}
+    assert [mm for _ch, mm in world._mm_reacts if mm != PERSON_POST] == ["n" * 26, "o" * 26]
+
+
 # --- the open call itself (RT-6.62 step 7): the first agent's 👀 over NATS keeps the call with it ------------------
 
 @pytest.mark.parametrize("sign", ["eyes", "nothing"])
