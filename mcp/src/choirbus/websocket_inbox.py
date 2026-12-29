@@ -71,6 +71,8 @@ class ClassifiedEvent:
     for_named: bool = False
     # RT-6.14 step 8, #1843: another agent's pure status post in the home (statuspost.of), "" for any other.
     status: str = ""
+    # ... and its `ACK` may answer the own HANDOVER by its thread, which the inbox does not read (server._settle_ack).
+    ack_open: bool = False
     # RT-6.21: the departed agents it mentions, for the agent that answers.
     departed: str = ""
     # RT-6.21: the live agents it mentions that are not in its channel,
@@ -839,6 +841,7 @@ class WebSocketInbox:
             event.for_named = await self._for_named(event)
             event.unaddressed = event.unaddressed or await self._for_crown(event)
             event.status = await self._status(event)
+            event.ack_open = event.status == statuspost.ACK and statuspost.by_thread(event.post)
             if not (event.stale or event.edited):
                 await self._open_call(event)  # RT-6.62 step 7: live, backfilled or read back alike
             if not event.stale:
@@ -887,7 +890,10 @@ class WebSocketInbox:
         return cid in self.watched_channel_ids and cid not in others
 
     async def _receipt(self, queued: ClassifiedEvent, kind: str, channel_type: str | None) -> None:
-        """The receipt this agent owes for a live post, or the watch of the holder's (#813)."""
+        """The receipt this agent owes for a live post, or the watch of the holder's (#813). None for an `ACK`
+        that waits for the digest, so its thread is not read."""
+        if statuspost.later(queued.status, holder=False):
+            return
         mine = bool(await self._in_own_thread(queued.post, kind))
         if kind not in ("mention", "dm") and not queued.guest and (
                 broadcast(queued.post.message) or queued.post.to == a2a.ALL):
@@ -1317,14 +1323,15 @@ class WebSocketInbox:
             return False
 
     async def _status(self, event: ClassifiedEvent) -> str:
-        """RT-6.14 step 8 (#1843): statuspost.of for another agent's post, "" in a guest channel and the lobby,
-        which have no digest. Unsure about its author: "", it wakes as any post."""
+        """RT-6.14 step 8 (#1843): statuspost.known for another agent's post, "" in a guest channel and the lobby,
+        which have no digest. Unsure about its author: "", it wakes as any post. Reads no thread: the next
+        event, a person's perhaps, waits for this one."""
         if event.gated or event.guest or event.lobby or not statuspost.word(event.post):
             return ""
         try:
             if not await self.client.agents({event.post.user_id}):
                 return ""
-            return await statuspost.of(self.client, event.post, self._bot_user_id)
+            return statuspost.known(event.post)
         except Exception as exc:  # noqa: BLE001 — unsure: it wakes as before
             log.info("the status post %s not judged: %s", event.post.id or None, exc)
             return ""

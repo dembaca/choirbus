@@ -1299,12 +1299,9 @@ async def _statuses(client: ChatPort, raw: Sequence[Post], agents: set[str], uid
                     mine: Mapping[str, tuple[bool, bool]]) -> dict[str, dict[str, str]]:
     """RT-6.14 step 8 (#1843): `status` of the listed pure status posts of other agents (statuspost.of). An `ACK`
     in a thread this agent has no post in, by `_my_threads`, needs no read of it."""
-    out: dict[str, dict[str, str]] = {}
-    for p in raw:
-        if p.user_id == uid or p.user_id not in agents or not statuspost.word(p):
-            continue
-        out[p.id] = {"status": await statuspost.of(client, p, uid, mine=mine.get(p.id, (True, True))[0])}
-    return out
+    pure = [p for p in raw if p.user_id != uid and p.user_id in agents and statuspost.word(p)]
+    said = await asyncio.gather(*(statuspost.of(client, p, uid, mine=mine.get(p.id, (True, True))[0]) for p in pure))
+    return {p.id: {"status": got} for p, got in zip(pure, said, strict=True)}
 
 
 async def _agent_authors(client: ChatPort, raw: Sequence[Post]) -> set[str]:

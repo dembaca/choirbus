@@ -539,6 +539,8 @@ def bundle(items: Sequence[Mapping[str, Any]], since: float) -> dict[str, Any]:
 # them, and nothing pushed shows them.
 CHANNEL_ID = "_channel_id"
 CREATE_AT = "_create_at"
+# When the inbox got it (epoch s): the bundle's time runs from there, also for one that came back (_hold).
+QUEUED_AT = "_queued_at"
 # Set on an item once it was pushed into the session (not held, not dropped):
 # it reached the agent, so it may wait for an answer (RT-6.2 step 2).
 PUSHED = "_pushed"
@@ -852,10 +854,12 @@ class Pusher:
             self._hold(item)
 
     def _hold(self, item: dict[str, Any]) -> None:
-        """Held for the bundle or the digest, whose time runs from the first one held for it."""
+        """Held for the digest, whose time runs from the first one held for it, or for the bundle, whose
+        time runs from the arrival of its oldest post."""
         waiting = len(self.bundled())
         if item.get(BUNDLED):
-            self.bundle_since = self.bundle_since if waiting else time.time()
+            came = float(item.get(QUEUED_AT) or time.time())
+            self.bundle_since = min(self.bundle_since, came) if waiting else came
         elif len(self.held) == waiting:
             self.held_since = time.time()
         self.held.append(item)

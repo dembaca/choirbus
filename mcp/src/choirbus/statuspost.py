@@ -12,6 +12,7 @@ Only in the own home: a guest channel and the lobby have no digest to carry what
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import Sequence
@@ -28,6 +29,9 @@ log = logging.getLogger(__name__)
 
 # How long the holder's bundle waits for more, from its first post (the owner's decision of 2026-12-29).
 BUNDLE_SEC = 120.0
+
+# So long the thread of an `ACK` is waited for; then the `ACK` wakes.
+READ_SEC = 2.0
 
 ACK = "ACK"
 BUNDLED = ("PROGRESS", "IDLE", "DONE")
@@ -70,29 +74,36 @@ def _word(post: Post) -> str:
     return (post.kind or a2a.word(post.message) or "").upper()
 
 
-async def of(client: ChatPort, post: Post, uid: str, *, mine: bool = True) -> str:
-    """`word` for an agent's post as `uid` gets it: TAKES for the `ACK` its own HANDOVER waits for: from the agent
-    that one named, wherever it says so, a direct message too; else by the thread, read only where `uid` may have
-    posted in it (`mine`)."""
+def known(post: Post) -> str:
+    """`word` for an agent's post as far as no thread is read: TAKES for the `ACK` of the agent this one's open
+    HANDOVER named, wherever it stands, a direct message too."""
     from . import lease  # late: it reaches the modules that import this one
 
     got = word(post)
-    if got != ACK:
-        return got
-    if lease.handing_to(post.user_id):
-        return TAKES
-    if not mine or not post.root_id or dm_seq(post.id) is not None:  # a HANDOVER stands in a channel
-        return got
-    return TAKES if await _own_handover(client, post, uid) else got
+    return TAKES if got == ACK and lease.handing_to(post.user_id) else got
+
+
+def by_thread(post: Post) -> bool:
+    """The thread may still say that this `ACK` answers the own HANDOVER (`of`)."""
+    return known(post) == ACK and bool(post.root_id) and dm_seq(post.id) is None  # a HANDOVER stands in a channel
+
+
+async def of(client: ChatPort, post: Post, uid: str, *, mine: bool = True) -> str:
+    """`known`, and for an `ACK` in a thread `uid` may have posted in (`mine`) what the thread says: at most
+    READ_SEC, so nobody who must not wait asks it."""
+    if not mine or not by_thread(post):
+        return known(post)
+    return TAKES if await _own_handover(client, post, uid) else ACK
 
 
 async def _own_handover(client: ChatPort, post: Post, uid: str) -> bool:
     """`uid` posted a HANDOVER in the post's thread, by the thread itself: a restart forgets nothing. True too
-    where the thread cannot be read, and for a HANDOVER of an unknown author if the thread concerns `uid`."""
+    where the thread cannot be read in time, and for a HANDOVER of an unknown author if the thread concerns `uid`."""
     from . import threadread  # late: it reaches the modules that import this one
 
     try:
-        posts = (await threadread.read(client, post.root_id)).posts
+        async with asyncio.timeout(READ_SEC):
+            posts = (await threadread.read(client, post.root_id)).posts
     except Exception as exc:  # noqa: BLE001 — unsure: it wakes
         log.info("the thread of an ACK was not read: %s", type(exc).__name__)
         return True
