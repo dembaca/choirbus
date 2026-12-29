@@ -308,13 +308,38 @@ async def _facts(client: ChatPort, posts: Sequence[Post], users: dict[str, str],
 
 async def _mark_reset_replies(client: ChatPort, posts: Sequence[Post], out: dict[str, Any]) -> None:
     """RT-6.68: no answer to the server's ask approves anything, so a reply under it is `not_approver`
-    here as in wait_for_events and on the card."""
+    here as in wait_for_events and on the card. The ask is known by this session's card of it, or by
+    the server's mark on a root that is read along."""
     if not (replies := [p for p in posts if p.root_id]):
         return
     uid = await _own_id(client)
+    marked = await _reset_roots(client, posts)
     for p in replies:
-        if uid and p.user_id != uid and asks.is_reset(uid, p.root_id):
+        if p.user_id != uid and (p.root_id in marked or uid and asks.is_reset(uid, p.root_id)):
             out.setdefault(p.id, {})["not_approver"] = True
+
+
+async def _reset_roots(client: ChatPort, posts: Sequence[Post]) -> set[str]:
+    """RT-6.68: the thread roots among `posts` that carry the server's mark of its ask for `/clear`. Only an
+    agent's post counts, and the mark only ever takes an approval away."""
+    from . import gate
+
+    if not (roots := [p for p in posts if not p.root_id and a2a.is_context_reset(p.props)]):
+        return set()
+    try:
+        classes = await gate.author_classes(client, roots)
+    except Exception:  # noqa: BLE001 — unsure whether agent or person: the mark says nothing
+        return set()
+    return {p.id for p, cls in zip(roots, classes, strict=True) if cls in gate.AGENTS}
+
+
+async def reset_thread(client: ChatPort, root: str) -> bool:
+    """Whether the thread `root`, read now, is the server's ask for `/clear` (_reset_roots)."""
+    try:
+        posts = (await client.thread(root)).posts
+    except Exception:  # noqa: BLE001 — unreadable: this session's own card decided already
+        return False
+    return root in await _reset_roots(client, [p for p in posts if p.id == root])
 
 
 async def _judged_answer(p: Post, answers: list[str], trusted: Mapping[str, str],

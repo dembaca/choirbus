@@ -3945,7 +3945,7 @@ def _answer_field(answers: list[str], decision: str, scope: str, human: str, wai
     if human:
         return f"reply in this thread · the {CROWN}'s answer is advice, never approval"
     if scope == asks.RESET_SCOPE:
-        return f"{a2a.answer_symbol(Answer.NO)} = not again in this context · type /clear in my terminal"
+        return f"{a2a.answer_symbol(Answer.NO)} in the chat = not again in this context · type /clear in my terminal"
     return asks.answer_line(answers, bool(decision.strip()), reply=scope != foreignmark.MARK_SCOPE) + waived
 
 
@@ -4280,7 +4280,7 @@ def _reset_note(props: Mapping[str, Any], scope: str) -> dict[str, Any]:
     """RT-6.68: the note's mark on the server's ask for `/clear`, by which every reader knows it."""
     if scope != asks.RESET_SCOPE:
         return {}
-    return {"a2a": {**props.get("a2a", {}), a2a.CONTEXT_RESET: "1"}}
+    return a2a.marked_context_reset(props)
 
 
 def _typed_dict(typed: askclass.Typed | None) -> dict[str, str]:
@@ -5286,9 +5286,11 @@ async def _roots_from_trusted(client: ChatPort, roots: set[str],
     return out
 
 
-def _reset_answer(uid: str, root: str, item: dict[str, Any]) -> None:
-    """RT-6.68: a reply in the thread of the server's ask for `/clear` approves nothing."""
-    if uid and root and asks.is_reset(uid, root):
+async def _reset_answer(client: ChatPort, uid: str, root: str, cls: str, item: dict[str, Any]) -> None:
+    """RT-6.68: a reply in the thread of the server's ask for `/clear` approves nothing. Where this session no
+    longer holds that ask's card, the mark on the thread's root says it, read for an answer that would count."""
+    if uid and root and (asks.is_reset(uid, root)
+                         or _may_approve(uid, root, cls, item) and await slim.reset_thread(client, root)):
         item["not_approver"] = True
 
 
@@ -5539,7 +5541,7 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         if uid and root and cls in gate.AGENTS and root in questions:
             item["advice"] = root
             stats.record("advice", id=root)  # RT-6.9: the 👑 settled it (first one counts)
-        _reset_answer(uid, root, item)
+        await _reset_answer(client, uid, root, cls, item)
         if uid and root and cls == gate.TRUSTED and _too_late(uid, root, e):
             item["expired"] = True
         await _judge_unsigned(uid, root, cls, e, item)

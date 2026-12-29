@@ -351,11 +351,41 @@ async def test_no_answer_approves_anything_read_by_get_thread(bus):
     assert "not_approver" not in mine and "not_approver" not in theirs
 
 
+async def test_a_reply_under_a_closed_ask_after_fifty_newer_approves_nothing(bus):
+    """RT-6.68 step 4: the card of a closed ask is pruned; the mark on the thread's root still says whose it is."""
+    ask = await _reset_ask()
+    bus.posts[-1]["props"] = bus.posted[-1]["props"]  # as a bus keeps them
+    contextreset.done(BOT)
+    for i in range(51):
+        asks.add(BOT, f"n1:proj:{i}", "dembaca", f"n1:proj:{i}", title="t", card={"context": "c"})
+        asks.resolve(BOT, f"n1:proj:{i}")
+    assert not asks.is_reset(BOT, ask)
+    (item,) = await server._event_items([_event("watched_channel", ask, "yes, go")])
+    assert item["not_approver"] is True
+
+
+async def test_another_agent_reading_the_thread_sees_the_reply_approves_nothing(bus, monkeypatch):
+    """RT-6.68 step 4: it holds no card of the ask; only an agent's root makes the mark count."""
+    await _reset_ask()
+    posted = bus.posted[-1]
+    reply = _event("watched_channel", "a" * 26, "yes, go").post
+
+    async def other(_client):
+        return "z" * 26
+
+    monkeypatch.setattr(slim, "_own_id", other)
+    for author, marked in ((BOT, True), (HUMAN, False)):
+        root = post_of({"id": "a" * 26, "user_id": author, "channel_id": WORK, "message": posted["message"],
+                        "create_at": 1, "props": posted["props"]})
+        got = (await slim.posts(bus, [root, reply]))[1]
+        assert got.get("not_approver", False) is marked, author
+
+
 async def test_the_card_offers_only_what_does_something(bus):
     """RT-6.68 step 3: no "yes" and no "reply in this thread" on the server's ask."""
     await _reset_ask()
     fields = {f["title"]: f["value"] for f in bus.posted[-1]["props"]["attachments"][0]["fields"]}
-    assert fields["Answer"] == f"{a2a.answer_symbol(Answer.NO)} = not again in this context · type /clear in my terminal"
+    assert fields["Answer"] == f"{a2a.answer_symbol(Answer.NO)} in the chat = not again in this context · type /clear in my terminal"
     assert a2a.ask_answers(fields["Answer"]) == []
 
 
