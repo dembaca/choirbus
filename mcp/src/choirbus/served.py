@@ -282,6 +282,16 @@ def _tls_cause(exc: BaseException | None) -> str:
     return ""
 
 
+def _not_read(exc: httpx.HTTPError, heard: bool) -> Refused:
+    """What an HTTP error of the request is, `heard` once the console answered at all."""
+    why = _tls_cause(exc)
+    kind: type[Refused] = Untrusted if why else Refused  # Refused: no transport error
+    if not why and isinstance(exc, httpx.TransportError):
+        silent = isinstance(exc, httpx.ConnectError | httpx.TimeoutException) and not heard
+        kind = NoAnswer if silent else Unavailable
+    return kind(f"not read ({type(exc).__name__}{': ' + why if why else ''})")
+
+
 def fetch(url: str, timeout: float | None = None, transport: httpx.BaseTransport | None = None,
           environ: Mapping[str, str] | None = None) -> bytes:
     """The answer's bytes from ``url`` (settings_url()): https only, no
@@ -304,11 +314,6 @@ def fetch(url: str, timeout: float | None = None, transport: httpx.BaseTransport
     except concurrent.futures.TimeoutError:
         raise (Unavailable if heard.is_set() else NoAnswer)(f"not read within {timeout:g} s") from None
     except httpx.HTTPError as exc:
-        why = _tls_cause(exc)
-        kind: type[Refused] = Untrusted if why else Refused  # Refused: no transport error
-        if not why and isinstance(exc, httpx.TransportError):
-            silent = isinstance(exc, httpx.ConnectError | httpx.TimeoutException) and not heard.is_set()
-            kind = NoAnswer if silent else Unavailable
-        raise kind(f"not read ({type(exc).__name__}{': ' + why if why else ''})") from None
+        raise _not_read(exc, heard.is_set()) from None
     finally:
         pool.shutdown(wait=False, cancel_futures=True)

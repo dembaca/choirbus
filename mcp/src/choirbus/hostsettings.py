@@ -41,7 +41,7 @@ import logging
 import os
 import re
 import time
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Iterator, Mapping, MutableMapping
 from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
@@ -314,6 +314,34 @@ def _fetch_time(url: str, deadline: float) -> float:
     return timeout
 
 
+def _cached(exc: served.Refused, url: str, store: keystore.HostFile, corral: bool, cache: str) -> _Got | str:
+    """The cache in place of an answer that did not come (`exc`), else why none applies."""
+    if cache:
+        return cache
+    try:
+        got = _from_cache(url, store, corral, served.shown(str(exc)), isinstance(exc, served.Unavailable))
+    except served.Refused as no_cache:
+        return str(no_cache)
+    return replace(got, untrusted=isinstance(exc, served.Untrusted))
+
+
+def _retry_pause(exc: served.Refused, pauses: Iterator[float], deadline: float) -> float | None:
+    """The pause before the next try, None for no further one: only while nothing answers at
+    all, with a pause left and TRY_LEAST of the time to `deadline` after it."""
+    pause = next(pauses, None)
+    if not isinstance(exc, served.NoAnswer) or pause is None:
+        return None
+    return pause if deadline - time.monotonic() >= pause + TRY_LEAST else None
+
+
+def _answered(body: bytes) -> _Got:
+    """The console's answer as read; _Unfetched where it is not taken."""
+    try:
+        return _Got(_read(body, "the console's answer"), "console", body)
+    except served.Refused as exc:  # it came and is not taken: the operator's, never a setting here
+        raise _Unfetched(f"{exc}{OPERATOR}", OPERATOR_STEP) from None
+
+
 def _obtain(url: str, env: Mapping[str, str], store: keystore.HostFile, corral: bool,
             transport: Any, deadline: float, cache: str = "", dns: str = "") -> _Got:
     """A fresh answer; the cache only when none came (no connection, a timeout, a status
@@ -329,21 +357,15 @@ def _obtain(url: str, env: Mapping[str, str], store: keystore.HostFile, corral: 
         except _Unfetched:
             raise
         except served.Refused as exc:
-            why, away = served.shown(str(exc)), isinstance(exc, served.Unavailable)
-            try:
-                if cache:
-                    raise served.Refused(cache)
-                return replace(_from_cache(url, store, corral, why, away), untrusted=isinstance(exc, served.Untrusted))
-            except served.Refused as no_cache:
-                pause = next(pauses, None)
-                if (not isinstance(exc, served.NoAnswer) or pause is None
-                        or deadline - time.monotonic() < pause + TRY_LEAST):
-                    raise _unfetched(f"{_no_settings(url, why, dns, away)} and {no_cache}", away, dns) from None
+            got = _cached(exc, url, store, corral, cache)
+            if isinstance(got, _Got):
+                return got
+            pause = _retry_pause(exc, pauses, deadline)
+            if pause is None:
+                why, away = served.shown(str(exc)), isinstance(exc, served.Unavailable)
+                raise _unfetched(f"{_no_settings(url, why, dns, away)} and {got}", away, dns) from None
             time.sleep(pause)
-    try:
-        return _Got(_read(body, "the console's answer"), "console", body)
-    except served.Refused as exc:  # it came and is not taken: the operator's, never a setting here
-        raise _Unfetched(f"{exc}{OPERATOR}", OPERATOR_STEP) from None
+    return _answered(body)
 
 
 def _canon(name: str, value: str) -> str:
