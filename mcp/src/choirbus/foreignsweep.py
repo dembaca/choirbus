@@ -381,6 +381,8 @@ async def recall(g: Any, pid: str, event: Any, channel_type: str | None) -> Held
         return None
     if event is None:
         waiting: Held | None = g._waiting.get(pid)
+        if waiting is None:
+            g.let_go(pid, edits=True)  # nothing of the post waits any more
         return waiting
     await g._judge_again(event, channel_type)
     return None

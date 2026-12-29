@@ -161,6 +161,12 @@ class Gate:
         self.look_again(event, channel_type)
         return LATER
 
+    def _edits_turn(self, event: Any) -> None:
+        """RT-6.65: the edit that waited (`behind`) is judged now: its pin goes with the post from here."""
+        pid = event.post.id
+        if event.edited and (pins := self._pins.pop(_EDIT + pid, [])):
+            self._pins.setdefault(pid, []).extend(pins)
+
     def behind_flight(self, event: Any, channel_type: str | None) -> str:
         """`behind` a text on its way to the agent: the edit is judged as soon as that one is through (`landed`), its
         timer the way out."""
@@ -213,8 +219,7 @@ class Gate:
         """`_foreign` for an arrival that has the post's turn: by what the path before it left, else judged now."""
         pid = event.post.id
         waited = pid in self._waiting
-        if event.edited and (pins := self._pins.pop(_EDIT + pid, [])):
-            self._pins.setdefault(pid, []).extend(pins)  # its turn now
+        self._edits_turn(event)
         try:
             if left := self._left(event):
                 return left
@@ -381,7 +386,9 @@ class Gate:
         """The kept post `pid` judged again, the same way at a new process's start (`start`), on its RETRY_SEC
         timer and when an ask's slot is free (RT-6.63 steps 5 to 7): then handed over, asked about, or kept held
         quietly. LATER: it stays to be judged, its timer runs; FAILED: its ask did not go out."""
-        event = self._not_older(event)
+        came, event = event, self._not_older(event)
+        if came is not None and event is None:
+            self._edits_turn(came)  # a newer edit had its turn: this one's pin goes with that
         held = _open_entry(self.me, pid) or await foreignsweep.recall(self, pid, event, channel_type)
         if held is None or not foreignsweep.due(self, held):
             return ""  # lapsed: an older one never comes through, nor asks
@@ -393,6 +400,8 @@ class Gate:
             return await self._not_read(held, post, start)
         if held.later:
             return await self._later_again(held, event, post, channel_type)
+        if event is not None:
+            self._edits_turn(event)
         return await self._held_again(held, post, start)
 
     async def _pending_again(self, held: Held, event: Any, channel_type: str | None, start: bool) -> str:
@@ -400,6 +409,7 @@ class Gate:
         if event is not None and event.edited:
             await self.inbox._classified(replace(event), channel_type)
         else:
+            self.let_go(held.post)  # RT-6.65: released: the store's to hand over
             await self.release(held, tries=SWEEP_TRIES if start else 1, last=start)
         return ""
 
@@ -873,7 +883,6 @@ async def _as_kept(a: _Arrival, kept: Held) -> str:
     post = a.event.post
     if a.event.edited and a.gate.flying(kept.key):  # the text before it goes on now: judged after it
         return a.gate.behind_flight(a.event, a.channel_type)
-    a.gate._waiting.pop(post.id, None)
     if not kept.released or kept.gone:
         _blank(a, kept)
         return DECIDED

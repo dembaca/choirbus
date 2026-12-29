@@ -662,6 +662,72 @@ async def test_an_edit_while_the_released_text_is_handed_over_is_held_after_it(o
     assert position.passed == [mark] and one.g._pins == {}
 
 
+@pytest.mark.parametrize("ends", ["once", "no", "let through"])
+async def test_the_position_passes_an_edit_that_came_while_its_post_was_first_judged(one: One, ends: str) -> None:
+    """RT-6.65: the edit waited behind the first judgement, which held the post: judged from its timer, its pin goes
+    with the post, however that ends."""
+    await one.waits("mention")
+    position, mark = _pinned(one)
+    at = one.steps.stop("hold")
+    one.begin("timer")
+    await until(at.at.is_set, 10, "the first judgement at its write")
+    one.cancel_timer()
+    await one.p.inbox._classified(_edited(one, mark=mark), None)
+    await one.over(fire=False)
+    await _idle(one.g)
+    assert one.states() == ["held back"] and mark.held
+    if ends == "let through":
+        one.steps.verdicts = [""] * one.steps.count["verdict"] + [fr.REQUEST_OK] * 4
+    await one.fire()  # the edit's timer
+    await _idle(one.g)
+    if ends != "let through":  # else the entry marked `out` brings the post back until the agent has it
+        assert mark.held and position.passed == []
+        await one.answer("two" if ends == "once" else "three")
+        await _idle(one.g)
+    if ends == "once":  # the text changed since the ask: asked about as it is now
+        assert len(one.asked) == 2 and _texts(one) == []
+        await one.answer("two")
+    await one.gets()
+    assert _texts(one) == [one.memory[one.post].message] * (ends != "no")
+    assert position.passed == [mark] and one.g._pins == {}
+
+
+@pytest.mark.parametrize("ends", ["held", "a task"])
+async def test_the_pin_of_an_older_edit_goes_with_the_newer_one(one: One, ends: str) -> None:
+    """RT-6.65: the older edit arrives while the newer one has the turn: it is judged no more, and its pin follows
+    the post as it is now."""
+    await one.waits("mention")
+    one.cancel_timer()
+    position, mark = _pinned(one)
+    older = _edited(one, mark=mark)
+    now = one.memory[one.post]
+    one.memory[one.post] = dataclasses.replace(now, message=f"{now.message} at noon", edit_at=9)
+    one.steps.verdicts = [""] * one.steps.count["verdict"] + [fr.OUTSIDE if ends == "a task" else ""] * 4
+    at = one.steps.stop("for_named")
+    one.tasks.append(asyncio.ensure_future(one.p.inbox._classified(one.event(edited=True), None)))
+    await until(at.at.is_set, 10, "the newer edit before the queue")
+    await one.p.inbox._classified(older, None)
+    await one.over()
+    await _idle(one.g)
+    if ends == "held":
+        assert mark.held and position.passed == []
+        await one.answer("three")
+    await one.gets()
+    assert len(one.states()) == 1 and position.passed == [mark] and one.g._pins == {}
+
+
+async def test_a_new_process_tells_once_that_a_post_is_held_back(one: One) -> None:
+    """The kept entry says that the post is held; a replay in the same process tells the agent no second time."""
+    await one.waits("mention")
+    await one.path("timer")
+    one.cancel_timer()
+    assert await one.gets() == ["held back"]
+    one.g._last.clear()  # as a new process, which has told nothing yet
+    for _ in range(3):
+        await one.path("live")
+    assert await one.gets() == ["held back"] and len(one.asked) == 1
+
+
 async def test_an_edit_the_agent_has_already_comes_no_second_time(one: One) -> None:
     """The sweep read the post after the edit and handed it on; then the edit's own event arrives."""
     await _channel_post(one)
