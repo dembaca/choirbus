@@ -1106,6 +1106,7 @@ monitoring:
     labels: {release: prometheus}
   dashboard:
     enabled: true
+    labels: {}                  # more labels on the dashboard ConfigMaps
 ```
 
 - **`monitoring.kind`** names the objects: `ServiceMonitor` and `PrometheusRule`, or
@@ -1146,6 +1147,10 @@ monitoring:
   pod CPU or memory from the kubelet. When NATS stops answering, the curves of the server and its
   traffic go flat rather than empty: the tile "NATS" says DOWN. Its plain numbers are neutral;
   only that tile and "Slow consumers" (green at 0, orange from 1) judge one by colour.
+- **More labels** (`monitoring.dashboard.labels`) go on both dashboard ConfigMaps, e.g. one your
+  sidecar selects by besides `grafana_dashboard`. A key may have a prefix (`example.org/team`); a
+  value is rendered as a string (`true` becomes `"true"`). A label the chart sets itself,
+  `grafana_dashboard` among them, stops the render.
 
 ### Network policies
 
