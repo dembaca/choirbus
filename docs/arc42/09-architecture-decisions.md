@@ -6356,11 +6356,15 @@ Point 2 holds: a pattern only routes and wakes. So does a role.
    `{"v":1,"reviewers":[{"agent","since","state":"active"|"ending","until"}],
    "wishes":[{"agent","role","iat","outcome":"done"|"declined","why"}]}`, at most eight reviewers;
    `until` only on an `ending` entry, at most 8 h ahead: an active role does not expire, only a wish
-   and the `ending` state do. It counts only while its writer is the holder in the reader's crown
-   view. The reviewer's host echoes its role in its presence as one key,
+   and the `ending` state do. It counts while its writer is the holder in the reader's crown
+   view. A crown change ends no role, since the crown moves often, for example before a
+   compaction: the last holder's record keeps counting, as it stands, until the new holder adopts its
+   entries in its own role record. Only when nobody has held the crown for one hour does the role
+   end: each reviewer's host moves to `ending`, with `until` 8 h after that moment, the usual hard
+   end. The reviewer's host echoes its role in its presence as one key,
    `review: {"state":"active"|"ending","until":…}` (`until` only while `ending`; `role` already
    names coordinator or member in the console): the card shows it lit only when both agree. No
-   lease of its own: the record lives on the holder's crown. A new holder adopts the live entries
+   lease of its own: the record lives on the crown, from one holder to the next. A new holder adopts the live entries
    as they are and extends no `until`. An older login service that refuses the record's publish
    does not disturb the host's connection: the refusal is taken quietly.
 3. **The home switches, signed.** `pattern` gets an optional key `reviewers`, value `designated`;
@@ -6381,8 +6385,10 @@ Point 2 holds: a pattern only routes and wakes. So does a role.
    outcome, so a new holder knows it. A wish that expires moves nothing back. In `ad-hoc` a crown
    wish counts nowhere.
 5. **The coordinator assigns reviewers by itself** while `reviewers` is `designated`, at most three,
-   never the author of the work under review; the owner's wishes may go beyond the three, up to the
-   record's eight. "Never the author" is the coordinator's rule; no host checks it. A reviewer that
+   only the home owner's own agents (their owner as their presence or attestation states it), never
+   another person's agent in the home, which no wish can name either (point 1), and never the author
+   of the work under review; the owner's wishes may go beyond the three, up to the record's eight.
+   "Only the owner's own" and "never the author" are the coordinator's rules; no host checks them. A reviewer that
    takes the crown with nobody else there is no reviewer any more.
 6. **No role releases or approves anything.** A reviewer's word is an agent's post: never an
    approval, mandate, trust or `from_trusted_human`; ADR-027's record stays the only account of a
