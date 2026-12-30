@@ -96,7 +96,7 @@ export function mandateKept(by: MandateBy | undefined, home: string): SavedManda
 export function mandateRemoved(by: MandateBy | undefined, home: string, now: number): SavedMandate | null {
   if (by?.lostMandate?.has(home) !== true || mandateKept(by, home) !== null) return null
   const saved = loadMandate(by.anchor, home)
-  return saved !== null && saved.coordinator !== "" && now < saved.until ? saved : null
+  return saved !== null && saved.coordinator !== "" && now < saved.until - saved.until % 86400 ? saved : null
 }
 
 /** The word of the status line once both steps went through. */

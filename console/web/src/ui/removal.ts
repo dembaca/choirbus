@@ -97,7 +97,7 @@ export const isHalted = (data: HomesAnswer, home: string): boolean =>
  * and a refusal stops the removal. */
 function barOf({ data, mine, now }: Pick<RemovalFacts, "data" | "mine" | "now">, home: string): Bar | null {
   if (isHalted(data, home)) return "halted"
-  return maySave(mine, home, now * 1000) === false ? "agent" : null
+  return maySave(mine, home, now * 1000) === false && agentIn(mine, home, now * 1000) === false ? "agent" : null
 }
 
 type Whole = "chat-approvals" | "foreign-requests"
