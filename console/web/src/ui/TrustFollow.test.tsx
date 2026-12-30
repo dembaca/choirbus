@@ -104,6 +104,27 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     expect(renderToStaticMarkup(<OtherHomes member={rows} names={{}} />)).not.toContain("Add agent")
   })
 
+  it("says in an open home of another person that no agent of hers runs there, above the first field (#1812)", () => {
+    storage()
+    const rows = [HOME, { name: "paused", owner: "sub-bob", state: "halted" as const }]
+    const page = (agents: { name: string; home: string; last_login: number }[] | null | undefined, open = HOME.name) =>
+      renderToStaticMarkup(<OtherHomes api={mockApi()} me={me} names={{ "sub-alice": "alice" }} member={rows}
+        agents={agents} open={open} onAddAgent={() => {}} />)
+    const none = page([{ name: "agent-a", home: "elsewhere", last_login: 0 }])
+    expect(none).toContain("No agent of yours here")
+    // below the heading, above the first field, with the one "Add agent" of the open row inside it
+    expect(none.indexOf("Coordination Settings")).toBeLessThan(none.indexOf("No agent of yours here"))
+    expect(none.indexOf("No agent of yours here")).toBeLessThan(none.indexOf('aria-label="Accept tasks from in projekt-x"'))
+    expect(none.split('aria-label="Add agent to projekt-x"').length - 1).toBe(1)
+    expect(none.indexOf('aria-label="No agent of yours in projekt-x"')).toBeLessThan(none.indexOf('aria-label="Add agent to projekt-x"'))
+    expect(none).toContain('aria-label="Add agent to paused"')           // a closed row keeps its own
+    // an agent of hers there, a list not read, an older login service: nothing is said
+    for (const agents of [[{ name: "agent-a", home: "projekt-x", last_login: 0 }], undefined, null])
+      expect(page(agents)).not.toContain("No agent of yours here")
+    expect(page([], "paused")).not.toContain("No agent of yours here")   // a halted home says nothing
+    expect(page([], "")).not.toContain("No agent of yours here")         // nor a closed row
+  })
+
   it("keeps a gated home's follow Save off and says why (#1812)", () => {
     storage()
     // an agent of hers there states it follows, so the form offers its Save
