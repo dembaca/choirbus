@@ -20,11 +20,18 @@ def test_a_setting_names_the_machine():
     assert machine.name_of({"CB_AGENT_MACHINE": ""}, hostname="host.example.org") == "host"
 
 
-def test_kubernetes_names_the_cluster_and_the_namespace():
+def test_kubernetes_names_the_cluster_and_the_namespace(tmp_path, monkeypatch):
     env = {"KUBERNETES_SERVICE_HOST": "10.96.0.1"}
     # the pod's service-account file first, never the node's name
     assert machine.name_of(env, hostname="node-3", read_namespace_file=lambda p: "choirbus\n") == "Kubernetes · choirbus"
-    # without the file: the setting, else "Kubernetes" alone
+    # and read for real without a reader: a pod states its namespace with no setting of its own
+    mounted = tmp_path / "namespace"
+    mounted.write_text("choirbus\n")
+    monkeypatch.setattr(machine, "K8S_NAMESPACE_FILE", str(mounted))
+    assert machine.name_of(env, hostname="node-3") == "Kubernetes · choirbus"
+    monkeypatch.setattr(machine, "K8S_NAMESPACE_FILE", str(tmp_path / "absent"))
+    assert machine.name_of(env, hostname="node-3") == "Kubernetes"  # not mounted: the cluster alone
+    # a reader that fails stands in for a file that is not there; then the setting, else nothing
     assert machine.name_of(env, hostname="node-3", read_namespace_file=read_file_throwing) == "Kubernetes"
     assert machine.name_of({**env, "POD_NAMESPACE": "agents"}, hostname="node-3",
                            read_namespace_file=read_file_throwing) == "Kubernetes · agents"
@@ -50,6 +57,9 @@ def test_nothing_over_the_bound_or_not_printable():
     assert machine.name_of({"CB_AGENT_MACHINE": over}) is None
     assert machine.name_of({"CB_AGENT_MACHINE": "x" * 64}) == "x" * 64
     assert machine.name_of({"CB_AGENT_MACHINE": "a\tb"}) is None
-    assert machine.name_of({"CB_AGENT_MACHINE": "café"}) is None
+    assert machine.name_of({"CB_AGENT_MACHINE": "a\u200eb"}) is None  # a direction mark: not printable
+    # str.isprintable: control and direction characters are out, letters of any alphabet in
+    assert machine.name_of({"CB_AGENT_MACHINE": "café"}) == "café"
+    assert machine.name_of({"CB_AGENT_MACHINE": "Küche"}) == "Küche"
     # a blank value is unset: the next of the order states the machine
     assert machine.name_of({"CB_AGENT_MACHINE": "  "}, hostname="host.example.org") == "host"

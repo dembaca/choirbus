@@ -310,6 +310,7 @@ def test_the_machine_record_subject_and_body() -> None:
     body = encode_machine("Kubernetes · choirbus")
     assert decode_machine(body) == "Kubernetes · choirbus"
     assert decode_machine(encode_machine("x" * 64)) == "x" * 64
+    assert decode_machine(encode_machine("Küche")) == "Küche"  # any alphabet, as name_of states it
     for bad in (b"junk", b"[]", b'{"v":2,"machine":"m"}', b'{"v":1}', b'{"v":1,"machine":""}',
                 b'{"v":1,"machine":"a\\tb"}', b'{"v":1,"machine":7}',
                 json.dumps({"v": 1, "machine": "x" * 65}).encode()):
@@ -1741,10 +1742,12 @@ async def test_a_refused_presence_subject_is_said_in_words(rig: Rig, caplog: pyt
     assert "update the login service" not in caplog.text
 
 
-async def test_the_machine_record_goes_out_and_stays(rig: Rig) -> None:
-    """#1623: the record that states on which machine an agent runs goes out with the first
-    presence and again on each heartbeat, so the stream's day holds it while it runs; without
-    a name (machine=None, the default) nothing is published at all."""
+async def test_the_machine_record_goes_out_and_stays(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1623: the record that states on which machine an agent runs goes out when the
+    connection stands and then once an hour (here MACHINE_RENEW_SEC, the rig's is short),
+    never with each heartbeat: the name does not change, and a send waits on the server
+    under the send lock. Without a name (machine=None, the default) nothing is published."""
+    monkeypatch.setattr(natsbus, "MACHINE_RENEW_SEC", 0.5)
     seen: list[str] = []
 
     async def tap(msg: Any) -> None:
@@ -1757,11 +1760,42 @@ async def test_the_machine_record_goes_out_and_stays(rig: Rig) -> None:
     assert seen == []  # no name, no record
     alice, _ = await rig.agent("alice", machine="Kubernetes · bus")
     await until(lambda: f"presence.machine.alice.{alice.name}" in seen, what="the machine record")
-    assert seen == [f"presence.machine.alice.{alice.name}"]  # once with the first presence
+    assert seen == [f"presence.machine.alice.{alice.name}"]  # once, when the connection stands
     n = len(seen)
-    await asyncio.sleep(0.6)  # heartbeat_sec is 0.2 in the rig
-    assert len(seen) > n  # and again with each heartbeat, the stream's day in mind
+    await asyncio.sleep(0.45)  # two heartbeats (heartbeat_sec is 0.2 in the rig)
+    assert len(seen) == n  # none of them sends one: the hour has not passed
+    await until(lambda: len(seen) > n, what="the machine record's renewal")
     assert decode_machine(b"") is None  # the console's decoder lives beside the encoder
+
+
+async def test_a_failed_machine_record_is_tried_again_at_the_next_heartbeat(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """#1623: only a refused publish (a login service before 0.134.0) waits CARD_RETRY_SEC.
+    A failed one (a timeout, a lost connection) is something else: logged and tried again at
+    the next heartbeat, never held back by a refusal's ten minutes."""
+    caplog.set_level(logging.INFO)
+    seen: list[str] = []
+
+    async def tap(msg: Any) -> None:
+        seen.append(msg.subject)
+
+    await rig.admin.subscribe("presence.machine.>", cb=tap)
+    await rig.admin.flush()
+    alice, _ = await rig.agent("alice", machine="Kubernetes · bus")
+    await until(lambda: len(seen) == 1, what="the machine record")
+
+    async def failing(subject: str, body: bytes, **kw: Any) -> None:
+        raise natsbus.NatsBusError("the connection stopped answering; the post may have arrived")
+
+    monkeypatch.setattr(alice, "_publish", failing)
+    alice._machine_sent_at = 0.0  # the hour is over, so each heartbeat wants to send one
+    await asyncio.sleep(0.45)  # two heartbeats
+    assert alice._machine_refused_until == 0.0  # a failure is no refusal: no ten minutes
+    assert "the machine record was not published" in caplog.text
+    assert "an older login service" not in caplog.text  # and never that wording
+    monkeypatch.undo()
+    await until(lambda: len(seen) == 2, what="the machine record after the failure")
+    assert alice._machine_sent_at is not None and alice._machine_sent_at > 0.0  # the hour restarts
 
 
 async def test_a_refused_machine_record_is_taken_quietly(rig: Rig, monkeypatch: pytest.MonkeyPatch,

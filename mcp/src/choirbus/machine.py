@@ -13,9 +13,10 @@ the publish leaves the host quiet (natsbus). The order:
 3. A Claude Code cloud session (``CLAUDE_CODE_REMOTE=true``): "Cloud".
 4. The short host name; one that looks like a container id states nothing.
 
-A name over ``MAX`` characters or with a character that is not printable states
-nothing: "nothing" is an accepted outcome, and a value that cannot be shown
-whole is never cut into another one.
+A name over ``MAX`` characters or with a character that is not printable
+(``str.isprintable``: control and direction characters are not, letters of
+any alphabet are) states nothing: "nothing" is an accepted outcome, and a
+value that cannot be shown whole is never cut into another one.
 """
 
 from __future__ import annotations
@@ -36,50 +37,51 @@ MAX = 64  # the most characters a machine name may state, else nothing
 # like): 12 or more lower-case hex characters, digits first included.
 CONTAINER_ID_RE = re.compile(r"[0-9a-f]{12,}")
 
-# A character that is not plain text, for the parts the machine itself states
-# (a namespace); the middle dot of the fixed wording is not one of them.
-_PLAIN_RE = re.compile(r"[^\x20-\x7e]")
-
-# A character that is neither printable ASCII nor the middle dot of the fixed
-# "Kubernetes · <namespace>" wording (U+00B7).
-PRINTABLE_RE = re.compile(r"[^\x20-\x7e\u00b7]")
-
 
 def name_of(environ: Mapping[str, str] | None = None, *,
             hostname: str | None = None,
             read_namespace_file: Callable[[str], str] | None = None) -> str | None:
     """The machine name this agent states, None for none. ``environ`` defaults to the
     process environment; ``hostname`` and ``read_namespace_file`` are the seams the
-    tests set, so nothing here reads the machine it runs on by itself."""
+    tests set, so a test never reads the machine it runs on."""
     env = os.environ if environ is None else environ
     given = env.get(MACHINE_ENV, "").strip()
     if given:
-        return _whole(given)
+        return whole(given)
     if env.get(K8S_MARKER_ENV, "").strip():
-        return _whole("Kubernetes · " + namespace) if (namespace := _namespace(env, read_namespace_file)) else _whole("Kubernetes")
+        return whole("Kubernetes · " + namespace) if (namespace := _namespace(env, read_namespace_file)) else whole("Kubernetes")
     if env.get(CLOUD_ENV, "").strip().lower() == "true":
-        return _whole("Cloud")
+        return whole("Cloud")
     host = (hostname if hostname is not None else socket.gethostname()).split(".")[0].strip()
     if not host or CONTAINER_ID_RE.fullmatch(host):
         return None
-    return _whole(host)
+    return whole(host)
+
+
+def whole(name: str) -> str | None:
+    """The name if it may be stated whole: at most MAX characters, every one printable
+    (``str.isprintable``: control and direction characters are not, letters of any
+    alphabet are), else None. The record's reader (natsbus.decode_machine) keeps the
+    same rule, so nothing shows what no host would have stated."""
+    name = name.strip()
+    return name if name and len(name) <= MAX and name.isprintable() else None
 
 
 def _namespace(env: Mapping[str, str], read: Callable[[str], str] | None) -> str:
     """The pod's namespace: the service-account file the pod mounts, else the setting, else ""
-    (the name states "Kubernetes" alone). One that is not plain printable text states none."""
-    if read is not None:
-        try:
-            ns = read(K8S_NAMESPACE_FILE).strip()
-        except OSError:
-            ns = ""
-        if ns and not _PLAIN_RE.search(ns):
-            return ns
+    (the name states "Kubernetes" alone). One that is not printable text states none."""
+    try:
+        ns = (read or _read_file)(K8S_NAMESPACE_FILE).strip()
+    except (OSError, UnicodeDecodeError):
+        ns = ""
+    if ns and ns.isprintable():
+        return ns
     ns = env.get(K8S_NAMESPACE_ENV, "").strip()
-    return ns if ns and not _PLAIN_RE.search(ns) else ""
+    return ns if ns and ns.isprintable() else ""
 
 
-def _whole(name: str) -> str | None:
-    """The name if it may be stated whole: at most MAX printable characters, else None."""
-    name = name.strip()
-    return name if name and len(name) <= MAX and not PRINTABLE_RE.search(name) else None
+def _read_file(path: str) -> str:
+    """The namespace file the pod mounts, read for real: without a reader the host on a
+    pod states the cluster's namespace without a setting of its own."""
+    with open(path, encoding="utf-8") as mounted:
+        return mounted.read()

@@ -1065,8 +1065,7 @@ def decode_machine(data: bytes) -> str | None:
     if obj.get("v") != 1:
         return None
     machine = obj.get("machine")
-    return machine if isinstance(machine, str) and machine and len(machine) <= machine_mod.MAX \
-        and not machine_mod.PRINTABLE_RE.search(machine) else None
+    return machine_mod.whole(machine) if isinstance(machine, str) else None
 
 
 def decode_presence_dm(data: bytes) -> bool:
@@ -1570,6 +1569,7 @@ def ask_card_sha256(a: OpenAsk) -> str:
 ASK_CARD_TEXT_MAX = 16_000
 ASK_CARD_MAX_BYTES = 20_480
 CARD_RETRY_SEC = 600  # a refused card publish is tried again after ten minutes
+MACHINE_RENEW_SEC = 3600.0  # the machine record is sent again once an hour (#1623): the name never changes
 CARD_AGAIN_SEC = 60.0  # each card goes out once more this long after its first send (#1767)
 _SEQ_RE = re.compile(r"[0-9]{1,18}")  # a NATS ask's sequence: ASCII digits (isdigit takes ²)
 
@@ -3553,7 +3553,8 @@ class NatsBus:
         self._cards_refused_logged = False
         self._states_refused_until = 0.0  # #1295: no ask state publish before this after a refusal
         self._machine_refused_until = 0.0  # #1623: no machine record before this after a refusal
-        self._machine_refused_logged = False
+        self._machine_sent_at: float | None = None  # #1623: when the machine record last went out
+        self._machine_task: asyncio.Task[None] | None = None  # #1623: its publish once a connection stands
         self._loop: asyncio.AbstractEventLoop | None = None  # the bus's loop, for asks_changed
         self._synced = False
         self._synced_at = 0.0  # time.monotonic() when it last turned True (#1420)
@@ -4412,6 +4413,10 @@ class NatsBus:
             self._member_task.cancel()
             self._tasks.append(self._member_task)
             self._member_task = None
+        if self._machine_task is not None:
+            self._machine_task.cancel()
+            self._tasks.append(self._machine_task)
+            self._machine_task = None
         send_ended = await self._let_the_send_end()
         for t in self._tasks:
             t.cancel()
@@ -4552,7 +4557,6 @@ class NatsBus:
             self._open_presences += 1
             await nc.publish(self._presence_subject, self._presence_body("online", approvals),
                              headers=self._sending())
-            await self._publish_machine(nc)  # #1623: beside the first presence, its own rhythm
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if self._presence_subject in self._denied:
                 # A host and a login service of different releases (RT-6.37): the presence
@@ -4579,6 +4583,11 @@ class NatsBus:
             self.outage.up()  # the outage ends once this connection lived reconnect.STEADY_SEC (#1819)
             self._up_at = time.monotonic()
             self._schedule_renew()
+            # #1623: the machine record goes out beside the presence of this connection, but
+            # only once the connection stands: its send waits on the server, and no send of it
+            # may prolong the opening. The hour starts here, so every connection states it.
+            self._machine_sent_at = None
+            self._start_machine_task()
 
     def _before_login(self) -> None:
         """#1350 (RT-6.54 step 3): whether this login can prove a replaying login service, and after
@@ -4980,7 +4989,7 @@ class NatsBus:
                 except Exception as exc:
                     log.warning("nats bus: heartbeat: %s", type(exc).__name__)
             if nc is not None and self._connected:
-                await self._publish_machine(nc)  # #1623: the record's day is the heartbeat's
+                await self._publish_machine()  # #1623: due once an hour, a failed try at the next heartbeat
             self._check_own_echo()
             self._note_stale_records()
             if soon and not sent and not (self._stopping or self._fatal):
@@ -5385,27 +5394,40 @@ class NatsBus:
         machine this agent runs, beside the presence, the owner pinned the same way."""
         return f"{self._s.presence}.{MACHINE_TOKEN}.{owner_token(self._owner)}.{self.name}"
 
-    async def _publish_machine(self, nc: NatsClient) -> None:
-        """#1623: the machine record of this agent, with the presence's rhythm so the stream's
-        day holds it while it runs. A record without a name states nothing (the view says
+    def _start_machine_task(self) -> None:
+        """#1623: the machine record's publish as its own task, started where the connection
+        stands: a send waits on the server, and none of it may hold the opening."""
+        if self._machine_task is None or self._machine_task.done():
+            self._machine_task = asyncio.create_task(self._publish_machine())
+
+    async def _publish_machine(self) -> None:
+        """#1623: the machine record of this agent, sent when a connection stands (its task)
+        and then once an hour (MACHINE_RENEW_SEC) so the stream's day holds it while it runs:
+        the name never changes, and a send waits on the server under the send lock, so no
+        heartbeat holds one for it. A record without a name states nothing (the view says
         unknown), and the bye states none either: the record ages out and the console keeps
         the machine's frame with its offline mark. A refused publish (a login service before
         0.134.0, no right) is logged once and tried again after CARD_RETRY_SEC, quietly: no
-        reconnect cures a right, and the agent's own behaviour never follows from it.
-        Publishes on `nc` as the first presence does: at that point of _open the bus is not
-        connected yet for _publish's check."""
-        if self._s.machine is None or time.monotonic() < self._machine_refused_until:
+        reconnect cures a right, and the agent's own behaviour never follows from it; any
+        other failure (a timeout, a lost connection) is tried again at the next heartbeat,
+        as `_publish_states`."""
+        now = time.monotonic()
+        if (self._s.machine is None or now < self._machine_refused_until
+                or (self._machine_sent_at is not None and now - self._machine_sent_at < MACHINE_RENEW_SEC)):
             return
         try:
-            async with self._send_lock:
-                await self._publish_locked(nc, self._machine_subject, encode_machine(self._s.machine))
-        except NatsBusError as exc:
-            self._machine_refused_until = time.monotonic() + CARD_RETRY_SEC
-            if not self._machine_refused_logged:
-                self._machine_refused_logged = True
+            await self._publish(self._machine_subject, encode_machine(self._s.machine))
+        except PublishRefused as exc:
+            if self._machine_refused_until == 0.0:
                 log.info("nats bus: the machine record was not published (%s): an older "
                          "login service, tried again in %d s; the console says unknown",
                          exc, CARD_RETRY_SEC)
+            self._machine_refused_until = now + CARD_RETRY_SEC
+            self._machine_sent_at = None  # the next heartbeat after the backoff tries again
+        except NatsBusError as exc:
+            log.info("nats bus: the machine record was not published: %s", exc)
+        else:
+            self._machine_sent_at = now
 
     # --- the ask record and the STATS lines (RT-6.43 steps 5 and 7) -------------------------
 
