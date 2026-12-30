@@ -516,11 +516,11 @@ export function headlineOf(message: string): string {
 /** The agent's latest posts in its home (GET /v1/latest, #796), as the
  * approved picture draws them: one row each, the newest first, time, the bus
  * word in its colour, the first line and a `›`; a click replaces the list with
- * the post's thread. "No posts" when it posted nothing the stream holds; the
- * lock and "Members of ~home" for a home the reader is no member of — never
- * an error line; anything else that failed shows its reason as the page's
- * notice and no list. */
-function LatestPosts({ api, card, onOpen, onFail }: {
+ * the post's thread. \"No posts\" when it posted nothing the stream holds; the
+ * lock and \"Members of ~home\" for a home the reader is no member of — never
+ * an error line; anything else that failed names its reason as the page's
+ * notice and a short word with a Try again in the box, never an empty one. */
+export function LatestPosts({ api, card, onOpen, onFail }: {
   api: ConsoleApi
   card: AgentCard
   onOpen: (threadId: string) => void
@@ -528,25 +528,37 @@ function LatestPosts({ api, card, onOpen, onFail }: {
 }) {
   const [posts, setPosts] = useState<Post[] | null>(null)
   const [locked, setLocked] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const [again, setAgain] = useState(0)            // the Try again button: read the list anew
   useEffect(() => {
     let gone = false
     setPosts(null)
     setLocked(false)
+    setFailed(false)
     api.latest(card.home, card.name)
       .then((latest) => { if (!gone) setPosts(latest) })
       .catch((error: unknown) => {
         if (gone) return
         if (notMemberLock(error)) setLocked(true)
-        else onFail("latest posts", error)
+        else {
+          setFailed(true)
+          onFail("latest posts", error)
+        }
       })
     return () => { gone = true }
-  }, [api, card.home, card.name, onFail])
+  }, [api, card.home, card.name, onFail, again])
   const home = card.home.startsWith("~") ? card.home : `~${card.home}`
   return (
     <section className="panel latest" aria-label="Latest posts">
       <div className="panel__head"><h2>Latest posts</h2><span className="muted mono">{home}</span></div>
       {locked && <p className="muted latest__note"><LockIcon /> Members of {home}</p>}
       {posts !== null && posts.length === 0 && !locked && <p className="muted latest__note">No posts</p>}
+      {failed && (
+        <p className="muted latest__note">
+          The latest posts did not come.
+          <button type="button" className="linkish" onClick={() => setAgain((n) => n + 1)}>Try again</button>
+        </p>
+      )}
       <ul className="latest__posts">
         {[...(posts ?? [])].reverse().map((post) => {
           const word = busWord(post.message).word
