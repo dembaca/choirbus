@@ -77,7 +77,8 @@ async def sweep(g: Any) -> None:
     went out, the slot of one that did not), a release not handed over is handed over, a post not judged yet is
     judged, one handed on and not collected is handed on again by a new process; at a new process's first sweep
     every held entry is judged again too, until none of them waits to be judged; then the posts that wait for a
-    slot are asked about. One sweep per agent at a time: two connects in a row ask nothing twice."""
+    slot are asked about. One sweep per agent at a time: two connects in a row ask nothing twice. One that fails (the
+    store not read) is made again in RETRY_SEC."""
     if g.me in _SWEEPING:
         g.once_in(_SWEEP, RETRY_SEC, g.sweep)  # it may be that of a session that ended: this one's own comes after it
         return
@@ -87,6 +88,9 @@ async def sweep(g: Any) -> None:
         if await sweep_once(g, first) and first and not g.over:
             _SWEPT.add(g.me)
         await g.ask_waiting()
+    except Exception as exc:  # noqa: BLE001 — made again: an entry held must not wait for the next connect
+        log.info("foreign requests: a sweep failed, made again: %s", type(exc).__name__)
+        g.once_in(_SWEEP, RETRY_SEC, g.sweep)
     finally:
         _SWEEPING.discard(g.me)
     keep_sweeping(g)
