@@ -60,7 +60,7 @@ def saw(raw: bytes, *, sender: str, now: float | None = None) -> None:
     seen = _Seen(o["iat"], o["signer_key"], o["until"], _says(c.kind, o))
     with _lock:
         held = _newest.get(at)
-        if held is not None and (held.iat, not held.says) > (seen.iat, not seen.says):  # of one second the end wins
+        if held is not None and (held.iat, not held.says) >= (seen.iat, not seen.says):  # of one second the end wins, else the first stays
             return
         _newest[at] = seen
         while len(_newest) > SEEN_MAX:

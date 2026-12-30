@@ -403,7 +403,7 @@ PROVEN = {
         # #1768 (0.134.0): the trust handler hands every record to removedkeys.py too, for bus_info alone; merged with
         # #1383: both sides, recomputed: the tags pass
         # #1768 (0.134.0): removedkeys.py names the mandate too: the tags pass again
-        "8e94c6f9846ba2c12b58639e00095620b4158a4db2f76d4386a79e624e9d8aa9",
+        "8b4feb7072362c85210cb35fcc9623c6888226feadeaf8ceee7f9b89c7f98c29",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

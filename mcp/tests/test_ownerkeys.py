@@ -547,6 +547,9 @@ def test_bus_info_names_a_removed_key_its_day_and_what_stopped_counting_with_it(
     mine, end = _setting("mandate", OWN_PHONE), _setting("mandate", OWN, coordinator="")
     assert _removed(mine) == said("mandate") and _removed(mine, _setting("mandate", OWN, NOW + 5)) == said()
     assert _removed(mine, end) == _removed(end, mine) == said()
+    # of two values of the same second the first stays, as at the hosts
+    other = _setting("mandate", OWN, coordinator="docs")
+    assert _removed(mine, other) == said("mandate") and _removed(other, mine) == said()
     # ended before the removal, or an end itself; of the future; no setting; on another person's subject
     assert _removed(_setting("follow", OWN_PHONE, persons=[]), _setting("mandate", OWN_PHONE, coordinator=""), _setting("pattern", OWN_PHONE, until=NOW + 10),
                     _setting("chat-approvals", OWN_PHONE, NOW + 500), b"{}", _rec(_entry(OWN))) == said()
