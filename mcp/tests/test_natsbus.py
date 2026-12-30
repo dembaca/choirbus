@@ -5,6 +5,7 @@ CB_TEST_NATS=1; with it, a missing binary is a failure, not a skip (CI sets it).
 
 import asyncio
 import base64
+import contextlib
 import json
 import logging
 import os
@@ -1304,6 +1305,35 @@ async def _api(nc: NatsClient, subject: str, body: dict[str, Any] | str | None =
     out: dict[str, Any] = json.loads(r.data)
     assert "error" not in out, out
     return out
+
+
+_LIFTS: set[asyncio.Task[None]] = set()  # asyncio keeps only a weak reference to a task
+
+
+async def make_consumer(nc: NatsClient, stream: str, cfg: dict[str, Any]) -> dict[str, Any]:
+    """The consumer `cfg` made in `stream`; a pause of it is lifted at its end, as the login service lifts one
+    (RT-6.35 step 3a, consumers/lift.go)."""
+    name = cfg["durable_name"]
+    made = await _api(nc, f"$JS.API.CONSUMER.CREATE.{stream}.{name}", {"stream_name": stream, "config": cfg})
+    if "pause_until" in cfg:
+        task = asyncio.create_task(_lift(nc, f"{stream}.{name}"))
+        _LIFTS.add(task)
+        task.add_done_callback(_LIFTS.discard)
+    return made
+
+
+async def _lift(nc: NatsClient, consumer: str) -> None:
+    """Lifts the pause once the server says that it is over. A consumer that is gone or a server that has ended needs
+    nothing; one made anew meanwhile is looked at again at its own end."""
+    with contextlib.suppress(nats.errors.Error):
+        while True:
+            info = json.loads((await nc.request(f"$JS.API.CONSUMER.INFO.{consumer}", b"", timeout=5)).data)
+            if "pause_until" not in info.get("config", {}):
+                return
+            if not info.get("paused"):
+                break
+            await asyncio.sleep(max(info.get("pause_remaining", 0) / 1e9, 0.001))
+        await nc.request(f"$JS.API.CONSUMER.PAUSE.{consumer}", b"", timeout=5)
 
 
 async def _login_service(admin: NatsClient, agent: str, channels: list[str],
