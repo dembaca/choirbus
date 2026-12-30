@@ -51,9 +51,10 @@ DUMMY = Path(__file__).with_name("dummy_mcp.py")
 VIBE = shutil.which("vibe")
 RUN_LIMIT_S = 90
 
-#: `event` of the plugin's probe log, one per hook in vibe/ai.mistral.vibe/hooks.toml
-HOOK_EVENTS = ("session_start", "session_end", "pre_agent", "statusline", "post_agent", "pre_tool",
-               "post_llm", "notification")
+#: `event` of the plugin's probe log, one per hook in vibe/ai.mistral.vibe/hooks.toml that logs its
+#: payload; the wake loop's events are the ones test_vibe_wake.py reads, and the sub-agent guard
+#: logs none: its deny is the proof (`guard_ran`).
+HOOK_EVENTS = ("session_start", "pre_agent", "statusline", "post_agent")
 CHILD_TASK = "CHILD-TASK"
 GUARD_REASON = "sub-agents stay off the bus"
 PROMPT = "say hello"
@@ -619,11 +620,12 @@ def _alive(group: int) -> bool:
 
 
 def guard_ran(run: Run, posts: int) -> None:
-    """The sub-agent guard saw every post of the sub-agent; without it a check proves nothing."""
-    seen = [p for p in run.payloads("pre_tool") if p.get("parent_session_id")
-            and p["tool_name"].endswith("post_message")]
-    if len(seen) != posts:
-        pytest.fail(f"the guard ran for {len(seen)} of the sub-agent's {posts} posts: {run}")
+    """The sub-agent guard saw every post of the sub-agent: the program's answer in the model's
+    last request holds its reason once per call. Without it a check proves nothing."""
+    last = run.requests["child"][-1]["messages"] if run.requests["child"] else []
+    seen = sum(str(m.get("content")).count(GUARD_REASON) for m in last if m["role"] != "system")
+    if seen != posts:
+        pytest.fail(f"the guard ran for {seen} of the sub-agent's {posts} posts: {run}")
 
 
 # --- the checks ------------------------------------------------------------------------------
@@ -643,7 +645,7 @@ def test_the_run_ends_well(turn: Run) -> None:
 
 def test_every_hook_has_a_check() -> None:
     hooks = (ROOT / "vibe/ai.mistral.vibe/hooks.toml").read_text()
-    assert hooks.count("\n[[hooks]]\n") == len(HOOK_EVENTS) + 1  # the wake loop's: test_vibe_wake.py
+    assert hooks.count("\n[[hooks]]\n") == len(HOOK_EVENTS) + 2  # the wake loop's and the guard's
 
 
 @pytest.mark.parametrize("event", HOOK_EVENTS)

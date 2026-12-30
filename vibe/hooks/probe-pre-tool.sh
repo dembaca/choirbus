@@ -1,10 +1,9 @@
 #!/bin/sh
-# pre_tool probe: logs every MCP tool call's name. Denies the bus tools from
-# sub-agents: the payload's parent_session_id is set inside a sub-agent, so
-# the guard of SKILL.md (sub-agents never use the bus) is enforced by
-# configuration here, not by instruction. Both names are the payload's own
-# fields, never ones inside the tool's arguments; a payload that cannot be
-# read is refused. The answer comes before the log.
+# pre_tool: denies the bus tools to sub-agents. The payload's parent_session_id
+# is set inside a sub-agent, so the guard of SKILL.md (sub-agents never use the
+# bus) is enforced by configuration here, not by instruction. Both names are
+# the payload's own fields, never ones inside the tool's arguments; a payload
+# that cannot be read is refused.
 set -eu
 . "${PLUGIN_ROOT}/hooks/probe-lib.sh"
 payload="$(cat)"
@@ -20,4 +19,3 @@ if [ -n "$parent" ]; then
       ;;
   esac
 fi
-log_payload pre_tool "$payload"

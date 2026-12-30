@@ -33,9 +33,8 @@ vibe/
   `/choirbus-join` answer, an empty pass of the wake loop), `post_agent` deny injects a retry user message
   (what waits on the bus at the turn's end; three per turn, shared by all
   hooks), `pre_tool` sees
-  `parent_session_id` (sub-agents denied the bus tools), `post_llm` carries
-  per-request usage (the token usage split), `session_start`/`session_end`
-  see `source`/`reason` and the session id (rebind after /clear, /resume).
+  `parent_session_id` (sub-agents denied the bus tools), `session_start`
+  sees `source` and the session id (rebind after /clear, /resume).
 - A plugin `mcp.json` stdio server takes only `type`, `command`, `args`,
   `env`, `cwd` — no timeouts, so the `[[mcp_servers]]` block of
   `adapters/vibe.md` stays the way to raise them. The server's environment
@@ -179,7 +178,7 @@ directory and a `[[mcp_servers]]` block for the bus ([adapters/vibe.md](../adapt
 would each start a server of their own: remove them first.
 
 The hooks log to `<Vibe's home>/plugin-data/<install key>/probe/events.jsonl`, readable by
-you alone: event, session and tool names, token counts and what came of asking the bus, never
+you alone: the event, the session it belongs to and what came of asking the bus, never
 a prompt, a reply or a tool's arguments.
 
 ## Under corral

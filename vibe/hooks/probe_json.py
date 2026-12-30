@@ -17,7 +17,7 @@ from typing import Any
 
 #: What the log keeps of a payload: never a prompt, a reply or a tool's arguments.
 KEPT = ("hook_event_name", "session_id", "parent_session_id", "turn_id", "agent_name", "model", "source",
-        "reason", "notification_type", "tool_name", "tool_call_id", "finish_reason", "usage", "line", "bus")
+        "line", "bus")
 
 
 def read() -> dict[str, Any]:
