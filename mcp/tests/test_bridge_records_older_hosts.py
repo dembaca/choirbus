@@ -394,7 +394,8 @@ PROVEN = {
         # #1867 (0.134.0): no ask mode on the host (askroute, config's `UNREAD`, the records' readers), as far
         # as this walk reaches them; no reader of a bridge record changed: the tags pass again
         # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed: the tags pass
-        "4ff28ba824ae8b58222b2f8fc4928341fb2b18f42f5777a577146efbfb296840",
+        # #1843 (0.134.0) merged with chain/0134-ad-hoc: both sides above, recomputed: the tags pass
+        "940277e3f37b9d7428159cdcf53073d772ba38bb41a72ae59415d13e544ce861",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
