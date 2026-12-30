@@ -87,6 +87,5 @@
   gap: 4px;
   overflow-wrap: anywhere;
 }
-.md__post:hover { text-decoration: underline; }
-.md__post--locked { color: var(--muted); cursor: default; }
-.md__post--locked:hover { text-decoration: none; }
+.md__post { text-decoration: underline; }
+.md__post--locked { color: var(--muted); cursor: default; text-decoration: none; }

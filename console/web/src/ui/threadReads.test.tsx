@@ -166,6 +166,21 @@ describe("the one thread view (#285, #796): read once, failures named, pages kep
     expect(onRead).not.toHaveBeenCalled()         // no ask's count of an unread thread
   })
 
+  it("stands the chat's link below the box, its symbol for other sites after its words", async () => {
+    const api = { thread: vi.fn(async () => page([post("n1:dev:3")])),
+                   chatLink: vi.fn(async () => "https://chat.example/x") } as unknown as ConsoleApi
+    const view = drawn(api)
+    await flushed()
+    const children = (view.again() as { props: { children: unknown[] } }).props.children
+    const [box, link] = children as { type: unknown; props: Props }[]
+    expect(String(box.type)).toContain("section")          // the box first
+    expect(String(link.type)).toContain("a")               // the chat's link below it
+    expect(String(link.props.className)).toContain("thread__chat-btn")
+    const words = link.props.children as unknown[]
+    expect(words[0]).toContain("Open in chat")              // its words first
+    expect(typeof words[1]).toBe("object")                  // and the symbol after them
+  })
+
   it("names the lock and the gone thread as the page knows them", async () => {
     const lock = { thread: vi.fn(async () => { throw new HttpError(403, "you are not a member of this home") }),
                    chatLink: async () => null } as unknown as ConsoleApi

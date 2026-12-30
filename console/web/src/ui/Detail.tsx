@@ -1,4 +1,4 @@
-import { X } from "lucide-react"
+import { ExternalLink, X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import type { AgentCard, AgentStatsRow, Ask, ConsoleApi, Operator, Post, ThreadPage } from "../api/types"
 import { HttpError, Unavailable, notMemberLock } from "../api/http"
@@ -9,7 +9,7 @@ import {
 } from "./agents"
 import { AgentLabel, Context, NameSub, SharedMark, nameTitle } from "./AgentList"
 import { AskLink } from "./AskLink"
-import { CrownIcon, LockIcon, SpeechBubbleIcon } from "./icons"
+import { CrownIcon, LockIcon } from "./icons"
 import { Led } from "./Led"
 import { PostCount, agentPosts } from "./PostCount"
 import type { Light } from "../live"
@@ -82,6 +82,7 @@ export function Detail({ api, card, ask, asks, cards = [], stats = null, light, 
         <button type="button" className="thread__back" onClick={() => { setOpen(null) }}>
           ← {title || "back"}
         </button>
+        <span>{kicker(card)}</span>
         <button type="button" className="detail__close" aria-label="Close the detail"
           title="Close (Esc)" onClick={onClose}>
           <X size={16} aria-hidden="true" />
@@ -470,24 +471,27 @@ export function ThreadView({ api, threadId, cards = [], askId = null, operator =
     void readPages(next, THREAD_PAGES)     // the pages that came stay; the read goes on behind them
   }
   return (
-    <section className="panel thread" aria-label="Thread">
-      <div className="panel__head">
-        <h2>Thread</h2>
-        {home !== null && <span className="muted mono">~{home}</span>}
-      </div>
-      {posts.length === 0 && failed === null && <p className="muted thread__note">loading…</p>}
-      {note !== null && <p className="muted thread__note">{note}</p>}
-      {failed === "locked" && home !== null
-        && <p className="muted thread__note"><LockIcon /> Members of ~{home}</p>}
-      <ol className="thread__posts">
-        {posts.map((post) => <PostRow key={post.id} post={post} cards={cards} />)}
-      </ol>
-      {next !== null && <button type="button" className="thread__more" disabled={busy} onClick={more}>More</button>}
-      {failed === "failed" && <button type="button" className="thread__more" disabled={busy} onClick={retry}>Try again</button>}
+    <>
+      <section className="panel thread" aria-label="Thread">
+        <div className="panel__head">
+          <h2>Thread</h2>
+          {home !== null && <span className="muted mono">~{home}</span>}
+        </div>
+        {posts.length === 0 && failed === null && <p className="muted thread__note">loading…</p>}
+        {note !== null && <p className="muted thread__note">{note}</p>}
+        {failed === "locked" && home !== null
+          && <p className="muted thread__note"><LockIcon /> Members of ~{home}</p>}
+        <ol className="thread__posts">
+          {posts.map((post) => <PostRow key={post.id} post={post} cards={cards} />)}
+        </ol>
+        {next !== null && <button type="button" className="thread__more" disabled={busy} onClick={more}>More</button>}
+        {failed === "failed" && <button type="button" className="thread__more" disabled={busy} onClick={retry}>Try again</button>}
+      </section>
+      {/* the chat's link stands below the box, its symbol for other sites after its words */}
       {chatLink && <a className="thread__chat-btn" href={chatLink} target="_blank" rel="noreferrer">
-        <SpeechBubbleIcon size={13} /> Open in chat
+        Open in chat <ExternalLink size={13} aria-hidden="true" />
       </a>}
-    </section>
+    </>
   )
 }
 
@@ -550,7 +554,10 @@ export function LatestPosts({ api, card, onOpen, onFail }: {
   const home = card.home.startsWith("~") ? card.home : `~${card.home}`
   return (
     <section className="panel latest" aria-label="Latest posts">
-      <div className="panel__head"><h2>Latest posts</h2><span className="muted mono">{home}</span></div>
+      <div className="panel__head">
+        <h2>Latest posts</h2>
+        {(posts?.length ?? 0) > 0 && <span className="muted mono">{home}</span>}
+      </div>
       {locked && <p className="muted latest__note"><LockIcon /> Members of {home}</p>}
       {posts !== null && posts.length === 0 && !locked && <p className="muted latest__note">No posts</p>}
       {failed && (

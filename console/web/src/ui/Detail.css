@@ -183,8 +183,9 @@
 .thread__back:hover { text-decoration: underline; }
 /* the note's icon (the lock of a home the reader is no member of) sits beside its words */
 .thread__note { display: flex; align-items: baseline; gap: 6px; margin: 0; padding: 8px 0; }
-/* the chat's button carries its symbol before its words */
-.thread__chat-btn svg { margin-right: 6px; vertical-align: -2px; }
+/* the chat's button stands below the box and carries its symbol for other
+ * sites after its words */
+.thread__chat-btn svg { margin-left: 6px; vertical-align: -2px; }
 .thread__more {
   margin-top: 8px;
   padding: 6px 14px;
@@ -229,7 +230,7 @@
   text-align: left;
   cursor: pointer;
 }
-.latest__row:first-child { border-top: 0; }
+.latest__posts li:first-child .latest__row { border-top: 0; }
 .latest__row:hover .latest__go { color: var(--accent); }
 .latest__time { color: var(--muted); font-size: 12px; }
 .latest__word {

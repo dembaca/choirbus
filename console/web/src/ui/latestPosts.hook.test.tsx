@@ -50,6 +50,19 @@ function allOf(tree: unknown, cls: string): Props[] {
 const flushed = (): Promise<void> => new Promise((done) => setTimeout(done, 0))
 
 describe("the drawer's opened thread (#796)", () => {
+  it("keeps the kicker's line above the thread a click opened (#796 review)", () => {
+    const a = card("agent-a")
+    const texts = (tree: unknown): string[] => {
+      if (Array.isArray(tree)) return tree.flatMap(texts)
+      if (tree === null || typeof tree !== "object" || !("props" in tree)) return []
+      const el = tree as { props: Props }
+      return [...(typeof el.props.children === "string" ? [el.props.children] : []), ...texts(el.props.children)]
+    }
+    const list = propsOf(drawer(a), "LatestPosts")
+    ;(list?.onOpen as (threadId: string) => void)("n1:dev:3")
+    expect(texts(drawer(a))).toContain("Agent · for dion")   // the line stays, not the back arrow alone
+  })
+
   it("keeps the opened thread while the agent stays, and resets it on a switch", () => {
     const a = card("agent-a"), b = card("agent-b")
     const list = propsOf(drawer(a), "LatestPosts")
