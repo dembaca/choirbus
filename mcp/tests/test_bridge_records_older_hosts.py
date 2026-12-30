@@ -389,6 +389,8 @@ PROVEN = {
         # the digest is drawn on chain/0134-ad-hoc, the tree that merges feat/807-display (the presence's
         # `pattern`, RT-6.62 step 10) with the open call's review fixes: the tags pass
         # #807 round 5: `pattern.offer` tells no change, the carrier's end does on the loop: the tags pass again
+        # #1843 (0.134.0): backlog's marks file names agents' posts in a list of their own (`Marks`, `load_marks`,
+        # `save_marks`, `AHEAD_CAP`), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1867 (0.134.0): no ask mode on the host (askroute, config's `UNREAD`, the records' readers), as far
         # as this walk reaches them; no reader of a bridge record changed: the tags pass again
         # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed: the tags pass

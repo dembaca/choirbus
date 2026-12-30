@@ -407,6 +407,15 @@ def _own_rules(item: Mapping[str, Any], in_my_thread: bool, my_root: bool) -> st
     return _guest_reason(item, in_my_thread, my_root) if item.get("guest") else None
 
 
+def quiet_in_doubt(item: Mapping[str, Any]) -> bool:
+    """RT-6.2 step 4, RT-6.14 step 8 (#1858): where its thread cannot be read, this post does not wake for that
+    alone: an agent's fyi post, or one for the agents it names, but no BLOCKED, NO or CANCEL one. It is judged
+    as in another's thread. Only in the own home: a guest channel and the lobby have no digest to carry it."""
+    if item.get("guest") or item.get("lobby"):
+        return False
+    return item.get("intent") == a2a.FYI or bool(item.get("names_others") and not item.get("starter_too"))
+
+
 def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: bool,
                 my_root: bool = False, routes: Collection[str] | None = None,
                 agent_thread: bool = False, holder: bool = False) -> str:
