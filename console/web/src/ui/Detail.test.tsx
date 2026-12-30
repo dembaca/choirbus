@@ -65,6 +65,25 @@ describe("an expired ask in the drawer (#1820)", () => {
   })
 })
 
+// #311: the drawer's chip follows the row's — "for you" only while the ask waits on you.
+describe("an ask this login sent an answer to, in the drawer (#311)", () => {
+  const open: Ask = {
+    id: "a5", by: "agent-a", displayName: "agent-a", home: "dev", kind: "approval", human: "dion",
+    need: "Ship it?", at: 1, end: "open", forMe: true, mayAnswer: true, agentGone: false,
+    threadId: "a5", answers: [], chosen: null,
+  }
+  const drawer = (ask: Ask) => renderToStaticMarkup(
+    <Detail api={mockApi()} card={card()} ask={ask} asks={[ask]} onClose={() => {}} onFail={() => {}} />)
+
+  it("says \"sent\" without \"for you\", as its row on the Asks page does", () => {
+    expect(drawer(open)).toContain("for you")            // open: it still waits on you
+    const sent = drawer({ ...open, sent: "go" as const })
+    expect(sent).toContain(">sent</span>")
+    expect(sent).not.toContain("for you")                // the answer went out; nobody is asked
+    expect(sent).not.toContain("may answer")             // and it is still the ask's own, not another's
+  })
+})
+
 // #1464: a post keeps its formatting, through the asks' renderer.
 describe("a post in a thread (#1464)", () => {
   const row = (message: string, truncated?: boolean) =>
