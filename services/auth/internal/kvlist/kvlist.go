@@ -17,6 +17,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/nats-io/nats.go/jetstream"
@@ -50,25 +51,68 @@ func Keys(ctx context.Context, kv jetstream.KeyValue, filters ...string) ([]stri
 		return nil, err
 	}
 	defer func() { _ = w.Stop() }()
-	var keys []string
+	got, err := drain(ctx, w)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(got))
+	for _, e := range got {
+		keys = append(keys, e.Key())
+	}
+	slices.Sort(keys)
+	return slices.Compact(keys), nil
+}
+
+// Entries is Keys with the values: the last entry of each key of kv that matches filters, deleted
+// and purged keys left out, sorted by key, read by one watcher that delivers keys and values
+// together (no Get per key), jetstream.ErrNoKeysFound for none. A listing that ends before the
+// end marker fails with ErrShortListing, as Keys does, and errs as Keys does when a key is
+// rewritten during it. A key delivered twice (rewritten while read) keeps its later entry.
+func Entries(ctx context.Context, kv jetstream.KeyValue, filters ...string) ([]jetstream.KeyValueEntry, error) {
+	w, err := kv.WatchFiltered(ctx, slices.Clone(filters), jetstream.IgnoreDeletes())
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = w.Stop() }()
+	got, err := drain(ctx, w)
+	if err != nil {
+		return nil, err
+	}
+	last := make(map[string]jetstream.KeyValueEntry, len(got))
+	for _, e := range got {
+		last[e.Key()] = e
+	}
+	out := make([]jetstream.KeyValueEntry, 0, len(last))
+	for _, k := range slices.Sorted(maps.Keys(last)) {
+		out = append(out, last[k])
+	}
+	return out, nil
+}
+
+// drain reads w's initial values up to its end marker; ErrShortListing when its channel closes or
+// ctx ends first, jetstream.ErrNoKeysFound when the marker comes with none.
+func drain(ctx context.Context, w jetstream.KeyWatcher) ([]jetstream.KeyValueEntry, error) {
+	var got []jetstream.KeyValueEntry
 	for {
 		select {
 		case e, open := <-w.Updates():
 			if !open {
-				return nil, fmt.Errorf("%w: the watcher closed after %d keys", ErrShortListing, len(keys))
+				return nil, fmt.Errorf("%w: the watcher closed after %d keys", ErrShortListing, len(got))
 			}
-			if e != nil {
-				keys = append(keys, e.Key())
-				continue
+			if e == nil { // the end marker: every initial value is in
+				return got, noneFound(got)
 			}
+			got = append(got, e)
 		case <-ctx.Done():
-			return nil, fmt.Errorf("%w: %w after %d keys", ErrShortListing, ctx.Err(), len(keys))
+			return nil, fmt.Errorf("%w: %w after %d keys", ErrShortListing, ctx.Err(), len(got))
 		}
-		break // the end marker: every initial value is in
 	}
-	if len(keys) == 0 {
-		return nil, jetstream.ErrNoKeysFound
+}
+
+// noneFound is jetstream.ErrNoKeysFound for a listing of no keys.
+func noneFound(got []jetstream.KeyValueEntry) error {
+	if len(got) == 0 {
+		return jetstream.ErrNoKeysFound
 	}
-	slices.Sort(keys)
-	return slices.Compact(keys), nil
+	return nil
 }

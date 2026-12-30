@@ -41,8 +41,10 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
                                        kept like TITLE; never the text of a held foreign
                                        request (RT-6.63 step 6): that stays in the process
     TITLE=<post_id> <headline>         the ask's bold title: its links show it
-                                       (RT-6.15 step 2); kept after resolve for
-                                       the newest TITLES asks, open or not
+                                       (RT-6.15 step 2); the TITLE, ANSWERS, KIND,
+                                       CHOSEN, QUESTION and CARD lines of an open
+                                       ask are kept, of the others those among the
+                                       newest TITLES of their kind
     ANSWERS=<post_id> <base64 of json>  the answers as posted, by position: a
                                        reaction's choice or yes/no names one
                                        (RT-6.11); kept like TITLE
@@ -107,8 +109,8 @@ APPROVAL_SEC = 86400
 # person's last other answer. The two times may come from two clocks (the NATS server's, and
 # Mattermost's for a reaction read from the bridge's history), and a withdrawal must not be lost.
 NO_SLACK_MS = 5000
-# Headlines kept, open asks or resolved: an IDLE right after resolve_ask still
-# links `ask <id>` by its headline (RT-6.15 step 2). Not an open ask.
+# Lines of asks no longer open kept per kind (_kept_lines): an IDLE right after resolve_ask still
+# links `ask <id>` by its headline (RT-6.15 step 2). Not a bound on the open asks.
 TITLES = 50
 # A person's last word once they took their answer back (RT-6.11 step 3): equal to no answer.
 WITHDRAWN = "withdrawn"
@@ -342,14 +344,15 @@ def lapse(uid: str, post_id: str, now: float) -> bool:
 
 
 def lapses_untold(uid: str) -> list[tuple[str, bool]]:
-    """The lapsed asks the agent was not told of, oldest first, each with True; while the file cannot be read, the
-    posts `lapse` was called for, each with False: nobody knows whether an ask is open there."""
+    """The lapsed asks the agent was not told of, oldest first, each with True, without the server's ask for `/clear`
+    (RT-6.68); while the file cannot be read, the posts `lapse` was called for, each with False: nobody knows whether
+    an ask is open there."""
     path = _path(uid)
     if not readable(uid):
         return [(pid, False) for (where, pid) in _lapsing if where == path and (path, pid) not in _lapse_told]
     asks, seen, whom = _read_all(uid)
     return [(pid, True) for pid in sorted(_lapsed_of(uid, asks, seen, whom), key=lambda p: asks[p])
-            if f"{pid}:{LAPSE_TOLD}" not in seen and (path, pid) not in _lapse_told]
+            if f"{pid}:{LAPSE_TOLD}" not in seen and (path, pid) not in _lapse_told and not is_reset(uid, pid)]
 
 
 def lapse_told(uid: str, post_id: str) -> None:
@@ -372,6 +375,14 @@ def _pinned_lines(uid: str, new: str, asks: dict[str, float]) -> list[str]:
     return [f"PINNED={p}" for p in sorted(_read_pinned(uid) | {new}) if p in asks]
 
 
+def _kept_lines(key: str, values: dict[str, str], asks: dict[str, float]) -> list[str]:
+    """The `key` lines of `values`, in order: that of every open ask of `asks`, however many newer ones there are,
+    and of the others those among the newest TITLES. An ask stays open MAX_AGE_SEC at most, which bounds the open
+    ones."""
+    newest = set(list(values)[-TITLES:])
+    return [f"{key}={p} {v}" for p, v in values.items() if p in asks or p in newest]
+
+
 def unsigned_enough(uid: str) -> dict[str, str]:
     """The asks that went out needing no signature (RT-6.11 step 12): post id -> what waiver.kept wrote. A file
     of a host before 0.132.0, and one it wrote since, names none."""
@@ -385,8 +396,8 @@ def _unsigned_lines(uid: str, new: dict[str, str] | None, asks: dict[str, float]
 
 
 def titles(uid: str) -> dict[str, str]:
-    """The headline of each of the newest TITLES asks, open or resolved, that
-    has one (RT-6.11 step 1, RT-6.15 step 2), oldest first."""
+    """The headline of each open ask that has one, and of the others among the
+    newest TITLES (RT-6.11 step 1, RT-6.15 step 2), oldest first."""
     out = {}
     for v in _lines(uid, "TITLE"):
         pid, _, title = v.partition(" ")
@@ -554,8 +565,8 @@ def signed_decision(uid: str, post_id: str) -> str:
 
 
 def questions(uid: str) -> dict[str, str]:
-    """The questions to the 👑 (RT-6.25), open or not: "<human> <0|1>" each,
-    oldest first."""
+    """The questions to the 👑 (RT-6.25) the file keeps, open or not: "<human> <0|1>"
+    each, oldest first."""
     out = {}
     for v in _lines(uid, "QUESTION"):
         pid, _, rest = v.partition(" ")
@@ -610,12 +621,9 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
     lines += [f"ANSWERED={p}" for p in sorted(done) if p in asks]
     lines += _pinned_lines(uid, pinned, asks) + _unsigned_lines(uid, unsigned, asks)
     lines += _word_lines(uid, "LAST", last, asks) + _word_lines(uid, COUNTED, counted, asks)
-    lines += [f"TITLE={p} {t}" for p, t in list(heads.items())[-TITLES:]]
-    lines += [f"ANSWERS={p} {b}" for p, b in list(ans.items())[-TITLES:]]
-    lines += [f"QUESTION={p} {v}" for p, v in list(qs.items())[-TITLES:]]
-    lines += [f"KIND={p} {v}" for p, v in list(ks.items())[-TITLES:]]
-    lines += [f"CHOSEN={p} {v}" for p, v in list(picks.items())[-TITLES:]]
-    lines += [f"CARD={p} {b}" for p, b in list(cards.items())[-TITLES:]]
+    for name, values in (("TITLE", heads), ("ANSWERS", ans), ("QUESTION", qs), ("KIND", ks), ("CHOSEN", picks),
+                         ("CARD", cards)):
+        lines += _kept_lines(name, values, asks)
     lines += [f"QUEUED={e['target']} " + base64.b64encode(json.dumps(e).encode()).decode()
               for e in (queued(uid) if queue is None else queue)]
     path = _path(uid)
@@ -640,9 +648,10 @@ def waiting(uid: str) -> list[tuple[str, float, str, str]]:
     """Asks to a human no trusted human has answered yet (RT-6.19): post id,
     when, the human, the thread root ('' for a top-level ask). A permission
     prompt names no human here and is left out, and so is a question to the
-    👑 (RT-6.25: its server asks the human after the wait instead)."""
+    👑 (RT-6.25: its server asks the human after the wait instead), and the server's ask for
+    `/clear`, which gets no reminder (RT-6.68)."""
     done = _read_answered(uid)
-    return [a for a in open_to_people(uid) if a[0] not in done]
+    return [a for a in open_to_people(uid) if a[0] not in done and not is_reset(uid, a[0])]
 
 
 def open_to_people(uid: str) -> list[tuple[str, float, str, str]]:
@@ -755,6 +764,9 @@ def question_settled(uid: str, post_id: str) -> None:
 
 
 FOREIGN_SCOPE = "foreign_request/1"  # foreignmark.MARK_SCOPE: the server's ask for a held foreign request
+RESET_SCOPE = "context_reset/1"  # the server's ask for `/clear` (RT-6.68)
+RESET_TITLE = 'Please type /clear in my terminal, then "continue".'  # its title, all a record says of it
+SERVER_SCOPES = (FOREIGN_SCOPE, RESET_SCOPE)  # asks the server posts on its own: in no queue of the agent's
 
 
 def is_foreign(uid: str, post_id: str) -> bool:
@@ -763,15 +775,35 @@ def is_foreign(uid: str, post_id: str) -> bool:
     return typed_of(_all_cards(uid).get(post_id, "")).get("scope") == FOREIGN_SCOPE
 
 
+def is_reset(uid: str, post_id: str) -> bool:
+    """Whether `post_id` is the server's ask for `/clear` (RT-6.68): no answer to it approves anything."""
+    return typed_of(_all_cards(uid).get(post_id, "")).get("scope") == RESET_SCOPE
+
+
+def has_card(uid: str, post_id: str) -> bool:
+    """Whether this session holds the card of the ask `post_id`, so knows what it asks."""
+    return post_id in _all_cards(uid)
+
+
+def is_server(uid: str, post_id: str) -> bool:
+    """An ask the server posted on its own (RT-6.63, RT-6.68), not one the agent asked."""
+    return typed_of(_all_cards(uid).get(post_id, "")).get("scope") in SERVER_SCOPES
+
+
+def agent_asks(uid: str) -> list[str]:
+    """The open asks without the server's ask for `/clear` (RT-6.68): its answers wake nobody."""
+    return [pid for pid in open_asks(uid) if not is_reset(uid, pid)]
+
+
 def open_to(uid: str, human: str) -> list[str]:
-    """Open asks of this bot to that human: one at a time (RT-6.11). The server's asks for held foreign requests
-    stand apart (RT-6.63 step 6): they hold no ask of the agent back."""
+    """Open asks of this bot to that human: one at a time (RT-6.11). The server's own asks (held foreign requests,
+    `/clear`) stand apart (RT-6.63 step 6, RT-6.68): they hold no ask of the agent back."""
     asks, _, whom = _read_all(uid)
     to = [pid for pid in asks if whom.get(pid, "").split(" ")[0] == human.lower()]
     if not to:
         return to
     cards = _all_cards(uid)
-    return [pid for pid in to if typed_of(cards.get(pid, "")).get("scope") != FOREIGN_SCOPE]
+    return [pid for pid in to if typed_of(cards.get(pid, "")).get("scope") not in SERVER_SCOPES]
 
 
 def expired(uid: str, post_id: str, at: float = 0, *, thread: bool = False) -> bool:

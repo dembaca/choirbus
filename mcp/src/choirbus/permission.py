@@ -86,8 +86,9 @@ MAX_AGE_SEC = float(asks.APPROVAL_SEC)
 # Those answered at the terminal look open too, and the bridge takes no 17th of an agent (RT-6.13 step 5).
 MAYBE_WAITING_MAX = 4
 # A person's answer that hangs on a post the host does not know yet holds up their other messages this long at
-# most while the request for a prompt is out (the 5 s that request took at most before it waited PROMPT_SEC);
-# then it is held for that prompt and judged once the request is over (RT-6.13 step 7, #1743).
+# most, once per open request, while the request for a prompt is out (the 5 s that request took at most
+# before it waited PROMPT_SEC); then it is held for that prompt and judged once the request is over
+# (RT-6.13 step 7, #1743).
 SETTLE_SEC = 5.0
 HELD_MAX = 16  # answers held at once; past it the oldest is dropped
 # A post holds 16383 characters; Claude Code caps each field at 3,500.
@@ -107,7 +108,9 @@ _MORE = ("\u115f-\u1160\u17b4-\u17b5\u180b-\u180f\u2065-\u206f\u3164\uffa0\ufff0
          "\U0001bca0-\U0001bca3\U0001d173-\U0001d17a\U000e0000-\U000e0fff\u2424\u2800\ufffc")
 _IGNORABLE = re.compile(f"[{_ODD}{_MORE}]")
 _SPACES = " " * 10
+_SPACED = re.compile(r"[^\S \n\t]")  # the approval shows whether the whole command is in view (RT-6.13)
 HASH_NOTE = "What follows # may still run."
+WIDE_COLUMNS = 40
 # The bridge refuses a longer text (permission.go MaxPromptText) and a request over 64 KiB, of which
 # 2 KiB stay for all but the text.
 TEXT_CHARS = 16000
@@ -232,6 +235,10 @@ def _visible(text: str) -> str:
     return "".join(_escape(c) if _unseen(c) else c for c in text)
 
 
+def _spaced(text: str) -> str:
+    return _SPACED.sub(lambda found: _escape(found[0]), text)
+
+
 def _named(name: str) -> str:
     """A tool's name for the DM's head: what is not an ASCII letter, digit, `_`, `.`, `:` or `-` stands
     as \\uXXXX, a backtick too, so nothing is dropped and nothing closes the code it stands in."""
@@ -259,6 +266,15 @@ def _spanned(command: str) -> str:
     fence = "`" * (max((len(r) for r in re.findall(r"`+", command)), default=0) + 1)
     pad = " " if command.startswith("`") or command.endswith("`") else ""
     return f"{fence}{pad}{command}{pad}{fence}"
+
+
+def _width_note(block: str) -> list[str]:
+    """The approval shows whether the whole command is in view (RT-6.13 step 2). The console's page holds the same
+    (`widthNote`)."""
+    lines = block.split("\n")
+    if len(lines) == 1 and sum(1 if ord(c) < 0x1100 else 2 for c in block) <= WIDE_COLUMNS:
+        return []
+    return [f"Block above: {len(lines)} line(s), longest {max(map(len, lines))} characters; it can scroll sideways."]
 
 
 def _chars(text: str) -> int:
@@ -743,7 +759,8 @@ def _command_of(tool: str, params: Mapping[str, Any]) -> tuple[str, str] | None:
     object, no command text, or one with a character the DM would write as its escape."""
     args = _read(str(params.get("input_preview", ""))).args if tool == "Bash" else None
     command = args.get("command") if args else None
-    if args is None or not isinstance(command, str) or not command or any(map(_unseen, command)):
+    if args is None or not isinstance(command, str) or not command or any(map(_unseen, command)) or "\t" in command \
+            or _SPACED.search(command):
         return None
     return command, _others(args, params.get("description", ""))
 
@@ -753,13 +770,16 @@ def _others(args: dict[str, Any], said: object) -> str:
     prompt's is left out, it is shown as the agent's intent."""
     shown = _View("Bash", content=False, credential=False).shown(_Node("", args))
     rest = {k: v for k, v in shown.items() if k != "command" and not (k == "description" and args[k] == said)}
-    return _visible(json.dumps(rest, ensure_ascii=False)) if rest else ""
+    return _spaced(_visible(json.dumps(rest, ensure_ascii=False))) if rest else ""
 
 
 def _command_lines(command: str, rest: str, words: str, how: list[str], most: int) -> list[str]:
     """The DM's lines under its head for a command: agent text only as code, the labels outside."""
     shown = _start(command, min(most, PREVIEW_CHARS))
-    lines = ["", "Command:", "", _spanned(shown) if _inline(shown) else _fenced(shown)]
+    inline = _inline(shown)
+    lines = ["", "Command:", "", _spanned(shown) if inline else _fenced(shown)]
+    for note in [] if inline else _width_note(shown):
+        lines += ["", note]
     if "#" in command:
         lines += ["", HASH_NOTE]
     after = [*(["Other arguments:", _fenced(_start(rest, min(most, PREVIEW_CHARS)))] if rest else []),
@@ -789,7 +809,9 @@ def prompt(params: Mapping[str, Any], *, pinned: bool = False, credential: bool 
         if call:
             return "\n".join([head, *_command_lines(*call, description, last, most)])
         said = [_fenced(_start(description, most))] if words else []
-        return "\n".join([head, *said, _fenced(_start(args, min(most, PREVIEW_CHARS))), *last])
+        block = _start(_spaced(args) if name == "Bash" else args, min(most, PREVIEW_CHARS))
+        under = _width_note(block) if name == "Bash" else []
+        return "\n".join([head, *said, _fenced(block), *under, *last])
 
     whole = text(max(PREVIEW_CHARS, len(description), len(tool)))
     if _deliverable(whole):
@@ -821,6 +843,7 @@ class Pending:
     # to, and their attested name; "" for a prompt DMed on Mattermost.
     to: str = ""
     name: str = ""
+    settle_by: float = 0.0  # until when answers wait for the request, set by the first (`Relay.settled`)
     told: bool = False  # the line that an unsigned yes does not count is out (RT-6.13 step 10)
     pinned: bool = False  # the host pinned keys when the prompt went out: no unsigned yes ever counts (#1397)
     offer: Offer | None = None  # what the request offered the console, as it went out; None: today's request
@@ -941,14 +964,19 @@ class Relay:
         prompt to `sender`, with this id when the answer names one. The people's other messages wait
         meanwhile, so not at all for a post that is known already. Without a post (a `yes <id>` as a
         message of its own) it waits for the request of the prompt with that id alone. False when
-        `within` seconds ran out first, at once when it is 0: the caller holds the answer then (`hold`)."""
+        `within` seconds ran out first, at once when it is 0: the caller holds the answer then (`hold`).
+        Each request is waited for that long once: the first answer's time (`Pending.settle_by`) is every
+        later one's."""
         deadline = None if within is None else time.monotonic() + within
         for rid, pending in list(self.pending.items()):
             if self.knows(post_id):  # open or closed: no request still out names it
                 return True
-            if (request_id in ("", rid) and pending.awaited_by(sender)
-                    and not await _request_over(pending, within, deadline)):
-                return False
+            if request_id in ("", rid) and pending.awaited_by(sender):
+                if within:
+                    pending.settle_by = pending.settle_by or time.monotonic() + within
+                until = None if deadline is None else min(deadline, pending.settle_by or deadline)
+                if not await _request_over(pending, within, until):
+                    return False
         return True
 
     def hold(self, sender: str, answer: Any) -> bool:

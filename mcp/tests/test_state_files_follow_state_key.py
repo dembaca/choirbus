@@ -16,7 +16,18 @@ from pathlib import Path
 import pytest
 
 from choirbus import (
-    askroute, asks, channel, crownlog, gate, lease, permission, remind, session_file, stall, stats,
+    askroute,
+    asks,
+    channel,
+    contextreset,
+    crownlog,
+    gate,
+    lease,
+    permission,
+    remind,
+    session_file,
+    stall,
+    stats,
     watermark,
 )
 from takeover_rig import NAME, NAME_B, _harness, _restart
@@ -44,13 +55,15 @@ def _paths(uid: str) -> dict[str, Path | None]:
         "askmode": askroute._path(uid), "presence": lease._file("presence", uid),
         "coord": lease._file("coord", uid), "channel": channel.confirmed_file(uid),
         "stats": stats._path(), "crown": crownlog.log_path(), "permission": permission.log_path(),
+        "context": contextreset.path(uid),
     }
 
 
 def _names(key: str) -> dict[str, str]:
     env = {k: f"{k}-{key}.env" for k in ("asks", "read", "remind", "gate", "stall", "notice", "askmode",
                                           "presence", "coord", "channel")}
-    return {**env, "stats": f"stats-{key}.jsonl", "crown": f"crown-{key}.log", "permission": f"permission-{key}.log"}
+    return {**env, "stats": f"stats-{key}.jsonl", "crown": f"crown-{key}.log", "permission": f"permission-{key}.log",
+            "context": f"context-{key}.json"}
 
 
 def _on(monkeypatch: pytest.MonkeyPatch) -> list[str]:
@@ -87,7 +100,7 @@ def test_latch_copies_every_kind_and_skips_locks(state: Path, monkeypatch: pytes
 def test_every_kind_the_server_reads_is_copied() -> None:
     kinds = set(session_file.STATE_KINDS)
     assert {"last", "posts", "threads", "unanswered", "asks", "read", "remind", "gate", "stall", "notice", "theft", "askmode",
-            "presence", "coord", "receipts", "stats.jsonl", "crown.log", "permission.log"} == kinds
+            "presence", "coord", "receipts", "stats.jsonl", "crown.log", "permission.log", "context.json"} == kinds
     assert not {"nonce", "channel", "listen", "update", "turn"} & kinds
 
 

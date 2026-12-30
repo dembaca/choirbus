@@ -88,6 +88,11 @@ def subagents() -> int | None:
     return _counts[0]
 
 
+def quiet() -> bool:
+    """A fresh report of this turn's end says nothing runs on (RT-6.68); False where unknown."""
+    return _counts == (0, 0) and time.time() - _at <= TURN_END_SEC
+
+
 def words(card: Mapping[str, int] | None) -> str:
     """The roster's words for a card's `background`: "2 subagents, 1 background job"; ''
     without any."""

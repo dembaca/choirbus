@@ -8,7 +8,7 @@ import time
 import httpx
 import pytest
 
-from choirbus import gate, hookapi, identity, lease, ownpost, release, session_file, stall, turnend, unread
+from choirbus import asks, gate, hookapi, identity, lease, ownpost, release, session_file, stall, turnend, unread
 from choirbus.mmjson import post_of
 from choirbus.model import UnreadChannel
 
@@ -472,6 +472,49 @@ def test_handoff_finds_a_coordinators_hello():
              {"id": "h", "user_id": UID, "root_id": "", "create_at": 2000,
               "message": "\U0001F451 HELLO · **coordinate**\n`bus` · `–` · Opus · coordinator\nfor h · trusts – · can: –"}]
     assert "Your HELLO thread: root h; read it with get_thread for more." in turnend.handoff(posts, UID)
+
+
+def test_the_crown_note_names_the_own_open_asks_briefly():
+    """RT-6.6 step 17 (RT-6.7): ids and a short first line, the newest five; a runtime without
+    CronList gets the stall rule; no crown, no note."""
+    assert turnend.crown_note("", [("a", "t", False)]) == ""
+    open_ = [(f"ask{i}", f"title {i}\nsecond " + "x" * 200, i == 6) for i in range(7)]
+    note = turnend.crown_note("held", open_, runtime="claude-code")
+    assert "You hold the crown" in note and "CronList" in note and "coordinator.md" in note
+    assert "ask1 " not in note and "- and 2 older" in note and "- ask2 title 2 second" in note
+    assert "x" * 61 not in note and "(answered; resolve_ask once settled)" in note
+    other = turnend.crown_note("held", [])
+    assert "CronList" not in other and "stall notice" in other and "You have no open ask." in other
+    doubt = turnend.crown_note("unknown", [], runtime="claude-code")
+    assert 'coordinator("who")' in doubt and "Only if it names you" in doubt and "You hold" not in doubt
+
+
+async def test_the_handoff_tells_the_crowns_holder(api, monkeypatch):
+    """RT-6.7 step 1: the text of OpenCode and pi too, also without own posts; never the server's
+    ask for a held stranger's post (RT-6.63)."""
+    h = await api(FakeClient())
+    monkeypatch.setattr(release, "SKILL_FILE", release.SKILL_FILE.parent / "missing.md")
+    asks.add(UID, "mine", PERSON, title="may I deploy?")
+    asks.add(UID, "held", PERSON, title="a stranger wrote", typed={"class": "c", "scope": asks.FOREIGN_SCOPE})
+    assert (await h.get("/v1/handoff")).json() == {"context": ""}
+    monkeypatch.setattr(lease, "crown_word", lambda uid: "held")
+    text = (await h.get("/v1/handoff")).json()["context"]
+    assert "You hold the crown" in text and "- mine may I deploy?" in text
+    assert "stranger" not in text
+
+
+@pytest.mark.parametrize(("known", "mine", "word"), [
+    (True, True, "held"), (True, False, ""), (False, False, "unknown")])
+def test_the_crown_word_never_claims_what_the_view_does_not_say(monkeypatch, known, mine, word):
+    """RT-6.7 step 1, RT-6.6 step 17: another holder by now is no claim; a view that cannot say
+    means: ask."""
+    monkeypatch.setattr(lease, "_nats_home", "home")
+    monkeypatch.setattr(lease, "_view_known", lambda state: known)
+    monkeypatch.setattr(lease, "nats_state", lambda: None)
+    monkeypatch.setattr(lease, "crown_held", lambda uid: mine)
+    monkeypatch.setattr(lease, "_at_this_home", lambda uid, home=None: True)
+    monkeypatch.setattr(lease, "_coord", lambda uid: {"CROWN_UNTIL": 1})
+    assert lease.crown_word(UID) == word
 
 
 async def test_a_block_counts_its_kind(api):

@@ -137,6 +137,16 @@ function PageNotice({ notice, onDismiss }: { notice: string | null; onDismiss: (
 /** The bus is read and the fleet stream stands: only then is anything lit (#1644). */
 const busLive = (reading: Reading, conn: ConnState): boolean => reading === "yes" && conn === "live"
 
+/** #1547: a sent signed answer ends on the server at its `exp`, with no delivery to say so, so the asks
+ * are read again while one is shown as sent. */
+function useSentRefresh(on: boolean, asks: readonly Ask[], load: () => Promise<unknown>): void {
+  const anySent = asks.some((a) => a.sent !== undefined)
+  useWhile(on && anySent, () => {
+    const timer = setInterval(() => { void load() }, 30_000)
+    return () => { clearInterval(timer) }
+  }, [anySent, load])
+}
+
 /** `initialMe`: null in the app; for tests, the person as if `/v1/me` had answered. */
 export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator | null }) {
   const [cards, setCards] = useState<AgentCard[]>([])
@@ -401,6 +411,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     const timer = setInterval(loadGroups, 30_000)
     return () => { clearInterval(timer) }
   }, [loadGroups])
+  useSentRefresh(readsOn, asks, loadAsks)
   const cardsMark = cards.map((c) => `${c.name}:${c.state}:${c.home}`).join(",")
   useWhile(readsOn, () => {
     const timer = setTimeout(() => { void loadGroups() }, 250)

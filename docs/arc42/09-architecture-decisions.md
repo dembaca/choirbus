@@ -2208,6 +2208,12 @@ agent.
   record's own home, the decoder dropping a mismatch whole (`natsbus.ask_id_ok`); never a direct message's. Rejected:
   a key of its own (an older reader refuses it alike) and reading the channel stream (a consumer per login and a
   second path for what the record carries under the agent's own name).
+- **The record at a clean bye keeps the open asks** (#1547, 0.134.0, the owner's decision of 2026-12-24): the
+  host's own unanswered asks under 24 h, in the live record's format and `exp`, instead of an empty list
+  (RT-6.43 step 5). The console keeps it past 30 minutes only for an agent whose last presence states 0.134.0 or
+  later in its card's `release`, and takes an answer with a choice there (RT-6.43 step 6). Rejected: an `exp` of 24 h (an older console's decoder drops such a record whole)
+  and a record or subject of its own (a new right for every host). On an older console the rows show as
+  "agent gone", without an answer button, until the record runs out.
 - **The full card** (#667 part 2, 0.113.0): the server takes the full card from the login's `ASKCARDS` consumer
   only for an ask its fresh record still lists, from an agent on 0.113.0 or later, and answers with the card's v2
   hash over the whole wording; else the record's wording, the v1 hash and the `cut` refusal stay.
@@ -2301,7 +2307,7 @@ from the login's own record, never from the browser.
   `auth_time` + 600 s. The remark right kept it at first (ADR-031 point 1, accepted; the decision of 2026-12-16 was
   about answers); the owner took it out for remarks too on 2026-12-17 (bus thread `n1:ai-agent-bus-dev:24800`,
   "Für remarks 10 min Fenster auch rausnehmen. Keys bleibt."), in the same release: the login service grants
-  `<bus>.remark` in the same homes as `<bus>.ans`, for the credential's life. Rollout: the login service before the console, or the console's answers after 10 minutes
+  `<bus>.note` in the same homes as `<bus>.ans`, for the credential's life. Rollout: the login service before the console, or the console's answers after 10 minutes
   end as `login_stale` from the old service's `answer_until`; an older console against a new login service keeps
   its own 10-minute check. The console from 0.133.0 accepts `answer_grace` in the own record (an integer of seconds,
   0 to 7 days) and ignores it, so the login service of 0.134.0 may add it; a console before 0.133.0 drops such a
@@ -4418,6 +4424,9 @@ the card of an ask of an agent that classes (0.125.0 or later), and refuses an u
 ([RT-6.43 step 14](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)). There is no timeout: an ask whose
 card never comes is answered in the chat or at the terminal, and no wait ends in an unsigned yes. Carrying the class in
 the ask record would have needed a change of the hosts and of the record's strict readers.
+
+**Amendment 2026-12-30 (built; #1804): the approval shows whether the whole command is in view**
+([RT-6.13 step 2](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)).
 
 ## ADR-023: A person's own homes, and what an administrator may do to a home
 
@@ -10586,7 +10595,9 @@ been down for 60 s a fault (`reason` `mattermost`); its `/healthz` does not.
 The console's side (`GET /v1/services`, operators only) judges a record by its stream time: **no report**
 without a readable record, or with one older than three of its own intervals (`every`); the writing
 service's clock plays no part. A record that does not fit the format is dropped whole, and a reason
-word the console does not know shows a plain sentence, never the word. The console's own tile is a fault
+word the console does not know shows a plain sentence, never the word. While a new session's first replay
+is not complete, a service without a record is **loading** instead, for at most 60 s
+([RT-6.66](06-runtime-view.md#666-the-central-services-status-records) step 6). The console's own tile is a fault
 only when its release pin does not verify; an unreachable NATS is the NATS tile's. The link to Grafana
 is `CB_CONSOLE_GRAFANA_URL`; unset, there is none.
 

@@ -66,7 +66,7 @@ def test_the_mark_is_kept_for_every_open_ask_not_for_the_newest_fifty(pin: list[
     pin[0] = trust.UNPINNED
     for i in range(asks.TITLES + 5):
         asks.add("bot1", f"later{i}", "alice", f"later{i}", title=f"later {i}", card={"decision": "go"})
-    assert "ask1" not in asks.titles("bot1") and _refused("reaction", YES)
+    assert "ask1" in asks.titles("bot1") and _refused("reaction", YES)
 
 
 def test_an_ask_sent_before_the_host_pinned_is_judged_by_the_pin_now(pin: list[trust.State]) -> None:
@@ -122,7 +122,8 @@ READERS = ("open_asks", "waiting", "titles", "is_open")
 # RT-6.65 step 1: `waiting` takes the asks from `open_to_people`; the file is the same, the tags pass again; RT-6.11:
 # a lapsed ask waits for no one, its mark is a SEEN line, which every tag reads and keeps: they pass again
 # RT-6.11 (0.134.0): a change to the file reads it once and never writes what it could not read; no line of it changed
-PROVEN = {"asks.py open_asks+waiting+titles+is_open": "18d7d090f222e40c773b1abc1f316ec5bf87d91d6d3c56f11d12a1acd5477f7d"}
+# RT-6.68 (#208) merged with the answers chain, `waiting` leaves the server's ask for `/clear` out: the tags pass
+PROVEN = {"asks.py open_asks+waiting+titles+is_open": "3ecbe0aa04853f592121c1d1872f7683586a736df69fd85edca33dc9d24fd9fa"}
 
 
 def _digests() -> dict[str, str]:

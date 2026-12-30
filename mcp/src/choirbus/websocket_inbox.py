@@ -1108,7 +1108,7 @@ class WebSocketInbox:
 
     def _own_open_ask(self, ask: str) -> bool:
         """An open ask of the agent, not the server's own for a held request (RT-6.63 step 7)."""
-        return asks.is_open(self._bot_user_id, ask) and not asks.is_foreign(self._bot_user_id, ask)
+        return asks.is_open(self._bot_user_id, ask) and not asks.is_server(self._bot_user_id, ask)
 
     async def _other_reactions(self, r: Reaction) -> list[Reaction]:
         """The reactions with another emoji the reads show of `r`'s person on its ask, without that of a signed

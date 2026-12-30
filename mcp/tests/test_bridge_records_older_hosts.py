@@ -360,9 +360,13 @@ PROVEN = {
         # merged with dev (#1873) into the permission-prompt chain, recomputed: the tags pass
         # #770: natsbus reads a console remark beside the answer (`_on_remark_deliver`), which no older
         # reader reaches: the tags pass, only the digest moves
+        # #1547 merged into that: the bus's record at the bye keeps the open asks (`_bye_ask_body`), which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again, v0.133.0 too
         # merged with dev (#1838) into the remarks chain, recomputed: the tags pass
         # a console remark is tried again as a person's event (RT-6.65 step 4), no reader of a record: the tags pass again
-        "4a3a058dbc947260a899c91391cb9d493ba61a4f2e72fd770bea113301413bf8",
+        # RT-6.13 step 7: requests.py gained LATE_MARGIN_SEC, which this walk reaches: the tags pass again
+        # the answers chain merged on dev d34b1528e: recomputed, the tags pass
+        "624a8cbb30ad700ce4d9b47c2a3c364545ae91a2da38fd1ba04f759c7800e8ae",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

@@ -551,6 +551,9 @@ export interface Ask {
   /** A free text to the asking agent can reach it (RT-6.43 step 14, ADR-031): the card shows
    * the field. A hint; the server checks again. */
   consoleRemark?: boolean
+  /** The answer this login sent to the ask of an agent whose session ended (#1547), held by the
+   * console server until the card ends; absent for none. */
+  sent?: AnswerChoice
   /** Asked outside the asking agent's attested home (the lobby, a guest channel): a person's
    * answer right covers only that home, so the console does not answer it (RT-6.43 step 14). */
   outsideHome?: boolean
@@ -904,10 +907,11 @@ export interface GoalsAnswer {
 
 /** The whole API the app needs (ADR-015 point 10). */
 /** One service tile of `GET /v1/services` (ADR-044). `since` and `last` are Unix seconds;
- * `reason` is one word with a fault; a number the server does not have is null. */
+ * `reason` is one word with a fault; a number the server does not have is null. `loading`: the
+ * session has not read the service's record yet. */
 export type ServiceTile = {
   id: "auth" | "nats" | "bridge" | "console"
-  state: "ok" | "fault" | "none"
+  state: "ok" | "fault" | "none" | "loading"
   since: number | null
   last: number | null
   reason: string | null

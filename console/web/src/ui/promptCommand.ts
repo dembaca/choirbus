@@ -3,7 +3,7 @@
 // block, and the line on how to answer. A copy that was cut never gives a part for the whole, and no words of the
 // agent's for its command: each part is known by the label and the code around it.
 import { drawable, parseCall, type Call } from "../trust/promptCall"
-import { block, HOW, NOTHING, startsHow, type Block } from "./promptBlock"
+import { block, HOW, NOTHING, past, startsHow, widthNote, type Block } from "./promptBlock"
 import type { Shown } from "./promptRecord"
 
 /** The first line under the head that is not blank is the label. */
@@ -16,6 +16,9 @@ const VISIBLE = /^[\p{L}\p{M}\p{N}\p{P}\p{S} ]+$/u
 /** The host's test of what it writes as inline code (`permission._inline`). */
 const inline = (command: string): boolean => VISIBLE.test(command) && !BLANK.test(command)
   && !command.startsWith(" ") && !command.endsWith(" ") && !command.includes(" ".repeat(10))
+
+/** The approval shows whether the whole command is in view (RT-6.13). */
+const UNUSUAL = /(?! )[\t\p{Zs}]/u
 
 /** The host's inline code (`permission._spanned`). */
 function spanned(command: string): string {
@@ -38,7 +41,7 @@ const heldIn = (part: Block): string => (part.whole ? part.text : part.text.repl
 /** The command and what follows its line or block ("" or the text from the line break on). */
 function fencedCommand(text: string, cut: boolean): Block | null {
   const found = block(text)
-  if (found === null || (!found.whole && !cut)) return null
+  if (found === null || (!found.whole && !cut) || UNUSUAL.test(found.text)) return null
   return found.whole && inline(found.text) ? null : found
 }
 
@@ -81,20 +84,21 @@ function atEnd(rest: string, cut: boolean): boolean {
   return cut && (startsHow(rest) || "Other arguments:".startsWith(rest) || "Agent intent:".startsWith(rest))
 }
 
-/** The text after the command, from the blank line on, without the host's note on a `#`. */
-function tailOf(rest: string, cut: boolean): string | null {
-  if (rest === "") return ""
+/** The text after the command, from the blank line on, without the host's line `width` ("" for none) and its note
+ * on a `#`. */
+function tailOf(rest: string, cut: boolean, width: string): string | null {
+  if (rest === "") return cut || width === "" ? "" : null
   if (!rest.startsWith("\n")) return null
-  const tail = rest.slice(1)
+  const tail = width === "" ? rest.slice(1) : past(rest.slice(1), width, cut)
+  if (tail === null) return null
   if (!tail.startsWith(HASH_NOTE)) return cut && HASH_NOTE.startsWith(tail) ? "" : tail
-  const more = tail.slice(HASH_NOTE.length)
-  return more === "" || more.startsWith("\n\n") ? more.slice(2) : null
+  return past(tail, HASH_NOTE, cut)
 }
 
 interface Tail { others: Block; said: Block; how: boolean }
 
-function tailParts(rest: string, cut: boolean): Tail | null {
-  const tail = tailOf(rest, cut)
+function tailParts(rest: string, cut: boolean, width: string): Tail | null {
+  const tail = tailOf(rest, cut, width)
   if (tail === null) return null
   const others = section("Other arguments:", tail, cut)
   if (others === null) return null
@@ -127,8 +131,10 @@ function complete(command: Block, { others, said, how }: Tail, cut: boolean): bo
 /** The prompt as a copy in this form tells it, `text` being what stands under the head; null: in none. */
 export function commandCopy(text: string, cut: boolean): Shown | null {
   if (!text.startsWith(START)) return null
-  const command = commandIn(text.slice(START.length), cut)
-  const tail = command && tailParts(command.rest, cut)
+  const body = text.slice(START.length)
+  const command = commandIn(body, cut)
+  const fenced = command?.whole === true && /^`{3,}\n/.test(body)
+  const tail = command && tailParts(command.rest, cut, fenced ? widthNote(command.text) : "")
   if (command === null || tail === null || heldIn(command) === "") return null
   const pairs = othersOf(tail.others)
   if (pairs === null) return null

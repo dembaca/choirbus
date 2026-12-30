@@ -21,7 +21,7 @@ from collections import deque
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from choirbus import foreignmark, ids, login_notice, natsbus
+from choirbus import asks, ids, login_notice, natsbus
 
 from . import answers
 
@@ -116,8 +116,8 @@ def release_remarks(version: str) -> bool:
 
 def host_ask(ask: natsbus.OpenAsk) -> bool:
     """An ask the agent's server posted itself, which takes no remark (RT-6.11 step 14): for a held
-    foreign request (ADR-045), or a login approval."""
-    return ask.scope == foreignmark.MARK_SCOPE or ask.title == login_notice.ASK_TITLE
+    foreign request (ADR-045), for `/clear` (RT-6.68), or a login approval."""
+    return ask.scope in asks.SERVER_SCOPES or ask.title in (login_notice.ASK_TITLE, asks.RESET_TITLE)
 
 
 def check(fleet: Fleet, anchor: str | None, req: Request) -> tuple[str, str | None]:

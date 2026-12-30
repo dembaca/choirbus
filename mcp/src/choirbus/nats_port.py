@@ -146,7 +146,6 @@ from . import (
     comeback,
     files,
     foreign_answers,
-    foreignmark,
     handover,
     hostsettings,
     outage,
@@ -696,8 +695,8 @@ def parse_dm_id(value: str) -> int | None:
 
 def _host_ask(ask: natsbus.OpenAsk) -> bool:
     """An ask the server posted itself, which takes no remark (RT-6.11 step 14): for a held foreign
-    request (ADR-045), or a login approval."""
-    return ask.scope == foreignmark.MARK_SCOPE or ask.title == login_notice.ASK_TITLE
+    request (ADR-045), for `/clear` (RT-6.68), or a login approval."""
+    return ask.scope in asks.SERVER_SCOPES or ask.title == login_notice.ASK_TITLE
 
 
 def person_id(anchor: str) -> str:
@@ -1351,6 +1350,8 @@ class NatsPort:
         self.ask_source: Callable[[], list[natsbus.OpenAsk]] | None = None
         # RT-6.65 step 4: the server's, set once ask_source can read this session's asks; None: nothing to wait for
         self.asks_known: backlog.AsksKnown | None = None
+        # The asks the record at a clean bye keeps for the console (#1547, RT-6.43 step 5).
+        self.bye_ask_source: Callable[[], list[natsbus.OpenAsk]] | None = None
         # The unsigned answers this host dropped, for the hint record on
         # `<presence>.askhint.<home>.<name>` (#1265, RT-6.11 step 11); None: no record.
         self.hint_source: Callable[[], list[askhint.AskHint]] | None = None
@@ -1559,6 +1560,7 @@ class NatsPort:
                 bus.agent_has, bus.may_count = self._agent_has, self._may_count
                 bus.answered_asks, bus.yes_of = self._answered_asks, self._yes_of
                 bus.left_source = lambda: self.left  # RT-6.59 step 2: a leave stops this bus next (#1723)
+                bus.bye_ask_source = self.bye_ask_source  # #1547: the asks kept at a clean bye
                 bus.hint_source = self.hint_source
                 bus.waived_source = self.waived_source
                 bus.on_home_grant = self._on_home_grant  # RT-6.10 step 8
@@ -4666,8 +4668,8 @@ class NatsPort:
     def _holds_any(self, key: str, target: str) -> bool:
         """Whether the agent holds an answer to its ask `target` that counted or whose person may approve, no refusal
         and not taken back (`asks.held_by`), or a reply there is on its way to it (`_reply_waits`). Never to the
-        server's own ask for a held foreign request."""
-        if asks.is_foreign(key, target):
+        server's own ask."""
+        if asks.is_server(key, target):
             return False
         if self._reply_waits(key, target):
             return True
@@ -4686,11 +4688,11 @@ class NatsPort:
         return unknown or self._person_approves(anchor)
 
     def lapsed_asks(self) -> tuple[str, ...]:
-        """This session's open asks that lapsed (RT-6.11), for bus_info; never the server's own for a held foreign
-        request (RT-6.63 step 7)."""
+        """This session's open asks that lapsed (RT-6.11), for bus_info; never the server's own (RT-6.63
+        step 7, RT-6.68)."""
         key = identity.key_now(self)
         try:
-            return tuple(sorted(pid for pid in asks.lapsed_asks(key) if not asks.is_foreign(key, pid)))
+            return tuple(sorted(pid for pid in asks.lapsed_asks(key) if not asks.is_server(key, pid)))
         except UnicodeError:  # an asks file that cannot be read names none
             return ()
 

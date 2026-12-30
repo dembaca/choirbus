@@ -883,6 +883,14 @@ def crown_held(user_id: str, home: str | None = None) -> bool:
     return _unknown_kept(user_id)
 
 
+def crown_word(user_id: str) -> str:
+    """What a fresh context is told about the crown (RT-6.7, RT-6.60): "held", "unknown" (the
+    crown was last here and the NATS view cannot say now) or ""."""
+    if _nats_home and not _view_known(nats_state()):
+        return "unknown" if _at_this_home(user_id) and _coord(user_id).get("CROWN_UNTIL", 0) else ""
+    return "held" if crown_held(user_id) else ""
+
+
 def _view_known(state: NatsState) -> bool:
     return state.kind == "ok" and state.view is not None
 

@@ -48,6 +48,25 @@ describe("RT-6.43 the record's copy of a direct message", () => {
     expect(of(text)).toBeNull()
   })
 
+  const wide = labelled.find((c) => c.why.startsWith("in view: a command"))!.text
+  const note = /\n\nBlock above: [^\n]*/.exec(wide)![0]
+
+  it.each([
+    ["in view 1", wide.replace(note, "")], ["in view 2", wide.replace("longest 60", "longest 61")],
+    ["in view 3", wide.replace("1 line(s)", "2 line(s)")], ["in view 4", wide.replace(note, note + note)],
+    ["in view 5", plain.replace("\n\nAgent", note + "\n\nAgent")],
+    ["in view 6", wide.replace(";  echo", ";\t echo")], ["in view 7", wide.replace(";  echo", ";\u00a0 echo")],
+  ])("%s: the approval shows whether the whole command is in view", (_why, text) => {
+    expect(of(text)).toBeNull()
+  })
+
+  it("the approval shows whether the whole command is in view: a Bash call as JSON", () => {
+    const today = V.cases.find((c) => c.why.startsWith("a tab: the JSON form"))!.text
+    const line = /\nBlock above: [^\n]*$/.exec(today)![0]
+    expect(of(today.replace(line, ""))).toEqual(of(today))
+    expect([of(today + line), of(today.replace("longest ", "longest 9"))]).toEqual([null, null])
+  })
+
   it.each(V.not_inline)("%j is not read as inline code, as the host never writes it so", (command) => {
     expect(of(plain.replace("`rm -rf build && npm ci`", () => `\`${command}\``))).toBeNull()
   })
