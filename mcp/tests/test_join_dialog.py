@@ -694,3 +694,13 @@ async def test_a_linux_host_without_a_browser_of_its_own_gets_the_device_login(m
     if why:
         out = await _run(**env)
         assert isinstance(out, str) and why in out and "device login" in out
+
+
+async def test_the_dialog_names_a_console_whose_passkeys_this_computer_knows(running, monkeypatch):
+    """#1400, RT-6.34 step 13: the person reads it where they decide."""
+    async def read() -> str:
+        return "Note: another console."
+
+    monkeypatch.setattr(jointool.knownconsoles, "read", read)
+    first = await _run()
+    assert first.input_requests[jointool.KEY].params.message.startswith("Note: another console. Sign in to")

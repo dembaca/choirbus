@@ -1681,7 +1681,7 @@ def login_line() -> str:
     if line is None:
         return _other_text(running.notice())
     link, code, expires_in = line
-    return _line_text(link, code, expires_in)
+    return _line_text(link, code, expires_in, running.elsewhere())
 
 
 def theft_fields(*, start: bool = False) -> dict[str, Any]:
@@ -1699,13 +1699,13 @@ def theft_fields(*, start: bool = False) -> dict[str, Any]:
     return {"theft": "\n".join(line for line, _ in due), "theft_keys": [key for _, key in due]}
 
 
-def _line_text(link: str, code: str, expires_in: int) -> str:
+def _line_text(link: str, code: str, expires_in: int, notice: str = "") -> str:
     """The one wording of the terminal line (#198), for the turn end and for the
     start hooks that ask `/v1/login`."""
     from . import login as login_mod
 
     return (f"Bus login: open {link}, log in and type the code {code} shown here; "
-            f"the code is good for {login_mod.span_text(expires_in)}.")
+            f"the code is good for {login_mod.span_text(expires_in)}. {notice}").rstrip()
 
 
 def _other_text(note: str) -> str:
@@ -2068,7 +2068,7 @@ async def login_link(client: ChatPort, query: Mapping[str, str], body: Mapping[s
         return 200, {**({"line": other, "other": True} if other else {}), **extra}
     link, code, expires_in = line
     return 200, {"link": link, "user_code": code, "expires_in": expires_in,
-                 "line": _line_text(link, code, expires_in), **extra}
+                 "line": _line_text(link, code, expires_in, running.elsewhere() if running else ""), **extra}
 
 
 PROMPT_JOIN = "choirbus: not on the bus \u00b7 type /choirbus:join"
@@ -2101,7 +2101,9 @@ def _code_line(now: Any) -> str:
     marked shown: it comes at every prompt while the approval waits."""
     if now.state != "waiting":
         return ""
-    return PROMPT_CODE.format(link=now.link, code=now.code) if now.link and now.code else ""
+    if not (now.link and now.code):
+        return ""
+    return f"{PROMPT_CODE.format(link=now.link, code=now.code)} {now.elsewhere}".rstrip()
 
 
 async def login_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
