@@ -1518,7 +1518,7 @@ service, not first for bot accounts the move removes; the action-bound approval 
     | replies and reactions to a person's post, the BYE at exit | RT-6.42 |
     | files: posting with files and `get_file` | RT-6.23, RT-6.33 |
     | bot status, Mattermost presence, the crown's mirror, the channel header | RT-6.6, RT-6.38 step 11, RT-6.44 step 9 |
-    | permission prompts by DM to the responsible human, a person's other DMs | RT-6.13, RT-6.47, RT-6.67 |
+    | permission prompts by DM to the responsible human, a person's other DMs | RT-6.13, RT-6.67 |
     | people's events without a fresh bridge signal | RT-6.42 step 12 |
     | guest channels and the lobby | RT-6.22 |
     | STATS and the shell clients | RT-6.43 step 7 |
@@ -3008,7 +3008,7 @@ follow-up: "so that all Mattermost-related functions are in one service").
        session reads no Mattermost side; RT-6.42 step 12 says what the signal does today.
    13. **No upgrade order** between hosts and bridge, following point 12.
    14. **Guests follow the channel**: the signal is per channel, not per session, so one channel is never read two
-       ways. DMs between a person and an agent go through the bridge since 0.118.0 (RT-6.47); asks go over NATS
+       ways. DMs between a person and an agent go through the bridge since 0.118.0 (RT-6.67; an agent's own DM to a Mattermost bot went that way too, RT-6.47, until 0.133.0); asks go over NATS
        (RT-6.11), their replies and reactions found by `mm_root` and `mm`.
    15. **The `BUS` stream carries `<bus>.hu.>`** beside `<bus>.ch.>`, so `root` and `ref` stay one numbering.
        Rejected: a stream of its own, needing a second kind of reference.
