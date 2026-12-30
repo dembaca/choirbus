@@ -5799,7 +5799,7 @@ chat account already has on that host.
 
 ## ADR-026: Organisation patterns per home, and what a pattern may not change
 
-**Status:** Accepted 2026-12-23 by the owner (bus ask n1:ai-agent-bus-dev:36125); not built, except that hosts, bridge and console read a withdrawn crown claim from 0.133.0 (part 3, #1573) and that the owner's hosts hold no crown in `ad-hoc` from 0.134.0 (point 5's no crown and ask mode, `lease._adhoc_tick`, #807), with its open call and counted `ACK` (point 5, `opencall.py`, RT-6.62 steps 7 and 8) and the watch that wakes no model (point 5, `stall.watch_check`, RT-6.62 step 9). Designed from 2026-12-08, updated 2026-12-23 (#807). The first design of the goal *orchestration-modes*; ADR-030 (accepted 2026-12-15) gives `coordinator` one holder per home, built in 0.123.0 (RT-6.53). The update brings it to what `dev` does today and to the build plan of 2026-12-23 in #807: the record now follows the follow record's shape ([RT-6.62](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)), the pin scope `pattern` is dropped, an open call wakes one agent, as the owner decided (point 5), and the other open points of point 8 are settled as proposed there; the owner accepted it all. Its first part is planned for 0.134.0. The amendment of 2026-12-30 at the end (#1643, steering roles by the owner's wish, the reviewer and the crown) is proposed, not built.
+**Status:** Accepted 2026-12-23 by the owner (bus ask n1:ai-agent-bus-dev:36125); not built, except that hosts, bridge and console read a withdrawn crown claim from 0.133.0 (part 3, #1573) and that the owner's hosts hold no crown in `ad-hoc` from 0.134.0 (point 5's no crown and ask mode, `lease._adhoc_tick`, #807), with its open call and counted `ACK` (point 5, `opencall.py`, RT-6.62 steps 7 and 8) and the watch that wakes no model (point 5, `stall.watch_check`, RT-6.62 step 9). Designed from 2026-12-08, updated 2026-12-23 (#807). The first design of the goal *orchestration-modes*; ADR-030 (accepted 2026-12-15) gives `coordinator` one holder per home, built in 0.123.0 (RT-6.53). The update brings it to what `dev` does today and to the build plan of 2026-12-23 in #807: the record now follows the follow record's shape ([RT-6.62](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)), the pin scope `pattern` is dropped, an open call wakes one agent, as the owner decided (point 5), and the other open points of point 8 are settled as proposed there; the owner accepted it all. Its first part is planned for 0.134.0. The amendment of 2026-12-30 at the end (#1643, steering roles by the owner's wish, the reviewer and the crown) is proposed; of it only the crown holder's side is built so far (`roleholder.py`, RT-6.70).
 
 **Built as / notes:** it rests on the owner's five answers of 2026-12-08:
 - a pattern per home, never per task (bus ask n1:ai-agent-bus-dev:12312);
@@ -6373,14 +6373,18 @@ Point 2 holds: a pattern only routes and wakes. So does a role.
    role does not expire, only a wish and the `ending` state do. The record carries no time of its own;
    the server's message time (the JetStream message time, the same for every reader) decides, never a
    time inside a record, so a holder whose clock runs behind does not have its first record ignored.
-   The current holder's record counts when the server wrote it after the holder took the crown this
-   time (the server's time of the crown claim it took it with), so a holder's old record (up to 24 h in
-   `PRESENCE`) does not count again when the crown comes back to it. Without such a record, of the
+   The current holder's record counts when the server wrote it at or after the moment the holder took the
+   crown this time (the server's time of the crown claim it took it with: its claim's place in the claim
+   order, which every 23-hour renewal keeps, never the renewal message's time), so a holder's old record (up
+   to 24 h in `PRESENCE`) does not count again when the crown comes back to it. Without such a record, of the
    home's role records whose writer is an agent of the home's owner (its attestation's `owner.anchor`,
    in token form, is the `home_owner`), the one the server wrote last counts, of two in the same second
    the one whose agent name sorts first. A record that does not decode counts as if it were not there,
    the holder's too, and the rule goes on to the next; `roles.pick_record` is that one rule, shared by
-   the host and the console. Who held the crown at an
+   the host and the console. Known limit: that second rule can bring back an older state, for example A to
+   B to A where B is another person's agent and A has not written since its return, or a holder's record
+   that does not decode, so its predecessor's older record counts and a reviewer ended since returns until
+   the holder writes. Who held the crown at an
    earlier time is not known alike to every reader: `PRESENCE` keeps only the last message per subject,
    so an earlier tenure is gone after a withdrawal and a reader started later would decide otherwise; a
    role grants nothing (point 6), so the owner's own agents suffice. A crown change ends no role, since the

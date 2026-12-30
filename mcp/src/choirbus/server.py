@@ -179,13 +179,20 @@ async def _bus_client() -> BusClient | None:
         return None
 
 
+async def _watch(client: Any) -> float | None:
+    """The heartbeat's watch (stall.watch), then the steering roles' part of the tick (lease.role_tick, RT-6.70)."""
+    due = await stall.watch(client)
+    await lease.role_tick(client)
+    return due
+
+
 @asynccontextmanager
 async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
     global _loop
     _loop = asyncio.get_running_loop()  # for the BYE over NATS from a signal's exit work
     # The session's heartbeat: renews its status lease and the crown (RT-6.6),
     # reminds of open asks and, with the crown, looks for a stall (RT-6.19).
-    task = asyncio.create_task(lease.heartbeat(_bus_client, stall.watch))
+    task = asyncio.create_task(lease.heartbeat(_bus_client, _watch))
     # The bridge's signed release record, when CB_RECORDS_URL is set (RT-6.30).
     checking = asyncio.create_task(release.check_loop())
     # The Keycloak login, when CB_LOGIN_* is set; the session never waits

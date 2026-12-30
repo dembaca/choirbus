@@ -256,13 +256,20 @@ def _jumped(last: int, seq: int) -> bool:
 
 def _person_record(p: str, t: list[str]) -> tuple[str, str] | None:
     """("anchor", anchor) for `<presence>.anchor.<token>.v1` (ADR-032 point 4), ("account", id)
-    for `<presence>.account.mattermost.<id>.v1` (before 0.118.0), None for any other subject."""
+    for `<presence>.account.mattermost.<id>.v1` (before 0.118.0), ("wish", "<home>.<agent>.<role>.<anchor token>")
+    for the owner's wish (RT-6.70 step 3), None for any other subject."""
     if len(t) == 4 and t[0] == p and t[1] == "anchor" and t[3] == "v1" and owner_of_token(t[2]):
         return "anchor", owner_of_token(t[2])
     if len(t) == 5 and t[0] == p and t[1:3] == ["account", "mattermost"] and t[4] == "v1" \
             and BOT_RE.fullmatch(t[3]):
         return "account", t[3]
-    return None
+    return ("wish", ".".join(t[2:])) if _wish_subject(p, t) else None
+
+
+def _wish_subject(p: str, t: list[str]) -> bool:
+    """RT-6.70 step 3: the owner's wish, `<presence>.wish.<home>.<agent>.<role>.<anchor token>`."""
+    return (len(t) == 6 and t[0] == p and t[1] == "wish" and bool(CHANNEL_RE.fullmatch(t[2]))
+            and bool(AGENT_RE.fullmatch(t[3])) and t[4] in ("crown", "reviewer") and bool(owner_of_token(t[5])))
 
 _PUBLISH_DENIED_RE = re.compile(r'permissions violation for publish to "([^"]*)"', re.IGNORECASE)
 _SUBSCRIBE_DENIED_RE = re.compile(r'permissions violation for subscription to "([^"]*)"', re.IGNORECASE)
@@ -3559,6 +3566,9 @@ class NatsBus:
         from . import pattern  # ADR-026 point 3: the session's own attestation, by which a pattern record counts
 
         pattern.bind(self._pattern_attestation)
+        from . import roleholder  # RT-6.70: the wishes and role records of the home, and the holder's writes
+
+        roleholder.bind(self)
         # Plan B piece 9: the status the bridge shows for this agent, stated in every presence
         # (`shown`); None or a failing source states none, and the bridge shows nothing of it.
         self.shown_source: Callable[[], Mapping[str, Any] | None] | None = None
@@ -6305,8 +6315,48 @@ class NatsBus:
         kind, key = person
         if kind == "anchor":
             self._on_anchor_msg(key, msg, ack)
+        elif kind == "wish":
+            self._on_wish_msg(key, msg, ack)
         else:
             self._on_account_msg(key, msg, ack)
+
+    def _on_wish_msg(self, key: str, msg: Any, ack: Any) -> None:
+        """RT-6.70 step 3: the owner's wish for an agent of this session's home goes to the holder's reader
+        (roleholder.offer_wish), with its message's server time; another home's is not this host's."""
+        from . import roleholder
+
+        home, agent, role, token = key.split(".")
+        if home == self._s.home:
+            roleholder.offer_wish(agent, role, owner_of_token(token), msg.data, ack.time, ack.stream_seq)
+
+    def _on_role_record(self, channel: str, agent: str, data: bytes, ack: Any) -> None:
+        """RT-6.70 step 5: an agent's role record `<presence>.role.<home>.<agent>` of this session's home
+        (roleholder.offer_record); which one counts is decided where it is read (roles.pick_record)."""
+        from . import roleholder
+
+        if channel == self._s.home:
+            roleholder.offer_record(agent, data, ack.time, ack.stream_seq)
+
+    def role_ground(self) -> tuple[str, str] | None:
+        """(home, home_owner) as this session's own login record states them (RT-6.70 step 3: a wish counts only
+        from the home's owner for the owner's own agents), None in doubt (_pattern_attestation)."""
+        att = self._pattern_attestation()
+        if att is None or att.home != self._s.home or not att.home_owner:
+            return None
+        return self._s.home, att.home_owner
+
+    def claim_place(self, agent: str) -> float | None:
+        """The server's time of the claim the agent holds its place in the home's claim order with (RT-6.70 step 5:
+        the takeover time `roles.pick_record` compares with): the plain claim it took that place with, carried
+        through every renewal (renewal_place keeps it, while PRESENCE keeps only the renewal's message); None
+        without a live claim."""
+        got = self.claim_info(self._s.home).get(agent)
+        return got[1] if got is not None and got[1] > 0 else None
+
+    async def publish_role(self, body: bytes) -> None:
+        """The crown holder's role record on `<presence>.role.<home>.<own name>` (RT-6.70 step 5); raises
+        PublishRefused where the login service grants no such right (an older one)."""
+        await self._publish(f"{self._s.presence}.role.{self._sendable(self._s.home)}.{self.name}", body)
 
     async def _on_keys_msg(self, msg: Any) -> None:
         """RT-6.55: the owner's key list record `<presence>_keys.<anchor token>.v1`, written by the login
@@ -7398,4 +7448,5 @@ class NatsBus:
 # The per-channel records of an agent, `<presence>.<kind>.<channel>.<agent>`, by kind: the crown
 # claim (RT-6.38), the membership claim and, since #1295, the ask state record (RT-6.52 step 8).
 _CHANNEL_RECORDS: dict[str, Callable[[NatsBus, str, str, bytes, Any], None]] = {
-    "crown": NatsBus._on_claim, "member": NatsBus._on_member, "askstate": NatsBus._on_ask_state}
+    "crown": NatsBus._on_claim, "member": NatsBus._on_member, "askstate": NatsBus._on_ask_state,
+    "role": NatsBus._on_role_record}  # RT-6.70 step 5: the crown holder's role record

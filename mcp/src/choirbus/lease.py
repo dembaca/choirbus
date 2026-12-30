@@ -3435,3 +3435,43 @@ async def _pause(sec: float) -> None:
             await asyncio.wait_for(moved.wait(), min(left, _yield_left(_beat_uid) + 0.05, _wait_left() + 0.05))
         except TimeoutError:
             pass
+
+
+# --- steering roles at the crown's tick (RT-6.70, #1643) ----------------------------------------------------
+
+async def _wish_step_aside(client: ChatPort, source: NatsSource, uid: str, name: str, view: CrownView) -> bool:
+    """RT-6.70 step 10: this agent's claim moves behind for the owner's crown wish, its mirror ended first
+    (#1806); True once the claim is out, False when it raised (the next tick tries again)."""
+    now = int(time.time())
+    if view.held or _coord(uid).get("CROWN_UNTIL", 0) > now:
+        _mirror_off(uid, now)
+        await _render(client)
+    try:
+        await _claim_again(source, name, left=True)
+    except Exception as err:  # noqa: BLE001 — the bus gone or a timeout: tried again at the next tick
+        log.warning("crown: the step aside for a crown wish failed (%s); tried again at the next tick (RT-6.70)",
+                    type(err).__name__)
+        return False
+    return True
+
+
+async def role_tick(client: ChatPort) -> None:
+    """After the crown's tick (lease.heartbeat's watch, server.py): the owner's crown wish and the holder's role
+    record (roleholder.tick, RT-6.70). Nothing while the crown cannot be read; never raises."""
+    from . import roleholder
+
+    try:
+        state, source = nats_state(), _nats_source
+        if state.kind != "ok" or state.view is None or source is None or not is_nats_home(client.work_channel_name):
+            return
+        view, uid, name = state.view, await _user_id(client), client.work_channel_name.lower()
+
+        async def step_aside(_wished: str) -> bool:
+            async with _lock():
+                return await _wish_step_aside(client, source, uid, name, view)
+
+        await roleholder.tick(view, await _crownless(), step_aside, asleep_names())
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — the next tick tries again
+        log.info("roles: the tick's part skipped (%s)", type(exc).__name__)

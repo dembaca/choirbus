@@ -398,7 +398,10 @@ PROVEN = {
         # key; no reader of a bridge record changed: the tags pass again
         # #1643: the walk reaches pattern.reviewers_state (a sure "none", else not known); no reader of a bridge
         # record changed: the tags pass again
-        "0cd940c003c9b50b5ec31862fd5843689ea6dc21c3bc5a4889891288773a5ed8",
+        # RT-6.70 (#1643, the holder): natsbus routes the owner's wish and the role record to roleholder
+        # (`_person_record`, `_CHANNEL_RECORDS`), and reviewers_state is not known on another owner's host; the
+        # walk reaches both, no reader of a bridge record changed: the tags pass again
+        "0ccfd021f32fc3757904f53dc88371b48ae48dab4b5589f54c9d31c761cfdad4",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
