@@ -1,7 +1,7 @@
 // The fullscreen graph's layout (#1878): one area per home with its agents inside in two columns, the homes in a
 // grid, their people between them. No dagre: the places follow from who is in which home and from the screen's
 // size alone, so a status that changes moves nothing.
-import type { Edge, Node } from "@xyflow/react"
+import { Position, type Edge, type Node } from "@xyflow/react"
 import { NODE_SIZE, type FlowData } from "./model"
 
 export type Screen = { width: number; height: number }
@@ -135,6 +135,13 @@ const staged = (n: Node, size: { width: number; height: number }, x: number, y: 
 
 type Side = "l" | "r" | "t" | "b"
 
+/** Where the owners' lines end on an area. Stated here: React Flow would keep the ends it
+ * read at the area's earlier size, since restage sets `measured` to the new one. */
+const zoneEnds = (width: number, height: number): NonNullable<Node["handles"]> => [
+  { id: "t", type: "target", position: Position.Top, x: width / 2 - 0.5, y: 0, width: 1, height: 1 },
+  { id: "b", type: "target", position: Position.Bottom, x: width / 2 - 0.5, y: height - 1, width: 1, height: 1 },
+]
+
 /** One home's area, its hub and agents, and the side of each agent its line enters by. */
 function homeNodes(spot: Spot): { nodes: Node[]; sides: Map<string, Side> } {
   const { home, width } = spot
@@ -146,6 +153,7 @@ function homeNodes(spot: Spot): { nodes: Node[]; sides: Map<string, Side> } {
   const nodes: Node[] = [{
     id, type: "zone", position: { x: spot.x, y: spot.y }, width, height: spot.height, data: {},
     draggable: false, focusable: false, selectable: false, connectable: false, style: { pointerEvents: "none" },
+    handles: zoneEnds(width, spot.height),
   }]
   const sides = new Map<string, Side>()
   if (home.hub) nodes.push(staged(home.hub, HUB, (width - HUB.width) / 2, PAD.top, id))

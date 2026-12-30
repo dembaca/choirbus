@@ -212,3 +212,19 @@ describe("a new window size (#1878)", () => {
   })
 })
 
+describe("an area that changes its size (#1878)", () => {
+  // React Flow reads the DOM's handles only when `measured` differs from it, which restage
+  // rules out: the area states its own, where its owners' lines end
+  it("states the ends of the lines at its own edges, at every size", () => {
+    const ends = (count: number) => {
+      const zone = stage(home("meadow", "ada", count), WIDE).nodes.find((n) => n.type === "zone")!
+      const [top, bottom] = ["t", "b"].map((id) => zone.handles!.find((h) => h.id === id)!)
+      // as React Flow places them: the middle of the box's top or bottom side
+      expect({ x: top!.x + top!.width! / 2, y: top!.y }).toEqual({ x: zone.width! / 2, y: 0 })
+      expect({ x: bottom!.x + bottom!.width! / 2, y: bottom!.y + bottom!.height! }).toEqual({ x: zone.width! / 2, y: zone.height })
+      return zone.height!
+    }
+    expect(ends(9)).not.toBe(ends(2))  // the case: the area grew
+  })
+})
+
