@@ -288,6 +288,14 @@ async def test_a_thread_page_answers_the_next_cursor_and_the_404(secure) -> None
     assert len(authd.calls) == 3
 
 
+async def test_a_cursor_of_another_scripts_digits_is_refused(secure) -> None:
+    """The cursor is ASCII digits alone: isdecimal takes other scripts' digits too, and
+    one of those is not a page's cursor."""
+    cookie, _authd = await a_reader(secure, StubReader())
+    status, _h, body = await get(secure, "/v1/threads/n1%3Adev%3A3?next=%D9%A3", cookie=cookie)
+    assert status == 400 and json.loads(body) == {"error": "the cursor is not a page's"}
+
+
 async def test_nothing_pending_answers_at_once(secure) -> None:
     """The login service names nothing to deliver (its answer's `pending` is 0): the read
     is over before it ran — no wait on a consumer that holds nothing. A thread from its

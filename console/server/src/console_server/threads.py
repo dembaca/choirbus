@@ -368,7 +368,9 @@ class Reads:
             return homes.Answer(200, {"posts": [], "next": None})
         home, root = parsed
         start: int = 0
-        if cursor is not None and (not cursor.isdecimal() or int(cursor) < 1):
+        # isdecimal alone takes digits of other scripts; the cursor is ASCII digits only
+        if cursor is not None and (not cursor.isascii() or not cursor.isdecimal()
+                                   or int(cursor) < 1):
             return homes.Answer(400, {"error": "the cursor is not a page's"})
         if cursor is not None:
             start = int(cursor)
@@ -389,6 +391,8 @@ class Reads:
         """An agent's ten latest posts in its home: one read, the service's own search,
         to the stream's end — a read that ran out of time answers 503, never ten older
         posts that look like the latest."""
+        if not homes.HOME_RE.fullmatch(home):
+            return homes.Answer(400, {"error": "the home is not a name"})
         if not natsbus.AGENT_RE.fullmatch(agent):
             return homes.Answer(400, {"error": "the agent is not a name"})
         collect = LatestCollect(self.settings.bus_subject, home, agent)
