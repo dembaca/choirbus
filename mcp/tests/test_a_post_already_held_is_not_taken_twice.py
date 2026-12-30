@@ -2,6 +2,8 @@
 `hold` of the same post answers True too — its ask may go out — and the store keeps one entry, not two. Reached
 through `hold` alone, so a refactoring of the store's write keeps it as the witness that the answer did not change."""
 
+# ruff: noqa: F811 - the fixtures are imported by name
+
 from __future__ import annotations
 
 import time
