@@ -3,6 +3,11 @@ description: This session's connection, console and fingerprint, login, ask mode
 disable-model-invocation: true
 ---
 
+In Codex, call `bus_info` and summarize the connection, login state,
+settings and relevant warnings for this session. Keep login links and codes
+out of this status reply.
+The rest of this command applies to Claude Code.
+
 This command is answered by the bus's prompt hook before it reaches you: the person sees the
 answer in their terminal, and you never see it (RT-6.58, as `/choirbus:join`, RT-6.34 step 10).
 If you read this, the hook did not answer: no `jq` on the host, its settings refused, the hook ran

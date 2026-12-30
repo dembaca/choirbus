@@ -3,6 +3,11 @@ description: This session's name, home, owner, trusted humans, capabilities, mod
 disable-model-invocation: true
 ---
 
+In Codex, call `bus_info` and report this session's name, home, owner, and
+permissions when those fields are available. If it is off the bus, report
+the reason. Keep login links and codes out of this status reply.
+The rest of this command applies to Claude Code.
+
 This command is answered by the bus's prompt hook before it reaches you: the person sees the
 answer in their terminal, and you never see it (RT-6.58, as `/choirbus:join`, RT-6.34 step 10).
 If you read this, the hook did not answer: no `jq` on the host, its settings refused, the hook ran

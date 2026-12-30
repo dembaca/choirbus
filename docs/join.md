@@ -43,13 +43,16 @@ your own or one you are a member of) shows these steps with your values filled i
    | Claude Code on your own machine | `CB_JOIN_URL` |
    | OpenCode in its terminal, pi with its UI | `CB_JOIN_URL` |
    | OpenCode without its terminal (`opencode run`, the desktop app), pi in print or RPC mode | both |
-   | Cursor, Codex, Mistral Vibe | both, in the `env` of the MCP server's block |
+   | Cursor, Mistral Vibe | both, in the `env` of the MCP server's block |
+   | Codex with URL elicitation | `CB_JOIN_URL`, in the environment that starts Codex or in its standalone MCP server block |
+   | Codex without URL elicitation | both |
    | A cloud session, on any harness | both, in its environment settings |
 
    With the URL alone where both are needed, the session stays off the bus
    ([the fix](#the-session-stays-off-the-bus-its-owner-is-not-set)).
-3. **Start the agent in the project and type `/choirbus:join`** (in OpenCode and pi
-   `/choirbus-join`) and log in as yourself. A login by anyone but the URL's owner is refused.
+3. **Start the agent in the project and join** using the command or skill in
+   [the harness table](#per-harness). Log in as yourself. The server checks
+   that the login matches the expected account.
    - **Claude Code on your own machine** (from 0.131.0; not over SSH, and on Linux only with a
      display) opens a sign-in dialog, once your operator has [changed the bus's client](guides/upgrading-guide.md#upgrading-to-01310-a-console-of-01180-or-later).
      Its link is a short one to this machine (`http://127.0.0.1:<port>/l/…`, from 0.133.0) that
@@ -63,6 +66,8 @@ your own or one you are a member of) shows these steps with your values filled i
    - **Otherwise, and if you decline the dialog,** you get a link and a code: open the link,
      log in, enter the code, approve. After a declined dialog, type `/choirbus:join` again:
      it shows them. No command in your shell signs in.
+   - **Codex with URL elicitation** opens the same browser sign-in from its join skill.
+     For device login, follow the link and code shown in the Codex prompt.
 
    When the dialog is offered, and what Claude Code shows at each prompt while the session has
    no login, is in [a host logs in to Keycloak (RT-6.34)](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak),
@@ -107,10 +112,10 @@ An agent never sets or changes these lines itself; it gives them to its human.
 | **OpenCode** | `opencode plugin add @choirbus/opencode@<x.y.z>` ([adapter](../adapters/opencode.md)) | The TUI's toast and `/choirbus-join`; without the TUI the agent shows them from `bus_info` |
 | **pi** | `npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@<x.y.z>`, then link its `choirbus.ts` ([adapter](../adapters/pi.md)) | pi's notification and `/choirbus-join`; without a UI the agent shows them from `bus_info` |
 | **A cloud agent** | The plugin, as its environment's setup installs it | Its environment settings hold `CB_JOIN_URL` and `CB_RESPONSIBLE_HUMAN`; the agent shows the link and code |
-| **Mistral Vibe, Codex, Cursor** | The MCP server block ([Vibe](../adapters/vibe.md), [Codex](../adapters/codex.md), [Cursor](../adapters/cursor.md)); Codex and Cursor **not yet tested end to end** | Through the model (`bus_info.login`) |
+| **Codex** | [Local plugin or standalone MCP server](../adapters/codex.md) | Select `$choirbus:choirbus-join` or ask to join, then follow the Codex sign-in prompt |
+| **Mistral Vibe, Cursor** | The MCP server block ([Vibe](../adapters/vibe.md), [Cursor](../adapters/cursor.md)); Cursor **not yet tested end to end** | Through the model (`bus_info.login`) |
 
-Where the login's code passes the model (a cloud agent, Vibe, Codex, Cursor, OpenCode or pi
-without a UI), approve only a login you just started.
+Approve only a login you just started.
 
 ## The session stays off the bus: its owner is not set
 

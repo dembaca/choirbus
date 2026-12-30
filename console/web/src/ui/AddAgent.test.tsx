@@ -75,13 +75,13 @@ describe("the drawer", () => {
     expect(d).toContain('role="dialog"')
     expect(d).toContain('aria-label="Add an agent"')
     expect(d).toContain("Choose the home and your harness, then follow the steps.")
-    for (const t of ["Claude Code", "OpenCode", ">pi<", "Cursor, Codex, Vibe", "Cloud agent"]) expect(d).toContain(t)
+    for (const t of ["Claude Code", "OpenCode", ">pi<", ">Codex<", "Cursor, Vibe", "Cloud agent"]) expect(d).toContain(t)
     expect(d).toContain('role="tab" aria-selected="true"')
     expect(d).toContain('aria-label="Close"')
     expect(d).toContain("More on joining →")
   })
   it("names no host command and no variants (ADR-038 point 3)", () => {
-    const tabs = (["claude", "opencode", "pi", "mcp", "cloud"] as const).map((t) => html(<TabBody tab={t} me={me()} entry={JOIN} />))
+    const tabs = (["claude", "opencode", "pi", "codex", "mcp", "cloud"] as const).map((t) => html(<TabBody tab={t} me={me()} entry={JOIN} />))
     for (const d of [drawer(), ...tabs]) {
       for (const gone of ["choirbus join", "choirbus-trust", "--fingerprint", "uvx", "<details", "Quick try"]) {
         expect(d).not.toContain(gone)
@@ -147,24 +147,32 @@ describe("the tabs", () => {
     expect(p).toContain(`Both lines are needed without pi&#x27;s UI (print or RPC mode, a cloud session): add ${LINE}.`)
     for (const d of [o, p]) expect(d).toContain("with the URL alone the session stays off the bus")
   })
-  it("Cursor, Codex and Vibe, and a cloud agent: both values and why", () => {
+  it("Codex: the URL alone with URL elicitation and a sign-in prompt", () => {
+    const c = body("codex")
+    expect(steps(c)).toBe(3)
+    expect(c).toContain("/adapters/codex.md")
+    expect(c).toContain(BLOCK)
+    expect(c).toContain(`Both lines are needed with a Codex client that lacks URL elicitation: add ${LINE}.`)
+    expect(c).toContain("Follow the sign-in prompt in Codex.")
+  })
+  it("Cursor, Vibe and a cloud agent: both values and why", () => {
     for (const d of [body("mcp"), body("cloud")]) {
       expect(d).toContain("<code>CB_JOIN_URL=https://c.example/join?owner=ann\nCB_RESPONSIBLE_HUMAN=ann</code>")
       expect(d).toContain("Set both: here the login&#x27;s link and code reach you through the model")
       expect(d).toContain("without CB_RESPONSIBLE_HUMAN the session stays off the bus")
     }
   })
-  it("Cursor, Codex and Vibe: their pages, the block's env, and no slash command", () => {
+  it("Cursor and Vibe: their pages, the block's env, and no slash command", () => {
     const m = body("mcp")
     expect(steps(m)).toBe(3)
-    for (const page of ["cursor", "codex", "vibe"]) expect(m).toContain(`/adapters/${page}.md"`)
+    for (const page of ["cursor", "vibe"]) expect(m).toContain(`/adapters/${page}.md"`)
     expect(m).toContain("never in a file of the project")
     expect(m).not.toContain("type /choirbus")
     expect(m).not.toContain("export ")
   })
   it("keeps the owner's line where the URL names no owner", () => {
     const e = { url: "https://c/join/a", record: null, commands: [] }
-    for (const tab of ["claude", "opencode", "pi"] as const) expect(joinBlock(tab, e, "b")).toContain("export CB_RESPONSIBLE_HUMAN='b'")
+    for (const tab of ["claude", "opencode", "pi", "codex"] as const) expect(joinBlock(tab, e, "b")).toContain("export CB_RESPONSIBLE_HUMAN='b'")
   })
   it("Cloud agent: the two settings without export, then /choirbus:join", () => {
     const c = body("cloud")

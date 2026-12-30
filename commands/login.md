@@ -4,6 +4,14 @@ argument-hint: "[again]"
 disable-model-invocation: true
 ---
 
+In Codex, follow the `choirbus-join` skill. If it is unavailable in a migrated
+installation, call the Choirbus `bus_info` tool. Report whether this session is on
+the bus. If `login.dialog` is true, call `join` to open the Codex sign-in prompt.
+For an older client, show the device link and code only in your reply to the user.
+For a missing or failed MCP server, point to the
+[Codex adapter](https://github.com/dembaca/choirbus/blob/main/adapters/codex.md).
+The rest of this command applies to Claude Code.
+
 `/choirbus:login` is the old name of `/choirbus:join`, kept for one release. Both are answered
 by the bus's prompt hook before they reach you: the person sees the join and the login in
 their terminal, and you never see them (ADR-028, RT-6.34 step 10). If you read this, the hook

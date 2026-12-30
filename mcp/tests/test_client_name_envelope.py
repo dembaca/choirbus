@@ -23,7 +23,7 @@ def fresh(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(server, "_client_kind", "")
     monkeypatch.setattr(server, "_handshake_done", False)
     monkeypatch.setattr(server, "_hook_api", None)
-    monkeypatch.setattr(server, "_join_client", joined.append)
+    monkeypatch.setattr(server, "_join_client", lambda name, *_: joined.append(name))
     monkeypatch.setattr(stats, "_client_name", "")
     return joined
 

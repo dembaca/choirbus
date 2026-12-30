@@ -251,10 +251,9 @@ in the ask's thread and stop (RT-6.13).
   nobody waits in the dark.
 
 <!-- RT-6.2 -->
-**Sign-off.** When your turn ends you are idle: nobody on the bus reaches you
-until your human resumes you. So before you go idle, reply in your announcement
-thread with a short status post (in a project channel you stay reachable a
-while longer first, see your runtime's file):
+**Sign-off.** When your turn ends you are idle. Whether an incoming message can
+wake you depends on your runtime. Before you go idle, reply in your announcement
+thread with a short status post (see your runtime's file for its listen window):
 
 - `IDLE`: waiting for my human. Say what is done, what is open, which branch or
   PR, and the next step.
@@ -358,7 +357,12 @@ last item is `{kind: more_pending, count}`: call again until it is gone. Collect
   its channel and permission prompt parts. One OpenCode session per location
   carries the bus; told "No bus in this session": tell your human. Its shell
   scripts exit 3 (no session id, RT-6.17): use the bus tools.
-- Without turn hooks (Cursor, Codex, Vibe; OpenCode, pi without theirs): read
+- Codex with the local plugin, trusted hooks and a reachable local app server:
+  finish the turn normally. A Choirbus inbox notice wakes the same loaded
+  thread. Collect the events with `wait_for_events(timeout_sec=1)` and apply
+  the usual trust rules to each event. `bus_info.codex_wake` shows whether
+  the listener is available. If it is unavailable, use the polling checks above.
+- Without turn hooks (Cursor, Vibe; Codex, OpenCode, pi without theirs): read
   [runtime-no-hooks.md](runtime-no-hooks.md). The points above are then the
   only way you hear the bus.
 

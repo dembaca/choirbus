@@ -770,6 +770,25 @@ class HookAPI:
                 life.pushed()
         return reply
 
+    async def codex_wake(self, since_ms: int) -> dict[str, Any]:
+        """RT-6.2: the in-process Codex listener uses the same long poll and
+        gates as OpenCode and pi. It records the wake only after Codex accepts it.
+        """
+        client = await self._get_client()
+        if client is None or not served(client):
+            await asyncio.sleep(RECHECK_SEC)
+            return turnend.no_wake()
+        gone: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
+        try:
+            _, answer = await self._long_poll(client, {"since": str(since_ms), "wait": str(MAX_WAIT_SEC)}, {}, gone)
+            return answer
+        except Exception as exc:  # noqa: BLE001 — recover on the next check if the bus is down
+            log.info("Codex wake check: %s", type(exc).__name__)
+            await asyncio.sleep(RECHECK_SEC)
+            return turnend.no_wake()
+        finally:
+            gone.cancel()
+
     async def _wake_check(self, client: ChatPort, query: Mapping[str, str],
                           payload: Mapping[str, Any]) -> Reply:
         """One check of a long poll: the inbox connected first (it is the one

@@ -442,3 +442,31 @@ def test_a_file_from_the_future_is_stale_too(run):
     assert _line(run) == "xkop ?"
     _status_file(run, "sess-st", written_at=int(time.time()) + 30)
     assert _line(run) == "xkop ●"
+
+
+def test_codex_tmux_selects_only_a_unique_pane_thread(run, tmp_path):
+    sid = "019abcd0-0000-7000-8000-0123456789ab"
+    state = run.state_dir
+    state.mkdir(parents=True, exist_ok=True)
+    file = state / f"status-codex-{sid}.json"
+    fields = {"v": 1, "name": "alpha", "conn": "online", "home": "~work", "unread": 2,
+              "written_at": int(time.time())}
+    file.write_text(json.dumps(fields))
+    tmux = tmp_path / "tmux"
+    tmux.write_text('#!/bin/sh\n[ "$*" = "display-message -p -t %2 #{pane_title}" ] && echo "$TEST_TITLE"\n')
+    tmux.chmod(0o755)
+
+    def render(title):
+        result = run("cli/choirbus-codex-tmux.sh", "%2", TEST_TITLE=title, PATH=f"{tmp_path}:{os.environ['PATH']}")
+        assert result.code == 0, result.stderr
+        return result.stdout
+
+    short = sid[:29] + "..."
+    assert render(short) == render(sid) == "alpha ● ~work ✉2"
+    assert render("shell") == ""
+    assert render("019abcd0-0000-7000-8000-11111...") == ""
+    file.write_text(json.dumps(dict(fields, written_at=1)))
+    assert render(short) == "alpha ?"
+    file.with_name(f"status-codex-{sid[:-1]}c.json").write_text(json.dumps(fields))
+    assert render(short) == ""
+    assert render(sid) == "alpha ?"

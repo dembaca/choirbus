@@ -13,7 +13,7 @@ import httpx
 import pytest
 from fakes import BOT, WORK, HookClient
 
-from choirbus import attach, compose, hookapi, identity, secret_scan, server
+from choirbus import attach, compose, hookapi, identity, outbox, secret_scan, server, session_file, stats
 from choirbus.model import Channel, NotFound, Refused
 
 GUEST, DM, GROUP, OTHER, PEER, ROOT = "g" * 26, "d" * 26, "x" * 26, "o" * 26, "p" * 26, "r" * 26
@@ -81,6 +81,19 @@ async def api():
 
 
 # --- what may go out (RT-6.33 step 3) ---------------------------------------------
+
+def test_codex_bundle_cannot_hold_an_outbox(tmp_path, monkeypatch):
+    bundle = tmp_path / "plugin"
+    manifest = bundle / ".codex-plugin" / "plugin.json"
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text('{"name":"choirbus"}')
+    monkeypatch.setattr(outbox, "__file__", str(bundle / "mcp/src/choirbus/outbox.py"))
+    monkeypatch.setattr(session_file, "workspace", lambda: (str(bundle), "cwd"))
+    monkeypatch.setattr(stats, "_client_name", "codex-mcp-client")
+
+    with pytest.raises(outbox.NotAllowed, match="set CB_WORKSPACE outside it"):
+        outbox._make("session")
+    assert not (bundle / outbox.DIR_NAME).exists()
 
 @pytest.mark.parametrize("name,data,kind", [
     ("chart.png", PNG, "png"), ("photo.JPG", JPEG, "jpeg"), ("a.jpeg", JPEG, "jpeg"), ("x.gif", GIF, "gif"),

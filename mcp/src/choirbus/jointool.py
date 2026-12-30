@@ -40,8 +40,12 @@ log = logging.getLogger(__name__)
 
 PROTOCOL = "2026-07-28"  # the first revision that elicits through InputRequiredResult
 URL_MODE = "2025-11-25"  # the first revision with URL mode, there as the server's own request (#1302)
+CODEX_URL_MODE = "2025-06-18"  # Codex advertises URL mode on this revision and handles elicitation/create
 _PLATFORM = sys.platform  # the host's, read once; the tests set it
 KEY = "signin"
+DEVICE_KEY = "device"
+DEVICE_CLOSED = "The person closed the device sign-in prompt."
+DEVICE_WAITING = "Finish signing in in your browser, then check whether Choirbus joined."
 
 NO_LOGIN = "not signed in: no NATS login runs in this session; /choirbus:join shows why"
 ALREADY = "already signed in as {user}; nothing to do"
@@ -77,6 +81,7 @@ class Round:
     # Before PROTOCOL: sends the dialog as the server's own request and returns the person's answer
     # (message, url, elicitation id); None where the connection can send none.
     elicit: Callable[[str, str, str], Awaitable[Any]] | None = None
+    codex: bool = False
 
 
 # Round 1's open sign-ins by their request state: each a task that waits for the redirect and
@@ -192,18 +197,29 @@ def _before(protocol: str | None, revision: str) -> bool:
     return protocol < revision
 
 
+def _url_capability(caps: Any) -> bool:
+    if isinstance(caps, Mapping):
+        modes = caps.get("elicitation")
+        return isinstance(modes, Mapping) and isinstance(modes.get("url"), Mapping)
+    return getattr(getattr(caps, "elicitation", None), "url", None) is not None
+
+
+def codex_url_dialog(protocol: str | None, caps: Any) -> bool:
+    """Codex must advertise URL elicitation in the handshake or the request envelope."""
+    return protocol in (CODEX_URL_MODE, URL_MODE, PROTOCOL) and _url_capability(caps)
+
+
 def _dialog_refusal(call: Round, environ: Mapping[str, str]) -> str:
     """Why this session gets no dialog, '' when it does."""
     if environ.get("CLAUDE_CODE_REMOTE", "").strip().lower() == "true":
         return "a remote session: a browser elsewhere never reaches its loopback"
     if why := _no_browser_here(environ):
         return why
-    if _before(call.protocol, URL_MODE):
+    if _before(call.protocol, URL_MODE) and not call.codex:
         return f"the client speaks MCP {call.protocol or 'unknown'}, the dialog needs {URL_MODE} or later"
     if _before(call.protocol, PROTOCOL) and call.elicit is None:
         return "this connection cannot send the dialog"
-    elicitation = getattr(call.caps, "elicitation", None)
-    if elicitation is None or getattr(elicitation, "url", None) is None:
+    if not _url_capability(call.caps):
         return "the client offers no dialog in URL mode"
     return ""
 
@@ -229,10 +245,11 @@ def _action(answer: Any) -> str:
     return str(value or "")
 
 
-async def run(call: Round, environ: Mapping[str, str] | None = None) -> str | InputRequiredResult:
+async def run(call: Round, environ: Mapping[str, str] | None = None, *,
+              device: bool = False) -> str | InputRequiredResult:
     """One round of the tool (see the module's text). Round 2 reads its sign-in's outcome before
     anything else: once signed in, the token is there, and the outcome is still JOINED."""
-    if call.responses and call.request_state:
+    if call.responses and call.request_state and call.request_state != DEVICE_KEY:
         held = _flows.get(call.request_state)
         return GONE if held is None else await _finish(*held, call.responses.get(KEY), call.request_state)
     running = login.current()
@@ -241,7 +258,14 @@ async def run(call: Round, environ: Mapping[str, str] | None = None) -> str | In
     now = running.state()
     if now.state == "token":
         return ALREADY.format(user=now.user)
-    if why := _dialog_refusal(call, os.environ if environ is None else environ):
+    if call.codex and call.responses and call.request_state == DEVICE_KEY:
+        return _device_outcome(call.responses.get(DEVICE_KEY))
+    env = os.environ if environ is None else environ
+    if device or (call.codex and _no_browser_here(env)):
+        if not call.codex:
+            return "This session cannot show a device login in the Codex interface."
+        return await _device_dialog(call, running)
+    if why := _dialog_refusal(call, env):
         return NO_DIALOG.format(why=why)
     if (waiting := _waiting()) is not None:  # one dialog at a time: the same one again
         key, flow, task = waiting
@@ -250,13 +274,47 @@ async def run(call: Round, environ: Mapping[str, str] | None = None) -> str | In
     return await _open(call, running)
 
 
+def _device_outcome(answer: Any) -> str:
+    return DEVICE_WAITING if _action(answer) == "accept" else DEVICE_CLOSED
+
+
+async def _device_dialog(call: Round, running: login.Login) -> str | InputRequiredResult:
+    """Show the checked device link and code only in the Codex prompt."""
+    if why := await running.ask_if_capped():
+        return why
+    now = running.state()
+    if now.state == "token":
+        return ALREADY.format(user=now.user)
+    if not (now.link and now.code):
+        return login.describe(now)["reason"]
+    message = (f"Sign in to Choirbus as {owners.responsible_human()} and enter {now.code}. "
+               f"Approve only a login you just started. The code is valid for {login.span_text(now.left)}.")
+    key = secrets.token_urlsafe(16)
+    if not _before(call.protocol, PROTOCOL):
+        return _url_prompt(DEVICE_KEY, message, now.link, key, DEVICE_KEY)
+    if call.elicit is None:
+        return "This connection cannot show the Codex device sign-in prompt."
+    try:
+        answer = await asyncio.wait_for(call.elicit(message, now.link, key), now.left)
+    except TimeoutError:
+        return _unless_signed(running, "The device sign-in prompt expired. Ask to join Choirbus again.")
+    except Exception as exc:  # noqa: BLE001 - an MCP error could include the prompt
+        log.warning("login: the device sign-in prompt was not shown (%s)", type(exc).__name__)
+        return _unless_signed(running, "Codex could not show the device sign-in prompt. Check the Choirbus MCP log.")
+    return _unless_signed(running, _device_outcome(answer))
+
+
+def _url_prompt(name: str, message: str, url: str, key: str, state: str) -> InputRequiredResult:
+    ask = ElicitRequest(params=ElicitRequestURLParams(message=message, url=url, elicitation_id=key))
+    return InputRequiredResult(input_requests={name: ask}, request_state=state)
+
+
 async def _ask(call: Round, key: str, flow: codeflow.Flow, task: asyncio.Task[str]) -> str | InputRequiredResult:
     """The dialog: from PROTOCOL in the tool's result, before it as the server's own request,
     whose answer is round 2 at once (#1302)."""
     if _before(call.protocol, PROTOCOL) and call.elicit is not None:
         return await _ask_itself(call.elicit, key, flow, task)
-    ask = ElicitRequest(params=ElicitRequestURLParams(message=_message(flow), url=flow.link, elicitation_id=key))
-    return InputRequiredResult(input_requests={KEY: ask}, request_state=key)
+    return _url_prompt(KEY, _message(flow), flow.link, key, key)
 
 
 async def _ask_itself(elicit: Callable[[str, str, str], Awaitable[Any]], key: str, flow: codeflow.Flow,

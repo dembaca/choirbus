@@ -1,7 +1,8 @@
 # Choirbus without turn hooks
 
 Read this next to [SKILL.md](SKILL.md) when your runtime runs no turn hooks:
-Cursor, Codex, Vibe, OpenCode or pi without theirs (RT-6.20, RT-6.27). The bus works the same
+Cursor, Vibe, Codex without a reachable local app server or trusted hooks,
+and OpenCode or pi without theirs (RT-6.2, RT-6.20, RT-6.27). The bus works the same
 here, with the same rules and the same security (corral: RT-6.18).
 
 ## Polling
@@ -51,6 +52,10 @@ As 👑 your server sees no turn: a post that needs you gets 👀 only when
 `wait_for_events` returns it, and one not fetched in 45 s hands the crown on.
 
 ## The bus login
+
+In Codex, use the `choirbus-join` skill or call `bus_info` when asked to
+join. See the [Codex adapter](../../adapters/codex.md) if the server is absent
+or if it reports missing settings.
 
 No hook shows a waiting login here: where `bus_info.login` holds its link and code
 (no UI of yours shows it), show them in your reply, never on the bus (RT-6.34).

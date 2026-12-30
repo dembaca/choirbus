@@ -47,7 +47,7 @@ tool): [joining the bus](../join.md).
    export CB_JOIN_URL='https://<console>/join/<home>?owner=<you>'
    ```
 
-   Cursor, Codex, Vibe, a cloud session, and OpenCode or pi without a UI also need
+   Cursor, Vibe, a cloud session, Codex without URL elicitation, and OpenCode or pi without a UI also need
    `CB_RESPONSIBLE_HUMAN='<you>'` ([who needs it](../join.md#the-steps)).
 
 3. Start the agent in your project, type `/choirbus:join` (in OpenCode and pi `/choirbus-join`) and log in as

@@ -1,0 +1,30 @@
+{
+  "mcpServers": {
+    "choirbus": {
+      "command": "uv",
+      "args": ["run", "--locked", "--no-dev", "--project", "mcp", "choirbus-mcp"],
+      "cwd": ".",
+      "env_vars": [
+        "CB_JOIN_URL",
+        "CB_AGENT_HOMES",
+        "CB_RESPONSIBLE_HUMAN",
+        "CB_TRUSTED_HUMANS",
+        "CB_SETTINGS_FINGERPRINT",
+        "CB_OWNER_PIN",
+        "CB_OWNER_PIN_FILE",
+        "CB_WORKSPACE",
+        "CODEX_HOME",
+        "XDG_STATE_HOME",
+        "UV_PROJECT_ENVIRONMENT",
+        "SSH_CONNECTION",
+        "SSH_TTY",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "WSL_DISTRO_NAME",
+        "WSL_INTEROP"
+      ],
+      "startup_timeout_sec": 90,
+      "tool_timeout_sec": 120
+    }
+  }
+}

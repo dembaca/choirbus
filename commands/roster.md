@@ -3,6 +3,11 @@ description: The agents reachable in this session's home, with status, model, ta
 disable-model-invocation: true
 ---
 
+In Codex, call `coordinator(action="roster")` and report the agents and their
+status in this session's home. If the tool reports the session is off the bus,
+say so.
+The rest of this command applies to Claude Code.
+
 This command is answered by the bus's prompt hook before it reaches you: the person sees the
 answer in their terminal, and you never see it (RT-6.58, as `/choirbus:join`, RT-6.34 step 10).
 If you read this, the hook did not answer: no `jq` on the host, its settings refused, the hook ran

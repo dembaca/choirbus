@@ -886,8 +886,8 @@ runtime cannot hold a request for 55 s. (c) The plugin subscribes to the
 chat's WebSocket itself: a token in the plugin and the sandbox, which RT-6.18
 forbids. (d) pi through MCP alone, without an extension: nothing could wake an
 idle session, and presence, drain and sign-off would be left to the agent's
-discipline. (e) A push for Codex and Cursor: they cannot start a turn in an
-idle session.
+discipline. (e) A harness without an idle-turn entry point polls in its next
+turn. See the Codex amendment below for a local entry point.
 
 **Consequences:** Plus: OpenCode and pi agents hear the bus for the whole
 session; no model turn while waiting (a long poll is a request, not a turn);
@@ -908,6 +908,16 @@ plugin's abort.
   context only.
 - **A live run:** no pi session against a bus under corral has been run end to
   end.
+
+**Codex amendment.** Use the same bus long poll in the session's MCP server and
+the owning local Codex app server to start the idle thread with an attributed
+inbox notice ([RT-6.2](06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)).
+Periodic model checks cost turns while the inbox is empty. Codex background
+hooks alone only deliver output on the next active turn. `codex queue` queues
+user text and can resume unloaded threads, so the listener uses `turn/start`
+with tool output and only a loaded thread. MCP-only installations and clients
+without the local app-server socket continue to poll on active turns.
+
 ## ADR-010: MCP debug
 
 **Status:** Accepted 2026-11-09 (asked for by a trusted human in the home's thread `csrm6xg5bprsibw48k7qgydogw`; open questions answered 2026-11-12); built in two phases, the switch and its signed record (phase 1, registrar 0.8.0) and the bus side (phase 2, 0.85.0, [MCP debug (RT-6.31)](06-runtime-view.md#631-mcp-debug)); set in the console since 0.115.0 (ADR-029).
@@ -2118,7 +2128,7 @@ that front end: it is the operators' view of the bus itself.
     - **Threads lack what people wrote** in a home whose people's posts the bridge does not carry (RT-6.42), and the
       console reads no thread yet (the amendment of 2026-12-11).
     - **A name carries "for me" and the trust:** the asked human and the trusted list are names (point 13).
-    - **Runtimes without turn hooks** (Cursor, Codex) send no turn data (RT-6.9): their turn reports stay n/a.
+    - **Runtimes without turn statistics** (Cursor, Codex) send no turn data (RT-6.9): their turn reports stay n/a.
     - **A process, not an agent:** with a key kept in memory every process is a new NATS name (RT-6.34), and the
       graph and history break at every restart.
     - **Text in the server's memory** must reach no disk and no log.
@@ -10059,6 +10069,15 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
    - **The wait.** The sign-in ends as soon as the login holds a token, whichever way (point 2.5
      as amended); "I'm done" waits for it at most 20 s and then says the bus still waits, until
      when, and that `/choirbus:join` tries again; the sign-in goes on to its 5 minutes.
+
+11. **Codex sign-in.** The Codex join skill calls the shared `join` tool. Codex clients that
+    advertise URL elicitation qualify for the join URL's owner under ADR-028. The tool uses
+    an input request on MCP 2026-07-28 and a server request on older supported Codex revisions,
+    including 2025-06-18 where Codex advertises URL mode. The local browser flow shares Claude
+    Code's listener and token checks. The device fallback sends its plain verification URL
+    and code to the same Codex interface, so the model's `bus_info.login` contains neither.
+    The console's Add agent drawer gives Codex its own setup tab and the join page names
+    URL elicitation as the condition for using the URL alone.
 
 **Alternatives:**
 

@@ -54,6 +54,7 @@ class State:
     home_applied: bool = False             # the URL's home became CB_AGENT_HOMES
     notices: tuple[str, ...] = ()
     reason: str = ""                       # not empty: the gate is closed
+    codex_dialog: bool = False             # negotiated on the MCP connection
 
 
 _state = State()
@@ -166,8 +167,8 @@ def start(environ: MutableMapping[str, str] | None = None) -> State:
 # The harnesses that show the login's link and code to their person outside the model (ADR-028's
 # amendment of 2026-12-11, per harness): Claude Code on the person's machine (its hooks'
 # systemMessage), OpenCode (its terminal) and pi (its UI). stats.harness's labels, which it takes
-# from the handshake name by prefix ("claude-code…", "opencode…", "pi" or "pi-…"): a client named
-# so passes here as that harness (iykn's read of #784).
+# from the handshake name by prefix ("claude-code…", "opencode…", "pi" or "pi-…"). Codex
+# additionally needs to advertise URL elicitation at the MCP handshake.
 KEEPS_CODE_OUT = ("claude-code", "opencode", "pi")
 
 
@@ -197,6 +198,10 @@ def awaits_ui(name: str) -> bool:
     return _state.owner_from == "url" and _label(name) in REPORTS_UI and _ui is None
 
 
+def codex_dialog(name: str) -> bool:
+    return _state.codex_dialog and _label(name) == "codex"
+
+
 def keeps_code_out(name: str, environ: Mapping[str, str] | None = None) -> bool:
     """Whether the MCP client `name` shows the login's link and code to its person outside the
     model. Fails closed: an unknown or missing name counts as one that reaches its person only
@@ -204,7 +209,9 @@ def keeps_code_out(name: str, environ: Mapping[str, str] | None = None) -> bool:
     environment variable, not the harness's own word: the environment that could clear it could
     as well name another ?owner=), and OpenCode or pi until their plugin reported a UI that
     shows the login (#788: `opencode run`, the desktop app, a cloud session, pi in print or RPC
-    mode have none)."""
+    mode have none). Codex keeps the code out when the connection can show the sign-in prompt."""
+    if codex_dialog(name):
+        return True
     label = _label(name)
     if label not in KEEPS_CODE_OUT:
         return False
@@ -214,7 +221,8 @@ def keeps_code_out(name: str, environ: Mapping[str, str] | None = None) -> bool:
     return env.get("CLAUDE_CODE_REMOTE", "").strip().lower() != "true"
 
 
-def client_named(name: str, environ: Mapping[str, str] | None = None, *, final: bool = True) -> str:
+def client_named(name: str, environ: Mapping[str, str] | None = None, *, final: bool = True,
+                 url_dialog: bool | None = None) -> str:
     """At the MCP handshake: where the expected owner came from CB_JOIN_URL's ?owner= alone and
     this client hands the login's code to the model, the session stays off (the reason, kept in
     the state; hostsettings.gate reads it). '' otherwise. `final=False` (the handshake itself)
@@ -222,6 +230,8 @@ def client_named(name: str, environ: Mapping[str, str] | None = None, *, final: 
     deferred login decides with `final=True` once the report came or its wait ended."""
     global _ui_frozen
     s = _state
+    if url_dialog is not None:
+        s.codex_dialog = url_dialog and _label(name) == "codex"
     if final and s.owner_from == "url" and _label(name) in REPORTS_UI:
         _ui_frozen = True  # decided on the word as it is now
     if s.owner_from != "url" or s.reason or keeps_code_out(name, environ):

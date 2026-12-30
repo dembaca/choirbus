@@ -38,7 +38,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import session_file
+from . import session_file, stats
 
 # The most one file may hold, as attach.FILE_MAX: the read bound and the
 # upload bound are the same, or a file would read and then not go out.
@@ -307,6 +307,12 @@ def _make(session: str) -> Outbox:
     ws = Path(session_file.workspace()[0]).resolve()
     if session_file.too_broad(str(ws)):
         raise NotAllowed("no workspace to hold the outbox in; set CB_WORKSPACE")
+    # The bundled Codex server starts in the plugin root. Runtime files there
+    # change the bundle Codex verifies each time it runs a hook.
+    bundle = Path(__file__).resolve().parents[3]
+    if (stats.harness() == "codex" and ws.is_relative_to(bundle)
+            and (bundle / ".codex-plugin" / "plugin.json").is_file()):
+        raise NotAllowed("Codex plugin bundle cannot hold the outbox; set CB_WORKSPACE outside it")
     key = _clean_key(session)
     try:
         wsfd = os.open(ws, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC)

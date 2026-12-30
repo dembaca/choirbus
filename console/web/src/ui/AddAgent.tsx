@@ -15,14 +15,14 @@ export const CHECK_TEXT = "To have it checked, set the two commented lines too: 
 export const BOTH_TEXT = "Set both: here the login's link and code reach you through the model, so the URL's ?owner= "
   + "alone does not count, and without CB_RESPONSIBLE_HUMAN the session stays off the bus."
 
-export type TabId = "claude" | "opencode" | "pi" | "mcp" | "cloud"
+export type TabId = "claude" | "opencode" | "pi" | "codex" | "mcp" | "cloud"
 const TABS: [TabId, string][] = [["claude", "Claude Code"], ["opencode", "OpenCode"], ["pi", "pi"],
-  ["mcp", "Cursor, Codex, Vibe"], ["cloud", "Cloud agent"]]
+  ["codex", "Codex"], ["mcp", "Cursor, Vibe"], ["cloud", "Cloud agent"]]
 
 /** The tabs whose harness shows the login's link and code to the person outside the model, so the
  * join URL's `?owner=` names the owner alone; OpenCode and pi only with a UI (NO_UI). The host
  * decides: `keeps_code_out` in mcp/src/choirbus/hostjoin.py (RT-6.51 step 5). */
-const URL_ALONE: ReadonlySet<TabId> = new Set<TabId>(["claude", "opencode", "pi"])
+const URL_ALONE: ReadonlySet<TabId> = new Set<TabId>(["claude", "opencode", "pi", "codex"])
 
 /** One place to add agents to: the default home (key ""), an own home, or a home of another
  * person that this one is a member of (`owner`: that person's name, where the answer has it). */
@@ -131,7 +131,7 @@ function claudeInstall(me: Operator): string {
 }
 
 /** The tabs whose steps run in a terminal. */
-type TerminalTab = Exclude<TabId, "mcp" | "cloud">
+type TerminalTab = Exclude<TabId, "codex" | "mcp" | "cloud">
 
 /** Step 1's command for a terminal, per harness (the pinned release's version where there is one). */
 const INSTALL: Record<TerminalTab, (me: Operator, v: string | null) => string> = {
@@ -150,6 +150,7 @@ export function installCommand(tab: TerminalTab, me: Operator): string {
 const NO_UI: Partial<Record<TabId, ReactNode>> = {
   opencode: <>without OpenCode&apos;s terminal UI (<code>opencode run</code>, the desktop app, a cloud session)</>,
   pi: <>without pi&apos;s UI (print or RPC mode, a cloud session)</>,
+  codex: <>with a Codex client that lacks URL elicitation</>,
 }
 
 /** OpenCode's and pi's sentence for the case without a UI, with the second line filled in. */
@@ -192,13 +193,12 @@ function CloudSteps({ me, entry }: { me: Operator; entry: JoinEntry }) {
   )
 }
 
-/** Cursor, Codex and Vibe: no plugin and no command; the MCP server's block carries the values. */
+/** Cursor and Vibe: the MCP server's block carries the values. */
 function McpSteps({ me, entry }: { me: Operator; entry: JoinEntry }) {
   return (
     <ol className="addagent__steps">
       <Step n={1} title="Add the MCP server (once per machine)">
-        {note(<>Its block is on the page of your harness: {adapter("cursor", "Cursor")}, {adapter("codex", "Codex")}
-          {" or "}{adapter("vibe", "Vibe")}. Cursor and Codex are not yet tested end to end.</>)}
+        {note(<>Use the configuration for {adapter("cursor", "Cursor")} or {adapter("vibe", "Vibe")}.</>)}
       </Step>
       <Step n={2} title="Set these in the env of that block">
         <BothValues me={me} entry={entry} />
@@ -212,10 +212,29 @@ function McpSteps({ me, entry }: { me: Operator; entry: JoinEntry }) {
   )
 }
 
+function CodexSteps({ me, entry }: { me: Operator; entry: JoinEntry }) {
+  return (
+    <ol className="addagent__steps">
+      <Step n={1} title="Install Choirbus in Codex">
+        {note(<>Follow the {adapter("codex", "Codex adapter setup")} for the local plugin or standalone MCP server.</>)}
+      </Step>
+      <Step n={2} title="Set the join URL">
+        <Copyable label="Copy the join" text={joinBlock("codex", entry, me.username)} />
+        {noUiNote("codex", me.username)}
+      </Step>
+      <Step n={3} title="Start Codex in the project and ask to join Choirbus">
+        <Copyable label="Copy the Codex command" text={'CB_WORKSPACE="$PWD" codex'} />
+        {note("Follow the sign-in prompt in Codex.")}
+      </Step>
+    </ol>
+  )
+}
+
 /** The steps of one harness's tab: install, set the join, start. */
 export function TabBody({ tab, me, entry }: { tab: TabId; me: Operator; entry: JoinEntry }) {
   if (tab === "cloud") return <CloudSteps me={me} entry={entry} />
   if (tab === "mcp") return <McpSteps me={me} entry={entry} />
+  if (tab === "codex") return <CodexSteps me={me} entry={entry} />
   const [cmd, join] = START[tab]
   return (
     <ol className="addagent__steps">

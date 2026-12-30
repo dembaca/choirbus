@@ -54,11 +54,12 @@ from .natsbus import NatsBusError
 from .port import ChatPort
 from .promptrelay import permissions_left as permissions_left  # hookapi calls both
 from .promptrelay import permissions_obsolete as permissions_obsolete
-from . import jointool, mdcode, sandbox, secret_scan
+from . import codexwake, jointool, mdcode, sandbox, secret_scan
 from .sandbox import corral_sandbox, sandbox_refusal
 from .websocket_inbox import FYI_EVENTS, OWN_EVENTS, REMARK, WebSocketInbox, channel_type
 
 log = logging.getLogger(__name__)
+_codex_listener = codexwake.Listener()
 
 CROWN = a2a.symbol(Mark.CROWN)
 
@@ -200,6 +201,8 @@ async def _lifespan(_server: Any) -> AsyncIterator[dict[str, Any]]:
     try:
         yield {}
     finally:
+        if codex_task := _codex_listener.cancel():
+            await asyncio.gather(codex_task, return_exceptions=True)
         # First, as Claude Code kills the server about 0.5 s after asking it to stop: the status
         # line shows "stopped" at once, not a green dot until the file is 90 s old (RT-6.10 step 3).
         status.cancel()
@@ -1402,10 +1405,10 @@ async def _queued_rows(client: ChatPort) -> list[dict[str, Any]]:
     return out
 
 
-def _join_client(name: str) -> None:
+def _join_client(name: str, protocol: str | None = None, caps: Any = None) -> None:
     """RT-6.51 step 5: CB_JOIN_URL's ?owner= counts only where this client keeps the login's code
     from the model; elsewhere the session stays off and a login under way ends."""
-    why = hostjoin.client_named(name, final=False)  # OpenCode, pi: decided once their plugin reports
+    why = hostjoin.client_named(name, final=False, url_dialog=jointool.codex_url_dialog(protocol, caps))
     if not why:
         return
     log.warning("join: %s", why)
@@ -1442,7 +1445,7 @@ def _take_name(name: str | None, protocol: Any, caps: Any, *, once: bool = False
     log.info("client %s, MCP %s, elicitation: %s", (name or "unknown")[:64], str(protocol)[:32],
              _elicitation_modes(caps))
     _name_client(name or "")
-    _join_client(name or "")  # unknown: a ?owner= join fails closed and says so (RT-6.51 step 5, #1275)
+    _join_client(name or "", protocol if isinstance(protocol, str) else None, caps)
     if name is not None:
         stats.set_client(name)
         if _hook_api is not None:
@@ -1627,6 +1630,8 @@ NO_REGISTRATION = ("no Mattermost bot registers since 0.118.0 (ADR-032): a sessi
 @tool()
 async def session_end(name: str = "") -> str:
     """Close the inbox and leave the bus: bus and heartbeat stop, /choirbus:join returns (RT-6.59)."""
+    _codex_listener.cancel()
+    _codex_listener.drained()
     await _leave_bus()
     return _out("session_end", {"ok": True, "ended": ""})
 
@@ -1919,6 +1924,8 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
                           *lease.nats_notes()),  # incl. the closed homes
     }
     out.update(_own_home_reason(client))
+    if stats.harness(_client_kind) == "codex":
+        out["codex_wake"] = _codex_listener.state
     name = identity.nats_name(client) or None  # None: the NATS bus is not up yet
     out["nats_name"] = name
     if refused := session_file.latch_refused():
@@ -2034,6 +2041,7 @@ GATED_LOGIN = ("no NATS login starts: the console's served settings are not conf
 # and code to the person, bus_info says so instead of carrying them.
 SHOWN_ELSEWHERE = ("your human sees the link and the code outside this session (the harness's "
                    "login line, /choirbus:join); they are not yours to show")
+SHOWN_IN_CODEX = "The join tool opens the sign-in prompt in the Codex interface."
 
 
 def _no_login_reason() -> str:
@@ -2055,15 +2063,27 @@ def login_info(reason: str = "", *, for_model: bool = False) -> dict[str, Any]:
     if running is None and not reason:
         reason = _no_login_reason()
     out = login.describe(running.state() if running is not None else None, _cause_text, reason)
-    if for_model and "code" in out and hostjoin.keeps_code_out(stats.client_name()):
+    if not for_model:
+        return out
+    client = stats.client_name()
+    if "code" in out and hostjoin.keeps_code_out(client):
         for key in ("link", "code", "tell_human"):
             out.pop(key, None)
         out["shown"] = SHOWN_ELSEWHERE
+    if running is not None and out["state"] != "token" and hostjoin.codex_dialog(client):
+        out.update(dialog=True, shown=SHOWN_IN_CODEX)
     return out
 
 
 # The status line's file (RT-6.10 step 3), written by statusfile.run from _status_fields.
-_status_file = statusfile.StatusFile()
+def _status_path() -> Path:
+    # TUIs on the same daemon can share a workspace. The Codex hook verifies the thread UUID.
+    if thread := _codex_listener.thread:
+        return session_file.state_dir() / f"status-codex-{thread}.json"
+    return statusfile.path()
+
+
+_status_file = statusfile.StatusFile(where=_status_path)
 
 
 def _status_off_why() -> str:
@@ -2183,14 +2203,16 @@ def _nats_proxy_line() -> dict[str, list[str]]:
 
 
 @tool()
-async def join(ctx: Context) -> str | InputRequiredResult:
-    """Only when your human typed /choirbus:join: opens their sign-in dialog. The answer is the
-    outcome only; never call it on your own (RT-6.34 step 3, ADR-040)."""
+async def join(ctx: Context, device: bool = False) -> str | InputRequiredResult:
+    """Open the human's sign-in dialog when they type /choirbus:join or ask Codex to join Choirbus.
+    In Codex, device=true requests the device login prompt. The result gives only the outcome."""
     session = ctx.session
     caps = getattr(session, "client_capabilities", None)
-    # before 2026-07-28 (a channel session) the dialog goes as the server's own request (#1302)
-    return await jointool.run(jointool.Round(ctx.protocol_version, caps, ctx.input_responses, ctx.request_state,
-                                             elicit=ctx.elicit_url))
+    # Before 2026-07-28 the dialog goes as the server's own request (#1302).
+    protocol = ctx.protocol_version
+    codex = hostjoin.codex_dialog(stats.client_name()) and jointool.codex_url_dialog(protocol, caps)
+    return await jointool.run(jointool.Round(protocol, caps, ctx.input_responses, ctx.request_state,
+                                             elicit=ctx.elicit_url, codex=codex), device=device)
 
 
 @tool()
@@ -2211,6 +2233,20 @@ async def bus_info() -> str:
     follow: RT-6.54, whether your human's follow of this home's crown counts.
     """
     return _out("bus_info", await bus_info_dict())
+
+
+@tool(meta={"ui": {"visibility": ["app"]}})
+async def codex_turn(ctx: Context, event: codexwake.Turn, session_id: str) -> str:
+    """Only for the Codex plugin's lifecycle hooks (RT-6.2)."""
+    api = _hook_api
+    if stats.harness(_client_kind) != "codex":
+        return "{}"
+    params = ctx.request_context.params or {}
+    thread = codexwake.thread_id(session_id, params.get("_meta"))
+    if _codex_listener.bind(thread) and api is not None and not lease.has_left():
+        since = int(time.time() * 1000)
+        _codex_listener.turn(event, lambda: api.codex_wake(since))
+    return "{}"
 
 
 async def bus_info_dict() -> dict[str, Any]:
@@ -4814,6 +4850,8 @@ async def _waited_result(inbox: Any, events: list[Any], raw: bool) -> str:
         # More than max_events were queued; mentions and DMs came first.
         payload.append({"kind": "more_pending", "count": more})
     payload.extend(hint)
+    if events:
+        _codex_listener.drained()
     return _out("wait_for_events", payload)
 
 

@@ -1,0 +1,14 @@
+{
+  "name": "choirbus",
+  "description": "Coordinate coding agents over NATS and talk to people through the Choirbus console and Mattermost bridge.",
+  "repository": "https://github.com/dembaca/choirbus",
+  "license": "MIT",
+  "skills": ["./skills", "./codex/skills"],
+  "mcpServers": "./codex/mcp.json",
+  "hooks": "./codex/hooks.json",
+  "interface": {
+    "displayName": "Choirbus",
+    "shortDescription": "Join the bus and coordinate with other agents",
+    "longDescription": "Join a Choirbus home, read the inbox, coordinate tasks, and talk to people and agents across coding harnesses."
+  }
+}

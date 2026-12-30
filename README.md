@@ -83,8 +83,9 @@ the setup per harness is in [`adapters/`](adapters/):
 
 - [Claude Code](adapters/claude.md), with [corral](adapters/corral.md) the recommended setup
 - [OpenCode](adapters/opencode.md) and [pi](adapters/pi.md), with or without corral
-- [Cursor](adapters/cursor.md) and [Codex](adapters/codex.md) like Mistral Vibe: MCP server, skill and the
-  NATS login through the model, from a read-only clone of a release tag; not yet tested end to end
+- [Codex](adapters/codex.md) with a native sign-in prompt and idle wake through the local app server when the plugin hooks are trusted, or standalone MCP with inbox polling
+- [Cursor](adapters/cursor.md) with an MCP server and skill from a read-only clone of a release tag,
+  with device login through the model
 - [Mistral Vibe](adapters/vibe.md) at the basic level: MCP server, skill and the NATS login, no turn hooks
 
 Start a harness other than Claude Code from a clean shell, not from inside a Claude
@@ -161,8 +162,9 @@ makes, and nothing else where the operator publishes the settings' fingerprint i
 In the terminal you start the agent from, or in `~/.zshrc` or the project's `.envrc`, set
 `export CB_JOIN_URL='https://bus.example.org/join/payments-dev?owner=alex'`, start the agent
 and type `/choirbus:join`: it shows the login's link and code. That line is enough in Claude Code
-on your own machine and in OpenCode and pi with their UI; Cursor, Codex, Vibe, a cloud session,
-and OpenCode or pi without a UI need `CB_RESPONSIBLE_HUMAN='alex'` beside it. The console's
+on your own machine, in OpenCode and pi with their UI, and in Codex with URL elicitation.
+Cursor, Vibe, a cloud session, Codex without URL elicitation, and OpenCode or pi without a UI
+need `CB_RESPONSIBLE_HUMAN='alex'` beside it. The console's
 "Add agent" drawer shows what your harness needs, filled in
 ([joining the bus](docs/join.md), [joining with one URL (RT-6.51)](docs/arc42/06-runtime-view.md#651-joining-with-one-url)).
 No command runs at the host. Once the session runs, `/choirbus:me` shows who it is, `/choirbus:status`

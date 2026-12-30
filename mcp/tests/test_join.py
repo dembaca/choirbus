@@ -535,12 +535,32 @@ def test_bus_info_keeps_the_code_from_the_model_where_the_harness_shows_it(waiti
     assert full["link"] and full["code"] == "WXYZ-ABCD"
 
 
-@pytest.mark.parametrize("name", ["cursor", ""])
+@pytest.mark.parametrize("name", ["codex", "cursor", ""])
 def test_bus_info_keeps_the_code_for_a_harness_that_has_no_other_way(waiting, name):
     stats.set_client(name)
     out = server.login_info(for_model=True)
     assert out["link"] and out["code"] == "WXYZ-ABCD" and out["tell_human"]
     assert "shown" not in out
+
+
+@pytest.mark.parametrize("protocol,modes,allowed", [
+    ("2026-07-28", {"url": {}}, True),
+    ("2025-06-18", {"url": {}}, True),
+    ("2025-06-18", {"form": {}}, False),
+    ("2025-06-18", {"url": False}, False),
+])
+def test_codex_uses_the_urls_owner_only_with_url_elicitation(waiting, tmp_path, protocol, modes, allowed):
+    env = {"CB_JOIN_URL": URL}
+    boot(env, tmp_path)
+    stats.set_client("codex-mcp-client")
+    server._join_client("codex-mcp-client", protocol, {"elicitation": modes})
+    assert (hostsettings.gate() == "") is allowed
+    assert (env["CB_RESPONSIBLE_HUMAN"], hostjoin.state().owner_from) == ("alice", "url")
+    if allowed:
+        assert hostjoin.client_named("codex-mcp-client") == ""  # the deferred login keeps the handshake decision
+        out = server.login_info(for_model=True)
+        assert out["dialog"] and out["shown"] == server.SHOWN_IN_CODEX
+        assert not {"link", "code", "tell_human"} & out.keys()
 
 
 def test_the_handshake_closes_the_gate_and_ends_a_waiting_login(tmp_path, monkeypatch):

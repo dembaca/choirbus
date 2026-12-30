@@ -45,10 +45,10 @@ CB_ENV_QUIET=1 CB_ENV_DEFER=1 source "$(cd "$(dirname "$0")" && pwd)/choirbus-li
 # every state folder (cb_state_pick, #356).
 STATE="$(cb_state_dir)" || STATE=""  # refused (cb_state_ok): nothing is written
 name="${CB_MM_BOT_USERNAME:-}"
-sid="$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null || true)"
-sid="${sid:-${CLAUDE_CODE_SESSION_ID:-}}"
-if [[ -z "$name" && -n "$sid" ]]; then
-  key="$(printf '%s' "$sid" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
+claude_sid="$(jq -r '.session_id // empty' <<<"$input" 2>/dev/null || true)"
+claude_sid="${claude_sid:-${CLAUDE_CODE_SESSION_ID:-}}"
+if [[ -z "$name" && -n "$claude_sid" ]]; then
+  key="$(printf '%s' "$claude_sid" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
   if f="$(cb_state_pick "mcp-sid-${key}.env")"; then
     name="$(cb_kv "$f" CB_MM_BOT_USERNAME MM_BOT_USERNAME)"
   fi
@@ -58,14 +58,14 @@ fi
 # running MCP server writes into the session's endpoint file (CB_STATE_KEY).
 # Local, no API call; a server that is gone names nothing.
 nats_key=""
-if [[ -z "$name" && -n "$sid" ]]; then
-  key="$(CLAUDE_CODE_SESSION_ID="$sid" cb_state_key 2>/dev/null)" || key=""
+if [[ -z "$name" && -n "$claude_sid" ]]; then
+  key="$(CLAUDE_CODE_SESSION_ID="$claude_sid" cb_state_key 2>/dev/null)" || key=""
   if [[ "$key" =~ ^[a-z2-7]{25}$ ]]; then
     name="$key"
     nats_key="$key"
     # The readable name of the own record (#413): shown beside the hash, which
     # stays addressable; without one the hash is the whole name, as before.
-    alias="$(CLAUDE_CODE_SESSION_ID="$sid" cb_agent_alias 2>/dev/null)" || alias=""
+    alias="$(CLAUDE_CODE_SESSION_ID="$claude_sid" cb_agent_alias 2>/dev/null)" || alias=""
     [[ "$alias" =~ ^[a-z][a-z0-9._-]{1,31}$ ]] && name="$alias ($key)"
   fi
 fi
@@ -106,7 +106,7 @@ usage_tap() {
   # No state file, no throttle: then nothing is sent, not one call a second.
   [[ -n "$STATE" ]] && cb_state_mkdir "$STATE" && printf '%s\n' "$st" >"$sf.$$" 2>/dev/null && mv -f "$sf.$$" "$sf" 2>/dev/null || return 0
   (
-    [[ -n "$sid" ]] && export CLAUDE_CODE_SESSION_ID="${CLAUDE_CODE_SESSION_ID:-$sid}"
+    [[ -n "$claude_sid" ]] && export CLAUDE_CODE_SESSION_ID="${CLAUDE_CODE_SESSION_ID:-$claude_sid}"
     # shellcheck source=choirbus-lib.sh
     source "$(cd "$(dirname "$0")" && pwd)/choirbus-lib.sh"
     CB_BUS_MAX_TIME=1 cb_bus POST /v1/usage "$body"
@@ -136,88 +136,17 @@ fi
 # names status-sid-<key>.json, where a stopped server's last word lies.
 status_path() {
   local f
-  if f="$(CB_HOOK_SESSION_ID="$sid" cb_bus_file 2>/dev/null)" && [[ "${f##*/}" == endpoint-*.env ]]; then
+  if f="$(CB_HOOK_SESSION_ID="$claude_sid" cb_bus_file 2>/dev/null)" && [[ "${f##*/}" == endpoint-*.env ]]; then
     f="${f%/*}/status-${f##*/endpoint-}"
     f="${f%.env}.json"
     [[ -f "$f" ]] && { printf '%s' "$f"; return 0; }
   fi
-  [[ -n "$sid" ]] || return 1
-  cb_state_pick "status-sid-$(cb_key16 "$sid").json"
+  [[ -n "$claude_sid" ]] || return 1
+  cb_state_pick "status-sid-$(cb_key16 "$claude_sid").json"
 }
 
-# One jq read, every field checked for its form (no control character reaches the
-# terminal); fields joined by the unit separator, so an empty one stays a field.
-status_read() {
-  command -v jq >/dev/null 2>&1 || return 1
-  local f
-  f="$(status_path)" || return 1
-  head -c 4096 "$f" 2>/dev/null | jq -r '
-    def count: if type == "number" and . >= 0 then floor else 0 end;
-    def form(re): if type == "string" and test(re) then . else "" end;
-    if type != "object" or .v != 1 then empty else
-      [(.written_at | count), (.name | form("^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")),
-       (.conn | form("^(online|connecting|off)$")), (.why | form("^[a-z][a-z-]{0,23}$")),
-       (.home | form("^~[A-Za-z0-9._-]{1,64}$")), (if .crown == true then 1 else 0 end),
-       (.agents | count), (.unread | count), (.asks | count), (.last_home_at | count),
-       (.release | form("^[0-9]+\\.[0-9]+\\.[0-9]+$"))] | map(tostring) | join("\u001f")
-    end' 2>/dev/null
-}
-
-# An age as 45s, 3m, 2h or 1d.
-age() {
-  local s=$(( $1 > 0 ? $1 : 0 ))
-  if (( s < 60 )); then printf '%ss' "$s"
-  elif (( s < 3600 )); then printf '%sm' $(( s / 60 ))
-  elif (( s < 86400 )); then printf '%sh' $(( s / 3600 ))
-  else printf '%sd' $(( s / 86400 )); fi
-}
-
-# What follows the dot: off, why and what fixes it; else the home and its counts, zeros left out.
-status_rest() {
-  if [[ "$s_conn" == off ]]; then
-    [[ -n "$s_why" ]] && parts+=("$s_why")
-    case "$s_why" in login|settings|fingerprint|setup|left) parts+=("$CB_ARROW /choirbus:join") ;; esac
-    return 0
-  fi
-  # A login approval that waits for the person (this session's or another's on the store, #1260)
-  if [[ "$s_conn" == connecting && "$s_why" == login ]]; then
-    parts+=("$CB_KEY login waiting")
-  elif [[ "$s_conn" == connecting && -n "$s_why" ]]; then
-    parts+=("$s_why")
-  fi
-  [[ -n "$s_home" ]] && parts+=("$s_home")
-  (( s_agents > 0 )) && parts+=("$CB_AGENTS$s_agents")
-  (( s_unread > 0 )) && parts+=("$CB_MAIL$s_unread")
-  (( s_asks > 0 )) && parts+=("$CB_ASK_HAND$s_asks")
-  (( s_last > 0 )) && parts+=("$CB_LAST_POST$(age $(( now - s_last )))")
-  return 0
-}
-
-st="$(status_read)" || st=""
-now="$(date +%s)"
-s_at=0 s_name="" s_conn="" s_why="" s_home="" s_crown=0 s_agents=0 s_unread=0 s_asks=0 s_last=0 s_rel=""
-[[ -n "$st" ]] && IFS=$'\037' read -r s_at s_name s_conn s_why s_home s_crown s_agents s_unread s_asks s_last s_rel <<<"$st"
-show="${s_name:-$name}"
-if [[ -z "$st" || -z "$s_conn" ]] || (( now - s_at > 90 || s_at - now > 90 )); then
-  # No file, one that does not parse, one its server stopped renewing (90 s) or one written by a
-  # clock 90 s ahead: the name and
-  # "?", never a false green. Without a file the crown of the old state file still shows.
-  [[ -n "$show" ]] || exit 0
-  [[ -z "$st" ]] || crown=""
-  printf '%s%s ?' "$crown" "$show"
-  usage_tap
-  exit 0
-fi
-parts=()
-[[ "$s_crown" == 1 ]] && parts+=("$CB_CROWN")
-[[ -n "$show" ]] && parts+=("$show")
-case "$s_conn" in
-  online) parts+=("$CB_DOT_ON") ;;
-  connecting) parts+=("$CB_DOT_CONNECTING") ;;
-  *) parts+=("$CB_DOT_OFF") ;;
-esac
-status_rest
-[[ -n "$s_rel" ]] && parts+=("$CB_UPDATE$s_rel")
-( IFS=' '; printf '%s' "${parts[*]}" )
+# shellcheck source=choirbus-render-status.sh
+source "$(cd "$(dirname "$0")" && pwd)/choirbus-render-status.sh"
+cb_render_status "$(status_path)" "$name" "$crown" "/choirbus:join"
 usage_tap
 exit 0

@@ -92,18 +92,19 @@ def _steps(commands: list[str]) -> str:
            + _code(commands[0]))
     if len(commands) > 1:
         out += ("<p>It is enough in Claude Code on your own machine, and in OpenCode and pi"
-                " where their UI shows you the login. <strong>Set this line too</strong> in"
-                " Cursor, Codex, Vibe and any cloud session, and in OpenCode and pi without"
+                " where their UI shows you the login, and in Codex with URL elicitation."
+                " <strong>Set this line too</strong> in Cursor, Vibe, a cloud session,"
+                " Codex without URL elicitation, and OpenCode and pi without"
                 " that UI (<code>opencode run</code>, the OpenCode desktop app, pi in print or"
                 " RPC mode):</p>"
                 + _code("\n".join(commands[1:]))
                 + "<p>There the login's link and code reach you through the model, so the URL's"
                 " <code>?owner=</code> alone does not count, and without the second line the"
-                " session stays off the bus. Cursor, Codex and Vibe take both values in the"
+                " session stays off the bus. For a standalone MCP server put both values in the"
                 " <code>env</code> of their MCP server's block.</p>")
     return out + ("<p>Then start the agent in the project and type <code>/choirbus:join</code>"
                   " (in OpenCode and pi <code>/choirbus-join</code>; in Cursor, Codex and Vibe"
-                  " ask the agent for the bus login): it shows the login's link and code.</p>")
+                  " ask the agent for the bus login). Follow the sign-in instructions it shows.</p>")
 
 
 def page(join: Join, commands: list[str]) -> bytes:

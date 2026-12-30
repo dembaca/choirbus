@@ -438,6 +438,50 @@ async def test_through_the_sdks_client_the_model_gets_the_outcome_only(running, 
     assert seen and seen[0] not in text and lg.state().state == "token"
 
 
+async def test_codex_uses_its_native_dialog_on_mcp_2025_06_18(running):
+    seen = []
+
+    async def dialog(message, url, key):
+        seen.append((message, url))
+        await _browse(url)
+        return ElicitResult(action="accept")
+
+    call = jointool.Round("2025-06-18", Caps, elicit=dialog, codex=True)
+    result = await jointool.run(call, environ={})
+    assert result == jointool.JOINED.format(user="alice")
+    assert len(seen) == 1 and "alice" in seen[0][0] and seen[0][1].startswith("http://127.0.0.1:")
+
+
+async def test_codex_device_fallback_passes_the_code_only_to_the_dialog(running, monkeypatch):
+    lg, _ = running
+    link, code = "https://kc.example/verify", "ABCD-EFGH"
+    monkeypatch.setattr(lg, "state", lambda: login.LoginState("waiting", link=link, code=code, left=60))
+    seen = []
+
+    async def dialog(message, url, key):
+        seen.append((message, url))
+        return ElicitResult(action="accept")
+
+    call = jointool.Round("2025-06-18", Caps, elicit=dialog, codex=True)
+    result = await jointool.run(call, environ={"SSH_TTY": "/dev/pts/3"})
+    assert len(seen) == 1 and code in seen[0][0] and seen[0][1] == link
+    assert isinstance(result, str) and code not in result and link not in result
+
+
+async def test_codex_device_prompt_resumes_with_only_the_persons_answer(running, monkeypatch):
+    lg, _ = running
+    link, code = "https://kc.example/verify", "ABCD-EFGH"
+    monkeypatch.setattr(lg, "state", lambda: login.LoginState("waiting", link=link, code=code, left=60))
+    call = jointool.Round("2026-07-28", Caps, codex=True)
+    prompt = await jointool.run(call, environ={}, device=True)
+    assert isinstance(prompt, InputRequiredResult)
+    request = prompt.input_requests[jointool.DEVICE_KEY].params
+    assert request.url == link and code in request.message
+    answer = jointool.Round(call.protocol, call.caps, {jointool.DEVICE_KEY: {"action": "decline"}},
+                           prompt.request_state, codex=True)
+    assert await jointool.run(answer, environ={}, device=True) == jointool.DEVICE_CLOSED
+
+
 @pytest.mark.parametrize("case", [
     ("claude-code", {}, False, True),
     ("claude-code", {"CLAUDE_CODE_REMOTE": "true"}, False, False),
