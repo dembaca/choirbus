@@ -240,17 +240,20 @@ class Trigger:
         self._tried.update(dict.fromkeys(homes, self.dials + 1))
         self.due.set()
 
-    async def renew_for(self, home: str, since: int) -> bool:
+    async def renew_for(self, home: str, since: int, again: bool = False) -> bool:
         """An answer in `home` found no right on the connect `since`: True once a newer
         credential stands, so the answer may go out again; False when `home` is no attested
         home of theirs, had its renewal already, finds no slot or is not there within
-        ANSWER_WAIT_SEC."""
+        ANSWER_WAIT_SEC. `again`: a renewal that already stood does not count (a wish for an agent
+        started since, RT-6.70)."""
         if home not in self._homes():
             return False
         if self.standing > since:
             return True
         deadline = time.monotonic() + ANSWER_WAIT_SEC
         dial = self._tried.get(home)
+        if again and dial is not None and self.standing >= dial:
+            dial = None          # asked for again: what it lacks may be newer than it (RT-6.70)
         if dial is None:
             wait = self.limits.answer.reserve(ANSWER_WAIT_SEC)
             if wait is None:
