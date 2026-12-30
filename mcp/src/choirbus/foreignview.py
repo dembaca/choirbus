@@ -247,7 +247,7 @@ def _proven(client: Any, post: Any, nats: str) -> bool:
     this post is its copy of exactly that post, with its sender and its time (NatsPort.bridge_word, ADR-046: a
     word without them proves nothing), or the bridge's record names the bot the post stands under
     (`agent_of_bot`). From a bridge that names no copies the record is the only proof."""
-    if getattr(post, "from_webhook", False):
+    if post.from_webhook:
         return False  # a webhook is no bot
     if _word_for(client, post, nats) is not None:
         return True
