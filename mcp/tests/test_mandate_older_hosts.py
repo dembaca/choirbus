@@ -71,8 +71,18 @@ def test_an_older_reader_refuses_the_unknown_kind(tag: str, monkeypatch: pytest.
 def test_an_older_host_keeps_its_signed_follow_beside_a_mandate(
         tag: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The carrier of an older host drops the mandate record and keeps its follow: nothing of
-    the older host's own behaviour changes for it."""
+    the older host's own behaviour changes for it. Each of its other readers throws the record
+    away too, as test_pattern_older_hosts shows of a pattern."""
     _today_takes_them()
-    follow = _host(tag, ("signedobj", "pinning", "follow"), monkeypatch)["follow"]
-    assert follow.offer(w.signed(w.follow_obj()), w.AT, sender=w.ALICE) is True
-    follow.reset()
+    mods = _host(tag, ("signedobj", "pinning", "follow", "approvallevel", "unsigned"), monkeypatch)
+    mods["approvallevel"].bind(lambda: w.HOME)
+    raw = w.signed(mandate_obj())
+    assert mods["follow"].offer(w.signed(w.follow_obj()), w.AT, sender=w.ALICE) is True
+    assert [mods["follow"].offer(raw, w.AT, sender=w.ALICE),
+            mods["approvallevel"].offer(raw, sender=w.ALICE, now=w.AT),
+            mods["unsigned"].offer(raw, sender=w.ALICE, now=w.AT)] == [False] * 3
+    follow = mods["follow"]
+    follow.delivered(0)
+    rec, why = follow.current(w.HOME, w.AT)
+    assert rec is not None and rec.iat == w.NOW, why
+    assert set(follow._kept) == {w.HOME} and follow._suspended == {}

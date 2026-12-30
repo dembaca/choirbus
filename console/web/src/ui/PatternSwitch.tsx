@@ -47,7 +47,10 @@ const dayText = (sec: number): string => {
 }
 
 /** What the switch signs with. */
-export interface PatternBy { api: ConsoleApi; anchor: string; view: KeysView | null; cards?: AgentCard[] }
+export interface PatternBy { api: ConsoleApi; anchor: string; view: KeysView | null; cards?: AgentCard[]
+  /** When this login stops being fresh enough to send, and where a fresh one is: the mandate's stale
+   * check before its passkey (#1383), absent where the server does not say. */
+  fresh?: { until: number; login?: string } }
 
 /** Has the passkey sign the record, sends it and only then keeps it in this browser. */
 export async function signPattern(by: PatternBy, home: string, pattern: Pattern, now: number): Promise<SavedPattern> {

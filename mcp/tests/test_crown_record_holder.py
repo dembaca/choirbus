@@ -26,6 +26,16 @@ from records_url_rig import _adapter, bridge  # noqa: F401 — the fixture
 from test_mandate import HOLDER_NAME, OTHER_NAME
 from records_url_rig import _chat
 
+
+@pytest.fixture(autouse=True)
+def _no_key_ever(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The host of these tests pins no key of the owner's, and none ever was: the bridge's
+    record counts as before (the standing's own tests live in test_mandate_person.py)."""
+    async def never(now: float) -> bool:
+        return False
+
+    monkeypatch.setattr(mandate, "_person_side", never)
+
 HUB_NAME = "agent-hubco-ddddddddddddddddddddddddd"  # the NATS name holding ~hub's crown
 KID = "Vkdap1RjR0wChd9d"
 

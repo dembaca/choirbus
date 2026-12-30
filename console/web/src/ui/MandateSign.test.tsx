@@ -169,6 +169,72 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     expect(sent).toEqual([])
   })
 
+  it("ends a mandate without the bridge's record too: the picked end is always something to save (#1383)", async () => {
+    const p = page(undefined) // no entry of the bridge stands
+    p.pick("")
+    expect((p.button("Save with passkey")?.props as { disabled: boolean }).disabled).toBe(false)
+    ;(p.button("Save with passkey")?.props as { onClick: () => void }).onClick()
+    ;(p.button("Sign")?.props as { onClick: () => void }).onClick()
+    await vi.waitFor(() => { expect(p.acts).toEqual([{ act: "agents", home: "alpha", mandate: null }]) })
+    const env = loads(new TextEncoder().encode(p.sent[0]?.envelope)) as { object: string }
+    const [, obj] = parse(unb64u(env.object))
+    expect(obj).toMatchObject({ home: "alpha", coordinator: "" })
+  })
+
+  it("ends over the login service even where the record fails, and the line names it (#1383)", async () => {
+    const p = page({ mandate: STANDING }, { refuse: true })
+    p.pick("")
+    ;(p.button("Save with passkey")?.props as { onClick: () => void }).onClick()
+    ;(p.button("Sign")?.props as { onClick: () => void }).onClick()
+    await vi.waitFor(() => {
+      expect(p.acts).toEqual([{ act: "agents", home: "alpha", mandate: null }]) // both steps, always
+    })
+    await vi.waitFor(() => {
+      expect(p.text()).toContain("The record could not be signed: the login service refused")
+      expect(p.text()).toContain("was ended anyway")
+    })
+  })
+
+  it("shows no working button while the key list is not read, and the old ones only where no key ever was", () => {
+    const api = {} as unknown as ConsoleApi
+    const home: HomeRecord = { name: "alpha", owner: "dion", public: true, agents: { mandate: STANDING } }
+    const tree = (view: KeysView | null) => all(render(() => CoordinationSettings({
+      home, draft: {}, setDraft: () => {}, onAct: () => {},
+      by: { api, anchor: "hu-dion", view }, homes: { own: ["web"], member: [] },
+    })))
+    const save = (t: ReturnType<typeof tree>) => t.find((e) => e.type === "button" && e.props["aria-label"] === "Save the mandate of alpha")
+    expect((save(tree(null))?.props as { disabled: boolean }).disabled).toBe(true) // unread: a disabled one
+    const never = { rp_id: "console.example", keys: [], removed: [] } as unknown as KeysView
+    expect((save(tree(never))?.props as { disabled: boolean }).disabled).toBe(false) // never: the old buttons
+    const end = (t: ReturnType<typeof tree>) => t.find((e) => e.type === "button" && e.props["aria-label"] === "End the mandate of alpha")
+    expect(end(tree(null))).toBeDefined() // the disabled one is still there, with the End beside it
+    expect((end(tree(null))?.props as { disabled?: boolean }).disabled ?? false).toBe(true)
+    expect((end(tree(never))?.props as { disabled?: boolean }).disabled ?? false).toBe(false)
+  })
+
+  it("names a login too old before the passkey is asked for, with the link of a fresh one (#1383)", async () => {
+    const sent: TrustSend[] = []
+    const api = { trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi
+    const home: HomeRecord = { name: "alpha", owner: "dion", public: true }
+    let draft: AgentsDraft = {}
+    const tree = () => all(render(() => CoordinationSettings({
+      home, draft, setDraft: (patch: Partial<AgentsDraft>) => { draft = { ...draft, ...patch } }, onAct: () => {},
+      by: { api, anchor: "hu-dion", view: VIEW, fresh: { until: Date.now() - 1000, login: "/login?fresh=1" } },
+      homes: { own: ["web"], member: [] },
+    })))
+    const button = (word: string) => tree().find((e) => e.type === "button" && textOf(e.props.children).includes(word))
+    const pick = (value: string) => {
+      const el = tree().find((e) => e.type === "select" && e.props["aria-label"] === "Whose coordinator gives tasks in alpha")
+      ;((el as unknown as { props: { onChange: (e: { target: { value: string } }) => void } })?.props.onChange)({ target: { value } })
+    }
+    pick("web")
+    ;(button("Save with passkey")?.props as { onClick: () => void }).onClick()
+    ;(button("Sign")?.props as { onClick: () => void }).onClick()
+    await vi.waitFor(() => { expect(textOf(tree())).toContain("Your login is older than 10 minutes") })
+    expect(sent).toEqual([]) // no gesture was asked for, nothing sent
+    expect(tree().some((e) => (e.props as { href?: string }).href === "/login?fresh=1")).toBe(true)
+  })
+
   it("keeps what this browser signed, the newest by iat, and tells the page", () => {
     const read = vi.fn()
     const end = onMandates(read)

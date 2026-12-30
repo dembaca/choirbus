@@ -49,6 +49,16 @@ from choirbus.model import FileInfo
 from choirbus.natsbus import Message, encode
 from audit_rig import Audit, FILE_ID, HOME, HOME_ID, KNOWN, OTHER_FILE_ID, ROOT, switched
 import audit_rig
+
+
+@pytest.fixture(autouse=True)
+def _no_key_ever(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The host of these tests pins no key of the owner's, and none ever was: the bridge's
+    record counts as before (the standing's own tests live in test_mandate_person.py)."""
+    async def never(now: float) -> bool:
+        return False
+
+    monkeypatch.setattr(mandate, "_person_side", never)
 rig = audit_rig.rig  # the fixtures, moved to audit_rig
 
 # every plan B piece: all are on in every channel since ADR-032 (test_whole_session_without_bot.py)

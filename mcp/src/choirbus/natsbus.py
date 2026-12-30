@@ -252,13 +252,27 @@ _SUBSCRIBE_DENIED_RE = re.compile(r'permissions violation for subscription to "(
 _HOME_FEEDS = {"goals": "goal record", "trust": "trust object"}
 
 
-def _take_trust_object(data: bytes, sender: str) -> bool:
-    """A record of the trust carrier to the module of its kind; False when neither takes it."""
+def _trust_home(subject: str) -> str:
+    """The home a trust carrier subject names (`<trust>.<home>.<anchor>`, a member's
+    `<trust>.in.<home>.<anchor>`), '' for any other form: a mandate record counts only on its
+    own home's subject (mandate.offer, #1383)."""
+    t = subject.split(".")
+    if t[0] == "trust" and len(t) == 3:
+        return t[1]
+    if t[0] == "trust" and t[1:2] == ["in"] and len(t) == 4:
+        return t[2]
+    return ""
+
+
+def _take_trust_object(data: bytes, sender: str, home: str = "") -> bool:
+    """A record of the trust carrier to the module of its kind; False when neither takes it.
+    `home`: the home the subject names, for the mandate's own check (#1383)."""
     from . import approvallevel, follow, foreignrecord, mandate, pattern, unsigned  # as in NatsBus._on_trust_msg
 
     return (follow.offer(data, sender=sender) or pattern.offer(data, sender=sender)
             or approvallevel.offer(data, sender=sender)
-            or foreignrecord.offer(data, sender=sender) or mandate.offer(data, sender=sender)
+            or foreignrecord.offer(data, sender=sender)
+            or mandate.offer(data, sender=sender, home=home)
             or unsigned.offer(data, sender=sender))
 
 
@@ -5222,8 +5236,10 @@ class NatsBus:
         data = bytes(msg.data)
         try:
             # the subject's last token is the publisher's own anchor (the login service grants no other)
-            sender = owner_of_token(str(msg.subject).rpartition(".")[2])
-            taken = len(data) <= TRUST_MAX_BYTES and await asyncio.to_thread(_take_trust_object, data, sender)
+            subject = str(msg.subject)
+            sender = owner_of_token(subject.rpartition(".")[2])
+            taken = len(data) <= TRUST_MAX_BYTES and await asyncio.to_thread(
+                _take_trust_object, data, sender, _trust_home(subject))
         finally:
             # after the record itself: the last one of a replay counts with it
             follow.delivered(ack.pending, first=ack.consumer_seq == 1, since=since)

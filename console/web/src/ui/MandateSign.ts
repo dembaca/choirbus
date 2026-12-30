@@ -56,8 +56,18 @@ export function mandateUnsignedMark(saved: SavedMandate | null, standing: { home
   return saved !== null && saved.coordinator === standing.home && now < saved.until ? null : "due"
 }
 
-/** What a mandate is signed with: the console's API, the person's anchor and the login service's key list. */
-export interface MandateBy { api: ConsoleApi; anchor: string; view: KeysView | null }
+/** What a mandate is signed with: the console's API, the person's anchor, the login service's key list and
+ * when this login stops being fresh enough to send (`/v1/me`'s `loginFreshUntil` and `freshLogin`), for the
+ * check before the passkey is asked for (#1383). */
+export interface MandateBy { api: ConsoleApi; anchor: string; view: KeysView | null; fresh?: { until: number; login?: string } }
+
+/** The word when the login is too old to send anything, as the server says it too (TrustParts' login_stale). */
+export const LOGIN_STALE_TEXT = "Your login is older than 10 minutes: sign in again, then send."
+
+/** Whether the login is known to be too old for the send, before any gesture is asked for (#1383). */
+export function loginStale(by: MandateBy, now: number): boolean {
+  return by.fresh !== undefined && by.fresh.until <= now * 1000
+}
 
 /** Has the passkey sign the record, sends it to the home's trust subject and only then keeps what was sent
  * in this browser; a cancelled gesture or a refused send keeps nothing. The login service's entry is the
@@ -87,3 +97,14 @@ export const mandateSaved = (by: MandateBy | undefined, home: string): SavedMand
 export const mandateSentText = (end: boolean): string => end
   ? "Sent. The hosts that pin your key end the mandate from their next look."
   : "Sent. The hosts that pin your key take this mandate from their next look."
+
+/** The word of the line when the record went but the entry without a signature failed: the signature counts,
+ * both steps are tried again by another click (#1383). */
+export const mandateHalfText = (end: boolean, why: string): string => end
+  ? `The record was sent; the entry without a signature could not be ended: ${why} Try both again.`
+  : `The record was sent; the entry without a signature failed: ${why} Try both again.`
+
+/** The word of the line when an end's record could not be signed but the entry without a signature was ended
+ * anyway (both steps, always, #1383): the hosts that pin the key end it only once the record reaches them. */
+export const mandateEndFailedText = (why: string): string =>
+  `The record could not be signed: ${why} The entry without a signature was ended anyway; sign again.`

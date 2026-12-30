@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react"
+import { TrustRefused } from "../api/types"
 import type { AgentCard, AgentsBy, ChatGapWhy, ChatPeopleRow, ConsoleApi, HomeAct, HomeAgents, HomeRecord, HomesAnswer, JoinEntry, MemberHome, MyAgent, Operator } from "../api/types"
 import { SignedOutError } from "../api/http"
 import { TrustSection } from "./Trust"
 import { useHomeSettings } from "./homeSettings"
 import { OtherHomes, followSignerOf } from "./TrustFollow"
 import { NotSigned } from "./NotSigned"
-import { MandateChoice, MandateBy, mandateProblem, mandateSaved, mandateSay, mandateSentText, mandateUnsignedMark, signMandate } from "./MandateSign"
+import { LOGIN_STALE_TEXT, MandateChoice, MandateBy, mandateEndFailedText, mandateHalfText, mandateProblem, mandateSaved, mandateSay, mandateSentText, mandateUnsignedMark, loginStale, signMandate } from "./MandateSign"
 import { patternNow, PatternSwitch, type PatternBy } from "./PatternSwitch"
 import { loadPattern, onPatterns } from "../trust/patternStore"
+import { onMandates } from "../trust/mandateStore"
+import { keyState } from "../trust/unsigned"
 import { failureText, loadKey, nowSec, useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
 import { useMyAgents } from "./useMyAgents"
@@ -40,7 +43,9 @@ export function stateOf(home: HomeRecord): "active" | "halted" | "retired" {
 export interface Draft { members: string; why: string; to: string; purpose?: string }
 const EMPTY: Draft = { members: "", why: "", to: "" }
 
-type Act = (body: HomeAct) => void
+/** One act on a home: fire-and-forget, or a promise of why it failed (null it went through), for
+ * the mandate's second step to await (#1383): the caller that does not look at it loses nothing. */
+export type Act = (body: HomeAct) => void | Promise<string | null>
 
 export const DEBUG_CATEGORIES = ["wake", "identity", "sig", "asks", "calls", "props", "crown"] as const
 export const DEBUG_DURATIONS: readonly { sec: number; label: string }[] = [
@@ -187,10 +192,12 @@ function mandateTyped(a: HomeAgents | undefined, d: AgentsDraft) {
 }
 
 /** What "Save" sends: the mandate of the home picked; null, which ends the one that stands, for the home's own
- * coordinator; undefined where there is nothing to save. */
-function mandateToSave(a: HomeAgents | undefined, d: AgentsDraft) {
+ * coordinator; undefined where there is nothing to save. With a passkey the end is always something to save
+ * once it is picked (#1383): a signed mandate ends without the bridge's record too; the buttons without a
+ * signature keep waiting for a mandate that stands. */
+function mandateToSave(a: HomeAgents | undefined, d: AgentsDraft, ready = false) {
   const typed = mandateTyped(a, d), home = typed.mHome.trim(), note = typed.note.trim()
-  if (home === "") return a?.mandate ? null : undefined
+  if (home === "") return a?.mandate || (d.mHome !== undefined && ready) ? null : undefined
   if (!HOME_NAME.test(home) || typed.note.length > 200) return undefined
   return { home, ...(typed.until ? { until: typed.until } : {}), ...(note ? { note } : {}) }
 }
@@ -219,31 +226,49 @@ function MandateAsk({ h, coordinator, day, note, busy, onSign, onCancel }: {
 
 /** "Save with passkey" and what follows it (#1383): the confirm dialog, then the two steps — the signed
  * record to the home's trust subject first, then the same choice over the login service, as hosts without the
- * key, older hosts and the mandate holder's side read that entry. A first step that fails sends nothing on;
- * a second that fails leaves the signature counting, with the page's notice saying so — another click tries
- * both again. */
-function MandatePasskey({ h, by, choice, mandate, onAct }: {
+ * key, older hosts and the mandate holder's side read that entry. Both steps are awaited and the line says
+ * what each did: a first step that fails sends nothing on for a setting; an end is still sent over the login
+ * service, with the failure named (the hosts that pin the key end it only once the record reaches them); a
+ * second that fails leaves the signature counting, with the page's notice saying so — another click tries both
+ * again. A login too old to send is named before the passkey is asked for, with the link of a fresh one. */
+function MandatePasskey({ h, by, choice, mandate, quiet, onAct }: {
   h: string; by: MandateBy; choice: MandateChoice
   mandate: { home: string; until?: string; note?: string } | null | undefined
+  /** Whether the fields were never touched: the record's own rules are not said yet (#1383). */
+  quiet: boolean
   onAct: Act
 }) {
   const [ask, setAsk] = useState(false)
   const [busy, setBusy] = useState(false)
-  const [line, setLine] = useState<string | null>(null)
+  const [line, setLine] = useState<{ text: string; login: string | null } | null>(null)
   const end = choice.coordinator === ""
   const problem = mandateProblem(choice, nowSec())
+  const say = (text: string, e?: unknown): void => {
+    setLine({ text, login: e instanceof TrustRefused ? e.login : null })
+  }
   const save = async (): Promise<void> => {
     if (busy || mandate === undefined) return
     setBusy(true) // one gesture at a time: a second click starts no second passkey request
     setAsk(false)
-    setLine("Waiting for your passkey…")
+    if (loginStale(by, nowSec())) { // before the passkey: the login would refuse the send anyway
+      setLine({ text: LOGIN_STALE_TEXT, login: by.fresh?.login ?? null })
+      setBusy(false)
+      return
+    }
+    setLine({ text: "Waiting for your passkey…", login: null })
+    let signed: string | null = null
+    let refused: unknown = null
     try {
       await signMandate(by, h, choice, nowSec())
-      onAct({ act: "agents", home: h, mandate }) // the login service, as today: the hosts that pin the person's key count the signed record alone
-      setLine(mandateSentText(end))
     } catch (e: unknown) {
-      setLine(failureText(e)) // nothing was sent on; another click tries both again
+      signed = failureText(e) // the record did not reach the trust subject
+      refused = e
+      if (!end) { say(signed, refused); setBusy(false); return } // nothing was sent on
     }
+    const second = await onAct({ act: "agents", home: h, mandate }) // the login service, as today
+    if (signed !== null) setLine({ text: mandateEndFailedText(signed), login: refused instanceof TrustRefused ? refused.login : null })
+    else if (typeof second === "string") setLine({ text: mandateHalfText(end, second), login: null })
+    else setLine({ text: mandateSentText(end), login: null })
     setBusy(false)
   }
   return (
@@ -251,8 +276,12 @@ function MandatePasskey({ h, by, choice, mandate, onAct }: {
       <button type="button" className="homes-primary" disabled={mandate === undefined || problem !== null || busy}
         aria-label={`Save the mandate of ${h} with the passkey`}
         onClick={() => { setLine(null); setAsk(true) }}>Save with passkey</button>
-      {problem !== null && <p className="homes-note homes-follow__line" role="alert">{problem}</p>}
-      {line !== null && <p className="homes-note homes-follow__line" role="status">{line}</p>}
+      {!quiet && problem !== null && <p className="homes-note homes-follow__line" role="alert">{problem}</p>}
+      {line !== null && (
+        <p className="homes-note homes-follow__line" role="status">
+          {line.text}{line.login !== null && <> <a href={line.login}>Sign in again</a></>}
+        </p>
+      )}
       {ask && <MandateAsk h={h} {...mandateSay(choice, nowSec())} busy={busy} onSign={() => { void save() }} onCancel={() => { setAsk(false) }} />}
     </>
   )
@@ -260,15 +289,21 @@ function MandatePasskey({ h, by, choice, mandate, onAct }: {
 
 /** "Accept tasks from", on the line of the home's coordinator switch: its label with the mandate's mark, the
  * fields and Save. Who set the mandate is the label's tooltip. With the person's passkey (#1383) "Save with
- * passkey" signs the record first (MandatePasskey), without one the setting goes over the login service as
- * today. No hooks: the drafts live in the page. */
+ * passkey" signs the record first (MandatePasskey), and with a key list that is not read (keyState) no button
+ * works until it is: only where no key ever was do the buttons without a signature show. No hooks: the drafts
+ * live in the page. */
 function MandateSetting({ h, a, d, set, onAct, now, homes, by }: SettingProps & { now: number; homes: TaskHomes; by?: MandateBy }) {
   const { mHome, until, note } = mandateTyped(a, d)
-  const mandate = mandateToSave(a, d)
   const signer = by !== undefined ? followSignerOf(by.view, loadKey(by.anchor)?.cred ?? null, location.hostname) : null
   const ready = (by?.anchor ?? "") !== "" && signer !== null && signer.key !== null && !signer.unsigned
+  const mandate = mandateToSave(a, d, ready)
+  const keys = by !== undefined ? keyState(by.view, loadKey(by.anchor)?.cred ?? null) : null
+  const unsigned = !ready && (keys === null || keys === "never") // the old buttons only where no key ever was
   const choice: MandateChoice = { coordinator: mHome.trim(), untilDay: until, note }
-  const mark = mandateUnsignedMark(mandateSaved(by, h), a?.mandate, ready, nowSec())
+  const look = a?.mandate !== undefined ? mandateLook(a.mandate, now) : null
+  // no "not signed" beside "expired" (#1383): what stands is over, not unsiged
+  const mark = look !== null && look.tone === "expired"
+    ? null : mandateUnsignedMark(mandateSaved(by, h), a?.mandate, ready, nowSec())
   return (
     <div className="homes-field homes-mandate-setting">
       <span className="homes-setting__now" title={a?.mandate ? setBy(a.mandate) : undefined}>
@@ -281,14 +316,24 @@ function MandateSetting({ h, a, d, set, onAct, now, homes, by }: SettingProps & 
       <input type="text" maxLength={200} aria-label={`Note of the mandate of ${h} (optional)`} placeholder="note (optional)"
         value={note} onChange={(e) => { set({ note: e.target.value }) }} />
       {ready && by !== undefined ? (
-        <MandatePasskey h={h} by={by} choice={choice} mandate={mandate} onAct={onAct} />
-      ) : (
+        <MandatePasskey h={h} by={by} choice={choice} mandate={mandate}
+          quiet={d.mHome === undefined && d.until === undefined} onAct={onAct} />
+      ) : unsigned ? (
         <>
           <button type="button" disabled={mandate === undefined} aria-label={`Save the mandate of ${h}`}
             onClick={() => { if (mandate !== undefined) onAct({ act: "agents", home: h, mandate }) }}>Save</button>
           {a?.mandate && (
             <button type="button" aria-label={`End the mandate of ${h}`}
               onClick={() => { onAct({ act: "agents", home: h, mandate: null }) }}>End mandate</button>
+          )}
+        </>
+      ) : (
+        <>
+          <button type="button" disabled aria-label={`Save the mandate of ${h}`}
+            title="Your key list is not read yet">Save</button>
+          {a?.mandate && (
+            <button type="button" disabled aria-label={`End the mandate of ${h}`}
+              title="Your key list is not read yet">End mandate</button>
           )}
         </>
       )}
@@ -984,6 +1029,12 @@ function usePatternsKept(): void {
   useEffect(() => onPatterns(() => { setKept((n) => n + 1) }), [])
 }
 
+/** Draws the page anew after a mandate record was signed (#1383), so its "not signed" mark says what stands. */
+function useMandatesKept(): void {
+  const [, setKept] = useState(0)
+  useEffect(() => onMandates(() => { setKept((n) => n + 1) }), [])
+}
+
 /** The Manage page once `/v1/me` answered; nothing before. `cards`: the operator's live agents,
  * for the agent count per home. */
 export function Homes({ api, me, cards, onAddAgent, follow, onMe }: {
@@ -1023,25 +1074,27 @@ function HomesPage({ api, me, cards, onAddAgent, follow, onMe }: {
     }
   }, [api])
   useEffect(() => { if (on) void load() }, [on, load])
-  const act = useCallback((body: HomeAct) => {
+  const act = useCallback(async (body: HomeAct): Promise<string | null> => {
     setError(null)
-    void (async () => {
-      try {
-        await api.homesAct(body)
-        if (body.act === "create") { setName(""); setPurpose(""); setMattermost(false); setNewOpen(false) }
-        setDrafts((was) => draftsAfter(was, body))
-        if (body.act === "agents") setAgentsDrafts((was) => ({ ...was, [body.home]: AGENTS_EMPTY }))
-      } catch (e: unknown) {
-        if (!(e instanceof SignedOutError)) setError(e instanceof Error ? e.message : String(e))
-      }
-      await load()
-    })()
+    try {
+      await api.homesAct(body)
+      if (body.act === "create") { setName(""); setPurpose(""); setMattermost(false); setNewOpen(false) }
+      setDrafts((was) => draftsAfter(was, body))
+      if (body.act === "agents") setAgentsDrafts((was) => ({ ...was, [body.home]: AGENTS_EMPTY }))
+    } catch (e: unknown) {
+      const why = e instanceof SignedOutError ? null : e instanceof Error ? e.message : String(e)
+      if (why !== null) setError(why)
+      return why // the mandate's second step names it in its line (#1383); nothing else looks
+    }
+    await load()
+    return null
   }, [api, load])
   const confirm = useCallback((text: string) => {
     try { return window.confirm(text) } catch { return false }
   }, [])
 
   usePatternsKept()
+  useMandatesKept()
   const openHome = useOpenHome(data, drafts, agentsDrafts, now)
   const { approvals, foreign, settings, signAll, keys, inRow, notesInRow, cells, selects, pair, memberParts } =
     useHomeSettings({ api, me, data, mine, open: openHome.open, onMe })
@@ -1073,7 +1126,8 @@ function HomesPage({ api, me, cards, onAddAgent, follow, onMe }: {
                 open={openHome.open === home.name} onEdit={() => { openHome.toggle(home.name) }}
                 onAct={act} confirm={confirm} onAddAgent={onAddAgent} retiredTermSec={d.retired_term_sec} now={now}
                 approvals={cells(home.name, home.public)}>
-                <HomeForms home={home} by={{ api, anchor: me.anchor ?? "", view: approvals.view, cards }} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
+                <HomeForms home={home} by={{ api, anchor: me.anchor ?? "", view: approvals.view, cards,
+                  ...(me.loginFreshUntil !== undefined ? { fresh: { until: me.loginFreshUntil, login: me.freshLogin } } : {}) }} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
                   signing={selects(home.name, home.public)} pair={pair(home.name)}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }}
                   setAgentsDraft={(patch) => { setAgentsDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? AGENTS_EMPTY), ...patch } })) }} />

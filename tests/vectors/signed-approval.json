@@ -837,7 +837,32 @@
    "why": "a mandate with an unknown field",
    "rule": "schema",
    "raw": "{\"coordinator\":\"harbor\",\"exp\":1800000600,\"home\":\"atlas\",\"iat\":1800000000,\"kind\":\"mandate\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"note\":\"release\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1,\"who\":\"harbor\"}"
-  }
+  },
+  {
+   "why": "a mandate whose end is at its start",
+   "rule": "term",
+   "raw": "{\"coordinator\":\"harbor\",\"exp\":1800000600,\"home\":\"atlas\",\"iat\":1800000000,\"kind\":\"mandate\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"note\":\"release\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1800000000,\"v\":1}"
+  },
+  {
+   "why": "a mandate note of 201 characters",
+   "rule": "schema",
+   "raw": "{\"coordinator\":\"harbor\",\"exp\":1800000600,\"home\":\"atlas\",\"iat\":1800000000,\"kind\":\"mandate\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"note\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a mandate note with a control character",
+   "rule": "schema",
+   "raw": "{\"coordinator\":\"harbor\",\"exp\":1800000600,\"home\":\"atlas\",\"iat\":1800000000,\"kind\":\"mandate\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"note\":\"a\\u0001b\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a mandate that names a person as the coordinator",
+   "rule": "schema",
+   "raw": "{\"coordinator\":\"hu:ann\",\"exp\":1800000600,\"home\":\"atlas\",\"iat\":1800000000,\"kind\":\"mandate\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"note\":\"release\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a mandate whose coordinator is no home's name",
+   "rule": "schema",
+   "raw": "{\"coordinator\":\"~harbor\",\"exp\":1800000600,\"home\":\"atlas\",\"iat\":1800000000,\"kind\":\"mandate\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"note\":\"release\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+ }
  ],
  "assertions": [
   {

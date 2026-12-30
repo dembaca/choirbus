@@ -117,9 +117,31 @@ def test_of_two_records_of_one_second_the_end_wins(pinned: None) -> None:
     assert mandate._person_kept[w.HOME].obj["coordinator"] == ""
 
 
-def test_a_record_that_names_another_home_is_kept_only_for_that_home(pinned: None) -> None:
-    mandate.offer(w.signed(mandate_obj(home="elsewhere")), w.AT, sender=w.ALICE)
+def test_a_record_counts_only_on_its_own_home_s_subject(pinned: None) -> None:
+    """The carrier's subject names the home (`<trust>.<home>.<anchor>`, 7ihd's fourth finding):
+    a record that names another is taken but not kept — whatever its signer, it suspends nothing.
+    On its own subject it is kept, and with none named (the reader's word) as today."""
+    assert mandate.offer(w.signed(mandate_obj(home="elsewhere")), w.AT, sender=w.ALICE,
+                         home=w.HOME) is True
+    assert mandate._person_kept == {}
+    assert mandate.offer(w.signed(mandate_obj(home="elsewhere")), w.AT, sender=w.ALICE,
+                        home="elsewhere") is True
     assert set(mandate._person_kept) == {"elsewhere"}
+    assert mandate.offer(w.signed(mandate_obj(home="elsewhere")), w.AT, sender=w.ALICE) is True
+    assert mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE) is True  # no home named: as today
+    assert set(mandate._person_kept) == {"elsewhere", w.HOME}
+
+
+async def test_a_member_s_host_does_not_take_the_home_owner_s_mandate(pinned: None) -> None:
+    """Per person it stays (7dw7's second decision): a host that pins the member's key takes only
+    a record the member signed; the home owner's mandate, signed with a key this host never
+    pinned, mandates nothing there — the owner cannot change that by signing."""
+    owner = mandate_obj(signer=w.FRIEND, signer_key=_PHONE.cred, note="by the owner")
+    assert mandate.offer(w.signed(owner), w.AT, sender=w.FRIEND) is True  # dropped without a word
+    assert mandate._person_kept == {}
+    ok, home = await _refresh()
+    m, why = await mandate.current(_Home(), float(w.AT))
+    assert (ok, m) == (True, None) and "none signed by this host's owner" in why
 
 
 async def test_a_record_that_no_longer_verifies_is_none_not_the_bridge_s(pinned: None) -> None:
@@ -187,32 +209,85 @@ async def test_the_end_counts_at_the_next_use_not_at_the_next_refresh(pinned: No
     assert m is None and "ended the mandate" in why
 
 
-async def test_while_the_carrier_is_not_read_to_its_end_none_counts(pinned: None) -> None:
-    """As a follow's (follow._carrier_gap): after a start or a lost connection the carrier is
-    read anew from its start, and until it has caught up no record counts — an old mandate
-    whose end may still be in flight counts not."""
+async def test_after_a_lost_connection_nothing_counts_until_all_is_newly_read(pinned: None) -> None:
+    """Stricter than a follow's gap (follow.carrier_unread, as approvallevel reads it): a mandate
+    spares an ask, so after a start or a lost connection the carrier is read anew from its first
+    message to its end, and until then no record counts — an old mandate whose end may still be
+    in flight counts not."""
     mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE)
-    w.follow.reset()  # as after a start: nothing delivered yet
+    w.follow.reset()  # as after a start: nothing read through yet
     await _refresh()
     m, why = await mandate.current(_Home(), float(w.AT))
-    assert m is None and "has delivered nothing" in why
-    w.follow.delivered(3)  # three more to come: not caught up either
+    assert m is None and why == "the trust carrier has not been read from its start to its end yet"
+    w.follow.delivered(3, first=True)  # three more to come: not through either
     m, why = await mandate.current(_Home(), float(w.AT))
-    assert m is None and "not been read to its end" in why
-    w.follow.delivered(0)
+    assert m is None and why == "the trust carrier has not been read from its start to its end yet"
+    w.follow.delivered(0, first=True)
     m, why = await mandate.current(_Home(), float(w.AT))
     assert (m is not None, why) == (True, "")
 
 
-async def test_a_home_the_directory_does_not_know_names_no_holder(pinned: None) -> None:
-    """The named home's id comes from the channel directory, as work_channel_id reads it: a
-    home it holds no id for leaves the mandate without one, and the crown names no holder."""
+async def test_a_home_the_directory_does_not_know_and_the_bridge_names_none_is_no_mandate(
+        pinned: None) -> None:
+    """The named home's id comes from the channel directory, as work_channel_id reads it; where
+    that knows the home not, only the id is taken from the bridge's own record of this home
+    (7dw7's first point) — and where that names none, the mandate is none and names why."""
     mandate.offer(w.signed(mandate_obj(coordinator="nowhere")), w.AT, sender=w.ALICE)
+    mandate._bridge.clear()  # another test's read of this home counts no longer here
     await _refresh()
     m, why = await mandate.current(_Home(), float(w.AT))
-    assert (m.home, m.home_id, why) == ("nowhere", "", "")
-    name, why = await mandate.holder(_Home(), m, only=True, now=float(w.AT))
-    assert (name, why) == ("", "~nowhere not found")
+    assert m is None and "does not name it (none set in the console)" in why
+
+
+class _Bridge(_Home):
+    """The host's own home whose bridge record the fallback reads: `token`, what the console set."""
+
+    def __init__(self, token: str | None) -> None:
+        super().__init__()
+        self.token = token
+
+    async def mandate_record(self, home: str) -> str | None:
+        self.reads += 1
+        return self.token
+
+
+@pytest.fixture
+def registrar(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The registrar's keys, as a host that reads the bridge's records has them pinned."""
+    from test_ask_mode_signed import _key, _x
+
+    monkeypatch.setenv(attest.KEYS_ENV, _x(_key()))
+
+
+async def test_where_the_directory_knows_the_home_not_only_the_id_comes_from_the_bridge_s_record(
+        pinned: None, registrar: None) -> None:
+    """Only the id, and only where the record's home is exactly the signed coordinator: value,
+    end and note stay from the signature. A home the console's record names not leaves none."""
+    from test_mandate_signed import record
+
+    mandate._bridge.clear()  # another test's read of this home counts no longer here
+
+    def token(home_name: str, home: str) -> str:
+        return record(channel="c" * 26, home=home, home_name=home_name,
+                      iat=int(w.AT), exp=int(w.AT) + 3600)
+
+    cid = "h" * 26
+    bridge = _Bridge(token("nowhere", cid))
+    mandate.offer(w.signed(mandate_obj(coordinator="nowhere")), w.AT, sender=w.ALICE)
+    await mandate.refresh(bridge, float(w.AT))
+    m, why = await mandate.current(bridge, float(w.AT))
+    assert (m.role, m.home, m.home_id, m.by, m.note, why) == \
+        (f"coordinator of ~nowhere", "nowhere", cid, w.ALICE, "release", "")
+    # a record that names another home gives no id: none holds, the why names the other home
+    mandate._bridge.clear()  # the read is kept for the home, as a crown record's is
+    other = _Bridge(token("elsewhere", "x" * 26))
+    await mandate.refresh(other, float(w.AT))
+    m, why = await mandate.current(other, float(w.AT))
+    assert m is None and "names another home (~elsewhere)" in why
+    # the read is cached: one ask serves every judgement until it runs out
+    assert bridge.reads == 1
+    await mandate.current(bridge, float(w.AT))
+    assert bridge.reads == 1
 
 
 async def test_without_pins_the_bridge_s_record_counts_as_today(
@@ -259,7 +334,7 @@ def whole(monkeypatch):
     pin = trust.Pin(w.ALICE, "dembaca", (w.OWN.key,), now + 60 * DAY, now - DAY)
     monkeypatch.setattr(trust, "load", lambda: _state(pin))
     w.follow.reset()
-    w.follow.delivered(0)  # the carrier has caught up
+    w.follow.delivered(0, first=True)  # the carrier read from its first message to its end
     yield c
     w.follow.reset()
 
@@ -280,3 +355,32 @@ async def test_the_foreign_crown_s_task_carries_the_mark_and_the_end_takes_it(wh
     [next_one] = await _items(_event(_nats_post(HUB_NAME, seq=8, at=int(time.time() * 1000)),
                                      "mention"))
     assert "mandated" not in next_one
+
+
+# --- over a real nats-server: the foreign home's id (7dw7's first point) ---------------------
+
+async def test_over_nats_the_foreign_home_s_id_comes_from_the_bridge_s_record(
+        rig: object, pinned: None, registrar: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A session over NATS knows only its own home, its guests and the lobby in the channel
+    directory (nats_port.get_channel_id): a foreign coordinator home is no channel of it, and
+    the id comes from the bridge's own record alone."""
+    from fakes import WORK
+    from test_nats_port import _agent
+
+    port, _ = await _agent(rig, "alice")  # type: ignore[arg-type]
+    mandate._bridge.clear()  # another test's read of this home counts no longer here
+    cid = "h" * 26
+    with pytest.raises(Exception):
+        await port.get_channel_id("harbor")  # the directory knows the foreign home not
+    from test_mandate_signed import record
+
+    async def bridge(channel_id: str) -> str | None:
+        assert channel_id == WORK
+        return record(channel=WORK, home=cid, home_name="harbor",
+                      iat=int(w.AT), exp=int(w.AT) + 3600)
+
+    monkeypatch.setattr(port, "mandate_record", bridge)
+    assert mandate.offer(w.signed(mandate_obj(home="home", coordinator="harbor")),
+                         w.AT, sender=w.ALICE, home="home") is True
+    m, why = await mandate.current(port, float(w.AT))
+    assert (m.home, m.home_id, why) == ("harbor", cid, "")

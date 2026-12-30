@@ -6,6 +6,10 @@ before 0.5.0 are described in the git history; entries before 0.100.0 are in
 
 ## 0.134.0
 
+### Breaking
+
+- **On a host with a pinned key the home owner's mandate counts only for the owner's own agents ([ADR-025's amendment of 2026-12-30](docs/arc42/09-architecture-decisions.md#adr-025-the-mandate-the-standing-rule-and-the-ask-mode-set-by-a-persons-key-the-log-and-four-eyes), #1383):** where a host pins its owner's key, or a key of theirs was ever pinned there, only the owner's own passkey-signed mandate record counts for their agents and the bridge's record never — not even where none of the person's can be read — and a member's host takes no home owner's mandate. Without such a pin the bridge's record counts as before; each mandate a host of this release is to count over the owner's key is signed again.
+
 ## 0.133.0
 
 Needs: 0.133.0 on the central bridge before the login service.

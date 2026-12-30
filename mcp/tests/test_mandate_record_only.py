@@ -18,6 +18,16 @@ from test_mandate import (HOLDER, HOLDER_NAME, HUB, ME_NAME, MINE, NOW, NOW_MS, 
 from test_mandate_signed import record
 from records_url_rig import _chat
 
+
+@pytest.fixture(autouse=True)
+def _no_key_ever(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The host of these tests pins no key of the owner's, and none ever was: the bridge's
+    record counts as before (the standing's own tests live in test_mandate_person.py)."""
+    async def never(now: float) -> bool:
+        return False
+
+    monkeypatch.setattr(mandate, "_person_side", never)
+
 def _nats_post(user: str, seq: int = 7, text: str = "TASK · fix login · @agent-me"):
     return post_of({"id": f"n1:agents:{seq}", "user_id": user, "channel_id": WORK, "root_id": "",
                     "message": text, "create_at": NOW_MS})

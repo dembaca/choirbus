@@ -5744,17 +5744,23 @@ chat account already has on that host.
 Status: Accepted 2026-12-30 by the owner (bus ask n1:ai-agent-bus-dev:65776, SIGNED at 13:04); built for 0.134.0: the host
 (`mandate.py`, [RT-6.26](06-runtime-view.md#626-mandate-for-a-role) step 1), the console's Homes page
 ([RT-6.50](06-runtime-view.md#650-a-persons-own-homes) step 10) and the shared vectors. For the
-mandate it **ends the amendment of 2026-12-23 above**: on a host that pins the owner's key the bridge's mandate record counts
-nothing there, only the owner's own signed record does, and in doubt — none of theirs readable, the carrier not read to its
-end — no mandate holds. Without such a pin the bridge's record counts as before (ADR-029), and a host of 0.133.0 refuses the
-unknown kind and keeps it: nothing changes for it. The ask mode is gone since 0.134.0 (ADR-005's amendment, #1867) and the
+mandate it **ends the amendment of 2026-12-23 above**: on a host that pins the owner's key — or where one of theirs was
+ever pinned, the word an unsigned record goes by ([RT-6.64](06-runtime-view.md#664-a-persons-own-settings-without-a-passkey)) —
+the bridge's mandate record counts nothing there, only the owner's own signed record does, and only for the owner's own
+agents: a member's host takes no owner's mandate, per person. In doubt — none of theirs readable, the pins unusable, the
+carrier not read through after a lost connection — no mandate holds, and nothing is kept as a verdict: a task is judged
+again. The record counts only on its own home's subject, and the named home's channel id comes from the channel directory;
+where that knows the home not, only the id is taken from the bridge's own record of this home, and only where the home it
+names is the signed coordinator: where neither names it, no mandate holds and `bus_info` names why. Without such a pin and
+without a key ever, the bridge's record counts as before (ADR-029), and a host of 0.133.0 refuses the unknown kind and
+keeps it: nothing changes for it. The ask mode is gone since 0.134.0 (ADR-005's amendment, #1867) and the
 debug switch stays with ADR-029, so of point 2's records this ends the mandate alone.
 
 *The form deviates from point 2 above, on purpose.* The record is not one of point 2's kinds with an `id` and a `state: "off"`;
 it is the follow records' form (ADR-030 point 3, [RT-6.54](06-runtime-view.md#654-following-another-persons-crown-the-signed-follow-record)),
 which the carrier, the pins and the hosts already judge, keeping one shape for everything a person's passkey signs on the trust
 carrier: `signer` and `signer_key` as a follow's, with one passkey assertion; `home`, the home itself, as the carrier's subject
-names it (`<trust>.<home>.<anchor>`; the host takes a record only from its signer's own subject); `coordinator`, the name of the
+names it (`<trust>.<home>.<anchor>`; the host takes a record only from its signer's own subject and only on its own home's); `coordinator`, the name of the
 home whose crown gives the tasks, never a person — the crown resolves whoever holds it then — and `''` ending the mandate
 ("this home's coordinator"), as a follow that names nobody ends the follow; `until`, after `iat` and at most 30 days, the full
 term at the end; `note`, at most 200 characters, none at the end; and `iat`, `exp` and `nonce` as every kind. One record per

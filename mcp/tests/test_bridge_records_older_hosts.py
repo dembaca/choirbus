@@ -344,7 +344,10 @@ PROVEN = {
         # #807 round 5: `pattern.offer` tells no change, the carrier's end does on the loop: the tags pass again
         # #1867 (0.134.0): no ask mode on the host (askroute, config's `UNREAD`, the records' readers), as far
         # as this walk reaches them; no reader of a bridge record changed: the tags pass again
-        "7698c2e763e460a9e112b57f2a24372e4b66ac88d7725bcf6086354f3106e3df",
+        # #1383 (0.134.0): the trust handler names the subject's home to the mandate's reader
+        # (`_trust_home`, mandate.offer's `home`), which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again
+        "4b6f644913d44b710213dde5b19d0b202a281d7dfcffdc15de3a4315e14cbd73",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
