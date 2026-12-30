@@ -150,5 +150,7 @@ describe("fullscreen and the page's notices (#1878)", () => {
     expect(rule).toContain("position: fixed;")
     expect(Number(rule.match(/z-index: (\d+)/)![1])).toBeGreaterThan(30)  // over the drawer
     expect(css).toContain(".stage__notices { display: contents; }")  // in the page they keep their places
+    // opaque: the dark theme's tint alone would let the graph show through
+    expect(css).toMatch(/\.stage__notices > \.notice \{ background: [^}]*var\(--surface\); \}/)
   })
 })

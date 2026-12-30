@@ -116,6 +116,8 @@ html.graph-full .stage__notices {
   max-width: calc(100vw - 32px);
   z-index: 31;
 }
+/* --gone-bg is a faint tint in dark: the surface under it, or the graph shows through the words */
+html.graph-full .stage__notices > .notice { background: linear-gradient(var(--gone-bg), var(--gone-bg)), var(--surface); }
 html.graph-full :is(.graph-strip--full, .drawer--detail) { visibility: visible; }
 .graph-strip.graph-strip--full:not(.graph-strip--folded) {
   position: fixed;
