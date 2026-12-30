@@ -2747,7 +2747,7 @@ row on the Manage page shows a "No coordinator" chip and, beside the 👑, the o
 **Addition (2026-12-30): the login service's wait reaches the Manage page (#1883).** The admin API's two 429s name
 their wait in `Retry-After`, in whole seconds rounded up and at least one, and a refused try takes no token, so a
 refusal never pushes the next one further back. The console passes that one header of the login service's answer on
-and no other; the page then waits as named instead of guessing (RT-6.50 step 10). Two reads of one session and one
+and no other, so that the page can wait as named instead of guessing (RT-6.50 step 10). Two reads of one session and one
 route that are under way at the same time share one request of the login service (`app._UnderWay`); a caller that goes
 away, or an error, does not take the other callers with it, and an act of the session ends the sharing: a read begun
 before it is never joined after it. Nothing is kept beyond the call: no answer outlives the request that made it.
