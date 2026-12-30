@@ -271,7 +271,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
           </span>
         </div>
         <div className="agents__controls">
-          <AddAgentButton onClick={onAddAgent} />
+          <AddAgentButton onClick={onAddAgent} className="homes-primary" />
           <label className="agents__search">
             <SearchIcon />
             <span className="sr-only">Search home, agent or person</span>
@@ -394,16 +394,18 @@ function GroupBlock({ item, by, stats, waiting, lit, homes, posts, selected, pan
           <span className="group__name mono" title={g.label}>{g.label}</span>
           <OlderNote than={g.olderThan} />
           <StateBar states={g.states} total={g.total} />
-          <span className="group__facts muted">{g.reachable} of {g.total} reachable</span>
+          {g.total > 0 && <span className="group__facts muted">{g.reachable} of {g.total} reachable</span>}
           {g.working > 0 && <span className="group__facts muted">{g.working} working</span>}
           {g.asksForYou > 0 && <span className="chip chip--for-me">{g.asksForYou} for you</span>}
           <span className="group__posts">{by === "home" && <PostCount of={posts.get(g.key)} />}</span>
-          <span className="group__tokens muted" title={tokenTitle}>
-            {day === null ? EMPTY : `${todayText(day)} tokens today`}
-            {day !== null && covered < g.total && (
-              <span className="group__covers"> · {covered} of {g.total} agents</span>
-            )}
-          </span>
+          {day !== null && (
+            <span className="group__tokens muted" title={tokenTitle}>
+              {todayText(day)} tokens today
+              {covered < g.total && (
+                <span className="group__covers"> · {covered} of {g.total} agents</span>
+              )}
+            </span>
+          )}
         </button>
       ) : null}
       {(!folded || by === "none") && (
