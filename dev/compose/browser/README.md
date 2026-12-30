@@ -1,8 +1,19 @@
 # The console in a real browser (#1810)
 
-A trial run: on a fresh local stack ([`dev/compose`](../README.md), the plain profile) carol signs in at the
-operator console through Keycloak's form in headless Chromium, adds her first passkey with a virtual
-authenticator, and the page is saved as one screenshot.
+On a fresh local stack ([`dev/compose`](../README.md), the plain profile) a person signs in at the operator console
+through Keycloak's form in headless Chromium and works there with a passkey of a virtual authenticator, while a real
+MCP server is their agent on the bus.
+
+| Test | What it proves | What it does not |
+| --- | --- | --- |
+| `browser_passkey.py` | carol signs in and adds her first passkey | |
+| `browser_coordinator.py` | "No coordinator" signed with the passkey: the agent's host checks the signature and has no crown, the switch stands after a reload and also without the browser's own memory of it; then back | how the switch looks; the 180 days' end |
+| `browser_closing_a_home.py` | one home closed on the open page: the next ask in the other home can be answered within 45 s, with no new credential, login or page load (#1803) | other people's open consoles |
+| `browser_full_card.py` | "go" is held back while the ask's class is not known and "no-go" is not (#1771); then a signed "go" reaches the agent | why a card would be late: the test puts `class_pending` into the server's answer itself, so that half checks the page alone |
+| `browser_pictures.py` | every view opens with its content, for bob, an operator; a picture of each at 1280 and 390 px, light and dark | that a picture looks right: a person looks at them |
+
+The tests share one stack and depend on no order: each makes its own homes and agents, and those that need a passkey
+begin with an empty key list and leave one (`no_passkeys`).
 
 **It runs only on a GitHub Actions runner.** `run.sh` and the tests refuse to start anywhere else: the script
 seeds and throws away the default stack, and a browser does not start in the sandboxes agents run in.
@@ -11,10 +22,11 @@ the screenshots; everything that may change is here, not in the workflow.
 
 | File | What it is |
 | --- | --- |
-| `run.sh` | installs Chromium, seeds the stack, runs the test, throws the stack away also after a failure; prints how long each phase took and the memory in use once |
+| `run.sh` | installs Chromium, seeds the stack, runs the tests, throws the stack away also after a failure; prints how long each phase took and the memory in use once |
 | `browser_*.py` | the tests; no other pytest run collects files of that name (`pytest.ini`) |
-| `conftest.py` | the fixtures: `page`, `new_context(width=…)`, `home(person)`, `screenshot(page, name)` |
-| `steps.py` | signing in, the virtual authenticator (one per page, a pop-up needs its own), a person's home |
+| `conftest.py` | the fixtures: `page`, `new_context(width=…)`, `home(person)`, `no_passkeys(person)`, `agent(person, home)`, `screenshot(page, name)` |
+| `steps.py` | signing in, the virtual authenticator (one per page, a pop-up needs its own), a person's home and keys, and every selector of a console page, by role and label |
+| `agents.py` | an agent on the bus: the smoke test's `Agent` in a thread of its own; its files stay out of `secrets/`, its server's log is never shown |
 | `compose.runner.yml` | laid over `compose.yml`: the bus's services run as the runner's user, who owns `secrets/` |
 | `logcheck.py`, `scrub.py` | what may reach the job log (below) |
 
