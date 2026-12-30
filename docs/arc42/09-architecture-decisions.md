@@ -11087,7 +11087,11 @@ not.
 6. **A reused sequence.** After a reset `BUS` stream the sequences start again while the map keeps
    its entries 400 days, so the map can name an old copy for a new post, even one of the same
    sender. `at` tells them apart: a word whose time is not the one the host holds, and a word
-   without a sender or a time, proves nothing.
+   without a sender or a time, proves nothing. A number used again is another post: a word whose
+   time is not the one the host holds also keeps the bot's record from making the post this
+   sequence's copy (`NatsPort._said_another`), so a copy under the agent's own bot is told apart the
+   same way; where the bridge names no time for a post, or does not name it, the records decide as
+   before. `foreignview` reads no original and shows no released post through a copy of another time.
 7. **The boundary.** The word serves reading and attribution only: a person's reply stays in the
    thread and a person's reaction counts for the post, each checked per person as for a copy known by
    a bot's record; `get_thread` and `list_recent` read back a copy whose named sender is the reading
@@ -11100,7 +11104,7 @@ not.
    it is its copy of that sequence, or the bridge's record of the bot it stands under. A post with
    the prop and neither proof stands for no NATS post; it stays as hidden as a copy is. From a bridge
    that answers no `copies` the bot's record is the only proof, so the bridge is updated before the
-   hosts.
+   hosts, and the release's entry says so: `Needs: 0.134.0 on the bridge before any host.`
 
 **Compatibility:**
 
@@ -11110,7 +11114,9 @@ not.
 | 0.134.0 | up to 0.133.0 | no keys; the bots' records as before, a copy under the shared bot is no proven copy |
 | 0.134.0 | 0.134.0 | either proof |
 
-No `Needs:` line. A rollback of the bridge to 0.133.0 reads the map this release wrote: it decodes an
+The release carries `Needs: 0.134.0 on the bridge before any host.`: a 0.134.0 host at an older
+bridge takes the copies under the bridge's shared bot for unproven, so they are no answer, no mark
+and take no call. A rollback of the bridge to 0.133.0 reads the map this release wrote: it decodes an
 entry with plain `json.Unmarshal`, which passes `sender` and `at` by (pinned by a test of the store).
 The history answer's result has a fixture and a row in the older hosts' table (section 8.1).
 

@@ -459,6 +459,27 @@ def test_a_copy_of_another_post_of_that_number_has_no_original() -> None:
     assert foreignview.mirrored(said, copy) == original.id and foreignview.original(said, copy) is None
 
 
+def test_a_webhook_s_post_is_no_copy_whatever_names_its_account() -> None:
+    """A copy counts only when its origin is proven: a webhook is no bot."""
+    original = _post(11, natsbus.agent_name("carl", "U" + "C" * 55), TEXT, id=f"n1:{HOME}:11")
+    copy = dataclasses.replace(_copy(2, original.id), from_webhook=True)
+    for client in _unproven_and_proven(original, copy):
+        assert foreignview.mirrored(client, copy) == "" and foreignview.original(client, copy) is None
+
+
+def test_a_released_post_s_number_used_again_shows_no_older_copy() -> None:
+    """A number used again is another post: the copy the bridge made of an older post of the released post's
+    number is not shown as released, edited or not."""
+    _setting("nobody")
+    original = _post(11, "nats-stranger", f"@{AGENT} {TEXT}", id=f"n1:{HOME}:11")
+    foreignhold.hold(_entry(11, post=original.id, source="agent", answer=foreignentry.ONCE,
+                            **foreignentry.as_read(original)))
+    copy = _copy(2, original.id, message=f"@\u200b{AGENT} an older text")
+    older = dataclasses.replace(original, create_at=original.create_at - 5)
+    assert _read([original, copy], client=proven(Client(), copy, of=(older,)))[1] != copy.message
+    assert _read([original, copy], client=proven(Client(), copy, of=(original,)))[1] == copy.message
+
+
 def test_a_released_post_s_copy_reads_only_when_its_origin_is_proven() -> None:
     _setting()
     nats_post = f"n1:{HOME}:8"

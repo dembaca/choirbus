@@ -247,6 +247,8 @@ def _proven(client: Any, post: Any, nats: str) -> bool:
     this post is its copy of exactly that post, with its sender and its time (NatsPort.bridge_word, ADR-046: a
     word without them proves nothing), or the bridge's record names the bot the post stands under
     (`agent_of_bot`). From a bridge that names no copies the record is the only proof."""
+    if getattr(post, "from_webhook", False):
+        return False  # a webhook is no bot
     if _word_for(client, post, nats) is not None:
         return True
     named = getattr(client, "agent_of_bot", None)
@@ -300,9 +302,10 @@ def _shows(client: Any, h: Any, p: Post, page: Sequence[Post]) -> bool:
         return not foreignentry.changed(h, p)
     if unproven(client, p):
         return False  # it stands for no released post
-    if (got := original(client, p, page)) is not None:
-        return not foreignentry.changed(h, got)
-    return not p.edit_at
+    got = _held_original(client, mirrored(client, p), page)
+    if got is None:
+        return not p.edit_at
+    return _of_that_time(client, p, got) and not foreignentry.changed(h, got)  # a number used again is another post
 
 
 def _entries(posts: Sequence[Post], copies: Mapping[str, str], kept: Mapping[str, Any]) -> dict[str, Any]:
@@ -435,12 +438,16 @@ def original(client: Any, post: Post, page: Sequence[Post] = ()) -> Post | None:
     nats = mirrored(client, post)
     if not nats:
         return None
+    got = _held_original(client, nats, page)
+    return got if got is not None and _of_that_time(client, post, got) else None
+
+
+def _held_original(client: Any, nats: str, page: Sequence[Post]) -> Any:
+    """The NATS post `nats` where the session knows it, on `page` or in its memory; None where it does not."""
     known = getattr(client, "known_post", None)
     found = (q for q in page if q.id == nats and not claimed(client, q))
     got: Any = next(found, None) or (known(nats) if callable(known) else None)
-    if not isinstance(getattr(got, "message", None), str) or not isinstance(got.user_id, str):
-        return None
-    return got if _of_that_time(client, post, got) else None
+    return got if isinstance(getattr(got, "message", None), str) and isinstance(got.user_id, str) else None
 
 
 def _words_kept(got: dict[str, str], unsure: set[str]) -> dict[str, str]:
