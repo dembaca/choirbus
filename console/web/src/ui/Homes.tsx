@@ -11,8 +11,8 @@ import { NoAgentHere } from "./NoAgentHere"
 import { gestureCancelled, MandateChoice, MandateBy, mandateBothFailedText, mandateEndFailedText, mandateHalfText, mandateProblem, mandateSaved, mandateSay, mandateSentText, mandateUnsignedMark, signMandate } from "./MandateSign"
 import { patternNow, PatternSwitch, type PatternBy } from "./PatternSwitch"
 import { loadPattern, onPatterns } from "../trust/patternStore"
-import { onMandates } from "../trust/mandateStore"
-import { keyState } from "../trust/unsigned"
+import { onMandates, type SavedMandate } from "../trust/mandateStore"
+import { keyState, type KeyState } from "../trust/unsigned"
 import { failureText, loadKey, nowSec, useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
 import { useMyAgents, agentIn, maySave, NO_RIGHT_TIP, type Mine } from "./useMyAgents"
@@ -319,31 +319,13 @@ function MandatePasskey({ h, by, choice, mandate, quiet, onAct, noRight }: {
  * live in the page. */
 function MandateSetting({ h, a, d, set, onAct, now, homes, by, noRight }: SettingProps & { now: number; homes: TaskHomes; by?: MandateBy; noRight?: boolean }) {
   const { mHome, until, note } = mandateTyped(a, d)
-  const signer = by !== undefined ? followSignerOf(by.view, loadKey(by.anchor)?.cred ?? null, location.hostname) : null
-  const ready = (by?.anchor ?? "") !== "" && signer !== null && signer.key !== null && !signer.unsigned
-  const saved = mandateSaved(by, h) // what this browser signed, kept per anchor and home
-  const savedLive = saved !== null && saved.coordinator !== "" && nowSec() < saved.until
+  const { ready, keys, unsigned } = mandateKeys(by)
+  const { saved, savedLive, mark } = mandateStands(a, by, h, ready, now)
   const mandate = mandateToSave(a, d, ready, savedLive)
-  const keys = by !== undefined ? keyState(by.view, loadKey(by.anchor)?.cred ?? null) : null
-  const unsigned = !ready && (keys === null || keys === "never") // the old buttons only where no key ever was
   const choice: MandateChoice = { coordinator: mHome.trim(), untilDay: until, note }
-  const look = a?.mandate !== undefined ? mandateLook(a.mandate, now) : null
-  // no "not signed" beside "expired" (#1383): what stands is over, not unsiged
-  const mark = look !== null && look.tone === "expired"
-    ? null : mandateUnsignedMark(saved, a?.mandate, ready, nowSec())
   return (
     <div className="homes-field homes-mandate-setting">
-      <span className="homes-setting__now" title={a?.mandate ? setBy(a.mandate) : undefined}>
-        Accept tasks from{a?.mandate && <> <MandateMark m={a.mandate} now={now} /></>}
-      </span>
-      <NotSigned mark={mark} />
-      {/* the saved mandate this browser signed, shown where no entry of the bridge stands (#1383):
-          it is what the hosts that pin the key count, and what a fresh page can end */}
-      {a?.mandate === undefined && savedLive && saved !== null && (
-        <span className="home-row__note" title={`signed here at ${new Date(saved.iat * 1000).toISOString().slice(0, 10)}`}>
-          signed: <Crown /> of {saved.coordinator} until {new Date(saved.until * 1000).toISOString().slice(0, 10)}
-        </span>
-      )}
+      <MandateLabel a={a} now={now} mark={mark} saved={savedLive ? saved : null} />
       <TasksSelect h={h} value={mHome.trim()} homes={homes} onPick={(v) => { set({ mHome: v }) }} />
       <input type="date" aria-label={`Mandate of ${h} until (optional)`} value={until}
         onChange={(e) => { set({ until: e.target.value }) }} />
@@ -353,27 +335,85 @@ function MandateSetting({ h, a, d, set, onAct, now, homes, by, noRight }: Settin
         <MandatePasskey h={h} by={by} choice={choice} mandate={mandate}
           quiet={d.mHome === undefined && d.until === undefined} onAct={onAct} noRight={noRight} />
       ) : unsigned ? (
-        <>
-          <button type="button" disabled={mandate === undefined} aria-label={`Save the mandate of ${h}`}
-            onClick={() => { if (mandate !== undefined) onAct({ act: "agents", home: h, mandate }) }}>Save</button>
-          {a?.mandate && (
-            <button type="button" aria-label={`End the mandate of ${h}`}
-              onClick={() => { onAct({ act: "agents", home: h, mandate: null }) }}>End mandate</button>
-          )}
-        </>
+        <MandateUnsigned h={h} a={a} mandate={mandate} onAct={onAct} />
       ) : (
-        <>
-          <button type="button" disabled aria-label={`Save the mandate of ${h}`}
-            title={keys === "gone" ? "All your passkeys were removed: add one to sign."
-              : "Your key list is not read yet"}>Save</button>
-          {a?.mandate && (
-            <button type="button" disabled aria-label={`End the mandate of ${h}`}
-              title={keys === "gone" ? "All your passkeys were removed: add one to sign."
-                : "Your key list is not read yet"}>End mandate</button>
-          )}
-        </>
+        <MandateLocked h={h} a={a} keys={keys} />
       )}
     </div>
+  )
+}
+
+/** Whether a passkey of the person's can sign a mandate here (`ready`), what the key list says (`keys`), and
+ * whether the old buttons without a signature show (`unsigned`): only where no key ever was. */
+function mandateKeys(by: MandateBy | undefined) {
+  const signer = by !== undefined ? followSignerOf(by.view, loadKey(by.anchor)?.cred ?? null, location.hostname) : null
+  const ready = (by?.anchor ?? "") !== "" && signer !== null && signer.key !== null && !signer.unsigned
+  const keys = by !== undefined ? keyState(by.view, loadKey(by.anchor)?.cred ?? null) : null
+  const unsigned = !ready && (keys === null || keys === "never") // the old buttons only where no key ever was
+  return { ready, keys, unsigned }
+}
+
+/** What stands for the home: the mandate this browser signed, whether it still runs, and the mark beside the
+ * label. */
+function mandateStands(a: HomeAgents | undefined, by: MandateBy | undefined, h: string, ready: boolean, now: number) {
+  const saved = mandateSaved(by, h) // what this browser signed, kept per anchor and home
+  const savedLive = saved !== null && saved.coordinator !== "" && nowSec() < saved.until
+  const look = a?.mandate !== undefined ? mandateLook(a.mandate, now) : null
+  // no "not signed" beside "expired" (#1383): what stands is over, not unsiged
+  const mark = look !== null && look.tone === "expired"
+    ? null : mandateUnsignedMark(saved, a?.mandate, ready, nowSec())
+  return { saved, savedLive, mark }
+}
+
+/** The label of "Accept tasks from" with the mandate's mark; `saved`: the mandate this browser signed, while it
+ * runs. */
+function MandateLabel({ a, now, mark, saved }: { a: HomeAgents | undefined; now: number; mark: "due" | null; saved: SavedMandate | null }) {
+  return (
+    <>
+      <span className="homes-setting__now" title={a?.mandate ? setBy(a.mandate) : undefined}>
+        Accept tasks from{a?.mandate && <> <MandateMark m={a.mandate} now={now} /></>}
+      </span>
+      <NotSigned mark={mark} />
+      {/* the saved mandate this browser signed, shown where no entry of the bridge stands (#1383):
+          it is what the hosts that pin the key count, and what a fresh page can end */}
+      {a?.mandate === undefined && saved !== null && (
+        <span className="home-row__note" title={`signed here at ${new Date(saved.iat * 1000).toISOString().slice(0, 10)}`}>
+          signed: <Crown /> of {saved.coordinator} until {new Date(saved.until * 1000).toISOString().slice(0, 10)}
+        </span>
+      )}
+    </>
+  )
+}
+
+/** The buttons without a signature, where no key ever was: over the login service, as before #1383. */
+function MandateUnsigned({ h, a, mandate, onAct }: {
+  h: string; a: HomeAgents | undefined; mandate: { home: string; until?: string; note?: string } | null | undefined; onAct: Act
+}) {
+  return (
+    <>
+      <button type="button" disabled={mandate === undefined} aria-label={`Save the mandate of ${h}`}
+        onClick={() => { if (mandate !== undefined) onAct({ act: "agents", home: h, mandate }) }}>Save</button>
+      {a?.mandate && (
+        <button type="button" aria-label={`End the mandate of ${h}`}
+          onClick={() => { onAct({ act: "agents", home: h, mandate: null }) }}>End mandate</button>
+      )}
+    </>
+  )
+}
+
+/** The buttons while no passkey can sign and the old ones do not show: off, saying why. */
+function MandateLocked({ h, a, keys }: { h: string; a: HomeAgents | undefined; keys: KeyState | null }) {
+  return (
+    <>
+      <button type="button" disabled aria-label={`Save the mandate of ${h}`}
+        title={keys === "gone" ? "All your passkeys were removed: add one to sign."
+          : "Your key list is not read yet"}>Save</button>
+      {a?.mandate && (
+        <button type="button" disabled aria-label={`End the mandate of ${h}`}
+          title={keys === "gone" ? "All your passkeys were removed: add one to sign."
+            : "Your key list is not read yet"}>End mandate</button>
+      )}
+    </>
   )
 }
 
