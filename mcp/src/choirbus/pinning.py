@@ -1,9 +1,9 @@
 """What a host checks of its owner's signed objects (ADR-024 points 3 and 5, RT-6.52, RT-6.54,
-RT-6.55): the envelope, the signatures, the order. Two kinds are judged: a `follow` the TRUST stream
-brings (RT-6.54) and a `key-added` in the login service's key list record (`ownerkeys`, RT-6.55).
+RT-6.55): the envelope, the signatures, the order. Three kinds are judged in full: a `follow` the TRUST stream
+brings (RT-6.54), a `pattern` judged alike (ADR-026 point 3), and a `key-added` in the login service's key list record (`ownerkeys`, RT-6.55).
 From 0.130.0 (ADR-038) no command at the host pins a key, so an `owner-key` or a `key-removed` still
-parses but nothing acts on it. Who signed a `chat-approvals` is checked for
-`approvallevel` (RT-6.52 step 12, #1379).
+parses but nothing acts on it. Who signed a `chat-approvals` (RT-6.52 step 12, #1379) or a
+`foreign-requests` (ADR-045 point 2, #1495) is checked for `approvallevel` and `foreignrecord`, nothing else of them.
 Inviting other persons is gone since 0.123.0 (ADR-024's amendment of 2026-12-15): an invitation, an
 acceptance, a renewal, a removal or a withdrawal is of no known kind and refused where it is parsed.
 
@@ -40,6 +40,7 @@ PROOFS: dict[str, frozenset[str]] = {
     "follow": frozenset({"assertion"}),  # ADR-030 point 3
     "chat-approvals": frozenset({"assertion"}),  # ADR-025's amendment of 2026-12-23 (#1379)
     "foreign-requests": frozenset({"assertion"}),  # ADR-045 point 2 (#1495), as a chat-approvals
+    "pattern": frozenset({"assertion"}),  # ADR-026 point 3 (#807), as a follow
 }
 
 
@@ -190,6 +191,16 @@ def follow(c: Checked, host: Host) -> Mapping[str, Any]:
     nothing and changes no state: the server judges it in memory (follow.py), at every use again,
     so a key removed since, a pin that ended or a host that is no longer pinned ends it."""
     _kind(c, "follow")
+    check_signed_times(c.obj, host.now)
+    pin = _signer(host, c)
+    _not_removed(host.state, pin.anchor, c.obj["iat"])
+    return c.obj
+
+
+def pattern(c: Checked, host: Host) -> Mapping[str, Any]:
+    """A `pattern` (ADR-026 point 3): judged as a `follow` is, in the same order. Returns the object; the
+    server keeps it in memory and judges it again at every use (pattern.py)."""
+    _kind(c, "pattern")
     check_signed_times(c.obj, host.now)
     pin = _signer(host, c)
     _not_removed(host.state, pin.anchor, c.obj["iat"])

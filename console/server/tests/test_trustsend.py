@@ -764,3 +764,93 @@ def test_an_envelope_with_half_a_signature_is_refused(case: dict[str, Any]) -> N
 def test_a_signed_one_and_what_is_no_envelope_go_on_unread() -> None:
     for text in (VECTORS["signed"], ENVELOPE, "x", "[]", "{}"):
         assert trustsend.unsigned_record(text.encode()) is None
+
+
+# --- the home's pattern: its owner alone (ADR-026 point 3, #807) ------------------------------------
+
+class Homes:
+    """The login service's `GET /v1/homes` of the person: an answer, or none."""
+
+    def __init__(self, owned: Any = (), member: Any = (), status: int = 200, down: bool = False) -> None:
+        self.doc = {"owned": [{"name": n} for n in owned] if isinstance(owned, tuple) else owned,
+                    "member": [{"name": n} for n in member]}
+        self.status, self.down, self.asked = status, down, 0
+
+    async def list(self, access: str) -> homes.Answer:
+        assert access == "access-1"
+        self.asked += 1
+        if self.down:
+            raise homes.Unreachable("down")
+        return homes.Answer(self.status, self.doc)
+
+
+def switch(home: str = "dev", signer: str = "hu-dion", pattern: str = "ad-hoc") -> str:
+    """A signed `pattern` record's envelope, as the page sends it."""
+    at = int(time.time())
+    obj = {"v": 1, "kind": "pattern", "signer": signer, "signer_key": "b2xk", "home": home, "pattern": pattern,
+           "partners": "none", "iat": at, "exp": at + 600, "until": at + 86400, "nonce": "AAECAwQFBgcICQoLDA0ODw"}
+    return signedobj.canonical({"v": 1, "kind": "envelope", "object": signedobj.b64u(signedobj.canonical(obj)),
+                                "proofs": PROOFS}).decode()
+
+
+def as_operator(console: Console, monkeypatch: pytest.MonkeyPatch) -> Reader:
+    """An administrator (the operators group), who sends over their reader."""
+    _view, reader = wired(console, monkeypatch)
+    person = auth.Operator(operator=True, username="dion", display="Dion", groups=(), sub="s-1",
+                           auth_time=time.time())
+
+    async def as_person(headers: dict[str, str]) -> tuple[auth.Operator, str]:
+        return person, "access-1"
+
+    monkeypatch.setattr(console, "_as_person", as_person)
+    return reader
+
+
+@pytest.mark.parametrize("pattern", ["ad-hoc", "coordinator"])
+async def test_the_owner_switches_their_homes_pattern(console, monkeypatch, pattern: str) -> None:
+    _view, sender = outsider(console, monkeypatch)
+    directory = Homes(owned=("dev",))
+    console.directory = directory  # type: ignore[assignment]
+    envelope = switch(pattern=pattern)
+    assert await post(console, body(envelope=envelope)) == (200, {"sent": True})
+    ((_access, req, _anchor),) = sender.calls
+    assert req.envelope == envelope.encode()
+    assert (await post(console, body(envelope=envelope)))[0] == 200 and directory.asked == 2   # asked for each send
+
+
+@pytest.mark.parametrize("who,listed", [
+    ("a member of the home", Homes(member=("dev",))),
+    ("a stranger to it", Homes(owned=("web",))),
+    ("the owner of a retired home", Homes(owned=[{"name": "dev", "retired": {"at": 1}}])),
+])
+async def test_nobody_but_the_owner_switches_the_pattern(console, monkeypatch, who: str, listed: Homes) -> None:
+    _view, sender = outsider(console, monkeypatch)
+    console.directory = listed  # type: ignore[assignment]
+    assert await post(console, body(envelope=switch())) == (403, {"state": "owner"}), who
+    assert sender.calls == []
+
+
+async def test_an_administrator_who_is_not_the_owner_cannot_switch_the_pattern(console, monkeypatch) -> None:
+    reader = as_operator(console, monkeypatch)
+    console.directory = Homes(owned=("web",), member=("dev",))  # type: ignore[assignment]
+    assert await post(console, body(envelope=switch())) == (403, {"state": "owner"})
+    assert reader.sent == []
+    console.directory = Homes(owned=("dev",))  # type: ignore[assignment]
+    assert (await post(console, body(envelope=switch())))[0] == 200 and len(reader.sent) == 1
+
+
+@pytest.mark.parametrize("envelope", [switch(signer="hu-bob"), switch(home="web")])
+async def test_a_pattern_record_names_the_logins_anchor_and_the_home_it_is_sent_to(
+        console, monkeypatch, envelope: str) -> None:
+    _view, sender = outsider(console, monkeypatch)
+    console.directory = Homes(owned=("dev", "web"))  # type: ignore[assignment]
+    assert await post(console, body(envelope=envelope)) == (403, {"state": "owner"})
+    assert sender.calls == []
+
+
+@pytest.mark.parametrize("listed", [Homes(down=True), Homes(owned=("dev",), status=403)])
+async def test_without_the_login_services_list_no_pattern_is_sent(console, monkeypatch, listed: Homes) -> None:
+    _view, sender = outsider(console, monkeypatch)
+    console.directory = listed  # type: ignore[assignment]
+    assert await post(console, body(envelope=switch())) == (503, {"state": "unavailable"})
+    assert sender.calls == []

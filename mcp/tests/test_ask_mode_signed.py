@@ -1,28 +1,23 @@
-"""The ask mode from the registrar's signed `/agent-ask-mode` record (RT-6.25 step
-8, ADR-005 phase 2): the record and its interop vector, which source counts
-with and without pinned keys, who may set it, the refresh, the 👑's one
-confirmation (also of a switch kept while no server held the crown), and
-what bus_info shows."""
+"""The signed ask-mode record (RT-6.25 step 8, ADR-005 phase 2) as `attest.verify_mode`
+reads it: the record and its interop vector. Since #1867 (0.134.0) this host reads no ask
+mode: the record is checked here for the hosts before it, which still read it with the same
+reader (test_bridge_records_older_hosts.py), and its signing helpers serve the other
+record tests."""
 
 import base64
 import hashlib
 import json
-import logging
 import time
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from choirbus import askroute, attest, lease, server, session_file
-from choirbus.mmjson import post_of
+from choirbus import attest
 
-from fakes import WORK, FakeChat
+from fakes import WORK
 
-BOT = "b" * 26
 HUMAN = "h" * 26   # a trusted human, dembaca
-OTHER = "o" * 26   # a human this session does not trust
-SWITCH = "s" * 26
 
 # The interop vector shared with the registrar (its Go test checks the same
 # prefix): a public test seed, no credential.
@@ -34,13 +29,6 @@ VECTOR_PAYLOAD = (b'{"channel_id":"c0000000000000000000000000","mode":"coordinat
 VECTOR_SHA256 = "8663e8575e142e7c"
 VCHANNEL = "c0000000000000000000000000"
 
-
-@pytest.fixture(autouse=True)
-def _a_session_over_nats(monkeypatch):
-    """bus_info reads a session over NATS (ADR-032): a double that is no NatsPort counts as one."""
-    from choirbus import compose
-
-    monkeypatch.setattr(compose, "has_nats_side", lambda client: True)
 
 
 
@@ -73,36 +61,6 @@ def record(mode="coordinator", *, set_at=1_000, by=HUMAN, name="dembaca", channe
 
 def _sha(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
-
-
-class _Client(FakeChat):
-    def __init__(self, **kw):
-        super().__init__(uid=BOT, username="agent-worker", trusted={HUMAN: "dembaca"},
-                         names={HUMAN: "dembaca", OTHER: "visitor", BOT: "agent-worker"},
-                         agents={BOT}, **kw)
-
-
-@pytest.fixture(autouse=True)
-def clean(monkeypatch):
-    for v in ("CB_ASK_ROUTE", "CB_ASK_ROUTE_WAIT_MIN"):
-        monkeypatch.delenv(v, raising=False)
-    for kept in (askroute._warned, askroute._fetched, askroute._noted, askroute._unread):
-        kept.clear()
-    monkeypatch.setattr(lease, "crown_held", lambda uid: False)
-
-
-@pytest.fixture
-def pinned(monkeypatch):
-    monkeypatch.setenv(attest.KEYS_ENV, _x(_key()))
-
-
-def _kept() -> str:
-    return (session_file.state_dir() / f"askmode-{BOT}.env").read_text()
-
-
-def _switch(text="ask-mode coordinator", *, user=HUMAN, at=1000, pid=SWITCH):
-    return post_of({"id": pid, "message": text, "user_id": user, "channel_id": WORK,
-                    "create_at": at})
 
 
 # --- the record (attest.verify_mode) ----------------------------------------------------
@@ -160,19 +118,6 @@ def test_a_setter_over_the_bus_is_read():
         assert why == "" and got is not None and got.set_by_id == "hu:" + anchor
 
 
-async def test_a_setter_over_the_bus_counts_only_as_a_trusted_human(pinned):
-    """ADR-029 point 4: `hu:<anchor>` is followed only when this session trusts that person,
-    as a Mattermost id is; the check is not widened."""
-    c = _Client()
-    c.mode_records[WORK] = record("coordinator", set_at=2000, by="hu:dembaca")
-    assert await askroute.refresh(c, BOT, WORK) is False  # dembaca trusted by id, not by anchor
-    assert await askroute.mode(c, BOT) == ("direct", "env")
-    c.trusted = {HUMAN: "dembaca", "hu:dembaca": "dembaca"}
-    await askroute.refresh(c, BOT, WORK)
-    assert await askroute.mode(c, BOT) == ("coordinator", "registrar")
-    assert "SET_BY_ID=hu:dembaca" in _kept()
-
-
 def test_a_record_never_raises_and_needs_a_pinned_key():
     assert attest.verify_mode(record(), {}, channel_id=WORK) == (None, "no pinned key")
     keys = attest.pinned(_x(_key()))
@@ -180,298 +125,3 @@ def test_a_record_never_raises_and_needs_a_pinned_key():
         assert attest.verify_mode(junk, keys, channel_id=WORK)[0] is None
     other = attest.pinned(_x(_key(bytes(32))))
     assert attest.verify_mode(record(), other, channel_id=WORK) == (None, "key not pinned")
-
-
-# --- the fetch (client.ask_mode_record) -------------------------------------------------
-
-
-
-
-
-# --- which source counts ----------------------------------------------------------------
-
-async def test_without_keys_nothing_is_fetched_and_phase_1_holds():
-    c = _Client()
-    c.mode_records[WORK] = record()
-    assert await askroute.observe(c, _switch(), BOT) is True
-    assert await askroute.mode(c, BOT) == ("coordinator", SWITCH)
-    assert c.fetched == []
-    assert "SOURCE=post" in _kept() and "SET_BY=dembaca" in _kept()
-
-
-async def test_with_keys_only_the_signed_record_counts(pinned):
-    """A trusted human's post neither switches nor counts once stored; the
-    home is not read for one; the record sets the mode."""
-    c = _Client(posts=[_switch()])
-    assert await askroute.mode(c, BOT) == ("direct", "env")  # 404: the default
-    assert c.calls == [] and c.fetched == [WORK]
-    assert await askroute.observe(c, _switch(at=2000), BOT) is True  # to no agent's model
-    assert await askroute.mode(c, BOT) == ("direct", "env")
-    c.mode_records[WORK] = record(set_at=3000)
-    await askroute.refresh(c, BOT, WORK)
-    assert await askroute.mode(c, BOT) == ("coordinator", "registrar")
-    kept = _kept()
-    assert "SOURCE=registrar" in kept and "AT=3000" in kept and "SET_BY=dembaca" in kept
-
-
-async def test_a_broken_setting_fails_closed(monkeypatch):
-    """RT-6.25 step 8: CB_RECORD_SIGNERS set but without a valid key is pinned but not
-    checkable: a trusted human's post sets no mode, and the record verifies nothing."""
-    monkeypatch.setenv(attest.KEYS_ENV, "not-a-key")
-    assert askroute.signed()
-    c = _Client(posts=[_switch()])
-    c.mode_records[WORK] = record(set_at=3000)
-    assert await askroute.observe(c, _switch(at=2000), BOT) is True  # to no agent's model
-    assert await askroute.mode(c, BOT) == ("direct", "env")
-    await askroute.refresh(c, BOT, WORK)
-    assert await askroute.mode(c, BOT) == ("direct", "env") and c.calls == []
-
-
-async def test_a_stored_phase_1_switch_is_ignored_once_keys_are_pinned(monkeypatch):
-    c = _Client()
-    await askroute.observe(c, _switch(), BOT)
-    assert (await askroute.mode(c, BOT))[0] == "coordinator"
-    monkeypatch.setenv(attest.KEYS_ENV, _x(_key()))
-    assert await askroute.mode(c, BOT) == ("direct", "env")
-
-
-async def test_a_record_by_someone_not_trusted_is_ignored_and_logged_once(pinned, caplog):
-    c = _Client()
-    c.mode_records[WORK] = record("direct", set_at=1000)
-    await askroute.refresh(c, BOT, WORK)
-    c.mode_records[WORK] = record("coordinator", set_at=2000, by=OTHER, name="visitor")
-    with caplog.at_level(logging.INFO, logger="choirbus.askroute"):
-        for _ in range(3):
-            assert await askroute.refresh(c, BOT, WORK) is False
-    assert sum("not a trusted human" in r.getMessage() for r in caplog.records) == 1
-    assert await askroute.mode(c, BOT) == ("direct", "registrar")  # the previous one stays
-
-
-async def test_an_older_record_is_ignored(pinned):
-    c = _Client()
-    c.mode_records[WORK] = record("coordinator", set_at=2000)
-    assert await askroute.refresh(c, BOT, WORK) is True
-    c.mode_records[WORK] = record("direct", set_at=1000)
-    assert await askroute.refresh(c, BOT, WORK) is False
-    assert (await askroute.mode(c, BOT))[0] == "coordinator"
-    c.mode_records[WORK] = record("direct", set_at=3000)
-    assert await askroute.refresh(c, BOT, WORK) is True
-    assert (await askroute.mode(c, BOT))[0] == "direct"
-
-
-@pytest.mark.parametrize("answer", [RuntimeError("registrar down"), None, "not.a.jws",
-                                    "delegated"])
-async def test_a_failed_fetch_404_or_bad_record_keeps_the_stored_one(pinned, answer):
-    c = _Client()
-    c.mode_records[WORK] = record(set_at=2000)
-    await askroute.refresh(c, BOT, WORK)
-    if answer is None:
-        del c.mode_records[WORK]
-    else:
-        c.mode_records[WORK] = record("delegated", set_at=9000) if answer == "delegated" else answer
-    assert await askroute.refresh(c, BOT, WORK) is False
-    assert await askroute.mode(c, BOT) == ("coordinator", "registrar")
-
-
-async def test_the_refresh_cadence(pinned):
-    """The first mode() of a process fetches, then the heartbeat every
-    REFRESH_SEC; a failed fetch is tried again at the next cadence."""
-    c = _Client()
-    c.mode_records[WORK] = RuntimeError("down")
-    await askroute.mode(c, BOT)
-    await askroute.mode(c, BOT)
-    assert c.fetched == [WORK]
-    now = time.time()
-    await askroute.tick(c, BOT, now + 60)
-    assert len(c.fetched) == 1
-    c.mode_records[WORK] = record()
-    await askroute.tick(c, BOT, now + askroute.REFRESH_SEC + 1)
-    assert len(c.fetched) == 2
-    assert (await askroute.mode(c, BOT))[0] == "coordinator"
-
-
-# --- the 👑's confirmation ---------------------------------------------------------------
-
-async def test_the_crown_confirms_a_new_record_once(pinned, monkeypatch):
-    c = _Client()
-    monkeypatch.setattr(lease, "crown_held", lambda uid: True)
-    c.mode_records[WORK] = record(set_at=int(time.time() * 1000))
-    await askroute.mode(c, BOT)
-    assert len(c.posted) == 1
-    got = c.posted[0]
-    assert got["root_id"] is None and got["channel_id"] == WORK
-    assert got["message"].startswith("\U0001F451 ask-mode coordinator, set by dembaca in the console "
-                                     "(signed by the registrar):")
-    assert got["props"]["a2a"]["kind"] == "ask_mode"
-    kept_at = int(_kept().split("AT=")[1].split()[0])
-    c.mode_records[WORK] = record("direct", set_at=kept_at - 1)  # older: no word
-    await askroute.refresh(c, BOT, WORK)
-    askroute._fetched.clear()  # a restart: the same record, signed afresh, already kept
-    c.mode_records[WORK] = record(set_at=kept_at)
-    await askroute.mode(c, BOT)
-    await askroute.tick(c, BOT)
-    assert len(c.posted) == 1
-
-
-async def test_other_servers_keep_the_record_quietly(pinned):
-    c = _Client()
-    c.mode_records[WORK] = record()
-    assert await askroute.refresh(c, BOT, WORK) is True
-    assert c.posted == []
-
-
-async def test_a_command_post_with_keys_pinned_gets_the_hint_once(pinned, monkeypatch):
-    c = _Client()
-    monkeypatch.setattr(lease, "crown_held", lambda uid: True)
-    post = _switch()
-    assert await askroute.observe(c, post, BOT) is True
-    assert len(c.posted) == 1 and c.posted[0]["root_id"] == SWITCH
-    assert "sets the mode `coordinator` in the console (the Homes page), signed by the registrar, so this post changes nothing" in (
-        c.posted[0]["message"])
-    c.posts = [post, post_of({"id": "r" * 26, "root_id": SWITCH, "user_id": BOT,
-                              "message": c.posted[0]["message"],
-                              "props": c.posted[0]["props"]})]
-    assert await askroute.observe(c, post, BOT) is True
-    assert len(c.posted) == 1
-    assert not (session_file.state_dir() / f"askmode-{BOT}.env").exists()
-
-
-async def test_a_switch_kept_without_a_crown_is_confirmed_by_the_next_holder(monkeypatch):
-    """Seen live: the switch came while no server held the crown; the server
-    that takes it confirms it on the heartbeat, once."""
-    c = _Client()
-    post = _switch()
-    c.posts = [post]
-    assert await askroute.observe(c, post, BOT) is True
-    await askroute.tick(c, BOT)
-    assert c.posted == []
-    monkeypatch.setattr(lease, "crown_held", lambda uid: True)
-    await askroute.tick(c, BOT)
-    assert len(c.posted) == 1 and c.posted[0]["root_id"] == SWITCH
-    assert c.posted[0]["message"].startswith("\U0001F451 ask-mode coordinator, set by dembaca:")
-    assert "CONFIRMED=1" in _kept()
-    await askroute.tick(c, BOT)
-    assert len(c.posted) == 1
-
-
-async def test_a_new_holder_finds_the_confirmation_already_there(monkeypatch):
-    c = _Client()
-    post = _switch()
-    done = post_of({"id": "d" * 26, "root_id": SWITCH, "user_id": "k" * 26,
-                    "message": "\U0001F451 ask-mode coordinator, set by dembaca: …",
-                    "props": {"a2a": {"kind": "ask_mode"}}})
-    c.posts = [post, done]
-    await askroute.observe(c, post, BOT)
-    monkeypatch.setattr(lease, "crown_held", lambda uid: True)
-    await askroute.tick(c, BOT)
-    assert c.posted == [] and "CONFIRMED=1" in _kept()
-
-
-async def test_a_record_kept_without_a_crown_is_confirmed_by_the_next_holder(pinned, monkeypatch):
-    c = _Client()
-    at = int(time.time() * 1000)
-    c.mode_records[WORK] = record(set_at=at)
-    await askroute.mode(c, BOT)
-    assert c.posted == []
-    monkeypatch.setattr(lease, "crown_held", lambda uid: True)
-    await askroute.tick(c, BOT)
-    assert len(c.posted) == 1 and c.posted[0]["root_id"] is None
-    # Another holder later: the confirmation is in the home already.
-    c.posts = [post_of({"id": "d" * 26, "user_id": "k" * 26, "channel_id": WORK,
-                        "create_at": at + 5, "message": c.posted[0]["message"],
-                        "props": c.posted[0]["props"]})]
-    (session_file.state_dir() / f"askmode-{BOT}.env").write_text(
-        _kept().replace("CONFIRMED=1\n", ""))
-    await askroute.tick(c, BOT)
-    assert len(c.posted) == 1 and "CONFIRMED=1" in _kept()
-
-
-# --- bus_info ---------------------------------------------------------------------------
-
-async def test_bus_info_shows_the_signed_source(pinned, monkeypatch):
-    class _Info(_Client):
-        trusted_source = "CB_TRUSTED_HUMANS"
-        channel_name = "agents"
-
-        async def username(self, uid):
-            return self.names.get(uid, "")
-
-    async def none(client):
-        return []
-    c = _Info()
-    monkeypatch.setattr(server, "_get_client", lambda: c)
-    monkeypatch.setattr(server, "_guest_names", none)
-    monkeypatch.setattr(server, "_own_channels", none)
-    c.mode_records[WORK] = record()
-    assert json.loads(await server.bus_info())["ask_mode"] == {
-        "mode": "coordinator", "source": "registrar", "set_by": "dembaca", "signed": True}
-
-
-# --- a holder without a signed record writes no ask mode into the header (#728) ----------
-
-@pytest.mark.parametrize("answer,unread", [
-    (RuntimeError("bridge down at 10.0.0.1"), "record not read (RuntimeError)"),
-    ("not.a.jws", "record refused"),
-    ("untrusted", "set by visitor, not a trusted human of this session")])
-async def test_a_record_not_taken_leaves_the_mode_unknown_and_says_why(pinned, answer, unread):
-    """#728: keys pinned, and the read failed, was refused or the record was set by someone
-    this session does not trust: the mode is only the host's default. known() says so, and
-    bus_info's ask_mode says why, so a 👑 never writes that default into the header."""
-    c = _Client()
-    c.mode_records[WORK] = record(by=OTHER, name="visitor") if answer == "untrusted" else answer
-    assert askroute.known(BOT, WORK) is False  # nothing read yet
-    assert await askroute.mode(c, BOT) == ("direct", "env")
-    assert askroute.known(BOT, WORK) is False
-    got = await askroute.info(c, BOT)
-    assert unread in got["unread"] and "default" in got["warning"]
-    assert "10.0.0.1" not in got["unread"]  # the exception's text never reaches the model
-    # A read that answers again makes it known: none set is `direct`, the reset.
-    del c.mode_records[WORK]
-    assert await askroute.refresh(c, BOT, WORK) is False
-    assert askroute.known(BOT, WORK) is True
-    assert "unread" not in await askroute.info(c, BOT)
-    c.mode_records[WORK] = record()
-    assert await askroute.refresh(c, BOT, WORK) is True
-    assert askroute.known(BOT, WORK) is True
-
-
-async def test_none_set_is_known_only_where_this_host_defaults_to_direct(pinned, monkeypatch):
-    """#728 review: the records' silence is `direct`, the reset. A host whose CB_ASK_ROUTE is
-    coordinator holds its own default then (RT-6.25 step 8), which is not the home's mode:
-    its 👑 writes no bus part, and bus_info says so."""
-    c = _Client()
-    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
-    assert await askroute.mode(c, BOT) == ("coordinator", "env")
-    assert askroute.known(BOT, WORK) is False
-    got = await askroute.info(c, BOT)
-    assert "no mode set" in got["unread"] and "CB_ASK_ROUTE=coordinator" in got["unread"]
-    c.header = "Ask mode: direct"
-    monkeypatch.setattr(lease, "crown_held", lambda uid: True)
-    lease._header_line.clear()
-    await lease.header_tick(c, BOT)
-    assert c.header == "Ask mode: direct"
-    monkeypatch.setenv("CB_ASK_ROUTE", "direct")
-    assert askroute.known(BOT, WORK) is True
-    assert "unread" not in await askroute.info(c, BOT)
-
-
-async def test_without_keys_the_mode_is_always_known():
-    assert askroute.known(BOT, WORK) is True
-
-
-async def test_the_holder_writes_no_header_without_a_signed_mode(pinned, monkeypatch):
-    """#728, RT-6.6 step 7: the 👑 passed to a session that has no signed record to go by; its
-    default `direct` overwrote the home's mode in the header. Now it leaves the header as it is,
-    and writes the line once the record is read."""
-    c = _Client()
-    c.header = "Ask mode: coordinator"
-    c.mode_records[WORK] = RuntimeError("bridge down")
-    monkeypatch.setattr(lease, "crown_held", lambda uid: True)
-    lease._header_line.clear()
-    await lease.header_tick(c, BOT)
-    await lease._header(c, WORK, BOT)
-    assert c.header == "Ask mode: coordinator"
-    c.mode_records[WORK] = record()
-    askroute._fetched.clear()
-    await lease.header_tick(c, BOT)
-    assert c.header != "Ask mode: coordinator" and lease._header_line.get(WORK)

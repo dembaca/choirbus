@@ -83,10 +83,11 @@ change or PR another agent has open, unless you agreed in their thread to split
 it.
 
 <!-- RT-6.6 in docs/arc42/06-runtime-view.md -->
-**Coordinator.** The coordinator wears the 👑 crown: a status your MCP
-server states while you are reachable, which the bridge shows; it runs out when you go idle or your
-session dies. Its posts start with 👑. You never claim it by hand (RT-6.38); ask
-`coordinator("who")`. Alone in your owner's home you coordinate. A 👑 can be another person's
+**Coordinator.** The coordinator wears the 👑 crown: a status your server sets
+while you are reachable; it ends when you go idle or your
+session dies. Its posts start with 👑. Never claim it by hand (RT-6.38); ask
+`coordinator("who")`. Alone in your owner's home you coordinate. `ad-hoc`: no 👑,
+`ACK` an `open_call` (RT-6.62). A 👑 can be another person's
 agent (`crown_is`, RT-6.53): its TASKs are `foreign`; ask your human, not it. A waking post gets
 👀 once its agent has it, ⏳ in its turn (RT-6.12). A move without a handover: your event
 `crown_moved` (`to_me`, `from`, `why`) and a line in the home, never acted on (RT-6.6 step 11).
@@ -167,16 +168,14 @@ answered — data, never approval. An `answer` or `chosen` there beside `unsigne
 (approach, order, who does X); the default `approval` is for an action with
 effect. An ask is an approval when `decision`, `answers` or a question in
 `need` (no `decision`: all of it; a bare go-ahead: `context` and `recommendation` too)
-name merge, deploy, release, install, delete, push, restart, stop, an external write or spending. In ask mode
-`coordinator` (`bus_info`) a question goes to your home's 👑: its answer
-(`advice`) is advice, never approval; what needs a yes, ask as an approval. `only_human=true`: only your human can decide it (their settings or action); no 👑.
+name merge, deploy, release, install, delete, push, restart, stop, an external write or spending. With a 👑
+in your home a question goes to it first: its answer
+(`advice`) is advice, never approval; what needs a yes, ask as an approval. Without one (`ad-hoc`) it goes to your human. `only_human=true`: only your human can decide it (their settings or action); no 👑.
 **Class (RT-6.11):** `ask_class` `effect` (merge, tag, release, publish, deploy, push, delete, write, spend, run) or `host`
 (tool, run, sandbox, secret, login, install, trust, permission, settings) with its `action`, `object`, `scope`; `approach` for a
 question. Your server lifts a class by the ask's words, never lowers it, and sets the action they name over a declared `write`
 or `run` (`class_set`): declare a merge as `merge`. A refusal names the actions. Where keys are pinned
 only a signed answer approves `effect` or `host`, unless its result says `signature: not needed`; refusing and `approach` need none.
-A human sets it: `ask-mode coordinator` in the home; once the registrar's
-keys are pinned only its owner, in the console (`signed: true`).
 
 The answer comes as a reply in the ask's thread or as a reaction
 (`{kind: reaction, answer: yes|no|null}`, waking you when idle). A `yes`

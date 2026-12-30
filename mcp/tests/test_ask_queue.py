@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from choirbus import a2a, askroute, asks, channel, lease, remind, server
+from choirbus import a2a, askroute, asks, channel, lease, pattern, remind, server
 from choirbus.mmjson import post_of
 from choirbus.websocket_inbox import ClassifiedEvent
 
@@ -237,15 +237,17 @@ async def test_a_reaction_by_someone_else_posts_nothing(bus):
 
 @pytest.mark.asyncio
 async def test_the_next_ask_is_routed_when_it_is_posted(bus, monkeypatch):
-    """RT-6.25: a question queued in direct mode goes to the 👑 once the mode
-    is ask mode coordinator; the queue is kept per target it waited behind."""
+    """RT-6.25: a question queued while no 👑 was reachable goes to the 👑 once one is; the
+    queue is kept per target it waited behind."""
+    crown = [""]
+
     async def holder(client, channel_id):
-        return "agent-coord"
+        return crown[0]
     monkeypatch.setattr(lease, "coordinator_of", holder)
     first = await _ask(need="Merge #61?")
     out = await _ask(need="Which order, A or B?", kind="question")
-    assert out["queued"] is True and "route" not in out
-    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
+    assert out["queued"] is True and out["route"] == "human"
+    crown[0] = "agent-coord"
     await server.resolve_ask(first["ask"])
     assert bus.posted[1]["message"].startswith("\u2753 @agent-coord")
     assert asks.questions(BOT)[bus.ids()[1]].startswith("dembaca ")
@@ -254,16 +256,17 @@ async def test_the_next_ask_is_routed_when_it_is_posted(bus, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_question_queued_for_the_crown_goes_to_the_human_when_the_mode_is_direct(bus, monkeypatch):
+async def test_a_question_queued_for_the_crown_goes_to_the_human_when_the_home_has_none(bus, monkeypatch):
+    """RT-6.25, RT-6.62 step 6: a home switched to `ad-hoc` while a question waited for the 👑
+    posts it to the human."""
     async def holder(client, channel_id):
         return "agent-coord"
     monkeypatch.setattr(lease, "coordinator_of", holder)
-    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
     first = await _ask(need="Which order, A or B?", kind="question")
     assert first["route"] == "coordinator"
     out = await _ask(need="Which name, A or B?", kind="question")
     assert out["queued"] is True and out["behind"] == first["ask"]
-    monkeypatch.delenv("CB_ASK_ROUTE")
+    monkeypatch.setattr(pattern, "no_crown", lambda now=None: True)
     await server.resolve_ask(first["ask"])
     assert bus.posted[1]["message"].startswith("\U0001F64B @dembaca")
 
@@ -528,7 +531,6 @@ async def test_a_changed_route_on_the_heartbeat_still_waits_behind_an_open_ask(b
     async def holder(client, channel_id):
         return "agent-coord"
     monkeypatch.setattr(lease, "coordinator_of", holder)
-    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
     first = await _ask(need="Merge #61?")
     asks.enqueue(BOT, "dembaca", _entry(need="Which order, A or B?", kind="question"))
     crown = await _ask(need="Which name, A or B?", kind="question")  # open to the 👑
