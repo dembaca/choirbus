@@ -17,6 +17,7 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
+	"github.com/nats-io/nats.go"
 )
 
 const (
@@ -114,17 +115,23 @@ type fakePub struct {
 	mu   sync.Mutex
 	subj []string
 	data [][]byte
+	hdr  []nats.Header
 	fail bool
 }
 
 func (p *fakePub) Publish(subject string, data []byte) error {
+	return p.PublishMsg(&nats.Msg{Subject: subject, Data: data})
+}
+
+func (p *fakePub) PublishMsg(m *nats.Msg) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.fail {
 		return errors.New("refused")
 	}
-	p.subj = append(p.subj, subject)
-	p.data = append(p.data, data)
+	p.subj = append(p.subj, m.Subject)
+	p.data = append(p.data, m.Data)
+	p.hdr = append(p.hdr, m.Header)
 	return nil
 }
 
@@ -243,7 +250,7 @@ func TestRT613PlanBPiece10PromptRefusals(t *testing.T) {
 		{"empty", nil, "a", prompt10(rid, "alice", "alice", "  "), "empty"},
 		{"unknown field", nil, "a", `{"op":"prompt","channel":"home","id":"abcde","to":"alice","name":"alice","text":"x","more":1}`, "payload is"},
 		{"trailing", nil, "a", prompt10(rid, "alice", "alice", "x") + ` {}`, "payload is"},
-		{"bad op", nil, "a", `{"op":"x","channel":"home","id":"abcde"}`, "not prompt or note"},
+		{"bad op", nil, "a", `{"op":"x","channel":"home","id":"abcde"}`, "not prompt, note or doubt"},
 		{"bad anchor", nil, "a", prompt10(rid, "Alice!", "alice", "x"), "no anchor"},
 		{"no account", nil, "a", prompt10(rid, "bob", "bob", "x"), "no single Mattermost account"},
 		{"ambiguous", func(r *rig) { r.acc.owner = map[string]string{} }, "a", prompt10(rid, "alice", "alice", "x"), "no single Mattermost account"},

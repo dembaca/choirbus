@@ -21,7 +21,7 @@ func TestOnlyAnOperatorsConsumerDeliversTheStatusRecords(t *testing.T) {
 	names := []string{"service", "auth", "bridge", "v1", "agent-a"}
 	for _, agent := range names {
 		for _, owner := range names {
-			for _, w := range m.desired(agent, owner, "service", []string{"service", "auth", "bridge", "v1"}, true) {
+			for _, w := range m.desired(agent, owner, "service", []string{"service", "auth", "bridge", "v1"}, true, true) {
 				for _, f := range w.filters {
 					if collide(f, "presence.service.*.*") {
 						t.Errorf("agent %s of %s: consumer %s delivers the status records by %s", agent, owner, w.name, f)

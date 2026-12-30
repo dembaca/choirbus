@@ -78,3 +78,56 @@ def test_the_fake_login_has_what_the_server_calls_and_refuses_its_grant():
     assert out["waiting"] == ["waiting", True, True, False]
     # the plain link only, never the complete one (the owner's go of 2026-12-04)
     assert out["shown"] == ["https://kc.example.test/realms/bus/device"] * 2
+
+
+# observe_people under the bus's interpreter: the port's method runs first and unchanged, its result and its
+# exception pass through, a handled event's Mattermost id is noted as one line, one that raised is not, and the
+# variable leaves the environment.
+OBSERVE = r'''
+import asyncio, json, os, sys, types
+from bus_testrig import natsserver
+from choirbus.nats_port import NatsPort
+
+path = sys.argv[1]
+os.environ[natsserver.PEOPLE_SEEN] = path
+order = []
+
+async def handle(self, ev):
+    order.append(("handled", os.path.exists(path) and open(path).read()))
+    if ev.message.mm == "bad":
+        raise ValueError("refused")
+    return "result"
+
+NatsPort._on_person = handle
+natsserver.observe_people()
+ev = lambda mm: types.SimpleNamespace(message=types.SimpleNamespace(mm=mm))
+
+async def run():
+    got = await NatsPort._on_person(None, ev("h1"))
+    try:
+        await NatsPort._on_person(None, ev("bad"))
+        raised = ""
+    except ValueError as exc:
+        raised = str(exc)
+    return got, raised
+
+got, raised = asyncio.run(run())
+print(json.dumps({"got": got, "raised": raised, "order": order, "file": open(path).read(),
+                  "env": natsserver.PEOPLE_SEEN in os.environ}))
+'''
+
+
+@pytest.mark.bus
+def test_observe_people_notes_a_handled_event_after_the_port_and_changes_nothing(tmp_path):
+    try:
+        argv = interpreter()
+    except RuntimeError as exc:
+        pytest.skip(str(exc))
+    run = subprocess.run(argv + ["-c", OBSERVE, str(tmp_path / "people")], capture_output=True, text=True,
+                         timeout=60, check=False,
+                         env={"PYTHONPATH": f"{MCP / 'src'}:{REPO / 'testrig' / 'src'}", "PATH": "/usr/bin:/bin"})
+    assert run.returncode == 0, run.stderr
+    out = json.loads(run.stdout.strip().splitlines()[-1])
+    assert (out["got"], out["raised"]) == ("result", "refused"), out
+    assert out["order"] == [["handled", False], ["handled", "h1\n"]], out  # the note comes after the port's method
+    assert out["file"] == "h1\n" and out["env"] is False, out

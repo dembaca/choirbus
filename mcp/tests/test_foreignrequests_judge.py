@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 from test_follow import _raw, world  # noqa: F401 — the pinned host, for every test here
-from test_pinning import ANN_PC, DAY, NOW, OWN, _pin, _state, _times
+from test_pinning import ANN_PC, DAY, NOW, OWN, OWN_PHONE, _pin, _state, _times
 
 from choirbus import approvallevel, follow, foreignrecord, foreignrequests as fr, keystore, ownerkeys, server
 from choirbus.foreignrequests import AS_TODAY, Sender, Setting
@@ -254,6 +254,33 @@ def test_bus_info_shows_the_setting_and_the_presence_its_number() -> None:
     client: Any = SimpleNamespace()
     shown = asyncio.run(server._home_records(client, "me"))["foreign_requests"]
     assert shown["level"] == "as-today"  # by the real clock NOW is ahead: today's rule
+
+
+@pytest.mark.parametrize("read", ["keys", "records"])
+def test_a_setting_counts_only_once_everything_before_it_is_read(read: str, host: SimpleNamespace,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.63 step 4: whether the carrier was read to its end is asked before the keys and the records are read. What
+    ends the replay while they are read is not among them, so that judgement still waits and the next one counts."""
+    _offer(_record("approved", people=("alice",)))
+    assert _now().level == "approved"
+    _restart()
+    module, name = {"keys": (approvallevel.trust, "load"), "records": (foreignrecord, "_newest")}[read]
+    real, came = getattr(module, name), []
+
+    def then_the_rest_comes(*a: Any, **kw: Any) -> Any:
+        got = real(*a, **kw)
+        if not came:
+            came.append(1)
+            if read == "keys":
+                host.state = _state(_pin(ME, OWN, keys=(OWN_PHONE,)))
+                _offer(_record("approved", at=30, people=("bob",), dev=OWN_PHONE), now=NOW + 100)
+            else:
+                _offer(_record("approved", people=("alice",)))
+        return got
+    monkeypatch.setattr(module, name, then_the_rest_comes)
+    got = _now()
+    assert came and got.wait and got.level == AS_TODAY and not got.sure
+    assert (_now().level, _now().people) == ("approved", ("bob",) if read == "keys" else ("alice",))
 
 
 # --- the judgement --------------------------------------------------------------------------------------------

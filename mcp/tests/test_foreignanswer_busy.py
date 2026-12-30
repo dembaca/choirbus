@@ -18,7 +18,7 @@ from test_foreigngate_release import Port, _gate, _held
 from test_foreigngate_second_write import Lock
 from test_foreignrequests_judge import host  # noqa: F401
 
-from choirbus import (asks, foreignanswer, foreignarrival, foreignentry, foreigngate, foreignhold, foreignopenask,
+from choirbus import (asks, backlog, foreignanswer, foreignarrival, foreignentry, foreigngate, foreignhold, foreignopenask,
                       foreignpost, foreignslot, foreignsweep)
 from choirbus.foreignslot import Sent
 
@@ -207,6 +207,143 @@ def test_another_person_or_another_emoji_displaces_no_once(monkeypatch: pytest.M
     """The owner's "Once", then a "No" by someone else and the owner's thumbs-up, all unread: the "Once" counts."""
     got, released = _all_unread(monkeypatch, [(OWNER_ID, "two"), (OTHER_TRUSTED, "three"), (OWNER_ID, "+1")])
     assert got == foreignentry.ONCE and len(released) == 1
+
+
+# --- the server's ask without its card: the entry says whose ask it is -----------------------------------------------
+
+def _asked_without_card(held: foreignentry.Held) -> str:
+    """The server's ask with no CARD line in the asks file."""
+    asks.add(AGENT, held.ask, "dembaca", kind="question")
+    assert asks.is_open(AGENT, held.ask) and not asks.is_foreign(AGENT, held.ask)
+    return held.ask
+
+
+def _in_turn(monkeypatch: pytest.MonkeyPatch, reactions: list[tuple[str, str]], readable_after: int,
+             ) -> tuple[str, list[str], list[backlog.Pin]]:
+    """The reactions, in turn, to an ask without its card; the store can be read from the `readable_after`-th on;
+    where that is before the last one, it is not written until all are in. The answer written, what came through, and the pins still kept."""
+    client, lock = Port(), Lock()
+    original, held = _held(client)
+    g = _gate(client)
+    busy = _unreadable(monkeypatch)
+    ask = _asked_without_card(held)
+    owner = SimpleNamespace(_unpin=lambda pin: kept.remove(pin))
+    kept = [backlog.Pin(owner, "x", n) for n, _ in enumerate(reactions)]
+
+    async def react(user: str, emoji: str, pin: backlog.Pin) -> None:  # as the inbox does (_queue_reaction)
+        backlog.judging(pin)
+        assert not await g.for_model(ask, user, emoji, backlog.Retry(lambda: react(user, emoji, pin), pin))
+
+    async def run() -> None:
+        if readable_after < len(reactions):
+            lock.take()
+        for n, ((user, emoji), pin) in enumerate(zip(reactions, list(kept), strict=True)):
+            busy[0] = n < readable_after
+            await react(user, emoji, pin)
+            backlog.let_go(pin)
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(foreignsweep.RETRY_SEC * 2)  # taken anew while the store cannot be read, too
+        busy[0] = False
+        await asyncio.sleep(foreignsweep.RETRY_SEC * 3)
+        if readable_after < len(reactions):
+            lock.free()
+        await asyncio.sleep(RETRY * 5)
+    asyncio.run(run())
+    return foreignhold.held_for(AGENT)[original.id].answer, _released(g), kept
+
+
+@pytest.mark.parametrize("readable_after", [0, 1, 2])
+def test_without_the_card_the_newest_answer_to_the_servers_ask_counts(readable_after: int,
+                                                                      monkeypatch: pytest.MonkeyPatch,
+                                                                      gatehost: SimpleNamespace) -> None:
+    """An answer to the server's ask stays one without the ask's card: the owner's newest counts."""
+    got = _in_turn(monkeypatch, [(OWNER_ID, "two"), (OWNER_ID, "three")], readable_after)
+    assert got == (foreignentry.NO, [], [])
+
+
+def test_without_the_card_another_person_or_emoji_displaces_nothing(monkeypatch: pytest.MonkeyPatch,
+                                                                    gatehost: SimpleNamespace) -> None:
+    got, released, kept = _in_turn(monkeypatch, [(OWNER_ID, "two"), (OTHER_TRUSTED, "three"), (OWNER_ID, "+1")], 3)
+    assert got == foreignentry.ONCE and len(released) == 1 and not kept
+
+
+def test_an_answer_that_comes_to_wait_during_the_choice_counts(monkeypatch: pytest.MonkeyPatch,
+                                                               gatehost: SimpleNamespace) -> None:
+    """The waiting "Once" is being looked at when the store is busy again and the "No" comes to wait: the "No" counts."""
+    client = Port()
+    original, held = _held(client)
+    g = _gate(client)
+    busy, ask, real, looks = _unreadable(monkeypatch), _asked_without_card(held), foreignanswer.counts, []
+
+    async def counts(*a: Any) -> bool:
+        looks.append(a)
+        if len(looks) == 1:
+            busy[0] = True
+            await _react(g, ask, OWNER_ID, "three")
+            busy[0] = False
+        return await real(*a)
+    monkeypatch.setattr(foreignanswer, "counts", counts)
+
+    async def run() -> None:
+        await _react(g, ask, OWNER_ID, "two")
+        busy[0] = False
+        await asyncio.sleep(foreignsweep.RETRY_SEC * 6)
+    asyncio.run(run())
+    assert foreignhold.held_for(AGENT)[original.id].answer == foreignentry.NO
+    assert _released(g) == []
+
+
+def test_an_answer_that_waits_after_another_was_judged_during_the_choice_counts(monkeypatch: pytest.MonkeyPatch,
+                                                                                gatehost: SimpleNamespace) -> None:
+    """While two waiting reactions are looked at, a "Once" is judged and both drop out; then the store is busy again
+    and a "No" comes to wait: fewer wait than before, and the "No" counts all the same."""
+    client, lock = Port(), Lock()
+    original, held = _held(client)
+    g = _gate(client)
+    busy, ask, real, looks = _unreadable(monkeypatch), _asked_without_card(held), foreignanswer.counts, []
+
+    async def counts(*a: Any) -> bool:
+        looks.append(a)
+        if len(looks) == 1:
+            await _react(g, ask, OWNER_ID, "two")  # judged, its write waits for the lock
+            busy[0] = True
+            await _react(g, ask, OWNER_ID, "three")
+            busy[0] = False
+        return await real(*a)
+    monkeypatch.setattr(foreignanswer, "counts", counts)
+
+    async def run() -> None:
+        lock.take()
+        await _react(g, ask, OWNER_ID, "+1")
+        await _react(g, ask, OWNER_ID, "two")
+        busy[0] = False
+        await _held_then_free(lock, foreignsweep.RETRY_SEC * 4)
+    asyncio.run(run())
+    assert foreignhold.held_for(AGENT)[original.id].answer == foreignentry.NO
+    assert _released(g) == []
+
+
+@pytest.mark.parametrize("card", [True, False])
+def test_each_answer_to_the_agents_own_ask_arrives_once_the_store_is_read(card: bool, monkeypatch: pytest.MonkeyPatch,
+                                                                          gatehost: SimpleNamespace) -> None:
+    """The agent's own ask while the store cannot be read: a yes and the no after it both go on, in that order."""
+    g = _gate(Port())
+    busy, came = _unreadable(monkeypatch), []
+    asks.add(AGENT, "own", "dembaca", typed={"class": "effect", "action": "merge"} if card else None)
+
+    async def react(emoji: str) -> None:
+        if await g.for_model("own", OWNER_ID, emoji, lambda: react(emoji)):
+            came.append(emoji)
+
+    async def run() -> None:
+        await react("+1")
+        await react("-1")
+        await asyncio.sleep(foreignsweep.RETRY_SEC * 2)
+        assert came == []
+        busy[0] = False
+        await asyncio.sleep(foreignsweep.RETRY_SEC * 3)
+    asyncio.run(run())
+    assert came == ["+1", "-1"]
 
 
 # --- a newer answer while an older one's attempt is under way: decided under the lock -------------------------------

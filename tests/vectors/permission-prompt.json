@@ -1288,6 +1288,131 @@
    }
   ]
  },
+ "doubts": {
+  "about": "C2, bridge to console, from a later bridge (#1696): on <prompt>.<owner token>.<agent>~<id>~doubt, that the open prompt of this agent, id and `asked` may already be answered at the terminal. A hint for the card: it opens and closes nothing, and a closed prompt wins over it.",
+  "cases": [
+   {
+    "why": "a doubt about an open prompt",
+    "rule": "ok",
+    "subject": "prompt.ann~k.agent-a~abcde~doubt",
+    "body": "{\"v\":1,\"kind\":\"doubt\",\"asked\":1800000000,\"iat\":1800000060,\"exp\":1800001860}"
+   },
+   {
+    "why": "a part in place of the word",
+    "rule": "subject",
+    "subject": "prompt.ann~k.agent-a~abcde~1",
+    "body": "{\"v\":1,\"kind\":\"doubt\",\"asked\":1800000000,\"iat\":1800000060,\"exp\":1800001860}"
+   },
+   {
+    "why": "the word in another case",
+    "rule": "subject",
+    "subject": "prompt.ann~k.agent-a~abcde~Doubt",
+    "body": "{\"v\":1,\"kind\":\"doubt\",\"asked\":1800000000,\"iat\":1800000060,\"exp\":1800001860}"
+   },
+   {
+    "why": "a token more",
+    "rule": "subject",
+    "subject": "prompt.ann~k.agent-a~abcde~doubt.x",
+    "body": "{\"v\":1,\"kind\":\"doubt\",\"asked\":1800000000,\"iat\":1800000060,\"exp\":1800001860}"
+   },
+   {
+    "why": "no id",
+    "rule": "subject",
+    "subject": "prompt.ann~k.agent-a~doubt",
+    "body": "{\"v\":1,\"kind\":\"doubt\",\"asked\":1800000000,\"iat\":1800000060,\"exp\":1800001860}"
+   },
+   {
+    "why": "an id with a letter Claude Code does not use",
+    "rule": "subject",
+    "subject": "prompt.ann~k.agent-a~abcdl~doubt",
+    "body": "{\"v\":1,\"kind\":\"doubt\",\"asked\":1800000000,\"iat\":1800000060,\"exp\":1800001860}"
+   },
+   {
+    "why": "the owner token of nobody",
+    "rule": "subject",
+    "subject": "prompt.-.agent-a~abcde~doubt",
+    "body": "{\"v\":1,\"kind\":\"doubt\",\"asked\":1800000000,\"iat\":1800000060,\"exp\":1800001860}"
+   },
+   {
+    "subject": "prompt.ann~k.agent-a~abcde~doubt",
+    "why": "a byte that is no UTF-8",
+    "rule": "utf8",
+    "body_hex": "7b2276223a312c226b696e64223a22646f756274222c2261736b6564223a313830303030303030302c22696174223a313830303030303036302c22657870223a313830303030313836ff307d"
+   },
+   {
+    "subject": "prompt.ann~k.agent-a~abcde~doubt",
+    "why": "a byte order mark before the object",
+    "rule": "json",
+    "body_hex": "efbbbf7b2276223a312c226b696e64223a22646f756274222c2261736b6564223a313830303030303030302c22696174223a313830303030303036302c22657870223a313830303030313836307d"
+   },
+   {
+    "subject": "prompt.ann~k.agent-a~abcde~doubt",
+    "why": "cut short",
+    "rule": "json",
+    "body": "{\"v\":1,\"kind\":\"doubt\",\"asked\":1800000000,\"iat\":1800000060,\"exp\":1800001860"
+   },
+   {
+    "subject": "prompt.ann~k.agent-a~abcde~doubt",
+    "why": "data after the object",
+    "rule": "json",
+    "body": "{\"v\":1,\"kind\":\"doubt\",\"asked\":1800000000,\"iat\":1800000060,\"exp\":1800001860}{}"
+   },
+   {
+    "subject": "prompt.ann~k.agent-a~abcde~doubt",
+    "why": "an array around the object",
+    "rule": "object",
+    "body": "[{\"v\":1,\"kind\":\"doubt\",\"asked\":1800000000,\"iat\":1800000060,\"exp\":1800001860}]"
+   },
+   {
+    "why": "asked twice",
+    "rule": "duplicate-key",
+    "subject": "prompt.ann~k.agent-a~abcde~doubt",
+    "body": "{\"v\":1,\"kind\":\"doubt\",\"asked\":1800000000,\"iat\":1800000060,\"exp\":1800001860,\"asked\":1800000000}"
+   },
+   {
+    "why": "an unknown key",
+    "rule": "keys",
+    "subject": "prompt.ann~k.agent-a~abcde~doubt",
+    "body": "{\"v\":1,\"kind\":\"doubt\",\"asked\":1800000000,\"iat\":1800000060,\"exp\":1800001860,\"tool\":\"Bash\"}"
+   },
+   {
+    "why": "no time of asking",
+    "rule": "keys",
+    "subject": "prompt.ann~k.agent-a~abcde~doubt",
+    "body": "{\"v\":1,\"kind\":\"doubt\",\"iat\":1800000060,\"exp\":1800001860}"
+   },
+   {
+    "why": "v 2",
+    "rule": "version",
+    "subject": "prompt.ann~k.agent-a~abcde~doubt",
+    "body": "{\"v\":2,\"kind\":\"doubt\",\"asked\":1800000000,\"iat\":1800000060,\"exp\":1800001860}"
+   },
+   {
+    "why": "the kind of a closed message",
+    "rule": "kind",
+    "subject": "prompt.ann~k.agent-a~abcde~doubt",
+    "body": "{\"v\":1,\"kind\":\"closed\",\"asked\":1800000000,\"iat\":1800000060,\"exp\":1800001860}"
+   },
+   {
+    "why": "asked as text",
+    "rule": "number",
+    "subject": "prompt.ann~k.agent-a~abcde~doubt",
+    "body": "{\"v\":1,\"kind\":\"doubt\",\"asked\":\"1800000000\",\"iat\":1800000060,\"exp\":1800001860}"
+   },
+   {
+    "why": "it ends before it starts",
+    "rule": "times",
+    "subject": "prompt.ann~k.agent-a~abcde~doubt",
+    "body": "{\"v\":1,\"kind\":\"doubt\",\"asked\":1800000000,\"iat\":1800000060,\"exp\":1800000000}"
+   },
+   {
+    "why": "it lasts longer than 30 minutes",
+    "rule": "times",
+    "subject": "prompt.ann~k.agent-a~abcde~doubt",
+    "body": "{\"v\":1,\"kind\":\"doubt\",\"asked\":1800000000,\"iat\":1800000060,\"exp\":1800001861}"
+   }
+  ]
+ },
  "joined": {
   "about": "C2 put together at `now` (Unix seconds): the messages in the stream's order, `stored` its time. `state` whole: `call` and `description` as drawn, `digest` over them; withheld: the host did not hand the text over; cut: open, but the text is not whole; closed: `outcome` (null: none given); none: no message that counts. `signable`: the messages allow a button; the agent's release and the login decide with it.",
   "now": 1800000060,
@@ -2881,6 +3006,7 @@
      "call": "{\"command\":\"rm -rf build\"}",
      "description": "Remove the build folder",
      "answerable": true,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -2924,6 +3050,7 @@
      "call": "{\"body\":\"xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx🚀 done\"}",
      "description": "Schreibt Grüße 🎉",
      "answerable": true,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -2962,6 +3089,7 @@
      "call": "{\"command\":\"rm -rf build\"}",
      "description": "Remove the build folder",
      "answerable": true,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -3000,6 +3128,7 @@
      "call": "{\"command\":\"rm -rf build\"}",
      "description": "Remove the build folder",
      "answerable": true,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -3038,6 +3167,7 @@
      "call": "{\"command\":\"rm -rf build\"}",
      "description": "Remove the build folder",
      "answerable": true,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -3076,6 +3206,7 @@
      "call": "{\"command\":\"rm -rf build\"}",
      "description": "Remove the build folder",
      "answerable": true,
+     "doubt": false,
      "last": "refused",
      "outcome": null
     }
@@ -3114,6 +3245,7 @@
      "call": "{\"command\":\"echo ‮txt\"}",
      "description": "Remove the build folder",
      "answerable": true,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -3152,6 +3284,7 @@
      "call": null,
      "description": null,
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -3195,6 +3328,7 @@
      "call": null,
      "description": null,
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -3233,6 +3367,7 @@
      "call": null,
      "description": null,
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -3271,6 +3406,7 @@
      "call": null,
      "description": null,
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -3309,6 +3445,7 @@
      "call": "{\"command\":\"rm -rf build\"}",
      "description": "Remove the build folder",
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -3347,6 +3484,7 @@
      "call": "{\"file_path\":\"src/a.py\",\"content\":\"‹1234 chars›\"}",
      "description": "Remove the build folder",
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -3385,6 +3523,7 @@
      "call": "{\"command\":\"rm -rf build\"}",
      "description": "Remove the build folder",
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -3423,6 +3562,7 @@
      "call": "{}",
      "description": "Remove the build folder",
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -3461,6 +3601,7 @@
      "call": "{\"command\":\"rm -rf build\"}",
      "description": "Remove the build folder",
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -3499,6 +3640,7 @@
      "call": "{\"command\":\"rm -rf build\"}",
      "description": "Remove the build folder",
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -3537,6 +3679,7 @@
      "call": "{\"command\":\"rm -rf build\"}",
      "description": "Remove the build folder",
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -3594,6 +3737,7 @@
      "call": null,
      "description": null,
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": "allowed"
     }
@@ -3632,6 +3776,7 @@
      "call": null,
      "description": null,
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": "denied"
     }
@@ -3670,6 +3815,7 @@
      "call": null,
      "description": null,
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": "lapsed"
     }
@@ -3708,6 +3854,7 @@
      "call": null,
      "description": null,
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": "terminal"
     }
@@ -3746,6 +3893,7 @@
      "call": null,
      "description": null,
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -3784,6 +3932,7 @@
      "call": null,
      "description": null,
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": "allowed"
     }
@@ -3822,6 +3971,7 @@
      "call": null,
      "description": null,
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": "allowed"
     }
@@ -3873,6 +4023,7 @@
      "call": null,
      "description": null,
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -3905,6 +4056,7 @@
      "call": null,
      "description": null,
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": null
     }
@@ -3937,6 +4089,7 @@
      "call": null,
      "description": null,
      "answerable": false,
+     "doubt": false,
      "last": null,
      "outcome": null
     }

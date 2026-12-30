@@ -36,11 +36,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from . import a2a, channel, crownlog, crownmove, ctxhandover, identity, life, owners, ownpost, release, session_file, stats, tasks, usage
+from . import a2a, asks, channel, crownlog, crownmove, ctxhandover, identity, life, owners, ownpost, release, session_file, stats, tasks, usage
 from . import config
 from .model import ChannelUser, Mark, Post, Refused, RosterEntry, StatusMark
 
 if TYPE_CHECKING:
+    from .backlog import Stuck
     from .port import ChatPort
 
 log = logging.getLogger(__name__)
@@ -687,10 +688,61 @@ def closed_home_note() -> str:
             "(RT-6.50 step 8)")
 
 
+ASKS_UNREAD_NOTE = ("the file that keeps your open asks cannot be read now: ask_human is refused and no answer approves "
+                    "anything until it can be; tell your human (RT-6.11)")
+
+
+def backlog_notes() -> list[str]:
+    """bus_info's notes on the people's backlog (RT-6.65 step 4, #1749): that the same post or answer cannot be
+    handed on, time after time, what was skipped, one per channel, each open ask that lapsed, that the asks file
+    cannot be read (RT-6.11), and each lane of which posts may be missing (RT-6.35 step 3a). Never a text, an author or an error's message."""
+    stuck = _of_source("backlog_stuck", None)
+    out = [f"{s.number} of the posts and answers people wrote {_where(s.channel)} while this session was off, or since, "
+           f"could not be handed on since {_rfc3339(int(s.since))} ({s.error}) and were skipped; "
+           "tell your human, who can read them in the chat (RT-6.65)"
+           for s in _of_source("backlog_skipped", ())]
+    gone = [f"your ask {ask} lapsed: {asks.LAPSED_HINT}" for ask in _of_source("lapsed_asks", ())]
+    late = _of_source("name_late", 0.0)
+    waits = [f"what people write to this session is not handed on since {_rfc3339(int(late))}: it has no name yet; "
+             "it arrives once the session has one, tell your human (RT-6.65)"] if late else []
+    unread = [ASKS_UNREAD_NOTE] if _of_source("asks_unread", False) else []
+    return waits + unread + ([_stuck_note(stuck)] if stuck is not None else []) + gone + out + _gap_notes()
+
+
+def _gap_notes() -> list[str]:
+    """A lane is a channel's agents' (its name), its people's (`hu.` + name) or the direct messages'."""
+    out = []
+    for lane, since in sorted(_of_source("gaps_left", {}).items()):
+        channel = lane.removeprefix("hu.")
+        who = "people" if channel != lane else "agents and people" if lane.startswith("@") else "agents"
+        do = "ask those you expect one from" if lane.startswith("@") else "look there with list_recent"
+        out.append(f"posts {who} wrote {_where(channel)} may be missing since {_rfc3339(int(since))}: {do} (RT-6.35)")
+    return out
+
+
+def _where(channel: str) -> str:
+    """`channel` as a note names it; the lane of direct messages (natsbus.DM_SINCE) is no channel."""
+    return "to this agent in direct messages" if channel.startswith("@") else f"in ~{channel}"
+
+
+def _of_source(name: str, none: Any) -> Any:
+    """What the NATS side says to `name`; `none` without one, and for a stand-in of a test that has none."""
+    read = getattr(_nats_source, name, None)
+    return read() if read is not None else none
+
+
+def _stuck_note(stuck: Stuck) -> str:
+    where = f" in ~{stuck.channel}" if stuck.channel else ""
+    return (f"what people wrote{where} while this session was off, and since, waits: handing it on has failed every "
+            f"time since {_rfc3339(int(stuck.since))} ({stuck.error}); it is tried again by itself; tell your human "
+            "(RT-6.65)")
+
+
 def nats_notes() -> list[str]:
     """What bus_info says about the crown over NATS (RT-6.38 steps 7 and 8): the home that
-    has no NATS side, a link tag that fits more than one fresh name; and the channels whose
-    people are not heard (plan B piece 11, RT-6.42 step 12)."""
+    has no NATS side, a link tag that fits more than one fresh name; the channels whose
+    people are not heard (plan B piece 11, RT-6.42 step 12); and people's posts that wait
+    because one of them cannot be handed on, or that were skipped (RT-6.65 step 4)."""
     out: list[str] = []
     if refused := session_file.latch_refused():
         out.append(f"the kept state stays keyed by the bot id, not by the NATS name: {refused} "
@@ -716,7 +768,7 @@ def nats_notes() -> list[str]:
             out.append(f"plan B piece 10 is on in ~{_nats_home}, but no fresh signal of the bridge says it relays "
                        "tool permission prompts there (the bridge is down, older, or its switch is not read yet): "
                        "your permission prompts stay in your terminal, none goes to Mattermost (RT-6.13)")
-    out.extend(note for note in (closed_home_note(), missing_home_note(), _dm_mark_note()) if note)
+    out.extend(note for note in (closed_home_note(), missing_home_note(), _dm_mark_note(), *backlog_notes()) if note)
     return out
 
 
@@ -887,6 +939,14 @@ def crown_held(user_id: str, home: str | None = None) -> bool:
     if _view_known(state):
         return _note_view(state)
     return _unknown_kept(user_id)
+
+
+def crown_word(user_id: str) -> str:
+    """What a fresh context is told about the crown (RT-6.7, RT-6.60): "held", "unknown" (the
+    crown was last here and the NATS view cannot say now) or ""."""
+    if _nats_home and not _view_known(nats_state()):
+        return "unknown" if _at_this_home(user_id) and _coord(user_id).get("CROWN_UNTIL", 0) else ""
+    return "held" if crown_held(user_id) else ""
 
 
 def _view_known(state: NatsState) -> bool:

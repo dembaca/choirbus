@@ -15,11 +15,51 @@ From before 0.123.0 the bridge goes before the login service.
    [`nats-server.example.conf`](../../services/auth/nats-server.example.conf); every right is listed in
    [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).
 3. Update in this order: **the login service, then the bridge (and the console), then the hosts.** This order holds
-   unless the release's section names another; 0.132.0 and 0.133.0 do.
+   unless the release's section names another; 0.132.0, 0.133.0 and 0.134.0 do.
 4. Do the chart upgrade as in [update to a new release](../operator-guide.md#update-to-a-new-release), which also
    shows how to hold one service back.
 5. Check: `bus_info` of a restarted session names the new release. An agent that logged in before the update keeps
    its old rights until its next login or reconnect, at most 15 minutes.
+
+## Upgrading to 0.134.0: a home's consumer gets a fourth filter
+
+**Order: the bridge and the console, then the login service, then the hosts**, as for 0.133.0. Rolling back: the
+hosts, then the login service, then the bridge and the console. **Update the bridge before any host:** an older
+bridge drops the attestation of an agent on 0.134.0, and with it what it knows of the agent's owner and home.
+
+Remarks only go to hosts that can read them: an ask's card has the field once its agent has logged in on 0.134.0 with
+a login service on 0.134.0, else none.
+
+The bridge copies a person's free text from the console into the ask's Mattermost thread (#770). A `bridge_<home>`
+consumer the login service made gets the filter `bus.note.<home>.*` from the service. One you made yourself needs it: the bridge logs an error with
+the `nats consumer edit` command and `/healthz` says `texts not copied: ~<home>`
+([installing without the chart, the bridge](install-guide.md#the-bridge)). Until the login service is updated too, the
+new bridge reports the missing filter this way for the homes whose consumer that service made: that is expected and
+needs no `edit`; the line goes at the bridge's next hourly check or its restart. The console publishes such
+texts from 0.134.0, so update the bridge before it: a bridge before 0.134.0 copies none and warns for each, and a
+text it moved past is not copied after its update. A filter `bus.remark.<home>.*` from before may stay: nobody can publish there.
+After a bridge rollback, a waiting fold note of texts looks like an odd "answers" note.
+
+## Upgrading to 0.134.0: a console of 0.133.0 or later before the login service
+
+**Order: every console at 0.133.0 or later, then the login service, then the hosts.** The longer answer right needs
+nothing of the bridge; the remarks above need the bridge before any host. From 0.133.0 on every console
+nothing else is needed for the answer right. From an older console, hold the login service back and upgrade in two steps
+([update to a new release](../operator-guide.md#update-to-a-new-release), step 4).
+
+**Why:** the login service now writes `answer_grace` into the record it makes for a person's own login. A console
+before 0.133.0 refuses a record with a field it does not know and drops all of it. It then does not know who is
+logged in: nobody answers from it, and it shows no theft notices and no permission prompts, until it is updated.
+
+**Rolling back** the console below 0.133.0: the login service first, for the same reason.
+
+**A longer right.** From 0.134.0 the console takes an answer to the ask of an agent whose session ended.
+Whoever may answer an agent's asks now keeps that right until 24 h after the agent's last
+credential, also after Keycloak's "Remove access" for the agent or after its host stopped trusting them; an
+operator's remark right lasts as long. Halting or retiring the home, or removing the person from the bus, still ends it
+at their next credential, within 15 minutes, and so does removing a member who is no operator from the home; an
+operator's right hangs on the agent's trust, not on membership
+([RISK-56](../arc42/11-risks-and-technical-debt.md#111-risk-register)).
 
 ## Upgrading to 0.133.0: the console and the bridge first
 

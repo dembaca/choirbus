@@ -222,6 +222,12 @@ class ChatPort(Protocol):
         Mattermost adapter always)."""
         ...
 
+    async def asks_waiting(self) -> dict[str, set[str]]:
+        """Agent -> the post ids of its open asks nobody answered, by its fresh ask state record (#1295),
+        which covers the asks of the agent's own home; an agent whose record is full, and may leave some
+        out, is not there. Empty where nothing comes over NATS."""
+        ...
+
     async def may_approve(self, user_id: str) -> bool | None:
         """Whether a trusted human's event may approve an ask (RT-6.42 step 9): for a person
         over NATS, a fresh record of the login service that says `approver`; None where the
@@ -312,6 +318,8 @@ class ChatPort(Protocol):
 
     # --- reading -------------------------------------------------------------
     async def thread(self, post_id: str) -> Thread: ...
+
+    def remarks_of(self, root: str) -> list[Post]: ...
 
     async def post_channel_id(self, post_id: str) -> str:
         """The channel a post is in."""

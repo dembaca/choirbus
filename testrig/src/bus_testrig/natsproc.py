@@ -21,14 +21,20 @@ import re
 import select
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import threading
+import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 #: how often the watcher looks whether its server is still there
 _LOOK_SEC = 0.2
+#: `start`: how often it takes new ports, and how long all its tries may last (#1846)
+TRIES = 3
+START_SEC = 20.0
 
 _lock = threading.Lock()
 #: the pipe of this process: never written, never closed
@@ -97,6 +103,73 @@ def popen(argv: list[str], **kwargs: Any) -> subprocess.Popen[bytes]:
     fd = _read_end()
     kwargs["pass_fds"] = (*kwargs.get("pass_fds", ()), fd)
     return subprocess.Popen([sys.executable, "-I", "-S", __file__, str(fd), *argv], **kwargs)
+
+
+class NotStarted(Exception):
+    """A test's nats-server ended at its start or never listened; the text holds its last line."""
+
+
+def free_ports(count: int) -> list[int]:
+    """`count` different free ports: all are held until the last one is taken, since a port given back at
+    once may be the next one handed out (#1846)."""
+    held = [socket.socket() for _ in range(count)]
+    try:
+        for s in held:
+            s.bind(("127.0.0.1", 0))
+        return [int(s.getsockname()[1]) for s in held]
+    finally:
+        for s in held:
+            s.close()
+
+
+def _greets(port: int) -> bool:
+    """Whether a nats-server answers there: it speaks first, `INFO {...}`."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=1) as s:
+            return s.recv(5) == b"INFO "
+    except OSError:
+        return False
+
+
+def await_up(proc: subprocess.Popen[bytes], port: int, log: Path, end: float | None = None) -> None:
+    """Until `proc` answers on `port`. NotStarted once it has ended, or at `end` (a time.monotonic(), else
+    START_SEC from now); then it is killed. `log` is the file its output goes to."""
+    end = time.monotonic() + START_SEC if end is None else end
+    while proc.poll() is None:
+        if _greets(port):
+            return
+        if time.monotonic() > end:
+            proc.kill()
+            proc.wait(10)
+            raise NotStarted(f"nats-server did not listen in time: {_last_line(log)}")
+        time.sleep(0.02)
+    raise NotStarted(f"nats-server ended with {proc.returncode}: {_last_line(log)}")
+
+
+def _last_line(log: Path) -> str:
+    lines = log.read_text(encoding="utf-8", errors="replace").split("\n") if log.exists() else []
+    return next((line.strip() for line in reversed(lines) if line.strip()), "it wrote nothing")
+
+
+def start(binary: str, conf: Path, config: Callable[..., str],
+          ports: int = 1) -> tuple[subprocess.Popen[bytes], list[int]]:
+    """A nats-server that listens, and its ports. `config` gives the configuration for `ports` free ports,
+    the client listener's first; it goes to `conf`, the server's output beside it (`.log`). A server that
+    ends at its start, as when something took a port meanwhile, is tried again on new ones: TRIES times and
+    START_SEC in all, then NotStarted."""
+    end, log = time.monotonic() + START_SEC, conf.with_suffix(".log")
+    for left in reversed(range(TRIES)):
+        got = free_ports(ports)
+        conf.write_text(config(*got), encoding="utf-8")
+        with log.open("wb") as out:
+            proc = popen([binary, "-c", str(conf)], stdout=out, stderr=subprocess.STDOUT)
+        try:
+            await_up(proc, got[0], log, end)
+            return proc, got
+        except NotStarted:
+            if not left or time.monotonic() > end:
+                raise
+    raise AssertionError("TRIES is at least 1")
 
 
 def _watch(fd: int, server: int) -> None:

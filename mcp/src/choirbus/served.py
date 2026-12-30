@@ -29,6 +29,7 @@ import hashlib
 import json
 import re
 import ssl
+import threading
 import time
 import unicodedata
 from collections.abc import Mapping
@@ -72,6 +73,21 @@ PIN_REASONS = ("unsigned", "bad signature", "unsupported key", "unknown signer",
 
 class Refused(ValueError):
     """A value, an address or an answer that is not taken: why (no value)."""
+
+
+class Unavailable(Refused):
+    """No settings, and waiting may help: nothing answered (NoAnswer), the connection broke, a
+    begun answer did not finish in time, or the answer was a 5xx. Never a TLS or certificate
+    failure (RT-6.48 step 10)."""
+
+
+class NoAnswer(Unavailable):
+    """Nothing answered at all: no connection, or a timeout before any response. Never a
+    status, a refused answer or a TLS or certificate failure (RT-6.48 step 8)."""
+
+
+class Untrusted(Refused):
+    """The TLS connection or the console's certificate failed (RT-6.48 step 12)."""
 
 
 def has_control(value: str) -> bool:
@@ -223,26 +239,27 @@ def parse_answer(body: bytes) -> Answer:
 
 
 def _get(url: str, timeout: float, transport: httpx.BaseTransport | None, proxy: Any,
-         verify: Any, deadline: float) -> bytes:
+         verify: Any, deadline: float, heard: threading.Event) -> bytes:
     """One GET: ``Accept-Encoding: identity`` and an answer in any other encoding
     refused before its body is read, so the size bound counts the bytes as sent, never
     after a gzip expands them. The worker checks ``deadline`` (``time.monotonic``) at
     every chunk itself, so after fetch() gave up it ends on its own instead of reading
-    on from a console that trickles."""
+    on from a console that trickles. ``heard`` is set once a response began."""
     body = bytearray()
     with httpx.Client(timeout=timeout, follow_redirects=False, transport=transport,
                       trust_env=False, proxy=proxy, verify=verify) as http, \
             http.stream("GET", url, headers={"Accept": "application/json",
                                              "Accept-Encoding": "identity"}) as resp:
+        heard.set()
         if resp.status_code != 200:
-            raise Refused(f"HTTP {resp.status_code}"
+            raise (Unavailable if resp.status_code >= 500 else Refused)(f"HTTP {resp.status_code}"
                           + (" (a redirect is never followed)" if resp.is_redirect else ""))
         if resp.headers.get("content-encoding", "identity").strip().lower() not in ("", "identity"):
             raise Refused("the answer is encoded (only identity is taken)")
         # an encoding was refused above, so these are the bytes as sent
         for chunk in resp.iter_bytes():
             if time.monotonic() > deadline:
-                raise Refused(f"not read within {timeout:g} s")
+                raise Unavailable(f"not read within {timeout:g} s")
             body += chunk
             if len(body) > ANSWER_MAX:
                 raise Refused(f"answer over {ANSWER_MAX} bytes")
@@ -260,9 +277,19 @@ def _tls_cause(exc: BaseException | None) -> str:
             text = exc.verify_message or exc.reason or ""
             return " ".join(f"certificate verify failed: {text}".split())[:100]
         if isinstance(exc, ssl.SSLError):
-            return " ".join(str(exc.reason or "").split())[:100]
+            return " ".join(str(exc.reason or "").split())[:100] or "TLS failed"
         exc = exc.__cause__ or exc.__context__
     return ""
+
+
+def _not_read(exc: httpx.HTTPError, heard: bool) -> Refused:
+    """What an HTTP error of the request is, `heard` once the console answered at all."""
+    why = _tls_cause(exc)
+    kind: type[Refused] = Untrusted if why else Refused  # Refused: no transport error
+    if not why and isinstance(exc, httpx.TransportError):
+        silent = isinstance(exc, httpx.ConnectError | httpx.TimeoutException) and not heard
+        kind = NoAnswer if silent else Unavailable
+    return kind(f"not read ({type(exc).__name__}{': ' + why if why else ''})")
 
 
 def fetch(url: str, timeout: float | None = None, transport: httpx.BaseTransport | None = None,
@@ -271,7 +298,7 @@ def fetch(url: str, timeout: float | None = None, transport: httpx.BaseTransport
     redirect followed, at most ANSWER_MAX bytes as sent, within ``timeout`` for the
     whole request (connection, TLS, headers and body: a console that trickles cannot
     hold a start longer), proxy and trust store only as release.network() takes them
-    from ``environ``. Anything else raises Refused."""
+    from ``environ``. Anything else raises Refused, NoAnswer when nothing answered."""
     if not url.startswith("https://"):
         raise Refused("https only")
     timeout = TIMEOUT if timeout is None else timeout
@@ -279,14 +306,14 @@ def fetch(url: str, timeout: float | None = None, transport: httpx.BaseTransport
         proxy, verify = release.network(url, {} if environ is None else environ)
     except (OSError, ValueError) as exc:
         raise Refused(f"bad SSL_CERT_FILE or SSL_CERT_DIR ({type(exc).__name__})") from None
+    heard = threading.Event()
     pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="served-fetch")
     try:
         deadline = time.monotonic() + timeout
-        return pool.submit(_get, url, timeout, transport, proxy, verify, deadline).result(timeout=timeout)
+        return pool.submit(_get, url, timeout, transport, proxy, verify, deadline, heard).result(timeout=timeout)
     except concurrent.futures.TimeoutError:
-        raise Refused(f"not read within {timeout:g} s") from None
+        raise (Unavailable if heard.is_set() else NoAnswer)(f"not read within {timeout:g} s") from None
     except httpx.HTTPError as exc:
-        why = _tls_cause(exc)
-        raise Refused(f"not read ({type(exc).__name__}{': ' + why if why else ''})") from None
+        raise _not_read(exc, heard.is_set()) from None
     finally:
         pool.shutdown(wait=False, cancel_futures=True)

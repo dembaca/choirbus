@@ -96,6 +96,7 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 	if cfg.AdminToken != "" {
 		perm.Users = mm.New(cfg.MMURL, cfg.AdminToken)
 	}
+	wireSeen(perm, d.seen, log)
 	if bots != nil {
 		perm.Bots = permissionBots{bots}
 	}
@@ -186,6 +187,20 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 	return out
 }
 
+// wireSeen gives the prompts' handler the seen bucket, when there is one: never a nil
+// *store.Seen in the Judged interface.
+func wireSeen(perm *permission.Handler, seen *store.Seen, log *slog.Logger) {
+	if seen == nil {
+		return
+	}
+	// the line on a yes from an edited post, once per post and edit in the seen
+	// bucket, shared with the person-DM reader (RT-6.13 step 7, RT-6.67 step 7)
+	perm.Edited = &permission.Teller{Told: seen, Log: log}
+	// an answer the poll carried is judged for the person-DM reader, which then
+	// sends no line on a later edit of it (RT-6.67 step 7)
+	perm.Judged = seen
+}
+
 // wirePersonDM starts the person-DM reader (RT-6.67) when the bridge has the agents'
 // own bots, the admin token (the account proof) and both buckets; it shares the
 // prompts' account proof and their claim on an answer (perm). It returns the reader
@@ -197,7 +212,7 @@ func wirePersonDM(ctx context.Context, d requestDeps, perm *permission.Handler) 
 			"the admin token and both buckets")
 		return nil
 	}
-	pdm := &persondm.Handler{Log: d.log, Bots: readerBots{d.bots}, Prover: perm, Claims: perm, Prompts: perm,
+	pdm := &persondm.Handler{Log: d.log, Bots: readerBots{d.bots}, Prover: perm, Claims: perm, Prompts: perm, Edited: perm.Edited,
 		Presence: d.snapshot, Attest: d.attests, Members: mm.New(d.cfg.MMURL, d.cfg.AdminToken), Homes: d.set,
 		Publisher: inbound.Confirmed{NC: d.nc}, State: d.kv, Seen: d.seen, BusPrefix: d.cfg.BusPrefix,
 		PropsPrefix: d.cfg.Prefix, Keep: d.cfg.BotKeep}

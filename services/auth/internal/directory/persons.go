@@ -107,14 +107,15 @@ func (p Persons) homesOf(ctx context.Context, who Who, in func(Channel) bool) ([
 // Answerable lists, sorted, the homes where the identity `sub` may answer an
 // ask from the console (RT-6.43, issue 285): the homes of the agents that are
 // the person's or trust the person directly, by the trust index
-// (Store.TrustHomes). No public channel, no membership, no guest channel:
-// those the person may read, but no agent there asks them. Fails closed
-// like Visible.
+// (Store.AnswerHomes): also an agent whose last credential ended less than
+// AnswerGrace ago, whose ask card still stands (#1547). No public channel, no
+// membership, no guest channel: those the person may read, but no agent there
+// asks them. Fails closed like Visible.
 func (p Persons) Answerable(ctx context.Context, sub string) ([]string, error) {
 	if err := checkKey(sub); err != nil {
 		return nil, err
 	}
-	homes, err := p.trust(ctx, sub, p.Store.TrustHomes)
+	homes, err := p.trust(ctx, sub, p.Store.AnswerHomes)
 	if err != nil {
 		return nil, err
 	}
@@ -178,7 +179,11 @@ type Sphere struct {
 	// Agents: the person's own agents, then the other agents whose attested home is one of Homes,
 	// each by name and its owner's anchor; at most SphereAgentsMax, the newest credentials first.
 	Agents []SphereAgent
-	// Cut says that homes or agents were left out at a bound.
+	// Ended: the agents of the same kinds whose last credential ended less than AnswerGrace ago
+	// (#1547), for their last presence and attestation; after all of Agents, in the room
+	// SphereAgentsMax leaves, never in place of a running agent. They are not running agents.
+	Ended []SphereAgent
+	// Cut says that homes or running agents were left out at a bound; ended agents never set it.
 	Cut bool
 }
 
@@ -219,42 +224,54 @@ func (p Persons) SphereOf(ctx context.Context, who Who) (Sphere, error) {
 	if !ok || id.Anchor == "" {
 		return sp, nil
 	}
-	agents, cut, err := p.sphereAgents(ctx, id.Anchor, sp.Homes)
+	agents, ended, cut, err := p.sphereAgents(ctx, id.Anchor, sp.Homes)
 	if err != nil {
 		return Sphere{}, err
 	}
-	sp.Agents, sp.Cut = agents, sp.Cut || cut
+	sp.Agents, sp.Ended, sp.Cut = agents, ended, sp.Cut || cut
 	return sp, nil
 }
 
-// sphereAgents: the person's own agents first, then the others of homes, each name once, at most
-// SphereAgentsMax.
-func (p Persons) sphereAgents(ctx context.Context, anchor string, homes []string) ([]SphereAgent, bool, error) {
+// sphereAgents: the person's own running agents first, then the others of homes, each name once, at
+// most SphereAgentsMax; then the ended ones of both (#1547) in the room left, never cut.
+func (p Persons) sphereAgents(ctx context.Context, anchor string, homes []string) (running, ended []SphereAgent, cut bool, err error) {
 	now := time.Now()
 	if p.Now != nil {
 		now = p.Now()
 	}
 	own, err := p.Store.AgentsOf(ctx, anchor, now)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	in, err := p.Store.AgentsIn(ctx, homes, now)
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
-	var out []SphereAgent
+	gone, err := p.Store.EndedAgents(ctx, anchor, homes, now)
+	if err != nil {
+		return nil, nil, false, err
+	}
 	seen := map[string]bool{}
-	for _, r := range slices.Concat(own, in) {
+	running, cut = takeAgents(slices.Concat(own, in), seen, SphereAgentsMax)
+	ended, _ = takeAgents(gone, seen, SphereAgentsMax-len(running))
+	return running, ended, cut, nil
+}
+
+// takeAgents takes from recs, in their order, the agents not seen yet, at most room; true when one
+// was left out at that bound.
+func takeAgents(recs []AgentTrust, seen map[string]bool, room int) ([]SphereAgent, bool) {
+	var out []SphereAgent
+	for _, r := range recs {
 		if seen[r.Agent] {
 			continue
 		}
-		if len(out) == SphereAgentsMax {
-			return out, true, nil
+		if len(out) >= room {
+			return out, true
 		}
 		seen[r.Agent] = true
 		out = append(out, SphereAgent{Name: r.Agent, Owner: r.Owner})
 	}
-	return out, false, nil
+	return out, false
 }
 
 // open drops, from names the trust index gave, the channels that are halted

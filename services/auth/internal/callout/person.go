@@ -33,7 +33,7 @@ import (
 // the owner's go of 2026-11-29), and on <bus>.ans.<home>.<anchor>, an answer
 // to an ask, for each home where an agent that is the person's or trusts the
 // person directly asks (issue 285, the owner's go of 2026-11-29, ask
-// n1:ai-agent-bus-dev:2341; Persons.Answerable), and on <bus>.remark.<home>.<anchor>,
+// n1:ai-agent-bus-dev:2341; Persons.Answerable), and on <bus>.note.<home>.<anchor>,
 // a remark in the same homes (#770), from any login the Keycloak session still
 // renews (#1167, answerRight). The asking agent's MCP server
 // checks the answer (RT-6.11, the MCP side in PR #392). No JetStream API, no inbox: what the
@@ -220,11 +220,11 @@ func loginOf(key string) string { return strings.ToLower(key) }
 const AnswerToken = "ans"
 
 // RemarkToken is the second token of a person's remark in an ask's thread,
-// <bus>.remark.<home>.<anchor> (#770, ADR-031 point 2): a subject of its own beside
+// <bus>.note.<home>.<anchor> (#770, ADR-031 point 2): a subject of its own beside
 // the answer's, so nothing on it is ever decoded as an answer, and on the same
 // credential, for the same homes and within the same window. The sender is the
 // last token, the person's anchor.
-const RemarkToken = "remark"
+const RemarkToken = consumers.RemarkToken
 
 // RelayToken is the second token of the DM relay's replies,
 // <prefix>.relay.dm.<agent>.<user id> (#460, RT-6.47): the bridge's credential
@@ -401,6 +401,20 @@ type PersonRecord struct {
 	// RT-6.43 step 2, #628): its Exp when it carries one, else 0. The console
 	// refuses an answer from then on without publishing it.
 	AnswerUntil int64 `json:"answer_until"`
+	// AnswerGrace is how long after an agent's credential ended this person may still answer
+	// that agent's asks (seconds, #1547, RISK-56): directory.AnswerGrace when the credential
+	// carries an answer right in at least one home, else 0. A console before 0.133.0 refuses a
+	// record with this field, so the login service rolls it out after the console.
+	AnswerGrace int64 `json:"answer_grace"`
+}
+
+// answerGraceOf is the record's AnswerGrace: the grace with an answer right (answerUntil set,
+// which answerRight gives only with a home), else 0.
+func answerGraceOf(answerUntil int64) int64 {
+	if answerUntil == 0 {
+		return 0
+	}
+	return int64(directory.AnswerGrace / time.Second)
 }
 
 // personConsumers makes the login's consumers and, when this login did not make or check its
@@ -613,8 +627,10 @@ func (s *Service) personAllowed(id token.Identity) error {
 	return nil
 }
 
-// authorizePerson issues an operator's credential.
+// authorizePerson issues an operator's credential. The login reads the trust index once, for all
+// its lists (directory.WithTrustRead, #1547).
 func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationRequestClaims, raw string, now time.Time) (string, []any, error) {
+	ctx = directory.WithTrustRead(ctx)
 	opts := req.ConnectOptions
 	key, err := hostKey(opts.Nkey, opts.SignedNonce, req.ClientInformation.Nonce)
 	if err != nil {
@@ -650,7 +666,8 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	who = append(who, "channels", channels)
 	// Read at every issue, so the right follows the trust index at each
 	// renewal (15 minutes at most): a trust an agent's host dropped is gone
-	// with the person's next credential.
+	// with the person's next credential. Not for an ended agent: its record, with
+	// the trust its last credential had, counts until AnswerGrace past that one.
 	homes, err := h.dir.Answerable(ctx, id.Subject)
 	if err != nil {
 		return "", who, fmt.Errorf("%w: answerable homes: %v", token.ErrDirectory, err)
@@ -716,7 +733,8 @@ func (s *Service) writePersonRecords(ctx context.Context, id token.Identity, per
 	if at == nil {
 		return nil
 	}
-	body, _ := json.Marshal(PersonRecord{V: 1, Name: person, Anchor: tok, IAT: now.Unix(), Exp: exp, AnswerUntil: answerUntil})
+	body, _ := json.Marshal(PersonRecord{V: 1, Name: person, Anchor: tok, IAT: now.Unix(), Exp: exp, AnswerUntil: answerUntil,
+		AnswerGrace: answerGraceOf(answerUntil)})
 	if err := at.Publish(ctx, consumers.PersonRecordSubject(s.cfg.Subjects.Presence, login), body); err != nil {
 		return fmt.Errorf("the login's record: %w", err)
 	}
@@ -891,7 +909,7 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 	}
 	s.noteClaim(login, id, ans.exp) // the member refresh's claim (RT-6.61)
 	who = append(who, "path", "person-member", "person", person, "login", login, "homes", sp.Homes,
-		"agents", len(sp.Agents), "cut", sp.Cut, "answer_homes", ans.homes, "answer_until", ans.until)
+		"agents", len(sp.Agents), "ended", len(sp.Ended), "cut", sp.Cut, "answer_homes", ans.homes, "answer_until", ans.until)
 	uc := jwt.NewUserClaims(req.UserNkey)
 	uc.Name = person
 	uc.Audience = s.cfg.Account
@@ -954,13 +972,19 @@ func (s *Service) memberConsumers(ctx context.Context, mc MemberConsumers, uc *j
 	return nil
 }
 
-// memberSphere is a directory sphere as the consumers read it.
+// memberSphere is a directory sphere as the consumers read it: the running agents and the ended
+// ones (#1547) apart.
 func memberSphere(sp directory.Sphere) consumers.MemberSphere {
-	agents := make([]consumers.MemberAgent, 0, len(sp.Agents))
-	for _, a := range sp.Agents {
+	return consumers.MemberSphere{Homes: sp.Homes, Agents: memberAgents(sp.Agents), Ended: memberAgents(sp.Ended)}
+}
+
+// memberAgents is a list of a sphere's agents as the consumers read it.
+func memberAgents(list []directory.SphereAgent) []consumers.MemberAgent {
+	agents := make([]consumers.MemberAgent, 0, len(list))
+	for _, a := range list {
 		agents = append(agents, consumers.MemberAgent{Name: a.Name, Owner: a.Owner})
 	}
-	return consumers.MemberSphere{Homes: sp.Homes, Agents: agents}
+	return agents
 }
 
 // senderPermissions: publish exactly the person's own trust subjects, subscribe to nothing.

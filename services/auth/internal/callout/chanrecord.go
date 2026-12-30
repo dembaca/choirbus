@@ -65,6 +65,12 @@ func cutID(raw json.RawMessage) string {
 	return id
 }
 
+// readsRemarks is the hello's "remarks": true alone; anything else is a no.
+func readsRemarks(raw json.RawMessage) bool {
+	var reads bool
+	return json.Unmarshal(raw, &reads) == nil && reads
+}
+
 // chanRecordIn is what one login's channel record is made of.
 type chanRecordIn struct {
 	agent    string

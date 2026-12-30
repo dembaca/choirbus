@@ -719,6 +719,19 @@ cb_console_clash() {
   return 1
 }
 
+# cb_console_shown VALUE: a console as a note shows it: only a normalised URL of at most 260
+# characters.
+cb_console_shown() {
+  local value="${1:-}"
+  if [[ -z "$value" ]]; then
+    printf 'set by hand'
+  elif ((${#value} <= 260)) && [[ "$(cb_console_id "$value")" == "$value" ]]; then
+    printf '%s' "$value"
+  else
+    printf 'unreadable'
+  fi
+}
+
 # cb_console_refusal FILE: why this shell may not use the workspace's endpoint file FILE (#1335,
 # RT-6.17), or fails. Refused: the shell names another console than the file's; or it cannot be
 # matched (it or the file names none) while another installation's server runs beside it. A
@@ -730,12 +743,12 @@ cb_console_refusal() {
   theirs="$(cb_kv "$1" CB_BUS_CONSOLE)"
   if [[ -n "$mine" && -n "$theirs" ]]; then
     [[ "$mine" != "$theirs" ]] || return 1
-    why="this shell names the console ${mine}"
+    why="this shell names the console $(cb_console_shown "$mine")"
   else
     other="$(cb_console_clash "$1")" || return 1
-    why="a server of another installation (console ${other:-set by hand}) runs in this folder too, and this shell cannot be matched to either"
+    why="a server of another installation (console $(cb_console_shown "$other")) runs in this folder too, and this shell cannot be matched to either"
   fi
-  printf '%s' "the MCP server this folder's endpoint file names follows the console ${theirs:-set by hand}, but ${why}. Tell your human: run each installation's harness in its own folder or git worktree, or set CB_JOIN_URL in this shell's environment to the console meant (your human sets it, do not set it yourself)"
+  printf '%s' "the MCP server this folder's endpoint file names follows the console $(cb_console_shown "$theirs"), but ${why}. Tell your human: run each installation's harness in its own folder or git worktree, or set CB_JOIN_URL in this shell's environment to the console meant (your human sets it, do not set it yourself)"
 }
 
 # This session's start-stage file (startstage.py, #825): start-stage-sid-<key>.json, else the

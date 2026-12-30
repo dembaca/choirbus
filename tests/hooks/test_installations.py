@@ -5,6 +5,7 @@ one that names none. A session's own file (with a session id) is untouched."""
 import asyncio
 import contextlib
 import hashlib
+import http.server
 import json
 import os
 import subprocess
@@ -19,11 +20,8 @@ from choirbus import consoleid, hookapi
 LIB = ROOT / "cli" / "choirbus-lib.sh"
 A, B = "https://console-a.example.org", "https://console-b.example.org"
 
-URLS = ["https://Console.Example.org/join/home?owner=x", "  https://console.example.org:443/x  ",
-        "HTTPS://console.example.org", "https://console.example.org:0443", "http://h.example:80/",
-        "https://h.example:8443/a/join", "https://u:p@h.example/join", "https://[FE80::1]:9/join",
-        "https://[::1]", "https://h.example:/join", "https://h.example#frag", "https://h.example?owner=a@b",
-        "ftp://h.example", "h.example/join", "https://", "https://bad host/join", "", "${CB_JOIN_URL}"]
+# The cases the shell, Python and both plugins share.
+VECTORS = json.loads((ROOT / "tests" / "vectors" / "console-check.json").read_text())
 
 
 def bash(script: str, env: dict[str, str], cwd=None, *args: str) -> subprocess.CompletedProcess[str]:
@@ -31,21 +29,74 @@ def bash(script: str, env: dict[str, str], cwd=None, *args: str) -> subprocess.C
                           capture_output=True, text=True, timeout=30)
 
 
-@pytest.mark.parametrize("url", URLS)
-def test_shell_and_python_normalise_a_console_alike(url, tmp_path):
+@pytest.mark.parametrize(("url", "expected"), VECTORS["ids"])
+def test_shell_and_python_normalise_a_console_alike(url, expected, tmp_path):
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}
     r = bash('source "$1"; cb_console_id "$2"', env, None, url)
-    assert r.stdout == consoleid.console_id(url)
+    assert r.stdout == expected == consoleid.console_id(url)
 
 
-@pytest.mark.parametrize("extra", [{}, {"CB_JOIN_URL": A + "/join"}, {"CB_SETTINGS_URL": B + "/x?y=1"},
-                                   {"CB_JOIN_URL": A, "CB_SETTINGS_URL": B},
-                                   {"CB_JOIN_URL": "  ", "CB_SETTINGS_URL": B},
-                                   {"CB_JOIN_URL": "${CB_JOIN_URL}", "CB_SETTINGS_URL": B},
-                                   {"CB_JOIN_URL": "no url", "CB_SETTINGS_URL": B}])
-def test_shell_and_python_read_the_own_console_alike(extra, tmp_path):
+@pytest.mark.parametrize(("extra", "expected"), VECTORS["own"])
+def test_shell_and_python_read_the_own_console_alike(extra, expected, tmp_path):
     env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), **extra}
-    assert bash('source "$1"; cb_own_console', env).stdout == consoleid.own(extra)
+    assert bash('source "$1"; cb_own_console', env).stdout == expected == consoleid.own(extra)
+
+
+class Probed(http.server.BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.end_headers()
+
+    def log_message(self, *args) -> None:
+        pass
+
+
+@pytest.fixture
+def probed():
+    """The endpoint of a server that answers the clash file's probe."""
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Probed) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield f"http://127.0.0.1:{server.server_address[1]}"
+        server.shutdown()
+
+
+@pytest.mark.parametrize(("value", "expected"), VECTORS["shown"])
+def test_the_servers_warning_shows_only_a_valid_short_console(value, expected, monkeypatch):
+    for name in ("CB_JOIN_URL", "CB_SETTINGS_URL"):
+        monkeypatch.delenv(name, raising=False)
+    api = hookapi.HookAPI(lambda: None)
+    conflict = {"pid": 1, "file": "endpoint.env", "console": value}
+    assert f"it follows the console {expected}, this one set by hand. " in api._clash_text(conflict)
+    # this server's own console, from the environment, which only ever holds a normalised one
+    if value and consoleid.console_id(value) == value:
+        monkeypatch.setenv("CB_JOIN_URL", value)
+        assert f", this one {expected}. " in api._clash_text(conflict)
+
+
+@pytest.mark.parametrize("case", VECTORS["verdicts"], ids=lambda c: c["name"])
+def test_the_shells_verdict_on_an_endpoint_file(case, probed, tmp_path):
+    f = tmp_path / "endpoint-0123456789abcdef.env"
+    f.write_text(f"CB_BUS_CONSOLE={case['file']}\n")
+    if case["clash"] is not None:
+        f.with_name(f"{f.stem}.1.clash").write_text(
+            f"CB_BUS_ENDPOINT={probed}\nCB_BUS_KEY=k\nCB_BUS_PID={os.getpid()}\nCB_BUS_CONSOLE={case['clash']}\n")
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), **case["env"]}
+    r = bash('source "$1"; cb_console_refusal "$2"', env, None, str(f))
+    assert r.stdout == (case["refused"] + VECTORS["tail"] if case["refused"] else "")
+
+
+def test_the_shell_finds_no_clash_file_in_a_folder_it_cannot_list(probed, tmp_path):
+    d = tmp_path / "closed"
+    d.mkdir()
+    f = d / "endpoint-0123456789abcdef.env"
+    f.write_text("")
+    f.with_name(f"{f.stem}.1.clash").write_text(f"CB_BUS_ENDPOINT={probed}\nCB_BUS_KEY=k\nCB_BUS_PID={os.getpid()}\n")
+    d.chmod(0o300)
+    try:
+        r = bash('source "$1"; cb_console_refusal "$2"', {"PATH": os.environ["PATH"], "HOME": str(tmp_path)}, None, str(f))
+        assert (r.returncode, r.stdout) == (1, "")
+    finally:
+        d.chmod(0o700)
 
 
 class Loop:

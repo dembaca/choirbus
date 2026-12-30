@@ -25,7 +25,7 @@ from typing import Any
 import pytest
 from test_follow import _obj, _raw
 from test_lost_posts import Freezer, _drop
-from test_natsbus import HOUR_NS, Rig, _api, until
+from test_natsbus import HOUR_NS, Rig, _api, make_consumer, until
 from test_ownerkeys import _entry, _rec
 from test_pinning import DAY, OWN, OWNER, _pin, _state, _times
 
@@ -66,7 +66,7 @@ async def _make_state(rig: Rig, agent: str, pause: float) -> None:
                                "filter_subject": flt, "metadata": {"agent": agent}}
         if pause:
             cfg["pause_until"] = _pause_until(pause)
-        await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.{stream}.{durable}", {"stream_name": stream, "config": cfg})
+        await make_consumer(rig.admin, stream, cfg)
 
 
 def _state_service(rig: Rig, ref: list[NatsBus], *, every_login: bool = True) -> Callable[[int], Awaitable[None]]:

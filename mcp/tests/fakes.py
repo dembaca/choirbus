@@ -407,6 +407,9 @@ class FakeChat:
     async def held_by_askers(self, posts: Sequence[Post]) -> dict[str, bool]:
         return dict(getattr(self, "held_records", {}))
 
+    async def asks_waiting(self) -> dict[str, set[str]]:
+        return {}
+
     async def bot_accounts(self, user_ids: set[str]) -> set[str]:
         return set(user_ids) & (self._agents | {u.id for u in self.bots.values()})
 
@@ -515,6 +518,9 @@ class FakeChat:
         fid = self.upload_ids.pop(0) if self.upload_ids else f"{len(self.uploads):0>26}"
         self.uploads.append({"channel_id": channel_id, "name": name, "size": len(data), "id": fid})
         return FileInfo(id=fid, name=name, extension=name.rpartition(".")[2], size=len(data))
+
+    def remarks_of(self, root: str) -> list[Post]:
+        return []
 
     async def thread(self, post_id: str) -> Thread:
         return Thread(post_id, posts=tuple(p for p in self._posts() if post_id in (p.id, p.root_id)))

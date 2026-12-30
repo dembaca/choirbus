@@ -54,15 +54,16 @@ export interface AgentsDraft {
 }
 const AGENTS_EMPTY: AgentsDraft = {}
 
-/** "set by <name> <time>" for a setting's record, or "not set". */
-export function setBy(who: AgentsBy | undefined): string {
+/** "set by <name>" for a setting's record, as a tooltip's text. */
+function setBy(who: AgentsBy): string {
   // `by` is the setter's username as the login service wrote it, no sub to look up
-  return who ? `set by ${who.by}` : "not set"
+  return `set by ${who.by}`
 }
 
-/** `setBy` with the full time of the record as its tooltip. */
+/** " (set by <name>)" with the record's full time as its tooltip; nothing while nobody has set it (#1800). */
 function SetBy({ who }: { who: AgentsBy | undefined }) {
-  return <span title={who?.at}>{setBy(who)}</span>
+  // `by` is the setter's username as the login service wrote it, no sub to look up
+  return who ? <> (<span title={who.at}>set by {who.by}</span>)</> : null
 }
 
 /** The categories of a debug setting that has not run out at `now` (ms). */
@@ -222,7 +223,7 @@ function DebugSetting({ h, a, d, set, onAct, now }: SettingProps & { now: number
   const live = debugNow(a, now)
   const cats = d.cats ?? live
   const forSec = d.forSec ?? 3600
-  const shown = live.length > 0 && a?.debug ? <>{`${live.join(", ")} until ${a.debug.until}`} (<SetBy who={a.debug} />)</> : "none"
+  const shown = live.length > 0 && a?.debug ? <>{`${live.join(", ")} until ${a.debug.until}`}<SetBy who={a.debug} /></> : "none"
   return (
     <div className="homes-setting">
       <span className="homes-setting__now">Debug: {shown}</span>

@@ -246,17 +246,19 @@ def _holds(at: int, wait: float) -> Setting:
     "No"s goes by (foreignhold.record_checked); one that cannot be judged now leaves the number as it was."""
     from . import foreignhold, foreignunsigned  # late: they import this module, or are the store's
 
-    got = foreignunsigned.over(_look(at, wait), at, wait)
+    # asked before the keys and the records are read: what ends the replay while they are read is not among them
+    unread = follow.carrier_unread()
+    got = foreignunsigned.over(_look(at, wait, unread), at, wait, unread)
     if got.iat or got.sure:
         foreignhold.record_checked(got.iat)
     return got
 
 
-def _look(at: int, wait: float) -> Setting:
+def _look(at: int, wait: float, unread: str) -> Setting:
     state: trust.State | None = None
     try:
         state = trust.load()
-        got = _judge(state, at, wait)
+        got = _judge(state, at, wait, unread)
     except approvallevel._Doubt as exc:
         return _in_doubt(Setting(why=str(exc), act=True, doubt=True), state, at)
     except Exception as exc:  # noqa: BLE001 — in doubt: held where a record is known, else today's rule
@@ -345,7 +347,7 @@ def _whose(state: trust.State) -> tuple[str, str] | Setting:
     return owner, home
 
 
-def _judge(state: trust.State, now: int, wait: float) -> Setting:
+def _judge(state: trust.State, now: int, wait: float, unread: str) -> Setting:
     whose = _whose(state)
     if isinstance(whose, Setting):
         return whose
@@ -357,7 +359,7 @@ def _judge(state: trust.State, now: int, wait: float) -> Setting:
     # login store that cannot be used (`_remember` in doubt) too; a record of the future hides none of before it
     nobody = _nobody(_newest(state, now, now + signedobj.SKEW_SEC) if ahead else top, home)
     mark = _remembered(owner, seen, now, wait, nobody is not None)
-    unread = follow.carrier_unread()
+    unread = unread or follow.carrier_unread()  # a connection lost meanwhile counts too
     if not unread:
         _carrier.clear()  # read to its end: the next wait starts anew, also where Nobody holds
     if nobody is not None:

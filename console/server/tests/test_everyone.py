@@ -21,10 +21,10 @@ import httpx
 import pytest
 
 from choirbus import joinfile
-from console_server import app, auth, homes, join, served
+from console_server import app, auth, homes, join, nats_read, served
 from console_server.app import Console
 from console_server.nats_read import PersonReader
-from test_http import get
+from test_http import _open_stream, get
 from test_person import SETTINGS, Dialer, logged_in, record, until
 
 SITE = "http://127.0.0.1:8747"
@@ -744,6 +744,36 @@ async def test_a_person_outside_the_group_without_nats_reads_nothing() -> None:
             assert status == 403, path
     finally:
         await c.stop()
+
+
+async def test_a_closed_tab_ends_a_refused_members_tries_and_a_logout_her_reader(console: Console) -> None:
+    """RT-6.43 steps 4 and 9 (#1818), over HTTP: the fleet stream is the page. Its end holds the
+    tries of a login the bus refuses, a new one takes them up, the logout ends them for good."""
+    dialer = Dialer(*["authz"] * 500)
+    with mock.patch.object(nats_read, "BACKOFF_MAX_SEC", 0.02), \
+            mock.patch.object(auth, "refresh", mock.AsyncMock(return_value=auth.Tokens("x", "y"))), \
+            mock.patch.object(auth, "verify", mock.AsyncMock(return_value=PAT)), \
+            mock.patch.object(PersonReader, "dial", lambda self, *a: dialer(self, *a)):
+        cookie = await person_login(console, dialer=dialer)
+        r = console.sessions.views()[0].reader
+        status, tab = await _open_stream(console, cookie)
+        assert status == 200
+        await until(lambda: len(dialer.tokens) >= 3)
+        tab.close()
+        await until(lambda: not r._page_open.is_set())
+        await asyncio.sleep(0.05)                   # a try under way at that moment
+        seen = len(dialer.tokens)
+        await asyncio.sleep(0.3)
+        assert len(dialer.tokens) == seen and r.running
+        _status, tab = await _open_stream(console, cookie)
+        await until(lambda: len(dialer.tokens) >= seen + 2)
+        status, _h, _b = await get(console, "/logout", cookie=cookie, method="POST")
+        assert status in (200, 303) and not r.holds_secrets
+        await until(lambda: not r.running)
+        seen = len(dialer.tokens)
+        await asyncio.sleep(0.2)
+        assert len(dialer.tokens) == seen
+        tab.close()
 
 
 async def test_a_members_groups_carry_no_stats_rows(console: Console) -> None:

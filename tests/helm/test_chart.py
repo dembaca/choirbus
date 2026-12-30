@@ -1825,3 +1825,30 @@ def test_without_the_bundled_nats_there_is_no_nats_dashboard():
     assert not _nats_dashboards(*DASHBOARD, "--set", "nats.bundled=false", "--set", "auth.natsUrl=tls://n:4222",
                                 "--set", "bridge.natsUrl=tls://n:4222", "--set", "auth.metrics.enabled=true",
                                 "--set-json", 'networkPolicy.auth.metricsFrom=[{"podSelector":{}}]')
+
+
+# --- further labels on the dashboard ConfigMaps ------------------------------------------------
+
+
+def _dashboard_labels(*extra: str) -> list[dict]:
+    docs = render(*EXPORTER_ON, *DASHBOARD, *extra)
+    return [d["metadata"]["labels"] for d in docs
+            if d["kind"] == "ConfigMap" and "grafana_dashboard" in d["metadata"]["labels"]]
+
+
+def test_dashboard_labels_go_on_both_config_maps_as_strings():
+    plain = _dashboard_labels()
+    more = _dashboard_labels("--set", "monitoring.dashboard.labels.example\\.org/team=ops",
+                             "--set", "monitoring.dashboard.labels.shown=true",
+                             "--set", "monitoring.dashboard.labels.tier=2")
+    assert len(plain) == 2
+    assert more == [{**p, "example.org/team": "ops", "shown": "true", "tier": "2"} for p in plain]
+
+
+@pytest.mark.parametrize("label", ["grafana_dashboard", "app.kubernetes.io/name", "app.kubernetes.io/instance",
+                                   "app.kubernetes.io/version", "app.kubernetes.io/managed-by", "helm.sh/chart"])
+def test_dashboard_labels_refuse_the_charts_own(label: str, tmp_path: Path):
+    p = tmp_path / "labels.yaml"
+    p.write_text(yaml.safe_dump({"monitoring": {"dashboard": {"labels": {label: "x"}}}}))
+    says = f"monitoring.dashboard.labels: {label} is set by the chart"
+    assert says in fails(*EXPORTER_ON, *DASHBOARD, "-f", str(p))

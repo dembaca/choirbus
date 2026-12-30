@@ -8,13 +8,14 @@ posts (and their props, a2a.py) are the record.
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from types import MappingProxyType
 from typing import Any
 
-from . import a2a, asks, ids, session_file
+from . import a2a, asks, ids, mmjson, session_file
 from .model import Mark, Post, Reaction, RosterEntry
 
 _NONE: Mapping[str, str] = MappingProxyType({})
@@ -331,6 +332,66 @@ def _aliases(order: Sequence[Post], tasks: dict[str, dict[str, Any]],
     return alias
 
 
+def copiers(posts: Sequence[Post], names: Mapping[str, str], bots: Mapping[str, str] = _NONE) -> dict[str, str]:
+    """The accounts among the posts' authors that are an agent's bridge bot, each with the agent's NATS name, by
+    the rule of the task rows (`_author`: `bots`, the bridge's bot records, else the roster's)."""
+    return {p.user_id: agent for p in posts if (agent := bots.get(p.user_id) or _copy_of(p, names))}
+
+
+def originals(posts: Sequence[Post], bots: Mapping[str, str]) -> dict[str, str]:
+    """Copy id -> the NATS post it mirrors, for the copies by an agent's bridge bot (`copiers`): a post by anyone
+    else that names a NATS post is no copy (#1104 review)."""
+    return {p.id: nats for p in posts if p.user_id in bots and (nats := _nats_id(p))}
+
+
+def one_thread(posts: Sequence[Post], bots: Mapping[str, str]) -> list[Post]:
+    """The read with each post once and each thread in one piece (RT-6.19 step 2, #1851): a copy goes where the
+    read holds its NATS original or an older copy of it; one whose original the read lacks (after a restart)
+    stays under its own id, a reply to either hangs under the post that stands, the bus's note on it (kind,
+    intent) is read as its original's (`a2a.noted`), and it is no newer than the NATS posts after it (`_in_order`)."""
+    copied = originals(posts, bots)
+    stands = {p.id: p.id for p in posts}  # a post's id, or its original's -> the id of the one that stands for it
+    for p in sorted(posts, key=lambda p: p.create_at):
+        if p.id in copied:
+            stands[p.id] = stands.setdefault(copied[p.id], p.id)
+    kept = [_hung(a2a.noted(p) if p.id in copied else p, stands) for p in posts if stands[p.id] == p.id]
+    return _in_order(kept, copied)
+
+
+def _sequences(posts: Sequence[Post], copied: Mapping[str, str]) -> dict[str, int]:
+    """Post id -> its place in the stream, a copy's by its original; a person's Mattermost post has none."""
+    return {p.id: int(m["seq"]) for p in posts if (m := ids.NATS_POST.fullmatch(copied.get(p.id, p.id)))}
+
+
+def _in_order(posts: Sequence[Post], copied: Mapping[str, str]) -> list[Post]:
+    """A copy the bridge wrote late (its time is the bridge's) goes before the NATS posts the session holds that
+    follow its original in the stream, so an older word answers no newer question and takes back no newer one.
+    Copies order no copy: one from before the stream was made anew has a higher number than today's posts."""
+    seqs = _sequences(posts, copied)
+    at: dict[str, int] = {}
+    following = 1 << 62  # the time of the earliest NATS post held with a higher sequence
+    for p in sorted((p for p in posts if p.id in seqs), key=lambda p: -seqs[p.id]):
+        if p.id in copied:
+            at[p.id] = min(p.create_at, following - 1)
+        else:
+            following = min(following, p.create_at)
+    return [dataclasses.replace(p, create_at=at[p.id]) if p.id in at else p for p in posts]
+
+
+def as_originals(posts: Sequence[Post], back: Mapping[str, str], bots: Mapping[str, str]) -> list[Post]:
+    """The posts with the copied asks in `back` (copy id -> NATS id) as their originals, id and author, their
+    threads with them: the open asks then judge such an ask by its own rules (`open_asks`, which passes over a
+    copy, #730)."""
+    return [_hung(dataclasses.replace(p, id=back[p.id], user_id=bots[p.user_id], title=p.title or mmjson.ask_title(p.raw))
+                  if p.id in back else p, back) for p in posts]
+
+
+def _hung(p: Post, stands: Mapping[str, str]) -> Post:
+    """`p` under the post that stands for its root (`one_thread`)."""
+    root = stands.get(p.root_id, p.root_id)
+    return p if root == p.root_id else dataclasses.replace(p, root_id=root)
+
+
 # Bus status → A2A TaskState (a2a.WORDS, read the other way round).
 _STATE = {"open": "submitted", "active": "working", "blocked": "input-required",
           "review": "input-required", "done": "completed"}
@@ -416,7 +477,10 @@ def ask_answered(ask: Post, thread: Collection[Post],
                  unapproved: Collection[tuple[str, ...]] = ()) -> bool:
     """Whether an ask to `human` is answered on Mattermost (RT-6.11, RT-6.19): a
     yes/no reaction by that human or a trusted human (ids in `trusted`), or a
-    reply by that human in the ask's thread after it. A reaction by an agent or
+    reply by that human in the ask's thread after it, edited or not: a reply says
+    the human answered, never what, so it approves nothing here (RT-6.42 step 1: a
+    yes counts only from a post never edited, a no always; the event and the reads
+    mark an edited one `edited`, `not_approver`). A reaction by an agent or
     anyone else changes nothing, nor an answer in `unapproved` (port.unapproved,
     RT-6.42: the human is still waited for). `names` maps user ids, the reacting
     accounts included, to usernames."""
@@ -546,7 +610,7 @@ def open_asks(posts: Sequence[Post], names: Mapping[str, str],
     order = _live(posts)
     out = []
     for p in order:
-        if p.kind != a2a.ASK or mirrored(p):
+        if p.kind != a2a.ASK or mirrored(p) or a2a.is_context_reset(p.props):  # RT-6.68
             continue
         msg = p.message
         # ❓ @<agent>: a question to the home's 👑 (RT-6.25), which answers it.

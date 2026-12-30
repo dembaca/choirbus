@@ -350,7 +350,7 @@ _nats_name: tuple[str, str] | None = None
 # stays keyed by the bot id) and the files of one turn the hooks keep (listen-, update-, turn-).
 # askmode- went in 0.134.0 (#1867): no ask mode is kept; choirbus-sweep.sh still removes old ones.
 STATE_KINDS = ("last", "posts", "threads", "unanswered", "asks", "read", "remind", "gate", "stall", "notice", "theft",
-               "presence", "coord", "receipts", "stats.jsonl", "crown.log", "permission.log")
+               "presence", "coord", "receipts", "stats.jsonl", "crown.log", "permission.log", "context.json")
 # Moved, not copied: the counters, so no part publishes them twice (RT-6.9 step 2).
 MOVED_KINDS = frozenset({"stats.jsonl"})
 

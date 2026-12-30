@@ -91,12 +91,14 @@ func DecodeAttestation(agent string, body []byte) (Attestation, error) {
 		// HomePublic: #1495, read by hosts alone; named here so the strict read keeps the record
 		HomePublic any `json:"home_public"`
 		// OwnerKeyList: #1494, for hosts alone, named here for the same reason
-		OwnerKeyList any             `json:"owner_key_list"`
-		Owner        *attestPerson   `json:"owner"`
-		Trusted      *[]attestPerson `json:"trusted"`
-		Cut          *bool           `json:"cut"`
-		Iat          *int64          `json:"iat"`
-		Exp          *int64          `json:"exp"`
+		OwnerKeyList any `json:"owner_key_list"`
+		// Remarks: #770, for the console alone, named here for the same reason
+		Remarks any             `json:"remarks"`
+		Owner   *attestPerson   `json:"owner"`
+		Trusted *[]attestPerson `json:"trusted"`
+		Cut     *bool           `json:"cut"`
+		Iat     *int64          `json:"iat"`
+		Exp     *int64          `json:"exp"`
 	}
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()

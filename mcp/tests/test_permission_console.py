@@ -338,8 +338,8 @@ async def test_a_text_that_does_not_fit_the_request_stays_here_and_is_not_offere
 
 # --- the wire -----------------------------------------------------------------------------------
 
-TEXT = ("🔐 **Permission for `Bash`?** · id `abcde`\\n```\\nRemove the build folder\\n```\\n```\\n"
-        '{\\"command\\": \\"rm -rf build\\", \\"description\\": \\"Remove the build folder\\"}\\n```\\n')
+TEXT = ("🔐 **Permission for `Bash`?** · id `abcde`\\n\\nCommand:\\n\\n`rm -rf build`\\n\\nAgent intent:\\n```\\n"
+        "Remove the build folder\\n```\\n")
 HOW = {False: "Reply `yes abcde` or `no abcde`, or 👍 / 👎 on this post. The terminal can answer too; the first answer wins.",
        True: "To deny it, reply `no abcde`, or 👎 on this post. To allow it, answer at the terminal: this host pins "
              "your key, so a yes here does not count. The first answer wins."}

@@ -2,8 +2,11 @@
 ADR-015, the addition of 2026-12-03, points 1, 2 and 4).
 
 With ``CB_SETTINGS_URL`` set, the MCP server fetches the console's settings
-once at its start (``entry.main``, before the server module is imported and
-reads any setting), never during a session. It computes the fingerprint over
+once at its start (``entry.main``, before the server module is imported and reads any
+setting), never during a session: up to 3 tries while nothing answers and no cache
+applies, the start's lookups and tries within ``START_LIMIT``. A console or DNS that did
+not answer is said as such, with a reconnect or a new session; another answer than the
+settings goes to the console's operator; neither as a setting to change. It computes the fingerprint over
 the values under the fingerprint as served, before a value set by hand replaces one, and compares
 it with the one or two from the first source that gives one (ADR-028 point 2):
 set by hand (``CB_SETTINGS_FINGERPRINT``), else the TXT record at
@@ -38,12 +41,12 @@ import logging
 import os
 import re
 import time
-from collections.abc import Mapping, MutableMapping
-from dataclasses import dataclass, field
+from collections.abc import Iterator, Mapping, MutableMapping
+from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
-from . import config, dnsfp, hostjoin, keystore, release, served, startstage
+from . import config, dnsfp, hostjoin, keystore, login_notice, release, served, startstage
 
 log = logging.getLogger(__name__)
 
@@ -57,8 +60,26 @@ NATS_URL, NATS_EXTERNAL = "CB_NATS_URL", "CB_NATS_EXTERNAL_URL"
 DROPPED_SHOWN = 60  # characters of a dropped CB_NATS_URL that bus_info shows
 TLS_ONLY = dnsfp.TLS_ONLY
 LOOKUP_PAUSES = (1.0, 2.0)  # the TXT lookup is tried 3 times at a start: pauses between the tries
-LOOKUP_STEP = ("restart the session; the lookup is tried 3 times at each start; an operator can "
-               "check the TXT record")
+# The whole start: DNS lookups, console tries and their pauses (RT-6.48 step 8). Claude Code and
+# OpenCode wait 30 s for an MCP server's handshake by default; uv and the imports need the rest.
+START_LIMIT = 20.0
+FETCH_PAUSES = (1.0, 2.0)  # the console is asked up to 3 times while nothing answers: pauses between
+TRY_LEAST = 1.0            # no further try with less than this left of START_LIMIT
+# no "Code " in it: startstage.sanitise takes the word after "code" for a login code
+_AGAIN = "reconnect the choirbus server (in Claude Code, and pi, with /mcp) or start a new session"
+RECONNECT = f"; once it is back, your human can {_AGAIN}"
+# something else than the settings or a 5xx (a 4xx, a redirect, a certificate): waiting does not help
+OPERATOR = "; your human tells the console's operator"
+OPERATOR_STEP = "tell the console's operator what the reason says came instead of the settings"
+LATE_STEP = _AGAIN
+CERT_KEY = "served:certificate"  # what POST /v1/notice/shown takes back for the line below
+CERT_WARNING = ("the certificate of the console at {console} could not be verified, so this session runs "
+                "on its cached settings; your human tells the console's operator")
+TLS_WARNING = ("the TLS connection to the console at {console} failed, so this session runs on its cached "
+               "settings; your human tells the console's operator")
+CONSOLE_STEP = f"{_AGAIN} once the console answers again"
+LOOKUP_STEP = (f"{_AGAIN} once DNS answers; the lookup is tried 3 times at each start; an operator "
+               "can check the TXT record")
 # where a fingerprint comes from, in every reason that shows one (RT-6.48 step 10)
 WHERE = ("A fingerprint comes only from your operator: the TXT record they publish at "
          "_choirbus.<the console's host>, or by another way than the console (the hand-out, a "
@@ -92,6 +113,10 @@ class State:
     cached_at: int = 0
     unanswered: str = ""          # why the console did not answer (the cache was read)
     reason: str = ""              # not empty: the gate is closed
+    silent: str = ""              # console or dns: it did not answer, so the gate is closed
+    untrusted: bool = False       # the cache was read after a TLS or certificate failure
+    cert_shown: bool = False      # the turn end showed certificate_warning()
+    step: str = ""                # the next step where no settings were fetched or confirmed for another cause than a mismatch
     fingerprint_source: str = ""  # hand, dns, tls-only, none (ADR-028 point 2); '' without a console
     tls_from: str = ""            # under tls-only: hand or dns
     dns: dict[str, Any] | None = None  # the lookup at _choirbus.<host>, when one was made
@@ -111,6 +136,29 @@ def gate() -> str:
     return _state.reason or hostjoin.state().reason
 
 
+def _silent_dns(state: State) -> str:
+    """The name of the TXT lookup that got no answer while it was to give the fingerprint; ''."""
+    dns = state.dns or {}
+    return dns["name"] if state.fingerprint_source == "none" and dns.get("failed") and dns.get("name") else ""
+
+
+def _unanswered(state: State, got: _Got) -> served.Refused | None:
+    """The reason of a comparison that did not match where something did not answer: the console
+    (the cache was compared) or DNS; None where both did. A cache that does not match the given
+    fingerprint is a mismatch like any other, with only what the console did said in front: it
+    is the more serious finding and never looks like a network problem."""
+    name, console = _silent_dns(state), served.shown(state.console)
+    if got.source == "cache":
+        head = _no_settings(state.console, got.unanswered, name, got.away)
+        if state.given:
+            return served.Refused(f"{head}, so its cached settings were compared: {_mismatch(state)}")
+        return _unfetched(f"{head} and its cached settings are not confirmed", got.away, name)
+    if name:
+        return _Unfetched(f"the lookup of {name} failed ({(state.dns or {})['failed']}), so the settings of "
+                          f"{console} are not confirmed{RECONNECT}", LOOKUP_STEP, "dns")
+    return None
+
+
 def _cacheable(corral: bool) -> tuple[str, ...]:
     """The served names the cache keeps and restores. Under corral option (a), the owner's
     decision of 2026-12-03 (bus ask n1:ai-agent-bus-dev:7836): only the values under the fingerprint, since a steered agent can
@@ -127,6 +175,17 @@ class _Got:
     body: bytes
     at: int = 0
     unanswered: str = ""
+    away: bool = True             # the cache is read because waiting may bring an answer (no answer, a 5xx)
+    untrusted: bool = False       # after a TLS or certificate failure
+
+
+class _Unfetched(served.Refused):
+    """The gate closes with no fingerprint to act on: `step` is the next step, `silent` names
+    what did not answer (console or dns; '' when something did)."""
+
+    def __init__(self, why: str, step: str, silent: str = "") -> None:
+        super().__init__(why)
+        self.step, self.silent = step, silent
 
 
 def hand_tls_only(text: str) -> bool:
@@ -210,36 +269,103 @@ def _migrate(store: keystore.HostFile, console: str) -> None:
             log.warning("the store's %s was not copied to its console's entry: %s", old, exc)
 
 
-def _from_cache(url: str, store: keystore.HostFile, corral: bool, why: str) -> _Got:
+def _from_cache(url: str, store: keystore.HostFile, corral: bool, why: str, away: bool) -> _Got:
     """The cached answer when the console did not answer: only its own console's (RT-6.57)."""
     names = _cacheable(corral)
     name = entries(url)[0]
     entry = _load_json(store, name) if names else None
     if entry is None or entry.get("console") != url:
-        raise served.Refused(f"the console at {served.shown(url)} did not answer ({why}) and "
-                             "no cache holds its settings")
+        raise served.Refused("no cache holds its settings")
     try:
         body = base64.b64decode(str(entry.get("answer", "")), validate=True)
         at = int(entry.get("at", 0))
     except (binascii.Error, ValueError):
         raise served.Refused(f"the store's {name} is not readable: remove it") from None
     answer = _restrict(_read(body, "the cached answer"), names)
-    return _Got(answer, "cache", body, at, why)
+    return _Got(answer, "cache", body, at, why, away)
+
+
+def _no_settings(console: str, why: str, dns: str, away: bool) -> str:
+    """That the console did not answer (`away`) or gave no settings, with what came; `dns`: the
+    name of a TXT lookup that got no answer too."""
+    at = f"the console at {served.shown(console)}"
+    if not away:
+        head = (f"the certificate of {at} could not be verified, someone may be in between ({why})"
+                if "certificate verify failed" in why else f"{at} gave no settings ({why})")
+        return head + (f", and the lookup of {dns} failed," if dns else "")
+    return f"{at} did not answer ({why})" + (f", nor did the lookup of {dns}," if dns else "")
+
+
+def _unfetched(why: str, away: bool, dns: str) -> _Unfetched:
+    """A reconnect where waiting may help, else the console's operator: never a setting."""
+    if not away:
+        return _Unfetched(why + OPERATOR, OPERATOR_STEP)
+    return _Unfetched(why + RECONNECT, LOOKUP_STEP if dns else CONSOLE_STEP, "console")
+
+
+def _fetch_time(url: str, deadline: float) -> float:
+    """What one request may take of the start's limit; Refused when nothing is left (a slow
+    store read), before httpx gets no time or a negative one."""
+    timeout = round(min(served.TIMEOUT, deadline - time.monotonic()), 1)
+    if timeout <= 0:
+        raise _Unfetched(f"the start's {START_LIMIT:g} s were used up before the console at "
+                         f"{served.shown(url)} was asked; your human can "
+                         f"{_AGAIN}", LATE_STEP)
+    return timeout
+
+
+def _cached(exc: served.Refused, url: str, store: keystore.HostFile, corral: bool, cache: str) -> _Got | str:
+    """The cache in place of an answer that did not come (`exc`), else why none applies."""
+    if cache:
+        return cache
+    try:
+        got = _from_cache(url, store, corral, served.shown(str(exc)), isinstance(exc, served.Unavailable))
+    except served.Refused as no_cache:
+        return str(no_cache)
+    return replace(got, untrusted=isinstance(exc, served.Untrusted))
+
+
+def _retry_pause(exc: served.Refused, pauses: Iterator[float], deadline: float) -> float | None:
+    """The pause before the next try, None for no further one: only while nothing answers at
+    all, with a pause left and TRY_LEAST of the time to `deadline` after it."""
+    pause = next(pauses, None)
+    if not isinstance(exc, served.NoAnswer) or pause is None:
+        return None
+    return pause if deadline - time.monotonic() >= pause + TRY_LEAST else None
+
+
+def _answered(body: bytes) -> _Got:
+    """The console's answer as read; _Unfetched where it is not taken."""
+    try:
+        return _Got(_read(body, "the console's answer"), "console", body)
+    except served.Refused as exc:  # it came and is not taken: the operator's, never a setting here
+        raise _Unfetched(f"{exc}{OPERATOR}", OPERATOR_STEP) from None
 
 
 def _obtain(url: str, env: Mapping[str, str], store: keystore.HostFile, corral: bool,
-            transport: Any, cache: str = "") -> _Got:
+            transport: Any, deadline: float, cache: str = "", dns: str = "") -> _Got:
     """A fresh answer; the cache only when none came (no connection, a timeout, a status
-    not 200, over the size), and never where `cache` says why not (_cache_read). A
-    malformed answer is an answer: refused, no cache read."""
-    try:
-        body = served.fetch(url, timeout=served.TIMEOUT, transport=transport, environ=env)
-    except served.Refused as exc:
-        if cache:
-            raise served.Refused(f"the console at {served.shown(url)} did not answer "
-                                 f"({served.shown(str(exc))}), and {cache}") from None
-        return _from_cache(url, store, corral, served.shown(str(exc)))
-    return _Got(_read(body, "the console's answer"), "console", body)
+    not 200, over the size), and never where `cache` says why not (_cache_read). While
+    nothing answers at all (served.NoAnswer) and no cache applies, the console is asked up
+    to 3 times before `deadline` (RT-6.48 step 8). A malformed answer is an answer: refused,
+    no cache read."""
+    pauses = iter(FETCH_PAUSES)
+    while True:
+        try:
+            body = served.fetch(url, timeout=_fetch_time(url, deadline), transport=transport, environ=env)
+            break
+        except _Unfetched:
+            raise
+        except served.Refused as exc:
+            got = _cached(exc, url, store, corral, cache)
+            if isinstance(got, _Got):
+                return got
+            pause = _retry_pause(exc, pauses, deadline)
+            if pause is None:
+                why, away = served.shown(str(exc)), isinstance(exc, served.Unavailable)
+                raise _unfetched(f"{_no_settings(url, why, dns, away)} and {got}", away, dns) from None
+            time.sleep(pause)
+    return _answered(body)
 
 
 def _canon(name: str, value: str) -> str:
@@ -465,7 +591,7 @@ def _compare(state: State, got: _Got, store: keystore.HostFile, env: MutableMapp
     state.differs = _overrides(values, env)
     nats = _select_nats(values, env)
     if state.fingerprint_source != "tls-only" and state.computed not in state.given:
-        raise served.Refused(_mismatch(state, why_none))
+        raise _unanswered(state, got) or served.Refused(_mismatch(state, why_none))
     _apply(values, env, nats)
     state.nats, state.external = nats.info, nats.external
     names = _followed(got, corral)
@@ -476,7 +602,8 @@ def _compare(state: State, got: _Got, store: keystore.HostFile, env: MutableMapp
     _save(store, state, got, others, corral)
 
 
-def _fingerprint(state: State, env: Mapping[str, str], resolve: dnsfp.Resolve | None) -> str:
+def _fingerprint(state: State, env: Mapping[str, str], resolve: dnsfp.Resolve | None,
+                 deadline: float) -> str:
     """The fingerprint's source, in order (ADR-028 point 2): set by hand, else the TXT
     record. Sets state.given, fingerprint_source, tls_from, dns and the notices; returns why
     no source gave one ('' when one did). Refused: a hand-set value or a record of the wrong
@@ -490,7 +617,7 @@ def _fingerprint(state: State, env: Mapping[str, str], resolve: dnsfp.Resolve | 
         return ""
     state.fingerprint_source = "none"
     try:
-        record = _lookup(state.console, resolve)
+        record = _lookup(state.console, resolve, deadline)
     except served.Refused as exc:
         state.dns = {"name": dnsfp.record_name(state.console), "refused": str(exc)}
         raise
@@ -502,15 +629,19 @@ def _fingerprint(state: State, env: Mapping[str, str], resolve: dnsfp.Resolve | 
     return record.why_none()
 
 
-def _lookup(url: str, resolve: dnsfp.Resolve | None) -> dnsfp.Record:
+def _lookup(url: str, resolve: dnsfp.Resolve | None, deadline: float) -> dnsfp.Record:
     """The record, tried again after LOOKUP_PAUSES when the lookup got no answer (a record
-    that answers, also 'no record', is final; at most 3 x dnsfp.TIMEOUT plus the pauses)."""
-    record = dnsfp.lookup(url, resolve=resolve)
+    that answers, also 'no record', is final; at most 3 x dnsfp.TIMEOUT plus the pauses, and
+    never past `deadline`)."""
+    def once() -> dnsfp.Record:
+        return dnsfp.lookup(url, timeout=min(dnsfp.TIMEOUT, deadline - time.monotonic()), resolve=resolve)
+
+    record = once()
     for pause in LOOKUP_PAUSES:
-        if not record.failed or not record.name:
+        if not record.failed or not record.name or deadline - time.monotonic() < pause + TRY_LEAST:
             break
         time.sleep(pause)
-        record = dnsfp.lookup(url, resolve=resolve)
+        record = once()
     return record
 
 
@@ -585,14 +716,19 @@ def _follow(state: State, env: MutableMapping[str, str], store: keystore.HostFil
     """The fingerprint's source, the fetch (or the cache) and the comparison for the console
     in `state`; any failure is the state's reason, never a traceback at the start."""
     url = state.console
+    deadline = time.monotonic() + START_LIMIT
     try:
-        why_none = _fingerprint(state, env, resolve)
+        why_none = _fingerprint(state, env, resolve, deadline)
         store = store if store is not None else keystore.HostFile(keystore.store_directory(env))
         corral = keystore.under_corral(env)
         _migrate(store, url)
-        got = _obtain(url, env, store, corral, transport, cache=_cache_read(state, corral))
+        got = _obtain(url, env, store, corral, transport, deadline, cache=_cache_read(state, corral),
+                      dns=_silent_dns(state))
         state.source, state.cached_at, state.unanswered = got.source, got.at, got.unanswered
+        state.untrusted = got.untrusted
         _compare(state, got, store, env, corral, why_none)
+    except _Unfetched as exc:
+        state.reason, state.step, state.silent = str(exc), exc.step, exc.silent
     except served.Refused as exc:
         state.reason = str(exc)
     except Exception as exc:  # noqa: BLE001 — fail closed, never a traceback at the start
@@ -616,13 +752,24 @@ def start(environ: MutableMapping[str, str] | None = None, *, store: keystore.Ho
     _state = _start(env, store, transport, resolve)
     if _state.reason:
         log.warning("served settings: %s", _state.reason)
-        failed = bool((_state.dns or {}).get("failed")) and _state.fingerprint_source == "none"
-        startstage.report("settings", _state.reason, LOOKUP_STEP if failed else HOW)
+        startstage.report("settings", _state.reason, how())
     else:
         startstage.clear("settings")
     for line in _state.notices:
         log.warning("served settings: %s", line)
     return _state
+
+
+def how() -> str:
+    """The next step while the served settings keep the gate closed (bus_info's `how`, the start
+    stage): where no settings were fetched or confirmed for another cause than a mismatch, never
+    a setting to change."""
+    return _state.step or HOW
+
+
+def unfetched() -> bool:
+    """The gate is closed with no fingerprint to act on (how())."""
+    return bool(_state.step)
 
 
 # Why a CB_NATS_URL of the environment is not used (#1280): it names neither of the console's addresses
@@ -640,6 +787,30 @@ def nats_hint() -> str:
     (`reason`), which is the cause then. The failed stages `nats` and `home`, bus_info's `settings` and
     the session start's notices carry it."""
     return NATS_HINT if not _state.reason and "dropped" in (_state.nats or {}) else ""
+
+
+def certificate_warning() -> str:
+    """For bus_info and the turn-end notice of a session that runs on cached settings after a
+    TLS or certificate error (RT-6.48 step 12); else ''."""
+    if not _state.untrusted or _state.reason:
+        return ""
+    # served._tls_cause says this of an ssl.SSLCertVerificationError alone
+    text = CERT_WARNING if "certificate verify failed" in _state.unanswered else TLS_WARNING
+    return text.format(console=served.shown(_state.console))
+
+
+def certificate_notice() -> str:
+    """certificate_warning() as a terminal line, until the turn end showed it once in this
+    server process."""
+    line = "" if _state.cert_shown else certificate_warning()
+    return login_notice.THEFT_PREFIX + line if line else ""
+
+
+def certificate_shown() -> bool:
+    """The harness put the line into its terminal; whether there was one to mark."""
+    marked = bool(certificate_notice())
+    _state.cert_shown = True
+    return marked
 
 
 def external_servers() -> str:
@@ -697,6 +868,10 @@ def note() -> str:
     """The session start's line while the gate is closed (hookapi.start_notes); no value."""
     if not _state.reason:
         return ""
+    if _state.silent:
+        what = "DNS" if _silent_dns(_state) else "the console"
+        return (f"Choirbus is off in this session: {what} did not answer at the start (bus_info's settings "
+                f"say why); tell your human: once it is back, {_AGAIN}")
     return ("Choirbus is off in this session: the console's settings are not confirmed "
             "(bus_info's settings say why); tell your human")
 

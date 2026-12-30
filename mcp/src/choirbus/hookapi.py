@@ -70,6 +70,8 @@ instead, served next to the WebSocket inbox in the server's event loop:
                             until optional): a long poll held until that decision
                             wakes or S passed, reason "replaced" when a newer one
                             took over (ADR-009 phase 1, RT-6.17 step 7)
+    POST /v1/context-reset  {action: prepare|none, reason?, banner?}: the Stop hook, a long
+                            session (RT-6.68)
     GET  /v1/handoff        {context} (?runtime=claude-code|opencode|pi): the own
                             latest posts and the bus skill after a compaction,
                             the skill verbatim unless the runtime's cap would cut
@@ -119,7 +121,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import config
 from . import (
-    a2a, asks, attach, channel, consoleid, ctxhandover, denials, files, foreignview, gate, hellocard, homeaccess, identity, joined, lease, life, model, opencall, owners, ownpost, promptorigin,
+    a2a, asklapse, asks, attach, channel, consoleid, contextreset, ctxhandover, denials, files, foreignview, gate, hellocard, homeaccess, identity, joined, lease, life, model, opencall, owners, ownpost, promptorigin,
     rebind, release,
     session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
 )
@@ -450,8 +452,8 @@ class HookAPI:
     def _clash_text(self, conflict: Mapping[str, Any]) -> str:
         """The warning where the other server is of another installation (#1335): for the
         person, both consoles and the remedy."""
-        theirs = conflict.get("console") or "set by hand"
-        mine = consoleid.own() or "set by hand"
+        theirs = consoleid.shown(conflict.get("console") or "")
+        mine = consoleid.shown(consoleid.own())
         return (f"another MCP server (pid {conflict['pid']}) of another Choirbus installation owns "
                 f"{conflict['file']}: it follows the console {theirs}, this one {mine}. The hooks and "
                 "shell scripts here do not reach this server, and those that name no console are "
@@ -954,8 +956,9 @@ async def me(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]
 
 
 def _home_waits() -> int:
-    """1 while the event that the own home came or went waits in the inbox (RT-6.10 step 8)."""
-    return 1 if homeaccess.waiting() else 0
+    """The server's own events that wait in the inbox as a message does: the own home came or went (RT-6.10 step 8),
+    an ask lapsed (RT-6.11)."""
+    return int(homeaccess.waiting()) + int(asklapse.waiting())
 
 
 async def pending(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -1356,7 +1359,7 @@ async def ask_reactions(client: ChatPort, query: Mapping[str, str],
     gated = gate.gated(uid)
     words = asks.last_words(uid)
     fresh = 0
-    for pid in asks.open_asks(uid):
+    for pid in asks.agent_asks(uid):
         try:
             reactions = await client.reactions(pid)
         except Exception:  # noqa: BLE001 — look again next time
@@ -1368,6 +1371,9 @@ async def ask_reactions(client: ChatPort, query: Mapping[str, str],
                     words.get((pid, who)), asks.word_of(emoji, r.create_at), asks.was_seen(uid, key)):
                 fresh += 1
     return 200, {"fresh": fresh}
+
+
+_asking: set[asyncio.Task[None]] = set()  # the asks for /clear on their way (RT-6.68)
 
 
 def _turn_starts(client: ChatPort, body: Mapping[str, Any]) -> None:
@@ -1681,13 +1687,16 @@ def login_line() -> str:
 def theft_fields(*, start: bool = False) -> dict[str, Any]:
     """The theft warning of a copied login key (RT-6.34) for the harness's terminal: `theft`, the
     line(s), and `theft_keys`, what POST /v1/notice/shown takes back; {} when none is due. At a
-    session start (`start`) every live record, at a turn end those not shown yet."""
-    from . import login_notice
+    session start (`start`) every live record, at a turn end those not shown yet. The turn end
+    carries the unverified console certificate's line the same way (RT-6.48 step 12)."""
+    from . import hostsettings, login_notice
 
-    due = login_notice.theft_now(start=start)
+    due = [(t.line(), t.key) for t in login_notice.theft_now(start=start)]
+    if not start and (line := hostsettings.certificate_notice()):
+        due.append((line, hostsettings.CERT_KEY))
     if not due:
         return {}
-    return {"theft": "\n".join(t.line() for t in due), "theft_keys": [t.key for t in due]}
+    return {"theft": "\n".join(line for line, _ in due), "theft_keys": [key for _, key in due]}
 
 
 def _line_text(link: str, code: str, expires_in: int) -> str:
@@ -1937,12 +1946,74 @@ async def handoff(client: ChatPort, query: Mapping[str, str],
     if runtime not in turnend.RUNTIMES:
         raise BadRequest("runtime: " + ", ".join(r for r in turnend.RUNTIMES if r))
     uid = await _uid(client)
+    if runtime == "claude-code":
+        contextreset.compacted(uid)  # RT-6.68
     _, got = await posts(client, {"limit": str(MAX_POSTS)}, body)
     try:
         skill = release.SKILL_FILE.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         skill = ""
-    return 200, {"context": turnend.handoff(got["posts"], uid, skill=skill, runtime=runtime)}
+    return 200, {"context": turnend.handoff(got["posts"], uid, skill=skill, runtime=runtime,
+                                            crown=crown_note(uid, runtime))}
+
+
+def crown_note(uid: str, runtime: str) -> str:
+    """turnend.crown_note for this session: its own asks to a person, never the server's ask
+    for a held stranger's post (RT-6.63)."""
+    if not (word := lease.crown_word(uid)):
+        return ""
+    return turnend.crown_note(word, own_asks(uid), runtime=runtime)
+
+
+def own_asks(uid: str) -> list[tuple[str, str, bool | None]]:
+    """The agent's own open asks as (id, title, answered), never the server's; answered is None where no
+    answer counts any more (lapsed, or unanswered and older than 24 h)."""
+    gone, now = asks.lapsed_asks(uid), time.time()
+    return [(pid, title, None if pid in gone or (not done and now - at >= asks.APPROVAL_SEC) else done)
+            for pid, at, _, title, _, done, _ in asks.records(uid) if not asks.is_server(uid, pid)]
+
+
+def asks_back(uid: str, *, listed: bool) -> str:
+    """The open and queued asks for the context after `/clear` (RT-6.68); `listed`: the crown's
+    note named the open ones already."""
+    queued = [(str(e.get("id", "")), str(e.get("need", ""))) for e in asks.queued(uid)]
+    return turnend.asks_back([] if listed else own_asks(uid), queued)
+
+
+async def own_latest(client: ChatPort) -> str:
+    """The own latest posts for the context after `/clear` (RT-6.60 step 6)."""
+    uid = await _uid(client)
+    _, got = await posts(client, {"limit": str(MAX_POSTS)}, {})
+    return turnend.own_posts(got["posts"], uid)
+
+
+async def kept_handoff(client: ChatPort, shown: str) -> str:
+    """The kept `IDLE` (RT-6.68) where the latest posts in `shown` do not hold it."""
+    kept = contextreset.handoff(await _uid(client))
+    return turnend.kept_handoff(kept, shown)
+
+
+async def context_reset(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
+    """The Stop hook's check for a long session (RT-6.68), Claude Code only: `{action: "prepare",
+    reason, banner}` asks the agent for its `IDLE` handoff; `{action: "none"}` otherwise, also
+    when this turn end posts the ask to the person."""
+    from . import background, server  # server: loaded by now, imported here against a cycle
+
+    none = {"action": "none"}
+    if not server.is_claude_code() or lease.has_left() or lease.home_away():
+        return 200, none  # away: no IDLE can be posted, so the one request per context is not used up
+    uid = await _uid(client)
+    if not ownpost.read(uid).get("HELLO"):
+        return 200, none
+    action, why = contextreset.step(uid, usage.ctx(), background.quiet())
+    if action == "ask":
+        task = asyncio.create_task(contextreset.request(uid, why))
+        _asking.add(task)
+        task.add_done_callback(_asking.discard)
+    if action != "prepare":
+        return 200, none
+    ownpost.idle_asked(uid)  # the handoff is the IDLE: no second request
+    return 200, turnend.prepare_reset(why)
 
 
 async def instructions(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -2204,12 +2275,14 @@ async def login_rotate(client: ChatPort, query: Mapping[str, str], body: Mapping
 async def notice_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
     """The harness put the theft warning into its terminal (RT-6.34): no second one at a turn end
     of this process. Takes `key` or `keys` as GET /v1/login and the turn end gave them."""
-    from . import login_notice
+    from . import hostsettings, login_notice
 
     keys = body.get("keys", [body["key"]] if "key" in body else [])
-    if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys) or len(keys) > login_notice.THEFT_MAX:
+    most = login_notice.THEFT_MAX + 1  # and the certificate's (RT-6.48 step 12)
+    if not isinstance(keys, list) or not all(isinstance(k, str) for k in keys) or len(keys) > most:
         raise BadRequest("key: a string, keys: a list of strings")
-    return 200, {"marked": sum(login_notice.theft_shown(k) for k in keys)}
+    return 200, {"marked": sum(hostsettings.certificate_shown() if k == hostsettings.CERT_KEY
+                               else login_notice.theft_shown(k) for k in keys)}
 
 
 async def rebind_arm(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:
@@ -2271,6 +2344,7 @@ _ROUTES: dict[tuple[str, str], Route] = {
     ("GET", "/v1/turn-end"): turn_end,
     ("GET", "/v1/wake"): wake,
     ("GET", "/v1/handoff"): handoff,
+    ("POST", "/v1/context-reset"): context_reset,
     ("GET", "/v1/instructions"): instructions,
     ("GET", "/v1/login"): login_link,
     ("POST", "/v1/login/shown"): login_shown,

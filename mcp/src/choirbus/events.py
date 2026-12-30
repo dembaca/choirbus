@@ -28,9 +28,10 @@ class PostEvent:
     # RT-6.42 step 12: read back through the bridge's history after an outage, not live
     replayed: bool = False
     # RT-6.65 step 8: a person's post from while the session was off, never trusted as an instruction, and why
-    # (comeback.AWAY, UNMATCHED, ASK or UNJUDGED); "" for every other post, a reply on an open ask included
+    # (comeback.AWAY, UNMATCHED, ASK, UNSURE or UNJUDGED); "" for every other post, a whole backlog's reply on an open ask too
     stale: str = ""
-    # RT-6.65: a person's event over NATS, a backlog.Pin the inbox lets go once handed over or dropped
+    # RT-6.65: a person's event over NATS, a backlog.Pin the inbox lets go once handed over or dropped; RT-6.35 step 3a:
+    # an agent's post that was missing, a latepost.Late alike
     mark: Any = field(default=None, compare=False, repr=False)
 
 
@@ -62,6 +63,19 @@ class ReactionEvent:
 
 
 @dataclass(frozen=True)
+class RemarkEvent:
+    """A person's remark from the operator console in the thread of an own open ask, its sender
+    trusted (RT-6.11 step 14, ADR-031). Never a post or a reply: no command, approval or answer by words."""
+
+    post: Post
+    channel_id: str
+    replayed: bool = False  # read back after a restart, not live
+    stale: str = ""  # read back from a backlog that was not whole: why it is `stale` (comeback.AWAY)
+    # RT-6.65: a backlog.Pin, as of PostEvent.mark
+    mark: Any = field(default=None, compare=False, repr=False)
+
+
+@dataclass(frozen=True)
 class MembershipEvent:
     """Someone was added to a channel or removed from one (RT-6.22): the
     user ids the event names, and its name (for the log)."""
@@ -70,7 +84,7 @@ class MembershipEvent:
     name: str
 
 
-ChatEvent: TypeAlias = PostEvent | ReactionEvent | MembershipEvent
+ChatEvent: TypeAlias = PostEvent | ReactionEvent | RemarkEvent | MembershipEvent
 
 
 class EventStream(Protocol):
