@@ -1,0 +1,109 @@
+"""Pictures of the console's views, wide and narrow, light and dark, with something in them (#1810, #311). They are for
+a person to look at: the test proves only that every view opens with its content, not that it looks right.
+
+bob and not carol: only an operator has the Stats page. He owns two homes, and in one of them two agents: the
+coordinator and another, each with an open ask."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from playwright.sync_api import Page
+from smoke_common import CONSOLE
+from steps import (
+    StepFailed, agent_row, agent_title, answer_button, ask_item, coordinator_option, coordinator_switch, goal,
+    home_row, open_home, send_answer, show_asks, show_range, show_view, sign_in, unfold_ask, view_heading,
+)
+
+if TYPE_CHECKING:
+    from agents import BusAgent
+
+PERSON = "bob"
+WIDTHS = (1280, 390)
+THEMES = ("light", "dark")
+GOAL = "Show the console in pictures"
+QUESTION = "Which way first?"
+SETTLED_MS = 1500   # numbers, charts and fonts after the content the test waits for
+
+
+def _writes_a_goal(agents: list[BusAgent], timeout: float = 120) -> BusAgent:
+    """Whichever holds the home's crown writes its goal record; that one. The claims settle within a minute."""
+    goals = [{"id": "pictures", "title": GOAL, "state": "active", "estimate": {"percent": 40},
+              "steps": [{"name": "Fill the views", "state": "done"}, {"name": "Take the pictures", "state": "in-progress"},
+                        {"name": "Look at them", "state": "waits-human", "who": PERSON}]}]
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        for one in agents:
+            got = one.call("goal", action="write", goals=goals)
+            if isinstance(got, dict) and got.get("stored"):
+                return one
+        time.sleep(3)
+    raise StepFailed(f"no agent of the home could write its goals within {timeout:.0f} s")
+
+
+def _fill(page: Page, agents: list[BusAgent]) -> tuple[BusAgent, str]:
+    """A goal, an answered ask and one open ask per agent; the coordinator, and the question of its open ask."""
+    crown = _writes_a_goal(agents)
+    crown.ask(need=QUESTION, kind="question", ask_class="approach", only_human=True,
+              answers=["Compact at turn end", "Ask before each step"], context="Both ways lead there.")
+    show_view(page, "asks")
+    send_answer(unfold_ask(page, QUESTION), "Compact at turn end")
+    questions = [one.ask_to_merge(number)[1] for number, one in enumerate(agents, start=10)]
+    for need in questions:
+        ask_item(page, need).wait_for(timeout=45_000)
+    return crown, questions[agents.index(crown)]
+
+
+def test_every_view_has_its_picture(page: Page, home: Callable[[str], str], agent: Callable[[str, str], BusAgent],
+                                    screenshot: Callable[[Page, str], Path]) -> None:
+    here, other = home(PERSON), home(PERSON)
+    agents = [agent(PERSON, here), agent(PERSON, here)]
+    sign_in(page, PERSON)
+    crown, need = _fill(page, agents)
+
+    def agents_view() -> None:
+        for one in agents:
+            agent_row(page, one.name).wait_for()
+
+    def asks() -> None:
+        answer_button(unfold_ask(page, need), "go").wait_for()
+
+    def answered() -> None:
+        show_asks(page, "Answered")
+        ask_item(page, QUESTION).wait_for()
+
+    def homes() -> None:
+        for name in (here, other):
+            home_row(page, name).wait_for()
+
+    def coordinator() -> None:
+        open_home(page, here)
+        coordinator_option(page, here, coordinator=False).click()   # picked, not signed: "Save with passkey" shows
+        coordinator_switch(page, here).scroll_into_view_if_needed()
+
+    # the picture's name: the view, the rest of its address, and what must be there
+    pictures: dict[str, tuple[str, str, Callable[[], None]]] = {
+        "agents": ("agents", "", agents_view),
+        "agent-card": ("agents", f"&agent={crown.name}", lambda: agent_title(page).wait_for()),
+        "asks": ("asks", "", asks),
+        "asks-answered": ("asks", "", answered),
+        "progress": ("progress", "", lambda: goal(page, GOAL).wait_for()),
+        "stats": ("stats", "", lambda: None),
+        "stats-24h": ("stats", "", lambda: show_range(page, "24 h")),
+        "homes": ("homes", "", homes),
+        "homes-coordinator": ("homes", "", coordinator),
+    }
+    for name, (view, more, ready) in pictures.items():
+        for width in WIDTHS:
+            page.set_viewport_size({"width": width, "height": 900})
+            page.goto(f"{CONSOLE}/?view={view}{more}")  # loaded anew: a narrow window starts with the panel folded
+            view_heading(page, view).wait_for()
+            ready()
+            page.wait_for_timeout(SETTLED_MS)
+            for theme in THEMES:
+                page.emulate_media(color_scheme=theme)
+                page.wait_for_timeout(300)
+                screenshot(page, f"{name}-{width}-{theme}")
