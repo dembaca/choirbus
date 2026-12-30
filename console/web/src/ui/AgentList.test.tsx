@@ -247,7 +247,9 @@ describe("the agents list (#283)", () => {
     const none = await list({ scope: "everyone", by: "home", patch: (a) => ({ ...a,
       groups: a.groups.map((g) => ({ ...g, tokens: null, tokensAgents: 0, tokensEq: null, tokensEqAgents: 0, tokensEqRaw: null })) }) })
     expect(none).not.toMatch(/\d\S* (raw )?tokens today</)
-    expect(none).toContain("No agent you may see numbers of (own or trusted) states tokens today")
+    // nothing at all at the header's right: no lone dash, and no title to explain it (#311 point 11)
+    expect(none).not.toContain("group__tokens")
+    expect(none).not.toContain("No agent you may see numbers of (own or trusted) states tokens today")
     expect(none).not.toContain("raw tokens")
   })
 

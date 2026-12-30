@@ -397,12 +397,14 @@ function GroupBlock({ item, by, stats, waiting, lit, homes, posts, selected, pan
           {g.working > 0 && <span className="group__facts muted">{g.working} working</span>}
           {g.asksForYou > 0 && <span className="chip chip--for-me">{g.asksForYou} for you</span>}
           <span className="group__posts">{by === "home" && <PostCount of={posts.get(g.key)} />}</span>
-          <span className="group__tokens muted" title={tokenTitle}>
-            {day === null ? EMPTY : `${todayText(day)} tokens today`}
-            {day !== null && covered < g.total && (
-              <span className="group__covers"> · {covered} of {g.total} agents</span>
-            )}
-          </span>
+          {day !== null && (
+            <span className="group__tokens muted" title={tokenTitle}>
+              {todayText(day)} tokens today
+              {covered < g.total && (
+                <span className="group__covers"> · {covered} of {g.total} agents</span>
+              )}
+            </span>
+          )}
         </button>
       ) : null}
       {(!folded || by === "none") && (
