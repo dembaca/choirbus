@@ -103,7 +103,19 @@ function MachineIcon() {
   )
 }
 
+/** A home's area in fullscreen (#1878). The line from its person ends at its top or
+ * bottom: without these ends React Flow leaves the line out. */
+function ZoneNode() {
+  return (
+    <div className="gzone" role="presentation">
+      {SIDES.filter(([id]) => id === "t" || id === "b").map(([id, position]) =>
+        <Handle key={id} id={id} type="target" position={position} isConnectable={false} />)}
+    </div>
+  )
+}
+
 export const nodeTypes: NodeTypes = {
+  zone: ZoneNode,
   person: PersonNode,
   agent: AgentNode,
   channel: ChannelNode,

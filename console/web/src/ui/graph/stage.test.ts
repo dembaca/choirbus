@@ -1,7 +1,11 @@
 // The fullscreen graph's layout (#1878).
+import { createElement, type ComponentType } from "react"
+import { renderToStaticMarkup } from "react-dom/server"
+import { ReactFlowProvider, type NodeProps } from "@xyflow/react"
 import { describe, expect, it } from "vitest"
 import type { AgentCard, AgentState, GraphData } from "../../api/types"
 import { toFlow } from "./model"
+import { nodeTypes } from "./nodes"
 import { agentColumns, stageFlow } from "./stage"
 
 const WIDE = { width: 1920, height: 1080 }
@@ -52,7 +56,30 @@ function apart(s: Staged): void {
   }
 }
 
+/** The ends a node's type really draws, as "<source|target>:<id>". */
+function ends(n: Staged["nodes"][number]): string[] {
+  const type = nodeTypes[n.type!] as ComponentType<NodeProps>
+  const html = renderToStaticMarkup(createElement(ReactFlowProvider, null,
+    createElement(type, { id: n.id, data: n.data } as unknown as NodeProps)))
+  return [...html.matchAll(/<div[^>]*data-handleid="(\w)"[^>]*>/g)]
+    .map((m) => `${/class="[^"]*\bsource\b/.test(m[0]) ? "source" : "target"}:${m[1]}`)
+}
+
 describe("the fullscreen layout (#1878)", () => {
+  it("gives every line an end that its two nodes really have", () => {
+    // two people, two homes and a guest: every kind of line
+    const s = stage([...home("meadow", "ada", 3), ...home("harbor", "ben", 2),
+      { name: "guest", home: "harbor", owner: "ada", guests: ["meadow"] }])
+    expect(new Set(s.edges.map((e) => e.className!.match(/graph__edge--(\w+)/)![1])))
+      .toEqual(new Set(["coordinates", "guest", "trusts"]))
+    for (const e of s.edges) {
+      // React Flow takes a source handle for either end only where it is told to: each end its own kind
+      expect(ends(node(s, e.source)), `${e.id} source`).toContain(`source:${e.sourceHandle}`)
+      expect(ends(node(s, e.target)), `${e.id} target`).toContain(`target:${e.targetHandle}`)
+    }
+  })
+
+
   it("draws one home as one area: its hub, two columns, a single last agent centred, its person", () => {
     const s = stage(home("meadow", "ada", 5))
     expect(zones(s).map((z) => z.id)).toEqual(["zone:channel:meadow"])

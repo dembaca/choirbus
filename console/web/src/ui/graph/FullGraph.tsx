@@ -49,7 +49,6 @@ function LitEdge(props: EdgeProps) {
 }
 
 const edgeTypes: EdgeTypes = { lit: LitEdge }
-const stageTypes = { ...nodeTypes, zone: () => <div className="gzone" role="presentation" /> }
 
 const windowSize = (): Screen => ({ width: window.innerWidth, height: window.innerHeight })
 
@@ -109,7 +108,7 @@ function Stage({ graph, cards, fleetSeen, query, selected, lit, theme, onNodeCli
         onNodesChange={onNodesChange}
         onNodeClick={(event, node) => { if (node.type === "agent") onNodeClick(event, node); else onEmpty?.() }}
         onPaneClick={onEmpty}
-        nodeTypes={stageTypes}
+        nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         nodesDraggable={false}
         nodesConnectable={false}
