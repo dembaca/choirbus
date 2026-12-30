@@ -9,7 +9,7 @@ import { recordOf } from "./promptRecord"
 // for the page.
 
 type Case = { why: string; text: string; cut?: number; older?: true; shown: { tool: string; description: string; raw: string; call: string | null; cut: boolean } | null }
-const V = JSON.parse(readFileSync(fileURLToPath(new URL("../../../../tests/vectors/permission-dm.json", import.meta.url)), "utf8")) as { cases: Case[] }
+const V = JSON.parse(readFileSync(fileURLToPath(new URL("../../../../tests/vectors/permission-dm.json", import.meta.url)), "utf8")) as { cases: Case[]; not_inline: string[] }
 const of = (text: string, cut = false, id = "abcde") => recordOf({ id, text, cut })
 
 describe("RT-6.43 the record's copy of a direct message", () => {
@@ -19,6 +19,38 @@ describe("RT-6.43 the record's copy of a direct message", () => {
   })
 
   const good = V.cases[0].text
+
+  const labelled = V.cases.filter((c) => c.text.includes("\nCommand:\n") && c.cut === undefined && c.shown !== null)
+
+  it.each(labelled.map((c) => [c.why, c] as const))(
+    "cut at every place, %s: no part passes for the whole, no words for a command", (_why, c) => {
+      const want = c.shown!
+      const command = JSON.parse(want.call!).command as string
+      for (let at = 0; at < c.text.length; at++) {
+        const got = of(c.text.slice(0, at), true)
+        if (got === null) continue
+        const held = got.call === null ? got.raw.split("\nOther arguments:\n")[0] : JSON.parse(write(got.call)).command as string
+        if (got.cut) expect([at, command.includes(held), want.description.startsWith(got.description)]).toEqual([at, true, true])
+        else expect([at, write(got.call!), got.description]).toEqual([at, want.call, want.description])
+      }
+    })
+
+  const plain = labelled[0].text
+
+  it.each([
+    ["no blank line under the head", plain.replace("\n\nCommand", "\nCommand")], ["a word before the label", plain.replace("\n\nCommand", "\n\nx\nCommand")],
+    ["a longer delimiter than needed", plain.replace("`rm -rf build && npm ci`", "``rm -rf build && npm ci``")],
+    ["a space inside the delimiter", plain.replace("`rm -rf build && npm ci`", "` rm -rf build && npm ci `")],
+    ["a block for an inline command", plain.replace("`rm -rf build && npm ci`", "```\nrm -rf build && npm ci\n```")],
+    ["a line after it", plain + "\nx"], ["a start of the host's note, not cut", plain.split("\n\nAgent")[0] + "\n\nWhat"], ["the command among the other arguments", plain.replace("Agent intent:", "Other arguments:\n```\n{\"command\": \"x\"}\n```\nAgent intent:")],
+    ["another tool", plain.replace("`Bash`", "`Write`")],
+  ])("%s: not the host's form", (_why, text) => {
+    expect(of(text)).toBeNull()
+  })
+
+  it.each(V.not_inline)("%j is not read as inline code, as the host never writes it so", (command) => {
+    expect(of(plain.replace("`rm -rf build && npm ci`", () => `\`${command}\``))).toBeNull()
+  })
 
   it("every start of it, cut there, is read without an error and never as whole; no other text is", () => {
     for (let at = 0; at < good.length; at++) {

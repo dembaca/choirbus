@@ -302,7 +302,7 @@ export function Answer({ p, keys, changed, locked, said, busy, off, answer, show
         <div className="prompts__buttons">
           <Sending busy={busy} status={sending} />
           {!busy && <>
-            <button type="button" className="prompts__allow" disabled={disabled} onKeyDown={holdKeyRepeat}
+            <button type="button" className={p.doubt ? "prompts__allow prompts__allow--back" : "prompts__allow"} disabled={disabled} onKeyDown={holdKeyRepeat}
               onClick={() => { void answer("allow") }}>Allow</button>
             <button type="button" className="prompts__deny" disabled={disabled} onKeyDown={holdKeyRepeat}
               onClick={() => { void answer("deny") }}>Deny</button>

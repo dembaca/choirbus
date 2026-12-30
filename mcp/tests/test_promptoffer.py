@@ -516,10 +516,11 @@ def test_the_largest_dm_leaves_room_for_the_keys_without_a_text() -> None:
 
 
 def test_fits_is_the_bound_the_request_itself_has() -> None:
-    room = requests.MAX_BODY - len(requests._body("0" * 16, "permission", {"text": ""}))
+    # with the wait a prompt states in its envelope (RT-6.13 step 7, #1743)
+    room = requests.MAX_BODY - len(requests._body("0" * 16, "permission", {"text": ""}, int(requests.PROMPT_SEC * 1000)))
     assert requests.fits("permission", {"text": "x" * room}) and not requests.fits("permission", {"text": "x" * (room + 1)})
     with pytest.raises(ValueError):
-        requests._body("0" * 16, "permission", {"text": "x" * (room + 1)})
+        requests._body("0" * 16, "permission", {"text": "x" * (room + 1)}, int(requests.PROMPT_SEC * 1000))
 
 
 # --- what never shows -----------------------------------------------------------------------------------------

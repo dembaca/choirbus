@@ -438,6 +438,9 @@ export interface PermissionPrompt {
   description: string | null
   /** A hint for the buttons; the server's route and the host check again. */
   answerable: boolean
+  /** The prompt may already be answered at the terminal (#1696): a hint, never a state or a verdict.
+   * A server without it sends none, read as false. */
+  doubt: boolean
   last: "refused" | null
   outcome: PromptOutcome | null
 }

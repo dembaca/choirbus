@@ -11,9 +11,10 @@ import pytest
 
 from choirbus import permission
 
-CASES = json.loads((Path(__file__).resolve().parents[2] / "tests" / "vectors" / "permission-dm.json").read_text())["cases"]
+VECTORS = json.loads((Path(__file__).resolve().parents[2] / "tests" / "vectors" / "permission-dm.json").read_text())
+CASES = VECTORS["cases"]
 HOST = [c for c in CASES if "older" not in c]
-OLDER = [c for c in CASES if "older" in c]
+OLDER = [c for c in CASES if c.get("older") is True]  # "json": no host writes it any more
 SERVERS, OTHERS = ("mcp__x__y", "mcp__x__Bash"), ("Bash", "WebFetch", "Write", "mcp_x", "Mcp__x__y", "xmcp__y")
 
 
@@ -32,6 +33,12 @@ def test_the_host_writes_the_text_the_page_reads(case: dict[str, Any]) -> None:
     assert text[:case.get("cut")] == case["text"]
 
 
+@pytest.mark.parametrize("command", VECTORS["not_inline"], ids=ascii)
+def test_what_neither_side_takes_as_inline_code(command: str) -> None:
+    """The page's `inline` is held to the same list: it and `_inline` rest on two Unicode tables."""
+    assert not permission._inline(command)
+
+
 @pytest.mark.parametrize("case", OLDER, ids=_why)
 def test_a_host_before_0_133_0_wrote_the_help_text_above_the_call(case: dict[str, Any]) -> None:
     """The one difference: a block more, below the head."""
@@ -44,9 +51,72 @@ def test_only_the_help_text_of_an_mcp_servers_tool_is_left_out() -> None:
     for tool in SERVERS:
         assert _dm(tool, "Sends a word") == _dm(tool, "") and "Sends a word" not in _dm(tool, "Sends a word")
         assert _dm(tool, "", how=False).splitlines()[1:] == ["```", '{"q": 1}', "```"]
-    for tool in OTHERS:
+    for tool in OTHERS:  # no whole preview for `Bash` here, so it shows as the others do
         for words in ("Sends a word", ""):
             assert _dm(tool, words, how=False).splitlines()[1:5] == ["```", words, "```", "```"]
+
+
+def _bash(args: Any, description: str = "Say it", **kw: Any) -> str:
+    preview = args if isinstance(args, str) else json.dumps(args)
+    return _dm("Bash", description, preview, how=False, **kw)
+
+
+def test_a_bash_command_stands_by_itself_and_the_agents_words_only_in_code() -> None:
+    args = {"command": "ls -la", "description": "Say it"}
+    assert _bash(args).split("\n")[1:] == ["", "Command:", "", "`ls -la`", "", "Agent intent:", "```", "Say it", "```"]
+    assert _bash(args, "").split("\n")[1:] == ["", "Command:", "", "`ls -la`", "", "Other arguments:", "```",
+                                               '{"description": "Say it"}', "```"]
+    assert _bash({"command": "ls"}, "").split("\n")[1:] == ["", "Command:", "", "`ls`"]
+
+
+def test_every_other_argument_of_a_command_is_shown() -> None:
+    text = _bash({"command": "ls", "dangerouslyDisableSandbox": True, "timeout": 5000, "run_in_background": False})
+    assert '{"dangerouslyDisableSandbox": true, "timeout": 5000, "run_in_background": false}' in text
+
+
+def test_a_long_description_beside_the_command_is_not_repeated() -> None:
+    words = "w " * 300
+    text = _bash({"command": "ls", "description": words}, words)
+    assert "Other arguments:" not in text and words in text
+
+
+@pytest.mark.parametrize("args", [
+    {"q": 1}, {"command": 7}, {"command": ""}, {"command": None}, '{"command": "ls', "ls -la", '["ls"]',
+    {"command": "a\x01b"}, {"command": "a\rb"}, {"command": "a\x1b[2K"}, {"command": "a\x7fb"}, {"command": "a\u202eb"},
+    {"command": "a\u200bb"}, {"command": "a\u2028b"}, {"command": "a\ue000"}, {"command": "a\ud800"},
+    {"command": "a\ufe0fb"}, {"command": "a\U000e0100b"}, {"command": "a\u034fb"}, {"command": "a\u180eb"},
+    {"command": "a\u115fb"}, {"command": "a\u3164b"}, {"command": "a\u2424b"}, {"command": "a\u2800b"},
+    {"command": "a\ufffcb"}])
+def test_what_is_no_plain_command_shows_as_json_as_before(args: Any) -> None:
+    text = _bash(args)
+    assert "Command:" not in text and text.split("\n")[1:4] == ["```", "Say it", "```"]
+
+
+@pytest.mark.parametrize("command,line", [
+    ("a", "`a`"), ("echo `x`", "`` echo `x` ``"), ("`x", "`` `x ``"), ("a ``` b", "````a ``` b````"),
+    ("a" + " " * 9 + "b", "`a" + " " * 9 + "b`"), ("ä 漢 😀 | > # <!-- ~~~", "`ä 漢 😀 | > # <!-- ~~~`")])
+def test_a_visible_command_is_inline_code(command: str, line: str) -> None:
+    assert _bash({"command": command}).split("\n")[4] == line
+
+
+@pytest.mark.parametrize("command", [
+    "a\nb", "a\tb", " a", "a ", "   ", "a" + " " * 10 + "b", "a\u00a0b", "a\u3000b", "a ``` \n ````"])
+def test_any_other_command_is_a_code_block(command: str) -> None:
+    assert f"Command:\n\n{permission._fenced(command)}\n" in _bash({"command": command})
+
+
+def test_a_command_with_a_hash_has_the_hosts_word_on_it() -> None:
+    assert f"`a # b`\n\n{permission.HASH_NOTE}\n\nAgent intent:" in _bash({"command": "a # b"})
+    assert permission.HASH_NOTE not in _bash({"command": "ab"}, "# words")
+
+
+@pytest.mark.parametrize("args,words", [
+    ({"command": "x" * 40000}, "d"), ({"command": "😀" * 12000}, "😀" * 9000), ({"command": "`" * 12000}, "d"),
+    ({"command": "a\n" * 9000}, "d"), ({"command": "ls", "timeout": ["a"] * 9000}, "d"), ({"command": "ls"}, "d" * 20000)])
+def test_a_command_prompt_too_long_for_the_dm_says_that_it_is_cut(args: Any, words: str) -> None:
+    text = _dm("Bash", words, json.dumps(args, ensure_ascii=False))
+    assert permission.CUT in text and len(text) <= 16000 and text.endswith("the first answer wins.")
+    assert len(json.dumps(text, ensure_ascii=False).encode()) <= permission.TEXT_BYTES
 
 
 def test_a_description_among_the_arguments_is_no_help_text() -> None:
