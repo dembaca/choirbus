@@ -46,6 +46,17 @@ describe("Asks (#285)", () => {
     expect(html).toContain("<button type=\"submit\" disabled")
   })
 
+  it("shows no reply field for a thread a post id opened: it belongs to no ask (#1624, #796 review)", () => {
+    const html = renderToStaticMarkup(
+      <ThreadDrawer api={mockApi()} postId="n1:dev:3" onClose={() => {}} onRead={() => {}} onFail={() => {}} />)
+    expect(html).not.toContain("<textarea")
+    expect(html).not.toContain('aria-label="Reply"')
+    expect(html).toContain("Thread")            // the thread view stands, read only
+    const withAsk = renderToStaticMarkup(
+      <ThreadDrawer api={mockApi()} ask={base} onClose={() => {}} onRead={() => {}} onFail={() => {}} />)
+    expect(withAsk).toContain('aria-label="Reply"')
+  })
+
   const unfolded = (ask: Ask) =>
     renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onOpenThread={() => {}} onThread={() => {}} />)
   const three = ["Ship it", "Hold until Monday", "Ask the owner"]

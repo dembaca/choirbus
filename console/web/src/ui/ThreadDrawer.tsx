@@ -1,7 +1,5 @@
-import { useCallback } from "react"
-import { isNatsPostId, type AgentCard, type Ask, type ConsoleApi, type Operator, type Post } from "../api/types"
-import { PostRow } from "./Detail"
-import { threadPart, useThreadPart } from "./threadPosts"
+import { isNatsPostId, type AgentCard, type Ask, type ConsoleApi, type Operator } from "../api/types"
+import { ThreadView } from "./Detail"
 import { since } from "../clock"
 import { running } from "./gaps"
 
@@ -22,10 +20,12 @@ export function answerDisabled(ask: Pick<Ask, "id">): string {
   return overNats(ask) ? ANSWER_IN_MATTERMOST : ANSWER_DISABLED
 }
 
-/** The thread of an ask as a drawer from the right (#285): its posts, read
- * only. The reply field is disabled and says why: no write path to the bus is
- * built before the human security review (ADR-015, RT-6.43). Opening it marks
- * the posts shown as read (`onRead`). */
+/** The thread of an ask as a drawer from the right (#285): the one thread view
+ * (Detail's ThreadView, #796 review) with the ask's words above it, read only.
+ * The reply field is disabled and says why: no write path to the bus is built
+ * before the human security review (ADR-015, RT-6.43). Opening it marks the
+ * posts shown as read (`onRead`). A thread a post id opened belongs to no ask
+ * (#1624): no field, no marking. */
 export function ThreadDrawer({ api, ask = null, postId = null, operator = null, cards = [], onClose, onRead, onFail }: {
   api: ConsoleApi
   /** The ask whose thread this is; null for a thread a post id opened (#1624). */
@@ -42,13 +42,6 @@ export function ThreadDrawer({ api, ask = null, postId = null, operator = null, 
   onFail: (what: string, error: unknown) => void
 }) {
   const threadId = postId ?? ask?.threadId ?? ""
-  const failed = useCallback((error: unknown) => onFail("thread", error), [onFail])
-  // The thread and the chat's link to it (#796): read once per thread id — a
-  // new ask object with the same id re-reads nothing; a failed read ends in an
-  // empty part, never in an endless "loading…".
-  const { part, chatLink, more } = useThreadPart(api, threadId, ask?.id ?? null, operator, onRead, failed)
-  const posts = part?.posts ?? []
-  const next = part?.next ?? null
   return (
     <div className="threadd">
       <div className="threadd__head">
@@ -60,19 +53,8 @@ export function ThreadDrawer({ api, ask = null, postId = null, operator = null, 
           {running(ask.need)} · asked {since(ask.at)} ago
         </p>
       )}
-      <section className="panel thread" aria-label="Thread">
-        <div className="panel__head">
-          <h2>Thread</h2>
-          {chatLink && <a className="thread__chat" href={chatLink} target="_blank" rel="noreferrer">Open in chat</a>}
-          <span className="muted">{part === null ? "loading…" : `${posts.length} posts`}</span>
-        </div>
-        {part !== null && posts.length === 0 &&
-          <p className="muted threadd__empty">The console has no posts of this thread to show yet.</p>}
-        <ol className="thread__posts">
-          {posts.map((post) => <PostRow key={post.id} post={post} cards={cards} />)}
-        </ol>
-        {next !== null && <button type="button" className="thread__more" onClick={() => { more(next) }}>More</button>}
-      </section>
+      <ThreadView key={threadId} api={api} threadId={threadId} cards={cards}
+        askId={ask?.id ?? null} operator={operator} onRead={onRead} onFail={onFail} />
       {/* The ask's answer stays half done (ADR-031): the disabled field says where
           to answer. A thread a post id opened belongs to no ask (#1624): no field. */}
       {ask && (

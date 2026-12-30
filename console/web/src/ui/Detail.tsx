@@ -1,7 +1,7 @@
 import { X } from "lucide-react"
-import { useEffect, useMemo, useState, type ReactNode } from "react"
-import type { AgentCard, AgentStatsRow, Ask, ConsoleApi, Post, ThreadPage } from "../api/types"
-import { HttpError, notMemberLock } from "../api/http"
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import type { AgentCard, AgentStatsRow, Ask, ConsoleApi, Operator, Post, ThreadPage } from "../api/types"
+import { HttpError, Unavailable, notMemberLock } from "../api/http"
 import { clock, since } from "../clock"
 import {
   NO_LAST_POST, STATS_ROWS_NOTE, agentName, askerName, authorShown, authorTitle, equivalentsFact,
@@ -16,6 +16,7 @@ import type { Light } from "../live"
 import { running } from "./gaps"
 import { Markdown, MarkdownInline } from "./markdown"
 import { homeOf, usePostRefs } from "./postRefs"
+import { repliesByOthers } from "../reads"
 import { THREAD_PAGES } from "./threadPosts"
 import "./Detail.css"
 
@@ -382,74 +383,110 @@ export function threadFailureOf(error: unknown): "gone" | "locked" | "failed" {
   return error instanceof HttpError && error.status === 404 ? "gone" : "failed"
 }
 
-/** The thread a click opened, in the whole drawer's place (#796): the panel with
- * the head "Thread" and the home right, the chat's link with its symbol below
- * it — a permalink when the bridge holds one, none without — then "loading…"
- * while the first page comes, "No longer available" for a root the stream no
- * longer holds, the lock for a home the reader is no member of, "Could not read
- * the thread now." for the rest, five pages of itself and then a More button. */
-function ThreadView({ api, threadId, cards, onFail }: {
+/** The thread a click or an ask's drawer opened (#285, #796): the panel with
+ * the head "Thread" and the home right, then "loading…" while the first page
+ * comes, "No longer available" for a root the stream no longer holds, the
+ * lock for a home the reader is no member of, "Could not read the thread
+ * now." with a Retry for the rest — five pages of itself, then a More button
+ * that waits while a page is being read, and what a later page of an earlier
+ * thread or reader shows lands nowhere; the pages that came stay when one
+ * behind them fails. A 503 of the thread is the thread's own failure: the page
+ * does not go to "syncing" for it, or a re-read of the operator would ask for
+ * the thread again and again. The ask's drawer passes its ask: the replies by
+ * others its first pages hold are marked read, and only when the reader's name
+ * changes is the thread read anew — never at every read of `/v1/me`. */
+export function ThreadView({ api, threadId, cards = [], askId = null, operator = null, onRead, onFail }: {
   api: ConsoleApi
   threadId: string
-  cards: readonly AgentCard[]
+  /** The flock: the posts' authors show their cards' names (#796). */
+  cards?: readonly AgentCard[]
+  /** The ask whose thread this is (#285): its replies by others are marked
+   * read once the first pages came; null for a thread a post id opened (#1624). */
+  askId?: string | null
+  /** Who is reading: their own posts never count as new. */
+  operator?: Operator | null
+  /** The replies by others now in the thread, which the operator has seen. */
+  onRead?: (ask: string, others: number) => void
   onFail: Fail
 }) {
   const [pages, setPages] = useState<ThreadPage[]>([])
   const [failed, setFailed] = useState<"gone" | "locked" | "failed" | null>(null)
   const [chatLink, setChatLink] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)          // a page is being read: the More button waits for it
+  const now = useRef(0)                            // the thread this page shows: a page of another lands nowhere
+  const reader = useRef<Operator | null>(operator)
+  reader.current = operator                        // repliesByOthers reads the latest; the read itself hangs on the name alone
+  const who = operator?.username ?? null
+  /** Reads up to `count` pages from the cursor `from`, keeping what came: a
+   * page of a superseded read lands nowhere, and its ask's replies by others
+   * are marked read only from the thread's own start. */
+  const readPages = useCallback(async (from: string | null, count: number) => {
+    const mine = now.current
+    setBusy(true)
+    const got: Post[] = []
+    let at = from
+    try {
+      for (let i = 0; i < count; i++) {
+        const page = await api.thread(threadId, at)     // `at` null: the thread's own start
+        if (mine !== now.current) return
+        setPages((all) => [...all, page])
+        got.push(...page.posts)
+        at = page.next
+        if (at === null) break
+      }
+      if (from === null && askId !== null && onRead) onRead(askId, repliesByOthers(got, threadId, reader.current))
+    } catch (error: unknown) {
+      if (mine !== now.current) return
+      // a 503 is the thread's own failure: the whole page does not go to "syncing" for it
+      if (!(error instanceof Unavailable)) onFail("thread", error)
+      setFailed(threadFailureOf(error))
+    } finally {
+      if (mine === now.current) setBusy(false)
+    }
+  }, [api, threadId, who, askId, onRead, onFail])
   useEffect(() => {
+    now.current++                        // whatever an earlier thread or reader still reads lands nowhere
+    const mine = now.current
     setPages([])
     setFailed(null)
     setChatLink(null)
-    let cancelled = false
-    const load = async (cursor: string | null, left: number) => {
-      try {
-        const page = await api.thread(threadId, cursor)
-        if (cancelled) return
-        setPages((all) => [...all, page])
-        if (page.next && left > 1) await load(page.next, left - 1)
-      } catch (error: unknown) {
-        if (cancelled) return
-        onFail("thread", error)
-        setFailed(threadFailureOf(error))
-      }
-    }
-    void load(null, THREAD_PAGES)
+    if (threadId === "") return
+    void readPages(null, THREAD_PAGES)
     api.chatLink(threadId)
-      .then((link) => { if (!cancelled) setChatLink(link) })
-      .catch(() => { if (!cancelled) setChatLink(null) })
-    return () => { cancelled = true }
-  }, [api, onFail, threadId])
+      .then((link) => { if (mine === now.current) setChatLink(link) })
+      .catch(() => { if (mine === now.current) setChatLink(null) })
+    return () => { now.current++ }
+  }, [api, threadId, who, readPages])
   const posts: Post[] = pages.flatMap((page) => page.posts)
   const next = pages.length > 0 ? pages[pages.length - 1].next : null
   const home = homeOf(threadId)
   const note = failed === "gone" ? "No longer available"
     : failed === "locked" && home !== null ? null          // the lock's own line
     : failed !== null ? "Could not read the thread now." : null
+  const more = () => { if (!busy && next !== null) { setFailed(null); void readPages(next, THREAD_PAGES) } }
+  const retry = () => {
+    if (busy) return
+    setFailed(null)
+    void readPages(next, THREAD_PAGES)     // the pages that came stay; the read goes on behind them
+  }
   return (
     <section className="panel thread" aria-label="Thread">
       <div className="panel__head">
         <h2>Thread</h2>
         {home !== null && <span className="muted mono">~{home}</span>}
       </div>
-      {chatLink && <a className="thread__chat-btn" href={chatLink} target="_blank" rel="noreferrer">
-        <SpeechBubbleIcon size={13} /> Open in chat
-      </a>}
       {posts.length === 0 && failed === null && <p className="muted thread__note">loading…</p>}
-      {posts.length === 0 && note !== null && <p className="muted thread__note">{note}</p>}
-      {posts.length === 0 && failed === "locked" && home !== null
+      {note !== null && <p className="muted thread__note">{note}</p>}
+      {failed === "locked" && home !== null
         && <p className="muted thread__note"><LockIcon /> Members of ~{home}</p>}
       <ol className="thread__posts">
         {posts.map((post) => <PostRow key={post.id} post={post} cards={cards} />)}
       </ol>
-      {next && <button type="button" className="thread__more" onClick={() => {
-        void (async () => {
-          try {
-            const page = await api.thread(threadId, next)
-            setPages((all) => [...all, page])
-          } catch (error: unknown) { onFail("thread", error) }
-        })()
-      }}>More</button>}
+      {next !== null && <button type="button" className="thread__more" disabled={busy} onClick={more}>More</button>}
+      {failed === "failed" && <button type="button" className="thread__more" disabled={busy} onClick={retry}>Try again</button>}
+      {chatLink && <a className="thread__chat-btn" href={chatLink} target="_blank" rel="noreferrer">
+        <SpeechBubbleIcon size={13} /> Open in chat
+      </a>}
     </section>
   )
 }

@@ -1,21 +1,19 @@
 // The reads' hooks without a page (#796): the ids an ask's texts name resolve in
-// one read made on the row's unfold, and the drawer's thread is read once per
-// thread id — a failed read ends in an empty part, never in an endless
-// "loading…". As the Manage page's hook tests (#1494), `render` runs the hook
-// once more and then the effects whose dependencies changed; a mock of "react"
-// with `hooksOver` makes that work (useMemo is plain here: nothing depends on
-// its memoisation for these tests).
+// one read made on the row's unfold, and the thread view — one for the drawer
+// and the detail alike — reads its thread once, tells a failure by its kind,
+// keeps the pages that came and never loads a page twice. The hooks are the
+// test rig's (hooksInTest), so the view is drawn again as a page would render
+// it again, with the callbacks the app's stable ones.
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("react", async (orig) => {
-  const over = (await import("./hookTestHelper")).hooksOver(await orig<object>())
-  return { ...over, useMemo: (make: () => unknown) => make() }
-})
+vi.mock("react", async (load) => ({ ...await load<object>(), ...(await import("../hooksInTest")).hooks }))
 
+import type { ReactElement } from "react"
 import type { ConsoleApi, Operator, Post, PostInfo, ThreadPage } from "../api/types"
-import { forget, render as renderHook } from "./hookTestHelper"
+import { HttpError, Unavailable } from "../api/http"
+import { draw, fresh } from "../hooksInTest"
 import { usePostRefs } from "./postRefs"
-import { useThreadPart } from "./threadPosts"
+const { ThreadView } = await import("./Detail")
 
 /** Everything the microtasks have queued, flushed. */
 const flushed = (): Promise<void> => new Promise((done) => setTimeout(done, 0))
@@ -23,7 +21,36 @@ const flushed = (): Promise<void> => new Promise((done) => setTimeout(done, 0))
 const post = (id: string, rootId: string | null = null): Post =>
   ({ id, rootId, author: "hu:robin", at: 1, message: "a post" })
 
-beforeEach(() => { forget() })
+type Props = Record<string, unknown> & { children?: unknown }
+
+/** The props of every element of the drawn tree that carries `cls`. */
+function allOf(tree: unknown, cls: string): Props[] {
+  if (Array.isArray(tree)) return tree.flatMap((one) => allOf(one, cls))
+  if (tree === null || typeof tree !== "object" || !("props" in tree)) return []
+  const el = tree as ReactElement<Props>
+  const own = typeof el.type === "string" && String(el.props.className ?? "").split(" ").includes(cls)
+    ? [el.props] : []
+  return [...own, ...allOf(el.props.children, cls)]
+}
+
+/** The words an element's children write, icons left out. */
+const words = (children: unknown): string =>
+  (Array.isArray(children) ? children : [children]).map((c) =>
+    typeof c === "string" ? c : c === null || typeof c !== "object" ? "" : words((c as Props).children)).join("").trim()
+
+/** The thread view drawn again: its notes, its buttons and its posts. */
+const notes = (tree: unknown): string[] => allOf(tree, "thread__note").map((n) => words(n.children))
+const buttons = (tree: unknown): string[] => allOf(tree, "thread__more").map((b) => words(b.children))
+/** How many posts the drawn tree stands — the rows are elements still, not drawn. */
+function postsOf(tree: unknown): number {
+  if (Array.isArray(tree)) return tree.reduce((n: number, one: unknown) => n + postsOf(one), 0)
+  if (tree === null || typeof tree !== "object" || !("props" in tree)) return 0
+  const el = tree as ReactElement<Props>
+  const own = typeof el.type === "function" && (el.type as { name?: string }).name === "PostRow" ? 1 : 0
+  return own + postsOf(el.props.children)
+}
+
+beforeEach(() => { fresh() })
 
 describe("the ids an ask's texts name (#796): one read, made when the row unfolds", () => {
   const texts = ["see n1:dev:3", "and n1:dev:4 once more"]
@@ -34,19 +61,19 @@ describe("the ids an ask's texts name (#796): one read, made when the row unfold
     const api = { postInfos } as unknown as ConsoleApi
     const onOpen = vi.fn()
     // folded: no read at all
-    expect(renderHook(() => usePostRefs(api, texts, onOpen, [], false))).toBeNull()
+    expect(draw(() => usePostRefs(api, texts, onOpen, [], false))).toBeNull()
     await flushed()
     expect(postInfos).not.toHaveBeenCalled()
     // unfolded: one read for the whole ask, the row and the card read from it
-    renderHook(() => usePostRefs(api, texts, onOpen, [], true))
+    draw(() => usePostRefs(api, texts, onOpen, [], true))
     await flushed()
     expect(postInfos).toHaveBeenCalledTimes(1)
     expect(postInfos.mock.calls[0][0]).toEqual(["n1:dev:3", "n1:dev:4"])
-    const refs = renderHook(() => usePostRefs(api, texts, onOpen, [], true))
+    const refs = draw(() => usePostRefs(api, texts, onOpen, [], true))
     expect(refs?.posts.get("n1:dev:3")?.author).toBe("hu:robin")
     // folded again, unfolded again: the same result, no second read
-    expect(renderHook(() => usePostRefs(api, texts, onOpen, [], false))?.posts.size).toBe(1)
-    renderHook(() => usePostRefs(api, texts, onOpen, [], true))
+    expect(draw(() => usePostRefs(api, texts, onOpen, [], false))?.posts.size).toBe(1)
+    draw(() => usePostRefs(api, texts, onOpen, [], true))
     await flushed()
     expect(postInfos).toHaveBeenCalledTimes(1)
   })
@@ -54,40 +81,135 @@ describe("the ids an ask's texts name (#796): one read, made when the row unfold
   it("keeps asking nothing when a read failed: the ids stay plain text", async () => {
     const postInfos = vi.fn(async () => { throw new Error("the read did not finish") })
     const api = { postInfos } as unknown as ConsoleApi
-    renderHook(() => usePostRefs(api, texts, vi.fn(), [], true))
+    draw(() => usePostRefs(api, texts, vi.fn(), [], true))
     await flushed()
-    expect(renderHook(() => usePostRefs(api, texts, vi.fn(), [], true))).toBeNull()
+    expect(draw(() => usePostRefs(api, texts, vi.fn(), [], true))).toBeNull()
   })
 })
 
-describe("the thread a drawer shows (#285, #796): read once per thread, failures end somewhere", () => {
-  const page = (posts: Post[]): ThreadPage => ({ rootId: "n1:dev:3", posts, next: null })
+describe("the one thread view (#285, #796): read once, failures named, pages kept", () => {
+  const page = (posts: Post[], next: string | null = null): ThreadPage =>
+    ({ rootId: "n1:dev:3", posts, next })
   const me = { username: "dion", displayName: "Dion" } as unknown as Operator
+  let onRead = vi.fn(), onFail = vi.fn()
+  beforeEach(() => { fresh(); onRead = vi.fn(); onFail = vi.fn() })
 
-  it("re-reads nothing when the asks come again: the thread and the ask's id are the key", async () => {
+  /** The thread view drawn with the same stable callbacks the app passes;
+   * `again` draws it once more with the same props. */
+  const drawn = (api: ConsoleApi, threadId = "n1:dev:3", askId: string | null = null,
+                 operator: Operator | null = null) => {
+    const view = () => draw(() => ThreadView(
+      { api, threadId, cards: [], askId, operator, onRead, onFail }))
+    return { tree: view(), again: view }
+  }
+
+  it("reads its thread once, marks the ask's replies by others read, and re-reads nothing", async () => {
     const thread = vi.fn(async () => page([post("n1:dev:3"), post("n1:dev:7", "n1:dev:3")]))
     const api = { thread, chatLink: vi.fn(async () => "https://chat.example/x") } as unknown as ConsoleApi
-    const onRead = vi.fn(), onFail = vi.fn()
-    renderHook(() => useThreadPart(api, "n1:dev:3", "a1", me, onRead, onFail))
+    const first = drawn(api, "n1:dev:3", "a1", me)
     await flushed()
     expect(thread).toHaveBeenCalledTimes(1)
     expect(onRead).toHaveBeenCalledWith("a1", 1)   // one reply by another person, hers does not count
-    // the asks are read again: a new ask object with the same id re-reads nothing
-    renderHook(() => useThreadPart(api, "n1:dev:3", "a1", me, onRead, onFail))
+    expect(onFail).not.toHaveBeenCalled()
+    expect(notes(first.again())).toEqual([])       // the thread stands, no note
+    // /v1/me is read again: a new operator object with the same name re-reads nothing
+    drawn(api, "n1:dev:3", "a1", { ...me } as unknown as Operator).again()
     await flushed()
     expect(thread).toHaveBeenCalledTimes(1)
     expect(onRead).toHaveBeenCalledTimes(1)
   })
 
-  it("ends a failed read in an empty part, never in an endless \"loading…\"", async () => {
-    const thread = vi.fn(async () => { throw new Error("the read did not finish") })
+  it("ends a failed read in its own word, never in an endless \"loading…\", and a 503 is no page's syncing", async () => {
+    const thread = vi.fn(async () => { throw new Unavailable("/v1/threads/n1:dev:3") })
     const api = { thread, chatLink: vi.fn(async () => null) } as unknown as ConsoleApi
-    const onRead = vi.fn(), onFail = vi.fn()
-    renderHook(() => useThreadPart(api, "n1:dev:3", null, null, onRead, onFail))
+    const view = drawn(api, "n1:dev:3", "a1", me)
     await flushed()
-    const again = renderHook(() => useThreadPart(api, "n1:dev:3", null, null, onRead, onFail))
-    expect(again.part).toEqual({ posts: [], next: null })
-    expect(onFail).toHaveBeenCalledWith(expect.any(Error))
-    expect(onRead).not.toHaveBeenCalled()          // no ask's count of an unread thread
+    expect(notes(view.again())).toEqual(["Could not read the thread now."])
+    expect(buttons(view.again())).toEqual(["Try again"])  // a read that may work again
+    expect(onFail).not.toHaveBeenCalled()         // a 503 of the thread: the page stays as it was
+    expect(onRead).not.toHaveBeenCalled()         // no ask's count of an unread thread
+  })
+
+  it("names the lock and the gone thread as the page knows them", async () => {
+    const lock = { thread: vi.fn(async () => { throw new HttpError(403, "you are not a member of this home") }),
+                   chatLink: async () => null } as unknown as ConsoleApi
+    const locked = drawn(lock, "n1:dev:3")
+    await flushed()
+    expect(notes(locked.again())).toEqual(["Members of ~dev"])
+    expect(buttons(locked.again())).toEqual([])      // the lock asks for no retry
+    const gone = { thread: vi.fn(async () => { throw new HttpError(404, "the thread's root is not in the stream") }),
+                   chatLink: async () => null } as unknown as ConsoleApi
+    const vanished = drawn(gone, "n1:dev:3")
+    await flushed()
+    expect(notes(vanished.again())).toEqual(["No longer available"])
+    expect(buttons(vanished.again())).toEqual([])    // what the stream no longer holds does not come back
+  })
+
+  it("keeps the pages that came when a later one fails, and goes on behind them", async () => {
+    let fail = false
+    const thread = vi.fn(async (_root: string, next?: string | null) => {
+      const n = next === undefined || next === null ? 1 : Number(next)
+      if (fail && n >= 6) throw new Error("the read did not finish")   // the page behind the first batch fails
+      return page([post(`n1:dev:${n}`)], String(n + 1))
+    })
+    const api = { thread, chatLink: async () => null } as unknown as ConsoleApi
+    const view = drawn(api)
+    await flushed()
+    const standing = view.again()
+    expect(notes(standing)).toEqual([])
+    expect(postsOf(standing)).toBe(5)   // the first batch: five pages
+    fail = true
+    const more = allOf(standing, "thread__more").find((b) => b.children === "More")
+    ;((more?.onClick ?? (() => {})) as () => void)()              // the page behind the batch fails
+    await flushed()
+    const failed = drawn(api).again()
+    expect(notes(failed)).toEqual(["Could not read the thread now."])   // the pages that came stay
+    expect(postsOf(failed)).toBe(5)
+    expect(onFail).toHaveBeenCalledWith("thread", expect.any(Error))
+    // Try again goes on behind the pages that came
+    fail = false
+    const retry = allOf(failed, "thread__more").find((b) => b.children === "Try again")
+    ;((retry?.onClick ?? (() => {})) as () => void)()
+    await flushed()
+    const done = drawn(api).again()
+    expect(notes(done)).toEqual([])
+    expect(postsOf(done)).toBe(10)  // the batch behind them, nothing twice
+  })
+
+  it("waits for the page it reads: a double click loads once, a late page of another thread lands nowhere", async () => {
+    const give: { settle?: (page: ThreadPage) => void } = {}
+    const thread = vi.fn(async (_root: string, next?: string | null) => {
+      const n = next === undefined || next === null ? 1 : Number(next)
+      if (n >= 6) return new Promise<ThreadPage>((done) => { give.settle = done })   // the page behind the batch waits
+      return page([post(`n1:dev:${n}`)], String(n + 1))
+    })
+    const api = { thread, chatLink: async () => null } as unknown as ConsoleApi
+    drawn(api)
+    await flushed()
+    expect(thread).toHaveBeenCalledTimes(5)       // the first batch: five pages
+    // a double click on More: the second waits for the first
+    const clickMore = () => {
+      const found = allOf(drawn(api).again(), "thread__more").find((b) => b.children === "More")
+      ;((found?.onClick ?? (() => {})) as () => void)()
+    }
+    clickMore()
+    clickMore()
+    expect(thread).toHaveBeenCalledTimes(6)       // the second click loaded nothing
+    give.settle?.(page([post("n1:dev:6")], "7"))
+    await flushed()
+    expect(postsOf(drawn(api).again())).toBe(6)
+    // another thread opens while its page is still being read: the late page lands nowhere
+    const late: { settle?: (page: ThreadPage) => void } = {}
+    const slow = { thread: vi.fn(async () => new Promise<ThreadPage>((done) => { late.settle = done })),
+                   chatLink: async () => null } as unknown as ConsoleApi
+    drawn(slow, "n1:dev:3")                       // its read is under way
+    const quick = { thread: vi.fn(async () => page([post("n1:dev:9")], null)),
+                    chatLink: async () => null } as unknown as ConsoleApi
+    drawn(quick, "n1:dev:9")                     // another thread takes the page's place
+    await flushed()
+    late.settle?.(page([post("n1:dev:3")], null))        // the first thread's page arrives late
+    await flushed()
+    const now = drawn(quick, "n1:dev:9").again()
+    expect(postsOf(now)).toBe(1)   // the other thread's page alone
   })
 })
