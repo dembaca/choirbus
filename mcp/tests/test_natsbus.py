@@ -1324,7 +1324,8 @@ async def make_consumer(nc: NatsClient, stream: str, cfg: dict[str, Any]) -> dic
 
 async def _lift(nc: NatsClient, consumer: str) -> None:
     """Lifts the pause once the server says that it is over. A consumer that is gone or a server that has ended needs
-    nothing; one made anew meanwhile is looked at again at its own end."""
+    nothing; one made anew meanwhile is looked at again at its own end, but for one made in the one round trip between
+    the look and the lift, which the login service's lock of the agent rules out: its pause ends early."""
     with contextlib.suppress(nats.errors.Error):
         while True:
             info = json.loads((await nc.request(f"$JS.API.CONSUMER.INFO.{consumer}", b"", timeout=5)).data)
