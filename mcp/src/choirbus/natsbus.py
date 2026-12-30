@@ -7295,32 +7295,8 @@ class NatsBus:
         try:
             if len(t) == 3 and t[0] == p and self.agent_ok(t[2]):
                 # <presence>.<owner>.<name>: the owner as the login service pinned it.
-                agent, status = t[2], decode_presence(msg.data)
-                seq, at = self._presence_seq.get(agent, (0, 0.0))
-                if (ack.time, ack.stream_seq) <= (at, seq):
-                    # An older message never overrides a newer one: ordered by the server's
-                    # time, then the sequence (a PRESENCE stream made anew starts at 1).
-                    return
-                self._presence_seq[agent] = (ack.stream_seq, ack.time)
-                self._presence[agent] = (ack.time, status)
-                if agent == self.name:
-                    self._own_echo = time.monotonic()
-                    self._own_echo_wall = time.time()
-                    self._echo_backoff = 0.0  # a real echo: the next outage starts afresh
-                self._cards[agent] = decode_presence_card(msg.data)
-                bot = decode_presence_bot(msg.data)
-                if bot:
-                    self._bots[agent] = bot
-                else:
-                    self._bots.pop(agent, None)
-                self._dm[agent] = decode_presence_dm(msg.data)  # plan B piece 3: DMs over NATS
-                self._dm_lane[agent] = decode_presence_dm_lane(msg.data)  # RT-6.36 step 7
-                self._trust_flags[agent] = decode_presence_trust(msg.data)  # RT-6.54 step 8
-                owner = owner_of_token(t[1])
-                if owner:
-                    self._owners[agent] = owner
-                else:
-                    self._owners.pop(agent, None)
+                if not self._take_presence(t[1], t[2], msg, ack):
+                    return  # an older message never overrides a newer one
             elif len(t) == 4 and t[0] == p and t[1] in _CHANNEL_RECORDS and CHANNEL_RE.fullmatch(t[2]) \
                     and self.agent_ok(t[3]):
                 _CHANNEL_RECORDS[t[1]](self, t[2], t[3], msg.data, ack)
@@ -7369,6 +7345,36 @@ class NatsBus:
         except MessageError as exc:
             log.warning("nats bus: dropped a malformed presence message (seq %d): %s", ack.stream_seq, exc)
         self.on_presence_read()
+
+    def _take_presence(self, token: str, agent: str, msg: Any, ack: Any) -> bool:
+        """One agent's presence (RT-6.37): its card's data, its bot, its lanes and flags, and
+        the owner as the login service pinned it. False when an older message never overrides
+        a newer one — ordered by the server's time, then the sequence (a PRESENCE stream made
+        anew starts at 1) — so the caller reads nothing else of it either."""
+        seq, at = self._presence_seq.get(agent, (0, 0.0))
+        if (ack.time, ack.stream_seq) <= (at, seq):
+            return False
+        self._presence_seq[agent] = (ack.stream_seq, ack.time)
+        self._presence[agent] = (ack.time, decode_presence(msg.data))
+        if agent == self.name:
+            self._own_echo = time.monotonic()
+            self._own_echo_wall = time.time()
+            self._echo_backoff = 0.0  # a real echo: the next outage starts afresh
+        self._cards[agent] = decode_presence_card(msg.data)
+        bot = decode_presence_bot(msg.data)
+        if bot:
+            self._bots[agent] = bot
+        else:
+            self._bots.pop(agent, None)
+        self._dm[agent] = decode_presence_dm(msg.data)  # plan B piece 3: DMs over NATS
+        self._dm_lane[agent] = decode_presence_dm_lane(msg.data)  # RT-6.36 step 7
+        self._trust_flags[agent] = decode_presence_trust(msg.data)  # RT-6.54 step 8
+        owner = owner_of_token(token)
+        if owner:
+            self._owners[agent] = owner
+        else:
+            self._owners.pop(agent, None)
+        return True
 
 
 # The per-channel records of an agent, `<presence>.<kind>.<channel>.<agent>`, by kind: the crown
