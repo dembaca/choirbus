@@ -3933,7 +3933,7 @@ async def _post_queued(client: ChatPort, me: Any, key: str,
         e = queue[0] if queue else None
         if e is None or (e := asks.claim(me.id, e.get("id", ""))) is None:
             return None
-        before = set(asks.open_asks(me.id))
+        sent: list[str] = []  # this entry's own ask once out: others are asked meanwhile
         try:
             route = await _ask_route(client, me, e["kind"], bool(e.get("only_human")))
             coord = route.pop("to", "")
@@ -3953,15 +3953,14 @@ async def _post_queued(client: ChatPort, me: Any, key: str,
                 blocking=e["blocking"], answers=answers,
                 root_id=e.get("link", ""),
                 human=e["who"] if coord else "", kind=str(e.get("kind") or ""),
-                typed=_typed_of(e), approval=e.get("approval", ""))
+                typed=_typed_of(e), approval=e.get("approval", ""), on_sent=sent.append)
         except Exception as exc:
-            posted = set(asks.open_asks(me.id)) - before
-            if not posted:
+            if not sent:
                 asks.unclaim(me.id, e)  # nothing went out: it waits for the next try
                 raise
             # The ask is out, a later step failed (its link): spent, not posted twice.
-            log.info("queued ask %s: posted as %s, then: %s", e.get("id"), sorted(posted), exc)
-            out = {"ask": sorted(posted)[0]}
+            log.info("queued ask %s: posted as %s, then: %s", e.get("id"), sent[0], exc)
+            out = {"ask": sent[0]}
             target, head = e["who"], _headline(e["need"])[0]
     left = len(asks.queued(me.id, key))
     try:
@@ -4010,7 +4009,8 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
                     blocking: bool, answers: list[str], root_id: str,
                     human: str = "", forwarded: bool = False, kind: str = "",
                     typed: askclass.Typed | None = None, approval: str = "",
-                    request: str = "") -> dict[str, Any]:
+                    request: str = "",
+                    on_sent: Callable[[str], None] = lambda _id: None) -> dict[str, Any]:
     """Post and record an ask to `to` (RT-6.11 step 1); with human, a
     question to the 👑 `to` that falls back to that human (RT-6.25 step 3).
     approval: its approval class (approvalclass.classify), "" for Host (RT-6.11 step 12).
@@ -4059,6 +4059,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
     pinned = trust.pinned()  # as the ask goes out (#1397)
     _asks_known(me.id)
     post = await client.post(text, props=shown)
+    on_sent(post.id)
     async with _recording(client, post.id):
         asks.add(me.id, post.id, to, post.id, title=head, question=human, blocking=blocking,
                  answers=answers or None, kind=kind, at=post.create_at / 1000 if post.create_at else 0,
