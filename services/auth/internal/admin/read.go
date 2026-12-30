@@ -1,0 +1,151 @@
+package admin
+
+import (
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
+)
+
+// The console's read of a home's posts (#796, ADR-015's amendment of 2026-12-11, points 2 to 5).
+// The console's server asks this route as the person, with the console client's token, naming
+// its own login and what to read: a thread, an agent's latest posts in its home, or single
+// posts behind the ids an ask names. Who may read is a member of the home and nothing wider —
+// an operator only as a member, a public home nobody's, a halted or retired home nobody's;
+// the check runs at every read, so a membership that ended closes the read at once. Never a
+// direct message: no filter of the read names one. The route never sees a post: the login
+// service makes the consumer, the person's own credential reads the deliveries.
+
+// readBody is what the console's server sends: its own login, the home and one of the three
+// reads. Anything else is refused; unknown fields too (decode).
+type readBody struct {
+	Login  string   `json:"login"`
+	Home   string   `json:"home"`
+	Thread string   `json:"thread"` // the thread read: the root's post id, `n1:<home>:<seq>`
+	Agent  string   `json:"agent"`  // the latest-posts read: the agent's name
+	Start  uint64   `json:"start"`  // the latest-posts read: where to start (0: the service's gap)
+	Ids    []string `json:"ids"`    // the single-posts read: the ids an ask names
+}
+
+// The read's own rate: 30 reads a minute per person (ADR-015 point 4), the burst the whole
+// minute's worth, so the 31st within a minute is the first refused.
+const (
+	readRatePerSec = 0.5
+	readRateBurst  = 30
+)
+
+// postRead is `POST /v1/post-read`: check the person's membership of the home and their
+// login, then let the consumers manager make the login's one short-lived read consumer.
+func (h *handler) postRead(w http.ResponseWriter, r *http.Request, id token.Identity) {
+	var b readBody
+	if !h.decode(w, r, &b) {
+		return
+	}
+	if h.cfg.Reads == nil || h.cfg.PersonPrefix == "" {
+		fail(w, http.StatusNotImplemented, "the read of posts is not configured")
+		return
+	}
+	c, _, ok, err := h.store.Channel(r.Context(), b.Home)
+	if err != nil {
+		h.storeError(w, err)
+		return
+	}
+	if !ok {
+		h.refuse(w, r, http.StatusNotFound, "no such home", "the home does not exist", &id)
+		return
+	}
+	// A closed home grants nothing to anyone (directory.Channel.Closed), and reading is a
+	// member's right only: an operator's is not wider, a public home is not open to read.
+	if _, closed := c.Closed(); closed {
+		h.refuse(w, r, http.StatusForbidden, "the home is closed", "a halted or retired home", &id)
+		return
+	}
+	if c.Owner != id.Subject && !slices.Contains(c.Members, id.Subject) {
+		h.refuse(w, r, http.StatusForbidden, "you are not a member of this home", "a member's read only", &id)
+		return
+	}
+	// the person's own name, from the identity of the verified token's sub and from nothing
+	// else: the login service checks the login's own record against it.
+	anchor, err := h.anchorRaw(r.Context(), id.Subject)
+	if err != nil {
+		h.storeError(w, err)
+		return
+	}
+	if anchor == "" {
+		h.refuse(w, r, http.StatusForbidden, "your login's anchor is not known yet", "no identity record", &id)
+		return
+	}
+	want, bad := readWant(b)
+	if bad != "" {
+		fail(w, http.StatusBadRequest, bad)
+		return
+	}
+	// per person at most 30 reads a minute, and none of it makes a consumer (ADR-015 point 4)
+	if !h.allow(h.byRead, id.Subject, readRatePerSec, readRateBurst) {
+		h.refuse(w, r, http.StatusTooManyRequests, "too many reads", "reads per person", &id)
+		return
+	}
+	made, err := h.cfg.Reads.EnsureRead(r.Context(), h.cfg.PersonPrefix+tildeOf(anchor), b.Login,
+		consumers.Identity{Anchor: anchor, Sub: id.Subject}, want)
+	switch {
+	case errors.Is(err, consumers.ErrNoLogin):
+		h.refuse(w, r, http.StatusForbidden, "the login is not live", "no live login of that person", &id)
+	case errors.Is(err, consumers.ErrBadRead):
+		fail(w, http.StatusBadRequest, "the read is not valid")
+	case err != nil:
+		fail(w, http.StatusServiceUnavailable, "the read could not be made")
+	default:
+		// a log line names home, kind, the count and the person, never a post's text (ADR-015 point 5)
+		h.cfg.Log.Info("post read", "event", "post read", "sub", id.Subject, "owner", id.Owner,
+			"home", b.Home, "kind", want.Kind, "pending", made.Pending)
+		reply(w, http.StatusOK, map[string]any{"v": 1, "read": made.Read, "deliver": made.Deliver,
+			"pending": made.Pending, "first": made.First, "last": made.Last})
+	}
+}
+
+// readWant is the one read the body names, or why it names none.
+func readWant(b readBody) (consumers.ReadWant, string) {
+	if b.Login == "" || b.Home == "" {
+		return consumers.ReadWant{}, "a login and a home are required"
+	}
+	named := 0
+	for _, yes := range []bool{b.Thread != "", b.Agent != "", b.Ids != nil} {
+		if yes {
+			named++
+		}
+	}
+	if named != 1 {
+		return consumers.ReadWant{}, "name a thread, an agent or ids, one read at a time"
+	}
+	switch {
+	case b.Thread != "":
+		home, seq, ok := consumers.ParsePostId(b.Thread)
+		if !ok || home != b.Home {
+			return consumers.ReadWant{}, "the thread's id is not a post of this home"
+		}
+		return consumers.ReadWant{Kind: consumers.ReadThread, Home: b.Home, Root: seq}, ""
+	case b.Agent != "":
+		return consumers.ReadWant{Kind: consumers.ReadLatest, Home: b.Home, Agent: b.Agent, Start: b.Start}, ""
+	default:
+		if len(b.Ids) == 0 || len(b.Ids) > consumers.ReadMaxIds {
+			return consumers.ReadWant{}, "the ids are empty or too many"
+		}
+		want := consumers.ReadWant{Kind: consumers.ReadIds, Home: b.Home}
+		for _, id := range b.Ids {
+			home, seq, ok := consumers.ParsePostId(id)
+			if !ok || home != b.Home {
+				return consumers.ReadWant{}, "an id is not a post of this home"
+			}
+			want.Ids = append(want.Ids, seq)
+		}
+		return want, ""
+	}
+}
+
+// tildeOf is the anchor as the person's NATS name has it: "." becomes "~" (anchorToken).
+func tildeOf(anchor string) string {
+	return strings.ReplaceAll(anchor, ".", "~")
+}

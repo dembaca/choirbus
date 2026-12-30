@@ -79,6 +79,9 @@ type Config struct {
 	PauseAfterLoss time.Duration
 	Log            *slog.Logger
 	Now            func() time.Time // the clock; nil: time.Now
+	// AfterFunc is a hook for tests: the read consumers' deletion after ReadLife runs
+	// through it; nil: time.AfterFunc.
+	AfterFunc func(d time.Duration, f func())
 	// BeforeBye is a hook for tests: WatchByes calls it with the agent after
 	// it read a bye and before it removes anything.
 	BeforeBye func(agent string)
@@ -286,6 +289,7 @@ const (
 	errStreamNameInUse  = 10058
 	errStreamNotFound   = 10059
 	errConsumerNotFound = 10014
+	errMessageNotFound  = 10037 // a direct get's "no message stored on the subject"
 )
 
 // api calls a JetStream API subject with a JSON request and decodes the
