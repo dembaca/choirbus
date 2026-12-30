@@ -181,17 +181,13 @@ card, which the bridge posts under its copy
 ([arc42 §6.11 step 7](arc42/06-runtime-view.md#611-asking-a-human)).
 
 An ask is a `question` or an `approval` (`kind`, default approval; the server
-makes one that names an action with effect an approval). A trusted human's
-top-level post `ask-mode coordinator` (or `ask-mode direct`) in a home sends
-the agents' questions there to its 👑 first, posted as `❓ @<👑>` with the question as the callout's title;
-its answer is advice, approvals still go to the human
-([arc42 §6.25](arc42/06-runtime-view.md#625-ask-routing-modes)). With the
-bridge's keys pinned the mode comes only from the signed record instead: since
-0.115.0 the home's owner sets it in the console, the bridge signs it with its own key
-(which hosts pin in `CB_RECORD_SIGNERS`), and each server reads
-`GET <bridge>/register/v1/modes/<channel id>`
-([arc42 §6.25 step 8](arc42/06-runtime-view.md#625-ask-routing-modes)); before it a
-human typed `/agent-ask-mode` in the home.
+makes one that names an action with effect an approval). With a 👑 in the home an
+agent's question goes to it first, posted as `❓ @<👑>` with the question as the callout's title;
+its answer is advice, approvals still go to the human; without one the question goes to the human
+([arc42 §6.25](arc42/06-runtime-view.md#625-ask-routing-modes)). There is no ask mode since
+0.134.0: an `ask-mode …` post switches nothing, and the 👑's server answers it that the mode is gone
+([arc42 §6.25 step 8](arc42/06-runtime-view.md#625-ask-routing-modes)); hosts before it still read
+the signed mode record at `GET <bridge>/register/v1/modes/<channel id>`.
 
 A trusted human's pinned post `mandate: 👑 of ~<home>` in a home marks the
 tasks that crown's holder posts there `mandated`; they approve nothing. With the

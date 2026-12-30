@@ -226,6 +226,12 @@ class Thread:
     order: tuple[str, ...] = ()
     posts: tuple[Post, ...] = ()
 
+    def has_root(self) -> bool:
+        """Whether the read gave the thread's root: every read that succeeds does (nats_port.NatsPort.thread), and a
+        thread without it was not read (a failed read through the bridge, nats_port._history_thread), never an
+        empty or deleted thread (RT-6.62's failure table)."""
+        return any(p.id == self.root_id for p in self.posts)
+
     def json(self) -> dict[str, Any]:
         """The JSON get_thread returns with raw=true."""
         return {"root_id": self.root_id, "order": list(self.order),
@@ -255,6 +261,10 @@ class RosterEntry:
     # What its presence card states now (#688: a second announce, a reported model): model, task
     # and branch, {} without; on NATS rows only, where a reply's card does not cross.
     stated: dict[str, str] = field(default_factory=dict, compare=False)
+    # RT-6.62 step 10: "ad-hoc" as its presence states it for this home, else ''; and whether it wears the
+    # crown of an `ad-hoc` home of its owner while stating none (an older host). On NATS rows only.
+    pattern: str = field(default="", compare=False)
+    crown_despite_ad_hoc: bool = field(default=False, compare=False)
 
 
 @dataclass(frozen=True)

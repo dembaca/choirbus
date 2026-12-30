@@ -577,19 +577,16 @@ async def _settings_signed(row: str, cid: str, ops: str, until: str, keys: Any) 
 
 
 async def _settings_read(row: str, a: Agent) -> None:
-    """Step 5: the session that pins the bridge's key reads the home's mode and mandate from it."""
+    """Step 5: the session that pins the bridge's key reads the home's mandate from it."""
     info: Any = {}
     for _ in range(45):
         info = await a.call("bus_info")
-        if isinstance(info, dict) and (info.get("ask_mode") or {}).get("mode") == "coordinator":
+        if isinstance(info, dict) and (info.get("mandate") or {}).get("by") == "alice":
             break
         await asyncio.sleep(2)
-    mode = (info.get("ask_mode") or {}) if isinstance(info, dict) else {}
-    check(row, mode.get("mode") == "coordinator" and mode.get("signed") is True,
-          "bus_info: the session reads ask mode coordinator, signed, from CB_RECORDS_URL", info)
     mandate = (info.get("mandate") or {}) if isinstance(info, dict) else {}
     check(row, mandate.get("by") == "alice" and mandate.get("note") == SETTINGS_NOTE,
-          "bus_info: and the mandate alice set", mandate)
+          "bus_info: the session reads the mandate alice set, from CB_RECORDS_URL", info)
 
 
 async def _settings_after_lift(row: str, cid: str, keys: Any) -> None:
@@ -610,8 +607,8 @@ async def _settings_after_lift(row: str, cid: str, keys: Any) -> None:
 
 async def row16() -> None:
     """A home's agent settings (ADR-029, #745; RT-6.25 step 8, RT-6.26 step 8, RT-6.31 step 2):
-    alice sets ~web-app's ask mode, a mandate naming ~core-infra and debug categories with
-    `authd dir agents`; the login service puts them in the home's record and the bridge serves
+    alice sets ~web-app's ask mode (still signed for hosts before 0.134.0, which alone
+    read it), a mandate naming ~core-infra and debug categories with `authd dir agents`; the login service puts them in the home's record and the bridge serves
     them signed with its key, set by her as `hu:<anchor>`. A session that pins that key and reads
     the bridge's records (CB_RECORD_SIGNERS, CB_RECORDS_URL) takes them. A halt clears the
     mandate and keeps the rest; `--ask-mode none` and `--debug-off` clear those."""

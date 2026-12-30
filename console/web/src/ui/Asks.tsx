@@ -915,7 +915,11 @@ const noPick = (s: AnswerState, again = false): boolean => s.busy || (sentAlread
 /** The server's word on an ended agent's ask (#1547): once it said "sent" and says it no more (a signed
  * approval's `exp` passed, or the agent published a newer record), the open card forgets what it sent. */
 function serverSays(s: AnswerState, sent: boolean, answer?: AnswerChoice): AnswerState {
-  if (!sent) return s.serverSent ? ANSWER_START : s
+  if (!sent) {
+    if (!s.serverSent) return s
+    // a send under way keeps its pick and its lock; its end then stands without the server's `sent`
+    return s.busy ? { ...s, serverSent: false, justSent: undefined } : ANSWER_START
+  }
   const caughtUp = s.justSent !== undefined && s.justSent === answer
   if (s.serverSent && !caughtUp) return s
   return { ...s, serverSent: true, justSent: caughtUp ? undefined : s.justSent }

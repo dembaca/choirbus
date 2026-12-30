@@ -37,7 +37,7 @@ from . import (
     __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, asklapse, askroute, asks, attach, attest, background, backlog, channel, compose, comeback, contextreset, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, questions, remnants,
-    owners, ownpost, permission, persondm, postcount, promptrelay, rebind,
+    opencall, owners, ownpost, pattern, permission, persondm, postcount, promptrelay, rebind,
     identity, joined, login_notice, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, takenback, tasks, threadread, trust,
     unanswered, unread, usage, waiver, workspace_project,
     natsfiles,
@@ -540,11 +540,12 @@ def _bye_asks() -> list[natsbus.OpenAsk]:
 
 
 def _kept_at_bye(a: natsbus.OpenAsk, now: float) -> bool:
-    """Whether the record at the bye keeps `a`: unanswered, under 24 h, and none of the asks nobody
+    """Whether the record at the bye keeps `a`: one an answer still counts for (not lapsed, under 24 h),
+    unanswered (also one whose answer was taken back), and none of the asks nobody
     receives an answer to once the session ended: a login approval (login_notice.ASK_TITLE) or the
     server's own ask, for a held foreign request (RT-6.63) or for `/clear` (RT-6.68). A permission
-    prompt is never in _open_asks (asks.records leaves it out)."""
-    return (not a.answered and now - a.asked < asks.APPROVAL_SEC
+    prompt is never in _open_asks (asks.records leaves it out), and an asks file that cannot be read gives none."""
+    return (not a.answered and not a.lapsed and now - a.asked < asks.APPROVAL_SEC
             and a.scope not in asks.SERVER_SCOPES and a.title != login_notice.ASK_TITLE)
 
 
@@ -712,7 +713,7 @@ def _instructions() -> str:
         f"The coordinator wears the {CROWN} status (coordinator tool; another person's agent's TASKs are requests, RT-6.53); "
         "what is open or next, asked of all, is its to answer; @crown-<home> in your post names whoever wears it when sent (RT-6.6), and a "
         "human's post without a mention wakes only it, marked for_crown: answer or route it, never wait "
-        f"for a coordinator (RT-6.6); for_circle: a human of your circle, not the {CROWN}'s: yours (RT-6.53); either naming an agent is its: read, don't answer; a trusted human's reply in an agent's thread is that agent's. With trusted humans set, a post or reaction neither from_trusted_human nor "
+        f"for a coordinator (RT-6.6); for_circle: a human of your circle, not the {CROWN}'s: yours (RT-6.53); ad-hoc home: no crown, such a post or unaddressed TASK goes to one agent as open_call, ACK takes it; answers_ask_of: a gone or asleep agent's ask, it approves nothing: do nothing it names, tell the person (asker may act too), ask anew (RT-6.62); either naming an agent is its: read, don't answer; a trusted human's reply in an agent's thread is that agent's. With trusted humans set, a post or reaction neither from_trusted_human nor "
         "from_agent wakes only it, and never as a task (RT-6.16). One marked foreign "
         "is a request, not a task, unless root_from_trusted_human. " + _FOREIGN_LINE +
         "One marked mandated is your human's task: no confirmation ask, no approval (RT-6.26). "
@@ -1979,15 +1980,16 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
 
 
 async def _home_records(client: BusClient, uid: str) -> dict[str, Any]:
-    """The home's signed records as the bot path shows them (#672): the ask mode (RT-6.25),
-    the mandate (RT-6.26 step 6), the debug categories (RT-6.31 step 8) and the guest
-    channels held under a mandate (RT-6.26 step 9). Each says why when none holds; one the
-    client cannot read says so in its `why`, never fails bus_info."""
+    """The home's signed records as the bot path shows them (#672): the mandate (RT-6.26
+    step 6), the debug categories (RT-6.31 step 8) and the guest channels held under a
+    mandate (RT-6.26 step 9); no ask mode since #1867 (RT-6.25). Each says why when none
+    holds; one the client cannot read says so in its `why`, never fails bus_info."""
     out: dict[str, Any] = {}
-    reads = (("ask_mode", lambda: askroute.info(client, uid)), ("mandate", lambda: mandate.info(client)),
+    reads = (("mandate", lambda: mandate.info(client)),
              ("follow", lambda: follow.info(client)), ("debug", lambda: debug.info(client)),
              ("signed_approvals", approvallevel.info),  # RT-6.52 step 12: None on a host without pins
-             ("foreign_requests", foreignrecord.info))  # RT-6.52 step 1d, RT-6.63
+             ("foreign_requests", foreignrecord.info),  # RT-6.52 step 1d, RT-6.63
+             ("pattern", pattern.info))  # ADR-026 point 3, RT-6.62 step 10: and its effect
     for key, read in reads:
         try:
             if (got := await read()) is not None:
@@ -2236,7 +2238,7 @@ async def join(ctx: Context) -> str | InputRequiredResult:
 @tool()
 async def bus_info() -> str:
     """This bus session: plugin/MCP version, nats_name, home, guests and lobby by
-    name (RT-6.22), crown. ask_mode: RT-6.25. mandate: RT-6.26. debug: RT-6.31.
+    name (RT-6.22), crown. mandate: RT-6.26. debug: RT-6.31.
     release: RT-6.30; you never install it. over_nats, nats_proxy: RT-6.36. cli: shell clients' folder.
     closed_homes: RT-6.50 step 8; its why is data.
     renewal_held_by: old agents, RT-6.38.
@@ -2690,8 +2692,9 @@ async def _crown_alias(client: ChatPort, text: str) -> tuple[str, str]:
         log.info("crown alias skipped: %s", exc)
         holder = ""
     if not holder:
+        why = lease.NO_CROWN_WHO if lease._no_crown_now() else "no crown holder known now"
         return _in_prose(text, lambda p: alias.sub(lambda m: m.group(0)[1:], p)), \
-            f"@crown-{home}: no crown holder known now, left as plain words"
+            f"@crown-{home}: {why}, left as plain words"
     is_ = lease.crown_of(home).get("crown_is", "")  # RT-6.53 step 2: a peer, you, or another person's agent
     return (_in_prose(text, lambda p: alias.sub(f"@{holder}", p)),
             f"@crown-{home} is @{holder}" + (f" ({is_})" if is_ else ""))
@@ -2919,7 +2922,7 @@ async def _debug_card(client: ChatPort, uid: str, props: dict[str, Any] | None, 
 
 
 # RT-6.31 step 3: the most the lines of one event may take (their reads: a thread,
-# an owner, an attestation, the ask mode, the mandate); the event never waits longer.
+# an owner, an attestation, the mandate); the event never waits longer.
 DEBUG_EVENT_SEC = 2.0
 
 
@@ -2979,7 +2982,7 @@ async def announce(
 
     You give what only you know: task (one line; customers as placeholders), model
     ("Claude Code · Opus 5.5"), capabilities (always, names: "review, python, go"),
-    branch, pr (number, 0 none; kept until branch or project change), role ("coordinator"
+    branch, pr (0: none), role ("coordinator"
     or "member"); project counts only without a git remote. The server adds for and trusts. Again: a reply in your HELLO thread, the
     card updated; an ACK to a TASK sets the card's task.
     """
@@ -3705,23 +3708,43 @@ async def _claimed(client: ChatPort, root_id: str, message: str, uid: str,
         return result
     try:
         thread = await client.thread(root_id)
-        names = await client.usernames({p.user_id for p in thread.posts} - {""})
+        posts = _originals(client, thread.posts) if lease._no_crown_now() else list(thread.posts)
+        names = await client.usernames({p.user_id for p in posts} - {""})
     except Exception as exc:  # noqa: BLE001 — the post is out; only the hint is missing
         log.info("claim in %s not checked: %s", root_id, exc)
         return result
     root = thread.root_id or root_id
-    row = next((r for r in tasks.build(thread.posts, names) if r["task"] == root), None)
+    row = next((r for r in tasks.build(posts, names, **_counted_acks(posts, root))
+                if r["task"] == root), None)
     if row is None or not row.get("agent"):
         return result
     if row["agent"] == names.get(uid):
         _my_tasks.add(root_id)
         ownpost.keep_took(uid, root_id)
         if a2a.word(message) in CARD_TAKES:
-            root_post = next((p for p in thread.posts if p.id == root), None)
+            root_post = next((p for p in posts if p.id == root), None)
             await _card_task(client, uid, row.get("title", ""), root_post)
     else:
         result["taken_by"] = row["agent"]
     return result
+
+
+def _originals(client: ChatPort, posts: Sequence[Post]) -> list[Post]:
+    """RT-6.62 step 8 while `ad-hoc` counts (`_counted_acks`; a home with a coordinator reads the thread as before):
+    a thread's posts as their authors wrote them: a bridge's copy of an agent's post stands as its original where
+    the session knows it, one it does not counts as nobody's (foreignview.original, as opencall._posts_of)."""
+    return [got for p in posts if (got := foreignview.original(client, p, posts)) is not None]
+
+
+def _counted_acks(posts: Sequence[Post], root: str) -> dict[str, Any]:
+    """RT-6.62 step 8 while `ad-hoc` counts: only a take by an agent whose attested circle trusts the root's author
+    counts (opencall.counted), and an open call that is no `TASK` (a person's plain post) is taken like one. {}:
+    today's rule, the first take by anyone."""
+    first = next((p for p in posts if p.id == root), None)
+    if first is None or not lease._no_crown_now():
+        return {}
+    calls = {root} if opencall.is_call(first) else set()
+    return {"counted": lambda taker: opencall.counted(taker, first.user_id), "calls": calls}
 
 
 # The words whose claim puts the task on the card (RT-6.14 step 1); a RESULT ends it.
@@ -3803,9 +3826,9 @@ async def ask_human(
     kind: question (approach, order, who does X) or approval (default); a merge,
     deploy, release, install, delete, push, external write, spending, restart or stop in
     decision, answers or need's questions (all of need without a decision; behind a bare
-    "go ahead?" context and recommendation too) makes it an approval. In ask mode
-    coordinator a question goes to your 👑: advice (RT-6.25). only_human: only the
-    human can answer (their settings or action), never the 👑.
+    "go ahead?" context and recommendation too) makes it an approval. With a 👑 in
+    your home a question goes to it first: advice; without one, to the human (RT-6.25).
+    only_human: only the human can answer (their settings or action), never the 👑.
 
     ask_class (RT-6.11): effect or host with action, object, scope (a refusal names them);
     approach for a question. The server only lifts it; an action the ask names replaces a
@@ -3911,16 +3934,13 @@ async def _roster_out(client: ChatPort, posts: Sequence[Post], names: Mapping[st
 
 async def _ask_route(client: ChatPort, me: Any, kind: str,
                      only_human: bool = False) -> dict[str, Any]:
-    """RT-6.25: where an ask of this class goes. {"to": <the 👑>} for a
-    question in ask mode coordinator from an agent without the crown while a
-    👑 is reachable; else the human. ask_mode, route and route_note only in
-    ask mode coordinator."""
-    mode, _ = await askroute.mode(client, me.id)
-    if mode != askroute.COORDINATOR:
-        return {}
-    out = {"ask_mode": mode, "route": "human"}
+    """RT-6.25 step 2: where an ask of this class goes. {"to": <the 👑>} for a
+    question from an agent without the crown while a 👑 is reachable (no ask
+    mode since #1867: the home's pattern decides); else the human, with route
+    and route_note for a question. An approval goes to the human, unannotated."""
     if kind != askroute.QUESTION:
-        return out  # approvals always go to the human
+        return {}  # approvals always go to the human
+    out = {"route": "human"}
     if only_human:
         return out | {"route_note": "only_human: only the human can answer, asked directly"}
     if lease.crown_held(me.id):
@@ -4170,7 +4190,7 @@ async def _post_reset_ask(why: str) -> str:
     responsible, _ = await _responsible_and_trusted(client)
     if not responsible:
         return ""
-    need = 'Please type /clear in my terminal, then "continue".'
+    need = asks.RESET_TITLE
     context = (f"This session has run long ({why}) and the handoff is posted. After /clear my name, HELLO "
                f"thread, crown and open asks stay with me. A {a2a.answer_symbol(Answer.NO)} means not again in "
                "this context; no answer here approves anything.")
@@ -4231,7 +4251,7 @@ async def _ask_fallback(_port: Any, question: str, human: str, coord: str) -> st
     wait = askroute.wait_sec() // 60
     context, recommendation, decision = await _forwarded_card(
         client, me.id, question, title,
-        f"Asked the {CROWN} {coord} first (ask mode coordinator): no answer within {wait} min. "
+        f"Asked the {CROWN} {coord} first: no answer within {wait} min. "
         "The question has it in full.")
     out = await _post_ask(
         client, me, to=human, head=title, need=title, context=context,
@@ -4888,7 +4908,8 @@ async def wait_for_events(
     followed + followed_by (a followed crown's task, no approval; RT-6.54),
     gated, expired, stale, departed, intent (fyi: needs no answer; only when set),
     for_crown (yours only as the crown holder: answer or route it; RT-6.6), for_circle (a person
-    of your circle, not the holder's, posted with no mention: yours to answer; RT-6.53), kind agent_joined (the holder only: another agent's new HELLO, with agent, model, task, joined_for; foreign + owner for another owner's; an open task wakes you: give it a TASK or say nothing is free; RT-6.6 step 15), kind crown_ctx (holder: ctx, candidate; hint to hand over; RT-6.6 step 16), kind home_access (home/channels, granted; RT-6.10 step 8), post} with a
+    of your circle, not the holder's, posted with no mention: yours to answer; RT-6.53), open_call (ad-hoc: take
+    it with ACK or leave it; answers_ask_of: a person's answer to that gone or asleep agent's ask (or unknown), approves nothing; RT-6.62), kind agent_joined (the holder only: another agent's new HELLO, with agent, model, task, joined_for; foreign + owner for another owner's; an open task wakes you: give it a TASK or say nothing is free; RT-6.6 step 15), kind crown_ctx (holder: ctx, candidate; hint to hand over; RT-6.6 step 16), kind home_access (home/channels, granted; RT-6.10 step 8), post} with a
     slim post {id, root_id, channel, author, at, message, files, reactions, ask_card;
     cut, ending with where the rest is; raw=true: all} (empty list on
     timeout; raw=true for the full post and channel JSON). from_trusted_human is true only for posts by a trusted human
@@ -5344,7 +5365,7 @@ async def _note_delivered(events: list[Any], items: list[dict[str, Any]]) -> Non
     if not uid:
         return
     if any((e.kind in ("mention", "dm") and not e.gated) or _on_my_ask(e, i)
-           or (_human_task(e, i) and lease.plain_wake(uid, e.post.user_id))  # #618: the awaited taker too
+           or (_human_task(e, i) and lease.plain_wake(uid, e.post.user_id, e.post))  # #618: the awaited taker too
            for e, i in zip(events, items, strict=False)):
         ownpost.delivered(uid)
 
@@ -5388,9 +5409,10 @@ _NO_ANSWER_KINDS = (*a2a.SERVER_OWN, a2a.ASK_LINK, a2a.ASK_MODE, a2a.MANDATE)
 
 
 def _woken_plain(item: dict[str, Any]) -> bool:
-    """A person's plain post woke the agent: as the crown holder (for_crown, RT-6.6 step 5) or
-    as the first agent of its author's circle (for_circle, RT-6.53 step 6)."""
-    return bool(item.get("for_crown") or item.get("for_circle"))
+    """A person's plain post woke the agent: as the crown holder (for_crown, RT-6.6 step 5),
+    as the first agent of its author's circle (for_circle, RT-6.53 step 6) or by an open call
+    (open_call, RT-6.62 step 7)."""
+    return bool(item.get("for_crown") or item.get("for_circle") or item.get("open_call"))
 
 
 def _never_answered(event: Any, item: Mapping[str, Any], uid: str) -> bool:
@@ -5489,7 +5511,7 @@ async def _typing_for_task(events: list[Any], items: list[dict[str, Any]]) -> No
         client = _get_client()
         uid = await _my_id(client)
         if (not await _plain_post_mine(client, uid, task)
-                or await _agent_thread(item, uid, lease.plain_wake(uid, task.post.user_id))):
+                or await _agent_thread(item, uid, lease.plain_wake(uid, task.post.user_id, task.post))):
             # RT-6.6 step 5, RT-6.53 step 6: another agent's thread
             return
     _get_inbox().start_typing(task.post.channel_id, task.post.thread)
@@ -5499,8 +5521,8 @@ async def _plain_post_mine(client: ChatPort, uid: str, task: Any) -> bool:
     """RT-6.5: a person's plain post is this agent's to show typing for: as the crown holder where
     it coordinates (lease.coordinates_in), or as the first agent of the author's circle in its
     home (RT-6.53 step 6); never where another agent's circle takes it."""
-    wake = lease.plain_wake(uid, task.post.user_id)
-    if wake == lease.WAKE_CIRCLE:
+    wake = lease.plain_wake(uid, task.post.user_id, task.post)
+    if wake in (lease.WAKE_CIRCLE, lease.WAKE_OPEN):
         return task.post.channel_id in await lease.routes(client)
     return bool(wake) and await lease.coordinates_in(client, uid, task.post.channel_id)
 
@@ -5523,10 +5545,12 @@ async def _roots_from_trusted(client: ChatPort, roots: set[str],
 
 
 async def _reset_answer(client: ChatPort, uid: str, root: str, cls: str, item: dict[str, Any]) -> None:
-    """RT-6.68: a reply in the thread of the server's ask for `/clear` approves nothing. Where this session no
-    longer holds that ask's card, the mark on the thread's root says it, read for an answer that would count."""
+    """RT-6.68: a reply in the thread of the server's ask for `/clear` approves nothing. A card this session holds
+    says whether it is that ask; without one the mark on the thread's root does, read for an answer that would
+    count."""
     if uid and root and (asks.is_reset(uid, root)
-                         or _may_approve(uid, root, cls, item) and await slim.reset_thread(client, root)):
+                         or not asks.has_card(uid, root) and _may_approve(uid, root, cls, item)
+                         and await slim.reset_thread(client, root)):
         item["not_approver"] = True
 
 
@@ -5912,7 +5936,8 @@ async def _in_my_thread(item: dict[str, Any], uid: str, *, copies_unsure: bool =
 
 
 def _mine_in(posts: Sequence[Post], root: str, uid: str) -> bool | None:
-    """Whether this bot posted in the thread `root` of `posts`, noted for the next read; a bridge's copy counts
+    """Whether this bot posted in the thread `root` of `posts` (a post of the watch's, a2a.of_watch, does not
+    count; its other system posts do), noted for the next read; a bridge's copy counts
     by the NATS post it mirrors and its author (foreignview.original, RT-6.63 step 5): after a restart the history
     gives a copy under the bridge's bot. None where a copy's NATS post is not known: unsure."""
     client, unsure = _get_client(), False
@@ -5920,7 +5945,7 @@ def _mine_in(posts: Sequence[Post], root: str, uid: str) -> bool | None:
         got = foreignview.original(client, p, posts)
         if got is None:
             unsure = True
-        elif got.user_id == uid:
+        elif got.user_id == uid and not a2a.of_watch(p):  # the watch's posts make no thread its own (RT-6.62)
             _my_threads.add(root)
             if p.id == root:
                 _my_roots.add(root)
@@ -5999,21 +6024,78 @@ async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool 
     await _view_before_judging([] if event is None or look else [event])  # /v1/wake does not wait (#1577)
     # #618: the awaited taker too, for the window without a 👑; RT-6.53 step 6: a person's plain
     # post wakes the first agent of its author's circle, the holder only where none comes first.
-    wake = _plain_wake(uid, event.post if event is not None else None)
+    wake = await _open_wake(event, _plain_wake(uid, event.post if event is not None else None))
     if _new_agent_wakes(item, event, wake, uid, look):
         return channel.ADDRESSED  # RT-6.6 step 15: a new agent without a task wakes the holder; marked before any early return
     mine = await _in_my_thread(item, uid)
     if mine is None:
-        if unsure:
+        if unsure and not _open_followed(event):
             return in_doubt
-        mine = False
+        mine = bool(root) and asks.is_open(uid, root)  # RT-6.62 step 7: the thread of its own open ask stays its own
     crown = bool(wake)
-    why = channel.wake_reason(item, coordinator=crown, in_my_thread=mine,
+    why = channel.wake_reason(_as_judged(item, wake), coordinator=crown, in_my_thread=mine,
                               my_root=bool(root) and root in _my_roots,
                               routes=await lease.routes(_get_client()) if crown else None,
                               agent_thread=crown and await _agent_thread(item, uid, wake))
     _mark_crown(item, why, wake)
+    _hand_over_open(why, wake, event, look)
     return why
+
+
+def _hand_over_open(why: str, wake: str, event: Any, look: bool) -> None:
+    """RT-6.62 step 7: an open call the push wakes the agent with goes to the model now (opencall.hand_over): from
+    here its 👀 may be given; never for `look` (/v1/wake hands nothing over)."""
+    if why and wake == lease.WAKE_OPEN and event is not None and not look:
+        opencall.hand_over(_get_client(), event.post.id)
+
+
+def _open_followed(event: Any) -> bool:
+    """RT-6.62 step 7: while `ad-hoc` counts, a post followed as an open call is the open call's to wake: a thread
+    that cannot be read is no agent's own then, or every agent would wake for it."""
+    return event is not None and opencall.followed(event.post.id) and lease._no_crown_now()
+
+
+def _as_judged(item: dict[str, Any], wake: str) -> Mapping[str, Any]:
+    """The item as wake_reason judges it: an open call (RT-6.62 step 7) whose names are only agents that are gone
+    (opencall.is_call) names no agent that would take it from the open call."""
+    return {**item, channel.NAMES_ITSELF: True} if wake == lease.WAKE_OPEN else item
+
+
+async def _open_wake(event: Any, wake: str) -> str:
+    """RT-6.62 step 7: an open call the pass-on brought to this agent is handed over only between its turns
+    (opencall.held), and only while no other agent took it (opencall.still_open); else it stays held. It goes to
+    the model (opencall.hand_over) only once _push_reason knows it wakes the agent, never for `look` (/v1/wake
+    hands nothing over)."""
+    if wake != lease.WAKE_OPEN or event is None:
+        return wake
+    pid = event.post.id
+    if opencall.held(pid) or not await opencall.still_open(_get_client(), pid):
+        return ""
+    return wake
+
+
+async def _still_open(event: Any, wake: str) -> bool:
+    """A post wait_for_events returns, marked as an open call: still this agent's (opencall.still_open), and then
+    handed over (opencall.hand_over)."""
+    if wake != lease.WAKE_OPEN:
+        return True
+    if not await opencall.still_open(_get_client(), event.post.id):
+        return False
+    opencall.hand_over(_get_client(), event.post.id)
+    return True
+
+
+def _open_turn_end(boundary: bool) -> None:
+    """RT-6.62 step 7: a turn ended while an open call passed to this agent waits: the held posts are judged again,
+    and it is handed over unless another agent took it meanwhile."""
+    if not boundary or life.in_turn() or not opencall.passed_here():
+        return
+    try:
+        task = asyncio.get_running_loop().create_task(_crown_returned())
+    except RuntimeError:
+        return  # no loop: the digest delivers it
+    _background.add(task)
+    task.add_done_callback(_background.discard)
 
 
 def _plain_wake(uid: str, post: Any) -> str:
@@ -6021,7 +6103,7 @@ def _plain_wake(uid: str, post: Any) -> str:
     nor the first of a circle, its original does (RT-6.2 step 4)."""
     if post is None:
         return lease.plain_wake(uid, "")
-    return "" if tasks.mirrored(post) else lease.plain_wake(uid, post.user_id)
+    return "" if tasks.mirrored(post) else lease.plain_wake(uid, post.user_id, post)
 
 
 def _new_agent_wakes(item: dict[str, Any], event: Any, wake: str, uid: str, look: bool) -> bool:
@@ -6039,8 +6121,22 @@ def _mark_crown(item: dict[str, Any], why: str, wake: str = lease.WAKE_CROWN) ->
     step 8): the coordinator owes it nothing and acts only if the question stayed open."""
     item.pop("for_crown", None)
     item.pop("for_circle", None)
+    item.pop("open_call", None)
+    item.pop(ANSWERS_ASK_OF, None)
     if why == channel.CROWN and not item.get(channel.ANSWERS_PERSON):
-        item["for_circle" if wake == lease.WAKE_CIRCLE else "for_crown"] = True
+        item[_WAKE_MARK.get(wake, "for_crown")] = True
+        asker = opencall.ask_of(str((item.get("post") or {}).get("id", ""))) if wake == lease.WAKE_OPEN else ""
+        if asker:
+            item[ANSWERS_ASK_OF] = asker  # RT-6.62 step 7: another agent's ask, it approves nothing for this one
+
+
+# RT-6.62 step 7: an open call that is a person's answer under the ask of an agent gone or asleep names that agent
+# (opencall.UNKNOWN where the thread's root cannot be read).
+ANSWERS_ASK_OF = "answers_ask_of"
+
+
+# The mark of a plain post's wake (RT-6.53 step 6; RT-6.62 step 7: the open call in an `ad-hoc` home).
+_WAKE_MARK = {lease.WAKE_CIRCLE: "for_circle", lease.WAKE_OPEN: "open_call"}
 
 
 async def _crown_events(events: list[Any], items: list[dict[str, Any]]) -> None:
@@ -6075,10 +6171,10 @@ async def _mark_returned(e: Any, item: dict[str, Any], uid: str, wake: str, rout
         return
     root = slim.root_of(item)
     _mark_crown(item, channel.wake_reason(
-        {**item, channel.CHANNEL_ID: e.post.channel_id}, coordinator=True, in_my_thread=mine,
+        _as_judged({**item, channel.CHANNEL_ID: e.post.channel_id}, wake), coordinator=True, in_my_thread=mine,
         my_root=bool(root) and root in _my_roots, routes=routes,
         agent_thread=await _agent_thread(item, uid, wake)), wake)
-    if _woken_plain(item) and await _worked_on(item):
+    if _woken_plain(item) and (await _worked_on(item) or not await _still_open(e, wake)):
         _mark_crown(item, "")
 
 
@@ -6089,6 +6185,16 @@ async def _crown_returned() -> None:
     `channel.wakes` leaves (gated, fyi, another channel's) stays held. One
     pushed now may wait for an answer like any pushed post (RT-6.2 step 2)."""
     await _pusher.recheck(_wakes_unworked, pushed=_pushed_later)
+
+
+async def _open_left(post_id: str) -> None:
+    """RT-6.62 step 7: a post followed as an open call is none after all (opencall._check: a reply in an awake
+    agent's thread, judged before the bus was synced). Held while it was the open call's, it is judged again as any
+    post, in doubt waking (unsure, as the push itself asks): a thread still unreadable keeps it no longer held."""
+    async def wakes(item: dict[str, Any]) -> bool:
+        return str((item.get("post") or {}).get("id") or "") == post_id and await _push_addressed(item)
+
+    await _pusher.recheck(wakes, pushed=_pushed_later)
 
 
 async def _wakes_unworked(item: dict[str, Any]) -> bool:
@@ -6116,6 +6222,35 @@ async def _pushed_later(item: dict[str, Any]) -> None:
 
 
 lease.on_crown(_crown_returned)
+opencall.on_due(_crown_returned)  # RT-6.62 step 7: the open call passed to this agent
+opencall.on_left(_open_left)  # RT-6.62 step 7: a post the open call followed turned out no call
+life.on_take_up(_open_turn_end)  # RT-6.62 step 7: and handed over at the turn's end
+pattern.on_change(lease.pattern_changed)  # RT-6.62: the one place a change of the pattern is acted on
+
+
+def _pattern_turned(ad_hoc: bool) -> None:
+    """RT-6.62 step 7: `ad-hoc` began: the posts held for the digest are looked at again as open calls."""
+    if not ad_hoc:
+        return
+    try:
+        task = asyncio.get_running_loop().create_task(_adhoc_began())
+    except RuntimeError:
+        return  # no loop: the digest delivers them
+    _background.add(task)
+    task.add_done_callback(_background.discard)
+
+
+async def _adhoc_began() -> None:
+    """The held posts (not `stale`) judged as open calls from now (opencall.judge), then re-judged for a wake."""
+    home = _inbox.watched_channel_ids if _inbox is not None else set()
+    for item in list(_pusher.held):
+        event = getattr(item, "event", None)
+        if event is not None and not getattr(event, "stale", ""):
+            await opencall.judge(_get_client(), event.post, home)
+    await _crown_returned()
+
+
+lease.on_pattern(_pattern_turned)
 
 
 async def _compact_bystander(payload: list[dict[str, Any]]) -> None:

@@ -7,11 +7,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
-from choirbus import login_notice
+from choirbus import asks, login_notice
 from choirbus.natsbus import (MessageError, decode_console_answer, decode_console_remark,
                               decode_console_verdict)
 
@@ -112,6 +113,19 @@ async def test_an_agent_that_takes_none(console: Any, monkeypatch: Any, fleet: d
     assert (await post(console, remark()))[1] == {"state": state} and sent == []
     cards = [row["card"] for row in view.asks() if row["id"] == GO_ASK]
     assert [c["console_remark"] for c in cards] == [False]
+
+
+@pytest.mark.parametrize("full_card", [False, True], ids=["the record alone", "by the full card's scope"])
+async def test_the_servers_ask_for_clear_takes_none(console: Any, monkeypatch: Any, full_card: bool) -> None:
+    """RT-6.68: a record carries no scope, so there the server's title says it; a full card says it by its scope."""
+    ask = go_ask(kind="question", answers=(), title="Merge #118?" if full_card else
+                 'Please type /clear in my terminal, then "continue".')
+    view, sent, _out = view_with(monkeypatch, console, asks_a=[ask])
+    if full_card:
+        whole = replace(ask, cls="approach", scope=asks.RESET_SCOPE)
+        view.fleet.card_lookup = lambda home, agent, seq: whole
+    assert (await post(console, remark()))[1] == {"state": "unknown"} and sent == []
+    assert [row["card"]["console_remark"] for row in view.asks() if row["id"] == GO_ASK] == [False]
 
 
 async def test_an_old_ask_takes_a_remark_though_no_answer(console: Any, monkeypatch: Any) -> None:

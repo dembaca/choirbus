@@ -283,9 +283,9 @@ reason for the rule and its tests name each of them:
   `CB_ENV_UNREAD` in the shell lib, one set, which since 0.125.0 also holds
   `CB_MM_TEAM_ID` and `CB_MM_BOT_TOKEN_FD`, read by nothing since the bot went in
   0.118.0, #828, and since 0.131.0 `CB_MM_CHANNEL_ID` and `CB_MM_PROJECT_CHANNEL_ID`,
-  #1130, and since 0.132.0 `CB_NATS_HOMES`, #1326), the refusal for `MM_RELEASE_SIGNERS`,
-  `MM_RELEASE_URL`, `MM_TEAM_ID`, `MM_BOT_TOKEN_FD`, `MM_CHANNEL_ID`, `MM_PROJECT_CHANNEL_ID`
-  and `MM_NATS_HOMES` reads `<OLD> is no longer read since 0.106.0, and nothing
+  #1130, since 0.132.0 `CB_NATS_HOMES`, #1326, and since 0.134.0 `CB_ASK_ROUTE`, #1867), the refusal for `MM_RELEASE_SIGNERS`,
+  `MM_RELEASE_URL`, `MM_TEAM_ID`, `MM_BOT_TOKEN_FD`, `MM_CHANNEL_ID`, `MM_PROJECT_CHANNEL_ID`,
+  `MM_NATS_HOMES` and `MM_ASK_ROUTE` reads `<OLD> is no longer read since 0.106.0, and nothing
   on a host replaces it: remove it` instead of naming the new name. `MM_BOT_TOKEN_FD` was an
   internal value read quietly until 0.124.0, so its line says since 0.125.0
   (`config.REMOVED_SINCE`, `cb_env_removed_since`).
@@ -425,7 +425,7 @@ each component's pull request renames its own reads.
 | `MM_ACK_WAIT_SEC` | `CB_ACK_WAIT_SEC` | no | `askroute.py`, `lease.py`, `life.py`, `receipt.py` | |
 | `MM_AGENT_KIND` | `CB_AGENT_KIND` | no | `attest.py`, `server.py`, `stats.py` | session or autonomous |
 | `MM_ASK_REMIND_SEC` | `CB_ASK_REMIND_SEC` | no | `remind.py` | |
-| `MM_ASK_ROUTE` | `CB_ASK_ROUTE` | no | `askroute.py`, `server.py` | |
+| `MM_ASK_ROUTE` | `CB_ASK_ROUTE` | no | `config.py` (`UNREAD`), `askroute.py` (its module text); `cli/choirbus-lib.sh` (`CB_ENV_UNREAD`) | Read by nothing since 0.134.0 (#1867, RT-6.25): there is no ask mode, the home's pattern decides; the old name set alone refuses with "remove it". Until 0.133.0 the host's default ask mode, `direct` or `coordinator` |
 | `MM_ASK_ROUTE_WAIT_MIN` | `CB_ASK_ROUTE_WAIT_MIN` | no | `askroute.py` | |
 | `MM_BOT_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `config.py`, `sandbox.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `cli/choirbus-sweep.sh`, `testrig/src/bus_testrig/bus.py` |  **Removed in 0.118.0 (ADR-032):** set with a value, the new name refuses the start (`config.REMOVED_IF_SET`), and the old one alone says to remove it; empty, it passes. |
 | `MATTERMOST_TOKEN` | `CB_MM_BOT_TOKEN` | yes | `config.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `cli/choirbus-sweep.sh` | **Removed in 0.118.0 (ADR-032):** set with a value, the new name refuses the start (`config.REMOVED_IF_SET`), and the old one alone says to remove it; empty, it passes. |
@@ -476,7 +476,7 @@ each component's pull request renames its own reads.
 | `MM_TRUSTED_HUMANS` | `CB_TRUSTED_HUMANS` | no | `attest.py`, `compose.py`, `login.py`, `natsbus.py`, `owners.py`, `permission.py`, `server.py`; `cli/choirbus-lib.sh`, `services/auth/internal/callout/service.go`, `services/auth/internal/directory/directory.go` | human names; the NATS side reads them too |
 | `MM_TYPING_SEC` | `CB_MM_TYPING_SEC` | yes | `server.py` | Mattermost's typing indicator |
 | `MM_WORKSPACE` | `CB_WORKSPACE` | no | `hookapi.py`, `session_file.py`; `cli/choirbus-lib.sh` | |
-| `CB_AGENT_MACHINE` | `CB_AGENT_MACHINE` | no | `machine.py`, `compose.py` | new with 0.134.0 (#1623): no old spelling; the machine's own name for the record that states where its agent runs, display only — else "Kubernetes" and the pod's namespace in Kubernetes, else "Cloud" in a Claude Code cloud session, else the short host name, nothing when it is an IP address or looks like a container id; at most 80 printable characters, none that shows as nothing, else nothing |
+| `CB_AGENT_MACHINE` | `CB_AGENT_MACHINE` | no | `machine.py`, `compose.py` | new with 0.134.0 (#1623): no old spelling; the machine's own name for the record that states where its agent runs, display only — else "Kubernetes" and the pod's namespace in Kubernetes, else "Cloud" in a Claude Code cloud session, else the short host name, nothing when it is an IP address or looks like a container id; at most 80 printable characters, none that shows as nothing, at most 3 combining marks on a letter, else nothing |
 | `CB_AGENT_PROJECT` | `CB_AGENT_PROJECT` | no | `natsbus.py` | #413 (ADR-018): the hello's project word of the readable name — another word than the workspace's directory name, or empty for none; host-stated, unverified (the agent may write its own session's settings where the sandbox allows), and readable by every reader of the records |
 | `MM_RELEASE_SIGNERS` | `CB_RELEASE_SIGNERS` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | also in the hooks table |
 | `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | also in the hooks table |

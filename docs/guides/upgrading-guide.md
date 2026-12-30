@@ -61,6 +61,23 @@ at their next credential, within 15 minutes, and so does removing a member who i
 operator's right hangs on the agent's trust, not on membership
 ([RISK-56](../arc42/11-risks-and-technical-debt.md#111-risk-register)).
 
+## Upgrading to 0.134.0: no ask mode, questions go to the 👑 first
+
+**Nothing to order for it.** The ask mode is gone from the host and the console (#1867): in a home with a 👑, an
+agent's question goes to it first, also where the mode was "Owner first", where nothing was set, and on a host with
+`CB_ASK_ROUTE=direct`. In a home without a coordinator (`ad-hoc`) it goes to the person at once. Approvals,
+`only_human` questions and the 👑's own asks still go to the person ([RT-6.25](../arc42/06-runtime-view.md#625-ask-routing-modes)).
+
+- **Remove `CB_ASK_ROUTE`** from the hosts' environment: nothing reads it any more. A host with only the old
+  `MM_ASK_ROUTE` set stops at start and asks for it to be removed.
+- **Where a person should be asked first**, switch the home to "No coordinator" in the console (owner only, under
+  "Edit" on the Manage page): there is no 👑 there, so every question goes to the person
+  ([RT-6.62](../arc42/06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)). Update every host
+  of the home to 0.134.0 first, or at worst two agents answer. The switch holds for 90 days, then the 👑 is back;
+  "Renew" extends it.
+- **Older hosts keep their mode:** the login service and the bridge still serve the signed mode record in 0.134.0, so a
+  host before 0.134.0 set to `direct` still asks its human first until it is updated.
+
 ## Upgrading to 0.133.0: the console and the bridge first
 
 **Order: the console and the bridge, then the login service, then the hosts**, as for 0.132.0. The console goes

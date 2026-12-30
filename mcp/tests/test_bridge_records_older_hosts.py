@@ -46,15 +46,18 @@ READERS = {
 }
 JWS = ("bridge-crown.jws", "bridge-debug.jws", "bridge-mandate.jws", "bridge-mode.jws")
 PROVEN = {
+    # #201 merged with fix/1623-runs-on (d51f7d574): both sides above, recomputed: the tags pass
     # #201 (0.134.0): the presence card gained `pr`, `pr_repo` and `untaken`, keys an older reader ignores: the tags pass again
+    # RT-6.62 step 10 (#807): the card gained `pattern`, a key an older reader ignores: the tags pass again
     # RT-6.67 (#1756): `decode_presence_card` joined the readers (the presence that states `person_dm`); the
     # tags pass with it, v0.131.0 and v0.132.0 too. RT-6.37 step 6 (#1644): the card gained `posts` and
     # `post_curve`, keys an older reader ignores: the tags pass again. RT-6.42 step 1, RT-6.13 step 7: PersonMessage
     # gained `edit_at` and `mm_at`, filled from the bridge's headers outside `decode_person`; the body is unchanged
     # and the tags pass again. RT-6.65 step 4: `decode_console_answer` joined them, likewise (both sides, recomputed)
+    # merged with chain/0134-ad-hoc (#807, #1867): both sides, recomputed
     ("natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card"
      "+decode_console_answer"):
-        "aab72b712edee7bf815899aa79d5c6a2c91dd89adc6c7281e61ebd108d441797",
+        "bfdef141a460da548830d68bc04621451f5672da67c3a97956a330b5ee759076",
     # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
     # which this walk reaches; no reader of a bridge record changed: the tags pass again
     "requests.py _decode_answer":
@@ -367,11 +370,36 @@ PROVEN = {
         # a console remark is tried again as a person's event (RT-6.65 step 4), no reader of a record: the tags pass again
         # RT-6.13 step 7: requests.py gained LATE_MARGIN_SEC, which this walk reaches: the tags pass again
         # the answers chain merged on dev d34b1528e: recomputed, the tags pass
+        # #807 (0.134.0, ADR-026 point 3): signedobj gained the kind `pattern` and pinning its proofs, which this walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        # #807 (0.134.0, ADR-026 point 3): the trust handler hands a pattern record to pattern.py, which this walk
+        # reaches through natsbus; no reader of a bridge record changed: the tags pass again
+        # #807 review: pattern.py's wait restarts at each connection's trust subscribe (`opened`), which this walk
+        # reaches through natsbus; no reader of a bridge record changed: the tags pass again
+        # #807 second review: the wait starts anew only after an interrupted reading, a pattern counts only on its
+        # signer's subject, a tie of one second keeps the held record; no reader of a bridge record changed: the
+        # tags pass again
+        # #807 third review: the wait is kept only after an opening that stood (`pattern.stood`), a refusal counts
+        # only once the connection stood, a tie of one second is a total order; no reader of a bridge record
+        # changed: the tags pass again
+        # the digest is drawn on chain/0134-ad-hoc, the tree that merges #807's ADR texts and its pattern
+        # record on dev f952bc6e6: the tags pass
+        # #807 (RT-6.62 steps 7, 8): the open call and its pass-on (opencall.py, `pattern.on_change`), which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again
+        # #807 review: the open call's bounded reads, its hand-over and the carrier's end (`pattern.carrier_moved`,
+        # the trust handler), which this walk reaches; no reader of a bridge record changed: the tags pass again
+        # the digest is drawn on chain/0134-ad-hoc, the tree that merges feat/807-display (the presence's
+        # `pattern`, RT-6.62 step 10) with the open call's review fixes: the tags pass
+        # #807 round 5: `pattern.offer` tells no change, the carrier's end does on the loop: the tags pass again
+        # #1867 (0.134.0): no ask mode on the host (askroute, config's `UNREAD`, the records' readers), as far
+        # as this walk reaches them; no reader of a bridge record changed: the tags pass again
+        # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed: the tags pass
         # #1623 (0.134.0): natsbus states the machine record (`decode_machine`'s bound is
         # machine.whole now, and the module gained MACHINE_RENEW_SEC), which this walk reaches;
         # no reader of a bridge record changed: the tags pass again; its review (MAX 80, the invisible
         # characters, the removal record) moved the digest once more: the tags pass
-        "624e1d64f1d1096f37a3fd304eb7bffbc1a8bc3ef2e143e7cdacc2b6b6099eb9",
+        # merged dev 1c2b88f27 (#807's chain) into #1623: both sides above, recomputed: the tags pass
+        "7853d8fcfde4ec25d2f1ec254ad9a625c4cecb68b5e76b00ae19f79dfa3cab20",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -383,7 +411,9 @@ PROVEN = {
         # #1326 (0.132.0, review): config's `UNREAD` gained CB_NATS_HOMES and compose's lobby is checked as
         # a channel name (`lobby_problem`), as far as this walk reaches them; no reader of a bridge record
         # changed: the tags pass again
-        "24b676f1b8c790f232314ad43399dfe6e69f521657e165bd654e77d1ad6b7e45",
+        # #1867 (0.134.0): config's `UNREAD` gained CB_ASK_ROUTE (no ask mode); `verify_mode` stays for the
+        # older hosts' rows, no reader of a bridge record changed: the tags pass again
+        "5d73472e2fb5a1a9754689f1b0cd30b92e1db358422aba264810478ce4d91bf8",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":

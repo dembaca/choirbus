@@ -9,7 +9,7 @@ import json
 import time
 from typing import Any
 
-from choirbus import askstate, asks, login_notice, server, stats
+from choirbus import askstate, asks, login_notice, server, stats, takenback
 from choirbus.natsbus import ASK_VALID_SEC, OpenAsk, decode_ask_record, encode_ask_record
 from test_console_records import UID, _bus_with_capture, _Nc
 
@@ -106,6 +106,30 @@ def test_the_bye_keeps_only_own_open_asks_under_24_hours(monkeypatch) -> None:
     _file(monkeypatch)
     assert {a.mm for a in server._open_asks()} >= {"n1:home:2", "n1:home:3", "n1:home:5", "n1:home:6", "n1:home:7"}
     assert [a.mm for a in server._bye_asks()] == ["n1:home:1"]
+
+
+def test_the_bye_leaves_out_a_lapsed_ask_also_an_answered_one(monkeypatch) -> None:
+    """No answer to a lapsed ask counts (RT-6.11), so no record keeps it for the console to take one."""
+    now = _file(monkeypatch)
+    asks.add(UID, "n1:home:9", "dembaca", "n1:home:9", title="answered, then lapsed", at=now - 40)
+    asks.answered(UID, "n1:home:9", now - 30)
+    asks.add(UID, "n1:home:10", "dembaca", "n1:home:10", title="lapsed", at=now - 20)
+    for pid in ("n1:home:9", "n1:home:10"):
+        assert asks.lapse(UID, pid, time.time())
+    assert [a.mm for a in server._bye_asks()] == ["n1:home:1"]
+
+
+def test_the_bye_keeps_an_ask_whose_answer_was_taken_back(monkeypatch) -> None:
+    """The ask waits for an answer again (RT-6.11 step 3)."""
+    _file(monkeypatch)
+    takenback.reopened(UID, "n1:home:2")
+    assert [a.mm for a in server._bye_asks()] == ["n1:home:1", "n1:home:2"]
+
+
+def test_the_bye_keeps_nothing_while_the_asks_file_cannot_be_read(monkeypatch) -> None:
+    _file(monkeypatch)
+    asks._path(UID).write_bytes(b"\xff")
+    assert server._bye_asks() == []
 
 
 def test_wire_nats_hands_the_bye_asks_to_the_port(monkeypatch) -> None:

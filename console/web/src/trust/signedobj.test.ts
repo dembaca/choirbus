@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import {
-  type Bytes, type ChatApprovals, type ForeignRequests, ALGS, FOREIGN_LEVELS, foreignRequestLevel, normalAnchor, APPROVAL_LEVELS, KINDS, LIFE, SCHEMAS, SignedObjectError, b64u, canonical, chatApprovalLevel, checkSignedTimes, checkWindow,
+  type Bytes, type ChatApprovals, type ForeignRequests, ALGS, FOREIGN_LEVELS, PARTNERS, PATTERNS, TERM_MAX, foreignRequestLevel, normalAnchor, APPROVAL_LEVELS, KINDS, LIFE, SCHEMAS, SignedObjectError, b64u, canonical, chatApprovalLevel, checkSignedTimes, checkWindow,
   digest, encode, fromHex, ownerKeyMac, parse, unb64u, verifyAssertion, verifyOwnerKeyMac,
 } from "./signedobj"
 
@@ -84,7 +84,7 @@ describe("the objects", () => {
     expect(new Set(Object.keys(LIFE))).toEqual(new Set(KINDS))
   })
   it("knows the three kinds of a person's own key and the follow record, and none that invited another person", () => {
-    expect([...KINDS].sort()).toEqual(["chat-approvals", "follow", "foreign-requests", "key-added", "key-removed", "owner-key"])
+    expect([...KINDS].sort()).toEqual(["chat-approvals", "follow", "foreign-requests", "key-added", "key-removed", "owner-key", "pattern"])
     const gone = VECTORS.bad_objects.filter((c) => String(c.why).endsWith("no kind since 0.123.0"))
     expect(gone).toHaveLength(5)
     for (const c of gone) expect(() => parse(text(c.raw))).toThrow(/kind/)
@@ -206,4 +206,17 @@ describe("one spelling of a person's anchor (ADR-045, #1495; tests/vectors/forei
   for (const c of MARKS.anchors) {
     it(c.why, () => expect(normalAnchor(c.given)).toBe(c.anchor))
   }
+})
+
+describe("the pattern record (ADR-026 point 3, #807)", () => {
+  it("names exactly coordinator and ad-hoc, the partner allowed or none, and the vectors hold each", () => {
+    expect([...PATTERNS]).toEqual(["coordinator", "ad-hoc"])
+    expect([...PARTNERS]).toEqual(["allowed", "none"])
+    const good = VECTORS.objects.filter((c) => c.kind === "pattern").map((c) => JSON.parse(String(c.bytes)))
+    expect(new Set(good.map((o) => o.pattern))).toEqual(new Set(PATTERNS))
+    expect(new Set(good.map((o) => o.partners))).toEqual(new Set(PARTNERS))
+    expect(Math.max(...good.map((o) => o.until - o.iat))).toBe(TERM_MAX)
+    expect(Object.keys(SCHEMAS.pattern).sort()).toEqual(
+      ["exp", "home", "iat", "nonce", "partners", "pattern", "signer", "signer_key", "until"])
+  })
 })

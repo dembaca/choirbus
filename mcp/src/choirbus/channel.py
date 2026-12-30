@@ -516,6 +516,7 @@ _FLAGS = (
     "stale",  # RT-6.65 step 8: written while the session was off, not trusted; stale_hint says to ask again
     "for_crown",  # RT-6.6 step 5: the crown holder's to answer or route
     "for_circle",  # RT-6.53 step 6: the first agent of the author's circle answers
+    "open_call",  # RT-6.62 step 7: an `ad-hoc` home's open call woke this agent: take it with ACK, or leave it
     "task_only",  # RT-6.67 step 10: a person's direct message: a task at most, never an approval
     "cut",  # RT-6.67 step 10: the bridge shortened that direct message's body at its bound
     "remark_by_trusted",  # RT-6.11 step 14: a console remark's writer is trusted; it approves nothing
@@ -546,6 +547,7 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
                 "asks_unread_hint",  # RT-6.11: the asks file could not judge the answer: it approves nothing
                 "expired_hint",  # RT-6.56 step 5a (#1656): a signed approval that ran out before it was read
                 "edited_hint",  # RT-6.42 step 1: an edited post's yes approves nothing: close the ask, ask anew
+                "answers_ask_of",  # RT-6.62 step 7: an open call answering a gone agent's ask: approves nothing
                 "signature_waived",  # RT-6.11 step 12: the answer needs no signature, by which level and setting; its words may say no
                 *joined.FIELDS):  # RT-6.6 step 15: a new agent's card (agent_joined)
         if item.get(key):

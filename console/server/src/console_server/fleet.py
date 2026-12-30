@@ -27,14 +27,14 @@ import hmac
 import logging
 import secrets
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Collection, Iterable, NamedTuple
 
 from choirbus import askhint, ids, natsbus, release, usage
 from choirbus.natsbus import (
     CHANNEL_RE, Attestation, agent_ok, decode_attestation,
     AskRecord, PresenceCard, card_block, card_text, decode_ask_record, decode_claim,
-    decode_presence,
+    crown_despite_adhoc, decode_presence, home_pattern,
     decode_presence_bot, decode_presence_card, decode_presence_name,
     owner_of_token, owner_token,
     parse_ack,
@@ -731,6 +731,7 @@ class Fleet:
             "model": stated.model or "",
             "task": stated.task or "",
             **_announced(stated, agent in crowns, self.home_of(agent)),
+            **self._pattern_marks(agent, crowns.get(agent)),
             "for": record.owner_name if record else self._owners.get(agent, ""),
             "autonomous": False,
             "trusts": [name for _anchor, name in record.trusted] if record else [],
@@ -765,6 +766,22 @@ class Fleet:
             "background": ({"subagents": stated.background[0], "jobs": stated.background[1]}
                            if stated.background else None),
         }
+
+    def _pattern_marks(self, agent: str, crown: str | None) -> dict[str, Any]:
+        """RT-6.62 step 10, for an agent on the bus: `pattern` "ad-hoc" as its presence states it for its
+        home, else null; `patternCounts`: a statement of its would count at all (`home_pattern`'s condition: the
+        home's owner is its owner), so its silence says `coordinator`; `crownDespiteAdHoc`: it holds that home's crown, an agent of its owner's, and states
+        none while another there does (an older host)."""
+        home = self.home_of(agent)
+        if self.state_of(agent) == "offline":
+            return {"pattern": None, "patternCounts": False, "crownDespiteAdHoc": False}
+        att = self._fresh_attestation(agent)
+        shown = home_pattern(self._cards.get(agent, PresenceCard()), att, home)
+        counts = bool(home_pattern(replace(PresenceCard(), pattern="ad-hoc"), att, home))
+        despite = crown == home and crown_despite_adhoc(
+            agent, [a for a in self._members.get(home, {}) if self.state_of(a) != "offline"],
+            lambda a: self._cards.get(a, PresenceCard()), self._fresh_attestation, home)
+        return {"pattern": shown or None, "patternCounts": counts, "crownDespiteAdHoc": despite}
 
     def card(self, agent: str, anchor: str | None = None) -> dict[str, Any] | None:
         for card in self.cards(anchor):
@@ -918,8 +935,8 @@ class Fleet:
         None without one (an older MCP server: unknown, never guessed) or once a newer record
         removed it, and `machineOwner`, the person id of the record's owner where an
         attestation proves it, else None. Display only. The last attestation counts, an
-        expired one too, so a group that failed stays: `own` asks for a fresh one, this does
-        not. An operator's view shows every record; a member's view (``presence_only``) shows
+        expired one too, so the card keeps the machine of a group that failed: `own` (the "Mine"
+        scope) asks for a fresh one, this does not. An operator's view shows every record; a member's view (``presence_only``) shows
         their own agents alone, strictly: the record's owner token and that attestation both
         name them, and any other agent's card gets neither key."""
         row = self._machines.get(agent)

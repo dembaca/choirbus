@@ -140,48 +140,43 @@ function frameIndex(nodes: Node[]): Map<string, string> {
   return out
 }
 
-const heightOf = (n: Node): number =>
-  n.measured?.height ?? NODE_SIZE[kindOf(n) as Exclude<FlowKind, "machine">].height
+const heightOf = (n: Node): number => NODE_SIZE[kindOf(n) as Exclude<FlowKind, "machine">].height
 
-/** The agents' column in blocks: a frame's agents together, any other agent
- * alone; blocks and their agents from top to bottom. A `fresh` node has no place
- * of its own yet: it follows its block's agents that have one. */
-function blocksOf(nodes: Node[], frameOf: Map<string, string>, fresh: ReadonlySet<string>): Node[][] {
+/** The agents' column in blocks, from top to bottom: a frame's agents together,
+ * any other agent alone. */
+function blocksOf(nodes: Node[], frameOf: Map<string, string>): Node[][] {
   const blocks = new Map<string, Node[]>()
   for (const n of nodes) {
     if (kindOf(n) !== "agent") continue
     const key = frameOf.get(n.id) ?? n.id
     blocks.set(key, [...(blocks.get(key) ?? []), n])
   }
-  const rank = (n: Node): [number, number] => [fresh.has(n.id) ? 1 : 0, n.position.y]
-  const byRank = (a: Node, b: Node): number => rank(a)[0] - rank(b)[0] || rank(a)[1] - rank(b)[1]
-  return [...blocks.values()].map((b) => [...b].sort(byRank))
-    .sort((a, b) => a[0].position.y - b[0].position.y)
+  const down = (a: Node, b: Node): number => a.position.y - b.position.y
+  return [...blocks.values()].map((b) => [...b].sort(down)).sort((a, b) => down(a[0], b[0]))
 }
 
 /** #1623: orders the agents' column by frame, so no frame encloses another's or
- * an unframed agent: each block stands below the one before it with the frames'
- * own room between them. An agent keeps its place where that leaves the room,
- * and only moves down. No frame: nothing moves. */
-function columnByFrame(nodes: Node[], fresh: ReadonlySet<string> = new Set()): Node[] {
+ * an unframed agent: the blocks are packed from the column's top edge, each below
+ * the one before it with the frames' own room between them. Nothing of an earlier
+ * picture stays in the heights. No frame: nothing moves. */
+function columnByFrame(nodes: Node[]): Node[] {
   const frameOf = frameIndex(nodes)
   if (frameOf.size === 0) return nodes
   const placed = new Map<string, number>()
-  let end = -Infinity
-  let below = 0
-  for (const block of blocksOf(nodes, frameOf, fresh)) {
+  let y = 0
+  let below: number | null = null  // the room under the block before; null: the top one
+  for (const block of blocksOf(nodes, frameOf)) {
     const framed = frameOf.has(block[0].id)
-    block.forEach((n, i) => {
-      const floor = end + NODE_GAP + (i === 0 ? below + (framed ? FRAME_PAD.top : 0) : 0)
-      const y = i > 0 && fresh.has(n.id) ? floor : Math.max(n.position.y, floor)
+    if (below !== null) y += below + (framed ? FRAME_PAD.top : 0)
+    for (const n of block) {
       placed.set(n.id, y)
-      end = y + heightOf(n)
-    })
+      y += heightOf(n) + NODE_GAP
+    }
     below = framed ? FRAME_PAD.bottom : 0
   }
   return nodes.map((n) => {
-    const y = placed.get(n.id)
-    return y === undefined || y === n.position.y ? n : { ...n, position: { x: n.position.x, y } }
+    const at = placed.get(n.id)
+    return at === undefined ? n : { ...n, position: { x: n.position.x, y: at } }
   })
 }
 
@@ -421,26 +416,29 @@ export function reconcile(
     return old ? { ...old, ...n, position: old.position } : n
   }
   if (sameIds(prev, next) && sameIds(prevEdges, nextEdges)) {
-    const same = next.map(keep)
-    return { nodes: frameUp(reframed(prev, next) ? columnByFrame(same) : same), edges: nextEdges, relayout: false }
+    if (!reframed(prev, next)) return { nodes: frameUp(next.map(keep)), edges: nextEdges, relayout: false }
   }
   const placed = layout(next, nextEdges)
+  // #1623: with frames on, before or now, the new layout is taken whole: kept
+  // places would leave a foreign agent inside a frame, or gaps that stay.
+  if (frameIndex(prev).size > 0 || frameIndex(next).size > 0) {
+    const anew = placed.map((n) => ({ ...keep(n), position: n.position, ...(n.style ? { style: n.style } : {}) }))
+    const order = new Map(next.map((n, i) => [n.id, i]))
+    anew.sort((a, b) => order.get(a.id)! - order.get(b.id)!)
+    return { nodes: anew, edges: nextEdges, relayout: true }
+  }
   // The nodes that stay are held where they were; a new node takes the free
-  // slot of its column nearest to dagre's place. A machine frame (#1623) holds
-  // no slot: it is wrapped anew around the places its agents end up in.
-  const held = placed.filter((n) => before.has(n.id))
-    .map((n) => kindOf(n) === "machine" ? n : keep(n))
-  const fresh = placed.filter((n) => !before.has(n.id) && kindOf(n) !== "machine")
-  const taken = held.filter((n) => kindOf(n) !== "machine").map(box)
+  // slot of its column nearest to dagre's place.
+  const held = placed.filter((n) => before.has(n.id)).map(keep)
+  const fresh = placed.filter((n) => !before.has(n.id))
+  const taken = held.map(box)
   for (const n of fresh) {
     const b = box(n)
     const y = freeY(b, taken)
     taken.push({ ...b, y })
     held.push({ ...n, position: { x: b.x, y } })
   }
-  held.push(...placed.filter((n) => !before.has(n.id) && kindOf(n) === "machine"))
   const order = new Map(next.map((n, i) => [n.id, i]))
   held.sort((a, b) => order.get(a.id)! - order.get(b.id)!)
-  const added = new Set(fresh.map((n) => n.id))
-  return { nodes: frameUp(columnByFrame(held, added)), edges: nextEdges, relayout: true }
+  return { nodes: held, edges: nextEdges, relayout: true }
 }

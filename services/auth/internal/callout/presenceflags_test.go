@@ -11,6 +11,17 @@ import (
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
 )
 
+// RT-6.62 step 10: a presence of an `ad-hoc` home states `pattern`; the login service
+// reads its own keys beside it.
+func TestPresenceFlagsPassOverThePattern(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	said, ok := presenceFlags(directMsg{Time: now.Format(time.RFC3339Nano),
+		Data: []byte(`{"v":1,"status":"online","follows":true,"pinned":true,"pattern":"ad-hoc"}`)}, now)
+	if !ok || !said.Follows || !said.Pinned {
+		t.Fatalf("%+v %v: a presence with the pattern must count", said, ok)
+	}
+}
+
 // RT-6.54 step 8: the two follow flags of a presence count only from a fresh, live presence,
 // and only as a literal true.
 func TestPresenceFlagsCountOnlyFromAFreshPresence(t *testing.T) {

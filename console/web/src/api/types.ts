@@ -117,8 +117,6 @@ export interface AgentsBy { by: string; by_anchor?: string; at: string }
 
 /** A home's agent settings as `GET /v1/homes` lists them; each field is absent when unset. */
 export interface HomeAgents {
-  ask_mode?: "direct" | "coordinator"
-  ask_mode_by?: AgentsBy
   mandate?: { home: string; until?: string; note?: string } & AgentsBy
   debug?: { categories: string[]; until: string } & AgentsBy
 }
@@ -267,7 +265,7 @@ export type HomeAct =
   | { act: "halt"; home: string; why?: string }
   | { act: "lift" | "retire" | "withdraw" | "accept" | "decline"; home: string }
   | { act: "handover"; home: string; to: string }
-  | { act: "agents"; home: string; ask_mode?: "direct" | "coordinator" | ""
+  | { act: "agents"; home: string
       mandate?: { home: string; until?: string; note?: string } | null
       debug?: { categories: string[]; for_sec?: number } | null }
   | { act: "members"; home: string; add_names?: string[]; remove_names?: string[]; remove?: string[] }
@@ -322,6 +320,12 @@ export interface AgentCard {
    * `unknown` (nothing states a reason). `null` while it runs; absent from an
    * older server. The graph's frames read it for grey and red. */
   left?: "signed_off" | "vanished" | "unknown" | null
+  /** RT-6.62 step 10: "ad-hoc" while the agent's host counts its home's pattern. */
+  pattern?: "ad-hoc" | null
+  /** A pattern its host states would count: the home's owner is its owner. Absent from an older console. */
+  patternCounts?: boolean
+  /** It wears the crown of an `ad-hoc` home of its owner and states no pattern (an older host). */
+  crownDespiteAdHoc?: boolean
   /** null: not on the wire (an older MCP server states no card's data in its
    * presence). Harness, model, task, branch and open asks are self-stated
    * (RT-6.37): shown as text, never trusted. */

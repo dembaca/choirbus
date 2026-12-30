@@ -16,7 +16,8 @@ the publish leaves the host quiet (natsbus). The order:
 
 A name over ``MAX`` characters or with a character that is not printable
 (``str.isprintable``: control and direction characters are not, letters of
-any alphabet are) or shows as nothing (``INVISIBLE_RE``) states nothing: "nothing" is an accepted outcome, and a
+any alphabet are), shows as nothing (``INVISIBLE_RE``) or stacks more than
+``MARKS_MAX`` combining marks on a letter states nothing: "nothing" is an accepted outcome, and a
 value that cannot be shown whole is never cut into another one.
 """
 
@@ -26,6 +27,7 @@ import ipaddress
 import os
 import re
 import socket
+import unicodedata
 from typing import Callable, Mapping
 
 MACHINE_ENV = "CB_AGENT_MACHINE"  # a setting per machine, no old spelling
@@ -33,6 +35,7 @@ K8S_MARKER_ENV = "KUBERNETES_SERVICE_HOST"  # every pod carries it, a node name 
 K8S_NAMESPACE_FILE = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
 K8S_NAMESPACE_ENV = "POD_NAMESPACE"  # where the file is not mounted
 CLOUD_ENV = "CLAUDE_CODE_REMOTE"  # a Claude Code cloud session names itself
+MARKS_MAX = 3  # the most combining marks one letter may carry: more stack over the lines around
 MAX = 80  # the most characters a machine name may state ("Kubernetes · " and a namespace of 63), else nothing
 
 # Characters str.isprintable counts but that show as nothing: the fillers, the
@@ -56,7 +59,9 @@ def name_of(environ: Mapping[str, str] | None = None, *,
     if given:
         return whole(given)
     if env.get(K8S_MARKER_ENV, "").strip():
-        return whole("Kubernetes · " + namespace) if (namespace := _namespace(env, read_namespace_file)) else whole("Kubernetes")
+        namespace = _namespace(env, read_namespace_file)
+        # a namespace that cannot be shown whole (a hand-set one) is left out, never the cluster
+        return (whole("Kubernetes · " + namespace) if namespace else None) or whole("Kubernetes")
     if env.get(CLOUD_ENV, "").strip().lower() == "true":
         return whole("Cloud")
     full = (hostname if hostname is not None else socket.gethostname()).strip()
@@ -76,7 +81,17 @@ def whole(name: str) -> str | None:
     name = name.strip()
     if not name or len(name) > MAX or not name.isprintable() or INVISIBLE_RE.search(name):
         return None
-    return name
+    return None if _stacked(name) else name
+
+
+def _stacked(name: str) -> bool:
+    """Whether more than MARKS_MAX combining marks stand in a row."""
+    run = 0
+    for ch in name:
+        run = run + 1 if unicodedata.category(ch).startswith("M") else 0
+        if run > MARKS_MAX:
+            return True
+    return False
 
 
 def _is_ip(host: str) -> bool:
