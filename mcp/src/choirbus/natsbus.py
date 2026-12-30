@@ -1122,6 +1122,16 @@ def decode_refusal(data: bytes) -> refusals.Refusal:
         raise MessageError(str(exc)) from None
 
 
+def _older_relay(data: bytes) -> bool:
+    """Whether the body is a DM a bridge up to 0.133.0 relayed (`v` 1 on the relay subject): no DM goes through the
+    bridge since 0.134.0 (#1746), so the log names it as such, not as malformed."""
+    try:
+        obj = json.loads(data.decode("utf-8")) if len(data) <= MAX_BODY else None
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(obj, dict) and type(obj.get("v")) is int and obj["v"] == 1
+
+
 def _report(data: bytes) -> dict[str, Any] | None:
     """The body as a `v` 2 object, None for anything else (`_obj` reads `v` 1 only)."""
     if len(data) > MAX_BODY:
@@ -6450,7 +6460,7 @@ class NatsBus:
         from `<bus>.relay.dm.<name>.<bridge bot id>` (`decode_refusal`, strict). It shares the DM
         consumer's sequence with the agent DMs and a person's DMs: a gap is the DMs' gap, a repeat after
         a restart from `since` is dropped, and it is handed like a DM so the cursor passes it; so is a
-        body that does not decode, a forwarded DM of an older bridge included."""
+        body that does not decode, and a forwarded DM of a bridge up to 0.133.0, logged as such."""
         at = int(ack.time * 1000)
         if len(tokens) != 5 or not BOT_RE.fullmatch(tokens[-1]):
             log.warning("nats bus: dropped a message on the relay subject with an unexpected subject")
@@ -6461,8 +6471,12 @@ class NatsBus:
         try:
             report = decode_refusal(data)
         except MessageError as exc:
-            log.warning("nats bus: dropped a malformed message on the relay subject (seq %d): %s",
-                        ack.stream_seq, exc)
+            if _older_relay(data):
+                log.info("nats bus: dropped an older bridge's relayed DM on the relay subject (seq %d): this "
+                         "host no longer takes a DM through the bridge (RT-6.47)", ack.stream_seq)
+            else:
+                log.warning("nats bus: dropped a malformed message on the relay subject (seq %d): %s",
+                            ack.stream_seq, exc)
             self._handed(DM_SINCE, ack.stream_seq, at)
             return
         if self.on_mirror_refused is not None:

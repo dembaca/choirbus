@@ -396,7 +396,9 @@ PROVEN = {
         # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed: the tags pass
         # #1746 (0.134.0): config's `UNREAD` gained CB_MM_TYPING_SEC, the request kinds lost `dm` and natsbus its
         # relayed DM (RT-6.47), as far as this walk reaches them; no reader of a bridge record changed: the tags pass again
-        "1db0bea4354ec28a82f61f1f9bd5c6f0cab8400661cd8e99a309995780f0f368",
+        # #1746: the relay subject's handler logs an older bridge's relayed DM as such (`_older_relay`), which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again
+        "b61ac642384a2fd2fb493b7b7265901b231f57b93c4beb33abd1ace8e3d6a68f",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

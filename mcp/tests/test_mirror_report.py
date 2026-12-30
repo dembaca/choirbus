@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -72,16 +73,19 @@ def test_a_malformed_report_is_dropped(bad: dict[str, Any]) -> None:
         natsbus.decode_refusal(_report(**bad))
 
 
-async def test_only_a_report_is_read_on_the_relay_subject() -> None:
+async def test_only_a_report_is_read_on_the_relay_subject(caplog: pytest.LogCaptureFixture) -> None:
     """RT-6.47 (#1746): an older bridge's forwarded DM (`v` 1), even one whose text spells out a
-    report, is dropped and passed; the report itself (`v` 2) is read."""
+    report, is dropped and passed, logged as an older bridge's relayed DM, not as malformed; the
+    report itself (`v` 2) is read."""
     bus, _ = _unit_bus()
     refused: list[refusals.Refusal] = []
     bus.on_mirror_refused = refused.append
     subject = f"bus.relay.dm.{bus.name}.{'c' * 26}"
     body = json.dumps({"v": 1, "mm": "p" * 26, "text": _report().decode()}).encode()
-    await bus._on_deliver("@dm", subject, _reply(bus, "@dm", 4, 1), body)
+    with caplog.at_level(logging.INFO, logger=natsbus.log.name):
+        await bus._on_deliver("@dm", subject, _reply(bus, "@dm", 4, 1), body)
     assert refused == [] and bus._last_seq["@dm"] == 4
+    assert "an older bridge's relayed DM" in caplog.text and "malformed" not in caplog.text
     await bus._on_deliver("@dm", subject, _reply(bus, "@dm", 5, 2), _report())
     assert [r.post_id for r in refused] == ["n1:home:9"]
     assert bus.since()["@dm"][0] == 5
