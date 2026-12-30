@@ -71,14 +71,15 @@ def person_session(user: str) -> Any:
     return session
 
 
-def _act(what: str, act: Callable[[], tuple[int, Any]], good: int, timeout: float = 30) -> None:
+def _act(what: str, act: Callable[[], tuple[int, Any]], good: int, timeout: float = 30) -> Any:
     """One act of a person's by the page's own request; again while the answer is 429: the login service takes few
-    acts of one person in a short time, and here a test follows a test at once."""
+    acts of one person in a short time, and here a test follows a test at once (#1883). Its answer's body."""
     end = time.monotonic() + timeout
     while (got := act())[0] == 429 and time.monotonic() < end:
         time.sleep(2)
     if got[0] != good:
         raise StepFailed(f"{what}: {got[0]} {scrub(str(got[1])[:300])}")
+    return got[1]
 
 
 def make_home(user: str, name: str, timeout: float = 60) -> str:
@@ -115,9 +116,10 @@ def drop_passkeys(user: str) -> None:
     """Takes every passkey off `user`'s list, so that the next one is a first key again: a virtual authenticator
     and its keys are gone with their page."""
     session = person_session(user)
-    status, body = console_fetch(session, "GET", "/v1/keys")
-    if status != 200 or not isinstance(body, dict):
-        raise StepFailed(f"GET /v1/keys answers {user} with {status}")
+    # the read costs as much as an act, and the page read the same list a moment ago
+    body = _act(f"{user} reads their passkeys", partial(console_fetch, session, "GET", "/v1/keys"), 200)
+    if not isinstance(body, dict):
+        raise StepFailed(f"GET /v1/keys answers {user} with no object")
     for key in body.get("keys", []):
         gone = {"act": "remove", "credential_id": key["credential_id"]}
         _act(f"{user} removes a passkey", partial(console_fetch, session, "POST", "/v1/keys/act", gone), 200)
