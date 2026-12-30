@@ -41,6 +41,7 @@ PROOFS: dict[str, frozenset[str]] = {
     "chat-approvals": frozenset({"assertion"}),  # ADR-025's amendment of 2026-12-23 (#1379)
     "foreign-requests": frozenset({"assertion"}),  # ADR-045 point 2 (#1495), as a chat-approvals
     "pattern": frozenset({"assertion"}),  # ADR-026 point 3 (#807), as a follow
+    "mandate": frozenset({"assertion"}),  # ADR-025's amendment of 2026-12-30 (#1383), as a follow
 }
 
 
