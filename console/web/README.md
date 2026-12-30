@@ -73,8 +73,8 @@ image.
     branch with the PR chip above the task), grouped by Home, Repo, Owner,
     Status, Version (oldest first, compared by number, "Version unknown" on top; with a
     verified pinned release an older group says "older than v<x.y.z>") or None, with a header per group (a small bar of its states, "n of m
-    reachable", "k working", "n for you", the group's tokens of today with the
-    number of agents they cover) that folds it; a scope switch Mine (the
+    reachable" only where the group has agents of its own, "k working", "n for you", the group's tokens of today with the
+    number of agents they cover, and nothing at its right where no agent of the group states any) that folds it; a scope switch Mine (the
     default: the agents you own), Trusting me (those plus the others' agents that
     name you as trusted) or Everyone (all you may see; each widens the one
     before). In Everyone the groups start folded except those that need you,
