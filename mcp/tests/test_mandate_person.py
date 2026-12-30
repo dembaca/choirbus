@@ -15,7 +15,7 @@ import unsigned_world as w
 from test_pinning import OWN_PHONE as _PHONE
 from test_pinning import _pin, _state, _times
 
-from choirbus import attest, mandate, natsbus, pinning, trust
+from choirbus import attest, everpinned, follow, mandate, natsbus, pinning, trust
 from choirbus.model import NotFound
 from choirbus.signedobj import SignedObjectError
 
@@ -244,6 +244,56 @@ async def test_a_record_that_comes_before_the_key_list_is_kept_and_judged_once_i
         assert (m is not None, why) == (True, "")
     finally:
         trust.pinned = real_pinned
+
+
+async def test_a_key_of_the_owner_that_was_pinned_once_leaves_no_mandate_at_all(
+        pinned: None) -> None:
+    """n1:67568, through the real `standing` (nothing replaced): the login service keeps a key
+    list for the owner and this host pins none of its keys — a key was pinned here once and is
+    no more: neither their signed record nor the bridge's counts, none holds."""
+    good = trust.load()
+    everpinned.bind(lambda now: (w.ALICE, "listed"))  # the login service keeps a key list
+    try:
+        trust.load = lambda: trust.State(False, (), good.rp, good.origin, MappingProxyType({}), "", False)
+        mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE, home=w.HOME)  # counts nothing
+        m, why = await mandate.current(_Home(), float(w.AT))
+        assert m is None and "was pinned here once and is no more" in why
+    finally:
+        everpinned.bind(lambda now: (w.ALICE, "never"))  # as the world began
+
+
+async def test_an_unsure_mandate_judges_no_task_and_keeps_no_verdict(pinned: None) -> None:
+    """n1:67568: what cannot be said now is no verdict — the judge raises the doubt, so a task
+    is judged again, never kept as none."""
+    good = trust.load()
+    unread = trust.State(False, (), good.rp, good.origin, MappingProxyType({}),
+                         "the owner's key list is not read yet: nothing counts", True)
+    trust.load = lambda: unread
+    real_pinned = trust.pinned
+    trust.pinned = lambda: True
+    try:
+        mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE, home=w.HOME)
+        with pytest.raises(follow._Unsure):
+            await mandate._judge(_Home(), [], float(w.AT))
+    finally:
+        trust.pinned = real_pinned
+
+
+async def test_a_bridge_record_that_cannot_be_read_is_no_verdict(
+        pinned: None, registrar: None) -> None:
+    """n1:67568: where the directory knows the coordinator home not, the bridge's own record is
+    the only word on its id; one that cannot be read is no verdict — the mandate is judged
+    again, not kept as none."""
+    class _Unread(_Home):
+        """The host's own home whose bridge record cannot be read at all."""
+
+        async def mandate_record(self, home: str) -> str | None:
+            self.reads += 1
+            raise RuntimeError("the console is down")
+
+    mandate.offer(w.signed(mandate_obj(coordinator="nowhere")), w.AT, sender=w.ALICE, home=w.HOME)
+    m, why = await mandate.current(_Unread(), float(w.AT))
+    assert m is None and "was not read" in why
 
 
 async def test_the_end_counts_at_the_next_use_not_at_the_next_refresh(pinned: None) -> None:
