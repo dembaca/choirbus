@@ -316,6 +316,9 @@ func (r *Reader) one(ctx context.Context, m *nats.Msg,
 		r.Log.Warn("bridge: unreadable message skipped", "subject", m.Subject, "error", err)
 		return r.save(ctx, seq, mirror.Post{})
 	}
+	if md, err := m.Metadata(); err == nil {
+		msg.At = md.Timestamp // the original's time for the id map (ADR-046)
+	}
 	return r.Mirror.Handle(ctx, channelID, parts[3], seq, msg)
 }
 

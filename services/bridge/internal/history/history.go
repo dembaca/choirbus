@@ -57,7 +57,27 @@
 // marks the last, so a caller reads until `last`):
 //
 //	{"v": 1, "channel": "<channel token>", "channel_id": "<Mattermost id>",
-//	 "thread": "<root id>", "nats_thread": "<the asked bus id>", "posts": [ ... ]}
+//	 "thread": "<root id>", "nats_thread": "<the asked bus id>", "posts": [ ... ],
+//	 "copies": {"<Mattermost post id>": {"of": "n1:<channel>:<seq>", "sender": "<NATS name>", "at": <ns>}},
+//	 "notes": {"<Mattermost post id>": "n1:<channel>:<seq>"}}
+//
+// copies and notes are the bridge's word on its own posts among the part's posts
+// (ADR-046, RT-6.42 step 11), beside posts and never inside a post: a host before
+// 0.134.0 passes an unknown key of the result by. copies names each post that is
+// the copy the mirror made, by the bridge's own id map (`p.<home>.<seq>`): a post
+// that carries `<prefix>nats_id` of this channel and is not deleted is looked up,
+// and only where the entry of that sequence names exactly this Mattermost post, and
+// is no reaction's, does it go in, with the entry's sender and the stream's
+// timestamp of the original in nanoseconds (mirror.Post.Sender, At; "" and no at
+// for an entry from before 0.134.0 and for a person's own post, which prove no
+// copy to a host). The prop only picks the entry; the proof is the map. notes names
+// each post of the bridge's own bot that carries the prop, is not that copy and has
+// no `<prefix>shown_as` (the mirror writes it on every copy, on no note): a note
+// line of the bridge about the post (an answer's, a fold's, a remark's). A
+// handler with the id map always answers copies, empty for none, so a host tells a
+// bridge that proves its copies from one that does not; one without the map answers
+// neither. The cost is one map read per post with the prop, bounded by the read's
+// limit; a map read that fails leaves that post out of both.
 //
 // and the last part adds {"next": <create_at ms>, "more": true} while posts
 // remain past what this answer carried (the limit, the byte or count bound, or
@@ -253,6 +273,9 @@ type Handler struct {
 	Copies Copies
 	// PropsPrefix is the props' prefix (CB_PROPS_PREFIX) of the copy's nats_id.
 	PropsPrefix string
+	// BridgeBot is the bridge bot's own Mattermost id, for the answer's notes
+	// (ADR-046); "": no post is named a note.
+	BridgeBot string
 
 	mu      sync.Mutex
 	isBots  map[string]bool // Mattermost user id -> is_bot, for accounts without a record
@@ -393,7 +416,103 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 		}
 	}
 
-	return h.parts(p, cid, shaped, limit, capped, readThrough, readBefore)
+	return h.parts(p, cid, shaped, h.proofs(ctx, p.Channel, shaped), limit, capped, readThrough, readBefore)
+}
+
+// answerCopy is the bridge's word that a post is the copy of a BUS stream post
+// (ADR-046): the post's bus id, its NATS sender and the stream's timestamp of the
+// original in nanoseconds, the last two as the id map holds them.
+type answerCopy struct {
+	Of     string `json:"of"`
+	Sender string `json:"sender"`
+	At     int64  `json:"at,omitempty"`
+}
+
+// proof is what the bridge says of one post of the answer: its copy entry, or the
+// bus id a note line is about; neither for any other post. size is what it adds
+// to a part's bytes.
+type proof struct {
+	copied *answerCopy
+	note   string
+	size   int
+}
+
+// proofs is the bridge's word on the posts of an answer (ADR-046, RT-6.42 step 11),
+// by Mattermost id; nil without the id map. One map read per post that carries the
+// nats_id prop of this channel.
+func (h *Handler) proofs(ctx context.Context, channel string, posts []answerPost) map[string]proof {
+	if h.Copies == nil {
+		return nil
+	}
+	out := map[string]proof{}
+	for _, post := range posts {
+		if pr, ok := h.proofOf(ctx, channel, post); ok {
+			out[post.ID] = pr
+		}
+	}
+	return out
+}
+
+// proofOf is one post's proof: the copy the id map names for the sequence of its
+// nats_id prop, when that entry names exactly this post and is no reaction's; else,
+// for a post of the bridge's own bot, a note about that sequence's post. A deleted
+// post, one without the prop of this channel and one whose entry cannot be read
+// have none.
+func (h *Handler) proofOf(ctx context.Context, channel string, post answerPost) (proof, bool) {
+	id, _ := post.Props[h.PropsPrefix+"nats_id"].(string)
+	m := busIDRE.FindStringSubmatch(id)
+	if m == nil || m[1] != channel || post.DeleteAt != 0 || ctx.Err() != nil {
+		return proof{}, false
+	}
+	seq, err := strconv.ParseUint(m[2], 10, 64)
+	if err != nil {
+		return proof{}, false
+	}
+	entry, ok, err := h.Copies.Post(ctx, channel, seq)
+	if err != nil {
+		h.log().Warn("history: the id map was not read for a post", "post", post.ID, "error", err)
+		return proof{}, false
+	}
+	if namesAPost(entry, ok) && entry.ID == post.ID {
+		c := &answerCopy{Of: id, Sender: entry.Sender, At: entry.At}
+		raw, _ := json.Marshal(c)
+		return proof{copied: c, size: len(raw) + len(post.ID) + 4}, true
+	}
+	if h.isNote(post) {
+		return proof{note: id, size: len(id) + len(post.ID) + 6}, true
+	}
+	return proof{}, false
+}
+
+// isNote says a post with the nats_id prop that is not the map's copy is a note
+// line of the bridge: its own bot's, and without the shown_as prop the mirror
+// writes on every copy, so an older copy under the bridge's bot whose sequence
+// the map now gives to another post (a reset stream) is never called a note.
+func (h *Handler) isNote(post answerPost) bool {
+	_, copied := post.Props[h.PropsPrefix+"shown_as"]
+	return h.BridgeBot != "" && post.UserID == h.BridgeBot && !copied
+}
+
+// said splits the proofs of one part's posts into the result's copies and notes:
+// copies is never nil where the handler holds the id map, notes nil for none.
+func said(proofs map[string]proof, chunk []answerPost) (map[string]answerCopy, map[string]string) {
+	if proofs == nil {
+		return nil, nil
+	}
+	copies, notes := map[string]answerCopy{}, map[string]string(nil)
+	for _, post := range chunk {
+		pr := proofs[post.ID]
+		if pr.copied != nil {
+			copies[post.ID] = *pr.copied
+		}
+		if pr.note != "" {
+			if notes == nil {
+				notes = map[string]string{}
+			}
+			notes[post.ID] = pr.note
+		}
+	}
+	return copies, notes
 }
 
 // ready checks what a read needs beside its payload: since or a thread, a
@@ -734,6 +853,11 @@ type result struct {
 	Next       int64        `json:"next,omitempty"`
 	Before     string       `json:"before,omitempty"` // a newest read's cursor (#457)
 	More       bool         `json:"more,omitempty"`
+	// Copies and Notes are the bridge's word on its own posts among Posts
+	// (ADR-046): Copies is answered, empty for none, whenever the handler holds the
+	// id map, and absent without it.
+	Copies map[string]answerCopy `json:"copies,omitzero"`
+	Notes  map[string]string     `json:"notes,omitempty"`
 }
 
 // carriesFileIDs says whether the channel's posts name their files' ids, by the
@@ -876,7 +1000,7 @@ func drop(p mm.Post) bool {
 
 // parts splits the shaped posts into the answer's parts, each within the count
 // and byte bounds, and marks the last with next and more while posts remain.
-func (h *Handler) parts(p payload, cid string, posts []answerPost, limit int, capped bool,
+func (h *Handler) parts(p payload, cid string, posts []answerPost, proofs map[string]proof, limit int, capped bool,
 	readThrough int64, readBefore string) ([]requests.Reply, error) {
 	var (
 		chunks [][]answerPost
@@ -902,7 +1026,7 @@ func (h *Handler) parts(p payload, cid string, posts []answerPost, limit int, ca
 			h.log().Warn("history: a post does not marshal", "post", post.ID, "error", err)
 			continue
 		}
-		size := len(raw) + 1 // the array's comma
+		size := len(raw) + 1 + proofs[post.ID].size // the array's comma, and the post's line in copies or notes
 		if len(cur) > 0 && (len(cur) >= MaxPosts || used+size > maxPartBytes) {
 			chunks = append(chunks, cur)
 			cur, used = nil, 0
@@ -935,6 +1059,7 @@ func (h *Handler) parts(p payload, cid string, posts []answerPost, limit int, ca
 	for i, chunk := range chunks {
 		r := result{V: 1, Channel: p.Channel, ChannelID: cid, Thread: p.Thread, NatsThread: p.NatsThread,
 			Posts: chunk}
+		r.Copies, r.Notes = said(proofs, chunk)
 		if i == len(chunks)-1 && more {
 			// A channel answer's cursor is a create_at; a thread read has no
 			// cursor (the request takes none beside the thread), only more.

@@ -124,6 +124,12 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 		// *store.KV in the interface
 		hist.Copies, hist.PropsPrefix = kv, cfg.Prefix
 		out.threadByBusID = true
+		// the bridge's own note lines in the answer (ADR-046): by the bridge bot's id
+		if me, err := client.Me(ctx); err == nil {
+			hist.BridgeBot = me
+		} else {
+			log.Warn("bridge: the bridge bot's id was not read; the history answer names no note lines", "error", err)
+		}
 	}
 	handlers["history"] = hist.Piece
 	fh := &files.Handler{Log: log, Team: cfg.MMTeam, Presence: snapshot,
