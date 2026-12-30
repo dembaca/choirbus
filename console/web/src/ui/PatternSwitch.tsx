@@ -56,6 +56,8 @@ const dayText = (sec: number): string => {
 export interface PatternBy { api: ConsoleApi; anchor: string; view: KeysView | null; cards?: AgentCard[]
   /** The homes whose newest pattern is by a passkey removed since (#1768). */
   lost?: LostHomes
+  /** The same of "Accept tasks from", on the switch's line. */
+  lostMandate?: LostHomes
   /** The login the records go under: where it is older than the 10 minutes, the fresh login's pop-up comes
    * before the passkey is asked for (#1383, #1812). */
   fresh?: Fresh

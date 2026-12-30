@@ -39,7 +39,7 @@ const textOf = (node: ReactNode): string => {
 }
 
 /** The setting on its page, with a passkey of the person's listed; `net.refuse` makes the send fail. */
-function page(agents?: HomeAgents, net: { refuse: boolean } = { refuse: false }, noRight?: boolean) {
+function page(agents?: HomeAgents, net: { refuse: boolean } = { refuse: false }, noRight?: boolean, lostMandate?: Map<string, number>) {
   const sent: TrustSend[] = []
   const acts: HomeAct[] = []
   const api = { trustSend: async (b: TrustSend) => { if (net.refuse) throw new Error("the login service refused"); sent.push(b) } } as unknown as ConsoleApi
@@ -48,7 +48,7 @@ function page(agents?: HomeAgents, net: { refuse: boolean } = { refuse: false },
   const setDraft = (patch: Partial<AgentsDraft>): void => { draft = { ...draft, ...patch } }
   const tree = () => all(render(() => CoordinationSettings({
     home, draft, setDraft, onAct: (b) => { acts.push(b) },
-    by: { api, anchor: "hu-dion", view: VIEW }, homes: { own: ["web"], member: [] }, noRight,
+    by: { api, anchor: "hu-dion", view: VIEW, lostMandate }, homes: { own: ["web"], member: [] }, noRight,
   })))
   return {
     sent, acts,
@@ -381,5 +381,57 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     ;(save?.props as { onClick: () => void }).onClick()
     expect(save?.props.disabled).toBe(false)
     expect(acts).toEqual([{ act: "agents", home: "alpha", mandate: { home: "web", until: "2027-01-15", note: "release" } }])
+  })
+})
+
+describe("RT-6.55 step 5 a mandate whose passkey was removed (#1768)", () => {
+  const NOW = Math.floor(Date.now() / 1000), at = NOW + 40 // above this browser's clock
+  const day = new Date((NOW + 9 * 86400) * 1000).toISOString().slice(0, 10), until = Date.parse(`${day}T00:00:00Z`) / 1000
+  const lost = new Map([["alpha", at]])
+  const SIGN = "Sign: the mandate of alpha"
+  const kept = (over: Partial<SavedMandate> = {}): void => { saveMandate("hu-dion", "alpha", { coordinator: "web", until, note: "release", iat: at, ...over }) }
+  const click = (p: ReturnType<typeof page>, word: string): void => { (p.button(word)?.props as { onClick: () => void }).onClick() }
+
+  it("says so instead of the signed one, and \"Sign\" fills the fields to sign it anew to the same end date", async () => {
+    kept()
+    expect(page().text()).toContain("signed: ")
+    const p = page(undefined, undefined, undefined, lost)
+    expect(p.text()).not.toContain("signed: ")
+    expect(p.text()).toContain("of web: passkey removed")
+    expect(p.button("Save with passkey")?.props.disabled).toBe(true) // nothing stands that could be ended
+    click(p, "Sign")
+    expect(p.text()).not.toContain("passkey removed")
+    click(p, "Save with passkey")
+    click(p, "Sign")
+    await vi.waitFor(() => { expect(p.acts).toEqual([{ act: "agents", home: "alpha", mandate: { home: "web", until: day, note: "release" } }]) })
+    expect(loadMandate("hu-dion", "alpha")).toEqual({ coordinator: "web", until, note: "release", iat: at + 1 })
+    expect(page(undefined, undefined, undefined, lost).text()).toContain("signed: ")
+  })
+
+  it("the next number is above the removed one's, also where this browser keeps no copy", async () => {
+    const p = page({ mandate: { ...STANDING, until: day } }, undefined, undefined, lost)
+    click(p, "Save with passkey")
+    click(p, "Sign")
+    await vi.waitFor(() => { expect(loadMandate("hu-dion", "alpha")?.iat).toBe(at + 1) })
+  })
+
+  it("a standing entry is \"not signed\" then, and its own fields sign it", () => {
+    kept()
+    const standing = { mandate: { ...STANDING, until: day } }
+    expect(page(standing).text()).not.toContain("not signed")
+    const p = page(standing, undefined, undefined, lost)
+    expect(p.text()).toContain("not signed")
+    expect(p.text()).not.toContain("passkey removed")
+  })
+
+  it("\"Sign\" stays off while the home may not be saved", () => {
+    kept()
+    const sign = all(page(undefined, undefined, true, lost).button("Sign"))[0]
+    expect(sign?.props).toMatchObject({ "aria-label": SIGN, disabled: true, title: NO_RIGHT_TIP })
+  })
+
+  it.each([["an end", { coordinator: "", note: "" }], ["one past its end date", { until: NOW - 1 }]])("says nothing of %s", (_what, over) => {
+    kept(over)
+    expect(page(undefined, undefined, undefined, lost).text()).not.toContain("passkey removed")
   })
 })

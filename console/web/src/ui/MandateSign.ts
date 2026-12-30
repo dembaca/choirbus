@@ -8,6 +8,7 @@ import { loadMandate, saveMandate, type SavedMandate } from "../trust/mandateSto
 import { MANDATE_NOTE_MAX, MANDATE_TERM } from "../trust/signedobj"
 import { followSignerOf } from "./TrustFollow"
 import type { Fresh } from "./freshLogin"
+import type { LostHomes } from "./ownRead"
 import { loadKey, sender } from "./TrustParts"
 
 /** The days a mandate runs with no date picked, as the hosts' mandate posts do (mandate.DEFAULT_DAYS). */
@@ -59,7 +60,10 @@ export function mandateUnsignedMark(saved: SavedMandate | null, standing: { home
 
 /** What a mandate is signed with: the console's API, the person's anchor, the login service's key list and
  * the login it goes under (`fresh`), for the fresh login before the passkey is asked for (#1383, #1812). */
-export interface MandateBy { api: ConsoleApi; anchor: string; view: KeysView | null; fresh?: Fresh }
+export interface MandateBy { api: ConsoleApi; anchor: string; view: KeysView | null; fresh?: Fresh
+  /** The homes whose newest mandate is by a passkey removed since (#1768). */
+  lostMandate?: LostHomes
+}
 
 /** Has the passkey sign the record, sends it to the home's trust subject and only then keeps what was sent
  * in this browser; a cancelled gesture or a refused send keeps nothing. The login service's entry is the
@@ -67,7 +71,7 @@ export interface MandateBy { api: ConsoleApi; anchor: string; view: KeysView | n
 export async function signMandate(by: MandateBy, home: string, c: MandateChoice, now: number): Promise<SavedMandate> {
   const signer = followSignerOf(by.view, loadKey(by.anchor)?.cred ?? null, location.hostname)
   if (by.anchor === "" || signer.key === null || signer.unsigned) throw new Error(signer.why ?? "This needs your passkey.")
-  const iat = Math.max(now, (loadMandate(by.anchor, home)?.iat ?? 0) + 1)
+  const iat = Math.max(now, (loadMandate(by.anchor, home)?.iat ?? 0) + 1, (by.lostMandate?.get(home) ?? 0) + 1)
   const until = mandateUntilSec(c, iat)
   const coordinator = c.coordinator.trim()
   const note = coordinator === "" ? "" : c.note.trim() // an end carries no note, whatever the field shows
@@ -81,9 +85,18 @@ export async function signMandate(by: MandateBy, home: string, c: MandateChoice,
   return saved
 }
 
-/** Reads the record this browser last signed for the home, for the mark and the next record's number. */
-export const mandateSaved = (by: MandateBy | undefined, home: string): SavedMandate | null =>
-  by !== undefined && by.anchor !== "" ? loadMandate(by.anchor, home) : null
+/** What this browser last signed for the home, null where the passkey that signed it was removed: that counts nowhere. */
+export function mandateKept(by: MandateBy | undefined, home: string): SavedMandate | null {
+  const saved = by !== undefined && by.anchor !== "" ? loadMandate(by.anchor, home) : null
+  return saved !== null && saved.iat <= (by?.lostMandate?.get(home) ?? 0) ? null : saved
+}
+
+/** The mandate that ended in the home with the passkey that signed it, before its end date: it can be signed anew. */
+export function mandateRemoved(by: MandateBy | undefined, home: string, now: number): SavedMandate | null {
+  if (by?.lostMandate?.has(home) !== true || mandateKept(by, home) !== null) return null
+  const saved = loadMandate(by.anchor, home)
+  return saved !== null && saved.coordinator !== "" && now < saved.until ? saved : null
+}
 
 /** The word of the status line once both steps went through. */
 export const mandateSentText = (end: boolean): string => end
