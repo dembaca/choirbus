@@ -370,8 +370,13 @@ async def _answered(client: ChatPort, uid: str, pid: str, coord: str) -> bool:
 
     if any(asks.is_answer(r.emoji_name) and by(r.user_id) for r in reactions):
         return True
-    return any(p.id != pid and p.create_at > ask.create_at and not p.delete_at and not a2a.system(p)
-               and by(p.user_id) for p in posts)
+    return any(_reply_by(p, ask, by) for p in posts)
+
+
+def _reply_by(p: Post, ask: Post, by: Callable[[str], bool]) -> bool:
+    """`_answered`'s reply: a post after the question in its thread, not deleted, no system reply, by whom `by`
+    counts."""
+    return p.id != ask.id and p.create_at > ask.create_at and not p.delete_at and not a2a.system(p) and by(p.user_id)
 
 
 async def tick(client: ChatPort, uid: str, now: float | None = None) -> float | None:
