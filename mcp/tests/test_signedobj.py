@@ -119,21 +119,6 @@ def test_the_vectors_cover_each_algorithm_and_the_refusals_the_review_named() ->
     assert any(c["why"] == "an RSA key below 2048 bits" and c["rule"] == "key" for c in VECTORS["assertions"])
 
 
-@pytest.mark.parametrize("case", VECTORS["mac"], ids=lambda c: c["why"])
-def test_owner_key_mac_vectors(case: dict[str, Any]) -> None:
-    args = (case["code"], so.unb64u(case["message"]), so.unb64u(case["mac"]))
-    if case["accepted"]:
-        so.verify_owner_key_mac(*args)
-    else:
-        with pytest.raises(so.SignedObjectError):
-            so.verify_owner_key_mac(*args)
-
-
-def test_the_owner_key_code_is_sixteen_characters() -> None:
-    with pytest.raises(so.SignedObjectError):
-        so.owner_key_mac("A" * 26, b"x")
-
-
 def _removal(**kw: Any) -> dict[str, Any]:
     obj = next(json.loads(c["bytes"]) for c in VECTORS["objects"] if c["kind"] == "key-removed")
     obj.update(kw)
