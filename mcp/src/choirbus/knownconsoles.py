@@ -6,10 +6,13 @@ the known addresses are what each console's own login service wrote into its key
 console this computer already knows can name any address. Every failure ends in no notice.
 
 Two things are read, both of this login store: the memories of the owner's keys (`ownerkeys`, their
-`origin`) and `console_logins`, the console addresses a login of this host has succeeded through.
-The latter is a small file of its own, which an older host never reads. A console in it is never
-warned for again, so a console whose passkeys name another address than the join URL (an alias)
-warns at most until the first login.
+`origin`) and `console_logins`, the consoles a person has approved a login of this host through (by
+link and code or by the dialog; a token from a stored refresh token does not count). The latter is a
+small file of its own, which an older host never reads. A console in it is never warned for again, so a console whose passkeys name another address than the join URL (an alias)
+warns at most until the first approval.
+
+Addresses are compared whole (`_key`) and shown only when short and plain (`address`); one that
+cannot be shown is named without its address, never dropped.
 """
 from __future__ import annotations
 
@@ -25,7 +28,8 @@ from . import keystore, ownerkeys
 SEEN = "console_logins"
 SEEN_MAX = 16
 MEMORIES_MAX = 32  # memory files read at most
-ADDRESS_MAX = 60  # three of them keep the notice under the 300 characters the login commands show
+ADDRESS_MAX = 60  # shown ones: three keep the notice under the 300 characters the login commands show
+KEY_MAX = 300  # compared and stored ones
 WAIT_SEC = 1.0  # what a login waits for the store at most
 ANOTHER = "another console"
 _HOST = re.compile(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?|::1")
@@ -56,13 +60,29 @@ def _allowed(scheme: str, host: str) -> bool:
     return (scheme == "https" or (scheme == "http" and host in _LOOPBACK)) and bool(_HOST.fullmatch(host))
 
 
-def _origin(value: str) -> str:
-    """A memory's origin as an address, "" when it is not one (a path, a query, anything odd)."""
-    out = address(value)
-    if not out:
+def _key(url: str) -> str:
+    """What two addresses are compared by: scheme, host and port, whole; "" for no web address."""
+    try:
+        parts = urlsplit(url)
+        host, port = parts.hostname or "", parts.port
+    except ValueError:
         return ""
-    parts = urlsplit(value)
-    return out if parts.path in ("", "/") and "?" not in value and "#" not in value else ""
+    if parts.scheme not in _PORTS or not host:
+        return ""
+    shown = f"[{host}]" if ":" in host else host
+    if port is not None and port != _PORTS[parts.scheme]:
+        shown += f":{port}"
+    out = f"{parts.scheme}://{shown}"
+    return out if len(out) <= KEY_MAX else ""
+
+
+def _origin(value: str) -> tuple[str, str]:
+    """A memory's origin as (key, shown address): no key when it is not an origin (a path, a query),
+    no address when it cannot be shown."""
+    key = _key(value)
+    if not key or urlsplit(value).path not in ("", "/") or "?" in value or "#" in value:
+        return "", ""
+    return key, address(value)
 
 
 def _plain_file(store: keystore.HostFile, name: str) -> bool:
@@ -80,7 +100,7 @@ def _store() -> keystore.HostFile:
 
 
 def _seen() -> list[str] | None:
-    """The addresses logins succeeded through, oldest first; None when the file cannot be read."""
+    """The consoles logins were approved through, oldest first; None when the file cannot be read."""
     store = _store()
     try:
         if not _plain_file(store, SEEN):
@@ -92,8 +112,8 @@ def _seen() -> list[str] | None:
 
 
 def remember(console: str) -> None:
-    """A login succeeded through `console`: no notice for it from now on."""
-    here, seen = address(console), _seen() or []
+    """A person approved a login through `console`: no notice for it from now on."""
+    here, seen = _key(console), _seen() or []
     if not here or seen[-1:] == [here]:
         return
     kept = [a for a in seen if a != here] + [here]
@@ -103,11 +123,11 @@ def remember(console: str) -> None:
         pass
 
 
-def _known() -> list[str]:
-    """Each origin a memory holds, newest record first, "" for one that is no address. A memory that
-    cannot be read is left out."""
+def _known() -> list[tuple[str, str]]:
+    """Each origin a memory holds as `_origin` gives it, newest record first. A memory that cannot be
+    read is left out."""
     store = _store()
-    found: list[tuple[int, str]] = []
+    found: list[tuple[int, tuple[str, str]]] = []
     for name in ownerkeys.memory_files()[:MEMORIES_MAX]:
         try:
             if not _plain_file(store, name):
@@ -116,29 +136,30 @@ def _known() -> list[str]:
         except (keystore.KeyStoreError, OSError, ValueError, RecursionError):
             continue
         found += [(e["newest_iat"], _origin(e["origin"])) for e in entries]
-    return [a for _, a in sorted(found, reverse=True)]
+    return [origin for _, origin in sorted(found, reverse=True)]
 
 
 def notice(console: str) -> str:
     """The notice for a login through `console`, "" for none: passkeys are remembered, none of them
-    from this address, and no login has succeeded through it. It says nothing of whose they are:
+    from this console, and no login through it has been approved. It says nothing of whose they are:
     before the login the owner is unconfirmed."""
-    here, seen = address(console), _seen()
+    here, seen = _key(console), _seen()
     if not here or seen is None or here in seen:
         return ""
     known = _known()
-    if not known or here in known:
+    if not known or here in (key for key, _ in known):
         return ""
-    other = next((f"console {a}" for a in known if a), ANOTHER)
-    return (f"Note: this computer already knows passkeys from {other}. This login is for console {here}. "
-            f"Approve only if you want to add {here}.")
+    other = next((f"console {shown}" for _, shown in known if shown), ANOTHER)
+    mine = address(console)
+    return (f"Note: this computer already knows passkeys from {other}. This login is for "
+            f"{f'console {mine}' if mine else 'a different console'}. Approve only if you want to add {mine or 'it'}.")
 
 
 def others(console: str, record_origin: str = "") -> list[str]:
     """For `bus_info`: the other consoles whose passkeys are remembered, neither this session's
     console nor the one its key list record names."""
-    mine = {address(console), address(record_origin)} - {""}
-    return list(dict.fromkeys(a or ANOTHER for a in _known() if a not in mine))
+    mine = {_key(console), _key(record_origin)} - {""}
+    return list(dict.fromkeys(shown or ANOTHER for key, shown in _known() if key not in mine))
 
 
 def console() -> str:
@@ -157,8 +178,8 @@ async def read() -> str:
         return ""
 
 
-async def succeeded() -> None:
-    """A token was accepted: remember the console it came through, bounded as `read`."""
+async def approved() -> None:
+    """A person's approval gave a token: remember the console it was for, bounded as `read`."""
     try:
         await asyncio.wait_for(asyncio.to_thread(lambda: remember(console())), WAIT_SEC)
     except Exception:  # noqa: BLE001 - a notice never delays or fails a login

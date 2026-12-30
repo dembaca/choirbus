@@ -9,11 +9,11 @@ from pathlib import Path
 
 import httpx
 import pytest
-from test_login import Script, mk
+from test_login import Note, Script, mk
 from test_ownerkeys import _entry, _rec, _see, _state_now, make_host
 from test_pinning import NOW, ORIGIN, OWN, OWNER
 
-from choirbus import codeflow, hookapi, jointool, knownconsoles, login, login_notice, ownerkeys, server
+from choirbus import codeflow, hookapi, keystore, jointool, knownconsoles, login, login_notice, ownerkeys, server
 
 HERE = "https://console-b.example.test"
 NOTE = (f"Note: this computer already knows passkeys from console {ORIGIN}. This login is for console {HERE}. "
@@ -64,9 +64,9 @@ def test_another_console_gets_the_notice_and_the_same_console_none(host: Path) -
     assert knownconsoles.notice(HERE) == ""
 
 
-def test_a_console_a_login_succeeded_through_is_never_warned_for(host: Path) -> None:
+def test_a_console_with_an_approved_login_is_never_warned_for(host: Path) -> None:
     """A console whose passkeys name another address than the join URL (CB_AUTH_CONSOLE_ORIGIN an
-    alias) warns at most until the first login."""
+    alias) warns at most until the first approval."""
     _remembered()
     knownconsoles.remember(HERE + "/join")
     assert knownconsoles.notice(HERE) == ""
@@ -123,7 +123,7 @@ async def test_a_store_that_does_not_answer_never_delays_a_login(host: Path, mon
     monkeypatch.setattr(knownconsoles, "remember", lambda console: time.sleep(0.5))
     started = time.monotonic()
     assert await knownconsoles.read() == ""
-    await knownconsoles.succeeded()
+    await knownconsoles.approved()
     assert time.monotonic() - started < 0.4
 
 
@@ -156,8 +156,42 @@ async def test_the_waiting_approval_shows_the_notice_and_the_next_one_none(host:
     assert isinstance(info, dict) and info["notice"] == NOTE and info["code"]
     for key in ("line", "prompt"):
         assert str(watch.seen[key]).endswith(NOTE)
-    assert knownconsoles._seen() == [HERE]  # logged in through it: not warned for again
+    assert knownconsoles._seen() == [HERE]  # approved through it: not warned for again
     assert await knownconsoles.read() == ""
+
+
+async def test_a_token_from_the_stored_refresh_token_remembers_no_console(
+        host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A second console of the same issuer and client gets its token without an approval: the next
+    approval there still says it."""
+    at = [ORIGIN]
+    monkeypatch.setattr(knownconsoles, "console", lambda: at[0])
+    _remembered()
+    store, script, note = keystore.Ephemeral(), Script(), Note()
+    await mk(store, transport=httpx.MockTransport(script), notifier=note).access_token()
+    at[0] = HERE
+    await mk(store, transport=httpx.MockTransport(script), notifier=note).access_token()
+    assert note.events.count("waiting") == 1 and script.refreshed and knownconsoles._seen() == [ORIGIN]
+    script.invalid_grant = True
+    await mk(store, transport=httpx.MockTransport(script), notifier=note).access_token()
+    assert note.events.count("waiting") == 2 and note.grants[-1].notice == NOTE
+    assert knownconsoles._seen() == [ORIGIN, HERE]
+
+
+LONG = "https://" + "a" * 50 + ".example.test"
+
+
+def test_an_address_too_long_to_show_is_named_without_it(host: Path) -> None:
+    _remembered(LONG)
+    text = knownconsoles.notice(HERE)
+    assert text.startswith("Note: this computer already knows passkeys from another console. ") and LONG not in text
+    assert knownconsoles.notice(LONG) == ""  # compared whole: the same console
+    _remembered()
+    other = LONG.replace("aaa", "bbb", 1)
+    assert knownconsoles.notice(other).endswith(
+        f"from console {ORIGIN}. This login is for a different console. Approve only if you want to add it.")
+    knownconsoles.remember(other)
+    assert knownconsoles.notice(other) == ""
 
 
 async def test_the_model_gets_the_notice_only_with_the_link_and_code(host: Path, monkeypatch: pytest.MonkeyPatch) -> None:

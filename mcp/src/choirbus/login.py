@@ -1392,6 +1392,7 @@ class Login:
             body = _json(resp)
             if resp.status_code == 200:
                 await self._accept(body, human, sent)
+                await knownconsoles.approved()
                 return "approved"
             code = body.get("error")
             if code == "slow_down":
@@ -1497,6 +1498,7 @@ class Login:
         assert self._handoff is not None
         (body, sent), self._handoff = self._handoff, None
         await self._accept(body, human, sent)
+        await knownconsoles.approved()
         await self._io(self._clear_cooldown, human)
         return self._tokens.access
 
@@ -1532,7 +1534,6 @@ class Login:
         self._tokens = _Tokens(access=access, expires_at=sent[0] + lifetime,
                                wall_until=sent[1] + lifetime)
         self._user = who
-        await knownconsoles.succeeded()
 
     @staticmethod
     def _tokens_of(body: dict[str, Any]) -> tuple[str, str]:
