@@ -1187,18 +1187,7 @@ class PersonReader(_Publisher):
                 raise
             except Exception as exc:  # noqa: BLE001
                 access = None
-                self.failing.failed()
-                refused = "authorization" in str(exc).lower()
-                if refused:
-                    # NATS says the same for a refusal (no operator, no
-                    # anchor, too many logins) and for a login service that
-                    # is down or slow: retried until _retry_until, then the
-                    # reading ends and its secrets go
-                    if time.time() >= self._retry_until():
-                        raise Ended(REFUSED) from None
-                    self.state = "waiting: the bus refused the connect; retrying"
-                else:
-                    self.state = "waiting: the bus is unreachable"
+                refused = self._connect_failed(exc)
                 log.warning("console: login %.10s… cannot connect (%s); retrying in %.0f s",
                             self.login, connect_reason(exc), backoff)
                 await asyncio.sleep(backoff)
@@ -1232,6 +1221,20 @@ class PersonReader(_Publisher):
             else:
                 self.state = "waiting: for the login's own record"
             await self._hold(closed, dialed, dial)
+
+    def _connect_failed(self, exc: Exception) -> bool:
+        """Note a failed connect in the state; whether NATS refused it."""
+        self.failing.failed()
+        if "authorization" not in str(exc).lower():
+            self.state = "waiting: the bus is unreachable"
+            return False
+        # NATS says the same for a refusal (no operator, no anchor, too many
+        # logins) and for a login service that is down or slow: retried until
+        # _retry_until, then the reading ends and its secrets go
+        if time.time() >= self._retry_until():
+            raise Ended(REFUSED) from None
+        self.state = "waiting: the bus refused the connect; retrying"
+        return True
 
     async def _for_a_page(self) -> None:
         """A first login the bus refused is tried again only while a page of the session is open: with the

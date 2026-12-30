@@ -108,8 +108,9 @@ def test_a_new_session_in_the_same_process_gets_what_the_ended_one_did_not_colle
     asyncio.run(g.connected())
     g.ended()                                                           # the inbox closes (session_end)
     g2 = _gate(c)
-    asyncio.run(g2.connected())
-    asyncio.run(g2.connected())                                         # a plain reconnect: nothing more
+    for _ in range(2):                                                  # the join, then a plain reconnect: nothing more
+        g2.begins()                                                     # as the inbox does before the first event
+        asyncio.run(g2.connected())
     assert len(g2.inbox.queued) == 1
 
 

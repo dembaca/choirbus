@@ -895,6 +895,13 @@ func (g *untilRight) Publish(subject string, data []byte) error {
 	return g.next.Publish(subject, data)
 }
 
+func (g *untilRight) PublishMsg(m *nats.Msg) error {
+	if !g.open.Load() && strings.HasPrefix(m.Subject, "bus.hu.") {
+		return errors.New("publish " + m.Subject + ": refused: permissions violation")
+	}
+	return g.next.PublishMsg(m)
+}
+
 type refuser struct{ signals atomic.Int64 }
 
 func (f *refuser) Publish(subject string, _ []byte) error {
@@ -904,6 +911,8 @@ func (f *refuser) Publish(subject string, _ []byte) error {
 	}
 	return errors.New("publish " + subject + ": refused: permissions violation")
 }
+
+func (f *refuser) PublishMsg(m *nats.Msg) error { return f.Publish(m.Subject, m.Data) }
 
 // Confirmed returns the server's refusal of a publish as an error.
 func TestConfirmedSeesARefusal(t *testing.T) {

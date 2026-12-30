@@ -1,0 +1,197 @@
+{
+ "about": "RT-6.13 step 7, RT-6.67 step 7: which texts are a verdict on a permission prompt, `yes <id>` or `no <id>` with Claude Code's five-letter id (a-z without l), as the host reads them (`permission.parse`, Python `re` with `\\s` and IGNORECASE on str) and the bridge must read them the same (`permission.EditedYes`, `yesRE`): a yes counts only from a post never edited, a no always, so the bridge carries no edited text the host would take as a yes. Read by mcp/tests/test_permission_yes_vector.py and services/bridge/internal/permission/yes_vector_test.go: a change of the form needs both sides. `space`: every code point Python's `\\s` matches; `letters`: the code points above ASCII that `[a-km-z]` with IGNORECASE matches; `verdict`: allow, deny or null for no verdict.",
+ "space": [
+  9,
+  10,
+  11,
+  12,
+  13,
+  28,
+  29,
+  30,
+  31,
+  32,
+  133,
+  160,
+  5760,
+  8192,
+  8193,
+  8194,
+  8195,
+  8196,
+  8197,
+  8198,
+  8199,
+  8200,
+  8201,
+  8202,
+  8232,
+  8233,
+  8239,
+  8287,
+  12288
+ ],
+ "letters": [
+  304,
+  305,
+  383,
+  8490
+ ],
+ "cases": [
+  {
+   "why": "the plain form",
+   "text": "yes abcde",
+   "verdict": "allow"
+  },
+  {
+   "why": "the short form",
+   "text": "y abcde",
+   "verdict": "allow"
+  },
+  {
+   "why": "any case",
+   "text": "YES ABCDE",
+   "verdict": "allow"
+  },
+  {
+   "why": "a capital from the phone",
+   "text": "Yes abcde",
+   "verdict": "allow"
+  },
+  {
+   "why": "spaces around and between",
+   "text": "  yes   abcde  ",
+   "verdict": "allow"
+  },
+  {
+   "why": "a tab and a newline",
+   "text": "yes\tabcde\n",
+   "verdict": "allow"
+  },
+  {
+   "why": "a no-break space",
+   "text": "yes\u00a0abcde",
+   "verdict": "allow"
+  },
+  {
+   "why": "a thin space",
+   "text": "yes\u2009abcde",
+   "verdict": "allow"
+  },
+  {
+   "why": "a narrow no-break space",
+   "text": "yes\u202fabcde",
+   "verdict": "allow"
+  },
+  {
+   "why": "an ideographic space after it",
+   "text": "yes abcde\u3000",
+   "verdict": "allow"
+  },
+  {
+   "why": "a vertical tab",
+   "text": "yes\u000babcde",
+   "verdict": "allow"
+  },
+  {
+   "why": "a form feed",
+   "text": "yes\fabcde",
+   "verdict": "allow"
+  },
+  {
+   "why": "a next-line",
+   "text": "yes\u0085abcde",
+   "verdict": "allow"
+  },
+  {
+   "why": "a file separator, which Python counts as a space",
+   "text": "yes\u001cabcde",
+   "verdict": "allow"
+  },
+  {
+   "why": "line and paragraph separators, an ogham space",
+   "text": "\u2028yes\u1680abcde\u2029",
+   "verdict": "allow"
+  },
+  {
+   "why": "a long s, which folds to s",
+   "text": "ye\u017f abcde",
+   "verdict": "allow"
+  },
+  {
+   "why": "a Kelvin sign, which folds to k",
+   "text": "yes abc\u212ae",
+   "verdict": "allow"
+  },
+  {
+   "why": "a capital I with a dot, which Python's [a-z] takes without case",
+   "text": "yes abc\u0130e",
+   "verdict": "allow"
+  },
+  {
+   "why": "a dotless i, the same",
+   "text": "yes abc\u0131e",
+   "verdict": "allow"
+  },
+  {
+   "why": "a no",
+   "text": "no abcde",
+   "verdict": "deny"
+  },
+  {
+   "why": "a no with a no-break space",
+   "text": "n\u00a0abcde",
+   "verdict": "deny"
+  },
+  {
+   "why": "an l is no letter of an id",
+   "text": "yes abcle",
+   "verdict": null
+  },
+  {
+   "why": "four letters",
+   "text": "yes abcd",
+   "verdict": null
+  },
+  {
+   "why": "six letters",
+   "text": "yes abcdef",
+   "verdict": null
+  },
+  {
+   "why": "no space between",
+   "text": "yesabcde",
+   "verdict": null
+  },
+  {
+   "why": "a zero-width space is no space",
+   "text": "yes\u200babcde",
+   "verdict": null
+  },
+  {
+   "why": "a Mongolian vowel separator is no space",
+   "text": "yes\u180eabcde",
+   "verdict": null
+  },
+  {
+   "why": "a byte order mark is no space",
+   "text": "yes\ufeffabcde",
+   "verdict": null
+  },
+  {
+   "why": "a comma",
+   "text": "yes, abcde",
+   "verdict": null
+  },
+  {
+   "why": "more words",
+   "text": "yes abcde please",
+   "verdict": null
+  },
+  {
+   "why": "another word",
+   "text": "ok abcde",
+   "verdict": null
+  }
+ ]
+}

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nats-io/nats.go"
 )
 
 // hookPoster runs before on DirectChannel, outside the handler's lock.
@@ -33,6 +35,13 @@ func (p *hookPub) Publish(subject string, data []byte) error {
 		p.on()
 	}
 	return p.fakePub.Publish(subject, data)
+}
+
+func (p *hookPub) PublishMsg(m *nats.Msg) error {
+	if p.on != nil && strings.Contains(m.Subject, "~"+rid+"~") {
+		p.on()
+	}
+	return p.fakePub.PublishMsg(m)
 }
 
 // nested is a call in the vectors' names whose description is depth arrays, one in the other.

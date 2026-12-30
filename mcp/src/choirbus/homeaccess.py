@@ -14,6 +14,7 @@ home is back. The event names them, and the agent decides.
 
 from __future__ import annotations
 
+import contextlib
 import logging
 from collections.abc import Callable
 
@@ -38,11 +39,12 @@ def drop_waiting(uid: str) -> list[str]:
     """Take every queued ask out of the queue (RT-6.11 step 2) and hold the open ones: no reminder
     (RT-6.19), no fallback of a question (RT-6.25 step 6). The dropped ones' titles."""
     dropped: list[str] = []
-    for entry in asks.queued(uid):
-        if (got := asks.claim(uid, str(entry.get("id", "")))) is not None:
-            dropped.append(" ".join(str(got.get("need", "")).split()) or "an ask without a text")
-    for pid, *_ in asks.questions_open(uid):
-        asks.question_settled(uid, pid)
+    with contextlib.suppress(asks.Unread):  # what cannot be taken out stays queued, and is not named as dropped
+        for entry in asks.queued(uid):
+            if (got := asks.claim(uid, str(entry.get("id", "")))) is not None:
+                dropped.append(" ".join(str(got.get("need", "")).split()) or "an ask without a text")
+        for pid, *_ in asks.questions_open(uid):
+            asks.question_settled(uid, pid)
     remind.hold(uid)
     return dropped
 

@@ -18,6 +18,7 @@ people, hand-written) are read from their text with the same rules.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from collections.abc import Mapping
@@ -86,6 +87,7 @@ CROWN_TAKEN = "crown_taken"
 # to and why. Told, never believed: no server acts on one (crownmove.py).
 CROWN_MOVED = "crown_moved"
 HOME_ACCESS = "home_access"  # the server's own event, never a post's: the own home, a guest or the lobby came or went (RT-6.10 step 8)
+ASK_LAPSED = "ask_lapsed"  # the server's own event, never a post's: an open ask of the agent's lapsed (RT-6.11, asklapse.py)
 SESSION_BACK = "session_back"  # the server's own event, never a post's: `/choirbus:join` signed the session on again (RT-6.59 step 4)
 # The server's line in a guest channel when the session's bus comes up (`joined as guest`) and
 # when it leaves (`left`), RT-6.22 step 9: fyi and quiet, it wakes nobody (arrival.py).
@@ -447,6 +449,16 @@ def kind_of(post: Mapping[str, Any]) -> str | None:
     if opening.ask:
         return ASK
     return word(message)
+
+
+def noted(p: Post) -> Post:
+    """An agent's copy with the kind, the intent and the mentions of its original: the bridge breaks a mention
+    with a character nobody sees, and writes the bus's note flat (`<props prefix>a2a_…`), which a Mattermost post is not read by, as anyone can
+    write props. Never its crown: a copy's is no server's word (`tasks._crown`, #1307)."""
+    flat = f"{user_prefix()}a2a_"
+    note = {"message": p.message, "props": {"a2a": {k: p.props.get(flat + k) for k in ("kind", "intent")}}}
+    return dataclasses.replace(p, message=visible(p.message), kind=kind_of(note) or p.kind,
+                               intent=intent_of(note) or p.intent)
 
 
 def _slug(name: str) -> str:

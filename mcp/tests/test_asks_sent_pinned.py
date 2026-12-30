@@ -119,8 +119,10 @@ def test_a_file_of_an_older_host_names_no_pin_and_reads_as_before(pin: list[trus
 TEST = "mcp/tests/test_asks_sent_pinned.py"
 TODAY = {"asks": asks}
 READERS = ("open_asks", "waiting", "titles", "is_open")
-# RT-6.65 step 1: `waiting` takes the asks from `open_to_people`; the file is the same, the tags pass again
-PROVEN = {"asks.py open_asks+waiting+titles+is_open": "38ed9e75841aa54265e1a3de510dbd098bd2d3f3719a8531db036f82fefd7f7c"}
+# RT-6.65 step 1: `waiting` takes the asks from `open_to_people`; the file is the same, the tags pass again; RT-6.11:
+# a lapsed ask waits for no one, its mark is a SEEN line, which every tag reads and keeps: they pass again
+# RT-6.11 (0.134.0): a change to the file reads it once and never writes what it could not read; no line of it changed
+PROVEN = {"asks.py open_asks+waiting+titles+is_open": "18d7d090f222e40c773b1abc1f316ec5bf87d91d6d3c56f11d12a1acd5477f7d"}
 
 
 def _digests() -> dict[str, str]:
@@ -145,4 +147,28 @@ def test_an_older_host_reads_a_file_with_the_mark_as_one_without(
         line + "\n" for line in text.splitlines() if not line.startswith("PINNED=")))
     assert got == (old.open_asks("bot1"), old.waiting("bot1"), old.titles("bot1"), True)
     assert got[0] == ["ask1"] and got[2] == {"ask1": "Merge?"}
+    check_proven(from_tag, _digests, PROVEN)
+
+
+@pytest.mark.parametrize("tag", ["today", "v0.112.0", "v0.117.0"])
+def test_an_older_host_keeps_the_mark_of_a_lapsed_ask_when_it_writes_the_file(
+        tag: str, pin: list[trust.State], monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.11: the mark is a SEEN line of the open ask, so it outlives the older host's own write, and its answer of
+    the meantime counts for nothing here."""
+    asks.add("bot1", "ask1", "alice", "ask1", title="Merge?")
+    assert asks.lapse("bot1", "ask1", time.time())
+    asks._lapsing.clear()
+    mods: dict[str, ModuleType] = dict(TODAY)
+    from_tag = False
+    if tag != "today":
+        mods, from_tag = older(tag, TODAY, PROVEN, _digests, monkeypatch, TEST)
+    old = mods["asks"]
+    old.answered("bot1", "ask1")
+    key = old.seen_key("ask1", "u", "eyes")
+    if from_tag:
+        old.mark_seen("bot1", key)
+    else:  # gone since 0.133.0, also where the tags are not fetched
+        old.handed("bot1", key, "ask1", "u", None)
+    assert "ask1:u:eyes" in asks._path("bot1").read_text()
+    assert asks.lapsed("bot1", "ask1") and asks.expired("bot1", "ask1") and asks._read_answered("bot1") == set()
     check_proven(from_tag, _digests, PROVEN)

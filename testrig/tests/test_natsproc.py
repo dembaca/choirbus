@@ -169,3 +169,68 @@ def test_other_arguments_and_a_missing_binary_are_refused(tmp_path) -> None:
         natsproc.popen([_fake(tmp_path), "-p", "4222"])
     with pytest.raises(FileNotFoundError):
         natsproc.popen([str(tmp_path / "none"), "-c", conf])
+
+
+#: a server that ends at its start as long as `.fails` holds a number above 0, else greets like nats-server
+FLAKY = """#!{python}
+import pathlib, re, socket, sys
+conf = pathlib.Path(sys.argv[2])
+left = conf.with_suffix(".fails")
+n = int(left.read_text())
+if n:
+    left.write_text(str(n - 1))
+    sys.exit("[FTL] address already in use")
+s = socket.socket()
+s.bind(("127.0.0.1", int(re.search(r"port: (\\d+)", conf.read_text()).group(1))))
+s.listen()
+while True:
+    s.accept()[0].sendall({greeting!r})
+"""
+
+
+def _flaky(tmp_path: Path, fails: int, greeting: bytes = b"INFO {}\r\n") -> str:
+    path = tmp_path / "flaky-nats-server"
+    path.write_text(FLAKY.format(python=sys.executable, greeting=greeting))
+    path.chmod(0o755)
+    (tmp_path / "nats.fails").write_text(str(fails))
+    return str(path)
+
+
+def _start(binary: str, tmp_path: Path, tried: list[int]) -> tuple[subprocess.Popen[bytes], list[int]]:
+    def config(port: int, second: int) -> str:
+        tried.append(port)
+        assert port != second
+        return f"port: {port}\nhost: 127.0.0.1\n"
+
+    return natsproc.start(binary, tmp_path / "nats.conf", config, ports=2)
+
+
+def test_a_server_that_ends_at_its_start_is_tried_on_new_ports(tmp_path) -> None:
+    tried: list[int] = []
+    proc, (port, _) = _start(_flaky(tmp_path, 2), tmp_path, tried)
+    try:
+        assert len(tried) == 3 and port == tried[-1] and _listens(port)
+    finally:
+        proc.kill()
+        proc.wait(10)
+
+
+def test_a_server_that_never_starts_fails_soon_with_its_last_line(tmp_path) -> None:
+    """#1846: a rig that asked a dead server on and on held the whole suite up."""
+    tried: list[int] = []
+    begun = time.monotonic()
+    with pytest.raises(natsproc.NotStarted, match="address already in use"):
+        _start(_flaky(tmp_path, 99), tmp_path, tried)
+    assert len(tried) == natsproc.TRIES and time.monotonic() - begun < natsproc.START_SEC / 2
+
+
+def test_a_server_that_does_not_greet_is_ended_at_the_bound(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(natsproc, "START_SEC", 1.0)
+    tried: list[int] = []
+    with pytest.raises(natsproc.NotStarted, match="in time"):
+        _start(_flaky(tmp_path, 0, b"HELLO\r\n"), tmp_path, tried)
+    assert len(tried) == 1 and not _listens(tried[0])
+
+
+def test_the_free_ports_differ() -> None:
+    assert all(len(set(natsproc.free_ports(2))) == 2 for _ in range(200))

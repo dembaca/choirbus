@@ -351,6 +351,19 @@ function HomeLed({ by, home, homes }: { by: GroupBy; home: string; homes: Readon
   return by === "home" ? <Led light={homes.get(home) ?? "none"} /> : null
 }
 
+/** The title of a group's tokens of today: what they sum, over how many agents. */
+function tokenTitleOf(g: Shown["group"], day: ReturnType<typeof tokensToday>, covered: number): string {
+  if (day === null) return "No agent you may see numbers of (own or trusted) states tokens today"
+  return g.tokensEq !== null
+    ? `${day.title}, of the agents you may see numbers of (own or trusted): ${covered} of the ${g.tokensSeen} agents you may see numbers of state the split`
+    : `${day.title}; summed over the agents you may see numbers of (own or trusted): ${covered} of the ${g.tokensSeen} state tokens`
+}
+
+/** An agent waits for the operator: an ask of it waits, or its card says so. */
+function waitsOn(card: AgentCard, waiting: ReadonlySet<string>): boolean {
+  return waiting.has(card.name) || (card.asksForOperator ?? 0) > 0
+}
+
 function GroupBlock({ item, by, stats, waiting, lit, homes, posts, selected, panelFolded, onFold, onOpenAgent }: {
   item: Shown
   by: GroupBy
@@ -367,11 +380,7 @@ function GroupBlock({ item, by, stats, waiting, lit, homes, posts, selected, pan
   const { group: g, cards, guests, folded } = item
   const day = tokensToday(g.tokensEq, g.tokens, g.tokensEqRaw)
   const covered = g.tokensEq !== null ? g.tokensEqAgents : g.tokensAgents
-  const tokenTitle = day === null
-    ? "No agent you may see numbers of (own or trusted) states tokens today"
-    : g.tokensEq !== null
-      ? `${day.title}, of the agents you may see numbers of (own or trusted): ${covered} of the ${g.tokensSeen} agents you may see numbers of state the split`
-      : `${day.title}; summed over the agents you may see numbers of (own or trusted): ${covered} of the ${g.tokensSeen} state tokens`
+  const tokenTitle = tokenTitleOf(g, day, covered)
   return (
     <div className="group">
       {by !== "none" ? (
@@ -400,12 +409,12 @@ function GroupBlock({ item, by, stats, waiting, lit, homes, posts, selected, pan
         <ul className="rows">
           {cards.map((card) => (
             <AgentRow key={card.name} card={card} by={by} stats={stats} light={agentLight(card, lit)}
-              waits={waiting.has(card.name) || (card.asksForOperator ?? 0) > 0}
+              waits={waitsOn(card, waiting)}
               panelFolded={panelFolded} selected={card.name === selected} onOpen={onOpenAgent} />
           ))}
           {guests.map((card) => (
             <AgentRow key={`guest:${card.name}`} card={card} by={by} stats={stats} guestOf={g.label} light={agentLight(card, lit)}
-              waits={waiting.has(card.name) || (card.asksForOperator ?? 0) > 0}
+              waits={waitsOn(card, waiting)}
               panelFolded={panelFolded} selected={card.name === selected} onOpen={onOpenAgent} />
           ))}
         </ul>
@@ -421,19 +430,28 @@ function RowMark({ card, guest }: { card: AgentCard; guest: boolean }) {
   return card.crown ? <span className="crown"><CrownIcon label="coordinator" /></span> : null
 }
 
+/** The statistics state the posts or the tool calls of the last 24 hours. */
+function statsStated(row: AgentStatsRow | null): row is AgentStatsRow {
+  return row !== null && (row.posts24h !== null || row.tools24h !== null)
+}
+
+/** The statistics' tool calls, and their posts where the presence states none. */
+function StatsLine({ posts, row }: { posts: Posts | null; row: AgentStatsRow }) {
+  return (
+    <span title={`${posts ? "" : "posts and "}tool calls of the last 24 hours`}>
+      {posts ? "" : `${row.posts24h ?? "n/a"} posts · `}{row.tools24h ?? "n/a"} tool calls</span>
+  )
+}
+
 /** The last column: the posts, and with the panel folded the tool calls and the human. The posts of the
  * statistics stand in where the presence states none (an older MCP server). */
 function TodayCell({ card, row, wide, owner }: { card: AgentCard; row: AgentStatsRow | null; wide: boolean; owner: boolean }) {
   // without the bus the presence's number is hidden (PostCount): then the statistics' one stands
   const posts = useContext(LiveContext) ? agentPosts(card) : null
-  const stated = row !== null && (row.posts24h !== null || row.tools24h !== null)
   return (
     <div className="agents__today small muted">
       <PostCount of={posts} />
-      {wide && stated && (
-        <span title={`${posts ? "" : "posts and "}tool calls of the last 24 hours`}>
-          {posts ? "" : `${row.posts24h ?? "n/a"} posts · `}{row.tools24h ?? "n/a"} tool calls</span>
-      )}
+      {wide && statsStated(row) && <StatsLine posts={posts} row={row} />}
       {wide && owner && card.for && <span title="the responsible human">{card.for}</span>}
     </div>
   )

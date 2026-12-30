@@ -55,17 +55,12 @@ class Rig:
 
     async def start(self) -> None:
         binary = os.environ.get("CB_NATS_SERVER") or shutil.which("nats-server")
-        self.proc = natsproc.popen([binary, "-c", str(self.conf)],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        log = self.conf.with_suffix(".log")
+        with log.open("wb") as out:
+            self.proc = natsproc.popen([binary, "-c", str(self.conf)], stdout=out, stderr=subprocess.STDOUT)
+        natsproc.await_up(self.proc, int(self.url.rpartition(":")[2]), log)
         self.admin = NatsClient()
-        for _ in range(100):
-            try:
-                await self.admin.connect(self.url, user="admin", password="pw", allow_reconnect=False)
-                break
-            except Exception:  # noqa: BLE001
-                await asyncio.sleep(0.1)
-        else:
-            pytest.fail("nats-server did not start")
+        await self.admin.connect(self.url, user="admin", password="pw", allow_reconnect=False)
 
         async def take(msg) -> None:
             self.got.append((msg.subject, msg.data))

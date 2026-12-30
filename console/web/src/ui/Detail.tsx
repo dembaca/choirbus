@@ -51,6 +51,11 @@ function Threads({ api, card, ask, itsAsks, onFail }: {
   )
 }
 
+/** The agent's asks nobody answered: the threads of an expired one stay too, until its agent ends it. */
+function unansweredOf(card: AgentCard | null, asks: Ask[]): Ask[] {
+  return card ? asks.filter((a) => a.by === card.name && a.end !== "answered") : []
+}
+
 /** The light before the title; no gap for an agent without one. */
 function TitleLed({ light }: { light?: Light }) {
   return light === undefined || light === "none" ? null : <Led light={light} />
@@ -83,8 +88,7 @@ export function Detail({ api, card, ask, asks, stats = null, light, onClose, onF
   // #199: the agent's name; its id on the bus in the title and the facts
   const named = card ? agentName(card) : ask ? askerName(ask, []) : null
   const title = named?.text ?? ""
-  // the threads of an expired ask stay too, until its agent ends it
-  const itsAsks = card ? asks.filter((a) => a.by === card.name && a.end !== "answered") : []
+  const itsAsks = unansweredOf(card, asks)
   // its other open asks, beside the one opened; tinted when one is yours
   const others = itsAsks.filter((a) => isOpen(a) && a.id !== ask?.id)
   const othersForYou = others.some((a) => a.forMe === true)
@@ -283,6 +287,12 @@ function Facts({ card }: { card: AgentCard }) {
   )
 }
 
+/** Whose an ask that has not expired is to answer: yours, or one you may answer. */
+function WhoseChip({ ask }: { ask: Ask }) {
+  if (ask.forMe) return <span className="chip chip--for-me">for you</span>
+  return ask.mayAnswer ? <span className="chip chip--may-answer">may answer</span> : null
+}
+
 /** One ask on the page: its title, kind, who asked whom. Read-only: it is
  * answered on the Asks page, where its link leads (#669), or in its thread in
  * the chat. */
@@ -303,8 +313,7 @@ function AskBlock({ ask, by, onShow }: {
         {ask.human && <> to {ask.human}</>} · asked {since(ask.at)} ago
       </span>
       <span className="detail__ask-marks">
-        {!expired && ask.forMe && <span className="chip chip--for-me">for you</span>}
-        {!expired && !ask.forMe && ask.mayAnswer && <span className="chip chip--may-answer">may answer</span>}
+        {!expired && <WhoseChip ask={ask} />}
         {ask.agentGone && <span className="chip chip--expired">agent gone</span>}
       </span>
       {!expired && <span className="detail__ask-note">

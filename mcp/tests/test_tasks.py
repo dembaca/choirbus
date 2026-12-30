@@ -992,9 +992,16 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # an `ANSWER` wakes it to check. A few phrases shortened for it, no budget raised. turnend.py: the listener's rule (code lines).
 # chain/0134-host (#1687, #1690, #1819, #1806, #666, #1787, #1644, #311): both sides above, and coordinator.md
 # point 3 of the hourly check cut to "never one waiting on a human or a review" (the budget); recomputed.
+# fix/plugin-own-server (RT-6.17, RT-6.48) in chain/0134-console: the OpenCode plugin's and the pi extension's refusal
+# sentences (another installation's server, another session's), and the neutral title "Choirbus: warning"; recomputed.
+# RT-6.42 step 1, RT-6.11: a pushed tag of an edited answer carries `edited`, `not_approver` and `edited_hint`
+# (EDITED_HINT); SKILL.md and the instructions stay as they were ("not_approver ... approves nothing"); on top of the
+# line above.
+# test/edited-catchup on chain/0134-dm: both sides above, recomputed.
 # #770: the instructions and SKILL.md say a console remark approves nothing (RT-6.11 step 14), other words
 # shortened for room; a pushed tag of a remark carries `remark_by_trusted`.
-_MODEL_TEXT_SHA256 = "fbd2e1abdc8811597be4ded1e36a4802e9f9373a49b3c5c2ae6203aef65c53ef"
+# merged with dev (#1838): both sides above, recomputed.
+_MODEL_TEXT_SHA256 = "bf216c806ffcfa93eee5b539a4a7af5981d0b000244ebf10e057d17fd2ff7d96"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
@@ -1044,7 +1051,8 @@ def _model_text(monkeypatch) -> bytes:
               {"debug": "d"}, {"kind": "reaction"}, {"via": "console"},
               {"not_approver": True, "unsigned": True, "unsigned_hint": server.UNSIGNED_HINT},
               {"expired": True, "via": "console", "expired_hint": server.EXPIRED_SIGNED_HINT},
-              {"withdrawn": True, "withdrawn_hint": server.WITHDRAWN_HINT}]
+              {"withdrawn": True, "withdrawn_hint": server.WITHDRAWN_HINT},
+              {"edited": True, "not_approver": True, "edited_hint": server.EDITED_HINT}]
     parts += [json.dumps(channel.notification(base | x), sort_keys=True) for x in extras]
     held = [base, base | {"intent": "fyi"}, base | {"gated": "untrusted"}, {"kind": "stall", "post": {"message": "s"}}]
     parts.append(re.sub(r"\d\d:\d\d", "<t>", json.dumps(channel.digest(held * 6, 0.0), sort_keys=True)))
