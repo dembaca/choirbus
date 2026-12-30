@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 from fakes import WORK
 from test_lost_posts import _people, _person
-from test_natsbus import Rig, _api, _consumer_specs, until
+from test_natsbus import Rig, _api, _consumer_specs, make_consumer, until
 from replay_rig import _raw
 from bridge_rig import Bridge
 
@@ -88,7 +88,7 @@ class AuthService:
                 after = since.get(key) or await self._delivered(stream, name) or await self._last()
                 cfg |= {"deliver_policy": "by_start_sequence", "opt_start_seq": after + 1}
             await self._delete(stream, name)
-            await _api(self.admin, f"$JS.API.CONSUMER.CREATE.{stream}.{name}", {"stream_name": stream, "config": cfg})
+            await make_consumer(self.admin, stream, cfg)
 
     @staticmethod
     def _since(bus: Any) -> dict[str, int]:

@@ -26,7 +26,7 @@ from typing import Any
 
 import pytest
 from test_console_answer import ASK_ID, World, _body
-from test_natsbus import HOUR_NS, Rig, _api, _login_service, hold_reconnect, until
+from test_natsbus import HOUR_NS, Rig, _login_service, hold_reconnect, make_consumer, until
 from replay_rig import MM2, History, _ids, _raw, _reaction, _setup
 from replay_rig import _events, _queued, _settle
 from test_renewal_drain import _renew, _slow_bob
@@ -69,8 +69,7 @@ def _people(agent: str, ch: str, start: Start = NEW) -> dict[str, Any]:
 
 async def _make_people(rig: Rig, agent: str, ch: str, start: Start = NEW) -> None:
     await rig.admin.request(f"$JS.API.CONSUMER.DELETE.BUS.{agent}_hu_{ch}", b"", timeout=5)
-    await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.BUS.{agent}_hu_{ch}",
-               {"stream_name": "BUS", "config": _people(agent, ch, start)})
+    await make_consumer(rig.admin, "BUS", _people(agent, ch, start))
 
 
 def _service(rig: Rig, ref: list[NatsBus], channels: list[str]) -> Callable[[int], Awaitable[None]]:

@@ -19,7 +19,7 @@ import nats.errors
 import pytest
 from test_leave_rejoin_live import _channel_record
 from test_lost_posts import _people, _person
-from test_natsbus import Rig, _api, _consumer_specs, _reply, _unit_bus, attested, hold_reconnect, rig, until  # noqa: F401 — the fixture
+from test_natsbus import Rig, _api, _consumer_specs, _reply, _unit_bus, attested, hold_reconnect, make_consumer, rig, until  # noqa: F401 — the fixture
 
 from choirbus import backlog, lease, natsbus, nats_port
 from choirbus.natsbus import DM_SINCE, HU_SINCE, UNHANDLED_KEY, Message, NatsBus, NatsSettings, encode
@@ -113,7 +113,7 @@ class Service:
         """The consumer made anew; how many events it has to push."""
         name = cfg["durable_name"]
         await self.rig.admin.request(f"$JS.API.CONSUMER.DELETE.{stream}.{name}", b"", timeout=5)
-        made = await _api(self.rig.admin, f"$JS.API.CONSUMER.CREATE.{stream}.{name}", {"stream_name": stream, "config": cfg})
+        made = await make_consumer(self.rig.admin, stream, cfg)
         return int(made["num_pending"] + made["delivered"]["consumer_seq"])
 
 

@@ -212,7 +212,7 @@ async def test_by_a_login_service_that_keeps_the_consumer_none_does(off: Off, mo
     assert len(await off.answers(10)) == 1
     await off.w.leave()
     port, auth, held = off.w.port, off.w.auth, asyncio.Event()
-    real, delete, api = nats_port.natsbus.NatsBus._knows_asks, auth._delete, test_leave_rejoin_live._api
+    real, delete, make = nats_port.natsbus.NatsBus._knows_asks, auth._delete, test_leave_rejoin_live.make_consumer
     made: list[str] = []
 
     async def knows(bus: Any) -> None:
@@ -223,13 +223,13 @@ async def test_by_a_login_service_that_keeps_the_consumer_none_does(off: Off, mo
         if name not in made:
             await delete(stream, name)
 
-    async def makes(admin: Any, subject: str, body: Any = None) -> Any:
-        name = subject.rpartition(".")[2]
-        if ".CONSUMER.CREATE." in subject and "_hu_" in name:
+    async def makes(admin: Any, stream: str, cfg: dict[str, Any]) -> Any:
+        name = cfg["durable_name"]
+        if "_hu_" in name:
             if name in made:
                 return None
             made.append(name)
-        return await api(admin, subject, body)
+        return await make(admin, stream, cfg)
 
     async def says_nothing(_held: Any, _before: str) -> None:
         return None
@@ -237,7 +237,7 @@ async def test_by_a_login_service_that_keeps_the_consumer_none_does(off: Off, mo
     monkeypatch.setattr(nats_port.natsbus.NatsBus, "_knows_asks", knows)
     monkeypatch.setattr(auth, "_delete", kept)
     monkeypatch.setattr(auth, "_cuts_answered", says_nothing)
-    monkeypatch.setattr(test_leave_rejoin_live, "_api", makes)
+    monkeypatch.setattr(test_leave_rejoin_live, "make_consumer", makes)
     await off.w.back()
     bus = port._bus
     assert bus is not None and bus.backlog is not None

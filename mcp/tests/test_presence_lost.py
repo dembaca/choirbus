@@ -28,7 +28,7 @@ from test_crown_after_sleep import _crowned, _item, home  # noqa: F401 — home:
 from test_crown_listening import LEASE, _holder, _log, _run, _unknown, clock  # noqa: F401 — clock: a fixture
 from test_crown_nats import NAME_A, NAME_ME, _two
 from test_lost_posts import _drop, _spy_hellos
-from test_natsbus import T0, FakeMsg, Rig, _api, _consumer_specs, _presence, _presence_reply, _unit_bus, until
+from test_natsbus import T0, FakeMsg, Rig, _consumer_specs, _presence, _presence_reply, _unit_bus, make_consumer, until
 
 from choirbus import channel, lease, natsbus, server
 from choirbus.natsbus import NatsBus, encode_claim, encode_presence
@@ -329,7 +329,7 @@ def _paused_presence(rig: Rig, ref: list[NatsBus]) -> Any:
         until_ = time.time() + PAUSE_SEC
         cfg["pause_until"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(until_)) + f".{int(until_ % 1 * 1e6):06d}Z"
         await rig.admin.request(f"$JS.API.CONSUMER.DELETE.PRESENCE.{name}", b"", timeout=5)
-        await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.PRESENCE.{name}", {"stream_name": "PRESENCE", "config": cfg})
+        await make_consumer(rig.admin, "PRESENCE", cfg)
     return at_login
 
 
