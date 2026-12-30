@@ -1230,12 +1230,15 @@ async def _replayed_foreign(client: ChatPort, events: Sequence[Any],
 
 
 async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
-                 crown: set[str] | None = None, *, home: bool = True) -> list[dict[str, Any]]:
+                 crown: set[str] | None = None, *, home: bool = True,
+                 bots: Mapping[str, str] | None = None) -> list[dict[str, Any]]:
     """The task rows; with trusted humans configured, a TASK root by anyone
     but them and the peer agents is no task (RT-6.16, ADR-001). In doubt
     (the check fails): no root counts (ADR-016). `crown`: who may close any task, when not the home's
     roster (another channel's crown holder, RT-6.14 step 9). In the home a
-    root the home's mandate covers is marked `mandated` (RT-6.26 step 5)."""
+    root the home's mandate covers is marked `mandated` (RT-6.26 step 5). `bots`: the bridge's bot
+    records, when the caller has them at hand for the rows it keeps (`_live_tasks`); None reads them,
+    as every other caller leaves it."""
     untrusted: set[str] = set()
     roots = [p for p in posts if not p.root_id]
     try:
@@ -1258,7 +1261,8 @@ async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
     untrusted -= set(follows)
     marks = await mandate.task_marks(client, posts, untrusted) if home else {}
     return tasks.build(posts, names, untrusted=untrusted, coordinators=coordinators,
-                       mandated=marks, followed=follows, bots=await lease.bot_agents(client, posts))
+                       mandated=marks, followed=follows,
+                       bots=await lease.bot_agents(client, posts) if bots is None else bots)
 
 
 async def _followed_roots(client: ChatPort, roots: list[Post], untrusted: set[str], home: bool) -> dict[str, str]:
@@ -1339,6 +1343,23 @@ async def _live_asks(client: Any, posts: list[Post], names: Mapping[str, str], t
     return live, {"gone_asks": gone} if gone else {}
 
 
+async def _live_tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
+                      roster: Sequence[Any], *,
+                      home: bool = True) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """The task rows that still stand, and `{"gone_tasks": n}` for those left out ({} for none,
+    RT-6.14 step 3): a task in `active` or `review` whose agent is off the roster once nobody has
+    written in its thread for three days (tasks.standing). An empty roster is unknown, not "nobody
+    live": every row stays listed, as with `gone_asks`. Counted, so a task gone this way is never
+    hidden without a word. Its crown is the roster's (tasks.coordinators), as `_tasks` reads it."""
+    bots = await lease.bot_agents(client, posts)
+    rows = await _tasks(client, posts, names, tasks.coordinators(roster), home=home, bots=bots)
+    if not roster:
+        return rows, {}
+    live = tasks.standing(rows, posts, bots, tasks.reachable(roster), int(time.time() * 1000))
+    gone = len(rows) - len(live)
+    return live, {"gone_tasks": gone} if gone else {}
+
+
 def _guest_id(ch: Mapping[str, str]) -> str:
     """A row of _own_channels as lease.channel_over_nats takes it: "" for the home, else its id."""
     return "" if ch["role"] == "home" else ch["id"]
@@ -1374,11 +1395,12 @@ async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
                 # as an approval would be - never by a post's time (#438).
                 foreign = (await owners.foreign(client, tasks.ask_closers(posts))
                            if await gate.active(client) else {})
-                row["tasks"] = await _tasks(client, posts, names, tasks.coordinators(agents),
-                                            home=ch["role"] == "home")
+                row["tasks"], gone_tasks = await _live_tasks(client, posts, names, agents,
+                                                           home=ch["role"] == "home")
                 row["asks"], gone = await _live_asks(client, posts, names, trusted, set(foreign), agents,
                                                      _guest_id(ch))
                 row.update(gone)
+                row.update(gone_tasks)
                 at = {p.id: p.create_at for p in posts}
                 queue += [(at.get(a["ask"], 0), ch["name"], a) for a in row["asks"]]
         except Exception as exc:  # noqa: BLE001 — that channel as an error row
@@ -4662,10 +4684,11 @@ async def coordinator(action: str = "who", scope: str = "home", to: str = "") ->
             # as an approval would be - never by a post's time (#438).
             foreign = (await owners.foreign(client, tasks.ask_closers(posts))
                        if await gate.active(client) else {})
-            live, gone = await _live_asks(client, posts, names, trusted, set(foreign), await lease.roster(client))
+            roster = await lease.roster(client)
+            live, gone = await _live_asks(client, posts, names, trusted, set(foreign), roster)
+            rows, gone_tasks = await _live_tasks(client, posts, names, roster)
             return _out("coordinator", {
-                "tasks": await _tasks(client, posts, names),
-                "asks": live + await _queued_rows(client), **gone})
+                "tasks": rows, "asks": live + await _queued_rows(client), **gone, **gone_tasks})
         return _out("coordinator", await _roster_out(client, posts, names))
     if action not in ("who", "take", "release"):
         return _refused("coordinator", 'action must be "who", "take", "release", "tasks" or "roster"')

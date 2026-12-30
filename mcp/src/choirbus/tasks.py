@@ -22,6 +22,9 @@ _NONE: Mapping[str, str] = MappingProxyType({})
 
 WINDOW_DAYS = 14
 DONE_KEEP_MS = 24 * 3600 * 1000
+# A task in hand stays listed while its thread is younger than this (RT-6.14 step 3): three days
+# without a post of anyone there.
+SILENT_MS = 3 * 24 * 3600 * 1000
 TITLE = 90
 LINE = 160
 # Other agents' status posts: a bystander needs their first line at most.
@@ -659,6 +662,44 @@ def actionable(open_asks: list[dict[str, Any]], by_id: Mapping[str, Post], reach
     """The open asks someone can still act on (not `gone`): what the stall check lists and
     coordinator("tasks") shows, alike (#520)."""
     return [a for a in open_asks if not gone(a, by_id, reachable, me, now_ms, over_nats)]
+
+
+# The states a task row is left out in (`standing`): work someone took. An `open` task nobody took
+# stays, and so does a `blocked` or `done` one (RT-6.14 step 3).
+_HIDDEN = frozenset({"active", "review"})
+
+
+def standing(rows: Sequence[dict[str, Any]], posts: Sequence[Post], bots: Mapping[str, str],
+             reachable: Collection[str], now_ms: int) -> list[dict[str, Any]]:
+    """The task rows that still stand (RT-6.14 step 3): a task in `active` or `review` is left out
+    once its agent is off the roster (`reachable`) and nobody has written in its thread for
+    SILENT_MS, the last post of anyone there and not the last status change (`_thread_ends`). An
+    `open` task nobody took stays, and a task a person wrote. So does every row when nobody is known
+    off the roster (an empty `reachable`: the roster was not read, as `actionable` leaves asks
+    listed). What `build` gives is what the stall check reads, so it sees the hidden rows, and
+    `taken_by` still names the agent that holds one, so nobody takes it twice."""
+    quiet = _thread_ends(posts, {r["task"] for r in rows}, bots)
+    out: list[dict[str, Any]] = []
+    for r in rows:
+        agent, wrote = r.get("agent", ""), quiet.get(r["task"])
+        # A row a person wrote carries no agent's name by its author (`is_agent_name`): it is theirs.
+        of_person = not is_agent_name(str(r.get("by", "")).lower())
+        silent = wrote is not None and now_ms - wrote >= SILENT_MS
+        if not of_person and r.get("status") in _HIDDEN and bool(agent) and silent and agent not in reachable:
+            continue
+        out.append(r)
+    return out
+
+
+def _thread_ends(posts: Sequence[Post], roots: Collection[str],
+                 bots: Mapping[str, str] = _NONE) -> dict[str, int]:
+    """Each task root's newest post: the time of the last post of anyone in its thread, a NATS reply
+    to a root the read holds as the bridge's copy counted in that copy's thread (`one_thread`)."""
+    quiet: dict[str, int] = {}
+    for p in one_thread(_live(posts), bots):
+        if p.thread in roots:
+            quiet[p.thread] = max(quiet.get(p.thread, 0), p.create_at)
+    return quiet
 
 
 def _cards(posts: Sequence[Post], names: Mapping[str, str]) -> dict[str, dict[str, Any]]:
