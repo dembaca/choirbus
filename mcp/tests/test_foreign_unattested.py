@@ -148,7 +148,9 @@ async def _set(level: str = "approved", people: tuple[str, ...] = ()) -> bytes:
 
 
 async def _settled() -> None:
-    await asyncio.sleep(0.3)
+    """0.3 s in 30 passes of the event loop: a machine that stalls stretches the wait with the work it waits for."""
+    for _ in range(30):
+        await asyncio.sleep(0.01)
 
 
 async def _there(done: Callable[[], Any], what: str, last: Callable[[], Any] | None = None) -> None:
