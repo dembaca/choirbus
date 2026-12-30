@@ -2004,15 +2004,18 @@ that front end: it is the operators' view of the bus itself.
      a new right for every agent; instead the gap between two early presences grows with the agents on the bus
      ([RT-6.37](06-runtime-view.md#637-a-nats-senders-owner-and-presence) step 1).
      Since #1623 the graph can frame the agents by the machine each runs on: a "Runs on" switch
-     in its head, off at start and not there at all when no shown card states a machine. A frame is
+     in its head, off at start and not there at all when no shown agent states a machine. A frame is
      labelled with the machine's name, one neutral screen glyph and a soft border wrapped around
-     its agents, grouped by owner so two owners' "Kubernetes" never merge; a frame whose agents
+     its agents and no other (the agents' column is ordered by frame), grouped by the owner's
+     anchor, never the display name, so two owners' "Kubernetes" never merge, and an agent whose
+     person no attestation proves shares no frame; a frame takes no pointer; a frame whose agents
      are all gone stays and is marked red when one vanished without signing off, grey when all
      signed off or nothing states a reason — the card's `left` says which, `signed_off`, `vanished`
      or `unknown`, nothing while the agent runs. The detail says "Runs on" too: the machine the
-     agent's own record states (`<presence>.machine.<owner>.<agent>`, display only), n/a when an
-     older MCP server sent none. An operator sees every record; a member sees the machines of their
-     own agents alone.
+     agent's own record states (`<presence>.machine.<owner>.<agent>`, display only), n/a when it
+     states none. An operator sees every record; a member sees the machines of their own agents
+     alone, and on another's agent the line is left out. The owner's right to see it holds past the
+     attestation's expiry, so a group that failed stays.
    - Not back from the old Graph view: asks as nodes, edges to trusted humans and between agents (coordination,
      tasks, mandates) and transitive edges.
 

@@ -24,7 +24,7 @@ const cards = (): CardWire[] => [
 
   {
     name: "agent-mac-ai-agent-164534", home: "~web-app", guests: ["~payments-dev"], state: "waiting",
-    crown: true, harness: "claude-code", model: "Opus 5.5", machine: "dion-mbp",
+    crown: true, harness: "claude-code", model: "Opus 5.5", machine: "dion-mbp", machineOwner: "person:dion",
     task: "coordinate the merge window, the bridge and the console plan",
     role: "coordinator", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "gh", "pytest", "subagents"], project: "dion/shop-api",
@@ -34,7 +34,7 @@ const cards = (): CardWire[] => [
   },
   {
     name: "agent-mac-ai-agent-bb8f09", home: "~web-app", guests: ["~core-infra"], state: "working",
-    crown: false, harness: "opencode", model: "GLM 5.3", machine: "dion-mbp",
+    crown: false, harness: "opencode", model: "GLM 5.3", machine: "dion-mbp", machineOwner: "person:dion",
     task: "the console's browser app against a mock of the API",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "gh", "pytest", "subagents", "web research"],
@@ -47,7 +47,7 @@ const cards = (): CardWire[] => [
   {
     // two agents with the readable name of their attest record (#522); the others have none
     name: "agent-mac-ai-agent-d2f798", alias: "dion-shop-api-d2f7", home: "~web-app", guests: [], state: "listening",
-    crown: false, harness: "opencode", model: "DeepSeek V4.1 Flash", machine: "dion-mbp",
+    crown: false, harness: "opencode", model: "DeepSeek V4.1 Flash", machine: "dion-mbp", machineOwner: "person:dion",
     task: "the interim bridge: mirror NATS posts into Mattermost (ADR-014 point 14)",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "go", "python", "nats"], project: "dion/shop-api",
@@ -57,7 +57,7 @@ const cards = (): CardWire[] => [
   },
   {
     name: "agent-mac-ai-agent-6d2afc", alias: "dion-web-app-6d2a", home: "~web-app", guests: [], state: "waiting",
-    crown: false, harness: "opencode", model: "GLM 5.3", machine: "build-server",
+    crown: false, harness: "opencode", model: "GLM 5.3", machine: "build-server", machineOwner: "person:dion",
     task: "an end-to-end run of a NATS home against a local nats-server",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "pytest", "nats", "shell"], project: "dion/shop-api",
@@ -67,7 +67,7 @@ const cards = (): CardWire[] => [
   },
   {
     name: "agent-mac-ai-agent-b7ccf7", home: "~web-app", guests: ["~core-infra"], state: "waiting",
-    crown: false, harness: "claude-code", model: "Opus 5.5", machine: "build-server",
+    crown: false, harness: "claude-code", model: "Opus 5.5", machine: "build-server", machineOwner: "person:dion",
     task: "arc42 docs: accuracy fixes in three PRs, with Fable subagents",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "docs", "subagents"], project: "dion/shop-api",
@@ -77,7 +77,7 @@ const cards = (): CardWire[] => [
   },
   {
     name: "agent-mac-ai-agent-831e38", home: "~web-app", guests: [], state: "online",
-    machine: "Kubernetes · agents",
+    machine: "Kubernetes · agents", machineOwner: "person:dion",
     crown: false, harness: "opencode", model: "Cloud Reason",
     task: "no task yet, waiting for one",
     // another owner's agent (#201): no last post on its card, no per-agent numbers
@@ -89,7 +89,7 @@ const cards = (): CardWire[] => [
   },
   {
     name: "agent-mac-ai-agent-716d72", home: "~web-app", guests: [], state: "offline",
-    crown: false, harness: "claude-code", model: "Opus 5.5", machine: "dion-mbp", left: "vanished",
+    crown: false, harness: "claude-code", model: "Opus 5.5", machine: "dion-mbp", machineOwner: "person:dion", left: "vanished",
     task: "gone: lease ran out mid-afternoon",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "gh", "docs"], project: "dion/shop-api",
@@ -99,7 +99,7 @@ const cards = (): CardWire[] => [
   },
   {
     name: "agent-mac-payments-dev-3b92c9", home: "~payments-dev", guests: ["~core-infra"], state: "offline",
-    crown: true, harness: "claude-code", model: "Opus 5.5", machine: "Kubernetes · agents", left: "signed_off",
+    crown: true, harness: "claude-code", model: "Opus 5.5", machine: "Kubernetes · agents", machineOwner: "person:dion", left: "signed_off",
     task: "operator console draft decisions, mandated coordinator",
     role: "coordinator", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "docs"], project: "dion/payments-dev",

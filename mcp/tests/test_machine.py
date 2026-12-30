@@ -2,7 +2,7 @@
 
 The agent states the value itself, so no right, filter or decision ever follows
 from it; the tests pin the order (a setting, Kubernetes with its namespace, a
-cloud session, the short host name) and the bound (at most 64 printable
+cloud session, the short host name) and the bound (at most 80 printable
 characters, else nothing).
 """
 
@@ -52,12 +52,25 @@ def test_the_short_host_name_and_no_container_id():
     assert machine.name_of({}, hostname="0f1e2d3c4b5a6f7") is None
 
 
+def test_an_ip_address_as_host_name_states_nothing():
+    for host in ("10.0.0.5", "192.168.1.20", "::1", "fe80::1%en0", "2001:db8::7"):
+        assert machine.name_of({}, hostname=host) is None, host
+    assert machine.name_of({}, hostname="ip-10-0-0-5.example.org") == "ip-10-0-0-5"
+
+
 def test_nothing_over_the_bound_or_not_printable():
-    over = "x" * 65
+    over = "x" * 81
     assert machine.name_of({"CB_AGENT_MACHINE": over}) is None
-    assert machine.name_of({"CB_AGENT_MACHINE": "x" * 64}) == "x" * 64
+    assert machine.name_of({"CB_AGENT_MACHINE": "x" * 80}) == "x" * 80
     assert machine.name_of({"CB_AGENT_MACHINE": "a\tb"}) is None
     assert machine.name_of({"CB_AGENT_MACHINE": "a\u200eb"}) is None  # a direction mark: not printable
+    # printable to str.isprintable, yet shown as nothing
+    for invisible in ("\u3164", "\u115f", "\uffa0", "\u2800", "\u034f", "\ufe0f"):
+        assert machine.name_of({"CB_AGENT_MACHINE": f"a{invisible}b"}) is None, repr(invisible)
+        assert machine.name_of({}, hostname=invisible) is None, repr(invisible)
+    # a namespace of Kubernetes' full 63 characters fits
+    assert machine.name_of({"KUBERNETES_SERVICE_HOST": "x", "POD_NAMESPACE": "n" * 63},
+                           read_namespace_file=read_file_throwing) == "Kubernetes · " + "n" * 63
     # str.isprintable: control and direction characters are out, letters of any alphabet in
     assert machine.name_of({"CB_AGENT_MACHINE": "café"}) == "café"
     assert machine.name_of({"CB_AGENT_MACHINE": "Küche"}) == "Küche"

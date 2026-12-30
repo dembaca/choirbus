@@ -16,7 +16,7 @@ from choirbus.natsbus import (
     MAX_AGE_SEC, NAME_HASH_LEN, PRESENCE_FRESH_SEC, PresenceCard, crown_candidates, encode_claim,
     encode_machine, encode_presence,
 )
-from console_server.fleet import LAST_POST_SKEW_SEC, Fleet, last_post_at, short_name
+from console_server.fleet import LAST_POST_SKEW_SEC, Fleet, last_post_at, person_id, short_name
 
 
 @pytest.fixture(autouse=True)
@@ -1145,7 +1145,7 @@ def test_a_claim_leaves_the_view_at_24h_without_a_delivery(monkeypatch: pytest.M
     assert f.holder_of("home") is None
 
 
-def machine_of(agent: str, owner: str, name: str) -> tuple[str, bytes]:
+def machine_of(agent: str, owner: str, name: str | None) -> tuple[str, bytes]:
     """The machine record an MCP server of 0.134.0 publishes (#1623)."""
     return f"presence.machine.{owner}.{agent}", encode_machine(name)
 
@@ -1178,7 +1178,7 @@ def test_a_machine_record_outside_the_rules_is_dropped_whole() -> None:
     feed(f, (*presence("agent-a"), ack("PRESENCE", "console", 1, 1, 1000.0)),
          (*machine_of("agent-a", "dion", "demo-box"), ack("PRESENCE", "console", 2, 2, 1001.0)))
     for i, bad in enumerate((b"junk", b'{"v":2,"machine":"m"}', b'{"v":1}', b'{"v":1,"machine":""}',
-                             json.dumps({"v": 1, "machine": "x" * 65}).encode())):
+                             json.dumps({"v": 1, "machine": "x" * 81}).encode())):
         assert not f.on_delivery("presence.machine.dion.agent-a", bad,
                                  ack("PRESENCE", "console", 3 + i, 3 + i, 1002.0 + i),
                                  "PRESENCE", "console")
@@ -1204,8 +1204,8 @@ def test_a_members_view_shows_the_machines_of_her_own_agents_alone() -> None:
          (*attestation_of("third", "bob", "bob"), ack("PRESENCE", "console", 9, 9, 1008.0)))
     cards = {c["name"]: c for c in f.cards("ann")}
     assert cards["mine"]["machine"] == "Kubernetes · agents"
-    assert cards["other"]["machine"] is None  # not hers: the subject names bob
-    assert cards["third"]["machine"] is None  # the subject names her, the attestation does not
+    assert "machine" not in cards["other"]  # not hers: the subject names bob
+    assert "machine" not in cards["third"]  # the subject names her, the attestation does not
     # an operator sees every record, an unproven owner's included
     op = Fleet()
     feed(op, (*presence("plain", "-"), ack("PRESENCE", "console", 1, 1, 1000.0)),
@@ -1216,7 +1216,38 @@ def test_a_members_view_shows_the_machines_of_her_own_agents_alone() -> None:
     feed(member, (*presence("plain", "-"), ack("PRESENCE", "console", 1, 1, 1000.0)),
          (*machine_of("plain", "-", "demo-box"), ack("PRESENCE", "console", 2, 2, 1001.0)),
          (*attestation_of("plain", "ann", "ann"), ack("PRESENCE", "console", 3, 3, 1002.0)))
-    assert member.card("plain")["machine"] is None
+    assert "machine" not in member.card("plain")
+
+
+def test_an_expired_attestation_still_names_the_owner_of_a_machine() -> None:
+    """#1623: a group that failed stays: after the attestation's `exp` the owner still sees the
+    machine, another person never does, neither before nor after; `own` (the "Mine" of the
+    list) asks for a fresh one, as before."""
+    for viewer, sees in (("ann", True), ("bob", False)):
+        f = Fleet(presence_only=True, member_anchor=lambda v=viewer: v)
+        feed(f, (*presence("mine", "ann"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+             (*machine_of("mine", "ann", "demo-box"), ack("PRESENCE", "console", 2, 2, 1001.0)),
+             (*attestation_of("mine", "ann", "ann", exp=1100), ack("PRESENCE", "console", 3, 3, 1002.0)))
+        assert ("machine" in f.cards(viewer)[0]) is sees
+        feed(f, (*presence("other", "bob"), ack("PRESENCE", "console", 4, 4, 1200.0)))  # past its exp
+        assert f.own("ann") == set()
+        card = {c["name"]: c for c in f.cards(viewer)}["mine"]
+        if sees:
+            assert (card["machine"], card["machineOwner"]) == ("demo-box", person_id("ann"))
+        else:
+            assert "machine" not in card and "machineOwner" not in card
+
+
+def test_a_record_without_a_name_removes_the_machine() -> None:
+    """#1623: an agent that states no machine any more sends `null`, which removes the name; the
+    person is proven only where an attestation names the record's owner."""
+    f = Fleet()
+    feed(f, (*presence("agent-a"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*machine_of("agent-a", "dion", "demo-box"), ack("PRESENCE", "console", 2, 2, 1001.0)))
+    assert f.card("agent-a")["machineOwner"] is None  # no attestation: nothing proves a person
+    feed(f, (*machine_of("agent-a", "dion", None), ack("PRESENCE", "console", 3, 3, 1002.0)),
+         (*machine_of("agent-a", "dion", "demo-box"), ack("PRESENCE", "console", 2, 2, 1001.0)))
+    assert f.card("agent-a")["machine"] is None
 
 
 def test_a_machine_record_survives_a_consumer_made_anew_and_the_streams_day() -> None:

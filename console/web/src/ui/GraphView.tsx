@@ -3,10 +3,10 @@ import {
   Background, Controls, ReactFlow, ReactFlowProvider,
   useEdgesState, useNodesInitialized, useNodesState, useReactFlow,
 } from "@xyflow/react"
-import type { Edge, Node } from "@xyflow/react"
+import type { Edge, Node, NodeChange } from "@xyflow/react"
 import "@xyflow/react/dist/style.css"
 import type { AgentCard, ConsoleApi, GraphData, Scope } from "../api/types"
-import { reconcile, toFlow } from "./graph/model"
+import { frameUp, reconcile, toFlow } from "./graph/model"
 import { nodeTypes } from "./graph/nodes"
 import type { Theme } from "../theme"
 import type { Lit } from "../live"
@@ -130,6 +130,12 @@ function LiveGraph({ graph, cards, fleetSeen, query, selected, lit, runsOn, them
     if (r.relayout) fitted.current = false  // a new set of nodes is fitted again
   }, [graph, cards, fleetSeen, query, selected, lit, runsOn, setNodes, setEdges])
 
+  // #1623: a dragged agent takes its machine's frame with it.
+  const onChanges = useCallback((changes: NodeChange<Node>[]) => {
+    onNodesChange(changes)
+    if (changes.some((c) => c.type === "position" || c.type === "dimensions")) setNodes(frameUp)
+  }, [onNodesChange, setNodes])
+
   const { fitView } = useReactFlow()
   const ready = useNodesInitialized()
   useEffect(() => {
@@ -145,7 +151,7 @@ function LiveGraph({ graph, cards, fleetSeen, query, selected, lit, runsOn, them
       <ReactFlow
         nodes={nodes}
         edges={edges}
-        onNodesChange={onNodesChange}
+        onNodesChange={onChanges}
         onNodeClick={onNodeClick}
         nodeTypes={nodeTypes}
         nodesConnectable={false}

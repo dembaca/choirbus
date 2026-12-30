@@ -11,16 +11,18 @@ the publish leaves the host quiet (natsbus). The order:
    mounts, else ``POD_NAMESPACE``, else "Kubernetes" alone. Never the node's
    name: the pod's host name is one.
 3. A Claude Code cloud session (``CLAUDE_CODE_REMOTE=true``): "Cloud".
-4. The short host name; one that looks like a container id states nothing.
+4. The short host name; an IP address or one that looks like a container id
+   states nothing.
 
 A name over ``MAX`` characters or with a character that is not printable
 (``str.isprintable``: control and direction characters are not, letters of
-any alphabet are) states nothing: "nothing" is an accepted outcome, and a
+any alphabet are) or shows as nothing (``INVISIBLE_RE``) states nothing: "nothing" is an accepted outcome, and a
 value that cannot be shown whole is never cut into another one.
 """
 
 from __future__ import annotations
 
+import ipaddress
 import os
 import re
 import socket
@@ -31,7 +33,12 @@ K8S_MARKER_ENV = "KUBERNETES_SERVICE_HOST"  # every pod carries it, a node name 
 K8S_NAMESPACE_FILE = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
 K8S_NAMESPACE_ENV = "POD_NAMESPACE"  # where the file is not mounted
 CLOUD_ENV = "CLAUDE_CODE_REMOTE"  # a Claude Code cloud session names itself
-MAX = 64  # the most characters a machine name may state, else nothing
+MAX = 80  # the most characters a machine name may state ("Kubernetes · " and a namespace of 63), else nothing
+
+# Characters str.isprintable counts but that show as nothing: the fillers, the
+# blank braille pattern, the grapheme joiner and the variation selectors.
+INVISIBLE_RE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0"
+                          "\U000e0100-\U000e01ef]")
 
 # A container id as a host name (docker's --hostname, docker-desktop and the
 # like): 12 or more lower-case hex characters, digits first included.
@@ -52,7 +59,10 @@ def name_of(environ: Mapping[str, str] | None = None, *,
         return whole("Kubernetes · " + namespace) if (namespace := _namespace(env, read_namespace_file)) else whole("Kubernetes")
     if env.get(CLOUD_ENV, "").strip().lower() == "true":
         return whole("Cloud")
-    host = (hostname if hostname is not None else socket.gethostname()).split(".")[0].strip()
+    full = (hostname if hostname is not None else socket.gethostname()).strip()
+    if _is_ip(full):
+        return None
+    host = full.split(".")[0].strip()
     if not host or CONTAINER_ID_RE.fullmatch(host):
         return None
     return whole(host)
@@ -64,7 +74,18 @@ def whole(name: str) -> str | None:
     alphabet are), else None. The record's reader (natsbus.decode_machine) keeps the
     same rule, so nothing shows what no host would have stated."""
     name = name.strip()
-    return name if name and len(name) <= MAX and name.isprintable() else None
+    if not name or len(name) > MAX or not name.isprintable() or INVISIBLE_RE.search(name):
+        return None
+    return name
+
+
+def _is_ip(host: str) -> bool:
+    """Whether a host name is an IP address (an IPv6 zone aside): it names no machine."""
+    try:
+        ipaddress.ip_address(host.split("%")[0])
+    except ValueError:
+        return False
+    return True
 
 
 def _namespace(env: Mapping[str, str], read: Callable[[str], str] | None) -> str:

@@ -115,8 +115,12 @@ describe("a post in a thread (#1464)", () => {
 
 describe("the drawer's machine (#1623)", () => {
   it("says n/a when the record states no machine, never a made-up one", () => {
-    const html = shown(card())
+    const html = shown(card({ machine: null }))
     expect(html).toContain("<dt>Runs on</dt><dd>n/a</dd>")
+  })
+
+  it("leaves the line out where the viewer may not see the machine", () => {
+    expect(shown(card())).not.toContain("Runs on")
   })
 
   it("shows the machine the record states, and its cluster's namespace", () => {

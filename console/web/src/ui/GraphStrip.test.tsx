@@ -161,6 +161,14 @@ describe("the Runs on switch (#1623)", () => {
     expect(html).not.toContain("Runs on")
   })
 
+  it("is there only when a shown agent states one: of the list's scope and search", () => {
+    const hidden = (over: object) => renderToStaticMarkup(
+      <GraphStrip open onToggle={() => {}} {...props} cards={[onCard]} {...over} />)
+    expect(hidden({ names: new Set(["someone-else"]) })).not.toContain("Runs on")
+    expect(hidden({ query: "nobody-matches-this" })).not.toContain("Runs on")
+    expect(hidden({ names: new Set([onCard.name]) })).toContain("Runs on")
+  })
+
   it("sits in the graph's head, off at start, and its pick is remembered per person", () => {
     const withMachine = { ...props, cards: [onCard] }
     const off = renderToStaticMarkup(<GraphStrip open onToggle={() => {}} {...withMachine} runsOn={false} />)

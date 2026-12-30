@@ -22,7 +22,7 @@ import { Detail } from "./ui/Detail"
 import { ThreadDrawer } from "./ui/ThreadDrawer"
 import { loadReads, saveReads, type Reads } from "./reads"
 import { Glance } from "./ui/Glance"
-import { GraphStrip, graphHeightPatch, graphPatch, listedMark, runsOnPatch } from "./ui/GraphStrip"
+import { GraphStrip, graphHeightPatch, graphPatch, listedMark, listedNames, runsOnPatch } from "./ui/GraphStrip"
 import { Stats } from "./ui/Stats"
 import { useServices } from "./ui/Services"
 import { Progress } from "./ui/Progress"
@@ -485,7 +485,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                 <GraphStrip open={prefs.graph === "open"} onToggle={(o) => setPrefs(graphPatch(o))}
                   height={prefs.graphHeight} onHeight={(px) => setPrefs(graphHeightPatch(px))}
                   runsOn={prefs.runsOn === "on"} onRunsOn={(on) => setPrefs(runsOnPatch(on))}
-                  api={api} scope={prefs.scope} query={listQuery} listed={listedMark(answer)}
+                  api={api} scope={prefs.scope} query={listQuery} listed={listedMark(answer)} names={listedNames(answer)}
                   cards={cards} fleetSeen={fleetSeen}
                   selected={agent?.name ?? null} lit={lit} theme={theme} onOpenAgent={openAgent} onFail={fail} />
               </div>

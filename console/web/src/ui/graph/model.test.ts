@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest"
 import type { AgentCard, GraphData } from "../../api/types"
 import { mockApi, mockGraph } from "../../api/mock"
-import { layout, NODE_SIZE, reconcile, toFlow, type FlowData } from "./model"
+import { frameUp, layout, NODE_SIZE, reconcile, toFlow, type FlowData } from "./model"
 
 const card = (name: string, over: Partial<AgentCard> = {}): AgentCard => ({
   name, displayName: name.slice(-6), statedName: "", nameShared: false, home: "dev", guests: [], state: "working",
@@ -187,13 +187,14 @@ describe("the strip's layout (#353)", () => {
 
 describe("the machines' frames (#1623)", () => {
   const machines = [
-    card(A, { machine: "dion-mbp" }),
-    card(B, { home: "ops", state: "listening", crown: true, guests: [], machine: "build-server" }),
+    card(A, { machine: "dion-mbp", machineOwner: "person:dion" }),
+    card(B, { home: "ops", state: "listening", crown: true, guests: [], machine: "build-server",
+      machineOwner: "person:dion" }),
   ]
   const frameIds = (g: { nodes: { id: string; data: unknown }[] }) =>
     g.nodes.filter((n) => (n.data as FlowData).kind === "machine").map((n) => n.id)
-  const D = "machine:dion\u001fdion-mbp"
-  const S = "machine:dion\u001fbuild-server"
+  const D = "machine:person:dion\u001fdion-mbp"
+  const S = "machine:person:dion\u001fbuild-server"
 
   it("frames nothing while the switch is off, and one frame per machine of an owner on", () => {
     expect(frameIds(toFlow({ graph: mine, cards: machines, fleetSeen: true }))).toEqual([])
@@ -201,18 +202,24 @@ describe("the machines' frames (#1623)", () => {
     expect(frameIds(on)).toEqual([S, D])  // one per machine, agents of one owner
     expect(dataOf(on, D)).toMatchObject({ kind: "machine", label: "dion-mbp", members: [`agent:${A}`] })
     expect(dataOf(on, S)).toMatchObject({ label: "build-server", members: [`agent:${B}`] })
-    // the hidden chain edges keep a frame's agents together; they draw nothing
-    expect(on.edges.filter((e) => (e.data as { kind: string }).kind === "frame")).toEqual([])
+    // a frame adds no edge, and takes no pointer, focus, selection or drag
+    expect(on.edges).toEqual(toFlow({ graph: mine, cards: machines, fleetSeen: true }).edges)
+    expect(on.nodes.find((n) => n.id === D)).toMatchObject(
+      { draggable: false, focusable: false, selectable: false, style: { pointerEvents: "none" } })
   })
 
-  it("never merges two owners' machines of the same name", () => {
+  it("never merges two owners' machines of the same name, whatever their display name", () => {
     const two = toFlow({ graph: mine, cards: machines, fleetSeen: true, runsOn: true,
       query: "" })
     expect(frameIds(two)).toHaveLength(2)
-    const cross = [card(A, { machine: "Kubernetes · agents" }),
-      card(B, { home: "ops", guests: [], machine: "Kubernetes · agents", for: "carol" })]
+    const k8s = "Kubernetes · agents"
+    const cross = [card(A, { machine: k8s, machineOwner: "person:one" }),
+      card(B, { home: "ops", guests: [], machine: k8s, machineOwner: "person:two" })]
     const flow = toFlow({ graph: mine, cards: cross, fleetSeen: true, runsOn: true })
-    expect(frameIds(flow)).toEqual(["machine:carol\u001fKubernetes · agents", "machine:dion\u001fKubernetes · agents"])
+    expect(frameIds(flow)).toEqual([`machine:person:one\u001f${k8s}`, `machine:person:two\u001f${k8s}`])
+    // agents whose person is not proven never share a frame
+    const unproven = cross.map((c) => ({ ...c, machineOwner: null }))
+    expect(frameIds(toFlow({ graph: mine, cards: unproven, fleetSeen: true, runsOn: true }))).toHaveLength(2)
   })
 
   it("leaves no frame for an agent that states no machine, and none outside the scope", () => {
@@ -220,20 +227,20 @@ describe("the machines' frames (#1623)", () => {
     expect(frameIds(flow)).toEqual([])  // no card states a machine
     const withC = toFlow({ graph: mine, cards: [...machines, card(C, { for: "carol", home: "lab", machine: "build-server" })],
       fleetSeen: true, runsOn: true })
-    expect(frameIds(withC)).not.toContain("machine:carol\u001fbuild-server")  // C is not in the scope
+    expect(frameIds(withC)).not.toContain("machine:agent:agent-mac-cccccc\u001fbuild-server")  // C is not in the scope
   })
 
   it("marks a frame whose agents are all gone: red when one vanished, grey when all signed off", () => {
     const gone = (left: "signed_off" | "vanished" | undefined) =>
-      toFlow({ graph: mine, cards: [card(A, { machine: "dion-mbp", state: "offline", left })],
+      toFlow({ graph: mine, cards: [card(A, { machine: "dion-mbp", machineOwner: "person:dion", state: "offline", left })],
         fleetSeen: true, runsOn: true })
     expect(dataOf(gone("vanished"), D).gone).toBe("red")
     expect(dataOf(gone("signed_off"), D).gone).toBe("grey")
     expect(dataOf(gone(undefined), D).gone).toBe("grey")  // unknown is grey too
     // one agent of the frame still runs: no mark
     const running = toFlow({ graph: mine, cards: [
-      card(A, { machine: "dion-mbp", state: "offline", left: "vanished" }),
-      card(B, { home: "ops", guests: [], machine: "dion-mbp" })], fleetSeen: true, runsOn: true })
+      card(A, { machine: "dion-mbp", machineOwner: "person:dion", state: "offline", left: "vanished" }),
+      card(B, { home: "ops", guests: [], machine: "dion-mbp", machineOwner: "person:dion" })], fleetSeen: true, runsOn: true })
     expect(dataOf(running, D).gone).toBeUndefined()
   })
 
@@ -256,12 +263,90 @@ describe("the machines' frames (#1623)", () => {
     const laid = reconcile([], [], first.nodes, first.edges)
     const frame = laid.nodes.find((n) => n.id === D)!
     // its agent goes offline and vanished: the same ids, no relayout, the mark in place
-    const next = toFlow({ graph: mine, cards: [card(A, { machine: "dion-mbp", state: "offline", left: "vanished" }),
+    const next = toFlow({ graph: mine, cards: [
+      card(A, { machine: "dion-mbp", machineOwner: "person:dion", state: "offline", left: "vanished" }),
       machines[1]], fleetSeen: true, runsOn: true })
     const again = reconcile(laid.nodes, laid.edges, next.nodes, next.edges)
     expect(again.relayout).toBe(false)
     const marked = again.nodes.find((n) => n.id === D)!
     expect((marked.data as FlowData).gone).toBe("red")
     expect(marked.position).toEqual(frame.position)
+  })
+})
+
+describe("no frame around a foreign agent (#1623)", () => {
+  // Two machines with two agents each, the homes mixed, so dagre's order interleaves them.
+  const [a1, a2, a3, a4, a5] = [1, 2, 3, 4, 5].map((i) => `agent-mac-00000${i}`)
+  const on = (name: string, machine: string, home: string) =>
+    card(name, { machine, machineOwner: "person:dion", home })
+  const four = [on(a1, "laptop", "dev"), on(a2, "laptop", "ops"), on(a3, "server", "dev"), on(a4, "server", "ops")]
+  const graphOf = (all: AgentCard[]): GraphData => ({
+    nodes: [
+      { id: ME, kind: "person", label: "dion", you: true },
+      { id: "channel:dev", kind: "channel", label: "dev" },
+      { id: "channel:ops", kind: "channel", label: "ops" },
+      ...all.map((c) => ({ id: `agent:${c.name}`, kind: "agent" as const, label: c.name, state: c.state })),
+    ],
+    edges: all.flatMap((c) => [
+      { id: `trusts:agent:${c.name}->${ME}`, from: `agent:${c.name}`, to: ME, kind: "trusts" as const },
+      { id: `coordinates:agent:${c.name}->channel:${c.home}`, from: `agent:${c.name}`,
+        to: `channel:${c.home}`, kind: "coordinates" as const },
+    ]),
+  })
+  const flowOf = (all: AgentCard[], runsOn = true) =>
+    toFlow({ graph: graphOf(all), cards: all, fleetSeen: true, runsOn })
+
+  type Placed = ReturnType<typeof layout>
+  /** Every frame holds its members and no other agent, and no two frames meet. */
+  const clean = (nodes: Placed) => {
+    const rect = (n: Placed[number]) => {
+      const size = n.id.startsWith("agent:") ? NODE_SIZE.agent
+        : { width: Number(n.style?.width), height: Number(n.style?.height) }
+      return { x: n.position.x, y: n.position.y, r: n.position.x + size.width, b: n.position.y + size.height }
+    }
+    const meet = (p: ReturnType<typeof rect>, q: ReturnType<typeof rect>) =>
+      p.x < q.r && q.x < p.r && p.y < q.b && q.y < p.b
+    const frames = nodes.filter((n) => n.id.startsWith("machine:"))
+    for (const f of frames) {
+      const members = (f.data as FlowData).members!
+      for (const n of nodes.filter((m) => m.id.startsWith("agent:"))) {
+        expect([f.id, n.id, meet(rect(f), rect(n))]).toEqual([f.id, n.id, members.includes(n.id)])
+      }
+      for (const g of frames) if (g !== f) expect(meet(rect(f), rect(g))).toBe(false)
+    }
+  }
+
+  it("in a fresh layout", () => {
+    const flow = flowOf(four)
+    clean(layout(flow.nodes, flow.edges))
+  })
+
+  it("after the switch goes on, one agent leaves and one joins", () => {
+    const off = flowOf(four, false)
+    let shown = reconcile([], [], off.nodes, off.edges)
+    for (const all of [four, four.filter((c) => c.name !== a1), [...four, on(a5, "laptop", "ops")]]) {
+      const next = flowOf(all)
+      shown = reconcile(shown.nodes, shown.edges, next.nodes, next.edges)
+      expect(shown.nodes.filter((n) => n.id.startsWith("machine:"))).toHaveLength(2)
+      clean(shown.nodes)
+    }
+  })
+
+  it("after an agent moves to the other machine, with the same nodes", () => {
+    const flow = flowOf(four)
+    const first = reconcile([], [], flow.nodes, flow.edges)
+    const next = flowOf([on(a1, "server", "dev"), ...four.slice(1)])
+    const again = reconcile(first.nodes, first.edges, next.nodes, next.edges)
+    expect(again.relayout).toBe(false)
+    clean(again.nodes)
+  })
+
+  it("follows a dragged agent", () => {
+    const flow = flowOf(four)
+    const dragged = layout(flow.nodes, flow.edges)
+      .map((n) => n.id === `agent:${a1}` ? { ...n, position: { x: 300, y: -200 } } : n)
+    const frame = frameUp(dragged).find((n) => n.id.endsWith("laptop"))!
+    expect(frame.position.y).toBeLessThan(-200)
+    expect(frame.position.x + Number(frame.style?.width)).toBeGreaterThan(300 + NODE_SIZE.agent.width)
   })
 })

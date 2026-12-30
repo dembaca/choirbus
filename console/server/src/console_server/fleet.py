@@ -649,7 +649,6 @@ class Fleet:
         null without the anchor."""
         out = []
         mine = self.own_or_trusted(anchor)
-        own = self.own(anchor)
         for_operator = self._asks_for_operator(anchor)
         crowns: dict[str, str] = {}
         for channel in self._claims:
@@ -657,7 +656,7 @@ class Fleet:
             if holder:
                 crowns[holder] = channel
         for agent in self.agents():
-            out.append(self._card_row(agent, mine=mine, own=own, anchor=anchor,
+            out.append(self._card_row(agent, mine=mine, anchor=anchor,
                                       crowns=crowns, for_operator=for_operator))
         return out
 
@@ -672,7 +671,7 @@ class Fleet:
                 counts[row["by"]] = counts.get(row["by"], 0) + 1
         return counts
 
-    def _card_row(self, agent: str, *, mine: set[str], own: set[str], anchor: str | None,
+    def _card_row(self, agent: str, *, mine: set[str], anchor: str | None,
                   crowns: dict[str, str], for_operator: dict[str, int] | None = None) -> dict[str, Any]:
         """One agent's wire card (#473 split it out of `cards`, which the complexity
         ratchet keeps at 15): the card's data the presence states, unknown as null."""
@@ -699,11 +698,9 @@ class Fleet:
             "guests": self.guests_of(agent),
             "state": self.state_of(agent),
             "crown": agent in crowns,
-            # which machine the agent runs on, as its record states it (#1623): null when
-            # an older MCP server sent none (unknown, never guessed); a member sees it on
-            # their own agents alone, strictly (the record's owner token and the
-            # attestation both name them), an operator on every agent
-            "machine": self._machine_of(agent, anchor, own),
+            # which machine the agent runs on (#1623, `_machine_of`): no key at all where
+            # the viewer may not see it
+            **self._machine_of(agent, anchor),
             # why an offline agent is gone (#1623): signed off, vanished without a bye, or
             # unknown; null while it runs — the graph's frames read it for grey and red
             "left": self.left_of(agent),
@@ -896,19 +893,25 @@ class Fleet:
                 out.add(agent)
         return out
 
-    def _machine_of(self, agent: str, anchor: str | None, own: set[str]) -> str | None:
-        """The machine an agent runs on, as its record states it (#1623), None without one
-        (an older MCP server: unknown, never guessed). Display only. An operator's view
-        shows every record, one whose owner cannot be proven included; a member's view
-        (``presence_only``) shows the machines of their own agents alone, strictly: the
-        record's owner token and the attestation both name them — a record that only the
-        subject names shows nothing, and an attestation alone shows nothing either."""
+    def _machine_of(self, agent: str, anchor: str | None) -> dict[str, str | None]:
+        """The card's machine fields (#1623): `machine`, the name the agent's record states,
+        None without one (an older MCP server: unknown, never guessed) or once a newer record
+        removed it, and `machineOwner`, the person id of the record's owner where an
+        attestation proves it, else None. Display only. The last attestation counts, an
+        expired one too, so a group that failed stays: `own` asks for a fresh one, this does
+        not. An operator's view shows every record; a member's view (``presence_only``) shows
+        their own agents alone, strictly: the record's owner token and that attestation both
+        name them, and any other agent's card gets neither key."""
         row = self._machines.get(agent)
-        if row is None:
-            return None
-        if self.presence_only and (agent not in own or row[3] != anchor):
-            return None
-        return row[2]
+        att = self._attests.get(agent)
+        named = owner_token(att[2].owner_anchor) if att else natsbus.NO_OWNER
+        if self.presence_only and (named == natsbus.NO_OWNER or named != anchor
+                                   or (row is not None and row[3] != anchor)):
+            return {}
+        if row is None or not row[2]:
+            return {"machine": None, "machineOwner": None}
+        proven = row[3] == named != natsbus.NO_OWNER
+        return {"machine": row[2], "machineOwner": person_id(named) if proven else None}
 
     def answer_homes(self, anchor: str | None) -> set[str]:
         """The homes the fresh attestations name of the agents that are ``anchor``'s or trust

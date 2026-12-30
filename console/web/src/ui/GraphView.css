@@ -190,5 +190,3 @@
 .gframe--grey { border-color: color-mix(in srgb, var(--muted) 90%, transparent); }
 .gframe--red { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 6%, transparent); }
 .gframe--red .gframe__label { color: var(--danger); }
-/* The hidden chain edges that keep a frame's agents together draw nothing. */
-.graph__canvas .react-flow__edge.graph__edge--frame { display: none; }

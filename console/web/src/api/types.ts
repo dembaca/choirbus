@@ -307,8 +307,13 @@ export interface AgentCard {
   crown: boolean
   /** Which machine the agent runs on, as its record states it (#1623): `null`
    * when an older MCP server sent none (unknown, never a guess). Absent from
-   * an older server; a member sees it on their own agents alone. */
+   * an older server, and where the viewer may not see it (a member on another's
+   * agent). */
   machine?: string | null
+  /** The opaque id of the person the machine record is proven to be of (#1623):
+   * the frames' key, never the display name; `null` when nothing proves it.
+   * Sent with `machine`. */
+  machineOwner?: string | null
   /** Why the agent is gone, when it is offline (#1623): `signed_off` (its
    * presence said bye), `vanished` (one that never did went stale) or
    * `unknown` (nothing states a reason). `null` while it runs; absent from an

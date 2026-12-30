@@ -88,8 +88,10 @@ def fleet_scenario():
 def test_the_card_the_fixture_states(fleet_scenario) -> None:
     # the operator's own agent (the attestation names dion as owner): its card
     # carries the last post, which another owner's operator never sees (#201)
+    from console_server.fleet import person_id
     cards = fleet_scenario.cards("dion")
-    assert cards == [FIXTURE["card"]]
+    assert cards[0]["machineOwner"] == person_id("dion")  # keyed by a random key: swapped
+    assert [{**c, "machineOwner": FIXTURE["card"]["machineOwner"]} for c in cards] == [FIXTURE["card"]]
     assert fleet_scenario.cards("someone-else")[0]["lastPostAt"] is None
 
 
@@ -151,13 +153,15 @@ def test_the_last_post_follows_the_anchor_that_arrives_after_the_snapshot(fleet_
     assert first["lastPostAt"] is None
     view.reader = SimpleNamespace(anchor="dion")  # type: ignore[assignment]
     wave = stream.snapshot()
-    assert wave == [{"type": "card", "card": FIXTURE["card"]}]
+    from console_server.fleet import person_id
+    card = {**FIXTURE["card"], "machineOwner": person_id("dion")}
+    assert wave == [{"type": "card", "card": card}]
     assert wave[0]["card"]["lastPostAt"] == FIXTURE["card"]["lastPostAt"]
     assert first["asksForOperator"] is None
     assert (first["ownOrTrusted"], first["postMark"]) == (False, None)
     anchored = ("lastPostAt", "asksForOperator", "ownOrTrusted", "postMark", "posts24h", "postCurve")
     assert {k: v for k, v in first.items() if k not in anchored} == \
-        {k: v for k, v in FIXTURE["card"].items() if k not in anchored}
+        {k: v for k, v in card.items() if k not in anchored}
     assert stream.snapshot() == []  # sent once
 
 

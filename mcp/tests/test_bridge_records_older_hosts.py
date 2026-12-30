@@ -368,8 +368,9 @@ PROVEN = {
         # the answers chain merged on dev d34b1528e: recomputed, the tags pass
         # #1623 (0.134.0): natsbus states the machine record (`decode_machine`'s bound is
         # machine.whole now, and the module gained MACHINE_RENEW_SEC), which this walk reaches;
-        # no reader of a bridge record changed: the tags pass again
-        "3ff9f24ff0b790c2a09baa6d83e14123c3b0f59b11fc1efcf647eac1df8c55d2",
+        # no reader of a bridge record changed: the tags pass again; its review (MAX 80, the invisible
+        # characters, the removal record) moved the digest once more: the tags pass
+        "9090cc455030ecdb612cfd4c8863cb869c2a6a7b6b295797bde9bf36f98d48e1",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

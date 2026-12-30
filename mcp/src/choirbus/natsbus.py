@@ -1044,8 +1044,9 @@ def machine_subject(presence: str, owner: str, name: str) -> str:
     return f"{presence}.{MACHINE_TOKEN}.{owner_token(owner)}.{name}"
 
 
-def encode_machine(machine: str) -> bytes:
-    """The machine record's body (#1623): `{"v":1,"machine":…}`. Bounded like every PRESENCE
+def encode_machine(machine: str | None) -> bytes:
+    """The machine record's body (#1623): `{"v":1,"machine":…}`, `null` for an agent that
+    states no machine, which removes an earlier one of the same agent. Bounded like every PRESENCE
     body; a name that does not fit is never sent (machine.name_of already bounds it, and a
     name that cannot be shown whole is never cut into another one)."""
     body = _dumps({"v": 1, "machine": machine}).encode()
@@ -1055,8 +1056,9 @@ def encode_machine(machine: str) -> bytes:
 
 
 def decode_machine(data: bytes) -> str | None:
-    """The machine name a machine record states (#1623), None when the body states none or is
-    malformed (an older host sent nothing anyway; the view says unknown). The agent states it
+    """The machine name a machine record states (#1623), "" for the record that states none
+    (`null`: the reader drops an earlier one), None when the body is malformed (the view says
+    unknown). The agent states it
     of itself: a label for the console, never an identity."""
     try:
         obj = _obj(data)
@@ -1064,6 +1066,8 @@ def decode_machine(data: bytes) -> str | None:
         return None
     if obj.get("v") != 1:
         return None
+    if "machine" in obj and obj["machine"] is None:
+        return ""
     machine = obj.get("machine")
     return machine_mod.whole(machine) if isinstance(machine, str) else None
 
@@ -4641,6 +4645,8 @@ class NatsBus:
                 m = _PUBLISH_DENIED_RE.search(text)
                 if m:
                     self._denied = [*self._denied[-63:], m.group(1)]
+                    if m.group(1) == self._machine_subject:
+                        return  # #1623: a login service before 0.134.0, said by _publish_machine
             if not control_line_exceeded(exc):  # the caller says that one, once (#1447)
                 log.warning("nats bus: %s", connect_reason(exc))
 
@@ -5404,16 +5410,18 @@ class NatsBus:
         """#1623: the machine record of this agent, sent when a connection stands (its task)
         and then once an hour (MACHINE_RENEW_SEC) so the stream's day holds it while it runs:
         the name never changes, and a send waits on the server under the send lock, so no
-        heartbeat holds one for it. A record without a name states nothing (the view says
-        unknown), and the bye states none either: the record ages out and the console keeps
+        heartbeat holds one for it. An agent without a name states nothing (the view says
+        unknown): it sends one removal record per connection, so an older name of this agent
+        does not stay for the stream's day. The bye states none either: the record ages out and the console keeps
         the machine's frame with its offline mark. A refused publish (a login service before
         0.134.0, no right) is logged once and tried again after CARD_RETRY_SEC, quietly: no
         reconnect cures a right, and the agent's own behaviour never follows from it; any
         other failure (a timeout, a lost connection) is tried again at the next heartbeat,
         as `_publish_states`."""
         now = time.monotonic()
-        if (self._s.machine is None or now < self._machine_refused_until
-                or (self._machine_sent_at is not None and now - self._machine_sent_at < MACHINE_RENEW_SEC)):
+        sent = self._machine_sent_at
+        if now < self._machine_refused_until or (
+                sent is not None and (self._s.machine is None or now - sent < MACHINE_RENEW_SEC)):
             return
         try:
             await self._publish(self._machine_subject, encode_machine(self._s.machine))

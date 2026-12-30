@@ -76,9 +76,10 @@ const FRAME_PAD = { x: 12, top: 30, bottom: 12 } as const
 const machineId = (owner: string, machine: string): string => `machine:${owner}\u001f${machine}`
 
 /** The machine frames of the shown agents (#1623): one per machine an owner's
- * agents name, keyed by owner so two owners' "Kubernetes" never merge (the
- * owner's decision, n1:ai-agent-bus-dev:58908). An agent without a machine
- * stands in no frame; a frame whose agents are all gone is marked — red when
+ * agents name, keyed by the owner's anchor (`machineOwner`, never the display
+ * name) so two owners' "Kubernetes" never merge (the owner's decision,
+ * n1:ai-agent-bus-dev:58908). An agent whose person is not proven shares no
+ * frame. An agent without a machine stands in no frame; a frame whose agents are all gone is marked — red when
  * one of them vanished without signing off, grey when all signed off or
  * nothing states a reason. */
 function framesOf(cards: readonly AgentCard[], shown: ReadonlySet<string>):
@@ -86,7 +87,7 @@ function framesOf(cards: readonly AgentCard[], shown: ReadonlySet<string>):
   const groups = new Map<string, { label: string, members: string[], cards: AgentCard[] }>()
   for (const c of cards) {
     if (!c.machine || !shown.has(c.name)) continue
-    const id = machineId(c.for, c.machine)
+    const id = machineId(c.machineOwner ?? `agent:${c.name}`, c.machine)
     const g = groups.get(id) ?? { label: c.machine, members: [], cards: [] }
     g.members.push(agentId(c.name))
     g.cards.push(c)
@@ -105,7 +106,7 @@ function framesOf(cards: readonly AgentCard[], shown: ReadonlySet<string>):
 /** Places the machine frames around their agents, from the agents' places:
  * the box that holds them all, with the label's room above. Nothing for a
  * frame without members (its agents are all hidden by the search). */
-function frameUp(nodes: Node[]): Node[] {
+export function frameUp(nodes: Node[]): Node[] {
   const byId = new Map(nodes.map((n) => [n.id, n]))
   return nodes.map((n) => {
     const d = n.data as FlowData
@@ -123,8 +124,72 @@ function frameUp(nodes: Node[]): Node[] {
     const y = Math.min(...ys) - FRAME_PAD.top
     const width = Math.max(...members.map((m, i) => m.position.x - x + Number(sizes[i].w))) + FRAME_PAD.x
     const height = Math.max(...members.map((m, i) => m.position.y - y + Number(sizes[i].h))) + FRAME_PAD.bottom
+    // Unchanged: the same node, so a pass over the nodes starts no new render.
+    if (n.position.x === x && n.position.y === y && n.style?.width === width && n.style?.height === height) return n
     return { ...n, position: { x, y }, style: { ...n.style, width, height } }
   })
+}
+
+/** Which frame each framed agent stands in: agent node id to frame node id. */
+function frameIndex(nodes: Node[]): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const n of nodes) {
+    const d = n.data as FlowData
+    if (d.kind === "machine") for (const m of d.members ?? []) out.set(m, n.id)
+  }
+  return out
+}
+
+const heightOf = (n: Node): number =>
+  n.measured?.height ?? NODE_SIZE[kindOf(n) as Exclude<FlowKind, "machine">].height
+
+/** The agents' column in blocks: a frame's agents together, any other agent
+ * alone; blocks and their agents from top to bottom. A `fresh` node has no place
+ * of its own yet: it follows its block's agents that have one. */
+function blocksOf(nodes: Node[], frameOf: Map<string, string>, fresh: ReadonlySet<string>): Node[][] {
+  const blocks = new Map<string, Node[]>()
+  for (const n of nodes) {
+    if (kindOf(n) !== "agent") continue
+    const key = frameOf.get(n.id) ?? n.id
+    blocks.set(key, [...(blocks.get(key) ?? []), n])
+  }
+  const rank = (n: Node): [number, number] => [fresh.has(n.id) ? 1 : 0, n.position.y]
+  const byRank = (a: Node, b: Node): number => rank(a)[0] - rank(b)[0] || rank(a)[1] - rank(b)[1]
+  return [...blocks.values()].map((b) => [...b].sort(byRank))
+    .sort((a, b) => a[0].position.y - b[0].position.y)
+}
+
+/** #1623: orders the agents' column by frame, so no frame encloses another's or
+ * an unframed agent: each block stands below the one before it with the frames'
+ * own room between them. An agent keeps its place where that leaves the room,
+ * and only moves down. No frame: nothing moves. */
+function columnByFrame(nodes: Node[], fresh: ReadonlySet<string> = new Set()): Node[] {
+  const frameOf = frameIndex(nodes)
+  if (frameOf.size === 0) return nodes
+  const placed = new Map<string, number>()
+  let end = -Infinity
+  let below = 0
+  for (const block of blocksOf(nodes, frameOf, fresh)) {
+    const framed = frameOf.has(block[0].id)
+    block.forEach((n, i) => {
+      const floor = end + NODE_GAP + (i === 0 ? below + (framed ? FRAME_PAD.top : 0) : 0)
+      const y = i > 0 && fresh.has(n.id) ? floor : Math.max(n.position.y, floor)
+      placed.set(n.id, y)
+      end = y + heightOf(n)
+    })
+    below = framed ? FRAME_PAD.bottom : 0
+  }
+  return nodes.map((n) => {
+    const y = placed.get(n.id)
+    return y === undefined || y === n.position.y ? n : { ...n, position: { x: n.position.x, y } }
+  })
+}
+
+/** Whether an agent changed its frame between two models of the same nodes. */
+function reframed(prev: Node[], next: Node[]): boolean {
+  const was = frameIndex(prev)
+  const is = frameIndex(next)
+  return was.size !== is.size || [...is].some(([agent, frame]) => was.get(agent) !== frame)
 }
 
 const channelName = (name: string): string => name.replace(/^~/, "")
@@ -252,10 +317,9 @@ export function toFlow(input: GraphInput): { nodes: Node[]; edges: Edge[] } {
   return withFrames(out, cards, input.runsOn === true)
 }
 
-/** #1623: one labelled frame per machine an owner's shown agents name, and a
- * hidden chain per frame that keeps its agents together in the column, so
- * the frame wraps a block and not the whole column; `on` false leaves the
- * strip as it was. */
+/** #1623: one labelled frame per machine an owner's shown agents name; `on`
+ * false leaves the strip as it was. A frame is a backdrop: it takes no pointer,
+ * focus, selection or drag. */
 function withFrames(out: { nodes: Node[]; edges: Edge[] }, cards: readonly AgentCard[], on: boolean):
     { nodes: Node[]; edges: Edge[] } {
   if (!on) return out
@@ -264,15 +328,8 @@ function withFrames(out: { nodes: Node[]; edges: Edge[] }, cards: readonly Agent
   for (const [id, frame] of frames) {
     out.nodes.push({
       id, type: "machine", position: { x: 0, y: 0 }, connectable: false, zIndex: -1,
+      draggable: false, focusable: false, selectable: false, style: { pointerEvents: "none" },
       data: { kind: "machine", label: frame.label, members: frame.members, ...(frame.gone ? { gone: frame.gone } : {}) },
-    })
-    const members = [...frame.members].sort()
-    members.slice(1).forEach((to, i) => {
-      const from = members[i]
-      out.edges.push({
-        id: `frame:${id}#${i}`, source: from, target: to, type: "default", hidden: true,
-        className: "graph__edge graph__edge--frame", data: { kind: "frame", from, to },
-      })
     })
   }
   return out
@@ -314,7 +371,7 @@ export function layout(nodes: Node[], edges: Edge[]): Node[] {
       position: { x: COLUMN[kind] * COLUMN_GAP, y: Math.round(p.y - NODE_SIZE[kind].height / 2) },
     }
   })
-  return frameUp([...placed, ...nodes.filter((n) => kindOf(n) === "machine")])
+  return frameUp(columnByFrame([...placed, ...nodes.filter((n) => kindOf(n) === "machine")]))
 }
 
 type Box = { x: number; y: number; width: number; height: number }
@@ -364,13 +421,13 @@ export function reconcile(
     return old ? { ...old, ...n, position: old.position } : n
   }
   if (sameIds(prev, next) && sameIds(prevEdges, nextEdges)) {
-    return { nodes: next.map(keep), edges: nextEdges, relayout: false }
+    const same = next.map(keep)
+    return { nodes: frameUp(reframed(prev, next) ? columnByFrame(same) : same), edges: nextEdges, relayout: false }
   }
   const placed = layout(next, nextEdges)
   // The nodes that stay are held where they were; a new node takes the free
-  // slot of its column nearest to dagre's place. A machine frame (#1623) is
-  // held only while nothing moved: a relayout wraps it around its agents'
-  // new places (layout already did), so it never holds a slot of its own.
+  // slot of its column nearest to dagre's place. A machine frame (#1623) holds
+  // no slot: it is wrapped anew around the places its agents end up in.
   const held = placed.filter((n) => before.has(n.id))
     .map((n) => kindOf(n) === "machine" ? n : keep(n))
   const fresh = placed.filter((n) => !before.has(n.id) && kindOf(n) !== "machine")
@@ -384,5 +441,6 @@ export function reconcile(
   held.push(...placed.filter((n) => !before.has(n.id) && kindOf(n) === "machine"))
   const order = new Map(next.map((n, i) => [n.id, i]))
   held.sort((a, b) => order.get(a.id)! - order.get(b.id)!)
-  return { nodes: held, edges: nextEdges, relayout: true }
+  const added = new Set(fresh.map((n) => n.id))
+  return { nodes: frameUp(columnByFrame(held, added)), edges: nextEdges, relayout: true }
 }

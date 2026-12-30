@@ -1,6 +1,7 @@
 import { lazy, Suspense, useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent } from "react"
 import { ChevronRight } from "lucide-react"
-import type { GroupsAnswer } from "../api/types"
+import type { AgentCard, GroupsAnswer } from "../api/types"
+import { matches } from "./AgentList"
 import { GRAPH_HEIGHT, graphHeightOf, type Prefs } from "../prefs"
 import type { GraphProps } from "./GraphView"
 import { GraphIcon } from "./icons"
@@ -27,6 +28,17 @@ export function graphPatch(open: boolean): Pick<Prefs, "graph"> {
 /** The remembered change a click on the "Runs on" switch makes (#1623, per person). */
 export function runsOnPatch(on: boolean): Pick<Prefs, "runsOn"> {
   return { runsOn: on ? "on" : "off" }
+}
+
+/** #1623: whether an agent the graph shows states a machine: one of the list's
+ * scope (`names`, left out: every card) that the search holds. */
+export function hasMachine(cards: readonly AgentCard[], names: ReadonlySet<string> | undefined, query: string): boolean {
+  return cards.some((c) => !!c.machine && (names?.has(c.name) ?? true) && (!query.trim() || matches(c, query)))
+}
+
+/** The agents of the list's scope; undefined until the list is read. */
+export function listedNames(answer: GroupsAnswer | null): ReadonlySet<string> | undefined {
+  return answer ? new Set(answer.groups.flatMap((g) => g.agents)) : undefined
 }
 
 /** The remembered height a drag or a key press makes (prefs.ts, per person), or null to go
@@ -71,7 +83,7 @@ function HeightNow() {
  * people, channels and agents of the list's scope and search. A click on an
  * agent opens the detail drawer, which lies over the graph. Not in the menu:
  * the strip belongs to the Agents page. */
-export function GraphStrip({ open, onToggle, height = null, onHeight, runsOn, onRunsOn, cards, ...graph }: GraphProps & {
+export function GraphStrip({ open, onToggle, height = null, onHeight, runsOn, onRunsOn, names, cards, ...graph }: GraphProps & {
   open: boolean
   onToggle: (open: boolean) => void
   /** The height the operator dragged the graph to (px, null: it fills the window's height). */
@@ -81,6 +93,8 @@ export function GraphStrip({ open, onToggle, height = null, onHeight, runsOn, on
   /** #1623: whether the graph frames the agents by the machine they run on;
    * the frames are off at start (the pref's default). */
   runsOn?: boolean
+  /** The agents of the list's scope: the switch is there only when one shown states a machine. */
+  names?: ReadonlySet<string>
   /** The pick to remember after a click on the "Runs on" switch. */
   onRunsOn?: (on: boolean) => void
 }) {
@@ -149,8 +163,8 @@ export function GraphStrip({ open, onToggle, height = null, onHeight, runsOn, on
       <div className="graph-strip__head">
         <h2>Graph</h2>
         {/* #1623: the "Runs on" frames, off at start; the switch is not there at
-            all when no shown card states a machine (a member who may see none) */}
-        {cards.some((c) => c.machine) && (
+            all when no shown agent states a machine (a member who may see none) */}
+        {hasMachine(cards, names, graph.query) && (
           <label className="graph-strip__runs" title="Group the graph by the machine each agent runs on">
             <input type="checkbox" checked={runsOn === true} onChange={(e) => onRunsOn?.(e.target.checked)} />
             Runs on
