@@ -10,7 +10,7 @@ import { mockOwn } from "../api/mockOwn"
 import { httpApi } from "../api/http"
 import type { Ask, ConsoleApi, ForeignInfo, HomesAnswer, KeysView, MyAgent, Operator, TrustOwn, TrustRetry } from "../api/types"
 import { loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
-import { chatApprovalsEnvelope, followEnvelope, foreignRequestsEnvelope } from "../trust/build"
+import { chatApprovalsEnvelope, followEnvelope, patternEnvelope, foreignRequestsEnvelope } from "../trust/build"
 import { loadFollows, saveFollow } from "../trust/followStore"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import * as own from "../trust/ownSettings"
@@ -26,7 +26,7 @@ import { useHomeSettings } from "./homeSettings"
 import { LATER_TEXT, readOwn } from "./ownRead"
 import { seenAny } from "./ownInTest"
 import { SignedApprovals } from "./SignedApprovals"
-import { ELSEWHERE_TEXT, NOT_SET, UNREAD_TEXT } from "./SettingState"
+import { ELSEWHERE_TEXT, NOT_SET, REMOVED_TEXT, UNREAD_TEXT } from "./SettingState"
 import { CHANGED_TEXT, NONE_FOUND, READING, sideAfter, standingOf, UNREAD, type Facts, type Side } from "./standing"
 import { FOLLOW_DEFAULT, useFollowSave } from "./TrustFollow"
 
@@ -356,7 +356,7 @@ describe("RT-6.52 step 1f the record read back and this browser's copy", () => {
   it("keeps a follow per home, the end of one too, and none this page could not have made", async () => {
     const follow = (home: string, iat: number, over = {}) => followEnvelope({
       ...by(iat), home, persons: ["erin"], anyOwner: false, sandboxed: true, repo: "", hosts: ["one", "two"], until: iat + TERM_MAX, ...over })
-    answer = came(["recipes", await follow("recipes", NOW - 9)], ["garden", await follow("garden", NOW - 9, { until: NOW + DAY })])
+    answer = came(["recipes", await follow("recipes", NOW - 9)], ["garden", await follow("garden", NOW - 9, { persons: ["erin", "carl"] })])
     expect((await readOwn(api, "ann")).approvals).toMatchObject(NONE_FOUND)
     expect(loadFollows("ann")).toEqual({ recipes: {
       on: true, whose: "owner", sandboxed: true, repo: "", hosts: "one, two", until: NOW - 9 + TERM_MAX, owner: "erin" } })
@@ -772,7 +772,7 @@ describe("RT-6.52 step 1f what was known stays known", () => {
     keys = { ...keys, keys: [own2], removed: [{ credential_id: first.credential_id, at: NOW }] }
     await poll()
     for (const label of [APPROVALS, FOREIGN]) {
-      expect([row(label).includes(ELSEWHERE_TEXT), shut(label)]).toEqual([true, true])
+      expect([row(label).includes(REMOVED_TEXT), shut(label)]).toEqual([true, true])
     }
     expect(loadForeign("ann")).toEqual(copy)
     page().foreign.startOver()
@@ -795,6 +795,13 @@ describe("RT-6.52 step 1f what was known stays known", () => {
   const elsewhere = (): void => {
     for (const label of [APPROVALS, FOREIGN]) {
       expect([row(label).includes(ELSEWHERE_TEXT), pressed(label), shut(label)]).toEqual([true, [], true])
+    }
+  }
+  /** What the hosts do instead is shown, and nothing may be picked before "Sign" or "Start over" (#1768). */
+  const removed = (): void => {
+    expect([pressed(APPROVALS), pressed(FOREIGN), row(FOREIGN).includes("Anyone, without asking you")]).toEqual([["All"], [], true])
+    for (const label of [APPROVALS, FOREIGN]) {
+      expect([row(label).includes(REMOVED_TEXT), row(label).includes(ELSEWHERE_TEXT), shut(label)]).toEqual([true, false, true])
     }
   }
   /** "Start over" and one signature for each setting. */
@@ -824,11 +831,57 @@ describe("RT-6.52 step 1f what was known stays known", () => {
     for (const open of [() => {}, reopen]) {
       open()
       await settled()
-      elsewhere()
+      removed()
       expect([loadApprovals("ann")?.iat, loadForeign("ann")?.iat]).toEqual([NOW - 9, NOW - 9])
     }
     await signAnew()
     await settledAgain(rows)
+  })
+
+  it("\"Sign\" beside a setting whose passkey was removed signs again what it said, the approved people too (#1768)", async () => {
+    saveApprovals("ann", await keptApprovals(NOW - 9, { homes: [{ home: "garden", level: "most" }] }))
+    saveForeign("ann", await kept(NOW - 9, { default: "approved", homes: [{ home: "garden", level: "approved", people: ["erin"] }] }))
+    await older()
+    await settled()
+    await poll()
+    for (const label of [APPROVALS, FOREIGN]) {
+      expect([row(label).includes(`aria-label="Sign: ${label}"`), row(label).includes("Start over")]).toEqual([true, false])
+    }
+    page().approvals.signRemoved()
+    page().foreign.signRemoved()
+    expect([page().approvals.draft, page().foreign.draft.people]).toEqual([{ def: "host", homes: { garden: "most" } }, { garden: ["erin"] }])
+    page().settings.sign()
+    expect(drawn()).not.toContain(UNKNOWN_EARLIER)
+    page().settings.gesture()
+    await vi.waitFor(() => { expect(loadApprovals("ann")?.iat).toBeGreaterThan(NOW - 9) })
+    await vi.waitFor(() => { expect(page().settings.flow?.at).toBe(1) })
+    page().settings.gesture()
+    await vi.waitFor(() => { expect(loadForeign("ann")?.iat).toBeGreaterThan(NOW - 9) })
+    expect(loadForeign("ann")).toMatchObject({ default: "approved", homes: [{ home: "garden", level: "approved", people: ["erin"] }] })
+    await poll()
+    expect([pressed(APPROVALS), pressed(FOREIGN)]).toEqual([["Host only"], ["People I approve"]])
+  })
+
+  it("claims no level while an older \"Nobody\" by another key still holds, and offers no \"Sign\" for a copy that is not the newest (#1768)", async () => {
+    saveApprovals("ann", await keptApprovals(NOW - 20))
+    const rows = await older(), by2 = { signerKey: keys.keys[0].credential_id }
+    answer = came(...rows, ["garden", await requests(NOW - 90, { ...by2, default: "nobody", homes: [] })], ["garden", await requests(NOW - 9)], ["garden", await approvals(NOW - 9)])
+    await settled()
+    expect([row(FOREIGN).includes(ELSEWHERE_TEXT), row(FOREIGN).includes("Anyone, without asking you")]).toEqual([true, false])
+    expect([row(APPROVALS).includes(REMOVED_TEXT), row(APPROVALS).includes("Start over"), row(APPROVALS).includes('"Sign: ')]).toEqual([true, true, false])
+  })
+
+  it("a follow and a pattern by a removed key are reported with their homes, until a newer one counts (#1768)", async () => {
+    const follow = (iat: number, signerKey = cred) => followEnvelope({
+      ...by(iat), signerKey, home: "recipes", persons: ["erin"], anyOwner: false, sandboxed: true, repo: "", hosts: [], until: iat + TERM_MAX })
+    const none = await patternEnvelope({ ...by(NOW - 8), home: "garden", pattern: "ad-hoc", until: NOW + DAY })
+    const gone = await follow(NOW - 9)
+    await older()
+    answer = came(["recipes", gone], ["garden", none])
+    const { lost } = await readOwn(api, "ann")
+    expect([[...lost?.follow ?? []], [...lost?.pattern ?? []]]).toEqual([[["recipes", NOW - 9]], [["garden", NOW - 8]]])
+    answer = came(["recipes", gone], ["recipes", await follow(NOW - 5, keys.keys[0].credential_id)])
+    expect((await readOwn(api, "ann")).lost?.follow.size).toBe(0)
   })
 
   it("in a browser without the copy the newer record by a removed key says so", async () => {
@@ -836,7 +889,7 @@ describe("RT-6.52 step 1f what was known stays known", () => {
     const rows = [...await older(), ...newer]
     answer = came(...rows)
     await settled()
-    elsewhere()
+    removed()
     expect([loadApprovals("ann"), loadForeign("ann")]).toEqual([null, null])
     await signAnew()
     await settledAgain(rows)
@@ -927,7 +980,7 @@ describe("RT-6.52 step 1f what was known stays known", () => {
     await older()
     answer = { state: "reading", records: [] }
     await poll()
-    expect([row(FOREIGN).includes(ELSEWHERE_TEXT), shut(FOREIGN)]).toEqual([true, true])
+    expect([row(FOREIGN).includes(REMOVED_TEXT), shut(FOREIGN)]).toEqual([true, true])
   })
 
   it("a copy signed by a new key while the key list was asked is not judged by that list", async () => {
@@ -949,7 +1002,7 @@ describe("RT-6.52 step 1f what was known stays known", () => {
     keys = { ...keys, removed: keys.removed.map((r) => ({ ...r, at: ahead })) }
     answer = came(...rows)
     await settled()
-    elsewhere()
+    removed()
     await signAnew()
     expect([loadApprovals("ann")?.iat, loadForeign("ann")?.iat]).toEqual([ahead - 8, ahead - 8])
     await settledAgain(rows)
@@ -960,7 +1013,7 @@ describe("RT-6.52 step 1f what was known stays known", () => {
     keys = { ...keys, removed: keys.removed.map((r) => ({ ...r, at })) }
     answer = came(...rows, ["garden", await approvals(at + after)], ["garden", await requests(at + after)])
     await settled()
-    if (locks) elsewhere()
+    if (locks) removed()
     else expect([pressed(APPROVALS), pressed(FOREIGN), shut(APPROVALS), shut(FOREIGN)]).toEqual([["Off"], ["People I approve"], false, false])
   })
 

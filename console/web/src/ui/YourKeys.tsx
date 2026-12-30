@@ -5,6 +5,7 @@ import { b64u } from "../trust/signedobj"
 import { createKey, type PinKey } from "../trust/passkey"
 import { pinLine } from "../trust/pinline"
 import { CrossIcon, KeyIcon } from "./icons"
+import { RemoveKeyDialog } from "./RemoveKeyDialog"
 import { Field, failureText, loadKey, nowSec } from "./TrustParts"
 import type { Note } from "./useApprovals"
 
@@ -44,11 +45,11 @@ function KeyBadges({ keys, onRemove }: { keys: PersonKey[]; onRemove: (k: Person
 
 /** "Add passkey"; the device name (and who signs the further key in) is asked only after it was clicked, and after
  * a fresh login where the login is too old (`gate`): the passkey prompt then follows a click of its own. */
-function AddKey({ keys, signer, setSigner, label, setLabel, loaded, onAdd, gate }: {
+function AddKey({ asking, setAsking, keys, signer, setSigner, label, setLabel, loaded, onAdd, gate }: {
+  asking: boolean; setAsking: (v: boolean) => void
   keys: PersonKey[]; signer: string; setSigner: (v: string) => void; label: string; setLabel: (v: string) => void
   loaded: boolean; onAdd: () => void; gate: (then: () => void) => void
 }) {
-  const [asking, setAsking] = useState(false)
   const full = keys.length >= 8
   if (!asking) {
     return <button type="button" disabled={full} onClick={() => { gate(() => { setAsking(true) }) }}>Add passkey</button>
@@ -118,8 +119,8 @@ export function KeyStatus({ state }: { state: Note | null }) {
 const line = (text: string): Note => ({ text, login: null })
 
 /** The key list as read or changed, the status line, and how an act runs: `gate` gets a fresh login first where
- * one is needed (`then` at once where none is: nothing awaited before a passkey prompt), `run` shows the act's
- * outcome and remembers a refusal of the login as too old. */
+ * one is needed (`then` at once where none is: nothing awaited before a passkey prompt; `force`: the console refused
+ * the login as too old), `run` shows the act's outcome and remembers a refusal of the login as too old. */
 function useKeyActs(api: ConsoleApi, fresh: Fresh | undefined) {
   const [view, setView] = useState<KeysView | null>(null)
   const [state, setNote] = useState<Note | null>(null)
@@ -129,20 +130,28 @@ function useKeyActs(api: ConsoleApi, fresh: Fresh | undefined) {
     try { setView(await api.keysList()) } catch (e: unknown) { setNote(line(keysFailure(e))) }
   }, [api])
   useEffect(() => { void reload() }, [reload])
-  const gate = (then: () => void): void => {
-    const waiting = fresh?.(refused) ?? null
+  const gate = (then: () => void, force = false): void => {
+    const waiting = fresh?.(force || refused) ?? null
     if (waiting === null) { then(); return }
     waiting.then((note) => { if (note === null) { setRefused(false); then() } else setNote(note) },
       (e: unknown) => { setState(keysFailure(e)) })
   }
+  const failed = (e: unknown): void => {
+    if (e instanceof KeysRefused && e.status === 403) setRefused(true)
+    setState(keysFailure(e))
+  }
   const run = (job: () => Promise<KeysView>, done: string) => (): void => {
     setState("Waiting for your passkey…")
-    job().then((v) => { setView(v); setState(done) }, (e: unknown) => {
-      if (e instanceof KeysRefused && e.status === 403) setRefused(true)
-      setState(keysFailure(e))
-    })
+    job().then((v) => { setView(v); setState(done) }, failed)
   }
-  return { view, state, gate, run }
+  /** Whether the key is off the list now. */
+  const remove = async (k: PersonKey): Promise<boolean> => {
+    setNote(null)
+    try { setView(await api.keysRemove(k.credential_id)) } catch (e: unknown) { failed(e); return false }
+    setState("Key removed.")
+    return true
+  }
+  return { view, state, gate, run, remove, clear: () => { setNote(null) } }
 }
 
 export function YourKeys({ api, anchor, fresh, onView, tip }: {
@@ -150,10 +159,12 @@ export function YourKeys({ api, anchor, fresh, onView, tip }: {
   /** The tooltip of "Your Passkeys". */
   tip?: string
 }) {
-  const { view, state, gate, run } = useKeyActs(api, fresh)
+  const { view, state, gate, run, remove, clear } = useKeyActs(api, fresh)
   useReported(view, onView)
   const [label, setLabel] = useState("")
   const [signer, setSigner] = useState("")
+  const [asking, setAsking] = useState(false)
+  const [removing, setRemoving] = useState<PersonKey | null>(null)
   const keys = view?.keys ?? []
   const signerKey = keys.find((k) => k.credential_id === signer) ?? keys[0]
   const send = async (fresh: PinKey): Promise<KeysView> => api.keysPut(await envelopeFor(anchor, fresh, signerKey, view))
@@ -161,24 +172,21 @@ export function YourKeys({ api, anchor, fresh, onView, tip }: {
   const stored = loadKey(anchor)
   const movable = isMovable(stored, view)
   const move = run(() => (stored === null ? Promise.reject(new Error("no passkey here")) : send(stored)), "Your passkey from this browser is on the list.")
-  // the pop-up first, straight in the click, then the question
-  const remove = (k: PersonKey): void => {
-    gate(() => {
-      if (!window.confirm(`Remove "${k.label}"? Hosts stop counting it with their next update; it never comes back.`)) return
-      run(() => api.keysRemove(k.credential_id), "Key removed.")()
-    })
-  }
+  // the pop-up first, straight in the click, then the question (RemoveKeyDialog)
+  const ask = (k: PersonKey): void => { gate(() => { clear(); setRemoving(k) }) }
   return (
     <section className="keys" aria-label="Your Passkeys">
       <span className="home-row__label keys__label" title={tip}>Your Passkeys</span>
       <ul className="homes-people" aria-label="Your Passkeys">
-        <KeyBadges keys={keys} onRemove={remove} />
+        <KeyBadges keys={keys} onRemove={ask} />
       </ul>
-      <AddKey keys={keys} signer={signerKey?.credential_id ?? ""} setSigner={setSigner} label={label} setLabel={setLabel} loaded={view !== null} onAdd={add} gate={gate} />
+      <AddKey asking={asking} setAsking={setAsking} keys={keys} signer={signerKey?.credential_id ?? ""} setSigner={setSigner} label={label} setLabel={setLabel} loaded={view !== null} onAdd={add} gate={gate} />
       {movable && stored !== null && (
         <button type="button" onClick={() => { gate(move) }}>Add "{stored.label}" from this browser</button>)}
       {keys.length > 0 && <PinLine anchor={anchor} view={view} />}
-      <KeyStatus state={state} />
+      {removing === null ? <KeyStatus state={state} /> : (
+        <RemoveKeyDialog api={api} anchor={anchor} k={removing} last={keys.length === 1} gate={gate} remove={remove} note={state}
+          onClose={() => { setRemoving(null) }} onAdd={() => { setRemoving(null); setAsking(true) }} />)}
     </section>
   )
 }

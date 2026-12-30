@@ -3,7 +3,11 @@ import type { SavedForeign } from "../trust/foreignStore"
 import { NUMBER_AHEAD_SEC } from "./approvalsState"
 import { FOREIGN_LEVELS, normalAnchor, type ForeignLevel } from "../trust/signedobj"
 
+export const FOREIGN_LABEL = "Accept foreign requests from"
 export const FOREIGN_NAMES: Record<ForeignLevel, string> = { nobody: "Nobody", approved: "People I approve", members: "Home members" }
+
+/** What the hosts do where no record counts (`AS_TODAY` in foreignrecord.py). */
+export const WITHOUT_RECORD = "Anyone, without asking you"
 
 /** What the page preselects where this browser knows no record (ADR-045 point 1, the owner's decision). Not in
  * force until signed. */

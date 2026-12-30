@@ -3,6 +3,7 @@ import { TrustRefused, type AgentCard, type ConsoleApi, type KeysView } from "..
 import { patternEnvelope } from "../trust/build"
 import { loadPattern, savePattern, type SavedPattern } from "../trust/patternStore"
 import { TERM_MAX, type Pattern } from "../trust/signedobj"
+import type { LostHomes } from "./ownRead"
 import { followSignerOf } from "./TrustFollow"
 import { failureText, loadKey, NoteLine, nowSec, sender } from "./TrustParts"
 import { Crown, RenewIcon, WarnIcon } from "./icons"
@@ -47,14 +48,23 @@ const dayText = (sec: number): string => {
 }
 
 /** What the switch signs with. */
-export interface PatternBy { api: ConsoleApi; anchor: string; view: KeysView | null; cards?: AgentCard[] }
+export interface PatternBy { api: ConsoleApi; anchor: string; view: KeysView | null; cards?: AgentCard[]
+  /** The homes whose newest pattern is by a passkey removed since (#1768). */
+  lost?: LostHomes
+}
+
+/** What this browser signed for a home, null where the passkey that signed it was removed: that counts nowhere. */
+export function patternKept(anchor: string, home: string, lost: LostHomes | undefined): SavedPattern | null {
+  const saved = loadPattern(anchor, home)
+  return saved !== null && saved.iat <= (lost?.get(home) ?? 0) ? null : saved
+}
 
 /** Has the passkey sign the record, sends it and only then keeps it in this browser. */
 export async function signPattern(by: PatternBy, home: string, pattern: Pattern, now: number): Promise<SavedPattern> {
   const signer = followSignerOf(by.view, loadKey(by.anchor)?.cred ?? null, location.hostname)
   // a pattern has no form without a signature
   if (signer.key === null || signer.unsigned || by.anchor === "") throw new Error(signer.why ?? "This needs your passkey.")
-  const iat = Math.max(now, (loadPattern(by.anchor, home)?.iat ?? 0) + 1), until = iat + TERM_MAX
+  const iat = Math.max(now, (loadPattern(by.anchor, home)?.iat ?? 0) + 1, (by.lost?.get(home) ?? 0) + 1), until = iat + TERM_MAX
   // nothing is awaited before the gesture: the browser asks for the passkey only right after a click
   const raw = await patternEnvelope({ signer: by.anchor, signerKey: signer.key, home, pattern, now: iat, until, rp: signer.rp })
   await sender(by.api)(home, raw)
@@ -75,23 +85,35 @@ function OlderHosts({ hosts }: { hosts: AgentCard[] }) {
   )
 }
 
+/** Beside "Coordinator", which holds since the passkey that signed "No coordinator" was removed. */
+function SignRemoved({ home, busy, sign }: { home: string; busy: boolean; sign: () => void }) {
+  return (
+    <span className="approvals-buttons">
+      <span className="approvals-ends">No coordinator: passkey removed</span>
+      <button type="button" className="homes-primary" aria-label={`Sign: No coordinator in ${home}`} disabled={busy} onClick={sign}>Sign</button>
+    </span>
+  )
+}
+
 /** "👑 Coordinator / No coordinator" of an own home; `tasks` ("Accept tasks from") stands on its line only with a
  * coordinator. "Save with passkey" appears once the switch differs from what stands. */
 export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy; tasks: ReactNode }) {
   const [picked, setPicked] = useState<Pattern | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
-  const saved = loadPattern(by.anchor, home)
+  const saved = patternKept(by.anchor, home, by.lost)
+  // "No coordinator" ended with its passkey, and can be signed anew
+  const removed = saved === null && by.lost?.has(home) === true && loadPattern(by.anchor, home)?.pattern === "ad-hoc"
   const stands = patternNow(saved, by.cards, home, nowSec())
   const shown = picked ?? stands
   const none = shown === "ad-hoc"
   const ends = saved?.pattern === "ad-hoc" && nowSec() < saved.until ? saved.until : null
-  const save = async (): Promise<void> => {
+  const save = async (pattern = shown): Promise<void> => {
     if (busy) return
     setBusy(true)
     setNote(null)
     try {
-      await signPattern(by, home, shown, nowSec())
+      await signPattern(by, home, pattern, nowSec())
       setPicked(null)
     } catch (e: unknown) {
       setNote({ text: failureText(e), login: e instanceof TrustRefused ? e.login : null })
@@ -112,6 +134,7 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
           <button type="button" className="homes-icon" aria-label="Renew" title={ends === null ? "Renew" : `until ${dayText(ends)}`}
             disabled={busy} onClick={() => { void save() }}><RenewIcon /></button>
         )}
+        {removed && shown === stands && <SignRemoved home={home} busy={busy} sign={() => { void save("ad-hoc") }} />}
         {!none && tasks}
       </div>
       {none && <OlderHosts hosts={olderHosts(by.cards, home)} />}

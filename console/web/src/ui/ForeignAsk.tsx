@@ -12,14 +12,16 @@ import { pollOwn } from "./ownRead"
 import { CHANGED_TEXT, READING, type Side } from "./standing"
 import { otherPerson } from "./freshLogin"
 import { useLeft } from "./useLeft"
+import { parseEnvelope } from "../trust/envelope"
+import { searchOf } from "../nav"
 import { approveHere, RENEW_SEC, yesHereOffered, type Approved } from "../trust/foreignRequests"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
-import { LIFE, normalAnchor, type ForeignLevel, type ForeignRequests } from "../trust/signedobj"
+import { LIFE, normalAnchor, unb64u, type ForeignLevel, type ForeignRequests } from "../trust/signedobj"
 import { approvalHomes, goneHomes, held, homesFor, sendRecord, type Gone } from "./approvalsSign"
 import { Sending, useSendingFocus } from "./Sending"
 import { Markdown } from "./markdown"
 import type { ShownName } from "./agents"
-import { approvalLines, publicHome, type ApprovalLine, type ForeignSetting, type Mark, type Marked } from "./foreignState"
+import { approvalLines, FOREIGN_LABEL, publicHome, WITHOUT_RECORD, type ApprovalLine, type ForeignSetting, type Mark, type Marked } from "./foreignState"
 import { homeOf, MarkedPeople } from "./ForeignRequests"
 import { followSignerOf } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
@@ -70,6 +72,7 @@ export const WHY = {
   record: "The record does not verify: answer Once or No",
   unsigned: "Not signed yet, and set in another browser: answer Once or No",
   newer: "Signed elsewhere since: answer Once or No",
+  removed: "Signed with a passkey you removed: answer Once or No",
   full: "The record is full: answer Once or No",
 } as const
 
@@ -130,7 +133,17 @@ async function onCard(f: ForeignInfo, anchor: string, keys: KeysView, now: numbe
 async function inForce(f: ForeignInfo, me: Operator, { keys, own }: { keys: KeysView; own: Side }, now: number): Promise<HeldRecord | string> {
   const old = await onCard(f, anchorOf(me), keys, now)
   const newest = yesHereOffered(f.iat, true, Math.max(f.known, newestHere(me, own)))
+  if (newest && !own.nobody && keySigned(f, keys)) return WHY.removed
   return newest || old === WHY.record ? old : WHY.newer
+}
+
+/** Whether a key the person removed since signed the card's record: then nobody's requests are held to it any more. Its
+ * own word is enough here, for nothing is signed over it. */
+function keySigned(f: ForeignInfo, keys: KeysView): boolean {
+  try {
+    const { signer_key } = parseEnvelope(unb64u(f.record)).obj
+    return keys.removed.some((k) => k.credential_id === signer_key)
+  } catch { return false }
 }
 
 /** What "Yes, and here" would sign, or why it signs nothing. */
@@ -350,6 +363,13 @@ function Status({ note }: { note: Note | null }) {
   )
 }
 
+/** Why "Yes, and here" is not offered; for a setting whose passkey was removed (#1768) what holds now, and the way to
+ * the Manage page, where it is signed anew. */
+export function WhyNot({ why }: { why: string | null }) {
+  if (why !== WHY.removed) return <p className="small muted">{why}</p>
+  return <p className="small muted">{FOREIGN_LABEL}: {WITHOUT_RECORD}. {why}. <a className="link" href={searchOf({ view: "homes" })}>Sign</a></p>
+}
+
 export function ForeignBox(props: ForeignBoxProps) {
   const { ask, me, data } = props
   const plan = usePlan(ask.foreign, me, data)
@@ -362,7 +382,7 @@ export function ForeignBox(props: ForeignBoxProps) {
     <div className="asks__foreign" aria-label="Answer the request">
       <div className="asks__foreign-text">
         <Request f={ask.foreign} />
-        {ready ? <Preview lines={ready.lines} /> : <p className="small muted">{plan as string | null}</p>}
+        {ready ? <Preview lines={ready.lines} /> : <WhyNot why={plan as string | null} />}
         <Status note={state.note} />
         {context && <details className="small"><summary>Ask</summary>
           <Markdown className="asks__text" text={context} /></details>}

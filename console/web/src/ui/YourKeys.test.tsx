@@ -2,6 +2,7 @@ import { isValidElement, type ReactElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
+vi.mock("react", async (orig) => (await import("./hookTestHelper")).hooksOver(await orig<object>()))
 vi.mock("../trust/passkey", () => ({
   sign: vi.fn(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" })),
   createKey: vi.fn(),
@@ -9,7 +10,9 @@ vi.mock("../trust/passkey", () => ({
 import { loads, unb64u, OWNER_KEY_LIFE, type Json } from "../trust/signedobj"
 import { mockApi } from "../api/mock"
 import { KeysRefused } from "../api/types"
+import { RemoveKeyDialog, type RemoveKeyProps } from "./RemoveKeyDialog"
 import { envelopeFor, isMovable, keysFailure, KeyStatus, LOGIN_REFUSED, YourKeys } from "./YourKeys"
+import { forget, render } from "./hookTestHelper"
 import type { Note } from "./useApprovals"
 
 const FRESH = { cred: "Zmw", pub: "cHVi", alg: "ES256" as const, label: "phone" }
@@ -58,29 +61,34 @@ describe("RT-6.55 Your Passkeys", () => {
     expect(asked).toHaveBeenCalledTimes(1)
   })
 
-  it("Remove with a stale login opens the pop-up first, in the click, and asks only after it (#1594)", async () => {
-    let tree: ReactNode = null
+  it("Remove with a stale login opens the pop-up first, in the click, and asks only after it (#1594, #1768)", async () => {
     const order: string[] = []
     let resolve: (n: Note | null) => void = () => {}
     const fresh = vi.fn((): Promise<Note | null> | null => { order.push("pop-up"); return new Promise((r) => { resolve = r }) })
     const api = { ...mockApi(), keysRemove: vi.fn(async () => ({ keys: [], rp_id: "", origin: "" }) as never) }
-    vi.stubGlobal("window", { confirm: vi.fn(() => { order.push("confirm"); return true }) })
-    function Grab() { tree = YourKeys({ api, anchor: "ann", fresh }); return tree }
-    renderToStaticMarkup(<Grab />)
+    forget()
+    const page = () => render(() => YourKeys({ api, anchor: "ann", fresh }))
     // the badges' element: its onRemove is what a key's × calls
     const badges = (function find(n: ReactNode): ReactElement<{ onRemove?: (k: typeof LISTED) => void }> | null {
       if (Array.isArray(n)) return n.map(find).find((x) => x) ?? null
       if (!isValidElement(n)) return null
       const el = n as ReactElement<{ onRemove?: (k: typeof LISTED) => void; children?: ReactNode }>
       return el.props.onRemove ? el : find(el.props.children)
-    })(tree)
+    })(page())
+    const dialog = () => (function find(n: ReactNode): ReactElement<RemoveKeyProps> | null {
+      if (Array.isArray(n)) return n.map(find).find((x) => x) ?? null
+      if (!isValidElement(n)) return null
+      return n.type === RemoveKeyDialog ? n as ReactElement<RemoveKeyProps> : find((n as ReactElement<{ children?: ReactNode }>).props.children)
+    })(page())
     badges?.props.onRemove?.(LISTED)
     expect(order).toEqual(["pop-up"]) // no question before the pop-up: it opens straight in the click
-    expect(api.keysRemove).not.toHaveBeenCalled()
+    expect(dialog()).toBeNull()
     resolve(null)
-    await vi.waitFor(() => { expect(api.keysRemove).toHaveBeenCalledWith("b2xk") })
-    expect(order).toEqual(["pop-up", "confirm"])
-    vi.unstubAllGlobals()
+    await vi.waitFor(() => { expect(dialog()?.props.k).toBe(LISTED) })
+    expect(api.keysRemove).not.toHaveBeenCalled() // the dialog's answer does that
+    dialog()?.props.onAdd() // "Add a passkey first": the dialog goes, the way to add one opens
+    expect(dialog()).toBeNull()
+    expect(renderToStaticMarkup(page())).toContain('aria-label="Device name"')
   })
 
   it("a blocked pop-up's line offers the plain fresh login (#1594)", () => {

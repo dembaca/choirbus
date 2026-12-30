@@ -22,6 +22,8 @@ export interface Side {
   /** The highest number of a record by a key removed since, at most `NUMBER_AHEAD_SEC` after the removal by the login
    * service's clock: the next number goes above it, also where this browser's clock is slow. */
   ended?: number
+  /** Of the foreign requests: the newest record that is left says "Nobody" for a home, and that holds there. */
+  nobody?: boolean
 }
 
 export const READING: Side = { state: "reading", above: 0, full: false }
@@ -93,6 +95,17 @@ function withoutCopy({ side, mine }: Facts, newest: number): Standing {
   if (side.state === "unread") return "unread"
   if (newest > 0 || side.full || side.refused !== undefined) return "elsewhere"
   return mine === undefined ? "reading" : "unset" // the agents may still state one
+}
+
+/** Whether nothing holds only because the passkey that signed the newest record was removed (#1768): then the page can
+ * say what the hosts do without one. Not where the records could not be read, or where an older "Nobody" still holds.
+ * `copy`: this browser's copy, also one that no longer counts. `signs`: it is that newest record, so it can be signed
+ * once more. */
+export function keyRemoved(standing: Standing, f: Pick<Facts, "stated" | "side">, copy: { iat: number; envelope: string } | null): { signs: boolean } | null {
+  const { side } = f, lost = copy !== null && copy.envelope === side.lost ? copy.iat : 0
+  const top = Math.max(side.ended ?? 0, lost), newest = newestKnown(f)
+  if (standing !== "elsewhere" || side.state !== "read" || side.nobody || top === 0 || newest > top) return null
+  return { signs: lost === top }
 }
 
 /** What a gesture rests on: whose page it is, how the setting stands there and the record it was drawn from. A click

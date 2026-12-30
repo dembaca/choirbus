@@ -284,6 +284,26 @@
 .sign__count { display: inline-flex; align-items: center; gap: 5px; margin-right: auto; color: var(--muted); font-size: 12px; }
 .sign__foot .homes-primary { display: inline-flex; align-items: center; gap: 7px; }
 
+/* "Remove <key>?" (#1768): what ends with a passkey, home by home */
+.homes .removal { max-width: 640px; }
+.homes .removal h3 { padding: 20px 20px 12px; }
+.removal__last { margin-left: 10px; padding: 2px 9px; border-color: transparent; border-radius: 999px; background: var(--gone-bg); vertical-align: middle; }
+.removal__scroll { max-height: 55vh; padding: 0 20px; overflow: auto; }
+.removal__table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.removal__table td, .removal__table th { padding: 6px 12px 6px 0; text-align: left; vertical-align: top; }
+.removal__table tbody td { border-top: 1px solid var(--line); }
+.removal__table thead td { width: 28%; }
+.removal__table thead th:nth-child(2) { width: 25%; }
+.removal__table thead th, .removal__table .removal__part { color: var(--muted); font-size: 11px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; }
+.removal__table .removal__part { padding-top: 16px; }
+.removal__homes { font-family: var(--mono); overflow-wrap: anywhere; }
+.removal__less { color: var(--ask-text); font-weight: 600; }
+.removal__lost { color: var(--gone); font-weight: 600; }
+.removal__note { margin: 0; padding: 0 20px 12px; }
+.removal .sign__foot { padding: 16px 20px 20px; border-top: 0; }
+.removal__outcomes { margin: 12px 20px 0; padding: 10px 0 0; border-top: 1px solid var(--line); list-style: none; }
+.removal__outcomes li[data-state="cancelled"], .removal__outcomes li[data-state="refused"] { color: var(--ask-text); }
+
 /* A home's "Sign" and "Discard", once, below its settings, with what the signing said beside them (#1594). */
 .homes-sign { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding-top: 8px; }
 .homes-sign .homes-card__note { padding: 0; }

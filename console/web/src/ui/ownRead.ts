@@ -4,10 +4,10 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import type { ConsoleApi, KeysView, TrustOwn } from "../api/types"
 import { loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
-import { loadFollows, saveFollow, type SavedFollow } from "../trust/followStore"
+import { followNumber, loadFollows, saveFollow, type SavedFollow } from "../trust/followStore"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { checkSigner, parseEnvelope } from "../trust/envelope"
-import { ownSettings, type Delivered, type FollowRecord, type Found, type OwnSettings } from "../trust/ownSettings"
+import { ownSettings, requestsAt, type ApprovalsRecord, type Delivered, type FollowRecord, type Found, type OwnSettings, type RequestsRecord } from "../trust/ownSettings"
 import {
   APPROVAL_HOMES_MAX, APPROVAL_LEVELS, b64u, FOREIGN_LEVELS, LIFE, normalAnchor, SignedObjectError, TERM_MAX, unb64u, type ApprovalLevel, type ForeignLevel,
 } from "../trust/signedobj"
@@ -17,8 +17,11 @@ import { NUMBER_AHEAD_SEC } from "./approvalsState"
 import { READING, sideAfter, UNREAD, type Side } from "./standing"
 import { loadKey, nowSec } from "./TrustParts"
 
-/** What was read of the two whole settings. The follows are only kept. */
-export interface OwnRead { approvals: Side; requests: Side }
+/** The homes whose newest record is by a key the person removed since, each with its number: nothing holds there. */
+export type LostHomes = ReadonlyMap<string, number>
+
+/** What was read of the two whole settings. The follows are only kept; `lost`: of the follows and the patterns. */
+export interface OwnRead { approvals: Side; requests: Side; lost?: { follow: LostHomes; pattern: LostHomes } }
 export const ALL_READING: OwnRead = { approvals: READING, requests: READING }
 export const ALL_UNREAD: OwnRead = { approvals: UNREAD, requests: UNREAD }
 
@@ -43,7 +46,7 @@ const signed = (copy: Copy): copy is NonNullable<Copy> => copy !== null && !copy
 
 type Numbered = { at: number; iat: number }
 
-const highest = (of: readonly Numbered[]): number => Math.max(0, ...of.map((o) => o.iat))
+export const highest = (of: readonly Numbered[]): number => Math.max(0, ...of.map((o) => o.iat))
 
 /** The same where one of `others`, which the page cannot show, is newer. */
 function raised(side: Side, others: readonly Numbered[], got: TrustOwn): Side {
@@ -52,14 +55,21 @@ function raised(side: Side, others: readonly Numbered[], got: TrustOwn): Side {
   return { ...side, above, from: others.filter((o) => o.iat === above).map((o) => got.records[o.at].envelope) }
 }
 
-type WholeKind = "chat-approvals" | "foreign-requests"
+export type WholeKind = "chat-approvals" | "foreign-requests"
 
 /** The records of a kind that a key of the person's signed which they removed since. A host that saw one remembers its
  * number, so no older record holds there (`approvallevel._unlike`), and none is shown here. Nothing but the key's id
  * tells that it was theirs: one numbered after the removal is not. The removal's time is the login service's, not this
  * browser's, whose clock may be slow; the next number goes above every such record (`Side.ended`). */
-const endedByRemoval = (own: OwnSettings, kind: WholeKind): Numbered[] => own.refused.flatMap(({ at, iat, gone, kind: of }) =>
-  of === kind && iat !== null && gone !== undefined && iat <= gone + NUMBER_AHEAD_SEC ? [{ at, iat }] : [])
+export const endedByRemoval = (own: OwnSettings, kind: WholeKind | "follow" | "pattern"): (Numbered & { home: string })[] => own.refused.flatMap(({ at, home, iat, gone, kind: of }) =>
+  of === kind && iat !== null && gone !== undefined && iat <= gone + NUMBER_AHEAD_SEC ? [{ at, home, iat }] : [])
+
+/** The homes where such a record of a follow or a pattern sets every older one aside. */
+const lostHomes = (own: OwnSettings, kind: "follow" | "pattern"): LostHomes => {
+  const gone = endedByRemoval(own, kind)
+  return new Map([...own[kind]].flatMap(([home, found]) =>
+    found.state === "doubt" && highest(gone.filter((g) => g.home === home)) >= found.iat ? [[home, found.iat] as const] : []))
+}
 
 /** The highest number of the refused records of a kind, where none of it counts; nothing where none came. */
 function refusedOf(own: OwnSettings, kind: WholeKind, found: Whole): { refused?: number } {
@@ -100,42 +110,52 @@ const newer = (r: { iat: number }, last: { iat: number } | null, side: Side): bo
 function keepApprovals(anchor: string, records: Delivered[], found: OwnSettings["approvals"], side: Side): void {
   if (!("record" in found)) return
   const { record: r, at } = found, last = loadApprovals(anchor)
-  if (!newer(r, last, side) || !levels(APPROVAL_LEVELS, r) || r.homes.length > APPROVAL_HOMES_MAX) return
-  saveApprovals(anchor, {
-    default: r.default as ApprovalLevel, homes: r.homes as SavedApprovals["homes"], until: r.until,
-    ...delivery(records, at, last, r.iat, LIFE["chat-approvals"]),
-  })
+  if (!newer(r, last, side)) return
+  const copy = approvalsCopy(r, delivery(records, at, last, r.iat, LIFE["chat-approvals"]))
+  if (copy !== null) saveApprovals(anchor, copy)
 }
+
+/** A record as this browser keeps it; null for one with a level this release does not know. */
+export const approvalsCopy = (r: ApprovalsRecord, d: Omit<Delivery, "until">): SavedApprovals | null =>
+  !levels(APPROVAL_LEVELS, r) || r.homes.length > APPROVAL_HOMES_MAX ? null
+    : { default: r.default as ApprovalLevel, homes: r.homes as SavedApprovals["homes"], until: r.until, ...d }
 
 /** The same for the foreign requests. The record does not say which homes have a level of their own: one that differs
  * from the default, or that stands there for nobody, has. */
 function keepRequests(anchor: string, records: Delivered[], found: OwnSettings["requests"], side: Side): void {
   if (!("record" in found)) return
   const { record: r, at } = found, last = loadForeign(anchor)
-  if (!newer(r, last, side) || !levels(FOREIGN_LEVELS, r)) return
+  if (!newer(r, last, side)) return
+  const copy = requestsCopy(r, delivery(records, at, last, r.iat, LIFE["foreign-requests"]))
+  if (copy !== null) saveForeign(anchor, copy)
+}
+
+/** The same for the foreign requests. */
+export function requestsCopy(r: RequestsRecord, d: Omit<Delivery, "until">): SavedForeign | null {
+  if (!levels(FOREIGN_LEVELS, r)) return null
   const homes: SavedForeign["homes"] = r.homes.map((h) => ({ home: h.home, level: h.level as ForeignLevel, people: h.people.map(normalAnchor) }))
-  saveForeign(anchor, {
+  return {
     default: r.default as ForeignLevel, homes, until: r.until,
-    own: homes.filter((h) => h.level !== r.default || h.people.length === 0).map((h) => h.home),
-    ...delivery(records, at, last, r.iat, LIFE["foreign-requests"]),
-  })
+    own: homes.filter((h) => h.level !== r.default || h.people.length === 0).map((h) => h.home), ...d,
+  }
 }
 
 /** A follow as this browser keeps one; null for one that no page made, which the form could not show. */
-function followOf(r: FollowRecord): SavedFollow | null {
-  if (r.persons.length > 1 || r.until - r.iat !== TERM_MAX) return null
+export function followCopy(r: FollowRecord): SavedFollow | null {
+  if (r.persons.length > 1) return null
   const any = r.owner === "any"
   return {
     on: any || r.persons.length > 0, whose: any ? "any" : "owner", sandboxed: r.sandboxed === "yes", repo: r.repo,
     hosts: r.hosts.join(", "), until: r.until, owner: r.persons[0] ?? "",
+    ...(r.until - r.iat === TERM_MAX ? {} : { iat: r.iat }),
   }
 }
 
 function keepFollows(anchor: string, follow: OwnSettings["follow"]): void {
   const here = loadFollows(anchor)
   for (const [home, found] of follow) {
-    const s = "record" in found ? followOf(found.record) : null
-    if (s !== null && s.until > (here[home]?.until ?? 0)) saveFollow(anchor, home, s)
+    const s = "record" in found ? followCopy(found.record) : null
+    if (s !== null && followNumber(s) > followNumber(here[home])) saveFollow(anchor, home, s)
   }
 }
 
@@ -157,7 +177,9 @@ async function judged(anchor: string, got: TrustOwn, keys: KeysView, copies: Cop
   keepFollows(anchor, own.follow)
   return {
     approvals: { ...approvals, ended: highest(gone.approvals), ...refusedOf(own, "chat-approvals", own.approvals) },
-    requests: { ...requests, ended: highest(gone.requests), ...refusedOf(own, "foreign-requests", own.requests) },
+    requests: { ...requests, ended: highest(gone.requests), ...refusedOf(own, "foreign-requests", own.requests),
+      nobody: records.some((r) => requestsAt(own, r.home)[0] === "nobody") },
+    lost: { follow: lostHomes(own, "follow"), pattern: lostHomes(own, "pattern") },
   }
 }
 
@@ -170,6 +192,7 @@ function remember(api: ConsoleApi, anchor: string, got: OwnRead, came: ReadonlyS
   const was = people.get(anchor) ?? ALL_READING
   const next = {
     approvals: sideAfter(was.approvals, got.approvals, came), requests: sideAfter(was.requests, got.requests, came),
+    lost: got.lost ?? was.lost,
   }
   people.set(anchor, next)
   return next
@@ -192,7 +215,7 @@ async function looked(api: ConsoleApi, anchor: string): Promise<{ read: OwnRead;
   const lost = keys && { approvals: await lostOf(copies.approvals, anchor, keys), requests: await lostOf(copies.requests, anchor, keys) }
   const { got, came } = await recordsOf(anchor, answer, keys, copies)
   const next = {
-    approvals: { ...got.approvals, lost: lost?.approvals }, requests: { ...got.requests, lost: lost?.requests },
+    approvals: { ...got.approvals, lost: lost?.approvals }, requests: { ...got.requests, lost: lost?.requests }, lost: got.lost,
   }
   return { read: remember(api, anchor, next, new Set(came)), reads: got === ALL_READING }
 }

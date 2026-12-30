@@ -2,6 +2,7 @@ import type { AgentApprovals, MyAgent } from "../api/types"
 import type { SavedApprovals } from "../trust/approvalsStore"
 import { APPROVAL_LEVELS, type ApprovalLevel } from "../trust/signedobj"
 
+export const DEFAULT_LABEL = "Require Signed Approvals"
 export const LEVEL_NAMES: Record<ApprovalLevel, string> = { all: "All", most: "All but routine", host: "Host only", none: "Off" }
 
 /** What holds by this browser's knowledge at `now` (seconds): its last record while it runs, else nothing ("All"). */

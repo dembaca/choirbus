@@ -4,7 +4,7 @@ import { ClockIcon, RenewIcon, SignIcon } from "./icons"
 import { endsSoon, shortDay } from "./term"
 import { SignPair } from "./ApprovalsHome"
 import { approvalHomes } from "./approvalsSign"
-import { LEVEL_NAMES } from "./approvalsState"
+import { DEFAULT_LABEL, LEVEL_NAMES } from "./approvalsState"
 import { TrustPanel } from "./Trust"
 import { NoteLine } from "./TrustParts"
 import type { Approvals } from "./useApprovals"
@@ -18,9 +18,9 @@ import { BothUnread, notRead, SettingState } from "./SettingState"
 import { SignAllDialog } from "./SignAllDialog"
 import type { SignAll } from "./useSignAll"
 
-// The box's title and the selector's label, each here alone.
+// The box's title.
 export const BOX_TITLE = "Default Settings"
-export const DEFAULT_LABEL = "Require Signed Approvals"
+export { DEFAULT_LABEL }
 
 /** The three approval classes and the levels at which each needs a signature (the amendment's table). */
 const CLASSES: { name: string; example: string; signed: readonly ApprovalLevel[] }[] = [
