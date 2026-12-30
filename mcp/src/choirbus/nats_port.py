@@ -5421,7 +5421,8 @@ class NatsPort:
                                     ev.where, why, level=level)
 
     async def _console_remark(self, ev: natsbus.RemarkEvent) -> str:
-        """_on_console_remark's checks and its event; the reason it was dropped, "" when told."""
+        """_on_console_remark's checks and its event; the reason it was dropped, "" when told. Raises while the open
+        asks cannot be read, so the remark is tried again (RT-6.65 step 4)."""
         ch, got = ev.where, ev.remark
         cid = (await self._people_map()).get(ch)
         if cid is None:
@@ -5432,10 +5433,8 @@ class NatsPort:
         # it waits here, and what comes after it behind it. Nothing below gives the loop away before it is judged.
         if (bus := self._live()) is not None:
             await bus.people_known()
-        try:
-            ask = self._own_open_ask(ch, got.ask)
-        except Exception as exc:  # noqa: BLE001 — unknown: no remark
-            return f"the open asks were not read ({type(exc).__name__})"
+        asks.must_read(identity.key_now(self))
+        ask = self._own_open_ask(ch, got.ask)
         if ask is None:
             return NOT_OWN_ASK
         if _host_ask(ask):
@@ -5456,10 +5455,11 @@ class NatsPort:
         # a remark is no post of the a2a protocol
         post = dataclasses.replace(post, message=self.with_links(post).message)
         self._remarks[target] = post
+        handover.undo(partial(self._remarks.pop, target, None))
         while len(self._remarks) > self._memory:
             self._remarks.popitem(last=False)
         # RT-6.14 step 2: what the agent answers next in the thread; it went to this agent alone
-        self.questions.arrived(post, questions.Question(asker, to_agent=True, remark=target))
+        handover.undo(self.questions.arrived(post, questions.Question(asker, to_agent=True, remark=target)))
         self._tell_person(RemarkEvent(post, cid, replayed=ev.replayed, stale=comeback.AWAY if ev.off else "",
                                       mark=self._pin(ch, ev.stream_seq)))
         return ""

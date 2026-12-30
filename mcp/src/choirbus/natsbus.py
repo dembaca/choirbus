@@ -3971,13 +3971,15 @@ class NatsBus:
     def _tried_enough(self, ch: str, i: BacklogItem, times: int, started: float) -> bool:
         """Whether the event `i` of `ch`, which failed `times` times in a row since `started`, is tried no more: after
         BACKLOG_STUCK_AFTER, but one that bears on an open ask (`bears_on_ask`, asked anew at each try) only once
-        ASK_LAPSES_SEC are over: it may end or change an answer, so its ask lapses (RT-6.11) before it is skipped."""
+        ASK_LAPSES_SEC are over: it may end or change an answer, so its ask lapses (RT-6.11) before it is skipped. A
+        console remark is tried as long, but never ends an answer: no ask lapses by it."""
         if times < BACKLOG_STUCK_AFTER:
             return False
         on_ask = self.bears_on_ask is not None and self.bears_on_ask(ch, i)
         if on_ask and time.monotonic() - started < ASK_LAPSES_SEC:
             return False
-        self._lapses_now(ch, i)
+        if not i.remark:
+            self._lapses_now(ch, i)
         return True
 
     def _lapses_now(self, ch: str, i: BacklogItem) -> None:
@@ -6717,8 +6719,8 @@ class NatsBus:
         return anchor, kind
 
     async def _on_remark_deliver(self, d: _Delivery, replayed: bool, off: str) -> None:
-        """A console remark (RT-6.11 step 14): decoded strictly and handed to `on_remark`; a body that
-        does not decode is dropped with its reason and the home, never its content, once a minute."""
+        """A console remark (RT-6.11 step 14): decoded strictly and handed to `on_remark`, tried again where that
+        fails; a body that does not decode is dropped with its reason and the home, never its content, once a minute."""
         try:
             got = decode_console_remark(d.data)
         except MessageError as exc:
@@ -6730,8 +6732,8 @@ class NatsBus:
             try:
                 await self.on_remark(RemarkEvent(d.channel, d.anchor, d.ack.stream_seq, d.ack.time, got, replayed, off))
             except Exception as exc:
-                log.warning("nats bus: console remark callback failed: %s", type(exc).__name__)
-                return  # not handed: a repeat is handed again
+                handover.failed(exc)  # as a person's event (_hand_person)
+                log.warning("nats bus: console remark callback failed after the hand-over: %s", type(exc).__name__)
         self._handed(d.key, d.ack.stream_seq, d.at)
 
     async def _on_answer_deliver(self, channel: str, key: str, anchor: str, ack: Any, at: int,
