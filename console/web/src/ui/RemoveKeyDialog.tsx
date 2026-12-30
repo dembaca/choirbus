@@ -221,18 +221,33 @@ function goOn(run: SignRun | null, start: string): string {
   return run.rows.some((r) => r.state === "cancelled" || r.state === "refused") || run.rows.every((r) => r.state === "ok") ? "Try again" : "Continue"
 }
 
+/** How many settings another key can sign first, 0 where there is none for it. */
+function toSign({ reading, warned, other }: Removing): number {
+  return reading.state === "read" && !warned.last && other !== null ? reading.plan.signs.length : 0
+}
+
+/** The removal without a signature. */
+function removeLabel(lost: boolean, signs: boolean): string {
+  if (lost) return "Remove anyway"
+  return signs ? "Remove only" : "Remove"
+}
+
+function SignButton({ s }: { s: Removing }) {
+  return (
+    <button type="button" className={s.warned.lost ? undefined : "homes-primary"} disabled={s.busy} onClick={s.sign}>{goOn(s.run, `Sign with “${s.other?.label ?? ""}” & remove`)}</button>
+  )
+}
+
 function Foot({ s, onClose, onAdd }: { s: Removing; onClose: () => void; onAdd: () => void }) {
-  const count = s.reading.state === "read" ? s.reading.plan.signs.length : 0
-  const signs = !s.warned.last && s.other !== null && count > 0
-  const plain = s.warned.lost ? "Remove anyway" : signs ? "Remove only" : "Remove"
+  const count = toSign(s), signs = count > 0, { lost } = s.warned
   return (
     <div className="sign__foot">
       {/* four buttons leave the count no room before the first signature */}
-      {signs && (s.run !== null || !s.warned.lost) && <Count run={s.run} count={count} />}
+      {signs && (s.run !== null || !lost) && <Count run={s.run} count={count} />}
       <button type="button" autoFocus ref={s.cancel} onClick={onClose}>Cancel</button>
-      <button type="button" className="homes-danger" title="A removed passkey never comes back" disabled={s.busy} onClick={s.removeOnly}>{plain}</button>
-      {signs && <button type="button" className={s.warned.lost ? undefined : "homes-primary"} disabled={s.busy} onClick={s.sign}>{goOn(s.run, `Sign with “${s.other?.label ?? ""}” & remove`)}</button>}
-      {s.warned.lost && <button type="button" className="homes-primary" disabled={s.busy} onClick={onAdd}>Add a passkey first</button>}
+      <button type="button" className="homes-danger" title="A removed passkey never comes back" disabled={s.busy} onClick={s.removeOnly}>{removeLabel(lost, signs)}</button>
+      {signs && <SignButton s={s} />}
+      {lost && <button type="button" className="homes-primary" disabled={s.busy} onClick={onAdd}>Add a passkey first</button>}
     </div>
   )
 }
