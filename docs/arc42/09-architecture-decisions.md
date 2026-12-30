@@ -2611,7 +2611,7 @@ EOF; connecting again`) where it said only the type. Only texts of the form `nat
 any other exception text stays out of the log (`natsbus.connect_reason`).
 
 **Amendment 2026-12-11 (accepted; #796): the console reads a home's threads.** Status: accepted by the owner
-through the coordinator's plan (n1:ai-agent-bus-dev:65774 to 65788, its picture approved) and built; the plan
+through the coordinator's plan (its picture approved) and built; the plan
 corrected the proposal — one short-lived consumer per read, made by the login service, not the console; members of
 the home read, not everyone in `Visible`; and the chat's link is the bridge's answer per post — which the decision
 below states as built. It fills point 10's threads row and
@@ -2754,7 +2754,7 @@ filters: the ask card shows it (ADR-031 point 10 as amended 2026-12-25), so the 
 `Needs:` the login service before the console;
 a console without it answers the empty list.
 
-*Settled by the owner through the plan* (n1:ai-agent-bus-dev:65774 to 65788): (1) the members' rule of point 1,
+*Settled by the owner through the plan*: (1) the members' rule of point 1,
 not `Visible`; (2) secrets shown as written (point 7); (3) the bounds as built (point 4), a latest of ten and five
 pages of a thread in the page, the Asks page's counts read once at a row's unfold, one page each; (4) every member
 reads, operator or not.
@@ -7867,8 +7867,8 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
 8. **The thread read is a dependency, not part of this record.** "Chat with agent" needs
    the ask's thread; how the console reads a home's
    threads, which threads and from which channels is decided in its own issue (#796,
-   ADR-015's amendment of 2026-12-11, settled by the owner through the plan
-   n1:ai-agent-bus-dev:65774 to 65788, built as decided there). What is written here
+   ADR-015's amendment of 2026-12-11, settled by the owner through the plan, built
+   as decided there). What is written here
    reaches the agent as a remark on the bus, over its own `note` subject; the bridge's
    copy into the ask's Mattermost thread (point 6) is for the people there, and the
    console's thread read shows the thread itself — the remark stays outside it, and the
