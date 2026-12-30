@@ -52,6 +52,7 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
 
+from . import backlog
 from .model import Post
 
 log = logging.getLogger(__name__)
@@ -261,20 +262,34 @@ async def judge(entries: Sequence[Entry], reads: Reads) -> dict[str, Verdict]:
 
 @dataclass
 class Told:
-    """The posts an earlier process handed over (every person's, an agent's `ahead` of the read mark), as the port's marks file names them (`NatsPort.told_ids`):
-    read once per connection, as soon as the port has its marks."""
+    """The posts an earlier process handed over (every person's, an agent's `ahead` of the read mark), as the port's
+    marks file names them (`NatsPort.told_ids`), each with the time of its hand-over: read once per connection, as
+    soon as the port has its marks."""
 
     read: bool = False
+    at: dict[str, int] = field(default_factory=dict)
 
-    def earlier(self, client: object) -> frozenset[str]:
-        """Those posts' ids, the first time the port has them; nothing before (it answers None until its bus
+    def earlier(self, client: object) -> None:
+        """Take those posts over, the first time the port has them; nothing before (it answers None until its bus
         started: asked again), nothing after, and nothing for a port that keeps none."""
         if self.read:
-            return frozenset()
+            return
         ids = getattr(client, "told_ids", None)
-        got = ids() if callable(ids) else frozenset()
+        got = ids() if callable(ids) else {}
         self.read = got is not None
-        return got or frozenset()
+        self.at.update(got or {})
+
+    def covers(self, post: Post, post_id: str) -> bool:
+        """Whether `post_id`, handed over earlier, stands for `post`. One written more than CLOCK_BACK_SEC after
+        that hand-over, by the server's time (the margin is for this host's clock), is another post: `BUS` made
+        anew numbers from 1 again, and the marks file keeps the id."""
+        at = self.at.get(post_id)
+        if at is None:
+            return False
+        if post.create_at <= (at + backlog.CLOCK_BACK_SEC) * 1000:
+            return True
+        log.info("%s was written after the hand-over the marks file names: another post", post_id)
+        return False
 
 
 def told(client: object, post: Post, *, ahead: bool = False) -> None:

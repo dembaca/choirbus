@@ -1062,9 +1062,9 @@ class Backlog:
             self.marks.told = _told_kept({**self.marks.told, post_id: int(at)}, at, TOLD_CAP)
         save_marks(self.path, self.marks)
 
-    def told_ids(self) -> frozenset[str]:
-        """The posts this process or one before it handed over (`told`)."""
-        return frozenset((*self.marks.told, *self.marks.ahead))
+    def told_ids(self) -> dict[str, int]:
+        """The posts this process or one before it handed over (`told`), each with the time of its hand-over."""
+        return {**self.marks.ahead, **self.marks.told}
 
     def close(self, ch: str) -> None:
         """The channel's verdict and what came meanwhile are handed on: its deliveries go the usual way."""

@@ -539,8 +539,8 @@ class WebSocketInbox:
         self._snapshot_ok = False
         self._unread = set()
         self._catch_left = 0
-        self._told = comeback.Told()
-        self._seen_ids |= self._told.earlier(self.client)  # RT-6.65 step 8: handed over before, by either path
+        self._told.read = False
+        self._told.earlier(self.client)  # RT-6.65 step 8: handed over before, by either path
         self._foreign.begins()  # RT-6.63 step 7: before the first event, so nothing this session hands on comes twice
         await self._before_backfill()
         self._reader = asyncio.create_task(self._read_loop())
@@ -579,7 +579,7 @@ class WebSocketInbox:
         try:
             failed: set[str] = set()
             unhandled = await unread.after(self.client, failed)
-            self._seen_ids |= self._told.earlier(self.client)
+            self._told.earlier(self.client)
             self._back = await comeback.read_back(self.client, unhandled, self._queues)  # RT-6.65 step 8
             self._unread = failed
             self._snapshot_ok = True
@@ -626,7 +626,7 @@ class WebSocketInbox:
         kind = classify_post(post, bot_user_id=self._bot_user_id, bot_username=self._bot_username,
                              channel_type=channel_type, watched_channel_ids=self.watched_channel_ids,
                              own_names=identity.own_names(self.client))
-        if not kind or post.id in self._seen_ids:
+        if not kind or self._seen(post, post.id):
             return False
         return not await self._drop(post, kind, mark=False)
 
@@ -646,7 +646,7 @@ class WebSocketInbox:
         )
         if not kind or await self._drop(post, kind):
             return
-        if post.id in self._seen_ids:
+        if self._seen(post, post.id):
             return
         if back is not None and not back.keep:
             self.handled(post)  # not for this agent, or too old: its mark moves on
@@ -761,7 +761,7 @@ class WebSocketInbox:
         try:
             async for event in stream:
                 # RT-6.65 step 8: before the first event of a bus that started after this inbox
-                self._seen_ids |= self._told.earlier(self.client)
+                self._told.earlier(self.client)
                 await self._on_event(event)
                 backlog.let_go(getattr(event, "mark", None))  # RT-6.65: dropped unless queued or held
         except asyncio.CancelledError:
@@ -831,7 +831,7 @@ class WebSocketInbox:
             # nobody; one queued as a channel post before may still wake.
             if kind not in ADDRESSED:
                 return
-        elif pid and pid in self._seen_ids:
+        elif pid and self._seen(post, pid):
             return
         if pid:
             self._seen_ids.add(pid)
@@ -969,7 +969,7 @@ class WebSocketInbox:
         is tried again, and what comes later waits; after TRIES in a row it is given up and its ask lapses, since the
         agent does not get to read it."""
         post = event.post
-        if post.id in self._seen_ids:
+        if self._seen(post, post.id):
             return
         backlog.judging(event.mark)
         held = {"held": not self._remark_wakes.take((post.user_id, post.channel_id))}
@@ -979,12 +979,17 @@ class WebSocketInbox:
             log.warning("a console remark was not handed on, tried %d times (%s): its ask lapses", TRIES, error)
             self._lapse(post.root_id, event.mark)
 
+    def _seen(self, post: Post, post_id: str) -> bool:
+        """Whether `post`, under `post_id`, came already: queued by this process, or handed over by an earlier one
+        (`comeback.Told.covers`)."""
+        return post_id in self._seen_ids or self._told.covers(post, post_id)
+
     async def _put_once(self, event: ClassifiedEvent) -> None:
         """Queue `event` unless its post is seen. Seen from the start, so the same post coming meanwhile is no second
         one; where it does not get into the queue it is not, and a cancel keeps its place for the next connection or
         process."""
         pid = event.post.id
-        if pid in self._seen_ids:
+        if self._seen(event.post, pid):
             return
         self._seen_ids.add(pid)
         try:
@@ -1714,7 +1719,7 @@ class WebSocketInbox:
         if not isinstance(event.mark, latepost.Late):
             return False
         original = f"n1:{event.mark.ch}:{event.mark.seq}"
-        if original != event.post.id and original in self._seen_ids:
+        if original != event.post.id and self._seen(event.post, original):
             event.mark = None  # the place is the post's
             return True
         self._seen_ids.add(original)

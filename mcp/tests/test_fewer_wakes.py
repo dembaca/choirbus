@@ -672,7 +672,7 @@ def test_the_marks_file_names_a_bounded_number_of_agents_posts_beside_the_people
     for k in range(1, backlog.AHEAD_CAP + 6):
         b.told(f"n1:home:{k}", now + k, ahead=True)
     b.told("n1:@dm:3", now - 50)  # a person's direct message
-    kept = backlog.Backlog(path, {}, now).told_ids()
+    kept = set(backlog.Backlog(path, {}, now).told_ids())
     assert len(kept) == backlog.AHEAD_CAP + 2 and {"a" * 26, "n1:@dm:3"} <= kept
     assert "n1:home:5" not in kept and "n1:home:6" in kept
 
@@ -689,9 +689,9 @@ async def test_an_agents_post_is_named_only_where_an_older_one_waits(start: Call
     await asyncio.sleep(0.05)
     events = {e.post.id: e for e in await p.inbox.take(timeout_sec=0.2)}
     await p.inbox.ack([events[later]])
-    assert p.port.told_ids() == {later}
+    assert set(p.port.told_ids() or ()) == {later}
     await p.inbox.ack([events[older]])
-    assert p.port.told_ids() == {later}
+    assert set(p.port.told_ids() or ()) == {later}
     await p.end()
 
 
@@ -703,6 +703,27 @@ async def test_a_persons_direct_message_counts_as_a_persons_post(start: Callable
         p.port.told(_post("x", user, pid, ""), ahead=ahead)
     assert p.bus.backlog is not None
     assert set(p.bus.backlog.marks.told) == {"n1:@dm:4"} and set(p.bus.backlog.marks.ahead) == {"n1:@dm:5"}
+    await p.end()
+
+
+@pytest.mark.parametrize(("ahead", "written", "comes"), [
+    (True, 3590.0, True), (False, 3590.0, True),  # written an hour after the hand-over: another post
+    (True, -5.0, False), (False, -5.0, False),
+    (True, 30.0, False), (False, 30.0, False)])  # this host's clock 30 s behind the server's
+async def test_a_post_written_after_the_hand_over_of_its_number_is_another_one(
+        start: Callable[[], Process], ahead: bool, written: float, comes: bool) -> None:
+    """RT-6.65 step 8: `BUS` made anew numbers from 1 again, and the marks file keeps the ids for 14 days. A post
+    the server wrote well after that hand-over is delivered; the one handed over comes not again after a restart.
+    `written`: the post's server time, in s after the hand-over by the file."""
+    p = start()
+    await _known(p)
+    assert p.bus.backlog is not None
+    handed = time.time() - 3600
+    p.bus.backlog.told("n1:home:21", handed, ahead=ahead)
+    pid = await _post_over_nats(p, 21, 1, f"TASK · @{p.me} the next part", int(handed) + written)
+    await p.inbox.ensure_connected()
+    await asyncio.sleep(0.05)
+    assert [e.post.id for e in await p.inbox.take(timeout_sec=0.2)] == ([pid] if comes else [])
     await p.end()
 
 

@@ -5133,7 +5133,7 @@ class NatsPort:
         if b is not None:
             b.told(post.id, ahead=not person)
 
-    def told_ids(self) -> frozenset[str] | None:
+    def told_ids(self) -> dict[str, int] | None:
         """The posts an earlier process of this session handed over (`told`, `backlog.Marks.told`); None while
         the bus has no backlog yet (not started): asked again."""
         b = self._backlog()
