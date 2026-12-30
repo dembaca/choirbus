@@ -255,6 +255,21 @@ def _proven(client: Any, post: Any, nats: str) -> bool:
     return callable(named) and bool(post.user_id) and bool(named(post.user_id))
 
 
+def for_watch(client: Any, post: Any, page: Sequence[Post] = ()) -> tuple[bool, Post | None]:
+    """How the watch reads `post` (stall, RT-6.62 steps 9 and 11): whether it stands for a post at all, and that
+    post, None where the session does not know it. A proven copy and any other post: by `original`. A post the
+    bridge named its copy of that number without a sender or a time is in doubt: it stands for the post of that
+    number the session knows, else for one it does not. With no word of the bridge and no bot's record it stands
+    for none."""
+    nats = claimed(client, post)
+    if not nats or _proven(client, post, nats):
+        return True, original(client, post, page)
+    word = _said(client, str(post.id or ""))
+    if post.from_webhook or word is None or word.note or word.of != nats:
+        return False, None
+    return True, _held_original(client, nats, page)
+
+
 def _word_for(client: Any, post: Any, nats: str) -> Any:
     """The bridge's word that `post` is its copy of `nats`, with a sender and a time; None for any other."""
     word = _said(client, str(post.id or ""))
