@@ -61,7 +61,7 @@ export function removalPage(passkey: typeof soft): void {
     given.answer = { state: "complete", records: [] }
     const mine = ["meadow", "garden", "shop"].map((home) => ({ name: `a-${home}`, home, last_login: 0 }) as MyAgent)
     given.api = {
-      ...mockApi(), keysList: async () => given.keys, homes: async () => data, myAgents: async () => mine,
+      ...mockApi(), keysList: async () => given.keys, homes: async () => data, myAgents: async () => ({ agents: mine }),
       trustOwn: async () => { if (given.answer instanceof Error) throw given.answer; return given.answer },
       trustSend: async ({ home }) => { const no = given.refuse(home); if (no) throw no; given.order.push(`send ${home}`) },
     }

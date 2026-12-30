@@ -7,10 +7,12 @@ vi.mock("../trust/passkey", async (orig) => ({
   sign: vi.fn(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" })),
 }))
 
-import type { AgentCard, ConsoleApi, KeysView, TrustSend } from "../api/types"
+import { NO_RIGHT_TIP } from "./useMyAgents"
+import type { AgentCard, ConsoleApi, KeysView, Operator, TrustSend } from "../api/types"
 import { loads, parse, TERM_MAX, unb64u } from "../trust/signedobj"
 import { loadPattern, onPatterns, savePattern } from "../trust/patternStore"
-import { forget, pageGlobals, render } from "./hookTestHelper"
+import { forget, leave, pageGlobals, render } from "./hookTestHelper"
+import { CLICK_AGAIN } from "./signRun"
 import { olderHosts, patternNow, PatternSwitch, tooOld, type PatternBy } from "./PatternSwitch"
 
 const card = (over: Partial<AgentCard>): AgentCard =>
@@ -29,9 +31,11 @@ const text = (node: ReactNode): string => Array.isArray(node) ? node.map(text).j
   : typeof node === "string" ? node : isValidElement(node) ? all(node).slice(0, 1).map((e) =>
     text(typeof e.type === "function" ? (e.type as (p: unknown) => ReactNode)(e.props) : e.props.children)).join("") : ""
 
-function page(cards: AgentCard[] = [], sent: TrustSend[] = [], view: KeysView | null = VIEW) {
-  const by: PatternBy = { api: { trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi, anchor: "hu-dion", view, cards }
-  const tree = () => all(render(() => PatternSwitch({ home: "alpha", by, tasks: <span id="tasks">Accept tasks from</span> })))
+function page(cards: AgentCard[] = [], sent: TrustSend[] = [], view: KeysView | null = VIEW, noRight?: boolean, fresh?: PatternBy["fresh"],
+              me?: () => Promise<Operator>) {
+  const by: PatternBy = { api: { trustSend: async (b: TrustSend) => { sent.push(b) }, me } as unknown as ConsoleApi, anchor: "hu-dion", view, cards,
+    ...(fresh ? { fresh } : {}) }
+  const tree = () => all(render(() => PatternSwitch({ home: "alpha", by, tasks: <span id="tasks">Accept tasks from</span>, noRight })))
   const button = (label: string) => tree().find((e) => e.type === "button" && text(e.props.children).includes(label))
   return {
     button,
@@ -139,6 +143,76 @@ describe("the switch Coordinator / No coordinator of a home (ADR-026 point 3, #8
     // switched and not yet saved: the save button's turn, no second way
     p.click("👑")
     expect(p.renew()).toBeUndefined()
+  })
+
+  it("keeps \"No coordinator\" from being set or renewed while the home may not be saved, and says why (#1812)", () => {
+    const standing = page([card({ pattern: "ad-hoc", patternCounts: true })], [], VIEW, true)
+    expect(standing.renew()?.props).toMatchObject({ disabled: true, title: NO_RIGHT_TIP })
+    // the way back to a coordinator ends that record: always possible
+    standing.click("Coordinator")
+    expect(standing.button("Save with passkey")?.props.disabled).toBe(false)
+    expect(standing.button("Save with passkey")?.props.title).toBeUndefined()
+    const setting = page([], [], VIEW, true)
+    setting.click("No coordinator")
+    expect(setting.button("Save with passkey")?.props).toMatchObject({ disabled: true, title: NO_RIGHT_TIP })
+    // and on again where the right is there: the gate is the page's word, not the switch's
+    const free = page([card({ pattern: "ad-hoc", patternCounts: true })], [], VIEW)
+    expect(free.renew()?.props.disabled).toBe(false)
+  })
+
+  it("gets a login older than 10 minutes its fresh one before the passkey is asked for (#1812)", async () => {
+    const { sign } = await import("../trust/passkey")
+    vi.mocked(sign).mockClear()
+    const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
+    vi.stubGlobal("window", { open: () => null, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    const sent: TrustSend[] = []
+    const blocked = page([], sent, VIEW, undefined, { me: stale })
+    blocked.click("No coordinator")
+    blocked.click("Save with passkey")
+    await vi.waitFor(() => { expect(blocked.shown()).toContain("Sign-in pop-up blocked.") })
+    expect(vi.mocked(sign)).not.toHaveBeenCalled()   // no gesture was asked for
+    expect(sent).toEqual([])
+    // the pop-up came and went, and /v1/me says a fresh login: the click goes on to the passkey
+    forget()
+    vi.stubGlobal("window", { open: () => ({ closed: true }), addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    const onMe = vi.fn()
+    const fresh = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator
+    const went = page([], sent, VIEW, undefined, { me: stale, onMe }, async () => fresh)
+    went.click("No coordinator")
+    went.click("Save with passkey")
+    await vi.waitFor(() => { expect(sent.length).toBe(1) }, 3000)
+    expect(onMe).toHaveBeenCalledWith(expect.objectContaining({ loginFreshUntil: fresh.loginFreshUntil }))
+  })
+
+  it("after the pop-up: a page left sends nothing, and a browser that wants a new click is told from a cancel (#1812)", async () => {
+    const { sign } = await import("../trust/passkey")
+    vi.mocked(sign).mockClear()
+    const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
+    const fresh = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator
+    vi.stubGlobal("window", { open: () => ({ closed: true }), addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    const sent: TrustSend[] = []
+    const read = vi.fn(async () => { leave(); return fresh }) // the page is left while the pop-up is open
+    const gone = page([], sent, VIEW, undefined, { me: stale }, read)
+    gone.click("No coordinator")
+    gone.click("Save with passkey")
+    await vi.waitFor(() => { expect(read).toHaveBeenCalled() }, 3000)
+    await new Promise((go) => { setTimeout(go, 20) })
+    expect(vi.mocked(sign)).not.toHaveBeenCalled()
+    expect(sent).toEqual([])
+    forget()
+    const refuse = (): void => { vi.mocked(sign).mockRejectedValueOnce(new DOMException("needs a click", "NotAllowedError")) }
+    refuse()
+    const again = page([], sent, VIEW, undefined, { me: stale }, async () => fresh)
+    again.click("No coordinator")
+    again.click("Save with passkey")
+    await vi.waitFor(() => { expect(again.shown()).toContain(CLICK_AGAIN) }, 3000)
+    forget()
+    refuse()
+    const cancelled = page([], sent, VIEW, undefined, { me: fresh })
+    cancelled.click("No coordinator")
+    cancelled.click("Save with passkey")
+    await vi.waitFor(() => { expect(cancelled.shown()).toContain("The gesture was cancelled.") })
+    expect(sent).toEqual([])
   })
 
   it("tells the page when a pattern was kept", () => {

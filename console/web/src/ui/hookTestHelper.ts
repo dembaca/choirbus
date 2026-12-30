@@ -26,6 +26,8 @@ export const hooksOver = (react: object): object => ({
   },
   useRef: (first: unknown) => slots[slot(() => ({ current: first }))],
   useCallback: (f: unknown) => f,
+  // no provider stands above a page rendered here: a context gives its default
+  useContext: (context: { _currentValue: unknown }) => context._currentValue,
   useMemo: (make: () => unknown) => make(),
   useEffect: (run: () => (() => void) | undefined, deps?: unknown[]) => {
     const own = slots[slot(() => ({}))] as { deps?: unknown[]; end?: (() => void) | undefined }
@@ -34,8 +36,22 @@ export const hooksOver = (react: object): object => ({
   },
 })
 
+// the hooks of one component of a whole page, by where it stands in the tree
+const scopes = new Map<string, unknown[]>()
+
+/** Runs one component of a page's tree with hooks of its own, kept under `id` (its place in the tree): a row
+ * that opens brings new components without moving the state of those after it. */
+export function scoped<T>(id: string, run: () => T): T {
+  const outer = slots, was = at
+  let own = scopes.get(id)
+  if (own === undefined) scopes.set(id, own = [])
+  slots = own
+  at = 0
+  try { return run() } finally { slots = outer; at = was }
+}
+
 /** A page opened anew. */
-export const forget = (): void => { slots = []; effects.length = 0; ends.clear() }
+export const forget = (): void => { slots = []; scopes.clear(); effects.length = 0; ends.clear() }
 
 /** The open page is left: its effects end, as when React takes it away. What it still waits for goes on. */
 export const leave = (): void => {

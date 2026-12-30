@@ -43,7 +43,7 @@ export async function readRemoval(api: ConsoleApi, anchor: string, key: PersonKe
   const listed = limited(api.keysList()).catch(() => null)
   try {
     const [own, keys, data, mine] = await Promise.all([
-      limited(api.trustOwn()), listed, around ? around.data : limited(api.homes()), around ? around.mine : limited(api.myAgents())])
+      limited(api.trustOwn()), listed, around ? around.data : limited(api.homes()), around ? around.mine : limited(api.myAgents()).then((m) => m?.agents ?? null)])
     if (keys === null) return { state: "unread", keys }
     if (!isListed(keys, key)) return { state: "gone" }
     if (own?.state !== "complete") return { state: own?.state === "reading" ? "reading" : "unread", keys }

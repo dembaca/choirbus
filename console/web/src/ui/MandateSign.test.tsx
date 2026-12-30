@@ -7,12 +7,14 @@ vi.mock("../trust/passkey", async (orig) => ({
   sign: vi.fn(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" })),
 }))
 
+import { NO_RIGHT_TIP } from "./useMyAgents"
 import type { AgentsDraft } from "./Homes"
 import { CoordinationSettings } from "./Homes"
-import type { ConsoleApi, HomeAct, HomeAgents, HomeRecord, KeysView, TrustSend } from "../api/types"
+import type { ConsoleApi, HomeAct, HomeAgents, HomeRecord, KeysView, Operator, TrustSend } from "../api/types"
 import { loads, MANDATE_TERM, parse, unb64u } from "../trust/signedobj"
 import { loadMandate, onMandates, saveMandate, type SavedMandate } from "../trust/mandateStore"
-import { forget, pageGlobals, render } from "./hookTestHelper"
+import { forget, leave, pageGlobals, render } from "./hookTestHelper"
+import { CLICK_AGAIN } from "./signRun"
 import { MANDATE_DAYS, mandateProblem, mandateSay, mandateUnsignedMark, mandateUntilSec } from "./MandateSign"
 
 const VIEW = { rp_id: "console.example", keys: [{ credential_id: "b2xk" }], removed: [] } as unknown as KeysView
@@ -37,7 +39,7 @@ const textOf = (node: ReactNode): string => {
 }
 
 /** The setting on its page, with a passkey of the person's listed; `net.refuse` makes the send fail. */
-function page(agents?: HomeAgents, net: { refuse: boolean } = { refuse: false }) {
+function page(agents?: HomeAgents, net: { refuse: boolean } = { refuse: false }, noRight?: boolean) {
   const sent: TrustSend[] = []
   const acts: HomeAct[] = []
   const api = { trustSend: async (b: TrustSend) => { if (net.refuse) throw new Error("the login service refused"); sent.push(b) } } as unknown as ConsoleApi
@@ -46,7 +48,7 @@ function page(agents?: HomeAgents, net: { refuse: boolean } = { refuse: false })
   const setDraft = (patch: Partial<AgentsDraft>): void => { draft = { ...draft, ...patch } }
   const tree = () => all(render(() => CoordinationSettings({
     home, draft, setDraft, onAct: (b) => { acts.push(b) },
-    by: { api, anchor: "hu-dion", view: VIEW }, homes: { own: ["web"], member: [] },
+    by: { api, anchor: "hu-dion", view: VIEW }, homes: { own: ["web"], member: [] }, noRight,
   })))
   return {
     sent, acts,
@@ -212,14 +214,18 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     expect((end(tree(never))?.props as { disabled?: boolean }).disabled ?? false).toBe(false)
   })
 
-  it("names a login too old before the passkey is asked for, with the link of a fresh one (#1383)", async () => {
+  it("gets a login too old its fresh one before the passkey is asked for, and says where none came (#1383, #1812)", async () => {
+    const { sign } = await import("../trust/passkey")
+    vi.mocked(sign).mockClear()
+    const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
+    vi.stubGlobal("window", { open: () => null, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
     const sent: TrustSend[] = []
     const api = { trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi
     const home: HomeRecord = { name: "alpha", owner: "dion", public: true }
     let draft: AgentsDraft = {}
     const tree = () => all(render(() => CoordinationSettings({
       home, draft, setDraft: (patch: Partial<AgentsDraft>) => { draft = { ...draft, ...patch } }, onAct: () => {},
-      by: { api, anchor: "hu-dion", view: VIEW, fresh: { until: Date.now() - 1000, login: "/login?fresh=1" } },
+      by: { api, anchor: "hu-dion", view: VIEW, fresh: { me: stale } },
       homes: { own: ["web"], member: [] },
     })))
     const button = (word: string) => tree().find((e) => e.type === "button" && textOf(e.props.children).includes(word))
@@ -230,9 +236,46 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     pick("web")
     ;(button("Save with passkey")?.props as { onClick: () => void }).onClick()
     ;(button("Sign")?.props as { onClick: () => void }).onClick()
-    await vi.waitFor(() => { expect(textOf(tree())).toContain("Your login is older than 10 minutes") })
-    expect(sent).toEqual([]) // no gesture was asked for, nothing sent
+    await vi.waitFor(() => { expect(textOf(tree())).toContain("Sign-in pop-up blocked.") })
+    expect(vi.mocked(sign)).not.toHaveBeenCalled() // no gesture was asked for
+    expect(sent).toEqual([]) // nothing sent
     expect(tree().some((e) => (e.props as { href?: string }).href === "/login?fresh=1")).toBe(true)
+  })
+
+  it("after the pop-up: a page left sends nothing, and a browser that wants a new click is told from a cancel (#1812)", async () => {
+    const { sign } = await import("../trust/passkey")
+    vi.mocked(sign).mockClear()
+    const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
+    const fresh = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator
+    vi.stubGlobal("window", { open: () => ({ closed: true }), addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    const sent: TrustSend[] = [], acts: HomeAct[] = []
+    const open = (me: () => Promise<Operator>) => {
+      const api = { trustSend: async (b: TrustSend) => { sent.push(b) }, me } as unknown as ConsoleApi
+      let draft: AgentsDraft = {}
+      const tree = () => all(render(() => CoordinationSettings({
+        home: { name: "alpha", owner: "dion", public: true }, draft,
+        setDraft: (patch: Partial<AgentsDraft>) => { draft = { ...draft, ...patch } }, onAct: (b) => { acts.push(b) },
+        by: { api, anchor: "hu-dion", view: VIEW, fresh: { me: stale } }, homes: { own: ["web"], member: [] },
+      })))
+      const button = (word: string) => tree().find((e) => e.type === "button" && textOf(e.props.children).includes(word))
+      const el = tree().find((e) => e.type === "select" && e.props["aria-label"] === "Whose coordinator gives tasks in alpha")
+      ;((el as unknown as { props: { onChange: (e: { target: { value: string } }) => void } })?.props.onChange)({ target: { value: "web" } })
+      ;(button("Save with passkey")?.props as { onClick: () => void }).onClick()
+      ;(button("Sign")?.props as { onClick: () => void }).onClick()
+      return () => textOf(tree())
+    }
+    const read = vi.fn(async () => { leave(); return fresh }) // the page is left while the pop-up is open
+    open(read)
+    await vi.waitFor(() => { expect(read).toHaveBeenCalled() }, 3000)
+    await new Promise((go) => { setTimeout(go, 20) })
+    expect(vi.mocked(sign)).not.toHaveBeenCalled()
+    expect([sent, acts]).toEqual([[], []])
+    forget()
+    vi.mocked(sign).mockRejectedValueOnce(new DOMException("needs a click", "NotAllowedError"))
+    const text = open(async () => fresh)
+    await vi.waitFor(() => { expect(text()).toContain(CLICK_AGAIN) }, 3000)
+    expect(text()).not.toContain("The gesture was cancelled.")
+    expect([sent, acts]).toEqual([[], []]) // as a cancelled gesture: neither step went on
   })
 
   it("keeps what this browser signed, the newest by iat, and tells the page", () => {
@@ -316,5 +359,27 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
       && e.props["aria-label"] === label)?.props as { title?: string }).title
     expect(title("Save the mandate of alpha")).toContain("All your passkeys were removed")
     expect(title("End the mandate of alpha")).not.toContain("not read yet")
+  })
+
+  it("keeps the passkey's Save off while the home may not be saved; the login service's own way stays on (#1812)", () => {
+    const gated = page({ mandate: STANDING }, { refuse: false }, true)
+    expect(gated.button("Save with passkey")?.props).toMatchObject({ disabled: true, title: NO_RIGHT_TIP })
+    // the end of a mandate is always possible, also without an agent of hers in the home
+    gated.pick("")
+    expect(gated.button("Save with passkey")?.props.disabled).toBe(false)
+    expect(gated.button("Save with passkey")?.props.title).toBeUndefined()
+    // without a passkey the setting goes over the login service as today: the owner's right, never gated
+    const acts: HomeAct[] = []
+    const bare = { rp_id: "", keys: [], removed: [] } as unknown as KeysView
+    const api = { trustSend: async () => {} } as unknown as ConsoleApi
+    const tree = () => all(render(() => CoordinationSettings({
+      home: { name: "alpha", owner: "dion", public: true, agents: { mandate: STANDING } },
+      draft: {}, setDraft: () => {}, onAct: (b) => { acts.push(b) },
+      by: { api, anchor: "hu-dion", view: bare }, homes: { own: ["web"], member: [] }, noRight: true,
+    })))
+    const save = tree().find((e) => e.type === "button" && e.props["aria-label"] === "Save the mandate of alpha")
+    ;(save?.props as { onClick: () => void }).onClick()
+    expect(save?.props.disabled).toBe(false)
+    expect(acts).toEqual([{ act: "agents", home: "alpha", mandate: { home: "web", until: "2027-01-15", note: "release" } }])
   })
 })

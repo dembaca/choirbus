@@ -6,9 +6,13 @@ import { loadPattern, savePattern, type SavedPattern } from "../trust/patternSto
 import { TERM_MAX, type Pattern } from "../trust/signedobj"
 import type { LostHomes } from "./ownRead"
 import { followSignerOf } from "./TrustFollow"
-import { failureText, loadKey, NoteLine, nowSec, sender } from "./TrustParts"
+import { gated } from "./useMyAgents"
+import { loadKey, NoteLine, nowSec, sender } from "./TrustParts"
 import { Crown, RenewIcon, WarnIcon } from "./icons"
 import type { Note } from "./useApprovals"
+import { freshFirst, popsUp, type Fresh } from "./freshLogin"
+import { gestureText } from "./signRun"
+import { useLeft } from "./useLeft"
 
 /** The first release whose hosts count a home's pattern. */
 const PATTERN_SINCE = [0, 134, 0] as const
@@ -52,9 +56,9 @@ const dayText = (sec: number): string => {
 export interface PatternBy { api: ConsoleApi; anchor: string; view: KeysView | null; cards?: AgentCard[]
   /** The homes whose newest pattern is by a passkey removed since (#1768). */
   lost?: LostHomes
-  /** When this login stops being fresh enough to send, and where a fresh one is: the mandate's stale
-   * check before its passkey (#1383), absent where the server does not say. */
-  fresh?: { until: number; login?: string }
+  /** The login the records go under: where it is older than the 10 minutes, the fresh login's pop-up comes
+   * before the passkey is asked for (#1383, #1812). */
+  fresh?: Fresh
 }
 
 /** What this browser signed for a home, null where the passkey that signed it was removed: that counts nowhere. */
@@ -97,36 +101,45 @@ function OlderHosts({ hosts }: { hosts: AgentCard[] }) {
 
 /** Beside "Coordinator", which holds since the passkey that signed "No coordinator" was removed. `picked`: another
  * choice than what stands is to be saved. */
-function SignRemoved({ home, by, picked, busy, sign }: { home: string; by: PatternBy; picked: boolean; busy: boolean; sign: () => void }) {
+function SignRemoved({ home, by, picked, off, busy, sign }: { home: string; by: PatternBy; picked: boolean; off: boolean; busy: boolean; sign: () => void }) {
   if (picked || !endedWithKey(by, home)) return null
   return (
     <span className="approvals-buttons">
       <span className="approvals-ends">No coordinator: passkey removed</span>
-      <button type="button" className="homes-primary" aria-label={`Sign: No coordinator in ${home}`} disabled={busy} onClick={sign}>Sign</button>
+      <button type="button" className="homes-primary" aria-label={`Sign: No coordinator in ${home}`} {...gated(off, busy)} onClick={sign}>Sign</button>
     </span>
   )
 }
 
 /** "👑 Coordinator / No coordinator" of an own home; `tasks` ("Accept tasks from") stands on its line only with a
- * coordinator. "Save with passkey" appears once the switch differs from what stands. */
-export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy; tasks: ReactNode }) {
+ * coordinator. "Save with passkey" appears once the switch differs from what stands. `noRight` (#1812): the home's
+ * settings may not be saved now, so "No coordinator" cannot be set or renewed until they may; the way back to
+ * a coordinator, which ends that record, is not disabled, but the bus refuses it too until an agent of hers
+ * runs there. A login older than 10 minutes gets its fresh one in the pop-up before the passkey is asked for;
+ * a page left meanwhile sends nothing. */
+export function PatternSwitch({ home, by, tasks, noRight }: { home: string; by: PatternBy; tasks: ReactNode; noRight?: boolean }) {
   const [picked, setPicked] = useState<Pattern | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
+  const left = useLeft()
   const saved = patternKept(by.anchor, home, by.lost)
   const stands = patternNow(saved, by.cards, home, nowSec())
   const shown = picked ?? stands
   const none = shown === "ad-hoc"
+  const off = noRight === true // "No coordinator" is not set or renewed; the way back is not disabled (#1812)
   const ends = saved?.pattern === "ad-hoc" && nowSec() < saved.until ? saved.until : null
   const save = async (pattern = shown): Promise<void> => {
     if (busy) return
-    setBusy(true)
     setNote(null)
+    const byClick = !popsUp(by.fresh)
+    if (!await freshFirst(by.api, by.fresh, { setBusy, setNote }) || left()) return
+    setBusy(true)
+    const began = Date.now()
     try {
       await signPattern(by, home, pattern, nowSec())
       setPicked(null)
     } catch (e: unknown) {
-      setNote({ text: failureText(e), login: e instanceof TrustRefused ? e.login : null })
+      setNote({ text: gestureText(e, { byClick, ms: Date.now() - began }), login: e instanceof TrustRefused ? e.login : null })
     }
     setBusy(false)
   }
@@ -141,17 +154,18 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
           {option("ad-hoc", "No coordinator")}
         </fieldset>
         {none && shown === stands && (
-          <button type="button" className="homes-icon" aria-label="Renew" title={ends === null ? "Renew" : `until ${dayText(ends)}`}
-            disabled={busy} onClick={() => { void save() }}><RenewIcon /></button>
+          <button type="button" className="homes-icon" aria-label="Renew"
+            {...gated(off, busy, ends === null ? "Renew" : `until ${dayText(ends)}`)} onClick={() => { void save() }}><RenewIcon /></button>
         )}
-        <SignRemoved home={home} by={by} picked={shown !== stands} busy={busy} sign={() => { void save("ad-hoc") }} />
+        <SignRemoved home={home} by={by} picked={shown !== stands} off={off} busy={busy} sign={() => { void save("ad-hoc") }} />
         {!none && tasks}
       </div>
       {none && <OlderHosts hosts={olderHosts(by.cards, home)} />}
       {shown !== stands && (
         <div className="homes-pattern__save">
           {none && <span className="homes-note">until {dayText(nowSec() + TERM_MAX)}</span>}
-          <button type="button" className="homes-primary" disabled={busy} onClick={() => { void save() }}>Save with passkey</button>
+          <button type="button" className="homes-primary" {...gated(none && off, busy)}
+            onClick={() => { void save() }}>Save with passkey</button>
         </div>
       )}
       <NoteLine note={note} />

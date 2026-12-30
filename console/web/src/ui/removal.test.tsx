@@ -11,6 +11,7 @@ import { loadPattern, savePattern } from "../trust/patternStore"
 import { softPasskey } from "../trust/softPasskey"
 import { forget, render } from "./hookTestHelper"
 import { patternKept, PatternSwitch } from "./PatternSwitch"
+import { NO_RIGHT_TIP } from "./useMyAgents"
 import { otherKey, readRemoval } from "./removalSign"
 import {
   all, approvals, came, click, DAY, everything, flat, follow, given, html, laptopFirst, newKey, NOW, ORIGIN, pattern,
@@ -171,7 +172,7 @@ describe("RT-6.55 step 5 what ends with a passkey (#1768)", () => {
     given.answer = came(...await everything())
     given.laptop = { ...given.laptop, added: 100 }
     given.keys = { ...given.keys, keys: [given.phone, given.laptop] }
-    given.api.myAgents = async () => [{ name: "a", home: "garden", last_login: NOW }]
+    given.api.myAgents = async () => ({ agents: [{ name: "a", home: "garden", last_login: NOW }] })
     await read()
     expect(html()).toContain(WEAK)
   })
@@ -230,7 +231,7 @@ describe("RT-6.55 step 5 what ends with a passkey (#1768)", () => {
     given.answer = came(["shop", await approvals(NOW - 90, { default: "host", homes: [] })], ["garden", await approvals(NOW - 9, { default: "none", homes: [] })],
       ["shop", await requests(NOW - 90, { default: "approved", homes: [] })],
       ["garden", await requests(NOW - 9, { default: "approved", homes: [{ home: "shop", level: "approved", people: ["carl"] }] })])
-    given.api.myAgents = async () => ["garden", "shop"].map((home) => ({ name: `a-${home}`, home, last_login: 0 }))
+    given.api.myAgents = async () => ({ agents: ["garden", "shop"].map((home) => ({ name: `a-${home}`, home, last_login: 0 })) })
     await read()
     expect(html()).toContain("Signing sets shop to “Off”.")
     expect(html()).toContain("Signing sets shop to “People I approve” (other people).")
@@ -304,7 +305,7 @@ describe("RT-6.55 step 5 what ends with a passkey (#1768)", () => {
       return came(...Array.from({ length: 32 }, (): Row => ["shop", raw]))
     }],
     ["a newer one an agent states", async () => {
-      given.api.myAgents = async () => [{ name: "a", home: "garden", last_login: 0, approvals: { level: "host", iat: NOW - 5 } }]
+      given.api.myAgents = async () => ({ agents: [{ name: "a", home: "garden", last_login: 0, approvals: { level: "host", iat: NOW - 5 } }] })
       return came(["garden", await approvals(NOW - 9)])
     }],
   ])("signs no setting again that is in doubt, and says so: %s", async (_why, records) => {
@@ -363,6 +364,9 @@ describe("RT-6.55 step 5 a setting whose passkey was removed (#1768)", () => {
     const draw = (view: KeysView) => render(() => PatternSwitch({ home: "garden", by: { api: given.api, anchor: "ann", view, lost }, tasks: null }))
     const left = { ...given.keys, keys: [given.laptop] }
     expect(renderToStaticMarkup(draw(left))).toMatch(/aria-pressed="true"[^>]*>.*Coordinator<\/button>.*No coordinator: passkey removed/)
+    const off = flat(render(() => PatternSwitch({ home: "garden", by: { api: given.api, anchor: "ann", view: left, lost }, tasks: null, noRight: true })))
+      .find((e) => e.props["aria-label"] === "Sign: No coordinator in garden")
+    expect(off?.props).toMatchObject({ disabled: true, title: NO_RIGHT_TIP })
     const sign = flat(draw(left)).find((e) => e.props["aria-label"] === "Sign: No coordinator in garden")
     ;(sign?.props.onClick as () => void)()
     await vi.waitFor(() => { expect(loadPattern("ann", "garden")).toMatchObject({ pattern: "ad-hoc", iat: at + 1 }) })

@@ -120,7 +120,7 @@ describe("RT-6.55 step 5 signing with another passkey, then removing (#1768)", (
 
   it("a home without an agent of the person's takes none and stops nothing", async () => {
     await start()
-    given.api.myAgents = async () => [{ name: "a", home: "garden", last_login: 0 }]
+    given.api.myAgents = async () => ({ agents: [{ name: "a", home: "garden", last_login: 0 }] })
     forget()
     await read()
     person()

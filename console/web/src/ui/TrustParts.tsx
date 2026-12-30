@@ -9,7 +9,7 @@ import type { Note } from "./useApprovals"
 /** The server's reasons in words; the last two are those against a setting without a signature (RT-6.64). */
 const REFUSED = new Map([
   ["login_stale", "Your login is older than 10 minutes: sign in again, then send."],
-  ["refused", "The bus refused it: you have no right to send for this home (no agent of yours runs there)."],
+  ["refused", "The bus refused it: you have no right to send for this home (no agent of yours runs there, or the right is not there yet)."],
   ["not_operator", "Only an operator may send."],
   ["rate", "Too many at once. Send again in a minute."],
   ["owner", "Only the home's owner can change this."],

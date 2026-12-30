@@ -2,6 +2,7 @@ import type { ReactNode } from "react"
 import { APPROVAL_LEVELS } from "../trust/signedobj"
 import { LEVEL_NAMES, levelIn, rowLevel, type RowFacts, type Setting } from "./approvalsState"
 import { ClockIcon } from "./icons"
+import { NO_RIGHT_TIP } from "./useMyAgents"
 import type { Approvals } from "./useApprovals"
 
 const COLUMN = "Signed approvals"
@@ -10,15 +11,24 @@ export interface Pair {
   busy: boolean; discard: () => void; sign: () => void
   /** What is picked goes out without a signature (RT-6.64): the button says "Save". */
   unsigned?: boolean
+  /** The home's settings may not be saved now (#1812): no agent of hers runs there, or the login's
+   * credential does not carry the right yet. The button stays off until they may; set only then. */
+  noRight?: boolean
+  /** Why, as the button's tooltip: the homes it could not write. */
+  why?: string
 }
 export const SAVE = "Save"
+
+export { NO_RIGHT_TIP }
 
 /** "Sign" and "Discard" for what is picked and not yet signed. */
 export function SignPair({ a }: { a: Pair }) {
   return (
     <>
       <button type="button" disabled={a.busy} onClick={a.discard}>Discard</button>
-      <button type="button" className="homes-primary" disabled={a.busy} onClick={a.sign}>{a.unsigned ? SAVE : "Sign"}</button>
+      <button type="button" className="homes-primary" disabled={a.busy || a.noRight === true}
+        title={a.noRight === true ? a.why ?? NO_RIGHT_TIP : undefined}
+        onClick={a.sign}>{a.unsigned ? SAVE : "Sign"}</button>
     </>
   )
 }

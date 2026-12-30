@@ -54,20 +54,21 @@ function Term({ until, now }: { until: number; now: number }) {
   return <span className="term-soon"><ClockIcon />until {shortDay(until)}</span>
 }
 
-/** How many settings wait for a signature, and the way to sign them; not beside a pick's own "Sign". */
-function Due({ all }: { all: SignAll | undefined }) {
+/** How many settings wait for a signature, and the way to sign them; not beside a pick's own "Sign".
+ * `off` (#1812): no home of the person's own agents may be written, so this "Sign" stays off too, and says so. */
+function Due({ all, off }: { all: SignAll | undefined; off?: string }) {
   if (all === undefined || all.due === 0) return null
   return (
     <>
       <NotSigned mark="due" count={all.due} />
-      <button type="button" className="homes-primary" disabled={all.busy} onClick={all.open}>Sign</button>
+      <button type="button" className="homes-primary" disabled={all.busy || off !== undefined} title={off} onClick={all.open}>Sign</button>
     </>
   )
 }
 
 /** The head while nothing is picked: when the settings end, "Renew" (not beside "Sign", which does the same) and what
- * waits for a signature. */
-function Quiet({ a, f, s, all }: { a: Approvals; f: Foreign; s: SettingsSigning; all: SignAll | undefined }) {
+ * waits for a signature. Exported for its test. */
+export function Quiet({ a, f, s, all }: { a: Approvals; f: Foreign; s: SettingsSigning; all: SignAll | undefined }) {
   const ends = earliestEnd(a.held, f.saved, a.now)
   const soon = endsSoon(ends, a.now) || a.ended !== null || f.ended !== null
   const due = (all?.due ?? 0) > 0
@@ -75,9 +76,10 @@ function Quiet({ a, f, s, all }: { a: Approvals; f: Foreign; s: SettingsSigning;
     <>
       {ends !== null && <Term until={ends} now={a.now} />}
       {s.renewable && !due && (
-        <button type="button" className={`homes-icon approvals-renew${soon ? " approvals-renew--soon" : ""}`} title="Renew" aria-label="Renew" disabled={s.busy} onClick={s.renew}><RenewIcon /></button>
+        <button type="button" className={`homes-icon approvals-renew${soon ? " approvals-renew--soon" : ""}`} title={s.boxOff ?? "Renew"} aria-label="Renew"
+          disabled={s.busy || s.boxOff !== undefined} onClick={s.renew}><RenewIcon /></button>
       )}
-      <Due all={all} />
+      <Due all={all} off={s.boxOff} />
     </>
   )
 }
