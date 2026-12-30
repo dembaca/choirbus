@@ -90,6 +90,26 @@ class Dedupe:
         self._remember(key, conn)
         return consumer
 
+    def beat(self, count: int, have: int, conn: int = 0) -> bool:
+        """An idle heartbeat on `conn`: whether its `count`, the consumer sequence delivered last, is the current
+        consumer's. One below what this connection already saw is a consumer made anew that has sent nothing since
+        (``anew``). `have`: what the reader holds of this run; a moved connection may still carry the old consumer's
+        heartbeat, so there only the one that agrees counts."""
+        self.anew = False
+        if conn in self._moved:
+            if count != have:
+                return False
+            self._moved.discard(conn)
+        run, last = self._on.get(conn, (self._run, 0))
+        run += count < last
+        self._on[conn] = (run, count)
+        if run < self._run:
+            return False                            # an older consumer's
+        if run > self._run:
+            self._start(run, conn)
+        self._last_cseq = max(count, 0 if self.anew else self._last_cseq)
+        return True
+
     def _start(self, run: int, found_on: int) -> None:
         """A consumer made anew: what was read is forgotten."""
         self._run, self.anew = run, True

@@ -56,7 +56,7 @@ export function ApprovalsSelect({ a, home }: { a: Approvals; home: string }) {
     <div className="homes-setting approvals-home">
       <span className="homes-setting__now">{COLUMN}</span>
       <div className="approvals-buttons">
-        <select aria-label={`Signed approvals of ${home}`} value={a.draft.homes[home] ?? ""} disabled={a.busy}
+        <select aria-label={`Signed approvals of ${home}`} value={a.draft.homes[home] ?? ""} disabled={a.busy || a.locked}
           onChange={(e) => { a.pickHome(home, APPROVAL_LEVELS.find((l) => l === e.target.value) ?? "") }}>
           <option value="">Default</option>
           {APPROVAL_LEVELS.map((l) => <option key={l} value={l}>{LEVEL_NAMES[l]}</option>)}
