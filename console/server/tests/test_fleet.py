@@ -1232,3 +1232,26 @@ def test_a_machine_record_survives_a_consumer_made_anew_and_the_streams_day() ->
     # a day later, with a delivery that sees the clock: gone, unknown again
     feed(f, (*presence("agent-b"), ack("PRESENCE", "console", 4, 4, 1000.0 + MAX_AGE_SEC + 10)))
     assert "agent-a" not in {c["name"]: c for c in f.cards("dion")}  # its day ended, machine and all
+
+
+def test_the_card_states_why_an_offline_agent_is_gone() -> None:
+    """#1623: `left` says why an offline agent is gone — signed off (its presence said bye),
+    vanished (one that never did went stale), unknown (nothing states a reason, and before
+    the first complete read even a bye's is not trusted) — and nothing while it runs."""
+    f = Fleet()
+    feed(f, (*presence("runner", "dion", "online"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*presence("closer", "dion", "bye"), ack("PRESENCE", "console", 2, 2, 1001.0)),
+         (*presence("lost", "dion", "online"), ack("PRESENCE", "console", 3, 3, 1002.0)))
+    f.last_sync_at = 1.0  # the first complete read is through
+    cards = {c["name"]: c for c in f.cards("dion")}
+    assert cards["runner"]["left"] is None and cards["runner"]["state"] == "online"
+    assert cards["closer"]["state"] == "offline" and cards["closer"]["left"] == "signed_off"
+    # a presence that never said bye goes stale: vanished, not signed off
+    feed(f, (*presence("tick", "dion", "online"),
+             ack("PRESENCE", "console", 4, 4, 1000.0 + PRESENCE_FRESH_SEC + 5)))
+    cards = {c["name"]: c for c in f.cards("dion")}
+    assert cards["lost"]["state"] == "offline" and cards["lost"]["left"] == "vanished"
+    # before the first complete read nothing is known, not even a bye's reason
+    f2 = Fleet()
+    feed(f2, (*presence("closer", "dion", "bye"), ack("PRESENCE", "console", 1, 1, 1000.0)))
+    assert f2.card("closer")["left"] == "unknown"

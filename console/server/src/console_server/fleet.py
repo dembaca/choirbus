@@ -476,6 +476,21 @@ class Fleet:
         return (seen is None or seen[1] == "bye" or self.last_sync_at is None
                 or self.server_now - seen[0] >= natsbus.PRESENCE_FRESH_SEC)
 
+    def left_of(self, agent: str) -> str | None:
+        """#1623: why an agent that is offline is gone, None while it runs (and for an agent
+        the view has no presence of at all before the first complete read, when even its
+        running is unknown): `signed_off` when its presence said bye, `vanished` when one
+        that never did went stale — a closed laptop, kill -9, a network cut — and `unknown`
+        when nothing states a reason (a bye older than the stream's day is gone with it).
+        Display only, for the graph's frames: `state` stays `offline`, and the word never
+        drives a decision."""
+        if not self._offline(agent):
+            return None
+        seen = self._presence.get(agent)
+        if seen is None or self.last_sync_at is None:
+            return "unknown"
+        return "signed_off" if seen[1] == "bye" else "vanished"
+
     def away(self, agent: str) -> bool:
         """An ended agent whose last presence names a release that reads answers back after its
         session ended (#1547, answers.AWAY_RELEASE): its last ask record is kept, and answered,
@@ -689,6 +704,9 @@ class Fleet:
             # their own agents alone, strictly (the record's owner token and the
             # attestation both name them), an operator on every agent
             "machine": self._machine_of(agent, anchor, own),
+            # why an offline agent is gone (#1623): signed off, vanished without a bye, or
+            # unknown; null while it runs — the graph's frames read it for grey and red
+            "left": self.left_of(agent),
             # the HELLO card's data the presence states (RT-6.37); n/a when an
             # older MCP server states none
             "harness": stated.harness,
