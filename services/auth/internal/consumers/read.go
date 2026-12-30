@@ -204,25 +204,17 @@ func (m *Manager) searchLatest(ctx context.Context, person, login string, id Ide
 	var tooFew, tooMany uint64 // the widest gap with too few waiting, the narrowest with too many
 	var bestGap, bestStart uint64
 	var made ReadMade
-	// halfway ends a search that fails on a consumer of its own: the one its last try
-	// made is deleted after ReadLife, never left to the inactivity alone
-	halfway := func(err error) (ReadMade, error) {
-		if made.Deliver != "" {
-			m.dropReadLater(person, name, made.Deliver)
-		}
-		return ReadMade{}, err
-	}
 	for try := 0; ; try++ {
 		start := state.First
 		if state.Last > gap {
 			start = max(state.Last-gap+1, state.First)
 		}
 		if err := m.dropPersonConsumer(ctx, BusStream, name, person); err != nil {
-			return halfway(err)
+			return m.halfwayRead(person, name, made, err)
 		}
 		ci, deliver, read, err := m.addRead(ctx, person, login, id, want, start, filters, name)
 		if err != nil {
-			return halfway(err)
+			return m.halfwayRead(person, name, made, err)
 		}
 		made = ReadMade{Read: read, Deliver: deliver, Pending: ci.NumPending}
 		if ci.NumPending >= ReadLatestWant && (bestGap == 0 || gap < bestGap) {
@@ -234,22 +226,14 @@ func (m *Manager) searchLatest(ctx context.Context, person, login string, id Ide
 			return made, nil // the window holds them
 		case ci.NumPending > ReadLatestMost:
 			tooMany = gap
-			if tooFew == 0 {
-				gap = max(gap/2, 1)
-			} else {
-				gap = max((tooFew+gap)/2, 1) // halve between the two bounds
-			}
+			gap = narrowsTo(gap, tooFew)
 		default:
 			if start <= state.First {
 				m.dropReadLater(person, name, deliver)
 				return made, nil // the beginning is reached
 			}
 			tooFew = gap
-			if tooMany == 0 {
-				gap *= ReadLatestWiden
-			} else {
-				gap = max((tooFew+tooMany)/2, 1) // halve between the two bounds
-			}
+			gap = widensTo(gap, tooFew, tooMany)
 		}
 		if try+1 >= ReadLatestTries {
 			break
@@ -258,17 +242,58 @@ func (m *Manager) searchLatest(ctx context.Context, person, login string, id Ide
 	// the attempts ran out: the smallest gap that held at least ten wins, and the last
 	// attempt may be a narrow one without them
 	if bestGap != 0 {
-		if err := m.dropPersonConsumer(ctx, BusStream, name, person); err != nil {
-			return halfway(err)
-		}
-		ci, deliver, read, err := m.addRead(ctx, person, login, id, want, bestStart, filters, name)
+		remade, err := m.remakeBest(ctx, person, login, id, want, filters, name, bestStart)
 		if err != nil {
-			return halfway(err)
+			return m.halfwayRead(person, name, made, err)
 		}
-		made = ReadMade{Read: read, Deliver: deliver, Pending: ci.NumPending}
+		made = remade
 	}
 	m.dropReadLater(person, name, made.Deliver)
 	return made, nil
+}
+
+// narrowsTo is the search's next gap once a window held too many: half between the
+// widest gap that held too few and this one's, or half of this one's while none held
+// too few yet — never below one.
+func narrowsTo(gap, tooFew uint64) uint64 {
+	if tooFew == 0 {
+		return max(gap/2, 1)
+	}
+	return max((tooFew+gap)/2, 1)
+}
+
+// widensTo is the search's next gap once a window held too few: this one fourfold
+// while no window held too many yet, else half between this one's and the narrowest
+// that held too many — never below one.
+func widensTo(gap, tooFew, tooMany uint64) uint64 {
+	if tooMany == 0 {
+		return gap * ReadLatestWiden
+	}
+	return max((tooFew+tooMany)/2, 1)
+}
+
+// remakeBest makes the read's consumer again at the smallest gap that held at least
+// ReadLatestWant, the best window the attempts found.
+func (m *Manager) remakeBest(ctx context.Context, person, login string, id Identity, want ReadWant,
+	filters []string, name string, bestStart uint64) (ReadMade, error) {
+	if err := m.dropPersonConsumer(ctx, BusStream, name, person); err != nil {
+		return ReadMade{}, err
+	}
+	ci, deliver, read, err := m.addRead(ctx, person, login, id, want, bestStart, filters, name)
+	if err != nil {
+		return ReadMade{}, err
+	}
+	return ReadMade{Read: read, Deliver: deliver, Pending: ci.NumPending}, nil
+}
+
+// halfwayRead is the search's way out on an error of its own tries: the consumer of
+// the try it last made is scheduled like one that ends well, never left to the
+// inactivity alone.
+func (m *Manager) halfwayRead(person, name string, made ReadMade, err error) (ReadMade, error) {
+	if made.Deliver != "" {
+		m.dropReadLater(person, name, made.Deliver)
+	}
+	return ReadMade{}, err
 }
 
 // dropReadLater deletes the login's read consumer after ReadLife — under the person's lock,
@@ -373,21 +398,28 @@ func (m *Manager) readWant(person, login string, want ReadWant) (uint64, []strin
 		}
 		return 0, []string{m.cfg.Bus + ".ch." + want.Home + "." + want.Agent}, nil
 	case ReadIds:
-		if want.Start != 0 || len(want.Ids) == 0 || len(want.Ids) > ReadMaxIds {
-			return bad()
-		}
-		first := want.Ids[0]
-		for _, s := range want.Ids {
-			if s == 0 {
-				return bad()
-			}
-			if s < first {
-				first = s
-			}
-		}
-		return first, []string{m.cfg.Bus + ".ch." + want.Home + ".*", m.cfg.Bus + ".hu." + want.Home + ".*"}, nil
+		return m.wantIds(want)
 	}
 	return bad()
+}
+
+// wantIds is the single-posts read's start and filters: the smallest id's sequence —
+// the read delivers from it, whatever order the console named them in — never a zero
+// id, never more than ReadMaxIds of them.
+func (m *Manager) wantIds(want ReadWant) (uint64, []string, error) {
+	if want.Start != 0 || len(want.Ids) == 0 || len(want.Ids) > ReadMaxIds {
+		return 0, nil, ErrBadRead
+	}
+	first := want.Ids[0]
+	for _, s := range want.Ids {
+		if s == 0 {
+			return 0, nil, ErrBadRead
+		}
+		if s < first {
+			first = s
+		}
+	}
+	return first, []string{m.cfg.Bus + ".ch." + want.Home + ".*", m.cfg.Bus + ".hu." + want.Home + ".*"}, nil
 }
 
 // readLogin checks that the login is a live login of this person: its own record on PRESENCE

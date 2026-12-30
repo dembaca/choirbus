@@ -87,28 +87,54 @@ func (h *Handler) Piece(ctx context.Context, _ string, req requests.Request) ([]
 	if anchor == "" {
 		return nil, errors.New("the request names no asking person")
 	}
+	ids, home, err := take(req.Payload)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, WholeTimeout)
+	defer cancel()
+	links, err := h.linksOf(ctx, home, anchor, ids)
+	if err != nil {
+		return nil, err
+	}
+	body, err := json.Marshal(map[string]any{"v": 1, "links": links})
+	if err != nil {
+		return nil, err
+	}
+	return []requests.Reply{{Result: body}}, nil
+}
+
+// take is the payload's ids and their one home: the ids name one home — a page's
+// posts stand in one — so a request that names two homes is refused before anything
+// is asked of the login service, and the login service is asked once.
+func take(raw json.RawMessage) ([]string, string, error) {
 	var p payload
-	dec := json.NewDecoder(strings.NewReader(string(req.Payload)))
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil || p.V != 1 || len(p.Ids) == 0 || len(p.Ids) > MaxIds {
-		return nil, errors.New("the payload is not {\"v\":1,\"ids\":[post ids]}, at most " + strconv.Itoa(MaxIds) + " ids")
+		return nil, "", errors.New("the payload is not {\"v\":1,\"ids\":[post ids]}, at most " + strconv.Itoa(MaxIds) + " ids")
 	}
 	home := ""
 	for _, id := range p.Ids {
 		of, _, err := parsePostId(id)
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		switch {
 		case home == "":
 			home = of
 		case home != of:
-			return nil, errors.New("the ids name more than one home: one home a request")
+			return nil, "", errors.New("the ids name more than one home: one home a request")
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, WholeTimeout)
-	defer cancel()
-	// the login service is asked once, for the one home the ids name
+	return p.Ids, home, nil
+}
+
+// linksOf answers the links of the ids: the asking person checked against the home's
+// people, and every id with a copy as the site's absolute link. A post of a home the
+// asking person is no member of — or whose people the login service would not say —
+// is left out alike: no link, no error, never another home's posts.
+func (h *Handler) linksOf(ctx context.Context, home, anchor string, ids []string) ([]link, error) {
 	people, err := h.People.People(ctx, home)
 	member := err == nil && slices.Contains(people.Anchors, anchor)
 	if err != nil {
@@ -116,7 +142,7 @@ func (h *Handler) Piece(ctx context.Context, _ string, req requests.Request) ([]
 			"home", home, "err", err.Error())
 	}
 	links := []link{}
-	for _, id := range p.Ids {
+	for _, id := range ids {
 		if !member {
 			continue
 		}
@@ -137,11 +163,7 @@ func (h *Handler) Piece(ctx context.Context, _ string, req requests.Request) ([]
 		}
 		links = append(links, link{Id: id, Link: h.Site + "/" + h.Team + "/pl/" + url.PathEscape(mm)})
 	}
-	body, err := json.Marshal(map[string]any{"v": 1, "links": links})
-	if err != nil {
-		return nil, err
-	}
-	return []requests.Reply{{Result: body}}, nil
+	return links, nil
 }
 
 // log is the handler's, or the default.
