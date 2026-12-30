@@ -305,6 +305,20 @@ async def test_without_pins_the_bridge_s_record_counts_as_today(
         pinning.mandate(mandate._person_kept[w.HOME], pinning.Host(_state(), w.AT))
 
 
+async def test_a_host_whose_trust_stream_stays_empty_keeps_the_bridge_s_record(
+        pinned: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """n1:67567's blocker, through the real `standing` (nothing replaced): the carrier check waits
+    for a trust stream an empty one never delivers, so a host without any passkey lost its mandate
+    to an unsure standing. The mandate's ground leaves that check out — the attestation alone says
+    the owner never had a key list, and the bridge's record counts as today."""
+    from test_ask_mode_signed import _key, _x
+
+    monkeypatch.setenv(attest.KEYS_ENV, _x(_key()))  # the registrar's keys, as a record-reading host has
+    w.follow.reset()  # nothing delivered: the carrier is unread, and an empty stream never will be
+    ok, home = await _refresh(pins=False)
+    assert (ok, home.reads) == (True, 1)  # the bridge's record was asked for and counts
+
+
 # --- the whole way: the foreign crown's task carries the mark (#1383) ---------------------
 
 from records_url_rig import _chat  # noqa: E402

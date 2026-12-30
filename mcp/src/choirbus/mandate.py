@@ -71,7 +71,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import ownerkeys, pinning, trust
 from . import a2a, attest, follow, gate, lease, owners, release, stats
-from .everpinned import NEVER, ONCE, UNSURE
+from .everpinned import MANDATE_CHECKS, NEVER, ONCE, UNSURE
 from .ids import _ID, NATS_POST
 from .model import CrownNotKnown, Mark, NoMandateEndpoint, Post
 from .signedobj import SignedObjectError
@@ -416,7 +416,10 @@ async def _person_side(now: float) -> bool:
     before: no pin, and no key ever."""
     if trust.pinned():
         return True
-    return (await asyncio.to_thread(ownerkeys.standing, now)).kind != NEVER
+    # the carrier check stays out (#1383): an empty trust stream delivers nothing, and a host
+    # without any passkey would else wait for it forever — the attestation already says whether
+    # a key list ever existed.
+    return (await asyncio.to_thread(ownerkeys.standing, now, MANDATE_CHECKS)).kind != NEVER
 
 
 PIN_ONCE = ("a key of this host's owner was pinned here once and is no more: neither their signed "
@@ -503,7 +506,8 @@ async def _person(client: ChatPort, now: float) -> _Read:
     if not state.pinned:
         # the pins fell: the bridge's record does not stand in either, only the owner's own
         # record can, and a key once pinned never comes back to "never" — as a follow's ground.
-        s = await asyncio.to_thread(ownerkeys.standing, now)
+        # The carrier check stays out as in _person_side (#1383).
+        s = await asyncio.to_thread(ownerkeys.standing, now, MANDATE_CHECKS)
         if s.kind == ONCE:
             return _Read(None, PIN_ONCE, at=now)
         raise follow._Unsure(f"whether a key of this host's owner was ever pinned here cannot be "
