@@ -73,7 +73,7 @@ export function stillLacking(s: Parameters<typeof lacking>[0], now: number, gone
 
 export type SignResult = Sent<SavedApprovals>
 
-const NOWHERE = "Nothing was sent: no agent of yours runs in any of your homes."
+export const NOWHERE = "Nothing was sent: no agent of yours runs in any of your homes."
 
 /** One send: null where the home took it, else what refused it. */
 async function refusalOf(send: ReturnType<typeof sender>, home: string, raw: Uint8Array) {

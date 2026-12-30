@@ -6,7 +6,7 @@
 // (`foreignrecord._nobody`). Only a key that counts for approvals signs the first two settings (approvalKeys.ts); with
 // none left no approval counts, and a key added later counts for following only (ownerkeys.py). "Without" never names a
 // stricter value than a host may apply.
-import type { HomesAnswer, KeysView, MyAgent, PersonKey } from "../api/types"
+import type { HomesAnswer, KeysView, PersonKey } from "../api/types"
 import { approvalKeys } from "../trust/approvalKeys"
 import { loadApprovals } from "../trust/approvalsStore"
 import { followNumber, loadFollows } from "../trust/followStore"
@@ -21,6 +21,7 @@ import { FOREIGN_LABEL, FOREIGN_NAMES, foreignNumbers, publicHome, readLevel, WI
 import { endedByRemoval, highest, timesRead } from "./ownRead"
 import { NONE_FOUND, statedTop } from "./standing"
 import { FOLLOW_LABEL } from "./TrustFollow"
+import { agentIn, maySave, type Mine } from "./useMyAgents"
 
 /** What holds where a setting stopped counting, in the hosts' own terms. */
 export const FALLBACK = { approvals: LEVEL_NAMES.all, requests: WITHOUT_RECORD, follow: "Off", pattern: "Coordinator", mandate: "This home's coordinator" } as const
@@ -31,13 +32,17 @@ const AD_HOC = "No coordinator", UNKNOWN = "—"
 export interface HomeChange { home: string; now: string; without: string; lost?: true }
 /** A record to be signed once more by another key; `homes`: where it stands. */
 export interface Again { id: string; kind: Kind; label: string; homes: string[]; record: Record<string, Json> & { iat: number; until: number } }
+/** Why the bus takes no record for a home from this person now: the home is halted, no agent of theirs runs there, or
+ * their login does not have the right yet. */
+export type Bar = "halted" | "agent" | "right"
 /** What one kind of setting loses; `label` may be another kind's too. `sets`: the homes where signing it again brings another value (`without`) than
  * holds there now, the same one with other people included. `ended`: what still holds of a record past its end, which is not signed again.
- * `unsure`: a newer record exists, or cannot be ruled out, that the page cannot judge. `noKey`: no other key could sign it. */
-export interface Part { kind: Kind; label: string; rows: HomeChange[]; signs: Again[]; sets?: HomeChange[]; ended?: true; unsure?: true; noKey?: true }
+ * `unsure`: a newer record exists, or cannot be ruled out, that the page cannot judge. `noKey`: no other key could sign it.
+ * `held`: the homes that a new signature would not reach. `nowhere`: a whole setting that would reach none, so it is not signed. */
+export interface Part { kind: Kind; label: string; rows: HomeChange[]; signs: Again[]; sets?: HomeChange[]; ended?: true; unsure?: true; noKey?: true; held?: { home: string; why: Bar }[]; nowhere?: Bar }
 
 export interface RemovalFacts {
-  anchor: string; key: PersonKey; keys: KeysView; records: Delivered[]; data: HomesAnswer; mine: MyAgent[] | null; now: number
+  anchor: string; key: PersonKey; keys: KeysView; records: Delivered[]; data: HomesAnswer; mine: Mine; now: number
   /** By an `Again`'s id the number this dialog sent: its copy kept here says nothing new, though it may not have come back. */
   sent?: Sent
 }
@@ -84,6 +89,17 @@ export function keptNumber(anchor: string, kind: Kind, home: string, keys: KeysV
   }
 }
 
+/** Whether the home is halted: no agent logs in there, and nobody may send for it (`Persons.TrustHomes`). */
+export const isHalted = (data: HomesAnswer, home: string): boolean =>
+  data.owned.some((h) => h.name === home && h.halt !== undefined) || (data.member ?? []).some((m) => m.name === home && m.state === "halted")
+
+/** By the rule of the page's Save buttons (`maySave`); null where a record may go, and where that cannot be told. */
+function barOf({ data, mine, now }: Pick<RemovalFacts, "data" | "mine" | "now">, home: string): Bar | null {
+  if (isHalted(data, home)) return "halted"
+  if (maySave(mine, home, now * 1000) !== false) return null
+  return agentIn(mine, home, now * 1000) === false ? "agent" : "right"
+}
+
 type Whole = "chat-approvals" | "foreign-requests"
 type Kinds = Whole | HomeKind
 
@@ -97,16 +113,17 @@ const topOf = (own: OwnSettings, kind: Kinds, found: Found<RecordOf>, others: re
 const newest = (own: OwnSettings, kind: Kinds, found: Found<RecordOf>, others: readonly number[]): boolean =>
   topOf(own, kind, found, others) <= ("record" in found ? found.record.iat : highest(endedByRemoval(own, kind)))
 
-/** A kept copy's number, 0 where this dialog sent it. */
+/** A kept copy's number, or one an agent states, 0 where this dialog sent it. */
 const unsent = (j: Judged, id: string, iat: number): number => j.sent?.get(id) === iat ? 0 : iat
 
 /** What else says how new a whole setting is: the agents, and the copy kept here. `home`: only what is about that home. */
 function others(j: Judged, kind: Whole, home?: string): number[] {
   const approvals = kind === "chat-approvals"
-  const mine = home === undefined ? j.mine : (j.mine ?? []).filter((a) => a.home === home)
+  const mine = home === undefined ? j.mine.agents : (j.mine.agents ?? []).filter((a) => a.home === home)
   const copy = approvals ? loadApprovals(j.anchor) : loadForeign(j.anchor)
   const here = home === undefined || copy?.took.includes(home)
-  return [statedTop(approvals ? approvalNumbers(mine) : foreignNumbers(mine), NONE_FOUND, j.now), here ? unsent(j, kind, copyNumber(copy, j.keys)) : 0]
+  const stated = (approvals ? approvalNumbers(mine) : foreignNumbers(mine)).map((iat) => unsent(j, kind, iat))
+  return [statedTop(stated, NONE_FOUND, j.now), here ? unsent(j, kind, copyNumber(copy, j.keys)) : 0]
 }
 
 const byKey = <R extends RecordOf>(found: Found<R>, j: Judged): { record: R; runs: boolean } | null =>
@@ -123,15 +140,27 @@ const changes = (rows: HomeChange[]): boolean => rows.some((r) => r.now !== r.wi
 interface Value { name: string; people?: string[] }
 interface Values { now: (home: string) => Value; by: (home: string, record: RecordOf) => Value }
 
-/** The homes with a host of the person's, or with a record, where `record` brings another value than holds now. */
+/** The homes with a host of the person's, or with a record, where `record` brings another value than holds now. None
+ * that it does not reach. */
 function setsOf(j: Judged, kind: Whole, record: RecordOf, { now, by }: Values): HomeChange[] {
   return j.live.flatMap((home): HomeChange[] => {
     const own = j.at(home), found: Found<RecordOf> = kind === "chat-approvals" ? own.approvals : own.requests
-    if (found.state === "none" && j.mine !== null && !j.mine.some((a) => a.home === home)) return []
+    if (unreached(barOf(j, home)) || (found.state === "none" && agentIn(j.mine, home, j.now * 1000) === false)) return []
     const was = now(home), next = by(home, record), known = newest(own, kind, found, others(j, kind, home))
     if (known && was.name === next.name && was.people?.join() === next.people?.join()) return []
     return [{ home, now: known ? was.name : UNKNOWN, without: next.name }]
   })
+}
+
+/** A home that a whole setting is not sent to for good. One whose right is still to come stops the removal instead. */
+const unreached = (why: Bar | null): why is "halted" | "agent" => why === "halted" || why === "agent"
+
+/** Why no home takes a whole setting, undefined where one may. */
+function nowhereOf(j: Judged): Bar | undefined {
+  const bars = j.live.map((home) => barOf(j, home))
+  if (bars.includes(null)) return undefined
+  if (bars.includes("right")) return "right"
+  return j.live.some((home) => isHalted(j.data, home) && agentIn(j.mine, home, j.now * 1000) !== false) ? "halted" : "agent"
 }
 
 /** The part of a whole setting whose `rows` end. Signed again is the person's newest record, whoever of their keys signed
@@ -145,6 +174,10 @@ function whole(j: Judged, kind: Whole, label: string, rows: HomeChange[], unsure
   if (j.lost) return { ...part, noKey: true }
   if (!sure || !("record" in found)) return part
   if (found.state === "ended") return { ...part, ended: true }
+  const nowhere = nowhereOf(j)
+  if (nowhere !== undefined) return { ...part, nowhere }
+  const held = rows.flatMap(({ home }) => { const why = barOf(j, home); return unreached(why) ? [{ home, why }] : [] })
+  if (held.length > 0) part.held = held
   const sets = setsOf(j, kind, found.record, values)
   return { ...part, signs: [again(kind, label, rows.map((r) => r.home), found.record)], ...(sets.length > 0 ? { sets } : {}) }
 }
@@ -215,7 +248,10 @@ function perHome<R extends RecordOf>(j: Judged, { kind, label, now, without, fou
     if (copy > f.record.iat) { part.unsure = true; continue }
     if (mine === null || !mine.runs || !counts(home, mine.record)) continue
     part.rows.push({ home, now: now(mine.record), without })
-    if (!j.last) part.signs.push(again(kind, label, [home], mine.record))
+    if (j.last) continue
+    const why = barOf(j, home)
+    if (why === null) part.signs.push(again(kind, label, [home], mine.record))
+    else part.held = [...part.held ?? [], { home, why }]
   }
   return part
 }
@@ -288,6 +324,16 @@ export function endsMore(now: RemovalPlan, shown: RemovalPlan): boolean {
   })
 }
 
+/** Whether a home that still loses its setting gets a new signature in one of the plans only: what the dialog said of it
+ * does not hold any more. */
+export function reachesOther(now: RemovalPlan, shown: RemovalPlan): boolean {
+  const heldIn = (p: Part | undefined, home: string): boolean => p?.nowhere !== undefined || p?.held?.some((h) => h.home === home) === true
+  return now.parts.some((p) => {
+    const was = shown.parts.find((o) => o.kind === p.kind)
+    return p.rows.some(({ home }) => heldIn(p, home) !== heldIn(was, home)) || (p.nowhere === undefined) !== (was?.nowhere === undefined)
+  })
+}
+
 /** Everything that removing `key` ends, and what another key can sign once more. Throws where a record or a removal's
  * time cannot be judged. */
 export async function planRemoval(f: RemovalFacts): Promise<RemovalPlan> {
@@ -321,6 +367,18 @@ export function setLines(sets: HomeChange[] = []): { homes: string[]; to: string
     by.set(to, [...(by.get(to) ?? []), home])
   }
   return [...by].map(([to, homes]) => ({ homes, to }))
+}
+
+/** What the dialog says of the homes that a new signature would not reach, a line per reason. */
+export function heldLines({ held = [], nowhere, kind }: Part): string[] {
+  if (nowhere !== undefined) return [`${{ agent: "No agent of yours runs in any home", halted: "The homes of your agents are halted", right: "Your login cannot write any home yet" }[nowhere]}: not signed again.`]
+  const whole = kind === "chat-approvals" || kind === "foreign-requests"
+  return (["agent", "right", "halted"] as const).flatMap((why) => {
+    const homes = held.filter((h) => h.why === why).map((h) => h.home), names = homes.join(", ")
+    if (homes.length === 0) return []
+    const says = { agent: `No agent of yours runs in ${names}`, right: `Your login cannot write ${names} yet`, halted: `${names} ${homes.length === 1 ? "is" : "are"} halted` }[why]
+    return [`${says}: not ${whole ? "sent there" : "signed again"}.`]
+  })
 }
 
 /** The homes with the same values share a row. */

@@ -3,8 +3,8 @@
 import { Fragment, useEffect, useRef, useState } from "react"
 import type { ConsoleApi, PersonKey } from "../api/types"
 import { alone } from "../trust/alone"
-import { grouped, NO_APPROVALS, setLines, shownRows, type Part } from "./removal"
-import { itemsOf, mayRemove, otherKey, readRemoval, targetsOfReading, warnedOf, type Reading, type Warned } from "./removalSign"
+import { grouped, heldLines, NO_APPROVALS, setLines, shownRows, type Part } from "./removal"
+import { itemsOf, mayRemove, otherKey, readRemoval, warnedOf, type Reading, type Warned } from "./removalSign"
 import { signRows, startOf, type SignRow, type SignRun } from "./signRun"
 import { CHANGED_TEXT } from "./standing"
 import { failureText, NoteLine } from "./TrustParts"
@@ -121,7 +121,7 @@ export function useRemoveKey(props: RemoveKeyProps & { last: boolean }) {
     if (reading.state !== "read" || by === null || !still()) return undefined
     const count = reading.plan.signs.length
     const from = now.current ?? startOf(itemsOf({
-      api, anchor, key: k, reading, signer: by.key, rp: by.rp, targets: targetsOfReading(reading, anchor), sent: sent.current, still,
+      api, anchor, key: k, reading, signer: by.key, rp: by.rp, sent: sent.current, still,
     }))
     if (!signedAll(from, count)) await signRows(withoutFailures(from), show, { byClick })
     // the one way to the removal here: every setting is signed and sent
@@ -158,6 +158,7 @@ function Section({ part }: { part: Part }) {
       {setLines(part.sets).map((s) => (
         <tr key={`sets ${s.to}`}><td colSpan={3} className="approvals-ends">Signing sets {s.homes.join(", ")} to {s.to}.</td></tr>
       ))}
+      {heldLines(part).map((text) => <tr key={text}><td colSpan={3} className="approvals-ends">{text}</td></tr>)}
       {part.ended && <tr><td colSpan={3} className="homes-note">Ended: not signed again.</td></tr>}
       {part.unsure && <tr><td colSpan={3} className="approvals-ends">Changed elsewhere: not signed again.</td></tr>}
     </>
@@ -226,10 +227,10 @@ function toSign({ reading, warned, other }: Removing): number {
   return reading.state === "read" && !warned.last && other !== null ? reading.plan.signs.length : 0
 }
 
-/** The removal without a signature. */
-function removeLabel(lost: boolean, signs: boolean): string {
+/** The removal without a signature. `some`: a setting is signed again, or would be if its home took a record. */
+function removeLabel(lost: boolean, some: boolean): string {
   if (lost) return "Remove anyway"
-  return signs ? "Remove only" : "Remove"
+  return some ? "Remove only" : "Remove"
 }
 
 function SignButton({ s }: { s: Removing }) {
@@ -240,12 +241,13 @@ function SignButton({ s }: { s: Removing }) {
 
 function Foot({ s, onClose, onAdd }: { s: Removing; onClose: () => void; onAdd: () => void }) {
   const count = toSign(s), signs = count > 0, { lost } = s.warned
+  const held = s.reading.state === "read" && s.reading.plan.parts.some((p) => heldLines(p).length > 0)
   return (
     <div className="sign__foot">
       {/* four buttons leave the count no room before the first signature */}
       {signs && (s.run !== null || !lost) && <Count run={s.run} count={count} />}
       <button type="button" autoFocus ref={s.cancel} onClick={onClose}>Cancel</button>
-      <button type="button" className="homes-danger" title="A removed passkey never comes back" disabled={s.busy} onClick={s.removeOnly}>{removeLabel(lost, signs)}</button>
+      <button type="button" className="homes-danger" title="A removed passkey never comes back" disabled={s.busy} onClick={s.removeOnly}>{removeLabel(lost, signs || held)}</button>
       {signs && <SignButton s={s} />}
       {lost && <button type="button" className="homes-primary" disabled={s.busy} onClick={onAdd}>Add a passkey first</button>}
     </div>

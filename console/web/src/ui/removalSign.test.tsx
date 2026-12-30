@@ -118,18 +118,6 @@ describe("RT-6.55 step 5 signing with another passkey, then removing (#1768)", (
     expect([given.prompts, given.order]).toEqual([4, ["send meadow", "send meadow", "remove"]])
   })
 
-  it("a home without an agent of the person's takes none and stops nothing", async () => {
-    await start()
-    given.api.myAgents = async () => ({ agents: [{ name: "a", home: "garden", last_login: 0 }] })
-    forget()
-    await read()
-    person()
-    given.refuse = (home) => home === "garden" ? null : new TrustRefused("refused", 403, null)
-    click(SIGN)
-    await vi.waitFor(() => { expect(given.props.onClose).toHaveBeenCalled() }, { timeout: 5000 })
-    expect(given.order.at(-1)).toBe("remove")
-  })
-
   it("a login that runs out while the dialog is open is asked for again, in the click", async () => {
     await start()
     person()

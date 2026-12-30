@@ -15,14 +15,16 @@ export interface Mine {
   at?: number
 }
 
+/** An answer of `GET /v1/my-agents` as the page keeps it. */
+export const mineOf = (got: MyAgents | null): Mine => got === null ? { agents: null }
+  : { agents: got.agents, ...(got.trust ? { trust: got.trust } : {}), at: Date.now() }
+
 export function useMyAgents(api: ConsoleApi, on: boolean): Mine {
   const [mine, setMine] = useState<Mine>({ agents: undefined })
   useEffect(() => {
     if (!on) return
     const read = (): void => {
-      api.myAgents().then((got) => setMine(got === null ? { agents: null } : {
-        agents: got.agents, ...(got.trust ? { trust: got.trust } : {}), at: Date.now(),
-      })).catch(() => {}) // the last answer stands, its window counted down from `at`
+      api.myAgents().then((got) => setMine(mineOf(got))).catch(() => {}) // the last answer stands, its window counted down from `at`
     }
     read()
     const timer = setInterval(read, 30_000)
