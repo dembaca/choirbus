@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -398,20 +399,26 @@ func TestAConsoleAnswerIsNotedInTheAsksThreadOverARealServer(t *testing.T) {
 // into the ask's thread, and the mark of it kept (ADR-031).
 func aTextIsCopiedToo(t *testing.T, nc *nats.Conn, s *sink, kv *store.KV) {
 	t.Helper()
+	mustPublish(t, nc, "bus.ch.home.agent-a", `{"v":1,"kind":"post","text":"when?","props":{"a2a.a2a_kind":"ask"}}`)
+	id := until(t, s, "")[2]
+	ask, err := strconv.ParseUint(strings.TrimPrefix(id, "n1:home:"), 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
 	mustPublish(t, nc, "bus.note.home.alice~k",
-		`{"v":1,"kind":"remark","ask":1,"text":"not before Monday","name":"Mallory"}`)
+		fmt.Sprintf(`{"v":1,"kind":"remark","ask":%d,"text":"not before Monday","name":"Mallory"}`, ask))
 	note := until(t, s, "")
 	if !strings.HasPrefix(note[0], "`alice.k` wrote in the console at ") {
 		t.Fatalf("the copy: %+v", note)
 	}
-	if !strings.HasSuffix(note[0], " UTC:\n> not before Monday") || note[1] != "mm-n1:home:1" {
+	if !strings.HasSuffix(note[0], " UTC:\n> not before Monday") || note[1] != "mm-"+id {
 		t.Fatalf("the copy: %+v", note)
 	}
 	// the mark follows the post
-	want := mirror.RemarkMark{Post: "mm-n1:home:1", Noted: true}
+	want := mirror.RemarkMark{Post: "mm-" + id, Noted: true}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		r, _, err := kv.Remark(context.Background(), "home", 1, "alice~k")
+		r, _, err := kv.Remark(context.Background(), "home", ask, "alice~k")
 		if r == want {
 			return
 		}

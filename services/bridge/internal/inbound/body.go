@@ -9,12 +9,13 @@ import (
 )
 
 // MaxText is where a person's text is cut (RT-6.42 step 2), as the mirror cuts
-// the other way; MaxBody is the BUS stream's message size the body must fit;
+// the other way; MaxBody is what the body may take of the BUS stream's message
+// size (64 KiB), which counts the headers too: it leaves MaxHeader for them;
 // MaxFiles is the most files a post's body names (RT-6.33 step 5), the same
 // bound as attach.POST_MAX and the session's MAX_FILES.
 const (
 	MaxText  = 16000
-	MaxBody  = 64 << 10
+	MaxBody  = 64<<10 - MaxHeader
 	MaxFiles = 10
 )
 

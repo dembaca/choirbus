@@ -267,21 +267,20 @@ func TestTheBusWordsAreTheServers(t *testing.T) {
 	if err := json.Unmarshal(raw, &vector); err != nil {
 		t.Fatal(err)
 	}
-	if len(vector.Words) != len(busWords) {
-		t.Fatalf("the vector has %d words, the bridge %d", len(vector.Words), len(busWords))
-	}
-	for _, w := range vector.Words {
-		if !busWords[w] {
-			t.Fatalf("%s is no bus word of the bridge", w)
-		}
-	}
+	sameWords(t, vector.Words, busWords, "words", "%s is no bus word of the bridge")
 	// RT-6.14 step 2: the words that use no answer up are the server's too (questions.WORK).
-	if len(vector.Work) != len(noAnswer) {
-		t.Fatalf("the vector has %d words of work, the bridge %d", len(vector.Work), len(noAnswer))
+	sameWords(t, vector.Work, noAnswer, "words of work", "%s uses a card up at the bridge")
+}
+
+// sameWords fails unless the vector's words are exactly the bridge's set (RT-6.36 step 10).
+func sameWords(t *testing.T, vector []string, set map[string]bool, what, missing string) {
+	t.Helper()
+	if len(vector) != len(set) {
+		t.Fatalf("the vector has %d %s, the bridge %d", len(vector), what, len(set))
 	}
-	for _, w := range vector.Work {
-		if !noAnswer[w] {
-			t.Fatalf("%s uses a card up at the bridge", w)
+	for _, w := range vector {
+		if !set[w] {
+			t.Fatalf(missing, w)
 		}
 	}
 }

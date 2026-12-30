@@ -223,7 +223,8 @@ Isolation: each run gets its own 0700 temporary directory, its own JetStream
 store and an ephemeral port, and the host's `CB_*`/`MM_*` are stripped. The
 nats-server ends with the rig, also when the rig is killed with SIGKILL
 (`natsproc.py`, which the bus's and the console's tests start theirs with, too;
-#1377). Session processes such a kill leaves behind are no process group of the
+#1377). Its `start` serves those tests: different free ports, new ones when the server
+ends at its start, and its last line after 20 s at most (#1846). Session processes such a kill leaves behind are no process group of the
 rig's own, but they hold no shared port or store, so the next run is unaffected:
 `pgrep -fl 'bus-testrig-'` lists them (their state directories name it) and
 `pkill -f 'bus-testrig-'` stops them; a stray one costs a process, not a run. If
@@ -293,8 +294,11 @@ The report adds `two_crowns` (samples in which two live sessions' crown logs bot
 the crown), and the run exits 1 on any. `tests/test_natsrig.py` runs one stop against a
 real nats-server.
 
-CI (`.github/workflows/testrig.yml`): the `harness` job runs `--fault all --count
-10`, one hard stop and, with `CB_PLANB_TEST=2`, a cut of 20 posts on every PR; the
+CI (`.github/workflows/testrig.yml`): the `harness-suite` job runs the rig's tests and
+the `harness-rigs` job `--fault all --count 10`, one hard stop and, with
+`CB_PLANB_TEST=2`, a cut of 20 posts, both on every PR into `main` and push to `main`
+that touches `testrig/` or `mcp/` (a PR into `dev` only with the `ci` label) and on
+every dispatch; the
 `full-nats` job runs 100 messages per fault, hard stops of the coordinator and, with
 `CB_PLANB_TEST=2`, every fault with 100 messages again and one cut of 120 s (longer
 than a presence stays fresh, 90 s), only by dispatch (`workflow_dispatch`): by hand, and
@@ -312,8 +316,19 @@ CB_NATS_SERVER=/path/to/nats-server uv run --directory testrig pytest -q tests/t
 
 The first stage of the automated lab run, without Docker. `scripted.ScriptedAgent` is one
 session whose processes follow each other: `start` runs a real MCP server (the `natsserver`
-shim) on the session's identity and state directory and waits for its NATS name, `call` is one
-`tools/call`, `drain` calls `wait_for_events` until nothing came for a few seconds, `end` closes
+shim) on the session's identity and state directory and waits for its NATS name and until
+`bus_info` says it is on the bus (its first `wait_for_events` reads the backfill once, and before
+the bus started that read finds nothing newer than the marks), `call` is one `tools/call`,
+`drain` calls `wait_for_events` until nothing came for a few seconds and returns the events
+(`catching_up`, `hint` and `more_pending` go to `controls`, and count as something that came);
+`drain(after=...)` also waits for an event outside the session, such as the bridge's answer to
+the history read (`BridgeStandIn.answered`: a channel read forward from `since`, as the backfill
+asks, not a read from the newest post back or of one thread), counts the quiet from it and fails
+without it; `person_handled` waits until the running process's NATS port has handled a person's
+event (a test-only note the rig's shim writes once `NatsPort._on_person` returned,
+`natsserver.observe_people`, only for processes a `LocalLab` spawns, observing: the method runs
+unchanged), since the first `wait_for_events` sends its history request only for what the process
+already holds and `on_bus` proves the login, not that a person's post is in; `end` closes
 stdin (`bye`), `kill` SIGKILLs the process group, and `resume` (a `start` after either) is the
 same session as `claude --resume` gives it: same NATS name, same marks file, people file and
 asks. The agent gets a `spawn` callable for its processes and knows nothing else about NATS or
@@ -325,8 +340,8 @@ stand-in first, and three stand-ins on the admin connection:
 
 | Part | In the lab |
 |---|---|
-| the login service at each login | `LabLogin`: the consumers from the hello's `since`, the people consumer anew from `@hu.<channel>` (with `bus.ans`/`bus.note`, as `consumers/manager.go`), the TRUST stream (`TrustStreamJSON`) and `<agent>_trust` (`trust.<home>.*`, from the stream's start) anew at every login, the channel record with `cut: {"for": <cuts>, "channels": []}` (nothing moved), and the attestation with `attest_sec` validity (`callout.Lifetime`, 15 min, unless a row shortens it), written before the login's answer or, with `attest_delay_sec`, that long after it: the agent's own owner (`LocalLab(owners=...)`, `testrig` by default), trusting that owner alone, `home_owner`, `home_public: false`, and `owner_key_list` where `key_lists` names a word for the owner |
-| the bridge | `BridgeStandIn`: its signal (bot prefix `agent-`, pieces 5, 6, 7, 15), the anchor records of the person and of every agent's owner, and a bot record per agent; a person's post, reaction, unreaction and DM onto `<bus>.hu` / `<bus>.hu.dm`; the history read with each home NATS post's Mattermost copy under its agent's bridge bot (`x_nats_id`), the person's posts beside them; every other request refused |
+| the login service at each login | `LabLogin`: the consumers from the hello's `since`, the people consumer anew from `@hu.<channel>` (with `bus.ans`/`bus.note`, as `consumers/manager.go`), the TRUST stream (`TrustStreamJSON`) and `<agent>_trust` (`trust.<home>.*`, from the stream's start) anew at every login, the channel record with `cut: {"for": <cuts>, "channels": []}` (nothing moved), and the attestation with `attest_sec` validity (`callout.Lifetime`, 15 min, unless a row shortens it), written before the login's answer or, with `attest_delay_sec`, that long after it: the agent's own owner (`LocalLab(owners=...)`, `testrig` by default), trusting that owner alone, `home_owner`, `home_public: false`, and `owner_key_list` where `key_lists` names a word for the owner; `unbound` waits until no ended process's subscription holds a consumer (#213) |
+| the bridge | `BridgeStandIn`: its signal (bot prefix `agent-`, pieces 6 and 7, the two the bridge always names; not 15, the agent's reply to a person's DM, which the stand-in does not answer), the anchor records of the person and of every agent's owner, and a bot record per agent whose `owner_account` is its owner's own Mattermost account (each person has one of their own); a person's post (with `files: 0`, the bridge's count for a post without files), reaction, unreaction and DM onto `<bus>.hu` / `<bus>.hu.dm`; the history read with each home NATS post's Mattermost copy under its agent's bridge bot (`x_nats_id`), the person's posts beside them (under the person's account, `type`, `props` and `bot` left out when empty, as `history.answerPost`), each answer noted with its time and copies (`answers`); every answer one part (`part: 1`, `last: true`, no `code`); every other request refused |
 | the console | `ConsoleStandIn`: a person's "Accept foreign requests from" and "Accept tasks from" (the `follow` record, RT-6.54 step 1) without a signature (RT-6.64: empty `signer_key` and `proofs`, the canonical bytes copied from `signedobj.py` and `pinning.make_envelope`) on `trust.<home>.<anchor>` |
 
 `BUS` gets one message in a channel no session has before the run, so a session's first post
@@ -338,11 +353,14 @@ the same port and store, while the session processes keep running and reconnect.
 Rows (`tests/test_scripted_agent.py`): **lab Test 8**, a person's yes on the ask, a reply in
 its thread and a DM while the session is off (a clean end); then, after a SIGKILL, the yes
 taken back and an agent's post: each arrives once with the right `replayed`/`stale`, and no post
-the session had comes again, by NATS or as the bridge's copy (#1807). A second run with
-`watermark.first` disabled in the session processes requires those copies to come. **8b**, the
+the session had comes again, by NATS or as the bridge's copy (#1807); of those copies its reads
+keep its own open ask's alone, which arrives once (its marks are past the ask, so the ask's NATS
+original does not come again in this row). A second run with
+`watermark.first` disabled in the session processes requires those copies to come: at least one
+arrival whose Mattermost id `k<seq>` names a NATS post the session had, by an agent's bridge bot. **8b**, the
 same answers after an attestation of 20 s ran out. Two rows pin the copy of the session's own
-ask: an open ask's copy arrives once after the resume (RT-6.36 step 4), and the copy of an ask
-answered before the end (closed or not) does not come again. **9**, a person's DM to the
+ask: an open ask's copy arrives once after the resume (RT-6.36 step 4), and, after a resume that
+reads no history, the copy of an ask answered before the end (closed or not) does not come again. **9**, a person's DM to the
 session while it is ended (a clean end or a SIGKILL): after the resume it arrives once, `dm`
 with no channel, `task_only`, `replayed` and `stale`, not `from_trusted_human` (RT-6.67 step
 10); a DM after the resume arrives once, neither `stale` nor `replayed`, trusted. `LabLogin` keeps
@@ -353,7 +371,8 @@ as a `foreign` request, "Home members" hands it over `foreign` and `request_ok`,
 back (`held_back`, `gated`, "held back, from <who>"), and "People I approve" holds it back with the
 server's ask to Q in the home (card scope `foreign_request/1`, no text of a DM) and a system DM
 back to x (RT-6.63 steps 5 and 6); a held DM's text reaches y in no way, also after y ends and
-resumes. **14**, unsigned: q (Q's agent) wears the crown of Q's home, and P's unsigned "Accept tasks
+resumes, and y's new process closes the earlier process's ask with its ✅, asks no new one (a held
+DM cannot be read again) and tells x once to write anew (RT-6.63 step 7). **14**, unsigned: q (Q's agent) wears the crown of Q's home, and P's unsigned "Accept tasks
 from" Q's coordinator counts at a (P's agent; RT-6.64, RT-6.54 steps 2 to 4): q's `TASK` root and
 its reply in that thread arrive at a `followed` with the record's id and `followed_by` P, still
 `foreign` and never `from_trusted_human` (step 5), while a root that is no `TASK`, a reply under it,
@@ -378,12 +397,57 @@ LAB_REPEAT=10 CB_NATS_SERVER=/path/to/nats-server uv run --directory testrig --w
     pytest -q -n 3 tests/test_scripted_agent.py -k lab8c
 ```
 
+Where the login service itself (`services/auth`) would differ in 8c: after a lost connection
+(the hello's `lost`) it creates every consumer it makes anew paused, 10 s
+(`consumers.DefaultPauseAfterLoss`) and the people's and the direct messages' 15 s (`pauseOf`,
+RT-6.35 step 3a), so a person's event reaches the host only that long after the reconnect's
+login; `LabLogin` reads no `lost` and makes no consumer paused. And the login service refuses
+a login whose attestation it cannot write (`callout.NATSAttester.Publish`: written only once
+PRESENCE returns exactly those bytes as the last message on its subject, else the login fails),
+so the variant `attest-8s-later` (`attest_delay_sec`) models a delay the login service does not
+produce: it stands for a host that reads the new attestation after the events.
+
+What the stand-ins leave out, beside the 8c differences above:
+
+- **The history read** (`BridgeStandIn.history` against `services/bridge/internal/history`): no
+  `metadata.reactions` (the bridge's read carries each post's reactions, a person's 👍 on an ask's
+  copy among them); the payload's `newest`, `before` and `nats_thread` are not read (no read from
+  the newest post back, no thread by its bus id, and piece 13 is not in the signal); no membership
+  check (the bridge answers only in a channel the agent announced a membership of); no strict
+  payload check (an unknown key or a bad channel token is not refused) and no error `code`; no
+  `file_count`, `file_ids` or `delete_at`, no deleted or edited post; a copy's `props` hold only
+  `x_nats_id` and its `message` is the NATS text as it is (no mirror props, no answer card); one
+  Mattermost channel id for every home; a copy exists for every NATS post of the home as soon as
+  BUS holds it, where the bridge's mirror posts each copy itself; a person's row names the anchor as
+  the name shown.
+- **The login service's consumers:** no consumer is made paused (no `lost`, no `pausedIfBound`);
+  a `bye` removes nothing, where the login service removes the agent's consumers made before the
+  bye's server time unless the agent logged in again since (`consumers.Manager.WatchByes`,
+  `RemoveBefore`), so after a clean end the stand-in's next login keeps each consumer whose position
+  the hello does not name, as after a SIGKILL;
+  the hello's `@unhandled` is not read (`restartOf`, #1446); a consumer the stand-in makes without
+  a position starts at "new" (DeliverNew), where the login service starts it at the stream's next
+  message by sequence (`startOf`), a start a later login can return to; at a new session's login
+  the DM consumer is kept where the login service remakes it after what it delivered. No KEYS
+  stream and no keys consumer (the key list records, RT-6.55): the attestation's `owner_key_list`
+  is the only word on a person's keys.
+- **The lab round:** of its tests (#1810) this round runs 8 (with 8b and 8c), 9, 14 and 17, and of
+  14 and 17 only the part with an unsigned setting (RT-6.64): a setting signed with a passkey needs
+  the console in a browser. Not covered here: every test of the console in a browser (asks and
+  permission cards, passkeys, a member's view, the console after a NATS restart), the crown moving
+  between two sessions, an answer in the first seconds after a start, a real Claude Code, a real
+  Mattermost and its mobile app.
+
 What the compose version adds: the real bridge's copies and history, the real login service's
 records, Mattermost people; the login service's `Lifetime` is a constant there, so 8b and 8c
 need a setting first.
 
-The lab removes what it made: state directories, the nats-server, the session processes; the
-rows check every pid they started is gone after the lab.
+The lab removes what it made: state directories, the nats-server, the session processes. After
+every row, passed or failed, a fixture checks that each process its labs started (`LocalLab.pids`:
+the agents' processes and every nats-server, a restarted one too) is gone, in the teardown, so a
+row's own failure is not masked. A lab's end fails, when the row has not failed already, where a
+stand-in failed without failing a call: the bridge's request handler, or an agent whose last login
+the login stand-in refused (`ByteProxy.failures`).
 
 ## Layout
 

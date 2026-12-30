@@ -74,16 +74,8 @@ def lab_tally(stats: dict[str, list[Any]]) -> tuple[dict[str, dict[str, int]], d
     for outcome in _RANK:
         for rep in stats.get(outcome, []):
             nodeid = getattr(rep, "nodeid", "")
-            if not _RUN.search(nodeid) or (outcome == "passed" and rep.when != "call"):
-                continue
-            had, messages = worst.get(nodeid, ("passed", []))
-            if outcome in ("failed", "error"):
-                crash = getattr(getattr(rep, "longrepr", None), "reprcrash", None)
-                message = str(getattr(crash, "message", "") or rep.longreprtext.strip()).strip()
-                messages = [*messages, (message.splitlines() or [""])[0][:400]]
-            if nodeid not in worst or _RANK[outcome] > _RANK[had]:
-                had = outcome
-            worst[nodeid] = (had, messages)
+            if _RUN.search(nodeid) and (outcome != "passed" or rep.when == "call"):
+                worst[nodeid] = _worse(worst.get(nodeid), outcome, rep)
     tally: dict[str, dict[str, int]] = {}
     why: dict[str, list[str]] = {}
     for nodeid, (outcome, messages) in worst.items():
@@ -92,6 +84,19 @@ def lab_tally(stats: dict[str, list[Any]]) -> tuple[dict[str, dict[str, int]], d
         tally[variant][outcome] += 1
         why.setdefault(variant, []).extend(messages)
     return tally, why
+
+
+def _worse(had: tuple[str, list[str]] | None, outcome: str, rep: Any) -> tuple[str, list[str]]:
+    """One test id's outcome so far (`had`, None for none yet) with one more report: the worse outcome by
+    _RANK, and the report's message in short where it failed or erred."""
+    worst, messages = had or ("passed", [])
+    if outcome in ("failed", "error"):
+        crash = getattr(getattr(rep, "longrepr", None), "reprcrash", None)
+        message = str(getattr(crash, "message", "") or rep.longreprtext.strip()).strip()
+        messages = [*messages, (message.splitlines() or [""])[0][:400]]
+    if had is None or _RANK[outcome] > _RANK[worst]:
+        worst = outcome
+    return worst, messages
 
 
 def pytest_terminal_summary(terminalreporter: Any) -> None:

@@ -4,6 +4,8 @@ Every version bump in `.claude-plugin/plugin.json` gets an entry here. Versions
 before 0.5.0 are described in the git history; entries before 0.100.0 are in
 [CHANGELOG-archive.md](CHANGELOG-archive.md).
 
+## 0.134.0
+
 ## 0.133.0
 
 Needs: 0.133.0 on the central bridge before the login service.

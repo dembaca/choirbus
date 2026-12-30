@@ -9,13 +9,20 @@ export interface RemarkFailure { text: string; login: string | null; closed?: bo
 
 const UNSURE: RemarkFailure = { text: "May not have been sent.", login: null }
 
+/** The refusals a login changes nothing about, by the server's state (`remarks.check`). */
+const REFUSED: Readonly<Record<string, RemarkFailure>> = {
+  rate: { text: "Not sent: too many. Try again later.", login: null },
+  unknown: { text: "This ask is no longer open for you.", login: null, closed: true },
+  agent_gone: { text: "Not sent: the agent is gone.", login: null },
+  agent_release: { text: "Not sent: the agent takes no text from the console.", login: null },
+  ambiguous: { text: "Not sent: another agent lists the same ask.", login: null },
+}
+
 export function remarkFailure(err: unknown): RemarkFailure {
   if (err instanceof SignedOutError) return { text: "Not sent.", login: null }
-  // no answer of the server, or no ack of the stream: it may have gone out
+  // no answer of the server: it may have gone out
   if (!(err instanceof AnswerRefused) || err.state === "unavailable") return UNSURE
-  if (err.state === "rate") return { text: "Not sent: too many. Try again later.", login: null }
-  if (err.state === "unknown") return { text: "This ask is no longer open for you.", login: null, closed: true }
-  return { text: "Not sent.", login: err.login }
+  return REFUSED[err.state] ?? { text: "Not sent.", login: err.login }
 }
 
 interface Sent { at: number; text: string }

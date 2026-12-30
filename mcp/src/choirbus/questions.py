@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import OrderedDict
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -50,13 +50,20 @@ class Questions:
         self._most = most
         self._threads: OrderedDict[str, _Thread] = OrderedDict()
 
-    def arrived(self, post: Post, question: Question | None) -> None:
-        """A person's post; `question` None: not seen in time, so nothing here is answered by a word."""
+    def arrived(self, post: Post, question: Question | None) -> Callable[[], None]:
+        """A person's post; `question` None: not seen in time, so nothing here is answered by a word. What it returns
+        takes the post back: the thread is as it was before (handover.undo)."""
         old = self._threads.pop(post.thread, None)
         root = old.root if post.root_id and old is not None else None if post.root_id else post
         self._threads[post.thread] = _Thread(root, question)
         while len(self._threads) > self._most:
             self._threads.popitem(last=False)
+
+        def back() -> None:
+            self._threads.pop(post.thread, None)
+            if old is not None:
+                self._threads[post.thread] = old
+        return back
 
     def root(self, root_id: str) -> Post | None:
         got = self._threads.get(root_id)

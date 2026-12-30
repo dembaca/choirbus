@@ -334,7 +334,7 @@ def test_settings_a_lookup_that_answers_on_the_2nd_try_is_not_tried_again(tmp_pa
     hostsettings.start({"CB_SETTINGS_URL": URL}, store=keystore.HostFile(tmp_path / "s"),
                        transport=_silent(), resolve=resolve)
     assert resolve.calls == 2
-    assert _rows()[0]["step"] == hostsettings.HOW[:300]  # cut at 300; a real "no record": the existing text
+    assert _rows()[0]["step"] == hostsettings.CONSOLE_STEP  # DNS answered, the console did not
 
 
 def test_settings_no_reason_clears_the_stage(tmp_path: Path) -> None:

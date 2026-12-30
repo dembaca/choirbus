@@ -147,14 +147,14 @@ async def test_what_ends_the_answer_while_the_session_is_off_reaches_the_agent(
 async def test_a_reply_in_the_asks_thread_goes_by_the_rules_of_an_open_ask(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path, how: str, whole: bool, end: str) -> None:
     """Answered or not, as long as the ask is open: under the ask, `replayed`, not `stale`; of a backlog that is not
-    whole nothing on an open ask comes, a mention of the agent neither (RT-6.65 step 8)."""
+    whole it comes `stale` (RT-6.65 step 4; what it does to the ask: test_reply_unsure)."""
     path = tmp_path / "m.json"
     s, history = await answered(monkeypatch, path, "+1", end)
     s.says(how, 600)
     p2, items = await returns(monkeypatch, path, s, history, whole)
     assert p2.backlog.whole is whole
     got = [(i["kind"], i["post"]["root_id"], i["replayed"], i["from_trusted_human"], STALE in i) for i in items]
-    assert got == ([("mention" if how == "mention" else "watched_channel", s.ask, True, True, False)] if whole else [])
+    assert got == [("mention" if how == "mention" else "watched_channel", s.ask, True, whole, not whole)]
     assert asks.waiting(ME) == [], "a reply ends no answer"
     await p2.end()
 

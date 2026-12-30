@@ -26,7 +26,7 @@ from typing import Any
 
 import pytest
 from test_console_answer import ASK_ID, World, _body
-from test_natsbus import HOUR_NS, Rig, _api, _login_service, until
+from test_natsbus import HOUR_NS, Rig, _api, _login_service, hold_reconnect, until
 from replay_rig import MM2, History, _ids, _raw, _reaction, _setup
 from replay_rig import _events, _queued, _settle
 from test_renewal_drain import _renew, _slow_bob
@@ -529,6 +529,7 @@ async def test_a_late_persons_post_and_reaction_come_marked_replayed(
     rig.logins["alice"].hook = _service(rig, ref, ["home"])
     alice, _ = await rig.agent("alice", bus_kw={"on_person": port._on_person})
     ref.append(alice)
+    hold_reconnect(monkeypatch, alice, 1.5)  # the outage outlasts PEOPLE_LATE_SEC
     await _make_people(rig, alice.name, "home")
     await _person(rig, "home", {"kind": "post", "mm": "e" * 26, "text": "live"})
     await until(lambda: alice._last_seq.get("hu.home", 0) > 0, what="the live post")

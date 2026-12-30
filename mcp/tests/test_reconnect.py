@@ -115,29 +115,31 @@ def test_twenty_five_hosts_behind_one_limiter_are_back_within_three_minutes() ->
     above 25 here. 25 hosts behind one address lose NATS for 107 s (off 86 s, ready 21 s later, as in the
     lab round for 0.133.0); before #1819 they kept themselves out for 25 minutes."""
     away, hosts = 107.0, 25
-    worst = 0.0
-    for seed in range(20):
-        rng = random.Random(seed)
-        scheds = [Schedule(rng.uniform) for _ in range(hosts)]
-        window: deque[float] = deque()
-        due = [(s.wait(0.0), i) for i, s in enumerate(scheds)]
-        heapq.heapify(due)
-        back: dict[int, float] = {}
-        while due:
-            t, i = heapq.heappop(due)
-            while window and window[0] <= t - 60.0:
-                window.popleft()
-            over = len(window) >= 120
-            window.append(t)
-            if t >= away and not over:
-                back[i] = t
-                continue
-            scheds[i].closed(t, fast=True)  # the proxy (NATS away) or the limiter closed it at once
-            heapq.heappush(due, (t + scheds[i].wait(t), i))
-            assert t < away + 3600, "a host never came back"
-        assert len(back) == hosts
-        worst = max(worst, max(back.values()) - away)
+    worst = max(_limiter_round(random.Random(seed), hosts, away) for seed in range(20))
     assert worst <= 180.0, worst
+
+
+def _limiter_round(rng: random.Random, hosts: int, away: float) -> float:
+    """One round of the limiter test: how long after NATS's return the last of the hosts is back."""
+    scheds = [Schedule(rng.uniform) for _ in range(hosts)]
+    window: deque[float] = deque()
+    due = [(s.wait(0.0), i) for i, s in enumerate(scheds)]
+    heapq.heapify(due)
+    back: dict[int, float] = {}
+    while due:
+        t, i = heapq.heappop(due)
+        while window and window[0] <= t - 60.0:
+            window.popleft()
+        over = len(window) >= 120
+        window.append(t)
+        if t >= away and not over:
+            back[i] = t
+            continue
+        scheds[i].closed(t, fast=True)  # the proxy (NATS away) or the limiter closed it at once
+        heapq.heappush(due, (t + scheds[i].wait(t), i))
+        assert t < away + 3600, "a host never came back"
+    assert len(back) == hosts
+    return max(back.values()) - away
 
 
 # --- what counts as closed at once ---------------------------------------------------------------------
@@ -238,7 +240,7 @@ async def test_a_presence_gap_reconnect_is_no_quick_abort(monkeypatch: pytest.Mo
     bus = _bus(now, monkeypatch)
     bus._stopping = bus._planned = bus._lost = bus._close_chosen = False
     bus._wake, bus._ready, bus._renew_task = asyncio.Event(), asyncio.Event(), None
-    bus._presence_gap_timer, bus._last_presence_gap = None, -1e18
+    bus._presence_gap_timer, bus._last_presence_gap, bus._gap_task = None, -1e18, None
     bus._connected, bus.left_source = True, None
     bus._reconnect.wait = lambda now: 0.0  # type: ignore[method-assign]
     opened = asyncio.Event()

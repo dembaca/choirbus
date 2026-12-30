@@ -135,6 +135,7 @@ def test_a_login_failure_backs_off_slower_than_a_server_that_is_away(monkeypatch
         bus._lost = False
         bus._stood = False
         bus._looks_until = 0.0
+        bus._gap_task = None
         bus._ready = asyncio.Event()
         bus._send_lock = asyncio.Lock()
         bus._reconnect = reconnect.Schedule()
@@ -1334,6 +1335,14 @@ def attested(bus: NatsBus, at: float = 0.0) -> NatsBus:
     return bus
 
 
+def hold_reconnect(monkeypatch: pytest.MonkeyPatch, bus: NatsBus, sec: float) -> None:
+    """`bus` waits `sec` before each try after a lost connection. A server that is away takes reconnect.Schedule's
+    waits since #1819 (RT-6.36 step 2), `reconnect_waits` before it; the schedule is patched where the bus has one."""
+    monkeypatch.setattr(natsbus, "reconnect_waits", lambda jitter=None, cap=0.0: iter(lambda: sec, None))
+    if (schedule := getattr(bus, "_reconnect", None)) is not None:
+        monkeypatch.setattr(schedule, "wait", lambda now: sec)
+
+
 class Rig:
     def __init__(self, url: str, admin: NatsClient, names: dict[str, str], logins: dict[str, FakeLogin],
                  ws_url: str = "") -> None:
@@ -1355,12 +1364,6 @@ class Rig:
         await bus.start()
         self.buses.append(bus)
         return bus, events
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
 
 
 def _server_binary() -> str | None:
@@ -1406,27 +1409,14 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
             f'"req.*.{n}", '
             f'"{f"presence.{n}" if w == "carol" else f"presence.{w}.{n}"}"]}}, '
             f'subscribe: {{allow: ["deliver.{n}.>"]{deny}}}}}}}')
-    port = _free_port()
-    ws_port = _free_port()
-    conf = tmp_path / "nats.conf"
-    conf.write_text(f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
+    proc, (port, ws_port) = natsproc.start(binary, tmp_path / "nats.conf", lambda port, ws_port: (
+                    f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
                     f'websocket {{ port: {ws_port}\n host: 127.0.0.1\n no_tls: true }}\n'
-                    f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n')
-    proc = natsproc.popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n'), ports=2)
     admin = NatsClient()
     try:
         url = f"nats://127.0.0.1:{port}"
-        # nats-py waits reconnect_time_wait (2 s) before it retries a server that does not
-        # listen yet, which every rig paid at its start (#1484).
-        for _ in range(100):
-            try:
-                await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False,
-                                    reconnect_time_wait=0.1)
-                break
-            except Exception:
-                await asyncio.sleep(0.1)
-        else:
-            pytest.fail("nats-server did not start")
+        await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False)
         for name, cfg in (("BUS", BUS_STREAM), ("PRESENCE", PRESENCE_STREAM)):
             await _api(admin, f"$JS.API.STREAM.CREATE.{name}", cfg)
         r = Rig(url, admin, names, logins, ws_url=f"ws://127.0.0.1:{ws_port}")
@@ -1459,25 +1449,15 @@ async def wss_rig(tmp_path: Path) -> AsyncIterator[tuple[Rig, Path]]:
             f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: '
             f'["bus.ch.home.{n}", "presence.crown.home.{n}", "presence.member.home.{n}", '
             f'"bus.dm.*.{n}", "presence.{w}.{n}"]}}, subscribe: {{allow: ["deliver.{n}.>"]}}}}}}')
-    port, wss_port = _free_port(), _free_port()
-    conf = tmp_path / "nats-wss.conf"
-    conf.write_text(f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
+    proc, (port, wss_port) = natsproc.start(binary, tmp_path / "nats-wss.conf", lambda port, wss_port: (
+                    f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
                     f'websocket {{ port: {wss_port}\n host: 127.0.0.1\n tls {{ cert_file: "{cert}", '
                     f'key_file: "{key}" }} }}\n'
-                    f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n')
-    proc = natsproc.popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n'), ports=2)
     admin = NatsClient()
     try:
         url = f"nats://127.0.0.1:{port}"
-        for _ in range(100):
-            try:
-                await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False,
-                                    reconnect_time_wait=0.1)
-                break
-            except Exception:
-                await asyncio.sleep(0.1)
-        else:
-            pytest.fail("nats-server did not start")
+        await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False)
         for name, cfg in (("BUS", BUS_STREAM), ("PRESENCE", PRESENCE_STREAM)):
             await _api(admin, f"$JS.API.STREAM.CREATE.{name}", cfg)
         r = Rig(url, admin, names, logins, ws_url=f"wss://127.0.0.1:{wss_port}")
@@ -1725,6 +1705,7 @@ async def test_connect_json_and_reconnect_with_fresh_token_and_since(
     bob, b_ev = await rig.agent("bob")
     alice, a_ev = await rig.agent("alice")
     # bob was first: no since, but a new session says it has not read the presence stream yet
+    assert natsbus.CUTS_ID_RE.fullmatch(hellos[0].pop("cuts"))  # every login's own id, for its channel record
     assert hellos[0] == {"token": "tok-1", "home": "home", "since": {"@presence": 1}, "remarks": True}
     await alice.post("home", "one")
     await until(lambda: any(e.message.text == "one" for e in b_ev))
@@ -3531,21 +3512,24 @@ async def test_a_claim_past_a_week_rotates_the_same_on_a_host_in_view_and_one_th
     """RT-6.38 step 1: one rotation a week, by one rule on both paths: a claim whose place is more
     than RENEW_SINCE_MAX_SEC older than its renewal renews as a plain claim, whether the host has
     the claim in view or reads only the renewal (the reviewer's day-8 case: both name one holder)."""
-    day8 = T0 + 7 * 86400 + 3600
-    orders = []
-    for in_view in (True, False):
-        bus, _ = _unit_bus()
-        for who, seq in (("agent-a", 1), ("agent-b", 3)):
-            await _presence(bus, who, seq, day8)
-            await _crown_msg(bus, "member", who, seq + 1, day8, encode_claim())
-        await _crown_msg(bus, "crown", "agent-b", 20, day8 - 50_000, encode_claim())  # claimed on day 6
-        if in_view:
-            await _crown_msg(bus, "crown", "agent-a", 21, T0, encode_claim())  # day 0, the holder's claim
-            for day in range(1, 8):  # renewed every 23 h, so still in view (#1687)
-                await _crown_msg(bus, "crown", "agent-a", 21 + day, T0 + day * 82_800, encode_claim(since=T0))
-        await _crown_msg(bus, "crown", "agent-a", 30, day8, encode_claim(since=T0))
-        orders.append(bus.candidates("home"))
+    orders = [await _day8_order(in_view) for in_view in (True, False)]
     assert orders[0] == orders[1] == ["agent-b", "agent-a"]
+
+
+async def _day8_order(in_view: bool) -> list[str]:
+    """The claim order on day 8 of a host that has the holder's week of claims in view, or not."""
+    day8 = T0 + 7 * 86400 + 3600
+    bus, _ = _unit_bus()
+    for who, seq in (("agent-a", 1), ("agent-b", 3)):
+        await _presence(bus, who, seq, day8)
+        await _crown_msg(bus, "member", who, seq + 1, day8, encode_claim())
+    await _crown_msg(bus, "crown", "agent-b", 20, day8 - 50_000, encode_claim())  # claimed on day 6
+    if in_view:
+        await _crown_msg(bus, "crown", "agent-a", 21, T0, encode_claim())  # day 0, the holder's claim
+        for day in range(1, 8):  # renewed every 23 h, so still in view (#1687)
+            await _crown_msg(bus, "crown", "agent-a", 21 + day, T0 + day * 82_800, encode_claim(since=T0))
+    await _crown_msg(bus, "crown", "agent-a", 30, day8, encode_claim(since=T0))
+    return bus.candidates("home")
 
 
 async def test_a_handed_to_agent_that_renews_keeps_its_place_in_front() -> None:
@@ -3808,23 +3792,15 @@ async def test_a_connect_over_the_servers_control_line_live(tmp_path: Path) -> N
     procs: list[subprocess.Popen[bytes]] = []
 
     def server(limit: int) -> str:
-        port = _free_port()
-        conf = tmp_path / f"control-line-{limit}.conf"
-        conf.write_text(f"port: {port}\nhost: 127.0.0.1\nmax_control_line: {limit}\n")
-        procs.append(natsproc.popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL))
+        proc, (port,) = natsproc.start(binary, tmp_path / f"control-line-{limit}.conf", lambda port: (
+            f"port: {port}\nhost: 127.0.0.1\nmax_control_line: {limit}\n"))
+        procs.append(proc)
         return f"nats://127.0.0.1:{port}"
 
     async def connect(url: str, token: str) -> NatsClient:
-        for _ in range(100):
-            nc = NatsClient()
-            try:
-                await nc.connect(url, token=token, allow_reconnect=False, connect_timeout=2,
-                                 reconnect_time_wait=0.1)
-                return nc
-            except (OSError, nats.errors.NoServersError):  # not listening yet
-                await asyncio.sleep(0.1)
-        pytest.fail("nats-server did not start")
+        nc = NatsClient()
+        await nc.connect(url, token=token, allow_reconnect=False, connect_timeout=2)
+        return nc
 
     token = "t" * 12_000
     try:

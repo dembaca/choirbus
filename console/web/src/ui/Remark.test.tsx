@@ -91,6 +91,14 @@ describe("the free-text field on an ask's card (RT-6.43 step 14, ADR-031)", () =
     expect(remarkFailure(new AnswerRefused("login_stale", 403, "/login?fresh=1")))
       .toEqual({ text: "Not sent.", login: "/login?fresh=1" })
   })
+
+  it.each([
+    ["agent_gone", "Not sent: the agent is gone."],
+    ["agent_release", "Not sent: the agent takes no text from the console."],
+    ["ambiguous", "Not sent: another agent lists the same ask."],
+  ])("names the reason of %s, with no way to a login", (state, text) => {
+    expect(remarkFailure(new AnswerRefused(state, 409, "/login?fresh=1"))).toEqual({ text, login: null })
+  })
 })
 
 type Props = { children?: ReactNode; [key: string]: unknown }

@@ -56,6 +56,7 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
+	"github.com/nats-io/nats.go"
 )
 
 // The bounds: text in runes, open prompts, and how long one stays open.
@@ -128,6 +129,12 @@ type Attest interface {
 // (inbound.Confirmed).
 type Publisher interface {
 	Publish(subject string, data []byte) error
+	PublishMsg(m *nats.Msg) error // with headers (inbound.DMHeader)
+}
+
+// Judged is the person-DM reader's note of a judged post (store.Seen.MarkDMPost).
+type Judged interface {
+	MarkDMPost(ctx context.Context, post, value string) error
 }
 
 // Handler answers the permission requests and carries the answers.
@@ -148,6 +155,13 @@ type Handler struct {
 	PromptsPrefix string
 	Now           func() time.Time // time.Now when nil
 	Tick          time.Duration    // how often Run looks for due polls; 1 s when zero
+	// Edited sends the line on a yes from an edited post, shared with the person-DM
+	// reader (RT-6.13 step 7); nil: one of the handler's own, in memory only.
+	Edited *Teller
+	// Judged notes a post the poll carried as judged for the person-DM reader
+	// (store.Seen's `pdm.<post>` `n`), so a later edit of it gets no line, also
+	// after a restart (RT-6.67 step 7); nil: in memory only (Carried).
+	Judged Judged
 
 	mu      sync.Mutex
 	open    map[key]*prompt
@@ -159,6 +173,20 @@ type Handler struct {
 	// closed is the prompts closed within ClosedClaims, whose answers written before
 	// the close Claims still takes (RT-6.67 step 7)
 	closed map[key]closedPrompt
+	own    *Teller // Edited's stand-in while it is nil
+}
+
+// teller is Edited, else the handler's own Teller.
+func (h *Handler) teller() *Teller {
+	if h.Edited != nil {
+		return h.Edited
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.own == nil {
+		h.own = &Teller{Log: h.Log}
+	}
+	return h.own
 }
 
 type key struct{ agent, id string }
@@ -177,6 +205,7 @@ type prompt struct {
 	opened, next                          time.Time
 	pending                               bool // reserved, not posted yet
 	seenPosts, seenReactions              map[string]bool
+	carrying                              map[string]bool // posts carryOne is carrying now (Carried)
 	warnedAnchor                          bool
 	text                                  string // the DM text cut for the record (RT-6.43)
 	cut                                   bool
@@ -251,7 +280,7 @@ func (h *Handler) Piece(ctx context.Context, agent string, req requests.Request)
 		if r.hasClose {
 			return nil, errors.New("a prompt has no close")
 		}
-		return h.prompt(ctx, agent, r, att)
+		return h.prompt(ctx, agent, r, att, func() error { return req.Late(h.now()) })
 	}
 	if p.Op == "doubt" {
 		return h.doubt(agent, r)
@@ -302,7 +331,11 @@ func result(v any) ([]requests.Reply, error) {
 	return []requests.Reply{{Result: out}}, nil
 }
 
-func (h *Handler) prompt(ctx context.Context, agent string, r request, att presence.Attestation) ([]requests.Reply, error) {
+// prompt posts the prompt's DM. late says whether the host stopped waiting (requests.Request.Late): asked
+// before the direct channel is opened and before the post is made, it posts nothing then and forgets the
+// prompt (RT-6.13 step 7).
+func (h *Handler) prompt(ctx context.Context, agent string, r request, att presence.Attestation,
+	late func() error) ([]requests.Reply, error) {
 	p, o := r.payload, r.offer
 	body, err := text(p.Text, MaxPromptText)
 	if err != nil {
@@ -348,7 +381,7 @@ func (h *Handler) prompt(ctx context.Context, agent string, r request, att prese
 		body = "From agent `" + agent + "`:\n\n" + body
 	}
 	body += h.answerLine(agent, r, to == att.Owner)
-	post, createAt, dm, err := h.send(ctx, poster, account, body)
+	post, createAt, dm, written, err := h.send(ctx, poster, account, body, late)
 	if err != nil {
 		h.forget(k, pr)
 		// ids only: neither the prompt's text nor the person (RT-6.13 step 7)
@@ -363,10 +396,22 @@ func (h *Handler) prompt(ctx context.Context, agent string, r request, att prese
 	early := takeOfferLocked(pr, o)
 	h.mu.Unlock()
 	h.closeEarly(ctx, k, pr, early)
-	return result(struct {
+	return promptResult(post, written)
+}
+
+// promptResult is the answer that names the prompt's post, with the post's
+// Mattermost time in the header Cb-Prompt-Written, which a host compares with an
+// answer's Cb-Written (RT-6.13 step 7); none when it was not read (0).
+func promptResult(post string, written int64) ([]requests.Reply, error) {
+	out, err := result(struct {
 		V    int    `json:"v"`
 		Post string `json:"post"`
 	}{1, post})
+	if err != nil {
+		return nil, err
+	}
+	out[0].Header = inbound.Header(map[string]int64{inbound.HeaderPromptWritten: written})
+	return out, nil
 }
 
 // poster is the agent's own bot, or the bridge bot (own false).
@@ -382,16 +427,31 @@ func (h *Handler) poster(ctx context.Context, agent, home string) (poster Poster
 	return h.Bridge, false
 }
 
-func (h *Handler) send(ctx context.Context, poster Poster, account, body string) (post string, createAt int64, dm string, err error) {
+// send posts the prompt in the person's DM: its post, the bound the poll reads
+// from, the DM, and the post's create_at as Mattermost wrote it (0 when it was
+// not read).
+func (h *Handler) send(ctx context.Context, poster Poster, account, body string,
+	late func() error) (post string, createAt int64, dm string, written int64, err error) {
+	if err := late(); err != nil { // the host stopped waiting: nothing is posted (RT-6.13 step 7)
+		return "", 0, "", 0, err
+	}
 	// one open at a time per bot and person, and one retry after a 403: two prompts
 	// to a person without a DM do not race over its creation (RT-6.13 step 7, #1740)
 	dm, err = directdm.Open(ctx, poster, account)
 	if err != nil {
-		return "", 0, "", fmt.Errorf("the direct channel: %w", err)
+		return "", 0, "", 0, fmt.Errorf("the direct channel: %w", err)
 	}
-	post, err = directdm.PostOpened(ctx, func() (string, error) { return poster.Create(ctx, dm, body, "", nil) })
+	post, err = directdm.PostOpened(ctx, func() (string, error) {
+		if err := late(); err != nil { // asked again before each post, the retry's too
+			return "", err
+		}
+		return poster.Create(ctx, dm, body, "", nil)
+	})
+	if errors.Is(err, requests.ErrLate) {
+		return "", 0, "", 0, err
+	}
 	if err != nil {
-		return "", 0, "", fmt.Errorf("the post: %w", err)
+		return "", 0, "", 0, fmt.Errorf("the post: %w", err)
 	}
 	p, err := poster.PostByID(ctx, post)
 	if err != nil || p.CreateAt <= 0 {
@@ -401,9 +461,9 @@ func (h *Handler) send(ctx context.Context, poster Poster, account, body string)
 		// other post.
 		h.warn("time "+post, "permission: the prompt's time was not read; polling from the bridge's clock",
 			"error", err)
-		return post, h.now().Add(-clockSlack).UnixMilli(), dm, nil
+		return post, h.now().Add(-clockSlack).UnixMilli(), dm, 0, nil
 	}
-	return post, p.CreateAt, dm, nil
+	return post, p.CreateAt, dm, p.CreateAt, nil
 }
 
 // reserve takes the (agent, id) slot before anything is posted, within the

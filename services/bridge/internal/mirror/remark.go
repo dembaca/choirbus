@@ -15,6 +15,7 @@ package mirror
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"regexp"
@@ -191,10 +192,25 @@ type remarkCopying struct {
 	last, mark  RemarkMark
 }
 
-// takeRemark copies or lists one remark and keeps the person's mark of the ask.
+// noAsk says the entry is a post's that is surely no ask: neither an asker nor, from before
+// 0.131.0, answers. Without an entry or a post nobody knows.
+func noAsk(p Post, ok bool) bool {
+	return ok && p.ID != "" && (p.Reaction || p.Asker == "" && len(p.Answers) == 0)
+}
+
+// takeRemark copies or lists one remark and keeps the person's mark of the ask. One that names
+// a post that is no ask goes nowhere.
 func (m *Mirror) takeRemark(ctx context.Context, channelID func(context.Context) (string, error),
 	in remarkIn) error {
-	c, err := m.remarkPlace(ctx, in)
+	ask, ok, err := m.Store.Post(ctx, m.Home, in.Ask)
+	if err != nil {
+		return err
+	}
+	if noAsk(ask, ok) {
+		m.remarkDrops.warn(m, "names no ask")
+		return nil
+	}
+	c, err := m.remarkPlace(ctx, in, ask)
 	if err != nil {
 		return err
 	}
@@ -219,20 +235,16 @@ func (m *Mirror) takeRemark(ctx context.Context, channelID func(context.Context)
 	return m.Answers.SetRemark(ctx, m.Home, in.Ask, in.token, c.mark)
 }
 
-// remarkPlace looks up what the copy needs: the person's name, the ask's thread
-// and their mark of it.
-func (m *Mirror) remarkPlace(ctx context.Context, in remarkIn) (remarkCopying, error) {
+// remarkPlace looks up what the copy needs beside the ask's entry (its thread): the
+// person's name and their mark of the ask.
+func (m *Mirror) remarkPlace(ctx context.Context, in remarkIn, ask Post) (remarkCopying, error) {
 	who, err := m.answerer(ctx, in.seq, presence.OwnerAnchor(in.token))
 	if err != nil {
 		return remarkCopying{}, err
 	}
-	post, thread, err := m.askThread(ctx, in.Ask)
-	if err != nil {
-		return remarkCopying{}, err
-	}
 	last, _, err := m.Answers.Remark(ctx, m.Home, in.Ask, in.token)
-	mark := RemarkMark{Post: post, Noted: last.Noted && last.Post == post}
-	return remarkCopying{who: who, thread: thread, last: last, mark: mark}, err
+	mark := RemarkMark{Post: ask.ID, Noted: last.Noted && last.Post == ask.ID}
+	return remarkCopying{who: who, thread: cmp.Or(ask.RootID, ask.ID), last: last, mark: mark}, err
 }
 
 // remarkOf decodes a remark of the anchor token; the reason is why it is not

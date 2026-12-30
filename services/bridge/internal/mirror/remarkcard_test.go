@@ -15,7 +15,7 @@ import (
 // the person every card must not name once somebody else wrote a remark.
 func remarkCard(t *testing.T) (*Mirror, *fakeSink) {
 	t.Helper()
-	m, sink, _, _ := answerMirror(t)
+	m, sink, _, _ := remarkMirror(t)
 	m.PersonPosted("askpost", "bobspost", "bob", "bob's question")
 	return m, sink
 }
@@ -207,7 +207,7 @@ func TestTheCardNeverNamesTheWriterOfARemarkTheHostDropped(t *testing.T) {
 		want(t, answerTo(t, m, sink, 11, 9), "Answer to alice", "> When?")
 	})
 	t.Run("nothing before it", func(t *testing.T) {
-		m, sink, _, _ := answerMirror(t)
+		m, sink, _, _ := remarkMirror(t)
 		mallory(t, m, 9)
 		root := uint64(7)
 		msg := message.Msg{Kind: message.Post, Text: "on Monday", Root: &root, Props: map[string]any{}}

@@ -34,11 +34,12 @@ import os
 import shutil
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from typing import Any
 
 from .bus import BusProcess, McpError
+from .natsserver import PEOPLE_SEEN
 from .natsrig import (
     CHANNEL,
     HOME,
@@ -46,6 +47,7 @@ from .natsrig import (
     OWNER,
     SINCE_DM,
     SINCE_PRESENCE,
+    START_SEC,
     TRUST_STREAM,
     Admin,
     Identity,
@@ -63,9 +65,10 @@ SINCE_HU = "@hu."
 BOT_PREFIX = "agent-"
 #: the props prefix of a copy's `nats_id` (CB_PROPS_PREFIX's default, a2a.DEFAULT_PREFIX)
 PROPS_PREFIX = "x_"
-#: the plan B pieces the stand-in bridge's signal names: 5 the history read, 6 asks, 7 replies
-#: to people's posts, 15 a person's DM (nats_port ASK_PIECE, REPLY_PIECE; persondm)
-BRIDGE_PIECES = (5, 6, 7, 15)
+#: the plan B pieces the stand-in bridge's signal names: 6 asks, 7 replies and reactions to people's posts
+#: (nats_port ASK_PIECE, REPLY_PIECE), the two the bridge always names (inbound.go `pieces`). Not 15, the
+#: agent's reply to a person's DM (persondm.PIECE): the stand-in answers no such request. The bridge names no 5
+BRIDGE_PIECES = (6, 7)
 #: how long the stand-in login service's attestation holds: the login service's `Lifetime`
 #: (callout/service.go, 15 min); a row may shorten it (`LocalLab(attest_sec=...)`)
 ATTEST_SEC = 900
@@ -73,6 +76,10 @@ ATTEST_SEC = 900
 RECORDS_SEC = 60.0
 #: the channel of the message that takes BUS's sequence 1 (`LocalLab._up`): no session has it
 SEED_CHANNEL = "lab-seed"
+#: the items of a `wait_for_events` result that are no event (server.py `_waited_result`): the
+#: backfill still runs (`catching_up`), a hint (`hint`: the attestation is missing, an ask waits on
+#: a human), more were queued than it handed over (`more_pending`)
+CONTROL_KINDS = frozenset({"catching_up", "hint", "more_pending"})
 #: JetStream's error codes for a consumer that is not there, or there with another config
 NO_CONSUMER, CONSUMER_EXISTS = 10014, 10148
 
@@ -108,17 +115,23 @@ class Arrival:
 
 class ScriptedAgent:
     """One session, its processes one after the other. Every pid it started is kept
-    (`pids`), so a test can show that none outlives its run."""
+    (`pids`), so a test can show that none outlives its run. `seen_file`, when given, is the
+    file its processes note each person's event in once their NATS port handled it
+    (`natsserver.observe_people`, the spawn's TESTRIG_PEOPLE_SEEN); each start begins it anew."""
 
-    def __init__(self, label: str, spawn: Callable[[str], BusProcess], state_dir: str) -> None:
+    def __init__(self, label: str, spawn: Callable[[str], BusProcess], state_dir: str,
+                 seen_file: str = "") -> None:
         self.label = label
         self.state_dir = state_dir
+        self.seen_file = seen_file
         self._spawn = spawn
         self.proc: BusProcess | None = None
         #: how many processes this session has had; the current one's number while it runs
         self.processes = 0
         self.pids: list[int] = []
         self.arrivals: list[Arrival] = []
+        #: the results' items that are no event (CONTROL_KINDS), in the order they came
+        self.controls: list[Arrival] = []
         self.name = ""
 
     async def start(self) -> None:
@@ -126,6 +139,9 @@ class ScriptedAgent:
         the session has its NATS name (its bus is up)."""
         if self.proc is not None:
             raise RuntimeError(f"{self.label}: process {self.processes} still runs")
+        if self.seen_file:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(self.seen_file)  # what an earlier process handled is not this one's
         proc = self._spawn(self.state_dir)
         await proc.start()
         self.proc = proc
@@ -134,8 +150,51 @@ class ScriptedAgent:
             self.pids.append(proc.pid)
         me = await get_me_named(proc)
         self.name = str(me.get("id") or "") if isinstance(me, dict) else ""
+        await self._on_bus()
+
+    async def _on_bus(self, timeout: float = START_SEC) -> None:
+        """Until `bus_info` says the session is on the bus: its bus started and the credential's
+        channel record came (`NatsPort.started`). The name comes before that (it follows from the
+        key), and the first `wait_for_events` reads what came after the marks once (the inbox's
+        backfill): before the start the process knows no newer post, and that read sends no
+        history request (RT-6.36 step 4)."""
+        deadline = time.monotonic() + timeout
+        while not await self._is_on_bus(deadline, timeout):
+            await asyncio.sleep(0.2)
+
+    async def _is_on_bus(self, deadline: float, timeout: float) -> bool:
+        """One `bus_info`: whether the session is on the bus; past `deadline` it fails with why not."""
+        info = await self.call("bus_info")
+        if isinstance(info, dict) and info.get("on_bus") is True:
+            return True
+        if time.monotonic() >= deadline:
+            why = info.get("reason") if isinstance(info, dict) else info
+            raise RuntimeError(f"{self.label}: not on the bus {timeout:.0f} s after its start: {why}")
+        return False
 
     resume = start  # a start after an end or a kill is the resumed session
+
+    async def person_handled(self, mm: str, timeout: float = 30.0) -> None:
+        """Until the running process's NATS port has handled the person's event `mm` (its Mattermost
+        id: the person's post, or the post reacted to), at most `timeout` s. A row calls it before the
+        process's first `wait_for_events` where that read's history request rests on a person's post:
+        `on_bus` proves the login, not that the post is in the process (RT-6.36 step 4)."""
+        if not self.seen_file:
+            raise RuntimeError(f"{self.label}: its processes note no person's event (no seen_file)")
+        deadline = time.monotonic() + timeout
+        while mm not in self._handled():
+            if time.monotonic() >= deadline:
+                raise AssertionError(f"{self.label}: process {self.processes} did not handle the person's "
+                                     f"event {mm} within {timeout:.0f} s; it handled {sorted(self._handled())}")
+            await asyncio.sleep(0.1)
+
+    def _handled(self) -> set[str]:
+        """The Mattermost ids the running process noted as handled: whole lines only."""
+        try:
+            with open(self.seen_file, encoding="utf-8") as f:
+                return set(f.read().split("\n")[:-1])
+        except FileNotFoundError:
+            return set()
 
     async def end(self) -> None:
         """The graceful end: stdin closed, the server says `bye` and exits."""
@@ -157,27 +216,50 @@ class ScriptedAgent:
         return await self.proc.call(tool, **args)
 
     async def drain(self, *, quiet_sec: float = 4.0, most_sec: float = 60.0,
-                    until: Callable[[list[Arrival]], bool] | None = None) -> list[Arrival]:
+                    until: Callable[[list[Arrival]], bool] | None = None,
+                    after: tuple[str, Callable[[], float | None]] | None = None) -> list[Arrival]:
         """`wait_for_events` until nothing came for `quiet_sec` (and `until`, when given, holds for
-        what came), at most `most_sec`. Returns what this drain got; `arrivals` keeps all."""
+        what came), at most `most_sec`. Returns the events this drain got; `arrivals` keeps all,
+        `controls` the items that are no event (CONTROL_KINDS), which count as something that came.
+
+        `after`, when given, is an event outside the session the drain waits for, (what it is,
+        when it came): `when()` is its `time.monotonic()`, None before. The quiet counts from it
+        too, and a drain in which it does not come fails, saying what did not come."""
         got: list[Arrival] = []
         deadline = time.monotonic() + most_sec
         last = time.monotonic()
         while time.monotonic() < deadline:
-            events = await self.call("wait_for_events", timeout_sec=1.0, max_events=50)
-            items = [e for e in events if isinstance(e, dict)] if isinstance(events, list) else []
-            for item in items:
-                got.append(Arrival(self.processes, item))
-            if items:
+            if self._took(await self.call("wait_for_events", timeout_sec=1.0, max_events=50), got):
                 last = time.monotonic()
                 continue
-            if time.monotonic() - last >= quiet_sec and (until is None or until(got)):
+            if _quiet(last, after, quiet_sec) and (until is None or until(got)):
                 break
         self.arrivals.extend(got)
+        if after is not None and after[1]() is None:
+            raise AssertionError(f"{self.label}: {after[0]} did not come within {most_sec:.0f} s; "
+                                 f"the events meanwhile: {[x.item for x in got]}")
         return got
+
+    def _took(self, events: Any, got: list[Arrival]) -> bool:
+        """One result's items: the events into `got`, the others into `controls`. Whether any came."""
+        items = [e for e in events if isinstance(e, dict)] if isinstance(events, list) else []
+        for item in items:
+            (self.controls if item.get("kind") in CONTROL_KINDS else got).append(Arrival(self.processes, item))
+        return bool(items)
 
     def errors(self) -> list[str]:
         return self.proc.errors if self.proc is not None else []
+
+
+def _quiet(last: float, after: tuple[str, Callable[[], float | None]] | None, quiet_sec: float) -> bool:
+    """Whether `quiet_sec` passed since the last item and, with `after`, since its event came (False before)."""
+    since = last if after is None else _later(last, after[1]())
+    return since is not None and time.monotonic() - since >= quiet_sec
+
+
+def _later(last: float, came: float | None) -> float | None:
+    """The later of the last item's time and an awaited event's; None while the event has not come."""
+    return None if came is None else max(last, came)
 
 
 def alive(pid: int) -> bool:
@@ -226,7 +308,11 @@ class LabLogin(Admin):
     public, and `owner_key_list` where `key_lists` names a word for the owner (RT-6.41 step 3).
 
     `attest_delay_sec` above 0 writes a login's attestation that much after the login instead of
-    before its answer: a row's way to have a session's events arrive before its new attestation.
+    before its answer: a row's way to have a session's events arrive before its new attestation. The
+    login service produces no such delay: it refuses a login whose attestation it cannot write
+    (callout/attest.go, `NATSAttester.Publish`). Nor does this stand-in read the hello's `lost`: the
+    login service creates the consumers of a login after the connection broke off paused (consumers/pause.go,
+    10 s, the people's and the DMs' 15 s), this one never.
     `attested` notes each attestation written: (agent, `time.monotonic()`, its `exp`)."""
 
     def __init__(self, server: NatsServer, agents: list[Identity], attest_sec: int = ATTEST_SEC, *,
@@ -268,17 +354,30 @@ class LabLogin(Admin):
         home = (channels or [HOME])[0]
         await self._recreate("TRUST", f"{agent}_trust", trust_consumer(agent, home), True)
         for stream, name, cfg in consumer_specs(agent, channels or [HOME], since):
-            if "_hu_" in name:
-                ch = name.split("_hu_", 1)[1]
-                start = since.get(SINCE_HU + ch, 0)
-                await self._recreate(stream, name, people_consumer(agent, ch, start), bool(start))
-                continue
-            fresh = (stream == "BUS" and "_ch_" in name and bool(since.get(name.split("_ch_", 1)[1]))) \
-                or (name == f"{agent}_dm" and bool(since.get(SINCE_DM))) \
-                or (stream == "PRESENCE" and bool(since.get(SINCE_PRESENCE)))
-            await self._recreate(stream, name, cfg, fresh)
+            await self._recreate(stream, name, *_wanted(agent, stream, name, cfg, since))
 
-    async def on_connect(self, connect: bytes) -> str | None:
+    async def unbound(self, agent: str, names: Collection[str], timeout: float = 30.0) -> None:
+        """Waits, at most `timeout` s, until no push subscriber holds the agent's consumers `names`
+        (`hu_<home>`, `ch_<home>`, `dm`): the server let go of an ended process's interest. A push
+        made while it still holds it goes to the dead connection (#213)."""
+        await self.settled([f"{agent}_{n}" for n in names], lambda info: not info.get("push_bound"),
+                           "free of the ended process's subscription", timeout)
+
+    async def settled(self, names: list[str], ok: Callable[[dict[str, Any]], bool], what: str,
+                      timeout: float) -> None:
+        """Until each BUS consumer of `names` holds `ok` by its info; failing after `timeout` s."""
+        deadline = time.monotonic() + timeout
+        while True:
+            infos = {n: await self.api(f"$JS.API.CONSUMER.INFO.BUS.{n}") for n in names}
+            if all(ok(i) for i in infos.values()):
+                return
+            if time.monotonic() >= deadline:
+                raise AssertionError(f"consumers not {what} within {timeout:.0f} s: "
+                                     + ", ".join(n for n, i in infos.items() if not ok(i)))
+            await asyncio.sleep(0.1)
+
+    def _hello(self, connect: bytes) -> tuple[str, dict[str, Any]] | None:
+        """The agent of a CONNECT (by its nkey) and its hello (the `auth_token`); None for neither."""
         try:
             fields = json.loads(connect)
             hello = json.loads(fields.get("auth_token") or "{}")
@@ -287,9 +386,15 @@ class LabLogin(Admin):
         agent = self.names.get(str(fields.get("nkey") or ""))
         if agent is None or not isinstance(hello, dict):
             return None
+        return agent, hello
+
+    async def on_connect(self, connect: bytes) -> str | None:
+        got = self._hello(connect)
+        if got is None:
+            return None
+        agent, hello = got
         self.hellos.append({k: v for k, v in hello.items() if k != "token"} | {"agent": agent})
-        since = {str(k): int(v) for k, v in (hello.get("since") or {}).items() if isinstance(v, int)}
-        home = str(hello.get("home") or HOME)
+        since, home = _since_of(hello), str(hello.get("home") or HOME)
         self.logins += 1
         try:
             await self.consumers(agent, [home], since)
@@ -338,6 +443,30 @@ class LabLogin(Admin):
             await self.nc.flush(timeout=5)
 
 
+def _wanted(agent: str, stream: str, name: str, cfg: dict[str, Any],
+            since: dict[str, int]) -> tuple[dict[str, Any], bool]:
+    """A login's consumer `name` as the stand-in makes it, and whether it is made anew: a people consumer
+    from the hello's `@hu.<channel>` (anew when it names one), any other as `consumer_specs` has it, anew
+    where the hello names its position (`_fresh`)."""
+    if "_hu_" in name:
+        ch = name.split("_hu_", 1)[1]
+        start = since.get(SINCE_HU + ch, 0)
+        return people_consumer(agent, ch, start), bool(start)
+    return cfg, _fresh(agent, stream, name, since)
+
+
+def _fresh(agent: str, stream: str, name: str, since: dict[str, int]) -> bool:
+    """Whether the hello names the position of the consumer `name`: its channel's, the DMs' or the presences'."""
+    return (stream == "BUS" and "_ch_" in name and bool(since.get(name.split("_ch_", 1)[1]))) \
+        or (name == f"{agent}_dm" and bool(since.get(SINCE_DM))) \
+        or (stream == "PRESENCE" and bool(since.get(SINCE_PRESENCE)))
+
+
+def _since_of(hello: dict[str, Any]) -> dict[str, int]:
+    """The hello's `since`: each key's position, integers only."""
+    return {str(k): int(v) for k, v in (hello.get("since") or {}).items() if isinstance(v, int)}
+
+
 # --- the bridge's part --------------------------------------------------------------------
 
 
@@ -376,10 +505,18 @@ class BridgeStandIn:
     #: what each history request asked, and the Mattermost ids of the copies it answered
     asked: list[dict[str, Any]] = field(default_factory=list)
     answered_copies: set[str] = field(default_factory=set)
+    #: each history answer as it was published: (`time.monotonic()` after its flush, its copies' ids,
+    #: whether it answered a channel read forward from `since`, as the backfill reads: `_forward`)
+    answers: list[tuple[float, frozenset[str], bool]] = field(default_factory=list)
     #: each exception of the request handler, "<subject>: <repr>"
     failures: list[str] = field(default_factory=list)
     _next: int = 0
-    _account: str = "b" * 26
+
+    @property
+    def accounts(self) -> dict[str, str]:
+        """Each person's own Mattermost account id, by anchor: the person's (`anchor`) and every agent's owner's
+        (`persons`), so a record or a post that names the wrong person's account shows."""
+        return {who: mm_id("u", n) for n, who in enumerate(dict.fromkeys((self.anchor, *self.persons)), 1)}
 
     @property
     def nc(self) -> Any:
@@ -410,7 +547,8 @@ class BridgeStandIn:
                     for who in dict.fromkeys((self.anchor, *self.persons))]
         records += [(f"presence.bot.{a.name}.v1",
                      {"v": 1, "agent": a.name, "bot": a.uid, "username": BOT_PREFIX + a.name,
-                      "owner_account": self._account, "iat": now, "exp": now + 600}) for a in self.agents]
+                      "owner_account": self.accounts[a.owner], "iat": now, "exp": now + 600})
+                    for a in self.agents]
         for subject, body in records:
             await self.nc.publish(subject, json.dumps(body).encode())
         await self.nc.flush(timeout=5)
@@ -457,7 +595,7 @@ class BridgeStandIn:
         """The person's post in the home; `root_seq` a reply under that NATS post (its copy's
         thread in Mattermost)."""
         mm = self._mm()
-        body: dict[str, Any] = {"v": 1, "kind": "post", "mm": mm, "name": self.anchor, "text": text}
+        body: dict[str, Any] = {"v": 1, "kind": "post", "mm": mm, "name": self.anchor, "text": text, "files": 0}
         root_mm = ""
         if root_seq is not None:
             root_mm = mm_id("k", root_seq)
@@ -476,7 +614,7 @@ class BridgeStandIn:
     async def person_dm(self, agent: str, text: str) -> PersonPost:
         """The person's DM to the agent's bot (RT-6.67 step 9)."""
         mm = self._mm()
-        body = {"v": 1, "kind": "post", "mm": mm, "name": self.anchor, "text": text}
+        body = {"v": 1, "kind": "post", "mm": mm, "name": self.anchor, "text": text, "files": 0}
         seq = await self._publish(f"bus.hu.dm.{agent}.{self.anchor}", body)
         return PersonPost(mm, seq, text, int(time.time() * 1000))
 
@@ -488,27 +626,51 @@ class BridgeStandIn:
         try:
             req = json.loads(msg.data)
             agent = msg.subject.rsplit(".", 1)[-1]
-            envelope: dict[str, Any] = {"v": 1, "request": req["request"], "kind": req["kind"]}
+            # one part, the last (requests.Answer: `part`, `last`; `code` only for an error that names its case)
+            envelope: dict[str, Any] = {"v": 1, "request": req["request"], "kind": req["kind"], "part": 1, "last": True}
+            payload = req.get("payload") or {}
             if req["kind"] == "history":
-                envelope["result"] = await self.history(req.get("payload") or {})
+                envelope["result"] = await self.history(payload)
             else:
                 envelope["error"] = "the testrig plays no bridge for this request"
             await self.nc.publish(f"deliver.{agent}.req.{req['request']}", json.dumps(envelope).encode())
+            if "result" in envelope:
+                await self.nc.flush(timeout=5)
+                self.answers.append((time.monotonic(), frozenset(
+                    r["id"] for r in envelope["result"]["posts"] if r.get("bot")), _forward(payload)))
         except Exception as exc:  # noqa: BLE001 — kept for the lab's end, not raised into nats-py
             self.failures.append(f"{msg.subject}: {exc!r}")
 
+    def answered(self, since: float, copies: Collection[str] = ()) -> float | None:
+        """When the answers to channel reads forward from `since` (the backfill's, `_forward`) published
+        after `since` (`time.monotonic()`) held all of `copies` between them: the time of the answer that
+        completed them (of the first such answer for none); None before. A read from the newest post back
+        or of one thread (a task or roster read, `get_thread`) does not count."""
+        missing = set(copies)
+        for at, got, forward in self.answers:
+            if forward and at >= since:
+                missing -= got
+                if not missing:
+                    return at
+        return None
+
     async def _home_posts(self) -> list[tuple[int, str, dict[str, Any], int]]:
-        """The home's NATS posts in BUS: (sequence, sender, body, server time in ms)."""
+        """The home's NATS posts in BUS: (sequence, sender, body, server time in ms). A sequence the stream does
+        not hold (no message found) is skipped; any other failure is raised."""
         out: list[tuple[int, str, dict[str, Any], int]] = []
         for seq in range(1, await self._last_seq() + 1):
-            with contextlib.suppress(Exception):
+            try:
                 got = (await self.admin.api("$JS.API.STREAM.MSG.GET.BUS", {"seq": seq}))["message"]
-                parts = str(got["subject"]).split(".")
-                if parts[:3] != ["bus", "ch", self.home] or len(parts) != 4:
+            except RuntimeError as exc:
+                if "no message found" in str(exc).lower():
                     continue
-                body = json.loads(_b64(got["data"]))
-                if body.get("kind") == "post":
-                    out.append((seq, parts[3], body, _ms(got["time"])))
+                raise
+            parts = str(got["subject"]).split(".")
+            if parts[:3] != ["bus", "ch", self.home] or len(parts) != 4:
+                continue
+            body = json.loads(_b64(got["data"]))
+            if body.get("kind") == "post":
+                out.append((seq, parts[3], body, _ms(got["time"])))
         return out
 
     def _copy(self, seq: int, sender: str, body: dict[str, Any], at: int) -> dict[str, Any] | None:
@@ -517,40 +679,60 @@ class BridgeStandIn:
             return None
         root = body.get("root")
         return {"id": mm_id("k", seq), "user_id": bot, "channel_id": CHANNEL,
-                "root_id": mm_id("k", root) if isinstance(root, int) else "", "type": "",
+                "root_id": mm_id("k", root) if isinstance(root, int) else "",
                 "message": str(body.get("text") or ""),
                 "props": {f"{PROPS_PREFIX}nats_id": f"n1:{self.home}:{seq}"},
                 "create_at": at, "update_at": at, "edit_at": 0, "anchor": "", "bot": True}
 
     def _person_row(self, p: PersonPost) -> dict[str, Any]:
-        now = int(time.time())
-        account = {"v": 1, "account": self._account, "anchor": self.anchor, "name": self.anchor,
+        """A person's post as history.answerPost has it: `type`, `props` and `bot` left out when empty."""
+        now, uid = int(time.time()), self.accounts[self.anchor]
+        account = {"v": 1, "account": uid, "anchor": self.anchor, "name": self.anchor,
                    "approver": True, "token_iat": now, "iat": now, "exp": now + 600}
-        return {"id": p.mm, "user_id": self._account, "channel_id": CHANNEL, "root_id": p.root_mm,
-                "type": "", "message": p.text, "props": {}, "create_at": p.at_ms, "update_at": p.at_ms,
-                "edit_at": 0, "anchor": self.anchor, "bot": False, "account": account}
+        return {"id": p.mm, "user_id": uid, "channel_id": CHANNEL, "root_id": p.root_mm,
+                "message": p.text, "create_at": p.at_ms, "update_at": p.at_ms,
+                "edit_at": 0, "anchor": self.anchor, "account": account}
 
     async def history(self, payload: dict[str, Any]) -> dict[str, Any]:
         """The bridge's history read (RT-6.42 step 11): the copies and the people's posts from
         `since` on, oldest first, `limit` of them; a `thread` read gives the root and its replies."""
         self.asked.append(dict(payload))
+        thread = str(payload.get("thread") or "")
+        rows = _picked(await self._rows(), thread, int(payload.get("since") or 0))
+        rows, more = _page(rows, max(1, int(payload.get("limit") or 200)))
+        self.answered_copies.update(r["id"] for r in rows if r.get("bot"))
+        return self._result(rows, thread, more)
+
+    async def _rows(self) -> list[dict[str, Any]]:
+        """Every row a read may give: the people's posts and, unless `copies` is off, the copies."""
         rows = [self._person_row(p) for p in self.people]
         if self.copies:
             rows += [c for c in (self._copy(*p) for p in await self._home_posts()) if c is not None]
-        thread = str(payload.get("thread") or "")
-        if thread:
-            rows = [r for r in rows if thread in (r["id"], r["root_id"])]
-        else:
-            rows = [r for r in rows if r["create_at"] >= int(payload.get("since") or 0)]
-        rows.sort(key=lambda r: r["create_at"])
-        rows, more = _page(rows, max(1, int(payload.get("limit") or 200)))
-        self.answered_copies.update(r["id"] for r in rows if r["bot"])
+        return rows
+
+    def _result(self, rows: list[dict[str, Any]], thread: str, more: bool) -> dict[str, Any]:
+        """The answer around one page of rows: `thread` for a thread read, `more` and `next` past the page."""
         out: dict[str, Any] = {"v": 1, "channel": self.home, "channel_id": CHANNEL, "posts": rows}
         if thread:
             out["thread"] = thread
         if more:
             out["more"], out["next"] = True, rows[-1]["create_at"] + 1
         return out
+
+
+def _forward(payload: dict[str, Any]) -> bool:
+    """Whether a history request is a channel read forward from `since`, as the inbox's backfill asks:
+    no `newest` or `before` (a read from the newest post back), no `thread` or `nats_thread` (one thread)."""
+    return not any(payload.get(k) for k in ("newest", "before", "thread", "nats_thread"))
+
+
+def _picked(rows: list[dict[str, Any]], thread: str, since: int) -> list[dict[str, Any]]:
+    """A thread read's root and replies, else the rows from `since` (ms) on; oldest first."""
+    if thread:
+        rows = [r for r in rows if thread in (r["id"], r["root_id"])]
+    else:
+        rows = [r for r in rows if r["create_at"] >= since]
+    return sorted(rows, key=lambda r: r["create_at"])
 
 
 def _page(rows: list[dict[str, Any]], limit: int) -> tuple[list[dict[str, Any]], bool]:
@@ -692,6 +874,12 @@ class LocalLab:
         self.bridge: BridgeStandIn | None = None
         self.console: ConsoleStandIn | None = None
         self.relay: ByteProxy | None = None
+        #: every nats-server process the lab started (a restart starts a new one)
+        self.server_pids: list[int] = []
+
+    def pids(self) -> list[int]:
+        """Every process the lab started: each agent's processes and each nats-server."""
+        return [*(p for agent in self.agents.values() for p in agent.pids), *self.server_pids]
 
     async def __aenter__(self) -> LocalLab:
         try:
@@ -703,15 +891,25 @@ class LocalLab:
 
     async def __aexit__(self, exc_type: Any, *_exc: Any) -> None:
         await self._stack.aclose()
-        failures = self.bridge.failures if self.bridge is not None else []
-        if failures and exc_type is None:  # an exception already on its way is not masked
-            raise AssertionError("the bridge stand-in's request handler failed:\n" + "\n".join(failures))
+        failed = self.failed()
+        if failed and exc_type is None:  # an exception already on its way is not masked
+            raise AssertionError("\n".join(failed))
+
+    def failed(self) -> list[str]:
+        """What failed in the stand-ins without failing a call of the row: the bridge's request handler
+        (`BridgeStandIn.failures`), and each agent whose last login the login stand-in refused
+        (`ByteProxy.failures`: a later login of the agent that got its consumers clears it)."""
+        out = [f"the bridge stand-in's request handler failed: {f}" for f in (self.bridge.failures if self.bridge else [])]
+        refused = self.relay.failures if self.relay is not None else {}
+        return out + [f"the login stand-in refused the last login of {agent or 'an unnamed agent'}: {why}"
+                      for agent, why in refused.items()]
 
     async def _up(self) -> None:
         st, ids = self._stack, list(self.ids.values())
         self.server = server = NatsServer(ids)
         st.push_async_callback(server.stop)
         await server.start()
+        self._note_server()
         self.login = login = LabLogin(server, ids, self.attest_sec, home_owner=self.home_owner,
                                       key_lists=self.key_lists)
         st.push_async_callback(login.close)
@@ -739,6 +937,7 @@ class LocalLab:
         server, login = self.server, self.login
         assert server is not None and login is not None
         await server.restart(down_sec)
+        self._note_server()
         deadline = time.monotonic() + 30
         while True:
             try:
@@ -749,6 +948,11 @@ class LocalLab:
                     raise
                 await asyncio.sleep(0.1)
 
+    def _note_server(self) -> None:
+        server = self.server
+        if server is not None and server.proc is not None:
+            self.server_pids.append(server.proc.pid)
+
     def agent(self, label: str) -> ScriptedAgent:
         """The scripted agent of `label`, with a state directory of its own that the lab removes;
         its processes are ended with the lab."""
@@ -757,13 +961,16 @@ class LocalLab:
         who = self.ids[label]
         state = tempfile.mkdtemp(prefix=f"bus-testrig-scripted-{label}-")
         self._stack.callback(shutil.rmtree, state, True)
+        seen_dir = tempfile.mkdtemp(prefix=f"bus-testrig-seen-{label}-")  # beside the state, not in it
+        self._stack.callback(shutil.rmtree, seen_dir, True)
+        seen = os.path.join(seen_dir, "people")
         relay = self.relay
         assert relay is not None
 
         def spawn(state_dir: str) -> BusProcess:
-            return nats_session(who, relay.url, state_dir=state_dir, extra=self.session_env)
+            return nats_session(who, relay.url, state_dir=state_dir, extra={**self.session_env, PEOPLE_SEEN: seen})
 
-        agent = ScriptedAgent(label, spawn, state)
+        agent = ScriptedAgent(label, spawn, state, seen)
         self._stack.push_async_callback(agent.end)
         self.agents[label] = agent
         return agent

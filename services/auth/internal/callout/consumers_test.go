@@ -154,7 +154,12 @@ func newHost() nkeys.KeyPair { k, _ := nkeys.CreateUser(); return k }
 
 func waitFor(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	waitUpTo(t, 3*time.Second, what, ok)
+}
+
+func waitUpTo(t *testing.T, limit time.Duration, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
 	for !ok() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out: %s", what)

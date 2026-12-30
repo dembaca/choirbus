@@ -436,6 +436,29 @@ async def test_one_of_a_backlog_that_is_not_whole_comes_stale_and_approves_nothi
             assert not _answered() and ASK_ID in asks.open_asks(ME)
 
 
+@pytest.mark.parametrize("word, body, lapsed, told", [
+    (natsbus.REMARK_TOKEN, _body(), [], [(TEXT, True, backlog.CUT)]), (natsbus.REMARK_TOKEN, b"secret words", [], []),
+    ("hu", json.dumps({"v": 1, "kind": "post", "text": "no", "name": "dembaca", "mm": "p" * 26, "mm_root": "r" * 26,
+                       "root": SEQ}).encode(), [SEQ], [])], ids=["a remark", "an unreadable one", "a reply"])
+async def test_one_held_for_a_gap_comes_stale_and_no_ask_lapses_by_it(word: str, body: bytes, lapsed: list[int],
+                                                                     told: list[Any]) -> None:
+    """RT-6.35 step 3a: held while its lane was read again, a remark is no answer; a reply on the ask may be one."""
+    bus = NatsBus(NatsSettings(servers=("nats://127.0.0.1:1",), home="home"), FakeLogin(), "alice",
+                  lambda e: None, on_person=lambda e: None)
+    attested(bus)
+    got: list[RemarkEvent] = []
+    lapses: list[int] = []
+
+    async def on_remark(e: RemarkEvent) -> None:
+        got.append(e)
+    bus.on_remark, bus.bears_on_ask = on_remark, lambda ch, i: True
+    bus.lapse_ask = lambda ch, i, at: bool(lapses.append(i.target)) or True  # type: ignore[func-returns-value]
+    ack = natsbus.Ack(SEQ + 1, 1, time.time(), 0)
+    await bus._deliver_people("home", f"bus.{word}.home.dembaca", ack, body, held=True)
+    assert lapses == lapsed and [(e.remark.text, e.replayed, e.off) for e in got] == told
+    assert bus._last_seq["hu.home"] == SEQ + 1
+
+
 # --- a real nats-server ----------------------------------------------------------------------------
 
 async def test_against_a_real_server_a_remark_comes_on_the_people_consumer(rig: Rig) -> None:

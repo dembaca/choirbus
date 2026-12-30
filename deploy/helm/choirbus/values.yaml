@@ -539,6 +539,9 @@ monitoring:
     # A ConfigMap labelled grafana_dashboard: "1", which Grafana's sidecar picks up. With
     # nats.exporter.enabled, a second one holds the "NATS" dashboard.
     enabled: false
+    # More labels on both ConfigMaps, e.g. one your Grafana sidecar selects by. Values are
+    # rendered as strings; a label the chart sets is refused.
+    labels: {}
 
 # --- `helm test` (ADR-033) ---------------------------------------------------------------
 # Two Pods that run after the install: a client with no credential is refused, and the streams,

@@ -210,7 +210,7 @@ def test_the_watermark_file_is_private_and_moves_forward_only(mm):
     watermark.hold(UID, DM, 1600)  # already before it
     assert watermark.at(UID, DM) == 1499
     path.write_text(path.read_text() + "garbage\n../x p 1\n")
-    assert set(watermark.read(UID)) == {CHAN, DM}
+    assert set(watermark.read(UID)) == {CHAN, DM, watermark.GAP}  # none is a mark, and nobody knows what they said
     watermark.remove(UID)
     assert not path.exists() and watermark.read(UID) == {}
 

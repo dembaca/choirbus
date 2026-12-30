@@ -34,7 +34,7 @@ from pydantic import ValidationError
 
 from . import config
 from . import (
-    __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, askroute, asks, attach, attest, background, channel, compose, comeback, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
+    __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, asklapse, askroute, asks, attach, attest, background, backlog, channel, compose, comeback, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, questions, remnants,
     owners, ownpost, permission, persondm, postcount, promptrelay, rebind,
@@ -300,7 +300,7 @@ async def _nats_start() -> None:
         port = compose.nats_port_of(client)
         if port is not None:
             wire_nats(port)
-            port.asks_known = asyncio.Event()  # RT-6.65 step 4: set once this start has the session's name
+            port.asks_known = backlog.AsksKnown()  # RT-6.65 step 4: set once this start has the session's name
             _nats_phase = "handshake"  # #527 row 9: bus_info says what the bus waits for
             try:
                 settled = await _settle_session()
@@ -480,6 +480,7 @@ def wire_nats(port: Any) -> None:
     port.unmention = _unmention_text  # plan B piece 6: a post that goes on to Mattermost (RT-6.11)
     port.on_home = _home_access  # RT-6.10 step 8
     port.on_others = _others_access
+    port.on_ask_lapsed = lambda: asklapse.tell(stats.bot_id())  # RT-6.11
     port.on_permission = promptrelay._permission_answer  # plan B piece 10: the verdict over NATS (RT-6.13)
     port.on_permission_verdict = promptrelay._permission_verdict  # and from the console (RT-6.13 step 11)
     port.permission_claims = promptrelay.claims  # RT-6.67 step 9: a reply under a prompt is no `dm`
@@ -519,7 +520,8 @@ def _open_asks() -> list[natsbus.OpenAsk]:
     me = stats.bot_id()
     if not me:
         return []
-    return [natsbus.OpenAsk(mm=pid, kind=kind, human=human, title=title, asked=at, answered=done,
+    gone = asks.lapsed_asks(me)
+    return [natsbus.OpenAsk(mm=pid, kind=kind, human=human, title=title, asked=at, answered=done, lapsed=pid in gone,
                             context=card["context"], recommendation=card["recommendation"],
                             decision=card["decision"], where=card["where"],
                             answers=tuple(card["answers"]), chosen=card["chosen"],
@@ -988,6 +990,18 @@ def _home_access_waits() -> bool:
 
 
 homeaccess.waiting = _home_access_waits
+
+
+def _own_inbox() -> WebSocketInbox | None:
+    """The session's inbox, None without a bus."""
+    try:
+        return _get_inbox()
+    except RuntimeError:
+        return None
+
+
+asklapse.inbox = _own_inbox
+asklapse.waiting = lambda: _inbox is not None and _inbox.waits(asklapse.KIND)
 
 
 async def _home_access(here: bool, why: str) -> None:
@@ -1919,7 +1933,7 @@ async def _no_bot_info(client: BusClient) -> dict[str, Any]:
         **({"key_store": ks} if (ks := keystore.info()) else {}),
         **await _no_bot_trust(client),
         **_joined_warning(_hook_warning().get("warning", ""), *hookapi.standing_notes(),  # #1458
-                          sandbox.old_host_warning(), attest.keys_warning(),
+                          sandbox.old_host_warning(), attest.keys_warning(), hostsettings.certificate_warning(),
                           *lease.nats_notes()),  # incl. the closed homes
     }
     out.update(_own_home_reason(client))
@@ -2019,7 +2033,7 @@ def _off_how(client: BusClient | None = None) -> str:
     if STALE:
         return STALE_HOW
     if hostsettings.gate():
-        return hostsettings.HOW
+        return hostsettings.how()
     if client is not None and compose.has_nats_side(client):
         if _offline(client):
             return OFFLINE_HOW
@@ -2076,7 +2090,8 @@ def _status_off_why() -> str:
     if STALE:
         return "stale"
     if gated := hostsettings.gate():
-        return "fingerprint" if "fingerprint" in gated.lower() else "settings"
+        # settings not fetched are no fingerprint problem (RT-6.48 step 10)
+        return "fingerprint" if "fingerprint" in gated.lower() and not hostsettings.unfetched() else "settings"
     return "setup"
 
 
@@ -2248,7 +2263,7 @@ async def bus_info_dict() -> dict[str, Any]:
         **await _trust_line(),  # RT-6.52: the pins, or the warning on a host without one
         **({"key_store": ks} if (ks := keystore.info()) else {}),  # RT-6.34 step 8
         **_joined_warning(_hook_warning().get("warning", ""), *hookapi.start_notes(),
-                          sandbox.old_host_warning(), attest.keys_warning()),
+                          sandbox.old_host_warning(), attest.keys_warning(), hostsettings.certificate_warning()),
     }
 
 
@@ -3818,7 +3833,7 @@ async def ask_human(
         # the 👑 too (RT-6.25 step 3): a further ask waits its turn.
         if asks.expired(me.id, pending[0]):
             return _out("ask_human", {"posted": False, "open_ask": pending[0], "hint": (
-                f"your ask {pending[0]} to {target} is more than 24 h old, a yes to it "
+                f"your ask {pending[0]} to {target} {asks.over(me.id, pending[0])}, a yes to it "
                 "approves nothing: resolve_ask it, then ask again")})
         behind = (asks.blocking(me.id, target) or pending)[0]
         waiting = asks.queued(me.id, target)
@@ -3965,6 +3980,31 @@ async def _advance_queue(client: ChatPort, key: str, answered: set[str]) -> None
 remind.advance = _advance_queue
 
 
+def _asks_known(uid: str) -> None:
+    """RT-6.11 step 1: no ask goes out while the asks file cannot be read: it could not be noted there, and no answer
+    to it would reach the agent."""
+    try:
+        with asks.one_read(uid):
+            pass
+    except asks.Unread as exc:
+        log.warning("an ask is not posted: %s", exc)
+        raise BusRuntimeError("your asks file cannot be read now, so the ask was not posted: try again later, or tell "
+                              "your human") from None
+
+
+@contextlib.asynccontextmanager
+async def _recording(client: ChatPort, ask: str) -> AsyncIterator[None]:
+    """The ask is out and noted in the asks file; where that fails it gets the done mark, so nobody answers it in vain."""
+    try:
+        yield
+    except OSError as exc:
+        with contextlib.suppress(Exception):
+            await client.add_reaction(ask, a2a.done_reaction())
+        log.warning("the ask %s was posted but not noted (%s)", ask, type(exc).__name__)
+        raise BusRuntimeError("the ask was posted but could not be noted in your asks file: no answer to it reaches you, "
+                              "it is marked done; ask again") from None
+
+
 async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
                     context: str, recommendation: str, decision: str, where: str,
                     blocking: bool, answers: list[str], root_id: str,
@@ -4017,14 +4057,16 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
     # Always top-level, its thread its own: only a reply there answers it, not
     # a later post in a shared thread; too late after 24 h (RT-6.11).
     pinned = trust.pinned()  # as the ask goes out (#1397)
+    _asks_known(me.id)
     post = await client.post(text, props=shown)
-    asks.add(me.id, post.id, to, post.id, title=head, question=human, blocking=blocking,
-             answers=answers or None, kind=kind, at=post.create_at / 1000 if post.create_at else 0,
-             # RT-6.43 step 5: the card as posted, for the record on NATS (the console server
-             # shows it only to the asked human and those the asking agent trusts)
-             card={"context": context, "recommendation": recommendation, "decision": decision,
-                   "where": where},
-             typed=_typed_dict(typed), pinned=pinned, unsigned=waiver.kept(waived, post.id))
+    async with _recording(client, post.id):
+        asks.add(me.id, post.id, to, post.id, title=head, question=human, blocking=blocking,
+                 answers=answers or None, kind=kind, at=post.create_at / 1000 if post.create_at else 0,
+                 # RT-6.43 step 5: the card as posted, for the record on NATS (the console server
+                 # shows it only to the asked human and those the asking agent trusts)
+                 card={"context": context, "recommendation": recommendation, "decision": decision,
+                       "where": where},
+                 typed=_typed_dict(typed), pinned=pinned, unsigned=waiver.kept(waived, post.id))
     waiver.show_soon(client, waived)
     # RT-6.9: coord marks a question to the 👑 (RT-6.25), else it reached a human.
     # forwarded: the server's ask for a question the 👑 left open, which counts already.
@@ -4260,6 +4302,8 @@ def _ask_args_bad(root_id: str, texts: dict[str, Any]) -> str:
 
 async def _withdraw_queued(post_id: str) -> str:
     me = await identity.self_me(_get_client())
+    if not asks.readable(me.id):
+        return _refused("resolve_ask", ASKS_UNREAD)
     return _out("resolve_ask", {"ask": post_id, "queued": True,
                                 "was_open": asks.claim(me.id, post_id) is not None})
 
@@ -4290,12 +4334,17 @@ def _held_ask(uid: str, post_id: str) -> bool:
         return True
 
 
+ASKS_UNREAD = "your asks file cannot be read now, so nothing was closed: try again later, or tell your human"
+
+
 def _not_resolvable(uid: str, post_id: str) -> str:
-    """Why `resolve_ask` closes nothing ("" when it may): the server's own ask for a held foreign request, which
-    only the person's answer closes (RT-6.63 step 6); or (#651) an ask from before this home went over NATS, not
-    open in this session's own asks (another agent's, or its own long closed or expired), whose Mattermost post is
-    in no channel this session marks over NATS: the bridge would drop the ✅ silently, so say so, rather than an
-    answer that looks done (RT-6.11, RT-6.19)."""
+    """Why `resolve_ask` closes nothing ("" when it may): an asks file that cannot be read; the server's own ask
+    for a held foreign request, which only the person's answer closes (RT-6.63 step 6); or (#651) an ask from
+    before this home went over NATS, not open in this session's own asks (another agent's, or its own long
+    closed or expired), whose Mattermost post is in no channel this session marks over NATS: the bridge would
+    drop the ✅ silently, so say so, rather than an answer that looks done (RT-6.11, RT-6.19)."""
+    if not asks.readable(uid):
+        return ASKS_UNREAD
     if asks.is_foreign(uid, post_id) or _held_ask(uid, post_id):
         return "that is the server's ask for a held foreign request: only your human's answer closes it (RT-6.63)"
     if not asks.is_open(uid, post_id) and lease.nats_visibility() and not NATS_POST.fullmatch(post_id):
@@ -4841,9 +4890,18 @@ def _unsigned_approval(uid: str, root: str, kind: str, item: dict[str, Any], *, 
     are exactly go / no-go is its no-go: a refusal, no signature (ADR-021 point 4). It is judged by
     the stored answers, not the class: an ask made before a host pinned, or by an older host, may
     carry free alternatives."""
-    thread = kind != "reaction"
     if item.get("signed") is True:  # RT-6.56: signed, and checked at this host
         return False
+    try:
+        with asks.one_read(uid):
+            return _wants_signature(uid, root, kind, item, card=card)
+    except asks.Unread:  # nobody knows whether it needs one
+        return True
+
+
+def _wants_signature(uid: str, root: str, kind: str, item: dict[str, Any], *, card: bool) -> bool:
+    """`_unsigned_approval` of an unsigned answer, by one read of the asks file."""
+    thread = kind != "reaction"
     if not asks.wants_signature(uid, root, thread=thread):  # no pin, neither now nor when the ask went out
         return False
     if kind == "reaction" and (not (item.get("answer") or item.get("choice"))
@@ -4866,6 +4924,9 @@ WAS_PINNED_HINT = ("this host pinned keys when this ask went out and pins none n
                    "approve it and a signed one cannot be checked here (RT-6.52); a no counts: close this ask "
                    "with resolve_ask and ask anew, or let the person give the go at your terminal")
 
+# RT-6.42 step 1: what an agent does with a trusted human's edited post; the reads show it too (slim).
+EDITED_HINT = slim.EDITED_HINT
+
 
 # RT-6.11 step 3 (#1660): what a taken-back answer means; the second where the ask did not open again.
 WITHDRAWN_HINT = ("the person took this answer back: neither it nor an earlier one approves anything any more, and "
@@ -4876,6 +4937,12 @@ WITHDRAWN_OTHER_HINT = ("this person took their answer back: it approves nothing
                         "without it, and what was already done on it is not undone")
 
 
+async def _standing_of_approvers(others: Mapping[str, asks.Word], trusted: Mapping[str, str]) -> list[asks.Word]:
+    """Of the answers of `others` that stand those of trusted people who may approve."""
+    others = {who: said for who, said in others.items() if who in trusted}
+    return [said for who, said in others.items() if await _get_client().may_approve(who) is not False]
+
+
 async def _note_withdrawn(uid: str, event: Any, item: dict[str, Any], trusted: Mapping[str, str]) -> None:
     """RT-6.11 step 3 (#1660): a person took their answer back. Of a trusted human who may approve, or when
     their answer counted at its hand-over, it opens the ask again (takenback.reopened), with its reminders, and
@@ -4883,11 +4950,12 @@ async def _note_withdrawn(uid: str, event: Any, item: dict[str, Any], trusted: M
     else it changes nothing."""
     ask, person = event.post.root_id, event.post.user_id
     item["withdrawn_hint"] = WITHDRAWN_OTHER_HINT
+    if asks.lapsed(uid, ask):
+        return  # RT-6.11: it waits for no answer any more
     had, others = takenback.standing(uid, ask, person)
     if not had and not _may_approve(uid, ask, gate.TRUSTED if item["from_trusted_human"] else "", item):
         return
-    others = {who: said for who, said in others.items() if who in trusted}
-    stand = [said for who, said in others.items() if await _get_client().may_approve(who) is not False]
+    stand = await _standing_of_approvers(others, trusted)
     if stand:
         takenback.reopened(uid, ask, stands=max(stand, key=lambda said: said.at))
         return
@@ -4953,6 +5021,58 @@ def _mark_unsigned(uid: str, root: str, cls: str, kind: str, item: dict[str, Any
         item["unsigned_hint"] = verdict.hint or UNSIGNED_HINT
         if verdict.sign and not card:
             askhint.BOOK.add(root, str(item.get("emoji") or ""))  # #1265: a note for people, never a go
+
+
+# RT-6.11: what an answer means that the asks file could not judge or keep.
+ASKS_UNREAD_HINT = ("the file that keeps your open asks could not be read or written as this was handed to you, so "
+                    "nobody can say whether it counts: a yes or a choice approves nothing, ask again; a no or an "
+                    "answer taken back holds all the same")
+
+
+def _mark_unread(item: dict[str, Any]) -> None:
+    """The asks file could not be read or written: the answer approves nothing, and it says why."""
+    item["not_approver"], item["asks_unread_hint"] = True, ASKS_UNREAD_HINT
+    if item.get("withdrawn"):
+        item["withdrawn_hint"] = WITHDRAWN_HINT
+
+
+def _mark_late(uid: str, root: str, e: Any, item: dict[str, Any]) -> None:
+    """RT-6.11: `expired` for an answer that comes too late or to an ask that lapsed (_too_late); while the asks file
+    cannot be read nobody knows either (_mark_unread)."""
+    try:
+        with asks.one_read(uid):
+            late = _too_late(uid, root, e)
+    except asks.Unread:
+        _mark_unread(item)
+        return
+    if late:
+        item["expired"] = True
+
+
+def _is_answer(e: Any, item: dict[str, Any]) -> bool:
+    """A reply, or a reaction that says something: a remark emoji answers nothing (RT-6.9)."""
+    return bool(e.kind != "reaction" or item.get("answer") or item.get("choice"))
+
+
+async def _note_judged(uid: str, e: Any, item: dict[str, Any], trusted: Mapping[str, str]) -> None:
+    """What the judged answer changes in the asks file: whether it counted, what it took back, and that the ask is
+    answered. Where the file does not take it, the answer counts for nothing (_mark_unread)."""
+    root, cls = e.post.root_id, gate.TRUSTED if item["from_trusted_human"] else ""
+    try:
+        _note_counted(uid, e, item, cls)
+        if item.get("withdrawn"):
+            await _note_withdrawn(uid, e, item, trusted)
+        # RT-6.9: the first answer by a trusted human ends the ask's wait. The file remembers, so a second
+        # reaction or a restarted server counts nothing again.
+        if _may_approve(uid, root, cls, item) and _is_answer(e, item):
+            # RT-6.42 step 9: a not_approver answer leaves the ask waiting (reminded, queue held); so does the
+            # notice of a signed approval that ran out (RT-6.56 step 5a). An edited reply is noted as no answer
+            # either, though its reminders end as for any reply (tasks.ask_answered).
+            _note_answer(uid, root, e.post.create_at, thread=e.kind != "reaction", questions=asks.questions(uid),
+                         chosen="" if item.get("expired") else str(item.get("chosen") or ""))
+    except OSError as exc:
+        log.warning("an answer to an ask is not kept (%s): it counts for nothing", type(exc).__name__)
+        _mark_unread(item)
 
 
 def _too_late(uid: str, root: str, e: Any) -> bool:
@@ -5369,7 +5489,7 @@ async def _trusted_marks(client: Any, author: str, names: Mapping[str, str], tru
 
 def _class_now(e: Any, cls: str) -> str:
     """RT-6.65 step 8 (#1645): a trusted human's post from while the session was off comes back `stale` (every
-    one but a reply on an open ask) and counts as anyone's: not from_trusted_human, so it is no task, approves
+    one but a reply on an open ask from a whole backlog) and counts as anyone's: not from_trusted_human, so it is no task, approves
     nothing and answers no ask; whose thread it hangs in is still asked as for a trusted human's
     (`_stale_trusted`). Every other event keeps its class."""
     if cls != gate.TRUSTED or not getattr(e, "stale", ""):
@@ -5398,6 +5518,20 @@ def _stale_marks(e: Any) -> dict[str, Any]:
 
 # RT-6.67 step 10: what a person's direct message never carries, whatever judged the post before.
 _NEVER_IN_A_DM = ("mandated", "mandated_by", "followed", "followed_by", "follow_pending", "not_followed")
+
+
+def _edited_marks(e: Any) -> dict[str, Any]:
+    """RT-6.11, RT-6.42 step 1: a trusted human's post edited before it came (_edited) approves nothing:
+    `edited`, `not_approver` and `edited_hint`, which says what to do with the ask (beside _trusted_marks)."""
+    return {"edited": True, "not_approver": True, "edited_hint": EDITED_HINT} if _edited(e) else {}
+
+
+def _edited(e: Any) -> bool:
+    """RT-6.11, RT-6.42 step 1: a person's post that was edited before it reached the session (the bridge's
+    catch-up read it so, Cb-Edited, or a history read names its edit_at). A yes counts only from a post never
+    edited: it approves nothing, `not_approver` and `edited`; a no or a take-back in it still counts. A reaction's
+    post is the one reacted to, never the answer."""
+    return e.kind != "reaction" and bool(getattr(e.post, "edit_at", 0))
 
 
 def _task_only(e: Any, item: dict[str, Any]) -> None:
@@ -5488,6 +5622,7 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
                                 "from_agent": cls in gate.AGENTS}
         if cls == gate.TRUSTED:
             item |= await _trusted_marks(client, author, names, trusted)
+            item |= _edited_marks(e)
         if cls == gate.FOREIGN:
             # ADR-001: another owner's agent, or one whose owner is not known now: a request,
             # never a task, unless it routes a thread one of my trusted humans started.
@@ -5516,21 +5651,10 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         if uid and root and cls in gate.AGENTS and root in questions:
             item["advice"] = root
             stats.record("advice", id=root)  # RT-6.9: the 👑 settled it (first one counts)
-        if uid and root and cls == gate.TRUSTED and _too_late(uid, root, e):
-            item["expired"] = True
+        if uid and root and cls == gate.TRUSTED:
+            _mark_late(uid, root, e, item)
         await _judge_unsigned(uid, root, cls, e, item)
-        _note_counted(uid, e, item, cls)
-        if item.get("withdrawn"):
-            await _note_withdrawn(uid, e, item, trusted)
-        # RT-6.9: the first answer by a trusted human ends the ask's wait. A
-        # remark emoji answers nothing; the file remembers, so a second
-        # reaction or a restarted server counts nothing again.
-        if _may_approve(uid, root, cls, item) and (
-                e.kind != "reaction" or item.get("answer") or item.get("choice")):
-            # RT-6.42 step 9: a not_approver answer leaves the ask waiting (reminded, queue held); so does the
-            # notice of a signed approval that ran out (RT-6.56 step 5a).
-            _note_answer(uid, root, e.post.create_at, thread=e.kind != "reaction", questions=questions,
-                         chosen="" if item.get("expired") else str(item.get("chosen") or ""))
+        await _note_judged(uid, e, item, trusted)
         if raw:
             item |= {"post": e.post.json(), "channel": e.channel.json() if e.channel else None}
         else:
