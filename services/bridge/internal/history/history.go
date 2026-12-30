@@ -511,18 +511,25 @@ func said(proofs map[string]proof, chunk []answerPost) (map[string]answerCopy, m
 	}
 	copies, notes := map[string]answerCopy{}, map[string]string(nil)
 	for _, post := range chunk {
-		pr := proofs[post.ID]
-		if pr.copied != nil {
-			copies[post.ID] = *pr.copied
-		}
-		if pr.note != "" {
-			if notes == nil {
-				notes = map[string]string{}
-			}
-			notes[post.ID] = pr.note
-		}
+		notes = proofs[post.ID].into(post.ID, copies, notes)
 	}
 	return copies, notes
+}
+
+// into puts one post's proof into a part's copies or notes, and gives the notes
+// back: the map is made with the first note.
+func (pr proof) into(id string, copies map[string]answerCopy, notes map[string]string) map[string]string {
+	if pr.copied != nil {
+		copies[id] = *pr.copied
+	}
+	if pr.note == "" {
+		return notes
+	}
+	if notes == nil {
+		notes = map[string]string{}
+	}
+	notes[id] = pr.note
+	return notes
 }
 
 // ready checks what a read needs beside its payload: since or a thread, a
