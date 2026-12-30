@@ -459,13 +459,8 @@ func (h *Handler) proofs(ctx context.Context, channel string, posts []answerPost
 // post, one without the prop of this channel and one whose entry cannot be read
 // have none.
 func (h *Handler) proofOf(ctx context.Context, channel string, post answerPost) (proof, bool) {
-	id, _ := post.Props[h.PropsPrefix+"nats_id"].(string)
-	m := busIDRE.FindStringSubmatch(id)
-	if m == nil || m[1] != channel || post.DeleteAt != 0 || ctx.Err() != nil {
-		return proof{}, false
-	}
-	seq, err := strconv.ParseUint(m[2], 10, 64)
-	if err != nil {
+	id, seq, ok := h.namedSeq(ctx, channel, post)
+	if !ok {
 		return proof{}, false
 	}
 	entry, ok, err := h.Copies.Post(ctx, channel, seq)
@@ -482,6 +477,21 @@ func (h *Handler) proofOf(ctx context.Context, channel string, post answerPost) 
 		return proof{note: id, size: len(id) + len(post.ID) + 6}, true
 	}
 	return proof{}, false
+}
+
+// namedSeq is the bus id in a post's nats_id prop and its sequence, for a post of
+// this channel that is not deleted, while the request lives; false for any other.
+func (h *Handler) namedSeq(ctx context.Context, channel string, post answerPost) (string, uint64, bool) {
+	id, _ := post.Props[h.PropsPrefix+"nats_id"].(string)
+	m := busIDRE.FindStringSubmatch(id)
+	if m == nil || m[1] != channel || post.DeleteAt != 0 || ctx.Err() != nil {
+		return "", 0, false
+	}
+	seq, err := strconv.ParseUint(m[2], 10, 64)
+	if err != nil {
+		return "", 0, false
+	}
+	return id, seq, true
 }
 
 // isNote says a post with the nats_id prop that is not the map's copy is a note
