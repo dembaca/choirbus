@@ -96,6 +96,8 @@ FRESH_LOGIN = "/login?fresh=1"      # login_stale's way out: Keycloak asks for t
 CONFIRM_BURST = 5                   # "Seen" per session within the window
 CONFIRM_WINDOW_SEC = 5.0
 CONFIRM_SESSIONS_MAX = 1024         # sessions whose "Seen" times are kept
+LINK_BURST = 5                      # chat-link requests per session within the window
+LINK_WINDOW_SEC = 5.0               # (each waits up to the bridge's answer)
 STATIC_TYPES = {".html": "text/html; charset=utf-8",
                 ".js": "text/javascript; charset=utf-8",
                 ".css": "text/css; charset=utf-8",
@@ -228,6 +230,7 @@ class Console:
         self._pending: dict[str, _Login] = {}  # state → its login (#526)
         self._state_rate: deque[float] = deque()  # when states were made
         self._confirm_rate: dict[str, deque[float]] = {}  # session → its "Seen" times (RT-6.34)
+        self._link_rate: dict[str, deque[float]] = {}  # session → its chat-link times (#796)
         self._http: httpd.Httpd | None = None
         self._discovery: asyncio.Task | None = None  # type: ignore[type-arg]
         self._streams: dict[str, int] = {}  # session token → open streams
@@ -1157,7 +1160,11 @@ class Console:
         """`GET /v1/chat-link/<id>`: the chat's absolute https link of the post the id
         names, the bridge's answer to the session's own request; null without one — no
         bridge, no copy of the post, no answer in time. Never an error: the page's
-        button is simply not there."""
+        button is simply not there; but one session's requests are bounded the
+        confirmations' way, and past the bound the answer is 429."""
+        token = self._session_token(headers) or ""
+        if not self._link_allowed(token):
+            return httpd.Response.json({"error": "too many requests"}, 429, API_HEADERS)
         got = await self._reads(headers)
         if isinstance(got, httpd.Response):
             return got
@@ -1408,6 +1415,21 @@ class Console:
         while seen and now - seen[0] > CONFIRM_WINDOW_SEC:
             seen.popleft()
         if len(seen) >= CONFIRM_BURST:
+            return False
+        seen.append(now)
+        return True
+
+    def _link_allowed(self, token: str) -> bool:
+        """One session's chat-link requests, bounded the confirmations' way: each holds
+        the reader's wait for the bridge's answer, so a page's own bursts stay fine and
+        a loop cannot hold them all."""
+        now = time.monotonic()
+        if token not in self._link_rate and len(self._link_rate) >= CONFIRM_SESSIONS_MAX:
+            self._link_rate.clear()
+        seen = self._link_rate.setdefault(token, deque())
+        while seen and now - seen[0] > LINK_WINDOW_SEC:
+            seen.popleft()
+        if len(seen) >= LINK_BURST:
             return False
         seen.append(now)
         return True

@@ -529,6 +529,19 @@ async def test_the_chat_link_is_the_bridges_answer(secure) -> None:
     assert status == 200 and json.loads(body) == {"link": None}
 
 
+async def test_the_chat_link_is_limited_per_session(secure) -> None:
+    """One session's chat-link requests are bounded the confirmations' way: every one
+    holds the reader's wait for the bridge's answer, so past the burst of five within
+    the window the answer is 429, never another wait."""
+    cookie, _authd = await a_reader(secure, StubReader(
+        links={"n1:dev:3": "https://chat.example/team/pl/abc"}))
+    for _ in range(5):
+        status, _h, _b = await get(secure, "/v1/chat-link/n1%3Adev%3A3", cookie=cookie)
+        assert status == 200
+    status, _h, body = await get(secure, "/v1/chat-link/n1%3Adev%3A3", cookie=cookie)
+    assert status == 429 and json.loads(body) == {"error": "too many requests"}
+
+
 async def test_the_reads_need_a_session_and_the_login_service(secure) -> None:
     """Without a session 401; with the Manage page off (no login service's address) the
     read is off: 501, never an empty page."""
