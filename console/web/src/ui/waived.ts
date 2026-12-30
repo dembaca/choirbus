@@ -16,7 +16,7 @@ export interface Waived { until: number | null }
 export function useWaived(api: ConsoleApi, asks: readonly Ask[]): (ask: Ask) => Waived | null {
   const mine = useMyAgents(api, asks.some(couldShow))
   const now = useNow()
-  return (ask) => waivedOf(mine, ask, now / 1000)
+  return (ask) => waivedOf(mine.agents, ask, now / 1000)
 }
 
 function couldShow(ask: Ask): boolean {

@@ -4,6 +4,7 @@ import { patternEnvelope } from "../trust/build"
 import { loadPattern, savePattern, type SavedPattern } from "../trust/patternStore"
 import { TERM_MAX, type Pattern } from "../trust/signedobj"
 import { followSignerOf } from "./TrustFollow"
+import { NO_RIGHT_TIP } from "./ApprovalsHome"
 import { failureText, loadKey, NoteLine, nowSec, sender } from "./TrustParts"
 import { Crown, RenewIcon, WarnIcon } from "./icons"
 import type { Note } from "./useApprovals"
@@ -76,8 +77,9 @@ function OlderHosts({ hosts }: { hosts: AgentCard[] }) {
 }
 
 /** "👑 Coordinator / No coordinator" of an own home; `tasks` ("Accept tasks from") stands on its line only with a
- * coordinator. "Save with passkey" appears once the switch differs from what stands. */
-export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy; tasks: ReactNode }) {
+ * coordinator. "Save with passkey" appears once the switch differs from what stands. `noRight` (#1812): the home's
+ * settings may not be saved now, so the passkey's button and "Renew" stay off until they may. */
+export function PatternSwitch({ home, by, tasks, noRight }: { home: string; by: PatternBy; tasks: ReactNode; noRight?: boolean }) {
   const [picked, setPicked] = useState<Pattern | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
@@ -110,7 +112,7 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
         </fieldset>
         {none && shown === stands && (
           <button type="button" className="homes-icon" aria-label="Renew" title={ends === null ? "Renew" : `until ${dayText(ends)}`}
-            disabled={busy} onClick={() => { void save() }}><RenewIcon /></button>
+            disabled={busy || noRight === true} onClick={() => { void save() }}><RenewIcon /></button>
         )}
         {!none && tasks}
       </div>
@@ -118,7 +120,9 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
       {shown !== stands && (
         <div className="homes-pattern__save">
           {none && <span className="homes-note">until {dayText(nowSec() + TERM_MAX)}</span>}
-          <button type="button" className="homes-primary" disabled={busy} onClick={() => { void save() }}>Save with passkey</button>
+          <button type="button" className="homes-primary" disabled={busy || noRight === true}
+            title={noRight === true ? NO_RIGHT_TIP : undefined}
+            onClick={() => { void save() }}>Save with passkey</button>
         </div>
       )}
       <NoteLine note={note} />

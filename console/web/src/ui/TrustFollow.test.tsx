@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
 import { sourceText } from "../sourceText"
 import { TrustRefused } from "../api/types"
+import { NO_RIGHT_TIP } from "./ApprovalsHome"
 import { loads, parse, unb64u } from "../trust/signedobj"
 import type { Operator } from "../api/types"
 import {
@@ -101,6 +102,18 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     const html = renderToStaticMarkup(<OtherHomes api={mockApi()} me={{ ...me, anchor: undefined }} names={{}} member={rows} onAddAgent={() => {}} />)
     for (const h of ["projekt-x", "paused"]) expect(html).toContain(`aria-label="Add agent to ${h}"`)
     expect(renderToStaticMarkup(<OtherHomes member={rows} names={{}} />)).not.toContain("Add agent")
+  })
+
+  it("keeps a gated home's follow Save off and says why (#1812)", () => {
+    storage()
+    // an agent of hers there states it follows, so the form offers its Save
+    const agents = [{ name: "agent-a", home: "projekt-x", last_login: 0, follows: true }]
+    const page = (noRight?: (home: string) => boolean | undefined) => renderToStaticMarkup(
+      <OtherHomes api={mockApi()} me={me} names={{ "sub-alice": "alice" }} member={[HOME]}
+        agents={agents} open={HOME.name} noRight={noRight} />)
+    expect(page()).toContain('aria-label="Stop with passkey for projekt-x"')
+    expect(page()).not.toContain(NO_RIGHT_TIP)
+    expect(page(() => true)).toContain(NO_RIGHT_TIP.replace(/'/g, "&#x27;"))
   })
 
   /** What `signFollow` sent: the home and the record inside the envelope. */

@@ -16,7 +16,7 @@
 // load, and no further request leaves (RT-6.43 step 1, #526).
 import type {
   AgentCard, AgentStatsRow, Ask, ConsoleApi, ForeignInfo, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
-  GroupsAnswer, HomeAct, ServicesAnswer, TrustSend, HomesAnswer, JoinInfo, JoinPending, MyAgent, NoticeSeen, NoticesSeenAll, Post, RangeKey, Report, Scope, ThreadPage,
+  GroupsAnswer, HomeAct, ServicesAnswer, TrustSend, HomesAnswer, JoinInfo, JoinPending, MyAgents, NoticeSeen, NoticesSeenAll, Post, RangeKey, Report, Scope, ThreadPage,
   AnswerChoice, AnswerSent, KeysView, Operator, PromptsAnswer,
 } from "./types"
 import { PROMPT_OUTCOMES, READINGS, AnswerRefused, KeysRefused, TrustRefused } from "./types"
@@ -489,13 +489,15 @@ export function httpApi(base: string): ConsoleApi {
         ...(body.member ? { member: body.member } : {}),
       }
     },
-    async myAgents(): Promise<MyAgent[] | null> {
+    async myAgents(): Promise<MyAgents | null> {
       const path = "/v1/my-agents"
       const res = await call(`${strip}${path}`, { credentials: "same-origin" })
       if (res.status === 404) return null // a login service before 0.119.0: no list, no banner
       if (res.status === 503) throw new Unavailable(path)
       if (!res.ok) throw new Error(await errorText(res, path))
-      return ((await res.json()) as { agents?: MyAgent[] }).agents ?? []
+      // `trust` stays out where the console server is older than it (#1812): the page gates nothing then
+      const doc = (await res.json()) as Partial<MyAgents>
+      return { agents: doc.agents ?? [], ...(doc.trust ? { trust: doc.trust } : {}) }
     },
     async joinPending(): Promise<JoinPending | null> {
       const path = "/v1/join-pending"

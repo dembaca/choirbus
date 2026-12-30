@@ -1,17 +1,48 @@
 import { useEffect, useState } from "react"
-import type { ConsoleApi, MyAgent } from "../api/types"
+import type { ConsoleApi, MyAgent, MyAgents } from "../api/types"
 
-/** Her own agents, read again with every heartbeat of theirs (30 s): they feed the counts in the rows of other
- * people's homes (RT-6.54 step 8), the levels of signed approvals in the rows and the homes a signed record must
- * reach. Undefined until read; where the list is not there, no count and no banner. */
-export function useMyAgents(api: ConsoleApi, on: boolean): MyAgent[] | null | undefined {
-  const [mine, setMine] = useState<MyAgent[] | null | undefined>(undefined)
+/** Her own agents and the trust state of her login (#1812), read again with every heartbeat of theirs
+ * (30 s): they feed the counts in the rows of other people's homes (RT-6.54 step 8), the levels of signed
+ * approvals in the rows and the homes a signed record must reach, and they gate the Save buttons of a
+ * home's own settings (#1812). `agents` undefined until read, null where the login service has no such
+ * route (an older one); `trust` absent where the console server predates it. Where the page cannot know,
+ * no count, no banner and no gate. */
+export interface Mine {
+  agents: MyAgent[] | null | undefined
+  trust?: MyAgents["trust"]
+}
+
+export function useMyAgents(api: ConsoleApi, on: boolean): Mine {
+  const [mine, setMine] = useState<Mine>({ agents: undefined })
   useEffect(() => {
     if (!on) return
-    const read = (): void => { api.myAgents().then(setMine).catch(() => {}) }
+    const read = (): void => {
+      api.myAgents().then((got) => setMine(got === null ? { agents: null } : {
+        agents: got.agents, ...(got.trust ? { trust: got.trust } : {}),
+      })).catch(() => {})
+    }
     read()
     const timer = setInterval(read, 30_000)
     return () => { clearInterval(timer) }
   }, [on, api])
   return mine
+}
+
+/** Whether one of her own agents runs in `home` (#1812): undefined while the page cannot know — the
+ * list is not read, or the login service has no such route (an older one). */
+export function agentIn(mine: Mine, home: string): boolean | undefined {
+  if (mine.agents == null) return undefined
+  return mine.agents.some((a) => a.home === home)
+}
+
+/** Whether the home's settings that need the trust right may be saved now (#1812): false where no agent
+ * of hers runs there, or the session's credential may not write the home yet; true where it may, and
+ * where the login's ten-minute window is over — the login pop-up fetches a fresh credential at the
+ * click. Undefined where the page cannot know — the list not read, or a console server without the
+ * trust state — then nothing is gated, as before 0.134.0. A gate only keeps a click from a publish the
+ * credential could not make anyway. */
+export function maySave(mine: Mine, home: string): boolean | undefined {
+  if (mine.agents == null || mine.trust === undefined) return undefined
+  if (agentIn(mine, home) !== true) return false
+  return mine.trust.left <= 0 || mine.trust.covered.includes(home)
 }

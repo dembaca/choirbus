@@ -52,13 +52,14 @@ function Term({ until, now }: { until: number; now: number }) {
   return <span className="term-soon"><ClockIcon />until {shortDay(until)}</span>
 }
 
-/** How many settings wait for a signature, and the way to sign them; not beside a pick's own "Sign". */
-function Due({ all }: { all: SignAll | undefined }) {
+/** How many settings wait for a signature, and the way to sign them; not beside a pick's own "Sign".
+ * `noRight` (#1812): no home of the person's own agents may be written, so this "Sign" stays off too. */
+function Due({ all, noRight }: { all: SignAll | undefined; noRight?: boolean }) {
   if (all === undefined || all.due === 0) return null
   return (
     <>
       <NotSigned mark="due" count={all.due} />
-      <button type="button" className="homes-primary" disabled={all.busy} onClick={all.open}>Sign</button>
+      <button type="button" className="homes-primary" disabled={all.busy || noRight === true} onClick={all.open}>Sign</button>
     </>
   )
 }
@@ -73,9 +74,10 @@ function Quiet({ a, f, s, all }: { a: Approvals; f: Foreign; s: SettingsSigning;
     <>
       {ends !== null && <Term until={ends} now={a.now} />}
       {s.renewable && !due && (
-        <button type="button" className={`homes-icon approvals-renew${soon ? " approvals-renew--soon" : ""}`} title="Renew" aria-label="Renew" disabled={s.busy} onClick={s.renew}><RenewIcon /></button>
+        <button type="button" className={`homes-icon approvals-renew${soon ? " approvals-renew--soon" : ""}`} title="Renew" aria-label="Renew"
+          disabled={s.busy || s.noRight === true} onClick={s.renew}><RenewIcon /></button>
       )}
-      <Due all={all} />
+      <Due all={all} noRight={s.noRight === true} />
     </>
   )
 }

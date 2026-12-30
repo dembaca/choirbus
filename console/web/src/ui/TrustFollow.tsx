@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react"
-import type { MemberParts } from "./ApprovalsHome"
+import { NO_RIGHT_TIP, type MemberParts } from "./ApprovalsHome"
 import { BotIcon, PencilIcon } from "./icons"
 import { NotSigned } from "./NotSigned"
 import type { ConsoleApi, KeysView, MemberHome, MyAgent, Operator } from "../api/types"
@@ -242,8 +242,10 @@ function LongestTerm({ unsigned, now }: { unsigned: boolean; now: number }) {
 }
 
 /** "Accept tasks from" of another person's home, in one row with what stands beside it, the conditions below. */
-function FollowForm({ to, ownerName, saved, now, followed }: {
+function FollowForm({ to, ownerName, saved, now, followed, noRight }: {
   to: FollowTo; ownerName: string; saved: SavedFollow | undefined; now: number; followed: boolean
+  /** The home's settings may not be saved now (#1812): the record could not be written there. */
+  noRight?: boolean
 }) {
   const home = to.home
   const [c, setC] = useState<FollowChoice>(saved ?? FOLLOW_DEFAULT)
@@ -265,7 +267,8 @@ function FollowForm({ to, ownerName, saved, now, followed }: {
           </select>
           {c.on && <LongestTerm unsigned={unsigned} now={now} />}
           {offers && (
-            <button type="button" className="homes-primary" disabled={!ready || problem !== null || busy}
+            <button type="button" className="homes-primary" disabled={!ready || problem !== null || busy || noRight === true}
+              title={noRight === true ? NO_RIGHT_TIP : undefined}
               aria-label={`${label} for ${h}`}
               onClick={() => { void save() }}>{label}</button>
           )}
@@ -297,7 +300,7 @@ export function agentsText(agents: readonly MyAgent[] | null | undefined, home: 
     + `${of(known.filter((a) => a.follows).length)} accepting its coordinator's tasks.`
 }
 
-export function OtherHomes({ member, names, api, me, now = Date.now(), agents, open, onAddAgent, approvals, keys = "unread", onKeys }: {
+export function OtherHomes({ member, names, api, me, now = Date.now(), agents, open, onAddAgent, noRight, approvals, keys = "unread", onKeys }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now?: number
   /** Her own agents signed in now (`GET /v1/my-agents`), for each home's count. */
   agents?: readonly MyAgent[] | null
@@ -305,6 +308,8 @@ export function OtherHomes({ member, names, api, me, now = Date.now(), agents, o
   open?: string
   /** Opens the "Add an agent" drawer with this home (RT-6.50 step 11). */
   onAddAgent?: (home: string) => void
+  /** Names the homes whose settings may not be saved now (#1812): their follow's Save stays off. */
+  noRight?: (home: string) => boolean | undefined
   /** A live row's signed approvals. */
   approvals?: (home: string) => MemberParts
   /** What the key list says of the person: what a follow without a signature counts for now (RT-6.64). */
@@ -314,7 +319,7 @@ export function OtherHomes({ member, names, api, me, now = Date.now(), agents, o
 }) {
   // keyed by the anchor: it arrives after the first paint (`/v1/me`) and again on a reconnect, and rows read
   // before it would show "requests only" with the switch off, one click from signing an end by mistake
-  return <OtherHomesOf key={me?.anchor ?? ""} member={member} names={names} api={api} me={me} now={now} agents={agents} first={open} onAddAgent={onAddAgent} approvals={approvals} keys={keys} onKeys={onKeys} />
+  return <OtherHomesOf key={me?.anchor ?? ""} member={member} names={names} api={api} me={me} now={now} agents={agents} first={open} onAddAgent={onAddAgent} noRight={noRight} approvals={approvals} keys={keys} onKeys={onKeys} />
 }
 
 /** The row's "Add agent": none for a retired home or where the page cannot open the drawer. */
@@ -363,8 +368,9 @@ function FollowCell({ look, stated }: { look: FollowLook | null; stated: string 
 interface RowFollow extends Omit<FollowTo, "home"> { saved: SavedFollow | undefined }
 
 /** What "Edit" opens under a row: the home's signed approvals and the follow form. */
-function MemberSettings({ m, owner, follow, select, now, followed }: {
+function MemberSettings({ m, owner, follow, select, now, followed, noRight }: {
   m: MemberHome; owner: string; follow: RowFollow; select: ReactNode; now: number; followed: boolean
+  noRight?: boolean
 }) {
   return (
     <div className="home-row__edit">
@@ -372,7 +378,7 @@ function MemberSettings({ m, owner, follow, select, now, followed }: {
         <h3 className="homes-add__title">Coordination Settings</h3>
         <div className="homes-coord">
           {select}
-          <FollowForm to={{ ...follow, home: m }} ownerName={owner} saved={follow.saved} now={now} followed={followed} />
+          <FollowForm to={{ ...follow, home: m }} ownerName={owner} saved={follow.saved} now={now} followed={followed} noRight={noRight} />
         </div>
       </section>
     </div>
@@ -381,9 +387,11 @@ function MemberSettings({ m, owner, follow, select, now, followed }: {
 
 /** A home of another person in the grid of the own ones: no chat mirror to show. `follow` is
  * null where nothing can be signed: an empty "Tasks from", no "Edit". */
-function MemberRow({ m, owner, stated, followed, follow, now, open, onToggle, onAddAgent, parts }: {
+function MemberRow({ m, owner, stated, followed, follow, now, open, onToggle, onAddAgent, noRight, parts }: {
   m: MemberHome; owner: string; stated: string | null; follow: RowFollow | null; now: number
-  open: boolean; onToggle: () => void; onAddAgent?: (home: string) => void; parts: MemberParts; followed: boolean
+  open: boolean; onToggle: () => void; onAddAgent?: (home: string) => void;
+  /** The home's settings may not be saved now (#1812): its follow's Save stays off. */
+  noRight?: boolean; parts: MemberParts; followed: boolean
 }) {
   const shown = open && follow !== null
   return (
@@ -398,7 +406,7 @@ function MemberRow({ m, owner, stated, followed, follow, now, open, onToggle, on
           {follow && <RowButton tip="Edit" label={`Edit ${m.name}`} aria-expanded={open} onClick={onToggle}><PencilIcon /></RowButton>}
         </div>
       </div>
-      {shown && <MemberSettings m={m} owner={owner} follow={follow} select={parts.select} now={now} followed={followed} />}
+      {shown && <MemberSettings m={m} owner={owner} follow={follow} select={parts.select} now={now} followed={followed} noRight={noRight} />}
     </li>
   )
 }
@@ -429,9 +437,10 @@ export function useFollows(anchor: string) {
   return [saved, setSaved] as const
 }
 
-function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, approvals, keys, onKeys }: {
+function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, noRight, approvals, keys, onKeys }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now: number
   agents?: readonly MyAgent[] | null; first?: string; onAddAgent?: (home: string) => void
+  noRight?: (home: string) => boolean | undefined
   approvals?: (home: string) => MemberParts; keys: KeyState; onKeys?: (view: KeysView) => void
 }) {
   const anchor = me?.anchor ?? ""
@@ -462,7 +471,7 @@ function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, 
         {member.map((m) => (
           <MemberRow key={m.name} m={m} owner={names[m.owner] ?? "unknown"} stated={can ? agentsText(agents, m.name) : null} followed={followsIn(agents, m.name)}
             now={sec} open={open === m.name} onToggle={() => { show(m, open === m.name ? null : m.name) }}
-            onAddAgent={onAddAgent} parts={liveParts(m, approvals)}
+            onAddAgent={onAddAgent} noRight={noRight?.(m.name)} parts={liveParts(m, approvals)}
             follow={can ? { api, anchor, keys, onKeys, saved: saved[m.name], onSaved: (s) => { setSaved((was) => ({ ...was, [m.name]: s })) } } : null} />
         ))}
       </ul>

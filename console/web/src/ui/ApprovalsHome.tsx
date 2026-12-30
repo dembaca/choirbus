@@ -10,15 +10,23 @@ export interface Pair {
   busy: boolean; discard: () => void; sign: () => void
   /** What is picked goes out without a signature (RT-6.64): the button says "Save". */
   unsigned?: boolean
+  /** The home's settings may not be saved now (#1812): no agent of hers runs there, or the login's
+   * credential does not carry the right yet. The button stays off until they may; set only then. */
+  noRight?: boolean
 }
 export const SAVE = "Save"
+
+/** Why a gated "Save"/"Sign" is off (#1812), as the button's tooltip. */
+export const NO_RIGHT_TIP = "No agent of yours runs here, or your login's write of this home has not renewed yet."
 
 /** "Sign" and "Discard" for what is picked and not yet signed. */
 export function SignPair({ a }: { a: Pair }) {
   return (
     <>
       <button type="button" disabled={a.busy} onClick={a.discard}>Discard</button>
-      <button type="button" className="homes-primary" disabled={a.busy} onClick={a.sign}>{a.unsigned ? SAVE : "Sign"}</button>
+      <button type="button" className="homes-primary" disabled={a.busy || a.noRight === true}
+        title={a.noRight === true ? NO_RIGHT_TIP : undefined}
+        onClick={a.sign}>{a.unsigned ? SAVE : "Sign"}</button>
     </>
   )
 }

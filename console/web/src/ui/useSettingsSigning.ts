@@ -79,4 +79,6 @@ export function useSettingsSigning(a: Approvals, f: Foreign, quiet?: (wanted: Fl
   }
 }
 
-export type SettingsSigning = ReturnType<typeof useSettingsSigning>
+/** What useHomeSettings adds: whether the box's records may be written at all (#1812) — no home of the
+ * person's own agents may be written, so its "Sign" and "Renew" stay off; set only then. */
+export type SettingsSigning = ReturnType<typeof useSettingsSigning> & { noRight?: boolean }
