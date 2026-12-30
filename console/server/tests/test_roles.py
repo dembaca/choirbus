@@ -255,6 +255,20 @@ def test_an_unreadable_record_counts_as_absent_the_holders_too() -> None:
     assert f._roles.record("dev", B, NOW, "dion", {A: "erin", B: "dion"}, NOW) is None
 
 
+def test_the_role_history_is_per_agent_and_goes_with_the_agent_or_its_age() -> None:
+    f, feed = fleet()
+    feed(*record(reviewers=(ACTIVE,), outcomes=(roles.Outcome(A, "reviewer", 1, "done"),)))
+    assert f._roles.history(A) == ({"reviewer": NOW}, {("reviewer", 1)})
+    f._roles.prune(NOW + roles_view.KEPT_SEC - 1)
+    assert f._roles.history(A) != ({}, set())
+    f._roles.prune(NOW + roles_view.KEPT_SEC)
+    assert f._roles.history(A) == ({}, set())
+    assert not f._roles._held and not f._roles._answered
+    f._roles.held(A, "crown", NOW)
+    f._roles.forget(A)
+    assert f._roles.history(A) == ({}, set())
+
+
 async def test_another_persons_agent_in_the_own_home_is_no_wish_of_mine(console: Any, monkeypatch: Any) -> None:
     f, feed = fleet()
     feed(*att(A, owner="erin"))

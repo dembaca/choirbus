@@ -135,7 +135,8 @@ class Limits:
     """The process's two limits, shared by all sessions: ``home`` for the renewals an
     attestation asks for, ``answer`` for the safety net's. Both together stay at half the
     login service's refill and a third of its burst, the rest for logins and scheduled
-    renewals."""
+    renewals. ``wish``, for a refused role wish (RT-6.70), is apart: WISH_BURST (3) at once, then one
+    every WISH_GAP_SEC (8 s)."""
 
     def __init__(self, home: Limit | None = None, answer: Limit | None = None,
                  wish: Limit | None = None) -> None:

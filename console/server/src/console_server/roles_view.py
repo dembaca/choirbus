@@ -12,7 +12,7 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypeVar
 
 from choirbus import roles
 
@@ -23,6 +23,7 @@ _VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
 KEPT_SEC = 24 * 3600
 
 Mark = dict[str, Any]
+K = TypeVar("K")
 
 
 def old_host(version: str) -> bool:
@@ -45,22 +46,29 @@ class RoleBook:
     # agent -> what its presence states of "Designated Reviewers" (RT-6.70 step 8); none stated: no entry
     _designated: dict[str, bool] = field(default_factory=dict)
 
-    # (agent, role, wish iat) a record stated as carried out, kept after the record drops it
-    _answered: set[tuple[str, str, int]] = field(default_factory=set)
-    # (agent, role) -> the last server time the console saw the role held
-    _held: dict[tuple[str, str], float] = field(default_factory=dict)
+    # agent -> (role, wish iat) a record stated as carried out, kept after the record drops it -> when seen
+    _answered: dict[str, dict[tuple[str, int], float]] = field(default_factory=dict)
+    # agent -> role -> the last server time the console saw it held
+    _held: dict[str, dict[str, float]] = field(default_factory=dict)
 
     def held(self, agent: str, role: str, at: float) -> None:
-        self._held[(agent, role)] = max(at, self._held.get((agent, role), 0.0))
+        roles_held = self._held.setdefault(agent, {})
+        roles_held[role] = max(at, roles_held.get(role, 0.0))
 
     def history(self, agent: str) -> tuple[dict[str, float], set[tuple[str, int]]]:
         """When `agent` was last seen with each role, and its wishes carried out (role, iat)."""
-        return ({r: at for (a, r), at in self._held.items() if a == agent},
-                {(r, iat) for a, r, iat in self._answered if a == agent})
+        return dict(self._held.get(agent, {})), set(self._answered.get(agent, {}))
+
+    def prune(self, now: float) -> None:
+        """Drop what is older than any wish it could still speak of."""
+        _drop_old(self._held, now)
+        _drop_old(self._answered, now)
 
     def forget(self, agent: str) -> None:
         self._designated.pop(agent, None)
         self._reviews.pop(agent, None)
+        self._held.pop(agent, None)
+        self._answered.pop(agent, None)
 
     def designated(self, agent: str) -> bool | None:
         return self._designated.get(agent)
@@ -94,7 +102,9 @@ class RoleBook:
         if record is not None:
             for entry in record.reviewers:
                 self.held(entry.agent, "reviewer", at[0])
-            self._answered.update((o.agent, o.role, o.iat) for o in record.wishes if o.outcome != "declined")
+            for out in record.wishes:
+                if out.outcome != "declined":
+                    self._answered.setdefault(out.agent, {})[(out.role, out.iat)] = at[0]
         return True
 
     def on_presence(self, agent: str, data: bytes, written: float) -> None:
@@ -134,6 +144,14 @@ class RoleBook:
                 for w, (at, data) in self._records.get(home, {}).items() if now - at[0] < KEPT_SEC]
         picked = roles.pick_record(rows, holder or None, int(since) if holder else None, owner, int(now))
         return None if picked is None else picked.record
+
+
+def _drop_old(by_agent: dict[str, dict[K, float]], now: float) -> None:
+    for agent, seen in list(by_agent.items()):
+        for key in [k for k, at in seen.items() if now - at >= KEPT_SEC]:
+            del seen[key]
+        if not seen:
+            del by_agent[agent]
 
 
 def _decoded(row: tuple[tuple[float, int], bytes], now: float) -> roles.RoleRecord | None:

@@ -22,13 +22,24 @@ function Glyph({ role, mark, size = 13 }: { role: RoleName; mark: RoleMark | nul
 }
 
 /** A wish this page sent, shown until its card says something new: `was` is the card's mark at the click. */
-interface Sent { was: string; mark: RoleMark }
+interface Sent { was: string; mark: RoleMark; at: number }
 const sentWishes = new Map<string, Sent>()
+const SENT_MS = 60_000 // a card follows within seconds; one not drawn meanwhile must not bring the wish back
 
-/** The mark a symbol shows at `now`: the page's own sent wish while the card is as it was, and no "wanted"
- * past its time. */
-export function markNow(mark: RoleMark | null, sent: Sent | undefined, now: number): RoleMark | null {
-  const shown = sent && sent.was === JSON.stringify(mark) && (sent.mark.until ?? 0) > now ? sent.mark : mark
+export function remember(key: string, card: RoleMark | null, mark: RoleMark, now: number): void {
+  sentWishes.set(key, { was: JSON.stringify(card), mark, at: now })
+}
+
+/** The mark this page sent, while the card's own is as it was at the click; once it differs, it is forgotten. */
+export function sentFor(key: string, card: RoleMark | null, now: number): RoleMark | undefined {
+  const sent = sentWishes.get(key)
+  if (sent && (sent.was !== JSON.stringify(card) || now - sent.at >= SENT_MS)) sentWishes.delete(key)
+  return sentWishes.get(key)?.mark
+}
+
+/** The mark a symbol shows at `now`: a wish just sent, and no "wanted" past its time. */
+export function markNow(mark: RoleMark | null, sent: RoleMark | undefined, now: number): RoleMark | null {
+  const shown = sent && (sent.until ?? 0) > now ? sent : mark
   if (shown?.state === "off" && !shown.why) return null
   if (shown?.state !== "wanted" || shown.until === undefined || shown.until > now) return shown
   return { state: "off", why: "expired" }
@@ -45,7 +56,8 @@ function useLapse(until: number | undefined): void {
 }
 
 function RowRole({ card, role }: { card: AgentCard; role: RoleName }) {
-  const mark = markNow(card.roles?.[role] ?? null, sentWishes.get(`${card.name}:${role}`), Date.now())
+  const stated = card.roles?.[role] ?? null
+  const mark = markNow(stated, sentFor(`${card.name}:${role}`, stated, Date.now()), Date.now())
   useLapse(mark?.until)
   return mark ? (
     <span role="img" aria-label={roleTitle(role, mark)} title={roleTitle(role, mark)}>
@@ -91,9 +103,9 @@ export function underSwitch(role: RoleName, card: AgentCard, acts: boolean): Age
 }
 
 /** What a click on the symbol makes of it until the card says: an end of a wish not yet held is just off. */
-function sentMark(want: "on" | "end", stated: RoleMark | null, until: number): RoleMark {
+export function sentMark(want: "on" | "end", stated: RoleMark | null, until: number): RoleMark {
   if (want === "on") return { state: "wanted", until }
-  return { state: stated?.state === "active" ? "ending" : "off", until }
+  return { state: stated?.state === "active" || stated?.state === "ending" ? "ending" : "off", until }
 }
 
 function RoleButton({ api, card, role, acts, onSaid }: {
@@ -102,7 +114,8 @@ function RoleButton({ api, card, role, acts, onSaid }: {
   const [busy, setBusy] = useState(false)
   const key = `${card.name}:${role}`
   const stated = card.roles?.[role] ?? null
-  const mark = markNow(stated, sentWishes.get(key), Date.now())
+  const drawn = underSwitch(role, card, acts).roles?.[role] ?? null // a row draws the card's own, not this
+  const mark = markNow(drawn, sentFor(key, stated, Date.now()), Date.now())
   useLapse(mark?.until)
   const click = async (): Promise<void> => {
     setBusy(true)
@@ -110,7 +123,7 @@ function RoleButton({ api, card, role, acts, onSaid }: {
     try {
       const want = wantOn(mark) ? "on" : "end"
       const until = await api.wish({ home: card.home.replace(/^~/, ""), agent: card.name, role, want })
-      sentWishes.set(key, { was: JSON.stringify(stated), mark: sentMark(want, stated, until) })
+      remember(key, stated, sentMark(want, drawn, until), Date.now())
     } catch (e: unknown) {
       onSaid(wishFailure(e instanceof AnswerRefused ? e.state : ""))
     }
@@ -150,7 +163,7 @@ function RoleButtons({ api, card, cards, anchor }: {
   return (
     <>
       {rolesShown(card, cards, anchor, nowSec()).map((role) => (
-        <RoleButton key={`${card.name}:${role}`} api={api} card={underSwitch(role, card, acts[role])} role={role} acts={acts[role]}
+        <RoleButton key={`${card.name}:${role}`} api={api} card={card} role={role} acts={acts[role]}
           onSaid={(text) => { setSaid({ agent: card.name, text }) }} />
       ))}
       {said.agent === card.name && said.text && <span className="role-said" role="status">{said.text}</span>}

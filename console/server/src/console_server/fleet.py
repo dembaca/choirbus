@@ -486,6 +486,7 @@ class Fleet:
                 self._cards.pop(agent, None)
                 self._foreign_iat.pop(agent, None)
                 self._roles.forget(agent)
+        self._roles.prune(self.server_now)
         self._attests = {a: row for a, row in self._attests.items()
                          if row[1] >= edge}
         self._prune_claims(edge)

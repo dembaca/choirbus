@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 
 import type { AgentCard } from "../api/types"
-import { markNow, rolesShown, RowRoles, underSwitch } from "./RoleMarks"
+import { markNow, remember, rolesShown, RowRoles, sentFor, sentMark, underSwitch } from "./RoleMarks"
 import { roleTitle, wantOn } from "./roles"
 
 const card = (roles: AgentCard["roles"], over: Partial<AgentCard> = {}): AgentCard =>
@@ -30,14 +30,29 @@ describe("the role symbols (RT-6.70 step 11, #1643)", () => {
       .map((m) => wantOn(m as Parameters<typeof wantOn>[0]))).toEqual([true, true, true, false, false])
   })
 
-  it("shows the wish just sent until the card says something new, and no \"wanted\" past its time", () => {
-    const sent = { was: "null", mark: { state: "wanted" as const, until: 2000 } }
-    expect(markNow(null, sent, 1000)).toEqual(sent.mark)
+  it("shows the wish just sent, and no \"wanted\" past its time", () => {
+    const sent = { state: "wanted" as const, until: 2000 }
+    expect(markNow(null, sent, 1000)).toEqual(sent)
     expect(wantOn(markNow(null, sent, 1000))).toBe(false) // a second click is no new wish
-    expect(markNow({ state: "active" }, sent, 1000)).toEqual({ state: "active" })
     expect(markNow(null, sent, 2000)).toBeNull()
     expect(markNow({ state: "wanted", until: 2000 }, undefined, 2000)).toEqual({ state: "off", why: "expired" })
     expect(markNow({ state: "wanted" }, undefined, 2000)).toEqual({ state: "wanted" })
+  })
+
+  it("forgets the sent wish once the card differs, also when the card later reads as before", () => {
+    const sent = { state: "wanted" as const, until: 9e9 }
+    remember("a:reviewer", null, sent, 0)
+    expect(sentFor("a:reviewer", null, 1)).toEqual(sent)
+    expect(sentFor("a:reviewer", { state: "active" }, 2)).toBeUndefined()
+    expect(sentFor("a:reviewer", null, 3)).toBeUndefined() // the role ended: a click wishes it again
+    remember("a:reviewer", null, sent, 0)
+    expect(sentFor("a:reviewer", null, 60_000)).toBeUndefined() // never drawn in between
+  })
+
+  it("shows a second click on a held or ending role as ending", () => {
+    for (const state of ["active", "ending"] as const) expect(sentMark("end", { state }, 5).state).toBe("ending")
+    expect(sentMark("end", { state: "wanted" }, 5).state).toBe("off")
+    expect(sentMark("on", { state: "ending" }, 5).state).toBe("wanted")
   })
 
   it("shows a crown still worn without a coordinator as ending, and keeps its button", () => {
