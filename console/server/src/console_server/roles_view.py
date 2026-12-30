@@ -102,8 +102,9 @@ class RoleBook:
         except ValueError:
             obj = None
         body = obj if isinstance(obj, dict) else {}
-        if isinstance(body.get("reviewers"), bool):
-            self._designated[agent] = body["reviewers"]
+        stated = body.get("reviewers")               # absent or another value: unknown, never No
+        if stated in ("designated", "none"):
+            self._designated[agent] = stated == "designated"
         else:
             self._designated.pop(agent, None)
         value = body.get("review")

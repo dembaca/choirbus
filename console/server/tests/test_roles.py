@@ -161,17 +161,19 @@ def test_reviewers_is_what_a_counting_host_states_and_unknown_is_not_no() -> Non
         feed(subject, json.dumps({**json.loads(data), "reviewers": value}).encode())
 
     assert of(A) is None                                   # an older host states nothing
-    for stated, shown in ((True, True), (False, False), ("yes", None)):
+    for stated, shown in (("designated", True), ("none", False), (None, None), (True, None), ("yes", None),
+                          (["none"], None)):
         states(stated)
         assert of(A) is shown
     feed(*att(A, owner="erin"))
-    states(True, "erin")
+    states("designated", "erin")
     assert of(A) is None                                   # another owner's agent does not count
 
 
-def says_reviewers(feed: Feed, value: bool, **a: Any) -> None:
+def says_reviewers(feed: Feed, value: str | None, **a: Any) -> None:
     subject, data = presence(A, **a)
-    feed(subject, json.dumps({**json.loads(data), "reviewers": value}).encode())
+    extra = {} if value is None else {"reviewers": value}
+    feed(subject, json.dumps({**json.loads(data), **extra}).encode())
 
 
 def test_without_a_coordinator_a_former_holders_record_does_not_count() -> None:
@@ -206,9 +208,9 @@ def test_designated_reviewers_no_leaves_no_wanted_or_declined_symbol() -> None:
     for rows in ((wish(),), (wish(), record(outcomes=(declined,)))):
         f, feed = fleet(*rows)
         assert marks(f)["reviewer"] is not None
-        says_reviewers(feed, False)
+        says_reviewers(feed, "none")
         assert marks(f)["reviewer"] is None
-        says_reviewers(feed, True)
+        says_reviewers(feed, "designated")
         assert marks(f)["reviewer"] is not None
 
 
@@ -257,6 +259,12 @@ async def test_the_wishes_of_a_minute_are_bounded(console: Any, monkeypatch: Any
     wired(monkeypatch, console, Reader())
     got = [(await post(console, body()))[0] for _ in range(trustsend.PER_MINUTE + 1)]
     assert got == [200] * trustsend.PER_MINUTE + [429]
+
+
+def test_an_absent_reviewers_key_takes_no_symbol_away() -> None:
+    f, feed = fleet(wish())
+    says_reviewers(feed, None)
+    assert marks(f)["reviewer"] is not None
 
 
 # --- the route ------------------------------------------------------------------------------
