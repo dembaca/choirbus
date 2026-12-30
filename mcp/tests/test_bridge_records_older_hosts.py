@@ -39,7 +39,7 @@ TODAY = {"natsbus": natsbus, "requests": bus_requests, "attest": attest}
 # The readers a host runs on the records; each one's digest covers it and every
 # module-level name it reaches (older_hosts.reader_digest).
 READERS = {
-    "natsbus": ("decode_bot_record", "decode_bridge_signal_pieces", "decode_person", "decode_relay",
+    "natsbus": ("decode_bot_record", "decode_bridge_signal_pieces", "decode_person", "decode_refusal",
                 "decode_goal", "decode_presence_card", "decode_console_answer"),
     "requests": ("_decode_answer",),
     "attest": ("pinned", "verify_mode", "verify_mandate", "verify_debug", "verify_crown"),
@@ -53,9 +53,11 @@ PROVEN = {
     # gained `edit_at` and `mm_at`, filled from the bridge's headers outside `decode_person`; the body is unchanged
     # and the tags pass again. RT-6.65 step 4: `decode_console_answer` joined them, likewise (both sides, recomputed)
     # merged with chain/0134-ad-hoc (#807, #1867): both sides, recomputed
-    ("natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card"
-     "+decode_console_answer"):
-        "112d3d46ceedd5929624c46d1199821aa1adc0daa21577c55bc357c082a66883",
+    # #1746 (0.134.0, RT-6.47): the DM relay went; `decode_refusal` (the report of a refused post) takes
+    # `decode_relay`'s place among the readers, and the bridge writes no `dm_relay.json` any more
+    ("natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_refusal+decode_goal"
+     "+decode_presence_card+decode_console_answer"):
+        "3416bb3a00c82bff7fa53f874d89caf5cde5c035025ec7e7b4036fe7a8109470",
     # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
     # which this walk reaches; no reader of a bridge record changed: the tags pass again
     "requests.py _decode_answer":
@@ -392,7 +394,9 @@ PROVEN = {
         # #1867 (0.134.0): no ask mode on the host (askroute, config's `UNREAD`, the records' readers), as far
         # as this walk reaches them; no reader of a bridge record changed: the tags pass again
         # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed: the tags pass
-        "4ff28ba824ae8b58222b2f8fc4928341fb2b18f42f5777a577146efbfb296840",
+        # #1746 (0.134.0): config's `UNREAD` gained CB_MM_TYPING_SEC, the request kinds lost `dm` and natsbus its
+        # relayed DM (RT-6.47), as far as this walk reaches them; no reader of a bridge record changed: the tags pass again
+        "1db0bea4354ec28a82f61f1f9bd5c6f0cab8400661cd8e99a309995780f0f368",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -406,7 +410,9 @@ PROVEN = {
         # changed: the tags pass again
         # #1867 (0.134.0): config's `UNREAD` gained CB_ASK_ROUTE (no ask mode); `verify_mode` stays for the
         # older hosts' rows, no reader of a bridge record changed: the tags pass again
-        "5d73472e2fb5a1a9754689f1b0cd30b92e1db358422aba264810478ce4d91bf8",
+        # #1746 (0.134.0): config's `UNREAD` gained CB_MM_TYPING_SEC, which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again
+        "f5b04e1a5cb3a5ccdcf2540fd91880fede2f2c7011b5127a4203deabfaade4c1",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":
@@ -417,8 +423,6 @@ PROVEN = {
         "bbe4ca75d32e3e6e467e839738dcdc9584cf23c22acc4e82991253d282427924",
     "bridge_records/bridge_signal_prefix_pieces.json":
         "ed89d29e46945e2887eecb521a3b86cb94e7de8241ebaa574a7858be656a7b78",
-    "bridge_records/dm_relay.json":
-        "b5a0a05931705f281646c49e16def4a1cf33754e4130d756cb119c81cace32b7",
     "bridge_records/goal_record.json":
         "b13bcd08329ad449dbb7589c88bfaeec94a92012b26b7069ca8c66d844fed368",
     "bridge_records/mirror_refused.json":
@@ -668,19 +672,6 @@ def test_every_host_reads_a_presence_that_states_person_dm(host: str, monkeypatc
     check_proven(from_tag, _digests, PROVEN)
 
 
-# --- the relayed DM (RT-6.47 step 4) --------------------------------------------------
-
-@pytest.mark.parametrize("host", HOSTS)
-def test_every_host_reads_the_relayed_dm(host: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    mods, from_tag = _readers(host, monkeypatch)
-    ev = mods["natsbus"].decode_relay(_raw("dm_relay.json"), BOT, "dm", 7, float(NOW))
-    assert (ev.where, ev.bot, ev.name, ev.description, ev.post, ev.text, ev.files, ev.at, ev.cut, ev.stream_seq,
-            ev.owner, ev.owner_anchor) == (
-        "dm", BOT, "carol-helper", "Answers review questions", "pst0000000000000000000000c",
-        "Looks good to me.", 1, NOW * 1000, False, 7, "carol", "carol.x")
-    check_proven(from_tag, _digests, PROVEN)
-
-
 # --- the report of a refused post (RT-6.47 step 13, #1354) ----------------------------
 
 @pytest.mark.parametrize("host", HOSTS)
@@ -690,7 +681,10 @@ async def test_an_older_host_drops_the_refusal_report_and_moves_past_it(
     malformed and its DM cursor passes it, so no reconnect brings it again; one from 0.133.0 on reads it."""
     mods, from_tag = _readers(host, monkeypatch)
     nb = mods["natsbus"]
-    if host in ("today", "v0.133.0"):
+    if host == "today":
+        got = nb.decode_refusal(_raw("mirror_refused.json"))
+        assert (got.post_id, got.why) == ("n1:home:9", "too_large")
+    elif host == "v0.133.0":
         got = nb.decode_relay_or_refusal(_raw("mirror_refused.json"), BOT, "@dm", 7, float(NOW))
         assert (got.post_id, got.why) == ("n1:home:9", "too_large")
     elif from_tag:

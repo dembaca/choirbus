@@ -1023,7 +1023,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1867 (0.134.0): no ask mode: ask_human's and bus_info's docstrings, the peer holder's line, SKILL.md
 # (with a 👑 a question goes to it first, without one to the human), coordinator.md, choirbus-info.sh.
 # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed.
-_MODEL_TEXT_SHA256 = "4203eb3bd78776aaf8f7c835fd6080774caf1e9583f9abef4c2229ac1098e5f2"
+# #1746 (0.134.0): no typing indicator (wait_for_events' docstring, SKILL.md, RT-6.5 gone); no DM through
+# the bridge: post_message's `to` reaches Choirbus agents over NATS only, SKILL.md's DM line (RT-6.47).
+_MODEL_TEXT_SHA256 = "f5f179e6221e9dcfcdef1930d25b45d96417b740f8334f876127d5bf59a47ccf"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

@@ -2,7 +2,7 @@
 needs from the bridge but that is no channel message.
 
 An agent publishes on ``<req>.<kind>.<agent>``, ``<kind>`` one of ``history``, ``file``,
-``header``, ``permission``, ``goal`` (RT-6.46), ``dm`` (RT-6.47) and ``persondm`` (RT-6.67); the agent's name is the last token, as on every bus subject, and the
+``header``, ``permission``, ``goal`` (RT-6.46) and ``persondm`` (RT-6.67); the agent's name is the last token, as on every bus subject, and the
 credential lets it publish there only under its own name (``callout/perms.go``). The
 bridge answers on ``deliver.<agent>.req.<request id>``, which only the agent's own
 subscription right covers. No stream carries either subject, so nothing is kept: a
@@ -44,9 +44,9 @@ PROMPT_SEC = HISTORY_SEC
 # when it takes the request up, so it posts nothing the host has stopped waiting for (RT-6.13 step 7).
 LATE_MARGIN_SEC = 2.0
 LATE = "late"  # the bridge's code when the host's wait passed before it posted: it posted nothing
-KINDS = ("history", "file", "header", "permission", "goal", "dm", "persondm")  # permission: plan B piece 10,
-# RT-6.13; goal: a home's goal record (RT-6.46); dm: a DM through the bridge for a session with no
-# Mattermost path of its own (RT-6.47); persondm: the reply to a person's direct message (RT-6.67 step 11)
+KINDS = ("history", "file", "header", "permission", "goal", "persondm")  # permission: plan B piece 10,
+# RT-6.13; goal: a home's goal record (RT-6.46); persondm: the reply to a person's direct message (RT-6.67
+# step 11). No `dm` since 0.134.0 (#1746): agents get no DM through the bridge (RT-6.47)
 MAX_PARTS = 64  # an answer's parts: a file's chunks or a history read's pages
 MAX_TOTAL = 4 * 1024 * 1024  # the bytes an answer's parts may add up to
 FILE_BODY = 1 << 20  # the kind "file" alone: a part carries bytes, and the bridge's own

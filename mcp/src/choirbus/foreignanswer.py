@@ -74,7 +74,7 @@ def _discarded(ask: str, why: str) -> None:
 async def from_owner(client: ChatPort, user: str) -> bool:
     """The answerer is the attested owner, by its anchor: a person's id over NATS (`hu:<anchor>`, the bridge's
     subject for a person, a Mattermost reaction and the console's too). Never by a name: an id that is no person's
-    (an agent's NATS id, a relayed bot's stated name) is named by itself, so a name like the owner's proves
+    (an agent's NATS id) is named by itself, so a name like the owner's proves
     nothing."""
     mine, _name = owner(client)
     if not mine or not user.startswith(PERSON):

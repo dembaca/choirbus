@@ -520,8 +520,8 @@ def test_in_doubt_with_the_own_names_unreadable_a_root_naming_the_agent_is_held(
 
 
 def test_every_dm_a_session_reads_has_a_dm_id() -> None:
-    """Question b of #1521's review: the only chat port is NatsPort (ADR-032, no Mattermost bot); a DM, a relayed
-    one (RT-6.47) too, comes on the `@dm` lane, whose post id is `n1:@dm:<seq>`, the one `channel_type` D marks."""
+    """Question b of #1521's review: the only chat port is NatsPort (ADR-032, no Mattermost bot); a DM comes on
+    the `@dm` lane, whose post id is `n1:@dm:<seq>`, the one `channel_type` D marks."""
     from choirbus import ids, nats_port
 
     assert ids.dm_seq(nats_port.post_id(natsbus.DM_SINCE, 7)) == 7

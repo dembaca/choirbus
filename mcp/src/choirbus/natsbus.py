@@ -1109,69 +1109,13 @@ def decode_presence_dm_lane(data: bytes) -> bool:
 
 
 
-RELAY_TEXT_MAX = 16383  # Mattermost's post limit; the bridge cuts at 48 KiB and says `cut`
-RELAY_DESCRIPTION_MAX = 1024  # the bot description as the registrar bound it (ADR-003)
-
-
-def _relay_owner_anchor(obj: dict[str, Any]) -> tuple[str, str]:
-    """A relayed DM's `owner` and `owner_anchor`: the owner the bridge checked, a
-    username or '' beside its anchor, from the login service's account record (#472),
-    '' for none; anything else raises MessageError, and an anchor without an owner
-    does too (its checked owner is the only thing an anchor may name)."""
-    owner, anchor = obj.get("owner", ""), obj.get("owner_anchor", "")
-    if not isinstance(owner, str) or (owner and not USERNAME_RE.fullmatch(owner.lower())):
-        raise MessageError("owner is not a username")
-    if not isinstance(anchor, str) or (anchor and not OWNER_RE.fullmatch(anchor)):
-        raise MessageError("owner_anchor is not an anchor")
-    if anchor and not owner:
-        raise MessageError("owner_anchor without an owner")
-    return owner.lower(), anchor
-
-
-def decode_relay(data: bytes, bot: str, where: str, stream_seq: int, time: float) -> RelayEvent:
-    """The bridge's relayed DM (RT-6.47 step 4), strict: `v` 1, `mm` a Mattermost post id, `text`
-    a string within Mattermost's limit (the bridge cuts longer text and says `cut`), `files` a
-    count, `at` the post's create time in ms, `from` a username and `description` a bot
-    description within its bound, both optional (an older bridge states none, and the agent then
-    knows no name), and `owner` the owner the bridge checked, a username or '' (an older bridge
-    states none: the agent is foreign), beside it `owner_anchor` the checked owner's anchor
-    from the login service's account record (#472), '' when none binds (the agent is foreign
-    under piece 4). Anything else raises MessageError, whose text never holds
-    the content."""
-    obj = _obj(data)
-    if obj.get("v") != 1:
-        raise MessageError("not a relayed direct message of format v1")
-    mm, text = obj.get("mm"), obj.get("text", "")
-    files, at = obj.get("files", 0), obj.get("at", 0)
-    name, description = obj.get("from", ""), obj.get("description", "")
-    owner, anchor = _relay_owner_anchor(obj)
-    if not (isinstance(mm, str) and BOT_RE.fullmatch(mm)):
-        raise MessageError("mm is not a Mattermost post id")
-    if not isinstance(text, str) or len(text) > RELAY_TEXT_MAX or not _wellformed(text):
-        raise MessageError("text is not a well-formed post")
-    if not (isinstance(files, int) and not isinstance(files, bool) and 0 <= files <= MAX_FILES):
-        raise MessageError("files is not a count of files")
-    if not (isinstance(at, int) and not isinstance(at, bool) and at >= 0):
-        raise MessageError("at is not a time")
-    if not isinstance(name, str) or (name and not USERNAME_RE.fullmatch(name)):
-        raise MessageError("from is not a username")
-    if not isinstance(description, str) or len(description) > RELAY_DESCRIPTION_MAX:
-        raise MessageError("description is too long")
-    return RelayEvent(where, bot, name, description, mm, text, files, at,
-                      obj.get("cut") is True, stream_seq, time, owner, anchor)
-
-
-def decode_relay_or_refusal(data: bytes, bot: str, where: str, stream_seq: int,
-                            time: float) -> RelayEvent | refusals.Refusal:
-    """What the relay subject carries: a forwarded DM (`decode_relay`, `v` 1), or the bridge's
-    report of a refused post (`v` 2, RT-6.47 step 13). A DM's words are only ever its `text`, so
-    a DM that spells out a report stays a DM. Anything else raises as `decode_relay` does."""
-    try:
-        return decode_relay(data, bot, where, stream_seq, time)
-    except MessageError:
-        report = _report(data)
-        if report is None:
-            raise
+def decode_refusal(data: bytes) -> refusals.Refusal:
+    """What the relay subject carries since the DM relay went (0.134.0, #1746): the bridge's report of a
+    refused post (`v` 2, RT-6.47 step 13). Anything else raises MessageError, whose text never holds the
+    content: a forwarded DM of a bridge up to 0.133.0 (`v` 1) is dropped, as any malformed body is."""
+    report = _report(data)
+    if report is None:
+        raise MessageError("not a report of a refused post")
     try:
         return refusals.parse(report)
     except ValueError as exc:
@@ -3033,9 +2977,6 @@ class Event:
     stream_seq: int
     time: float  # the server's timestamp, seconds since the epoch
     message: Message
-    # RT-6.47: this DM was relayed by the bridge from a Mattermost bot, so `sender` is that
-    # bot's Mattermost user id, not a NATS name (only a relayed DM ever sets this).
-    relay: bool = False
 
 
 @dataclass(frozen=True)
@@ -3092,32 +3033,6 @@ class VerdictEvent:
     verdict: ConsoleVerdict
 
 
-@dataclass(frozen=True)
-class RelayEvent:
-    """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47), from
-    `<bus>.relay.dm.<name>.<Mattermost user id>`: the sender is that bot (a Mattermost user id,
-    never a NATS name), named for the agent to answer it. The body is the bridge's own
-    (RT-6.47: `{"v":1,"mm","root","text","files","at","from","description","owner","owner_anchor"}`)."""
-
-    where: str  # DM_SINCE: a relayed DM has no channel either
-    bot: str  # the sender's Mattermost user id (the subject's last token)
-    name: str  # `from`: its username, as the bridge states it
-    description: str  # its bot description as the registrar bound it, for the owner's rule
-    post: str  # `mm`: the Mattermost post id of the DM
-    text: str
-    files: int  # how many files the post has (a session without a bot reads none)
-    at: int  # `at`: the post's Mattermost create time, ms
-    cut: bool  # the bridge cut the text at 48 KiB
-    stream_seq: int
-    time: float  # the server's timestamp, seconds since the epoch
-    # the owner the bridge checked against the one Mattermost keeps (RT-6.47 step 6); '' for
-    # none, an older bridge's included: the agent is then foreign
-    owner: str = ""
-    # the checked owner's anchor, from the login service's account record that binds their
-    # Mattermost account (#472); '' when none binds, so the agent is foreign under piece 4
-    owner_anchor: str = ""
-
-
 class LoginLike(Protocol):
     async def access_token(self) -> str: ...
     def nkey(self) -> NKey: ...
@@ -3142,7 +3057,6 @@ class Notice:
 
 EventCallback = Callable[[Event], Awaitable[None] | None]
 PersonCallback = Callable[[PersonEvent], Awaitable[None] | None]
-RelayCallback = Callable[["RelayEvent"], Awaitable[None] | None]
 AnswerCallback = Callable[[AnswerEvent], Awaitable[None] | None]
 VerdictCallback = Callable[[VerdictEvent], None]  # nothing to await: a signature's check must not hold up the people
 NoticeCallback = Callable[[Notice], Awaitable[None] | None]
@@ -3342,9 +3256,6 @@ class NatsBus:
         # RT-6.67 step 9: whoever reads that lane makes a person's direct message the agent's event `dm`; the
         # presence says so (`person_dm`). The port sets it; a bus without one states nothing.
         self.person_dm = False
-        # A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):
-        # `where` is DM_SINCE and the sender is that bot, not a NATS name.
-        self.on_relay_dm: RelayCallback | None = None
         # RT-6.47 step 13: the bridge says it did not write a post of this agent to Mattermost.
         self.on_mirror_refused: Callable[[refusals.Refusal], None] | None = None
         # A person's answer from the console on the people consumer (RT-6.11 step 8).
@@ -6436,9 +6347,9 @@ class NatsBus:
             await self._on_person_dm_deliver(tokens, ack, data, times)
             return True
         if tokens[:4] == [self._s.bus, "relay", "dm", self.name]:
-            # RT-6.47: another agent's DM, relayed by the bridge from that agent's Mattermost
-            # bot on the DM consumer's third filter, `<bus>.relay.dm.<name>.<bot id>`.
-            await self._on_relay_dm_deliver(tokens, ack, data)
+            # RT-6.47 step 13: the bridge's report of a refused post, on the DM consumer's third
+            # filter, `<bus>.relay.dm.<name>.<bridge bot id>`.
+            await self._on_relay_deliver(tokens, ack, data)
             return True
         return False
 
@@ -6534,40 +6445,31 @@ class NatsBus:
             await self._on_person_deliver(channel, msg.subject, msg.reply, msg.data, getattr(msg, "headers", None))
         return handle
 
-    async def _on_relay_dm_deliver(self, tokens: list[str], ack: Any, data: bytes) -> None:
-        """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47),
-        from `<bus>.relay.dm.<name>.<bot id>`: the sender is that bot, the subject's last token,
-        never the body's. The body is the bridge's own (`decode_relay`, strict), with its `from`
-        and the bot `description` the registrar bound. It shares the DM consumer's sequence with
-        the agent DMs and
-        a person's DMs: a gap is the DMs' gap, a repeat after a restart from `since` is dropped,
-        and it is handed like a DM so the cursor (and the read mark) passes it."""
+    async def _on_relay_deliver(self, tokens: list[str], ack: Any, data: bytes) -> None:
+        """The bridge's report that a post of this agent was not written to Mattermost (RT-6.47 step 13),
+        from `<bus>.relay.dm.<name>.<bridge bot id>` (`decode_refusal`, strict). It shares the DM
+        consumer's sequence with the agent DMs and a person's DMs: a gap is the DMs' gap, a repeat after
+        a restart from `since` is dropped, and it is handed like a DM so the cursor passes it; so is a
+        body that does not decode, a forwarded DM of an older bridge included."""
         at = int(ack.time * 1000)
-        bot = tokens[-1]
-        if len(tokens) != 5 or not BOT_RE.fullmatch(bot):
-            log.warning("nats bus: dropped a relayed direct message with an unexpected subject")
+        if len(tokens) != 5 or not BOT_RE.fullmatch(tokens[-1]):
+            log.warning("nats bus: dropped a message on the relay subject with an unexpected subject")
             return
         self._stream_reset(DM_SINCE, ack.consumer_seq, ack.stream_seq, at)
         if ack.stream_seq <= self._last_seq.get(DM_SINCE, 0):
             return  # a repeat after a restart from `since`
         try:
-            event = decode_relay_or_refusal(data, bot, DM_SINCE, ack.stream_seq, ack.time)
+            report = decode_refusal(data)
         except MessageError as exc:
-            log.warning("nats bus: dropped a malformed relayed direct message (seq %d): %s",
+            log.warning("nats bus: dropped a malformed message on the relay subject (seq %d): %s",
                         ack.stream_seq, exc)
             self._handed(DM_SINCE, ack.stream_seq, at)
             return
-        callback: Callable[[Any], Any] | None = (
-            self.on_mirror_refused if isinstance(event, refusals.Refusal) else self.on_relay_dm)
-        if callback is not None:
+        if self.on_mirror_refused is not None:
             try:
-                res = callback(event)
-                if inspect.isawaitable(res):
-                    await res
-            except asyncio.CancelledError:
-                raise
+                self.on_mirror_refused(report)
             except Exception as exc:
-                log.warning("nats bus: relayed direct message callback failed: %s", type(exc).__name__)
+                log.warning("nats bus: the refusal report's callback failed: %s", type(exc).__name__)
                 return  # not handed: the cursor stays before it
         self._handed(DM_SINCE, ack.stream_seq, at)
 

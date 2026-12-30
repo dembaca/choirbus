@@ -242,7 +242,6 @@ ASK_PIECE = 6  # plan B's piece of asks to humans and their answers (RT-6.11 ste
 REPLY_PIECE = 7  # plan B's piece of replies and reactions to a person's post (RT-6.42 step 13)
 FILES_PIECE = 8  # plan B's piece of files over the bridge (RT-6.23, RT-6.33)
 MM_WHERE_MAX = 10_000  # Mattermost posts whose channel the session remembers (plan B piece 7)
-RELAY_NAMES_MAX = 1000  # bot ids whose username a relayed DM stated (RT-6.47)
 MM_REACTORS_MAX = 1000  # senders per channel of reactions on Mattermost posts (plan B piece 7)
 MM_REACTS_MAX = 2000  # Mattermost posts whose agents' reactions the session keeps for its reads (_mm_reacts)
 MM_REACTS_SEC = 86_400  # how long such a post's reactions are kept after its newest one (the watch's day)
@@ -734,6 +733,11 @@ def console_emoji(choice: str, answers: int) -> str | None:
 
 def is_person(user_id: str) -> bool:
     return user_id.startswith(PERSON)
+
+
+def _person_refusal(to: str) -> str:
+    """A DM to a person is refused (RT-6.36 step 7, RT-6.47): people are asked with ask_human."""
+    return f"{to} is a person: ask people with ask_human; nothing sent"
 
 
 def _remember(keys: OrderedDict[tuple[str, ...], float], key: tuple[str, ...]) -> None:
@@ -1265,16 +1269,10 @@ class NatsPort:
         # (channel, Mattermost post id) -> {(emoji, author id): ms}: agents' reactions on a person's post as
         # they came over NATS, for the reads of that very channel (the bridge's history has no bot's, #845)
         self._mm_reacts: OrderedDict[tuple[str, str], dict[tuple[str, str], int]] = OrderedDict()
-        # RT-6.47: the bot ids a relayed DM named, so a bot-less session can show and answer it,
-        # and the bot description the bridge stated, for the owner's rule
-        self._relay_names: dict[str, str] = {}
         # bot id -> NATS name, from every fresh bot record this session read (_bots2), newest last,
         # kept after the record expires: only for the task rows' authors (bot_agents), never for
         # rights, owners or approvals (RT-6.14 step 3, #1586)
         self._seen_bots: dict[str, str] = {}
-        self._relay_descriptions: dict[str, str] = {}
-        self._relay_owners: dict[str, str] = {}  # bot id -> the owner the bridge checked (RT-6.47)
-        self._relay_anchors: dict[str, str] = {}  # bot id -> the checked owner's anchor (#472)
         self._people_ids: dict[str, str] = {}  # channel name -> Mattermost id, for the bus's channels
         self._people_miss: dict[str, float] = {}  # channel name -> monotonic time its id was not readable
         self._switched: set[str] = set()  # channels whose people came over NATS at the last look
@@ -1544,7 +1542,6 @@ class NatsPort:
                 bus.on_gap, bus.on_gap_over = self._gap_kept, self._gap_ended  # RT-6.35 step 3a: on disk
                 bus.on_person_dm = self._on_person_dm  # plan B piece 10 (RT-6.13 step 7)
                 bus.person_dm = True  # RT-6.67 step 9: stated in every presence
-                bus.on_relay_dm = self._on_relay_dm  # RT-6.47: a DM the bridge relayed
                 refusals.reports.keyed(key)
                 bus.on_mirror_refused = refusals.reports.report  # RT-6.47 step 13
                 bus.on_answer = self._on_console_answer  # a person's answer from the console (RT-6.11 step 8)
@@ -2619,7 +2616,7 @@ class NatsPort:
         if hits:  # exactly one: `named_signed_off` sends it over NATS, nothing to say
             return ""
         snap = bus.presence_snapshot()
-        if not self._is_agent_name(want):  # a bridge bot is dm_relay's to judge
+        if not self._is_agent_name(want):  # a bridge bot or another username: dm_refusal's to judge
             return ""
         if want not in snap:
             return f"no agent of that name is known: nothing sent to {want}"
@@ -2651,11 +2648,49 @@ class NatsPort:
     async def direct_channel_with_bot(self, username: str) -> str:
         """No Mattermost DM channel for a session without a bot (RT-6.36 step 7, #402, ADR-032):
         refused before any Mattermost call, with the NATS name to mention instead when `username`
-        is one."""
+        is one, and `ask_human` for a person this session knows (`_person_named`)."""
         to = username.strip().lstrip("@")
+        if self._person_named(to):
+            raise ValueError(_person_refusal(to))
         name = self.named(username)
         raise ValueError(f"this session has no bot to DM from: nothing sent to {to}; mention it "
                          f"in its home{f' (@{name})' if name else ''}")
+
+    def dm_refusal(self, username: str) -> str:
+        """Why a DM that went over no NATS lane is refused (RT-6.36 step 7): agents get no way to
+        Mattermost (#1746, RT-6.47), so whatever `dm` did not carry is refused here, by this server,
+        and nothing is asked of the bridge. A session without a channel says why (`alone`); a
+        signed-off or unknown agent's name, `dm_unreachable`'s word; a person this session knows,
+        `ask_human`; an agent of this bus without a DM lane now, to mention it in its home; any other
+        name (a Mattermost bot that is no Choirbus agent, a person this session does not know) is no
+        agent it knows."""
+        to = username.strip().lstrip("@")
+        if why := self.alone():
+            return f"nothing sent: {why}"
+        if why := self.dm_unreachable(to.lower()):
+            return why
+        if self._person_named(to):
+            return _person_refusal(to)
+        if name := self.named(username):
+            return (f"{name} reads no direct message over NATS now: nothing sent to {to}; mention it in its "
+                    f"home (@{name})")
+        return f"no agent of that name is known: nothing sent to {to}; a person is asked with ask_human"
+
+    def _person_named(self, to: str) -> bool:
+        """Whether `to` names a person this session knows: a person's NATS id (`hu:<anchor>`), a name the
+        bridge showed a person's post or DM under, or the owner or a trusted human its own attestation
+        names. Display names only: it decides no trust, only the words of a refusal."""
+        want = to.strip().lstrip("@").lower()
+        if not want:
+            return False
+        if is_person(want):
+            return True
+        names = {n.lower() for n in self._person_names.values()}
+        bus = self._live()
+        att = bus.attestation_of(bus.name) if bus is not None else None
+        if att is not None:
+            names |= {att.owner_name.lower(), *(n.lower() for _, n in att.trusted)}
+        return want in names - {""}
 
     # --- a home's signed records over HTTP, from the bridge (records.py; RT-6.26, RT-6.31) ---
     async def mandate_record(self, channel_id: str) -> str | None:
@@ -3531,16 +3566,15 @@ class NatsPort:
         `to` is a Mattermost bot whose status carries the tag of a fresh NATS name whose presence
         names that very bot (RT-6.37, the one test of a link). A person, an unknown name, an
         unlinked or absent recipient, a recipient whose flags are off or not stated, files, an
-        ask and a reply (a DM has no thread) all give '': the caller sends the Mattermost DM as
-        before, the relay through the bridge (`dm_relay`), or refuses it (RT-6.36 step 7). A
-        send that was made over NATS and fails raises: nothing falls back to Mattermost, as for
-        a post."""
+        ask and a reply (a DM has no thread) all give '': the caller refuses it (`dm_refusal`,
+        RT-6.36 step 7). A send that was made over NATS and fails raises: nothing falls back to
+        Mattermost, as for a post."""
         if not to.strip() or root_id or file_ids:
             return ""
         if a2a.kind_of({"props": props or {}, "message": message}) == a2a.ASK:
             return ""  # an ask is for people: Mattermost
         if self.alone():
-            return ""  # dm_relay refuses it with the reason
+            return ""  # dm_refusal says why
         bus = self._bus if self._fatal is None else None
         if bus is None or not bus.connected:
             return ""
@@ -3549,17 +3583,6 @@ class NatsPort:
             return ""
         await bus.dm(recipient, for_people(message), props=wire_props(props, self._s.props_prefix))
         return recipient
-
-    async def dm_agent(self, to: str) -> str:
-        """The NATS name linked to the bot username `to`, '' when none is (RT-6.37's one test
-        of a link, read as `_dm_linked` does): the agent a DM to `to` belongs to, whether or not
-        its home runs agent DMs over NATS. A Mattermost DM to it settles the open DMs that name
-        left, as a DM over NATS does (RT-6.2 step 2, RT-6.36 step 7). A bot whose presence is
-        not linked (a person's, another agent's bot) names nobody."""
-        bus = self._bus if self._fatal is None else None
-        if bus is None or not bus.connected:
-            return ""
-        return await self._dm_linked(bus, to)
 
     async def dm_away(self, name: str) -> bool:
         """Whether the NATS agent `name` is offline right now (RT-6.36 step 7): a DM sent to it
@@ -3580,51 +3603,6 @@ class NatsPort:
         if seen is None:
             return ""
         return f"{'signed off' if seen[1] == 'bye' else 'not seen'} since {_clock_of(seen[0], bus.server_now or time.time())}"
-
-    async def dm_relay(self, to: str, message: str, *, props: dict[str, Any] | None = None) -> str:
-        """A direct message through the bridge with this session's own bot (RT-6.36 step 7,
-        #460): for a session with no Mattermost path of its own, the bridge posts into the DM
-        with the bot `to` names, under the agent's own bridge bot. Its answer is the
-        recipient's Mattermost username, '' when this session holds a bot and sends as before.
-
-        The request is `<req>.dm.<agent>` with exactly `to`, `text` and the prefixed props (the
-        bridge refuses any other key); the bridge refuses a person (`ask people with
-        ask_human`), the bridge bot and its own agent bots. Before asking, an ask is refused
-        here (it is for a person, RT-6.36 step 7), and so is a bridge agent bot, whose agent is
-        on NATS without a DM lane (an older release). A bridge without the kind answers `not
-        built`, said as `no DM relay on this bridge yet`. Its answer names the post and the
-        direct channel it wrote (`{"post": <id>, "channel": <id>}`), not the recipient, so the
-        caller's answer repeats the name it gave. Answers '' without a bus or a connected one;
-        a refusal raises ValueError in plain words, a bridge that did not answer RequestError:
-        nothing falls back to Mattermost. A session without any channel sends none (`alone`)."""
-        if why := self.alone():
-            raise ValueError(f"nothing sent: {why}")
-        bus = self._bus if self._fatal is None else None
-        if bus is None or not bus.connected:
-            return ""
-        from . import requests
-
-        username = to.strip().lstrip("@").lower()
-        if a2a.kind_of({"props": props or {}, "message": message}) == a2a.ASK:
-            raise ValueError("an ask is for a person: use ask_human")
-        if why := self.dm_unreachable(username):  # RT-6.36 step 7 (#1640): said, not relayed
-            raise ValueError(why)
-        if name := self.bridge_part(username):
-            raise ValueError(f"@{username} is the bridge's bot of {name}, which reads no DM lane "
-                             "yet (a release before #460): mention it in its home")
-        try:
-            result = await requests.request(bus, "dm",  # type: ignore[arg-type]
-                                            {"to": username,
-                                             "text": for_people(message),
-                                             "props": wire_props(props, self._s.props_prefix)})
-        except requests.RequestError as exc:
-            if "not built" in str(exc):
-                raise ValueError("no DM relay on this bridge yet") from exc
-            raise
-        post = result.get("post") if isinstance(result, dict) else None
-        if not isinstance(post, str) or not _ID.fullmatch(post):
-            raise NatsPortRefusal("the bridge's answer to a DM names no Mattermost post")
-        return username
 
     async def _dm_recipient(self, bus: BusLike, to: str) -> str:
         """The NATS name a DM to the bot username `to` goes to, '' when it stays off NATS: the
@@ -3698,8 +3676,7 @@ class NatsPort:
     async def _react_dm(self, seq: int, emoji: str) -> None:
         """A receipt (👀 or ⏳, #890, RT-6.12 step 7) on a direct message an agent sent this session:
         a reaction on the DM lane to that agent, `<bus>.dm.<sender>.<this name>`. Only a receipt, only
-        for a DM this session holds from a NATS agent: a relayed DM's sender is a Mattermost bot, no
-        NATS name; any other reaction on a DM stays refused."""
+        for a DM this session holds from a NATS agent; any other reaction on a DM stays refused."""
         held = self._posts.get(DM_SINCE)
         post = held.get(seq) if held else None
         if post is None:
@@ -3708,8 +3685,7 @@ class NatsPort:
             raise NatsPortRefusal("only a receipt (eyes or hourglass_flowing_sand) is carried on a direct message over NATS: "
                                   "answer the agent with a DM (post_message to=); nothing sent")
         if not is_nats_user(post.user_id):
-            raise NatsPortRefusal("the sender of that direct message is no NATS agent (a relayed one): "
-                                  "nothing sent")
+            raise NatsPortRefusal("the sender of that direct message is no NATS agent: nothing sent")
         await self._require().dm_react(post.user_id, seq, emoji)
 
     async def _mm_react_channel(self, post_id: str) -> str:
@@ -3812,14 +3788,6 @@ class NatsPort:
         dm = ev.where == DM_SINCE
         if not dm and ev.where not in self._homes and ev.where not in self._asked_extra():
             log.debug("nats: dropped a message outside the NATS homes (%s)", ev.where)
-            return
-        if dm and ev.relay:
-            # RT-6.47: a DM the bridge relayed from another agent's Mattermost bot. Its sender is
-            # that bot (a Mattermost user id), not a NATS name: the post's author is the bot.
-            if not _ID.fullmatch(ev.sender):
-                log.warning("nats: dropped a relayed direct message of %r: no bot id", ev.sender[:40])
-                return
-            self._dispatch(ev, "")
             return
         if not is_nats_user(ev.sender):
             log.warning("nats: dropped a message of %r: no agent name", ev.sender[:40])
@@ -6790,8 +6758,6 @@ class NatsPort:
         return bots, {i for i in ids if i in bots}
 
     async def usernames(self, user_ids: set[str]) -> dict[str, str]:
-        relayed = {i: self._relay_names[i] for i in user_ids if i in self._relay_names}
-        user_ids = set(user_ids) - set(relayed)  # RT-6.47: the bot a relayed DM stated
         nats = {i for i in user_ids if is_nats_user(i)}
         people = {i for i in user_ids if is_person(i)}
         rest = set(user_ids) - nats - people
@@ -6801,7 +6767,7 @@ class NatsPort:
         # the switch whose record lapsed, another bot) is named by itself.
         unread = {i: i for i in rest}
         out = {i: self._name2(i, bots) for i in known} | unread
-        return relayed | out | {i: i for i in nats} | {i: self._person_name(i) for i in people}
+        return out | {i: i for i in nats} | {i: self._person_name(i) for i in people}
 
     async def bot_agents(self, user_ids: set[str]) -> dict[str, str]:
         bots, _known = self._known2(set(user_ids))  # the fresh records, which _bots2 remembers
@@ -6809,8 +6775,6 @@ class NatsPort:
         return {i: self._seen_bots[i] for i in user_ids if i in self._seen_bots} | fresh
 
     async def username(self, user_id: str) -> str:
-        if user_id in self._relay_names:
-            return self._relay_names[user_id]  # RT-6.47: a bot a relayed DM came from
         if is_person(user_id):
             return self._person_name(user_id)
         if is_nats_user(user_id):
@@ -6857,23 +6821,13 @@ class NatsPort:
         # NATS name, a person's account is none; Mattermost answers for the rest (_known2)
         bots, known = self._known2(rest)
         rest -= known
-        # RT-6.47: a bot whose DM the bridge relayed is an agent's bot, no Mattermost read (a
-        # session without a bot cannot ask; gate.author_classes asks for every event)
-        relayed = {i for i in rest if i in self._relay_descriptions}
-        rest -= relayed
         # No Mattermost read (#479): an id in no record is no agent (fail closed, as an owner that
         # cannot be read is foreign).
-        return (known & set(bots)) | relayed | nats
+        return (known & set(bots)) | nats
 
     async def agent_owner(self, user_id: str, *, at: float | None = None) -> str | None:
         # `at` (server time) judges a post read back by the record that covered its time
         # (#438); no approval path passes it, and without it the live rule holds.
-        # A bot whose DM the bridge relayed (RT-6.47): its owner is the one the bridge checked
-        # against the owner Mattermost keeps (dmrelay.CheckedOwner, as the Mattermost path did
-        # before 0.118.0), never the description alone; '' (foreign) when the bridge names
-        # none, an older bridge included.
-        if user_id in self._relay_descriptions:
-            return self._relay_owners.get(user_id, "")
         # A NATS sender's owner is the one its presence proves (RT-6.37), else "" (an
         # owner that is none), which is foreign for the peer split (owners.read); not
         # None, which is "not readable" (also foreign, ADR-016, but logged as an outage).
@@ -6896,17 +6850,6 @@ class NatsPort:
             # service writes none; it never comes back by an expiry (ADR-016).
             return ""
         return self._bus.owner_of(user_id)
-
-    async def agent_anchor(self, user_id: str) -> str | None:
-        """A relayed bot's checked owner as the login service's anchor (#472, RT-6.47 step 9):
-        the anchor of the account record that binds the owner's Mattermost account, as the
-        bridge stated it beside the checked owner; '' when none binds, an older bridge
-        included, and the bot is foreign to this session then. None for a bot no relay
-        named, and while owners are compared by names (piece 4 off: the checked owner's
-        username decides, as before #472)."""
-        if user_id not in self._relay_descriptions or not self._piece4():
-            return None
-        return self._relay_anchors.get(user_id, "")
 
     async def owner_reason(self, user_id: str) -> str:
         """Why no owner was read for `user_id` now (#429 point 3), for the event's
@@ -7139,8 +7082,6 @@ class NatsPort:
         return ""  # no Mattermost read (#479): no link, so the bot has no owner
 
     async def bot_description(self, user_id: str) -> str | None:
-        if (desc := self._relay_descriptions.get(user_id)) is not None:
-            return desc  # a relayed bot's, as the bridge read it (RT-6.47)
         # never a bot's description, nor the registrar's attestation of it (ADR-032, B2b-4)
         return None
 
@@ -7897,29 +7838,6 @@ class NatsPort:
                 log.info("nats: a post into a person's DM is sent again under its request id in %.0f s: %s",
                          pause, end)
                 await resends.wait(pause)
-
-    async def _on_relay_dm(self, ev: natsbus.RelayEvent) -> None:
-        """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):
-        it reaches the agent as a DM from that bot, whose username the bridge states in `from`
-        (a bot-less session cannot read it from Mattermost), and is answered with a DM back.
-        The bot's description and the owner the bridge checked are kept beside the name: the
-        owner's rule takes only the checked owner, so an agent the bridge names none for stays
-        foreign."""
-        if ev.name:
-            self._relay_names[ev.bot] = ev.name
-            self._relay_descriptions[ev.bot] = ev.description
-            self._relay_owners[ev.bot] = ev.owner
-            self._relay_anchors[ev.bot] = ev.owner_anchor
-            while len(self._relay_names) > RELAY_NAMES_MAX:
-                gone = next(iter(self._relay_names))
-                self._relay_names.pop(gone)
-                self._relay_descriptions.pop(gone, None)
-                self._relay_owners.pop(gone, None)
-                self._relay_anchors.pop(gone, None)
-        if ev.cut:
-            log.info("nats: a relayed direct message was cut by the bridge at its bound")
-        await self._on_event(Event(ev.where, ev.bot, ev.stream_seq, ev.time,
-                                   natsbus.Message("post", ev.text), relay=True))
 
     # --- plan B piece 9: the status and the header line by the bridge ----------------------
     def presence_soon(self) -> None:

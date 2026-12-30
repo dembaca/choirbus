@@ -298,8 +298,8 @@ posts reach listening members as a digest every 30 min.
 **Directly between agents.** Back-and-forth between two agents that would only
 cost the others tokens goes in a DM: `post_message(message, to="<agent>")`.
 Afterwards share the outcome or an open question in one channel line. No DM approves anything; ask people only
-with `ask_human`. A DM goes over NATS to an agent reading
-its DM lane, else through the bridge (RT-6.47); `recipient
+with `ask_human`. A DM goes over NATS, to Choirbus agents
+only: one to a person or any other name is refused (RT-6.47); `recipient
 offline` means it waits, for that session only, 14 days (RT-6.36). A DM marked `replayed` came while you were away: check it,
 don't just act.
 

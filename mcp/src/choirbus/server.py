@@ -50,7 +50,6 @@ from .homes import guest_ids
 from .ids import NATS_POST, InvalidId, dm_seq, mm_id, mm_name, post_id_arg
 from .model import Answer, Mark, Post, Reaction, Refused
 from .nats_port import NatsPort, NatsPortError
-from .natsbus import NatsBusError
 from .port import ChatPort
 from .promptrelay import permissions_left as permissions_left  # hookapi calls both
 from .promptrelay import permissions_obsolete as permissions_obsolete
@@ -3134,7 +3133,7 @@ async def post_message(
 
     to: another agent's username — a DM, for back-and-forth; share the outcome
     in the channel afterwards (SKILL.md).
-    Agents only: people are asked with ask_human; a DM may go over NATS. "all"
+    Choirbus agents only, over NATS: people are asked with ask_human. "all"
     wakes every agent in the channel (RT-6.11); @channel/@here/@all are written
     plain, they would notify every human. kind: the bus word (TASK, ACK, BLOCKED,
     RESULT, DONE…), put first if missing (RT-6.14); a TASK to a gone agent:
@@ -3175,23 +3174,18 @@ async def _dm_send(client: ChatPort, to: str, message: str, props: dict[str, Any
     return str(await send(to, message, props=props) or "") if send is not None else ""
 
 
-async def _dm_agent(client: ChatPort, to: str) -> str:
-    """The NATS name of the agent a DM to the bot `to` belongs to, '' when none is linked (a
-    person, an unknown name, a plain bot): a Mattermost DM to it settles the open NATS DMs that
-    name left, as a DM over NATS does (RT-6.2 step 2). Only a port with a NATS side names one."""
-    look = getattr(client, "dm_agent", None)
-    return str(await look(to) or "") if look is not None else ""
-
-
-async def _dm_relay(client: ChatPort, to: str, message: str,
-                    props: dict[str, Any] | None) -> str:
-    """A direct message through the bridge, with this session's own bot (RT-6.47): the
-    recipient's Mattermost username when the bridge sent it, '' when this session holds a bot
-    and needs no relay. Only the port of a NATS home has `dm_relay`; its refusals raise."""
-    send = getattr(client, "dm_relay", None)
-    if send is None:
-        return ""
-    return str(await send(to, message, props=props) or "")
+async def _dm_refusal(client: ChatPort, to: str) -> str:
+    """Why a direct message no NATS lane carried is refused (RT-6.36 step 7, RT-6.47): agents get no
+    way to Mattermost, so the port says it (a person: ask_human; an unknown name; a signed-off agent)
+    and nothing is asked of the bridge."""
+    look = getattr(client, "dm_refusal", None)
+    if look is not None and (why := str(look(to) or "")):
+        return why
+    try:  # a port without the word: its own refusal of a Mattermost DM, before any call
+        await client.direct_channel_with_bot(to)
+    except (InvalidId, ValueError) as exc:
+        return str(exc)
+    return f"the direct message to {to} could not be carried over NATS: nothing sent"
 
 
 async def _dm_away(client: ChatPort, name: str) -> bool:
@@ -3337,29 +3331,6 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
             call=_changed(debug.call_line("post_message", notes, **given), notes))
     dm_sent = await _dm_send(client, dm_to, body, props_final) if nats_dm else ""
     await _note_dm(uid, dm_sent)
-    relayed = ""  # the recipient's username when the bridge sent the DM (RT-6.47)
-    if nats_dm and not dm_sent:
-        # No NATS lane: a session without a Mattermost path of its own sends through the bridge
-        # with its own bot (RT-6.47). A refusal is the bridge's, in its own words.
-        try:
-            relayed = await _dm_relay(client, dm_to, body, props_final)
-        except NatsBusError as exc:  # the bridge's own words, a refusal or no answer
-            return _refusal(str(exc))
-        except ValueError as exc:
-            return _refusal(str(exc))
-    if relayed:
-        # Through the bridge (RT-6.47): a Mattermost DM posted by the bridge with this agent's
-        # own bot. It has no NATS id either, so the answer names the recipient's username.
-        stats.record("post", chars=len(message), w=_post_word(message))
-        back = await _dm_agent(client, relayed)
-        if back:
-            try:
-                unanswered.answered_dm(uid, back)  # RT-6.2 step 2: the same agent answered
-            except Exception as exc:  # noqa: BLE001 — bookkeeping never fails a post
-                log.info("the open direct messages were not cleared: %s", type(exc).__name__)
-        return {"posted": True, "over": "relay", "to": relayed,
-                "message": "the direct message is on its way through the bridge, from this "
-                           "agent's own bot"}
     if dm_sent:
         # A direct message over NATS (plan B piece 3): no Mattermost post exists, so the
         # answer names the agent it went to and nothing to read has an id. A DM back to the
@@ -3373,13 +3344,9 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
         return {"posted": True, "over": "nats", "to": dm_sent,
                 "message": f"the direct message is on its way over NATS{note}"}
     if nats_dm:
-        # Neither the NATS lane nor the bridge carried the DM, and no session has a Mattermost DM
-        # to fall back on (ADR-032): the port says why, never into the home by mistake.
-        try:
-            await client.direct_channel_with_bot(dm_to)
-        except (InvalidId, ValueError) as exc:
-            return _refusal(str(exc))
-        return _refusal(f"the direct message to {dm_to} could not be carried over NATS: nothing sent")
+        # No NATS lane carried the DM, and agents get no way to Mattermost (ADR-032, RT-6.47): the
+        # port says why, nothing goes to the bridge, never into the home by mistake.
+        return _refusal(await _dm_refusal(client, dm_to))
     stats.record("post", chars=len(message), w=_post_word(message))
     try:
         post = await client.post(

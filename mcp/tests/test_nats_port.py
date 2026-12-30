@@ -21,7 +21,7 @@ from fakes import BOT, WORK, FakeBus, FakeRegistrar
 from test_natsbus import FakeLogin, Rig, _login_service, _unit_bus, older_unreaction, until, server_has_subs  # the rig fixture comes from conftest.py
 from record_rig import _record
 
-from choirbus import a2a, compose, files, gate, login, natsbus, owners, server, tasks
+from choirbus import a2a, compose, files, gate, login, natsbus, server, tasks
 from choirbus import nats_port
 from choirbus.events import PostEvent, ReactionEvent
 from choirbus.ids import _ID, post_id_arg
@@ -1955,26 +1955,6 @@ async def test_the_presence_states_the_dm_lane_and_only_a_true_counts() -> None:
     assert read(b"not json") is False
 
 
-async def test_a_dm_relay_is_for_a_session_without_a_bot_only(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.47: no session has a bot of its own, so the bridge sends with the agent's own bot,
-    and the answer names the recipient's username."""
-    from choirbus import requests
-
-    sent: list[dict[str, Any]] = []
-
-    async def fake_request(bus: Any, kind: str, payload: Any = None, **kw: Any) -> Any:
-        sent.append({"kind": kind, **payload})
-        return {"post": "p" * 26, "channel": "d" * 26}
-
-    monkeypatch.setattr(requests, "request", fake_request)
-    port, _, _ = make()
-    assert await port.dm_relay("@Bob-Bot", "hello", props={"x_k": 1, "y_nope": 2}) == "bob-bot"
-    # the bridge's payload is exactly {"to", "text", "props"}: it refuses any other key (#461)
-    assert sent == [{"kind": "dm", "to": "bob-bot", "text": "hello", "props": {"x_k": 1}}]
-    assert "dm" in requests.KINDS
-
-
 async def test_a_dm_to_a_person_an_unknown_name_an_ask_or_a_thread_stays_on_mattermost(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """Only a bot's DM can go over NATS; an ask is for people, files are, and a DM has no thread."""
@@ -1989,128 +1969,10 @@ async def test_a_dm_to_a_person_an_unknown_name_an_ask_or_a_thread_stays_on_matt
     assert not [sent for sent in fake.sent if sent[0] == "dm"]
 
 
-async def test_a_relayed_dm_comes_from_the_bot_the_bridge_names(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.47: a DM the bridge relayed from another agent's Mattermost bot reaches the agent as
-    a DM from that bot, and the bridge's `from` is the name the agent shows and answers (a
-    session without a bot cannot read it from Mattermost)."""
-    port, _, _ = make()
-    events = NatsEvents(port)
-    await events.open()
-    bot = BOT_B
-    await port._on_relay_dm(natsbus.RelayEvent(
-        natsbus.DM_SINCE, bot, "bob-bot", "bus bridge copies of bob", "p" * 26, "hello", 0,
-        1_800_000_000_000, False, 21, 1_800_000_000.0))
-    got = events._queue.get_nowait()  # type: ignore[union-attr]
-    assert isinstance(got, PostEvent)
-    assert (got.channel_type, got.post.channel_id, got.post.user_id) == ("D", "", bot)
-    assert got.post.message == "hello" and got.post.id == "n1:@dm:21"
-    assert await port.usernames({bot}) == {bot: "bob-bot"}
-    assert await port.username(bot) == "bob-bot"
-
-
 def _without_a_bot(port: NatsPort, inner: FakeBus) -> None:
     """The session holds no Mattermost bot (ADR-032): none registered, no token, decided so."""
     inner.registrar.session = None
     inner.token = None
-
-
-async def test_a_relayed_bots_owner_is_only_the_one_the_bridge_checked(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.47, #465 cross-review: a relayed DM's bot is judged by the owner the bridge checked
-    against the one Mattermost keeps (`owner`), never by its description alone: a description
-    naming a peer's owner with no checked owner stays foreign (''), an edited description
-    makes nobody a peer. The bot counts as an agent with no Mattermost read (gate)."""
-    port, inner, _ = make()
-    _without_a_bot(port, inner)
-    events = NatsEvents(port)
-    await events.open()
-    desc = "Agent of the shop team · for @dion · trusts @dion, @carol"
-    await port._on_relay_dm(natsbus.RelayEvent(
-        natsbus.DM_SINCE, BOT_B, "bob-bot", desc, "p" * 26, "hello", 0, 1_800_000_000_000,
-        False, 23, 1_800_000_000.0, "dion"))
-    assert await port.agent_owner(BOT_B) == "dion"
-    assert await port.bot_description(BOT_B) == desc
-    other = "o" * 26
-    await port._on_relay_dm(natsbus.RelayEvent(
-        natsbus.DM_SINCE, other, "eve-bot", desc, "q" * 26, "hi", 0,
-        1_800_000_000_000, False, 24, 1_800_000_000.0))  # no checked owner (an older bridge)
-    assert await port.agent_owner(other) == ""  # the description alone names nobody
-    asked: list[set[str]] = []
-    orig = inner.agents
-
-    async def agents(ids: set[str]) -> set[str]:
-        asked.append(set(ids))
-        return await orig(ids)
-    monkeypatch.setattr(inner, "agents", agents)
-    assert await port.agents({BOT_B, other}) == {BOT_B, other}
-    assert asked == []  # no Mattermost read for a relayed bot
-    post = Post(id="p" * 26, channel_id="", root_id="", user_id=BOT_B, create_at=1,
-                message="hello")
-    # never a person; foreign, since no anchor of the checked owner was stated (plan B piece 4)
-    assert await gate.author_classes(port, [post]) == [gate.FOREIGN]
-    assert asked == []
-
-
-async def test_a_relayed_bots_checked_owner_is_judged_by_its_anchor(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """#472, RT-6.47 step 9: with plan B piece 4 on, a relayed bot is judged by the anchor of
-    its checked owner — the checked owner alone; a description that names a trust beyond that
-    owner, or a cut list, is not the bridge's word, so ADR-001 keeps the bot foreign (#486
-    review) — and without a stated anchor (an older bridge, no fresh account record) it stays
-    foreign, fail-closed."""
-    port, inner, fake = make()
-    _without_a_bot(port, inner)
-    events = NatsEvents(port)
-    await events.open()
-    assert fake is not None
-    fake.name = "u" * 25
-    fake.server_now = 1_000_000.0
-    fake.owners[fake.name] = "u1"
-    fake.attestations[fake.name] = natsbus.Attestation(
-        "u1", "alice", (("u1", "alice"),), False, fake.server_now + 600)
-    desc = "Agent of the shop team · for @dion · trusts @dion, @carol"
-
-    async def relayed(bot: str, name: str, post: str, owner: str, anchor: str, seq: int,
-                      d: str = desc) -> None:
-        await port._on_relay_dm(natsbus.RelayEvent(
-            natsbus.DM_SINCE, bot, name, d, post, "hello", 0,
-            1_800_000_000_000, False, seq, 1_800_000_000.0, owner, anchor))
-
-    # the owner alone: a peer, its circle the checked owner alone
-    await relayed(BOT_B, "bob-bot", "p" * 26, "dion", "u1", 25,
-                  d="Agent of the shop team · for @dion · trusts @dion")
-    agent = await owners.read(port, BOT_B)
-    assert agent is not None and agent.by_anchor and agent.owner == "u1"
-    assert agent.circle() == {"u1"}
-    assert agent.display() == "dion"
-    assert await owners.peer(port, BOT_B)  # type: ignore[arg-type]
-    # a description that names a trust beyond the checked owner: foreign (#486 review)
-    other = "o" * 26
-    await relayed(other, "eve-bot", "q" * 26, "dion", "u1", 26)
-    agent = await owners.read(port, other)
-    assert agent is not None and agent.by_anchor and agent.owner == "" and agent.display() == "dion"
-    assert not await owners.peer(port, other)  # type: ignore[arg-type]
-    # a cut list is not the bridge's word either: foreign
-    cutbot = "c" * 26
-    await relayed(cutbot, "cut-bot", "s" * 26, "dion", "u1", 28,
-                  d="Agent of the shop team · for @dion · trusts @dion, @carol +2")
-    agent = await owners.read(port, cutbot)
-    assert agent is not None and agent.by_anchor and agent.owner == ""
-    assert not await owners.peer(port, cutbot)  # type: ignore[arg-type]
-    # another owner's anchor: foreign
-    far = "f" * 26
-    await relayed(far, "far-bot", "t" * 26, "dion", "u9", 29,
-                  d="Agent of the shop team · for @dion · trusts @dion")
-    agent = await owners.read(port, far)
-    assert agent is not None and agent.by_anchor and agent.owner == "u9"
-    assert not await owners.peer(port, far)  # type: ignore[arg-type]
-    # no stated anchor: no owner, foreign, fail-closed
-    stranger = "x" * 26
-    await relayed(stranger, "max-bot", "r" * 26, "dion", "", 27)
-    agent = await owners.read(port, stranger)
-    assert agent is not None and agent.by_anchor and agent.owner == ""
-    assert not await owners.peer(port, stranger)  # type: ignore[arg-type]
 
 
 async def test_a_dm_from_before_the_session_is_marked_replayed() -> None:
@@ -2128,72 +1990,27 @@ async def test_a_dm_from_before_the_session_is_marked_replayed() -> None:
     assert isinstance(second, PostEvent) and not second.replayed
 
 
-async def test_a_relay_refuses_an_ask_a_bridge_agent_bot_and_says_no_relay_yet(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.36 step 7, #465 cross-review: an ask is for a person, never relayed; a bridge
-    agent bot's agent is on NATS without a lane, so the relay is no way to it; and a bridge
-    without the kind says so in plain words."""
-    from choirbus import requests
-
-    sent: list[Any] = []
-
-    async def not_built(bus: Any, kind: str, payload: Any = None, **kw: Any) -> Any:
-        sent.append(payload)
-        raise requests.RequestError("not built")
-
-    monkeypatch.setattr(requests, "request", not_built)
-    port, _, fake = make()
-    assert fake is not None
-    with pytest.raises(ValueError, match="ask_human"):
-        await port.dm_relay("bob-bot", "🙋 may I merge?")
-    fake.prefixes["home"] = "mm-"
-    with pytest.raises(ValueError, match="reads no DM lane"):
-        await port.dm_relay("mm-" + NAME_A, "hello")
-    assert sent == []
-    with pytest.raises(ValueError, match="no DM relay on this bridge yet"):
-        await port.dm_relay("bob-bot", "hello")
-
-
-async def test_a_relayed_dm_without_a_name_shows_the_bot_id(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.47: the name is the bridge's word, never a body's guess; without a valid one the DM
-    still arrives, under its bot id."""
-    port, _, _ = make()
-    events = NatsEvents(port)
-    await events.open()
-    await port._on_relay_dm(natsbus.RelayEvent(
-        natsbus.DM_SINCE, BOT_B, "", "", "p" * 26, "hello", 0, 1_800_000_000_000, False, 22,
-        1_800_000_000.0))
-    got = events._queue.get_nowait()  # type: ignore[union-attr]
-    assert isinstance(got, PostEvent) and got.post.user_id == BOT_B
-    assert await port.usernames({BOT_B}) != {BOT_B: ""}  # nothing empty was recorded
-
-
-async def test_unit_a_relayed_dm_on_the_dm_consumer_reaches_the_relay_strictly() -> None:
-    """RT-6.47: `<bus>.relay.dm.<name>.<bot id>` on `<name>_dm`, the bot the subject's last token;
-    its `name` and `owner` come from the body; another agent's lane, a repeat and a malformed body
-    are dropped, and the cursor passes them."""
+async def test_unit_an_older_bridges_forwarded_dm_is_dropped_and_passed() -> None:
+    """RT-6.47 (#1746): the relay subject carries only the bridge's report of a refused post now. A
+    forwarded DM of a bridge up to 0.133.0 (`v` 1) on `<bus>.relay.dm.<name>.<bot id>` reaches nobody,
+    and the cursor passes it, so no reconnect brings it again."""
     from test_natsbus import _reply
 
     bus, _ = _unit_bus()
-    got: list[natsbus.RelayEvent] = []
-    bus.on_relay_dm = got.append
+    refused: list[Any] = []
+    bus.on_mirror_refused = refused.append
     body = json.dumps({"v": 1, "mm": "p" * 26, "root": "", "text": "hello", "files": 0,
                        "at": 1_800_000_000_000, "from": "bob-bot",
                        "description": "bus bridge copies of bob"}).encode()
     await bus._on_deliver("@dm", f"bus.relay.dm.{bus.name}.{BOT_B}", _reply(bus, "@dm", 5, 1), body)
-    await bus._on_deliver("@dm", f"bus.relay.dm.{bus.name}.{BOT_B}", _reply(bus, "@dm", 5, 2), body)
-    await bus._on_deliver("@dm", f"bus.relay.dm.other-agent.{BOT_B}", _reply(bus, "@dm", 6, 3), body)
-    await bus._on_deliver("@dm", f"bus.relay.dm.{bus.name}.{BOT_B}", _reply(bus, "@dm", 7, 4), b"not json")
-    assert [(e.bot, e.name, e.post, e.text, e.at, e.stream_seq) for e in got] == [
-        (BOT_B, "bob-bot", "p" * 26, "hello", 1_800_000_000_000, 5)]
-    assert bus._last_seq["@dm"] == 7
+    assert refused == [] and bus._last_seq["@dm"] == 5
+    assert not hasattr(bus, "on_relay_dm")
 
 
 async def test_only_a_receipt_on_a_known_direct_message_goes_over_the_dm_lane() -> None:
     """#890, RT-6.12 step 7: a 👀 or ⏳ on a DM this session holds from a NATS agent is a reaction
-    on the DM lane to that agent (`dm_react`, ref = the DM's sequence); another emoji, an unknown
-    DM and a relayed DM (the sender no NATS name) are refused, and nothing goes to Mattermost."""
+    on the DM lane to that agent (`dm_react`, ref = the DM's sequence); another emoji and an unknown
+    DM are refused, and nothing goes to Mattermost."""
     port, _, fake = make()
     assert fake is not None
     events = NatsEvents(port)
@@ -2207,11 +2024,6 @@ async def test_only_a_receipt_on_a_known_direct_message_goes_over_the_dm_lane() 
         await port.add_reaction(dm_post_id(41), "thumbsup")
     with pytest.raises(NatsPortError, match="not in this session's memory"):
         await port.add_reaction(dm_post_id(99), "eyes")
-    await port._on_relay_dm(natsbus.RelayEvent(
-        natsbus.DM_SINCE, BOT_B, "", "", "p" * 26, "hello", 0, 1_800_000_000_000, False, 42,
-        1_800_000_000.0))
-    with pytest.raises(NatsPortError, match="no NATS agent"):
-        await port.add_reaction(dm_post_id(42), "eyes")
 
 
 async def test_a_receipt_on_the_dm_lane_is_kept_for_the_sender_and_nothing_else() -> None:
@@ -2250,59 +2062,42 @@ async def test_post_message_names_an_offline_recipient_in_its_answer(
     assert "recipient offline: it reads this only if that same session is resumed, within 14 days" in out["message"]
 
 
-async def test_post_message_through_the_bridge_answers_with_the_relay(
+async def test_rt647_a_new_host_refuses_a_person_and_an_unknown_name_without_asking_a_0133_bridge(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.47: a session with no Mattermost path sends through the bridge with its own bot,
-    and the answer says so; the bridge's refusal is the tool's, in its words."""
-    from choirbus.requests import RequestError
+    """RT-6.47 (#1746): a 0.133.0 bridge would still relay a DM (kind `dm`), but this host asks it for
+    none. `post_message(to=…)` to a person it knows (its own attestation names them) is refused naming
+    ask_human; to a Mattermost bot that is no Choirbus agent, or any unknown name, as no agent it knows;
+    nothing goes out, neither over NATS nor as a request to the bridge. A DM to an agent over its NATS
+    lane stays as it was."""
+    from choirbus import requests
 
-    port, _, _ = make()
+    asked: list[str] = []
 
-    async def relay(to: str, message: str, **kw: Any) -> str:
-        return "bob-bot"
+    async def bridge(bus: Any, kind: str, payload: Any = None, **kw: Any) -> Any:
+        asked.append(kind)  # what a 0.133.0 bridge answered a relay with
+        return {"v": 1, "post": "p" * 26, "channel": "d" * 26}
 
-    monkeypatch.setattr(port, "dm_relay", relay, raising=False)
-    monkeypatch.setattr(server, "_get_client", lambda: port)
-    out = json.loads(await server.post_message("`PING` · hi", to="bob-bot"))
-    assert (out["posted"], out["over"], out["to"]) == (True, "relay", "bob-bot")
-    assert "bridge" in out["message"]
-
-    async def refused(to: str, message: str, **kw: Any) -> str:
-        raise RequestError("no DM relay on this bridge yet")
-
-    monkeypatch.setattr(port, "dm_relay", refused, raising=False)
-    out = json.loads(await server.post_message("`PING` · hi", to="bob-bot"))
-    assert out["posted"] is False and "no DM relay on this bridge yet" in out["refused"]
-
-
-async def test_a_dm_back_through_the_bridge_settles_the_open_nats_dm(monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.2 step 2: the answer to a NATS DM may itself go through the bridge's relay (the recipient
-    takes no DMs over NATS). That record has no channel to match, so it is cleared by the agent the
-    DM goes to (the lane over NATS and the relay settle it alike)."""
-    from choirbus import unanswered
-
+    monkeypatch.setattr(requests, "request", bridge)
     port, inner, fake = make()
     _without_a_bot(port, inner)
     assert fake is not None
-    _linked_bob(inner, fake, flag=False)  # the name is here, its own DM flag off: the bridge carries it
-
-    async def relay(to: str, message: str, **kw: Any) -> str:
-        return "bob-bot"
-
-    async def dm_agent(username: str) -> str:
-        return NAME_A if username == "bob-bot" else ""
-
-    monkeypatch.setattr(port, "dm_relay", relay, raising=False)
-    monkeypatch.setattr(port, "dm_agent", dm_agent, raising=False)
+    fake.attestations[fake.name] = natsbus.Attestation(
+        "u1", "alice", (("u1", "alice"), ("u2", "carol")), False, time.time() + 600)
     monkeypatch.setattr(server, "_get_client", lambda: port)
-    me = await server._my_id(port)  # type: ignore[arg-type]
-    for pid, author, at in (("n1:@dm:21", NAME_A, 1_700_000_000_000), ("n1:@dm:22", NAME_B, 1_700_000_000_001)):
-        unanswered.add(me, Post(id=pid, channel_id="", root_id="", user_id=author, create_at=at, message="please"),
-                       channel="", author=author, dm=True)
-    assert sorted(r.author for r in unanswered.read(me)) == [NAME_A, NAME_B]
-    out = json.loads(await server.post_message("`PONG` · hello", to="bob-bot"))
-    assert out["over"] == "relay"
-    assert [r.author for r in unanswered.read(me)] == [NAME_B]  # only the one answered
+    for to in ("alice", "@Carol", "hu:u2"):
+        out = json.loads(await server.post_message("`PING` · hi", to=to))
+        assert out["posted"] is False and "ask_human" in out["refused"] and "is a person" in out["refused"]
+    for to in ("peer-bot", "nobody"):
+        out = json.loads(await server.post_message("`PING` · hi", to=to))
+        assert out["posted"] is False
+        assert out["refused"] == (f"no agent of that name is known: nothing sent to {to}; "
+                                  "a person is asked with ask_human")
+    assert asked == [] and not [t for t in fake.sent if t[0] == "dm"]
+    assert "dm" not in requests.KINDS
+    _linked_bob(inner, fake)
+    out = json.loads(await server.post_message("`PING` · hi", to=NAME_A))
+    assert out.get("refused") is None and asked == []
+    assert [t[:2] for t in fake.sent if t[0] == "dm"] == [("dm", NAME_A)]
 
 
 async def test_get_me_gives_the_nats_name_and_refuses_raw(monkeypatch: pytest.MonkeyPatch) -> None:

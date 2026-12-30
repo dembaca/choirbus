@@ -133,21 +133,16 @@ async def test_a_fresh_agent_wins_over_a_signed_off_one_of_the_same_name(
     assert [t[1] for t in _sent(fake)] == [NEW]
 
 
-async def test_the_bot_of_an_offline_agent_goes_to_the_relay_as_before(
+async def test_another_bot_than_an_offline_agents_is_refused_as_unknown(
         monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.47 (#1746): a username that is no agent's (a Mattermost bot of its own) is refused by
+    this server, nothing sent; there is no relay through the bridge any more."""
     port, _, fake = make()
     assert fake is not None
     _gone(fake, OLD)
     fake.bots[OLD] = "1" * 26
-    relayed: list[str] = []
-
-    async def relay(to: str, message: str, **kw: Any) -> str:
-        relayed.append(to)
-        return to
-
-    monkeypatch.setattr(port, "dm_relay", relay, raising=False)
     out = await _post(port, monkeypatch, "some-bot")
-    assert (out["over"], relayed) == ("relay", ["some-bot"])
+    assert out["posted"] is False and "no agent of that name is known" in out["refused"]
     assert _sent(fake) == []
 
 

@@ -57,7 +57,7 @@ def test_the_text_is_the_hosts_own_from_a_fixed_list() -> None:
         "It is on the bus; do not post it again.")
     assert refusals.GENERAL in refusals.line(_refusal(why="http://10.0.0.1 says no"))
     assert "10.0.0.1" not in refusals.line(_refusal(why="http://10.0.0.1 says no"))
-    got = natsbus.decode_relay_or_refusal(RECORD.read_bytes(), BRIDGE, "@dm", 1, 1.0)
+    got = natsbus.decode_refusal(RECORD.read_bytes())
     assert isinstance(got, refusals.Refusal)
     assert refusals.line(got) == (
         "Mattermost did not take your post n1:home:9: it is too large. "
@@ -69,22 +69,21 @@ def test_the_text_is_the_hosts_own_from_a_fixed_list() -> None:
 ])
 def test_a_malformed_report_is_dropped(bad: dict[str, Any]) -> None:
     with pytest.raises(natsbus.MessageError):
-        natsbus.decode_relay_or_refusal(_report(**bad), BRIDGE, "@dm", 1, 1.0)
+        natsbus.decode_refusal(_report(**bad))
 
 
-async def test_a_dm_that_spells_out_a_report_stays_a_dm() -> None:
-    """A foreign bot's DM with exactly this JSON as its text: the bridge forwards it as the
-    `text` of a v 1 body, and the agent reads a DM."""
+async def test_only_a_report_is_read_on_the_relay_subject() -> None:
+    """RT-6.47 (#1746): an older bridge's forwarded DM (`v` 1), even one whose text spells out a
+    report, is dropped and passed; the report itself (`v` 2) is read."""
     bus, _ = _unit_bus()
-    dms: list[natsbus.RelayEvent] = []
     refused: list[refusals.Refusal] = []
-    bus.on_relay_dm, bus.on_mirror_refused = dms.append, refused.append
+    bus.on_mirror_refused = refused.append
     subject = f"bus.relay.dm.{bus.name}.{'c' * 26}"
     body = json.dumps({"v": 1, "mm": "p" * 26, "text": _report().decode()}).encode()
     await bus._on_deliver("@dm", subject, _reply(bus, "@dm", 4, 1), body)
-    assert [d.text for d in dms] == [_report().decode()] and refused == []
+    assert refused == [] and bus._last_seq["@dm"] == 4
     await bus._on_deliver("@dm", subject, _reply(bus, "@dm", 5, 2), _report())
-    assert len(dms) == 1 and [r.post_id for r in refused] == ["n1:home:9"]
+    assert [r.post_id for r in refused] == ["n1:home:9"]
     assert bus.since()["@dm"][0] == 5
 
 

@@ -73,9 +73,6 @@ class Chat:
     async def attested_circle(self, user_id: str, *, at: float | None = None) -> None:
         return None
 
-    async def agent_anchor(self, user_id: str) -> None:
-        return None
-
     async def own_anchors(self) -> None:
         return None
 
