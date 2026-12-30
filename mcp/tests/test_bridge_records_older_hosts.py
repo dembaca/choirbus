@@ -401,7 +401,9 @@ PROVEN = {
         # RT-6.70 (#1643, the holder): natsbus routes the owner's wish and the role record to roleholder
         # (`_person_record`, `_CHANNEL_RECORDS`), and reviewers_state is not known on another owner's host; the
         # walk reaches both, no reader of a bridge record changed: the tags pass again
-        "0ccfd021f32fc3757904f53dc88371b48ae48dab4b5589f54c9d31c761cfdad4",
+        # RT-6.70 (#1643, the reviewer's host): the presence states the key `review` (reviewhost.stated), and natsbus
+        # binds the reviewer's host; the walk reaches both, no reader of a bridge record changed: the tags pass again
+        "1105926b546e9a082afdcb6b8e384080d78c0d383d699219426f921387e9298b",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

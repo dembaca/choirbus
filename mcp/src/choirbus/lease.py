@@ -3457,8 +3457,9 @@ async def _wish_step_aside(client: ChatPort, source: NatsSource, uid: str, name:
 
 async def role_tick(client: ChatPort) -> None:
     """After the crown's tick (lease.heartbeat's watch, server.py): the owner's crown wish and the holder's role
-    record (roleholder.tick, RT-6.70). Nothing while the crown cannot be read; never raises."""
-    from . import roleholder
+    record (roleholder.tick, RT-6.70), then the reviewer's host's role and its echo (reviewhost.tick). Nothing
+    while the crown cannot be read; never raises."""
+    from . import reviewhost, roleholder
 
     try:
         state, source = nats_state(), _nats_source
@@ -3470,7 +3471,9 @@ async def role_tick(client: ChatPort) -> None:
             async with _lock():
                 return await _wish_step_aside(client, source, uid, name, view)
 
-        await roleholder.tick(view, await _crownless(), step_aside, asleep_names())
+        crownless = await _crownless()
+        await roleholder.tick(view, crownless, step_aside, asleep_names())
+        await reviewhost.tick(view, crownless)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — the next tick tries again

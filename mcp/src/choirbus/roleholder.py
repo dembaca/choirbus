@@ -32,7 +32,7 @@ awake wished agent steps aside once per wish (keyed by the wish message's server
 when the holder this host saw at the wish's first tick is gone; a holder still standing decides by itself
 (handover or decline). A wish settled (`used`, `declined`) in a record, or worn since, moves nothing.
 
-The one-hour rule after the last holder and the `review` echo are the reviewer's host's (step 6), not here.
+The one-hour rule after the last holder and the `review` echo are the reviewer's host's (reviewhost.py, step 6).
 """
 from __future__ import annotations
 
@@ -213,6 +213,11 @@ def _wish_for(agent: str, role: str, now: float) -> HeldWish | None:
     return next((h for h in wishes(now) if h.agent == agent and h.wish.role == role), None)
 
 
+def own_wish(agent: str, now: float) -> HeldWish | None:
+    """The owner's valid reviewer wish for `agent` (the reviewer's host without a coordinator, RT-6.70 step 7)."""
+    return _wish_for(agent, "reviewer", now)
+
+
 def _candidates() -> list[RoleCandidate]:
     return [RoleCandidate(agent, raw, written, _owner_of(agent) or None)
             for agent, (raw, written, _seq) in _records.items()]
@@ -373,8 +378,9 @@ def _assign_refusal(agent: str, state: str, now: float) -> str:
 
 
 def _count_refusal(agent: str, now: float) -> str:
-    """The bounds of an `on` (step 5): not against the owner's valid `want: end`, at most AUTO_REVIEWERS by the
-    holder's own choice, MAX_REVIEWERS in all."""
+    """The bounds of an `on` (step 5): not against the owner's valid `want: end`, at most AUTO_REVIEWERS `active`
+    ones by the holder's own choice (an `ending` one, which stays up to 8 h, does not block a new one), MAX_REVIEWERS
+    entries in all, `ending` ones included (that bounds the record)."""
     wish = _wish_for(agent, "reviewer", now)
     if wish is not None and wish.wish.want == "end":
         return "the owner wished this agent's review to end"
@@ -383,7 +389,7 @@ def _count_refusal(agent: str, now: float) -> str:
     if len(_reviewers) >= roles.MAX_REVIEWERS:
         return f"already {roles.MAX_REVIEWERS} reviewers"
     wished = {h.agent for h in wishes(now) if h.wish.role == "reviewer" and h.wish.want == "on"}
-    own_choice = [r for r in _reviewers if r.agent not in wished]
+    own_choice = [r for r in _reviewers if r.agent not in wished and r.state == "active"]  # an ending one counts no more
     if wish is None and len(own_choice) >= roles.AUTO_REVIEWERS:
         return f"already {roles.AUTO_REVIEWERS} reviewers by the coordinator's own choice"
     return ""

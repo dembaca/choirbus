@@ -188,6 +188,26 @@ async def test_a_sure_designated_lets_the_holder_assign_within_the_bounds(bus: F
     assert not isinstance(roles.decode_role_record(bus.written[-1], T0 + 2, T0 + 2), roles.Refused)
 
 
+async def test_ending_reviewers_free_the_own_choice_but_count_for_the_eight(bus: FakeBus) -> None:
+    """RT-6.70 step 5: the three by the holder's own choice count only `active` entries, so three ended reviews do
+    not block a new assignment for 8 h; the eight in all count every entry, `ending` ones too."""
+    bus.owners.update({f"rev{i}": OWNER for i in range(6, 10)})
+    await roleholder.hold(_view(), T0)
+    for agent in ("rev1", "rev2", "rev3"):
+        assert roleholder.assign(agent, "on", T0) == ""
+        assert roleholder.assign(agent, "end", T0 + 1) == ""
+    assert roleholder.assign("rev4", "on", T0 + 2) == ""
+    for agent in ("rev5", "rev6"):
+        assert roleholder.assign(agent, "on", T0 + 2) == ""
+        assert roleholder.assign(agent, "end", T0 + 3) == ""
+    assert roleholder.assign("rev7", "on", T0 + 4) == ""
+    assert roleholder.assign("rev8", "on", T0 + 4) == ""             # the third active one by its own choice
+    assert [r.state for r in roleholder.reviewers()].count("ending") == 5
+    assert "already 8 reviewers" in roleholder.assign("rev9", "on", T0 + 5)
+    _offer("rev9", "reviewer", "on")
+    assert "already 8 reviewers" in roleholder.assign("rev9", "on", T0 + 6)  # the owner's wish too
+
+
 async def test_a_decline_carries_the_reason_and_a_reviewer_holding_the_crown_leaves(bus: FakeBus) -> None:
     await _hold_with(bus, "rev1")
     _offer("rev2", "reviewer")

@@ -943,6 +943,17 @@ async def _reviewers_counts() -> str | None:
         return None
 
 
+def _review_stated() -> Mapping[str, Any] | None:
+    """reviewhost.stated for the presence (RT-6.70 step 6); None when it fails, never raises."""
+    from . import reviewhost  # here: reviewhost imports roles, which imports this module
+
+    try:
+        return reviewhost.stated()
+    except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
+        log.info("nats bus: the review role was not read (%s): not stated", type(exc).__name__)
+        return None
+
+
 def home_pattern(card: PresenceCard, att: Attestation | None, home: str) -> str:
     """The pattern an agent's presence states, as a roster or the console shows it for `home` (RT-6.62 step
     10): only where the agent's login record names that home and the home's owner as its own owner, the only
@@ -985,7 +996,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
                     dm_lane: bool = False, follows: bool = False, pinned: bool = False,
                     approvals: Mapping[str, Any] | None = None,
                     foreign_requests: Mapping[str, Any] | None = None, person_dm: bool = False,
-                    adhoc: bool = False, reviewers: str | None = None) -> bytes:
+                    adhoc: bool = False, reviewers: str | None = None,
+                    review: Mapping[str, Any] | None = None) -> bytes:
     """The presence body; `bot` is the agent's Mattermost bot id (RT-6.37) and `name` that
     bot's username, the name people and coordinator("who") know the agent by (the operator
     console shows it, ADR-015); each left out when ''. `card`: the HELLO card's data
@@ -1012,6 +1024,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     `"ad-hoc"`; left out otherwise. The agent's own word, and older readers ignore the key.
     `reviewers` (RT-6.70 step 8): what pattern.reviewers_state says at this host, `"designated"` or `"none"`
     when sure; left out in doubt (None), which a reader takes as not known. Older readers ignore the key.
+    `review` (RT-6.70 step 6): this agent's review role as reviewhost.stated says it, `{"state": "active"}` or
+    `{"state": "ending", "until": …}` (roles.decode_review reads it); left out without a role. Never shed.
     """
     if status not in _STATUSES:
         raise MessageError("unknown status")
@@ -1023,6 +1037,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     body.update({key: True for key, on in (("dm", dm), ("dm_lane", dm_lane), ("follows", follows),
                                            ("pinned", pinned), ("person_dm", person_dm)) if on})
     body.update(_pattern_keys(adhoc, reviewers))
+    if review is not None:
+        body["review"] = dict(review)
     if approvals is not None:
         body["approvals"] = dict(approvals)
     if foreign_requests is not None:
@@ -3569,6 +3585,9 @@ class NatsBus:
         from . import roleholder  # RT-6.70: the wishes and role records of the home, and the holder's writes
 
         roleholder.bind(self)
+        from . import reviewhost  # RT-6.70 step 6: this agent's review role, echoed in its presence
+
+        reviewhost.bind(self)
         # Plan B piece 9: the status the bridge shows for this agent, stated in every presence
         # (`shown`); None or a failing source states none, and the bridge shows nothing of it.
         self.shown_source: Callable[[], Mapping[str, Any] | None] | None = None
@@ -5725,7 +5744,8 @@ class NatsBus:
                                foreign_requests=getattr(self, "_foreign_stated", None) if status != "bye" else None,
                                person_dm=self.person_dm,  # RT-6.67 step 9
                                adhoc=self._adhoc_stated,  # RT-6.62 step 10
-                               reviewers=getattr(self, "_reviewers_stated", None))  # RT-6.70 step 8
+                               reviewers=getattr(self, "_reviewers_stated", None),  # RT-6.70 step 8
+                               review=_review_stated() if status != "bye" else None)  # RT-6.70 step 6
 
     def _own_trust_flags(self) -> tuple[bool, bool]:
         """(follows, pinned) for this presence (RT-6.54 step 8); a failing source states neither."""

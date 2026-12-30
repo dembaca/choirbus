@@ -5799,7 +5799,7 @@ chat account already has on that host.
 
 ## ADR-026: Organisation patterns per home, and what a pattern may not change
 
-**Status:** Accepted 2026-12-23 by the owner (bus ask n1:ai-agent-bus-dev:36125); not built, except that hosts, bridge and console read a withdrawn crown claim from 0.133.0 (part 3, #1573) and that the owner's hosts hold no crown in `ad-hoc` from 0.134.0 (point 5's no crown and ask mode, `lease._adhoc_tick`, #807), with its open call and counted `ACK` (point 5, `opencall.py`, RT-6.62 steps 7 and 8) and the watch that wakes no model (point 5, `stall.watch_check`, RT-6.62 step 9). Designed from 2026-12-08, updated 2026-12-23 (#807). The first design of the goal *orchestration-modes*; ADR-030 (accepted 2026-12-15) gives `coordinator` one holder per home, built in 0.123.0 (RT-6.53). The update brings it to what `dev` does today and to the build plan of 2026-12-23 in #807: the record now follows the follow record's shape ([RT-6.62](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)), the pin scope `pattern` is dropped, an open call wakes one agent, as the owner decided (point 5), and the other open points of point 8 are settled as proposed there; the owner accepted it all. Its first part is planned for 0.134.0. The amendment of 2026-12-30 at the end (#1643, steering roles by the owner's wish, the reviewer and the crown) is proposed; of it only the crown holder's side is built so far (`roleholder.py`, RT-6.70).
+**Status:** Accepted 2026-12-23 by the owner (bus ask n1:ai-agent-bus-dev:36125); not built, except that hosts, bridge and console read a withdrawn crown claim from 0.133.0 (part 3, #1573) and that the owner's hosts hold no crown in `ad-hoc` from 0.134.0 (point 5's no crown and ask mode, `lease._adhoc_tick`, #807), with its open call and counted `ACK` (point 5, `opencall.py`, RT-6.62 steps 7 and 8) and the watch that wakes no model (point 5, `stall.watch_check`, RT-6.62 step 9). Designed from 2026-12-08, updated 2026-12-23 (#807). The first design of the goal *orchestration-modes*; ADR-030 (accepted 2026-12-15) gives `coordinator` one holder per home, built in 0.123.0 (RT-6.53). The update brings it to what `dev` does today and to the build plan of 2026-12-23 in #807: the record now follows the follow record's shape ([RT-6.62](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)), the pin scope `pattern` is dropped, an open call wakes one agent, as the owner decided (point 5), and the other open points of point 8 are settled as proposed there; the owner accepted it all. Its first part is planned for 0.134.0. The amendment of 2026-12-30 at the end (#1643, steering roles by the owner's wish, the reviewer and the crown) is proposed; of it the crown holder's side (`roleholder.py`) and the reviewer's host (`reviewhost.py`) are built so far (RT-6.70).
 
 **Built as / notes:** it rests on the owner's five answers of 2026-12-08:
 - a pattern per home, never per task (bus ask n1:ai-agent-bus-dev:12312);
@@ -6323,7 +6323,7 @@ a host's pattern or make the partner approve, and fail. Later: the partner (kind
   context to its own pattern.
 
 **Amendment 2026-12-30 (proposed; [#1643](https://github.com/dembaca/choirbus/issues/1643)): steering roles, the reviewer and the crown, by the owner's wish.**
-Status: Proposed 2026-12-30 (#1643), decided in substance by the owner and the coordinator; not built, planned for 0.134.0. The scenario is
+Status: Proposed 2026-12-30 (#1643), decided in substance by the owner and the coordinator; planned for 0.134.0. Built so far: the crown holder's side (`roleholder.py`) and the reviewer's host (`reviewhost.py`: the echo `review`, the hour without a holder, the owner's wish at once without a coordinator); not yet the console, the login service's rights, the `coordinator` tool's two actions and the wake events. The scenario is
 [RT-6.70](06-runtime-view.md#670-steering-roles-the-owners-wish-the-reviewer-and-the-crown).
 
 *Context.* A home's owner wants to say which agent coordinates and which agents review, from the
@@ -6420,14 +6420,14 @@ Point 2 holds: a pattern only routes and wakes. So does a role.
    wish counts nowhere. In a home set to "No coordinator" the one-hour rule of point 2 does not apply, since
    nobody ever wears the crown: there a reviewer's role ends only by the owner's `want: end` or the switch
    "Designated Reviewers", and switching to "No coordinator" keeps a reviewer's role.
-5. **The coordinator assigns reviewers by itself** while `reviewers` is `designated`, at most three,
+5. **The coordinator assigns reviewers by itself** while `reviewers` is `designated`, at most three `active` ones (an `ending` one does not count there, the record's eight count every entry),
    only the home owner's own agents (their attestation's `owner.anchor`, in token form), never
    another person's agent in the home, which no wish can name either (point 1), and never the author
    of the work under review; the owner's wishes may go beyond the three, up to the record's eight.
    "Only the owner's own" is checked by the server as well: `coordinator("reviewer", …)` refuses another
    person's agent, and the reviewer's host ignores a role while its own owner is not the home owner. Only
    "never the author" stays the coordinator's rule alone. A reviewer that
-   takes the crown with nobody else there is no reviewer any more.
+   holds the crown leaves the list ([RT-6.70](06-runtime-view.md#670-steering-roles-the-owners-wish-the-reviewer-and-the-crown) step 9): the holder drops it from its record, and its own host echoes no role while it wears the crown.
 6. **No role releases or approves anything.** A reviewer's word is an agent's post: never an
    approval, mandate, trust or `from_trusted_human`; ADR-027's record stays the only account of a
    review. No credential right depends on a role.

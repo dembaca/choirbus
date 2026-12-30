@@ -1,0 +1,299 @@
+"""Steering roles at the reviewer's host (RT-6.70 steps 5 to 9, #1643, ADR-026's amendment of 2026-12-30): whether
+this agent reviews now, as its presence echoes it in the key `review` (`stated`).
+
+At each crown tick (`tick`, after the holder's part, lease.role_tick):
+- Nothing while this host is in doubt: no own login record (`role_ground`), the trust carrier's bounded wait, the
+  crown not read; the state stays as it is, only an `ending` role still ends at its `until` (step 6).
+- No role while this agent's own owner is not the home's owner (step 9), nor while it wears the crown (step 9: a
+  reviewer that holds the crown leaves the list).
+- With a coordinator (`ad-hoc` does not count): the role record that counts (`roleholder.picked`, the one rule
+  `roles.pick_record` shares with the console) lists this agent `active`, or `ending` until its `until`; an
+  entry removed or lapsed ends the echo. On a sure "no designated reviewers" (`pattern.reviewers_state`) an
+  `active` role turns `ending`, ENDING_SEC on (step 8); in doubt nothing turns. When nobody has held the crown
+  for HOUR_SEC while `coordinator` surely counts (`pattern.coordinator_sure`), the role turns `ending` with
+  `until` ENDING_SEC after that moment (step 5). An entry this host ended itself (by that hour, the switch or
+  its `until`) stays ended for the same `since`, whatever an older record still says; only a new assignment (a
+  new `since`) starts a role again.
+- Without a coordinator (`ad-hoc` counts, `pattern.no_crown`) and on a sure `designated` (step 7): the owner's
+  valid wish for this agent takes effect at once, without any holder, once per wish (by its `iat`): `on` makes
+  the role `active`, `end` turns it `ending`. The wishes are the holder's reader's (`roleholder.wishes`: the
+  home owner's own, for the owner's own agents, `now < until`). The role outlasts its wish: it ends only by the
+  owner's `want: end` or the switch, and the one-hour rule does not apply. When the home gets a coordinator
+  again, a role taken from a wish that the role record does not list turns `ending`, ENDING_SEC on: the review
+  in hand is finished, and the holder may assign it anew.
+
+The state is kept in the state folder (`review-<NATS name>.env`), so a restart keeps the hour without a holder,
+an `ending` role's `until`, the role taken from a wish and the wish it was taken from. The wake event `role` and
+its texts are not built here.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from dataclasses import asdict, dataclass, fields, replace
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol
+
+from . import roleholder, roles, session_file
+
+if TYPE_CHECKING:
+    from .lease import CrownView
+    from .natsbus import Attestation
+
+log = logging.getLogger(__name__)
+
+HOUR_SEC = 3600  # nobody held the crown this long: the role turns `ending` (step 5)
+ENDING_SEC = roles.ENDING_MAX_SEC  # the usual hard end of an `ending` role: 8 h
+
+ADHOC, COORDINATOR, DOUBT = "ad-hoc", "coordinator", "doubt"
+
+
+class Bus(Protocol):
+    """What the reviewer's host needs of the NATS bus (natsbus.NatsBus)."""
+
+    @property
+    def name(self) -> str: ...
+
+    def attestation_of(self, agent: str) -> Attestation | None: ...
+
+    def role_ground(self) -> tuple[str, str] | None: ...
+
+    def claim_place(self, agent: str) -> float | None: ...
+
+    def presence_soon(self) -> None: ...
+
+
+@dataclass(frozen=True)
+class Kept:
+    """What this host keeps of its role. `state` "" (none), "active" or "ending"; `since`: the role record
+    entry's `since`, or the moment a wish took effect (`by_wish`); `until`: an `ending` role's end; `cut` and
+    `cut_until`: the record entry (by its `since`) this host ended itself, and when it ends at the latest;
+    `wish_iat`: the last owner's wish acted on without a coordinator; `no_holder`: since when this host saw no
+    crown holder in a home with a coordinator, 0 while one holds."""
+    home: str = ""
+    state: str = ""
+    since: int = 0
+    until: int = 0
+    by_wish: bool = False
+    cut: int = 0
+    cut_until: int = 0
+    wish_iat: int = 0
+    no_holder: int = 0
+
+
+_bus: Bus | None = None
+_kept: Kept | None = None
+
+
+def bind(bus: Bus | None) -> None:
+    global _bus
+    _bus = bus
+
+
+def reset() -> None:
+    """Forget what is held in memory (tests; the state file stays, as across a restart)."""
+    global _bus, _kept
+    _bus, _kept = None, None
+
+
+# --- the state file ----------------------------------------------------------------------------------------
+
+def _path() -> Path | None:
+    name = _bus.name if _bus is not None else ""
+    return session_file.state_dir() / f"review-{name}.env" if session_file.key_ok(name) else None
+
+
+def _load(home: str) -> Kept:
+    global _kept
+    if _kept is None or _kept.home != home:
+        _kept = _read(_path(), home)
+    return _kept
+
+
+def _read(path: Path | None, home: str) -> Kept:
+    values: dict[str, str] = {}
+    try:
+        for line in path.read_text().splitlines() if path is not None else ():
+            key, sep, value = line.partition("=")
+            if sep:
+                values.setdefault(key, value)
+    except OSError:
+        pass
+    if values.get("home") != home:
+        return Kept(home=home)
+    try:
+        return Kept(**{f.name: _typed(f.name, values.get(f.name, "")) for f in fields(Kept)})
+    except ValueError:
+        return Kept(home=home)
+
+
+def _typed(name: str, value: str) -> Any:
+    if name == "home":
+        return value
+    if name == "state":
+        return value if value in roles.STATES else ""
+    if name == "by_wish":
+        return value == "1"
+    return int(value or 0)
+
+
+def _store(new: Kept) -> None:
+    global _kept
+    before = _stated(_kept, time.time()) if _kept is not None else None
+    if new == _kept:
+        return
+    _kept = new
+    path = _path()
+    if path is not None:
+        text = "".join(f"{k}={int(v) if isinstance(v, bool) else v}\n" for k, v in asdict(new).items())
+        try:
+            session_file.write_private(path, text)
+        except OSError as exc:
+            log.info("roles: the reviewer's state not kept (%s)", type(exc).__name__)
+    if _bus is not None and _stated(new, time.time()) != before:
+        _bus.presence_soon()  # the echo changed: the next presence states it now
+
+
+# --- what the presence states ------------------------------------------------------------------------------
+
+def _stated(kept: Kept | None, now: float) -> dict[str, Any] | None:
+    if kept is None or not kept.state or (kept.state == "ending" and now >= kept.until):
+        return None
+    return roles.Review(kept.state, kept.until if kept.state == "ending" else None).to_json()
+
+
+def stated(now: float | None = None) -> dict[str, Any] | None:
+    """The presence key `review` (RT-6.70 step 6): `{"state": "active"}`, `{"state": "ending", "until": …}`, or
+    None for no role. An `ending` role ends at its `until` whatever else is known (no tick needed)."""
+    return _stated(_kept, time.time() if now is None else now)
+
+
+# --- the tick ----------------------------------------------------------------------------------------------
+
+def _own_owner() -> str:
+    att = _bus.attestation_of(_bus.name) if _bus is not None else None
+    return att.owner_anchor if att is not None else ""
+
+
+def _ending(k: Kept, now: float) -> Kept:
+    """An `active` role turns `ending`, ENDING_SEC on; an `ending` one keeps its `until`."""
+    if k.state != "active":
+        return k
+    return replace(k, state="ending", until=int(now) + ENDING_SEC)
+
+
+def _lapse(k: Kept, now: float) -> Kept:
+    """At an `ending` role's `until` the role ends (step 6); a record entry stays cut, so it does not come back."""
+    if k.state != "ending" or now < k.until:
+        return k
+    cut = (k.cut, k.cut_until) if k.by_wish else (k.since, k.until)
+    return replace(k, state="", until=0, by_wish=False, cut=cut[0], cut_until=cut[1])
+
+
+def by_wish(k: Kept, reviewers: str | None, now: float) -> Kept:
+    """Without a coordinator (step 7): the owner's valid wish for this agent, once per wish, on a sure
+    `designated`; a sure `none` turns the role `ending` (step 8); in doubt nothing changes."""
+    from . import pattern
+
+    if reviewers == pattern.NO_REVIEWERS:
+        return _ending(k, now)
+    held = roleholder.own_wish(_bus.name, now) if _bus is not None and reviewers == pattern.DESIGNATED else None
+    if held is None or held.wish.iat == k.wish_iat:
+        return k
+    k = replace(k, wish_iat=held.wish.iat)
+    if held.wish.want == "end":
+        return _ending(k, now)
+    if k.state == "active":
+        return k
+    return replace(k, state="active", since=int(now), until=0, by_wish=True)
+
+
+def _entry(view: CrownView, now: float) -> roles.Reviewer | None:
+    """This agent's entry in the role record that counts (step 5), None when it lists none."""
+    holder = view.holder or None
+    place = _bus.claim_place(holder) if _bus is not None and holder else None
+    got = roleholder.picked(holder, int(place) if place is not None else None, now)
+    me = _bus.name if _bus is not None else ""
+    return next((r for r in got.record.reviewers if r.agent == me), None) if got is not None else None
+
+
+def by_record(k: Kept, view: CrownView, reviewers: str | None, sure: bool, now: float) -> Kept:
+    """With a coordinator (steps 5 and 8): the role record that counts, the hour without a holder, the switch."""
+    from . import pattern
+
+    if view.holder:
+        k = replace(k, no_holder=0)
+    elif sure and not k.no_holder:
+        k = replace(k, no_holder=int(now))
+    entry = _entry(view, now)
+    if entry is None:
+        return _ending(k, now) if k.by_wish else replace(k, state="", until=0, cut=0, cut_until=0)
+    return _listed(k, entry, reviewers == pattern.NO_REVIEWERS, now)
+
+
+def _listed(k: Kept, entry: roles.Reviewer, none: bool, now: float) -> Kept:
+    """The record's entry for this agent, cut by this host: by the switch's sure `none` (step 8), by the hour
+    without a holder (step 5), or by an earlier cut of the same entry, which stays."""
+    k = replace(k, by_wish=False, since=entry.since, state=entry.state, until=entry.until or 0)
+    if k.cut != entry.since:
+        k = replace(k, cut=0, cut_until=0)
+    if not k.cut and none and entry.state == "active":
+        k = replace(k, cut=entry.since, cut_until=int(now) + ENDING_SEC)
+    if not k.cut and k.no_holder and now - k.no_holder >= HOUR_SEC:
+        k = replace(k, cut=entry.since, cut_until=k.no_holder + HOUR_SEC + ENDING_SEC)
+    if k.cut:
+        k = replace(k, state="ending", until=min(k.until or k.cut_until, k.cut_until))
+    return k
+
+
+async def _mode() -> tuple[str, str | None]:
+    """(ADHOC, COORDINATOR when it surely counts, DOUBT otherwise; pattern.reviewers_state), in a thread."""
+    from . import pattern
+
+    def read() -> tuple[str, str | None]:
+        mode = ADHOC if pattern.no_crown() else COORDINATOR if pattern.coordinator_sure() else DOUBT
+        return mode, pattern.reviewers_state()
+
+    try:
+        return await asyncio.to_thread(read)
+    except Exception as exc:  # noqa: BLE001 — in doubt: nothing changes
+        log.info("roles: the home's pattern not read (%s): in doubt", type(exc).__name__)
+        return DOUBT, None
+
+
+async def tick(view: CrownView | None, crownless: bool, now: float | None = None) -> None:
+    """After each crown tick (RT-6.70): this host's review role and its echo; never raises."""
+    now = time.time() if now is None else now
+    try:
+        ground = _bus.role_ground() if _bus is not None else None
+        if ground is None:
+            if _kept is not None:
+                _store(_lapse(_kept, now))
+            return
+        home, owner = ground
+        k = _load(home)
+        if not owner or _own_owner() != owner or (view is not None and view.held):
+            new = replace(k, state="", until=0, by_wish=False)  # step 9: not the owner's own, or wears the crown
+        else:
+            new = await _role(k, view, crownless, now)
+        _store(_lapse(new, now))
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — the next tick tries again
+        log.info("roles: the reviewer's part skipped (%s)", type(exc).__name__)
+
+
+async def _role(k: Kept, view: CrownView | None, crownless: bool, now: float) -> Kept:
+    mode, reviewers = await _mode()
+    if mode == ADHOC:
+        return by_wish(k, reviewers, now)
+    if view is None or crownless:
+        return k  # the bounded wait, or the crown not read: in doubt
+    return by_record(k, view, reviewers, mode == COORDINATOR, now)
+
+
+def info() -> dict[str, Any]:
+    """What the reviewer's host keeps, for debugging and later for bus_info."""
+    return {"review": stated(), **({} if _kept is None else {"since": _kept.since, "by_wish": _kept.by_wish,
+                                                             "no_holder": _kept.no_holder})}
