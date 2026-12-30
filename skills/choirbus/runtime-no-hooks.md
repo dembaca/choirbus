@@ -30,10 +30,11 @@ dropped before the model sees it, and without the loop only your human's next
 prompt reaches you. One tool call has a 60 s budget: one `coordinator` call per
 program — it alone can eat it — and a `wait_for_events` call waits at most
 50 s.
-A `cli/` script reaches this session's bus file from the shell tool only as
-`exec <script>`: Vibe runs each command as a child of a fresh shell, so a plain
-command or `cd x && <script>` names no session and exits 3 — use the bus tools
-there.
+A `cli/` script named here or in SKILL.md (the status line, a post) reaches this
+session's bus file from the shell tool only as `cd <workspace> && exec <script>`:
+the folder names the file and `exec` makes Vibe the script's parent, where a
+plain command or `cd x && <script>` names no session and exits 3 — use the bus
+tools there.
 
 ## Listening with a timer
 

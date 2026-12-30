@@ -49,7 +49,8 @@
 # (usage-sent-<name>.json and the *.json.<pid> a cut write leaves) and the MCP server's status
 # file for it (status-sid-<key>.json, RT-6.10 step 3) after 7 days; the lock
 # start stage's lock file (start-stage-<key>.json.lock) after 1 day, while no process holds it
-# (the hooks' nonce-<id> and tie-<hash>.lock files are left: see section 5); env-names.log, kept to about 1 MiB (the newer half stays);
+# (the hooks' nonce-<id> and tie-<hash>.lock files are left, but a Vibe session's own set does
+# not: see section 5); env-names.log, kept to about 1 MiB (the newer half stays);
 # and the folder ~/.local/state/mm-agent-bus of releases before 0.113.0, which nothing reads
 # (kept while a file in it names a running process). --report removes and writes nothing.
 #
@@ -128,10 +129,12 @@ STATE_RE='^(askmode|asks|channel|coord|gate|last|listen|nonce|notice|presence|re
 # The MCP server's hook API endpoint (RT-6.17, endpoint-[sid-]<key>.env): no
 # session and no token. A server removes its own at exit; one left by a crash
 # names a port nobody listens on, and the hooks stay quiet. Section 3 removes
-# those whose server is gone.
+# those whose server is gone. A Vibe session's is keyed on the folder it serves and
+# its process (endpoint-vibe-<folder key>-<pid>.env, #532): one set per process, which
+# nothing would ever reuse, so section 3 has to know that shape too.
 # `.env.tmp` too: a signal between the temp file and its `os.replace`
 # leaves one, and nothing else would ever remove it (review of #34).
-ENDPOINT_RE='^endpoint-(sid-)?[0-9a-f]{16}(\.env|\.[0-9]+\.clash)(\.tmp)?$'
+ENDPOINT_RE='^endpoint-(vibe-[0-9a-f]{16}-[0-9]+|(sid-)?[0-9a-f]{16})(\.env|\.[0-9]+\.clash)(\.tmp)?$'
 is_state_file() { [[ "$(basename "$1")" =~ $STATE_RE ]]; }
 # Per-agent state keyed by the NATS name (RT-6.1 step 7, RT-6.2 step 9): any kind, by
 # pattern (natsbus.NAME_HASH_LEN characters of lower-case base32, no prefix since #274),
@@ -154,8 +157,10 @@ is_name_state_file() {
   [[ "$(basename "$1")" =~ $NAME_STATE_RE ]] || return 1
   ! grep -Eq '^(export )?(CB_MM_BOT_TOKEN|MM_BOT_TOKEN|MM_REG_BOT_NAME|MM_BOT_NAME)=' "$1" 2>/dev/null
 }
-# The hooks' nonce-<id>.env of a harness session (#1194; section 5 removes the old ones): no bot, no token.
-NONCE_RE='^nonce-(sid-|opencode-|pi-)?[0-9a-f]{16}\.(env|lock)$'
+# The hooks' nonce-<id>.env of a harness session (#1194; section 5 removes the old ones): no bot,
+# no token. A Vibe session's is keyed as its endpoint file is (nonce-vibe-<folder key>-<pid>.env,
+# #532): also one set per process, and section 5 takes it by the lock beside it.
+NONCE_RE='^nonce-(vibe-[0-9a-f]{16}-[0-9]+|(sid-|opencode-|pi-)?[0-9a-f]{16})\.(env|lock)$'
 not_a_session() {
   is_state_file "$1" || [[ "$(basename "$1")" =~ $ENDPOINT_RE ]] || is_name_state_file "$1" \
     || [[ "$(basename "$1")" =~ $NONCE_RE ]]
@@ -497,6 +502,16 @@ sweep_old "start-stage lock(s) nobody holds, older than a day" 1440 SELF "$STATE
 # it, so a file removed in between is locked as a deleted one (session_file._hold_tie,
 # _hold_nonce), and a lock file's mtime does not move when it is locked: age says nothing.
 # The server removes its own nonce at its end.
+# A Vibe session's part is one file per process and folder (#532 review: nonce-vibe-<folder
+# key>-<pid>.env), so a crash leaves one no later process reuses, and each new process adds
+# another: the part goes once no server holds its lock (one does for its whole run,
+# session_file._hold_nonce) and it is a day old, the lock file with it. The start stage's report
+# of such a session goes the same way: startstage.py writes <name>.json.lock beside it, which
+# sweep_old takes as the lock of a file that is no .env, and its rows are read for three days
+# (cli/choirbus-login.sh).
+sweep_old "nonce file(s) of Vibe sessions no server holds, older than a day" 1440 "$STATE_DIR"/nonce-vibe-*.env
+sweep_old "nonce lock(s) of Vibe sessions no server holds, older than a day" 1440 SELF "$STATE_DIR"/nonce-vibe-*.lock
+sweep_old "start stage report(s) of Vibe sessions older than 3 days" 4320 "$STATE_DIR"/start-stage-vibe-*.json
 shopt -u nullglob
 
 # env-names.log is append-only (cb_env_warn caps it as it writes; this catches one a host

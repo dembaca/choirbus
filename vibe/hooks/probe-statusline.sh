@@ -12,13 +12,23 @@
 # a line every turn would be noise, not a status line.
 #
 # The status file is keyed like the endpoint file (RT-6.10 step 3):
-# status-vibe-<pid>.json, on the Vibe process this hook runs under
-# (CB_VIBE_PID, #532) — never on the workspace, which two sessions of one
-# project share and which would show one session's bus in the other's turn.
-# Without a pid there is nothing to show. The file lies under the state
-# directory of the server's HOME, which is the session's own; CB_PROBE_STATE_DIR
-# names another one. Local files only, never a token.
+# status-vibe-<folder key>-<pid>.json, on the Vibe process this hook runs under
+# (CB_VIBE_PID, #532) and the folder it serves — never on the folder alone,
+# which two sessions of one project share and which would show one session's
+# bus in the other's turn, nor on the number alone, which comes round again
+# after a reboot. Without a pid or a folder there is nothing to show. The file
+# lies under the state directory of the server's HOME, which is the session's
+# own; CB_PROBE_STATE_DIR names another one. Local files only, never a token.
 set -eu
+# The marks the line shows, from the UTF-8 bytes of each character and never as a literal in the
+# code: below the adapter symbols.py is the one place that knows them, and a shell script's code
+# lines hold none (RT-6.2 step 6). A comment is text, so the code point names the character.
+CIRCLE="$(printf '\342\227\213')"             # U+25CB, the off dot
+HALF="$(printf '\342\227\220')"               # U+25D0, connecting
+MAIL="$(printf '\342\234\211')"               # U+2709, unread
+HAND="$(printf '\360\237\231\213')"          # U+1F64B, an open ask
+NEWER="$(printf '\342\254\206')"              # U+2B06, a newer release
+CROWN_MARK="$(printf '\360\237\221\221')"    # U+1F451, the crown
 . "${PLUGIN_ROOT}/hooks/probe-lib.sh"
 payload="$(cat)"
 # A sub-agent or a fork runs in its parent's process: it gets no line of its own (#532).
@@ -63,19 +73,19 @@ show=""
 add() { if [ -n "$show" ]; then show="$show $1"; else show="$1"; fi; }
 case "$conn" in
   off)
-    [ -n "$why" ] && add "○ $why" || add "○ off"
+    [ -n "$why" ] && add "$CIRCLE $why" || add "$CIRCLE off"
     case "$why" in login|settings|fingerprint|setup|left) add "→ /choirbus-join" ;; esac
     ;;
-  connecting) add "◐ ${why:-connecting}" ;;
+  connecting) add "$HALF ${why:-connecting}" ;;
 esac
-[ "${unread:-0}" -gt 0 ] 2>/dev/null && add "✉$unread"
-[ "${asks:-0}" -gt 0 ] 2>/dev/null && add "🙋$asks"
-[ -n "$rel" ] && add "⬆$rel"
+[ "${unread:-0}" -gt 0 ] 2>/dev/null && add "$MAIL$unread"
+[ "${asks:-0}" -gt 0 ] 2>/dev/null && add "$HAND$asks"
+[ -n "$rel" ] && add "$NEWER$rel"
 
 # Online, on the bus, nothing waiting and no crown: silent.
 [ -n "$show" ] || [ "$crown" = 1 ] || exit 0
 
-if [ "$crown" = 1 ]; then line="👑 $name"; else line="$name"; fi
+if [ "$crown" = 1 ]; then line="$CROWN_MARK $name"; else line="$name"; fi
 case "$conn" in
   online) [ -n "$home" ] && line="$line $home" ;;
 esac

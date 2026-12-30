@@ -44,13 +44,15 @@ def _vibe_tie(tmp_path: Path, pid: str, folder: str | None = None) -> str:
     return "vibe:" + _key(f"{pid}\0{folder or _folder(tmp_path)}")
 
 
-def _lib(script: str, tmp_path: Path, **env: str) -> subprocess.CompletedProcess:
+def _lib(script: str, tmp_path: Path, where: Path | None = None, **env: str) -> subprocess.CompletedProcess:
     """The library sourced in a shell of its own, with a private state dir. That shell's parent
-    is this test's process: `$PPID` names it (bash's PPID is read-only, so it cannot be set)."""
+    is this test's process: `$PPID` names it (bash's PPID is read-only, so it cannot be set).
+    `where`: the folder it runs in, `tmp_path` (whose key the files of these tests are named
+    after) by default."""
     base = {"HOME": str(tmp_path), "PATH": os.environ["PATH"], "XDG_STATE_HOME": str(tmp_path / "s")}
     base.update(env)
     return subprocess.run(["bash", "-c", f'source "$1"; {script}', "_", str(LIB)], env=base,
-                          capture_output=True, text=True, timeout=30, cwd=tmp_path)
+                          capture_output=True, text=True, timeout=30, cwd=where or tmp_path)
 
 
 def _endpoint(tmp_path: Path, name: str, tie: str = "", ws: str = "") -> Path:
@@ -170,3 +172,70 @@ def test_the_number_is_printed_without_leading_zeros(tmp_path):
     """"08" is 8: the number goes into a file name, and the server writes it without a zero."""
     r = _lib("cb_vibe_pid", tmp_path, CB_VIBE_PID="08")
     assert r.returncode == 0 and r.stdout == "8", r.stderr
+
+
+def test_a_vibe_shell_never_speaks_as_the_claude_session_it_inherits(tmp_path):
+    """#532 review, RT-6.10: a Vibe started from a Claude Code shell hands that session's
+    CLAUDE_CODE_SESSION_ID on to every command of its shell tool, and endpoint-sid-<key>.env is
+    another agent's file: with VIBE_SESSION set the Vibe tie is asked first and Claude's id never,
+    so the shell reaches its own session or none."""
+    parent = str(os.getpid())
+    claude = _endpoint(tmp_path, f"endpoint-sid-{_key('c-1')}.env", f"claude:{_key('c-1')}")
+    vibe = _endpoint(tmp_path, _vibe_name(tmp_path, parent), _vibe_tie(tmp_path, parent))
+    env = {"VIBE_SESSION": "1", "CLAUDE_CODE_SESSION_ID": "c-1"}
+    r = _lib("cb_bus_file", tmp_path, **env)
+    assert r.returncode == 0 and r.stdout == str(vibe), (r.returncode, r.stdout, r.stderr)
+    assert claude.exists()
+    vibe.unlink()  # no file of this shell's own: none at all, never the Claude agent's
+    r = _lib("cb_bus_file", tmp_path, **env)
+    assert r.returncode == 1 and r.stdout == "", (r.returncode, r.stdout)
+
+
+def test_a_vibe_shells_start_report_is_never_the_claude_sessions(tmp_path):
+    """#532 review: cb_start_file follows the same rule — this session's report is the one keyed
+    on the Vibe process and the folder, never the start stage of the id it inherits."""
+    parent = str(os.getpid())
+    d = tmp_path / "s" / "choirbus"
+    d.mkdir(parents=True)
+    d.chmod(0o700)
+    claude = d / f"start-stage-sid-{_key('c-1')}.json"
+    claude.write_text("[]")
+    vibe = d / f"start-stage-vibe-{_key(_folder(tmp_path))}-{parent}.json"
+    vibe.write_text("[]")
+    env = {"VIBE_SESSION": "1", "CLAUDE_CODE_SESSION_ID": "c-1"}
+    r = _lib("cb_start_file", tmp_path, **env)
+    assert r.returncode == 0 and r.stdout == str(vibe), (r.returncode, r.stdout, r.stderr)
+    vibe.unlink()
+    r = _lib("cb_start_file", tmp_path, **env)
+    assert r.returncode == 1 and r.stdout == "", (r.returncode, r.stdout)
+
+
+def test_an_opencode_file_in_the_folder_is_named_as_one(tmp_path):
+    """#532 review: the folder's file may be a session of any harness — an OpenCode one, not "a
+    Vibe session" — and the reason names the session it found, its CB_TIE's harness."""
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    wkey = _key(str(ws.resolve()))
+    _endpoint(tmp_path, f"endpoint-{wkey}.env", f"opencode:{_key('oc-1')}", ws=wkey)
+    env = {"VIBE_SESSION": "1", "CB_VIBE_PID": PID, "CB_WORKSPACE": str(ws)}
+    r = _lib("cb_bus_file", tmp_path, **env)
+    assert r.returncode == 1 and r.stdout == "", (r.returncode, r.stdout)
+    r = _lib("cb_bus_explain", tmp_path, **env)
+    assert "another opencode session" in r.stderr, r.stderr
+    assert "another Vibe session" not in r.stderr, r.stderr
+
+
+def test_a_shell_in_a_subfolder_is_told_the_folder_that_works(tmp_path):
+    """#532 review, RT-6.10: this session's file is keyed on the folder its server serves, so a
+    shell in a subfolder names none, and `exec <script>` keeps that folder and fails there too.
+    The reason names that folder and the form that works: `cd <folder> && exec <script>`."""
+    parent = str(os.getpid())
+    _endpoint(tmp_path, _vibe_name(tmp_path, parent), _vibe_tie(tmp_path, parent))
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    env = {"VIBE_SESSION": "1"}
+    r = _lib("cb_bus_file", tmp_path, where=sub, **env)
+    assert r.returncode == 1 and r.stdout == "", (r.returncode, r.stdout)
+    r = _lib("cb_bus_explain", tmp_path, where=sub, **env)
+    assert f"'cd {tmp_path} && exec <script>'" in r.stderr, r.stderr
+    assert "belongs to another" not in r.stderr, r.stderr

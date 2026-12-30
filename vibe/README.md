@@ -55,6 +55,11 @@ runs it â€” the hooks and the plugin's MCP server are that process's children â€
 finds its own server and never another one's (#532). A shell command Vibe did not start, or one
 it started inside a pipeline, has no server of its own and says so: use the bus tools instead.
 
+That holds for the terminal `vibe` only. An editor that drives Vibe over ACP keeps its sessions
+in one process (`vibe/acp/agent.py`), and they would share pid, tie and endpoint file: one agent
+on the bus, each session reading the other's posts. Nothing here serves that yet (#532); until
+it does, the plugin is for the terminal Vibe, one session per process.
+
 ## Waking the agent: the loop sets itself up
 
 Nothing on the bus can wake an idle Vibe session, but Vibe can repeat a prompt on a schedule.

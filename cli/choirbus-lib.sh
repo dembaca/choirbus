@@ -450,6 +450,10 @@ cb_load_session_file() {
 #      the agent starts have it), then a hook input's session id
 #      (CB_HOOK_SESSION_ID): endpoint-sid-<sha1(id)>.env; without one, the
 #      workspace's file of one of these ids (cb_bus_claude_workspace, RT-6.57).
+#      Never with VIBE_SESSION set (#532): a shell of Vibe's that was started from
+#      a Claude Code session carries its id, and that agent's file is not this
+#      session's: the Vibe tie answers first, and only it (endpoint-vibe-<folder
+#      key>-<pid>.env, #532).
 #   2. Else (no such id) the workspace from CLAUDE_PROJECT_DIR, CURSOR_PROJECT_DIR or
 #      CB_WORKSPACE, the first one set, resolved: endpoint-<sha1(dir)>.env of
 #      exactly that directory, no walk.
@@ -475,23 +479,30 @@ cb_load_session_file() {
 # would then speak as (RT-6.10). --any-tie finds it (cb_bus_moved_server, by CB_WORKSPACE_KEY),
 # so the reason names a server under another session and its fix (ADR-038 point 8, RT-6.57).
 cb_bus_file() {
-  local any="" sid key f ties="" pid
+  local any="" sid key f ties="" pid vibe=""
   [[ "${1:-}" == --any-tie ]] && any=1
-  # In every state folder, the newest file where several hold it (cb_state_pick, #356).
-  for sid in "${CLAUDE_CODE_SESSION_ID:-}" "${CB_HOOK_SESSION_ID:-}"; do
-    sid="${sid//[[:space:]]/}"
-    [[ -n "$sid" ]] || continue
-    key="$(cb_key16 "$sid")"
-    [[ -n "$key" ]] || continue
-    ties+=" claude:${key}"
-    if f="$(cb_state_pick "endpoint-sid-${key}.env")"; then
-      printf '%s' "$f"
-      return 0
+  # A command of Vibe's shell tool inherits the environment of the shell Vibe serves (#532):
+  # started from a Claude Code session, it carries CLAUDE_CODE_SESSION_ID, and the file under
+  # that id is that agent's — speaking through it posts as another agent (RT-6.10). With
+  # VIBE_SESSION set the Vibe tie below is asked first and Claude's id never.
+  [[ -n "${VIBE_SESSION:-}" ]] && vibe=1
+  if [[ -z "$vibe" ]]; then
+    # In every state folder, the newest file where several hold it (cb_state_pick, #356).
+    for sid in "${CLAUDE_CODE_SESSION_ID:-}" "${CB_HOOK_SESSION_ID:-}"; do
+      sid="${sid//[[:space:]]/}"
+      [[ -n "$sid" ]] || continue
+      key="$(cb_key16 "$sid")"
+      [[ -n "$key" ]] || continue
+      ties+=" claude:${key}"
+      if f="$(cb_state_pick "endpoint-sid-${key}.env")"; then
+        printf '%s' "$f"
+        return 0
+      fi
+    done
+    if [[ -n "$ties" ]]; then
+      cb_bus_claude_workspace "$ties" "$any"
+      return
     fi
-  done
-  if [[ -n "$ties" ]]; then
-    cb_bus_claude_workspace "$ties" "$any"
-    return
   fi
   # A Vibe session's file is keyed on its process and the folder it serves (#532): the folder's
   # file may be another Vibe session's in the same checkout, and a process number comes round
@@ -757,12 +768,14 @@ cb_console_refusal() {
 # This session's start-stage file (startstage.py, #825): start-stage-sid-<key>.json, else a Vibe
 # session's start-stage-vibe-<folder key>-<pid>.json, else the workspace's
 # start-stage-<key>.json, keyed as the endpoint file is (same candidates, same order as
-# cb_bus_file, without its tie check: the file is read as data only). Prints the newest such
-# file in the state folders, returns 1 when there is none.
+# cb_bus_file, without its tie check: the file is read as data only; and never a Claude Code id
+# where VIBE_SESSION names a Vibe session, #532). Prints the newest such file in the state
+# folders, returns 1 when there is none.
 cb_start_file() {
-  local dir key v sid="${CLAUDE_CODE_SESSION_ID:-}" pid
+  local dir key v sid="${CLAUDE_CODE_SESSION_ID:-}" pid vibe=""
+  [[ -n "${VIBE_SESSION:-}" ]] && vibe=1
   sid="${sid//[[:space:]]/}"
-  if [[ -n "$sid" ]]; then
+  if [[ -z "$vibe" && -n "$sid" ]]; then
     key="$(printf '%s' "$sid" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
     [[ -n "$key" ]] && cb_state_pick "start-stage-sid-${key}.json"
     return
@@ -1019,18 +1032,56 @@ cb_bus() {
   [[ "$CB_BUS_STATUS" == 200 ]]
 }
 
+# The harness an endpoint file's session belongs to (RT-6.10, session_file.session_tie): the part
+# before the `:` of its CB_TIE — claude, opencode, pi, vibe, or workspace for a session no id
+# names — and "" for a server of a release before 0.108.0, which wrote none. For a reason's text:
+# it names the session a shell found, never a harness it did not look at (#532 review).
+cb_harness_of() {
+  local tie
+  tie="$(cb_kv "${1:-}" CB_TIE 2>/dev/null)"
+  printf '%s' "${tie%%:*}"
+}
+
+# The folder this shell's Vibe session is served from (#532, review), found from where the shell
+# is: a Vibe session's endpoint file is keyed on its process and the folder its server serves, so
+# the folder the shell is in, or one above it, whose key names a file of this shell's process is
+# that one. Prints it (resolved, never a walk into another session's: the name holds this
+# process); fails when no file of this session's lies at or above the shell — the server has not
+# written one yet, or no process of this shell's serves a session.
+cb_vibe_folder() {
+  local dir key pid
+  pid="$(cb_vibe_pid)" || return 1
+  dir="$(pwd -P 2>/dev/null)" || return 1
+  while :; do
+    key="$(cb_key16 "$dir")"
+    if [[ -n "$key" ]] && cb_state_pick "endpoint-vibe-${key}-${pid}.env" >/dev/null; then
+      printf '%s' "$dir"
+      return 0
+    fi
+    [[ "$dir" == "/" ]] && return 1
+    dir="$(dirname "$dir")"
+  done
+}
+
 # Why the last cb_bus call failed, for a person or agent reading stderr. The
 # scripts an agent runs by hand have no other way onto the bus: no token.
 cb_bus_explain() {
   local how="start the MCP server of this session: Claude Code, Cursor and OpenCode start it from their MCP config (adapters/, arc42 §7.2); the shell finds it by the session id, CLAUDE_PROJECT_DIR / CURSOR_PROJECT_DIR / CB_WORKSPACE, else from the workspace directory (RT-6.17)"
-  local other refused
+  local other refused folder harness
   if [[ -n "${cb_bus_session_refused:-}" ]]; then
     echo "choirbus: this MCP server serves an OpenCode session this shell does not name (OPENCODE_SESSION_ID unset here, or another); use the bus tools of your session (RT-6.17)" >&2
   elif [[ -z "${CB_BUS_FROM:-}" ]] && cb_vibe_pid >/dev/null; then
-    # #532: a Vibe session has its own file, keyed on its process; this shell has no server of
-    # its own, and the folder's is another session's (or this shell is not Vibe's child).
-    if other="$(cb_bus_workspace_file --any-tie 2>/dev/null)"; then
-      echo "choirbus: this project's MCP server belongs to another Vibe session; use the bus tools of your session (RT-6.10, RT-6.17)" >&2
+    # #532: a Vibe session has its own file, keyed on its process and the folder it serves; this
+    # shell names none of its own. The reason says what it found and what works from here: this
+    # session's file in another folder (exec keeps the folder, so it fails from a subfolder too —
+    # `cd <folder> && exec <script>` does not), else the folder's file, which is another session's
+    # and whose CB_TIE names its harness. Only where neither is there is exec the answer: it makes
+    # the command Vibe's child, and the folder one is in is then the one the server serves.
+    if folder="$(cb_vibe_folder)"; then
+      echo "choirbus: no MCP server of this session found from $(pwd -P) — its server is keyed on the folder it serves, ${folder}: run the script as 'cd ${folder} && exec <script>'; use the bus tools of your session (RT-6.10)" >&2
+    elif other="$(cb_bus_workspace_file --any-tie 2>/dev/null)"; then
+      harness="$(cb_harness_of "$other")"
+      echo "choirbus: this folder's MCP server belongs to another ${harness:-older} session; use the bus tools of your session (RT-6.10, RT-6.17)" >&2
     else
       echo "choirbus: no MCP server of this session found — a Vibe session's server is found by its process, and the shell tool runs each command as a child of a fresh shell: run the script as 'exec <script>'; use the bus tools of your session (RT-6.10)" >&2
     fi

@@ -1210,11 +1210,20 @@ def _being_taken(name: str) -> bool:
 
 
 def _takes_no_predecessor(bot_id: str) -> bool:
-    """Whether this start takes no predecessor's name over: without a bot on the workspace tie
-    when another server of the workspace holds the tie (_hold_tie), and without a known
-    installation (#1333: no issuer or client), which is one line in the log. A bot id's state
-    may still be copied: it is that bot's installation's."""
-    if not _BOT_ID_RE.fullmatch(bot_id) and session_tie()[0] == "workspace" and not _hold_tie():
+    """Whether this start takes no predecessor's name over: on a Vibe tie never (#532; see
+    below), without a bot on the workspace tie when another server of the workspace holds the
+    tie (_hold_tie), and without a known installation (#1333: no issuer or client), which is
+    one line in the log. A bot id's state may still be copied: it is that bot's installation's.
+
+    A Vibe tie is the process number and the folder it serves, and after a reboot a new session
+    comes up with the number of one that died in the same folder: its marker names this very tie,
+    so that session's open asks and threads would pass for this one's. It never does: a restarted
+    server of one session keeps its nonce and latches the name it had, which needs no takeover,
+    and any other name under this tie is a session this process is not."""
+    harness, _ = session_tie()
+    if harness == "vibe":
+        return True
+    if not _BOT_ID_RE.fullmatch(bot_id) and harness == "workspace" and not _hold_tie():
         return True
     if not install():
         logging.getLogger(__name__).info("session: no predecessor's state taken over: the login's "
@@ -1232,7 +1241,8 @@ def _copy_source(bot_id: str, name: str) -> tuple[str | None, list[int]]:
     gone), checked again under that lock for a CB_TAKEN_BY another start wrote meanwhile, its
     own unfinished takeover finished first (_finish); a predecessor still running is passed
     over, not waited for. Else the bot id, or None without one. Without a bot on the
-    workspace tie only the holder of tie-<hash>.lock takes a predecessor (_hold_tie)."""
+    workspace tie only the holder of tie-<hash>.lock takes a predecessor (_hold_tie), and a
+    Vibe tie takes none: its names are another session's (#532, _takes_no_predecessor)."""
     for pred in ([] if _takes_no_predecessor(bot_id) else _candidates(bot_id, name)):
         fd = _claim(pred)
         if fd is None:

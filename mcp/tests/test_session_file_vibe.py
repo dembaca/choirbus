@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from choirbus import session_file
+from takeover_rig import NAME, NAME_B
 
 PID = "4321"
 
@@ -131,3 +132,29 @@ def test_a_vibe_process_is_never_unkeyed_not_even_in_the_home_directory(monkeypa
     assert session_file.unkeyed() == session_file.workspace()[0] != ""
     monkeypatch.setenv("CB_VIBE_PID", PID)
     assert session_file.unkeyed() == ""
+
+
+def test_a_reused_pid_takes_no_old_sessions_state_over(monkeypatch) -> None:
+    """#532 review, RT-6.2 step 9: after a reboot a new Vibe process can come up with the number
+    of one that died in the same folder, so its CB_TIE is that session's — and the latch would
+    copy the open asks and threads of a session it never was. The Vibe tie takes no predecessor:
+    a restarted server of one session keeps its nonce instead, so its name is its own and needs
+    no takeover."""
+    monkeypatch.setenv("CB_VIBE_PID", PID)
+    monkeypatch.setenv("CB_LOGIN_ISSUER", "https://login.example/realms/choirbus")
+    monkeypatch.setenv("CB_LOGIN_CLIENT_ID", "choirbus-host")
+    state = session_file.state_dir()
+    state.mkdir(parents=True)
+    # The dead session of this folder and this number: its marker names this very tie, and its
+    # lock lies free beside it.
+    gone = NAME
+    (state / f"copied-{gone}.env").write_text(f"CB_TIE={session_file.tie()}\n"
+                                              f"CB_INSTALL={session_file.install()}\n")
+    (state / f"asks-{gone}.env").write_text("an open ask\n")
+    (state / f"threads-{gone}.env").write_text("a thread\n")
+    (state / f"key-{gone}.lock").write_text("")
+    assert session_file.latch(NAME_B, "work", "") == []
+    assert not (state / f"asks-{NAME_B}.env").exists()
+    assert not (state / f"threads-{NAME_B}.env").exists()
+    assert "CB_TAKEN_BY" not in (state / f"copied-{gone}.env").read_text()
+    assert session_file.state_key("") == NAME_B

@@ -4,6 +4,12 @@ Joining the bus from this harness, and what to check before you trust it: [joini
 
 **Basic:** MCP server and skill, the NATS login; no turn hooks, no push, no permission DMs; tested with Vibe 3.2.0. Without hooks or push the agent hears the bus only when it looks, so a post waits until the agent next looks.
 
+**The terminal `vibe` only.** An editor that drives Vibe over ACP keeps its sessions in one
+process (`vibe/acp/agent.py`), and they share the pid and the folder a Vibe session's files are
+named by ([RT-6.17 step 2](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)):
+two of them would be one agent on the bus, each session reading the other's messages. Not solved
+yet (#532): start the bus in a terminal Vibe, one session per process.
+
 Vibe runs the bus's MCP server from a `[[mcp_servers]]` block in its `config.toml` and
 reads the skill from its skills directory. Its tools are then named `bus_<tool>`
 (`bus_info`, `bus_wait_for_events`, …). Vibe has no sandbox and corral does not run it
@@ -91,9 +97,14 @@ The MCP server logs in to the bus in your name with a device login
 No hook shows its link, and the device login opens no browser: `bus_info`'s `login` gives
 the link and the code while the login waits: open the link, log in and type the code shown
 at your own machine. Approve only a login you just started. The server refuses any post that carries the code or the link (RT-6.34
-step 11); that holds under Vibe too, since the check is in the MCP server. `--resume`
-keeps the bus identity: the server's login and key live in its `HOME`, and the first
-call after a resume may fail once while the new server logs in again.
+step 11); that holds under Vibe too, since the check is in the MCP server. A resume keeps the
+login, not the bus name: the server's login and key live in its `HOME`, so no new approval is
+asked for, and the first call may fail once while the new server logs in again. But a `vibe
+--resume` in a new terminal is a new process, and a Vibe session's name is keyed on its process
+and its folder: it joins as a new agent
+([RT-6.10 step 7](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)), and the
+mentions of the one before reach nobody. `/clear` and `/resume` inside a running Vibe keep the
+process, and the name with it.
 
 ## Reachability and the crown
 

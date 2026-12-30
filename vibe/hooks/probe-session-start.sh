@@ -7,9 +7,11 @@
 # The same text has the agent set up the wake loop itself once it is on the
 # bus (RT-6.69): list its loops, create ours only if it is missing, word for
 # word, so the person no longer types /loop (the fallback stays).
-# A session that begins (source: startup) forgets the name an earlier session of
-# this folder and this process number kept, before its server reads it
-# (session_start.py, #532): process numbers come round again after a reboot.
+# A session that may begin in the number of one that died in this folder (source:
+# startup, or resume in a new app server) forgets the name that session kept, before
+# its own server reads it (session_start.py, #532): process numbers come round again
+# after a reboot. Only while no server holds the lock beside the name; /clear, /fork and
+# a /resume inside the session keep it.
 # Later: rebind the server to the new session id after /clear or /resume, as the
 # Claude Code plugin's rebind_session does. A waiting NATS login is the person's
 # /choirbus-join (RT-6.34 step 10): its answer, link and code included, is shown
