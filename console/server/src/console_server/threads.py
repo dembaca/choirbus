@@ -408,11 +408,12 @@ class Reads:
         busy home — from one budget of IDS_READS_MAX reads for the whole request, its
         homes together; what the budget does not reach is simply missing. After each
         read every id it passed is done, found or no longer in the stream, so the next
-        starts at what is left and a deleted id blocks no later one. A home the login
-        service refuses to read (403) or does not hold (404) is skipped and named in
-        `locked`: its ids show the page's lock; the rest stay missing without an error,
-        and a read that ran out of time answers 503, never ids that look found and are
-        not."""
+        starts at what is left and a deleted id blocks no later one. A home the login is
+        not a member of — the service's 403 in its own words — or one the service does
+        not hold (404) is skipped and named in `locked`: its ids show the page's lock;
+        any other refusal, a closed home, a login gone, is skipped alone, its ids stay
+        missing without an error; and a read that ran out of time answers 503, never ids
+        that look found and are not."""
         if not post_ids or len(post_ids) > ASK_IDS_MAX:
             return homes.Answer(400, {"error": "name at most 16 post ids"})
         homes_of: dict[str, list[int]] = {}
@@ -433,9 +434,13 @@ class Reads:
                                                  "ids": [f"n1:{home}:{s}" for s in sorted(want)]},
                                         collect)
                 if answer.status in (403, 404):
-                    # the home is locked or gone: its ids show the page's lock, and the
-                    # rest of the request goes on
-                    locked.append(home)
+                    # a home the login may not read — the member's 403 in the service's
+                    # own words, or one it does not hold — shows the page's lock; any
+                    # other refusal, a closed home, a login gone, is skipped: its ids
+                    # stay missing without an error. The rest of the request goes on.
+                    if answer.status == 404 or (isinstance(answer.doc, dict) and
+                                                answer.doc.get("error") == "you are not a member of this home"):
+                        locked.append(home)
                     break
                 if answer.status != 200:
                     return answer
@@ -450,6 +455,8 @@ class Reads:
                 log_read("ids", home, 0, len(collect.posts), self.person, collect.refused)
                 if collect.nothing or collect.past:
                     break               # the stream holds nothing more of these ids
+                if collect.pending_end:
+                    break               # the read saw the stream's end: no id is behind it
         return homes.Answer(200, {"locked": sorted(locked), "posts": [
             {"id": post_id, "rootId": f"n1:{post.home}:{post.root}" if post.root else None,
              "author": post.author, "at": int(post.at * 1000)}

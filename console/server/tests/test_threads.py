@@ -403,18 +403,54 @@ async def test_one_missing_id_costs_one_read() -> None:
 
 
 async def test_a_locked_home_is_skipped_and_named() -> None:
-    """A home the login service refuses (403) or does not hold (404) is skipped and named
-    in `locked`: its ids show the page's lock, and the rest of the request goes on."""
+    """A home the login is not a member of (the service's 403 in its own words) or one
+    the service does not hold (404) is skipped and named in `locked`: its ids show the
+    page's lock; a closed home's 403 is no lock, its ids stay missing, and the rest of
+    the request goes on either way."""
     reader = StubReader(per_read=[[post(3, pending=0)]])       # dev's read finds its id
-    directory = AskDirectory([Answer(403, {"error": "you are not a member"}),
+    directory = AskDirectory([Answer(403, {"error": "you are not a member of this home"}),
                               Answer(200, read_answer(pending=1)),
+                              Answer(403, {"error": "the home is closed"}),
                               Answer(404, {"error": "no such home"})])
     reads = the_reads(reader, directory)
-    answer = await reads.ask_ids("t", ["n1:harbor:5", "n1:dev:3", "n1:gone:7"])
+    answer = await reads.ask_ids("t", ["n1:harbor:5", "n1:dev:3", "n1:moor:7", "n1:gone:9"])
     assert answer.status == 200
     assert answer.doc["locked"] == ["gone", "harbor"]
     assert [p["id"] for p in answer.doc["posts"]] == ["n1:dev:3"]
-    assert [b["home"] for b in directory.bodies] == ["harbor", "dev", "gone"]
+    assert [b["home"] for b in directory.bodies] == ["harbor", "dev", "moor", "gone"]
+
+
+async def test_an_id_behind_the_streams_end_costs_no_read_more() -> None:
+    """The read that sees the stream's end has passed every id behind it: they are done
+    with it, none is read for again."""
+    reader = StubReader(per_read=[[post(3, pending=0)]])
+    directory = AskDirectory([Answer(200, read_answer(pending=1))])
+    reads = the_reads(reader, directory)
+    answer = await reads.ask_ids("t", ["n1:dev:3", "n1:dev:3000"])
+    assert answer.status == 200
+    assert [p["id"] for p in answer.doc["posts"]] == ["n1:dev:3"]
+    assert len(directory.bodies) == 1
+
+
+async def test_the_read_budget_is_one_for_all_the_homes() -> None:
+    """The IDS_READS_MAX reads are one budget for the whole request, its homes together:
+    what it does not reach is simply missing, never an error, and no home starts its
+    own count."""
+    monkey = pytest.MonkeyPatch()
+    monkey.setattr(threads, "IDS_READS_MAX", 2)
+    monkey.setattr(threads, "PAGE_SCANNED", 2)
+    try:
+        reader = StubReader(per_read=[[post(4, pending=2999), post(5, pending=2998)],
+                                      [post(6, pending=2997), post(7, pending=2996)]])
+        directory = AskDirectory([Answer(200, read_answer(pending=3000)),
+                                  Answer(200, read_answer(pending=3000))])
+        reads = the_reads(reader, directory)
+        answer = await reads.ask_ids("t", ["n1:dev:3000", "n1:harbor:3000"])
+    finally:
+        monkey.undo()
+    assert answer.status == 200
+    assert answer.doc == {"locked": [], "posts": []}
+    assert [b["home"] for b in directory.bodies] == ["dev", "dev"]
 
 
 async def test_the_lock_and_the_again_later_come_through(secure) -> None:
