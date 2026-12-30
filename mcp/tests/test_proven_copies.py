@@ -124,6 +124,7 @@ async def test_a_word_of_another_channel_or_a_malformed_one_is_dropped_alone(
         for bad in ({COPY: _said(mine.id.replace("home", "guest"), name, at)}, {COPY: "n1:home:1"},
                     {COPY: good | {"sender": 5}}, {COPY: good | {"sender": "no name"}},
                     {COPY: good | {"at": True}}, {COPY: good | {"at": 1.5}}, {COPY: good | {"at": -1}},
+                    {COPY: good | {"at": 2 ** 63}}, {COPY: good | {"at": 10 ** 400}},
                     {COPY: good | {"of": 7}}, {COPY: {}}, {"no post id": good}, [COPY], "x"):
             by_id = await _read(rig, port, _with(_rows(port, mine.id, SHARED_BOT), copies=bad))
             assert not _is_copy(by_id, mine.id), bad

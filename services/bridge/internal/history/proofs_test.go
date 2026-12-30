@@ -201,6 +201,32 @@ func TestEachPartNamesItsOwnPosts(t *testing.T) {
 	}
 }
 
+// What a part says of its posts counts into the part's size: four small posts
+// whose lines in copies together pass one part's bytes go out in more than one.
+func TestTheWordsOnAPostCountIntoItsPartsSize(t *testing.T) {
+	r, c := proofRig(t)
+	base := r.now.Add(-time.Hour).UnixMilli()
+	var posts []map[string]any
+	for i := 0; i < 4; i++ {
+		posts = append(posts, copyOf(post(pid(i), "u-bot", base+int64(i)), fmt.Sprintf("n1:home:%d", 40+i)))
+		c[fmt.Sprintf("home.%d", 40+i)] = mirror.Post{ID: pid(i), Sender: strings.Repeat("s", maxPartBytes/3), At: 1}
+	}
+	r.mm.posts[cid] = posts
+	replies, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"since":%d}`, channel, base-1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parts := results(t, replies)
+	if len(parts) < 2 {
+		t.Fatalf("parts: %d", len(parts))
+	}
+	for _, part := range parts {
+		if len(part.Posts) > 2 || len(part.Copies) != len(part.Posts) {
+			t.Fatalf("a part of %d posts with %d copies", len(part.Posts), len(part.Copies))
+		}
+	}
+}
+
 // The history answer's result with copies and notes as a host reads it (ADR-046,
 // #566): the bytes the handler answers are the fixture the MCP server's rows run
 // through the readers of today and of the older hosts.

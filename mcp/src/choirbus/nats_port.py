@@ -692,11 +692,13 @@ def _word_seq(channel: str, of: Any) -> int | None:
 
 def _copy_word(channel: str, mm_id: Any, entry: Any) -> BridgeWord | None:
     """One entry of a history answer's `copies`, read strictly: a Mattermost id, `of` a bus id of the asked
-    channel, `sender` "" or a NATS name, `at` a whole number of nanoseconds (absent: 0). None for any other."""
+    channel, `sender` "" or a NATS name, `at` a whole number of nanoseconds below 2**63 (absent: 0). None for any other."""
     if not isinstance(mm_id, str) or not _ID.fullmatch(mm_id) or not isinstance(entry, Mapping):
         return None
     seq, sender, at = _word_seq(channel, entry.get("of")), entry.get("sender", ""), entry.get("at", 0)
-    if seq is None or not isinstance(sender, str) or isinstance(at, bool) or not isinstance(at, int) or at < 0:
+    if seq is None or not isinstance(sender, str) or isinstance(at, bool) or not isinstance(at, int):
+        return None
+    if not 0 <= at < 2 ** 63:  # a time the stream can give
         return None
     if sender and not is_nats_user(sender):
         return None
@@ -6696,8 +6698,8 @@ class NatsPort:
         so an agent answers in the thread by it; it approves, assigns and confirms nothing a direct
         read would not, and a person's reply in it is shown as the Mattermost thread read shows it.
         A bot's post naming a post the memory holds takes its bus id only as a checked copy
-        (`_history_copies`): any other keeps its Mattermost id, so a real copy whose author cannot
-        be checked now (the bridge bot's own, a swept bot's) stands beside its original until #1689."""
+        (`_history_copies`: by the bot's record, or by the bridge's word, ADR-046): any other keeps
+        its Mattermost id and stands beside the post it names."""
         root_mm = _text(last, "thread") if last is not None else ""
         if not _ID.fullmatch(root_mm):
             raise _HistoryError("the bridge's history thread names no root")
