@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from choirbus import a2a, compose, hookapi, lease, ownpost, server, session_file, statuspost
+from choirbus.mmjson import post_of
 from choirbus.model import Post
 
 from test_listener_opens_inbox import EMPTY, LONG_POLL, OTHER, UID, Fresh
@@ -92,35 +93,68 @@ async def test_the_wait_for_events_marks_know_the_remembered_thread(fresh: Fresh
     assert "for_crown" not in item
 
 
-@pytest.mark.parametrize(("started", "marks"), [(True, (True, True)), (False, (True, False)), (None, None)])
-async def test_the_listed_posts_carry_what_is_remembered(fresh: Fresh, monkeypatch: pytest.MonkeyPatch,
-                                                         started: bool | None, marks: Any) -> None:
+async def listed(fresh: Fresh, pid: str) -> dict[str, Any]:
+    """The post as /v1/posts hands it to the listener."""
+    _code, body, *_ = await hookapi.posts(fresh.client, {"since": "1"}, {})
+    [got] = [p for p in body["posts"] if p["id"] == pid]
+    return got
+
+
+@pytest.mark.parametrize(("started", "marks"), [(True, (True, True)), (False, (True, False)), (None, (False, False))])
+async def test_the_listed_posts_carry_what_is_remembered(fresh: Fresh, unreadable: None,
+                                                         monkeypatch: pytest.MonkeyPatch,
+                                                         started: bool | None, marks: tuple[bool, bool]) -> None:
     async def lost(_client: Any, _root: str, _uid: str) -> None:
         return None
 
     monkeypatch.setattr(hookapi.gate, "in_thread", lost)
     if started is not None:
         ownpost.keep_thread(UID, R, started)
-    got = await hookapi._my_threads(fresh.client, [post(named.PID, R, user=OTHER)], UID)
-    assert got.get(named.PID) == marks
+    named.arrive(fresh, RESULT, props=named.said(RESULT, "RESULT"))
+    got = await listed(fresh, named.PID)
+    assert (got["my_thread"], got["my_root"]) == marks
 
 
-async def test_an_ack_is_judged_with_what_is_remembered(fresh: Fresh, monkeypatch: pytest.MonkeyPatch) -> None:
-    seen: list[bool | None] = []
+@pytest.mark.parametrize("started", [True, False])
+async def test_a_remembered_thread_does_not_make_an_ack_answer_an_own_handover(
+        fresh: Fresh, unreadable: None, monkeypatch: pytest.MonkeyPatch, started: bool) -> None:
+    """RT-6.14 step 8: unread, the thread stays "not known" for an ACK, at the push and for the listener."""
+    async def lost(_client: Any, _root: str, _uid: str) -> None:
+        return None
 
-    async def of(_client: Any, _post: Post, _uid: str, *, mine: bool | None = None) -> str:
-        seen.append(mine)
-        return statuspost.ACK
-
-    monkeypatch.setattr(statuspost, "of", of)
+    monkeypatch.setattr(hookapi.gate, "in_thread", lost)
+    ownpost.keep_thread(UID, R, started)
+    named.arrive(fresh, "ACK taken", props=named.said("ACK taken", "ACK"))
+    assert (await listed(fresh, named.PID))["status"] == statuspost.ACK
+    event = SimpleNamespace(post=post_of(fresh.client.posts[0]), channel_type="")
     monkeypatch.setattr(server, "_my_id", lambda _client: _done(UID))
-    ownpost.keep_thread(UID, R, False)
-    await server._ack_settled(SimpleNamespace(post=post(named.PID, R, user=OTHER), channel_type=""))
-    assert seen == [True]
+    await server._ack_settled(event)
+    assert event.status == statuspost.ACK
 
 
 async def _done(value: str) -> str:
     return value
+
+
+@pytest.mark.parametrize("path", ["push", "wait_for_events"])
+async def test_a_thread_remembered_as_started_is_not_read(fresh: Fresh, here: named.Here,
+                                                         monkeypatch: pytest.MonkeyPatch, path: str) -> None:
+    reads: list[str] = []
+
+    async def counted(item: Any, _uid: str) -> bool:
+        reads.append(item["post"]["root_id"])
+        return True
+
+    monkeypatch.setattr(server, "_in_my_thread", counted)
+    ownpost.keep_thread(UID, R, True)
+    item = {"kind": "watched_channel", "post": {"id": named.PID, "root_id": R, "message": "who has it?"}}
+    if path == "push":
+        assert await server._push_addressed(item)
+    else:
+        event = SimpleNamespace(post=post(named.PID, R, user=OTHER))
+        await server._mark_returned(event, item, UID, lease.WAKE_CROWN, None)
+        assert "for_crown" not in item
+    assert reads == []
 
 
 async def test_an_own_post_is_remembered_as_started_or_written(fresh: Fresh) -> None:

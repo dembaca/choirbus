@@ -1291,10 +1291,11 @@ async def posts(client: ChatPort, query: Mapping[str, str], body: Mapping[str, A
         agent_threads = await _agent_threads(client, raw, uid) if _marks_agent_threads(raw, uid) else set()
     gated, absent = gate.gated(uid), gate.absent(uid)
     opened = await _joined_open(client, raw, agents)
+    shown = _with_remembered(raw, mine, uid) if since else mine
     status = await _statuses(client, raw, agents, uid, mine) if since and home else {}
     # Which channel this is, for choirbus-poll.sh to say: as asked, else the work channel's name.
     return 200, {"channel": query.get("channel", "") or client.work_channel_name,
-                 "posts": [_slim(p, agents, gated, absent, agent_threads, mine, opened, home) | status.get(p.id, {})
+                 "posts": [_slim(p, agents, gated, absent, agent_threads, shown, opened, home) | status.get(p.id, {})
                            for p in raw]}
 
 
@@ -1354,19 +1355,28 @@ async def _my_threads(client: ChatPort, raw: list[Post], uid: str) -> dict[str, 
             if root is not None and not root.from_webhook and root.user_id == uid:
                 out[p.id] = (True, True)
                 continue
-            if (got := await _thread_of(client, p.root_id, uid)) is not None:
+            if ownpost.remembered(uid, p.root_id) == ownpost.STARTED:
+                continue  # known without a read (_with_remembered)
+            got = await gate.in_thread(client, p.root_id, uid)
+            if got is not None:
                 out[p.id] = got
     return out
 
 
-async def _thread_of(client: ChatPort, root_id: str, uid: str) -> tuple[bool, bool] | None:
-    """gate.in_thread with what mine-<key>.env remembers (#1858), for the listener's waking alone: a thread
-    started needs no read, one written in is this agent's even where it cannot be read."""
-    kind = ownpost.remembered(uid, root_id)
-    if kind == ownpost.STARTED:
-        return True, True
-    got = await gate.in_thread(client, root_id, uid)
-    return (True, bool(got and got[1])) if kind else got
+def _with_remembered(raw: list[Post], read: Mapping[str, tuple[bool, bool]],
+                     uid: str) -> dict[str, tuple[bool, bool]]:
+    """`read` (_my_threads) with what mine-<key>.env remembers (#1858), for the listener's waking alone: a thread
+    started is this agent's without a read, one written in even where it cannot be read. An ACK's status is
+    judged by `read` alone (_statuses)."""
+    out = dict(read)
+    for p in raw:
+        if not p.root_id or p.user_id == uid or p.type:
+            continue
+        kind = ownpost.remembered(uid, p.root_id)
+        if kind:
+            started = kind == ownpost.STARTED or out.get(p.id, (False, False))[1]
+            out[p.id] = (True, started)
+    return out
 
 
 async def ask_reactions(client: ChatPort, query: Mapping[str, str],
