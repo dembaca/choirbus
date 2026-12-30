@@ -399,8 +399,10 @@ PROVEN = {
         # `_trust_home` takes the second-last token, recomputed; a record before the key
         # list is kept and judged once the keys are read, recomputed; the third round keeps
         # them per home and signer, recomputed; the fourth drops another member's records
-        # once the list is read, recomputed
-        "f8b1fa52d141815fb290a73ae69ffbedd6f3515ce52c0d23b7a9f3fffdbea391",
+        # once the list is read, recomputed; the fifth splits `_person` (its ground, the
+        # sweep and the kept record's judgement) out of mandate.py, no reader's behaviour:
+        # recomputed
+        "db4c529145aad6d3025ea775833d21cba0934cc5a46cb21598af67e2c6ec840b",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
