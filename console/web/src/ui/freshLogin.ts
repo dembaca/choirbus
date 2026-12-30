@@ -123,13 +123,16 @@ export const isNote = (x: Operator | Note): x is Note => "text" in x
  * switch. */
 export interface Fresh { me: Operator; onMe?: (me: Operator) => void }
 
+/** Whether a send under this login opens the pop-up first: the gesture after it starts within no click. */
+export const popsUp = (fresh: Fresh | undefined): fresh is Fresh => fresh !== undefined && loginOld(fresh.me)
+
 /** The fresh login before a passkey is asked for (#1812), for those sends: where the page knows its login is
  * older than the 10 minutes, the pop-up comes first (`thenFresh`, as for the approvals) — else the passkey was
  * asked for and the send refused only then. True: go on. False: none came, and `setNote` says why. Without
  * `fresh` the page does not know how old the login is: go on, the server says it. */
 export async function freshFirst(api: Pick<ConsoleApi, "me">, fresh: Fresh | undefined,
                                  signing: { setBusy: (b: boolean) => void; setNote: (n: Note | null) => void }): Promise<boolean> {
-  if (fresh === undefined || !loginOld(fresh.me)) return true
+  if (!popsUp(fresh)) return true
   return thenFresh({ api, me: fresh.me, onMe: fresh.onMe }, signing, () => Promise.resolve(true))
 }
 

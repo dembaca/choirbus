@@ -43,6 +43,15 @@ export const startOf = (items: readonly SignItem[]): SignRun =>
 /** Below this a browser that refuses a gesture nobody clicked for never asked the person. */
 const ASKED_MS = 1000
 
+/** What stands where the browser wants a new click for the passkey, after the fresh login's pop-up. */
+export const CLICK_AGAIN = "Signed in. Click again."
+
+/** What a failed gesture outside the dialog says (#1812: the follow, the mandate, the coordinator switch): a
+ * browser that refuses a gesture nobody clicked for, after the pop-up, asked the person nothing — that is no
+ * "The gesture was cancelled." */
+export const gestureText = (e: unknown, { byClick, ms }: Tried): string =>
+  isCancelled(e) && !byClick && ms < ASKED_MS ? CLICK_AGAIN : failureText(e)
+
 function isCancelled(e: unknown): boolean {
   if (e instanceof PasskeyError) return e.rule === "cancelled"
   return e instanceof DOMException && ["NotAllowedError", "AbortError"].includes(e.name)

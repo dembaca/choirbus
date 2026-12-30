@@ -16,7 +16,9 @@ import { keyState } from "../trust/unsigned"
 import { failureText, loadKey, nowSec, useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
 import { useMyAgents, agentIn, maySave, NO_RIGHT_TIP, type Mine } from "./useMyAgents"
-import { freshFirst } from "./freshLogin"
+import { freshFirst, popsUp } from "./freshLogin"
+import { gestureText } from "./signRun"
+import { useLeft } from "./useLeft"
 import { BotIcon, CrossIcon, Crown, HourglassIcon, PencilIcon, TrashIcon, ClockIcon } from "./icons"
 import { endsSoon, shortDay } from "./term"
 import "./Homes.css"
@@ -238,8 +240,10 @@ function MandateAsk({ h, coordinator, day, note, busy, onSign, onCancel }: {
  * where both steps fail the entry was not ended either (#1383); a second that fails leaves the signature
  * counting, with the page's notice saying so — another click tries both again. A cancelled gesture changes
  * nothing (#1383): neither step goes on. A login too old to send gets its fresh one in the pop-up before the
- * passkey is asked for (#1812, `freshFirst`); where none comes, the line says why. `noRight` keeps a mandate
- * from being set, never from being ended. */
+ * passkey is asked for (#1812, `freshFirst`); where none comes, the line says why, and a page left meanwhile
+ * sends nothing. `noRight` keeps a mandate from being set; its end is not disabled — without an agent of hers
+ * in the home the bus refuses the signed record, the line names that, and the entry is ended over the login
+ * service all the same. */
 function MandatePasskey({ h, by, choice, mandate, quiet, onAct, noRight }: {
   h: string; by: MandateBy; choice: MandateChoice
   mandate: { home: string; until?: string; note?: string } | null | undefined
@@ -247,14 +251,15 @@ function MandatePasskey({ h, by, choice, mandate, quiet, onAct, noRight }: {
   quiet: boolean
   onAct: Act
   /** The home's settings may not be saved now (#1812): the passkey's button stays off until they may —
-   * for a mandate that is set; its end is always possible. */
+   * for a mandate that is set; its end is not disabled. */
   noRight?: boolean
 }) {
   const [ask, setAsk] = useState(false)
   const [busy, setBusy] = useState(false)
   const [line, setLine] = useState<{ text: string; login: string | null } | null>(null)
   const end = choice.coordinator === ""
-  const off = noRight === true && !end // an end is always possible (#1812)
+  const off = noRight === true && !end // an end is not disabled (#1812)
+  const left = useLeft()
   const problem = mandateProblem(choice, nowSec())
   const say = (text: string, e?: unknown): void => {
     setLine({ text, login: e instanceof TrustRefused ? e.login : null })
@@ -263,15 +268,17 @@ function MandatePasskey({ h, by, choice, mandate, quiet, onAct, noRight }: {
     if (busy || mandate === undefined) return
     setAsk(false)
     // before the passkey: the login would refuse the send anyway
-    if (!await freshFirst(by.api, by.fresh, { setBusy, setNote: setLine })) return
+    const byClick = !popsUp(by.fresh)
+    if (!await freshFirst(by.api, by.fresh, { setBusy, setNote: setLine }) || left()) return
     setBusy(true) // one gesture at a time: a second click starts no second passkey request
+    const began = Date.now()
     setLine({ text: "Waiting for your passkey…", login: null })
     let signed: string | null = null
     let refused: unknown = null
     try {
       await signMandate(by, h, choice, nowSec())
     } catch (e: unknown) {
-      signed = failureText(e) // the record did not reach the trust subject
+      signed = gestureText(e, { byClick, ms: Date.now() - began }) // the record did not reach the trust subject
       refused = e
       if (gestureCancelled(e)) { // a cancelled gesture changes nothing (#1383): neither step goes on
         say(signed, refused); setBusy(false); return
@@ -1193,7 +1200,7 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
             )} />
           </YourHomes>
           {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine.agents} open={follow} onAddAgent={onAddAgent}
-            noRight={(h) => maySave(mine, h) === false} onMe={onMe}
+            noRight={(h) => maySave(mine, h) === false} noAgent={(h) => agentIn(mine, h) === false} onMe={onMe}
             approvals={memberParts} keys={keys} reads={reads} onKeys={approvals.setView} />}
         </div>
       )}

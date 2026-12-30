@@ -5,10 +5,12 @@ import { loadPattern, savePattern, type SavedPattern } from "../trust/patternSto
 import { TERM_MAX, type Pattern } from "../trust/signedobj"
 import { followSignerOf } from "./TrustFollow"
 import { gated } from "./useMyAgents"
-import { failureText, loadKey, NoteLine, nowSec, sender } from "./TrustParts"
+import { loadKey, NoteLine, nowSec, sender } from "./TrustParts"
 import { Crown, RenewIcon, WarnIcon } from "./icons"
 import type { Note } from "./useApprovals"
-import { freshFirst, type Fresh } from "./freshLogin"
+import { freshFirst, popsUp, type Fresh } from "./freshLogin"
+import { gestureText } from "./signRun"
+import { useLeft } from "./useLeft"
 
 /** The first release whose hosts count a home's pattern. */
 const PATTERN_SINCE = [0, 134, 0] as const
@@ -83,28 +85,32 @@ function OlderHosts({ hosts }: { hosts: AgentCard[] }) {
 /** "👑 Coordinator / No coordinator" of an own home; `tasks` ("Accept tasks from") stands on its line only with a
  * coordinator. "Save with passkey" appears once the switch differs from what stands. `noRight` (#1812): the home's
  * settings may not be saved now, so "No coordinator" cannot be set or renewed until they may; the way back to
- * a coordinator, which ends that record, always stays open. A login older than 10 minutes gets its fresh one
- * in the pop-up before the passkey is asked for. */
+ * a coordinator, which ends that record, is not disabled, but the bus refuses it too until an agent of hers
+ * runs there. A login older than 10 minutes gets its fresh one in the pop-up before the passkey is asked for;
+ * a page left meanwhile sends nothing. */
 export function PatternSwitch({ home, by, tasks, noRight }: { home: string; by: PatternBy; tasks: ReactNode; noRight?: boolean }) {
   const [picked, setPicked] = useState<Pattern | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
+  const left = useLeft()
   const saved = loadPattern(by.anchor, home)
   const stands = patternNow(saved, by.cards, home, nowSec())
   const shown = picked ?? stands
   const none = shown === "ad-hoc"
-  const off = noRight === true // "No coordinator" is not set or renewed; the way back stays open (#1812)
+  const off = noRight === true // "No coordinator" is not set or renewed; the way back is not disabled (#1812)
   const ends = saved?.pattern === "ad-hoc" && nowSec() < saved.until ? saved.until : null
   const save = async (): Promise<void> => {
     if (busy) return
     setNote(null)
-    if (!await freshFirst(by.api, by.fresh, { setBusy, setNote })) return
+    const byClick = !popsUp(by.fresh)
+    if (!await freshFirst(by.api, by.fresh, { setBusy, setNote }) || left()) return
     setBusy(true)
+    const began = Date.now()
     try {
       await signPattern(by, home, shown, nowSec())
       setPicked(null)
     } catch (e: unknown) {
-      setNote({ text: failureText(e), login: e instanceof TrustRefused ? e.login : null })
+      setNote({ text: gestureText(e, { byClick, ms: Date.now() - began }), login: e instanceof TrustRefused ? e.login : null })
     }
     setBusy(false)
   }
