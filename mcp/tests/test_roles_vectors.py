@@ -1,6 +1,7 @@
 """RT-6.70 (#1643, ADR-026's amendment of 2026-12-30): every case of tests/vectors/roles.json through
 choirbus.roles, the readers of the owner's role wish, the crown holder's role record and the reviewer's
-presence key `review`; the console's page is held to the same cases."""
+presence key `review`, and which role record counts (`pick`); the console's page is held to the same
+cases."""
 from __future__ import annotations
 
 import json
@@ -41,6 +42,17 @@ def test_role_record(case: dict[str, Any]) -> None:
 @pytest.mark.parametrize("case", VECTORS["review"], ids=lambda c: c["why"])
 def test_review(case: dict[str, Any]) -> None:
     _check(roles.decode_review(case["value"], case["now"], case["written"]), case)
+
+
+def _candidate(entry: dict[str, Any]) -> roles.RoleCandidate:
+    return roles.RoleCandidate(agent=entry["agent"], raw=_raw(entry), written=entry["written"], owner=entry["owner"])
+
+
+@pytest.mark.parametrize("case", VECTORS["pick"], ids=lambda c: c["why"])
+def test_pick(case: dict[str, Any]) -> None:
+    got = roles.pick_record([_candidate(e) for e in case["records"]], case["holder"], case["since"], case["owner"],
+                            case["now"])
+    assert (None if got is None else got.to_json()) == case["out"], case["why"]
 
 
 def test_every_reason_has_a_case() -> None:

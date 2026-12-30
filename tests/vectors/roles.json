@@ -1,5 +1,5 @@
 {
- "about": "RT-6.70, #1643, ADR-026's amendment of 2026-12-30: the two unsigned records of steering roles and the reviewer's presence key, as every reader takes them (mcp/src/choirbus/roles.py; the console's page reads them too, later). `wish`: the owner's wish on <presence>.wish.<home>.<agent>.<role>.<anchor>; `subject_role` is that subject's role token, `body` the JSON the console writes (sent as compact JSON) or `raw` the exact bytes. `role_record`: the crown holder's record on <presence>.role.<home>.<holder>, `body` or `raw` alike; it carries no `iat`, so one that does is refused (`key`). `review`: the presence key `review`, `value` as parsed from the presence JSON. `now` is the reader's clock in seconds since the epoch; `written` (role records and `review`) the server's time of the message, the JetStream message time, in seconds: an `ending` until is measured from it, and an `ending` entry is left out against `now`. `out` is the value kept, in its wire form (an `ending` reviewer whose until is not after now is left out of a role record's `reviewers`); `refused` the reason every reader drops the whole value with: size (wish over 256 bytes, role record over 3840: the body, below PRESENCE's 4096-byte message limit, with room for headers), json, shape (not an object), key (a key missing or unknown), v (anything but the integer 1: 1.0 and true too), type (a wrong type, a negative, float or boolean number), subject (the subject's role token is not crown or reviewer, or the body's role differs), role, want, state, outcome (unknown, or used on a reviewer wish), term (a wish's until not after iat or past 3600 s for crown, 28800 s for reviewer; an ending until more than 28860 s, 8 h and the 60 s skew, after `written`), future (a wish's iat more than 60 s after now), lapsed (now at or past until), until (until on active, or missing on ending), count (more than 8 reviewers or 16 outcomes), duplicate (an agent twice in reviewers, or an agent and role twice in wishes), agent (not an agent name: natsbus.AGENT_RE), why (missing on declined, present on another outcome, empty, over 120 characters or over 240 bytes of UTF-8, or with a control, direction or invisible character or more than 3 combining marks in a row). Checks run in this order: size, json, shape, key, v, the rest.",
+ "about": "RT-6.70, #1643, ADR-026's amendment of 2026-12-30: the two unsigned records of steering roles and the reviewer's presence key, as every reader takes them (mcp/src/choirbus/roles.py; the console's page reads them too, later). `wish`: the owner's wish on <presence>.wish.<home>.<agent>.<role>.<anchor>; `subject_role` is that subject's role token, `body` the JSON the console writes (sent as compact JSON) or `raw` the exact bytes. `role_record`: the crown holder's record on <presence>.role.<home>.<holder>, `body` or `raw` alike; it carries no `iat`, so one that does is refused (`key`). `review`: the presence key `review`, `value` as parsed from the presence JSON. `now` is the reader's clock in seconds since the epoch; `written` (role records and `review`) the server's time of the message, the JetStream message time, in seconds: an `ending` until is measured from it, and an `ending` entry is left out against `now`. `out` is the value kept, in its wire form (an `ending` reviewer whose until is not after now is left out of a role record's `reviewers`); `refused` the reason every reader drops the whole value with: size (wish over 256 bytes, role record over 3840: the body, below PRESENCE's 4096-byte message limit, with room for headers), json, shape (not an object), key (a key missing or unknown), v (anything but the integer 1: 1.0 and true too), type (a wrong type, a negative, float or boolean number), subject (the subject's role token is not crown or reviewer, or the body's role differs), role, want, state, outcome (unknown, or used on a reviewer wish), term (a wish's until not after iat or past 3600 s for crown, 28800 s for reviewer; an ending until more than 28860 s, 8 h and the 60 s skew, after `written`), future (a wish's iat more than 60 s after now), lapsed (now at or past until), until (until on active, or missing on ending), count (more than 8 reviewers or 16 outcomes), duplicate (an agent twice in reviewers, or an agent and role twice in wishes), agent (not an agent name: natsbus.AGENT_RE), why (missing on declined, present on another outcome, empty, over 120 characters or over 240 bytes of UTF-8, or with a control, direction or invisible character or more than 3 combining marks in a row). Checks run in this order: size, json, shape, key, v, the rest. `pick`: which role record counts (roles.pick_record, RT-6.70 step 5): `records` are the candidates, one per agent on <presence>.role.<home>.<agent>, each with `agent`, `written` (the server's time of the message), `owner` (that agent's attestation owner.anchor in token form, null when unknown) and `body` or `raw`; `holder` the crown holder (null for none), `since` the server's time of its takeover, `owner` the home_owner. The holder's record counts when written >= since and it decodes; otherwise the newest by written among the records of agents whose owner equals the home_owner that decode, a tie going to the agent name that sorts first by code point; otherwise none (`out` null). A record that does not decode counts as absent, the holder's too. `out` is {agent, record} with the record in its wire form.",
  "wish": [
   {
    "why": "a crown wish, one hour",
@@ -3575,6 +3575,797 @@
     "until": true
    },
    "refused": "type"
+  }
+ ],
+ "pick": [
+  {
+   "why": "the holder's record after its takeover wins over a newer one by another owner agent",
+   "now": 1800000000,
+   "holder": "alice-mac-k3x7q2ab",
+   "since": 1799999800,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "bob-nuc-m4n5p6qr",
+     "written": 1799999990,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "dave-vm-h2j3k4l5",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "alice-mac-k3x7q2ab",
+     "written": 1799999900,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "carol-pc-z9y8x7wv",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    }
+   ],
+   "out": {
+    "agent": "alice-mac-k3x7q2ab",
+    "record": {
+     "v": 1,
+     "reviewers": [
+      {
+       "agent": "carol-pc-z9y8x7wv",
+       "since": 1799997000,
+       "state": "active"
+      }
+     ],
+     "wishes": []
+    }
+   }
+  },
+  {
+   "why": "the holder's record written in the second of its takeover counts",
+   "now": 1800000000,
+   "holder": "alice-mac-k3x7q2ab",
+   "since": 1799999800,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "alice-mac-k3x7q2ab",
+     "written": 1799999800,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "carol-pc-z9y8x7wv",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "bob-nuc-m4n5p6qr",
+     "written": 1799999990,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "dave-vm-h2j3k4l5",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    }
+   ],
+   "out": {
+    "agent": "alice-mac-k3x7q2ab",
+    "record": {
+     "v": 1,
+     "reviewers": [
+      {
+       "agent": "carol-pc-z9y8x7wv",
+       "since": 1799997000,
+       "state": "active"
+      }
+     ],
+     "wishes": []
+    }
+   }
+  },
+  {
+   "why": "the holder's record from before its takeover is ignored: the newest owner record counts",
+   "now": 1800000000,
+   "holder": "alice-mac-k3x7q2ab",
+   "since": 1799999800,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "alice-mac-k3x7q2ab",
+     "written": 1799999700,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "carol-pc-z9y8x7wv",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "bob-nuc-m4n5p6qr",
+     "written": 1799999750,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "dave-vm-h2j3k4l5",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "carol-pc-z9y8x7wv",
+     "written": 1799999600,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "eve-box-s7t8u9vw",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    }
+   ],
+   "out": {
+    "agent": "bob-nuc-m4n5p6qr",
+    "record": {
+     "v": 1,
+     "reviewers": [
+      {
+       "agent": "dave-vm-h2j3k4l5",
+       "since": 1799997000,
+       "state": "active"
+      }
+     ],
+     "wishes": []
+    }
+   }
+  },
+  {
+   "why": "the holder's old record is still the newest owner record: it counts by the second rule",
+   "now": 1800000000,
+   "holder": "alice-mac-k3x7q2ab",
+   "since": 1799999800,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "alice-mac-k3x7q2ab",
+     "written": 1799999700,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "carol-pc-z9y8x7wv",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "bob-nuc-m4n5p6qr",
+     "written": 1799999600,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "dave-vm-h2j3k4l5",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    }
+   ],
+   "out": {
+    "agent": "alice-mac-k3x7q2ab",
+    "record": {
+     "v": 1,
+     "reviewers": [
+      {
+       "agent": "carol-pc-z9y8x7wv",
+       "since": 1799997000,
+       "state": "active"
+      }
+     ],
+     "wishes": []
+    }
+   }
+  },
+  {
+   "why": "the holder's record does not decode: the newest owner record that decodes counts",
+   "now": 1800000000,
+   "holder": "alice-mac-k3x7q2ab",
+   "since": 1799999800,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "alice-mac-k3x7q2ab",
+     "written": 1799999950,
+     "owner": "k7q2abx3m4n5p6qr",
+     "raw": "{"
+    },
+    {
+     "agent": "bob-nuc-m4n5p6qr",
+     "written": 1799999900,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "dave-vm-h2j3k4l5",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "carol-pc-z9y8x7wv",
+     "written": 1799999980,
+     "owner": "k7q2abx3m4n5p6qr",
+     "raw": "{\"v\":1,\"reviewers\":[],\"wishes\":[],\"iat\":1800000000}"
+    }
+   ],
+   "out": {
+    "agent": "bob-nuc-m4n5p6qr",
+    "record": {
+     "v": 1,
+     "reviewers": [
+      {
+       "agent": "dave-vm-h2j3k4l5",
+       "since": 1799997000,
+       "state": "active"
+      }
+     ],
+     "wishes": []
+    }
+   }
+  },
+  {
+   "why": "the holder has no record: the newest owner record counts",
+   "now": 1800000000,
+   "holder": "alice-mac-k3x7q2ab",
+   "since": 1799999800,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "bob-nuc-m4n5p6qr",
+     "written": 1799999900,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "dave-vm-h2j3k4l5",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "carol-pc-z9y8x7wv",
+     "written": 1799999950,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "eve-box-s7t8u9vw",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    }
+   ],
+   "out": {
+    "agent": "carol-pc-z9y8x7wv",
+    "record": {
+     "v": 1,
+     "reviewers": [
+      {
+       "agent": "eve-box-s7t8u9vw",
+       "since": 1799997000,
+       "state": "active"
+      }
+     ],
+     "wishes": []
+    }
+   }
+  },
+  {
+   "why": "every record fails to decode: none counts",
+   "now": 1800000000,
+   "holder": "alice-mac-k3x7q2ab",
+   "since": 1799999800,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "alice-mac-k3x7q2ab",
+     "written": 1799999950,
+     "owner": "k7q2abx3m4n5p6qr",
+     "raw": "{"
+    },
+    {
+     "agent": "bob-nuc-m4n5p6qr",
+     "written": 1799999960,
+     "owner": "k7q2abx3m4n5p6qr",
+     "raw": "{\"v\":1,\"reviewers\":[],\"wishes\":[],\"iat\":1800000000}"
+    },
+    {
+     "agent": "carol-pc-z9y8x7wv",
+     "written": 1799999970,
+     "owner": "k7q2abx3m4n5p6qr",
+     "raw": "[]"
+    }
+   ],
+   "out": null
+  },
+  {
+   "why": "no records: none counts",
+   "now": 1800000000,
+   "holder": "alice-mac-k3x7q2ab",
+   "since": 1799999800,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [],
+   "out": null
+  },
+  {
+   "why": "the newest record by an agent of another owner is ignored",
+   "now": 1800000000,
+   "holder": null,
+   "since": null,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "eve-box-s7t8u9vw",
+     "written": 1799999995,
+     "owner": "z9y8x7wvu6t5s4r3",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "alice-mac-k3x7q2ab",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "bob-nuc-m4n5p6qr",
+     "written": 1799999900,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "dave-vm-h2j3k4l5",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    }
+   ],
+   "out": {
+    "agent": "bob-nuc-m4n5p6qr",
+    "record": {
+     "v": 1,
+     "reviewers": [
+      {
+       "agent": "dave-vm-h2j3k4l5",
+       "since": 1799997000,
+       "state": "active"
+      }
+     ],
+     "wishes": []
+    }
+   }
+  },
+  {
+   "why": "the newest record by an agent whose attestation is unknown is ignored",
+   "now": 1800000000,
+   "holder": null,
+   "since": null,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "eve-box-s7t8u9vw",
+     "written": 1799999995,
+     "owner": null,
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "alice-mac-k3x7q2ab",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "bob-nuc-m4n5p6qr",
+     "written": 1799999900,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "dave-vm-h2j3k4l5",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    }
+   ],
+   "out": {
+    "agent": "bob-nuc-m4n5p6qr",
+    "record": {
+     "v": 1,
+     "reviewers": [
+      {
+       "agent": "dave-vm-h2j3k4l5",
+       "since": 1799997000,
+       "state": "active"
+      }
+     ],
+     "wishes": []
+    }
+   }
+  },
+  {
+   "why": "only records by agents of another or an unknown owner: none counts",
+   "now": 1800000000,
+   "holder": null,
+   "since": null,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "eve-box-s7t8u9vw",
+     "written": 1799999995,
+     "owner": "z9y8x7wvu6t5s4r3",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "alice-mac-k3x7q2ab",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "dave-vm-h2j3k4l5",
+     "written": 1799999994,
+     "owner": null,
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "bob-nuc-m4n5p6qr",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    }
+   ],
+   "out": null
+  },
+  {
+   "why": "no holder: the newest owner record counts",
+   "now": 1800000000,
+   "holder": null,
+   "since": null,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "bob-nuc-m4n5p6qr",
+     "written": 1799999900,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "dave-vm-h2j3k4l5",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "carol-pc-z9y8x7wv",
+     "written": 1799999950,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "eve-box-s7t8u9vw",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "alice-mac-k3x7q2ab",
+     "written": 1799999920,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "bob-nuc-m4n5p6qr",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    }
+   ],
+   "out": {
+    "agent": "carol-pc-z9y8x7wv",
+    "record": {
+     "v": 1,
+     "reviewers": [
+      {
+       "agent": "eve-box-s7t8u9vw",
+       "since": 1799997000,
+       "state": "active"
+      }
+     ],
+     "wishes": []
+    }
+   }
+  },
+  {
+   "why": "a tie in written: the agent name that sorts first counts, whatever the order given",
+   "now": 1800000000,
+   "holder": null,
+   "since": null,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "carol-pc-z9y8x7wv",
+     "written": 1799999950,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "eve-box-s7t8u9vw",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "bob-nuc-m4n5p6qr",
+     "written": 1799999950,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "dave-vm-h2j3k4l5",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "alice-mac-k3x7q2ab",
+     "written": 1799999910,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "bob-nuc-m4n5p6qr",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    }
+   ],
+   "out": {
+    "agent": "bob-nuc-m4n5p6qr",
+    "record": {
+     "v": 1,
+     "reviewers": [
+      {
+       "agent": "dave-vm-h2j3k4l5",
+       "since": 1799997000,
+       "state": "active"
+      }
+     ],
+     "wishes": []
+    }
+   }
+  },
+  {
+   "why": "a tie in written whose first name does not decode: the next in the tie counts",
+   "now": 1800000000,
+   "holder": null,
+   "since": null,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "carol-pc-z9y8x7wv",
+     "written": 1799999950,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "eve-box-s7t8u9vw",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "bob-nuc-m4n5p6qr",
+     "written": 1799999950,
+     "owner": "k7q2abx3m4n5p6qr",
+     "raw": "{"
+    },
+    {
+     "agent": "dave-vm-h2j3k4l5",
+     "written": 1799999950,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "alice-mac-k3x7q2ab",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    }
+   ],
+   "out": {
+    "agent": "carol-pc-z9y8x7wv",
+    "record": {
+     "v": 1,
+     "reviewers": [
+      {
+       "agent": "eve-box-s7t8u9vw",
+       "since": 1799997000,
+       "state": "active"
+      }
+     ],
+     "wishes": []
+    }
+   }
+  },
+  {
+   "why": "the holder's record counts even with its attestation unknown: the holder rule asks no owner",
+   "now": 1800000000,
+   "holder": "alice-mac-k3x7q2ab",
+   "since": 1799999800,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "alice-mac-k3x7q2ab",
+     "written": 1799999900,
+     "owner": null,
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "carol-pc-z9y8x7wv",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "bob-nuc-m4n5p6qr",
+     "written": 1799999990,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "dave-vm-h2j3k4l5",
+        "since": 1799997000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    }
+   ],
+   "out": {
+    "agent": "alice-mac-k3x7q2ab",
+    "record": {
+     "v": 1,
+     "reviewers": [
+      {
+       "agent": "carol-pc-z9y8x7wv",
+       "since": 1799997000,
+       "state": "active"
+      }
+     ],
+     "wishes": []
+    }
+   }
   }
  ]
 }

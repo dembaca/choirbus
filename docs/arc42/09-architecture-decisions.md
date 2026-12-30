@@ -6377,7 +6377,10 @@ Point 2 holds: a pattern only routes and wakes. So does a role.
    time (the server's time of the crown claim it took it with), so a holder's old record (up to 24 h in
    `PRESENCE`) does not count again when the crown comes back to it. Without such a record, of the
    home's role records whose writer is an agent of the home's owner (its attestation's `owner.anchor`,
-   in token form, is the `home_owner`), the one the server wrote last counts. Who held the crown at an
+   in token form, is the `home_owner`), the one the server wrote last counts, of two in the same second
+   the one whose agent name sorts first. A record that does not decode counts as if it were not there,
+   the holder's too, and the rule goes on to the next; `roles.pick_record` is that one rule, shared by
+   the host and the console. Who held the crown at an
    earlier time is not known alike to every reader: `PRESENCE` keeps only the last message per subject,
    so an earlier tenure is gone after a withdrawal and a reader started later would decide otherwise; a
    role grants nothing (point 6), so the owner's own agents suffice. A crown change ends no role, since the
