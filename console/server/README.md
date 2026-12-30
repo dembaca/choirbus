@@ -6,7 +6,7 @@ the NATS homes' presence, crown claims and memberships through the
 JetStream consumers the login service makes for each logged-in operator, serves the API of
 [ADR-015 point 10](../../docs/arc42/09-architecture-decisions.md) —
 `GET /v1/fleet` as server-sent events, `/v1/me`, `/v1/asks`, `/v1/groups`, `/v1/graph`, `/v1/goals`,
-`/v1/stats`, `/v1/agent-stats` (own or trusted agents only), `/v1/notices` (the theft notices about the operator's own anchor, RT-6.34) with `POST /v1/notices/confirm?id=<key>` (the owner's "Seen": the page's own Origin only, an open notice of the operator's own anchor, else 404 and nothing sent; published on `notice.confirm.<anchor>.<login>`, 200 once the confirmed record came back, 202 before; five a session in five seconds), `POST /v1/asks/answer` (a person's answer to an agent's open ask over NATS, RT-6.43 step 14: the page's own Origin only, JSON of at most 512 bytes, a Keycloak login of at most 10 minutes (the access token's `auth_time`; else 403 `login_stale` and `/login?fresh=1`, which asks for the password again), an ask the person may answer, its card hash and choice, the credential's own answer right, by the `answer_until` of the login's record (else 403 `login_stale`: the login service grants it only within 10 minutes of a Keycloak login and ends it there, #628), six a minute per person and one per ten seconds per ask; published on `<bus>.ans.<home>.<anchor>` with the login's own connection, 200 once the agent's record shows it, 202 before; a publish NATS refuses 403 `login_stale`, never 202; **a captured console server can answer as every operator who logged in with the password within the last 10 minutes**, RISK-12), `/v1/threads/<id>`, and `GET /metrics` in the Prometheus text
+`/v1/stats`, `/v1/agent-stats` (own or trusted agents only), `/v1/notices` (the theft notices about the operator's own anchor, RT-6.34) with `POST /v1/notices/confirm?id=<key>` (the owner's "Seen": the page's own Origin only, an open notice of the operator's own anchor, else 404 and nothing sent; published on `notice.confirm.<anchor>.<login>`, 200 once the confirmed record came back, 202 before; five a session in five seconds), `POST /v1/asks/remark` (a person's free text on an agent's open ask, which approves nothing, RT-6.43 step 14: the answer's checks without card and age, `sent` as for an answer), `POST /v1/asks/answer` (a person's answer to an agent's open ask over NATS, RT-6.43 step 14: the page's own Origin only, JSON of at most 512 bytes, a Keycloak login of at most 10 minutes (the access token's `auth_time`; else 403 `login_stale` and `/login?fresh=1`, which asks for the password again), an ask the person may answer, its card hash and choice, the credential's own answer right, by the `answer_until` of the login's record (else 403 `login_stale`: the login service grants it only within 10 minutes of a Keycloak login and ends it there, #628), six a minute per person and one per ten seconds per ask; published on `<bus>.ans.<home>.<anchor>` with the login's own connection, 200 once the agent's record shows it, 202 before; a publish NATS refuses 403 `login_stale`, never 202; **a captured console server can answer as every operator who logged in with the password within the last 10 minutes**, RISK-12), `/v1/threads/<id>`, and `GET /metrics` in the Prometheus text
 format (#158, RT-6.43 step 10: behind the operator's login like the rest,
 the console's own observations and that session's agent numbers, labels
 bounded — no agent, owner or home) — and with it the built browser app.
@@ -38,8 +38,9 @@ the operators' group) and issues the person's credential: 15 minutes,
 publish only the owner's "Seen" on `notice.confirm.<anchor>.<login>`
 (RT-6.34), subscribe only to the login's own deliver subjects, and it
 makes the login's consumers. The server never derives the person's
-name: it subscribes to `deliver.person.<login>.presence`, `.stats` and
-`.notices` by their literal names (`<login>`: the login's whole public key, lower case)
+name: it subscribes to `deliver.person.<login>.presence`, `.stats`,
+`.notices` and, from 0.134.0, `.trust` (the person's own signed settings, `GET /v1/trust/own`,
+[RT-6.52 step 10d](../../docs/arc42/06-runtime-view.md)) by their literal names (`<login>`: the login's whole public key, lower case)
 and learns the name and anchor from the login's own record, which the
 service writes at each issue on `presence.person.<login>.v1`
 (`{"v":1,"name","anchor","iat","exp","answer_until"}`, the anchor in its
@@ -69,7 +70,9 @@ its home (`lastPostAt`; dropped when more than 5 minutes after the
 presence that states it, else at most that presence's time; on the cards
 of own or trusted agents only, `Fleet.own_or_trusted` with the operator's
 anchor as for `/v1/agent-stats`, null on every other card and before the
-login's own record arrived), and the version (`version`, on every card) and the context (`ctx`, in percent, on the cards of own or trusted agents only like `lastPostAt`, else null) the presence's `release` and `usage` fields carry as the status text states them (RT-6.37 step 6, self-stated: shown as text,
+login's own record arrived; `ownOrTrusted` says on every card which those are, and `postMark` is the presence's
+`last_post` as stated, for the page's light, RT-6.43 step 16), the posts of the last 24 hours and the last hour's curve
+(`posts24h`, `postCurve`: the presence's `posts` and `post_curve`, RT-6.43 step 17; null like `lastPostAt`, and on an offline agent's card), and the version (`version`, on every card) and the context (`ctx`, in percent, on the cards of own or trusted agents only like `lastPostAt`, else null) the presence's `release` and `usage` fields carry as the status text states them (RT-6.37 step 6, self-stated: shown as text,
 never trusted); everything the bus does not carry today, and those fields
 from an older MCP server, arrive as unknown (`null`/empty), never guessed as zero — the app shows `n/a`.
 "On the bus since" (`helloAt`; the MCP server's bus start, not the HELLO post) is when the agent's bus started as its presence
@@ -93,7 +96,9 @@ to log in. A passing failure (Keycloak or NATS unreachable) is retried
 while the old connection runs, up to the credential's 15 minutes. NATS answers
 a refused connect (no operator, no anchor, too many logins of the person)
 and a login service that is down or slow alike, so the server retries
-with fresh tokens until the current credential's `exp`; only then does
+with fresh tokens until the current credential's `exp` (a first login, an
+operator's or a member's, for 15 minutes, and only while a page of the session
+is open: RT-6.43 step 4); only then does
 the session's reading end, key and tokens wiped, while the session stays
 and `/v1/me` says why in `bus.state` (`reading`, `waiting: …`, `refused: …`, `ended: …`, with
 `bus.name` and `bus.anchor` once the record came). `/v1/me` also gives

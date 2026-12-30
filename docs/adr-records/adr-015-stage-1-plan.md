@@ -335,11 +335,12 @@ agent publishes passes for a person's word.
     footnote says: "No per-agent numbers
     for agents of other owners. Rows are of own or trusted agents running
     now: one has no row until its first STATS part arrives, and loses it
-    when it goes offline." The detail of one agent without a row names
-    every reason (#367: it said "other owners" of an own agent before its
-    first part, and the app cannot tell the two apart): "No numbers for
-    this agent: it is not yours and does not trust you, or it is offline, or
-    its first STATS part has not arrived yet." A null number shows as n/a, never 0, and no
+    when it goes offline." The detail of one agent without a row says only
+    what is missing (#311 point 10): "No numbers yet" where its card states a
+    context or a last post (so it is own or trusted), else "No numbers yet,
+    or not yours to see" (#367: the app cannot tell an own agent before its
+    first part from another's); for an offline agent it has no "Today"
+    block, its "offline" mark says it. A null number shows as n/a, never 0, and no
     overhead share is computed from the sums. Why: an owner looks after their own
     agents and those that trust them, so their numbers are already that
     person's to see; nobody else gets a record per person. Still no report

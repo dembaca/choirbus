@@ -508,3 +508,24 @@ def test_the_presence_states_the_number_of_the_record_in_force() -> None:
     assert "foreign_requests" not in json.loads(natsbus.encode_presence("online"))
     _setting()
     assert asyncio.run(foreignrecord.stated(NOW + 120)) == {"iat": NOW}
+
+
+def test_a_strangers_follow_up_in_an_agents_thread_is_held(gatehost: SimpleNamespace,
+                                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.63, RT-6.62 step 9: the agent's own system line in a stranger's thread (the gate's answer) makes the
+    thread the agent's (server._mine_in); only the watch's posts (prop `watch`) do not. A stranger's next post
+    there is held, its owner asked, as in any thread of the agent's."""
+    from choirbus import server
+
+    _setting()
+    root = Post(id=f"n1:{HOME}:1", channel_id="c", user_id=STRANGER, message="@agent do x")
+    line = Post(id=f"n1:{HOME}:2", channel_id="c", root_id=root.id, user_id=AGENT, message="asked",
+                props={a2a.system_key(): True})
+    monkeypatch.setattr(server, "_get_client", lambda: Client())
+    monkeypatch.setattr(server, "_my_threads", set())
+    monkeypatch.setattr(server, "_my_roots", set())
+    mine = server._mine_in([root, line], root.id, AGENT)
+    assert mine is True
+    e = _event(STRANGER, n=5, kind="watched_channel", root_id=root.id)
+    assert _arrive(Client(), e, mine=bool(mine)) == foreignarrival.DECIDED and e.held_back
+    assert len(gatehost.asked) == 1

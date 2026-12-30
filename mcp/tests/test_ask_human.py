@@ -952,6 +952,22 @@ async def test_a_reaction_names_its_answer_as_chosen(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_the_answers_of_an_open_ask_name_a_reaction_past_the_newest(monkeypatch):
+    """RT-6.11: however many newer asks there are, a reaction on an open ask names its second answer."""
+    c = _Client()
+    monkeypatch.setattr(server, "_get_client", lambda: c)
+    inbox = _inbox(c)
+    monkeypatch.setattr(server, "_get_inbox", lambda: inbox)
+    await server.ask_human(need="Which order?", kind="question", answers=["A", "B", "C"])
+    for i in range(asks.TITLES + 2):
+        pid = f"{i:02d}" + "c" * 24
+        asks.add(BOT, pid, "bob", pid, answers=["x", "y"])
+    await read_frames(inbox, _reaction_event("two"))
+    item = json.loads(await server.wait_for_events(timeout_sec=1))[0]
+    assert item["choice"] == 2 and item["chosen"] == "B"
+
+
+@pytest.mark.asyncio
 async def test_an_expired_ask_keeps_no_chosen_word(monkeypatch):
     """RT-6.11: an answer after 24 h approves nothing, so the record names no chosen word."""
     c = _Client()

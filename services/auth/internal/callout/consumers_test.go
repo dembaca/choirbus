@@ -154,7 +154,12 @@ func newHost() nkeys.KeyPair { k, _ := nkeys.CreateUser(); return k }
 
 func waitFor(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	waitUpTo(t, 3*time.Second, what, ok)
+}
+
+func waitUpTo(t *testing.T, limit time.Duration, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
 	for !ok() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out: %s", what)
@@ -276,7 +281,7 @@ func TestEnsureStreamsRefusesAnUnsafeStream(t *testing.T) {
 func TestALoginMakesTheConsumers(t *testing.T) {
 	c := newConsumerLab(t, nil)
 	c.setup()
-	bob, err := c.login("bob", newHost(), Hello{Home: "home", Guests: []string{"secret"}})
+	bob, err := c.login("bob", newHost(), Hello{Home: "home", Guests: []string{"secret"}, Remarks: remarksField(true)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,8 +296,8 @@ func TestALoginMakesTheConsumers(t *testing.T) {
 		// and, since #460 (RT-6.47), the replies the bridge's DM relay carries to it
 		{"BUS", "_dm", "dm", []string{"bus.dm." + bob.name + ".*", "bus.hu.dm." + bob.name + ".*", "bus.relay.dm." + bob.name + ".*"}},
 		// the channel's people and their answers from the console (issue 285)
-		{"BUS", "_hu_home", "hu.home", []string{"bus.hu.home.*", "bus.ans.home.*", "bus.remark.home.*"}},
-		{"BUS", "_hu_secret", "hu.secret", []string{"bus.hu.secret.*", "bus.ans.secret.*", "bus.remark.secret.*"}},
+		{"BUS", "_hu_home", "hu.home", []string{"bus.hu.home.*", "bus.ans.home.*", "bus.note.home.*"}},
+		{"BUS", "_hu_secret", "hu.secret", []string{"bus.hu.secret.*", "bus.ans.secret.*", "bus.note.secret.*"}},
 		{"KEYS", "_keys", "keys", []string{"presence_keys.*.v1"}},
 		{"PRESENCE", "_presence", "presence", []string{"presence.*.*", "presence.attest.*.v1", "presence.anchor.*.v1", "presence.bot.*.v1", "presence.notice.bob.copied.v1", "presence.notice.bob.moved.v1", "presence.crown.home.*", "presence.member.home.*", "presence.bridge.home.v1", "presence.askstate.home.*", "presence.crown.secret.*", "presence.member.secret.*", "presence.bridge.secret.v1", "presence.askstate.secret.*", "presence.directory." + bob.name + ".v1", "presence.homestate." + bob.name + ".v1"}},
 	} {

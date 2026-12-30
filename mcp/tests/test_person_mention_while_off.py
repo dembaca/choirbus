@@ -120,12 +120,13 @@ class Proc:
     _cseq: int = 0
 
     async def deliver(self, sseq: int, body: bytes, *, age: float = 600.0, pending: int = 0,
-                      subject: str = "bus.hu.home.dembaca") -> None:
-        """One delivery of this process's people consumer of home: stream sequence `sseq`, stored `age` s ago."""
+                      subject: str = "bus.hu.home.dembaca", headers: Mapping[str, str] | None = None) -> None:
+        """One delivery of this process's people consumer of home: stream sequence `sseq`, stored `age` s ago,
+        with the bridge's `headers` (Cb-Edited: its catch-up read the post after it was edited, RT-6.42 step 1)."""
         self._cseq += 1
         reply = (f"$JS.ACK.BUS.{self.bus.name}_hu_home.1.{sseq}.{self._cseq}."
                  f"{int((time.time() - age) * 1e9)}.{pending}")
-        await self.bus._on_person_deliver("home", subject, reply, body)
+        await self.bus._on_person_deliver("home", subject, reply, body, headers)
 
     async def verdict(self) -> None:
         """The backlog's verdict (RT-6.65 step 4), the record of this login read."""
@@ -414,13 +415,19 @@ async def test_a_thumbs_up_on_an_ask_older_than_24_h_does_not_come_back(monkeypa
 
 # --- an answer to an open ask keeps its own rules ------------------------------------------------------
 
+@pytest.mark.parametrize("edited", [False, True])
 @pytest.mark.parametrize("path_", ["the consumer", "the history"])
 async def test_a_reply_to_an_open_ask_from_while_the_session_was_off_keeps_its_rules(
-        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path_: str) -> None:
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path_: str, edited: bool) -> None:
     """RT-6.65 steps 5 and 8 (#1645), RT-6.11: "always ask first" is not for an answer to an ask that is still
     open. The session asked an hour ago and ended; the person's "go ahead" in the ask's thread, written while it
     was off, comes `replayed` under the ask and as the usual rules judge it: `from_trusted_human`, not `stale`,
-    not `expired`. By the people's consumer, and by the bridge's history."""
+    not `expired`. By the people's consumer, and by the bridge's history.
+
+    RT-6.42 step 1: a yes counts only from a post never edited, a no always. The person edited the reply while the
+    session was off, and the bridge read it only after the edit: by the consumer with its Cb-Edited header, by the
+    history with its edit_at. It reaches the agent all the same, `edited` and `not_approver`, with `edited_hint`;
+    the ask stays open and its yes is noted as no answer."""
     path = tmp_path / "m.json"
     history = Threads([])
     p1 = await first(monkeypatch, path, history)
@@ -434,16 +441,23 @@ async def test_a_reply_to_an_open_ask_from_while_the_session_was_off_keeps_its_r
     history.posts.append(ask_copy(ask, now_ms() - HOUR_MS))
     if path_ == "the consumer":
         p2 = await back(monkeypatch, path, history)
-        await p2.deliver(got[1] + 1, post_body(MM_REPLY, "go ahead", root=got[1], mm_root=MM_COPY))
+        edit = {natsbus.EDITED_HEADER: str(now_ms() - 300_000)} if edited else None
+        await p2.deliver(got[1] + 1, post_body(MM_REPLY, "go ahead", root=got[1], mm_root=MM_COPY), headers=edit)
         await p2.verdict()
     else:
-        history.posts.append(person_raw(now_ms() - 600_000, MM_REPLY, "go ahead", root=MM_COPY))
+        raw = person_raw(now_ms() - 600_000, MM_REPLY, "go ahead", root=MM_COPY)
+        history.posts.append(raw | ({"edit_at": now_ms() - 300_000} if edited else {}))
         p2 = process(monkeypatch, path, history)
         await _history_read(p2)
     (item,) = [i for i in await p2.items() if i["post"]["id"] == MM_REPLY]
     assert item.get("replayed") is True and item["post"]["root_id"] == ask
     assert item["from_trusted_human"] is True and item.get("trusted_human")
     assert STALE not in item and STALE_HINT not in item and "expired" not in item
+    assert bool(item["post"].get("edited")) is edited and bool(item.get("edited")) is edited
+    assert bool(item.get("not_approver")) is edited
+    assert item.get("edited_hint") == (server.EDITED_HINT if edited else None)
+    assert channel.notification(item)["meta"].get("edited_hint") == (server.EDITED_HINT if edited else None)
+    assert ask in asks.open_asks(ME) and bool(asks.waiting(ME)) is edited
     await p2.end()
 
 
@@ -476,7 +490,7 @@ async def _no_read(_channel: str, _root: str) -> comeback.Thread:
     (comeback.Entry("p", 2 * DAY, False, reply=True, local=comeback.Thread(comeback.OPEN_ASK, "n1:home:30")),
      comeback.Verdict(True, "", "n1:home:30")),
     (comeback.Entry("p", 300.0, True, cut=True, reply=True, local=comeback.Thread(comeback.OPEN_ASK, "n1:home:30")),
-     comeback.DROP),
+     comeback.Verdict(True, comeback.UNSURE, "n1:home:30")),
 ])
 async def test_the_verdict_on_a_post_from_while_the_session_was_off(entry: comeback.Entry,
                                                                     verdict: comeback.Verdict) -> None:
@@ -493,7 +507,8 @@ def test_the_hint_of_a_post_from_while_the_session_was_off_says_to_ask_first() -
     for words in ("while this session was off", "no instruction", "no approval", "plain question",
                   "before you act on it", "ask the person", "still holds"):
         assert words in hint, words
-    assert set(comeback.HINTS) == {comeback.AWAY, comeback.UNMATCHED, comeback.ASK, comeback.UNJUDGED}
+    assert set(comeback.HINTS) == {comeback.AWAY, comeback.UNMATCHED, comeback.ASK, comeback.UNJUDGED,
+                                   comeback.UNSURE}
     assert all("ask the person" in h.lower() and "while this session was off" in h.lower()
                for h in comeback.HINTS.values())
     assert server._stale_marks(nats_port.PostEvent(post=nats_port.Post(id=MM), channel_type=None, edited=False,
@@ -715,7 +730,7 @@ async def test_a_mention_the_consumer_handed_over_does_not_come_again_from_the_h
     real = p3.inbox._queues
 
     async def queues(post: Any, channel_type: str) -> bool:
-        asked.append([post.id, str(post.id in p3.inbox._seen_ids)])
+        asked.append([post.id, str(p3.inbox._seen(post, post.id))])
         return await real(post, channel_type)
 
     monkeypatch.setattr(p3.inbox, "_queues", queues)
@@ -1026,7 +1041,7 @@ async def test_a_plain_post_left_waiting_at_a_crash_still_comes_back(monkeypatch
     m = backlog.load_marks(path)
     assert m.seq == {"home": 40} and m.today == {"home": 41}
     await p2.end("kill")
-    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author: server.lease.WAKE_CROWN)
+    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author, post=None: server.lease.WAKE_CROWN)
     p3 = await back(monkeypatch, path)
     assert p3.backlog.fresh
     await p3.deliver(41, post_body(MM, "lunch at twelve?"), age=30.0)
@@ -1072,18 +1087,16 @@ async def test_an_ask_mode_post_read_back_stale_switches_nothing(monkeypatch: py
                                                                  age: float) -> None:
     """RT-6.65 step 8 (#1645, review finding 2), RT-6.25 step 2: a trusted human's `ask-mode coordinator` post
     that names the agent, written while the session was off. Ten minutes old or ten days, it comes back `stale`
-    and switches nothing: the home's mode stays, and the post reaches the agent as data, without
-    `from_trusted_human`."""
+    and is not the server's (no ask mode since #1867; the 👑 would answer a live one): the post reaches the
+    agent as data, without `from_trusted_human`."""
     path = tmp_path / "m.json"
     await away(monkeypatch, path, "bye")
     if age > DAY:
         ended(path, ago=age + HOUR)
     p2 = await back(monkeypatch, path)
-    before = await server.askroute.mode(p2.client, ME)
     await p2.deliver(41, post_body(MM, f"ask-mode coordinator\n@{ME} from now on"), age=age)
     await p2.verdict()
     items = await p2.items()
-    assert await server.askroute.mode(p2.client, ME) == before and before[0] == "direct"
     (item,) = items
     assert item["post"]["id"] == MM
     asks_first(item)
@@ -1128,8 +1141,7 @@ async def test_a_stale_post_of_the_history_is_shown_to_neither_the_ask_mode_nor_
     """RT-6.65 step 8 (#1645, review finding 2), RT-6.25 step 2: the bridge's history brings a trusted human's
     `ask-mode coordinator` post of ten minutes ago (its read reaches a day back, so only a post that young). It
     comes `stale`, where the port judges it (comeback.AWAY) and where it cannot (comeback.UNJUDGED): the backfill
-    shows it to neither `askroute.observe` nor `mandate.observe`, the home's mode stays, and the post reaches the
-    agent as data."""
+    shows it to neither `askroute.observe` nor `mandate.observe`, and the post reaches the agent as data."""
     import choirbus.websocket_inbox as wi
 
     seen: list[str] = []
@@ -1148,13 +1160,11 @@ async def test_a_stale_post_of_the_history_is_shown_to_neither_the_ask_mode_nor_
     p2 = process(monkeypatch, path, history)
     if not judged:
         await _unjudged(monkeypatch, p2)
-    before = await server.askroute.mode(p2.client, ME)
     await _history_read(p2)
     items = [i for i in await p2.items() if i["post"]["id"] == "b" * 26]
     (item,) = items
     asks_first(item, comeback.AWAY if judged else comeback.UNJUDGED)
     assert "b" * 26 not in seen, "a stale post is shown to no observer"
-    assert await server.askroute.mode(p2.client, ME) == before and before[0] == "direct"
     await p2.end()
 
 
@@ -1319,7 +1329,7 @@ async def test_a_post_the_previous_process_handed_over_past_a_held_one_does_not_
     m.done, m.told = {"home": [42]}, {}
     backlog.save_marks(path, m)
     p2 = await back(monkeypatch, path)
-    assert p2.backlog.told_ids() == frozenset()
+    assert p2.backlog.told_ids() == {}
     await p2.deliver(41, post_body(MM), pending=1)
     await p2.deliver(42, post_body("b" * 26))
     if whole:
@@ -1380,7 +1390,7 @@ async def test_a_plain_post_from_while_the_coordinator_was_off_reaches_it_once(
     history = Threads([])
     await away(monkeypatch, path, "bye", history)
     ended(path)
-    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author: server.lease.WAKE_CROWN)
+    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author, post=None: server.lease.WAKE_CROWN)
     history.posts.append(person_raw(now_ms() - 600_000, "b" * 26, "lunch at twelve?"))
     p2 = await back(monkeypatch, path, history)
     if consumer == "brings it too":
@@ -1435,7 +1445,7 @@ async def test_a_stale_reply_in_another_agents_thread_is_not_the_crowns(monkeypa
     history = Threads([])
     await away(monkeypatch, path, "bye", history)
     ended(path)
-    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author: server.lease.WAKE_CROWN)
+    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author, post=None: server.lease.WAKE_CROWN)
 
     async def peers(_client: Any, root: str, _uid: str, *, circle: bool = False) -> bool:
         return root == MM_COPY  # the thread of a peer that is reachable now (gate.other_agents_thread)
@@ -1648,12 +1658,12 @@ async def test_the_inbox_learns_what_was_handed_over_once_the_bus_has_its_marks(
     p2.fake.backlog = None
     assert p2.port.told_ids() is None
     await p2.inbox.ensure_connected()
-    assert "a" * 26 not in p2.inbox._seen_ids
+    assert "a" * 26 not in p2.inbox._told.at
     p2.fake.backlog = marks
     await p2.deliver(40, post_body("a" * 26, "the first one"), age=1200)  # a start by time repeats it
     await p2.deliver(41, post_body())
     await p2.verdict()
-    assert [i["post"]["id"] for i in await p2.items()] == [MM] and "a" * 26 in p2.inbox._seen_ids
+    assert [i["post"]["id"] for i in await p2.items()] == [MM] and "a" * 26 in p2.inbox._told.at
     await p2.end()
 
 
@@ -1671,13 +1681,13 @@ def test_the_marks_file_names_the_posts_handed_over_for_14_days_and_at_most_1024
     b.told("c" * 26, now)
     raw = json.loads(path.read_text())
     assert raw["told"] == {"b" * 26: int(now - 13 * DAY), "c" * 26: int(now)}
-    assert Backlog(path, {}, now + 2 * DAY).told_ids() == {"c" * 26}
+    assert set(Backlog(path, {}, now + 2 * DAY).told_ids()) == {"c" * 26}
     for k in range(backlog.TOLD_CAP + 5):
         b.told(f"{k:026d}", now + k)
     assert len(b.told_ids()) == backlog.TOLD_CAP and f"{4:026d}" not in b.told_ids()
     del raw["told"]
     path.write_text(json.dumps(raw))
-    assert backlog.load_marks(path).told == {} and Backlog(path, {}).told_ids() == frozenset()
+    assert backlog.load_marks(path).told == {} and Backlog(path, {}).told_ids() == {}
     older = {k: v for k, v in json.loads(path.read_text()).items() if k in ("seq", "at", "clean", "carried")}
     assert set(older) == {"seq", "at", "clean", "carried"}  # what a host of 0.133.0's first builds reads
 

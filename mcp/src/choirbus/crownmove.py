@@ -83,6 +83,13 @@ def left() -> None:
     _left, _held_at = True, None
 
 
+def withdrawn() -> None:
+    """This agent withdraws its claim (RT-6.62 step 6): no hold of it is remembered, so no move is told for its
+    leaving, and the way back to `coordinator` starts with no holder seen (a loss after it is told again)."""
+    global _seen, _left, _came_from, _went_to, _gained_at, _held_at
+    _seen, _left, _came_from, _went_to, _gained_at, _held_at = None, False, None, None, None, None
+
+
 def gained(me: Agent, *, own: bool, fresh: bool = False) -> Agent | None:
     """This agent's view names it as holder. own: by its own take; fresh: a new hold for certain
     (a Mattermost claim), not a view read again. Returns the holder it moved from when this is a
@@ -151,6 +158,17 @@ def line(old: Agent, new: Agent, why: str) -> str:
 
 def props(old: Agent, new: Agent, why: str) -> dict[str, Any]:
     return a2a.crown_moved_props(old.name, new.name, why)
+
+
+def ended(me: str, why: str) -> None:
+    """This agent's event: its crown ended and nobody holds one (RT-6.62 step 6, `ad-hoc`). Never raises."""
+    fields: dict[str, Any] = {"to_me": False, "from": me, "to": "", "why": why, "intent": a2a.FYI}
+    text = (f"Your crown ended: {why}. Nobody coordinates this home now; a person's post or a TASK naming nobody "
+            "comes to one agent marked open_call, taken with ACK.")
+    try:
+        sink(text, fields)
+    except Exception as exc:  # noqa: BLE001 — the HANDOVER is out all the same
+        log.info("the crown's end not told to the agent: %s", type(exc).__name__)
 
 
 def tell(*, to_me: bool, old: Agent, new: Agent, why: str) -> None:

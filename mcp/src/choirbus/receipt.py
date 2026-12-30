@@ -34,7 +34,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Iterable
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, channel, gate, identity, lease, life, session_file, tasks, unread
+from . import a2a, channel, gate, identity, lease, life, session_file, statuspost, tasks, unread
 from .ids import dm_seq
 from .model import Mark, Post
 from .natsbus import is_nats_user
@@ -59,6 +59,8 @@ _OWED_ID = re.compile(r"[A-Za-z0-9:@_-]{1,64}")
 # Set by server.py: the session takes pushes (a confirmed channel, RT-6.12), so a
 # take-up delivers what was pushed; without one only wait_for_events does.
 pushes: Callable[[], bool] = lambda: False  # noqa: E731
+# Set by server.py: the post waits in the pusher's bundle (RT-6.12 step 3), so no take-up has it yet.
+bundled: Callable[[str], bool] = lambda _pid: False  # noqa: E731
 
 _client: ChatPort | None = None
 # The holder's side: post id -> (it came during a turn, when): its 👀 waits for the take-up.
@@ -68,7 +70,9 @@ _owed: dict[str, tuple[bool, float]] = {}
 _crown_owed: set[str] = set()
 # The posts whose ⏳ or 👀 this server set (the call succeeded): the holder's own receipt, which
 # `silent_holder` counts without reading it back. A post of a person comes back through the
-# bridge's history, which leaves out every bot's reaction (#845), so the read never shows it.
+# bridge's history, which leaves out every bot's reaction (#845); the NATS port keeps the agents'
+# reactions on it as they come (bounded, for a day, #1841) but forgets them on a restart, so the
+# read shows such a receipt only while kept.
 _set_by_me: dict[str, float] = {}
 _tasks: set[asyncio.Task[None]] = set()
 # The posts a receipt was ever owed for (once per post, also for an edit that wakes later).
@@ -165,7 +169,7 @@ def wakes_holder(post: Post, cls: str, holder_id: str, holder_name: str, home: s
 
 
 async def arrived(client: ChatPort, post: Post, uid: str, gated: bool, mine: bool = False,
-                  kind: str = "", dm: bool = False) -> None:
+                  kind: str = "", dm: bool = False, status: str = "") -> None:
     """A live post the inbox queued (websocket_inbox._on_post), after its gate.
     The receipt is owed by whom the post wakes, as `channel.wake_reason` pushes
     (RT-6.12 step 7, #813): the addressee of a mention (`kind`, as the inbox read
@@ -177,20 +181,21 @@ async def arrived(client: ChatPort, post: Post, uid: str, gated: bool, mine: boo
     when a NATS agent sent it (#890: the reaction goes on the DM lane to that agent); a DM
     of a Mattermost bot (relayed) or a group DM has no NATS route and is none. An owed receipt is a ⏳ now while a turn runs
     and a 👀 at the take-up. An edited post that now wakes this agent
-    (RT-6.12 step 3) is receipted once like a new one (#892).
+    (RT-6.12 step 3) is receipted once like a new one (#892). `status`: an agent's pure status
+    post (statuspost.of): an `ACK` that wakes nobody owes nothing; the rest owe the receipt their
+    delivery brings, the holder's bundle included, but never the crown (`silent_holder`).
     Never raises."""
     global _client, _uid
     _client = client
     if uid and not _uid:
         restore(client, uid)  # the first post of a process that has not yet run the heartbeat's restore
     try:
-        if gated:
-            return  # RT-6.16: a post this server gates starts nothing
+        if gated or statuspost.later(status, holder=False):
+            return  # RT-6.16: a post this server gates starts nothing; nor does one that waits for the digest
         me = await identity.self_name(client)
         cls = (await gate.author_classes(client, [post]))[0]
-        owes = await _owes(client, post, uid, me, cls, mine, kind, dm)
-        if owes:
-            held = await _held_here(client, post, cls, uid, me)
+        if status == statuspost.TAKES or await _owes(client, post, uid, me, cls, mine, kind, dm):
+            held = not status and await _held_here(client, post, cls, uid, me)
             _owe(client, post, held)
     except asyncio.CancelledError:
         raise
@@ -203,6 +208,15 @@ async def _held_here(client: ChatPort, post: Post, cls: str, uid: str, me: str) 
     question names the holder, RT-6.25): it counts toward the self-yield (`silent_holder`)."""
     return (lease.crown_held(uid) and post.channel_id == await lease.home_id(client)
             and await crown_owes(client, post, cls, uid, me, post.channel_id))
+
+
+def owe_open_call(client: ChatPort, post: Post) -> None:
+    """RT-6.62 step 7: an open call the pass-on brought to this agent went to the model (opencall.hand_over): its
+    👀 at the take-up, as for any post that wakes it (never the holder's self-yield). Never raises."""
+    try:
+        _owe(client, post, False)
+    except Exception as exc:  # noqa: BLE001 — a receipt is never worth a lost post
+        log.info("receipt: open call %s not owed: %s", post.id or None, exc)
 
 
 def _owe(client: ChatPort, post: Post, held: bool) -> None:
@@ -265,17 +279,26 @@ async def _owes(client: ChatPort, post: Post, uid: str, me: str, cls: str, mine:
     if await _names_me(client, post, kind):
         return ADDRESSED
     wake = await _plain_wake_here(client, post, uid)
-    if wake and await crown_owes(client, post, cls, uid, me, post.channel_id,
-                                 circle=wake == lease.WAKE_CIRCLE):
-        return CROWN if wake == lease.WAKE_CROWN else ADDRESSED
+    if owed := await _plain_owes(client, post, cls, uid, me, wake):
+        return owed
     return ADDRESSED if mine and await _thread_wakes(client, post, cls, uid, wake == lease.WAKE_CROWN) else ""
+
+
+async def _plain_owes(client: ChatPort, post: Post, cls: str, uid: str, me: str, wake: str) -> str:
+    """What a plain post's wake (lease.plain_wake) owes: CROWN for the holder, ADDRESSED for the first of a circle
+    and for the agent an open call woke (RT-6.62 step 7: opencall.is_call judged the post), else ''."""
+    if wake == lease.WAKE_OPEN:
+        return ADDRESSED
+    if wake and await crown_owes(client, post, cls, uid, me, post.channel_id, circle=wake == lease.WAKE_CIRCLE):
+        return CROWN if wake == lease.WAKE_CROWN else ADDRESSED
+    return ""
 
 
 async def _plain_wake_here(client: ChatPort, post: Post, uid: str) -> str:
     """How a post in this agent's home wakes it beyond a mention (lease.plain_wake): as the crown
     holder, or, RT-6.53 step 6, a person's plain post as the first agent of its author's circle,
     whose receipt is no holder's (no self-yield over it); '' elsewhere or for another's."""
-    return lease.plain_wake(uid, post.user_id) if post.channel_id == await lease.home_id(client) else ""
+    return lease.plain_wake(uid, post.user_id, post) if post.channel_id == await lease.home_id(client) else ""
 
 
 async def _names_me(client: ChatPort, post: Post, kind: str) -> bool:
@@ -288,11 +311,12 @@ async def _names_me(client: ChatPort, post: Post, kind: str) -> bool:
 
 async def _thread_wakes(client: ChatPort, post: Post, cls: str, uid: str, crown: bool) -> bool:
     """A reply in this agent's own thread wakes it, but not an fyi post (RT-6.14), not an agent's
-    post for the agents it names (RT-6.14 step 8) and, where it holds the crown, not a human's
-    reply in another agent's thread."""
+    post for the agents it names or an `ANSWER` in a thread this agent did not start (RT-6.14 step 8)
+    and, where it holds the crown, not a human's reply in another agent's thread."""
     if post.from_webhook or post.intent == a2a.FYI:
         return False
-    if cls in gate.AGENTS and await gate.left_to_named(client, post, uid):
+    if cls in gate.AGENTS and (await gate.left_to_named(client, post, uid)
+                               or await gate.left_to_crown(client, post, uid)):
         return False
     other = crown and post.root_id and cls not in gate.AGENTS
     return not (other and await gate.other_agents_thread(client, post.root_id, uid))
@@ -302,10 +326,15 @@ def _taken(boundary: bool) -> None:
     """life's take-up (ADR-007 amendment step 2): with pushes, the 👀 for what was
     pushed; a tool call takes up what came while no turn ran, a turn's begin or
     end also what came during the turn before. A 👀 at a turn's end means the
-    agent has the post, or has it queued for its next turn (RT-6.12 step 4)."""
+    agent has the post, or has it queued for its next turn (RT-6.12 step 4). An open call the pass-on brought
+    here gets its 👀 only once it went to the model (opencall.unhanded, RT-6.62 step 7): another agent ends its
+    own turn on that 👀."""
+    from . import opencall  # late: opencall reaches receipt late too
+
     if not pushes():
         return
-    _give([p for p, (busy, _) in _owed.items() if boundary or not busy])
+    _give([p for p, (busy, _) in _owed.items()
+           if (boundary or not busy) and not opencall.unhanded(p) and not bundled(p)])
 
 
 life.on_take_up(_taken)
@@ -377,8 +406,9 @@ async def silent_holder(client: ChatPort, uid: str) -> bool:
     holder's own server yields. True when a post that needs this holder (the posts
     `arrived` owes a receipt for, the set a peer would watch) is older than the wait
     and has neither 👀 nor ⏳; those posts are then forgotten, so it counts once. A receipt this
-    server set itself counts as it stands (#845): the read back cannot show a bot's reaction on a
-    person's post, so a holder busy in a long turn would yield its crown over its own ⏳.
+    server set itself counts as it stands (#845): the read shows an agent's reaction on a person's
+    post only as the NATS port kept it (limited, gone after a restart, #1841), so a holder busy in a
+    long turn would otherwise yield its crown over its own ⏳.
     Unreadable reactions: not silent."""
     now, wait = time.time(), life.ack_wait_sec()
     old = [p for p, (_, at) in _owed.items() if p in _crown_owed and now - at >= wait]

@@ -51,7 +51,7 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent"
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { homedir } from "node:os"
 import { basename, delimiter, dirname, isAbsolute, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -323,33 +323,167 @@ export function loginLines(r: any): string[] | null {
 
 // The command's text for its argument: the state, or a new approval with `again` (at most 4 an
 // hour, never while one waits, a token is held or the cooldown runs: the server decides).
-export async function loginCommand(bus: (method: "GET" | "POST", path: string, body?: Json) => Promise<Json | null>,
+export async function loginCommand(bus: ((method: "GET" | "POST", path: string, body?: Json) => Promise<Json | null>)
+                                     & { refusal?: () => string },
                                    args: string): Promise<string> {
   const arg = args.trim()
   if (arg !== "" && arg !== "again") return LOGIN_USAGE
   const r = arg === "again" ? await bus("POST", "/v1/login/again", {}) : await bus("GET", "/v1/login/state")
-  if (r === null) return LOGIN_NO_SERVER
+  if (r === null) {
+    // as cli/choirbus-login.sh's console_refused: the refusal is the cause, in its words
+    const why = bus.refusal?.().replace(`${SERVER}: `, "")
+    return why ? `${LOGIN_NO_SERVER}\nCause: ${why}` : LOGIN_NO_SERVER
+  }
   return loginLines(r)?.join("\n") ?? "The MCP server gave no login state."
 }
 
-// Where this session's server answers (#610, RT-6.17): the file it writes first, since it names
-// the server that runs now; the environment's CB_BUS_ENDPOINT/CB_BUS_KEY only without one, or
-// with one that names neither. Since the plan B cutover only an old corral host hook sets those,
-// and they name a dead endpoint. Endpoint and key always come from one place. null: no server
-// (missing() is called when there is no file either), or a conflict in the environment's names.
-export function busTarget(env: Env, directory: string,
-                          missing: () => void = () => {}): { endpoint: string; key: string } | null {
-  const f = busFile(env, directory)
-  if (f) {
-    try {
-      const text = readFileSync(f, "utf8")
-      const found = { endpoint: fileFirst(text, ["CB_BUS_ENDPOINT", "MM_BUS_ENDPOINT"]),
-                      key: fileFirst(text, ["CB_BUS_KEY", "MM_BUS_KEY"]) }
-      if (found.endpoint && found.key) return found
-    } catch {
-      return null
-    }
+// The console check of the workspace's endpoint file (RT-6.17 step 2): a plugin speaks only to the
+// server of its own installation. Rules and text are cli/choirbus-lib.sh's (cb_console_id,
+// cb_own_console, cb_console_clash, cb_console_refusal); tests/vectors/console-check.json holds the
+// cases the shell, Python and both plugins share.
+const CONSOLE_URL = /^([Hh][Tt][Tt][Pp][Ss]?):\/\/([^/?#]*@)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:[0-9]{0,5})?([/?#][\s\S]*)?$/
+const BLANKS = /^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g
+const CLASH_PROBE_MS = 1000
+const CONSOLE_SHOWN_MAX = 260
+
+// `scheme://host:port` in lower case, the scheme's default port where none is given; "" for
+// anything that is no http(s) URL with a host.
+export function consoleId(url: string): string {
+  const found = CONSOLE_URL.exec(url.replace(BLANKS, ""))
+  if (!found) return ""
+  const scheme = found[1].toLowerCase()
+  const port = Number((found[4] ?? "").slice(1) || (scheme === "https" ? 443 : 80))
+  return `${scheme}://${found[3].toLowerCase()}:${port}`
+}
+
+// The console the environment names: CB_JOIN_URL, else CB_SETTINGS_URL; "" for none. An empty
+// value and an unexpanded ${VAR} count as unset.
+export function ownConsole(env: Env): string {
+  for (const name of ["CB_JOIN_URL", "CB_SETTINGS_URL"]) {
+    const value = (env[name] ?? "").replace(BLANKS, "")
+    if (value && !(value.startsWith("${") && value.endsWith("}"))) return consoleId(value)
   }
+  return ""
+}
+
+// Only a pid that certainly runs no more: no number, or no such process.
+function pidGone(pid: string): boolean {
+  if (!/^[0-9]+$/.test(pid)) return true
+  try {
+    process.kill(Number(pid), 0)
+    return false
+  } catch (e) {
+    return (e as { code?: string }).code === "ESRCH"
+  }
+}
+
+// The console of a server of another installation running beside the endpoint file `file` ("" for
+// one that names none), null without one. Its clash file endpoint-<key>.<pid>.clash counts only
+// as clashConsole says.
+async function consoleClash(file: string): Promise<string | null> {
+  const dir = dirname(file)
+  const stem = `${basename(file).replace(/\.env$/, "")}.`
+  let names: string[]
+  try {
+    names = readdirSync(dir).sort()
+  } catch {
+    return null // as the shell's glob: a folder that cannot be listed shows no clash file
+  }
+  for (const name of names) {
+    if (!name.startsWith(stem) || !name.endsWith(".clash")) continue
+    const text = clashText(join(dir, name))
+    const other = text === null ? null : await clashConsole(text)
+    if (other !== null) return other
+  }
+  return null
+}
+
+// The text of a clash file of this user, null for another's, no plain file or one not readable.
+function clashText(path: string): string | null {
+  try {
+    const st = lstatSync(path)
+    if (!st.isFile() || (typeof process.geteuid === "function" && st.uid !== process.geteuid())) return null
+    return readFileSync(path, "utf8")
+  } catch {
+    return null
+  }
+}
+
+// The console a clash file's text names, null unless its pid may live and its own endpoint
+// answers its own key.
+async function clashConsole(text: string): Promise<string | null> {
+  const endpoint = fileFirst(text, ["CB_BUS_ENDPOINT"])
+  if (pidGone(fileFirst(text, ["CB_BUS_PID"])) || !/^http:\/\/127\.0\.0\.1:[0-9]+$/.test(endpoint)) return null
+  try {
+    // x-bus-probe: a look, which binds no session to that server.
+    const res = await fetch(`${endpoint}/v1/me`, {
+      headers: { Authorization: `Bearer ${fileFirst(text, ["CB_BUS_KEY"])}`, "x-bus-probe": "1" },
+      redirect: "manual", signal: AbortSignal.timeout(CLASH_PROBE_MS),
+    })
+    await res.body?.cancel()
+    if ([200, 403, 503].includes(res.status)) return fileFirst(text, ["CB_BUS_CONSOLE"])
+  } catch {
+    // no answer: left behind
+  }
+  return null
+}
+
+// A console as a note shows it: only a normalised URL of at most CONSOLE_SHOWN_MAX characters.
+function consoleShown(value: string): string {
+  if (!value) return "set by hand"
+  return value.length <= CONSOLE_SHOWN_MAX && consoleId(value) === value ? value : "unreadable"
+}
+
+// Why the endpoint file `file` (its text) is not this environment's to use, else null. Refused:
+// the environment names another console than the file's; or the two cannot be matched while
+// another installation's server runs beside the file. The text is for the person.
+export async function consoleRefusal(env: Env, file: string, text: string): Promise<string | null> {
+  const mine = ownConsole(env)
+  const theirs = fileFirst(text, ["CB_BUS_CONSOLE"])
+  let why: string
+  if (mine && theirs) {
+    if (mine === theirs) return null
+    why = `this shell names the console ${consoleShown(mine)}`
+  } else {
+    const other = await consoleClash(file)
+    if (other === null) return null
+    why = `a server of another installation (console ${consoleShown(other)}) runs in this folder too, and this shell cannot be matched to either`
+  }
+  return `the MCP server this folder's endpoint file names follows the console ${consoleShown(theirs)}, but ${why}. Tell your human: run each installation's harness in its own folder or git worktree, or set CB_JOIN_URL in this shell's environment to the console meant (your human sets it, do not set it yourself)`
+}
+
+function readText(file: string): string | null {
+  try {
+    return readFileSync(file, "utf8")
+  } catch {
+    return null
+  }
+}
+
+// Whether the server an endpoint file names surely runs no more; a file that names no pid says nothing.
+function ownerGone(text: string): boolean {
+  const pid = fileFirst(text, ["CB_BUS_PID"])
+  return pid !== "" && pidGone(pid)
+}
+
+// Why the file's server is another pi session's, else null: a pi session speaks only with its own
+// server. Only a CB_TIE `pi:<hash>` of another id says so; `session` is "" where none is known.
+function sessionRefusal(text: string, session: string): string | null {
+  const tie = fileFirst(text, ["CB_TIE"])
+  if (!session || !tie.startsWith("pi:") || tie === `pi:${sha16(session)}`) return null
+  return `${SERVER}: this workspace's MCP server belongs to another session (pi); use the bus tools of your session. ` +
+    "Wakes are off in this session: run it in its own folder or git worktree, or restart it after the other session ends (RT-6.17)"
+}
+
+// Why the file is not this environment's and session's to use, as the whole line, else null.
+async function fileRefusal(env: Env, file: string, text: string, session: string): Promise<string | null> {
+  const why = await consoleRefusal(env, file, text)
+  return why ? `${SERVER}: refused: ${why} (RT-6.17)` : sessionRefusal(text, session)
+}
+
+// The environment's relay variables as a server: undefined without both, null (reported) for a
+// conflict in their names.
+function relayTarget(env: Env): { endpoint: string; key: string } | null | undefined {
   try {
     const found = { endpoint: relayEnv(env, ["CB_BUS_ENDPOINT", "MM_BUS_ENDPOINT"]),
                     key: relayEnv(env, ["CB_BUS_KEY", "MM_BUS_KEY"]) }
@@ -359,15 +493,63 @@ export function busTarget(env: Env, directory: string,
     reportConflict(e)
     return null
   }
-  if (!f) missing()
+  return undefined
+}
+
+// Where this session's server answers (#610, RT-6.17): the file it writes first, since it names
+// the server that runs now; the environment's CB_BUS_ENDPOINT/CB_BUS_KEY only without one, or
+// with one that names neither. Since the plan B cutover only an old corral host hook sets those,
+// and they name a dead endpoint. Endpoint and key always come from one place. null: no server
+// (missing() is called when there is no file either), or a conflict in the environment's names.
+// A file of another installation counts as none (consoleRefusal with consoleEnv, the environment
+// the plugin's server gets), as does one of another pi session (piSession, pi's own id); refused()
+// then gets the reason, when nothing else answers, and whether the file's server is surely gone
+// (an old file, as before a new server has written its own).
+export async function busTarget(env: Env, directory: string, missing: () => void = () => {},
+                                refused: (reason: string, gone: boolean) => void = () => {},
+                                consoleEnv: Env = env, piSession = ""): Promise<{ endpoint: string; key: string } | null> {
+  let f = busFile(env, directory)
+  let why: string | null = null
+  let gone = false
+  if (f) {
+    const text = readText(f) // judged below; an unreadable file of ours ends the lookup
+    why = await fileRefusal(consoleEnv, f, text ?? "", piSession)
+    if (why) [f, gone] = [null, ownerGone(text ?? "")]
+    else if (text === null) return null
+    else {
+      const found = { endpoint: fileFirst(text, ["CB_BUS_ENDPOINT", "MM_BUS_ENDPOINT"]),
+                      key: fileFirst(text, ["CB_BUS_KEY", "MM_BUS_KEY"]) }
+      if (found.endpoint && found.key) return found
+    }
+  }
+  const relay = relayTarget(env)
+  if (relay !== undefined) return relay
+  if (why) refused(why, gone)
+  else if (!f) missing()
   return null
 }
 
+// busTarget for one call: the server, and why there is none of this installation ("" else).
+async function lookUp(env: Env, directory: string, missing: () => void,
+                      client: { refused?: (reason: string) => void; consoleEnv?: () => Env; piSession?: string }) {
+  let why = ""
+  const target = await busTarget(env, directory, missing, (reason, gone) => {
+    why = reason
+    // an old file uses up no notice: the person is told of a server that runs
+    if (!gone) client.refused?.(reason)
+  }, client.consoleEnv?.() ?? env, client.piSession)
+  return { target, why }
+}
+
 export function hookApi(env: Env, directory: string, missing: () => void = () => {},
-                        client: { session?: () => string; forbidden?: () => void } = {}) {
+                        client: { session?: () => string; forbidden?: () => void;
+                                  refused?: (reason: string) => void; consoleEnv?: () => Env;
+                                  piSession?: string } = {}) {
   // signal: ends the call when it aborts (an unload, a shutdown), as the timeout does.
-  return async (method: "GET" | "POST", path: string, body?: Json, ms = QUICK_MS, signal?: AbortSignal): Promise<Json | null> => {
-    const target = busTarget(env, directory, missing)
+  let refusal = "" // why the last lookup found no server of this installation, else ""
+  const call = async (method: "GET" | "POST", path: string, body?: Json, ms = QUICK_MS, signal?: AbortSignal): Promise<Json | null> => {
+    const { target, why } = await lookUp(env, directory, missing, client)
+    refusal = why
     if (!target) return null
     const { endpoint, key } = target
     const session = client.session?.() || ""
@@ -395,6 +577,7 @@ export function hookApi(env: Env, directory: string, missing: () => void = () =>
       return null
     }
   }
+  return Object.assign(call, { refusal: () => refusal })
 }
 
 // The presence, one call at a time (RT-6.20 step 3, RT-6.27 step 3): nothing
@@ -630,7 +813,8 @@ const CATS = [TASK, OVERHEAD, COORDINATION]
 // (before 0.111.0) and `mattermost-agent-bus` (before 0.96.0) stay here alone (#356's last step).
 const BUS_KEYS = ["ai-agent-bus", "mattermost-agent-bus", "choirbus"]
 // a2a.WORDS; HELLO, IDLE and BYE are overhead (overhead.OVERHEAD_WORDS).
-const BUS_WORDS = new Set(["TASK", "DELEGATE", "ACK", "PROGRESS", "BLOCKED", "WAITING", "RESULT", "DONE", "NO",
+const BUS_WORDS = new Set(["TASK", "DELEGATE", "ACK", "PROGRESS", "BLOCKED", "WAITING", "RESULT", "ANSWER", "DONE",
+  "NO",
   "CANCEL", "HELLO", "IDLE", "BYE", "HANDOVER", "ASSIGNMENTS"])
 const OVERHEAD_WORDS = new Set(["HELLO", "IDLE", "BYE"])
 const POSTING = new Set(["post_message", "reply_in_thread"])
@@ -1050,7 +1234,7 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     listening: false, ours: 0, idleAt: Date.now(), human: 0, wakeKey: "", wakeRepeats: 0, wakeAfter: 0,
     usageCtx: -1, usageAt: 0, compacting: 0 }
   let ctx: ExtensionContext | null = null
-  let bus: ReturnType<typeof hookApi> = async () => null
+  let bus: ReturnType<typeof hookApi> = Object.assign(async () => null, { refusal: () => "" })
   let uiReported = false // #788 (reportUi)
   let label = ""
   // The MCP instructions the server serves its model (RT-6.27, #153); "" while none came.
@@ -1085,6 +1269,15 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     } catch {
       // no UI: nothing to show
     }
+  }
+
+  // Why this folder's server is not spoken to (RT-6.17 step 2): to the person, once.
+  let refusalShown = false
+  const showRefusal = (reason: string) => {
+    if (refusalShown) return
+    refusalShown = true
+    if (ctx?.hasUI) notify(reason)
+    else console.warn(reason)
   }
 
   // The NATS login approval waiting now, as one line in the TUI (#198): link and code
@@ -1308,7 +1501,7 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     ctx = c
     const dir = real(c.cwd) || c.cwd
     label = basename(dir).slice(0, 64) // the presence label's limit (RT-6.17)
-    bus = hookApi(env, dir)
+    bus = hookApi(env, dir, undefined, { refused: showRefusal, piSession: sessionId(c) })
     uiReported = false
     void loginLine() // a grant that is already waiting reaches the terminal (#198)
     // A new session reads the served text again: a reload may meet another mode (RT-6.12),

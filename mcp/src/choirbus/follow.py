@@ -79,7 +79,7 @@ class Record:
     """A follow record that verified against this host's pins, or an unsigned one that counts."""
 
     signer: str               # the owner's anchor
-    by: str                   # the owner's name as the pin has it
+    by: str                   # the owner's name as the pin has it; shown by `_by`, compared by nothing
     home: str
     persons: frozenset[str]   # anchors whose crown is followed
     any_owner: bool           # the home's owner, whoever it is (sandboxed agents only)
@@ -161,6 +161,14 @@ def _made(c: pinning.Checked, by: str, until: int) -> Record:
     return Record(obj["signer"], by, obj["home"], frozenset(obj["persons"]), obj["owner"] == "any",
                   obj["sandboxed"] == "yes", obj["repo"], frozenset(h.lower() for h in obj["hosts"]),
                   obj["iat"], until, c.digest)
+
+
+def _by(client: ChatPort, rec: Record) -> str:
+    """The follower's name, to show: as this session's own attestation has it for exactly the record's
+    signer, else `rec.by` (#1808). Whether the record counts goes by the anchor alone."""
+    own = getattr(client, "own_attestation", None)
+    att = own() if callable(own) else None
+    return (dict(att.trusted).get(rec.signer) if att is not None else "") or rec.by
 
 
 def reading() -> int:
@@ -292,6 +300,19 @@ def _suspend(c: pinning.Checked, exc: SignedObjectError, sender: str) -> None:
     if home in _suspended or len(_suspended) < HOMES_MAX:
         _suspended[home] = (max(iat, _suspended.get(home, (0, ""))[0]), str(exc))
         log.warning("follow: ~%s suspended, a newer record could not be judged here: %s", home, exc)
+
+
+@dataclass(frozen=True)
+class Carrier:
+    """What is known of the trust carrier now, for its other readers (pattern.py)."""
+
+    denied: bool     # the login service denies this connection the carrier
+    delivered: bool  # it delivered anything at all since this server's start
+    caught_up: bool  # a delivery with pending 0 came, and no loss or denial set that back since
+
+
+def carrier_state() -> Carrier:
+    return Carrier(_denied, _delivered, _caught_up)
 
 
 def carrier_unread() -> str:
@@ -593,9 +614,10 @@ async def _judge(ask: _Ask, posts: Sequence[Post]) -> dict[str, tuple[str, str]]
     if rec is None:
         return {}
     out: dict[str, tuple[str, str]] = {}
+    mark = (rec.id, _by(ask.client, rec))
     for p in posts:
         if _holders_post(p, holder, home_id, rec) and await _in_task(ask, p, home_id, holder):
-            out[p.id] = (rec.id, rec.by)
+            out[p.id] = mark
     return out
 
 
@@ -766,16 +788,16 @@ async def info(client: ChatPort, now: float | None = None) -> Mapping[str, Any]:
     rec, why = current(home, now, basis)
     if rec is None:
         return {"why": why} | _unsigned_beside(home, now, basis)
-    out = _names(rec) | ({"unsigned": unsigned.COUNTS} if not basis.state.pinned else {})
+    out = _names(rec, _by(client, rec)) | ({"unsigned": unsigned.COUNTS} if not basis.state.pinned else {})
     holder, owners, why = _holder()
     why = why or mismatch(rec, *owners)
     return out | {"counts": not why} | ({"holder": holder} if holder and not why else {}) | ({"why": why} if why else {})
 
 
-def _names(rec: Record) -> dict[str, Any]:
-    """What the record names, for bus_info."""
+def _names(rec: Record, by: str) -> dict[str, Any]:
+    """What the record names, for bus_info; `by`: the follower's name."""
     return {
-        "home": rec.home, "by": rec.by, "record": rec.id,
+        "home": rec.home, "by": by, "record": rec.id,
         "whose_crown": "the home's owner, whoever it is" if rec.any_owner else sorted(rec.persons),
         "sandboxed_only": rec.sandboxed, "until": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(rec.until)),
         **({"repo": rec.repo} if rec.repo else {}), **({"hosts": sorted(rec.hosts)} if rec.hosts else {}),

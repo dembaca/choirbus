@@ -147,8 +147,7 @@ def test_a_hold_after_the_release_still_arrives(env: Any, monkeypatch: pytest.Mo
 def test_a_dropped_event_never_collects_the_release(env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.63, #1613 (2): the request_ok is never lost. The channel pusher took the held_back event (held for the
     digest) and acknowledges it after the release; a read then drops nothing but finds the request_ok, and the
-    session ends before it is acknowledged. Neither marks the release collected nor lets the read mark pass the
-    post: the entry stays `pending` (a new process hands it over again) and the request_ok still waits, counted."""
+    session ends before it is acknowledged. Neither marks the release collected: the entry stays `pending` (a new process hands it over again) and the request_ok still waits, counted."""
     post = _post()
     i = _setup(env, monkeypatch, post)
     lane = _lane(post)
@@ -167,7 +166,7 @@ def test_a_dropped_event_never_collects_the_release(env: Any, monkeypatch: pytes
         assert foreignhold.held_for(AGENT)[post.id].pending
         assert foreignhandover.handed_here(held.key)
         assert [p.waiting for p in i.queued()] == [1]    # the request_ok still counts as waiting
-        assert i._first_waiting(lane) == post.create_at  # ... and holds the read mark at its post
+        assert i._first_waiting(lane) is None  # ... and holds no read mark: its entry brings it back
         await i.ack(out, typing=False)                   # once it is handed over, it is collected
         await asyncio.sleep(0.01)
         assert not foreignhold.held_for(AGENT)[post.id].pending
@@ -247,10 +246,10 @@ def test_the_digest_leaves_a_dropped_event_out(env: Any, monkeypatch: pytest.Mon
         assert not server._push_stale(items[0])          # not released yet: it stays
         assert await i._foreign.for_model(held.ask, OWNER_ID, "two") is False
         assert server._push_stale(items[0]) and not server._push_stale(other)
-        await pusher._digest(0)
+        await pusher._send_digest()
         assert len(sent) == 1 and sent[0]["meta"]["count"] == "1", sent
         pusher.held = [items[0]]
-        await pusher._digest(0)
+        await pusher._send_digest()
         assert len(sent) == 1 and pusher.held == []      # nothing left: no digest
     asyncio.run(run())
 
@@ -269,4 +268,4 @@ def test_after_no_the_held_back_event_still_arrives(env: Any, monkeypatch: pytes
     mine = [e for e in got if e.post.id == post.id]
     assert [(e.held_back, e.request_ok) for e in mine] == [(True, False)], mine
     assert mine[0].gated and SECRET not in mine[0].post.message
-    assert post.id not in i._foreign._handed_at and not i.superseded(mine[0])
+    assert not mine[0].handed_since and not i.superseded(mine[0])

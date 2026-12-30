@@ -9,8 +9,12 @@ import os
 import subprocess
 import time
 
-from hook_rig import CHANNEL, IN_PROJECT, ME, PROJECT, ROOT, TEAM, MmChat, hook_api, presence_of
-from choirbus import hookapi, login as login_mod, ownpost
+import pytest
+from fakes import FakeEvents
+from hook_rig import (CHANNEL, IN_PROJECT, IN_PROJECT_SWITCH, ME, OWNER, PROJECT, ROOT, TEAM, MmChat, hook_api,
+                      presence_of)
+from choirbus import a2a, contextreset, hookapi, login as login_mod, owners, ownpost, server, stall
+from choirbus.websocket_inbox import WebSocketInbox
 
 STOP = "hooks/stop-inbox-check.sh"
 PROMPT = "hooks/turn-status.sh"
@@ -368,6 +372,46 @@ def test_coordinator_listens_longer(mm, run):
     r = run(STOP, **IN_PROJECT)
     assert r.blocked and int(until_in(r.reason) - time.time()) in range(7190, 7201)
     assert "120 min" in r.banner and "timeout 7200000" in r.reason
+
+
+@pytest.mark.parametrize("asker", ["the coordinator", "another agent"])
+@pytest.mark.parametrize("then_stalled", [False, True])
+def test_an_ask_to_a_human_does_not_hold_the_coordinator(mm, run, monkeypatch, asker, then_stalled):
+    """RT-6.19 step 2 to RT-6.2 step 1 (#666), from the ask to the Stop hook: an ask to a human, the
+    coordinator's own or another agent's, open and quiet for 50 min wakes no stall, so the hook lets the
+    coordinator's turn end. A post that waits for an agent beside it does: the hook drains the stall."""
+    now = time.time()
+    d = run.state_dir
+    d.mkdir(parents=True, exist_ok=True)
+    (d / f"coord-{ME}.env").write_text(f"CROWN_UNTIL={int(now) + 600}\n")
+    monkeypatch.setenv("XDG_STATE_HOME", str(d.parent))
+    monkeypatch.setenv("CB_MM_TRUSTED_HUMAN_USER_IDS", OWNER)
+    monkeypatch.setenv(IN_PROJECT_SWITCH, "1")
+    mm.agent(ME, "agent-test", 1000, emoji="crown")
+    mm.agent(OTHER, "agent-other", 2000, emoji="ear")
+    mm.users.append({"id": OWNER, "username": "dembaca", "is_bot": False})
+    need = "\U0001F64B @dembaca — **Merge PR #4?**"
+    other_post(mm, need, user_id=ME if asker == "the coordinator" else OTHER, age_s=3000 + AHEAD_S, props=a2a.props(need, kind=a2a.ASK))
+    if then_stalled:
+        other_post(mm, "@agent-other which port?", user_id=OWNER, age_s=2900 + AHEAD_S)
+    mm.own_post("IDLE · done: x · open: Merge PR #4?", int((now - 2800) * 1000))
+
+    chat = MmChat(mm)
+    inbox = WebSocketInbox(client=chat, source=FakeEvents())
+    monkeypatch.setattr(server, "_inbox", inbox)
+    monkeypatch.setattr(server, "_get_inbox", lambda: inbox)
+    monkeypatch.setattr(stall, "sink", server._stall_event)
+    monkeypatch.setattr(stall, "waiting", server._stall_waits)
+    looked = []
+    monkeypatch.setattr(stall, "items", lambda *a, _real=stall.items, **kw: looked.append(_real(*a, **kw)) or looked[-1])
+    asyncio.run(stall.check(chat, ME, now))
+    owners.reset()  # it holds the owners it read: the next test reads its own
+    assert [i["what"] for i in looked[0]] == ["ask", "post"][:1 + then_stalled]  # the check saw the open ask
+
+    r = run(STOP, CB_LISTEN_COORD_SEC="0", **IN_PROJECT)  # no listen window: only what holds the turn
+    assert r.blocked == then_stalled, r.reason
+    if then_stalled:
+        assert "1 unread message(s)" in r.reason
 
 
 def test_window_over_goes_idle(mm, run):
@@ -1130,6 +1174,30 @@ def test_an_unanswered_post_blocks_the_turn_end_once(mm, run):
     assert " 1\n" in (run.state_dir / f"unanswered-{ME}.env").read_text()  # reminded, still open
 
 
+def test_a_newer_post_in_an_answered_thread_is_named_with_its_thread(mm, run):
+    """RT-6.2 step 2, #1860: the thread was answered before, then a newer post came: the block names that
+    post and the thread to answer in; a root is named once. The same words as turnend.answer."""
+    from choirbus import turnend
+
+    last_post(run, "IDLE · done: x")
+    root = "r" * 26
+    unanswered(run, root_id=root)
+    assert run("cli/choirbus-post.sh", PROJECT, "Yes, merged.", root, **IN_PROJECT).code == 0
+    last_post(run, "IDLE · done: x")
+    newer = "n1:proj:7"
+    unanswered(run, newer, root)
+    unanswered(run, "d" * 26, "d" * 26)
+    unanswered(run, "n1:@dm:5", "n1:@dm:5", "@agent", "DM", "bob", dm=1)
+    r = run(STOP, CB_LISTEN_SEC="0")
+    assert r.blocked and r.reason.count(root) == 1 and ASKED not in r.reason
+    assert (f"~proj post {newer} by dembaca, thread {root}; ~proj post {'d' * 26} by dembaca; "
+            "DM post n1:@dm:5 by bob, no thread: post_message(to=bob). Answer") in r.reason
+    rows = [{"channel": "proj", "post_id": p, "root_id": t, "author": "dembaca"}
+            for p, t in ((newer, root), ("d" * 26, "d" * 26))]
+    rows.append({"channel": "DM", "post_id": "n1:@dm:5", "root_id": "n1:@dm:5", "author": "bob", "to": "bob"})
+    assert r.reason == turnend.answer(rows)["reason"]
+
+
 def test_an_answer_that_cannot_be_marked_does_not_block(mm, run, monkeypatch):
     """RT-6.2 step 2: the hook marks the posts it blocks for (POST
     /v1/reminded); when that fails it lets the answer alone go, so it never
@@ -1318,3 +1386,48 @@ def test_listener_takes_a_queued_plain_post_with_the_digest(mm, run, monkeypatch
     assert "window over" in r.stdout, r.stdout
     r = listen(run, window=WAKES, CB_LISTEN_DIGEST_SEC="5")
     assert "Bus digest: 1 post(s)" in r.stdout, r.stdout
+
+
+def test_a_long_session_is_asked_for_its_handoff_also_on_a_turn_the_bus_started(mm, run, monkeypatch):
+    """RT-6.68 step 2: two compactions, a turn end with nothing running: the Stop hook asks for the
+    handoff once, also where no sign-off would be asked, and the ask follows the IDLE, not the request."""
+    monkeypatch.setattr(server, "_client_kind", "claude-code")
+    posted: list[str] = []
+
+    async def ask(why: str) -> str:
+        posted.append(why)
+        return "n1:proj:9"
+
+    monkeypatch.setattr(contextreset, "sink", ask)
+    quiet = json.dumps({"background_tasks": []})
+    assert run("cli/choirbus-post.sh", "HELLO working on x").code == 0
+    assert run("hooks/after-compact.sh").code == 0
+    assert run("hooks/after-compact.sh").code == 0
+    mm.own_post("HELLO working on x")
+    state = run.state_dir / f"turn-{ME}.env"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text("DRAINS=0\nSIGNOFF_ASKED=1\nBY_BUS=1\n")
+    r = run(STOP, stdin=quiet, CB_LISTEN_SEC="0")
+    assert r.blocked and "run long (2 compactions" in r.reason and "kind IDLE" in r.reason
+    assert run(STOP, stdin=quiet, CB_LISTEN_SEC="0").passed and posted == []
+    assert run("cli/choirbus-post.sh", "--kind", "IDLE", "IDLE · done: x").code == 0
+    assert run(STOP, stdin=quiet, CB_LISTEN_SEC="0").passed
+    assert len(posted) == 1
+
+
+def test_the_handoff_request_is_the_turns_sign_off_and_marks_the_answer_due(mm, run, monkeypatch):
+    """RT-6.68 step 2 with RT-6.2 step 2: an unanswered post and the handoff request share one block; the post
+    is marked reminded, and no sign-off is asked on top in the same turn, also where its interval is over."""
+    monkeypatch.setattr(server, "_client_kind", "claude-code")
+    quiet = json.dumps({"background_tasks": []})
+    assert run("cli/choirbus-post.sh", "HELLO working on x").code == 0
+    assert run("hooks/after-compact.sh").code == 0
+    assert run("hooks/after-compact.sh").code == 0
+    mm.own_post("HELLO working on x")
+    unanswered(run)
+    r = run(STOP, stdin=quiet, CB_LISTEN_SEC="0")
+    assert r.blocked and r.reason.index(f"post {ASKED} by dembaca") < r.reason.index("Then: ")
+    assert "run long" in r.reason
+    assert " 1\n" in (run.state_dir / f"unanswered-{ME}.env").read_text()
+    monkeypatch.setenv("CB_IDLE_ASK_SEC", "0")
+    assert run(STOP, stdin=quiet, CB_LISTEN_SEC="0", CB_IDLE_ASK_SEC="0").passed

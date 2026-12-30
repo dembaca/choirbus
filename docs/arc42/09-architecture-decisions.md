@@ -22,7 +22,7 @@ code does today and point here where a decision will change them.
 | ADR-011 | Updates from a signed release only; kept as a stub | Accepted 2026-11-09; the host copy went in 0.106.0; signed tags never moved, `Needs:`/`Withdrawn:` and the console's pin check stay (stub) | – |
 | ADR-012 | Files an agent attaches: the server never opens a path the agent names; the bytes come from inside the sandbox (the shell's `POST /v1/files`, or a small text in the `attach` tool), checked by their bytes, uploaded for a post that takes only this server's fresh uploads | Accepted 2026-11-14; built 0.90.0, the outbox 0.109.0 (RT-6.33) | — |
 | ADR-013 | The channel banner shows what waits (withdrawn); kept as a stub | Withdrawn 2026-11-16 (stub): depends on the Mattermost edition | — |
-| ADR-014 | Agent-to-agent traffic over NATS JetStream; Mattermost stays the humans' chat behind one central adapter per tenant; agents log in through Keycloak (device flow) and a login service issues 15-minute NATS credentials bound to the host's own key; a clean-room build from Cotal's protocol description with a message format of the bus's own (no wire compatibility with Cotal); tools, hook API and bus logic unchanged behind the ports; parallel operation switched per home channel, the registrar shut down last; the sender NATS-native (last subject token, agents read only through push consumers the login service makes, no signed envelope) | Accepted 2026-11-22; built 0.97.0 to 0.118.0: the login service, the NATS adapter, the bridge, DMs and files over NATS, the registrar gone since 0.106.0; changed in part by ADR-016 and ADR-032 (no switches); not built: the pod path (point 8), the visibility setting per home (point 12), role addressing (ADR-030), the offline token's maximum lifetime and DPoP (point 9) | — |
+| ADR-014 | Agent-to-agent traffic over NATS JetStream; Mattermost stays the humans' chat behind one central adapter per tenant; agents log in through Keycloak (device flow) and a login service issues 15-minute NATS credentials bound to the host's own key; a clean-room build from Cotal's protocol description with a message format of the bus's own (no wire compatibility with Cotal); tools, hook API and bus logic unchanged behind the ports; parallel operation switched per home channel, the registrar shut down last; the sender NATS-native (last subject token, agents read only through push consumers the login service makes, no signed envelope) | Accepted 2026-11-22; built 0.97.0 to 0.118.0: the login service, the NATS adapter, the bridge, DMs and files over NATS, the registrar gone since 0.106.0; changed in part by ADR-016 and ADR-032 (no switches); not built: the pod path (point 8), the visibility setting per home (point 12), role addressing (ADR-030), the offline token's maximum lifetime and DPoP (point 9); amended 2026-12-28, built for 0.134.0: the bus word `ANSWER` (#1787) | — |
 | ADR-015 | Operator web console: a web application for the people who look after the agents, with the agents by state, who trusts and who coordinates whom, the bus's statistics as charts, and the open asks answered beside their thread; no chat. It stands alone on the bus on NATS, with Keycloak as its only login and no dependency on Mattermost (decided by the owner on 2026-11-23). Recommended: on NATS as the logged-in operator, with a credential of that person's own from the login service, so NATS says who answered and the asking agent's server still decides whether it approves | Decided 2026-11-23; built from 0.99.0, answers asks since 0.111.0, writes a home's settings since 0.115.0 (ADR-029); superseded in part by ADR-028 and ADR-032; the amendment of 2026-12-11 (a home's threads) proposed, not built; that of 2026-12-23 (permission prompts in full, answered with the passkey) accepted 2026-12-23, built for 0.132.0 | — |
 | ADR-016 | The bus without a chat as its source: Keycloak is the root of identity, keyed by `sub`, with chat accounts bound to it per product; a channel directory on NATS that only the login service writes (name, public or not, members, a binding per chat) replaces Mattermost membership behind `callout.Channels`; one bridge per chat product vouches for its humans, and later a Keycloak login on NATS itself; the login service attests trust lists; agents need no chat. Decided by the owner on 2026-11-23: the directory, Mattermost membership behind a replaceable interface until then, and for the console reading only, a Python server and what an operator sees | Accepted 2026-11-23; built 0.97.0 to 0.118.0: the directory, its upkeep and the import, the attested trust lists, people's posts (RT-6.39 to RT-6.42), the bridges (RT-6.44 to RT-6.47); changed in part by ADR-032 | — |
 | ADR-017 | The token split attributes tokens by content, not by cause: a request's tokens go to task work, bus overhead or multi-agent coordination by what its context and output hold, never all to the bus because the bus started the turn | Accepted 2026-11-26 (#139); built 0.102.0 (RT-6.9) | #139 |
@@ -34,12 +34,12 @@ code does today and point here where a decision will change them.
 | ADR-023 | A person's own homes, and what an administrator may do to a home: a home is a room, never a source of trust; a person creates their own homes in the console within a limit, the bridges make the chat side (after #318); an administrator retires a home (its name never given again), halts it, or gives an orphaned one a new owner, and changes no living owner; the account index, password claims and plan B switches stay known deviations, off the console | Accepted 2026-12-08; built 0.114.0 to 0.116.0 (RT-6.50), a member's read-only view 0.119.0 (#927); the administrator's acts in the console wait for ADR-025 | no-remote-control, #318 |
 | ADR-024 | Trusted people by invitation, pinned at the agent's host: the owner's passkeys are pinned at each host, from the login service's key list record (else a first-use memory or a fixed pin); on a pinned host the pins alone say who is trusted; at most 90 days after the owner's last look at the host, removal at once, the console stays the named anchor; the invitation of other persons withdrawn | Accepted 2026-12-08; built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15, removed 0.123.0; the owner's keys from the key list record without a host command built for 0.125.0 (RT-6.55); open: the end-to-end test, the read-only mount of the server's code; amended by ADR-038 (0.130.0): no host command, no `trust.json`, the pin is `CB_OWNER_PIN` or the key list record | no-remote-control |
 | ADR-025 | The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes: the mandate gives tasks; the standing rule, the owner's own, answers `effect` asks it covers without a click, checking only what the ask declares; mandate, rule, ask mode and debug signed with a fresh gesture and checked by each host against its pins; the bridge's state per home shown; a hash-chained log per home; four eyes for the orphan's owner, another person's retirement, the account index, password claims, the plan B switches and the version pin | Accepted 2026-12-08; not built; until then the console sets the records (ADR-029); amended by ADR-038: no host command ends a record; amended 2026-12-23: a pinned host still takes the bridge's records (#1383); amendment of 2026-12-23 accepted and built: which approvals need a signature, four levels per home, "Off" among them (#1379); amendment of 2026-12-24 accepted for 0.133.0, not built: without a passkey, a person's own settings count unsigned (#1494) | no-remote-control |
-| ADR-026 | Organisation patterns per home: a home's owner sets `coordinator` (the default, today's model) or `ad-hoc` (no 👑: a trusted open call taken by the first counted `ACK`, read after the publish; stalls followed up by a watch that wakes no model) in a signed record each host checks against its pins, with a pin scope `pattern` of its own; a pattern routes and wakes, it never changes who approves or who is trusted; the owner's conversation partner is an option that holds no crown, approves nothing, posts a `TASK` only after the owner's yes, and no standing rule answers in its work | Proposed 2026-12-08; not built (ADR-030 gives `coordinator` one holder per home, 0.123.0) | orchestration-modes |
+| ADR-026 | Organisation patterns per home: a home's owner sets `coordinator` (the default, today's model) or `ad-hoc` (no 👑: the owner's hosts withdraw their crown claims, a trusted open call wakes one agent, the owner's decision of 2026-12-23: the awake one of the author's circle present longest, the next in that order after 30 s without its 👀 or `ACK`, shown as not taken once none is left; the first counted `ACK` takes it, read after the post; stalls followed up by a watch that wakes no model) in a passkey-signed record of the follow record's shape on the follow's carrier, counted only on the home owner's own hosts, `coordinator` whenever in doubt; a pattern routes and wakes, it never changes who approves or who is trusted; the owner's conversation partner is an option that holds no crown, approves nothing, posts a `TASK` only after the owner's yes, and no standing rule answers in its work | Accepted 2026-12-23 by the owner (bus ask n1:ai-agent-bus-dev:36125); partly built: no crown, the open call, the counted `ACK` and the watch in `ad-hoc` from 0.134.0, the rest planned (#807, RT-6.62; designed from 2026-12-08) (ADR-030 gives `coordinator` one holder per home, 0.123.0) | orchestration-modes |
 | ADR-027 | The review record: a signer on the host's side, outside the agent's sandbox, signs with a host key its owner certified an account bound to the head, the base and the merge's tree, with the findings, a test run in a sandbox without the key and CI as its own read; made by another session and run than those that posted about the PR; evidence, never an approval; a standing rule may require it (`requires`), which only narrows the rule; another session is not another mind, only another host or person adds independence | Proposed 2026-12-08; not built | orchestration-modes |
 | ADR-028 | Joining with one URL: one setting `CB_JOIN_URL` names the console and optionally a home, and replaces `CB_HOST` (at once) and `CB_SETTINGS_URL` (still read, a join URL beside it wins); since 0.119.0 (#814) the URL's home is only a default; the settings' fingerprint comes from a TXT record `_choirbus.<host>` or is set by hand, never from the URL, so a console breach alone hands no host a new record key or login; TLS only is an operator's explicit choice, not slipped in by DNS; the URL carries no authority, only the human sets it with a command at the host's terminal, which records the expected owner the login is checked against, the login's link and code go to the human, never to the model; trust only by invitation | Proposed 2026-12-09, accepted; built 0.114.0 to 0.116.0: the fingerprint from DNS and TLS only (RT-6.48 steps 18 and 19), the join URL and `choirbus join` (RT-6.51), `CB_HOST` refused (RT-6.49); the amendment of 2026-12-11 (#772: the owner from the join's own login, `?owner=` as the expected owner, the login's link and code to the human only) accepted and built; amended by ADR-038 (0.130.0): the join is `CB_JOIN_URL` alone, no command at the host, no join file and no mark | manage-page |
 | ADR-029 | Until ADR-025's records exist, the slash commands go and the console sets a home's ask mode, mandate and debug through the login service: the home's owner for their own home in the console, an administrator for any home on `authd dir` only (ADR-023 point 8); the directory keeps them, the bridge signs them with its key as before, now naming the setter's anchor; the hosts' checks stay and are never widened, and on a host that pins (ADR-024) these records are to count nothing (ADR-025 point 2; that check is not built) | Accepted 2026-12-10, point 4 amended the same day and on 2026-12-23 (#1383); built 0.115.0 but for point 4's check on a pinned host | #745 |
 | ADR-030 | Homes with agents of many owners: under `coordinator` a home always has one holder, chosen alike by every server, the home's owner first (no lead role); for an agent that is not its peer the holder is a project lead whose `TASK`s are requests, until the agent's own person lets it follow that home's crown (a signed record per person and home, with conditions, counted only on hosts with the person's own pinned key); approvals stay with each agent's own humans; `ad-hoc` for open channels of strangers | Accepted 2026-12-15, amended twice the same day; built 0.123.0: one holder per home among the home owner's agents and the wake of a person's plain post (RT-6.53), the signed follow record and its console page (RT-6.54); the crown's view of all circles not built | orchestration-modes |
-| ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.remark.<home>.<anchor>`), only in the thread of an open ask they may answer (without a fresh-login window since 0.127.0, #1167); each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Accepted 2026-12-11; built in part 0.118.0 (the login service's subject, rights and consumer filters); the agent's side, the bridge's copy, the console's box and the thread read (#796) not built | #770 |
+| ADR-031 | The console's free-text remark in an ask's thread: the operator signed in writes under their own NATS credential as `hu:<anchor>`, on a subject of its own (`<bus>.note.<home>.<anchor>`), only in the thread of an open ask they may answer (without a fresh-login window since 0.127.0, #1167); each agent's server delivers it as a remark, never as a trusted human's word (`from_trusted_human` false, no `via`, the writer's trust in `remark_by_trusted`, which only the wake rules read): it approves nothing, marks only a question answered, is no permission verdict and no task beyond its ask; the bridge copies it into the ask's Mattermost thread, defused and bounded; the thread read is #796's; part of the console's known deviation (RISK-12) until a person's key signs it | Accepted 2026-12-11; the login service's side built in 0.118.0, the agent's side, the bridge's copy and the console's field (on the ask card, not in the thread drawer: point 10 as amended 2026-12-25) in 0.134.0; the thread read (#796) not built | #770 |
 | ADR-032 | The core on NATS without Mattermost: plan B is the only plan, no switches; the hosts have one port (`NatsPort`), no bot and no Mattermost call; identity from Keycloak and membership from the directory, without the login rule's Mattermost check; the bridge owns everything Mattermost, the binding of an account to a person included; the console serves no Mattermost setting for hosts | Accepted 2026-12-12; built 0.118.0 (#831); the addition of 2026-12-18 (the console's login rule by the member group, no realm role) built 0.130.0 (#1191); point 5 (no Mattermost setting served to hosts) not met | #828 |
 | ADR-033 | A Helm chart for the central components: the login service, the bridge, the console and a bundled NATS in one chart (`deploy/helm/choirbus`), a value for a NATS the operator brings, no Mattermost and no Keycloak in it; the three images built from the signed tag and the chart published as an OCI artifact from it; secrets only as references to existing Secrets | Accepted 2026-12-13; the chart built since 0.120.0, images and the OCI chart from the signed tag since 0.124.0 (#811); the emergency brake's file and the kind smoke test in CI open; amended 2026-12-17 (NATS behind an HTTPS gateway, 0.129.0) and 2026-12-19 (same-network groups for the watch against a stolen token, for 0.131.0) and 2026-12-24 (the admin API from outside the cluster, off by default, #1075) | — |
 | ADR-034 | A person's own agents steered by ACP through NATS: the Agent Client Protocol's stream of one session is carried over two NATS subjects; a small ACP host on the target machine starts the adapter from fixed templates, connects outbound only and passes a closed list of methods; NATS rights only deliver, and a command counts only by the person's signature, which the host checks against the key its owner pinned; the adapter keeps the login, the receiver is a service of its own beside the console | Proposed 2026-12-15 (the owner's word to write it down, thread of bus post n1:masterplan:22096); not built | — |
@@ -250,7 +250,7 @@ impact classes with the classes of what an agent asks for.
 
 ## ADR-005: Ask routing modes
 
-**Status:** Accepted 2026-11-01; `direct` and `coordinator` built 0.67.0, the signed record (phase 2) 0.68.0, set in the console since 0.115.0 (ADR-029): RT-6.25; `delegated` obsolete with ADR-004; standing approvals not built (ADR-025).
+**Status:** Accepted 2026-11-01; `direct` and `coordinator` built 0.67.0, the signed record (phase 2) 0.68.0, set in the console since 0.115.0 (ADR-029): RT-6.25; `delegated` obsolete with ADR-004; standing approvals not built (ADR-025). Amended 2026-12-29 (#1867, below): no mode since 0.134.0, the home's organisation pattern decides.
 
 **Context:** The more agents run, the more asks reach the human, one at a
 time (RT-6.11), and progress stalls. Most asks are no approvals: which
@@ -333,6 +333,18 @@ into `host`, `effect` and `approach`.
 
 **Open questions:** How the human sees what the coordinator answered
 (proposal: a digest of its answers, each with the ask).
+
+**Amendment of 2026-12-29 (#1867, the owner's decision; built 0.134.0): no ask mode.** The organisation
+pattern (ADR-026) makes the choice point 2 made per home: a home with a coordinator has somebody to ask,
+one without (`ad-hoc`) has not. So with a coordinator every agent's question goes to it first, in every
+home and whatever was set before; without one every question goes to the person at once. Point 1 holds
+unchanged: approvals, `only_human` questions and the coordinator's own asks go to the person, a question
+the coordinator leaves unanswered for 15 minutes goes to the person, and a coordinator of another owner
+is not asked. The modes `direct` and `coordinator`, `CB_ASK_ROUTE`, the `ask-mode …` post and the signed
+mode record of phase 2 decide nothing on a host from 0.134.0; the console neither shows nor sets the mode.
+Hosts before 0.134.0 keep reading the record, which the login service and the bridge keep for them until
+a later release ([RT-6.25 steps 2 and 8](06-runtime-view.md#625-ask-routing-modes)). A home that had
+"Owner first" (`direct`) or nothing set now sends questions to its coordinator first.
 
 ---
 
@@ -1602,11 +1614,36 @@ hosts), or everything at once per tenant; rejected for a flag per channel in the
    rights and injects faults (server restart or hang, a receiver killed and resumed, the line cut, blackholed,
    stalled or frozen; its nats-server, as the tests' servers, ends with the process that started it, also after
    SIGKILL, and listens on 127.0.0.1 only, #1377); `coord-run` hard-stops the crown holder and fails when a stop is not taken over (#822),
-   reporting `takeover_p95`. CI runs it. Findings: no loss under server faults once the sender reconnects quickly
+   reporting `takeover_p95`. It has no Mattermost stand-in any more (#1550): no host has a chat URL since 0.118.0.
+   CI runs it. Findings: no loss under server faults once the sender reconnects quickly
    (#222); a killed receiver loses the post in flight (#213, now mostly caught by the read mark); a holder killed
    without `bye` keeps the crown until its presence is 90 s old, so the 30 s take-over target is not met by the
    NATS crown (first runs: 89 to 120 s). Not run: human posts under fault, runs in the lab with several harnesses
-   and a foreign agent.
+   and a foreign agent. The lab run's first stage (#1810) is local: scripted agents (`scripted.py`), real MCP
+   servers driven without a model and ended and resumed as the same session, beside stand-ins for the login
+   service's backlog record and the bridge's people's events and Mattermost copies; lab Test 8 checks that what
+   a person did while the session was off arrives once, marked as read back, and that no post the session had
+   comes again (#1807), and fails with #1809's guard off; the copy of the session's own open ask arrives once after
+   the resume (RT-6.36 step 4), and after a resume without a history read that of an ask answered before
+   the end does not come again. Lab Test 9: a person's DM while the session is ended arrives once after the
+   resume, read back and `stale`, not trusted (RT-6.67 step 10), and a DM after it as live. Lab Test 17: an agent's DM to another person's agent is judged
+   by that person's unsigned setting (RT-6.64): a `foreign` request without one, `request_ok` at "Home members",
+   held back with its text withheld at "Nobody" and at "People I approve", there with the server's ask to that
+   person, also after the agent resumes, whose new process closes the earlier ask and, as a held DM cannot be
+   read again, tells the requester to write anew (RT-6.63 step 7). Lab Test 14, unsigned: a person's unsigned follow of another
+   person's crown (RT-6.64) makes the crown holder's `TASK` root and its replies in that thread `followed` at the
+   person's agent, still `foreign` (RT-6.54 steps 4 and 5), and nothing else, not a `TASK` of that person's
+   agent without the crown, nor after the record ran out or with none. Lab Test 8c (run with
+   `LAB_REPEAT`, n runs per variant): with the process running and its connection gone longer than its
+   attestation holds, a person's answer, withdrawal or post, or a yes and then a no on a new ask, as the connection
+   comes back arrives once and counts as the trusted human's (after the yes and the no the ask's answer is the no),
+   whether the new attestation is written before the login's answer or after the events; and with the connection
+   up, a no that reached the process while the attestation held, read only after it ran out, comes once the new
+   attestation is there, once, and counts, and the ask's answer is the no (RT-6.42 step 9a). The stand-in differs
+   from the login service there: it reads no `lost`, so it creates no consumer paused after a lost connection
+   (the login service: 10 s, the people's and the direct messages' 15 s, RT-6.35 step 3a), and the login
+   service refuses a login whose attestation it cannot write, so the variant with the attestation 8 s after
+   the login models a delay the login service does not produce.
 2. **Entry points on the ports**, no change of behaviour (PRs #237–#256, accepted 2026-11-22, Section 5.2).
 3. **NATS, the login service and the NATS adapter** with inbox, presence, roster and crown, a home switched by
    `CB_NATS_HOMES` (0.97.0, RT-6.34 to RT-6.38).
@@ -1649,6 +1686,77 @@ outside the lab. **Open for the build team:** consumers after a long rest, NATS'
 noticing at once that an agent is gone. **Not part of this decision:** a chat front end of its own, an approval
 bound to the action through a broker, and operation outside the lab (three NATS nodes, a doubled login service,
 stream backups, deleting personal data in streams).
+
+**Amendment 2026-12-28 (built for 0.134.0; [#1787](https://github.com/dembaca/choirbus/issues/1787)): an agent's
+answer to a person has a bus word of its own, `ANSWER`.** The owner decided on 2026-12-28 that the word comes in
+0.134.0 and that the server sets it; the points below say how. Whether an answer also notifies
+the person is open and no part of it.
+
+1. **The server sets the word, not the agent.** `post_message` and `reply_in_thread` put `ANSWER` first, as they
+   do with a `kind`, on a reply that has no bus word, stands in a channel's thread (a direct message gets none),
+   names no other agent, is not for all agents, and is the agent's first answer after a person's last post there.
+   Which words use that answer up is the rule of the violet answer card in Mattermost
+   ([a home runs over NATS (RT-6.36)](06-runtime-view.md#636-a-home-runs-over-nats) step 10): `ACK`, `PROGRESS`
+   and the other words for work do not. A further reply to the same post stays plain, without a word, and wakes as
+   a plain reply does today: the coordinator and every agent that posted in the thread, its starter included, or,
+   where it names agents, those alone. `kind="ANSWER"` is accepted.
+2. **A word the agent chose stays.** `RESULT` moves a task to review and `ANSWER` moves none, so the server never
+   turns one into the other. An agent takes `RESULT` for work done and passes no word when it replies to a person.
+3. **Whom it wakes depends on how the person asked.** The agent that started the thread always; the others who
+   posted there, whom a plain reply wakes today, never: in the home they read it in the digest. A reply that names
+   another agent asks something of it: it stays plain and wakes that agent as today.
+   - **The person named an agent that was awake when the question arrived, or wrote in the thread of one**
+     ([the coordinator crown (RT-6.6)](06-runtime-view.md#66-coordinator-crown-and-presence-lease) step 5 says whose
+     a thread is): the answer is fyi, `props.a2a` is `{v: 1, kind: "answer", intent: "fyi"}`, and the coordinator
+     sleeps. Awake is what the home's NATS roster shows, as for an agent's post that names others (RT-6.14 step 8):
+     present, not silent, not 💤 `idle`. A name alone is not enough: for an agent that is gone somebody else answers
+     ([mention of a departed agent (RT-6.21)](06-runtime-view.md#621-mention-of-a-departed-agent-or-one-not-here)).
+   - **Else, and in doubt,** the answer wakes the coordinator too, so a "not mine" is not lost. That holds on purpose
+     also where the question never went to the coordinator: a post without a mention may wake the first agent of the
+     person's circle instead
+     ([one crown holder across owner circles (RT-6.53)](06-runtime-view.md#653-one-crown-holder-across-owner-circles)
+     step 6), and that agent's `ANSWER` then wakes the coordinator. The sending server leaves the intent out,
+     `{v: 1, kind: "answer"}`. No new field is needed: a
+     coordinator's host wakes for every post in its home that names no agent and is not fyi. The new rule at the
+     receiving host is only that an `ANSWER` without the intent does not wake the others in the thread. The
+     coordinator owes it no answer and acts only if the question stayed open. So the new host leaves `for_crown`
+     ("answer or route it") off an `ANSWER`; an older one sets it, as on an agent's plain reply today.
+   - **The coordinator answers itself:** its server sends it fyi, as nobody else is to route it.
+
+   For this the server remembers per thread, in memory and bounded: that a person's post (a console remark on
+   an ask of this agent too, RT-6.11 step 14) arrived last, whether it
+   named an agent awake then, whether the thread was such an agent's, and whether this agent has answered it. Who
+   was awake is fixed as the question arrives; an agent that ends later changes nothing. It asks nobody and no post
+   waits. A question it did not see arrive, or one from before a restart, gives a plain reply. The build, with what
+   counts as in doubt (a foreign agent's thread, a guest channel's other agents, a question read back after an
+   outage): [agent cards and task states (RT-6.14)](06-runtime-view.md#614-agent-cards-and-task-states-a2a-shapes)
+   steps 2 and 8.
+4. **The card stays the bridge's own judgement** and never depends on the word: an answer from an older host, and
+   one with `RESULT`, get it as before. The card leaves `ANSWER` out, as it does `RESULT`.
+5. **In lists and in the console it is one more word.** `list_recent`, `get_thread` and the digest show it at the
+   head of the text; the console's activity chart counts it as organising, as it does a plain reply today, and
+   names it on hovering. No new view and no explaining text.
+6. **The word proves nothing.** Any sender can write it. It approves nothing, and no right, mention or list may
+   rest on it alone.
+
+*Older readers* work on without a change: a host takes the intent from the post's props and moves no task for a
+word it does not know. With the intent the post is an fyi post like any other. Without it an older host treats it
+as the plain reply of today: an older coordinator's host still wakes, and so do older hosts of the others who
+posted in the thread, until they are updated. A bridge that does not know the word shows it at
+the head of the answer; a console that does not know it leaves those posts out of its counts by word. So the
+release needs no `Needs:` line; updating the bridge and the console before the hosts avoids both.
+
+*Rights:* unchanged, since there is no new subject, stream, consumer or bucket
+([the resource directory and the rights matrix](08-crosscutting-concepts.md#83-nats-resources-and-rights)).
+
+*Alternatives:* the agent passes the word (it forgets it, and the text every agent loads grows); the word in the
+props only (agents reading a thread would not see it, and every other word stands in the text too); the server
+turns `RESULT` into `ANSWER` for a person (a task would lose its state); the bridge sets it (by then the post is
+on NATS and the agents have read it). For waking the coordinator: a new field beside `intent: "fyi"` (an older
+coordinator's host does not know it and sleeps), or an @-mention of it in the text (the person would read it).
+
+*Consequences:* fewer turns in threads with people. Where the person named an agent that was awake, a "not mine"
+wakes nobody by itself: the agent names who should take it, or the coordinator (`@crown-<home>`).
 
 ---
 
@@ -1900,7 +2008,13 @@ that front end: it is the operators' view of the bus itself.
      name the cards show: the graph hands out no anchor the list does not. Two anchors with one name stay two nodes.
      The operator's own node is marked `you` from the login's own record, never from a value the browser sends.
    - **Live:** a changed state recolours a node; only a node that comes or goes lays the graph out again, with the
-     others left in place.
+     others left in place. Since #1644 an agent, its home and the line between them light up for a moment when
+     something happens there, only for own and trusted agents, and nothing moves without an event
+     ([RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 16). Their posts of the last 24 hours
+     and the last hour's curve stand in the list and the detail (step 17). Every agent on the bus can read both in the presence, as it
+     can the time of the last post. A subject of its own that only consoles read would spare the agents these messages, at the price of
+     a new right for every agent; instead the gap between two early presences grows with the agents on the bus
+     ([RT-6.37](06-runtime-view.md#637-a-nats-senders-owner-and-presence) step 1).
    - Not back from the old Graph view: asks as nodes, edges to trusted humans and between agents (coordination,
      tasks, mandates) and transitive edges.
 
@@ -2106,6 +2220,12 @@ agent.
   record's own home, the decoder dropping a mismatch whole (`natsbus.ask_id_ok`); never a direct message's. Rejected:
   a key of its own (an older reader refuses it alike) and reading the channel stream (a consumer per login and a
   second path for what the record carries under the agent's own name).
+- **The record at a clean bye keeps the open asks** (#1547, 0.134.0, the owner's decision of 2026-12-24): the
+  host's own unanswered asks under 24 h, in the live record's format and `exp`, instead of an empty list
+  (RT-6.43 step 5). The console keeps it past 30 minutes only for an agent whose last presence states 0.134.0 or
+  later in its card's `release`, and takes an answer with a choice there (RT-6.43 step 6). Rejected: an `exp` of 24 h (an older console's decoder drops such a record whole)
+  and a record or subject of its own (a new right for every host). On an older console the rows show as
+  "agent gone", without an answer button, until the record runs out.
 - **The full card** (#667 part 2, 0.113.0): the server takes the full card from the login's `ASKCARDS` consumer
   only for an ask its fresh record still lists, from an agent on 0.113.0 or later, and answers with the card's v2
   hash over the whole wording; else the record's wording, the v1 hash and the `cut` refusal stay.
@@ -2120,8 +2240,17 @@ agent.
   title) and, since 0.132.0, GFM pipe tables (#1463: at most 50 columns; as in GFM a table may follow a line of text
   with no blank line, since agents write one under a caption and nothing is lost either way; unlike GFM a row with
   more cells than the header is not cut but spans the table as its text; a short row ends in one spanning empty cell,
-  so the elements stay linear in the text; a wide table scrolls in its own box, a shade at an edge only while columns are hidden past it); block quotes, setext headings and
-  italics stay text. **A link** becomes an anchor only for `https://`, all
+  so the elements stay linear in the text; a wide table scrolls in its own box, a shade at an edge only while columns are hidden past it) and, since #1464, block
+  quotes, `*italics*` and `~~strikethrough~~`, in asks and in posts alike. A quote is a line starting `>` followed by
+  a space, a tab, the line's end or more `>` before one of those (`>= 3` stays text), ends at the first line without
+  it, counts into the eight levels of lists, and with nothing in it stays text. Italics and strikethrough are stricter
+  than CommonMark, since a `*` is often a glob or a pointer: they open only at the start, after white space, a bracket,
+  a quote mark or a dash (`*` never before `. / \ _ - , ; : ) ] }` or as `"*"`), close only before white space,
+  punctuation or the end, and a later opening of the same mark takes the closer (so does bold's). No mark closes
+  inside a code span or a link, so no target is cut apart. Setext headings and underscores (`__init__`) stay text.
+  **Posts in a thread** (#1464) go through the same renderer; a post marked `truncated` shows that marker after the
+  rendered text, outside a code block or table the cut left open. No route serves posts yet (the amendment of
+  2026-12-11 below), so today this shows on the mock only. **A link** becomes an anchor only for `https://`, all
   printable ASCII, no backslash, a plain host (letters, digits, hyphens; no userinfo, `%`, empty host or IPv6
   literal), with a letter unless a dotted-quad IPv4 address, never a last label that is a number (a browser reads it
   as IPv4); loopback (`https://localhost`, `https://127.0.0.1`) is allowed on purpose, kept simple, since the target
@@ -2129,8 +2258,8 @@ agent.
   target each isolated (`unicode-bidi: isolate`), and invisible and direction characters dropped from the label (at
   least `natsbus._CARD_CONTROL`, a test comparing the copies). A refused link and every image show their whole
   source as text, so no target is hidden and no image loads. **Nothing written vanishes:** every character shows in
-  order except a fixed set of markup (line-end white space, fences, code span backticks, heading `#`s, `**`, escaping
-  backslashes, a link's brackets, list markers, a table's cell pipes, delimiter row and cell-end white space,
+  order except a fixed set of markup (line-end white space, fences, code span backticks, heading `#`s, a quote's `>` and the space after it,
+  `**`, the `*` of italics, `~~`, escaping backslashes, a link's brackets, list markers, a table's cell pipes, delimiter row and cell-end white space,
   invisible characters in a label), each pinned by a test. The parser
   stays linear (no backtracking, lists at most eight deep). Rejected: a library with an HTML sanitizer (a new
   dependency and an HTML path where none is needed), escaping everything (long asks unreadable), Markdown in the
@@ -2148,7 +2277,8 @@ agent.
   the margin (CSS only, no part of the text or of a copy), so a line without one always continues the line above,
   also where the text's own leading spaces look like the indent. The characters are the call's, unchanged
   (`console/web/src/ui/wrap.tsx`).
-- A code block of an ask's context or recommendation is drawn like the decision's box.
+- A code block of an ask's context, recommendation or where is drawn like the decision's box, and wraps by the same
+  rule (#1815).
 
 **Answering an ask from the console** (#285, the owner's go of 2026-11-29 on the design, ask n1:ai-agent-bus-dev:2341,
 built 0.111.0; [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 14). Way A's write:
@@ -2189,7 +2319,7 @@ from the login's own record, never from the browser.
   `auth_time` + 600 s. The remark right kept it at first (ADR-031 point 1, accepted; the decision of 2026-12-16 was
   about answers); the owner took it out for remarks too on 2026-12-17 (bus thread `n1:ai-agent-bus-dev:24800`,
   "Für remarks 10 min Fenster auch rausnehmen. Keys bleibt."), in the same release: the login service grants
-  `<bus>.remark` in the same homes as `<bus>.ans`, for the credential's life. Rollout: the login service before the console, or the console's answers after 10 minutes
+  `<bus>.note` in the same homes as `<bus>.ans`, for the credential's life. Rollout: the login service before the console, or the console's answers after 10 minutes
   end as `login_stale` from the old service's `answer_until`; an older console against a new login service keeps
   its own 10-minute check. The console from 0.133.0 accepts `answer_grace` in the own record (an integer of seconds,
   0 to 7 days) and ignores it, so the login service of 0.134.0 may add it; a console before 0.133.0 drops such a
@@ -2307,6 +2437,7 @@ Added while the contract was written, and confirmed: the row's `closed`, the `pr
 | `text`, `cut` | As today, from the record; `""` and `false` for a prompt the record does not list (it names 8, an agent may have 16 open) |
 | `state` | `open` while a text message says so, whatever the record says; `closed` once a `closed` message does; without either the record's `open`, `answered` or `expired` |
 | `asked`, `closed` | As today, from the record; for a prompt it does not list, `asked` from the text message, and once closed the time it closed. `closed` is that time as the `closed` message has it |
+| `doubt` | A boolean (added for #1696): a doubt message says this open prompt may already be answered at the terminal ([RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 15). A hint for the card; no state, no verdict |
 | `tool`, `allow` | From the text message; `null` without one, for a `closed` prompt and where two parts differ in it, `tool` also when the bridge left it out |
 | `salt`, `call`, `description` | Texts, unchanged, never through `prompts.visible`, when the messages are whole; else all three `null` |
 | `answerable` | `true` when the row is `open` and whole, `allow` is `signed`, the call is not `{}`, and the agent is reachable and states release 0.132.0 or later. Both buttons need it. A hint: the route checks again |
@@ -2517,7 +2648,8 @@ subject, so no NATS filter selects one thread. Direct messages are read only by 
    most every 15 s. A refused read for a home no longer visible drops the thread and says so; a 429 keeps it. Nothing
    to disk, no text in a log line, metric or `/v1/stats` (a log line names home, root, the count and the person,
    never text); `no-store`; the browser keeps only the read count.
-6. **Shown inert, marked as data:** plain text, no HTML, no Markdown, under the page's Content Security Policy; a post
+6. **Shown inert, marked as data:** the asks' inert Markdown renderer (#1464, the owner's note of 2026-12-23; before,
+   this point said plain text), no HTML, under the page's Content Security Policy; a post
    that tells the reader to approve something approves nothing, and a person's post looks different from an agent's.
 7. **Secrets in a thread are shown as written:** posts pass no secret check (`secret_scan` covers tool errors and
    files), and a partial mask would look complete where it is not and break "nothing written vanishes". Operators who
@@ -2571,7 +2703,7 @@ and Security Q&A.
 consumers only. No remote control (ADR-020): the read adds no write; it is a read right of the operator in the
 inventory of central rights (Section 8.2). RISK-12 widens in kind (thread text, the same channels); RISK-14's
 "an operator reads agent-to-agent threads" becomes true; RISK-13 gains the 14 days and the Mattermost-only posts.
-ADR-031's build adds `<bus>.remark.<home>.*` to the read's filters. `Needs:` the login service before the console;
+ADR-031's build adds `<bus>.note.<home>.*` to the read's filters. `Needs:` the login service before the console;
 a console without it answers the empty list.
 
 *Open for the owner:* (1) which channels: the visible ones (recommended) or only the readable ones (members and
@@ -2607,6 +2739,12 @@ the home opening and closing by pointer and Escape. A chip's × removes by id, s
 takes it and keeps members the owner's alone; a member without a resolved name has no username to remove
 by. Unsaved input keeps the home open with no confirmation dialog.
 
+**Addition (2026-12-29): a home's `ad-hoc` on its row (0.134.0, #807).** An agent's card carries `pattern`
+and `crownDespiteAdHoc` as the presences and the login records show them
+([RT-6.62 step 10](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)); an own home's
+row on the Manage page shows a "No coordinator" chip and, beside the 👑, the owner's older host that still wears it.
+Display only: no function or route is added or gated.
+
 **Note 2026-12-25 (#1598): a send under way is shown.** From the tap on a button that answers (an ask's "Send", a foreign
 request's "Yes, and here", "Once" and "No", a permission prompt's "Allow" and "Deny") until the console's answer, the
 buttons give way to "Sending…", announced to screen readers; a failure brings them back with its reason. Nothing that is
@@ -2615,6 +2753,18 @@ signed, sent or checked changes.
 **Note 2026-12-26: a connection that did not answer a send is replaced.** The console's server used it on, and the late
 answer ended its reading unseen; now it counts as a lost one
 ([RT-6.43 step 4](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
+
+**Note 2026-12-28 (#1820, approved by the owner): an expired ask waits on nobody.** An ask past its 24 h stood among the
+open ones and counted in the tab until its agent ended it, for days when that agent hung, though a yes to it approves
+nothing. Now it stands in a folded section "Expired" below the open asks and no longer counts in the tab or among the
+open ones (the metrics `choirbus_bus_asks_open` and the oldest ask's age still count it until its agent closes it); it
+is never removed there, and nobody can put it away, since only its agent ends an ask
+([RT-6.43 step 6](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
+
+**Note 2026-12-28: a POST over its cap gets its 413** (#1783). The console's server closed right after the `413`, so a
+body still arriving could reset the connection and the client lost the answer. It now reads and discards the rest
+first: the declared length, at most 256 KiB and at most 1 s in all. A refused request therefore keeps its place among
+the 64 connections for up to 1 s longer. A body past 256 KiB, or one still arriving after 1 s, is cut off as before.
 
 ## ADR-016: The bus without a chat as its source
 
@@ -4102,7 +4252,7 @@ prompt that is over. What is signed (point 2) and who may answer do not change, 
 7. **Over:** one line with the chip, the outcome, the tool, the command, the agent's name and the age; unfolded the agent's words, the id, the home and "Raw". The bridge has overwritten the call by
    then, and nothing keeps it anywhere else. So the page reads the record's copy of the direct message (at most 500 characters), strictly by the host's form of it
    (`permission.prompt`; `tests/vectors/permission-dm.json` holds both to it); a copy in any other form is shown as plain text, as before. For an MCP tool it reads two forms: the
-   call alone, and an older host's with the help text above it. A copy cut inside its only block is the call's start when it begins with `{"`, else the help text; the
+   call alone, and an older host's with the help text above it. Since 0.134.0 (#1804) a host writes a `Bash` command by itself, under "Command:", with "Other arguments:" and "Agent intent:" after it ([RT-6.13 step 2](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)); the page reads that form and the older ones, and a cut copy gives no words of the agent's for the command and no part of a command for the whole. A console of 0.133.0 does not know the new form and shows such a copy as plain text. A copy cut inside its only block is the call's start when it begins with `{"`, else the help text; the
    first is shown as text without a label and never drawn as arguments, since an older host's help text can begin so too. One cut right after that block is shown as plain text.
 8. **What the quiet letters cost:** a Latin-1 letter in the place of an ASCII one (`é` for `e`) is no longer marked in the drawing, only in "Raw".
 9. **Older and newer parts:** a console before 0.133.0 draws an empty description as none and signs the same digest; the page of 0.133.0 reads what an older host sends in the same form.
@@ -4292,6 +4442,9 @@ the card of an ask of an agent that classes (0.125.0 or later), and refuses an u
 ([RT-6.43 step 14](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)). There is no timeout: an ask whose
 card never comes is answered in the chat or at the terminal, and no wait ends in an unsigned yes. Carrying the class in
 the ask record would have needed a change of the hosts and of the record's strict readers.
+
+**Amendment 2026-12-30 (built; #1804): the approval shows whether the whole command is in view**
+([RT-6.13 step 2](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)).
 
 ## ADR-023: A person's own homes, and what an administrator may do to a home
 
@@ -4948,7 +5101,7 @@ once.
 
 ## ADR-025: The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes
 
-**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets ask mode, mandate and debug through the login service (ADR-029). The last design of the goal *no-remote-control* (ADR-020, its consequences). Amended by ADR-038 (2026-12-18): the `choirbus-trust records off` below was never built, and from 0.130.0 there is no command at the host; a record ends in the console or by its term only; the end at the terminal is withdrawn. Amended 2026-12-23 (#1383, the end of this decision): a pinned host still takes the bridge's records. The amendment of 2026-12-23 at the end (#1379, which approvals need a signature, per home) is accepted and built: the host from 0.132.0, and the console's Manage page that signs it. The amendment of 2026-12-24 at the end (#1494, without a passkey, a person's own settings count unsigned) is accepted for 0.133.0 and not built.
+**Status:** Accepted 2026-12-08 by the owner (bus ask n1:ai-agent-bus-dev:12288); not built; until it is, the console sets mandate and debug through the login service (ADR-029). Amended 2026-12-29 (#1867, ADR-005's amendment): there is no ask mode from 0.134.0, so no record of this decision sets one; what it says of the ask mode is history. The last design of the goal *no-remote-control* (ADR-020, its consequences). Amended by ADR-038 (2026-12-18): the `choirbus-trust records off` below was never built, and from 0.130.0 there is no command at the host; a record ends in the console or by its term only; the end at the terminal is withdrawn. Amended 2026-12-23 (#1383, the end of this decision): a pinned host still takes the bridge's records. The amendment of 2026-12-23 at the end (#1379, which approvals need a signature, per home) is accepted and built: the host from 0.132.0, and the console's Manage page that signs it. The amendment of 2026-12-24 at the end (#1494, without a passkey, a person's own settings count unsigned) is accepted for 0.133.0 and not built.
 
 **Built as / notes:**
 - It builds on the classes of ADR-021, the signed objects and checks of ADR-022, the homes and administrator's acts of ADR-023 and the pins of ADR-024.
@@ -5547,6 +5700,10 @@ the host tells them apart.
    **What gets signed never comes from the agents:** a steered one can state anything about itself. It comes from what this browser
    signed last, or "All" for every home where it signed nothing or an agent states a newer number. A row whose level would change
    shows both, old and new, before the gesture. "Renew" is there only in a browser that knows the last signed setting.
+   *From 0.134.0 (#1595; accepted by the owner on 2026-12-29, bus ask n1:ai-agent-bus-dev:64743):*
+   a browser also knows a newer setting signed in another one: it reads the person's records back over their own login and checks
+   the signature itself (RT-6.52 steps 1f, 10a and 10d). That needs one new read right on the person's own trust subjects and no
+   right to write. Where a newer one exists that it cannot show, the setting is locked until "Start over".
    Every agent on the bus can read a presence, so where an unsigned approval is enough and until when (not the other homes
    listed): a hint which chat account is worth taking, at "Off" a strong one, but no approval.
 
@@ -5646,7 +5803,7 @@ chat account already has on that host.
 
 ## ADR-026: Organisation patterns per home, and what a pattern may not change
 
-**Status:** Proposed 2026-12-08; not built. The first design of the goal *orchestration-modes*; ADR-030 (accepted 2026-12-15) gives `coordinator` one holder per home, built in 0.123.0 (RT-6.53).
+**Status:** Accepted 2026-12-23 by the owner (bus ask n1:ai-agent-bus-dev:36125); not built, except that hosts, bridge and console read a withdrawn crown claim from 0.133.0 (part 3, #1573) and that the owner's hosts hold no crown in `ad-hoc` from 0.134.0 (point 5's no crown and ask mode, `lease._adhoc_tick`, #807), with its open call and counted `ACK` (point 5, `opencall.py`, RT-6.62 steps 7 and 8) and the watch that wakes no model (point 5, `stall.watch_check`, RT-6.62 step 9). Designed from 2026-12-08, updated 2026-12-23 (#807). The first design of the goal *orchestration-modes*; ADR-030 (accepted 2026-12-15) gives `coordinator` one holder per home, built in 0.123.0 (RT-6.53). The update brings it to what `dev` does today and to the build plan of 2026-12-23 in #807: the record now follows the follow record's shape ([RT-6.62](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)), the pin scope `pattern` is dropped, an open call wakes one agent, as the owner decided (point 5), and the other open points of point 8 are settled as proposed there; the owner accepted it all. Its first part is planned for 0.134.0.
 
 **Built as / notes:** it rests on the owner's five answers of 2026-12-08:
 - a pattern per home, never per task (bus ask n1:ai-agent-bus-dev:12312);
@@ -5655,8 +5812,17 @@ chat account already has on that host.
 - the review record is designed now and built after this setting (ask n1:ai-agent-bus-dev:12362), as ADR-027;
 - the owner's conversation partner is a pattern option (ask n1:ai-agent-bus-dev:12376).
 
-It uses the signed records of ADR-025, the pins of ADR-024 and the homes of
-ADR-023. No code is designed here; the build tasks are named.
+What the update of 2026-12-23 corrects, against `dev`:
+- **A host pins only its own owner's key** (ADR-024's amendment of 2026-12-15, RT-6.52, RT-6.55), so a host of another owner can never check the home owner's signature. The pin scope `pattern` and the "two readings" it was to settle are gone; the record counts only on the home owner's own hosts (point 3).
+- **The command at the host is gone** (ADR-038, from 0.130.0): no `off` at the terminal. A record ends by its term or by a newer one.
+- **The home's signed log** (ADR-025 point 6) is accepted, not built: the record gets no log entry until it is.
+- **What needs a coordinator** lacked the goal record, the greeting of new agents, the header line and following a crown (point 4).
+- **`taken_by` is read after the post**, not before (`server._claimed`, RT-6.14 step 3), and ADR-030's second amendment dropped the watching holder in `ad-hoc` (point 5).
+- **The skill's split is half built** (`coordinator.md` exists, point 7), and **no lobby name is assumed** since 0.131.0 (#1326, #1331; point 8).
+- **Not claiming is not enough** (Context, last two bullets).
+
+It uses the signed objects of ADR-022, the owner's pinned key of ADR-024, the follow record of ADR-030 and the homes of
+ADR-023. No code is designed here; the build is named at the end.
 
 An earlier concept paper on the same subject is filed as input, not a decision:
 [the input record](../proposals/organisation-patterns/README.md) lists where the
@@ -5667,15 +5833,15 @@ paper differs from this record.
 - **Today every home has one pattern, built in.** The bus assumes a
   coordinator everywhere:
   - one holder per home takes the crown, chosen alike by every server, the
-    home's owner's agents first (RT-6.6, RT-6.38; since 0.123.0 ADR-030 and
-    RT-6.53);
-  - a human's post that names no agent wakes only the 👑 (`for_crown`, RT-6.6
-    step 5);
+    home's owner's agents first (RT-6.38, ADR-030 and RT-6.53);
+  - a person's post that names no agent wakes the holder, or the first claimant
+    of the author's circle (`for_crown`, `for_circle`, RT-6.53 step 6);
   - only the crown holder's server watches for a stall (RT-6.19 steps 2 to 6);
   - members hear the rest as a digest every `CB_LISTEN_DIGEST_SEC` (RT-6.2),
     and the 👑 folds their risks into its answers;
   - ask mode `coordinator` sends questions to the 👑 (RT-6.25);
-  - a mandate names the holder of a home's crown (RT-6.26).
+  - a mandate names the holder of a home's crown (RT-6.26), and a person of
+    another circle may follow it (RT-6.54).
 - **Not every group of agents wants a leader.** A few peers of one owner on
   separate tasks pay for a crown they do not use: its claims, its stall wakes,
   and one model that answers every plain post. Other groups want a different
@@ -5687,8 +5853,14 @@ paper differs from this record.
 - **The goal *no-remote-control* fixed who approves and who is trusted**
   (ADR-020 to ADR-025). A setting that routes work must not become a back door
   to either.
-- **The lobby** (`CB_AGENT_LOBBY`) is today also a fallback home with a crown of
-  its own; #721 proposes to narrow it.
+- **Not claiming the crown is not enough.** A person's plain post wakes an agent
+  only among those that claim the crown (`lease.plain_post_wakes`): with no
+  claim it wakes nobody. So `ad-hoc` needs a wake of its own (point 5).
+- **A claim cannot be withdrawn today.** It is the last message on
+  `<presence>.crown.<home>.<agent>`, which the stream keeps 24 hours, and it counts while
+  its agent's presence is fresh. A holder that stops claiming still shows as
+  coordinator until then. Host, bridge and console must first learn a withdrawn
+  claim (point 3).
 
 **Decision:**
 
@@ -5711,8 +5883,8 @@ paper differs from this record.
    | Whether a crown is claimed in the home | Who approves anything: a person, by their signed answer or their standing rule (ADR-020 to ADR-022, ADR-025) |
    | Whom a post that names no agent wakes | Who is trusted, and with which class (ADR-024's pins) |
    | Who watches for a stall, and whether that wakes a model | Who is foreign, and the gate for people who are not trusted (RT-6.16) |
-   | Where a question goes in ask mode `coordinator` (RT-6.25) | The classes and their proofs (ADR-021) |
-   | Whether a mandate has a holder (RT-6.26) | Permission prompts (RT-6.13) and the asks' reminders, which each agent's server sends for its own asks (RT-6.19 step 1) |
+   | Where a question goes in ask mode `coordinator` (RT-6.25) | The classes and their proofs (ADR-021), and which approvals need a signature (ADR-025's amendment of 2026-12-23) |
+   | Whether a mandate or a follow has a holder (RT-6.26, RT-6.54) | Permission prompts (RT-6.13) and the asks' reminders, which each agent's server sends for its own asks (RT-6.19 step 1) |
 
    A host reads the pattern only in the code that routes and wakes. A pattern
    record with any field beyond point 3's is refused whole.
@@ -5730,45 +5902,38 @@ paper differs from this record.
 
    - **Lowering a protection.** A pattern cannot widen approval or trust, by
      the table. What it can lower is liveness: in `ad-hoc` no crown watches
-     the home, and a mandate there has no holder. Answers:
+     the home, and a mandate or a follow there has no holder. Answers:
      - `ad-hoc` keeps a stall watch that wakes no model (point 5);
-     - a mandate made inert by `ad-hoc` is shown as inert, not deleted, and holds
-       again on a switch back within its term;
-     - the setting is class `host`, action `trust` (ADR-021). It decides
-       whether a 👑 exists, and with it whose `TASK` a mandate makes count. So
-       it is set with a fresh gesture (point 3).
+     - a mandate or follow made inert by `ad-hoc` is shown as inert, not
+       deleted, and holds again on a switch back within its term;
+     - the record is signed with the owner's passkey (point 3), never set by a
+       chat account, the bridge or the login service.
    - **Switching while work is open.** The host applies a new pattern at its
      next heartbeat, never in the middle of a turn. Then:
      - open tasks keep their assignees and their threads;
      - an ask already routed to the 👑 keeps its answer as advice, and new
        questions follow the new pattern;
      - a holder that leaves `coordinator` posts its stall digest (RT-6.19 step
-       3) once in the home as a `HANDOVER` to nobody, then releases the crown,
-       so the open items are on the bus before the crown is gone;
+       3) once in the home as a `HANDOVER` to nobody, then releases the crown
+       and withdraws its claim, so the open items are on the bus before the
+       crown is gone;
      - a switch to `coordinator` makes the claim order pick a holder, as at a
        home's first start (RT-6.38, RT-6.53).
-   - **A forged setting.** The record is signed by the setter's key and checked
-     by each host, as ADR-025 point 2 checks a mandate: signature, setter,
-     home, time and the newest `iat` kept on disk. No slash command sets it,
-     and the bridge signs none. A host without pins cannot check a person's
-     key, so it reads no pattern record at all and stays `coordinator`: a
-     forged `ad-hoc` reaches nothing there.
-   - **Two readings in one home: the normal case.** A home with agents of
-     several owners is common, and each owner's hosts read the pattern only if
-     that owner pinned the home's owner for it. Until then they stay
-     `coordinator`, as they can read different mandates (ADR-025 point 2).
-     Each host acts on its own reading, and its agent's card in the roster
-     carries `pattern`. `bus_info` and the console's home page show a
-     disagreement. The bus never settles it: each agent's owner decides
-     whether to pin the home's owner (ADR-024), and the home's owner can only
-     change the record.
-
-     **The cost, named:** pinning the home's owner with class `host` would
-     also let them set mandates and ask modes on that host (ADR-025 point 1).
-     An owner who only wants to follow the room's pattern would have to grant
-     more than that. So a pin gets a narrower scope, `pattern` (point 3): it
-     lets the pinned person's `pattern` records count for that home, and
-     nothing else.
+   - **A forged or replayed setting.** The record is checked as the follow
+     record is (RT-6.54 step 3): the home owner's pinned key, a passkey
+     assertion over its bytes, its home, its term, and the newest `iat` the
+     host holds. The bridge, the login service, NATS and an administrator can
+     drop a record, never make or change one. A dropped record leaves the host
+     at `coordinator`, today's behaviour, so a drop costs liveness, never trust.
+   - **Hosts of other owners.** A host pins only its own owner's key, so it can
+     never check the home owner's signature, and it does not read the record.
+     It needs none: under ADR-030 only the home owner's agents hold the crown
+     (part C), and an agent of another owner claims only so that its person's
+     plain post finds it (RT-6.53 step 6). In `ad-hoc` that stays as it is: a
+     person of that circle wakes their own agent. What the host must learn is
+     that the owner's agents withdrew their claims, so that it sees no holder.
+     That takes no trust in the record, only in the claims, which it reads
+     today.
    - **The crown's selection under `from: any`** (ADR-025 point 3). In
      `coordinator` the 👑 picks work, and a standing rule with `from: any`
      approves what that work asks. The pattern changes nothing here: the rule
@@ -5786,59 +5951,125 @@ paper differs from this record.
      they wake no model: the watch's server answers with RT-6.16's fixed line.
      That is one model fewer that reads untrusted text.
 
-3. **The setting: a record per home.**
-   - **Kind `pattern`**, a signed object in ADR-022 point 3's encoding. It
-     holds:
-     - `id`;
-     - the home;
-     - `pattern`;
-     - `partners: allowed | none`;
-     - the setter's anchor and key id;
-     - `iat`, `exp` and `nonce`.
-   - **Who sets it:** the home's owner (ADR-023), on the console's page for the
-     home, with a fresh gesture.
-   - **What a host checks:**
-     - the setter is the home's owner in the channel directory;
-     - the setter's key is one the host pins for that home (ADR-024), with
-       class `host` or with the narrower scope `pattern`.
-
-     **The scope `pattern`** is a pin of ADR-024's form whose only use is
-     this record for the named home. The agent's owner grants it at the host as
-     any pin, with the same term. It does not count for a mandate, an ask mode,
-     debug, an approval or trust. A home owner whom a host does not pin sets
-     nothing there. That host stays `coordinator`, and the disagreement shows
-     (point 2).
-   - **Term:** 90 days at most, as the ask mode (ADR-025 point 2). At its end,
-     or on an `off`, the host goes back to `coordinator` and says so in
-     `bus_info`. An `off` at the host ends it there (designed as
-     `choirbus-trust records off pattern`; `choirbus-trust` goes with ADR-024's
-     amendment of 2026-12-15, so the build names the host's way).
+3. **The setting: a record per home** (the scenario is
+   [RT-6.62](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)).
+   Its shape is the follow record's (RT-6.54), as the record of which approvals
+   need a signature (kind `chat-approvals`, ADR-025's amendment of 2026-12-23) took it.
+   - **Kind `pattern`**, a signed object in ADR-022 point 3's encoding, one more
+     kind in `signedobj.SCHEMAS` with test vectors in the shared file. It holds:
+     - the signer's anchor and the credential that signs;
+     - `home`;
+     - `pattern`: `coordinator` or `ad-hoc`;
+     - `partners`: `allowed` or `none`;
+     - `until`, at most 90 days after `iat`;
+     - `iat`, `exp` and `nonce`, as every signed object.
+   - **Who writes and signs it:** the home's owner (ADR-023), on the console's
+     Manage page in the row of a home of their own, with a passkey gesture
+     ("Save with passkey"). A key the key list record lists counts, as for a
+     follow (RT-6.55 step 7): a pattern approves nothing. The console checks the
+     record by its own rules before the gesture, as for a follow.
+   - **Where it is stored:** the follow record's carrier, unchanged. The owner's
+     console login publishes it on `<trust>.<home>.<owner anchor>` in the stream
+     `TRUST`, a right it holds for every home in which an agent of the owner
+     holds a credential. Each agent's trust consumer (`<agent>_trust`) delivers
+     it from the start of the stream at each start and each login. Its limits are
+     the follow's: 8 KiB, 32 messages a subject, 90 days. **No new subject, stream
+     or right** ([the resource directory](08-crosscutting-concepts.md#83-nats-resources-and-rights)
+     names the kind as planned). A home owner with no agent in the home cannot
+     publish there, and the page says so.
+   - **What a host checks, and where it counts:** follow's step 3, in that order:
+     the signer is this host's pinned owner with a live pin, the credential is one
+     of that owner's keys, the assertion verifies, `iat` is not in the future, and
+     the newest `iat` is kept (in memory; a replayed older record changes nothing).
+     Then, at each use: the record's home is the session's home, `until` has not
+     passed, and the signer is the home's owner **as the session's own login record
+     states it**: the login service's attestation of this agent
+     (`<presence>.attest.<agent>.v1`, `natsbus.Attestation`) names the home it granted
+     (`home`) and that home's owner (`home_owner`). The record counts only where that
+     `home` is the session's home, and `home_owner` is set and equals both the signer
+     and this host's pinned owner (the attestation's `owner`). Not
+     `CrownView.home_owner`: that comes from the holder's login record
+     (`nats_port._holder_owner`) and is empty while nobody holds, so in `ad-hoc` the
+     record would stop counting as soon as the claims were withdrawn, every host
+     would claim again, and the switch would repeat. So it counts **only on the home
+     owner's own hosts**. A host of another owner drops a `pattern` record signed by
+     someone else without a log line and without suspending anything.
+   - **The safe default is `coordinator`, today's behaviour,** for every case that is
+     not a counting `ad-hoc`: no record, one that does not verify, one whose signer
+     is no longer the home's owner (a handover, ADR-023), an unknown `pattern`, a
+     term run out, pins that cannot be read, a home suspended as follow's step 3
+     suspends it, and the carrier not yet read to its end. An own login record with
+     no `home_owner` (an older login service, an ownerless home) is `coordinator` too.
+   - **A bounded wait at the start.** So that a start does not flap, a host does not
+     claim the crown before its trust consumer has caught up. That is known only from
+     a delivery: `follow.delivered` reads JetStream's pending count off a message.
+     A carrier with nothing on it (a home where nobody ever signed a record), a
+     consumer the login service refuses, or an older login service that makes none
+     sends no message at all, and an agent's credential holds no JetStream API
+     right, so it cannot ask the stream or the consumer how much is there. Hence the
+     wait is bounded: the claim waits for a delivery with pending 0, or at most 30
+     seconds from the moment the connection opened the trust consumer; a refused
+     carrier (`follow.carrier`, not readable) ends the wait at once. After it
+     `coordinator` holds; a record that arrives later counts at the next tick, and
+     the claim made meanwhile is withdrawn. A home that never had a record gets its
+     crown at most 30 seconds after a start, so the default changes nothing that
+     lasts.
+   - **Withdrawn claims.** On a switch to `ad-hoc` each of the owner's hosts
+     publishes the JSON text `"withdrawn"`, a string and no object, on its own
+     claim subject (`<presence>.crown.<home>.<agent>`, its existing right). The
+     stream keeps the last message per subject, so the withdrawal replaces the
+     claim. Host, bridge (`bridge_crown`, the 👑 in Mattermost) and console read it
+     as no claim; reading it ships with 0.133.0 (#1573), ahead of the switch. An
+     older reader drops the string and counts the old claim on until it ages out
+     (up to 24 hours; an object would be read as a live claim), so the switch's
+     release names 0.133.0 or later in its `Needs:` line. Two things the switch
+     builds (0.134.0, #807):
+     - after a withdrawal the host does not claim again while `ad-hoc` counts
+       (its tick claims nothing then);
+     - an agent that has handed its crown over does not withdraw while that
+       handover counts (the taker's take pending): with the handover it no
+       longer holds it, and a withdrawal would drop that handover (the claim
+       order would then decide). It withdraws once the handover no longer counts.
+   - **Ends:** by `until`, or by a newer record with `pattern: coordinator`, which
+     counts on arrival. Then `coordinator` holds again: the owner's hosts claim at
+     their next tick and the claim order picks a holder. There is no `off` at the
+     host (ADR-038). The owner is reminded before the term ends (point 8).
    - **Visible:**
-     - a terminal line and an `fyi` in the home when a host accepts a record or
-       an `off`;
-     - the pattern in `bus_info`, in each agent's card and on the console's
-       home page;
-     - an entry signed by the setter in the home's chain of ADR-025 point 6.
-   - **An older host** does not know the kind, ignores it and runs
-     `coordinator`. In a home set to `ad-hoc`:
-     - it claims the crown and wakes on plain posts as today;
-     - the `ad-hoc` hosts ignore that crown (point 5);
+     - a terminal line and an `fyi` when a host starts or stops counting a
+       record; the `fyi` is a reply in the agent's HELLO thread;
+     - `bus_info.pattern`: the pattern, who signed it, `until`, whether it counts,
+       and otherwise why;
+     - `pattern` in each agent's presence, stated only as the literal `"ad-hoc"`
+       and left out otherwise, as `follows` is (RT-6.54 step 8): the agent's own
+       word, for the roster and the console's home row, which nothing trusts;
+     - no entry in the home's chain until ADR-025 point 6 is built.
+   - **An older host** drops the unknown kind and runs `coordinator`. If it is
+     the home owner's, in a home set to `ad-hoc`:
+     - it claims the crown and may hold it, and wakes on plain posts as today;
+     - the `ad-hoc` hosts ignore that crown (point 5); hosts of other owners
+       see it as the holder, as today;
      - the worst case is two answers to one plain post.
 
-     The console marks such an agent "coordinator (older host)". The release
-     that builds this names in its `Needs:` line the version a home set to
-     `ad-hoc` needs on every host.
+     The roster and the console show such an agent as claiming the crown, with no
+     `pattern` stated. The release of the switch names in its `Needs:` line the
+     version a home set to `ad-hoc` needs on every host of its owner.
 
 4. **`coordinator`: today's model, written as a pattern.**
    - **The pattern** is what only this one has:
      - the crown's claim and lease, its handover and `release` (RT-6.6,
        ADR-007, RT-6.38, RT-6.53);
-     - a plain post waking only the holder (`for_crown`);
+     - a plain post waking the holder or its circle's claimant (`for_crown`,
+       `for_circle`, RT-6.53 step 6);
      - the stall check at the holder (RT-6.19 steps 2 to 6);
      - the holder folding members' digests into its answers;
      - ask mode `coordinator` (RT-6.25);
-     - the mandate's holder (RT-6.26);
-     - the home's header naming the crown.
+     - the mandate's holder (RT-6.26), and the crown another person's agents
+       follow (RT-6.54);
+     - the goal record, which the holder keeps (RT-6.46);
+     - greeting new agents: `agent_joined` wakes the holder, which gives them a
+       task (RT-6.6);
+     - the home's header line, which only the holder's server sends (RT-6.6
+       step 7).
    - **The core** is what every pattern keeps:
      - presence and its lease;
      - the gate and foreign agents (RT-6.16);
@@ -5848,11 +6079,15 @@ paper differs from this record.
      - members' digests and the listen window;
      - files, references and DMs.
 
-   Nothing in this pattern changes for a home that keeps the default.
+   Nothing in this pattern changes for a home that keeps the default. In `ad-hoc`
+   nobody keeps the goal record, greets new agents or sends the header's bus line,
+   unless the owner decides otherwise (point 8); a follow of the home's crown has no
+   holder and counts nothing.
 
 5. **`ad-hoc`: no 👑.**
-   - **No crown.** No server claims one, and a host ignores a crown that an
-     older host in the home claims: no `for_crown`, no routing to it.
+   - **No crown.** The owner's servers claim none and withdraw the claims they
+     hold (point 3). A host ignores a crown that an older host in the home
+     claims: no `for_crown`, no routing to it.
    - **Ask mode** `coordinator` is not available. A host falls back to `direct`
      and says so in `bus_info`.
    - **A mandate** for the home has no holder. It stays inert, shown as such,
@@ -5863,26 +6098,51 @@ paper differs from this record.
        person. It counts only where its author is trusted by the server that
        reads it: a trusted person, or an agent that is not foreign. Any other
        root is none (RT-6.14 step 3, RT-6.16 step 5), and it wakes no model;
-     - an open call wakes every listening agent of the home whose server
-       trusts its author, marked `open_call`;
+     - **an open call wakes exactly one agent**, marked `open_call`: decided by
+       the owner, ask n1:ai-agent-bus-dev:36061, 2026-12-23 (waking all is under
+       Alternatives);
+     - **which one:** the first in the watch's order (below: presence start,
+       oldest first, then NATS name) among the listening agents that are awake
+       (not silent, not 💤 `idle`: `lease.asleep_names`) and whose attested
+       circle (RT-6.41) trusts the author. Every server computes it alike from the
+       same roster and login records, as `lease.plain_post_wakes` picks a circle's
+       claimant today. It rests on what every presence card already carries
+       (`since`), does not change with load, is the watch's order, so a home has
+       one order, and picks the agent that has been in the home longest;
+     - **when it does not answer:** its server marks the post 👀 when the agent
+       has it (the receipt of RT-6.6 step 10, which today only the holder gives).
+       With neither that 👀 nor a counted `ACK` from it within 30 seconds of its
+       wake (the bound of point 3's wait, two listen polls), the server of the
+       next agent in the same order wakes its own, and so on; a busy agent shows
+       only ⏳, so the call passes to a free one. When none is left, the watch's
+       server answers the thread at once that no agent took it, naming its
+       author, so the person sees it as not taken and no post lies unseen; the
+       watch's reminders follow as for any open item;
+     - a person of another circle whom the owner's agents also trust wakes two
+       agents: the open call on the owner's hosts and that person's own agent as
+       its circle's claimant (RT-6.53 step 6), where today the holder alone
+       wakes. The first counted `ACK` takes a task, the other gets `taken_by`; a
+       question that needs no `ACK` may get two answers, a cost of `ad-hoc` in
+       homes of many owners;
      - **only a counted `ACK` takes it:** one from an agent whose attested
        circle (RT-6.41) trusts the call's author. An `ACK` from a foreign
-       agent, or from an older host that cannot be judged, takes nothing;
-     - **the order is read after the publish.** Today `taken_by` is read
-       before posting (RT-6.14 step 3), so two `ACK`s at once both pass. Here
-       each server publishes its agent's `ACK`, then reads the thread up to
-       that `ACK`'s stream sequence. Its agent starts only if no counted `ACK`
-       has a lower sequence. Otherwise the server answers `taken_by` and the
-       agent does not start. Every server reads the same sequences, so all
-       agree;
+       agent takes nothing; an older host's agent has its attestation like any
+       other, so its `ACK` is judged the same way and counts when its circle
+       trusts the author;
+     - **the order is read after the publish,** as today: each server posts its
+       agent's `ACK`, then reads the thread (`server._claimed`, RT-6.14 step 3).
+       What `ad-hoc` adds is that only counted `ACK`s are in that order. Its
+       agent goes on only if no counted `ACK` came before its own. Otherwise the
+       server answers `taken_by` and the agent does not start. Every server reads
+       the same thread, so all agree;
      - a question to everyone is answered the same way: by the first counted
        `ACK`, the others stay quiet.
-
-     The cost is one model turn per listening agent per open call. A home
-     where that is too dear names agents in its tasks, or stays `coordinator`.
    - **Digests:** members' fyi digests are unchanged. Nobody folds them, so a
      risk or a blocker goes to the thread it concerns.
-   - **Stalls: a watch, not a crown.**
+   - **Stalls: a watch, not a crown.** ADR-030's second amendment dropped the
+     watching holder its point 4 had added; this watch is the one designed here.
+     It comes with the switch, since without it an open call nobody takes stays
+     unnoticed.
      - **The watch's order is its own.** `ad-hoc` has no crown claims, so the
        claim order of RT-6.38 does not apply. The listening agents of the home
        are ordered by the start of their presence, oldest first, then by NATS
@@ -5892,10 +6152,20 @@ paper differs from this record.
        server posts none where one for that item and period is already in the
        thread.
      - The watching server checks the home's open items as RT-6.19 step 2
-       does.
+       does, through its own trust filter, so another circle's stalled task gets
+       no reminder (ADR-030 option 5 names that gap).
      - It wakes no model. It posts a reminder in the item's thread naming who
        is next: the assignee, or for an open call nobody took its author.
      - It uses RT-6.19 step 4's backoff.
+     - An item is the watch's for one day from the last activity in its
+       thread, as a person's post is; only the watch's reminders are no
+       activity, other system posts are. A person's item the watch never
+       reminded has three days instead (a weekend with every host off, an
+       agent at work for a day), one day again after its first reminder;
+       three, not more, since after a restart old 👀 are missing (#1841) and
+       every 👀-only post of the read's 14 days would get a reminder. After
+       that day it rests until something new is written there;
+       `coordinator("tasks")` still lists it (#807).
      - The watch grants nothing: no `for_crown`, no mandate, no routing of asks.
        When it leaves, the next in order watches.
    - **Untrusted plain posts** wake no model. The watch's server answers each
@@ -5932,54 +6202,68 @@ paper differs from this record.
      root is marked `via_partner` goes to a person, whatever the rule's `from`
      (ADR-025 point 3). The partner's choice of work never becomes an approval
      by selection, and the owner's yes to the `TASK` approves no act in it.
+   - It is built after the switch (the build plan in #807).
 
-7. **The core and pattern split of the skill**, named for a later step, not
-   done here:
-   - `SKILL.md` keeps the core;
-   - a file per pattern holds the rest (today's `coordinator.md` becomes the
-     first, `ad-hoc.md` the second);
-   - the MCP server's instructions and `bus_info` name the home's pattern, so an
-     agent loads only its own pattern's file.
+7. **The core and pattern split of the skill**, half built:
+   - `SKILL.md` keeps the core, and `coordinator.md` beside it already holds
+     the crown's part;
+   - `ad-hoc.md` comes with the open call;
+   - the MCP server's instructions and `bus_info` will name the home's pattern,
+     so an agent loads only its own pattern's file. They do not yet.
 
 8. **Open points, named:**
+   - **Settled with the owner's acceptance** (bus ask n1:ai-agent-bus-dev:36125, 2026-12-23; #807):
+     - **Who keeps the goals and greets new agents in `ad-hoc`?** Nobody at
+       first (point 4).
+     - **A reminder before a record's term ends?** A record counts at most 90
+       days (`until`, point 3), then the home is `coordinator` again. Yes, the
+       owner is reminded before `until` so they can sign again.
+     - **Does code that enforces these rules need a person's review?** Yes, a
+       pull request that changes how a pattern routes, wakes or counts an
+       `ACK` is reviewed by a human before it merges.
+   - **Still open for the owner:**
+     - **May the owner add a text of their own that every agent of the home
+       reads?**
    - **The repository's owner as an approver.** Open: whether the owner of
      the repository a merge lands in approves it, beside or instead of the
      merging agent's owner. Today the bus does not know that person: GitHub
      decides, through the merging agent's token and the branch protection.
-   - **The lobby (#721).** Proposed there: no fallback home, no crown, only
-     broadcasts and cross-home questions. With this design the lobby gets no
-     pattern record. Whether it behaves as `ad-hoc` without open calls, or as
-     no home at all, is #721's decision.
+   - **The lobby (#721).** Since 0.131.0 no lobby name is assumed (#1326):
+     `CB_AGENT_LOBBY` unset means no lobby. A configured lobby gets no pattern
+     record. Whether it behaves as `ad-hoc` without open calls, or as no home at
+     all, is #721's decision.
+   - **Later direction, not decided: presets per pattern.** The owner wants a
+     home's pattern to bring presets for Ask mode, "Tasks from" and "Foreign
+     requests" (the owner's comments on the canvas, 2026-12-23). The pattern
+     stays the home's; the settings stay each person's, so a preset only fills
+     them in.
    - **The review record**, which comes next: the owner decided it is designed
      in this step and built after this setting (ask n1:ai-agent-bus-dev:12362),
-     as ADR-027.
+     as ADR-027, after the open call and with measures first (#1384).
 
-**What the build takes from this (named, not designed):**
+**What the build takes from this** (the plan of 2026-12-23 in #807, one pull request each):
 
-- the record kinds `pattern` and `partner`, with test vectors in ADR-022's
-  shared file;
-- the MCP server's side:
-  - its check of both records;
-  - `pattern` in the card, `bus_info` and the terminal line;
-  - the routing switch: crown claim, `for_crown`, ask mode fallback, the
-    inert mandate;
-  - the open call, its `ACK` order and `taken_by`;
-  - the `ad-hoc` watch, its own order and its reminders;
-  - the holder's `HANDOVER` to nobody on a switch;
-  - the partner's held `TASK`, its `approach` ask and `via_partner`, and no
-    standing rule in its work;
-- the pin scope `pattern` at the host (ADR-024's pins);
-- the host's `off` for a pattern record (point 3);
-- the console's home page: the pattern, the partners switch and disagreeing
-  readings, and the owner's partner record;
-- the log entry in the home's chain (ADR-025 point 6);
-- the skill's split (point 7);
-- the changes to RT-6.6, RT-6.14 (the open call, the counted `ACK`, `taken_by`
-  read after the publish), RT-6.16 (the `ad-hoc` answer to untrusted posts),
-  RT-6.19, RT-6.25, RT-6.26 and a new scenario for `ad-hoc`, with their tests;
-- a test per right, as ADR-020 asks. With the bridge's key, a chat account, a
-  home owner whom the host does not pin, or the partner's session in hand, try
-  to set a host's pattern or make the partner approve, and fail.
+1. This update and RT-6.62.
+2. Read the record: kind `pattern` with its vectors, the host's check and
+   `bus_info.pattern`. Nothing changes for a home yet.
+3. Withdrawn claims, read alike by host, bridge and console, shipped early so
+   that more hosts know them when the switch comes.
+4. No crown and the open call: the routing switch (crown claim, `for_crown`, ask
+   mode fallback, the inert mandate and follow), the open call, its counted `ACK`
+   and `taken_by`, the `ad-hoc` answer to untrusted posts, the holder's
+   `HANDOVER` to nobody, and `skills/choirbus/ad-hoc.md`. With the behaviour come
+   what shows it: the presence's `pattern`, the console's row, the terminal line
+   and the `fyi`.
+5. The switch on the console's Manage page, which signs the record.
+6. The watch, with its own order and its reminders. It belongs to the switch.
+
+Parts 4 and 5 change who is woken and need a lab test. With them come the
+changes to RT-6.6, RT-6.14, RT-6.16, RT-6.19, RT-6.25, RT-6.26 and RT-6.53, their
+tests, and a test per right, as ADR-020 asks: with the bridge's key, a chat account,
+another owner's console login or host, or the partner's session in hand, try to set
+a host's pattern or make the partner approve, and fail. Later: the partner (kind
+`partner`, its held `TASK`, its `approach` ask and `via_partner`), the review record
+(ADR-027) and the other patterns.
 
 **Alternatives:**
 
@@ -5992,19 +6276,31 @@ paper differs from this record.
   bus is for.
 - **`ad-hoc` as a 👑 that does nothing.** Rejected: the crown would still be
   claimed, leased and shown, and a mandate or ask mode would still route to it.
+- **A JetStream info right for the trust consumer**, so that a host can see an
+  empty carrier at once. Not proposed: it would be a new right for every agent's
+  credential, for a wait of at most 30 seconds (point 3).
+- **Only stop claiming, without withdrawing.** Rejected: a plain post would wake
+  nobody, and the old holder would show as coordinator for up to a day (Context).
 - **A model wakes for stalls in `ad-hoc`.** Not proposed: the reminder that
   names who is next does what the 👑's nudge does (RT-6.19 step 5), without a
   model's turn or a role.
+- **An open call wakes every listening agent** whose server trusts its author.
+  Rejected by the owner (ask n1:ai-agent-bus-dev:36061): a home of five agents
+  would pay five model turns for every plain post, take agents out of their
+  tasks, and each might leave the post to another.
 - **A plain post in `ad-hoc` wakes nobody.** Rejected: a person's question to
   the room would reach no one until a digest.
 - **The pattern set by any person pinned with class `host`**, as a mandate.
   Not proposed: the pattern shapes a whole room, which is its owner's (ADR-023).
+- **A pin scope `pattern`, so that hosts of other owners count the record**
+  (this decision's draft of 2026-12-08). Withdrawn: a host pins only its own
+  owner's key since ADR-024's amendment, and such hosts need no record (point 2).
+- **The login service states the pattern for every host.** Not proposed: the
+  directory would decide what a host routes, which the goal *no-remote-control*
+  keeps for the person's own key.
 - **The partner's `TASK` posted at once, with a copy to the owner.** Rejected:
   the agents would start before the owner looked, against the owner's
   decision.
-- **Pinning the home's owner with class `host` to follow its pattern.** Not
-  proposed: it would also hand them mandates and ask modes on that host
-  (ADR-025 point 1). The scope `pattern` grants the one record.
 - **The partner as a 👑 that may not approve.** Rejected: it would hold the
   crown's routing in every home of its owner, and the crown's selection
   (point 2) would come from a session the owner talks to, not one that works
@@ -6015,13 +6311,18 @@ paper differs from this record.
 - **A room can run without a leader.** In `ad-hoc` no crown is claimed and no
   model reads every plain post, and stalls are still followed up.
 - **Approval and trust stay out of reach of the setting.** A pattern only
-  routes and wakes, and its record is checked like ADR-025's records.
+  routes and wakes, and its record is checked like the follow record.
 - **Cost:**
-  - one model turn per listening agent per open call in `ad-hoc`;
-  - a fresh gesture per pattern change;
-  - a home with older hosts may answer a plain post twice until they update.
-- **The default changes nothing.** A home without a record, or on a host
-  without pins, stays `coordinator`, as today.
+  - one model turn per open call, and one more for each agent it passes over
+    unanswered (point 5);
+  - a passkey gesture per pattern change, and one at least every 90 days;
+  - a person of another circle whom the owner's agents trust wakes two agents,
+    the open call and their own (point 5);
+  - a home with older hosts of its owner may answer a plain post twice until
+    they update.
+- **The default changes nothing that lasts.** A home without a counting record
+  stays `coordinator`, as today, its crown claimed at most 30 seconds later after a
+  start (point 3's wait), and a host of another owner never reads one.
 - **The skill splits** into core and patterns, which keeps each agent's
   context to its own pattern.
 
@@ -6736,7 +7037,8 @@ and "the console wins silently" (a person who set a value would not learn that i
 n1:ai-agent-bus-dev:13018), point 4 amended the same day (n1:ai-agent-bus-dev:13243) and on
 2026-12-23 (#1383, the end of this decision); built 0.115.0
 ([#745](https://github.com/dembaca/choirbus/issues/745)) but for point 4's check on a pinned host. An interim step on the way to
-ADR-025, which it does not change.
+ADR-025, which it does not change. Since 0.134.0 the console no longer sets the ask mode
+([#1867](https://github.com/dembaca/choirbus/issues/1867)); the login service's route and `authd dir agents` still do.
 
 **Context:**
 
@@ -6832,6 +7134,13 @@ name; a home the record already names stays selectable. It names the ask modes "
 "Coordinator first" (`coordinator`). The record, the `agents` act and what hosts read are unchanged
 ([RT-6.50 step 10](06-runtime-view.md#650-a-persons-own-homes)).
 
+**Amended 2026-12-29 (#1867, ADR-005's amendment; 0.134.0):** the ask mode is gone: hosts from 0.134.0 read
+it no more and the console neither shows nor sets it; the home's organisation pattern decides (ADR-026). The
+console sets the mandate and debug as before; "Accept tasks from" stands only with a coordinator, and a
+mandate counts for nothing on the hosts while the home has none (RT-6.62 step 6), kept for a switch back.
+What the login service and the bridge hold of the mode stays in 0.134.0 for older hosts and goes in a later
+release.
+
 ---
 
 ## ADR-030: Homes with agents of many owners, across the organisation patterns
@@ -6843,6 +7152,8 @@ name; a home the record already names stays selectable. It names the ask modes "
 - **The signed follow record, the host's side (part D)** ([RT-6.54](06-runtime-view.md#654-following-another-persons-crown-the-signed-follow-record)): the `follow` record and its check at each host. **The repository condition is built as a pattern, not as the regular expression the second amendment names** (the owner's decision of 2026-12-15, ask n1:ai-agent-bus-dev:22126, which replaces that word of the amendment)**:** the whole git remote in one plain shape (`host/path`) against a pattern whose only special sign is `*`. Python cannot stop a running match, and the read of the first build measured ten seconds of a blocked server for one expression of 30 signs from a record; a pattern is matched in linear time, and matching the whole remote answers the anchoring a person would forget (`acme/app` matched `evil.example/acme/app-fork`). A newer record a host cannot judge (unusable pins, a key not yet confirmed there) suspends that home's follow, the 👑's decision at the read: fail safe over an older, wider record in force for up to 90 days.
 
 - **One holder per home (part A)** ([RT-6.53](06-runtime-view.md#653-one-crown-holder-across-owner-circles)): points 1 and 2 without the leads. `lease.holder_order` replaces `lease.standing` (it takes the leads as an argument, empty until part C publishes the home's owner, who leads by the amendment); `NatsPort.crown_view` passes a claimant without a usable login record over instead of making the view unknown, and says what the holder is for this agent (`lease.holder_is`); `who` and `roster` name the holder's owner and its role (`crown_owner`, `crown_is`); the bridge's crown record leaves out such a claimant instead of answering 503, and `mandate._record_holder` takes the record's holder by the same rule, with no trust of the reader. A foreign holder's `TASK`s were requests and its questions unrouted already (RT-6.16 step 5, RT-6.25 step 9); its mandate stays refused until part D. Part B (point 5, the wake) ships in the same release. The holder that is no peer, the *project lead* below, is `foreign` in the code and the agents' texts (`lease.HOLDER_FOREIGN`, `crown_is`: "another person's agent"), so that "lead" stays free for the owner as lead and a later follow (Fable's assessment, n1:ai-agent-bus-dev:21756).
+
+- **The console names the holder by the claims in view** (since 0.134.0, #1687): it computes a claim's and a withdrawal's 24 h at each read, not only at a delivery, as the hosts and the bridge do ([RT-6.38](06-runtime-view.md#638-the-crown-of-a-home-over-nats) step 1).
 
 - **The wake of a person's plain post (part B)** ([RT-6.53](06-runtime-view.md#653-one-crown-holder-across-owner-circles) step 6): point 5. One function decides whom a person's plain post wakes, `lease.plain_post_wakes`, over the attested circles `NatsPort.crown_view` puts into the view (`CrownView.circles`: owner anchor and trusted anchors of the holder and of each standing candidate, from their login records): the holder where its list holds the author, else the first standing candidate in claim order whose list does, else the holder. `lease.plain_wake` turns it into the `coordinator` flag of `channel.wake_reason` for the push and `wait_for_events`, the typing, the sign-off and the receipt; a non-holder woken so is marked `for_circle`, never `for_crown`, and the holder owes no receipt for it. A tick that sees the circles change re-checks the held posts as on a crown move. `coordinator("who")` names `my_owner_wakes`. The turn hooks' wake (`/v1/wake`, the listener) followed the crown alone in 0.123.0 and decides the same way since 0.124.0 (#1057). `plain_post_wakes` takes `follows`, the place of part D's "the author follows the holder", unread until then.
 
@@ -7266,7 +7577,7 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
 
 ## ADR-031: The console's free-text answer to a question ask, and a remark in an ask's thread
 
-**Status:** Proposed 2026-12-11 ([#770](https://github.com/dembaca/choirbus/issues/770)), cross-reviewed (PR #797), accepted 2026-12-11 with its four open points as recommended (the owner's 👍 on ask n1:ai-agent-bus-dev:14889, listed at the end). Built in 0.118.0: the login service's side, points 2 and 3 (the remark's subject and rights, the person credential's payload limit of 8 KiB, the remark filter on the agents' and the bridge's consumers). Not built: the agent's side, the bridge's copy, the console's endpoint and box, and the console's thread read it depends on (#796); nothing publishes a remark yet.
+**Status:** Proposed 2026-12-11 ([#770](https://github.com/dembaca/choirbus/issues/770)), cross-reviewed (PR #797), accepted 2026-12-11 with its four open points as recommended (the owner's 👍 on ask n1:ai-agent-bus-dev:14889, listed at the end). Built in 0.118.0: the login service's side, points 2 and 3 (the remark's subject and rights, the person credential's payload limit of 8 KiB, the remark filter on the agents' and the bridge's consumers). Built in 0.134.0: the agent's side, points 3 to 5 (the addition of 2026-12-24 at the end). Built in 0.134.0 too: the bridge's copy, point 6 (the second addition of 2026-12-24 at the end). Built in 0.134.0 too: the console's endpoint and its field, points 7 and 10 (the addition of 2026-12-25 at the end). Not built: the console's thread read (#796).
 
 **Notes:**
 
@@ -7523,19 +7834,18 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
      such. Only then may a later decision let a signed remark carry a task as a chat reply
      does (point 5).
    - Until then the remark is part of the console's known deviation (RISK-12).
-10. **The box in the console.**
-    - Enabled only where every check of point 7 but the text holds, by `/v1/asks` (a
-      `console_remark` flag beside `console_answer`; no fresh login since 0.127.0, the
-      addition to point 1): a field "Write to the agent", labelled "Write in this thread: a question back or a
-      remark. It approves nothing.", the bytes left as characters, and Send. The result
-      says "Sent as <username>".
-    - Everywhere else there is no input at all, but a line of text in its place saying why
-      and where to write instead: "answer in Mattermost, where the bridge copies the ask" for an agent on an
-      older release, an ask no longer listed, or a person who may not answer. No field
-      looks like an input and takes nothing.
-    - The interim fix the issue asks for (#770: the disabled box shown as a line of
-      text, the "answer in Mattermost" line kept visible) opens no write path and may
-      ship before this decision is built, as a small change.
+10. **The field on the ask's card** (amended 2026-12-25: the owner chose the card over the thread
+    drawer, which point 10 first named beside `Asks.tsx`; the drawer's disabled box stays as it is).
+    - The card of an open ask on the Asks page has a field "Write to the agent" and Send wherever
+      every check of point 7 but the text holds, by `/v1/asks` (a `console_remark` flag beside
+      `console_answer`; no fresh login since 0.127.0, the addition to point 1). The label is the
+      whole wording: beside Send on an approval ask alone stands "approves nothing". The bytes left
+      show near the limit, the bytes too many beyond it, and then Send is off.
+    - "Sent as <username>" and the time stand under the text only once the server says `sent` (point 7).
+    - Elsewhere the card has no field and no extra line: where the console cannot answer either,
+      the answer buttons' own line already says why. No field looks like an input and takes nothing.
+    - That the copy shows in Mattermost stands in the
+      [user guide](../guides/user-guide.md#day-to-day), not on the card.
 
 **Threat model:**
 
@@ -7692,6 +8002,100 @@ fails):
    per person and home.
 4. Remarks on an ask older than 24 h while the agent still lists it (recommended: yes,
    point 1).
+
+**Addition of 2026-12-24: the agent's side as built (0.134.0, #770; RT-6.11 step 14).** It
+differs from the decision above in these points:
+
+- **Only the asking session takes a remark** (point 3 also gave it to another session of the home
+  under an ask post in its memory). One session answers one ask, and the others need no words of a
+  person in their context.
+- **A sender the session does not trust is dropped,** logged at most once a minute without the text
+  (points 3 and 4 delivered it with `remark_by_trusted: false`). The key stays in the event.
+- **A sender not yet judgeable is waited for:** while the session's own attestation is not there, as shortly
+  after a reconnect, a remark waits in its place among what people send, as an answer does (RT-6.42 step 9a).
+  Past 30 s it ends an earlier yes on its ask, as a written reply does: it may say "wait".
+- **An ask the server posted itself takes none** (a held foreign request, a login approval), as no
+  permission prompt does.
+- **The reads:** `get_thread` returns remarks in a field of their own, `remarks`, from the session's
+  memory; `list_recent` and the other reads do not (point 4 had every read return it). So no check
+  that reads a thread's replies can take a remark for one.
+- **After a restart** a remark is read back with the people's backlog as a reply to its ask
+  (RT-6.65), so only as far as that backlog reaches; where the backlog is not known to be whole it
+  comes `stale`, so the agent asks the person before acting on it.
+- **It is its person's last post in the thread** for the word `ANSWER` (RT-6.14 step 2, added 2026-12-28):
+  the agent's next reply there answers that person, and it approves nothing for that.
+
+**Addition of 2026-12-24: the bridge's copy as built (0.134.0, #770; RT-6.42 step 16).** It
+differs from the decision above in these points:
+
+- **Two places above are out of date.** The fresh-login window for a remark (point 1, the
+  consequences' "a person writes only within ten minutes of a password login", the tests per
+  right's "outside the fresh-login window") is gone since 0.127.0 (the addition to point 1). And
+  "every session of the home may take it" (point 3) does not hold: only the asking session does
+  (the addition above).
+- **Ten copies a minute** per person and home, not five (point 6, the threat model's row on
+  flooding), counted apart from the answers' notes and **by the stream's time,** not the bridge's
+  clock: a backlog after an outage is copied in full. Beyond the ten the texts are **not copied:**
+  one note names their asks, as the answers' list does, and says so.
+- **The copy claims no delivery.** It says who wrote and when. A text the hosts drop (a writer the
+  asking session does not trust, an ask already closed) is copied too; an ask whose copy the bridge
+  does not know gets a root post that starts with the ask's id.
+- **How it is defused:** every line quoted; links written out by the link guard; @-mentions
+  defused, **also in code** (point 6 has it as for the answer's note, which leaves code as
+  written); the sender mark replaced; an image's `![` written `!\[`, so its source shows;
+  every backtick shown as `｀` and a run of three or more tildes broken up, so the text has no code the bridge and Mattermost could read
+  differently; a zero-width space in every `]:`, so it defines no reference link; the `&` of a
+  character reference shown as `＆`. A bare address may still get Mattermost's own preview, as
+  in any post.
+- **The violet answer card** of the agent's reply after it (RT-6.36 step 10) names the remark's
+  person (added 2026-12-29): the bound account, else the body's `name` with the anchor behind it.
+  That is the one place the unchecked `name` is shown.
+- **Not tested:** whether Mattermost's mention keywords or first-name mentions fire on a bot's
+  post (point 6). No lab test has been made; it is due before the console's endpoint ships.
+
+**Addition of 2026-12-25: the console's endpoint and field as built (0.134.0, #770; RT-6.43
+step 14).** They differ from the decision above in these points:
+
+- **On the ask's card** (point 10 as amended). Point 8's line "the agent's reply shows in
+  Mattermost" is not on the card either.
+- **`sent` is as an answer's:** NATS refused nothing by the flush. There is no ack to wait for,
+  since the streams are made with `no_ack`. Where a refusal cannot be told apart or the flush
+  fails, the person reads "May not have been sent.", and a second try may store the text twice.
+- **The text is cleaned, not refused.** The console makes every line break a line feed and a tab a
+  space, and removes control, zero-width and direction characters, which the host refuses; that
+  also splits joined emoji. The page counts the bytes of the cleaned text.
+- **No card, choice or age.** The checks of an answer that bound an approval (24 h, the card's
+  whole wording and hash) are not made; an ask the agent's server posted itself (a held foreign
+  request, a login approval) takes no remark, as the host takes none.
+- **An expired ask takes one** until its agent ends it (confirmed 2026-12-29): the card still says "Expired" and
+  gets no answer button back. The rule stands in one place, `remarks.EXPIRED_TAKES_REMARK`.
+- **The refusals** are counted with the answers' on `/metrics`
+  (`choirbus_console_answers_refused_total`); members have no field and no right.
+- **Still not tested:** Mattermost's mention keywords and first-name mentions on the bridge's copy
+  (point 6), due before this endpoint ships.
+
+**Addition of 2026-12-29: remarks only go to hosts that can read them (0.134.0, #770).** It changes
+points 2 and 3 above, and replaces `<bus>.remark` wherever this decision names it:
+
+- **The subject is `<bus>.note.<home>.<anchor>`.** Only the word on the wire differs; the body keeps
+  `"kind":"remark"`, and code, events and docs say remark. The rights are the ones of points 1 and 2 under
+  the new word: an operator's console login publishes for the homes it may answer, agents and the bridge
+  are denied. No credential carries a right on `<bus>.remark`, and no agent's consumer its filter.
+- **A host says that it reads them:** its hello carries `"remarks": true`, and only then do its people
+  consumers have the filter `<bus>.note.<channel>.*`. A capability, not a version, so the login service
+  compares none. A host without the field gets no filter. The filter is added or taken away in place at
+  the login: the consumer, its position and what else waits stay.
+- **The bridge's consumer** (`bridge_<home>`) gets the filter always, beside those it has.
+- **The console sends none that would not arrive.** The login service states `"remarks": true` in the
+  attestation of a login whose consumers carry the filter (RT-6.41 step 3), and the console shows the field and
+  sends only with it. A filter that comes at a later login does not bring a remark behind the host's
+  cursor, so a host that logged in before the login service's update has no field until its next
+  credential, at most 15 minutes. Beside a login service before 0.134.0 there is no field at all.
+- **The update order** is in the upgrading guide
+  ([upgrading to 0.134.0](../guides/upgrading-guide.md#upgrading-to-01340-a-homes-consumer-gets-a-fourth-filter)).
+- **The answer card names only whom the host took.** The bridge copies a remark without knowing whether the
+  asking agent's server takes it; the server names the remark its reply follows in the prop
+  `<prefix>answers_remark` (RT-6.11 step 14), and only then does the card name the writer.
 
 ## ADR-032: The core on NATS without Mattermost: plan B is the only plan
 
@@ -8500,7 +8904,7 @@ who are no operators see more in the console (#927).
    `notice.confirm.<anchor>.<login>` and, since 0.131.0, `<bus>.ans.<home>.<anchor>` with her own
    anchor for each home of `Persons.Answerable` (the homes where an agent that is hers or trusts
    her directly asks, read at every issue like an operator's) that is also a home of her sphere
-   (point 2), `callout.inSphere`, `memberPermissions`; no remark (`<bus>.remark`), no trust
+   (point 2), `callout.inSphere`, `memberPermissions`; no remark (`<bus>.note`), no trust
    subject, no wildcard, no JetStream API; an empty list adds no subject, and a directory read
    that fails refuses the credential. Her login's own record names the right as an operator's
    does, `answer_until` (the credential's end with a home, else 0), with no new field: a console
@@ -8543,7 +8947,13 @@ who are no operators see more in the console (#927).
    operator's reader). The member group is the login service's check alone (amended in the
    build: the console holds no setting of it, `CB_AUTH_MEMBER_GROUP` is the login service's):
    a token without it gets no credential at the next issue, and the reading shows the refusal
-   as an operator's does. The login service decides each
+   as an operator's does. **Amended 2026-12-28 (#1818, from 0.134.0):** a first login the bus
+   refuses is tried for 15 minutes, as an operator's, no longer for two: NATS says the same for
+   too many logins, a login service that is down and a person who is no member, so a member's page
+   comes back by itself. A person who is no member costs the login service 21 refused tries a login
+   at most (8 before), after the first six one a minute, only while a page is open, and each weighs
+   on their own bucket (point 3's limits), one request on the console's address
+   ([RT-6.43 step 4](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)). The login service decides each
    issue by the token's groups as well, so a renewal of a member's reader never yields the
    operator's. A person whom the brake holds gets no credential and the session ends, as an
    operator's does (RT-6.43 step 4). A sphere that changed (a home joined or left, an agent
@@ -8566,7 +8976,8 @@ who are no operators see more in the console (#927).
   is a post in the home).
 - **A captured console server** holds members' readers beside the operators'. Each reads less
   than an operator's, and nothing a member's reader reads is outside an operator's reading, so
-  capture gains nothing new to read. A captured server could name the kind `person-read` or the
+  capture gains nothing new to read, but from 0.134.0 the signed settings of each person logged in
+  (RT-6.52 step 10d, RISK-12): their own reader alone gets them. A captured server could name the kind `person-read` or the
   send-only kind for a member; both are her own rights already. **Since 0.131.0 (point 4 as
   amended) a captured server can answer as a logged-in member**, unsigned, in the homes where
   her credential may answer, for as long as it can renew her credential, as it can as an
@@ -10359,7 +10770,9 @@ been down for 60 s a fault (`reason` `mattermost`); its `/healthz` does not.
 The console's side (`GET /v1/services`, operators only) judges a record by its stream time: **no report**
 without a readable record, or with one older than three of its own intervals (`every`); the writing
 service's clock plays no part. A record that does not fit the format is dropped whole, and a reason
-word the console does not know shows a plain sentence, never the word. The console's own tile is a fault
+word the console does not know shows a plain sentence, never the word. While a new session's first replay
+is not complete, a service without a record is **loading** instead, for at most 60 s
+([RT-6.66](06-runtime-view.md#666-the-central-services-status-records) step 6). The console's own tile is a fault
 only when its release pin does not verify; an unreachable NATS is the NATS tile's. The link to Grafana
 is `CB_CONSOLE_GRAFANA_URL`; unset, there is none.
 
@@ -10438,7 +10851,8 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      has signed again after that time, and until then "as today" holds. "Renew" on the Manage page is
      enough for that. So a carrier that holds the newest record back can make no older, looser one count
      on a new host.
-   - No new subject, stream or right, and no new record beside this kind ([the rights matrix, section
+   - No new subject, stream or right for the record (from 0.134.0 one read right, for the person's own
+     login, below), and no new record beside this kind ([the rights matrix, section
      8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights)).
    - **A yes to one person lives in the record:** "Yes, and here" signs a new record with the person
      added to that home's `people`. **Revoked** by a new record without them: the Manage page lists the
@@ -10451,10 +10865,38 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      console server hand to that person's own agents' rows from 0.132.0; RT-6.52 step 13); where the
      browser or any agent knows a higher `iat` than the card's record, the page signs nothing and offers
      only "Once" and "No". The Manage page in a
-     second browser cannot read that record: it says that someone signed elsewhere, shows no level and
+     second browser could not read that record up to 0.133.0 (from 0.134.0 it does, next point). Where it
+     does not have the newest one it says "Changed elsewhere", shows no level and
      signs nothing, until the person explicitly chooses "Start over". They then pick anew, the page says
      before the gesture that the other browser's approvals are dropped, and the new record's `iat` is above
      the highest one an agent states (as for signed approvals).
+   - **Reading the own records back** (#1595, from 0.134.0; accepted by the owner on 2026-12-29, bus ask
+     n1:ai-agent-bus-dev:64743; built: the login service's consumer, the console server's route and the
+     browser's check, RT-6.52 steps 10a, 10d and 1f). Each console login that reads gets its own person's records from the trust carrier
+     ([RT-6.52 step 10a](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)), and
+     the browser judges them itself, by the hosts' rules and against the person's own key list, so the
+     console's server can hold a record back but, as long as it hands on the login service's key list
+     unchanged, make none up (the list is not signed, and the page itself comes from that server too,
+     ADR-025 point 9; `trust/ownSettings.ts`, `trust/envelope.ts`; host and browser answer the same vectors, `tests/vectors/own-settings.json`).
+     The newest `chat-approvals` and `foreign-requests` count over all homes, a `follow` for the home of
+     its subject, which must be the home it names. Two of one second, one of the future, one this release
+     cannot read and a follow by a key off the list are a doubt, and no older record is shown instead; an
+     ended record is shown as ended; a record without a signature (RT-6.64) is listed as such and never as
+     a setting. A record the hosts refuse is never shown either, but where nothing else is known of a
+     setting the page says "Changed elsewhere", not "not set"; beside a record or a kept copy that counts
+     it changes nothing, so a forged one cannot lock the setting. **One exception: a newer record by a key
+     removed since**, read back or kept here. It ends what it signed and no older record comes back, as at a
+     host that saw it: the setting is "Changed elsewhere" until the person signs anew or a valid record with
+     a higher number comes. The key list names the removed keys but keeps no public key of them, so such a
+     record cannot be verified; it only locks, and only with a number at most 5 minutes after the removal
+     by the login service's clock. The next number goes above it, up to that bound also where the browser's
+     clock is slow, so "Start over" and one signature always lead out. **The kept copy is checked whenever
+     the key list was read**, also where the records were not; a list that was not read takes no copy away.
+     Where a subject holds 32 records, as many as the stream keeps, a missing one is "unknown",
+     not "none". **What the browser cannot tell:** which keys a host lets count for approvals, a fixed pin
+     (`CB_OWNER_PIN`), the end of the published key list, the highest number a host has seen, a doubt a host
+     has after more than eight records of one setting, and records the stream dropped by age or by its
+     total size. So it shows what the person signed, never what a host holds.
    - **The record on the full card** names the approved persons of every home of the record to whoever
      reads the card; that adds no reader, since every agent of the home reads the record from the trust
      carrier already (its filter `<trust>.<home>.*`).

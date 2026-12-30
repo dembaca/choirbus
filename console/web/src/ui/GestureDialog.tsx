@@ -4,8 +4,7 @@ import type { HomesAnswer } from "../api/types"
 import type { ForeignLevel } from "../trust/signedobj"
 import { approvalHomes } from "./approvalsSign"
 import { SAVE } from "./ApprovalsHome"
-import { LEVEL_NAMES, newerElsewhere } from "./approvalsState"
-import { loadApprovals } from "../trust/approvalsStore"
+import { LEVEL_NAMES } from "./approvalsState"
 import { FOREIGN_LABEL, homeOf, linesOf, lostText, MarkedPeople, signedNow } from "./ForeignRequests"
 import { anchorNames, FOREIGN_NAMES, publicHome, readLevel } from "./foreignState"
 import { signedLines, type SignedLine } from "./gestureRows"
@@ -16,18 +15,14 @@ import type { Flow, SettingsSigning } from "./useSettingsSigning"
 
 interface Gesture { a: Approvals; f: Foreign; wanted: Flow["wanted"]; data: HomesAnswer }
 
-/** Whether this browser knows what holds before the signature: the agents' list was read, and no agent states a
- * record newer than the one kept here, or any where none is kept. */
-function approvalsKnown({ anchor, mine }: Approvals): boolean {
-  if (mine === undefined) return false
-  const saved = loadApprovals(anchor)
-  if (saved !== null) return !newerElsewhere(saved, mine)
-  return !(mine ?? []).some((agent) => (agent.approvals?.iat ?? 0) > 0)
-}
+/** Whether the page knows what holds before the signature: the agents' list was read, and the record kept here is
+ * the newest, or there is none ("All" holds then). */
+const approvalsKnown = ({ mine, standing }: Approvals): boolean =>
+  mine !== undefined && (standing === "known" || standing === "unset")
 
 /** The signed approvals' record: what is picked, or for "Renew" what was signed. */
 function approvalsLines({ a, wanted, data }: Gesture): SignedLine[] {
-  const after = wanted === "renew" ? a.base : a.draft
+  const after = wanted === "renew" ? a.renews : a.draft
   return signedLines({
     before: { def: a.base.def, own: a.base.homes }, after: { def: after.def, own: after.homes },
     homes: approvalHomes(data), name: (level) => LEVEL_NAMES[level],
@@ -41,7 +36,7 @@ function foreignLines({ f, wanted, data }: Gesture): SignedLine[] {
   return signedLines<ForeignLevel>({
     before: f.base, after: signedNow(f, wanted), homes: approvalHomes(data),
     name: (level, home) => FOREIGN_NAMES[readLevel(level, home !== null && publicHome(data, home))],
-    known: lostText(f) === null, people: new Map(people),
+    known: f.standing === "known", people: new Map(people),
   })
 }
 
@@ -95,7 +90,7 @@ export function GestureDialog({ a, f, s, data }: { a: Approvals; f: Foreign; s: 
     <div className="approvals-scrim" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); s.cancel() } }}>
       <section className="approvals-ask sign" role="alertdialog" aria-modal="true" aria-label={title}>
         <h3>{title}</h3>
-        <ul className="sign__list">
+        <ul className="sign__list sign__list--cols">
           <GestureRow gesture={{ a, f, wanted: flow.wanted, data }} foreign={foreign} busy={s.busy} />
         </ul>
         <Foot flow={flow} s={s} go={go} />

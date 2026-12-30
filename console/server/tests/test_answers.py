@@ -39,11 +39,11 @@ def ack(seq: int, ts: float) -> str:
     return f"$JS.ACK.PRESENCE.console.{seq}.{seq}.{seq}.{int(ts * 1e9)}.0"
 
 
-def attestation(agent: str, owner: str, trusted: list[str], home: str = "dev") -> bytes:
+def attestation(agent: str, owner: str, trusted: list[str], home: str = "dev", remarks: bool = True) -> bytes:
     # the login service states the home it granted (RT-6.41): only there a console answer reaches
     return json.dumps({"v": 1, "agent": agent, "home": home, "owner": {"anchor": owner, "name": owner},
                        "trusted": [{"anchor": a, "name": a} for a in trusted],
-                       "cut": False, "iat": 1, "exp": int(NOW + 900)}).encode()
+                       "cut": False, "iat": 1, "exp": int(NOW + 900), **({"remarks": True} if remarks else {})}).encode()
 
 
 def go_ask(**over: Any) -> OpenAsk:
@@ -74,14 +74,14 @@ class Feed:
 
 
 def fleet_of(asks_a: list[OpenAsk] | None = None, release: str = "v0.111.0",
-             state: str = "online", shadow: OpenAsk | None = None) -> tuple[Fleet, Feed]:
+             state: str = "online", shadow: OpenAsk | None = None, remarks: bool = True) -> tuple[Fleet, Feed]:
     f = Fleet()
     feed = Feed(f)
     feed(f"presence.dion.{A}", encode_presence(state, "", "agent-a",
                                                PresenceCard(release=release)))
     feed(f"presence.erin.{B}", encode_presence("online", "", "agent-b",
                                                PresenceCard(release="v0.111.0")))
-    feed(f"presence.attest.{A}.v1", attestation(A, "dion", ["carol"]))
+    feed(f"presence.attest.{A}.v1", attestation(A, "dion", ["carol"], remarks=remarks))
     feed(f"presence.attest.{B}.v1", attestation(B, "erin", [], home="ops"))
     feed(f"presence.ask.dev.{A}", encode_ask_record(
         asks_a if asks_a is not None else [go_ask(), abc_ask()], int(NOW), home="dev"))
@@ -307,6 +307,15 @@ def test_answer_check_names_its_refusal(case: str, expect: str) -> None:
     assert state == expect and (target is not None) == (expect == "ok")
     if target is not None:
         assert target == (A, go_ask())
+
+
+def test_an_answered_ask_past_24_hours_offers_no_console_answer() -> None:
+    """#1820: its row says `answered`, and as the route refuses it (`expired`), it offers no buttons."""
+    f, _feed = fleet_of([go_ask(asked=int(NOW) - ASK_EXPIRED_SEC, answered=True)])
+    (row,) = [r for r in f.asks("dion") if r["id"] == GO_ASK]
+    assert (row["end"], row["card"]["console_answer"]) == ("answered", False)
+    view, _r = view_of(f)
+    assert view.answer_check(req(of=go_ask(asked=int(NOW) - ASK_EXPIRED_SEC, answered=True)))[0] == "expired"
 
 
 def test_an_ask_id_two_records_list_is_answered_from_nowhere() -> None:

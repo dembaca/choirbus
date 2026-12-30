@@ -23,6 +23,7 @@ session.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import os
 import re
@@ -35,11 +36,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from . import a2a, channel, crownlog, crownmove, ctxhandover, identity, life, owners, ownpost, release, session_file, stats, tasks, usage
+from . import a2a, asks, channel, crownlog, crownmove, ctxhandover, identity, life, owners, ownpost, release, session_file, stats, tasks, usage
 from . import config
 from .model import ChannelUser, Mark, Post, Refused, RosterEntry, StatusMark
 
 if TYPE_CHECKING:
+    from .backlog import Stuck
     from .port import ChatPort
 
 log = logging.getLogger(__name__)
@@ -310,6 +312,10 @@ class NatsSource(Protocol):
         """Why the NATS side cannot work for good (failed), '' while it can."""
         ...
 
+    def guest_holder(self, channel: str) -> str | None:
+        """The reachable coordinator of a guest channel, '' for none, None while unknown."""
+        ...
+
     def crown_view(self, home: str) -> CrownView | None:
         """The view of the home's crown, None while unknown (bus not attached, not
         connected, not synced)."""
@@ -320,6 +326,10 @@ class NatsSource(Protocol):
         ...
 
     async def claim(self, home: str, take: bool = False, to: str = "", renew: bool = False) -> None: ...
+
+    async def withdraw(self, home: str) -> None:
+        """Withdraw this agent's crown claim in `home` (RT-6.62 step 6, RT-6.38 step 1)."""
+        ...
 
     def own_echo_age(self) -> float:
         """Seconds since this agent's own presence last came back over NATS (#539)."""
@@ -564,9 +574,16 @@ def no_coordinator(name: str) -> str:
         return f"no crown: {HINT_NATS_DOWN}{why}"
     if state.kind != "ok" or state.view is None:
         return f"the NATS crown cannot be read now{why}"
+    if _no_crown_now():
+        return NO_CROWN_WHO
     if state.view.holder:
         return ""
     return f"nobody stands: {nobody_why(state.view)}"
+
+
+# RT-6.62 step 6: why `who`, the roster and `@crown-<home>` name no coordinator in an `ad-hoc` home.
+NO_CROWN_WHO = ("no crown: this home's pattern is ad-hoc, nobody coordinates; a person's post or a TASK naming nobody "
+                "comes to one agent as open_call (RT-6.62)")
 
 
 async def channel_over_nats(client: Any, channel_id: str = "") -> bool:
@@ -671,10 +688,61 @@ def closed_home_note() -> str:
             "(RT-6.50 step 8)")
 
 
+ASKS_UNREAD_NOTE = ("the file that keeps your open asks cannot be read now: ask_human is refused and no answer approves "
+                    "anything until it can be; tell your human (RT-6.11)")
+
+
+def backlog_notes() -> list[str]:
+    """bus_info's notes on the people's backlog (RT-6.65 step 4, #1749): that the same post or answer cannot be
+    handed on, time after time, what was skipped, one per channel, each open ask that lapsed, that the asks file
+    cannot be read (RT-6.11), and each lane of which posts may be missing (RT-6.35 step 3a). Never a text, an author or an error's message."""
+    stuck = _of_source("backlog_stuck", None)
+    out = [f"{s.number} of the posts and answers people wrote {_where(s.channel)} while this session was off, or since, "
+           f"could not be handed on since {_rfc3339(int(s.since))} ({s.error}) and were skipped; "
+           "tell your human, who can read them in the chat (RT-6.65)"
+           for s in _of_source("backlog_skipped", ())]
+    gone = [f"your ask {ask} lapsed: {asks.LAPSED_HINT}" for ask in _of_source("lapsed_asks", ())]
+    late = _of_source("name_late", 0.0)
+    waits = [f"what people write to this session is not handed on since {_rfc3339(int(late))}: it has no name yet; "
+             "it arrives once the session has one, tell your human (RT-6.65)"] if late else []
+    unread = [ASKS_UNREAD_NOTE] if _of_source("asks_unread", False) else []
+    return waits + unread + ([_stuck_note(stuck)] if stuck is not None else []) + gone + out + _gap_notes()
+
+
+def _gap_notes() -> list[str]:
+    """A lane is a channel's agents' (its name), its people's (`hu.` + name) or the direct messages'."""
+    out = []
+    for lane, since in sorted(_of_source("gaps_left", {}).items()):
+        channel = lane.removeprefix("hu.")
+        who = "people" if channel != lane else "agents and people" if lane.startswith("@") else "agents"
+        do = "ask those you expect one from" if lane.startswith("@") else "look there with list_recent"
+        out.append(f"posts {who} wrote {_where(channel)} may be missing since {_rfc3339(int(since))}: {do} (RT-6.35)")
+    return out
+
+
+def _where(channel: str) -> str:
+    """`channel` as a note names it; the lane of direct messages (natsbus.DM_SINCE) is no channel."""
+    return "to this agent in direct messages" if channel.startswith("@") else f"in ~{channel}"
+
+
+def _of_source(name: str, none: Any) -> Any:
+    """What the NATS side says to `name`; `none` without one, and for a stand-in of a test that has none."""
+    read = getattr(_nats_source, name, None)
+    return read() if read is not None else none
+
+
+def _stuck_note(stuck: Stuck) -> str:
+    where = f" in ~{stuck.channel}" if stuck.channel else ""
+    return (f"what people wrote{where} while this session was off, and since, waits: handing it on has failed every "
+            f"time since {_rfc3339(int(stuck.since))} ({stuck.error}); it is tried again by itself; tell your human "
+            "(RT-6.65)")
+
+
 def nats_notes() -> list[str]:
     """What bus_info says about the crown over NATS (RT-6.38 steps 7 and 8): the home that
-    has no NATS side, a link tag that fits more than one fresh name; and the channels whose
-    people are not heard (plan B piece 11, RT-6.42 step 12)."""
+    has no NATS side, a link tag that fits more than one fresh name; the channels whose
+    people are not heard (plan B piece 11, RT-6.42 step 12); and people's posts that wait
+    because one of them cannot be handed on, or that were skipped (RT-6.65 step 4)."""
     out: list[str] = []
     if refused := session_file.latch_refused():
         out.append(f"the kept state stays keyed by the bot id, not by the NATS name: {refused} "
@@ -700,7 +768,7 @@ def nats_notes() -> list[str]:
             out.append(f"plan B piece 10 is on in ~{_nats_home}, but no fresh signal of the bridge says it relays "
                        "tool permission prompts there (the bridge is down, older, or its switch is not read yet): "
                        "your permission prompts stay in your terminal, none goes to Mattermost (RT-6.13)")
-    out.extend(note for note in (closed_home_note(), missing_home_note(), _dm_mark_note()) if note)
+    out.extend(note for note in (closed_home_note(), missing_home_note(), _dm_mark_note(), *backlog_notes()) if note)
     return out
 
 
@@ -732,8 +800,9 @@ def wakes_as_crown(user_id: str) -> bool:
 # A person's author id over NATS: PERSON + anchor (nats_port.PERSON, RT-6.42).
 PERSON = "hu:"
 # How a person's plain post in the home wakes this session (plain_wake, RT-6.53 step 6): as the
-# crown's holder (marked for_crown) or as the first agent of the author's circle (for_circle).
-WAKE_CROWN, WAKE_CIRCLE = "crown", "circle"
+# crown's holder (marked for_crown) or as the first agent of the author's circle (for_circle); in an
+# `ad-hoc` home as the agent an open call wakes (open_call, RT-6.62 step 7).
+WAKE_CROWN, WAKE_CIRCLE, WAKE_OPEN = "crown", "circle", "open"
 
 
 def plain_post_wakes(view: CrownView, author: str, follows: Mapping[str, str] | None = None,
@@ -770,12 +839,17 @@ def _plain_view(author: str) -> CrownView | None:
     return view if view is not None and view.me else None
 
 
-def plain_wake(user_id: str, author: str) -> str:
+def plain_wake(user_id: str, author: str, post: Post | None = None) -> str:
     """How a person's plain post in the home (no mention, not in an agent's thread) wakes this
     session (RT-6.53 step 6): WAKE_CROWN as the holder (wakes_as_crown, RT-6.6 step 5), WAKE_CIRCLE
     as the first agent of the author's circle that is not the holder (plain_post_wakes), or '':
     another agent is woken and this one gets it with its digest. An agent's post, a view not known
-    or a home not over NATS: the crown's rule, as before."""
+    or a home not over NATS: the crown's rule, as before. While `ad-hoc` counts (RT-6.62 step 7) no
+    crown wakes: WAKE_OPEN where the open call wakes this session for `post` (opencall.wakes), else ''."""
+    if _nats_home and _no_crown_now():
+        from . import opencall  # here: opencall imports lease
+
+        return WAKE_OPEN if post is not None and opencall.wakes(post) else ""
     circle = _circle_wake(author)
     if circle is not None:
         return circle
@@ -797,9 +871,49 @@ def plain_wakes_listener(author: str, holds: bool) -> bool:
     """Whether a person's plain post wakes this session at the turn hooks' wake (`/v1/wake`,
     #1057, RT-6.53 step 6): as the first agent of its author's circle, else as the holder
     (`holds`: hookapi.wake passes wakes_as_crown, the awaited taker included) unless another
-    agent is woken. The same check as the channel push (plain_wake)."""
+    agent is woken; while `ad-hoc` counts never (hookapi reads the open call per post, RT-6.62
+    step 7). The same check as the channel push (plain_wake)."""
+    if _nats_home and _no_crown_now():
+        return False
     circle = _circle_wake(author)
     return holds if circle is None else bool(circle)
+
+
+def _no_crown_now() -> bool:
+    """pattern.no_crown, in doubt False (today's crown): `ad-hoc` counts for this session's home."""
+    from . import pattern  # here: pattern imports follow, which imports lease
+
+    try:
+        return pattern.no_crown()
+    except Exception as exc:  # noqa: BLE001 — in doubt `coordinator` (RT-6.62 step 5)
+        log.info("the home's pattern not read: %s", type(exc).__name__)
+        return False
+
+
+def open_order() -> tuple[tuple[str, str, frozenset[str], bool], ...]:
+    """RT-6.62 step 7: the home's listening agents in the open call's order (NatsPort.open_order), () off NATS
+    or while it cannot be read."""
+    fn = getattr(_nats_source, "open_order", None)
+    if not _nats_home or fn is None:
+        return ()
+    try:
+        return tuple(fn(_nats_home))
+    except Exception as exc:  # noqa: BLE001 — not known: nobody is in the order
+        log.info("the open call's order not read: %s", type(exc).__name__)
+        return ()
+
+
+def agent_circle(agent: str) -> tuple[str, frozenset[str]] | None:
+    """RT-6.62 step 8: an agent's owner anchor and trusted anchors by its login record (NatsPort.agent_circle)."""
+    fn = getattr(_nats_source, "agent_circle", None)
+    if fn is None:
+        return None
+    try:
+        got = fn(agent)
+    except Exception as exc:  # noqa: BLE001 — not known: its ACK counts nothing
+        log.info("an agent's circle not read: %s", type(exc).__name__)
+        return None
+    return got if got is None else (str(got[0]), frozenset(got[1]))
 
 
 def my_owner_wakes(view: CrownView) -> str:
@@ -825,6 +939,14 @@ def crown_held(user_id: str, home: str | None = None) -> bool:
     if _view_known(state):
         return _note_view(state)
     return _unknown_kept(user_id)
+
+
+def crown_word(user_id: str) -> str:
+    """What a fresh context is told about the crown (RT-6.7, RT-6.60): "held", "unknown" (the
+    crown was last here and the NATS view cannot say now) or ""."""
+    if _nats_home and not _view_known(nats_state()):
+        return "unknown" if _at_this_home(user_id) and _coord(user_id).get("CROWN_UNTIL", 0) else ""
+    return "held" if crown_held(user_id) else ""
 
 
 def _view_known(state: NatsState) -> bool:
@@ -892,15 +1014,24 @@ async def _claim_again(source: NatsSource, name: str, *, to: str = "", left: boo
     """This agent claims again and moves behind (a yield, a release, a step aside, the 23 h
     renewal): from here no unknown view keeps a crown for it (#539, fcae45's read of 6bf1cb90).
     left: its own release or step aside, whose loss is no move to tell (ADR-007 amendment 2
-    point 2); a self-yield of its server and the renewal are."""
+    point 2); a self-yield of its server and the renewal are. It is told only once the claim
+    returned: a claim that raised is no own leaving (#1836). The unknown view's keeping ends before
+    the claim all the same, whether it returns or not."""
     global _nats_mine_at
     _nats_mine_at = 0.0
-    if left:
-        crownmove.left()
     if to:
         await source.claim(name, to=to)
     else:
         await source.claim(name)
+    if left:
+        crownmove.left()
+
+
+def _mirror_off(user_id: str, now: int) -> None:
+    """Before a claim that moves this agent behind (a release, a self-yield, a step aside; #1806):
+    its mirror ends first, so no other session's view can name the next holder while this one still
+    wears the 👑; NATS_YIELD_SEC keeps the tick from arming it again before the claim's copy is back."""
+    _save_coord(user_id, 0, 0, now + NATS_YIELD_SEC)
 
 
 def _nats_mine(user_id: str, state: NatsState) -> bool:
@@ -922,9 +1053,17 @@ def with_crown(message: str, user_id: str, *, here: bool = False) -> str:
     """Prefix the coordinator's posts: bot posts never show a custom status.
     here: the post goes where the crown shows (crown_here); every caller
     decides, the default leaves it plain, as a guest's post (ADR-002, #258)."""
-    if here and user_id and crown_held(user_id):
+    if here and user_id and crown_shown(user_id):
         return a2a.with_crown(message)
     return message
+
+
+def crown_shown(user_id: str) -> bool:
+    """The 👑 on this agent's posts (prefix and props.a2a.crown, RT-6.6 step 5, RT-6.38 step 3):
+    it holds the crown (crown_held) and, in a home over NATS, its own view is known at this moment
+    and says so. An unknown view keeps a crown for the duties (_unknown_kept), never for the mark
+    (#1806): the holder a cut connection keeps and the one the others' views name never both wear it."""
+    return crown_held(user_id) and (not _nats_home or _view_known(nats_state()))
 
 
 # Channel types that are no team channel: a DM, a group message.
@@ -1015,11 +1154,11 @@ async def crown_here(client: ChatPort, user_id: str, channel_id: str = "",
     bounded wait for the view (view_back); wait=False for a diagnosis that
     must not wait (bus_info)."""
     await view_back(user_id, wait=wait)
-    if not user_id or not crown_held(user_id):
+    if not user_id or not crown_shown(user_id):
         return False
     try:
         home = await home_id(client)
-        if not crown_held(user_id):
+        if not crown_shown(user_id):
             return False  # claimed in another home (#258)
         if not channel_id and root_id:
             channel_id = await client.post_channel_id(root_id)
@@ -1589,6 +1728,26 @@ async def roster_in(client: ChatPort, channel_id: str, name: str) -> list[Roster
     return [entry(r) for r in _coordinator_first(here)] + guests
 
 
+def guest_crown(channel: str) -> str:
+    """The reachable coordinator of the guest channel `channel`, '' for none (RT-6.19 step 6), from the claims
+    there (NatsPort.guest_holder): roster_in has rows for this session's own home alone. Raises while the
+    bus cannot say it."""
+    got = _nats_source.guest_holder(channel.lower()) if _nats_source is not None else None
+    if got is None:
+        raise RuntimeError("the crown there cannot be read now")
+    return got
+
+
+def guest_roster(channel: str) -> list[RosterEntry]:
+    """The reachable agents whose home is the guest channel `channel`, for the stall check (RT-6.19 step 6),
+    from the bus as roster() has the home's; the crown is guest_crown's. Raises while the bus cannot be read:
+    an empty roster would tell its agents as gone."""
+    source, name = _nats_source, channel.lower()
+    if source is None or source.down() or not source.readable():
+        raise RuntimeError("the agents there cannot be read now")
+    return [entry(r) for r in _coordinator_first(_at_home(source.roster_rows(name), name))]
+
+
 def crown_in(rows: list[RosterEntry]) -> str:
     """The crown holder in roster_in's rows, as coordinator_of reads it: the
     live 👑 of the home ('' none); an ambassador's is its own home's."""
@@ -1676,7 +1835,9 @@ def entry(row: Mapping[str, Any], crown_of: str = "") -> RosterEntry:
                        usage=usage.from_status(str(row.get("text", ""))),
                        release=release.from_status(str(row.get("text", ""))),
                        background=str(row.get("background") or ""),
-                       stated={k: str(v) for k, v in (row.get("stated") or {}).items() if v})
+                       stated={k: str(v) for k, v in (row.get("stated") or {}).items() if v},
+                       pattern=str(row.get("pattern") or ""),
+                       crown_despite_ad_hoc=bool(row.get("crown_despite_ad_hoc")))
 
 
 # --- the crown --------------------------------------------------------------------------
@@ -1811,7 +1972,7 @@ def holder_order(order: Sequence[str], circles: Mapping[str, owners.Owner | None
 HOLDER_SELF, HOLDER_PEER, HOLDER_SPLIT_OFF, HOLDER_FOREIGN = "self", "peer", "split-off", "foreign"
 HOLDER_TEXT = {
     HOLDER_SELF: "you",
-    HOLDER_PEER: "peer: its TASKs are tasks, your questions in ask mode coordinator go to it as advice",
+    HOLDER_PEER: "peer: its TASKs are tasks, your questions go to it first, as advice",
     HOLDER_SPLIT_OFF: ("peer, the owner split is off on this host: its TASKs are tasks, your questions go "
                        "to your human"),
     HOLDER_FOREIGN: ("another person's agent: its TASKs, ASSIGNMENTS and nudges are requests (answer them, "
@@ -1943,6 +2104,20 @@ def asleep_names() -> frozenset[str]:
         return frozenset()
 
 
+def here_names() -> frozenset[str] | None:
+    """Every name (lower case: its NATS name, username and other names) of the agents the home's NATS roster shows
+    now, any not offline, for RT-6.62 step 7 (a post naming only agents not among them is an open call); None off
+    NATS or while it is not readable."""
+    if not (_nats_home and _nats_source is not None) or nats_unreadable(_nats_home):
+        return None
+    try:
+        rows = _nats_source.roster_rows(_nats_home)
+    except Exception as exc:  # noqa: BLE001 — not known
+        log.debug("names here not read: %s", type(exc).__name__)
+        return None
+    return frozenset(str(n).lower() for r in rows for n in (r["id"], r.get("username"), *r.get("names", ())) if n)
+
+
 async def thread_agents(client: ChatPort) -> dict[str, frozenset[str]]:
     """The agents in the home's channel that answer in their own thread now (RT-6.6 step 5):
     home agents, guests and ambassadors alike (RT-6.22), each awake (_awake: reachable, not
@@ -1995,16 +2170,18 @@ async def _nats_holder_checks(client: ChatPort, source: NatsSource, uid: str, na
         return
     if not _nats_reachable(rows, uid):
         if _awake_peers(uid, view, rows, links):
-            _nats_yielded = True
+            _mirror_off(uid, int(time.time()))
             await _claim_again(source, name)
+            _nats_yielded = True  # only once the claim is out: a failed one is tried again (#1836)
             log.info("crown yielded: this holder is not reachable, another member is awake (RT-6.38)")
             await _render(client)
     elif (any(c != view.me for c in view.candidates) and not _in_grace(uid)
           and await unreceipted(client, uid)):
         # A post that needs the holder got neither 👀 nor ⏳ in time (RT-6.6 step 10, the
         # promise of coordinator.md): the holder's own server claims again, once.
-        _nats_yielded = True
+        _mirror_off(uid, int(time.time()))
         await _claim_again(source, name)
+        _nats_yielded = True  # only once the claim is out: a failed one is tried again (#1836)
         log.info("crown yielded: a post that needs this holder has no receipt (RT-6.38)")
         await _render(client)
 
@@ -2022,7 +2199,8 @@ async def nats_beat(client: ChatPort) -> None:
             if not session_file.key_ok(uid) or state.kind != "ok" or state.view is None or source is None:
                 return
             view = state.view
-            if view.held:
+            crownless = await _crownless()  # RT-6.62: in `ad-hoc` the tick hands it to nobody, no move is told
+            if view.held and not crownless:
                 rows = _at_home(await _rows(client, await home_id(client), client.work_channel_name),
                                 client.work_channel_name)
                 links = await _linked_owned(client, source, rows)
@@ -2030,7 +2208,8 @@ async def nats_beat(client: ChatPort) -> None:
                 _nats_hold_track(view)
                 await _nats_holder_checks(client, source, uid, client.work_channel_name.lower(), view, rows, links)
             else:  # a non-holder reads the roster only when the holder changed (#1037); its event
-                await _nats_moves(client, uid, view)  # comes at this beat (_tell_moves below)
+                if not crownless:
+                    await _nats_moves(client, uid, view)  # comes at this beat (_tell_moves below)
                 _nats_hold_track(view)
     except asyncio.CancelledError:
         raise
@@ -2077,7 +2256,7 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
     _note_view(state)  # the tick's read counts too: a peer seen holding it between (#539)
     rows = _at_home(await _rows(client, cid, client.work_channel_name), client.work_channel_name)
     links = await _linked_owned(client, source, rows)
-    await _nats_moves(client, uid, view, rows, links)  # ADR-007 amendment 2 point 2
+    await _moves_unless_crownless(client, uid, view, rows, links)  # ADR-007 amendment 2 point 2
     _nats_hold_track(view)
     if action == "tick":
         from . import debug  # here: debug imports modules that import lease (receipt sets hold_began)
@@ -2101,15 +2280,16 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
             await _header(client, cid, uid)
 
     if action == "who":
-        holder = next((r for r in rows if links.get(str(r["id"])) == view.holder), None) if view.holder else None
-        return str(holder["username"]) if holder else ""
+        return await _who(view, rows, links)
     if action == "take":
-        return await _take_nats(source, name, view, rows, links, arm)
+        return NO_CROWN_TAKE if await _no_crown() else await _take_nats(source, name, view, rows, links, arm)
     if action == "release":
         return await _release_nats(client, source, uid, view, rows, links, now, to)
+    if await _adhoc_tick(client, source, uid, name, view, now):
+        return ""  # RT-6.62 step 6: no crown in `ad-hoc`
 
     # tick: claim, then arm or drop the mirror.
-    if view.member and (view.claim_age is None or view.claim_age > CLAIM_RENEW_SEC):
+    if await _claim_due(view):
         await source.claim(name, renew=True)  # keeps its place (RT-6.38 step 1)
         state = nats_state()
         if state.kind != "ok" or state.view is None:
@@ -2120,14 +2300,7 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
     if view.handover is not None and _step_aside_due(view):
         # step 12: a claim ahead of the agent a holder's release named, whose take is pending,
         # moves behind it, once per handover; no mirror is armed for the crown meanwhile
-        if len(_stepped_aside) >= 64:
-            _stepped_aside.discard(min(_stepped_aside, key=lambda h: h[2]))
-        await _claim_again(source, name, left=True)
-        _stepped_aside.add(view.handover)  # only once the claim is out: a failed one is tried again
-        if view.held or _coord(uid).get("CROWN_UNTIL", 0) > now:
-            _save_coord(uid, 0, 0, now + NATS_YIELD_SEC)
-            await _render(client)
-        log.info("crown: stepped aside for the handover to %s (RT-6.38)", view.handover[1])
+        await _step_aside(client, source, uid, name, view.handover, view.held, now)
         return ""
     state_file = _coord(uid)
     crown, yield_until = state_file.get("CROWN_UNTIL", 0), state_file.get("YIELD_UNTIL", 0)
@@ -2140,6 +2313,140 @@ async def _command_nats(client: ChatPort, action: str, passed: list[bool] | None
     if cid not in _header_line and crown_held(uid):
         await _header(client, cid, uid)  # once per process while holding (step 7)
     return ""
+
+
+# --- no crown in `ad-hoc` (RT-6.62 steps 5a, 6 and 11, ADR-026, #807) ---------------------------
+
+NO_CROWN_TAKE = "no crown: this home's pattern is ad-hoc, nobody holds it (RT-6.62)"
+# This agent's claim is withdrawn for the `ad-hoc` that counts now; the holder's HANDOVER to nobody is posted.
+_adhoc_withdrawn = False
+_adhoc_handed = False
+_adhoc_lost = False  # the crown log's "lost" is written for the hold this tick still sees
+
+
+async def _no_crown() -> bool:
+    """Whether the home's pattern `ad-hoc` counts for this session (pattern.no_crown; else `coordinator`)."""
+    from . import pattern  # here: pattern imports follow, which imports lease
+
+    return await asyncio.to_thread(pattern.no_crown)
+
+
+async def _crownless() -> bool:
+    """No crown move is told and nothing is armed (RT-6.62 steps 5a and 6): `ad-hoc` counts, or the bounded wait
+    for the trust carrier runs (a record may still say `ad-hoc`)."""
+    from . import pattern
+
+    return pattern.waits() or await _no_crown()
+
+
+async def _who(view: CrownView, rows: list[dict[str, Any]], links: Mapping[str, str]) -> str:
+    """`who` over NATS: the holder's username; '' while `ad-hoc` counts (an older host's crown is none there,
+    RT-6.62 step 6; no_coordinator says why) or nobody holds."""
+    if not view.holder or await _no_crown():
+        return ""
+    holder = next((r for r in rows if links.get(str(r["id"])) == view.holder), None)
+    return str(holder["username"]) if holder else ""
+
+
+async def _moves_unless_crownless(client: ChatPort, uid: str, view: CrownView, rows: list[dict[str, Any]],
+                                  links: Mapping[str, str]) -> None:
+    """_nats_moves, but no move is told while no crown counts, nor during the bounded wait (RT-6.62)."""
+    if not await _crownless():
+        await _nats_moves(client, uid, view, rows, links)
+
+
+async def _claim_due(view: CrownView) -> bool:
+    """The tick claims (RT-6.38 step 1): a member without a claim or with one older than CLAIM_RENEW_SEC, once
+    the bounded wait for the trust carrier is over (RT-6.62 step 5a), so a start in `ad-hoc` makes no claim."""
+    if not view.member or (view.claim_age is not None and view.claim_age <= CLAIM_RENEW_SEC):
+        return False
+    from . import pattern
+
+    return not pattern.waits()
+
+
+def _handing_over(view: CrownView) -> bool:
+    """A handover this agent gave still counts (CrownView.handover: its taker's take is pending), or a release
+    named a taker whose take has not come yet (`awaited`, #618): its withdrawal would drop it
+    (natsbus._drop_handover), so it waits (RT-6.62 step 6: the taker keeps the crown)."""
+    return (view.handover is not None and view.handover[0] == view.me) or bool(view.awaited and view.awaited != view.me)
+
+
+async def _adhoc_tick(client: ChatPort, source: NatsSource, uid: str, name: str, view: CrownView, now: int) -> bool:
+    """RT-6.62 step 6 at the tick: while `ad-hoc` counts, a holder posts its stall digest once as a `HANDOVER`
+    to nobody, its mirror ends before the withdrawal (#1806), and this agent's claim is withdrawn once, again
+    only for a claim seen since; nothing is claimed. False otherwise (step 11: the tick claims again). A change of the
+    pattern not told yet (pattern_changed) is told first."""
+    global _adhoc_withdrawn, _adhoc_handed, _pattern_seen, _pattern_waited
+    from . import pattern
+
+    pattern_changed()  # a change no carrier delivery told (the own login record after the carrier's end): told now
+    _pattern_seen = _pattern_now()  # what this tick acts on (_pattern_moved)
+    _pattern_waited = pattern.waits()  # _wait_ended
+    if _pattern_waited:
+        return True  # step 5a: while a record may still come, nothing is reset, armed or claimed
+    if not await _no_crown():
+        if _adhoc_withdrawn:
+            log.info("crown: the home's pattern is coordinator again, the tick claims (RT-6.62 step 11)")
+        _adhoc_withdrawn = _adhoc_handed = False
+        return False
+    await _adhoc_leave(client, uid, view, now)
+    # nats_port._home_came also claims outside the tick (a home that came back); the next tick withdraws it again.
+    if (_adhoc_withdrawn and view.claim_age is None) or _handing_over(view):
+        return True
+    try:
+        await _withdraw(source, name, left=view.held)
+    except Exception as err:  # noqa: BLE001 — the bus gone or a timeout: tried again at the next tick (#1836)
+        log.warning("crown: the withdrawal failed (%s); tried again at the next tick (RT-6.62)", type(err).__name__)
+        return True
+    _adhoc_withdrawn = True
+    log.info("crown: claim withdrawn, this home's pattern is ad-hoc (RT-6.62 step 6)")
+    return True
+
+
+async def _adhoc_leave(client: ChatPort, uid: str, view: CrownView, now: int) -> None:
+    """RT-6.62 step 6: a holder that wore the 👑 (its mirror armed, or the crown log holding) posts its HANDOVER
+    to nobody once; one the view names only since another withdrew posts none. Its mirror, or one still running,
+    ends before the withdrawal (#1806)."""
+    global _adhoc_handed, _adhoc_lost
+    worn = view.held and (_coord(uid).get("CROWN_UNTIL", 0) > now or crownlog.holding())
+    if worn and not _adhoc_handed:
+        _adhoc_handed = True  # once, posted or not: the release does not wait for it
+        await _post_no_crown(client, uid)
+        crownmove.ended(view.me, "this home's pattern is ad-hoc, no crown (RT-6.62)")
+    if worn and not _adhoc_lost:
+        crownlog.note("lost", "release")  # once per hold, also while a withdrawal keeps failing
+    _adhoc_lost = view.held
+    if view.held or _coord(uid).get("CROWN_UNTIL", 0) > now:
+        _mirror_off(uid, now)
+        await _render(client)
+
+
+async def _withdraw(source: NatsSource, name: str, *, left: bool) -> None:
+    """As _claim_again, a withdrawal: no unknown view keeps a crown for it from here. Unlike a claim (#1836) the
+    moves are forgotten before the publish: a withdrawal that lands though it raised is this agent's own leaving,
+    and the way back to `coordinator` starts with no holder seen (crownmove.withdrawn). `left`: it held it."""
+    global _nats_mine_at
+    _nats_mine_at = 0.0
+    crownmove.withdrawn()
+    await source.withdraw(name)
+    _forget_handover()
+    if left:
+        log.info("crown: left by the withdrawal (RT-6.62 step 6)")
+
+
+async def _post_no_crown(client: ChatPort, uid: str) -> None:
+    """The holder's stall digest as a `HANDOVER` to nobody (RT-6.62 step 6). Never raises."""
+    from . import stall  # here: stall imports lease
+
+    try:
+        text = await stall.handover(client, uid)
+        stats.record("post", chars=len(text), w="other")
+        await client.post(text, channel_id=await home_id(client), props=a2a.props(text, kind="HANDOVER"))
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — the crown goes all the same
+        log.info("the HANDOVER to nobody was not posted: %s", exc)
 
 
 # --- the handover over NATS (RT-6.38 step 12, #454) ---------------------------------------
@@ -2157,6 +2464,33 @@ def _handover_target(me: str) -> tuple[str, str] | None:
     if got is None or time.time() - got[2] >= HANDOVER_KEEP_SEC or got[0] == me:
         return None
     return got[0], got[1]
+
+
+def handing_to(author: str) -> bool:
+    """RT-6.6 step 4: this holder's HANDOVER of the last HANDOVER_KEEP_SEC named the agent `author` (its NATS
+    name), and no release or withdrawal came since: that agent's `ACK` is what the release waits for."""
+    got = _handover_target("")
+    return got is not None and got[0].lower() == author.lower()
+
+
+async def _step_aside(client: ChatPort, source: NatsSource, uid: str, name: str,
+                      handover: tuple[str, str, float], held: bool, now: int) -> None:
+    """RT-6.38 step 12: the mirror ends before the claim (#1806). A claim that raises (#1836) leaves
+    the mirror off (better briefly no 👑 than two) and the handover not stepped aside for, so the
+    next tick claims again; the step aside still due returns before the tick arms the mirror."""
+    if held or _coord(uid).get("CROWN_UNTIL", 0) > now:
+        _mirror_off(uid, now)  # before the claim (#1806)
+        await _render(client)
+    try:
+        await _claim_again(source, name, left=True)
+    except Exception as err:  # noqa: BLE001 — the bus gone or a timeout: tried again at the next tick
+        log.warning("crown: the step aside's claim failed (%s); tried again at the next tick (RT-6.38)",
+                    type(err).__name__)
+        return
+    if len(_stepped_aside) >= 64:
+        _stepped_aside.discard(min(_stepped_aside, key=lambda h: h[2]))
+    _stepped_aside.add(handover)  # only once the claim is out: a failed one is tried again
+    log.info("crown: stepped aside for the handover to %s (RT-6.38)", handover[1])
 
 
 def _forget_handover() -> None:
@@ -2408,20 +2742,39 @@ async def _release_nats(client: ChatPort, source: NatsSource, uid: str, view: Cr
         return "not held by you: nothing to release"
     others = [c for c in view.candidates if c != view.me]
     target, note = _nats_target(source, view, rows, links, to)
-    _forget_handover()
+    if others:
+        # #618: the crown leaves here, as on the Mattermost path; without the line the log still held
+        # it, so a crown that came back before the beat noted it lapsed wrote no `gained` (crownlog).
+        # #1806: before the claim, so no view names the next holder while this one wears the 👑.
+        crownlog.note("lost", "release")
+        _mirror_off(uid, now)
     if view.member:
-        await _claim_again(source, client.work_channel_name.lower(), to=target[0] if target else "",
-                           left=bool(others))
+        try:
+            await _claim_again(source, client.work_channel_name.lower(), to=target[0] if target else "",
+                               left=bool(others))
+        except Exception as err:  # noqa: BLE001 — the bus gone or a timeout: the claim may have landed
+            return await _release_unconfirmed(client, err, bool(others))  # the HANDOVER's agent kept
+    _forget_handover()  # only once the claim is out: a release tried again still names it (#1836)
     if not others:
         return "released; no other fresh claim here, the crown stays with you"
-    # #618: the crown leaves here, as on the Mattermost path; without the line the log still held
-    # it, so a crown that came back before the beat noted it lapsed wrote no `gained` (crownlog)
-    crownlog.note("lost", "release")
-    _save_coord(uid, 0, 0, now + NATS_YIELD_SEC)
     await _render(client)
     if target and view.member:
         return f"released, handed to {target[1]}: {target[2]}"
     return "released" + note
+
+
+async def _release_unconfirmed(client: ChatPort, err: Exception, off: bool) -> str:
+    """A release whose claim raised (#1836, RT-6.38 step 4). It may still have reached the stream
+    (only the ack timed out), so the mirror stays off (`off`: it ended before the claim) and the
+    tick decides once NATS_YIELD_SEC passed: it arms the mirror again only while the view still
+    names this agent; the `lost` line stays, a mirror armed again writes `gained`."""
+    name = type(err).__name__
+    log.warning("crown: the release's claim failed (%s); the next look decides (RT-6.38)", name)
+    if not off:
+        return f"not released: the claim may not have reached the bus ({name}); the crown stays with you"
+    await _render(client)
+    return (f"release not confirmed: the claim may not have reached the bus ({name}); the crown mark is off,"
+            ' the next look decides; check coordinator("who")')
 
 
 def _nats_target(source: NatsSource, view: CrownView, rows: list[dict[str, Any]], links: Mapping[str, str],
@@ -2519,7 +2872,7 @@ def _mandate_end(end_ms: int) -> str:
 def bus_line(coordinator: bool = False, mandate: tuple[str, int] | None = None) -> str:
     """The bus part (RT-6.6 step 7), as it goes to the bridge: the custom mark, the words
     without a link (the bridge sets mark and link from its own settings), the ask mode
-    (RT-6.25) and the mandate that holds here, as (named home, end in epoch ms; RT-6.26
+    (RT-6.25; `coordinator` from every holder since #1867) and the mandate that holds here, as (named home, end in epoch ms; RT-6.26
     step 3), or `none`. Both facts are always shown. Display only: no server reads it for
     a decision."""
     mark, words = a2a.custom_symbol(Mark.HEADER), HEADER_WORDS
@@ -2535,20 +2888,17 @@ def _over_bridge(client: ChatPort) -> bool:
     return status_mirrored(client.work_channel_name) and _nats_source is not None
 
 
-async def _bus_line(client: ChatPort, uid: str, now: float | None = None) -> str | None:
-    """bus_line for the home as this server knows it now: the kept ask mode
-    and the mandate, from what askroute and mandate read anyway (RT-6.25 step
-    8, RT-6.26 step 1); an expired mandate is none. Over the bridge (piece 9) the
-    custom mark and no link: the bridge sets both from its own settings. None while
-    the keys are pinned and this server has no signed ask mode to go by (#728): its
-    own default would overwrite the home's mode in the header."""
-    from . import askroute, mandate  # both import this module
-    found, _ = await askroute.mode(client, uid)
-    if not askroute.known(uid, await client.work_channel_id()):
-        return None
+async def _bus_line(client: ChatPort, uid: str, now: float | None = None) -> str:
+    """bus_line for the home as this server knows it now: the mandate, from what
+    mandate reads anyway (RT-6.26 step 1); an expired mandate is none. The ask mode
+    is always `coordinator` since #1867 (RT-6.25 step 2): only a holder writes the
+    line, and with a 👑 the agents' questions go to it first; the bridge takes only
+    the line's two words. Over the bridge (piece 9) the custom mark and no link: the
+    bridge sets both from its own settings. Since #1867 there is no signed ask mode
+    a holder could lack (#728): it always has a line."""
+    from . import mandate  # it imports this module
     m, _ = await mandate.current(client, now)
-    facts = (found == askroute.COORDINATOR, (m.home, m.until_ms) if m else None)
-    return bus_line(*facts)
+    return bus_line(True, (m.home, m.until_ms) if m else None)
 
 
 def _not_a_bus_line(exc: Exception) -> bool:
@@ -2583,15 +2933,13 @@ async def _header(client: ChatPort, cid: str, uid: str, line: str | None = None,
     every change, so a header that says it already gets no write; reading it
     to compare is the only read, nothing is decided from it. The crown holder
     checks when the crown passes to it, once per process, and when the line
-    changes (header_tick). Fails open: it logs once, the crown, the ask mode
-    and the mandate work without it. The line counts as done after a write, a
+    changes (header_tick). Fails open: it logs once, the crown and the
+    mandate work without it. The line counts as done after a write, a
     header that has it, or a refusal (403: no permission, tried again only on
     a change); any other failure is tried again at the next heartbeat."""
     global _header_logged
     try:
         line = line if line is not None else await _bus_line(client, uid, now)
-        if line is None:  # #728: no signed ask mode to go by: the header stays as it is
-            return
         if not _over_bridge(client):
             return  # the bridge alone writes the header; no Mattermost write exists (ADR-032, #831)
         # Plan B piece 9: the bridge writes the line with this agent's bridge bot, only while
@@ -2615,12 +2963,11 @@ async def _header(client: ChatPort, cid: str, uid: str, line: str | None = None,
 async def header_tick(client: ChatPort, uid: str, now: float | None = None) -> float | None:
     """RT-6.6 step 7, the new trigger: the holder's server re-checks the header
     when the bus line it would write differs from the one it last put or found
-    there: a switch kept, a record read on the heartbeat, a mandate's start,
+    there: a mandate record read on the heartbeat, a mandate's start,
     end or expiry, the custom emoji found or gone at an hourly look. Over the
     bridge (piece 9) also an unchanged line the bridge took, at most every
     BRIDGE_RESEND_SEC, so its own mark and link show (it writes only when the
-    header changes). On the heartbeat (stall.watch) and after a kept switch
-    (askroute.observe); no read of its own beyond the header's, and that only
+    header changes). On the heartbeat (stall.watch); no read of its own beyond the header's, and that only
     on a change. Without the crown nothing. Never raises; brings no beat
     forward (None)."""
     if not crown_held(uid):
@@ -2628,8 +2975,6 @@ async def header_tick(client: ChatPort, uid: str, now: float | None = None) -> f
     try:
         cid = await client.work_channel_id()
         line = await _bus_line(client, uid, now)
-        if line is None:  # #728: no signed ask mode to go by: the header stays as it is
-            return None
         at = time.time() if now is None else now
         resend = cid in _bridge_took and at - _bridge_took[cid] >= BRIDGE_RESEND_SEC
         if _header_line.get(cid) != line or resend:
@@ -2861,6 +3206,7 @@ async def heartbeat(get_client: Callable[[], Awaitable[ChatPort | None]],
             client = await get_client()
             if client is not None and _beats(client):
                 uid = await _user_id(client)
+                _note_beat(uid, "")  # no tick below: _nats_arm_due said no
                 receipt.sweep()  # #894: a turn that never ended takes up its posts
                 if not seeded:
                     seeded = True
@@ -2874,6 +3220,7 @@ async def heartbeat(get_client: Callable[[], Awaitable[ChatPort | None]],
                         # A take that came after this tick was planned: its mark (#64) lasts
                         # TAKE_MARK_SEC, so the checks must come every PENDING_POLL_SEC now.
                         or (take_pending(uid) and next_tick > time.time() + PENDING_POLL_SEC)):
+                    _note_beat(uid, _arm_due(uid))  # due before the tick and not armed by it: no wake
                     await command(client, "tick")
                     if take_pending(uid):
                         delay = PENDING_POLL_SEC
@@ -2881,7 +3228,7 @@ async def heartbeat(get_client: Callable[[], Awaitable[ChatPort | None]],
                         due = await watch(client)
                         if due is not None:
                             delay = min(delay, max(PENDING_POLL_SEC, due))
-                    next_tick = time.time() + delay
+                    next_tick = time.time() + min(delay, _wait_left())
                 elif crown_held(uid):
                     await set_status(client, "renew")  # the beat: no roster read, no watch
                     if _nats_home:
@@ -2908,24 +3255,190 @@ async def heartbeat(get_client: Callable[[], Awaitable[ChatPort | None]],
         await _pause(max(0.0, min(delay, crown_beat_sec())))
 
 
+def _wait_left() -> float:
+    """RT-6.62 step 5a: seconds until the bounded wait for the trust carrier ends, so the next tick claims right
+    then and not a heartbeat later; infinity while none runs."""
+    from . import pattern
+
+    left = pattern.wait_left()
+    return float("inf") if left is None else max(0.5, left)
+
+
 def _nats_arm_due(uid: str) -> bool:
     """RT-6.38: in a home over NATS the NATS view says this agent holds the crown, but its
     mirror is not armed (the crown just passed to it), or this agent steps aside for a handover
-    (step 12): tick now, not at the next tick."""
-    if not _nats_home:
-        return False
-    state = nats_state()
-    if state.kind == "ok" and state.view is not None and (_step_aside_due(state.view)
-                                                          or _hand_back_due_nats(state.view)):
-        return True
-    if state.kind != "ok" or state.view is None or not state.view.held:
-        return False
+    (step 12), or takes back a crown handed to it (the hand-back): tick now, not at the next tick."""
+    return bool(_arm_why(uid))
+
+
+def _ok_view(state: NatsState | None) -> CrownView | None:
+    """The NATS view of a state read without error, None without one (RT-6.38)."""
+    if state is None or state.kind != "ok":
+        return None
+    return state.view
+
+
+def _mirror_ran_out(coord: dict[str, int]) -> bool:
+    """Neither this agent's armed crown nor its yield is still running."""
+    return coord.get("CROWN_UNTIL", 0) <= time.time() and coord.get("YIELD_UNTIL", 0) <= time.time()
+
+
+# RT-6.62: the pattern (no crown, the waits started) as the last tick acted on it, and as pattern_changed last told.
+_pattern_seen: tuple[bool, int] | None = None
+_pattern_waited = False  # the last tick waited for the trust carrier (_wait_ended)
+_pattern_told: tuple[bool, int] | None = None
+_on_pattern: list[Callable[[bool], None]] = []
+
+
+def _pattern_now() -> tuple[bool, int]:
+    """(ad-hoc counts, the bounded waits started so far: pattern.openings); in doubt `coordinator`."""
+    from . import pattern  # here: pattern imports follow, which imports lease
+
+    try:
+        return pattern.no_crown(), pattern.openings()
+    except Exception as exc:  # noqa: BLE001 — in doubt `coordinator`
+        log.info("the home's pattern not read: %s", type(exc).__name__)
+        return False, pattern.openings()
+
+
+def on_pattern(fn: Callable[[bool], None]) -> None:
+    """Call fn(ad_hoc) when the pattern that counts here flips (pattern_changed); server.py re-looks at the held
+    posts when `ad-hoc` begins."""
+    if fn not in _on_pattern:
+        _on_pattern.append(fn)
+
+
+def pattern_changed() -> None:
+    """RT-6.62 steps 5a, 6 and 11: the one place where this host learns its applied pattern may have flipped (a
+    record offered, a wait opened: pattern.on_change). On a real change, either way: the next tick comes at once
+    (_arm_why says 'pattern', crown_input ends the heartbeat's wait), so a crown is claimed or withdrawn now and not
+    a heartbeat later; the presence goes out now (presence_soon: it states the pattern); and on_pattern's callbacks
+    run. Never raises."""
+    global _pattern_told
+    now = _pattern_now()
+    if now == _pattern_told:
+        return
+    turned = _pattern_told is not None and now[0] != _pattern_told[0]
+    _pattern_told = now
+    with contextlib.suppress(RuntimeError):  # no running loop: the next beat reads it
+        crown_input()
+    if _nats_source is not None:
+        try:
+            _nats_source.presence_soon()
+        except Exception as exc:  # noqa: BLE001 — the next heartbeat carries it
+            log.info("the presence after a pattern change not sent: %s", type(exc).__name__)
+    for fn in list(_on_pattern) if turned else []:
+        try:
+            fn(now[0])
+        except Exception as exc:  # noqa: BLE001 — the digest carries what it would have re-judged
+            log.info("a pattern change not acted on: %s", type(exc).__name__)
+
+
+def _pattern_moved() -> bool:
+    """The pattern changed since the last tick acted on it (that tick's _adhoc_tick notes it)."""
+    return _pattern_seen is not None and _pattern_now() != _pattern_seen
+
+
+def _arm_why(uid: str) -> str:
+    """Why _nats_arm_due ticks now: 'wait' (RT-6.62 step 5a: the wait for the carrier the last tick saw is over),
+    'aside' (the step aside), 'back' (the hand-back), 'arm' (the mirror of a crown the view gives this agent),
+    'pattern' (RT-6.62: the pattern changed since the last tick; after the crown's own reasons, so a reconnect's
+    new wait does not hide an 'arm' that comes once the view is read), '' for none; the heartbeat's wait compares
+    it before and after (#1806). Without a readable view none: a tick then ends before it acts (_nats_unread), so
+    a reason seen now would hide the one that comes once the view is read."""
+    view = _ok_view(nats_state() if _nats_home else None)
+    if view is None:
+        return ""
+    if _wait_ended():
+        return "wait"
+    moved = "pattern" if _pattern_moved() else ""
+    if _step_aside_due(view):
+        return "aside"
+    if _hand_back_due_nats(view):
+        return "back"
+    if not view.held:
+        return moved
     coord = _coord(uid)
     judged, _ = _judged(uid)
-    return (coord.get("CROWN_UNTIL", 0) <= time.time() and coord.get("YIELD_UNTIL", 0) <= time.time()
-            and judged and not _silent(uid))
+    due = _mirror_ran_out(coord) and judged and not _silent(uid)
+    return "arm" if due else moved
+
+
+def _wait_ended() -> bool:
+    """The last tick waited for the trust carrier (RT-6.62 step 5a) and the wait is over now: the claim comes now,
+    whatever reason that tick saw and could not act on (an 'arm' it held back)."""
+    from . import pattern  # here: pattern imports follow, which imports lease
+
+    return _pattern_waited and not pattern.waits()
+
+
+# The shortest wait between two rounds of the heartbeat (#1806).
+PAUSE_FLOOR_SEC = 0.5
+# The heartbeat's session and _arm_why before its last tick (#1806).
+_beat_uid = ""
+_beat_due = ""
+# Set when the NATS side read a presence or claim message (crown_input), per event loop.
+_input: tuple[asyncio.AbstractEventLoop, asyncio.Event] | None = None
+
+
+def _note_beat(uid: str, due: str) -> None:
+    global _beat_uid, _beat_due
+    _beat_uid, _beat_due = uid, due
+
+
+def _input_event() -> asyncio.Event:
+    global _input
+    loop = asyncio.get_running_loop()
+    if _input is None or _input[0] is not loop:
+        _input = (loop, asyncio.Event())
+    return _input[1]
+
+
+def crown_input() -> None:
+    """The NATS side read a presence or claim message (#1806, RT-6.38 step 3): the heartbeat looks
+    at once whether the crown just passed to this agent, instead of at its next beat."""
+    _input_event().set()
+
+
+def _arm_due(uid: str) -> str:
+    """_arm_why, '' when it cannot be read: the heartbeat's wait never raises."""
+    try:
+        return _arm_why(uid) if uid else ""
+    except Exception as exc:  # noqa: BLE001
+        log.debug("crown arm check: %s", exc)
+        return ""
+
+
+def _yield_left(uid: str) -> float:
+    """Seconds until this agent's yield after a release or a step aside ends (inf without one):
+    the crown may be armed from there, with no message to wake the heartbeat."""
+    left = _coord(uid).get("YIELD_UNTIL", 0) - time.time() if uid else 0.0
+    return left if left > 0 else float("inf")
+
+
+def _new_reason(now_due: str, due: str) -> bool:
+    """_arm_why gives a reason to tick that the last check did not (#1806)."""
+    return bool(now_due) and now_due != due
 
 
 async def _pause(sec: float) -> None:
-    """The heartbeat's wait."""
-    await asyncio.sleep(sec)
+    """The heartbeat's wait (#1806): it ends early when _nats_arm_due turns true for a new reason,
+    the crown having passed to this agent over NATS (a claim or a presence came in, or its yield ran
+    out), so the mirror and the 👑 follow the view at once, not at the next crown beat. The reason
+    the last tick was for does not end it: a crown that tick could not arm (not reachable, silent)
+    waits for the beat as before. A round that ended before its tick (an error, no client) leaves
+    the reason it saw unnoted, so the first half second always passes: the loop never spins."""
+    end = time.monotonic() + sec
+    await asyncio.sleep(min(sec, PAUSE_FLOOR_SEC))
+    moved, due = _input_event(), _beat_due
+    while True:
+        now_due = _arm_due(_beat_uid)
+        left = end - time.monotonic()
+        if _new_reason(now_due, due) or left <= 0:
+            return
+        due = now_due
+        moved.clear()  # no wait since the check above: nothing set in between is lost
+        try:
+            await asyncio.wait_for(moved.wait(), min(left, _yield_left(_beat_uid) + 0.05, _wait_left() + 0.05))
+        except TimeoutError:
+            pass

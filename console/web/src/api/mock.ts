@@ -15,6 +15,7 @@ import type {
   GroupsAnswer, NoticeSeen, NoticesSeenAll, Operator, Post, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
   AnswerChoice, AnswerSent, PromptsAnswer, ServicesAnswer,
 } from "./types"
+import { mockOwn, ownState } from "./mockOwn"
 import { mockGoals } from "./mockGoals"
 
 const now = () => Date.now()
@@ -72,7 +73,7 @@ const cards = (): CardWire[] => [
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "docs", "subagents"], project: "dion/shop-api",
     branch: "docs/arc42-runtime-accuracy", pr: null, ctx: 54, limits: null, version: "0.97.0",
-    openAsks: 1, asksForOperator: 1, helloAt: now() - 510 * minute, lastPostAt: now() - 11 * minute, background: null,
+    openAsks: 1, asksForOperator: 0, helloAt: now() - 510 * minute, lastPostAt: now() - 11 * minute, background: null,
     tasks: [],
   },
   {
@@ -103,7 +104,7 @@ const cards = (): CardWire[] => [
     role: "coordinator", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "docs"], project: "dion/payments-dev",
     branch: null, pr: null, ctx: 95, limits: null, version: "0.97.0",
-    openAsks: 2, asksForOperator: 1, helloAt: now() - 990 * minute, lastPostAt: now() - 95 * minute, background: null,
+    openAsks: 2, asksForOperator: 0, helloAt: now() - 990 * minute, lastPostAt: now() - 95 * minute, background: null,
     tasks: [],
   },
 ]
@@ -161,7 +162,7 @@ const asks = (): AskWire[] => [
     decision: "Turn plan B piece 6 on for web-app", answers: ["go", "no-go"], chosen: null,
     // the console may answer it (RT-6.43 step 14): the server's hash of its card
     cardSha256: "88bb724091fefe5bc2877838b48c87cfd6594a0d371b6ca855bc9461f1806690",
-    cut: false, consoleAnswer: true,
+    cut: false, consoleAnswer: true, consoleRemark: true,
   },
   {
     // a long ask the record cut, whole from its full card (#667 part 2): answerable
@@ -175,13 +176,21 @@ const asks = (): AskWire[] => [
     decision: "Roll out the login service in six steps. " + "Step detail. ".repeat(120),
     answers: ["go", "no-go"], chosen: null,
     cardSha256: "5a1f0c3e9b7d24680ace13579bdf02468ace13579bdf02468ace13579bdf0246",
-    cut: true, full: true, consoleAnswer: true,
+    cut: true, full: true, consoleAnswer: true, consoleRemark: true,
   },
 ]
 
 /** The short name a list shows (`display_name` on the wire); the mock
  * derives it where the server sends it. */
 const short = (name: string): string => name.replace(/^agent-mac-ai-agent-|^agent-mac-/, "")
+
+/** The posts a card states: made up from its name, always the same. */
+function postsOf(card: CardWire): Pick<AgentCard, "posts24h" | "postCurve"> {
+  if (card.state === "offline" || !(card.for === "dion" || card.trusts.includes("dion"))) return { posts24h: null, postCurve: null }
+  const seed = [...card.name].reduce((sum, ch) => (sum * 31 + ch.charCodeAt(0)) % 9973, 7)
+  const postCurve = Array.from({ length: 12 }, (_, i) => Math.floor(seed / (i + 3)) % 5)
+  return { posts24h: postCurve.reduce((sum, n) => sum + n, seed % 20), postCurve }
+}
 
 /** The task rows a card carries (detail only), plus the short display
  * name and the HELLO post id the server sends on the wire
@@ -193,6 +202,10 @@ const withTasks = (all: CardWire[]): AgentCard[] =>
     // the mock's names are the bots' usernames, each stated once
     statedName: card.name,
     nameShared: false,
+    // the mock's operator is dion
+    ownOrTrusted: card.for === "dion" || card.trusts.includes("dion"),
+    postMark: card.lastPostAt === null ? null : Math.floor(card.lastPostAt / 1000),
+    ...postsOf(card),
     helloPostId: `hello-${card.name}`,
     tasks: tasksOf(card.name),
   }))
@@ -533,7 +546,7 @@ export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow
                            by: GroupBy, scope: Scope): GroupsAnswer {
   const own = (c: AgentCard) => c.for === "dion"
   const seeable = (c: AgentCard) => own(c) || c.trusts.includes("dion")
-  const open = asksNow.filter((a) => a.end !== "answered")
+  const open = asksNow.filter((a) => a.end === "open")
   const shown = all.filter(scope === "mine" ? own : scope === "trusting" ? seeable : () => true)
   const keyed = new Map<string, { label: string; members: AgentCard[] }>()
   for (const c of shown) {
@@ -567,7 +580,7 @@ export function mockGroups(all: AgentCard[], asksNow: Ask[], rows: AgentStatsRow
 // mock moves one agent every few seconds, so the list visibly lives. The states
 // are the console server's (ADR-015 point 5): an agent with an ask no human
 // answered yet is `waiting` (164534, 6d2afc, b7ccf7), one gone `offline`
-// (716d72, 3b92c9 whose ask is marked agent gone), and 831e38 runs 0.97.0,
+// (716d72, 3b92c9 whose ask is marked away), and 831e38 runs 0.97.0,
 // before presence stated a state word, so it is `online`.
 const cycle: Record<string, AgentState[]> = {
   "agent-mac-ai-agent-bb8f09": ["working", "idle", "working"],
@@ -617,15 +630,19 @@ const liveAsk = (end: Ask["end"]): AskWire => ({
 const mockDm = (id: string, tool: string, ...texts: string[]): string =>
   `🔐 **Permission for \`${tool}\`?** · id \`${id}\`\n` + texts.map((t) => `\`\`\`\n${t}\n\`\`\``).join("\n")
 
+/** The same for a `Bash` command, which stands by itself (#1804). */
+const mockCommandDm = (id: string, command: string, words: string): string =>
+  `🔐 **Permission for \`Bash\`?** · id \`${id}\`\n\nCommand:\n\n\`${command}\`\n\nAgent intent:\n\`\`\`\n${words}\n\`\`\``
+
 /** Four prompts of the operator's own agent (RT-6.43 step 15): a command and an issue comment that take
  * the passkey (the comment with characters that are not what they look like), a file write that stays at
  * the terminal, and one closed a while ago, of which only the direct message's text is left. */
 function mockPrompts(at: number): PermissionPrompt[] {
-  const base = { agent: LIVE_ASKER, name: "nats-dion-web-app-7c2d", home: "web-app", closed: 0, last: null, outcome: null,
+  const base = { agent: LIVE_ASKER, name: "nats-dion-web-app-7c2d", home: "web-app", closed: 0, last: null, outcome: null, doubt: false,
                  where: "answer in the DM or the terminal; it may already be answered there" }
   const whole = { ...base, state: "open", cut: false, allow: "signed", answerable: true } as const
   return [
-    { ...whole, id: "abcde", asked: at - 60, tool: "Bash", salt: "AAECAwQFBgcICQoLDA0ODw", text: mockDm("abcde", "Bash", "Push the rebased chart branch", '{"command": "git push --force-with-lease origin feat/helm-chart"}'),
+    { ...whole, id: "abcde", doubt: true, asked: at - 60, tool: "Bash", salt: "AAECAwQFBgcICQoLDA0ODw", text: mockCommandDm("abcde", "git push --force-with-lease origin feat/helm-chart", "Push the rebased chart branch"),
       call: JSON.stringify({ command: "git push --force-with-lease origin feat/helm-chart", timeout: 120000 }),
       description: "Push the rebased chart branch" },
     { ...whole, id: "abcdf", asked: at - 4 * 60, tool: "mcp__jira__add_comment", salt: "EBESExQVFhcYGRobHB0eHw",
@@ -637,7 +654,7 @@ function mockPrompts(at: number): PermissionPrompt[] {
       answerable: false, text: mockDm("abcdg", "Write", "", '{"file_path": "docs/operator-guide.md"}'), description: "",
       call: '{"file_path":"/home/ann/web-app/docs/operator-guide.md","content":"‹5120 chars›"}' },
     { ...base, id: "abcdh", asked: at - 20 * 60, state: "closed", closed: at - 19 * 60, tool: null, allow: null,
-      text: mockDm("abcdh", "Bash", "Make a folder for the test pages", '{"command": "mkdir -p out/pages", "description": "Make a folder for the test pages"}'),
+      text: mockCommandDm("abcdh", "mkdir -p out/pages", "Make a folder for the test pages"),
       cut: false, salt: null, call: null, description: null, answerable: false, outcome: "allowed" },
   ]
 }
@@ -648,6 +665,8 @@ export function mockApi(): ConsoleApi {
   let cardsNow: AgentCard[] = withTasks(cards())
   let askEnd: Ask["end"] | null = null
   let keys: KeysView = { rp_id: "", origin: "", keys: [], removed: [] }
+  const own = mockOwn(ownState(typeof location === "undefined" ? "" : location.search ?? ""), { anchor: "dion", home: "main", person: "ann" })
+  const first = own.keys().then((k) => { keys = k ?? keys })
   const seenNotices = new Set<string>()
   const endedHere = new Map<string, "allowed" | "denied">()
   const answeredHere = new Map<string, string | null>()   // ask id → the answer chosen here
@@ -757,6 +776,7 @@ export function mockApi(): ConsoleApi {
       answeredHere.set(ask.id, list[at] ?? null)
       return "confirmed"
     },
+    async sendRemark(): Promise<void> {},
     async groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer> {
       const open = await this.asks()
       return mockGroups(cardsNow, open, agentStats(), by, scope)
@@ -781,7 +801,8 @@ export function mockApi(): ConsoleApi {
       return { rootId, posts: threads[rootId] ?? [], next: null }
     },
     myAgents(): Promise<MyAgent[] | null> {
-      return Promise.resolve([{ name: "agent-dion-web", alias: "dion-web-ab12", home: "main", last_login: Math.floor(Date.now() / 1000) - 120 }])
+      return Promise.resolve([{ name: "agent-dion-web", alias: "dion-web-ab12", home: "main", last_login: Math.floor(Date.now() / 1000) - 120,
+        ...(own.stated === null ? {} : { approvals: { level: "host" as const, iat: own.stated }, foreign_requests: { iat: own.stated } }) }])
     },
     joinPending(): Promise<JoinPending | null> {
       return Promise.resolve({ entries: [], sign_in: null })
@@ -791,8 +812,6 @@ export function mockApi(): ConsoleApi {
         owned: [{ name: "main", owner: "u-dion-0001", public: false, members: ["u-ann-0002"], purpose: "the shop's checkout",
                   bindings: { mattermost: "main" },
                   agents: {
-                    ask_mode: "coordinator",
-                    ask_mode_by: { by: "dion", at: "2026-12-08T09:00:00Z" },
                     mandate: { home: "web-app", until: "2026-12-20", note: "ship the console", by: "dion",
                                at: "2026-12-08T09:05:00Z" },
                     debug: { categories: ["wake", "asks"], until: "2026-12-08T10:00:00Z", by: "dion",
@@ -812,8 +831,11 @@ export function mockApi(): ConsoleApi {
     trustSend(_body: TrustSend): Promise<void> {
       return Promise.resolve()
     },
-    keysList(): Promise<KeysView> {
-      return Promise.resolve(keys)
+    trustOwn: () => own.own(),
+    trustOwnRetry: () => own.retry(),
+    async keysList(): Promise<KeysView> {
+      await first
+      return keys
     },
     keysPut(envelope: string): Promise<KeysView> {
       // the stand-in takes any envelope as one more key, named by its length

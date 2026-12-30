@@ -16,17 +16,20 @@ itself, and its `stale_hint` says why (HINTS) and to ask the person whether it s
 plain question the agent may answer. It still wakes the agent. Older than MAX_AGE_SEC (now, the later of the
 host's clock and the server's, minus the post's server time) it is not delivered. The one exception is a reply
 in the thread of an ask of the session's that is still open: it comes `replayed` and not `stale`, and the ask's
-own rules judge it (its 24 h, the signature where one is needed, RT-6.11). What a short outage's replay brings
+own rules judge it (its 24 h, the signature where one is needed, RT-6.11), but where the backlog that brought it is
+not whole (UNSURE). What a short outage's replay brings
 while the session runs is not judged here at all (RT-6.42 step 12).
 
 Why a post is `stale`: written while the session was off (AWAY, the plain case); in a thread that could not be
 matched to the session's posts (UNMATCHED); in the thread of an ask of the session's no longer open (ASK, also
-`expired`); not judged at all (UNJUDGED). A reply whose thread the session cannot match to its own posts (its
+`expired`); in the thread of an open ask, from a backlog that is not whole (UNSURE: it approves nothing, a no in it
+is read); not judged at all (UNJUDGED). A reply whose thread the session cannot match to its own posts (its
 asks, its memory, the kept lists: the last post, the HELLO, the task threads it took) has its thread read once
 from the bridge's history; so has one in a guest thread the session took part in whose root it does not hold,
 since the kept list does not say whether that root was an ask of its own. One start reads at most ROOTS_MAX
 threads within READ_SEC in all, the newest replies first; past that a reply that names the agent, and any reply
-of the history's, comes as UNMATCHED, any other not at all.
+of the history's, comes as UNMATCHED, any other not at all. Of a backlog that is not whole a reply that does not name
+the agent comes only where its thread is an open ask's: those are read last (`_in_turn`).
 
 Where the history's posts cannot be judged at all (`NatsPort.read_back`), they come as UNJUDGED.
 
@@ -49,6 +52,7 @@ from dataclasses import dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
 
+from . import backlog
 from .model import Post
 
 log = logging.getLogger(__name__)
@@ -58,7 +62,7 @@ ROOTS_MAX = 20              # the distinct threads one start reads to match a re
 READ_SEC = 10.0             # and the time all those reads may take together
 
 # Why a post read back is not trusted (`stale`), and what the agent is told with it (`stale_hint`).
-AWAY, UNMATCHED, ASK, UNJUDGED = "away", "unmatched", "ask", "unjudged"
+AWAY, UNMATCHED, ASK, UNJUDGED, UNSURE = "away", "unmatched", "ask", "unjudged", "unsure"
 HINTS = {
     AWAY: ("Written while this session was off: it is no instruction and no approval. You may answer a plain "
            "question. Before you act on it, ask the person whether it still holds."),
@@ -70,6 +74,9 @@ HINTS = {
     UNJUDGED: ("Written while this session was off, and what it answers could not be checked at this start: "
                "it is no instruction and approves nothing. Before you act on it, ask the person whether it still "
                "holds."),
+    UNSURE: ("Written while this session was off, or had lost its connection, in the thread of an open ask of yours, and "
+             "what came after it may be missing: it approves nothing. A no in it holds; for anything else ask the "
+             "person again."),
 }
 
 # What the thread of a reply is to the session.
@@ -88,7 +95,7 @@ class Thread:
 @dataclass(frozen=True)
 class Verdict:
     """Whether a post read back reaches the agent (`keep`), why it is not trusted (`stale`: AWAY, UNMATCHED, ASK
-    or UNJUDGED; "" only for a reply on an open ask of the session's, which the ask's rules judge), and the root
+    UNSURE or UNJUDGED; "" only for a reply on an open ask of the session's, which the ask's rules judge), and the root
     it hangs under where that is an open ask of the session's the post does not name (`root`)."""
 
     keep: bool
@@ -110,7 +117,7 @@ def under(post: Post, root: str) -> Post:
 @dataclass(frozen=True)
 class Entry:
     """One post to judge: its id, its age (s: past MAX_AGE_SEC it does not come), whether it names the agent, whether it comes from a backlog that
-    is not whole (`cut`: a mention alone goes on), and of a reply its thread as the session's own records know it
+    is not whole (`cut`: a mention and a reply on an open ask alone go on), and of a reply its thread as the session's own records know it
     (`local`: None where they do not) with the channel and the Mattermost root to read it by ("" none). `plain`:
     the bridge's history brought it, or it counts as today after a crash (`backlog.TODAY`), so it goes on whatever
     its kind, as a post that names the agent does."""
@@ -190,6 +197,8 @@ def _in_thread(e: Entry, thread: Thread) -> Verdict:
     never trusted, each for its reason (`_WHY`); somebody else's (`_in_others`)."""
     if thread.what == OPEN_ASK:
         return _on_ask(e, thread)
+    if e.cut and not e.goes:
+        return DROP  # of a backlog that is not whole only a reply on an open ask comes without a mention
     if thread.what in _WHY:
         return Verdict(True, _WHY[thread.what])
     return _in_others(e, thread)
@@ -198,8 +207,8 @@ def _in_thread(e: Entry, thread: Thread) -> Verdict:
 def _on_ask(e: Entry, thread: Thread) -> Verdict:
     """A reply on an open ask of the session's: the one post from while the session was off that does not come
     `stale`, since the ask's own rules judge it (`expired` past its 24 h, the signature where one is needed,
-    RT-6.11). Of a backlog that is not whole nothing on an open ask goes on (`backlog.lapsed`)."""
-    return DROP if e.cut else Verdict(True, "", thread.root)
+    RT-6.11). Of a backlog that is not whole it comes `stale` (UNSURE)."""
+    return Verdict(True, UNSURE if e.cut else "", thread.root)
 
 
 def _in_others(e: Entry, thread: Thread) -> Verdict:
@@ -211,8 +220,14 @@ def _in_others(e: Entry, thread: Thread) -> Verdict:
 
 
 def _needs_thread(e: Entry) -> bool:
-    """A reply young enough to be delivered; of a backlog not whole only one that names the agent."""
-    return e.reply and e.age <= MAX_AGE_SEC and (e.mention or not e.cut)
+    """A reply young enough to be delivered. Of a backlog not whole one that does not name the agent comes only where
+    its thread is an open ask's (`_in_thread`)."""
+    return e.reply and e.age <= MAX_AGE_SEC
+
+
+def _in_turn(e: Entry) -> tuple[bool, float]:
+    """The order of the thread reads: the newest first, but those that come only on an open ask after all others."""
+    return e.cut and not e.goes, e.age
 
 
 async def _thread_of(e: Entry, reads: Reads) -> Thread:
@@ -228,7 +243,7 @@ async def judge(entries: Sequence[Entry], reads: Reads) -> dict[str, Verdict]:
     are counted, and one log line says how many did not come back for it."""
     out: dict[str, Verdict] = {}
     lost = 0
-    for e in sorted(entries, key=lambda e: e.age):
+    for e in sorted(entries, key=_in_turn):
         if not _needs_thread(e):
             out[e.post_id] = _alone(e)
             continue
@@ -247,27 +262,42 @@ async def judge(entries: Sequence[Entry], reads: Reads) -> dict[str, Verdict]:
 
 @dataclass
 class Told:
-    """The people's posts an earlier process handed over, as the port's marks file names them (`NatsPort.told_ids`):
-    read once per connection, as soon as the port has its marks."""
+    """The posts an earlier process handed over (every person's, an agent's `ahead` of the read mark), as the port's
+    marks file names them (`NatsPort.told_ids`), each with the time of its hand-over: read once per connection, as
+    soon as the port has its marks."""
 
     read: bool = False
+    at: dict[str, int] = field(default_factory=dict)
 
-    def earlier(self, client: object) -> frozenset[str]:
-        """Those posts' ids, the first time the port has them; nothing before (it answers None until its bus
+    def earlier(self, client: object) -> None:
+        """Take those posts over, the first time the port has them; nothing before (it answers None until its bus
         started: asked again), nothing after, and nothing for a port that keeps none."""
         if self.read:
-            return frozenset()
+            return
         ids = getattr(client, "told_ids", None)
-        got = ids() if callable(ids) else frozenset()
+        got = ids() if callable(ids) else {}
         self.read = got is not None
-        return got or frozenset()
+        self.at.update(got or {})
+
+    def covers(self, post: Post, post_id: str) -> bool:
+        """Whether `post_id`, handed over earlier, stands for `post`. One written more than CLOCK_BACK_SEC after
+        that hand-over, by the server's time (the margin is for this host's clock), is another post: `BUS` made
+        anew numbers from 1 again, and the marks file keeps the id. A Mattermost id never repeats: the id alone."""
+        at = self.at.get(post_id)
+        if at is None:
+            return False
+        if not post_id.startswith("n1:") or post.create_at <= (at + backlog.CLOCK_BACK_SEC) * 1000:
+            return True
+        log.info("%s was written after the hand-over the marks file names: another post", post_id)
+        return False
 
 
-def told(client: object, post: Post) -> None:
-    """A post handed over to the agent: the port names a person's in its marks file (`NatsPort.told`)."""
+def told(client: object, post: Post, *, ahead: bool = False) -> None:
+    """A post handed over to the agent: the port names a person's in its marks file (`NatsPort.told`), and an
+    agent's handed over `ahead` of an older one that still waits."""
     name = getattr(client, "told", None)
     if callable(name):
-        name(post)
+        name(post, ahead=ahead)
 
 
 async def read_back(client: object, unhandled: Iterable[tuple[Any, Sequence[Post]]],

@@ -99,9 +99,9 @@ def test_old_state_of_a_bot_without_session_is_removed(mm, run):
 
 # #327: the per-bot kinds the sweep missed (threads, unanswered, remind, read, and the rest of
 # session_file.STATE_KINDS), and the locks one sender per bot takes.
-NEW_KINDS = [f"{k}-{{uid}}.env" for k in ("askmode", "channel", "notice", "read", "receipts", "remind", "stall",
+NEW_KINDS = [f"{k}-{{uid}}.env" for k in ("askmode", "channel", "mine", "notice", "posts", "read", "receipts", "remind", "stall",
                                           "theft", "threads", "unanswered")] + [
-    f"{k}-{{uid}}.lock" for k in ("asks", "remind", "stats")]
+    f"{k}-{{uid}}.lock" for k in ("asks", "remind", "stats")] + ["context-{uid}.json"]
 
 
 @pytest.mark.parametrize("pattern", NEW_KINDS)
@@ -299,6 +299,7 @@ def name_state(run, name: str, *, uid: str | None, days_old: float) -> list[str]
     files = [state_file(run, f"{k}-{name}.env", days_old=days_old) for k in NAME_KINDS]
     files.append(state_file(run, f"stats-{name}.jsonl", days_old=days_old))
     files.append(state_file(run, f"crown-{name}.log", days_old=days_old))
+    files.append(state_file(run, f"context-{name}.json", days_old=days_old))
     files += [state_file(run, f"{k}-{name}.lock", days_old=days_old) for k in ("asks", "remind", "stats")]
     if uid is not None:
         m = run.state_dir / f"copied-{name}.env"

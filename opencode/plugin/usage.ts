@@ -35,7 +35,8 @@ export const BUS_SERVERS = ["ai-agent-bus", "mattermost-agent-bus", "choirbus"]
 // Own posts by bus word: these are overhead, any other word and a plain reply coordination
 // (overhead.OVERHEAD_WORDS); the words are a2a.WORDS.
 export const OVERHEAD_WORDS = new Set(["HELLO", "IDLE", "BYE"])
-const WORDS = new Set(["TASK", "DELEGATE", "ACK", "PROGRESS", "BLOCKED", "WAITING", "RESULT", "DONE", "NO",
+const WORDS = new Set(["TASK", "DELEGATE", "ACK", "PROGRESS", "BLOCKED", "WAITING", "RESULT", "ANSWER", "DONE",
+  "NO",
   "CANCEL", "HELLO", "IDLE", "BYE", "HANDOVER", "ASSIGNMENTS"])
 const COORDINATING = new Set(["ask_human", "resolve_ask", "coordinator", "get_file", "attach", "get_thread",
   "list_recent"])

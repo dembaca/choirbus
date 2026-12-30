@@ -9,23 +9,14 @@ export const FOREIGN_NAMES: Record<ForeignLevel, string> = { nobody: "Nobody", a
  * force until signed. */
 export const PRESELECTED: ForeignLevel = "approved"
 
-const statedNumbers = (mine: readonly MyAgent[] | null | undefined): number[] =>
+/** The numbers of the records the agents state. */
+export const foreignNumbers = (mine: readonly MyAgent[] | null | undefined): number[] =>
   (mine ?? []).map((a) => a.foreign_requests?.iat ?? 0)
 
-/** The highest number any agent states, 0 for none. */
-export const highestStated = (mine: readonly MyAgent[] | null | undefined): number => Math.max(0, ...statedNumbers(mine))
-
-/** The highest of them that the next number goes above: as for signed approvals, one further ahead of this
- * browser's clock than `NUMBER_AHEAD_SEC` drives no number. */
-export const statedForeign = (mine: readonly MyAgent[] | null | undefined, now: number): number =>
-  Math.max(0, ...statedNumbers(mine).filter((iat) => iat <= now + NUMBER_AHEAD_SEC))
-
-/** Whether an agent states a record newer than the one this browser signed, or any where this browser signed
- * none. By the record's number (`iat`), never by a clock. `over`: the highest number the person chose to start
- * over from. */
-export function foreignElsewhere(saved: SavedForeign | null, mine: readonly MyAgent[] | null | undefined, over = 0): boolean {
-  return highestStated(mine) > Math.max(saved?.iat ?? 0, over)
-}
+/** The highest of them, or of what was read back (`came`), that the next number goes above: as for signed approvals,
+ * one further ahead of this browser's clock than `NUMBER_AHEAD_SEC` drives no number. */
+export const statedForeign = (mine: readonly MyAgent[] | null | undefined, now: number, ...came: number[]): number =>
+  Math.max(0, ...[...came, ...foreignNumbers(mine)].filter((iat) => iat <= now + NUMBER_AHEAD_SEC))
 
 /** A default, the homes with a level of their own, and the approved persons of each home. */
 export interface ForeignSetting { def: ForeignLevel; own: Record<string, ForeignLevel>; people: Record<string, string[]> }
@@ -72,13 +63,24 @@ export function changedForeignHomes(a: ForeignSetting, b: ForeignSetting): strin
   return [...names].filter((h) => a.own[h] !== b.own[h] || String(a.people[h] ?? []) !== String(b.people[h] ?? []))
 }
 
-/** What the page shows: the setting picked and whether it waits for a signature. */
-export function foreignBox(saved: SavedForeign | null, picks: ForeignPicks) {
+/** Whether the default of a record is over: past its end only a signed "Nobody" still counts (ADR-045 point 1). */
+export const foreignOver = (saved: SavedForeign | null, now: number): boolean =>
+  saved !== null && now >= saved.until && (saved.default !== "nobody" || saved.unsigned === true)
+
+/** The record once its end has passed, where it said anything that ended. */
+export function endedForeign(saved: SavedForeign | null, now: number): SavedForeign | null {
+  if (saved === null || now < saved.until) return null
+  return foreignOver(saved, now) || saved.homes.some((h) => h.level !== "nobody") ? saved : null
+}
+
+/** What the page shows: the setting picked and whether it waits for a signature. `over`: the record has ended, so
+ * picking what it said is a change too. */
+export function foreignBox(saved: SavedForeign | null, picks: ForeignPicks, over = false) {
   const base = settingOfRecord(saved)
   const draft = applied(base, picks)
   const touched = picks.def !== null || Object.keys(picks.homes).length > 0 || Object.keys(picks.removed).length > 0
   const changed = draft.def !== base.def || changedForeignHomes(base, draft).length > 0
-  return { base, draft, pending: touched && (changed || saved === null) }
+  return { base, draft, pending: touched && (changed || saved === null || over) }
 }
 
 /** The level in force in a home as far as this browser knows: of its own record, where the home took it. An

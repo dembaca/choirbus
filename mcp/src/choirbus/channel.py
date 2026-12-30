@@ -18,7 +18,8 @@ listener; channel-<uid>.env says it is confirmed.
 
 Pushing is a wake-up, and every wake-up is a model turn: the same rules as the
 background listener decide what wakes the agent at once. Everything else is
-held and pushed as one digest once the oldest is CB_LISTEN_DIGEST_SEC old.
+held and pushed as one digest once the oldest is CB_LISTEN_DIGEST_SEC old; the
+coordinator's status posts as one bundle within two minutes (statuspost.py).
 
 Two constraints of the preview shape the transport:
   - Claude Code does not register a channel on MCP revision 2026-07-28, which
@@ -32,11 +33,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import os
 import re
 import secrets
 import signal
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable, Collection, Coroutine, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -48,7 +51,7 @@ from mcp.shared.exceptions import MCPError
 from mcp.shared.jsonrpc_dispatcher import JSONRPCDispatcher
 from mcp_types import INVALID_REQUEST
 
-from . import a2a, files, joined, life, permission, session_file, slim, stats, tasks
+from . import a2a, files, joined, life, permission, session_file, slim, stats, statuspost, tasks
 from . import config
 from .model import Post
 
@@ -253,14 +256,21 @@ def inert(text: str) -> str:
 # (RT-6.6 step 5): a post that names no agent, its to answer or route.
 ADDRESSED = "addressed"
 CROWN = "crown"
+# It would wake the crown's holder, but waits for the bundle (statuspost.later, RT-6.6 step 5).
+BUNDLE = statuspost.BUNDLE
+
+
+def at_once(why: str) -> bool:
+    """Whether a wake_reason wakes the agent now."""
+    return why not in ("", BUNDLE)
 
 
 def wakes(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: bool,
           my_root: bool = False, routes: Collection[str] | None = None,
           agent_thread: bool = False) -> bool:
     """Whether the post wakes the agent at once (wake_reason)."""
-    return bool(wake_reason(item, coordinator=coordinator, in_my_thread=in_my_thread,
-                            my_root=my_root, routes=routes, agent_thread=agent_thread))
+    return at_once(wake_reason(item, coordinator=coordinator, in_my_thread=in_my_thread,
+                               my_root=my_root, routes=routes, agent_thread=agent_thread))
 
 
 def names_others(post: Post) -> bool:
@@ -278,6 +288,34 @@ def wakes_starter(post: Post) -> bool:
     return (post.kind or a2a.word(post.message) or "").upper() in ("BLOCKED", "NO", "CANCEL")
 
 
+# An item's or a listed post's mark: an agent's `ANSWER` that also wakes the coordinator (answers_person).
+ANSWERS_PERSON = "answers_person"
+
+
+def answers_person(post: Post) -> bool:
+    """RT-6.14 step 8 (#1787): an `ANSWER` without the fyi intent: it wakes the coordinator, which checks that
+    the person's question is settled, and its thread's starter, not the others in the thread. The caller
+    knows whether the author is an agent."""
+    return (post.kind or "").upper() == a2a.ANSWER and post.intent != a2a.FYI
+
+
+# An item's mark: the agents such an `ANSWER` @-mentions are its author alone (names_agent).
+NAMES_ITSELF = "names_itself"
+
+
+def names_agent(post: Post) -> bool:
+    """RT-6.6 step 5: the text @-mentions an agent, so it is not the coordinator's to route. An `ANSWER` for
+    the coordinator (answers_person) that names its own author alone does not (RT-6.14 step 8)."""
+    if answers_person(post):
+        return tasks.names_beside(post.message, post.user_id)
+    return bool(tasks.mentions(post.message))
+
+
+def item_names_agent(item: Mapping[str, Any]) -> bool:
+    """names_agent for a delivered item, by its mark."""
+    return not item.get(NAMES_ITSELF) and bool(tasks.mentions(str((item.get("post") or {}).get("message", ""))))
+
+
 def for_the_named(item: Mapping[str, Any], my_root: bool) -> bool:
     """RT-6.14 step 8: the item is an agent's post for the agents it names (names_others), which
     leaves this thread asleep; a BLOCKED, NO or CANCEL one not where this agent started it
@@ -293,7 +331,7 @@ _OWN_KINDS = ("mention", "dm", "reaction", "stall")
 
 def _addressed(item: Mapping[str, Any]) -> bool:
     """RT-6.2 step 4: for this agent or for all, outside a guest channel."""
-    return any((item.get("kind") in (*_OWN_KINDS, a2a.HOME_ACCESS, a2a.SESSION_BACK), item.get("to") == a2a.ALL,
+    return any((item.get("kind") in (*_OWN_KINDS, a2a.HOME_ACCESS, a2a.ASK_LAPSED, a2a.SESSION_BACK), item.get("to") == a2a.ALL,
                 item.get("departed"), item.get("not_here"),
                 broadcast(str((item.get("post") or {}).get("message", "")))))
 
@@ -304,7 +342,20 @@ def _guest_reason(item: Mapping[str, Any], in_my_thread: bool, my_root: bool) ->
         return ADDRESSED
     if not in_my_thread:
         return ""
-    return ADDRESSED if my_root or item.get("intent") != a2a.FYI else ""
+    fyi = item.get("intent") == a2a.FYI or item.get(ANSWERS_PERSON)
+    return "" if fyi and not my_root else ADDRESSED
+
+
+def _in_thread_or_plain(item: Mapping[str, Any], coordinator: bool, in_my_thread: bool, my_root: bool) -> str:
+    """wake_reason for a post that wakes by its thread or as a plain one: an fyi post only the thread's
+    starter, an ANSWER without that intent the starter and the coordinator (RT-6.14 step 8)."""
+    if my_root:
+        return ADDRESSED if in_my_thread else CROWN if coordinator else ""
+    if item.get("intent") == a2a.FYI:
+        return ""
+    if in_my_thread and not item.get(ANSWERS_PERSON):
+        return ADDRESSED
+    return CROWN if coordinator else ""
 
 
 def _held(item: Mapping[str, Any]) -> bool:
@@ -314,10 +365,64 @@ def _held(item: Mapping[str, Any]) -> bool:
     return bool(item.get("gated")) or (bool(item.get("human_ask")) and item.get("kind") not in ("mention", "dm"))
 
 
+def without_thread(item: Mapping[str, Any]) -> str | None:
+    """wake_reason where the item alone decides, before its thread is read; None: the thread counts."""
+    if item.get("gated"):
+        return ""  # data for the digest (RT-6.16)
+    status = str(item.get(statuspost.MARK) or "")
+    if status == statuspost.TAKES:
+        return ADDRESSED
+    return "" if statuspost.later(status, holder=False) else None
+
+
+# How often one person's remarks wake a session per home (ADR-031 point 7); further ones are data.
+REMARK_WAKES, REMARK_WINDOW_SEC = 20, 3600.0
+
+
+class RemarkWakes:
+    """The hourly bound of a session's wakes by console remarks (RT-6.11 step 14)."""
+
+    def __init__(self) -> None:
+        self._woke: dict[tuple[str, str], deque[float]] = {}
+
+    def take(self, key: tuple[str, str]) -> bool:
+        """Whether a remark of this (person, home) may wake: at most REMARK_WAKES within REMARK_WINDOW_SEC."""
+        now = time.monotonic()
+        woke = self._woke.setdefault(key, deque())
+        while woke and now - woke[0] >= REMARK_WINDOW_SEC:
+            woke.popleft()
+        if len(woke) >= REMARK_WAKES:
+            return False
+        woke.append(now)
+        return True
+
+
+def _own_rules(item: Mapping[str, Any], in_my_thread: bool, my_root: bool) -> str | None:
+    """wake_reason's verdict for an item with rules of its own, None for every other: one held
+    back, a console remark, a post in a guest channel."""
+    if _held(item):
+        return ""
+    if item.get("kind") == "remark":  # RT-6.11 step 14: a trusted person's, within the hourly bound
+        return ADDRESSED if item.get("remark_by_trusted") and not item.get("remark_held") else ""
+    return _guest_reason(item, in_my_thread, my_root) if item.get("guest") else None
+
+
+def quiet_in_doubt(item: Mapping[str, Any]) -> bool:
+    """RT-6.2 step 4, RT-6.14 step 8 (#1858): where its thread cannot be read, this post does not wake for that
+    alone: an agent's fyi post, or one for the agents it names, but no BLOCKED, NO or CANCEL one. It is judged
+    as in another's thread. Only in the own home: a guest channel and the lobby have no digest to carry it."""
+    if item.get("guest") or item.get("lobby"):
+        return False
+    return item.get("intent") == a2a.FYI or bool(item.get("names_others") and not item.get("starter_too"))
+
+
 def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: bool,
                 my_root: bool = False, routes: Collection[str] | None = None,
-                agent_thread: bool = False) -> str:
-    """Why the post wakes the agent: ADDRESSED, CROWN, or "" (it does not).
+                agent_thread: bool = False, holder: bool = False) -> str:
+    """Why the post wakes the agent: ADDRESSED, CROWN, "" (it does not), or BUNDLE: a pure
+    status post that would wake the crown's `holder`, which gets it in the bundle (#1843).
+    An agent's `ACK` wakes nobody but the author of the HANDOVER it answers. Every path
+    decides here or by the same statuspost.later.
     The listener's rules (RT-6.2): what is for this agent is pushed at once,
     a stall the server noticed, too (RT-6.19).
     The coordinator wakes for a post that names no agent (RT-6.6 step 5),
@@ -339,6 +444,9 @@ def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: boo
     digest. An agent's post that names agents (item names_others,
     RT-6.14 step 8) wakes only those: the rest of its thread, its starter
     included, gets it in the digest; a BLOCKED or NO one still wakes the starter.
+    An agent's ANSWER without the fyi intent (item answers_person, #1787) wakes the
+    thread's starter and the coordinator, not the others in the thread; its author's own
+    name in it names no agent (item names_itself).
     In a guest channel (item guest, RT-6.22) only a mention, a DM, a
     reaction or a reply in its own thread wakes it: no broadcast, no
     coordinator, and what does not wake goes into no digest either. In the
@@ -351,26 +459,35 @@ def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: boo
     human and its link post (item human_ask, #666) wake nobody, the coordinator and
     the task thread's starter included, unless they name this agent: the
     asking agent owns them, and they reach the others in the digest."""
-    if _held(item):
-        return ""
-    if item.get("guest"):
-        return _guest_reason(item, in_my_thread, my_root)
+    got = without_thread(item)
+    if got is not None:
+        return got
+    why = _by_thread(item, coordinator and _routes_here(item, routes), in_my_thread, my_root, agent_thread)
+    later = statuspost.later(str(item.get(statuspost.MARK) or ""), holder=holder, dm=item.get("kind") == "dm")
+    return later if why and later else why
+
+
+def _routes_here(item: Mapping[str, Any], routes: Collection[str] | None) -> bool:
+    """RT-6.6 step 5: whether the item is a coordinator's to route here: not in the lobby (RT-6.22 step 3),
+    not in a channel with its own crown (`routes`), and naming no agent, whose it would be."""
+    where = str(item.get(CHANNEL_ID) or "")
+    if item.get("lobby") or (routes is not None and where and where not in routes):
+        return False
+    return not item_names_agent(item)
+
+
+def _by_thread(item: Mapping[str, Any], coordinator: bool, in_my_thread: bool, my_root: bool,
+               agent_thread: bool) -> str:
+    """wake_reason beside the pure status posts; `coordinator`: the item is this agent's to route."""
+    if (own := _own_rules(item, in_my_thread, my_root)) is not None:
+        return own
     if _addressed(item):
         return ADDRESSED
     if for_the_named(item, my_root):
         return ""
-    where = str(item.get(CHANNEL_ID) or "")
-    if item.get("lobby"):
-        coordinator = False  # RT-6.22 step 3: not the home, no routing here
-    if coordinator and routes is not None and where and where not in routes:
-        coordinator = False  # a guest here: this channel has its own crown
-    if coordinator and tasks.mentions(str((item.get("post") or {}).get("message", ""))):
-        coordinator = False  # RT-6.6 step 5: for the agent it names, not to route
     if coordinator and agent_thread and not my_root:
         return ""  # RT-6.6 step 5: a human's reply in another agent's thread is that agent's
-    if not (coordinator or in_my_thread) or (not my_root and item.get("intent") == a2a.FYI):
-        return ""
-    return ADDRESSED if in_my_thread else CROWN
+    return _in_thread_or_plain(item, coordinator, in_my_thread, my_root)
 
 
 # A digest lists at most this many posts, the rest as one line (RT-6.12 step 3).
@@ -404,6 +521,7 @@ def digest(items: Sequence[Mapping[str, Any]], since: float) -> dict[str, Any]:
         text = inert(" ".join(tasks.compact(str(post.get("message", ""))).split()))
         where = f"post {post.get('id', '')}" + (f", thread {post['root_id']}" if post.get("root_id") else "")
         mark = "(not trusted) " if item.get("gated") else ""
+        mark = "(remark) " if item.get("kind") == "remark" else mark  # RT-6.11 step 14
         line = (f"- {item.get('kind')}: {text[:300]}" if not post.get("id") else  # the server's own (RT-6.25)
                 f"- {mark}[{post.get('at', '')}] {post.get('author', '')} ({where}): {text[:300]}")
         if attached := files.attribute(post.get("files")):
@@ -417,13 +535,62 @@ def digest(items: Sequence[Mapping[str, Any]], since: float) -> dict[str, Any]:
     return {"content": "\n".join([head, *lines]), "meta": {"kind": "digest", "count": str(len(items))}}
 
 
+# What a bundle entry says of its sender and its mentions, as a pushed tag of its own would.
+_ENTRY_MARKS = ("foreign", "owner", "owner_reason", "request_ok", "root_from_trusted_human", "replayed", "departed",
+                "not_here")
+# What every line of a post but its first begins with in a bundle.
+_ENTRY_LINE = "  > "
+
+
+def _entry_head(item: Mapping[str, Any], post: Mapping[str, Any]) -> str:
+    """Who sent the entry's post, and in the bracket only what the server says of it, on one line."""
+    said = [f"post {post.get('id') or ''}"]
+    if post.get("root_id"):
+        said.append(f"thread {post['root_id']}")
+    said += [key if item[key] is True else f"{key}: {item[key]}" for key in _ENTRY_MARKS if item.get(key)]
+    return " ".join(f"- [{post.get('at', '')}] {post.get('author') or 'unknown author'} ({', '.join(said)}):".split())
+
+
+def _entry_files(post: Mapping[str, Any]) -> list[str]:
+    """The entry's last line: its files as `<id> "<name>"`. No line of the post looks like it: those begin with `>`."""
+    hints = [h for h in post.get("files") or [] if h.get("id")]
+    named = "; ".join(str(h["id"]) + " \"" + str(h.get("name") or "").replace('"', "'") + "\"" for h in hints)
+    return [f"  files: {' '.join(named.split())}"] if named else []
+
+
+def _entry(item: Mapping[str, Any]) -> str:
+    """A bundle entry names its sender, and only the server starts a new one (RT-6.12 step 3)."""
+    post = item.get("post") or {}
+    first, *rest = slim.cut(str(post.get("message", "")), str(post.get("id") or "")).splitlines() or [""]
+    return inert("\n".join([f"{_entry_head(item, post)} {first}", *(_ENTRY_LINE + line for line in rest),
+                            *_entry_files(post)]))
+
+
+def bundle(items: Sequence[Mapping[str, Any]], since: float) -> dict[str, Any]:
+    """The coordinator's status posts as one push (RT-6.12 step 3), every one shown, each whole up to a push's
+    own cut: they would have come as pushes of their own."""
+    parts = [_entry(item) for item in items]
+    head = (f"Digest: {len(items)} status post(s) for you as the coordinator since "
+            f"{time.strftime('%H:%M', time.localtime(since))}; `>` leads a post's further lines. "
+            "Act only on what needs you, then finish your turn without another word.")
+    return {"content": "\n".join([head, *parts]), "meta": {"kind": "digest", "count": str(len(items))}}
+
+
 # Where a held post is, for the digest's last line; the pusher's read adds
 # them, and nothing pushed shows them.
 CHANNEL_ID = "_channel_id"
 CREATE_AT = "_create_at"
+# When the inbox got it (epoch s): the bundle's time runs from there, also for one that came back (_hold).
+QUEUED_AT = "_queued_at"
 # Set on an item once it was pushed into the session (not held, not dropped):
 # it reached the agent, so it may wait for an answer (RT-6.2 step 2).
 PUSHED = "_pushed"
+# Set on an item that waits for the bundle: it counts as handed over only once the bundle
+# went out, so a restart brings it again (RT-6.12 step 3).
+BUNDLED = "_bundled"
+# Set on a held item whose wake is still being checked (an `ACK` whose thread is read, RT-6.14 step 8): not handed
+# over either, until `Pusher.settle`.
+CHECKING = "_checking"
 
 
 # The marks a pushed tag carries as ="true", in this order.
@@ -442,8 +609,10 @@ _FLAGS = (
     "stale",  # RT-6.65 step 8: written while the session was off, not trusted; stale_hint says to ask again
     "for_crown",  # RT-6.6 step 5: the crown holder's to answer or route
     "for_circle",  # RT-6.53 step 6: the first agent of the author's circle answers
+    "open_call",  # RT-6.62 step 7: an `ad-hoc` home's open call woke this agent: take it with ACK, or leave it
     "task_only",  # RT-6.67 step 10: a person's direct message: a task at most, never an approval
     "cut",  # RT-6.67 step 10: the bridge shortened that direct message's body at its bound
+    "remark_by_trusted",  # RT-6.11 step 14: a console remark's writer is trusted; it approves nothing
 )
 
 
@@ -466,8 +635,12 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
                 "home", "channels", "granted",  # home_access (RT-6.10 step 8)
                 "unsigned_hint",  # RT-6.52 (#1153): where a signed answer comes from
                 "withdrawn_hint",  # RT-6.11 step 3: the ask waits again, nothing done on it is undone
+                "lapsed_hint",  # RT-6.11: ask_lapsed: no answer to the ask holds, ask again
                 "stale_hint",  # RT-6.65 step 8: why a post read back is not trusted, and to ask again
+                "asks_unread_hint",  # RT-6.11: the asks file could not judge the answer: it approves nothing
                 "expired_hint",  # RT-6.56 step 5a (#1656): a signed approval that ran out before it was read
+                "edited_hint",  # RT-6.42 step 1: an edited post's yes approves nothing: close the ask, ask anew
+                "answers_ask_of",  # RT-6.62 step 7: an open call answering a gone agent's ask: approves nothing
                 "signature_waived",  # RT-6.11 step 12: the answer needs no signature, by which level and setting; its words may say no
                 *joined.FIELDS):  # RT-6.6 step 15: a new agent's card (agent_joined)
         if item.get(key):
@@ -497,6 +670,11 @@ def skipped(item: Mapping[str, Any]) -> bool:
     return bool((item.get("post") or {}).get("type") or item.get("quiet"))
 
 
+def _unhandled(item: Mapping[str, Any]) -> bool:
+    """Held, but not handed over yet: a restart brings it again."""
+    return bool(item.get(BUNDLED) or item.get(CHECKING))
+
+
 class Pusher:
     """Keeps the session's connection and feeds it bus events."""
 
@@ -506,7 +684,10 @@ class Pusher:
         self.confirmed = asyncio.Event()
         self.digest_sec = digest_sec
         self.held: list[dict[str, Any]] = []
-        self.held_since = 0.0
+        self.held_since = 0.0  # when the oldest held for the digest came ...
+        self.bundle_since = 0.0  # ... and the oldest held for the bundle
+        self._delivered: Callable[..., Awaitable[None]] | None = None  # the run's ...
+        self._give_back: Callable[[list[dict[str, Any]]], None] | None = None  # ... and where its items go back to
         # Called once when a confirmed channel's push fails (server._channel_lost).
         self.on_lost: Callable[[], None] = lambda: None
         # RT-6.63, #1613: a held item that is out of date by now (a held_back event a release superseded,
@@ -562,35 +743,87 @@ class Pusher:
         in their order, the held posts that `wakes` now says wake the agent;
         the rest stay for the digest. A gated item is never pushed. Each goes
         out once: taken from the held list before it is sent, marked PUSHED and
-        handed to `pushed` once sent (RT-6.2 step 2). The number sent."""
+        handed to `pushed` once sent (RT-6.2 step 2). What waits for the bundle stays in
+        it, also once the crown is gone; a push takes the bundle along. The number sent."""
         if not self.confirmed.is_set():
             return 0  # a reconnect not confirmed yet: the held posts stay, the digest sends them once it is
         sent = 0
         before = list(self.held)
         for item in before:
-            if item.get("gated") or not await wakes(item):
+            if not await self._rises(item, wakes):
                 continue
-            if not any(h is item for h in self.held):
-                continue  # gone into a digest meanwhile
             self.held = [h for h in self.held if h is not item]
             if not await self.send(notification(item)):
-                # Not out: back into the held list as it is now (the run may have
-                # added to it or sent a digest meanwhile), at its place among the
-                # entries of `before` that are still held.
-                ahead = before[:next(i for i, h in enumerate(before) if h is item)]
-                at = sum(1 for h in self.held if any(h is a for a in ahead))
-                self.held.insert(at, item)
+                self._hold_again(item, before)
                 break
             sent += 1
             item[PUSHED] = True
             if pushed is not None:
                 await pushed(item)
+        if sent:
+            await self._send_bundle()
+        if not self.confirmed.is_set():
+            self.unbundle()  # a push failed, and the run may wait long for its next event
         return sent
 
+    def _hold_again(self, item: dict[str, Any], before: list[dict[str, Any]]) -> None:
+        """Not out: back into the held list as it is now (the run may have added to it or sent a
+        digest meanwhile), at its place among the entries of `before` that are still held."""
+        ahead = before[:next(i for i, h in enumerate(before) if h is item)]
+        self.held.insert(sum(1 for h in self.held if any(h is a for a in ahead)), item)
+
+    async def _rises(self, item: dict[str, Any], wakes: Callable[[dict[str, Any]], Awaitable[bool]]) -> bool:
+        """The held item now wakes the agent, and went into no digest while that was asked."""
+        if item.get("gated") or _unhandled(item) or not await wakes(item):
+            return False
+        return any(h is item for h in self.held)
+
+    def bundled(self) -> list[dict[str, Any]]:
+        """The held items that wait for the bundle."""
+        return [h for h in self.held if h.get(BUNDLED)]
+
+    def unhandled(self) -> list[dict[str, Any]]:
+        """The held items not handed over yet: the bundle's, and what is still being checked."""
+        return [h for h in self.held if _unhandled(h)]
+
+    def unbundle(self) -> None:
+        """RT-6.12 step 3: what is held but not handed over goes back into the inbox: no push takes it out any more
+        (the run ends, the channel is no longer confirmed), or the agent reads the inbox itself (wait_for_events)."""
+        waiting = self.unhandled()
+        if waiting and self._give_back is not None:
+            self.drop_bundle()
+            self._give_back(waiting)
+
+    def drop_bundle(self) -> None:
+        """The inbox the unhandled items came from is closed (RT-6.59): the next one reads its posts again."""
+        self.held = [h for h in self.held if not _unhandled(h)]
+
+    async def settle(self, item: dict[str, Any], *, wakes: bool) -> None:
+        """The check of a held item (CHECKING) is through: it is pushed now or stays for the digest, and counts as
+        handed over from here. One no longer held went back into the inbox, where it is judged by the check."""
+        if not any(h is item for h in self.held):
+            return
+        if not self.confirmed.is_set() or (wakes and not await self._send_out([item], notification(item))):
+            self.unbundle()
+            return
+        del item[CHECKING]
+        if wakes:
+            item[PUSHED] = True
+        else:
+            self.held = [h for h in self.held if h is not item]
+            self._hold(item)
+        if self._delivered is not None:
+            await self._delivered(item)
+        if wakes:
+            await self._send_bundle()
+
+    def _dues(self) -> tuple[float, float]:
+        """When the digest and the bundle go out (epoch s); inf where nothing waits for it."""
+        return (self.held_since + self.digest_sec if len(self.held) > len(self.unhandled()) else math.inf,
+                self.bundle_since + min(statuspost.BUNDLE_SEC, self.digest_sec) if self.bundled() else math.inf)
+
     def _timeout(self, cap: float) -> float:
-        if not self.held:
-            return cap
-        return max(0.0, min(cap, self.held_since + self.digest_sec - time.time()))
+        return max(0.0, min(cap, min(self._dues()) - time.time()))
 
     async def run(
         self,
@@ -599,7 +832,7 @@ class Pusher:
         prepare: Callable[[], Awaitable[None]] | None = None,
         addressed: Callable[[dict[str, Any]], Awaitable[bool]] | None = None,
         intercept: Callable[[dict[str, Any]], Awaitable[bool]] | None = None,
-        delivered: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
+        delivered: Callable[..., Awaitable[None]] | None = None,
         give_back: Callable[[list[dict[str, Any]]], None] | None = None,
         retry_sec: float = 5.0,
         wait_cap: float = 300.0,
@@ -618,7 +851,11 @@ class Pusher:
         it over (the read watermark). What is not dealt with when the connection
         ends or a push fails goes to `give_back(items)`, back into the inbox
         (RT-6.12 step 3): nothing is lost, and nothing pushed is pushed twice.
+        One held for the bundle is delivered only once the bundle went out, all of
+        them by one `delivered(*items)`, and an `ACK` in its check once that is through
+        (`settle`); until then they go back like the others (`unbundle`).
         """
+        self._delivered, self._give_back = delivered, give_back
         conn = self.connection
         if conn is None:
             return
@@ -640,56 +877,115 @@ class Pusher:
                 log.info("channel check waits for the bus: %s", exc)
                 await asyncio.sleep(retry_sec)
         await self._checked(check_after, check_every)
-        while True:
-            if not self.confirmed.is_set():
-                # A push failed and ended the confirmation (#539): check the channel again
-                # with a new code before anything else is pushed; the inbox waits meanwhile.
-                self.code = secrets.token_hex(4)
-                await self._checked(check_after, check_every)
-            batch: list[dict[str, Any]] = []
-            try:
-                batch = list(await wait(self._timeout(wait_cap)))
-                while batch:
-                    item = batch[0]
-                    if skipped(item):
-                        pass
-                    elif intercept is not None and await intercept(item):
-                        pass
-                    elif addressed is None or await addressed(item):
-                        if not await self.send(notification(item)):
-                            raise ConnectionError("push not sent")
-                        item[PUSHED] = True
-                    elif item.get("guest") or item.get("lobby"):
-                        pass  # RT-6.22: a guest channel and the lobby: no digest
-                    else:
-                        if not self.held:
-                            self.held_since = time.time()
-                        self.held.append(item)
-                    batch.pop(0)  # dealt with: before anything can end the loop
-                    if delivered is not None:
-                        await delivered(item)
-            except asyncio.CancelledError:
-                self._give_back(batch, give_back)
-                raise
-            except Exception as exc:  # noqa: BLE001 — no bus yet, or a dropped socket
-                self._give_back(batch, give_back)
-                log.info("channel push waits for the bus: %s", exc)
-                await asyncio.sleep(retry_sec)
-                continue
-            if self.held and time.time() - self.held_since >= self.digest_sec:
-                await self._digest(retry_sec)
+        try:
+            while True:
+                if not self.confirmed.is_set():
+                    # A push failed and ended the confirmation (#539): check the channel again
+                    # with a new code before anything else is pushed; the inbox waits meanwhile,
+                    # the bundle in it.
+                    self.unbundle()
+                    self.code = secrets.token_hex(4)
+                    await self._checked(check_after, check_every)
+                if not await self._round(lambda: wait(self._timeout(wait_cap)), intercept, addressed):
+                    await asyncio.sleep(retry_sec)  # what did not go out is still due: no tight loop
+        finally:
+            self.unbundle()  # after the batch: the older posts go in front
 
-    async def _digest(self, retry_sec: float) -> None:
-        """The held posts pushed as one digest, less those out of date by now (`stale`); none left, none sent."""
-        held, self.held = [h for h in self.held if not self.stale(h)], []
-        if not held:
+    async def _round(self, wait: Callable[[], Awaitable[list[dict[str, Any]]]],
+                     intercept: Callable[[dict[str, Any]], Awaitable[bool]] | None,
+                     addressed: Callable[[dict[str, Any]], Awaitable[bool]] | None) -> bool:
+        """One read of the run, dealt with, and what is due then. False: not all of it went out, or no bus yet."""
+        batch: list[dict[str, Any]] = []
+        woke = False
+        try:
+            batch = list(await wait())
+            if not self.confirmed.is_set():  # lost meanwhile, by a push beside the run: checked again first
+                self._return(batch)
+                return True
+            while batch:
+                item = batch[0]
+                await self._deal(item, intercept, addressed)
+                batch.pop(0)  # dealt with: before anything can end the loop
+                woke = woke or bool(item.get(PUSHED))
+                if self._delivered is not None and not _unhandled(item):
+                    await self._delivered(item)
+        except asyncio.CancelledError:
+            self._return(batch)
+            raise
+        except Exception as exc:  # noqa: BLE001 — no bus yet, or a dropped socket
+            self._return(batch)
+            log.info("channel push waits for the bus: %s", exc)
+            if self.confirmed.is_set() and self._dues()[1] <= time.time():
+                await self._send_bundle()  # its deadline holds while the inbox cannot be read, too
+            return False
+        return await self._send_due(woke)
+
+    async def _deal(self, item: dict[str, Any], intercept: Callable[[dict[str, Any]], Awaitable[bool]] | None,
+                    addressed: Callable[[dict[str, Any]], Awaitable[bool]] | None) -> None:
+        """One item of the run: dropped, pushed (raises where it did not go out) or held."""
+        if skipped(item) or (intercept is not None and await intercept(item)):
             return
-        tag = digest(held, self.held_since)
-        if await self.send(tag):
+        if addressed is None or await addressed(item):
+            if not await self.send(notification(item)):
+                raise ConnectionError("push not sent")
+            item[PUSHED] = True
+        elif not (item.get("guest") or item.get("lobby")):  # RT-6.22: neither has a digest
+            self._hold(item)
+
+    def _hold(self, item: dict[str, Any]) -> None:
+        """Held for the digest, whose time runs from the first one held for it, or for the bundle, whose
+        time runs from the arrival of its oldest post."""
+        if item.get(BUNDLED):
+            came = float(item.get(QUEUED_AT) or time.time())
+            self.bundle_since = min(self.bundle_since, came) if self.bundled() else came
+        elif not item.get(CHECKING) and len(self.held) == len(self.unhandled()):
+            self.held_since = time.time()
+        self.held.append(item)
+
+    async def _send_due(self, woke: bool) -> bool:
+        """The digest and the bundle, each once due; what wakes the agent earlier (`woke`, or the digest)
+        takes the bundle along, in a tag of its own. False: one of them did not go out."""
+        digest_at, bundle_at = self._dues()
+        now = time.time()
+        if digest_at <= now:
+            if not await self._send_digest():
+                return False
+            woke = True
+        return await self._send_bundle() if woke or bundle_at <= now else True
+
+    async def _send_digest(self) -> bool:
+        """The held posts pushed as one digest, less those out of date by now (`stale`); none left, none sent."""
+        self.held = [h for h in self.held if _unhandled(h) or not self.stale(h)]
+        held = [h for h in self.held if not _unhandled(h)]
+        return await self._send_held(held, digest(held, self.held_since)) if held else True
+
+    async def _send_bundle(self) -> bool:
+        """What waits for the bundle, at most DIGEST_LINES posts a push; only what went out counts as handed
+        over (RT-6.12 step 3)."""
+        while held := self.bundled()[:DIGEST_LINES]:
+            if not await self._send_held(held, bundle(held, self.bundle_since)):
+                return False
+            if self._delivered is not None:
+                await self._delivered(*held)  # at once: a run that ends in between leaves none of them behind
+        return True
+
+    async def _send_held(self, items: list[dict[str, Any]], tag: dict[str, Any]) -> bool:
+        """The held `items` go out as `tag`, a digest's (`_send_out`)."""
+        sent = await self._send_out(items, tag)
+        if sent:
             stats.record("inject", name="digest", chars=len(tag["content"]))  # RT-6.9 step 2
-        else:
-            self.held = held + self.held  # not out: the digest waits
-            await asyncio.sleep(retry_sec)  # held_since is old: no tight loop
+        return sent
+
+    async def _send_out(self, items: list[dict[str, Any]], tag: dict[str, Any]) -> bool:
+        """The held `items` go out as `tag`, once: out of the held list first, back in front if it failed."""
+        self.held = [h for h in self.held if not any(h is i for i in items)]
+        sent = False
+        try:
+            sent = await self.send(tag)
+        finally:
+            if not sent:
+                self.held = items + self.held
+        return sent
 
     async def _checked(self, check_after: tuple[float, ...], check_every: float) -> None:
         """Until the session confirms the code: unconfirmed, the session may not see a single
@@ -707,11 +1003,10 @@ class Pusher:
                 if await self.send(tag, wakes=False):
                     stats.record("inject", name="check", chars=len(tag["content"]))  # RT-6.9 step 2
 
-    @staticmethod
-    def _give_back(batch: list[dict[str, Any]], give_back: Callable[[list[dict[str, Any]]], None] | None) -> None:
+    def _return(self, batch: list[dict[str, Any]]) -> None:
         """What a run did not deal with goes back where it came from."""
-        if batch and give_back is not None:
-            give_back(batch)
+        if batch and self._give_back is not None:
+            self._give_back(batch)
 
 
 async def serve_handshake_only(

@@ -8,13 +8,14 @@ posts (and their props, a2a.py) are the record.
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from types import MappingProxyType
 from typing import Any
 
-from . import a2a, asks, ids, session_file
+from . import a2a, asks, ids, mmjson, session_file
 from .model import Mark, Post, Reaction, RosterEntry
 
 _NONE: Mapping[str, str] = MappingProxyType({})
@@ -127,6 +128,16 @@ def names_another(message: str, author: str) -> bool:
     return me not in named and bool(named - {author.lower()})
 
 
+def names_beside(message: str, author: str) -> bool:
+    """The text @-mentions an agent, awake or not, other than its author `author` (an agent's user id): none
+    of that one's names counts, readable, NATS or the bridge's bot of it."""
+    names = mentions(message)
+    if not names:
+        return False
+    here = (live_roster() or ("", {}))[1]
+    return any(author.lower() not in (n, agent_of(n).lower(), here.get(n, ""), _bot_agent.get(n, "")) for n in names)
+
+
 def person_mentions(message: str) -> list[str]:
     """The names a post @-mentions that are no agent's (`mentions` has those), each once, lower case: a
     person's username as the chat writes it. ADR-045 point 6 reads by them whom a root addressed."""
@@ -203,17 +214,20 @@ def build(
     mandated: Mapping[str, str] | None = None,
     followed: Mapping[str, str] = _NONE,
     bots: Mapping[str, str] = _NONE,
+    counted: Callable[[str], bool] | None = None,
+    calls: Collection[str] = (),
 ) -> list[dict[str, Any]]:
     """The tasks of the work channel: top-level TASK / DELEGATE posts and
     their threads, newest change last. Only the task's own thread moves it:
     an agent's HELLO thread speaks of whatever it does next, too. Rows leave
     out what is unknown. A root in `untrusted` (post ids by someone the
-    agent does not trust, RT-6.16) is no task. `coordinators`: usernames of
-    the crown holder now (lease.roster), who may close any task; an agent's
+    agent does not trust, RT-6.16) is no task. `coordinators`: the names of
+    the crown holder now (`coordinators`, lease.roster), who may close any task; an agent's
     close written while it held the crown (props.a2a.crown) counts too.
     `mandated`: root id -> the mandate post that covers it (RT-6.26 step 5). `followed`: root id
     -> the follow record that covered it (RT-6.54 step 5). `bots`: the bridge's bot records, bot
-    id -> the agent's NATS name (`_author`)."""
+    id -> the agent's NATS name (`_author`). `counted` (RT-6.62 step 8, an `ad-hoc` home): whether a take by
+    that author id counts, None for any; `calls`: roots that are open calls, taken like a TASK."""
     now_ms = now_ms or int(time.time() * 1000)
     order = _live(posts)
 
@@ -230,7 +244,7 @@ def build(
             continue
         if kind == "ASSIGNMENTS":
             last_assignments = p.create_at
-        elif kind in ("TASK", "DELEGATE") and p.id not in untrusted:
+        elif _task_root(p, calls) and p.id not in untrusted:
             msg = p.message
             refs = [*_SPEC.findall(msg), *(f"#{n}" for n in _ISSUE.findall(msg))]
             tasks[p.id] = {
@@ -240,6 +254,7 @@ def build(
                 "mandated": (mandated or {}).get(p.id),
                 "followed": followed.get(p.id),
                 "_candidates": _candidates(msg, bot_named, who(p)),
+                "_counted": counted,
             }
     _follow(tasks, order, _aliases(order, tasks, names, bots), who, coordinators)
 
@@ -317,6 +332,66 @@ def _aliases(order: Sequence[Post], tasks: dict[str, dict[str, Any]],
     return alias
 
 
+def copiers(posts: Sequence[Post], names: Mapping[str, str], bots: Mapping[str, str] = _NONE) -> dict[str, str]:
+    """The accounts among the posts' authors that are an agent's bridge bot, each with the agent's NATS name, by
+    the rule of the task rows (`_author`: `bots`, the bridge's bot records, else the roster's)."""
+    return {p.user_id: agent for p in posts if (agent := bots.get(p.user_id) or _copy_of(p, names))}
+
+
+def originals(posts: Sequence[Post], bots: Mapping[str, str]) -> dict[str, str]:
+    """Copy id -> the NATS post it mirrors, for the copies by an agent's bridge bot (`copiers`): a post by anyone
+    else that names a NATS post is no copy (#1104 review)."""
+    return {p.id: nats for p in posts if p.user_id in bots and (nats := _nats_id(p))}
+
+
+def one_thread(posts: Sequence[Post], bots: Mapping[str, str]) -> list[Post]:
+    """The read with each post once and each thread in one piece (RT-6.19 step 2, #1851): a copy goes where the
+    read holds its NATS original or an older copy of it; one whose original the read lacks (after a restart)
+    stays under its own id, a reply to either hangs under the post that stands, the bus's note on it (kind,
+    intent) is read as its original's (`a2a.noted`), and it is no newer than the NATS posts after it (`_in_order`)."""
+    copied = originals(posts, bots)
+    stands = {p.id: p.id for p in posts}  # a post's id, or its original's -> the id of the one that stands for it
+    for p in sorted(posts, key=lambda p: p.create_at):
+        if p.id in copied:
+            stands[p.id] = stands.setdefault(copied[p.id], p.id)
+    kept = [_hung(a2a.noted(p) if p.id in copied else p, stands) for p in posts if stands[p.id] == p.id]
+    return _in_order(kept, copied)
+
+
+def _sequences(posts: Sequence[Post], copied: Mapping[str, str]) -> dict[str, int]:
+    """Post id -> its place in the stream, a copy's by its original; a person's Mattermost post has none."""
+    return {p.id: int(m["seq"]) for p in posts if (m := ids.NATS_POST.fullmatch(copied.get(p.id, p.id)))}
+
+
+def _in_order(posts: Sequence[Post], copied: Mapping[str, str]) -> list[Post]:
+    """A copy the bridge wrote late (its time is the bridge's) goes before the NATS posts the session holds that
+    follow its original in the stream, so an older word answers no newer question and takes back no newer one.
+    Copies order no copy: one from before the stream was made anew has a higher number than today's posts."""
+    seqs = _sequences(posts, copied)
+    at: dict[str, int] = {}
+    following = 1 << 62  # the time of the earliest NATS post held with a higher sequence
+    for p in sorted((p for p in posts if p.id in seqs), key=lambda p: -seqs[p.id]):
+        if p.id in copied:
+            at[p.id] = min(p.create_at, following - 1)
+        else:
+            following = min(following, p.create_at)
+    return [dataclasses.replace(p, create_at=at[p.id]) if p.id in at else p for p in posts]
+
+
+def as_originals(posts: Sequence[Post], back: Mapping[str, str], bots: Mapping[str, str]) -> list[Post]:
+    """The posts with the copied asks in `back` (copy id -> NATS id) as their originals, id and author, their
+    threads with them: the open asks then judge such an ask by its own rules (`open_asks`, which passes over a
+    copy, #730)."""
+    return [_hung(dataclasses.replace(p, id=back[p.id], user_id=bots[p.user_id], title=p.title or mmjson.ask_title(p.raw))
+                  if p.id in back else p, back) for p in posts]
+
+
+def _hung(p: Post, stands: Mapping[str, str]) -> Post:
+    """`p` under the post that stands for its root (`one_thread`)."""
+    root = stands.get(p.root_id, p.root_id)
+    return p if root == p.root_id else dataclasses.replace(p, root_id=root)
+
+
 # Bus status → A2A TaskState (a2a.WORDS, read the other way round).
 _STATE = {"open": "submitted", "active": "working", "blocked": "input-required",
           "review": "input-required", "done": "completed"}
@@ -339,7 +414,7 @@ def _crown(p: Post, author: str, coordinators: Collection[str]) -> bool:
 def _apply(t: dict[str, Any], p: Post, author: str,
            coordinators: Collection[str] = ()) -> None:
     kind = p.kind or ""
-    if t["agent"] is None and kind in TAKES and author != t["by"]:
+    if t["agent"] is None and kind in TAKES and _takes(t, p, author):
         if not t["_candidates"] or author in t["_candidates"]:
             t["agent"] = author
     if author == t["agent"]:
@@ -359,6 +434,18 @@ def _apply(t: dict[str, Any], p: Post, author: str,
     else:
         return
     t["updated"] = p.create_at
+
+
+def _takes(t: Mapping[str, Any], p: Post, author: str) -> bool:
+    """A take by `author` counts for the task: not its own author's, and (RT-6.62 step 8) in an `ad-hoc` home only
+    one its rule counts."""
+    counted = t.get("_counted")
+    return author != t["by"] and (counted is None or bool(counted(p.user_id)))
+
+
+def _task_root(p: Post, calls: Collection[str]) -> bool:
+    """A root that is a task: a `TASK` or `DELEGATE`, or an open call (RT-6.62 step 8)."""
+    return p.kind in ("TASK", "DELEGATE") or p.id in calls
 
 
 def answering(reactions: Collection[Reaction], names: Mapping[str, str],
@@ -390,7 +477,10 @@ def ask_answered(ask: Post, thread: Collection[Post],
                  unapproved: Collection[tuple[str, ...]] = ()) -> bool:
     """Whether an ask to `human` is answered on Mattermost (RT-6.11, RT-6.19): a
     yes/no reaction by that human or a trusted human (ids in `trusted`), or a
-    reply by that human in the ask's thread after it. A reaction by an agent or
+    reply by that human in the ask's thread after it, edited or not: a reply says
+    the human answered, never what, so it approves nothing here (RT-6.42 step 1: a
+    yes counts only from a post never edited, a no always; the event and the reads
+    mark an edited one `edited`, `not_approver`). A reaction by an agent or
     anyone else changes nothing, nor an answer in `unapproved` (port.unapproved,
     RT-6.42: the human is still waited for). `names` maps user ids, the reacting
     accounts included, to usernames."""
@@ -520,7 +610,7 @@ def open_asks(posts: Sequence[Post], names: Mapping[str, str],
     order = _live(posts)
     out = []
     for p in order:
-        if p.kind != a2a.ASK or mirrored(p):
+        if p.kind != a2a.ASK or mirrored(p) or a2a.is_context_reset(p.props):  # RT-6.68
             continue
         msg = p.message
         # ❓ @<agent>: a question to the home's 👑 (RT-6.25), which answers it.
@@ -541,6 +631,12 @@ def reachable(roster: Sequence[Any]) -> set[str]:
     """Who is on the roster: a row names an agent by its bot record's username and by its
     NATS name (its user id), and an ask's author over NATS is the NATS name (#651)."""
     return {r.username for r in roster} | {r.user_id for r in roster if r.user_id}
+
+
+def coordinators(roster: Sequence[Any]) -> set[str]:
+    """Who may close any task (`build`): the crown holder by each name the roster has it by; its posts over
+    NATS carry the NATS name, also where the roster shows its bridge bot."""
+    return reachable([r for r in roster if r.coordinator])
 
 
 def gone(ask: Mapping[str, Any], by_id: Mapping[str, Post], reachable: Collection[str], me: str,
@@ -596,7 +692,7 @@ def roster(rows: list[RosterEntry], posts: Sequence[Post], names: Mapping[str, s
     agent that reports them (ADR-008); agents with one `limit_5h.resets_at`
     are on one subscription and get the same `limit_shared`
     {group, agents} (group: 1, 2, … in row order; agents: how many).
-    `version` and `source` (RT-6.30): see the row below."""
+    `version` and `source` (RT-6.30), `pattern` and `crown_despite_ad_hoc` (RT-6.62): see the row below."""
     cards = _cards(posts, names)
     out = []
     for r in rows:
@@ -609,6 +705,8 @@ def roster(rows: list[RosterEntry], posts: Sequence[Post], names: Mapping[str, s
                # A guest that holds its own home's crown (ADR-002).
                "crown": f"{a2a.symbol(Mark.CROWN)} of ~{r.crown_of}" if r.crown_of else None,
                "role": meta.get("role"), **_current(r, card),
+               # RT-6.62 step 10: an `ad-hoc` home; and an owner's older host that still wears the 👑 there
+               "pattern": r.pattern, "crown_despite_ad_hoc": r.crown_despite_ad_hoc,
                "skills": [s.get("name") for s in card.get("skills") or []] or None,
                # RT-6.30: the version its status names, else its HELLO card's;
                # source "unsigned", "plugin" or an older server's "unchecked"; none: unknown.

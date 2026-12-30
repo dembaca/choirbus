@@ -24,7 +24,7 @@ on the same model as its author, and that the second version was not reviewed ag
 Three architecture decisions cover the subject. Where the paper differs from them, they hold:
 
 - [organisation patterns per home (ADR-026)](../../arc42/09-architecture-decisions.md#adr-026-organisation-patterns-per-home-and-what-a-pattern-may-not-change),
-  proposed, not built; its first build step is the pattern record per home
+  accepted 2026-12-23, not built; its first build step is the pattern record per home
   ([#807](https://github.com/dembaca/choirbus/issues/807), open);
 - [the review record (ADR-027)](../../arc42/09-architecture-decisions.md#adr-027-the-review-record-a-signed-account-of-another-sessions-review),
   proposed, not built;

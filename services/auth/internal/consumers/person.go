@@ -19,8 +19,8 @@ import (
 // points 5 and 6). A person's credential has no JetStream right at all: the
 // login service makes, per login, push consumers that deliver onto
 // deliver.person.<login>.<what> (presence, stats, the theft notices of
-// the person's own anchor, RT-6.34, the goal records, RT-6.46, and the ask
-// cards, #667), the only
+// the person's own anchor, RT-6.34, the goal records, RT-6.46, the ask
+// cards, #667, their own prompts and their own signed settings, #1595), the only
 // subjects that credential may subscribe to, and none else. The deliver subject names no person: the
 // console never derives a name; it reads it from the login's own record
 // (PersonRecordSubject), which only this login's presence consumer delivers. They carry the person and the login in their
@@ -84,7 +84,7 @@ func PersonGoalsName(person, login string) string {
 }
 
 // PersonDeliver is the deliver subject of one of a login's consumers
-// ("presence", "stats", "notices", "goals", "askcards" or "prompts"): deliver.person.<login>.<what>.
+// ("presence", "stats", "notices", "goals", "askcards", "prompts" or "trust"): deliver.person.<login>.<what>.
 func PersonDeliver(login, what string) string {
 	return DeliverPrefix + "." + PersonDeliverToken + "." + login + "." + what
 }
@@ -198,13 +198,16 @@ type MemberAgent struct {
 }
 
 // MemberSphere is what a member's presence consumer reads (ADR-035 point 3): the homes of the
-// sphere and its agents.
+// sphere, its running agents and, after them, those whose last credential ended within the answer
+// grace (#1547), for their last presence and attestation.
 type MemberSphere struct {
 	Homes  []string
 	Agents []MemberAgent
+	Ended  []MemberAgent
 }
 
-// memberFilters: the login's own record; for each agent its exact presence subject
+// memberFilters: the login's own record; for each agent, running ones first, then the ended ones
+// (#1547), its exact presence subject
 // <presence>.<owner token>.<agent> and its attestation <presence>.attest.<agent>.v1; for each home
 // its crown claims, memberships and ask records. Exact subjects for the agents, never
 // <presence>.*.* nor <presence>.<owner>.*: no two filters may overlap (NATS refuses such a
@@ -223,7 +226,7 @@ func (m *Manager) memberFilters(login string, sp MemberSphere) []string {
 		}
 	}
 	dropped := 0
-	for _, a := range sp.Agents {
+	for _, a := range slices.Concat(sp.Agents, sp.Ended) {
 		tok := ownerToken(a.Owner)
 		if tok == "-" || !agentRE.MatchString(a.Name) || a.Name == PersonDeliverToken {
 			dropped++
@@ -283,7 +286,7 @@ func (m *Manager) memberPresence(login, name string, sp MemberSphere, meta map[s
 	return &nats.ConsumerConfig{
 		Durable: name, DeliverSubject: PersonDeliver(login, "presence"),
 		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverLastPerSubjectPolicy,
-		FilterSubjects:    m.memberFilters(login, MemberSphere{Homes: homes, Agents: sp.Agents}),
+		FilterSubjects:    m.memberFilters(login, MemberSphere{Homes: homes, Agents: sp.Agents, Ended: sp.Ended}),
 		InactiveThreshold: PersonInactiveThreshold, Metadata: meta, MemoryStorage: true,
 	}
 }
@@ -463,35 +466,14 @@ func PersonPromptsFilter(prefix, anchor string) string {
 // person's own is deleted; a consumer of that name that is someone else's
 // refuses the login, any other failure is logged (promptsSoft).
 func (m *Manager) EnsurePersonPrompts(ctx context.Context, person string, id Identity, login string) (bool, error) {
-	if !personRE.MatchString(person) || !personLoginRE.MatchString(login) {
-		return false, fmt.Errorf("consumers: person %q or login %q is not valid", person, login)
-	}
-	if !m.PromptsOn() {
-		return false, nil
-	}
-	defer m.lock("person\x00" + person)()
-	name := PersonPromptsName(person, login)
-	filter := PersonPromptsFilter(m.cfg.Prompts, id.Anchor)
-	if filter == "" {
-		return false, m.promptsSoft(ctx, person, func(ctx context.Context) error {
-			return m.dropPersonConsumer(ctx, PromptsStream, name, person)
-		})
-	}
 	start := m.cfg.Now().Add(-PromptsHistory)
-	cfg := &nats.ConsumerConfig{
-		Durable: name, DeliverSubject: PersonDeliver(login, "prompts"),
-		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverByStartTimePolicy, OptStartTime: &start,
-		FilterSubjects: []string{filter}, InactiveThreshold: PersonInactiveThreshold,
-		Metadata:      id.into(map[string]string{metaPerson: person, metaPersonLogin: login}),
-		MemoryStorage: true,
-	}
-	verified := false
-	err := m.promptsSoft(ctx, person, func(ctx context.Context) error {
-		err := m.ensurePersonConsumer(ctx, PromptsStream, cfg, person)
-		verified = err == nil
-		return err
-	})
-	return verified, err
+	return m.ensurePersonOwn(ctx, personOwn{
+		stream: PromptsStream, on: m.PromptsOn, soft: m.promptsSoft, filter: PersonPromptsFilter(m.cfg.Prompts, id.Anchor),
+		cfg: nats.ConsumerConfig{
+			Durable: PersonPromptsName(person, login), DeliverSubject: PersonDeliver(login, "prompts"),
+			DeliverPolicy: nats.DeliverByStartTimePolicy, OptStartTime: &start,
+		},
+	}, person, id, login)
 }
 
 // personRecords is one of a login's consumers made per channel it is handed
@@ -644,14 +626,26 @@ func (m *Manager) ensurePersonConsumerOnce(ctx context.Context, stream string, w
 }
 
 // samePerson: the existing consumer delivers where and what is wanted, and
-// nothing more (no acks, no flow control, no heartbeat, no group).
+// nothing more (no acks, no flow control, no group). A heartbeat only as wanted: the trust
+// consumer's one value (PersonTrustHeartbeat), none for every other.
 func samePerson(have, want nats.ConsumerConfig) bool {
 	return slices.Equal(filtersOf(have), filtersOf(want)) &&
 		have.DeliverSubject == want.DeliverSubject && have.AckPolicy == nats.AckNonePolicy &&
-		!have.FlowControl && have.Heartbeat == 0 && have.DeliverGroup == "" &&
-		have.InactiveThreshold == want.InactiveThreshold && have.DeliverPolicy == want.DeliverPolicy &&
+		!have.FlowControl && have.Heartbeat == want.Heartbeat && have.DeliverGroup == "" &&
+		have.InactiveThreshold == want.InactiveThreshold && sameReplay(have, want) &&
 		have.MemoryStorage == want.MemoryStorage &&
 		sameMeta(have.Metadata, want.Metadata, metaPersonLogin, metaChannels, metaAnchor, metaSub, metaMember)
+}
+
+// sameReplay: the existing consumer replays what is wanted, how it is wanted. The start time
+// is the login's now less the history, so a kept consumer's is earlier than the wanted one and
+// an exact match would make it anew at every login: it differs only when it starts later (it
+// would hold less history) or when only one of the two names a start.
+func sameReplay(have, want nats.ConsumerConfig) bool {
+	sameStart := have.OptStartTime == want.OptStartTime || // neither names one
+		have.OptStartTime != nil && want.OptStartTime != nil && !have.OptStartTime.After(*want.OptStartTime)
+	return sameStart && have.DeliverPolicy == want.DeliverPolicy && have.ReplayPolicy == want.ReplayPolicy &&
+		have.HeadersOnly == want.HeadersOnly && have.RateLimit == want.RateLimit
 }
 
 // capLogins refuses a new login when the person's other logins on PRESENCE

@@ -26,8 +26,15 @@ type Confirmed struct {
 // later can hide the earlier, whose publish then counts as taken. That window
 // is a flush wide and is left as it is.
 func (c Confirmed) Publish(subject string, data []byte) error {
+	return c.PublishMsg(&nats.Msg{Subject: subject, Data: data})
+}
+
+// PublishMsg implements Publisher for a message with headers (Cb-Edited,
+// Cb-Written: headers.go), confirmed as Publish confirms.
+func (c Confirmed) PublishMsg(m *nats.Msg) error {
+	subject := m.Subject
 	before := c.NC.LastError()
-	if err := c.NC.Publish(subject, data); err != nil {
+	if err := c.NC.PublishMsg(m); err != nil {
 		return err
 	}
 	timeout := c.Timeout

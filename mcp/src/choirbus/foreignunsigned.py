@@ -55,7 +55,8 @@ class Entry:
 @dataclass(frozen=True)
 class _Look:
     """One judgement: the newest unsigned records (more than one only for one second), the entry's name, whether it is
-    there, the attested home, now and how long the entry's lock may take."""
+    there, the attested home, now, how long the entry's lock may take and why the carrier was not read to its end
+    before the records were ("" when it was)."""
 
     top: list[pinning.Checked]
     name: str
@@ -63,6 +64,7 @@ class _Look:
     home: str
     now: int
     wait: float
+    unread: str
 
 
 def reset() -> None:
@@ -72,9 +74,10 @@ def reset() -> None:
     _none_holds()
 
 
-def over(signed: Setting, now: int, wait: float) -> Setting:
-    """The setting that holds: `signed`, or an unsigned record's. In a thread. Never raises."""
-    look = _look(now, wait)
+def over(signed: Setting, now: int, wait: float, unread: str) -> Setting:
+    """The setting that holds: `signed`, or an unsigned record's; `unread` as foreignrecord._holds asked it, before any
+    record was read. In a thread. Never raises."""
+    look = _look(now, wait, unread)
     if look is None:
         _sure()
         return signed
@@ -106,7 +109,7 @@ def _none_holds() -> None:
         _last = None
 
 
-def _look(now: int, wait: float) -> _Look | None:
+def _look(now: int, wait: float, unread: str) -> _Look | None:
     """None where nothing unsigned of the own login ever came or was noted."""
     try:
         name = _name(ownerkeys._login())
@@ -114,7 +117,7 @@ def _look(now: int, wait: float) -> _Look | None:
     except Exception:  # noqa: BLE001 — no store to look into: none noted
         name, noted = "", False
     top = unsigned.requests(now)
-    return _Look(top, name, noted, approvallevel._home(), now, wait) if top or noted else None
+    return _Look(top, name, noted, approvallevel._home(), now, wait, unread) if top or noted else None
 
 
 def _name(owner: str) -> str:
@@ -163,7 +166,7 @@ def _certain(got: Standing, signed: Setting, look: _Look) -> None:
         raise _Doubt(signed.why)
     if why := _owner_doubt(got, look.home):
         raise _Doubt(why)
-    if why := follow.carrier_unread() or _signed_unchecked():
+    if why := look.unread or follow.carrier_unread() or _signed_unchecked():
         raise _Doubt(why)
 
 

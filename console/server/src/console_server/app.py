@@ -38,7 +38,7 @@ from choirbus import approvallevel, ids, pinning, signedobj
 from choirbus.natsbus import NO_OWNER, OpenAsk
 from choirbus.served import Refused
 
-from . import (answers, askcards, auth, early, keys, prompts, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, pin,
+from . import (answers, askcards, auth, early, keys, prompts, remark_send, remarks, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, owntrust, pin,
                served, service_health, stats_view, telemetry, trustsend, verdicts)
 from .metrics_service import MetricsService
 from .auth import Endpoints
@@ -82,7 +82,8 @@ HOMES_ACT_PATH = "/v1/homes/act"
 KEYS_PATH = "/v1/keys"                # a person's own passkeys (RT-6.55 step 4)
 KEYS_ACT_PATH = "/v1/keys/act"
 POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/notices/confirm-all", "/v1/asks/answer", HOMES_ACT_PATH,
-              KEYS_ACT_PATH, trustsend.PATH, joinpending.PATH, verdicts.PATH)
+              KEYS_ACT_PATH, trustsend.PATH, owntrust.RETRY_PATH, joinpending.PATH, verdicts.PATH,
+              remarks.PATH)
 T = TypeVar("T")
 # a refusal's status before the publish, else 409
 _REFUSAL_STATUS = {"unknown": 404, "expired": 410, "unavailable": 503}
@@ -250,13 +251,16 @@ class Console:
                                       Awaitable[httpd.Response]]] = {
             "/v1/notices/confirm": self._confirm_notice,
             "/v1/notices/confirm-all": self._confirm_all_notices, ANSWER_PATH: self._answer,
-            trustsend.PATH: self._trust_send, verdicts.PATH: self._verdict,
+            trustsend.PATH: self._trust_send, owntrust.PATH: self._own_trust,
+            owntrust.RETRY_PATH: self._own_trust_retry, verdicts.PATH: self._verdict,
+            remarks.PATH: self._remark,
             served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace,
             HOMES_PATH: self._homes_list, HOMES_ACT_PATH: self._homes_act,
             MY_AGENTS_PATH: self._my_agents, KEYS_PATH: self._keys_list, KEYS_ACT_PATH: self._keys_act,
             joinpending.PATH: self._join_pending, joinpending.LIST_PATH: self._join_pending_list,
             SERVICES_PATH: self._services}
         self.answer_bounds = answers.Bounds()  # RT-6.43 step 14: per person
+        self.remark_bounds = remarks.Bounds()  # #770: per person, apart from the answers'
         # #1380: per person and behavior, so a no never waits for a yes
         self.verdict_bounds = {b: answers.Bounds() for b in verdicts.BEHAVIORS}
         self.early_limits = early.Limits()  # early renewals of all sessions (#1349)
@@ -310,7 +314,8 @@ class Console:
                                               joinpending.PATH: joinpending.REQUEST_MAX,
                                               # an answer with a signed approval (RT-6.56)
                                               ANSWER_PATH: answers.REQUEST_PROOF_MAX,
-                                              verdicts.PATH: verdicts.ALLOW_MAX},
+                                              verdicts.PATH: verdicts.ALLOW_MAX,
+                                              remarks.PATH: remarks.REQUEST_MAX},
                                  host=self.settings.listen_host,
                                  port=self.settings.listen_port)
         await self._http.start()
@@ -651,6 +656,74 @@ class Console:
             return self._answer_refused("unavailable", 503)
         return self._answer_refused(*answers.without_right(view, FRESH_LOGIN))
 
+    def _remark_request(self, headers: dict[str, str]
+                        ) -> "tuple[auth.Operator, remarks.Request] | httpd.Response":
+        """(who posts, the request) of a remark POST, or the refusal of the login or the shape:
+        403 `not_operator` for a member too, who has no right to one; 413 over its bound, 400 off
+        the rules."""
+        if not self._same_origin(headers):
+            return self._answer_refused("cross_site", 403)
+        operator = self._answerer(headers)
+        if isinstance(operator, httpd.Response):
+            return operator
+        if not operator.operator:
+            return self._answer_refused("not_operator", 403)
+        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return self._answer_refused("media_type", 415)
+        try:
+            return operator, remarks.decode_request(headers.get(":body", "").encode("latin-1"))
+        except answers.TooBig:
+            return self._answer_refused("body", 413)
+        except answers.BadRequest as exc:
+            return self._answer_refused("body", 400, {"why": str(exc)})
+
+    async def _remark(self, query: dict[str, str],
+                      headers: dict[str, str]) -> httpd.Response:
+        """`POST /v1/asks/remark` (RT-6.43 step 14, ADR-031 point 7, #770): the operator's free
+        text on an agent's open ask, published under that person's own NATS credential on
+        `<bus>.note.<home>.<anchor>`. The checks of `_answer`, in its order, without what only an
+        answer has (24 h, the card, the choice); its own bounds (remarks.Bounds). 200 `sent` only
+        when NATS refused nothing by the flush, as an answer. It approves nothing."""
+        got = self._remark_request(headers)
+        if isinstance(got, httpd.Response):
+            return got
+        operator, req = got
+        who = operator.sub or operator.username
+        repeated = await self._repeated(who, req, self.remark_bounds)
+        if repeated is not None:
+            return httpd.Response.json(repeated.doc, status=repeated.status, headers=API_HEADERS)
+        view = self._view(self._session_token(headers))
+        target = await self._with_right(view, lambda: remarks.check(view.fleet, view.anchor(), req),
+                                        lambda _a: req.home,
+                                        lambda: self._repeated(who, req, self.remark_bounds))
+        if isinstance(target, httpd.Response):
+            return target
+        slot = self.remark_bounds.take(who, req)
+        if slot is None:
+            return self._answer_refused("rate", 429)
+        return await self._send_remark(view, who, req, slot,
+                                       answers.display_name(operator.display, operator.username))
+
+    async def _send_remark(self, view: View, who: str, req: remarks.Request,
+                           slot: "asyncio.Future[answers.Result]", name: str) -> httpd.Response:
+        """The publish of a checked remark and what came of it. One INFO line names home, ask, the
+        text's length and the anchor, never the text."""
+        try:
+            sent = await remark_send.send(view, req, name)
+        except BaseException:
+            self.remark_bounds.forget(who, req)
+            slot.cancel()
+            raise
+        if sent == "refused":
+            self.remark_bounds.refused(who, slot)
+        if sent != "sent":
+            return self._answer_not_sent(who, req, slot, sent, view, self.remark_bounds)
+        log.info("console remark: home %s ask %s (%d bytes) by %s", req.home, req.ask,
+                 len(req.text.encode("utf-8")), view.anchor())
+        result = answers.Result(200, {"state": "sent"})
+        slot.set_result(result)
+        return httpd.Response.json(result.doc, status=result.status, headers=API_HEADERS)
+
     def _verdict_request(self, raw: bytes) -> verdicts.Request | httpd.Response:
         """The browser's verdict request, or its refusal: 409 `proof`, 413 or 400."""
         try:
@@ -768,6 +841,33 @@ class Console:
             return self._trust_refused("keys_unread", 503)
         return None if trustsend.never_a_key(answer.doc) else self._trust_refused("passkey", 403)
 
+    async def _pattern_refused(self, headers: dict[str, str], view: View,
+                               req: trustsend.Request) -> httpd.Response | None:
+        """Why a `pattern` record is not sent, None when it may or the envelope is no such record. Only the
+        home's owner switches it: 403 `owner` unless the record names this home and the login's own anchor as
+        signer, and the login service's `GET /v1/homes`, asked anew for each send, lists the home as the
+        person's own and not retired. Membership and the operators group are no right here. 503 when the
+        login service gives no list."""
+        record = trustsend.pattern_record(req.envelope)
+        if record is None:
+            return None
+        if record.get("home") != req.home or record.get("signer") != view.anchor():
+            return self._trust_refused("owner", 403)
+        got = await self._as_person(headers)
+        if isinstance(got, httpd.Response):
+            return got
+        assert self.directory is not None
+        try:
+            answer = await self.directory.list(got[1])
+        except homes.Unreachable as exc:
+            log.warning("console trust: the homes: %s", exc)
+            return self._trust_refused("unavailable", 503)
+        if answer.status != 200 or not isinstance(answer.doc, dict):
+            return self._trust_refused("unavailable", 503)
+        if req.home not in _live_homes(answer.doc.get("owned")):
+            return self._trust_refused("owner", 403)
+        return None
+
     async def _trust_send(self, query: dict[str, str],
                           headers: dict[str, str]) -> httpd.Response:
         """`POST /v1/trust/send` (RT-6.52 step 6, ADR-024, #817 slice 5): a person's own
@@ -798,10 +898,30 @@ class Console:
         access = "" if person.operator else await self._outsider_access(headers, view, req)
         if isinstance(access, httpd.Response):
             return access
+        if no := await self._pattern_refused(headers, view, req):
+            return no
         sent = await view.trust_send(req, access)
         if sent == "sent":
             log.info("console trust: home %s by %s: sent", req.home, view.anchor())
         return self._trust_answer(sent, person)
+
+    async def _own_trust(self, query: dict[str, str], headers: dict[str, str]) -> httpd.Response:
+        """`GET /v1/trust/own` (RT-6.52 step 10d, #1595): the signed settings of the session's own person as this
+        session's reader got them from the trust stream, `{"state","records":[{"home","envelope"}]}`, the envelope as
+        base64url. Nothing of the request says whose; the server judges and logs none."""
+        if self._operator(headers) is None:
+            return _unauthorized()
+        return httpd.Response.json(self._view(self._session_token(headers)).own_trust(), headers=API_HEADERS)
+
+    async def _own_trust_retry(self, query: dict[str, str], headers: dict[str, str]) -> httpd.Response:
+        """`POST /v1/trust/own/retry`: "Try again" where the settings could not be read (`View.own_trust_retry`).
+        The page's own fetch only (403), a session (401)."""
+        if not self._same_origin(headers):
+            return httpd.Response.json({"error": "cross-site request"}, 403, API_HEADERS)
+        if self._operator(headers) is None:
+            return _unauthorized()
+        did = await self._view(self._session_token(headers)).own_trust_retry()
+        return httpd.Response.json({"did": did}, headers=API_HEADERS)
 
     def _trust_asked(self, headers: dict[str, str]
                      ) -> tuple[auth.Operator, trustsend.Request, pinning.Checked | None] | httpd.Response:
@@ -863,7 +983,7 @@ class Console:
             return self._answer_refused("not_operator", 403)
         return operator
 
-    def _answer_not_sent(self, who: str, req: "answers.Request | verdicts.Request",
+    def _answer_not_sent(self, who: str, req: "answers.Request | verdicts.Request | remarks.Request",
                          slot: "asyncio.Future[answers.Result]", sent: str,
                          view: View | None = None,
                          bounds: answers.Bounds | None = None) -> httpd.Response:
@@ -1278,11 +1398,13 @@ class Console:
         view = self._view(token)
         wake = asyncio.Event()
         view.wakes.add(wake)
+        view.page_opened()     # a refused first login is tried again only while a page is open
         if token:
             self._streams[token] = open_now + 1
 
         def done() -> None:
             view.wakes.discard(wake)
+            view.page_closed()
             if token:
                 left = self._streams.get(token, 1) - 1
                 if left > 0:
@@ -1836,7 +1958,7 @@ class Console:
         before. A login service before 0.125.0 issues the member's reader the send-only
         credential, with no own record: the reader ends its reading when no record came
         within RECORD_WAIT_SEC (``PersonReader._hold``), so it renews no credential every
-        minute; a refused member's reader is retried MEMBER_FIRST_SEC. Sends go over the
+        minute; a refused member's reader is retried as long as an operator's. Sends go over the
         send-only key either way (``View.trust_send``)."""
         s = self.settings
         view = View(s.presence_subject, s.stats_subject,
@@ -1907,9 +2029,9 @@ class Console:
         seen = view.fleet
         agents = sum(c["state"] != "offline" for c in seen.cards(view.anchor())) if seen.synced else None
         age = time.monotonic() - seen.last_delivery_at if seen.last_delivery_at else None
-        tiles = [view.services.tile("auth", seen.server_now),
+        tiles = [view.services.tile("auth", seen.server_now, reading=not seen.synced),
                  service_health.nats_tile(self.nats_check, agents),
-                 view.services.tile("bridge", seen.server_now),
+                 view.services.tile("bridge", seen.server_now, reading=not seen.synced),
                  service_health.console_tile(self.pin.status, self.started, age)]
         return httpd.Response.json({"services": tiles, "grafana": self.settings.grafana_url or None},
                                    headers=API_HEADERS)

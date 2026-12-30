@@ -40,7 +40,7 @@ func (m *Manager) bridgeHomeConfig(home string) *nats.ConsumerConfig {
 		Durable: BridgeConsumerName(home), DeliverSubject: DeliverPrefix + ".bridge." + home,
 		AckPolicy: nats.AckExplicitPolicy, AckWait: BridgeAckWait, DeliverPolicy: nats.DeliverNewPolicy,
 		FilterSubjects: []string{m.cfg.Bus + ".ch." + home + ".*", m.cfg.Bus + ".hu." + home + ".*",
-			m.cfg.Bus + ".ans." + home + ".*", m.cfg.Bus + ".remark." + home + ".*"}, // the remark: #770
+			m.cfg.Bus + ".ans." + home + ".*", m.remarkFilter(home)}, // the remark: #770
 		Metadata: map[string]string{metaService: bridgeMark},
 	}
 }

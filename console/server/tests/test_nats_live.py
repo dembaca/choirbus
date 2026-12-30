@@ -146,17 +146,10 @@ async def rig(tmp_path):
         + "] } }\n")
     proc = natsproc.popen([binary, "-c", str(conf)],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    natsproc.await_up(proc, port, tmp_path / "nats.log")
     admin = NatsClient()
     try:
-        for _ in range(100):
-            try:
-                await admin.connect(url, user="admin", password=admin_pw,
-                                    allow_reconnect=False)
-                break
-            except Exception:  # noqa: BLE001
-                await asyncio.sleep(0.1)
-        else:
-            pytest.fail("nats-server did not start")
+        await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False)
         for name, spec in (("PRESENCE", PRESENCE_STREAM), ("STATS", STATS_STREAM),
                            ("KV_BUS_NOTICES", NOTICES_STREAM)):
             reply = await admin.request(f"$JS.API.STREAM.CREATE.{name}",
@@ -734,3 +727,52 @@ async def test_a_renewals_record_on_the_old_connection_is_not_lost(rig) -> None:
     assert conns[0].is_closed
     assert r.credential_iat > first, "the renewal's record was lost"
     await until(lambda: r.early.standing == 2, what="the renewal to stand")
+
+
+async def test_the_persons_own_signed_settings_over_a_real_consumer(rig) -> None:
+    """RT-6.52 step 10d (#1595): the trust consumer as the login service makes it (`consumers.EnsurePersonTrust`),
+    with its idle heartbeat. The records are complete once a heartbeat names them, over renewals too; with no
+    consumer nothing is; one made anew, with records or without, starts the list over."""
+    admin: NatsClient = rig["admin"]
+    r: PersonReader = rig["good"]
+
+    async def api(what: str, spec: dict | None = None) -> None:
+        reply = await admin.request(f"$JS.API.{what}", json.dumps(spec or {}).encode(), timeout=5.0)
+        assert not json.loads(reply.data).get("error"), reply.data
+
+    name = f"person-dion_{r.login}_trust"
+
+    async def consumer() -> None:
+        await api(f"CONSUMER.CREATE.TRUST.{name}", {"stream_name": "TRUST", "config": {
+            "name": name, "durable_name": name, "ack_policy": "none", "deliver_policy": "all", "mem_storage": True,
+            "deliver_subject": r.deliver_trust, "filter_subject": "trust.*.dion", "idle_heartbeat": 200_000_000,
+            "inactive_threshold": 900 * 1_000_000_000}})
+
+    def homes() -> list[str]:
+        return [x["home"] for x in r.view.own_trust()["records"]]
+
+    await api("STREAM.CREATE.TRUST", {"name": "TRUST", "subjects": ["trust.>"], "max_msgs_per_subject": 32})
+    await make_consumers(admin, r)
+    await publish_record(admin, r)
+    for subject in ("trust.dev.dion", "trust.dev.other", "trust.ops.dion"):
+        await admin.publish(subject, b"an envelope")
+    await admin.flush()
+    r.start()
+    await until(lambda: r.state == "reading" and r.connects >= 2, what="a renewal without the consumer")
+    assert r.view.own_trust() == {"state": "reading", "records": []} and not r.own_trust.gap
+    await consumer()
+    await until(lambda: r.view.own_trust()["state"] == "complete", what="the first reading")
+    assert homes() == ["dev", "ops"]
+    seen = r.connects
+    await admin.publish("trust.dev.dion", b"a later one")
+    await until(lambda: len(homes()) == 3 and r.connects >= seen + 3, what="a new record over renewals")
+    assert homes() == ["dev", "ops", "dev"] and r.view.own_trust()["state"] == "complete"
+    await api(f"CONSUMER.DELETE.TRUST.{name}")
+    await consumer()                        # the same records again, from number 1
+    await asyncio.sleep(1.0)
+    await until(lambda: r.view.own_trust()["state"] == "complete", what="the consumer made anew")
+    assert homes() == ["dev", "ops", "dev"]
+    await api(f"CONSUMER.DELETE.TRUST.{name}")
+    await api("STREAM.PURGE.TRUST")
+    await consumer()                        # nothing matches now: only the heartbeat's number says so
+    await until(lambda: homes() == [] and r.view.own_trust()["state"] == "complete", what="made anew, empty")
