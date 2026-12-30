@@ -1174,6 +1174,30 @@ def test_an_unanswered_post_blocks_the_turn_end_once(mm, run):
     assert " 1\n" in (run.state_dir / f"unanswered-{ME}.env").read_text()  # reminded, still open
 
 
+def test_a_newer_post_in_an_answered_thread_is_named_with_its_thread(mm, run):
+    """RT-6.2 step 2, #1860: the thread was answered before, then a newer post came: the block names that
+    post and the thread to answer in; a root is named once. The same words as turnend.answer."""
+    from choirbus import turnend
+
+    last_post(run, "IDLE · done: x")
+    root = "r" * 26
+    unanswered(run, root_id=root)
+    assert run("cli/choirbus-post.sh", PROJECT, "Yes, merged.", root, **IN_PROJECT).code == 0
+    last_post(run, "IDLE · done: x")
+    newer = "n1:proj:7"
+    unanswered(run, newer, root)
+    unanswered(run, "d" * 26, "d" * 26)
+    unanswered(run, "n1:@dm:5", "n1:@dm:5", "@agent", "DM", "bob", dm=1)
+    r = run(STOP, CB_LISTEN_SEC="0")
+    assert r.blocked and r.reason.count(root) == 1 and ASKED not in r.reason
+    assert (f"~proj post {newer} by dembaca, thread {root}; ~proj post {'d' * 26} by dembaca; "
+            "DM post n1:@dm:5 by bob, no thread: post_message(to=bob). Answer") in r.reason
+    rows = [{"channel": "proj", "post_id": p, "root_id": t, "author": "dembaca"}
+            for p, t in ((newer, root), ("d" * 26, "d" * 26))]
+    rows.append({"channel": "DM", "post_id": "n1:@dm:5", "root_id": "n1:@dm:5", "author": "bob", "to": "bob"})
+    assert r.reason == turnend.answer(rows)["reason"]
+
+
 def test_an_answer_that_cannot_be_marked_does_not_block(mm, run, monkeypatch):
     """RT-6.2 step 2: the hook marks the posts it blocks for (POST
     /v1/reminded); when that fails it lets the answer alone go, so it never
