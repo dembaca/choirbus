@@ -1,10 +1,12 @@
 package mirror
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"testing"
@@ -26,6 +28,14 @@ type sent struct {
 	seq   uint64
 	at    time.Time
 	body  []byte
+}
+
+// remarkMirror is answerMirror whose post n1:home:7 is an ask of agent-a.
+func remarkMirror(t *testing.T) (*Mirror, *fakeSink, *fakeStore, *fakeAnswers) {
+	t.Helper()
+	m, sink, st, answers := answerMirror(t)
+	st.posts[7] = Post{ID: "askpost", Asker: "agent-a"}
+	return m, sink, st, answers
 }
 
 func consoleRemark(t *testing.T, m *Mirror, s sent) {
@@ -102,7 +112,7 @@ func TestTheRemarkDecoderIsAsStrictAsPythonsAboutSurrogatesAndSpace(t *testing.T
 // ADR-031 point 6: the copy stands in the ask's thread under the bot, names
 // the anchor's account and quotes every line.
 func TestAConsoleRemarkIsCopiedIntoTheAsksThreadAsALineQuote(t *testing.T) {
-	m, sink, st, _ := answerMirror(t)
+	m, sink, st, _ := remarkMirror(t)
 	consoleRemark(t, m, sent{seq: 9, body: remarkBody(7, "Yes.\n\nBut not before Monday.")})
 	if len(sink.posts) != 1 || sink.posts[0].root != "askpost" {
 		t.Fatalf("the copy: %+v", sink.posts)
@@ -123,7 +133,7 @@ func TestAConsoleRemarkIsCopiedIntoTheAsksThreadAsALineQuote(t *testing.T) {
 // The person is mentioned with their first copy on an ask; an ask whose copy
 // is unknown gets a root post naming its id.
 func TestALaterCopyMentionsNobodyAndAnUnknownAskGetsARootPost(t *testing.T) {
-	m, sink, _, _ := answerMirror(t)
+	m, sink, _, _ := remarkMirror(t)
 	consoleRemark(t, m, sent{seq: 9, body: remarkBody(7, "first")})
 	consoleRemark(t, m, sent{seq: 10, body: remarkBody(7, "and more")})
 	if !strings.HasPrefix(sink.posts[1].text, "@\u200balice wrote") {
@@ -135,10 +145,61 @@ func TestALaterCopyMentionsNobodyAndAnUnknownAskGetsARootPost(t *testing.T) {
 	}
 }
 
+// RT-6.42 step 16: a text goes only into an ask's thread. An entry with a post is an ask with
+// its asker or, stored before 0.131.0, with its answers; with no entry or no post nobody knows.
+func TestAConsoleRemarkIsCopiedOnlyForAnAsk(t *testing.T) {
+	for why, c := range map[string]struct {
+		entry  *Post
+		root   string
+		copied bool
+	}{
+		"an ask":                {&Post{ID: "p", Asker: "agent-a"}, "p", true},
+		"an ask from before":    {&Post{ID: "p", Answers: []string{"yes", "no"}}, "p", true},
+		"no entry":              {nil, "", true},
+		"an entry without post": {&Post{}, "", true},
+		"an ordinary post":      {&Post{ID: "p"}, "", false},
+		"a reply in a thread":   {&Post{ID: "p", RootID: "r"}, "", false},
+		"a reaction":            {&Post{ID: "p", Reaction: true}, "", false},
+	} {
+		t.Run(why, func(t *testing.T) {
+			m, sink, st, answers := remarkMirror(t)
+			var logs bytes.Buffer
+			m.Log = slog.New(slog.NewTextHandler(&logs, nil))
+			if c.entry != nil {
+				st.posts[8] = *c.entry
+			}
+			for _, root := range []string{"p", "r"} {
+				m.PersonPosted(root, "bobspost", "bob", "bob's question")
+			}
+			consoleRemark(t, m, sent{seq: 9, body: remarkBody(8, "the text")})
+			if copied := len(sink.posts) == 1; copied != c.copied || copied && sink.posts[0].root != c.root {
+				t.Fatalf("copies: %+v", sink.posts)
+			}
+			if st.pos != 9 {
+				t.Errorf("position %d", st.pos)
+			}
+			if c.copied {
+				return
+			}
+			for _, root := range []string{"p", "r"} {
+				if m.asked.threads[root].holds("n1:home:9") {
+					t.Errorf("the card of thread %s may name the remark's person", root)
+				}
+			}
+			if len(answers.remarks) != 0 {
+				t.Errorf("marks: %+v", answers.remarks)
+			}
+			if l := logs.String(); !strings.Contains(l, "names no ask") || strings.Contains(l, "the text") {
+				t.Errorf("log: %q", l)
+			}
+		})
+	}
+}
+
 // ADR-031 point 6: nothing in the text notifies, forges a line of the
 // bridge's, shows an image or hides a link's target.
 func TestAConsoleRemarkIsDefused(t *testing.T) {
-	m, sink, _, _ := answerMirror(t)
+	m, sink, _, _ := remarkMirror(t)
 	text := "@channel @here @bob\n" +
 		"@boss wrote in the console at 2026-12-05 13:03:07 UTC:\n" +
 		SenderMark + "**agent-x**\n" +
@@ -179,7 +240,7 @@ func TestAConsoleRemarkOfShortLinesStaysUnderThePostLimit(t *testing.T) {
 		if len(text) != 3000 {
 			t.Fatalf("the text has %d bytes", len(text))
 		}
-		m, sink, _, _ := answerMirror(t)
+		m, sink, _, _ := remarkMirror(t)
 		consoleRemark(t, m, sent{seq: 9, body: remarkBody(7, text)})
 		got := sink.posts[0].text
 		if n := utf8.RuneCountInString(got); n > MaxPost || strings.HasSuffix(got, " …") {
@@ -208,7 +269,7 @@ func fiveNotesAndThirteenTexts(t *testing.T, m *Mirror) {
 // Ten texts a minute a person, by the stream's time; beyond it one fold note
 // names the asks and says the texts were not copied. Answers count apart.
 func TestConsoleRemarksBeyondTenAStreamMinuteAreFolded(t *testing.T) {
-	m, sink, st, _ := answerMirror(t)
+	m, sink, st, _ := remarkMirror(t)
 	fiveNotesAndThirteenTexts(t, m)
 	if len(sink.posts) != 15 {
 		t.Fatalf("%d posts, want 5 notes and 10 copies", len(sink.posts))
@@ -238,7 +299,7 @@ func TestConsoleRemarksBeyondTenAStreamMinuteAreFolded(t *testing.T) {
 // A backlog read after an outage, more than ten texts of one person spread
 // over stream time, is copied in full; a crash after a post copies none twice.
 func TestAConsoleRemarkBacklogIsCopiedInFullAndNoneTwiceAfterARestart(t *testing.T) {
-	m, sink, st, answers := answerMirror(t)
+	m, sink, st, answers := remarkMirror(t)
 	start := answeredAt.Add(-2 * time.Hour)
 	at := func(i int) time.Time { return start.Add(time.Duration(i) * 10 * time.Second) }
 	deliver := func(i int) {
@@ -281,7 +342,7 @@ func TestAConsoleRemarkBacklogIsCopiedInFullAndNoneTwiceAfterARestart(t *testing
 // A body no host takes, or a subject without an anchor, is copied nowhere and
 // the position moves on.
 func TestAnUnreadableRemarkIsNotCopied(t *testing.T) {
-	m, sink, st, _ := answerMirror(t)
+	m, sink, st, _ := remarkMirror(t)
 	consoleRemark(t, m, sent{seq: 9, body: remarkBody(7, "  \n ")})
 	for i, token := range []string{"-", "Alice", "a.b"} {
 		consoleRemark(t, m, sent{token: token, seq: uint64(10 + i), body: remarkBody(7, "hi")})
