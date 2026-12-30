@@ -320,9 +320,6 @@ class View:
         # the full ask cards of the asks in the records (#667 part 2, RT-6.43 steps 6 and 14)
         self.card_book = askcards.CardBook()
         self.prompt_book = prompts.PromptBook()
-        # the threads the session read (#796, ADR-015's amendment of 2026-12-11, point 5):
-        # bounded, kept minutes, dropped at the session's end — nothing to disk
-        self.thread_book = threads.ThreadBook()
         # the status records of the login service and the bridge (ADR-044, an operator's reader)
         self.services = service_health.ServiceBook(presence_subject)
         self.fleet.card_lookup = self.card_book.card
@@ -366,7 +363,6 @@ class View:
         self._closed = True
         if self._seen_all is not None:
             self._seen_all.cancel()
-        self.thread_book = threads.ThreadBook()   # the threads it read go with it (#796)
         if self.reader is not None:
             self.reader.stop()
         if self.sender is not None:
@@ -1103,6 +1099,9 @@ class PersonReader(_Publisher):
         # deliver right, not one subscription per request — eight subscriptions is all the
         # credential allows (maxPersonSubs)
         self.deliver_req = f"{base}.req.>"
+        # the login's reads run one at a time (#796): the login service makes one consumer
+        # per login, so a second read's would delete the first's mid-delivery
+        self.read_lock = asyncio.Lock()
         # the chat link requests waiting for their answer, by request id
         self._req_answers: dict[str, asyncio.Future[bytes]] = {}
         self.record_subject = f"{settings.presence_subject}.{PERSON}.{self.login}.v1"
@@ -1598,9 +1597,15 @@ class PersonReader(_Publisher):
             if collect.done:
                 done.set()
 
-        sub = await nc.subscribe(deliver, cb=delivery)
         try:
-            await nc.flush()
+            sub = await nc.subscribe(deliver, cb=delivery)
+        except Exception:  # noqa: BLE001 - no subscription: the read cannot run
+            raise NoConnection(self.login) from None
+        try:
+            try:
+                await nc.flush()
+            except Exception:  # noqa: BLE001 - the connection is gone: the read cannot run
+                raise NoConnection(self.login) from None
             if not collect.done:
                 try:
                     await asyncio.wait_for(done.wait(), wait)
@@ -1636,26 +1641,17 @@ class PersonReader(_Publisher):
         waiter: asyncio.Future[bytes] = loop.create_future()
         self._req_answers[rid] = waiter
         try:
+            # the bridge's scaffold wants the request's envelope (requests.go, `Request`),
+            # not the payload alone, and its answer carries the links in `result`
             await nc.publish(f"{self.settings.req_subject}.chatlinks.{anchor}.{self.login}",
-                             json.dumps({"v": 1, "ids": post_ids}).encode(), reply=reply)
+                             threads.chat_link_body(rid, post_ids), reply=reply)
             await nc.flush()
             body = await asyncio.wait_for(asyncio.shield(waiter), wait)
         except Exception:  # noqa: BLE001 - no answer in time is no link
             return None
         finally:
             self._req_answers.pop(rid, None)
-        try:
-            doc = json.loads(body)
-            if (not isinstance(doc, dict) or doc.get("v") != 1
-                    or not isinstance(doc.get("links"), list)):
-                raise ValueError("not the answer's form")
-            for row in doc["links"]:
-                if (not isinstance(row, dict) or not isinstance(row.get("id"), str)
-                        or not isinstance(row.get("link"), str)
-                        or not row["link"].startswith("https://")):
-                    raise ValueError("not the answer's form")
-            links = {row["id"]: row["link"] for row in doc["links"]}
-        except (ValueError, KeyError, TypeError):
+        links = threads.chat_link_links(rid, body)
+        if links is None:
             log.warning("console: login %.10s…: a chat link answer was dropped", self.login)
-            return None
         return links

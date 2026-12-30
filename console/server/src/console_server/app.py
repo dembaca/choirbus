@@ -1111,7 +1111,7 @@ class Console:
                                        API_HEADERS)
         assert self.directory is not None      # _as_person answers 501 without it
         return (threads.Reads(self.settings, self.directory, view.reader,
-                              view.thread_book, person.sub), access)
+                              person.sub), access)
 
     async def _read_answer(self, run) -> httpd.Response:
         """One read's answer as the page's response: the login service's statuses as
