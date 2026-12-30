@@ -16,7 +16,7 @@ import { chatApprovalsEnvelope, followEnvelope, foreignRequestsEnvelope } from "
 import { loadFollows, saveFollow } from "../trust/followStore"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import * as own from "../trust/ownSettings"
-import { b64u, loads, TERM_MAX, unb64u, type Bytes } from "../trust/signedobj"
+import { b64u, loads, parse, TERM_MAX, unb64u, type Bytes } from "../trust/signedobj"
 import { softPasskey } from "../trust/softPasskey"
 import { UNSIGNED } from "../trust/unsigned"
 import { ForeignCell, UNKNOWN_EARLIER } from "./ForeignRequests"
@@ -1375,6 +1375,7 @@ describe("the Manage page as a whole: what it hands to its homes (#1812)", () =>
   const onMe = vi.fn(), onAddAgent = vi.fn()
   let follow: string | undefined
   let login: Operator
+  let homes: HomesAnswer
   const stale = { ...me, loginFreshUntil: Date.now() - 1, freshLogin: "/login?fresh=1" } as Operator
   const fresh = { ...me, loginFreshUntil: Date.now() + 600_000, freshLogin: "/login?fresh=1" } as Operator
   const tree = (): El[] => {
@@ -1391,10 +1392,11 @@ describe("the Manage page as a whole: what it hands to its homes (#1812)", () =>
   const closed = (): void => { vi.stubGlobal("window", { open: () => ({ closed: true }), addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } }) }
 
   beforeEach(() => {
-    api = { ...api, homes: async () => data, myAgents: async () => ({ agents: mine ?? [], ...(trust ? { trust } : {}) }), me: async () => who }
+    api = { ...api, homes: async () => homes, myAgents: async () => ({ agents: mine ?? [], ...(trust ? { trust } : {}) }), me: async () => who }
     vi.stubGlobal("document", { addEventListener: () => {}, removeEventListener: () => {} })
     login = fresh
     follow = undefined
+    homes = data
     onMe.mockClear()
     onAddAgent.mockClear()
   })
@@ -1431,6 +1433,48 @@ describe("the Manage page as a whole: what it hands to its homes (#1812)", () =>
     await vi.waitFor(() => { expect(trustSend).toHaveBeenCalledTimes(1) }, 3000)
     expect(read).toHaveBeenCalled()                              // the pop-up came first
     expect(onMe).toHaveBeenCalledWith(expect.objectContaining({ loginFreshUntil: fresh.loginFreshUntil }))
+  })
+
+  it("a home of another person: the follow's fields are locked while the pop-up is open, and what is seen is sent", async () => {
+    mine = [{ name: "a", home: "recipes", last_login: 0 }]
+    trust = { left: 300, covered: ["recipes"] }
+    follow = "recipes"
+    login = stale
+    who = stale
+    const pop = { closed: false }
+    vi.stubGlobal("window", { open: () => pop, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    await vi.waitFor(() => { expect(labelled("Accept tasks from in recipes").length).toBe(1) })
+    const pick = (): El | undefined => labelled("Accept tasks from in recipes")[0]
+    const conditions = (): unknown[] => ["Whose coordinator in recipes", "Sandboxed agents only in recipes", "Repo pattern for recipes", "Hosts for recipes"]
+      .map((label) => labelled(label)[0]?.props.disabled)
+    ;(pick()?.props.onChange as (e: { target: { value: string } }) => void)({ target: { value: "on" } })
+    await vi.waitFor(() => { expect(labelled("Save with passkey for recipes")[0]?.props.disabled).toBe(false) })
+    expect([pick()?.props.disabled, ...conditions()]).toEqual([false, false, false, false, false])
+    click(labelled("Save with passkey for recipes")[0])
+    expect([pick()?.props.disabled, ...conditions()]).toEqual([true, true, true, true, true]) // nothing is taken back under it
+    pop.closed = true // the person closes the window without signing in
+    await vi.waitFor(() => { expect(text()).toContain("Sign-in closed.") }, 3000)
+    expect([pick()?.props.disabled, pick()?.props.value]).toEqual([false, "on"]) // open again, with what stands there
+    expect(trustSend).not.toHaveBeenCalled()
+    pop.closed = false
+    click(labelled("Save with passkey for recipes")[0])
+    expect(pick()?.props.disabled).toBe(true)
+    who = fresh
+    pop.closed = true
+    await vi.waitFor(() => { expect(trustSend).toHaveBeenCalledTimes(1) }, 3000)
+    const env = loads(new TextEncoder().encode(trustSend.mock.calls[0]?.[0].envelope)) as { object: string }
+    expect(parse(unb64u(env.object))[1]).toMatchObject({ kind: "follow", persons: ["erin"] }) // the follow that was seen
+  })
+
+  it("a halted own home says nothing, so its open row keeps its Add agent", async () => {
+    homes = { ...data, owned: [...data.owned, { name: "shed", public: false, halt: { by: "s0", admin: false, at: 1 } }] } as HomesAnswer
+    mine = []
+    trust = { left: 300, covered: [] }
+    await vi.waitFor(() => { expect(labelled("Edit shed").length).toBe(1) })
+    click(labelled("Edit shed")[0])
+    await vi.waitFor(() => { expect(labelled("Edit shed")[0]?.props["aria-expanded"]).toBe(true) })
+    expect(text()).not.toContain("No agent of yours here")
+    expect(rowAdd("shed").length).toBe(1)
   })
 
   it("an own home: the note, one Add agent, No coordinator kept off; and the fresh login before its passkey", async () => {
