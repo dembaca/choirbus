@@ -3020,7 +3020,9 @@ class NatsPort:
         A second proof beside the bots' records (ADR-046, RT-6.42 step 11): the bridge named the
         Mattermost post `mm_post` the copy of exactly this post in a history answer (`_said_copy`),
         whichever bot it stands under: the bridge's shared one, or one whose record is gone. Either
-        proof is enough.
+        proof is enough. A number used again is another post: where the bridge's word names a time for the copy
+        that is not the one this host holds for the post, the bot's record does not make it this post's copy
+        (`_said_another`).
 
         After a restart the memory may have fallen out, so the sender of a copy is unknown.
         The session's own bot is still the copy's author for a sequence that is an open ask of
@@ -3029,6 +3031,8 @@ class NatsPort:
         """
         if mm_post and self._said_copy(home, seq, mm_post):
             return True
+        if mm_post and self._said_another(home, seq, mm_post):
+            return False  # a number used again is another post
         sender = self._sender_of(home, seq)
         if sender is not None:
             return await self._agent_bot(user_id, home, {sender})
@@ -5995,10 +5999,9 @@ class NatsPort:
         copies, notes = result.get("copies"), result.get("notes")
         if isinstance(copies, Mapping):
             self._proving.add(channel)
-        words = [_copy_word(channel, i, e) for i, e in (copies.items() if isinstance(copies, Mapping) else ())]
-        words += [_note_word(channel, i, of) for i, of in (notes.items() if isinstance(notes, Mapping) else ())]
-        ids = [*(copies if isinstance(copies, Mapping) else ()), *(notes if isinstance(notes, Mapping) else ())]
-        for mm_id, word in zip(ids, words):
+        said = [(i, _copy_word(channel, i, e)) for i, e in (copies.items() if isinstance(copies, Mapping) else ())]
+        said += [(i, _note_word(channel, i, of)) for i, of in (notes.items() if isinstance(notes, Mapping) else ())]
+        for mm_id, word in said:
             if word is not None:
                 self._bridge_words[mm_id] = word
                 self._bridge_words.move_to_end(mm_id)
@@ -6028,6 +6031,19 @@ class NatsPort:
             return False
         asked = self._open_ask_at(home, seq)
         return asked is not None and stream_ms(word.at) // 1000 == asked
+
+    def _said_another(self, home: str, seq: int, mm_post: str) -> bool:
+        """ADR-046: whether the bridge named `mm_post` the copy of the home's post `seq` with a time that is not the
+        one this host holds for it (the post in the memory, else the open ask): a number used again is another
+        post, so the copy is not this post's, under whichever bot it stands. No where the bridge named no time or
+        the host holds none."""
+        word = self._bridge_words.get(mm_post)
+        if word is None or word.note or (word.home, word.seq) != (home, seq) or not word.at:
+            return False
+        if seq in self._posts.get(home, {}):
+            return stream_ms(word.at) != self._posts[home][seq].create_at
+        asked = self._open_ask_at(home, seq)
+        return asked is not None and stream_ms(word.at) // 1000 != asked
 
     def _open_ask_at(self, home: str, seq: int) -> int | None:
         """The second this session's open ask `seq` of the home was posted at, as the asks file keeps it

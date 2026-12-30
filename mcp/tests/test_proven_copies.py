@@ -251,6 +251,52 @@ async def test_a_reused_sequence_of_an_open_ask_takes_nothing_from_the_older_cop
         await port.stop()
 
 
+OWN_BOT = "w" * 26  # the session's own bot, which the bridge's record names
+
+
+def _own_bot(port: NatsPort, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
+    async def record(user_id: str, _home: str, senders: Any) -> bool:
+        return user_id == OWN_BOT and name in senders
+    monkeypatch.setattr(port, "_agent_bot", record)
+
+
+@pytest.mark.parametrize("word", ["an older time", "the post's time", "none"])
+async def test_a_number_used_again_is_another_post_under_the_agents_own_bot_too(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, word: str) -> None:
+    """ADR-046: a copy under the agent's own bot, which the bot's record proves. Where the bridge names a time
+    for it that is not the post's, it is the copy of another post of that number: the 👍 on it does not count for
+    the new ask. A copy of the post's own time counts, and so does one the bridge says nothing of."""
+    port, _inner = await _setup(rig, monkeypatch)
+    try:
+        me = rig.names["alice"]
+        _own_bot(port, monkeypatch, me)
+        mine = await port.post("the new ask", channel_id=WORK)
+        at = {"an older time": mine.create_at - 86_400_000, "the post's time": mine.create_at}.get(word)
+        copies = {} if at is None else {COPY: _said(mine.id, me, _ns(at))}
+        got = _is_copy(await _read(rig, port, _with(_rows(port, mine.id, OWN_BOT), copies=copies)), mine.id)
+        assert got == (word != "an older time")
+    finally:
+        await port.stop()
+
+
+@pytest.mark.parametrize("word", ["an older time", "the ask's time"])
+async def test_a_number_used_again_is_another_post_for_an_open_ask_under_the_agents_own_bot(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, word: str) -> None:
+    """ADR-046: the same for an open ask the memory lost, by the ask's second."""
+    port, _inner = await _setup(rig, monkeypatch)
+    try:
+        asked, me = _now() - 60, rig.names["alice"]
+        _own_bot(port, monkeypatch, me)
+        port.ask_source = lambda: [OpenAsk(mm="n1:home:7", kind="approval", human="alice", title="t",
+                                           asked=asked)]
+        at = asked * 1000 - (1 if word == "an older time" else 0)
+        by_id = await _read(rig, port, _with(_rows(port, "n1:home:7", OWN_BOT),
+                                             copies={COPY: _said("n1:home:7", me, _ns(at))}))
+        assert by_id[REPLY].root_id == (COPY if word == "an older time" else "n1:home:7")
+    finally:
+        await port.stop()
+
+
 async def test_the_ports_memory_of_the_bridges_words_is_bounded_and_forgets_only_by_its_bound(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-046: a later answer that does not name a post takes no earlier word back; only the bound lets the
