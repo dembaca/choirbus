@@ -31,12 +31,17 @@ const SETTLE_SEC = 300
 /** What stands for a home: the record this browser signed, for SETTLE_SEC; then what its live agents on hosts
  * that know patterns state, those whose statement counts (`patternCounts`: the home owner's own; another owner's
  * never states `ad-hoc`); with none of them running, the signed record while its term runs. */
-export function patternNow(saved: SavedPattern | null, cards: AgentCard[] | undefined, home: string, now: number): Pattern {
+export const patternNow = (saved: SavedPattern | null, cards: AgentCard[] | undefined, home: string, now: number): Pattern =>
+  patternStated(saved, cards, home, now) ?? "coordinator"
+
+/** `patternNow` without its default: null where neither this browser nor a counting host says. */
+export function patternStated(saved: SavedPattern | null, cards: AgentCard[] | undefined, home: string,
+  now: number): Pattern | null {
   const kept = saved && now < saved.until ? saved : null
   if (kept && now - kept.iat < SETTLE_SEC) return kept.pattern
   const telling = (cards ?? []).filter((c) => bare(c.home) === bare(home) && c.state !== "offline" && !tooOld(c.version)
     && c.patternCounts)
-  if (telling.length === 0) return kept?.pattern ?? "coordinator"
+  if (telling.length === 0) return kept?.pattern ?? null
   return telling.some((c) => c.pattern === "ad-hoc") ? "ad-hoc" : "coordinator"
 }
 
@@ -116,6 +121,16 @@ function Renew({ saved, busy, onRenew }: { saved: SavedPattern | null; busy: boo
   )
 }
 
+/** The signature that is due, with its end where the record has one. */
+function SaveRow({ term, disabled, onSave }: { term: boolean; disabled: boolean; onSave: () => void }) {
+  return (
+    <div className="homes-pattern__save">
+      {term && <span className="homes-note">until {dayText(nowSec() + TERM_MAX)}</span>}
+      <button type="button" className="homes-primary" disabled={disabled} onClick={onSave}>Save with passkey</button>
+    </div>
+  )
+}
+
 function ReviewerNames({ cards, home }: { cards: AgentCard[] | undefined; home: string }) {
   return (
     <ul className="homes-people" aria-label={`Reviewers in ${home}`}>
@@ -127,21 +142,23 @@ function ReviewerNames({ cards, home }: { cards: AgentCard[] | undefined; home: 
 /** "Designated Coordinator" and "Designated Reviewers" of an own home, one signed record (RT-6.70 step 8);
  * `tasks` ("Accept tasks from") stands on the first line only with a coordinator. "Save with passkey" appears
  * once a switch differs from what stands and signs only once both have a value: an unknown "Designated
- * Reviewers" is never signed as No. */
+ * Coordinator" or "Designated Reviewers" is never signed as a guess. */
 export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy; tasks: ReactNode }) {
   const [picked, setPicked] = useState<Pattern | null>(null)
   const [pickedReviewers, setPickedReviewers] = useState<boolean | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
   const saved = loadPattern(by.anchor, home)
-  const stands = patternNow(saved, by.cards, home, nowSec())
+  const stated = patternStated(saved, by.cards, home, nowSec())
   const reviewersStand = reviewersNow(saved, by.cards, home, nowSec())
-  const shown = picked ?? stands
+  const shown = picked ?? stated
   const reviewers = pickedReviewers ?? reviewersStand
   const none = shown === "ad-hoc"
-  const switched = shown !== stands || reviewers !== reviewersStand
+  const term = none || reviewers === true // the record ends what it says after its term
+  const switched = shown !== stated || reviewers !== reviewersStand
+  const chosen = shown !== null && reviewers !== null
   const save = async (): Promise<void> => {
-    if (busy || reviewers === null) return
+    if (busy || shown === null || reviewers === null) return
     setBusy(true)
     setNote(null)
     try {
@@ -156,9 +173,9 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
   return (
     <div className="homes-setting homes-pattern">
       <div className="homes-pattern__line">
-        <YesNo label="Designated Coordinator" group={`Coordinator of ${home}`} yes={!none}
+        <YesNo label="Designated Coordinator" group={`Coordinator of ${home}`} yes={shown === null ? null : !none}
           onPick={(yes) => { setPicked(yes ? "coordinator" : "ad-hoc"); setNote(null) }} />
-        {!switched && reviewers !== null && (none || reviewers) && <Renew saved={saved} busy={busy} onRenew={() => { void save() }} />}
+        {!switched && chosen && term && <Renew saved={saved} busy={busy} onRenew={() => { void save() }} />}
         {!none && tasks}
       </div>
       <div className="homes-pattern__line">
@@ -167,12 +184,7 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
         {reviewers === true && <ReviewerNames cards={by.cards} home={home} />}
       </div>
       {none && <OlderHosts hosts={olderHosts(by.cards, home)} />}
-      {switched && (
-        <div className="homes-pattern__save">
-          {(none || reviewers) && <span className="homes-note">until {dayText(nowSec() + TERM_MAX)}</span>}
-          <button type="button" className="homes-primary" disabled={busy || reviewers === null} onClick={() => { void save() }}>Save with passkey</button>
-        </div>
-      )}
+      {switched && <SaveRow term={term} disabled={busy || !chosen} onSave={() => { void save() }} />}
       <NoteLine note={note} />
     </div>
   )

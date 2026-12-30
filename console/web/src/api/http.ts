@@ -558,14 +558,14 @@ export function httpApi(base: string): ConsoleApi {
     keysRemove(credentialId: string): Promise<KeysView> {
       return keysAct({ act: "remove", credential_id: credentialId })
     },
-    async wish(wish: RoleWish): Promise<void> {
+    async wish(wish: RoleWish): Promise<number> {
       const res = await call(`${strip}/v1/fleet/wish`, {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(wish),
       })
-      const body = await res.json().catch(() => ({})) as { state?: unknown }
-      if (res.status === 200 && body.state === "sent") return
+      const body = await res.json().catch(() => ({})) as { state?: unknown; until?: unknown }
+      if (res.status === 200 && body.state === "sent" && typeof body.until === "number") return body.until
       throw new AnswerRefused(typeof body.state === "string" ? body.state : "unavailable", res.status, null)
     },
     async trustSend(body: TrustSend): Promise<void> {

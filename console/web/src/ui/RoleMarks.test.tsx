@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 
 import type { AgentCard } from "../api/types"
-import { rolesShown, RowRoles } from "./RoleMarks"
+import { markNow, rolesShown, RowRoles, underSwitch } from "./RoleMarks"
 import { roleTitle, wantOn } from "./roles"
 
 const card = (roles: AgentCard["roles"], over: Partial<AgentCard> = {}): AgentCard =>
@@ -28,6 +28,23 @@ describe("the role symbols (RT-6.70 step 11, #1643)", () => {
   it("wishes the end of a lit or dim symbol, the role else", () => {
     expect([null, { state: "off" }, { state: "ending" }, { state: "wanted" }, { state: "active" }]
       .map((m) => wantOn(m as Parameters<typeof wantOn>[0]))).toEqual([true, true, true, false, false])
+  })
+
+  it("shows the wish just sent until the card says something new, and no \"wanted\" past its time", () => {
+    const sent = { was: "null", mark: { state: "wanted" as const, until: 2000 } }
+    expect(markNow(null, sent, 1000)).toEqual(sent.mark)
+    expect(wantOn(markNow(null, sent, 1000))).toBe(false) // a second click is no new wish
+    expect(markNow({ state: "active" }, sent, 1000)).toEqual({ state: "active" })
+    expect(markNow(null, sent, 2000)).toBeNull()
+    expect(markNow({ state: "wanted", until: 2000 }, undefined, 2000)).toEqual({ state: "off", why: "expired" })
+    expect(markNow({ state: "wanted" }, undefined, 2000)).toEqual({ state: "wanted" })
+  })
+
+  it("shows a crown still worn without a coordinator as ending, and keeps its button", () => {
+    const worn = card({ mine: true, crown: { state: "active" }, reviewer: null }, { pattern: "ad-hoc", patternCounts: true })
+    expect(rolesShown(worn, [worn], "hu", 100)).toEqual(["crown"])
+    expect(underSwitch("crown", worn, false).roles?.crown).toEqual({ state: "ending" })
+    expect(underSwitch("crown", worn, true)).toBe(worn)
   })
 
   it("offers a button only on an own card, and only where it acts", () => {

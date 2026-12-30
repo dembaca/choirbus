@@ -991,8 +991,8 @@ export interface ConsoleApi {
   /** `POST /v1/trust/send` (RT-6.52 step 10c): one signed envelope to a home's trust subject,
    * published under the person's own login; throws TrustRefused when nothing was sent. */
   trustSend(body: TrustSend): Promise<void>
-  /** `POST /v1/fleet/wish` (RT-6.70 step 1); a refusal is an AnswerRefused with the server's `state`. */
-  wish(wish: RoleWish): Promise<void>
+  /** `POST /v1/fleet/wish` (RT-6.70 step 1): the wish's `until` in ms; a refusal is an AnswerRefused with the server's `state`. */
+  wish(wish: RoleWish): Promise<number>
   /** The person's own passkeys (RT-6.55 step 4); throws KeysRefused with the login service's word. */
   keysList(): Promise<KeysView>
   /** Registers a key (an envelope the page signed, as base64url) or removes one; answers the list after it. */

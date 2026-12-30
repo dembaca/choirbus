@@ -824,10 +824,10 @@ export function mockApi(): ConsoleApi {
     homesAct(_body: HomeAct): Promise<void> {
       return Promise.resolve()
     },
-    wish(wish: RoleWish): Promise<void> {
+    wish(wish: RoleWish): Promise<number> {
       cardsNow = cardsNow.map((c) => c.name !== wish.agent || !c.roles ? c : { ...c, roles: { ...c.roles,
         [wish.role]: wish.want === "on" ? { state: "wanted", until: now() + 3600_000 } : null } })
-      return Promise.resolve()
+      return Promise.resolve(now() + 3600_000)
     },
     trustSend(_body: TrustSend): Promise<void> {
       return Promise.resolve()

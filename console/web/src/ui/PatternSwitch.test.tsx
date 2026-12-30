@@ -86,7 +86,7 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
   })
 
   it("keeps \"Accept tasks from\" with a coordinator only, and offers the save only once switched", () => {
-    const p = page([card({ version: "0.133.0" })])
+    const p = page([card({ version: "0.133.0" }), card({ name: "b", displayName: "agent-b", patternCounts: true, reviewers: false })])
     expect(p.tasks()).toBe(true)
     expect(p.button("Save with passkey")).toBeUndefined()
     expect(p.shown()).not.toContain("0.133.0")
@@ -154,6 +154,7 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
       const env = loads(new TextEncoder().encode(sent[at]?.envelope)) as { object: string }
       return parse(unb64u(env.object))[1]
     }
+    p.pick("Coordinator", "Yes")
     p.pick("Reviewers", "Yes")
     p.click("Save with passkey")
     await vi.waitFor(() => { expect(loadPattern("hu-dion", "alpha")?.reviewers).toBe(true) })
@@ -186,6 +187,28 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     expect(sent).toEqual([])
     p.pick("Reviewers", "No")
     expect(p.button("Save with passkey")?.props.disabled).toBe(false)
+  })
+
+  it("signs no coordinator value nobody said: it is unpressed and must be chosen too", () => {
+    const sent: TrustSend[] = []
+    const p = page([], sent)
+    expect([p.pressed("Coordinator", "Yes"), p.pressed("Coordinator", "No")]).toEqual([false, false])
+    expect(p.tasks()).toBe(true)
+    p.pick("Reviewers", "Yes")
+    expect(p.button("Save with passkey")?.props.disabled).toBe(true)
+    p.click("Save with passkey")
+    expect(sent).toEqual([])
+    p.pick("Coordinator", "Yes")
+    expect(p.button("Save with passkey")?.props.disabled).toBe(false)
+  })
+
+  it("renews with the reviewers as they stand", async () => {
+    const sent: TrustSend[] = []
+    const p = page([card({ pattern: "ad-hoc", patternCounts: true, reviewers: true })], sent)
+    ;(p.renew()?.props.onClick as () => void)()
+    await vi.waitFor(() => { expect(sent).toHaveLength(1) })
+    const env = loads(new TextEncoder().encode(sent[0]?.envelope)) as { object: string }
+    expect(parse(unb64u(env.object))[1]).toMatchObject({ pattern: "ad-hoc", reviewers: "designated" })
   })
 
   it("renews nothing while Reviewers is unknown", () => {

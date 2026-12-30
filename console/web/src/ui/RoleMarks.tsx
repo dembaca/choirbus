@@ -1,7 +1,7 @@
 /** The role symbols of an agent (RT-6.70 step 11, #1643): the crown and the reviewer's eye, off (outline),
  * wanted (dim), active (lit) or ending (slow pulse), the reason in the tooltip. A click on the card's button is
  * the home owner's wish (`POST /v1/fleet/wish`); the coordinator carries it out or declines. */
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { AnswerRefused, type AgentCard, type ConsoleApi, type Operator, type RoleMark, type RoleName } from "../api/types"
 import { loadPattern } from "../trust/patternStore"
 import { patternNow, reviewersNow } from "./PatternSwitch"
@@ -21,51 +21,103 @@ function Glyph({ role, mark, size = 13 }: { role: RoleName; mark: RoleMark | nul
   )
 }
 
+/** A wish this page sent, shown until its card says something new: `was` is the card's mark at the click. */
+interface Sent { was: string; mark: RoleMark }
+const sentWishes = new Map<string, Sent>()
+
+/** The mark a symbol shows at `now`: the page's own sent wish while the card is as it was, and no "wanted"
+ * past its time. */
+export function markNow(mark: RoleMark | null, sent: Sent | undefined, now: number): RoleMark | null {
+  const shown = sent && sent.was === JSON.stringify(mark) && (sent.mark.until ?? 0) > now ? sent.mark : mark
+  if (shown?.state === "off" && !shown.why) return null
+  if (shown?.state !== "wanted" || shown.until === undefined || shown.until > now) return shown
+  return { state: "off", why: "expired" }
+}
+
+/** Draws anew once `until` (ms) has passed: no delivery says so. */
+function useLapse(until: number | undefined): void {
+  const [, setPassed] = useState(0)
+  useEffect(() => {
+    if (until === undefined || until <= Date.now()) return undefined
+    const timer = setTimeout(() => { setPassed((n) => n + 1) }, until - Date.now() + 50)
+    return () => { clearTimeout(timer) }
+  }, [until])
+}
+
+function RowRole({ card, role }: { card: AgentCard; role: RoleName }) {
+  const mark = markNow(card.roles?.[role] ?? null, sentWishes.get(`${card.name}:${role}`), Date.now())
+  useLapse(mark?.until)
+  return mark ? (
+    <span role="img" aria-label={roleTitle(role, mark)} title={roleTitle(role, mark)}>
+      <Glyph role={role} mark={mark} />
+    </span>
+  ) : null
+}
+
 /** The symbols beside a name: only a role that is wanted, held or ending, or that says why it is not. */
 export function RowRoles({ card }: { card: AgentCard }) {
   return (
     <>
-      {(["crown", "reviewer"] as const).map((role) => {
-        const mark = card.roles?.[role]
-        return mark ? (
-          <span key={role} role="img" aria-label={roleTitle(role, mark)} title={roleTitle(role, mark)}>
-            <Glyph role={role} mark={mark} />
-          </span>
-        ) : null
-      })}
+      <RowRole card={card} role="crown" />
+      <RowRole card={card} role="reviewer" />
     </>
   )
 }
 
-/** Which buttons act on this card: the crown only while its home has a coordinator (or the crown is still ending),
- * the eye only while "Designated Reviewers" is Yes (or a role is still ending). */
-export function rolesShown(card: AgentCard, cards: AgentCard[], anchor: string, now: number): RoleName[] {
-  if (!card.roles?.mine) return []
+/** Which roles can be wished in the card's home: the crown only while it has a coordinator, the reviewer only
+ * while "Designated Reviewers" is Yes. */
+function rolesAct(card: AgentCard, cards: AgentCard[], anchor: string, now: number): Record<RoleName, boolean> {
   const saved = loadPattern(anchor, card.home.replace(/^~/, ""))
-  const acts: Record<RoleName, boolean> = {
+  return {
     crown: patternNow(saved, cards, card.home, now) === "coordinator",
     reviewer: reviewersNow(saved, cards, card.home, now) === true,
   }
-  return (["crown", "reviewer"] as const).filter((role) => acts[role] || card.roles?.[role]?.state === "ending")
 }
 
-function RoleButton({ api, card, role, onSaid }: {
-  api: ConsoleApi; card: AgentCard; role: RoleName; onSaid: (said: string) => void
+/** Which buttons stand on this card: a role that acts there, or one that is still worn. */
+export function rolesShown(card: AgentCard, cards: AgentCard[], anchor: string, now: number): RoleName[] {
+  if (!card.roles?.mine) return []
+  const acts = rolesAct(card, cards, anchor, now)
+  return (["crown", "reviewer"] as const).filter((role) => {
+    const state = card.roles?.[role]?.state
+    return acts[role] || state === "active" || state === "ending"
+  })
+}
+
+/** A crown still worn in a home without a coordinator is ending (RT-6.70 step 8), before any host says so. */
+export function underSwitch(role: RoleName, card: AgentCard, acts: boolean): AgentCard {
+  if (role !== "crown" || acts || card.roles?.crown?.state !== "active") return card
+  return { ...card, roles: { ...card.roles, crown: { state: "ending" } } }
+}
+
+/** What a click on the symbol makes of it until the card says: an end of a wish not yet held is just off. */
+function sentMark(want: "on" | "end", stated: RoleMark | null, until: number): RoleMark {
+  if (want === "on") return { state: "wanted", until }
+  return { state: stated?.state === "active" ? "ending" : "off", until }
+}
+
+function RoleButton({ api, card, role, acts, onSaid }: {
+  api: ConsoleApi; card: AgentCard; role: RoleName; acts: boolean; onSaid: (said: string) => void
 }) {
   const [busy, setBusy] = useState(false)
-  const mark = card.roles?.[role] ?? null
+  const key = `${card.name}:${role}`
+  const stated = card.roles?.[role] ?? null
+  const mark = markNow(stated, sentWishes.get(key), Date.now())
+  useLapse(mark?.until)
   const click = async (): Promise<void> => {
     setBusy(true)
     onSaid("")
     try {
-      await api.wish({ home: card.home.replace(/^~/, ""), agent: card.name, role, want: wantOn(mark) ? "on" : "end" })
+      const want = wantOn(mark) ? "on" : "end"
+      const until = await api.wish({ home: card.home.replace(/^~/, ""), agent: card.name, role, want })
+      sentWishes.set(key, { was: JSON.stringify(stated), mark: sentMark(want, stated, until) })
     } catch (e: unknown) {
       onSaid(wishFailure(e instanceof AnswerRefused ? e.state : ""))
     }
     setBusy(false)
   }
   return (
-    <button type="button" className={`role-button role-button--${mark?.state ?? "off"}`} disabled={busy}
+    <button type="button" className={`role-button role-button--${mark?.state ?? "off"}`} disabled={busy || (!acts && wantOn(mark))}
       aria-pressed={!wantOn(mark)} title={mark ? roleTitle(role, mark) : LABEL[role]} onClick={() => { void click() }}>
       <Glyph role={role} mark={mark} /> {LABEL[role]}
     </button>
@@ -93,13 +145,15 @@ export function HeadRoles({ api, card, cards = [], me }: {
 function RoleButtons({ api, card, cards, anchor }: {
   api: ConsoleApi; card: AgentCard; cards: AgentCard[]; anchor: string
 }) {
-  const [said, setSaid] = useState("")
+  const [said, setSaid] = useState({ agent: "", text: "" })
+  const acts = rolesAct(card, cards, anchor, nowSec())
   return (
     <>
       {rolesShown(card, cards, anchor, nowSec()).map((role) => (
-        <RoleButton key={`${card.name}:${role}`} api={api} card={card} role={role} onSaid={setSaid} />
+        <RoleButton key={`${card.name}:${role}`} api={api} card={underSwitch(role, card, acts[role])} role={role} acts={acts[role]}
+          onSaid={(text) => { setSaid({ agent: card.name, text }) }} />
       ))}
-      {said && <span className="role-said" role="status">{said}</span>}
+      {said.agent === card.name && said.text && <span className="role-said" role="status">{said.text}</span>}
     </>
   )
 }
