@@ -15,7 +15,7 @@ import unsigned_world as w
 from test_pinning import OWN_PHONE as _PHONE
 from test_pinning import _pin, _state, _times
 
-from choirbus import attest, everpinned, follow, mandate, natsbus, pinning, trust
+from choirbus import attest, everpinned, follow, mandate, natsbus, ownerkeys, pinning, trust
 from choirbus.model import NotFound
 from choirbus.signedobj import SignedObjectError
 
@@ -278,6 +278,70 @@ async def test_while_the_list_is_unread_one_member_of_many_homes_displaces_nobod
     assert (w.HOME, w.ALICE) in mandate._person_kept  # the owner's stays
     assert len(mandate._person_kept) == mandate._PERSON_HOMES
     assert ("home-000", w.FRIEND) not in mandate._person_kept  # the member's oldest went
+
+
+async def test_the_owner_s_entry_is_never_swept_whatever_the_order_of_arrival(
+        pinned: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sixty-four other signers of the home, one entry each — the case this host's own trust
+    consumer delivers — and the owner's own entry, in both orders of arrival, all before the
+    key list is read: the attestation names her, so her entry is never swept, and once the
+    list is read her mandate counts."""
+    good = trust.load()
+    unread = trust.State(False, (), good.rp, good.origin, MappingProxyType({}),
+                         "the owner's key list is not read yet: nothing counts", True)
+    monkeypatch.setattr(trust, "pinned", lambda: True)
+    monkeypatch.setattr(trust, "load", lambda: unread)
+
+    def others(at: int) -> None:
+        for i in range(mandate._PERSON_HOMES):
+            signer = f"mem~ber{i:02d}"
+            mandate.offer(w.signed(mandate_obj(signer=signer, at=at)), w.AT, sender=signer, home=w.HOME)
+
+    monkeypatch.setattr(trust, "load", lambda: unread)
+    mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE, home=w.HOME)  # hers first, the oldest
+    others(1)
+    monkeypatch.setattr(trust, "load", lambda: good)  # the key list record came
+    m, why = await mandate.current(_Home(), float(w.AT))
+    assert (m is not None, why) == (True, "")  # her entry survived the sweep
+    mandate._person_kept.clear()
+    monkeypatch.setattr(trust, "load", lambda: unread)
+    others(1)
+    mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE, home=w.HOME)  # hers last, the newest
+    monkeypatch.setattr(trust, "load", lambda: good)
+    m, why = await mandate.current(_Home(), float(w.AT))
+    assert (m is not None, why) == (True, "")
+
+
+async def test_a_sweep_while_nobody_knew_the_owner_is_no_certain_none(
+        pinned: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Without an attestation nobody can tell whose record counts, so a swept entry may have
+    been the owner's: her entry missing afterwards is no certain none but a doubt, until an
+    entry of hers comes or the carrier is read anew."""
+    good = trust.load()
+    unread = trust.State(False, (), good.rp, good.origin, MappingProxyType({}),
+                         "the owner's key list is not read yet: nothing counts", True)
+    monkeypatch.setattr(trust, "pinned", lambda: True)
+    monkeypatch.setattr(trust, "load", lambda: unread)
+    monkeypatch.setattr(ownerkeys, "_owner", lambda: "")  # no attestation names her
+    mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE, home=w.HOME)  # hers first, the oldest
+    for i in range(mandate._PERSON_HOMES):  # sixty-four other signers sweep hers away
+        signer = f"mem~ber{i:02d}"
+        mandate.offer(w.signed(mandate_obj(signer=signer, at=i + 1)), w.AT, sender=signer, home=w.HOME)
+    assert (w.HOME, w.ALICE) not in mandate._person_kept
+    monkeypatch.setattr(trust, "load", lambda: good)  # the key list record came
+    m, why = await mandate.current(_Home(), float(w.AT))
+    assert m is None and "swept" in why  # a doubt, never a certain none
+    mandate.offer(w.signed(mandate_obj(at=100)), w.AT, sender=w.ALICE, home=w.HOME)  # hers came again
+    m, why = await mandate.current(_Home(), float(w.AT))
+    assert (m is not None, why) == (True, "")
+    # and the doubt returns nothing: it ends with the carrier read anew as well
+    mandate._person_kept.clear()
+    mandate._person_evicted.add(w.HOME)
+    w.follow.reset()  # a lost connection: the carrier is unread
+    await mandate.current(_Home(), float(w.AT))
+    w.follow.delivered(0, first=True)  # read anew from its start
+    m, why = await mandate.current(_Home(), float(w.AT))
+    assert m is None and why == "none signed by this host's owner: no mandate"
 
 
 async def test_another_member_s_record_never_displaces_the_owner_s(
