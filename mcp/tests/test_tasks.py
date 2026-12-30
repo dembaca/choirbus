@@ -1022,7 +1022,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # (with a 👑 a question goes to it first, without one to the human), coordinator.md, choirbus-info.sh.
 # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed.
 # #1843, #1858, #1860 (0.134.0) merged with chain/0134-ad-hoc, and the texts shortened to the instruction budget of 4030.
-_MODEL_TEXT_SHA256 = "a45bf222143d83a83de0abcbf3adf4eeeb2400f0b9b4aa85bcdfba99b8d5b3ec"
+_MODEL_TEXT_SHA256 = "650df55d0aacd82ac87b603e1149c10e848bf66296a220a075efe09007fb05a7"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

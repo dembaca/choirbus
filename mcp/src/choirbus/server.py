@@ -718,7 +718,7 @@ def _instructions() -> str:
         "@channel/@here/@all are written plain. "
         "Need something from a human? ask_human — the only place to @-mention "
         "one; the agent that does an action asks for it, the others link "
-        "its ask, even if you also asked in your terminal or UI: your human may "
+        "its ask, even when you also asked in your terminal or UI: your human may "
         "not watch it, the bus shows them what waits (RT-6.11). A line that waits on "
         "a human without an ask (never a BLOCKED) reaches nobody; a new decision after "
         "an answer is a new ask (resolve_ask the old one). "
