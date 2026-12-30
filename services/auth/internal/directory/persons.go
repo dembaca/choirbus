@@ -1,9 +1,11 @@
 package directory
 
 import (
+	"cmp"
 	"context"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -157,6 +159,62 @@ func (p Persons) ownedHomes(ctx context.Context, anchor string) ([]string, error
 	}
 	slices.Sort(homes)
 	return p.open(ctx, slices.Compact(homes))
+}
+
+// WishTarget is one agent a person may wish a steering role for (RT-6.70 step 2): one of the
+// person's own running agents, Agent, in Home, a home the person owns.
+type WishTarget struct {
+	Home  string
+	Agent string
+}
+
+// WishTargets lists, sorted by home and agent, the person's own running agents whose attested home
+// is an open home the identity `sub` owns (the channel record's owner, as the owned homes of
+// /v1/homes; halted and retired homes are not among them): the agents the person's console login
+// may publish a role wish for (RT-6.70 step 2, ADR-026's amendment of 2026-12-30). An agent of
+// another person in the owned home is not in it, nor an own agent whose home is another person's.
+// Both from the directory and the trust index the login service writes itself, never from a
+// request. Without an anchor it is empty. Fails closed: a read that fails is an error, no partial
+// list.
+func (p Persons) WishTargets(ctx context.Context, sub string) ([]WishTarget, error) {
+	if err := checkKey(sub); err != nil {
+		return nil, err
+	}
+	id, _, ok, err := p.Store.Identity(ctx, sub)
+	if err != nil || !ok || id.Anchor == "" {
+		return nil, err
+	}
+	all, err := p.Store.ListChannels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	owned := map[string]bool{}
+	for _, c := range all {
+		if c.Owner == sub && openHome(c) {
+			owned[c.Name] = true
+		}
+	}
+	if len(owned) == 0 {
+		return nil, nil
+	}
+	now := time.Now()
+	if p.Now != nil {
+		now = p.Now()
+	}
+	agents, err := p.Store.AgentsOf(ctx, id.Anchor, now)
+	if err != nil {
+		return nil, err
+	}
+	var out []WishTarget
+	for _, a := range agents {
+		if owned[a.Home] {
+			out = append(out, WishTarget{Home: a.Home, Agent: a.Agent})
+		}
+	}
+	slices.SortFunc(out, func(a, b WishTarget) int {
+		return cmp.Or(strings.Compare(a.Home, b.Home), strings.Compare(a.Agent, b.Agent))
+	})
+	return slices.Compact(out), nil
 }
 
 // SphereAgentsMax bounds the agents of a member's sphere (ADR-035 point 2): each takes two filters

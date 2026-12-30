@@ -9,6 +9,7 @@ import (
 	"github.com/nats-io/nats-server/v2/server"
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
 )
 
 // statusRights are the rights of p that reach a status record's subject
@@ -46,10 +47,12 @@ func TestOnlyTheBridgeMayWriteAStatusRecordAndOnlyItsOwn(t *testing.T) {
 		}
 	}
 	login := "service"
+	// role wishes (RT-6.70) for agents named like the services, in a home named "service"
+	statusWish := wishRight{prefix: "presence", targets: []directory.WishTarget{{Home: "service", Agent: "auth"}, {Home: "service", Agent: "bridge"}}}
 	for what, p := range map[string]jwt.Permissions{
 		"an operator": personPermissions("bus", "service", login, personRights{homes: []string{"service", "auth", "v1"},
-			trust: trustRight{prefix: "trust", owned: []string{"service", "auth"}}}),
-		"a member's reader": memberPermissions("bus", "service", login, memberAnswer{homes: []string{"service", "auth", "v1"}}),
+			trust: trustRight{prefix: "trust", owned: []string{"service", "auth"}}, wish: statusWish}),
+		"a member's reader": memberPermissions("bus", "service", login, memberAnswer{homes: []string{"service", "auth", "v1"}}, statusWish),
 		"a send-only login": senderPermissions(trustRight{prefix: "trust", owned: []string{"service", "auth"}}, "service"),
 	} {
 		if pub, sub := statusRights(p); len(pub)+len(sub) != 0 {
