@@ -5497,10 +5497,12 @@ async def _roots_from_trusted(client: ChatPort, roots: set[str],
 
 
 async def _reset_answer(client: ChatPort, uid: str, root: str, cls: str, item: dict[str, Any]) -> None:
-    """RT-6.68: a reply in the thread of the server's ask for `/clear` approves nothing. Where this session no
-    longer holds that ask's card, the mark on the thread's root says it, read for an answer that would count."""
+    """RT-6.68: a reply in the thread of the server's ask for `/clear` approves nothing. A card this session holds
+    says whether it is that ask; without one the mark on the thread's root does, read for an answer that would
+    count."""
     if uid and root and (asks.is_reset(uid, root)
-                         or _may_approve(uid, root, cls, item) and await slim.reset_thread(client, root)):
+                         or not asks.has_card(uid, root) and _may_approve(uid, root, cls, item)
+                         and await slim.reset_thread(client, root)):
         item["not_approver"] = True
 
 

@@ -13,7 +13,7 @@ import pytest
 from test_ask_queue import BOT, HUMAN, WORK, _ask, bus  # noqa: F401
 
 from choirbus import (a2a, asks, background, compose, contextreset, denials, foreigngate, gate, homeaccess, hookapi, lease,
-                      nats_port, ownpost, server, session_file, slim, tasks, usage, websocket_inbox)
+                      nats_port, ownpost, server, session_file, slim, tasks, turnend, usage, websocket_inbox)
 from choirbus.mmjson import post_of
 from choirbus.symbols import Answer
 from choirbus.websocket_inbox import ClassifiedEvent
@@ -385,6 +385,35 @@ async def test_a_reply_under_a_mattermost_root_reads_no_thread(bus, monkeypatch)
     monkeypatch.setattr(bus, "thread", thread)
     (item,) = await server._event_items([_event("mention", "q" * 26, "stop")])
     assert read == [] and "not_approver" not in item
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["no card", "own ask"])
+async def test_a_failed_read_of_the_thread_counts_only_where_no_card_says_what_it_is(bus, monkeypatch, held):
+    """RT-6.68 step 4: without a card of the ask the doubt approves nothing; an ask whose card shows
+    another scope is not the server's, so its answer counts though the thread cannot be read."""
+    async def thread(root):
+        raise RuntimeError("the bridge does not answer")
+
+    monkeypatch.setattr(bus, "thread", thread)
+    root = "n1:proj:900"
+    if held:
+        asks.add(BOT, root, "dembaca", root, title="Merge #61?", card={"context": "c"})
+    (item,) = await server._event_items([_event("watched_channel", root, "yes, go")])
+    assert item.get("not_approver", False) is not held
+
+
+def test_asks_no_answer_counts_for_are_named_apart():
+    """RT-6.68: after `/clear` and in the crown's note only an ask an answer still counts for is not
+    to be asked again; a lapsed one and one older than 24 h are to be asked again."""
+    now = time.time()
+    for n, (title, at) in enumerate([("valid ask", now - 600), ("old ask", now - asks.APPROVAL_SEC - 5),
+                                     ("lapsed ask", now - 500)], 1):
+        asks.add(BOT, f"n1:proj:{n}", "dembaca", f"n1:proj:{n}", title=title, at=at)
+    assert asks.lapse(BOT, "n1:proj:3", now)
+    for note in (hookapi.asks_back(BOT, listed=False), turnend.crown_note("held", hookapi.own_asks(BOT))):
+        valid, _, over = note.partition("No answer to these counts")
+        assert "valid ask" in valid and "old ask" not in valid and "lapsed ask" not in valid
+        assert "old ask" in over and "lapsed ask" in over and "ask again" in over and "valid ask" not in over
 
 
 async def test_another_agent_reading_the_thread_sees_the_reply_approves_nothing(bus, monkeypatch):

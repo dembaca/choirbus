@@ -1953,10 +1953,12 @@ def crown_note(uid: str, runtime: str) -> str:
     return turnend.crown_note(word, own_asks(uid), runtime=runtime)
 
 
-def own_asks(uid: str) -> list[tuple[str, str, bool]]:
-    """The agent's own open asks as (id, title, answered), never the server's."""
-    return [(pid, title, done) for pid, _, _, title, _, done, _ in asks.records(uid)
-            if not asks.is_server(uid, pid)]
+def own_asks(uid: str) -> list[tuple[str, str, bool | None]]:
+    """The agent's own open asks as (id, title, answered), never the server's; answered is None where no
+    answer counts any more (lapsed, or older than 24 h)."""
+    gone, now = asks.lapsed_asks(uid), time.time()
+    return [(pid, title, None if pid in gone or now - at >= asks.APPROVAL_SEC else done)
+            for pid, at, _, title, _, done, _ in asks.records(uid) if not asks.is_server(uid, pid)]
 
 
 def asks_back(uid: str, *, listed: bool) -> str:

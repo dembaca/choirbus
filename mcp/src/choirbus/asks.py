@@ -780,6 +780,11 @@ def is_reset(uid: str, post_id: str) -> bool:
     return typed_of(_all_cards(uid).get(post_id, "")).get("scope") == RESET_SCOPE
 
 
+def has_card(uid: str, post_id: str) -> bool:
+    """Whether this session holds the card of the ask `post_id`, so knows what it asks."""
+    return post_id in _all_cards(uid)
+
+
 def is_server(uid: str, post_id: str) -> bool:
     """An ask the server posted on its own (RT-6.63, RT-6.68), not one the agent asked."""
     return typed_of(_all_cards(uid).get(post_id, "")).get("scope") in SERVER_SCOPES
