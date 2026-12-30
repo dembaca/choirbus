@@ -394,10 +394,16 @@ PROVEN = {
         # #1867 (0.134.0): no ask mode on the host (askroute, config's `UNREAD`, the records' readers), as far
         # as this walk reaches them; no reader of a bridge record changed: the tags pass again
         # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed: the tags pass
+        # #1623 (0.134.0): natsbus states the machine record (`decode_machine`'s bound is
+        # machine.whole now, and the module gained MACHINE_RENEW_SEC), which this walk reaches;
+        # no reader of a bridge record changed: the tags pass again; its review (MAX 80, the invisible
+        # characters, the removal record) moved the digest once more: the tags pass
+        # merged dev 1c2b88f27 (#807's chain) into #1623: both sides above, recomputed: the tags pass
         # #1843 (0.134.0) merged with chain/0134-ad-hoc: both sides above, recomputed: the tags pass
         # #1843 (0.134.0): the marks file's ids with their hand-over time (`told_ids`), which this walk reaches; no
         # reader of a bridge record changed: the tags pass again
-        "98e7060d2b0fec583eee7d8efc29434b33a583679712c71556b3bb2992703780",
+        # merged dev 17e94f200 (#1595, #1877) into #1623: both sides above, recomputed: the tags pass
+        "e57ed818dbb0088b77750e659c2f3bd77dc6d2dfa30ad4473a797752af2d8333",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
