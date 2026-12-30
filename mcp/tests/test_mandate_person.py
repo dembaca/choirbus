@@ -290,6 +290,35 @@ async def test_where_the_directory_knows_the_home_not_only_the_id_comes_from_the
     assert bridge.reads == 1
 
 
+async def test_a_named_home_that_is_this_home_itself_is_no_mandate(
+        pinned: None, registrar: None) -> None:
+    """n1:67567: an id that is this home's own counts none, whichever way it was read — the
+    directory's and the bridge's record's alike: a mandate never points at the home that reads
+    it. (A record that names the signed home itself is malformed already, signedobj refuses it.)"""
+    from test_mandate_signed import record
+
+    class _Twin(_Home):
+        """The host's own home under another name: the directory maps the name to this home's own id."""
+
+        def __init__(self) -> None:
+            super().__init__()
+            self.channel_ids = {"twin": "c" * 26}
+
+    mandate.offer(w.signed(mandate_obj(coordinator="twin")), w.AT, sender=w.ALICE)
+    twin = _Twin()
+    await mandate.refresh(twin, float(w.AT))
+    m, why = await mandate.current(twin, float(w.AT))
+    assert m is None and "~twin is this home itself" in why
+    # the bridge's record names the home with this home's own id: none holds for the same word
+    mandate._bridge.clear()
+    bridge = _Bridge(record(channel="c" * 26, home="c" * 26, home_name="twin",
+                            iat=int(w.AT), exp=int(w.AT) + 3600))
+    mandate.offer(w.signed(mandate_obj(coordinator="twin", at=1)), w.AT, sender=w.ALICE)
+    await mandate.refresh(bridge, float(w.AT))
+    m, why = await mandate.current(bridge, float(w.AT))
+    assert m is None and "~twin is this home itself" in why
+
+
 async def test_without_pins_the_bridge_s_record_counts_as_today(
         pinned: None, monkeypatch: pytest.MonkeyPatch) -> None:
     """The host pins nobody: as today, the registrar's record is the one read (here: asked for,

@@ -430,6 +430,8 @@ HOME_NOT_NAMED = ("the named home ~{home} is not known here and the bridge's own
                   "name it ({why}): no mandate")
 HOME_ANOTHER = ("the named home ~{home} is not known here and the bridge's own record names another "
                 "home (~{other}): no mandate")
+HOME_ITSELF = ("the named home ~{home} is this home itself: a mandate never points at the home "
+               "that reads it: no mandate")
 _bridge: dict[str, tuple[float, attest.MandateRecord | None, str]] = {}
 # our home id -> (read at, the record or None, why none counts)
 
@@ -473,18 +475,26 @@ async def _coordinator_id(client: ChatPort, name: str, now: float) -> tuple[str,
     the channel directory first (get_channel_id, as work_channel_id reads it — over NATS a foreign
     home is no channel of this session), and where that knows the home not, the bridge's own
     record of this home (#1383): only the id is taken, and only where the home it names is exactly
-    the signed coordinator — value, end and note stay from the signature."""
+    the signed coordinator — value, end and note stay from the signature. An id that is this home's
+    own (n1:67567) counts none: a mandate never points at the home that reads it."""
     try:
-        return await client.get_channel_id(name), ""
+        home_id = await client.get_channel_id(name)
     except Exception as exc:  # noqa: BLE001 — the bridge's record names the home
         _note(("home id", name), "mandate: the named home ~%s was not read: %s",
               name, type(exc).__name__)
-    record, why = await _own_bridge_record(client, now)
-    if record is None:
-        return "", HOME_NOT_NAMED.format(home=name, why=why)
-    if record.home_name != name:
-        return "", HOME_ANOTHER.format(home=name, other=record.home_name or record.home)
-    return record.home, ""
+        record, why = await _own_bridge_record(client, now)
+        if record is None:
+            return "", HOME_NOT_NAMED.format(home=name, why=why)
+        if record.home_name != name:
+            return "", HOME_ANOTHER.format(home=name, other=record.home_name or record.home)
+        home_id = record.home
+    try:
+        own = await client.work_channel_id()
+    except Exception as exc:  # noqa: BLE001 — in doubt: no verdict, judged again
+        raise follow._Unsure(f"the home's own id was not read ({type(exc).__name__}): no mandate") from exc
+    if home_id == own:
+        return "", HOME_ITSELF.format(home=name)
+    return home_id, ""
 
 
 async def _person(client: ChatPort, now: float) -> _Read:
