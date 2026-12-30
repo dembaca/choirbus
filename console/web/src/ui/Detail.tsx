@@ -271,10 +271,11 @@ function Facts({ card }: { card: AgentCard }) {
   )
 }
 
-/** Whose an ask that has not expired is to answer: yours, or one you may answer. */
+/** Whose an ask that has not expired is to answer, as its row on the Asks page says it (#311):
+ * yours while it waits on you, or one you may answer. */
 function WhoseChip({ ask }: { ask: Ask }) {
-  if (ask.forMe) return <span className="chip chip--for-me">for you</span>
-  return ask.mayAnswer ? <span className="chip chip--may-answer">may answer</span> : null
+  if (ask.forMe && isOpen(ask)) return <span className="chip chip--for-me">for you</span>
+  return !ask.forMe && ask.mayAnswer ? <span className="chip chip--may-answer">may answer</span> : null
 }
 
 /** One ask on the page: its title, kind, who asked whom. Read-only: it is

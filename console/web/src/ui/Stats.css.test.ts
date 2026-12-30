@@ -55,8 +55,10 @@ describe("Stats.css stays on the Stats page (#284, owner review)", () => {
 
   it("keeps the hour labels off the hint, and half of them on a phone (#311)", () => {
     // the labels hang below the bars: the plot keeps room for them, so the hint and the
-    // hours note come below them instead of lying on top
-    expect(statsCss).toMatch(/\.stats-activity__plot\s*\{[^}]*padding-bottom/)
+    // hours note come below them instead of lying on top — the labels' 3 px gap below
+    // the bars and their 14 px line make the 17 px it keeps
+    expect(statsCss).toMatch(/\.stats-activity__plot\s*\{[^}]*padding-bottom:\s*17px/)
+    expect(statsCss).toMatch(/\.stats-activity__label\s*\{[^}]*line-height:\s*14px/)
     const narrow = statsCss.slice(statsCss.indexOf("@media (max-width: 640px)"))
     expect(narrow).toMatch(/\.stats-activity__label--fine\s*\{[^}]*display:\s*none/)
   })
