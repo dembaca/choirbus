@@ -86,6 +86,40 @@ describe("the ids an ask's texts name (#796): one read, made when the row unfold
     await flushed()
     expect(draw(() => usePostRefs(api, texts, vi.fn(), [], true))).toBeNull()
   })
+
+  it("tries a failed read again when the row unfolds anew, never at a render in between", async () => {
+    const postInfos = vi.fn(async () => { throw new Error("the read did not finish") })
+    const api = { postInfos } as unknown as ConsoleApi
+    const onOpen = vi.fn()
+    draw(() => usePostRefs(api, texts, onOpen, [], true))
+    await flushed()
+    expect(postInfos).toHaveBeenCalledTimes(1)
+    // the asks are read again: the failed read is not repeated
+    draw(() => usePostRefs(api, texts, onOpen, [], true))
+    await flushed()
+    expect(postInfos).toHaveBeenCalledTimes(1)
+    // the row folds and unfolds anew: one more try
+    draw(() => usePostRefs(api, texts, onOpen, [], false))
+    draw(() => usePostRefs(api, texts, onOpen, [], true))
+    await flushed()
+    expect(postInfos).toHaveBeenCalledTimes(2)
+  })
+
+  it("tries again when the row folded while the read was under way: nothing of it is kept", async () => {
+    const settle: { answer?: (a: typeof answer) => void } = {}
+    const postInfos = vi.fn(() => new Promise<typeof answer>((done) => { settle.answer = done }))
+    const api = { postInfos } as unknown as ConsoleApi
+    const onOpen = vi.fn()
+    draw(() => usePostRefs(api, texts, onOpen, [], true))
+    draw(() => usePostRefs(api, texts, onOpen, [], false))     // folded mid-read: the read was wasted
+    settle.answer?.(answer)
+    await flushed()
+    expect(postInfos).toHaveBeenCalledTimes(1)
+    expect(draw(() => usePostRefs(api, texts, onOpen, [], true))).toBeNull()   // nothing of it shows
+    draw(() => usePostRefs(api, texts, onOpen, [], true))      // unfolded anew: the read is made again
+    await flushed()
+    expect(postInfos).toHaveBeenCalledTimes(2)
+  })
 })
 
 describe("the one thread view (#285, #796): read once, failures named, pages kept", () => {

@@ -58,10 +58,19 @@ export function usePostRefs(api: ConsoleApi, texts: string[], onOpen: (id: strin
     if (!when || !wanted || asked.current === wanted) return
     asked.current = wanted
     let gone = false
+    let answered = false
     api.postInfos(wanted.split(","))
-      .then((answer) => { if (!gone) setFound({ posts: answer.posts, locked: answer.locked }) })
-      .catch(() => { /* no answer: the ids stay plain text */ })
-    return () => { gone = true }
+      .then((answer) => {
+        answered = true
+        if (!gone) setFound({ posts: answer.posts, locked: answer.locked })
+      })
+      .catch(() => { asked.current = "" })   // no answer: the row's next unfold tries again
+    return () => {
+      gone = true
+      // the row folded while the read was under way (or left it): the read was
+      // wasted — the next unfold makes it again, never a render in between
+      if (!answered) asked.current = ""
+    }
   }, [api, wanted, when])
   if (found === null) return null
   return {

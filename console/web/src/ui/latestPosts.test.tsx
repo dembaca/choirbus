@@ -212,6 +212,15 @@ describe("an ask's row keeps its text, only the ids become links (#1624, #796)",
     expect(html).toContain("see n1:dev:3, **as written**")
     expect(html).not.toContain("md__post")
   })
+
+  it("names a long run of hidden spaces, so nothing pushes the row's text out of sight (#1692)", () => {
+    const html = renderToStaticMarkup(
+      <TextWithRefs text={"see n1:dev:3" + "\u200b".repeat(60) + "the end"} refs={refs} />)
+    expect(html).toContain("60 spaces")            // the run is named, not drawn
+    expect(html).toContain("the end")             // and what follows it stays in sight
+    const plain = renderToStaticMarkup(<TextWithRefs text={"x" + "\u200b".repeat(60) + "y"} />)
+    expect(plain).toContain("60 spaces")
+  })
 })
 
 describe("the decision's wording links the ids it names, and stays plain text (#1624, #796)", () => {

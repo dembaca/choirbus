@@ -645,20 +645,22 @@ export function PostRef({ id, refs }: { id: string; refs: PostRefs }) {
 
 /** A text that is no Markdown — an ask's row (#796): its words as written,
  * only the post ids it names become links (#1624), never emphasis, code or a
- * link of their own. */
+ * link of their own. Every stretch of text goes through the gap marker
+ * (running, #1692): a long run of spaces is named and takes no room, so a
+ * title cannot push the row's own text out of sight. */
 export function TextWithRefs({ text, refs = null }: { text: string; refs?: PostRefs | null }) {
-  if (refs === null) return <>{text}</>
+  if (refs === null) return <>{running(text)}</>      // nothing resolved yet: the row stays text
   const out: ReactNode[] = []
   const ids = new RegExp(NATS_POST_ID.source.slice(1, -1), "g")
   let at = 0
   let m: RegExpExecArray | null
   while ((m = ids.exec(text)) !== null) {
-    if (m.index > at) out.push(<Fragment key={out.length}>{text.slice(at, m.index)}</Fragment>)
+    if (m.index > at) out.push(<Fragment key={out.length}>{running(text.slice(at, m.index))}</Fragment>)
     out.push(postLink(m[0], refs, out.length))
     at = m.index + m[0].length
   }
-  if (out.length === 0) return <>{text}</>      // no id named: the row stays text
-  if (at < text.length) out.push(<Fragment key={out.length}>{text.slice(at)}</Fragment>)
+  if (out.length === 0) return <>{running(text)}</>      // no id named: the row stays text
+  if (at < text.length) out.push(<Fragment key={out.length}>{running(text.slice(at))}</Fragment>)
   return <>{out}</>
 }
 
