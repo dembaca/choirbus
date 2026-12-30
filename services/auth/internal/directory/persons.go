@@ -221,9 +221,10 @@ func (p Persons) WishTargets(ctx context.Context, sub string) ([]WishTarget, err
 // of the member's presence consumer.
 const SphereAgentsMax = 256
 
-// SphereHomesMax bounds the homes of a member's sphere: each takes three filters of the presence
-// consumer and one each of the goals and askcards consumers, so a member's presence consumer holds
-// at most 1 + 2*256 + 3*64 filters.
+// SphereHomesMax bounds the homes of a member's sphere: each takes six filters of the presence
+// consumer (crown claims, memberships, ask records, ask hints, role wishes and the role record,
+// RT-6.70) and one each of the goals and askcards consumers, so a member's presence consumer holds
+// at most 1 + 2*256 + 6*64 filters.
 const SphereHomesMax = 64
 
 // Sphere is what a member's reader may read (ADR-035 point 2), read by the login service at each

@@ -23,7 +23,9 @@ func collide(a, b string) bool {
 
 // ADR-035 point 3: a member's presence filters are exact for every agent, one per home record kind,
 // never a wildcard that reads a whole stream; an owner or agent that is no subject token is left
-// out; no two filters overlap, whatever the owner tokens are named.
+// out; no two filters overlap, whatever the owner tokens are named. A home's role wishes are its
+// one tail wildcard, <presence>.wish.<home>.>, and its role record <presence>.role.<home>.*
+// (RT-6.70 step 3): owners named "wish" and "role" keep their exact presence beside them.
 func TestAMembersPresenceFiltersAreExactAndNeverOverlap(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence"}}
 	login := "u" + strings.Repeat("a", 55)
@@ -32,7 +34,7 @@ func TestAMembersPresenceFiltersAreExactAndNeverOverlap(t *testing.T) {
 		Agents: []MemberAgent{
 			{Name: "a1", Owner: "ann.k"}, {Name: "a1", Owner: "ann.k"},
 			{Name: "a2", Owner: "crown"}, {Name: "a3", Owner: "attest"}, {Name: "a4", Owner: "person"},
-			{Name: "a5", Owner: "member"}, {Name: "a6", Owner: "ask"},
+			{Name: "a5", Owner: "member"}, {Name: "a6", Owner: "ask"}, {Name: "a8", Owner: "wish"}, {Name: "a9", Owner: "role"},
 			{Name: "a7", Owner: "Not An Anchor"}, {Name: "a.b", Owner: "x"}, {Name: "*", Owner: "x"}, {Name: "person", Owner: "x"},
 		},
 	}
@@ -44,13 +46,18 @@ func TestAMembersPresenceFiltersAreExactAndNeverOverlap(t *testing.T) {
 		"presence.person.a4", "presence.attest.a4.v1",
 		"presence.member.a5", "presence.attest.a5.v1",
 		"presence.ask.a6", "presence.attest.a6.v1",
+		"presence.wish.a8", "presence.attest.a8.v1",
+		"presence.role.a9", "presence.attest.a9.v1",
 		"presence.crown.home.*", "presence.member.home.*", "presence.ask.home.*", "presence.askhint.home.*",
-		"presence.crown.crown.*", "presence.member.crown.*", "presence.ask.crown.*", "presence.askhint.crown.*"}
+		"presence.wish.home.>", "presence.role.home.*",
+		"presence.crown.crown.*", "presence.member.crown.*", "presence.ask.crown.*", "presence.askhint.crown.*",
+		"presence.wish.crown.>", "presence.role.crown.*"}
 	if !slices.Equal(f, want) {
 		t.Fatalf("filters\n%v\nwant\n%v", f, want)
 	}
 	for i, a := range f {
-		if strings.Contains(a, ">") || strings.Count(a, "*") > 1 || strings.HasSuffix(a, ".*") && strings.Count(a, ".") < 3 {
+		wish := strings.HasPrefix(a, "presence.wish.") && strings.HasSuffix(a, ".>") && strings.Count(a, ".") == 3
+		if strings.Contains(a, ">") && !wish || strings.Count(a, "*") > 1 || strings.HasSuffix(a, ".*") && strings.Count(a, ".") < 3 {
 			t.Errorf("a wide filter %s", a)
 		}
 		for _, b := range f[i+1:] {
