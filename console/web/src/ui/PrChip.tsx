@@ -2,7 +2,7 @@ import { ExternalLink } from "lucide-react"
 import type { AgentCard } from "../api/types"
 
 // The server builds the link (#201); nothing else is ever followed.
-const PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9-]+\/[A-Za-z0-9._-]+\/pull\/[0-9]+$/
+const PR_URL = /^https:\/\/github\.com\/[A-Za-z0-9-]+\/(?!\.\.?\/)[A-Za-z0-9._-]+\/pull\/[0-9]+$/
 
 /** A card's pull request: a link to it, or its number as text when its repository is not known. */
 export function PrChip({ pr }: { pr: NonNullable<AgentCard["pr"]> }) {

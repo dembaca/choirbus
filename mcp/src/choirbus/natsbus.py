@@ -682,6 +682,11 @@ class PresenceCard:
     # from these two, never from a URL an agent sends. `pr_repo` None: the number is text only.
     pr: int | None = None
     pr_repo: str | None = None
+    # Since when the oldest push waits that no turn or tool call took up (#201, life.untaken_since),
+    # epoch seconds, stated only once it has waited UNTAKEN_SHOWN_SEC (the console's "no
+    # response"). Beside `silent`, which also holds with nothing waiting and stays the roster's
+    # and the crown's. None for an older server.
+    untaken: int | None = None
 
 
 CARD_PR_MAX = 9_999_999
@@ -903,12 +908,13 @@ def clean_card(card: PresenceCard) -> PresenceCard:
                         silent=card_epoch(card.silent) or None,
                         posts=card_posts(card.posts), post_curve=card_curve(card.post_curve),
                         pr=card_pr(card.pr),
-                        pr_repo=card_pr_repo(card.pr_repo) if card_pr(card.pr) else None)
+                        pr_repo=card_pr_repo(card.pr_repo) if card_pr(card.pr) else None,
+                        untaken=card_epoch(card.untaken) or None)
 
 
 _CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release",
               "state", "project", "since", "background", "hello", "capabilities", "silent", "posts", "post_curve",
-              "pr", "pr_repo")
+              "pr", "pr_repo", "untaken")
 # What the encoder makes at most, as ASK_BODY_MAX: the stream's 4096 with a margin for headers a
 # client library may add. Past it the card's text fields go, least needed first (#352); the
 # status, the names, the switches, the counts and the times always stay.

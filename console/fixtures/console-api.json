@@ -11,7 +11,7 @@
       "core-infra"
     ],
     "state": "working",
-    "silentSince": null,
+    "untakenSince": null,
     "crown": true,
     "machine": "Kubernetes · agents",
     "machineOwner": "person:5f2b9c0d41e7a3b86c10",
@@ -74,7 +74,7 @@
           "core-infra"
         ],
         "state": "working",
-        "silentSince": null,
+        "untakenSince": null,
         "crown": true,
         "machine": "Kubernetes · agents",
         "machineOwner": "person:5f2b9c0d41e7a3b86c10",

@@ -28,7 +28,7 @@ def remote_project(url: str) -> str:
 
 # A remote on github.com, in the forms git writes it; a userinfo of an https URL is matched and
 # never kept.
-_GITHUB = re.compile(r"(?:https://(?:[^@/\s]*@)?github\.com/|(?:ssh://)?git@github\.com[:/])"
+_GITHUB = re.compile(r"(?:https://(?:[^@/\s]*@)?github\.com/|ssh://git@github\.com(?::[0-9]+)?/|git@github\.com:)"
                      r"([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?")
 
 

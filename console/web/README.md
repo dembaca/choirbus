@@ -173,7 +173,7 @@ image.
     unfold, mark and scroll to (`?view=asks&agent=<asker>&ask=<id>`,
     `askPlace`, #669), the target of every ask link ("Needs you", the drawer's
     asks), with a note when that ask is not in view.
-    It shows the full card, the task rows the agent holds, the session's age
+    It shows the full card, the session's age
     ("on the bus since", the MCP server's bus start, `helloAt`; n/a from an older
     MCP server, #367), the time since its last post, a "Today" block (its tokens in input-token
     equivalents with the raw count in the tooltip, and raw, then the split), its HELLO thread and the

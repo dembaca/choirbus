@@ -2849,6 +2849,16 @@ def silent_sign(uid: str) -> int | None:
     return int(since) or None
 
 
+UNTAKEN_SHOWN_SEC = 180  # a push waits this long before the card states it: a compaction takes less
+
+
+def untaken_sign() -> int | None:
+    """Since when the oldest push waits untaken (epoch s), once it has waited UNTAKEN_SHOWN_SEC,
+    else None: what the NATS presence card states as `untaken` (#201)."""
+    since = life.untaken_since()
+    return int(since) if since and time.time() - since >= UNTAKEN_SHOWN_SEC else None
+
+
 def state_word(uid: str) -> str | None:
     """The state word of this session's status, from the presence file (a listen window that
     ran out counts as idle, as at a renewal); None before any status. What the NATS presence

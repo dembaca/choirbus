@@ -13,7 +13,8 @@ import type { ApprovalLevel } from "../trust/signedobj"
 
 /** An agent's state as the console server reads it (ADR-015 point 5,
  * `Fleet.state_of`), the first that holds: `offline` at a bye or no fresh
- * presence; `silent` while it shows no sign of life (#201); `waiting` while one of its asks waits on a human; the state word
+ * presence; `waiting` while one of its asks waits on a human; `silent` while it did not take up
+ * what waits for it (#201, "no response"); the state word
  * its presence states, `working`, `listening`, `idle` or `bus` (shown as "on the
  * bus": reachable and in no turn, also a server that never ran one, such as those
  * an OpenCode background service keeps alive); else `online` (or `away`) from an
@@ -302,9 +303,9 @@ export interface AgentCard {
    * apart from the home edge. Empty when it has none. */
   guests: string[]
   state: AgentState
-  /** Since when an agent in state `silent` shows no sign of life, ms (#201, "no response"); null in
-   * every other state, absent from an older server. */
-  silentSince?: number | null
+  /** Since when a push waits that an agent in state `silent` did not take up, ms (#201, "no
+   * response"); null in every other state, absent from an older server. */
+  untakenSince?: number | null
   /** The crown is a mark on the card, not a column (ADR-015 point 6). */
   crown: boolean
   /** Which machine the agent runs on, as its record states it (#1623): `null`

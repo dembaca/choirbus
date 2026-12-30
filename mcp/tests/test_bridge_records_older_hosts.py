@@ -46,7 +46,7 @@ READERS = {
 }
 JWS = ("bridge-crown.jws", "bridge-debug.jws", "bridge-mandate.jws", "bridge-mode.jws")
 PROVEN = {
-    # #201 (0.134.0): the presence card gained `pr` and `pr_repo`, keys an older reader ignores: the tags pass again
+    # #201 (0.134.0): the presence card gained `pr`, `pr_repo` and `untaken`, keys an older reader ignores: the tags pass again
     # RT-6.67 (#1756): `decode_presence_card` joined the readers (the presence that states `person_dm`); the
     # tags pass with it, v0.131.0 and v0.132.0 too. RT-6.37 step 6 (#1644): the card gained `posts` and
     # `post_curve`, keys an older reader ignores: the tags pass again. RT-6.42 step 1, RT-6.13 step 7: PersonMessage
@@ -54,7 +54,7 @@ PROVEN = {
     # and the tags pass again. RT-6.65 step 4: `decode_console_answer` joined them, likewise (both sides, recomputed)
     ("natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card"
      "+decode_console_answer"):
-        "9400a368e87535b46b15be923f761234e3446a95022d290d4e508fed8a59a07f",
+        "aab72b712edee7bf815899aa79d5c6a2c91dd89adc6c7281e61ebd108d441797",
     # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
     # which this walk reaches; no reader of a bridge record changed: the tags pass again
     "requests.py _decode_answer":
@@ -371,7 +371,7 @@ PROVEN = {
         # machine.whole now, and the module gained MACHINE_RENEW_SEC), which this walk reaches;
         # no reader of a bridge record changed: the tags pass again; its review (MAX 80, the invisible
         # characters, the removal record) moved the digest once more: the tags pass
-        "3595274b1a6b45e69aaea7b8587d5d58794306d6ace33a4da0a540f7ee666e69",
+        "624e1d64f1d1096f37a3fd304eb7bffbc1a8bc3ef2e143e7cdacc2b6b6099eb9",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

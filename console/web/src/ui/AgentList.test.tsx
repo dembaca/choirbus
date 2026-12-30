@@ -193,6 +193,14 @@ describe("the agents list (#283)", () => {
     expect(html).toContain('class="agents__quiet" aria-expanded="false"')
   })
 
+  it("never folds a home whose agents do not respond into the quiet row (#201)", async () => {
+    const { cards } = await fleet()
+    const unanswering = cards.map((c, i) => (i < 2 ? c : { ...c, state: "silent" as const, home: `~quiet-${i}`, guests: [] }))
+    const html = await list({ cards: unanswering, asks: [], scope: "everyone" })
+    expect(html).not.toMatch(/\d+ quiet /)
+    expect(html).toContain("~quiet-2")
+  })
+
   it("names the quiet row by the grouping, only in Everyone and only by home, repo or owner", async () => {
     const { cards } = await fleet()
     const gone = cards.map((c, i) => (i < 2 ? c : { ...c, state: "offline" as const,

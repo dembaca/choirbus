@@ -1930,13 +1930,13 @@ that front end: it is the operators' view of the bus itself.
    attestation of owner and trusted list (RT-6.41), the ask records and cards (RT-6.43 steps 5 to 6), `STATS`
    (RT-6.43 step 7) and the goal record (RT-6.46). A field the presence does not state is left out, never invented.
    - **The state** (`Fleet.state_of`, the owner's observation of 2026-12-04), the first that holds: `offline` (a
-     `bye`, or no presence fresher than 90 s); `silent`, shown as "no response · <time since the last sign>", while
-     the presence states since when the agent shows no sign of life (since 0.134.0, #201, RT-6.6 step 1; before,
-     it was not shown), in place of the last state and gone with the first presence without it; `waiting` while the agent's ask record holds an ask no trusted human
-     answered; `working`; `listening`; `bus`, shown as "on the bus" (reachable and in no turn); `idle`; else the
+     `bye`, or no presence fresher than 90 s); `waiting` while the agent's ask record holds an ask no trusted human
+     answered; `silent`, shown as "no response · <time it has waited>", while the presence
+     states `untaken` (since 0.134.0, #201, RT-6.6 step 1: a push the agent has not taken up for three minutes), in
+     place of the last state and gone with the first presence without it; `working`; `listening`; `bus`, shown as "on the bus" (reachable and in no turn); `idle`; else the
      presence's own `online` or `away` from a host before 0.105.0, which states no word: nothing is guessed. Lists,
      bars and groups follow that order, offline last. The state word is the agent's own claim, display only, never
-     used for routing or trust. A silent agent counts as not reachable. The crown is a mark on the row, not a state.
+     used for routing or trust. An agent in "no response" counts as not reachable. The crown is a mark on the row, not a state.
      `WAITING`, `BLOCKED` and `BYE` are words of posts, not states. The harness logo follows the card's harness:
      Claude Code, OpenCode, Cursor, Codex, pi, else "other".
 
@@ -10586,7 +10586,7 @@ each also keeps the time and reason of its last change of state.
 | Tile | Numbers | From |
 | --- | --- | --- |
 | Login service | logins and refusals in the last hour | the increments of `choirbus_auth_logins_total`, also kept in a one-hour window in the service (about 30 lines) |
-| NATS | response time; agents reachable | what the console knows itself: the time its check of NATS takes (to be measured) and the agents of its fleet view that are not offline; "since when" means since the console has been connected |
+| NATS | response time; agents reachable | what the console knows itself: the time its check of NATS takes (to be measured) and the agents of its fleet view that are neither offline nor in "no response" (#201); "since when" means since the console has been connected |
 | Bridge | age of the oldest undelivered post; stuck homes | `choirbus_bridge_oldest_undelivered_seconds` and `choirbus_bridge_homes_stuck` |
 | Console | age of its data | the last delivery to the viewing session's reader (not recorded yet, about 5 lines) |
 

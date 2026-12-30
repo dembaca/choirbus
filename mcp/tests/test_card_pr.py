@@ -92,6 +92,25 @@ async def test_announce_takes_the_number_and_keeps_it_until_the_branch_changes(
 
 
 @pytest.mark.asyncio
+async def test_pr_0_takes_it_off_for_a_restarted_server_too(chat, monkeypatch: pytest.MonkeyPatch) -> None:
+    await announce(branch="main", pr="48")
+    await announce(branch="main", pr=0)
+    assert card_pr() == (None, None)
+    monkeypatch.setattr(server, "_hello", {})  # the new process
+    assert card_pr() == (None, None)
+
+
+@pytest.mark.parametrize("url", ["ssh://git@github.com:22/b", "git@github.com/acme/atlas",
+                                 "ssh://git@github.com:acme/atlas"])
+def test_a_port_is_no_owner(url: str) -> None:
+    assert workspace_project.github_repo(url) == ""
+
+
+def test_an_ssh_port_is_left_out() -> None:
+    assert workspace_project.github_repo("ssh://git@github.com:22/acme/atlas.git") == "acme/atlas"
+
+
+@pytest.mark.asyncio
 async def test_a_project_change_clears_it_too(chat, monkeypatch: pytest.MonkeyPatch) -> None:
     await announce(branch="main", pr="48")
     monkeypatch.setattr(workspace_project, "from_workspace", lambda: "acme/other")
@@ -107,7 +126,7 @@ async def test_without_a_github_remote_the_number_has_no_repository(chat, monkey
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("bad", ["https://github.com/a/b/pull/1", "acme/atlas#48", "0", "48; rm", "#"])
+@pytest.mark.parametrize("bad", ["https://github.com/a/b/pull/1", "acme/atlas#48", "00", "048", "48; rm", "#"])
 async def test_announce_refuses_anything_but_a_number(chat, bad: str) -> None:
     assert "refused" in await announce(pr=bad)
     assert not chat.posted
@@ -124,7 +143,7 @@ def test_every_host_and_console_reads_a_presence_with_a_pull_request(tag: str,
             pytest.skip(f"{tag} is not fetched")
         old = load(tag, "natsbus", source, monkeypatch)
     body = natsbus.encode_presence("online", "b" * 26, "a-bot",
-                                   PresenceCard(harness="claude-code", branch="x", pr=48, pr_repo="acme/atlas"))
+                                   PresenceCard(harness="claude-code", branch="x", pr=48, pr_repo="acme/atlas", untaken=1_790_000_000))
     assert old.decode_presence(body) == "online"
     read = old.decode_presence_card(body)
     assert (read.harness, read.branch) == ("claude-code", "x")

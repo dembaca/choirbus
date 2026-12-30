@@ -97,10 +97,10 @@ def last_post_at(stated: int | None, presence_at: float) -> int | None:
     return int(min(float(stated), presence_at) * 1000)
 
 
-def _silent_since(stated: natsbus.PresenceCard, state: str, presence_at: float) -> int | None:
-    """The last sign of an agent whose card says `silent`, ms, bounded as `lastPostAt`; None for
-    every other state."""
-    return last_post_at(stated.silent, presence_at) if state == "silent" else None
+def _untaken_since(stated: natsbus.PresenceCard, state: str, presence_at: float) -> int | None:
+    """Since when the push waits of an agent shown as `silent`, ms, bounded as `lastPostAt`; None
+    for every other state."""
+    return last_post_at(stated.untaken, presence_at) if state == "silent" else None
 
 
 def _pull_request(stated: natsbus.PresenceCard) -> dict[str, Any] | None:
@@ -466,10 +466,11 @@ class Fleet:
     def state_of(self, agent: str) -> str:
         """The state word for the card (ADR-015 point 5), the first that holds:
         `offline` at a bye or no fresh presence (PRESENCE_FRESH_SEC, 90 s);
-        `silent` while its presence states since when it shows no sign of life (#201,
-        RT-6.6 step 1: the page's "no response"), gone with the first presence without;
         `waiting` while its fresh ask record holds an ask no trusted human answered
-        yet (RT-6.43 step 6); else the state word its presence states (RT-6.37
+        yet (RT-6.43 step 6);
+        `silent` (the page's "no response", #201) while its presence states `untaken`:
+        a push waits that the agent did not take up; the card's own `silent` (no sign,
+        with or without anything waiting) is not read; else the state word its presence states (RT-6.37
         step 6), `bus` as its own word; else, from an MCP server before 0.105.0
         that states none, the presence's own `online`/`away`: nothing is guessed.
 
@@ -479,10 +480,10 @@ class Fleet:
         if seen is None or self._offline(agent):
             return "offline"
         card = self._cards.get(agent, PresenceCard())
-        if card.silent:
-            return "silent"
         if self._waits_on_a_human(agent):
             return "waiting"
+        if card.untaken:
+            return "silent"
         return SHOWN_STATE.get(card.state or "", seen[1])
 
     def _offline(self, agent: str) -> bool:
@@ -716,7 +717,7 @@ class Fleet:
             # the channels beside the home (RT-6.16): the graph draws them apart
             "guests": self.guests_of(agent),
             "state": (state := self.state_of(agent)),
-            "silentSince": _silent_since(stated, state, presence[0]),
+            "untakenSince": _untaken_since(stated, state, presence[0]),
             "crown": agent in crowns,
             # which machine the agent runs on (#1623, `_machine_of`): no key at all where
             # the viewer may not see it

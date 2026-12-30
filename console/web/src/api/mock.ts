@@ -184,10 +184,9 @@ function postsOf(card: CardWire): Pick<AgentCard, "posts24h" | "postCurve"> {
   return { posts24h: postCurve.reduce((sum, n) => sum + n, seed % 20), postCurve }
 }
 
-/** The task rows a card carries (detail only), plus the short display
- * name and the HELLO post id the server sends on the wire
+/** A card with the short display name and the HELLO post id the server sends on the wire
  * (`display_name`, `hello_post_id`). */
-const withTasks = (all: CardWire[]): AgentCard[] =>
+const withWireNames = (all: CardWire[]): AgentCard[] =>
   all.map((card) => ({
     ...card,
     displayName: short(card.name),
@@ -632,7 +631,7 @@ function mockPrompts(at: number): PermissionPrompt[] {
 /** The mock as a ConsoleApi. `onEvent` gets a snapshot first, then the
  * changes; the returned function stops it. */
 export function mockApi(): ConsoleApi {
-  let cardsNow: AgentCard[] = withTasks(cards())
+  let cardsNow: AgentCard[] = withWireNames(cards())
   let askEnd: Ask["end"] | null = null
   let keys: KeysView = { rp_id: "", origin: "", keys: [], removed: [] }
   const seenNotices = new Set<string>()
@@ -672,7 +671,7 @@ export function mockApi(): ConsoleApi {
         // An agent joins, and later leaves (a drop, as the server sends it).
         const present = cardsNow.some((c) => c.name === visitor().name)
         if (visitorPresent(step.i) && !present) {
-          const [joined] = withTasks([visitor()])
+          const [joined] = withWireNames([visitor()])
           cardsNow = cardsNow.concat(joined)
           emit({ type: "card", card: joined })
         } else if (!visitorPresent(step.i) && present) {

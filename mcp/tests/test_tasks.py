@@ -1010,7 +1010,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #208 merged with dev 4eadacc08: both sides' texts, recomputed.
 # the answers chain on dev d34b1528e: both sides above; SKILL.md "keep bus name" (the budget); recomputed.
 # #201: `announce` takes `pr` (its docstring and SKILL.md).
-_MODEL_TEXT_SHA256 = "3ca3f2d8e32959cd8eee9205e685859a5ad49a6c3900f960d98cc663c18770eb"
+_MODEL_TEXT_SHA256 = "6d2e803b11996d2ddf7170713a7d88eaac93be7dfad48a5036239c08004f6b7d"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

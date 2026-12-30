@@ -9,17 +9,17 @@ export function stateClass(state: string): string {
   return (AGENT_STATES as readonly string[]).includes(state) ? state : "other"
 }
 
-/** The state's words for people: `bus` is "on the bus" (reachable, in no turn), every
- * `silent` is "no response", every other word as the server sends it. */
+/** The state's words for people: `bus` is "on the bus" (reachable, in no turn), `silent` is
+ * "no response", every other word as the server sends it. */
 export function stateText(state: string): string {
   if (state === "silent") return "no response"
   return state === "bus" ? "on the bus" : state
 }
 
 /** The pill's words for one card: a silent agent's say for how long (#201). */
-export function stateLabel(card: Pick<AgentCard, "state" | "silentSince">): string {
+export function stateLabel(card: Pick<AgentCard, "state" | "untakenSince">): string {
   const word = stateText(card.state)
-  return card.state === "silent" && card.silentSince ? `${word} · ${since(card.silentSince)}` : word
+  return card.state === "silent" && card.untakenSince ? `${word} · ${since(card.untakenSince)}` : word
 }
 
 /** How a name shows: `text`, marked `shared` when not confirmed (#199); `id` the
