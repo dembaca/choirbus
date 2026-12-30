@@ -28,11 +28,13 @@ async def test_a_hand_on_whose_post_is_not_read_is_handed_on_by_the_next_sweep(
         return UNREAD
 
     one.mp.setattr(foreignsweep, "original", unread)
-    await one.path("sweep")  # a new process's first sweep: the post is not read
-    kept = foreignhold.load().held[one.key]
-    # Nothing queued, the entry still out, and nobody told to write anew: the post is only not read.
-    assert one.states() == [] and kept.out and not kept.gone
-    assert [h.post for h in foreignhandover.out_for(one.p.me)] == [one.post]
+    # RELEASE_TRIES sweeps: one miss of either kind waits, so only the full count tells "not read" from "not there".
+    for _ in range(foreignsweep.RELEASE_TRIES):
+        await one.path("sweep")
+        kept = foreignhold.load().held[one.key]
+        # Nothing queued, the entry still out, and nobody told to write anew: the post is only not read.
+        assert one.states() == [] and kept.out and not kept.gone
+        assert [h.post for h in foreignhandover.out_for(one.p.me)] == [one.post]
     one.mp.setattr(foreignsweep, "original", real)
     one.steps.verdicts = [""] * one.steps.count["verdict"] + [fr.REQUEST_OK] * 4
     await one.path("sweep")  # the next sweep reads it

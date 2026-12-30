@@ -6,6 +6,7 @@ through `hold` alone, so a refactoring of the store's write keeps it as the witn
 
 from __future__ import annotations
 
+import dataclasses
 import time
 
 from test_foreigngate import HOME, gatehost  # noqa: F401 — the pinned host, its store under tmp_path
@@ -34,11 +35,15 @@ def _held() -> foreignentry.Held:
 
 
 def test_a_post_already_held_as_decided_is_taken_once(gatehost: object) -> None:  # noqa: F811
-    held = _held()
-    assert foreignhold.hold(held) is True
-    assert foreignhold.hold(held) is True
+    """The second `hold` answers True — its ask may go out — and replaces nothing: the entry it had stays. Another
+    `Held` for the same post is what makes that visible: with the identical one, a `hold` that wrote anyway would
+    keep the same entry and nothing would show."""
+    first = _held()
+    assert foreignhold.hold(first) is True
+    second = dataclasses.replace(first, who="bob", wants_ask=True)
+    assert foreignhold.hold(second) is True
     kept = foreignhold.held_for(AGENT)
-    assert list(kept) == ["p1"] and kept["p1"].answer == ""
+    assert list(kept) == ["p1"] and kept["p1"] == first
 
 
 def test_an_entry_handed_on_is_taken_again_only_by_its_own_hand_on(
