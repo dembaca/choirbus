@@ -1,0 +1,49 @@
+name: console in a browser
+
+# The trial run of the operator console's browser test (#1810) against the local stack of dev/compose, built from
+# this branch; nothing is pushed anywhere. What it does stands in dev/compose/browser/run.sh, so this file seldom
+# changes. The job log and the artifact are public: dev/compose/browser/README.md says what may go there.
+on:
+  push:
+    branches: [test/1810-browser]
+
+permissions:
+  contents: read
+
+# A new push stops the older run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    name: sign in and add a passkey
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      # Pinned by commit SHA with the version in a comment, as auth.yml does.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          persist-credentials: false
+
+      # seed.sh builds nk and authd
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: '1.27'
+          cache: false
+
+      # uv from PyPI at a fixed version, as keycloak.yml does.
+      - name: uv
+        run: python3 -m pip install --user "uv==0.13.4"
+
+      - name: the stack and the browser test
+        run: dev/compose/browser/run.sh
+
+      - name: the screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: console-screenshots
+          path: dev/compose/browser/screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 7
