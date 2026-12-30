@@ -41,6 +41,7 @@ log = logging.getLogger(__name__)
 
 COORDINATOR = "coordinator"
 AD_HOC = "ad-hoc"
+DESIGNATED = "designated"  # the one value of the optional key `reviewers` (RT-6.70 step 8)
 HOMES_MAX = 64      # homes a record is kept for; the one with the oldest record goes first
 NOTED_MAX = 256     # log lines kept once each; the oldest goes first
 WAIT_SEC = 30.0     # the bounded wait from the opening of the trust consumer (ADR-026 point 3)
@@ -60,6 +61,7 @@ class Record:
     iat: int
     until: int      # the record's term, no later than the pin's
     digest: str
+    reviewers: bool = False  # the key `reviewers` is `designated` (RT-6.70 step 8); absent: none
 
 
 _kept: dict[str, pinning.Checked] = {}       # home -> the newest envelope that verified when it came
@@ -104,7 +106,7 @@ def _record(c: pinning.Checked, state: trust.State, now: int) -> Record:
     obj = pinning.pattern(c, pinning.Host(state, now))
     pin = next(p for p in state.pins if p.anchor == obj["signer"])
     return Record(obj["signer"], pin.name, obj["home"], obj["pattern"], obj["partners"], obj["iat"],
-                  min(obj["until"], int(pin.until)), c.digest)
+                  min(obj["until"], int(pin.until)), c.digest, reviewers=obj.get("reviewers") == DESIGNATED)
 
 
 # --- what the carrier brings ------------------------------------------------------------------------------
@@ -175,14 +177,16 @@ def _keep(c: pinning.Checked, rec: Record) -> None:
     log.info("pattern: a record for ~%s kept (%s, until %d)", rec.home, rec.pattern, rec.until)
 
 
-def _rank(c: pinning.Checked) -> tuple[int, bool, bool]:
-    return int(c.obj["iat"]), c.obj["pattern"] == COORDINATOR, c.obj["partners"] == "none"
+def _rank(c: pinning.Checked) -> tuple[int, bool, bool, bool]:
+    return (int(c.obj["iat"]), c.obj["pattern"] == COORDINATOR, c.obj["partners"] == "none",
+            c.obj.get("reviewers") != DESIGNATED)
 
 
 def _newer(c: pinning.Checked, held: pinning.Checked) -> bool:
     """A total order, the same on every host whatever the arrival: by `iat`; of the same second `coordinator`
-    before `ad-hoc` (today's behaviour), then `partners` `none` before `allowed` (the safer one), then the lower
-    digest. So two of one second cannot replace each other at every delivery."""
+    before `ad-hoc` (today's behaviour), then `partners` `none` before `allowed` (the safer one), then reviewers
+    none (no `reviewers`) before `designated` (today's behaviour, RT-6.70 step 8), then the lower digest. So two of
+    one second cannot replace each other at every delivery."""
     if _rank(c) != _rank(held):
         return _rank(c) > _rank(held)
     return c.digest < held.digest
@@ -418,6 +422,13 @@ def no_crown(now: float | None = None) -> bool:
     doubt is `coordinator` (`current`), today's crown."""
     rec, _why = current(now)
     return rec is not None and rec.pattern == AD_HOC
+
+
+def reviewers_designated(now: float | None = None) -> bool:
+    """Whether the record that counts for this session's home now designates reviewers (RT-6.70 step 8). Anything
+    in doubt, and a record without the key, is none, today's behaviour."""
+    rec, _why = current(now)
+    return rec is not None and rec.reviewers
 
 
 async def info(now: float | None = None) -> Mapping[str, Any]:
