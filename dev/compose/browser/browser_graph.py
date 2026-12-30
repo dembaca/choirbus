@@ -83,6 +83,9 @@ def _fits(page: Page, when: str) -> dict[str, Any]:
 
 
 def _enter(page: Page) -> None:
+    if page.get_by_role("complementary", name="Detail").count():    # it stays open after leaving, over the strip
+        page.keyboard.press("Escape")
+        page.get_by_role("complementary", name="Detail").wait_for(state="detached")
     page.get_by_role("button", name="Fullscreen", exact=True).click()
     page.locator(STAGE).wait_for()
 
@@ -167,11 +170,10 @@ def _notices(page: Page) -> None:
         _pressed(page, f"Leave fullscreen at {width}", ".graph-strip__full", lambda: page.locator(STAGE).count() == 0)
     page.set_viewport_size({"width": 1280, "height": 800})
     page.wait_for_timeout(500)
-    if page.get_by_role("complementary", name="Detail").count():
-        page.keyboard.press("Escape")
     if not page.locator(STAGE).count():
         _enter(page)
-    _open_detail(page)
+    if page.get_by_role("complementary", name="Detail").count() == 0:
+        _open_detail(page)
     page.unroute("**/v1/agent-stats*")
     notice.get_by_role("button", name="dismiss").click(timeout=5_000)
     page.wait_for_timeout(400)
@@ -259,8 +261,8 @@ def test_the_graph_in_fullscreen(new_context: Callable[..., BrowserContext], hom
     first, second, carols = home(PERSON), home(PERSON), home("carol")
     agents = [agent(PERSON, first), agent(PERSON, first), agent(PERSON, second), agent(PERSON, second)]
     agent("carol", carols)
-    _filled(new_context, agents)
     _native(new_context, agents)
+    _filled(new_context, agents)
 
 
 def _native(new_context: Callable[..., BrowserContext], agents: list[BusAgent]) -> None:
@@ -318,6 +320,8 @@ def _filled(new_context: Callable[..., BrowserContext], agents: list[BusAgent]) 
         page.set_viewport_size({"width": width, "height": height})
         _fits(page, f"after the open window became {width}x{height}")
         _picture(page, f"graph-filled-resized-{width}x{height}-light")
+        page.wait_for_timeout(5000)
+        _fits(page, f"six seconds later at {width}x{height}")
     _open_detail(page)
     page.keyboard.press("Escape")
     page.wait_for_timeout(500)
