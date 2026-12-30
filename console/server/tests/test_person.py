@@ -174,6 +174,7 @@ async def test_the_reader_subscribes_by_the_login_and_learns_its_name() -> None:
             f"deliver.person.{login}.goals",  # #326: the goals consumer's, by the login alone too
             f"deliver.person.{login}.askcards",  # #667: the ask cards consumer's
             f"deliver.person.{login}.prompts",  # RT-6.43: the permission prompts consumer's
+            f"deliver.person.{login}.trust",  # #1595: the person's own signed settings
             f"deliver.person.{login}.notices"}
         assert r.record_subject == f"presence.person.{login}.v1"
         assert r.name is None and view.bus()["name"] is None
@@ -1528,8 +1529,9 @@ async def test_a_subscription_to_a_deliver_subject_without_a_consumer_is_one_inf
     for _ in range(2):
         assert r._optional_denied('nats: permissions violation for subscription to "deliver.person.abc123.prompts"')
     assert r._optional_denied('nats: Permissions Violation for Subscription to "deliver.person.abc123.askcards"')
+    assert r._optional_denied('nats: permissions violation for subscription to "deliver.person.abc123.trust"')
     said = [m for m in caplog.messages if "consumer for this login" in m]
-    assert len(said) == 2 and "prompts" in said[0] and "askcards" in said[1]
+    assert len(said) == 3 and "prompts" in said[0] and "askcards" in said[1] and "trust" in said[2]
     assert all(rec.levelno == logging.INFO for rec in caplog.records if "consumer for this login" in rec.message)
     for other in ('nats: permissions violation for subscription to "deliver.person.abc123.stats"',
                   'nats: permissions violation for subscription to "deliver.person.abc123.prompts.x"',

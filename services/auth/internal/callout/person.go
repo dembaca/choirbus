@@ -37,9 +37,12 @@ import (
 // a remark in the same homes (#770), from any login the Keycloak session still
 // renews (#1167, answerRight). The asking agent's MCP server
 // checks the answer (RT-6.11, the MCP side in PR #392). No JetStream API, no inbox: what the
-// person reads comes from three push consumers the login service makes for
-// that login (consumers.EnsurePerson), so whoever takes over the console's
-// server can read what the person reads, mark that person's own notices seen
+// person reads comes from the push consumers the login service makes for that login
+// (consumers.EnsurePerson and its siblings: presence, stats, the person's own theft notices,
+// goal records, ask cards, the person's own permission prompts and, from 0.134.0, the settings
+// the person signed and sent to their agents' hosts, in every home: which approvals need no
+// signature, whose requests their agents answer, whom they follow, #1595), so whoever takes
+// over the console's server can read what the person reads, mark that person's own notices seen
 // and answer and remark, as that person, on the asks of agents that trust them, and do nothing else (RISK-12,
 // RISK-14). The console never derives the person's name: at each issue
 // the service writes the login's own record (PersonRecord) on
@@ -49,10 +52,11 @@ import (
 const DefaultPersonPrefix = "person-"
 
 // DefaultMaxLogins: logins one person may hold at once (browsers, tabs of
-// separate sessions); each holds two consumers until 15 minutes after it ends.
+// separate sessions); each holds its consumers, at most one of a kind, until 15 minutes after it ends.
 const DefaultMaxLogins = 8
 
-// maxPersonSubs: the three deliver subjects, with room for a reconnect.
+// maxPersonSubs: an operator's seven deliver subjects (presence, stats, notices, goals, askcards,
+// prompts, trust), a member's six (no stats), and one to spare.
 const maxPersonSubs = 8
 
 // Console is the console's path in the configuration.
@@ -171,6 +175,13 @@ type PersonTrustHomes interface {
 // no such method gives no login the prompts.
 type PersonPromptsConsumers interface {
 	EnsurePersonPrompts(ctx context.Context, person string, id consumers.Identity, login string) (bool, error)
+}
+
+// PersonTrustConsumers makes a login's trust consumer (the person's own signed settings, #1595)
+// and says whether this login made or checked it. A Consumers that offers no such method gives no
+// login its settings to read.
+type PersonTrustConsumers interface {
+	EnsurePersonTrust(ctx context.Context, person string, id consumers.Identity, login string) (bool, error)
 }
 
 type personHooks struct {
@@ -422,18 +433,13 @@ func answerGraceOf(answerUntil int64) int64 {
 	return int64(directory.AnswerGrace / time.Second)
 }
 
-// personConsumers makes the login's consumers and, when this login did not make or check its
-// goals consumer (the GOALS rights lost, the goal records off, no channel, or a Consumers
-// without it), denies the credential deliver.person.<login>.goals: a goals consumer it could
-// not remove or update may still carry a home the person has left (RT-6.46 step 4). Its
-// askcards consumer (#667), for the channels it sees, is denied alike as
-// deliver.person.<login>.askcards, and its prompts consumer (console permission prompts, ADR-015
-// amendment) as deliver.person.<login>.prompts. The denies are part of the credential, so this runs before
-// it is encoded.
+// personConsumers makes an operator's consumers: presence, stats and notices, then the ones a login
+// can go on without (optionalConsumers). It writes into the credential, so it runs before that is
+// encoded.
 func (s *Service) personConsumers(ctx context.Context, uc *jwt.UserClaims, person string, id consumers.Identity, login string,
 	channels, readable []string) error {
-	goals, cards, prompts := false, false, false
-	if c := s.consumerHook(); c != nil {
+	c := s.consumerHook()
+	if c != nil {
 		pc, ok := c.(PersonConsumers)
 		if !ok {
 			return ErrPersonPath
@@ -441,25 +447,35 @@ func (s *Service) personConsumers(ctx context.Context, uc *jwt.UserClaims, perso
 		if err := pc.EnsurePerson(ctx, person, id, login, channels, s.cfg.Console.MaxLogins); err != nil {
 			return fmt.Errorf("consumers could not be made: %w", err)
 		}
-		var err error
-		if goals, err = personGoals(ctx, c, person, id, login, readable); err != nil {
+	}
+	return optionalConsumers(ctx, c, uc, person, id, login, readable, channels)
+}
+
+// optionalConsumers makes the consumers a console login can go on without, an operator's and a
+// member's alike: its goal records (RT-6.46 step 4) of the channels goals, its ask cards (#667) of
+// the channels cards, its own permission prompts (ADR-015 amendment) and its own signed settings
+// (#1595). For each one this login did not make or check (the rights or the stream lost, no channel,
+// or a Consumers without it, c nil too) it denies the credential the deliver subject: a consumer it
+// could not remove or update may still carry a home the person has left. A consumer of such a name
+// that is someone else's is the error, which refuses the login.
+func optionalConsumers(ctx context.Context, c Consumers, uc *jwt.UserClaims, person string, id consumers.Identity, login string,
+	goals, cards []string) error {
+	for _, o := range []struct {
+		what   string
+		ensure func() (bool, error)
+	}{
+		{"goals", func() (bool, error) { return personGoals(ctx, c, person, id, login, goals) }},
+		{"askcards", func() (bool, error) { return personAskCards(ctx, c, person, id, login, cards) }},
+		{"prompts", func() (bool, error) { return personPrompts(ctx, c, person, id, login) }},
+		{"trust", func() (bool, error) { return personTrust(ctx, c, person, id, login) }},
+	} {
+		made, err := o.ensure()
+		if err != nil {
 			return fmt.Errorf("consumers could not be made: %w", err)
 		}
-		if cards, err = personAskCards(ctx, c, person, id, login, channels); err != nil {
-			return fmt.Errorf("consumers could not be made: %w", err)
+		if !made {
+			uc.Permissions.Sub.Deny.Add(consumers.PersonDeliver(login, o.what))
 		}
-		if prompts, err = personPrompts(ctx, c, person, id, login); err != nil {
-			return fmt.Errorf("consumers could not be made: %w", err)
-		}
-	}
-	if !prompts {
-		uc.Permissions.Sub.Deny.Add(consumers.PersonDeliver(login, "prompts"))
-	}
-	if !goals {
-		uc.Permissions.Sub.Deny.Add(consumers.PersonDeliver(login, "goals"))
-	}
-	if !cards {
-		uc.Permissions.Sub.Deny.Add(consumers.PersonDeliver(login, "askcards"))
 	}
 	return nil
 }
@@ -491,6 +507,16 @@ func personPrompts(ctx context.Context, c Consumers, person string, id consumers
 		return false, nil
 	}
 	return pp.EnsurePersonPrompts(ctx, person, id, login)
+}
+
+// personTrust makes the login's trust consumer (#1595) from the login's own anchor when c offers it
+// (PersonTrustConsumers).
+func personTrust(ctx context.Context, c Consumers, person string, id consumers.Identity, login string) (bool, error) {
+	pt, ok := c.(PersonTrustConsumers)
+	if !ok {
+		return false, nil
+	}
+	return pt.EnsurePersonTrust(ctx, person, id, login)
 }
 
 // visibleAndReadable reads the channels the person may see and, of them, those whose goal
@@ -877,7 +903,7 @@ type MemberConsumers interface {
 // authorizeMember is the member's reader (ADR-035): a member of the bus (CB_AUTH_MEMBER_GROUP) who
 // is no operator reads, through consumers the login service makes for this login, their own
 // sphere: the homes they own or belong to, their own agents and the agents of those homes, the ask
-// cards and goal records of those homes, and their own prompts and theft notices; never STATS. It publishes only the "Seen" on its own
+// cards and goal records of those homes, and their own prompts, signed settings and theft notices; never STATS. It publishes only the "Seen" on its own
 // theft notices (notice.confirm.<anchor>.<login>) and, since 0.131.0 (#1341), an answer
 // (<bus>.ans.<home>.<anchor>) in each home where it may answer (memberPermissions): no remark or
 // trust subject. 15 minutes, as an operator's credential, and the login's own record as an
@@ -943,38 +969,16 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 	return userJWT, who, nil
 }
 
-// memberConsumers makes the member's consumers (ADR-035 point 3) and denies the credential each
-// deliver subject this login did not make or check: stats always, goals, askcards and prompts as
-// personConsumers does. Goal records and ask cards come from the sphere's homes, the homes the
-// person owns or belongs to.
+// memberConsumers makes the member's consumers (ADR-035 point 3): presence and notices, and those a
+// login can go on without as an operator's (optionalConsumers), goal records and ask cards from the
+// sphere's homes, the homes the person owns or belongs to. stats is always denied.
 func (s *Service) memberConsumers(ctx context.Context, mc MemberConsumers, uc *jwt.UserClaims, person string,
 	id consumers.Identity, login string, sp directory.Sphere) error {
 	if err := mc.EnsureMember(ctx, person, id, login, memberSphere(sp, id.Anchor), s.cfg.Console.MaxLogins); err != nil {
 		return fmt.Errorf("consumers could not be made: %w", err)
 	}
-	c := s.consumerHook()
-	goals, err := personGoals(ctx, c, person, id, login, sp.Homes)
-	if err != nil {
-		return fmt.Errorf("consumers could not be made: %w", err)
-	}
-	cards, err := personAskCards(ctx, c, person, id, login, sp.Homes)
-	if err != nil {
-		return fmt.Errorf("consumers could not be made: %w", err)
-	}
-	prompts, err := personPrompts(ctx, c, person, id, login)
-	if err != nil {
-		return fmt.Errorf("consumers could not be made: %w", err)
-	}
 	uc.Permissions.Sub.Deny.Add(consumers.PersonDeliver(login, "stats"))
-	for _, d := range []struct {
-		what string
-		made bool
-	}{{"prompts", prompts}, {"goals", goals}, {"askcards", cards}} {
-		if !d.made {
-			uc.Permissions.Sub.Deny.Add(consumers.PersonDeliver(login, d.what))
-		}
-	}
-	return nil
+	return optionalConsumers(ctx, s.consumerHook(), uc, person, id, login, sp.Homes, sp.Homes)
 }
 
 // memberSphere is a directory sphere as the consumers read it: the running agents and the ended

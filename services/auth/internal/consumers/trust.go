@@ -16,7 +16,8 @@ import (
 // stream is tried again in the background and taken once a reload grants the
 // rights. An existing TRUST with unsafe settings found at the first try refuses
 // the start; one found only by a later try keeps the carrier off and is logged as
-// an error. An agent's trust consumer reads the objects of its home.
+// an error. An agent's trust consumer reads the objects of its home, a
+// console login's those of its own person (persontrust.go).
 
 // TrustStarter makes the TRUST stream for a Manager (Start).
 type TrustStarter struct {
@@ -44,15 +45,15 @@ func (s TrustStarter) Start(ctx context.Context) (<-chan struct{}, error) {
 	return streamStarter{
 		what: "the trust objects", stream: TrustStream, off: &s.M.noTrust, ensure: s.M.EnsureTrust,
 		bytes: orDefault(s.M.cfg.TrustMaxBytes, DefaultTrustMaxBytes),
-		need:  "the host consumers' rights $JS.API.CONSUMER.*." + TrustStream + " and $JS.API.CONSUMER.*." + TrustStream + ".>",
+		need:  "the hosts' and the console logins' trust consumers need $JS.API.CONSUMER.*." + TrustStream + " and $JS.API.CONSUMER.*." + TrustStream + ".>",
 	}.start(ctx, s.M, s.Log, s.Try, s.Wait, s.LogEvery)
 }
 
-// trustSoft runs one step on an agent's trust consumer as goalsSoft does on a
+// trustSoft runs one step on an agent's or a person's trust consumer as goalsSoft does on a
 // goals consumer: only a consumer of the name that is someone else's fails the
 // login, any other failure is logged, throttled, and the next login tries again.
-func (m *Manager) trustSoft(ctx context.Context, agent string, step func(context.Context) error) error {
-	return m.soft(ctx, &m.trustLog, "a trust consumer not made or removed; the next login tries again", agent, step)
+func (m *Manager) trustSoft(ctx context.Context, who string, step func(context.Context) error) error {
+	return m.soft(ctx, &m.trustLog, "a trust consumer not made or removed; the next login tries again", who, step)
 }
 
 // trustFillWarn is how full the stream may get before a login says so: three quarters of its
