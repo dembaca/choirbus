@@ -2,12 +2,15 @@
 // taken after the gesture, since a browser asks for the passkey only right after a click.
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
-import type { ConsoleApi } from "../api/types"
+import { TrustRefused, type ConsoleApi } from "../api/types"
+import { SEND_MS } from "../trust/limit"
+import { loadPattern, savePattern } from "../trust/patternStore"
 import { b64u } from "../trust/signedobj"
 import { softPasskey } from "../trust/softPasskey"
 import { signApprovals } from "./approvalsSign"
 import { pageGlobals } from "./hookTestHelper"
 import { signPattern } from "./PatternSwitch"
+import { RATE_WAIT_MS } from "./rateWait"
 import { FOLLOW_DEFAULT, signFollow } from "./TrustFollow"
 import { signForeign } from "./useForeign"
 
@@ -39,4 +42,29 @@ it.each([
 ])("%s: gesture, lock, check, send", async (_what, asked, sign) => {
   await sign()
   expect(order).toEqual(["gesture", "cb.sign.ann", ...asked, "send", "free"])
+})
+
+it("the limit is one request's: a wait at the console's own limit goes on past it, within the lock", async () => {
+  let refusals = 3
+  by.api.trustSend = async () => { order.push("send"); if (refusals-- > 0) throw new TrustRefused("rate", 429, null) }
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+  try {
+    const waiting = { left: new AbortController().signal, freshUntil: undefined, say: () => {} }
+    const done = signApprovals({ ...by, targets, level: "most", homes: [], last: null, waiting })
+    await vi.waitFor(() => { expect(order).toContain("send") })
+    expect(3 * RATE_WAIT_MS).toBeGreaterThan(SEND_MS)
+    await vi.advanceTimersByTimeAsync(3 * RATE_WAIT_MS)
+    expect(await done).toMatchObject({ problem: null, saved: { took: ["garden"] } })
+  } finally { vi.useRealTimers() }
+  expect(order).toEqual(["gesture", "cb.sign.ann", "send", "send", "send", "send", "free"])
+})
+
+it("keeps the newer pattern that another tab signed while the passkey was asked for", async () => {
+  const view = { rp_id: "console.example", keys: [{ credential_id: key }], removed: [] } as never
+  const real = navigator.credentials, newer = { pattern: "coordinator" as const, iat: NOW + 5, until: NOW + 500 }
+  vi.stubGlobal("navigator", { credentials: { get: async (o: CredentialRequestOptions) => { const got = await real.get(o); savePattern("ann", "garden", newer); return got } } })
+  await signPattern({ api: by.api, anchor: "ann", view }, "garden", "ad-hoc", NOW)
+  expect(loadPattern("ann", "garden")).toEqual(newer)
+  savePattern("ann", "garden", { ...newer, iat: NOW + 6 })
+  expect(loadPattern("ann", "garden")?.iat).toBe(NOW + 6)
 })

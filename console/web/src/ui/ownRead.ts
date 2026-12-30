@@ -164,7 +164,7 @@ interface Copies { approvals: Copy; requests: Copy }
 const REMOVED_AHEAD_SEC = 86_400
 
 /** A removal's time far in the future counts as not read (RT-6.52 step 1f). A day leaves room for a slow clock here. */
-function timesRead(keys: KeysView): void {
+export function timesRead(keys: KeysView): void {
   if (keys.removed.some((k) => k.at > nowSec() + REMOVED_AHEAD_SEC)) throw new Error("a removal's time is far in the future")
 }
 

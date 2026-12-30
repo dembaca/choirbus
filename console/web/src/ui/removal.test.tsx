@@ -7,10 +7,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 vi.mock("react", async (orig) => (await import("./hookTestHelper")).hooksOver(await orig<object>()))
 import { mockApi } from "../api/mock"
 import { TrustRefused, type ConsoleApi, type HomesAnswer, type KeysView, type MyAgent, type PersonKey, type TrustOwn } from "../api/types"
+import { BUSY_TEXT, LOCK_MS } from "../trust/alone"
 import { loadApprovals, saveApprovals } from "../trust/approvalsStore"
 import { chatApprovalsEnvelope, followEnvelope, foreignRequestsEnvelope, keyAddedEnvelope, patternEnvelope } from "../trust/build"
 import { followNumber, loadFollows, nextFollowIat, saveFollow } from "../trust/followStore"
 import { loadForeign } from "../trust/foreignStore"
+import { NO_ANSWER_TEXT, SEND_MS } from "../trust/limit"
 import { ownSettings } from "../trust/ownSettings"
 import { loadPattern, savePattern } from "../trust/patternStore"
 import { b64u, loads, TERM_MAX, unb64u, type Bytes, type Json } from "../trust/signedobj"
@@ -200,7 +202,8 @@ describe("RT-6.55 step 5 what ends with a passkey (#1768)", () => {
     expect((await table())[0]).toEqual(["Require Signed Approvals", ["garden,meadow", "All but routine", NONE], ["shop", "Host only", NONE]])
     await read()
     expect(html()).not.toContain("Last passkey")
-    expect(html()).toContain("No other passkey counts for approvals.")
+    expect(html().split("No other passkey counts for approvals.")).toHaveLength(2) // once, for both settings
+    expect(html().indexOf("No other passkey")).toBeGreaterThan(html().indexOf("</table>"))
     expect(words()).toEqual(["Cancel", "Remove anyway", SIGN, "Add a passkey first"])
   })
 
@@ -258,7 +261,7 @@ describe("RT-6.55 step 5 what ends with a passkey (#1768)", () => {
     expect(html()).not.toContain("may not count")
   })
 
-  it("a key that counts for sure signs before one that may count, without that line", async () => {
+  it("a key that counts for sure signs before one that may count, which is named all the same", async () => {
     const desk = await newKey("Desk")
     phone = await signedIn(phone, desk)
     laptop = await signedIn(laptop, phone)
@@ -268,7 +271,70 @@ describe("RT-6.55 step 5 what ends with a passkey (#1768)", () => {
     answer = came(...await everything())
     await read()
     expect(words()).toContain("Sign with “Desk” & remove")
-    expect(html()).not.toContain("may not count")
+    expect(html()).toContain(WEAK)
+    keys = { ...keys, keys: [...keys.keys, await newKey("Tablet", laptop)] }
+    forget()
+    await read()
+    expect(html()).toContain("Some of your hosts may not count “Laptop”, “Tablet” for approvals.")
+  })
+
+  it("leaves that line out where every agent of the person's logged in after the key came", async () => {
+    answer = came(...await everything())
+    const agents = (...at: number[]) => at.map((last_login, i) => ({ name: `a${i}`, home: "garden", last_login }))
+    laptop = { ...laptop, added: 100 }
+    keys = { ...keys, keys: [phone, laptop] }
+    const shown = async (mine: MyAgent[] | null): Promise<boolean> => {
+      api.myAgents = async () => mine
+      forget()
+      await read()
+      expect(words()).toContain(SIGN)
+      return html().includes("may not count")
+    }
+    expect(await shown(agents(101, 200))).toBe(false)
+    for (const mine of [agents(101, 100), agents(101, 0), [], null]) expect(await shown(mine)).toBe(true)
+    // an agent whose login time is not known came while the dialog stood
+    expect(await shown(agents(101))).toBe(false)
+    api.myAgents = async () => agents(101, 0)
+    click("Remove only")
+    await vi.waitFor(() => { expect(html()).toContain(NOT_AS_SHOWN) })
+    expect(order).toEqual([])
+  })
+
+  it("a removal's time far in the future is a list that was not read, as on the page (RT-6.52 step 1f)", async () => {
+    answer = came(...await everything())
+    const at = (ahead: number) => { keys = { ...keys, removed: [{ credential_id: "b2xk", at: NOW + DAY + ahead }] } }
+    at(-60)
+    expect((await readRemoval(api, "ann", phone)).state).toBe("read")
+    at(60)
+    expect((await readRemoval(api, "ann", phone)).state).toBe("unread")
+    await read()
+    expect(html()).toContain("Your settings could not be read")
+  })
+
+  it("leaves out a home where nothing changes, but not one whose value signing changes", async () => {
+    const lv = (home: string, level: string) => ({ home, level })
+    answer = came(...all(await approvals(NOW - 90, { homes: [lv("meadow", "all")] })))
+    await read()
+    const homes = () => [...html().matchAll(/removal__homes">([^<]*)<\/td><td>([^<]*)<\/td><td[^>]*>([^<]*)</g)].map((m) => m.slice(1))
+    expect(homes()).toEqual([["garden, shop", "All but routine", "All"]])
+    answer = came(...all(await approvals(NOW - 90, { homes: [lv("meadow", "all")] })), ["garden", await approvals(NOW - 50, { default: "none", homes: [] }, laptop)])
+    forget()
+    await read()
+    expect(homes()).toEqual([["meadow", "All", "All"], ["shop", "All but routine", "All"]])
+    expect(html()).toContain("Signing sets meadow, shop to “Off”.") // the old values stand in the table
+    // also where the key that goes signed nothing in the home
+    answer = came(["shop", await approvals(NOW - 90)], ["garden", await approvals(NOW - 95, { default: "host" }, laptop)])
+    forget()
+    await read()
+    expect(homes()).toEqual([["garden", "Host only", "Host only"], ["meadow", "All", "All"], ["shop", "Host only", "All"]])
+    expect(html()).toContain("Signing sets garden, meadow to “All but routine”.")
+  })
+
+  it("keeps the row of a setting that is signed though no home's value changes", async () => {
+    answer = came(...all(await approvals(NOW - 90, { homes: ["garden", "meadow", "shop"].map((home) => ({ home, level: "all" })) })))
+    await read()
+    expect(html()).toContain("garden, meadow, shop")
+    expect(html()).toContain("1 signature")
   })
 
   it("says \"Nobody\" for sure only where every remaining key says it and one counts for sure", async () => {
@@ -290,14 +356,14 @@ describe("RT-6.55 step 5 what ends with a passkey (#1768)", () => {
       ["garden", await requests(NOW - 9, { default: "approved", homes: [{ home: "shop", level: "approved", people: ["carl"] }] })])
     api.myAgents = async () => ["garden", "shop"].map((home) => ({ name: `a-${home}`, home, last_login: 0 }))
     await read()
-    expect(html()).toContain("Signing sets shop to “Off”, now “Host only”.")
-    expect(html()).toContain("Signing sets shop to “People I approve (other people)”, now “People I approve”.")
+    expect(html()).toContain("Signing sets shop to “Off”.")
+    expect(html()).toContain("Signing sets shop to “People I approve” (other people).")
     expect(html()).not.toContain("Signing sets meadow") // no agent of the person's and no record there
     expect(html()).not.toContain("Signing sets garden")
     api.myAgents = async () => null
     forget()
     await read()
-    expect(html()).toContain("Signing sets meadow to “Off”, now “All”.")
+    expect(html()).toContain("Signing sets meadow, shop to “Off”.")
   })
 
   it("the key list alone says what the unread settings cannot: no approvals any more, or maybe not everywhere", async () => {
@@ -390,7 +456,7 @@ describe("RT-6.55 step 5 what ends with a passkey (#1768)", () => {
     await vi.waitFor(() => { expect(order).toEqual(["remove"]) })
   })
 
-  it("says while the server still reads, reads again, and may remove meanwhile", async () => {
+  it("says while the server still reads, and reads again", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
     try {
       answer = { state: "reading", records: [] }
@@ -615,17 +681,60 @@ describe("RT-6.55 step 5 signing with another passkey, then removing (#1768)", (
     await start()
     person()
     const was = answer
-    dismiss = (n) => n === 2
     afterGesture(1, () => { answer = null })
     click(SIGN)
-    await vi.waitFor(() => { expect(prompts).toBe(2) })
+    await vi.waitFor(() => { expect(html()).toContain("not signed (Your settings could not be read)") })
     await idle()
-    expect(order).toEqual(["gesture 1", "gesture 2"])
-    expect(html()).toContain("Your settings could not be read")
+    expect(order).toEqual(["gesture 1"]) // no further passkey either
     answer = was
     click("Try again")
     await vi.waitFor(() => { expect(props.onClose).toHaveBeenCalled() }, { timeout: 5000 })
-    expect(prompts).toBe(5)
+    expect(prompts).toBe(4)
+  })
+
+  it("another tab that holds the lock too long ends the run, and the next try asks for no second gesture", async () => {
+    await start()
+    person()
+    const { credentials } = navigator
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const waits = vi.fn((_name: string, { signal }: { signal: AbortSignal }) =>
+        new Promise((_, no) => { signal.addEventListener("abort", () => { no(new DOMException("aborted", "AbortError")) }) }))
+      vi.stubGlobal("navigator", { credentials, locks: { request: waits } })
+      click(SIGN)
+      await vi.waitFor(() => { expect(waits).toHaveBeenCalled() })
+      await vi.advanceTimersByTimeAsync(LOCK_MS)
+      await vi.waitFor(() => { expect(html()).toContain(`Require Signed Approvals: not signed (${BUSY_TEXT})`) })
+    } finally { vi.useRealTimers() }
+    await idle()
+    expect(order).toEqual(["gesture 1"])
+    vi.stubGlobal("navigator", { credentials })
+    click("Try again")
+    await vi.waitFor(() => { expect(props.onClose).toHaveBeenCalled() }, { timeout: 5000 })
+    expect(prompts).toBe(4)
+  })
+
+  it.each([["shop", "Accept tasks from: shop"], ["everywhere", "Require Signed Approvals"]])("a send without an answer frees the lock, says that it may have been sent and ends the run: %s", async (where, what) => {
+    answer = where === "shop" ? came(["shop", await follow(NOW - 100)], ["garden", await pattern(NOW - 100)]) : came(...await everything())
+    await read()
+    person()
+    const { credentials } = navigator, send = api.trustSend, hangs = vi.fn(() => new Promise<void>(() => {}))
+    api.trustSend = hangs
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      vi.stubGlobal("navigator", { credentials, locks: { request: async (_n: string, _h: object, job: () => Promise<unknown>) => { try { return await job() } finally { order.push("free") } } } })
+      click(SIGN)
+      await vi.waitFor(() => { expect(hangs).toHaveBeenCalled() })
+      expect(order).toEqual(["gesture 1"])
+      await vi.advanceTimersByTimeAsync(SEND_MS)
+      await vi.waitFor(() => { expect(html()).toContain(`${what}: not signed (${NO_ANSWER_TEXT})`) })
+    } finally { vi.useRealTimers() }
+    await idle()
+    expect([order, hangs.mock.calls.length]).toEqual([["gesture 1", "free"], 1]) // no further home, no further passkey
+    api.trustSend = send
+    click("Try again")
+    await vi.waitFor(() => { expect(props.onClose).toHaveBeenCalled() }, { timeout: 5000 })
+    expect(prompts).toBe(where === "shop" ? 2 : 4)
   })
 
   it("judges what changed while the sign-in pop-up was open", async () => {
@@ -855,6 +964,18 @@ describe("RT-6.55 step 5 signing with another passkey, then removing (#1768)", (
     answer = await next()
     click(what === "a setting in doubt" ? "Remove" : "Remove only")
     await vi.waitFor(() => { expect(html()).toContain(NOT_AS_SHOWN) })
+    expect(order).toEqual([])
+  })
+
+  it.each(["still reads", "does not say"])("Remove takes no key before the dialog said anything of the settings: the server %s", async (how) => {
+    answer = { state: "reading", records: [] }
+    html()
+    await new Promise((r) => { setTimeout(r, 20) })
+    expect(html()).toContain("Reading your settings")
+    if (how === "does not say") answer = null
+    click("Remove")
+    await vi.waitFor(() => { expect(html()).toContain("Not removed: your settings could not be read.") })
+    await idle()
     expect(order).toEqual([])
   })
 

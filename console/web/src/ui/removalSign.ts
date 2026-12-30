@@ -1,12 +1,14 @@
 // Reading what a passkey signed, and signing it once more with another one before the first is removed (#1768,
 // RT-6.55 step 5): every gesture first, the removal last, since a removed key never comes back.
 import { TrustRefused, type ConsoleApi, type HomesAnswer, type KeysView, type MyAgent, type PersonKey } from "../api/types"
-import { alone } from "../trust/alone"
+import { alone, Busy } from "../trust/alone"
+import { doubtedWithout } from "../trust/approvalKeys"
 import { loadApprovals, saveApprovals } from "../trust/approvalsStore"
 import { signedAgain } from "../trust/build"
 import { saveFollow } from "../trust/followStore"
 import { loadForeign, saveForeign } from "../trust/foreignStore"
 import type { ApprovalsRecord, FollowRecord, PatternRecord, RequestsRecord } from "../trust/ownSettings"
+import { NO_ANSWER_TEXT, NoAnswer, within } from "../trust/limit"
 import { savePattern } from "../trust/patternStore"
 import { LIFE, unb64u, type Bytes } from "../trust/signedobj"
 import { held, homesFor, sendRecord, targetsFor, type Delivery, type Targets } from "./approvalsSign"
@@ -33,12 +35,7 @@ type Judged = Extract<Reading, { state: "read" }>
 /** `around`: the homes and the agents as read before. `sent`: what this dialog sent itself. */
 interface Known { around?: Pick<Judged, "data" | "mine"> | undefined; sent?: Sent }
 
-/** `job`, or a refusal once it takes too long. */
-function limited<T>(job: Promise<T>): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<never>((_, no) => { timer = setTimeout(() => { no(new Error("no answer")) }, READ_MS) })
-  return Promise.race([job, late]).finally(() => { clearTimeout(timer) })
-}
+const limited = <T,>(job: Promise<T>): Promise<T> => within(READ_MS, job)
 
 /** Reads the person's own records, keys, homes and agents. Whatever fails, "could not be read", never "nothing ends". */
 export async function readRemoval(api: ConsoleApi, anchor: string, key: PersonKey, { around, sent }: Known = {}): Promise<Reading> {
@@ -77,19 +74,19 @@ export function otherKey(keys: KeysView, anchor: string, removed: PersonKey, sig
 }
 
 /** What the key list says of the time after the removal. `last`: no key is left. `lost`: none that counts for
- * approvals. `weak`: only such as some hosts may not count, and the one of them that would sign. */
-export interface Warned { last: boolean; lost: boolean; weak: PersonKey | null }
+ * approvals. `weak`: those that some hosts may not count. */
+export interface Warned { last: boolean; lost: boolean; weak: PersonKey[] }
 
 /** `last`: as the page's own list says it, where this reading has none. */
 export function warnedOf(reading: Reading, key: PersonKey, anchor: string, last: boolean): Warned {
-  if (reading.state === "gone" || reading.keys === null) return { last, lost: last, weak: null }
-  const { left, sure, able } = leftWithout(reading.keys, key)
-  const weak = sure.length > 0 ? null : choice(reading.keys, able, anchor, "")?.key ?? null
+  if (reading.state === "gone" || reading.keys === null) return { last, lost: last, weak: [] }
+  const { left, able } = leftWithout(reading.keys, key), mine = reading.state === "read" ? reading.mine : null
+  const weak = doubtedWithout(reading.keys, key.credential_id, mine?.map((a) => a.last_login) ?? null)
   return { last: left.length === 0, lost: able.length === 0, weak }
 }
 
 const isWorse = (now: Warned, shown: Warned): boolean => (now.last && !shown.last) || (now.lost && !shown.lost)
-  || (now.weak !== null && !shown.lost && now.weak.credential_id !== shown.weak?.credential_id)
+  || (!shown.lost && now.weak.some((k) => !shown.weak.some((w) => w.credential_id === k.credential_id)))
 
 /** `key`: the one that goes. `sent`: the numbers of what a send was tried of, by the `Again`'s id. */
 interface By {
@@ -113,16 +110,19 @@ function isOther({ anchor, key, reading, signer, sent }: Pick<By, "anchor" | "ke
 /** What the dialog showed: its reading, and `last` of the page's own list. `signer`: the key that signed all of it. */
 export interface Shown { reading: Reading; last: boolean; sent: Map<string, number>; signer: PersonKey | null }
 
+/** Where the settings cannot be read right before the removal: that is no news only where the dialog says it already. */
+const UNREAD_SHOWN = { unread: "go", reading: "unread", read: "changed", gone: "gone" } as const
+
 /** Whether the key may go now, by the settings and the key list read right before: "go", it is "gone" already, or more
- * would end than the dialog said ("changed"). "unread": what was signed cannot be checked. */
+ * would end than the dialog said ("changed"). "unread": what was signed cannot be checked, or the dialog has not said
+ * anything of the settings yet. */
 export async function mayRemove(api: ConsoleApi, anchor: string, key: PersonKey, { reading, last, sent, signer }: Shown): Promise<"go" | "gone" | "changed" | "unread"> {
   const around = reading.state === "read" && sent.size > 0 ? reading : undefined
   const now = await readRemoval(api, anchor, key, { around, sent })
   if (now.state === "gone") return "gone"
   if (signer !== null && now.state !== "read") return "unread"
   if (isWorse(warnedOf(now, key, anchor, last), warnedOf(reading, key, anchor, last))) return "changed"
-  // what cannot be read is no news only where the dialog says that already
-  if (now.state !== "read") return reading.state === "unread" || reading.state === now.state ? "go" : "changed"
+  if (now.state !== "read") return UNREAD_SHOWN[reading.state]
   if (reading.state !== "read") return now.plan.parts.length > 0 ? "changed" : "go"
   const other = signer === null ? endsMore(now.plan, reading.plan) : isOther({ anchor, key, reading, signer, sent }, now)
   return other ? "changed" : "go"
@@ -160,6 +160,7 @@ async function sendWhole(by: By, a: Again, s: Signed): Promise<void> {
     keep: (d) => { s.sent = d; keepWhole(by, a, d) },
   })
   if (got.login !== null) throw new StaleLogin()
+  if (got.problem === NO_ANSWER_TEXT) throw new RunStopped(got.problem)
   if (got.problem !== null) throw new Error(got.problem)
 }
 
@@ -180,12 +181,15 @@ async function sendHome(by: By, a: Again, s: Signed): Promise<void> {
 }
 
 /** Reads the settings and the keys anew, between the gesture and the sending; throws where they are not what the dialog
- * showed, which ends the run. */
+ * showed, or cannot be read, which ends the run. */
 async function mustStillHold(by: By): Promise<void> {
   const now = await readRemoval(by.api, by.anchor, by.key, { around: by.reading, sent: by.sent })
   if (now.state === "gone" || (now.state === "read" && isOther(by, now))) throw new RunStopped(CHANGED_TEXT)
-  if (now.state !== "read") throw new Error(UNREAD_TEXT)
+  if (now.state !== "read") throw new RunStopped(UNREAD_TEXT)
 }
+
+/** What a further gesture would only run into again ends the run: another tab that still sends, no answer. */
+const stopping = (e: unknown): unknown => e instanceof Busy || e instanceof NoAnswer ? new RunStopped(e.message) : e
 
 /** The rows of the run: one gesture each, over the record as it is but for its number and the key. */
 export function itemsOf(by: By): SignItem[] {
@@ -212,7 +216,7 @@ export function itemsOf(by: By): SignItem[] {
           mustHold()
           by.sent.set(a.id, ready.iat)
           await (isWhole(a.kind) ? sendWhole : sendHome)(by, a, ready)
-        })
+        }).catch((e: unknown) => { throw stopping(e) })
         return a.record.until
       },
     }

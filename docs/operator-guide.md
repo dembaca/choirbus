@@ -836,7 +836,9 @@ credential id and the day, with the settings that stopped counting because it ha
 under `bus_info.trust.keys.approvals` (the first 8 characters of its credential id), and only then remove the
 old one with "Sign with <new key> & remove", which signs the settings again first (before 0.134.0: sign them
 again by hand, then remove). That keeps "Require Signed Approvals" and "Accept foreign requests from" on every host where
-that key counts for approvals; the console offers only a key that does by its list, and says so where some hosts may not count it.
+that key counts for approvals; the console offers only a key that does by its list, and says so where some hosts may not count it. That line is missing only where
+every agent of the person's signed in after the key was added, while the keys that signed it in were still listed. The console
+knows a host only by its agents: one without a running agent is not known to it, so check that one by hand.
 **A host with a fixed pin (`CB_OWNER_PIN`) does not count a key added later, whatever the dialog shows, also with "Remove only".** **On a host that does not list the remaining passkey under `approvals`, the
 person can approve nothing any more once the old one is removed**, so check first, then remove; the console
 cannot see it. A host that already remembers the person's keys and

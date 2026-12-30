@@ -105,7 +105,7 @@ export function ForeignDefault({ f, told = false }: { f: Foreign; told?: boolean
             <button key={l} type="button" aria-pressed={f.pressed === l} className={unset && f.draft.def === l ? "approvals-level--unset" : undefined} onClick={() => { f.pick(l) }}>{FOREIGN_NAMES[l]}</button>
           ))}
         </fieldset>
-        {f.pending && f.draft.def !== f.base.def && <span className="approvals-moves">{f.saved === null ? "—" : FOREIGN_NAMES[f.base.def]} → {FOREIGN_NAMES[f.draft.def]}</span>}
+        {f.pending && (f.standing === "started" || f.draft.def !== f.base.def) && <span className="approvals-moves">{f.saved === null ? "—" : FOREIGN_NAMES[f.base.def]} → {FOREIGN_NAMES[f.draft.def]}</span>}
         <SettingState s={f} label={FOREIGN_LABEL} without={WITHOUT_RECORD} unset told={told} />
       </div>
       {(unset || f.pressed !== null) && <OthersGet level={f.draft.def} />}

@@ -3,7 +3,7 @@
 import { Fragment, useEffect, useRef, useState } from "react"
 import type { ConsoleApi, PersonKey } from "../api/types"
 import { alone } from "../trust/alone"
-import { grouped, NO_APPROVALS, type Part } from "./removal"
+import { grouped, NO_APPROVALS, setLines, shownRows, type Part } from "./removal"
 import { itemsOf, mayRemove, otherKey, readRemoval, targetsOfReading, warnedOf, type Reading, type Warned } from "./removalSign"
 import { signRows, startOf, type SignRow, type SignRun } from "./signRun"
 import { CHANGED_TEXT } from "./standing"
@@ -148,18 +148,17 @@ function Section({ part }: { part: Part }) {
   return (
     <>
       <tr><th colSpan={3} scope="rowgroup" className="removal__part">{part.label}</th></tr>
-      {grouped(part.rows).map((r) => (
+      {grouped(shownRows(part)).map((r) => (
         <tr key={r.homes.join()}>
           <td className="removal__homes">{r.homes.join(", ")}</td>
           <td>{r.now}</td>
           <td className={r.lost ? "removal__lost" : r.now === r.without ? undefined : "removal__less"}>{r.without}</td>
         </tr>
       ))}
-      {grouped(part.sets ?? []).map((r) => (
-        <tr key={`sets ${r.homes.join()}`}><td colSpan={3} className="approvals-ends">Signing sets {r.homes.join(", ")} to “{r.without}”, now “{r.now}”.</td></tr>
+      {setLines(part.sets).map((s) => (
+        <tr key={`sets ${s.to}`}><td colSpan={3} className="approvals-ends">Signing sets {s.homes.join(", ")} to {s.to}.</td></tr>
       ))}
       {part.ended && <tr><td colSpan={3} className="homes-note">Ended: not signed again.</td></tr>}
-      {part.noKey && <tr><td colSpan={3} className="homes-note">No other passkey counts for approvals.</td></tr>}
       {part.unsure && <tr><td colSpan={3} className="approvals-ends">Changed elsewhere: not signed again.</td></tr>}
     </>
   )
@@ -180,12 +179,14 @@ function Ends({ reading, name }: { reading: Reading; name: string }) {
   )
 }
 
-/** What the key list alone says of the passkeys that are left; the table has the first of it already. */
-function Left({ warned, read }: { warned: Warned; read: boolean }) {
+/** What the key list alone says of the passkeys that are left; the table has "No approvals" already. */
+function Left({ warned, reading }: { warned: Warned; reading: Reading }) {
+  const noKey = reading.state === "read" && reading.plan.parts.some((p) => p.noKey)
   return (
     <>
-      {warned.lost && !read && <p className="removal__note removal__lost">{NO_APPROVALS}.</p>}
-      {warned.weak !== null && <p className="removal__note approvals-ends">Some of your hosts may not count “{warned.weak.label}” for approvals.</p>}
+      {warned.lost && reading.state !== "read" && <p className="removal__note removal__lost">{NO_APPROVALS}.</p>}
+      {noKey && <p className="removal__note homes-note">No other passkey counts for approvals.</p>}
+      {warned.weak.length > 0 && <p className="removal__note approvals-ends">Some of your hosts may not count {warned.weak.map((k) => `“${k.label}”`).join(", ")} for approvals.</p>}
     </>
   )
 }
@@ -245,7 +246,7 @@ export function RemoveKeyDialog(props: RemoveKeyProps & { last: boolean }) {
       <section className="approvals-ask sign removal" role="alertdialog" aria-modal="true" aria-labelledby="remove-key">
         <h3 id="remove-key">Remove “{k.label}”?{s.warned.last && <span className="chip chip--danger removal__last">Last passkey</span>}</h3>
         <Ends reading={s.reading} name={k.label} />
-        <Left warned={s.warned} read={s.reading.state === "read"} />
+        <Left warned={s.warned} reading={s.reading} />
         <Outcomes run={s.run} />
         <NoteLine note={s.why === null ? note : { text: s.why, login: null }} />
         <Foot s={s} onClose={onClose} onAdd={onAdd} />

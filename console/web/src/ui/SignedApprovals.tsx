@@ -106,7 +106,7 @@ function Setting({ a, told }: { a: Approvals; told: boolean }) {
             <button key={l} type="button" aria-pressed={a.pressed === l} onClick={() => { a.pick(l) }}>{LEVEL_NAMES[l]}</button>
           ))}
         </fieldset>
-        {a.pending && a.draft.def !== a.base.def && <span className="approvals-moves">{a.standing === "started" ? "—" : LEVEL_NAMES[a.base.def]} → {LEVEL_NAMES[a.draft.def]}</span>}
+        {a.pending && (a.standing === "started" || a.draft.def !== a.base.def) && <span className="approvals-moves">{a.standing === "started" ? "—" : LEVEL_NAMES[a.base.def]} → {LEVEL_NAMES[a.draft.def]}</span>}
         <SettingState s={a} label={DEFAULT_LABEL} told={told} />
       </div>
       {!a.locked && !undecided(a) && <Classes level={a.draft.def} />}

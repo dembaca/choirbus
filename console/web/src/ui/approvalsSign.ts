@@ -3,6 +3,7 @@ import { TrustRefused, type ConsoleApi, type HomesAnswer, type MyAgent } from ".
 import { APPROVALS_TERM, lacking, loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { chatApprovalsEnvelope } from "../trust/build"
 import { loadRetired, noteRetired } from "../trust/retiredStore"
+import { NoAnswer } from "../trust/limit"
 import { LIFE } from "../trust/signedobj"
 import { pause, RATE_TRIES, type Waiting } from "./rateWait"
 import { failureText, sender } from "./TrustParts"
@@ -77,7 +78,7 @@ const NOWHERE = "Nothing was sent: no agent of yours runs in any of your homes."
 /** One send: null where the home took it, else what refused it. */
 async function refusalOf(send: ReturnType<typeof sender>, home: string, raw: Uint8Array) {
   try { await send(home, raw); return null } catch (e: unknown) {
-    const state = e instanceof TrustRefused ? e.state : ""
+    const state = e instanceof TrustRefused ? e.state : e instanceof NoAnswer ? "no-answer" : ""
     return { state, why: failureText(e), login: state === "login_stale" ? (e as TrustRefused).login : null }
   }
 }
@@ -109,7 +110,10 @@ interface Patience<R> { waiting: Waiting; keep: (r: R) => void; latest: () => De
 /** Who has the record and who does not, as a round goes. */
 interface Tally { took: Set<string>; failed: Set<string>; old: Record<string, number>; why: string | null; login: string | null }
 
-/** Notes one home's answer. True: the round ends here, at an old login or a limit not waited out. A refusal from a
+/** The round ends at these: an old login, a limit not waited out, a console that does not answer. */
+const ENDS: ReadonlySet<string> = new Set(["login_stale", "rate", "no-answer"])
+
+/** Notes one home's answer. True: the round ends here. A refusal from a
  * home without an agent of theirs is no failure; such a home stays listed only while it runs an earlier record. */
 function count(t: Tally, home: string, no: Awaited<ReturnType<typeof refusalOf>>, required: string[]): boolean {
   if (no === null) {
@@ -121,7 +125,7 @@ function count(t: Tally, home: string, no: Awaited<ReturnType<typeof refusalOf>>
   t.failed.add(home)
   t.why = no.why
   if (no.state === "login_stale") t.login = no.login
-  return no.state === "login_stale" || no.state === "rate"
+  return ENDS.has(no.state)
 }
 
 /** Another signature took this record's place in the browser's storage. None kept is no replacement (a browser

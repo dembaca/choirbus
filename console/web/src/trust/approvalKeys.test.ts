@@ -1,7 +1,7 @@
 // RT-6.55 step 7: which passkeys count for approvals, as far as the person's own key list says it (#1768).
 import { describe, expect, it } from "vitest"
 import type { PersonKey } from "../api/types"
-import { approvalKeys } from "./approvalKeys"
+import { approvalKeys, doubtedWithout } from "./approvalKeys"
 import { envelope } from "./build"
 import { b64u } from "./signedobj"
 
@@ -28,10 +28,11 @@ describe("RT-6.55 the passkeys that count for approvals (#1768)", () => {
     expect(tiers([A, key("x", 2)], { gone: "a" })).toEqual(["", ""]) // not the first one because that goes
     expect(tiers([A, C], { removed: [["b", 5]] })).toEqual(["a", "c"])
   })
-  it("may count where a signer on the way is gone, judged as if the key that goes were gone", () => {
+  it("may count where a signer on the way is gone or goes now", () => {
     expect(tiers([A, B, C], { gone: "c" })).toEqual(["a,b", ""])
     expect(tiers([A, B, C], { gone: "b" })).toEqual(["a", "c"])
     expect(tiers([A, B, C], { gone: "a" })).toEqual(["", "b,c"])
+    expect(tiers([A, B], { gone: "a" })).toEqual(["", "b"])
     expect(tiers([B], { removed: [["a", 5]] })).toEqual(["", "b"]) // a first key once replaced by another
   })
   it("may count, never more, where the signer cannot be read, names another key or runs in a ring", () => {
@@ -40,11 +41,35 @@ describe("RT-6.55 the passkeys that count for approvals (#1768)", () => {
     expect(tiers([A, { ...key("d", 4), key_added: signedIn("b", "a") }])).toEqual(["a", "d"])
     expect(tiers([A, key("d", 4, "e"), key("e", 5, "d")])).toEqual(["a", "d,e"])
   })
-  it("a list begun anew stays recognised, also once its own first key is gone", () => {
+  it("a list begun anew stays recognised, and no key counts more surely because its signer goes", () => {
     const N = key("n", 9), M = key("m", 10, "n"), removed: [string, number][] = [["a", 5]]
     expect(tiers([N, M], { removed })).toEqual(["", ""])
-    expect(tiers([N, M], { removed, gone: "n" })).toEqual(["", "m"])
+    expect(tiers([N, M], { removed, gone: "n" })).toEqual(["", ""])
+    expect(tiers([N, M, key("o", 11, "m")], { removed, gone: "m" })).toEqual(["", ""])
     expect(tiers([M], { removed: [["a", 5], ["n", 12]] })).toEqual(["", "m"])
     expect(tiers([A], { removed: [["b", 5]] })).toEqual(["a", ""]) // removed after the first key came
+  })
+
+  const doubted = (keys: PersonKey[], gone: string, logins: number[] | null = null, removed: [string, number][] = []): string =>
+    doubtedWithout({ keys, removed: removed.map(([name, at]) => ({ credential_id: id(name), at })) }, id(gone), logins).map((k) => k.label).join()
+  it("some hosts may not count each one whose way back leads over the key that goes, also with a sure one left", () => {
+    expect(doubted([A, B, C], "b")).toBe("c")
+    expect(doubted([A, B, C, key("d", 4, "c")], "b")).toBe("c,d")
+    expect(doubted([A, B, C], "c")).toBe("")
+    expect(doubted([key("n", 9), key("m", 10, "n")], "n", null, [["a", 5]])).toBe("") // counts nowhere for sure
+    // broken before: named where no key is sure any more, and not where one is
+    expect(doubted([A, C, key("x", 5, "a")], "a", null, [["b", 5]])).toBe("c,x")
+    expect(doubted([A, C, key("x", 5, "a")], "x", null, [["b", 5]])).toBe("")
+  })
+  it("not where every agent logged in after the key came and all its signers were listed until now", () => {
+    expect(doubted([A, B, C], "b", [4, 9])).toBe("")
+    expect(doubted([A, B, C], "a", [4])).toBe("") // the key that goes is further back: this key's own time counts
+    expect(doubted([A, B, C], "a", [3])).toBe("c") // b came at 2, c at 3
+    for (const logins of [[4, 3], [4, 0], [0], [], null]) expect(doubted([A, B, C], "b", logins)).toBe("c")
+    // another signer went earlier, or cannot be read
+    expect(doubted([B, C], "b", [99], [["a", 5]])).toBe("c")
+    expect(doubted([A, C, key("d", 4, "c")], "c", [99], [["b", 5]])).toBe("d")
+    expect(doubted([A, { ...B, key_added: "AAAA" }, C], "b", [99])).toBe("c")
+    expect(doubted([A, { ...B, key_added: "AAAA" }], "a", [99])).toBe("b")
   })
 })

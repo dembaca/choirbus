@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { KeysRefused, type ConsoleApi, type KeysView, type PersonKey } from "../api/types"
 import { firstKeyEnvelope, keyAddedEnvelope } from "../trust/build"
+import { NoAnswer, SEND_MS, within } from "../trust/limit"
 import { b64u } from "../trust/signedobj"
 import { createKey, type PinKey } from "../trust/passkey"
 import { pinLine } from "../trust/pinline"
@@ -118,6 +119,18 @@ export function KeyStatus({ state }: { state: Note | null }) {
 
 const line = (text: string): Note => ({ text, login: null })
 
+const UNSURE_TEXT = "No answer: the passkey may have been removed."
+
+/** Takes `k` off the list and answers the list. Without an answer in time the list says it; throws where `k` still
+ * stands on it, or it cannot be read: the removal may still come. */
+async function removed(api: ConsoleApi, k: PersonKey): Promise<KeysView> {
+  try { return await within(SEND_MS, api.keysRemove(k.credential_id), UNSURE_TEXT) } catch (e: unknown) {
+    const now = e instanceof NoAnswer ? await within(SEND_MS, api.keysList()).catch(() => null) : null
+    if (now === null || now.keys.some((l) => l.credential_id === k.credential_id)) throw e
+    return now
+  }
+}
+
 /** The key list as read or changed, the status line, and how an act runs: `gate` gets a fresh login first where
  * one is needed (`then` at once where none is: nothing awaited before a passkey prompt; `force`: the console refused
  * the login as too old), `run` shows the act's outcome and remembers a refusal of the login as too old. */
@@ -144,10 +157,10 @@ function useKeyActs(api: ConsoleApi, fresh: Fresh | undefined) {
     setState("Waiting for your passkey…")
     job().then((v) => { setView(v); setState(done) }, failed)
   }
-  /** Whether the key is off the list now. */
+  /** Whether the key is off the list now, by the login service's word: its answer, or without one the list read anew. */
   const remove = async (k: PersonKey): Promise<boolean> => {
     setNote(null)
-    try { setView(await api.keysRemove(k.credential_id)) } catch (e: unknown) { failed(e); return false }
+    try { setView(await removed(api, k)) } catch (e: unknown) { failed(e); return false }
     setState("Key removed.")
     return true
   }

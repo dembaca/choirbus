@@ -370,6 +370,17 @@ async def test_without_an_access_token_try_again_fails_and_costs_no_replacement(
     assert await replace(console, cookie, dialer) == "replaced"
 
 
+async def test_a_fault_of_the_console_itself_is_no_failed_try(console: Console) -> None:  # noqa: F811
+    """Only a refusal and an unreachable realm are `failed`; anything else shows, and the next try is free."""
+    dialer = Dialer()
+    cookie = await logged_in(console, dialer)
+    view = console.sessions.view(cookie.split("=", 1)[1])
+    await gap(view, dialer.conns[0])
+    with mock.patch.object(view.keys, "access", mock.AsyncMock(side_effect=RuntimeError("a bug"))), pytest.raises(RuntimeError):
+        await view.own_trust_retry()
+    assert not view._replacing
+
+
 async def test_a_logout_while_the_access_token_is_fetched_starts_no_reader(console: Console) -> None:  # noqa: F811
     dialer = Dialer()
     cookie = await logged_in(console, dialer)

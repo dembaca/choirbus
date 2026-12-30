@@ -57,6 +57,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from typing import Any, NamedTuple, Protocol, TypeVar
 from urllib.parse import urlsplit
 
+import httpx
 import nkeys  # type: ignore[import-untyped]
 from nats.aio.client import Client as NatsClient
 from nats.errors import Error as NatsError
@@ -68,7 +69,7 @@ from choirbus.natsbus import NO_OWNER
 from choirbus.natsbus import connect_reason as _connect_reason
 
 from . import answers, askcards, config, early, goals, groups, notices, owntrust, prompt_answer, prompts, reading, service_health, trustsend, verdicts
-from .auth import Refused, Tokens
+from .auth import AuthError, Refused, Tokens
 from .dedupe import Dedupe
 from .fleet import ASK_EXPIRED_SEC, Fleet, Sent
 from .stats_view import StatsBook
@@ -732,7 +733,7 @@ class View:
         ends the session."""
         try:
             access = await self.keys.access()
-        except Exception as exc:  # noqa: BLE001 - refused, or the realm or the network: no login was tried
+        except (AuthError, httpx.HTTPError, OSError, TimeoutError) as exc:   # refused, or not reached: no login was tried
             log.warning("console: no access token to read a person's settings anew (%s)", type(exc).__name__)
             self._replaced.not_used()
             return False

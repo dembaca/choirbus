@@ -17,7 +17,7 @@ import { APPROVAL_LEVELS, chatApprovalLevel, foreignRequestLevel, loads, unb64u,
 import { approvalHomes, goneHomes } from "./approvalsSign"
 import { approvalNumbers, DEFAULT_LABEL, LEVEL_NAMES } from "./approvalsState"
 import { FOREIGN_LABEL, FOREIGN_NAMES, foreignNumbers, publicHome, readLevel, WITHOUT_RECORD } from "./foreignState"
-import { endedByRemoval, highest } from "./ownRead"
+import { endedByRemoval, highest, timesRead } from "./ownRead"
 import { NONE_FOUND, statedTop } from "./standing"
 import { FOLLOW_LABEL } from "./TrustFollow"
 
@@ -31,7 +31,7 @@ export interface HomeChange { home: string; now: string; without: string; lost?:
 /** A record to be signed once more by another key; `homes`: where it stands. */
 export interface Again { id: string; kind: Kind; label: string; homes: string[]; record: Record<string, Json> & { iat: number; until: number } }
 /** What one kind of setting loses. `sets`: the homes where signing it again brings another value (`without`) than
- * holds there now. `ended`: what still holds of a record past its end, which is not signed again.
+ * holds there now, the same one with other people included. `ended`: what still holds of a record past its end, which is not signed again.
  * `unsure`: a newer record exists, or cannot be ruled out, that the page cannot judge. `noKey`: no other key could sign it. */
 export interface Part { label: string; rows: HomeChange[]; signs: Again[]; sets?: HomeChange[]; ended?: true; unsure?: true; noKey?: true }
 
@@ -129,7 +129,7 @@ function setsOf(j: Judged, kind: Whole, record: RecordOf, { now, by }: Values): 
     if (found.state === "none" && j.mine !== null && !j.mine.some((a) => a.home === home)) return []
     const was = now(home), next = by(home, record), known = newest(own, kind, found, others(j, kind, home))
     if (known && was.name === next.name && was.people?.join() === next.people?.join()) return []
-    return [{ home, now: known ? was.name : UNKNOWN, without: was.name === next.name && known ? `${next.name} (other people)` : next.name }]
+    return [{ home, now: known ? was.name : UNKNOWN, without: next.name }]
   })
 }
 
@@ -277,9 +277,10 @@ export function endsMore(now: RemovalPlan, shown: RemovalPlan): boolean {
   })
 }
 
-/** Everything that removing `key` ends, and what another key can sign once more. Throws where a record cannot be
- * judged. */
+/** Everything that removing `key` ends, and what another key can sign once more. Throws where a record or a removal's
+ * time cannot be judged. */
 export async function planRemoval(f: RemovalFacts): Promise<RemovalPlan> {
+  timesRead(f.keys)
   const { left, sure, able } = leftWithout(f.keys, f.key), gone = goneHomes(f.data, f.anchor)
   const live = approvalHomes(f.data).filter((h) => !gone(h)).sort()
   const [own, at, ...each] = await Promise.all([
@@ -290,6 +291,25 @@ export async function planRemoval(f: RemovalFacts): Promise<RemovalPlan> {
   }
   const parts = SECTIONS.map((section) => section(j)).filter((p) => p.rows.length > 0 || p.unsure)
   return { parts, last: j.last, lost: j.lost, signs: parts.flatMap((p) => p.signs), top: j.top }
+}
+
+/** The rows the dialog shows of a part: the homes where something changes, and those whose value signing would change.
+ * All of them where nothing does: what is signed is never without a row. */
+export function shownRows({ rows, sets = [] }: Part): HomeChange[] {
+  const signed = sets.filter((s) => !rows.some((r) => r.home === s.home)).map(({ home, now }) => ({ home, now, without: now }))
+  const all = [...rows, ...signed].sort((a, b) => a.home < b.home ? -1 : 1)
+  const some = all.filter((r) => r.now !== r.without || sets.some((s) => s.home === r.home))
+  return some.length > 0 ? some : all
+}
+
+/** What signing sets, a line per new value. A home that has the value already gets it with other people. */
+export function setLines(sets: HomeChange[] = []): { homes: string[]; to: string }[] {
+  const by = new Map<string, string[]>()
+  for (const { home, now, without } of sets) {
+    const to = `“${without}”${now === without ? " (other people)" : ""}`
+    by.set(to, [...(by.get(to) ?? []), home])
+  }
+  return [...by].map(([to, homes]) => ({ homes, to }))
 }
 
 /** The homes with the same values share a row. */

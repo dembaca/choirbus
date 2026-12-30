@@ -291,6 +291,17 @@ describe("RT-6.52 step 1f what a setting's row says", () => {
     expect(html()).not.toMatch(/Changed elsewhere|Could not be read/)
   })
 
+  it("5b. after Start over a pick says what it sets, also where that is the level the page starts from", async () => {
+    answer = { state: "unreadable", records: [] }
+    await settled()
+    page().approvals.startOver()
+    page().foreign.startOver()
+    page().approvals.pick(page().approvals.base.def)
+    page().foreign.pick(page().foreign.base.def)
+    expect(row(APPROVALS)).toContain("— → All")
+    expect(row(FOREIGN)).toMatch(/approvals-moves">— → /)
+  })
+
   it("5b. Start over after it says that approvals of another browser are not kept", async () => {
     answer = { state: "unreadable", records: [] }
     await settled()

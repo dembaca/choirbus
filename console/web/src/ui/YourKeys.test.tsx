@@ -10,7 +10,8 @@ vi.mock("../trust/passkey", async (orig) => ({
 }))
 import { loads, unb64u, OWNER_KEY_LIFE, type Json } from "../trust/signedobj"
 import { mockApi } from "../api/mock"
-import { KeysRefused, type ConsoleApi } from "../api/types"
+import { KeysRefused, type ConsoleApi, type KeysView } from "../api/types"
+import { SEND_MS } from "../trust/limit"
 import { RemoveKeyDialog, type RemoveKeyProps } from "./RemoveKeyDialog"
 import { envelopeFor, isMovable, keysFailure, KeyStatus, LOGIN_REFUSED, YourKeys } from "./YourKeys"
 import { forget, render } from "./hookTestHelper"
@@ -115,6 +116,24 @@ describe("RT-6.55 Your Passkeys", () => {
     expect(dialog()?.note?.text).toBe(LOGIN_REFUSED)
     dialog()?.gate(() => {})
     expect(forced).toEqual([false, true])
+  })
+
+  it.each([["gone", true], ["there", false], ["not read", false]])("a removal without an answer is never called done or not done, and the list read anew decides: the key is %s (#1768)", async (how, gone) => {
+    const answers: { keysList?: () => Promise<KeysView> } = {}
+    const listed = { rp_id: "", origin: "", keys: [LISTED], removed: [] }
+    const keysList = vi.fn(() => answers.keysList?.() ?? Promise.resolve(listed))
+    const { badges, dialog } = await opened({ keysRemove: () => new Promise(() => {}), keysList }, () => null)
+    badges().onRemove(LISTED)
+    answers.keysList = async () => { if (how === "not read") throw new Error("down"); return { ...listed, keys: gone ? [] : [LISTED] } }
+    const remove = dialog()?.remove, before = keysList.mock.calls.length
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      const went = remove?.(LISTED)
+      await vi.advanceTimersByTimeAsync(SEND_MS)
+      expect(await went).toBe(gone)
+    } finally { vi.useRealTimers() }
+    expect(keysList.mock.calls.length).toBe(before + 1)
+    if (!gone) expect(dialog()?.note?.text).toBe("No answer: the passkey may have been removed.")
   })
 
   it.each([
