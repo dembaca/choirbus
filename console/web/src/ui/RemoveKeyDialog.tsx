@@ -173,7 +173,7 @@ function Ends({ reading, name }: { reading: Reading; name: string }) {
     <div className="removal__scroll">
       <table className="removal__table">
         <thead><tr><td /><th scope="col">Now</th><th scope="col">Without “{name}”</th></tr></thead>
-        <tbody>{reading.plan.parts.map((p) => <Fragment key={p.label}><Section part={p} /></Fragment>)}</tbody>
+        <tbody>{reading.plan.parts.map((p) => <Fragment key={p.kind}><Section part={p} /></Fragment>)}</tbody>
       </table>
     </div>
   )

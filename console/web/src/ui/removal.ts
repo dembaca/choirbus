@@ -11,7 +11,8 @@ import { approvalKeys } from "../trust/approvalKeys"
 import { loadApprovals } from "../trust/approvalsStore"
 import { followNumber, loadFollows } from "../trust/followStore"
 import { loadForeign } from "../trust/foreignStore"
-import { approvalsAt, ownSettings, requestsAt, type ApprovalsRecord, type Delivered, type Found, type OwnSettings, type RequestsRecord } from "../trust/ownSettings"
+import { approvalsAt, ownSettings, requestsAt, type ApprovalsRecord, type Delivered, type Found, type HomeKind, type MandateRecord, type OwnSettings, type RequestsRecord } from "../trust/ownSettings"
+import { loadMandate } from "../trust/mandateStore"
 import { loadPattern } from "../trust/patternStore"
 import { APPROVAL_LEVELS, chatApprovalLevel, foreignRequestLevel, loads, unb64u, type ApprovalLevel, type Json, type Kind } from "../trust/signedobj"
 import { approvalHomes, goneHomes } from "./approvalsSign"
@@ -22,7 +23,7 @@ import { NONE_FOUND, statedTop } from "./standing"
 import { FOLLOW_LABEL } from "./TrustFollow"
 
 /** What holds where a setting stopped counting, in the hosts' own terms. */
-export const FALLBACK = { approvals: LEVEL_NAMES.all, requests: WITHOUT_RECORD, follow: "Off", pattern: "Coordinator" } as const
+export const FALLBACK = { approvals: LEVEL_NAMES.all, requests: WITHOUT_RECORD, follow: "Off", pattern: "Coordinator", mandate: "This home's coordinator" } as const
 export const NO_APPROVALS = "No approvals, even with a new passkey"
 const AD_HOC = "No coordinator", UNKNOWN = "—"
 
@@ -30,10 +31,10 @@ const AD_HOC = "No coordinator", UNKNOWN = "—"
 export interface HomeChange { home: string; now: string; without: string; lost?: true }
 /** A record to be signed once more by another key; `homes`: where it stands. */
 export interface Again { id: string; kind: Kind; label: string; homes: string[]; record: Record<string, Json> & { iat: number; until: number } }
-/** What one kind of setting loses. `sets`: the homes where signing it again brings another value (`without`) than
+/** What one kind of setting loses; `label` may be another kind's too. `sets`: the homes where signing it again brings another value (`without`) than
  * holds there now, the same one with other people included. `ended`: what still holds of a record past its end, which is not signed again.
  * `unsure`: a newer record exists, or cannot be ruled out, that the page cannot judge. `noKey`: no other key could sign it. */
-export interface Part { label: string; rows: HomeChange[]; signs: Again[]; sets?: HomeChange[]; ended?: true; unsure?: true; noKey?: true }
+export interface Part { kind: Kind; label: string; rows: HomeChange[]; signs: Again[]; sets?: HomeChange[]; ended?: true; unsure?: true; noKey?: true }
 
 export interface RemovalFacts {
   anchor: string; key: PersonKey; keys: KeysView; records: Delivered[]; data: HomesAnswer; mine: MyAgent[] | null; now: number
@@ -78,13 +79,13 @@ export function keptNumber(anchor: string, kind: Kind, home: string, keys: KeysV
     case "foreign-requests": return copyNumber(loadForeign(anchor), keys)
     case "follow": return followNumber(loadFollows(anchor)[home])
     case "pattern": return loadPattern(anchor, home)?.iat ?? 0
+    case "mandate": return loadMandate(anchor, home)?.iat ?? 0
     default: return 0
   }
 }
 
 type Whole = "chat-approvals" | "foreign-requests"
 type Kinds = Whole | HomeKind
-type HomeKind = "follow" | "pattern"
 
 /** The highest number known of a setting: of the found record, of one by a key removed before, and of `others`.
  * Infinite where the found one cannot be judged. */
@@ -112,7 +113,7 @@ const byKey = <R extends RecordOf>(found: Found<R>, j: Judged): { record: R; run
   "record" in found && found.record.signer_key === j.key.credential_id
     ? { record: found.record, runs: found.state === "in-force" } : null
 
-const idOf = (kind: Kind, home: string): string => kind === "follow" || kind === "pattern" ? `${kind} ${home}` : kind
+const idOf = (kind: Kind, home: string): string => kind === "chat-approvals" || kind === "foreign-requests" ? kind : `${kind} ${home}`
 const again = (kind: Kind, label: string, homes: string[], record: RecordOf): Again =>
   ({ id: idOf(kind, homes[0]), kind, label, homes, record: record as unknown as Again["record"] })
 
@@ -139,7 +140,7 @@ function whole(j: Judged, kind: Whole, label: string, rows: HomeChange[], unsure
   const found: Found<RecordOf> = kind === "chat-approvals" ? j.own.approvals : j.own.requests, more = others(j, kind)
   j.top.set(kind, topOf(j.own, kind, found, more))
   const sure = newest(j.own, kind, found, more)
-  const part: Part = { label, rows, signs: [], ...(unsure || (rows.length > 0 && !sure) ? { unsure: true } : {}) }
+  const part: Part = { kind, label, rows, signs: [], ...(unsure || (rows.length > 0 && !sure) ? { unsure: true } : {}) }
   if (rows.length === 0 || j.last) return part
   if (j.lost) return { ...part, noKey: true }
   if (!sure || !("record" in found)) return part
@@ -191,7 +192,7 @@ function requests(j: Judged): Part {
 }
 
 interface PerHome<R> {
-  kind: HomeKind; label: string; now: string; without: string; found: Map<string, Found<R>>
+  kind: HomeKind; label: string; now: (r: R) => string; without: string; found: Map<string, Found<R>>
   /** Whether the kind can hold in the home at all, and whether the record does anything there. */
   holds: (home: string) => boolean
   counts: (home: string, r: R) => boolean
@@ -202,7 +203,7 @@ interface PerHome<R> {
 /** A setting with one record a home. One that only this browser knows, or that a full subject may have pushed out, is
  * said to be unsure. */
 function perHome<R extends RecordOf>(j: Judged, { kind, label, now, without, found, holds, counts, kept }: PerHome<R>): Part {
-  const part: Part = { label, rows: [], signs: [] }
+  const part: Part = { kind, label, rows: [], signs: [] }
   for (const home of j.live.filter(holds)) {
     const f: Found<R> = found.get(home) ?? { state: "none" }, id = idOf(kind, home), copy = unsent(j, id, keptNumber(j.anchor, kind, home, j.keys))
     j.top.set(id, topOf(j.at(home), kind, f, [copy]))
@@ -213,7 +214,7 @@ function perHome<R extends RecordOf>(j: Judged, { kind, label, now, without, fou
     const mine = byKey(f, j)
     if (copy > f.record.iat) { part.unsure = true; continue }
     if (mine === null || !mine.runs || !counts(home, mine.record)) continue
-    part.rows.push({ home, now, without })
+    part.rows.push({ home, now: now(mine.record), without })
     if (!j.last) part.signs.push(again(kind, label, [home], mine.record))
   }
   return part
@@ -221,7 +222,7 @@ function perHome<R extends RecordOf>(j: Judged, { kind, label, now, without, fou
 
 /** A follow holds while the person it names owns the home (RT-6.54 step 4). */
 const follows = (j: Judged): Part => perHome(j, {
-  kind: "follow", label: FOLLOW_LABEL, now: "Coordinator", without: FALLBACK.follow, found: j.own.follow,
+  kind: "follow", label: FOLLOW_LABEL, now: () => "Coordinator", without: FALLBACK.follow, found: j.own.follow,
   holds: (home) => (j.data.member ?? []).some((m) => m.name === home),
   counts: (home, r) => (j.data.member ?? []).some((m) => m.name === home && (r.owner === "any" || m.owner_anchor === undefined || r.persons.includes(m.owner_anchor))),
   kept: (home) => { const s = loadFollows(j.anchor)[home]; return s?.on && !s.unsigned && s.until > j.now },
@@ -229,13 +230,23 @@ const follows = (j: Judged): Part => perHome(j, {
 
 /** Without a record that counts a home has a coordinator, so one that says so loses nothing. */
 const patterns = (j: Judged): Part => perHome(j, {
-  kind: "pattern", label: "Coordinator", now: AD_HOC, without: FALLBACK.pattern, found: j.own.pattern,
+  kind: "pattern", label: "Coordinator", now: () => AD_HOC, without: FALLBACK.pattern, found: j.own.pattern,
   holds: (home) => j.data.owned.some((h) => h.name === home), counts: (_home, r) => r.pattern === "ad-hoc",
   kept: (home) => { const s = loadPattern(j.anchor, home); return s?.pattern === "ad-hoc" && s.until > j.now },
 })
 
+const dayOf = (sec: number): string => new Date(sec * 1000).toISOString().slice(0, 10)
+
+/** Whose coordinator gives the person's agents in a home tasks. A host asks for its own person's record alone, whoever
+ * owns the home. */
+const mandates = (j: Judged): Part => perHome<MandateRecord>(j, {
+  kind: "mandate", label: FOLLOW_LABEL, now: (r) => `Coordinator of ${r.coordinator} until ${dayOf(r.until)}`,
+  without: FALLBACK.mandate, found: j.own.mandate, holds: () => true, counts: () => true,
+  kept: (home) => { const s = loadMandate(j.anchor, home); return s !== null && s.coordinator !== "" && s.until > j.now },
+})
+
 /** The dialog's sections, in their order: a further kind of signed setting is one more entry. */
-const SECTIONS: readonly ((j: Judged) => Part)[] = [approvals, requests, follows, patterns]
+const SECTIONS: readonly ((j: Judged) => Part)[] = [approvals, requests, follows, mandates, patterns]
 
 type ByHome = (home: string) => OwnSettings
 
@@ -272,7 +283,7 @@ export function endsMore(now: RemovalPlan, shown: RemovalPlan): boolean {
   const missing = (rows: HomeChange[] = [], of: HomeChange[] = []): boolean =>
     rows.some((r) => !of.some((o) => o.home === r.home && o.now === r.now && o.without === r.without))
   return now.parts.some((p) => {
-    const was = shown.parts.find((o) => o.label === p.label)
+    const was = shown.parts.find((o) => o.kind === p.kind)
     return (p.unsure && !was?.unsure) || missing(p.rows, was?.rows) || missing(p.sets, was?.sets)
   })
 }

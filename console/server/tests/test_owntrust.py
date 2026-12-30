@@ -13,6 +13,7 @@ from unittest import mock
 import httpx
 import pytest
 
+from choirbus import pinning, signedobj
 from console_server import nats_read, owntrust
 from console_server.app import Console
 from console_server.auth import AuthError, Refused
@@ -299,6 +300,26 @@ async def test_a_session_reads_its_own_persons_records_only(console: Console) ->
         "state": "complete", "records": [{"home": "dev", "envelope": base64.b64encode(b"raw-1").decode().rstrip("=")}]}
     assert (await own(console, b))[1] == {"state": "complete", "records": []}
     assert (await own(console, None))[0] == 401
+
+
+async def test_a_mandate_record_is_handed_back_as_it_was_signed(console: Console) -> None:  # noqa: F811
+    """The dialog before a passkey is removed reads it (#1383, #1768): the bytes are the ones the page judges, for an
+    end too."""
+    def raw(coordinator: str) -> bytes:
+        obj = {"v": 1, "kind": "mandate", "signer": "ann.k", "signer_key": "AAAA", "home": "dev", "coordinator": coordinator,
+               "note": "", "until": 2_000_000, "iat": 1_000_000, "exp": 1_000_600, "nonce": signedobj.b64u(bytes(16))}
+        proof = dict.fromkeys(("authenticator_data", "client_data_json", "signature"), "AAAA")
+        return pinning.make_envelope(obj, {"assertion": proof})
+    dialer, sent = Dialer(), [raw("web"), raw("")]
+    cookie = await logged_in(console, dialer)
+    reader = console.sessions.view(cookie.split("=", 1)[1]).reader
+    for n, body in enumerate(sent, 1):
+        await dialer.conns[0].subs[reader.deliver_trust](rec(n, body=body))
+    await dialer.conns[0].subs[reader.deliver_trust](beat(2))
+    answer = (await own(console, cookie))[1]
+    came = [base64.b64decode(r["envelope"] + "=" * (-len(r["envelope"]) % 4), altchars=b"-_") for r in answer["records"]]
+    assert answer["state"] == "complete" and came == sent
+    assert [pinning.parse_envelope(c).obj["coordinator"] for c in came] == ["web", ""]
 
 
 async def test_try_again_is_the_pages_own_and_only_waits_without_a_gap(console: Console) -> None:  # noqa: F811

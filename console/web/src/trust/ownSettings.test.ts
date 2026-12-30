@@ -3,8 +3,7 @@ import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import type { KeysView } from "../api/types"
 import { approvalsAt, ownSettings, requestsAt, SUBJECT_KEEPS, type Delivered, type Found, type OwnSettings } from "./ownSettings"
-import { b64u, loads, unb64u, type Json } from "./signedobj"
-import { envelope } from "./build"
+import { loads, unb64u, type Json } from "./signedobj"
 
 // The page's reader of a person's own trust subjects against the vectors the hosts answer too
 // (tests/vectors/own-settings.json, mcp/tests/test_own_settings_vectors.py; RT-6.52 step 10a, #1595).
@@ -12,7 +11,7 @@ type Answer = { state: string; at?: number; why?: string; iat?: number }
 interface Case {
   why: string; now: number; keys?: KeysView; records: { home: string; raw: string; times?: number }[]
   want: {
-    "chat-approvals": Answer; "foreign-requests": Answer; follow: Record<string, Answer>; pattern: Record<string, Answer>
+    "chat-approvals": Answer; "foreign-requests": Answer; follow: Record<string, Answer>; pattern: Record<string, Answer>; mandate: Record<string, Answer>
     refused: { at: number; reason: string }[]; unsigned: { at: number; kind: string }[]; full: string[]
     levels: Record<string, [string, string, string[]]>
   }
@@ -45,7 +44,7 @@ describe("RT-6.52 step 10a the person's own settings, read back and checked in t
     expect([...got.refused, ...got.unsigned].every((r) => r.home === records[r.at].home)).toBe(true)
     expect(answer(got.approvals, records)).toEqual(c.want["chat-approvals"])
     expect(answer(got.requests, records)).toEqual(c.want["foreign-requests"])
-    for (const kind of ["follow", "pattern"] as const) {
+    for (const kind of ["follow", "pattern", "mandate"] as const) {
       expect(Object.fromEntries([...got[kind]].map(([home, f]) => [home, answer(f, records)]))).toEqual(c.want[kind])
     }
     expect(got.full).toEqual(c.want.full)
@@ -67,23 +66,5 @@ describe("RT-6.52 step 10a the person's own settings, read back and checked in t
 
   it("counts a subject as full at the stream's number", () => {
     expect(SUBJECT_KEEPS).toBe(vectors.subject_keeps)
-  })
-
-  it("refuses a mandate record by kind, the settings stay readable (#1383: PROOFS knows the kind)", async () => {
-    const c = vectors.cases.find((x) => Object.keys(x.want.follow).length > 0) as Case
-    const records = delivered(c)
-    const mandate = envelope(
-      { v: 1, kind: "mandate", signer: vectors.me, signer_key: "AA", home: records[0].home,
-        coordinator: "web", until: c.now + 30 * 86400, note: "", iat: c.now, exp: c.now + 600,
-        nonce: b64u(new Uint8Array(16)) },
-      { assertion: { authenticator_data: b64u(new Uint8Array(4)), client_data_json: b64u(new Uint8Array(4)),
-                     signature: b64u(new Uint8Array(4)) } })
-    const got = await ownSettings([...records, { home: records[0].home, raw: mandate }],
-                                 vectors.me, c.keys ?? vectors.keys, c.now)
-    const base = await read(c)
-    expect(got.refused.filter((r) => r.kind === "mandate")).toEqual([
-      { at: records.length, home: records[0].home, kind: "mandate", iat: c.now, reason: "kind" }])
-    expect(got.approvals).toEqual(base.approvals)
-    expect(got.requests).toEqual(base.requests)
   })
 })

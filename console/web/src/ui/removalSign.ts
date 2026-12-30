@@ -7,7 +7,8 @@ import { loadApprovals, saveApprovals } from "../trust/approvalsStore"
 import { signedAgain } from "../trust/build"
 import { saveFollow } from "../trust/followStore"
 import { loadForeign, saveForeign } from "../trust/foreignStore"
-import type { ApprovalsRecord, FollowRecord, PatternRecord, RequestsRecord } from "../trust/ownSettings"
+import type { ApprovalsRecord, FollowRecord, MandateRecord, PatternRecord, RequestsRecord } from "../trust/ownSettings"
+import { saveMandate } from "../trust/mandateStore"
 import { NO_ANSWER_TEXT, NoAnswer, within } from "../trust/limit"
 import { savePattern } from "../trust/patternStore"
 import { LIFE, unb64u, type Bytes } from "../trust/signedobj"
@@ -175,6 +176,11 @@ async function sendHome(by: By, a: Again, s: Signed): Promise<void> {
     savePattern(anchor, home, { pattern: (record as unknown as PatternRecord).pattern, iat: s.iat, until: record.until })
     return
   }
+  if (a.kind === "mandate") {
+    const { coordinator, note } = record as unknown as MandateRecord
+    saveMandate(anchor, home, { coordinator, note, iat: s.iat, until: record.until })
+    return
+  }
   const copy = followCopy(record as unknown as FollowRecord)
   if (copy !== null) saveFollow(anchor, home, copy)
 }
@@ -205,6 +211,7 @@ export function itemsOf(by: By): SignItem[] {
         if (signed === null) {
           mustHold()
           const iat = Math.max(nowSec(), a.record.iat + 1)
+          if (a.record.until <= iat) throw new RunStopped(CHANGED_TEXT) // it ended while the dialog stood open
           // nothing is awaited before the gesture: the browser asks for the passkey only right after a click
           signed = { raw: await signedAgain(a.kind, a.record, { signerKey: by.signer.credential_id, now: iat, rp: by.rp }), iat }
         }

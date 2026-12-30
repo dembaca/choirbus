@@ -7,7 +7,7 @@ import { loadApprovals, saveApprovals, type SavedApprovals } from "../trust/appr
 import { followNumber, loadFollows, saveFollow, type SavedFollow } from "../trust/followStore"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { checkSigner, parseEnvelope } from "../trust/envelope"
-import { ownSettings, requestsAt, type ApprovalsRecord, type Delivered, type FollowRecord, type Found, type OwnSettings, type RequestsRecord } from "../trust/ownSettings"
+import { ownSettings, requestsAt, type ApprovalsRecord, type Delivered, type FollowRecord, type Found, type HomeKind, type OwnSettings, type RequestsRecord } from "../trust/ownSettings"
 import {
   APPROVAL_HOMES_MAX, APPROVAL_LEVELS, b64u, FOREIGN_LEVELS, LIFE, normalAnchor, SignedObjectError, TERM_MAX, unb64u, type ApprovalLevel, type ForeignLevel,
 } from "../trust/signedobj"
@@ -61,7 +61,7 @@ export type WholeKind = "chat-approvals" | "foreign-requests"
  * number, so no older record holds there (`approvallevel._unlike`), and none is shown here. Nothing but the key's id
  * tells that it was theirs: one numbered after the removal is not. The removal's time is the login service's, not this
  * browser's, whose clock may be slow; the next number goes above every such record (`Side.ended`). */
-export const endedByRemoval = (own: OwnSettings, kind: WholeKind | "follow" | "pattern"): (Numbered & { home: string })[] => own.refused.flatMap(({ at, home, iat, gone, kind: of }) =>
+export const endedByRemoval = (own: OwnSettings, kind: WholeKind | HomeKind): (Numbered & { home: string })[] => own.refused.flatMap(({ at, home, iat, gone, kind: of }) =>
   of === kind && iat !== null && gone !== undefined && iat <= gone + NUMBER_AHEAD_SEC ? [{ at, home, iat }] : [])
 
 /** The homes where such a record of a follow or a pattern sets every older one aside. */

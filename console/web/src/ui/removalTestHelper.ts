@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, beforeEach, expect, vi } from "vitest"
 import { mockApi } from "../api/mock"
 import type { ConsoleApi, HomesAnswer, KeysView, MyAgent, PersonKey, TrustOwn } from "../api/types"
-import { chatApprovalsEnvelope, followEnvelope, foreignRequestsEnvelope, keyAddedEnvelope, patternEnvelope } from "../trust/build"
+import { chatApprovalsEnvelope, followEnvelope, foreignRequestsEnvelope, keyAddedEnvelope, mandateEnvelope, patternEnvelope } from "../trust/build"
 import { b64u, type Bytes } from "../trust/signedobj"
 import { forget, leave, pageGlobals, render } from "./hookTestHelper"
 import { grouped } from "./removal"
@@ -82,6 +82,8 @@ export const requests = (iat: number, over: object = {}, k = given.phone) => for
 export const follow = (iat: number, over: object = {}, k = given.phone) => followEnvelope({
   ...by(iat, k), home: "shop", persons: ["erin"], anyOwner: false, sandboxed: true, repo: "github.com/acme/*", hosts: ["one"], until: iat + 20 * DAY, ...over })
 export const pattern = (iat: number, over: object = {}, k = given.phone) => patternEnvelope({ ...by(iat, k), home: "garden", pattern: "ad-hoc", until: iat + 50 * DAY, ...over })
+export const mandate = (iat: number, over: object = {}, k = given.phone) => mandateEnvelope({
+  ...by(iat, k), home: "garden", coordinator: "web", note: "release", until: iat + 10 * DAY, ...over })
 export type Row = [string, Bytes]
 export const came = (...rows: Row[]): TrustOwn => ({ state: "complete", records: rows.map(([home, raw]) => ({ home, envelope: b64u(raw) })) })
 export const all = (raw: Bytes, homes = ["meadow", "garden", "shop"]): Row[] => homes.map((h) => [h, raw])

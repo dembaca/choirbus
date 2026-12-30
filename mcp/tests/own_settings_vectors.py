@@ -21,7 +21,7 @@ Obj = dict[str, Any]
 ME, HOME, OTHER = "ann.k", "projekt-x", "projekt-y"
 AT = NOW + 1000  # the reader's clock
 LAPTOP, PHONE, OLD, STRANGER = (FixedDev.make(f"own-settings-{n}") for n in ("laptop", "phone", "old", "stranger"))
-APPROVALS, REQUESTS, FOLLOW, PATTERN = "chat-approvals", "foreign-requests", "follow", "pattern"
+APPROVALS, REQUESTS, FOLLOW, PATTERN, MANDATE = "chat-approvals", "foreign-requests", "follow", "pattern", "mandate"
 NONE, UNKNOWN = {"state": "none"}, {"state": "unknown"}
 
 ABOUT = (
@@ -57,6 +57,11 @@ def follow(at: int = 0, by: FixedDev = LAPTOP, **kw: Any) -> Obj:
 def pattern(at: int = 0, by: FixedDev = LAPTOP, **kw: Any) -> Obj:
     return {"v": 1, "kind": PATTERN, "signer": ME, "signer_key": by.cred, "home": HOME, "pattern": "ad-hoc",
             "partners": "none", "until": NOW + 30 * DAY, **times(at)} | kw
+
+
+def mandate(at: int = 0, by: FixedDev = LAPTOP, **kw: Any) -> Obj:
+    return {"v": 1, "kind": MANDATE, "signer": ME, "signer_key": by.cred, "home": HOME, "coordinator": "web",
+            "note": "", "until": NOW + 30 * DAY, **times(at)} | kw
 
 
 def envelope(body: bytes, proofs: Obj, **kw: Any) -> bytes:
@@ -98,7 +103,7 @@ def case(why: str, *records: bytes | tuple[str, bytes] | tuple[str, bytes, int],
     homes = list(dict.fromkeys(r["home"] for r in given))
     empty: Obj = {APPROVALS: NONE, REQUESTS: NONE, "refused": [], "unsigned": [],
                   "full": [], "levels": {h: ["all", "as-today", []] for h in homes}}
-    per_home = {kind: {h: NONE for h in homes} | want.pop(kind, {}) for kind in (FOLLOW, PATTERN)}
+    per_home = {kind: {h: NONE for h in homes} | want.pop(kind, {}) for kind in (FOLLOW, PATTERN, MANDATE)}
     levels = empty["levels"] | want.pop("levels", {})
     return {"why": why, "now": now, **({"keys": keys} if keys else {}), "records": given,
             "want": empty | want | per_home | {"levels": levels}}
@@ -337,6 +342,50 @@ def pattern_cases() -> list[Obj]:
     ]
 
 
+def mandate_cases() -> list[Obj]:
+    one, end = signed(mandate()), signed(mandate(5, coordinator=""))
+    same, twin = signed(mandate(5)), signed(mandate(5, coordinator="ops"))
+    gone = signed(mandate(9, OLD), OLD)
+    off = {"refused": [refused("signer-key", 1)]}
+
+    def got(found: Obj) -> Obj:
+        return {MANDATE: {HOME: found}}
+    return [
+        case("a mandate: each home has its own", one, (OTHER, signed(mandate(3, home=OTHER))),
+             **{MANDATE: {HOME: in_force(), OTHER: in_force(1)}}),
+        case("a mandate: the newest of a home holds, in whatever order it came", same, one, **got(in_force())),
+        case("a mandate: one that names no coordinator ends it", one, end, **got(ended(1))),
+        case("a mandate: an end is remembered, an older one does not come back", end, one, **got(ended())),
+        case("a mandate: past its end", signed(mandate(until=AT)), **got(ended())),
+        case("a mandate: a second before its end", signed(mandate(until=AT + 1)), **got(in_force())),
+        case("a mandate: one past its end brings no older one back", one, signed(mandate(5, until=AT)), **got(ended(1))),
+        case("a mandate: two of one second, the one that ends it, come last", same, end, **got(ended(1))),
+        case("a mandate: two of one second, the one that ends it, come first", end, same, **got(ended())),
+        case("a mandate: two of one second, else the first stays", same, twin, **got(in_force())),
+        case("a mandate of the future counts for nothing, the older one stays", one, signed(mandate(1061)),
+             refused=[refused("iat-future", 1)], **got(in_force())),
+        case("a mandate on another home's subject counts for nothing", one, signed(mandate(5, home=OTHER)),
+             refused=[refused("home", 1)], **got(in_force())),
+        case("a mandate of another person", one, signed(mandate(5, signer="bob.k")), refused=[refused("signer", 1)],
+             **got(in_force())),
+        case("a newer mandate by a key off the list: none holds", one, gone, **off, **got(doubt("suspended", 9))),
+        case("a mandate by a key off the list, alone", gone, refused=[refused("signer-key")], **got(doubt("suspended", 9))),
+        case("an older mandate by a key off the list does nothing", signed(mandate(10)), gone, **off, **got(in_force())),
+        case("a newer mandate that verifies ends that", one, gone, signed(mandate(10)), **off, **got(in_force(2))),
+        case("a mandate of the same second as one by a key off the list, come after it", gone, signed(mandate(9)),
+             refused=[refused("signer-key")], **got(doubt("suspended", 9))),
+        case("a mandate of the same second as one by a key off the list, come before it", signed(mandate(9)), gone, **off,
+             **got(in_force())),
+        case("an end of the same second as one by a key off the list, come after it", gone, signed(mandate(9, coordinator="")),
+             refused=[refused("signer-key")], **got(ended(1))),
+        case("a forged mandate does not set it aside", one, signed(mandate(9), STRANGER), refused=[refused("signature", 1)],
+             **got(in_force())),
+        case("a mandate over 30 days is dropped", one, signed(mandate(9, until=NOW + 9 + 31 * DAY)),
+             refused=[refused("term", 1)], **got(in_force())),
+        case("a mandate never comes without a signature", bare(mandate()), refused=[refused("schema")]),
+    ]
+
+
 def unsigned_cases() -> list[Obj]:
     return [
         case("records without a signature are no setting", bare(follow(9)), bare(requests("nobody", 9)), signed(follow()),
@@ -353,11 +402,11 @@ def full_cases() -> list[Obj]:
     host = signed(approvals())
     return [
         case("a full subject: what is missing is unknown", (HOME, host, 32), (OTHER, host), full=[HOME],
-             **{APPROVALS: in_force(32), REQUESTS: UNKNOWN, FOLLOW: {HOME: UNKNOWN}, PATTERN: {HOME: UNKNOWN}}, levels={HOME: ["host", "as-today", []]}),
+             **{APPROVALS: in_force(32), REQUESTS: UNKNOWN, FOLLOW: {HOME: UNKNOWN}, PATTERN: {HOME: UNKNOWN}, MANDATE: {HOME: UNKNOWN}}, levels={HOME: ["host", "as-today", []]}),
         case("one short of it: there is none", (HOME, host, 31), **{APPROVALS: in_force(30)},
              levels={HOME: ["host", "as-today", []]}),
         case("full of what counts for nothing", (HOME, b"{", 32), full=[HOME], refused=[refused("json", i) for i in range(32)],
-             **{APPROVALS: UNKNOWN, REQUESTS: UNKNOWN, FOLLOW: {HOME: UNKNOWN}, PATTERN: {HOME: UNKNOWN}}),
+             **{APPROVALS: UNKNOWN, REQUESTS: UNKNOWN, FOLLOW: {HOME: UNKNOWN}, PATTERN: {HOME: UNKNOWN}, MANDATE: {HOME: UNKNOWN}}),
     ]
 
 
@@ -370,5 +419,5 @@ def build() -> Obj:
         # OLD stands in both lists: a key named as removed counts for nothing
         "keys": {"rp_id": RP, "origin": ORIGIN, "keys": keys, "removed": [{"credential_id": OLD.cred, "at": NOW - DAY}]},
         "cases": [*form_cases(), *signature_cases(), *approvals_cases(), *requests_cases(), *follow_cases(),
-                  *pattern_cases(), *unsigned_cases(), *full_cases()],
+                  *pattern_cases(), *mandate_cases(), *unsigned_cases(), *full_cases()],
     }

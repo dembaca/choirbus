@@ -511,7 +511,8 @@ def _setting(kind: str, by: Dev, iat: int = NOW, **kw: Any) -> bytes:
     """A signed record of the owner's, as their trust subject brings it."""
     more: dict[str, Any] = {"chat-approvals": {"default": "host", "homes": []}, "foreign-requests": {"default": "nobody", "homes": []},
                             "follow": {"home": "alpha", "persons": [ANN], "owner": "named", "sandboxed": "yes", "repo": "", "hosts": []},
-                            "pattern": {"home": "alpha", "pattern": "ad-hoc", "partners": "none"}}[kind]
+                            "pattern": {"home": "alpha", "pattern": "ad-hoc", "partners": "none"},
+                            "mandate": {"home": "alpha", "coordinator": "web", "note": ""}}[kind]
     c = _signed({"v": 1, "kind": kind, "signer": OWNER, "signer_key": by.cred, "until": iat + 30 * DAY, "iat": iat,
                  "exp": iat + DAY, "nonce": b64u(bytes(16)), **more, **kw}, by)
     return pinning.make_envelope(dict(c.obj), dict(c.proofs))
@@ -533,17 +534,21 @@ def test_bus_info_names_a_removed_key_its_day_and_what_stopped_counting_with_it(
     _see(_rec(_entry(OWN), iat=NOW + 30, removed={OWN_PHONE.cred: NOW + 20}))
     _state_now()
     day = time.strftime("%Y-%m-%d", time.gmtime(NOW + 20))
-    kinds = ("chat-approvals", "foreign-requests", "follow", "pattern")
+    kinds = ("chat-approvals", "foreign-requests", "follow", "pattern", "mandate")
     every = [_setting(k, OWN_PHONE) for k in kinds]
 
     def said(*names: str) -> list[dict[str, Any]]:
         return [{"id": OWN_PHONE.cred[:8], "removed": day, "stopped_counting": list(names)}]
     assert _removed() == said()
-    assert _removed(*every) == said("signed approvals", "foreign requests", "follow", "pattern")
+    assert _removed(*every) == said("signed approvals", "foreign requests", "follow", "pattern", "mandate")
     assert _removed(*every, _setting("follow", OWN, NOW + 5), _setting("chat-approvals", OWN, NOW - 5)) == said(
-        "signed approvals", "foreign requests", "pattern")
+        "signed approvals", "foreign requests", "pattern", "mandate")
+    # a mandate signed again with the other key, and an end of the same second, whatever came first
+    mine, end = _setting("mandate", OWN_PHONE), _setting("mandate", OWN, coordinator="")
+    assert _removed(mine) == said("mandate") and _removed(mine, _setting("mandate", OWN, NOW + 5)) == said()
+    assert _removed(mine, end) == _removed(end, mine) == said()
     # ended before the removal, or an end itself; of the future; no setting; on another person's subject
-    assert _removed(_setting("follow", OWN_PHONE, persons=[]), _setting("pattern", OWN_PHONE, until=NOW + 10),
+    assert _removed(_setting("follow", OWN_PHONE, persons=[]), _setting("mandate", OWN_PHONE, coordinator=""), _setting("pattern", OWN_PHONE, until=NOW + 10),
                     _setting("chat-approvals", OWN_PHONE, NOW + 500), b"{}", _rec(_entry(OWN))) == said()
     assert _removed(*every, sender=ANN) == said()
     assert OWN_PHONE.name not in json.dumps(_removed(*every)) and OWN_PHONE.cred not in json.dumps(_removed(*every))

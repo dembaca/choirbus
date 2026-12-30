@@ -17,7 +17,7 @@ from typing import Any
 from . import pinning, signedobj
 
 SETTINGS = {"chat-approvals": "signed approvals", "foreign-requests": "foreign requests", "follow": "follow",
-            "pattern": "pattern"}
+            "pattern": "pattern", "mandate": "mandate"}
 SEEN_MAX = 256   # settings noted, of all people together; the oldest record goes first
 SHOWN_MAX = 8    # removed keys shown, the newest first
 
@@ -27,11 +27,18 @@ class _Seen:
     iat: int
     key: str
     until: int
-    says: bool  # False: the record itself ends its setting (a follow that names nobody)
+    says: bool  # False: the record itself ends its setting (_says)
 
 
 _lock = threading.Lock()
 _newest: dict[tuple[str, str, str], _Seen] = {}  # (signer, kind, home or "") -> the newest record
+
+
+def _says(kind: str, o: Mapping[str, Any]) -> bool:
+    """Whether a record gives its setting a value: a follow that names nobody and a mandate that names no home end it."""
+    if kind == "follow":
+        return bool(o["persons"]) or o["owner"] == "any"
+    return kind != "mandate" or bool(o["coordinator"])
 
 
 def reset() -> None:
@@ -50,10 +57,10 @@ def saw(raw: bytes, *, sender: str, now: float | None = None) -> None:
     if c.kind not in SETTINGS or o["signer"] != sender or o["iat"] > (time.time() if now is None else now) + signedobj.SKEW_SEC:
         return
     at = (sender, c.kind, o.get("home", ""))
-    seen = _Seen(o["iat"], o["signer_key"], o["until"], c.kind != "follow" or bool(o["persons"]) or o["owner"] == "any")
+    seen = _Seen(o["iat"], o["signer_key"], o["until"], _says(c.kind, o))
     with _lock:
         held = _newest.get(at)
-        if held is not None and held.iat > seen.iat:
+        if held is not None and (held.iat, not held.says) > (seen.iat, not seen.says):  # of one second the end wins
             return
         _newest[at] = seen
         while len(_newest) > SEEN_MAX:
