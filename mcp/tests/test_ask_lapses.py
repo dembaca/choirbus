@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -435,6 +436,32 @@ async def test_the_waiting_mark_is_written_by_the_ask_records_loop(live: Live, m
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_the_ask_records_loop_goes_on_after_an_unexpected_error(live: Live, monkeypatch: pytest.MonkeyPatch,
+                                                                     caplog: pytest.LogCaptureFixture) -> None:
+    """RT-6.65 step 4 (#1874): a round that fails is logged by its type and the next one goes on; a cancellation still
+    ends the loop."""
+    rounds, lapses_again = [0], live.bus._lapses_again
+
+    def breaks_once() -> None:
+        rounds[0] += 1
+        if rounds[0] == 1:
+            raise RuntimeError("a post's text")
+        lapses_again()
+    monkeypatch.setattr(live.bus, "_lapses_again", breaks_once)
+    live.bus._heartbeat_sec = 0.01
+    with caplog.at_level(logging.WARNING, logger="choirbus.natsbus"):
+        task = asyncio.ensure_future(live.bus._announce_asks())
+        try:
+            await until(lambda: rounds[0] >= 3, what="the rounds after the failed one")
+            assert not task.done()
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    assert task.cancelled()
+    said = [r.getMessage() for r in caplog.records if "RuntimeError" in r.getMessage()]
+    assert len(said) == 1 and "a post's text" not in said[0]
 
 
 async def test_an_asks_file_that_cannot_be_read_lapses_what_the_event_is_on(live: Live, monkeypatch: pytest.MonkeyPatch) -> None:

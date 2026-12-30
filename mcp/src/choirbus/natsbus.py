@@ -5625,37 +5625,51 @@ class NatsBus:
 
     async def _announce_asks(self) -> None:
         """Publish the ask record at each change and every ASK_RENEW_SEC, an empty one too (it
-        states the home, #367); checked every heartbeat, at once after asks_changed."""
+        states the home, #367); checked every heartbeat, at once after asks_changed. An unexpected
+        error in a round ends no loop (RT-6.65 step 4, #1874): it is logged by its type only, once
+        until a round succeeds, and the next round goes on; a cancellation (`stop`) ends it."""
+        failed: type[Exception] | None = None
         while not self._stopping:
             try:
                 await asyncio.wait_for(self._ask_now.wait(), self._heartbeat_sec)
             except asyncio.TimeoutError:
                 pass
             self._ask_now.clear()
-            self._gaps_silent()
-            self._lapses_again()
-            if self._stopping or not self.connected or self.ask_source is None:
-                continue
-            if self._home_away():
-                continue  # the asks are the home's: no record of them while it is not granted
             try:
-                await self.publish_asks()
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 — the next check tries again
-                log.info("nats bus: the ask record was not published: %s", type(exc).__name__)
-            try:  # #1265: after the record, the hint record, only when there is a hint to say
-                await self.publish_hints()
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 — a note for people, never a reason to stop
-                log.info("nats bus: the ask hint record was not published: %s", type(exc).__name__)
-            try:  # #667 part 2: after the record, the full cards it may cut
-                await self.publish_cards()
-            except asyncio.CancelledError:
-                raise
-            except Exception as exc:  # noqa: BLE001 — the next check tries again
-                log.info("nats bus: an ask's card was not published: %s", type(exc).__name__)
+                await self._ask_round()
+            except Exception as e:  # the type only: a message may carry a post's text
+                if type(e) is not failed:
+                    log.warning("nats bus: a round of the ask record failed (%s), the next one goes on", type(e).__name__)
+                failed = type(e)
+            else:
+                failed = None
+
+    async def _ask_round(self) -> None:
+        """One round of `_announce_asks`: the lanes and lapses that wait, then the records."""
+        self._gaps_silent()
+        self._lapses_again()
+        if self._stopping or not self.connected or self.ask_source is None:
+            return
+        if self._home_away():
+            return  # the asks are the home's: no record of them while it is not granted
+        try:
+            await self.publish_asks()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — the next check tries again
+            log.info("nats bus: the ask record was not published: %s", type(exc).__name__)
+        try:  # #1265: after the record, the hint record, only when there is a hint to say
+            await self.publish_hints()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — a note for people, never a reason to stop
+            log.info("nats bus: the ask hint record was not published: %s", type(exc).__name__)
+        try:  # #667 part 2: after the record, the full cards it may cut
+            await self.publish_cards()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 — the next check tries again
+            log.info("nats bus: an ask's card was not published: %s", type(exc).__name__)
 
     def _ask_record(self, asks: Iterable[OpenAsk]) -> bytes:
         """The record of the `asks` that did not lapse."""

@@ -403,7 +403,9 @@ PROVEN = {
         # #1843 (0.134.0): the marks file's ids with their hand-over time (`told_ids`), which this walk reaches; no
         # reader of a bridge record changed: the tags pass again
         # merged dev 17e94f200 (#1595, #1877) into #1623: both sides above, recomputed: the tags pass
-        "e57ed818dbb0088b77750e659c2f3bd77dc6d2dfa30ad4473a797752af2d8333",
+        # #1874 (0.135.0): a round of the ask record's task that fails ends no loop (`NatsBus._ask_round`), which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again
+        "650daf2135bd5c0bd8e8f5df64c4b4f748d7aa02d95d5ba3dcb08edfc6d9e17d",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
