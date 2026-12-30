@@ -282,11 +282,11 @@ class Told:
     def covers(self, post: Post, post_id: str) -> bool:
         """Whether `post_id`, handed over earlier, stands for `post`. One written more than CLOCK_BACK_SEC after
         that hand-over, by the server's time (the margin is for this host's clock), is another post: `BUS` made
-        anew numbers from 1 again, and the marks file keeps the id."""
+        anew numbers from 1 again, and the marks file keeps the id. A Mattermost id never repeats: the id alone."""
         at = self.at.get(post_id)
         if at is None:
             return False
-        if post.create_at <= (at + backlog.CLOCK_BACK_SEC) * 1000:
+        if not post_id.startswith("n1:") or post.create_at <= (at + backlog.CLOCK_BACK_SEC) * 1000:
             return True
         log.info("%s was written after the hand-over the marks file names: another post", post_id)
         return False

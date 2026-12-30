@@ -26,7 +26,7 @@ from test_listener_opens_inbox import HUMAN, OTHER, UID, Fresh
 from test_named_wake import ME, PEER, PID, ROOT, Chat, _root
 from test_natsbus import FakeMsg, _reply
 
-from choirbus import (a2a, backlog, channel, foreignview, gate, hookapi, identity, lease, ownpost, receipt, server,
+from choirbus import (a2a, backlog, channel, comeback, foreignview, gate, hookapi, identity, lease, ownpost, receipt, server,
                       slim, statuspost, tasks, threadread, turnend, watermark)
 from choirbus.events import PostEvent
 from choirbus.mmjson import post_of
@@ -725,6 +725,15 @@ async def test_a_post_written_after_the_hand_over_of_its_number_is_another_one(
     await asyncio.sleep(0.05)
     assert [e.post.id for e in await p.inbox.take(timeout_sec=0.2)] == ([pid] if comes else [])
     await p.end()
+
+
+def test_a_mattermost_id_counts_alone_whatever_this_hosts_clock_says() -> None:
+    """RT-6.65 step 8: the id never repeats, so a host clock minutes behind must not bring the post again."""
+    handed, pid = int(time.time()) - 3600, "m" * 26
+    told = comeback.Told(read=True, at={pid: handed})
+    written = (handed + 600) * 1000  # this host's clock 10 min behind
+    post = post_of({"id": pid, "user_id": OTHER, "channel_id": WORK, "message": "x", "root_id": "", "create_at": written})
+    assert post is not None and told.covers(post, pid)
 
 
 async def test_a_leave_drops_the_bundle_the_next_inbox_reads_again(monkeypatch: pytest.MonkeyPatch) -> None:

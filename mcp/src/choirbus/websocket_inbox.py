@@ -302,7 +302,7 @@ class WebSocketInbox:
     # RT-6.65 step 8: the port's verdicts on the people's posts of the backfill's snapshot from before this process
     _back: dict[str, comeback.Verdict] = field(default_factory=dict, repr=False, init=False)
     # RT-6.65 step 8: the people's posts an earlier process handed over, as the port's marks file names them
-    # (`told`), count as seen: read into _seen_ids once per connection, as soon as the port has its marks
+    # (`told`), count as seen: kept here, read once per connection, as soon as the port has its marks
     _told: comeback.Told = field(default_factory=comeback.Told, repr=False, init=False)
     # RT-6.11 step 3: (ask, person) -> that person's last word queued by this process; what
     # reached the agent is in the asks file (asks.last_words). A reaction is told by it.
