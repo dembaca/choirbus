@@ -37,10 +37,11 @@ async def test_a_request_cancelled_in_its_first_flush_leaves_no_deaf_bus(rig: Ri
     assert asking.cancelled()
     gate.set()
     await until(nc._reading_task.done, what="the old connection's read loop to end")
+    # before it the server may still hand a message to the old one, and this rig has no login service that would have
+    # it read again (RT-6.35 step 3a: test_lost_posts.py)
+    await until(lambda: bus.connected and bus._nc is not nc, timeout=8, what="the new connection")
     await alice.post("home", "after the cancel")
     await until(lambda: any("after the cancel" in str(e) for e in events), timeout=8, what="the message")
-    # its subscriptions hear before the login is through and the bus says it is connected
-    await until(lambda: bus.connected and bus._nc is not nc, what="the new connection")
 
 
 class Silent:

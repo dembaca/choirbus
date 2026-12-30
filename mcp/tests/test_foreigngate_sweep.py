@@ -154,6 +154,37 @@ def test_the_sweep_runs_for_an_entry_that_came_after_the_connect(monkeypatch: py
     asyncio.run(run())
 
 
+def test_a_sweep_that_fails_is_made_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.63 step 7: a post in doubt is asked about once the store can be read again, with no connect and no other
+    post in between."""
+    _setting("approved", ("alice",))
+    flag = _flagged(monkeypatch)
+    c = Port()
+    g = _judging(c)
+    e = _person_post()
+    c.memory[e.post.id] = e.post
+    real, fails = foreignhold.held_for, []
+
+    def not_read(me: str) -> Any:
+        if len(fails) < 3:
+            fails.append(me)
+            raise foreignhold.Busy("not read")
+        return real(me)
+
+    async def run() -> None:
+        await g.inbox._classified(e, None)
+        for timer in list(g._timers):
+            g._timers.pop(timer)[1].cancel()  # only the sweep is left to judge it
+        flag[0] = False
+        monkeypatch.setattr(foreignhold, "held_for", not_read)
+        await g.sweep()
+        await asyncio.sleep(0.5)
+    asyncio.run(run())
+    assert len(fails) == 3
+    held = real(g.me)[e.post.id]
+    assert held.ask and not held.later
+
+
 def test_a_cancel_between_marking_the_entry_and_queueing_its_post_leaves_it_to_the_sweep() -> None:
     """The reader task is cancelled (close, a failed connect) while the old ask is closed, after the entry was
     marked `out`: it counts as handed on only once its post is in the queue, so the next sweep hands it on."""

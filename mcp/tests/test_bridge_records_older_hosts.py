@@ -356,7 +356,9 @@ PROVEN = {
         # merged with the 0.134.0 permission-prompt chain (14ccf9ee2), the digest recomputed: the tags pass again
         # both chains in one tree: requests.py takes `headers` and `tell_wait`; recomputed, the tags pass
         # with #1872's fix in backlog.py, which this walk reaches: recomputed, the tags pass
-        "e26b722d9a5dfff696753d8e869118e140223e9fcee25ea4735d7e1ba17ce603",
+        # The setting for foreign requests asks first whether the carrier is read (RT-6.63 step 4): the tags pass again
+        # merged with dev (#1873) into the permission-prompt chain, recomputed: the tags pass
+        "e502441baab345d6132bf65b6351abe8ba13a2947159671651cce9757ce7dc0c",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
