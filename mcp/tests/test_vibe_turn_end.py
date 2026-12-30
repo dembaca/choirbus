@@ -392,6 +392,19 @@ async def test_in_doubt_a_pass_does_not_wake(vibe, serve, waits):
     assert await vibe.lets_through()
 
 
+async def test_a_pass_finds_the_folder_its_payload_names(vibe, serve, waits):
+    """RT-6.69, #532: a hand install writes no CB_WORKSPACE into mcp.json, and Vibe runs a hook in
+    the plugin's own folder — never the session's. The pass must ask about the folder its payload
+    names (`cwd`), or `turn_end.server` looks for a file the session's server never wrote and the
+    wake loop wakes nobody."""
+    await serve(at_home("IDLE · done"))
+    waits["dm"] = 1
+    config = json.loads((vibe.root / "mcp.json").read_text())
+    config["mcpServers"]["choirbus-vibe"]["env"].pop("CB_WORKSPACE", None)
+    (vibe.root / "mcp.json").write_text(json.dumps(config))
+    assert await vibe.lets_through()
+
+
 @pytest.mark.parametrize("broken", ["wake.py", "hook-lib.sh", "hook_json.py"])
 async def test_a_broken_hook_does_not_wake(vibe, serve, waits, broken):
     """RT-6.69: Vibe lets a prompt through when its hook fails, so this one never fails open."""

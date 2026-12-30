@@ -39,7 +39,9 @@ def ask(payload: dict[str, Any]) -> tuple[str, bool]:
     """What came of it, for the log, and whether the agent wakes."""
     if payload.get("parent_session_id"):
         return "sub-agent", False  # a sub-agent or a fork: off the bus (#532)
-    to = turn_end.server()
+    # The payload's own folder: Vibe runs a hook in the plugin's folder, and a hand install
+    # writes no CB_WORKSPACE into mcp.json (#532).
+    to = turn_end.server(payload)
     if to is None:
         return "no server", False
     query = f"/v1/wake?since={since()}&until={int(time.time()) + WINDOW_SEC}"
