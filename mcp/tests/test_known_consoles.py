@@ -160,10 +160,9 @@ async def test_the_waiting_approval_shows_the_notice_and_the_next_one_none(host:
     assert await knownconsoles.read() == ""
 
 
-async def test_a_token_from_the_stored_refresh_token_remembers_no_console(
+async def test_only_a_persons_approval_remembers_a_console(
         host: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A second console of the same issuer and client gets its token without an approval: the next
-    approval there still says it."""
+    """Only a person's approval remembers a console."""
     at = [ORIGIN]
     monkeypatch.setattr(knownconsoles, "console", lambda: at[0])
     _remembered()

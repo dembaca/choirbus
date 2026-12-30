@@ -6,9 +6,9 @@ the known addresses are what each console's own login service wrote into its key
 console this computer already knows can name any address. Every failure ends in no notice.
 
 Two things are read, both of this login store: the memories of the owner's keys (`ownerkeys`, their
-`origin`) and `console_logins`, the consoles a person has approved a login of this host through (by
-link and code or by the dialog; a token from a stored refresh token does not count). The latter is a
-small file of its own, which an older host never reads. A console in it is never warned for again, so a console whose passkeys name another address than the join URL (an alias)
+`origin`) and `console_logins`, the consoles a person has approved a login of this host through: only
+a person's approval remembers a console. The latter is a small file of its own, which an older host
+never reads. A console in it is never warned for again, so a console whose passkeys name another address than the join URL (an alias)
 warns at most until the first approval.
 
 Addresses are compared whole (`_key`) and shown only when short and plain (`address`); one that

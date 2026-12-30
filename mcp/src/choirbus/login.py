@@ -2159,8 +2159,8 @@ _WAITING = {
 # remote session the person sees only the agent's replies: no browser, no MCP log, and the
 # harness's login line may not show there.
 TELL_HUMAN = ("your human's: if they cannot see this machine (a cloud or remote session) or ask, "
-              "show the link and the code in your own reply; never on the bus. They open the link, "
-              "log in and type the code")
+              "show the link, the code and `notice`, if any, in your own reply; never on the bus. "
+              "They open the link, log in and type the code")
 
 
 def describe(snap: LoginState | None, cause_text: Callable[[BaseException], str] | None = None,
