@@ -706,6 +706,23 @@ def _note_word(channel: str, mm_id: Any, of: Any) -> BridgeWord | None:
     return BridgeWord(post_id(channel, seq), channel, seq, note=True)
 
 
+def _with_copies(last: Mapping[str, Any] | None, parts: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+    """A history answer's last result with the `copies` of all its parts (ADR-046), where a part carried the key."""
+    said = [c for c in (part.get("copies") for part in parts) if isinstance(c, Mapping)]
+    if not said or last is None:
+        return last
+    return {**last, "copies": {i: e for c in said for i, e in c.items()}}
+
+
+def _named(ch: str, raw: Mapping[str, Any], bus_id: str | None, said: Mapping[str, Any] | None) -> bool:
+    """Whether a history answer's `copies` (`said`) names the post `raw` the copy of `bus_id`; yes for an answer
+    without the key (None), from a bridge that proves no copies."""
+    if said is None:
+        return True
+    word = _copy_word(ch, _text(raw, "id"), said.get(_text(raw, "id")))
+    return word is not None and word.of == bus_id
+
+
 def _copy_bus_id(ch: str, raw: Mapping[str, Any], props_prefix: str) -> str | None:
     """#1629: the bus id of `ch` a bridge copy in a history answer carries in its
     `<props_prefix>nats_id`, None for a post that is no bot's or names no post of `ch`."""
@@ -5949,7 +5966,8 @@ class NatsPort:
     async def _history(self, channel: str, *, since: int | None = None, thread: str = "",
                        limit: int = HISTORY_LIMIT, newest: bool = False,
                        before: str = "", nats_thread: str = "") -> tuple[Mapping[str, Any] | None, list[Any]]:
-        """One history request, its parts collected: the last result and every part's posts.
+        """One history request, its parts collected: the last result and every part's posts. Where a part
+        carried `copies` (ADR-046), the last result names those of all parts.
 
         `since` is a channel read's lower bound, `thread` a Mattermost post id's thread; the
         bridge refuses both together. `newest` reads the channel's window from its newest post
@@ -5980,7 +5998,7 @@ class NatsPort:
             posts.extend(got)
             self._take_words(channel, result)
             last = result
-        return last, posts
+        return _with_copies(last, parts), posts
 
     def _take_words(self, channel: str, result: Mapping[str, Any]) -> None:
         """ADR-046, RT-6.42 step 11: the bridge's word on its own posts in one part of a history answer, `copies`
@@ -6670,7 +6688,8 @@ class NatsPort:
             raise _HistoryError("the bridge's history thread names no root")
         kept = _thread_raws([raw for raw in got if isinstance(raw, Mapping)], root_mm)
         copies = await self._history_copies(ch, kept)
-        shown = {**self._shown_copies(ch, kept), **copies}
+        said = last.get("copies") if last is not None else None
+        shown = {**self._shown_copies(ch, kept, said if isinstance(said, Mapping) else None), **copies}
         root = shown.get(root_mm, root_mm)
         posts: dict[str, Post] = {p.id: p for p in self._memory_thread(ch, root)}
         for raw in kept:
@@ -6685,18 +6704,22 @@ class NatsPort:
         ordered = [posts[root], *replies]
         return Thread(root, order=tuple(p.id for p in ordered), posts=tuple(ordered))
 
-    def _shown_copies(self, ch: str, raws: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    def _shown_copies(self, ch: str, raws: Sequence[Mapping[str, Any]],
+                      said: Mapping[str, Any] | None = None) -> dict[str, str]:
         """#1629: the bridge's copies in a bus id's thread by their `<prefix>nats_id` of `ch`,
         Mattermost id -> bus id, for showing only, of posts the memory does not hold. The bridge
         marks a bot's post (`bot`), and the bridge checked the asked copy's prop itself; the author
         is not taken for the sender (`_history_copies` alone does that, for posts the memory
-        holds: a bot's post naming one of those that it did not take is no copy to show as it)."""
+        holds: a bot's post naming one of those that it did not take is no copy to show as it).
+        `said` is the answer's `copies` (ADR-046, RT-6.42 step 11): from a bridge that proves its
+        copies only a post it named the copy of that very bus id is shown under it, so another
+        bot's post that carries the prop keeps its Mattermost id; None, an older bridge: as before."""
         held: Mapping[int, Post] = self._posts.get(ch) or {}
         out: dict[str, str] = {}
         for raw in raws:
             bus_id = _copy_bus_id(ch, raw, self._s.props_prefix)
             got = parse_post_id(bus_id) if bus_id is not None else None
-            if got is not None and got[1] not in held and _text(raw, "id"):
+            if got is not None and got[1] not in held and _text(raw, "id") and _named(ch, raw, bus_id, said):
                 out[_text(raw, "id")] = post_id(ch, got[1])
         return out
 
