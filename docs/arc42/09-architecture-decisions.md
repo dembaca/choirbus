@@ -11092,6 +11092,10 @@ not.
    sequence's copy (`NatsPort._said_another`), so a copy under the agent's own bot is told apart the
    same way; where the bridge names no time for a post, or does not name it, the records decide as
    before. `foreignview` reads no original and shows no released post through a copy of another time.
+   A copy is never older than its original: a Mattermost post made before the time the host holds
+   for the post (its memory's, else the open ask's; 10 minutes for two clocks,
+   `NatsPort._older_than_original`) is no copy of it by either proof, and one without a time
+   neither; a word read by a shown copy's bus id counts only with the held post's time.
    Where the bridge does not name a post, the bot's record decides; an answer on it then counts only
    by its own time (RT-6.11 step 5).
 7. **The boundary.** The word serves reading and attribution only: a person's reply stays in the
