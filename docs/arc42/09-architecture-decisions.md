@@ -6334,14 +6334,16 @@ Point 2 holds: a pattern only routes and wakes. So does a role.
 
 1. **A wish, unsigned, for the owner's own agents only.** A click on a role symbol of the card of
    one of the owner's own agents in a home the person owns is a *wish*: a plain JSON record on
-   `<presence>.wish.<home>.<agent>.<anchor>` (`PRESENCE`, last per subject),
+   `<presence>.wish.<home>.<agent>.<role>.<anchor>` (`PRESENCE`, last per subject; the role token is `crown`
+   or `reviewer` and equals the body's `role`, so the two wishes for one agent do not overwrite each other),
    `{"v":1,"role":"crown"|"reviewer","want":"on"|"end","iat":…,"until":…}`. A wish for another
    person's agent in the owner's home is not possible: such a card has no symbol, and a reader drops
    a wish whose agent's owner, as that agent's presence or attestation states it, is not the
    subject's anchor. A card shows a symbol only where it acts: 👑 only while the home has a
    coordinator (not `ad-hoc`), the reviewer symbol only while "Designated Reviewers" is Yes. The
    console server writes the wish on the owner's own connection; `until` is `iat` + 1 h for the
-   crown, + 8 h for the reviewer, and a reader drops a wish past `until` or with a longer term; a
+   crown, + 8 h for the reviewer, and a reader drops a wish past `until`, with a longer term, with `iat` more than
+   60 s ahead of its clock, or with any other fault (the shared cases in `tests/vectors/roles.json`); a
    lapsed wish is renewed only by a new click. The login service grants the publish to the Operator
    credential (`personPermissions`) and the Send-only credential (`senderPermissions`), only under
    the login's own anchor and only for homes the directory names it the owner of; the Member reader
@@ -6353,8 +6355,10 @@ Point 2 holds: a pattern only routes and wakes. So does a role.
    is valid, the coordinator does not give the same role to the same agent again by itself.
 2. **The active role.** The crown holder publishes the home's reviewers on
    `<presence>.role.<home>.<agent>` (its own name, its home only, as its crown claim):
-   `{"v":1,"reviewers":[{"agent","since","state":"active"|"ending","until"}],
-   "wishes":[{"agent","role","iat","outcome":"done"|"declined","why"}]}`, at most eight reviewers;
+   `{"v":1,"iat":…,"reviewers":[{"agent","since","state":"active"|"ending","until"}],
+   "wishes":[{"agent","role","iat","outcome":"done"|"declined"|"used","why"}]}`, at most eight reviewers
+   and sixteen outcomes, at most 4096 bytes; `why` (at most 120 characters) only on `declined`, `used` only for a
+   crown wish;
    `until` only on an `ending` entry, at most 8 h ahead: an active role does not expire, only a wish
    and the `ending` state do. It counts while its writer is the holder in the reader's crown
    view. A crown change ends no role, since the crown moves often, for example before a
@@ -6383,12 +6387,16 @@ Point 2 holds: a pattern only routes and wakes. So does a role.
    agent has worn the crown after the wish's `iat`, also across restarts: then it moves nothing,
    even within `until`, so the crown does not swing back and forth, and the role record lists the
    outcome, so a new holder knows it. A wish that expires moves nothing back. In `ad-hoc` a crown
-   wish counts nowhere.
+   wish counts nowhere. In a home set to "No coordinator" the one-hour rule of point 2 does not apply, since
+   nobody ever wears the crown: there a reviewer's role ends only by the owner's `want: end` or the switch
+   "Designated Reviewers", and switching to "No coordinator" keeps a reviewer's role.
 5. **The coordinator assigns reviewers by itself** while `reviewers` is `designated`, at most three,
    only the home owner's own agents (their owner as their presence or attestation states it), never
    another person's agent in the home, which no wish can name either (point 1), and never the author
    of the work under review; the owner's wishes may go beyond the three, up to the record's eight.
-   "Only the owner's own" and "never the author" are the coordinator's rules; no host checks them. A reviewer that
+   "Only the owner's own" is checked by the server as well: `coordinator("reviewer", …)` refuses another
+   person's agent, and the reviewer's host ignores a role while its own owner is not the home owner. Only
+   "never the author" stays the coordinator's rule alone. A reviewer that
    takes the crown with nobody else there is no reviewer any more.
 6. **No role releases or approves anything.** A reviewer's word is an agent's post: never an
    approval, mandate, trust or `from_trusted_human`; ADR-027's record stays the only account of a

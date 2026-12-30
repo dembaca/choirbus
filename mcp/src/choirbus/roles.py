@@ -1,0 +1,315 @@
+"""Steering roles (RT-6.70, #1643, ADR-026's amendment of 2026-12-30): the readers of the two unsigned
+records and of the reviewer's presence key, pure and without I/O.
+
+- The owner's *wish* on `<presence>.wish.<home>.<agent>.<role>.<anchor>`:
+  `{"v":1,"role":"crown"|"reviewer","want":"on"|"end","iat":…,"until":…}`. The subject's role token is
+  `crown` or `reviewer` and the body's `role` must equal it.
+- The crown holder's *role record* on `<presence>.role.<home>.<holder>`:
+  `{"v":1,"iat":…,"reviewers":[{"agent","since","state","until"?}],"wishes":[{"agent","role","iat",
+  "outcome","why"?}]}`.
+- The reviewer host's presence key `review`: `{"state":"active"|"ending","until"?}`.
+
+Every reader refuses the whole value on any fault, with a short reason; the shared cases are
+tests/vectors/roles.json. Each decoder returns the value or a `Refused`.
+"""
+from __future__ import annotations
+
+import json
+import re
+import unicodedata
+from dataclasses import dataclass
+from typing import Any
+
+from choirbus.natsbus import AGENT_RE
+
+CROWN_WISH_SEC = 3600  # the longest term of a crown wish (until - iat)
+REVIEWER_WISH_SEC = 28800  # the longest term of a reviewer wish
+ENDING_MAX_SEC = 28800  # an `ending` role's until lies at most this far ahead of now
+MAX_REVIEWERS = 8  # reviewers in one role record
+AUTO_REVIEWERS = 3  # reviewers the holder assigns by itself; the owner's wishes go up to MAX_REVIEWERS
+MAX_OUTCOMES = 16  # wish outcomes in one role record: one per own agent and role at most
+SKEW_SEC = 60  # how far a wish's or a role record's iat may lie ahead of the reader's clock
+MAX_WISH_BYTES = 256
+MAX_ROLE_RECORD_BYTES = 4096
+MAX_WHY = 120  # characters of a declined wish's reason
+MARKS_MAX = 3  # combining marks in a row in a reason (machine.py's rule)
+
+ROLES = ("crown", "reviewer")
+WANTS = ("on", "end")
+STATES = ("active", "ending")
+OUTCOMES = ("done", "declined", "used")
+_TERM = {"crown": CROWN_WISH_SEC, "reviewer": REVIEWER_WISH_SEC}
+
+# Characters str.isprintable counts but that show as nothing (machine.INVISIBLE_RE's set).
+INVISIBLE_RE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0"
+                          "\U000e0100-\U000e01ef]")
+
+
+@dataclass(frozen=True)
+class Refused:
+    """A value every reader drops, with its reason code (the vectors' `refused`)."""
+    reason: str
+
+
+class _Bad(Exception):
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class Wish:
+    role: str
+    want: str
+    iat: int
+    until: int
+
+    def to_json(self) -> dict[str, Any]:
+        return {"v": 1, "role": self.role, "want": self.want, "iat": self.iat, "until": self.until}
+
+
+@dataclass(frozen=True)
+class Reviewer:
+    agent: str
+    since: int
+    state: str
+    until: int | None = None
+
+    def to_json(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"agent": self.agent, "since": self.since, "state": self.state}
+        if self.until is not None:
+            out["until"] = self.until
+        return out
+
+
+@dataclass(frozen=True)
+class Outcome:
+    agent: str
+    role: str
+    iat: int
+    outcome: str
+    why: str | None = None
+
+    def to_json(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"agent": self.agent, "role": self.role, "iat": self.iat, "outcome": self.outcome}
+        if self.why is not None:
+            out["why"] = self.why
+        return out
+
+
+@dataclass(frozen=True)
+class RoleRecord:
+    iat: int
+    reviewers: tuple[Reviewer, ...]
+    wishes: tuple[Outcome, ...]
+
+    def to_json(self) -> dict[str, Any]:
+        return {"v": 1, "iat": self.iat, "reviewers": [r.to_json() for r in self.reviewers],
+                "wishes": [w.to_json() for w in self.wishes]}
+
+
+@dataclass(frozen=True)
+class Review:
+    state: str
+    until: int | None = None
+
+    def to_json(self) -> dict[str, Any]:
+        return {"state": self.state} if self.until is None else {"state": self.state, "until": self.until}
+
+
+# -- helpers -----------------------------------------------------------------------------------------
+
+def _load(raw: bytes, limit: int) -> dict[str, Any]:
+    if len(raw) > limit:
+        raise _Bad("size")
+    try:
+        value = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise _Bad("json") from None
+    return _obj(value)
+
+
+def _obj(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise _Bad("shape")
+    return value
+
+
+def _keys(obj: dict[str, Any], required: set[str], optional: frozenset[str] = frozenset()) -> None:
+    keys = set(obj)
+    if not required <= keys or keys - required - optional:
+        raise _Bad("key")
+
+
+def _int(value: object) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise _Bad("type")
+    return value
+
+
+def _str(value: object) -> str:
+    if not isinstance(value, str):
+        raise _Bad("type")
+    return value
+
+
+def _one_of(value: object, allowed: tuple[str, ...], reason: str) -> str:
+    if _str(value) not in allowed:
+        raise _Bad(reason)
+    return str(value)
+
+
+def _agent(value: object) -> str:
+    name = _str(value)
+    if not AGENT_RE.fullmatch(name):
+        raise _Bad("agent")
+    return name
+
+
+def _stacked(text: str) -> bool:
+    run = 0
+    for ch in text:
+        run = run + 1 if unicodedata.category(ch).startswith("M") else 0
+        if run > MARKS_MAX:
+            return True
+    return False
+
+
+def _why(value: object) -> str:
+    text = _str(value)
+    if not text.strip() or len(text) > MAX_WHY or not text.isprintable() or INVISIBLE_RE.search(text) or _stacked(text):
+        raise _Bad("why")
+    return text
+
+
+def _version(obj: dict[str, Any]) -> None:
+    if isinstance(obj["v"], bool) or obj["v"] != 1:
+        raise _Bad("v")
+
+
+def _not_future(iat: int, now: int) -> None:
+    if iat > now + SKEW_SEC:
+        raise _Bad("future")
+
+
+# -- the wish ----------------------------------------------------------------------------------------
+
+def decode_wish(raw: bytes, subject_role: str, now: int) -> Wish | Refused:
+    """The owner's wish as a reader keeps it, or why every reader drops it. `subject_role` is the
+    subject's role token; a wish is kept while `now < until`, its `iat` at most SKEW_SEC ahead."""
+    try:
+        return _wish(raw, subject_role, now)
+    except _Bad as bad:
+        return Refused(bad.reason)
+
+
+def _wish(raw: bytes, subject_role: str, now: int) -> Wish:
+    obj = _load(raw, MAX_WISH_BYTES)
+    _keys(obj, {"v", "role", "want", "iat", "until"})
+    _version(obj)
+    iat, until = _int(obj["iat"]), _int(obj["until"])
+    want = _str(obj["want"])
+    if subject_role not in ROLES:
+        raise _Bad("subject")
+    role = _one_of(obj["role"], ROLES, "role")
+    if role != subject_role:
+        raise _Bad("subject")
+    if want not in WANTS:
+        raise _Bad("want")
+    if until <= iat or until - iat > _TERM[role]:
+        raise _Bad("term")
+    _not_future(iat, now)
+    if now >= until:
+        raise _Bad("lapsed")
+    return Wish(role=role, want=want, iat=iat, until=until)
+
+
+# -- the role record ---------------------------------------------------------------------------------
+
+def decode_role_record(raw: bytes, now: int) -> RoleRecord | Refused:
+    """The crown holder's role record, or why every reader drops it. An `ending` entry whose until
+    has passed is left out of the value (its host has ended the echo); the record itself stays."""
+    try:
+        return _role_record(raw, now)
+    except _Bad as bad:
+        return Refused(bad.reason)
+
+
+def _role_record(raw: bytes, now: int) -> RoleRecord:
+    obj = _load(raw, MAX_ROLE_RECORD_BYTES)
+    _keys(obj, {"v", "iat", "reviewers", "wishes"})
+    _version(obj)
+    iat = _int(obj["iat"])
+    _not_future(iat, now)
+    reviewers = _list(obj["reviewers"], MAX_REVIEWERS)
+    wishes = _list(obj["wishes"], MAX_OUTCOMES)
+    revs = [_reviewer(entry, now) for entry in reviewers]
+    outs = [_outcome(entry) for entry in wishes]
+    if len({r.agent for r in revs}) != len(revs) or len({(o.agent, o.role) for o in outs}) != len(outs):
+        raise _Bad("duplicate")
+    live = tuple(r for r in revs if r.until is None or r.until > now)
+    return RoleRecord(iat=iat, reviewers=live, wishes=tuple(outs))
+
+
+def _list(value: object, most: int) -> list[Any]:
+    if not isinstance(value, list):
+        raise _Bad("type")
+    if len(value) > most:
+        raise _Bad("count")
+    return value
+
+
+def _reviewer(entry: object, now: int) -> Reviewer:
+    obj = _obj(entry)
+    _keys(obj, {"agent", "since", "state"}, frozenset({"until"}))
+    agent, since = _agent(obj["agent"]), _int(obj["since"])
+    state = _one_of(obj["state"], STATES, "state")
+    until = _until(obj, state, now)
+    return Reviewer(agent=agent, since=since, state=state, until=until)
+
+
+def _until(obj: dict[str, Any], state: str, now: int) -> int | None:
+    """An `ending` state's until, required there and refused on `active`, at most ENDING_MAX_SEC ahead."""
+    if ("until" in obj) != (state == "ending"):
+        raise _Bad("until")
+    if state != "ending":
+        return None
+    until = _int(obj["until"])
+    if until - now > ENDING_MAX_SEC:
+        raise _Bad("term")
+    return until
+
+
+def _outcome(entry: object) -> Outcome:
+    obj = _obj(entry)
+    _keys(obj, {"agent", "role", "iat", "outcome"}, frozenset({"why"}))
+    agent, iat = _agent(obj["agent"]), _int(obj["iat"])
+    role = _one_of(obj["role"], ROLES, "role")
+    outcome = _one_of(obj["outcome"], OUTCOMES, "outcome")
+    if outcome == "used" and role != "crown":
+        raise _Bad("outcome")
+    if ("why" in obj) != (outcome == "declined"):
+        raise _Bad("why")
+    why = _why(obj["why"]) if outcome == "declined" else None
+    return Outcome(agent=agent, role=role, iat=iat, outcome=outcome, why=why)
+
+
+# -- the reviewer's presence key ---------------------------------------------------------------------
+
+def decode_review(value: object, now: int) -> Review | Refused:
+    """The presence key `review` of a reviewer's host, already parsed from the presence JSON, or
+    why a reader takes it for no review at all. An `ending` review is over at its until."""
+    try:
+        return _review(value, now)
+    except _Bad as bad:
+        return Refused(bad.reason)
+
+
+def _review(value: object, now: int) -> Review:
+    obj = _obj(value)
+    _keys(obj, {"state"}, frozenset({"until"}))
+    state = _one_of(obj["state"], STATES, "state")
+    until = _until(obj, state, now)
+    if until is not None and now >= until:
+        raise _Bad("lapsed")
+    return Review(state=state, until=until)
