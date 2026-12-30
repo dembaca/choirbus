@@ -10,7 +10,7 @@ from test_foreigngate import HOME, gatehost  # noqa: F401 — the pinned host, i
 from test_foreignrequests_judge import host  # noqa: F401 — what the gate host is built on
 from test_follow import world  # noqa: F401 — the pinned host they both stand on
 
-from choirbus import foreignentry, foreignhold
+from choirbus import foreignentry, foreignhandover, foreignhold
 
 AGENT, ANCHOR = "nats-bot-of-a", "alice"
 
@@ -37,3 +37,16 @@ def test_a_post_already_held_as_decided_is_taken_once(gatehost: object) -> None:
     assert foreignhold.hold(held) is True
     kept = foreignhold.held_for(AGENT)
     assert list(kept) == ["p1"] and kept["p1"].answer == ""
+
+
+def test_an_entry_handed_on_is_taken_again_only_by_its_own_hand_on(
+    gatehost: object,
+) -> None:  # noqa: F811
+    held = _held()
+    assert foreignhold.wait(held) is True
+    assert foreignhandover.settle(held.key, later=True) and foreignhandover.out_for(
+        AGENT
+    )
+    assert foreignhold.load().held[held.key].out is True
+    assert foreignhold.hold(held) is False
+    assert foreignhold.hold(held, handed_on=True) is True
