@@ -9,6 +9,8 @@ from __future__ import annotations
 import re
 import time
 import urllib.error
+from collections.abc import Callable
+from functools import partial
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -61,6 +63,16 @@ def person_session(user: str) -> Any:
     return session
 
 
+def _act(what: str, act: Callable[[], tuple[int, Any]], good: int, timeout: float = 30) -> None:
+    """One act of a person's by the page's own request; again while the answer is 429: the login service takes few
+    acts of one person in a short time, and here a test follows a test at once."""
+    end = time.monotonic() + timeout
+    while (got := act())[0] == 429 and time.monotonic() < end:
+        time.sleep(2)
+    if got[0] != good:
+        raise StepFailed(f"{what}: {got[0]} {scrub(str(got[1])[:300])}")
+
+
 def make_home(user: str, name: str, timeout: float = 60) -> str:
     """A home of `user`'s own with its Mattermost channel, by the request of the console's Manage page: only a
     person with a home has the box "Your Passkeys" there. Not in the browser's session."""
@@ -70,10 +82,8 @@ def make_home(user: str, name: str, timeout: float = 60) -> str:
         if time.monotonic() > end:
             raise StepFailed(f"GET /v1/homes still answers {user} with {status} after {timeout:.0f} s")
         time.sleep(2)
-    status, body = homes_act(session, {"act": "create", "name": name, "bridges": ["mattermost"],
-                                       "purpose": "browser test"})
-    if status != 201:
-        raise StepFailed(f"{user} could not make the home {name}: {status} {scrub(str(body)[:300])}")
+    _act(f"{user} makes the home {name}", lambda: homes_act(session, {
+        "act": "create", "name": name, "bridges": ["mattermost"], "purpose": "browser test"}), 201)
     while not (_owned(session, name).get("chat_ids") or {}).get("mattermost"):
         if time.monotonic() > end:
             raise StepFailed(f"the bridge made no Mattermost channel for {name} within {timeout:.0f} s")
@@ -94,10 +104,8 @@ def drop_passkeys(user: str) -> None:
     if status != 200 or not isinstance(body, dict):
         raise StepFailed(f"GET /v1/keys answers {user} with {status}")
     for key in body.get("keys", []):
-        status, _body = console_fetch(session, "POST", "/v1/keys/act",
-                                      {"act": "remove", "credential_id": key["credential_id"]})
-        if status != 200:
-            raise StepFailed(f"a passkey of {user} was not removed: {status}")
+        gone = {"act": "remove", "credential_id": key["credential_id"]}
+        _act(f"{user} removes a passkey", partial(console_fetch, session, "POST", "/v1/keys/act", gone), 200)
 
 
 # --- the browser -----------------------------------------------------------------------
@@ -200,6 +208,12 @@ def add_passkey(page: Page, device: str) -> None:
         raise StepFailed(f"the passkey is not on the list; the page says {said}") from None
 
 
+def passkey_listed(page: Page, device: str) -> None:
+    """The Manage page has read the person's key list: before that nothing on it can be signed."""
+    page.get_by_role("region", name="Your Passkeys", exact=True).get_by_role(
+        "button", name=f"Remove {device}", exact=True).wait_for()
+
+
 def home_row(page: Page, home: str) -> Locator:
     """The row of an own home on the Manage page; a retired one's is folded away, so not visible."""
     return page.get_by_role("listitem", name=f"Home {home}", exact=True)
@@ -242,8 +256,22 @@ def coordinator_option(page: Page, home: str, coordinator: bool) -> Locator:
     return coordinator_switch(page, home).get_by_role("button", name=name)
 
 
-def save_with_passkey(page: Page, home: str) -> Locator:
+def save_button(page: Page, home: str) -> Locator:
     return home_row(page, home).get_by_role("button", name="Save with passkey", exact=True)
+
+
+def save_with_passkey(page: Page, home: str) -> None:
+    """Signs the switch's pick; the button goes once the record is sent, else the page says why not."""
+    save_button(page, home).click()
+    try:
+        save_button(page, home).wait_for(state="detached")
+    except Error:
+        said = coordination(page, home).get_by_role("status").all_inner_texts()
+        raise StepFailed(f"the switch was not saved; the page says {scrub(str(said))[:300]}") from None
+
+
+def coordination(page: Page, home: str) -> Locator:
+    return page.get_by_role("region", name=f"Coordination Settings of {home}", exact=True)
 
 
 def ask_item(page: Page, need: str) -> Locator:
@@ -279,6 +307,30 @@ def send_answer(item: Locator, answer: str) -> None:
 def terminal_line(item: Locator) -> Locator:
     """What the page says once an ask's class has not come for 30 s."""
     return item.get_by_text("answer at the agent's terminal")
+
+
+def show_asks(page: Page, state: str) -> None:
+    """The Asks page's filter: "Open", "Answered" or "All"."""
+    page.get_by_role("group", name="Show the asks").get_by_role("button", name=state, exact=True).click()
+
+
+def show_range(page: Page, label: str) -> None:
+    """The Stats page's time range, as its button says it."""
+    page.get_by_role("group", name="Time range").get_by_role("button", name=label, exact=True).click()
+
+
+def agent_row(page: Page, name: str) -> Locator:
+    """An agent in the list by its name on the bus, which only the tooltip of its button has."""
+    return page.get_by_role("region", name="Agents", exact=True).locator(f"[data-agent='{name}']")
+
+
+def agent_title(page: Page) -> Locator:
+    """The heading of the open agent's card."""
+    return page.get_by_role("complementary", name="Detail").get_by_role("heading", level=1)
+
+
+def goal(page: Page, title: str) -> Locator:
+    return page.get_by_role("region", name=title, exact=True)
 
 
 def forget_signed_patterns(page: Page) -> None:
