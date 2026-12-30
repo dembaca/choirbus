@@ -107,10 +107,11 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
   it("says in an open home of another person that no agent of hers runs there, above the first field (#1812)", () => {
     storage()
     const rows = [HOME, { name: "paused", owner: "sub-bob", state: "halted" as const }]
-    const page = (agents: { name: string; home: string; last_login: number }[] | null | undefined, open = HOME.name) =>
+    // the page says where it knows that none runs (`agentIn`): never from the list alone, which may be old
+    const page = (noAgent: ((home: string) => boolean) | undefined, open = HOME.name) =>
       renderToStaticMarkup(<OtherHomes api={mockApi()} me={me} names={{ "sub-alice": "alice" }} member={rows}
-        agents={agents} open={open} onAddAgent={() => {}} />)
-    const none = page([{ name: "agent-a", home: "elsewhere", last_login: 0 }])
+        agents={[]} open={open} noAgent={noAgent} onAddAgent={() => {}} />)
+    const none = page(() => true)
     expect(none).toContain("No agent of yours here")
     // below the heading, above the first field, with the one "Add agent" of the open row inside it
     expect(none.indexOf("Coordination Settings")).toBeLessThan(none.indexOf("No agent of yours here"))
@@ -119,10 +120,10 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     expect(none.indexOf('aria-label="No agent of yours in projekt-x"')).toBeLessThan(none.indexOf('aria-label="Add agent to projekt-x"'))
     expect(none).toContain('aria-label="Add agent to paused"')           // a closed row keeps its own
     // an agent of hers there, a list not read, an older login service: nothing is said
-    for (const agents of [[{ name: "agent-a", home: "projekt-x", last_login: 0 }], undefined, null])
-      expect(page(agents)).not.toContain("No agent of yours here")
-    expect(page([], "paused")).not.toContain("No agent of yours here")   // a halted home says nothing
-    expect(page([], "")).not.toContain("No agent of yours here")         // nor a closed row
+    for (const known of [() => false, undefined])
+      expect(page(known)).not.toContain("No agent of yours here")
+    expect(page(() => true, "paused")).not.toContain("No agent of yours here")   // a halted home says nothing
+    expect(page(() => true, "")).not.toContain("No agent of yours here")         // nor a closed row
   })
 
   it("keeps a gated home's follow Save off and says why (#1812)", () => {

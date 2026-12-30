@@ -5,6 +5,7 @@ import type { HomeRecord, MyAgent } from "../api/types"
 import { mockApi } from "../api/mock"
 import { HomeForms, NoAgentHere } from "./Homes"
 import { SignPair, NO_RIGHT_TIP } from "./ApprovalsHome"
+import { Quiet } from "./SignedApprovals"
 import { agentIn, gated, maySave, signGate, NO_AGENT_TIP, type Mine } from "./useMyAgents"
 
 // the page's components read the browser's location; static markup does not run their effects
@@ -64,6 +65,14 @@ describe("the window of an answer that stays standing (#1812)", () => {
     expect(maySave(mine, "dev", at + 119_000)).toBe(false)       // the read failed since: still the old word
     expect(maySave(mine, "dev", at + 120_000)).toBeUndefined()   // its window ran out: no gate
     expect(maySave(mine, "ops", at + 500_000)).toBe(false)       // no agent there, whatever the window
+    // a list older than 15 minutes says nothing any more: an agent's credential holds that long
+    expect(agentIn(mine, "ops", at + 900_000)).toBe(false)
+    for (const home of ["ops", "dev"]) {
+      expect(agentIn(mine, home, at + 900_001)).toBeUndefined()
+      expect(maySave(mine, home, at + 900_001)).toBeUndefined()
+    }
+    expect(signGate({ ...mine, agents: [] }, ["ops"], at + 900_000)).not.toBeNull()
+    expect(signGate({ ...mine, agents: [] }, ["ops"], at + 900_001)).toBeNull()
     // a window the server itself called over keeps Save on: the pop-up fetches the right at the click
     expect(maySave({ ...mine, trust: { left: 0, covered: [] } }, "dev", at + 1)).toBe(true)
   })
@@ -123,5 +132,25 @@ describe("the gated Save and Sign of the settings that need the trust right (#18
     expect(gated).toMatch(/<button type="button">Discard</)            // a pick may still go away
     const open = renderToStaticMarkup(<SignPair a={{ busy: false, discard: () => {}, sign: () => {} }} />)
     expect(open).toMatch(/<button type="button" class="homes-primary">Sign</)
+  })
+})
+
+describe("the box's Renew and the Sign of what waits for a signature (#1812)", () => {
+  const quiet = (boxOff: string | undefined, due: number): string => renderToStaticMarkup(<Quiet
+    a={{ held: null, now: 0, ended: null } as never} f={{ saved: null, ended: null } as never}
+    s={{ renewable: true, busy: false, renew: () => {}, ...(boxOff ? { boxOff } : {}) } as never}
+    all={{ due, busy: false, open: () => {} } as never} />)
+  const button = (markup: string, label: RegExp): string => label.exec(markup)?.[0] ?? ""
+
+  it("stay off, with the reason, where no home of her agents may be written", () => {
+    const renew = /<button[^>]*aria-label="Renew"[^>]*>/, sign = /<button[^>]*class="homes-primary"[^>]*>(?=Sign)/
+    expect(button(quiet(NO_AGENT_TIP, 0), renew)).toContain('disabled=""')
+    expect(button(quiet(NO_AGENT_TIP, 0), renew)).toContain(`title="${NO_AGENT_TIP.replace(/'/g, "&#x27;")}"`)
+    expect(button(quiet(undefined, 0), renew)).toContain('title="Renew"')
+    expect(button(quiet(undefined, 0), renew)).not.toContain("disabled")
+    expect(button(quiet(NO_AGENT_TIP, 2), sign)).toContain('disabled=""')
+    expect(button(quiet(NO_AGENT_TIP, 2), sign)).toContain(`title="${NO_AGENT_TIP.replace(/'/g, "&#x27;")}"`)
+    expect(button(quiet(undefined, 2), sign)).not.toBe("")
+    expect(button(quiet(undefined, 2), sign)).not.toContain("disabled")
   })
 })

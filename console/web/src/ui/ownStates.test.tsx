@@ -9,6 +9,8 @@ import { mockApi } from "../api/mock"
 import { mockOwn } from "../api/mockOwn"
 import { httpApi } from "../api/http"
 import type { Ask, ConsoleApi, ForeignInfo, HomesAnswer, KeysView, MyAgent, Operator, TrustOwn, TrustRetry } from "../api/types"
+import { TrustRefused } from "../api/types"
+import { CLICK_AGAIN } from "./signRun"
 import { loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { chatApprovalsEnvelope, followEnvelope, foreignRequestsEnvelope } from "../trust/build"
 import { loadFollows, saveFollow } from "../trust/followStore"
@@ -20,7 +22,9 @@ import { UNSIGNED } from "../trust/unsigned"
 import { ForeignCell, UNKNOWN_EARLIER } from "./ForeignRequests"
 import { GestureDialog } from "./GestureDialog"
 import { useForeignAnswer, useForeignData, prepare, signRecord, WHY, type Plan } from "./ForeignAsk"
-import { forget, leave, pageGlobals, render } from "./hookTestHelper"
+import { forget, leave, pageGlobals, render, scoped } from "./hookTestHelper"
+import { isValidElement, type ReactElement, type ReactNode } from "react"
+import { NO_RIGHT_TIP } from "./useMyAgents"
 import { Homes } from "./Homes"
 import { useHomeSettings } from "./homeSettings"
 import { LATER_TEXT, readOwn } from "./ownRead"
@@ -733,24 +737,92 @@ describe("RT-6.52 step 1b a gesture signs what the page showed at the click, or 
     expect(trustSend).toHaveBeenCalledTimes(1)
   })
 
-  it("a follow form gets a login older than 10 minutes its fresh one before the passkey is asked for (#1812)", async () => {
-    const home = data.member?.[0]
-    if (home === undefined) throw new Error("no member home")
+  describe("a follow form and a login older than 10 minutes (#1812)", () => {
     const stale = { ...me, loginFreshUntil: Date.now() - 1, freshLogin: "/login?fresh=1" } as Operator
+    const blocked = (): void => { vi.stubGlobal("window", { open: () => null, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } }) }
+    const closed = (): void => { vi.stubGlobal("window", { open: () => ({ closed: true }), addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } }) }
+    const on = { ...FOLLOW_DEFAULT, on: true }
+    let login: Operator
     const onMe = vi.fn()
-    const form = () => render(() => useFollowSave({ api, anchor: "ann", home, keys: "key", onSaved: () => {}, fresh: { me: stale, onMe } }))
-    await vi.waitFor(() => { expect(form().ready).toBe(true) })
-    const get = signs()
-    vi.stubGlobal("window", { open: () => null, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
-    expect(await form().save({ ...FOLLOW_DEFAULT, on: true })).toBe(true) // nothing to draw anew
-    expect(form().note).toEqual({ text: "Sign-in pop-up blocked.", login: "/login?fresh=1" })
-    expect([get, trustSend].map((f) => f.mock.calls.length)).toEqual([0, 0]) // no gesture, nothing sent
-    vi.stubGlobal("window", { open: () => ({ closed: true }), addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
-    vi.spyOn(api, "me").mockResolvedValue({ ...stale, loginFreshUntil: Date.now() + 600_000 })
-    await form().save({ ...FOLLOW_DEFAULT, on: true })
-    expect(form().note).toBeNull()
-    expect(onMe).toHaveBeenCalled()
-    expect(trustSend).toHaveBeenCalledTimes(1)
+    const ready = async () => {
+      const home = data.member?.[0]
+      if (home === undefined) throw new Error("no member home")
+      login = stale
+      onMe.mockClear()
+      const form = () => render(() => useFollowSave({ api, anchor: "ann", home, keys: "key", onSaved: () => {}, fresh: { me: login, onMe } }))
+      await vi.waitFor(() => { expect(form().ready).toBe(true) })
+      return form
+    }
+
+    it("gets its fresh login before the passkey is asked for", async () => {
+      const form = await ready()
+      const get = signs()
+      blocked()
+      expect(await form().save(on)).toBe(true) // nothing to draw anew
+      expect(form().note).toEqual({ text: "Sign-in pop-up blocked.", login: "/login?fresh=1" })
+      expect([get, trustSend].map((f) => f.mock.calls.length)).toEqual([0, 0]) // no gesture, nothing sent
+      closed()
+      vi.spyOn(api, "me").mockResolvedValue({ ...stale, loginFreshUntil: Date.now() + 600_000 })
+      await form().save(on)
+      expect(form().note).toBeNull()
+      expect(onMe).toHaveBeenCalled()
+      expect(trustSend).toHaveBeenCalledTimes(1)
+    })
+
+    it("sends nothing, and asks for no passkey, where the follow changed while the pop-up was open", async () => {
+      const form = await ready()
+      const get = signs()
+      closed()
+      vi.spyOn(api, "me").mockImplementation(async () => {
+        saveFollow("ann", "recipes", { ...on, until: NOW + DAY, owner: "erin" }) // another tab saved a newer one
+        return { ...stale, loginFreshUntil: Date.now() + 600_000 }
+      })
+      expect(await form().save(on)).toBe(false)
+      expect(form().state).toBe(CHANGED_TEXT)
+      expect([get, trustSend].map((f) => f.mock.calls.length)).toEqual([0, 0])
+    })
+
+    it("a next save takes the note of the pop-up away", async () => {
+      const form = await ready()
+      blocked()
+      await form().save(on)
+      expect(form().note).not.toBeNull()
+      login = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator // signed in elsewhere since: no pop-up
+      form()
+      await form().save(on)
+      expect(form().state).toContain("Sent.")
+      expect(form().note).toBeNull() // not "Sign-in pop-up blocked." beside "Sent."
+    })
+
+    it("a login that runs out during the gesture gets the link of a fresh one", async () => {
+      const form = await ready()
+      login = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator
+      form()
+      trustSend.mockRejectedValueOnce(new TrustRefused("login_stale", 403, "/login?fresh=1"))
+      await form().save(on)
+      expect(form().note).toEqual({ text: "Your login is older than 10 minutes: sign in again, then send.", login: "/login?fresh=1" })
+      expect(form().state).toBeNull()
+      trustSend.mockRejectedValueOnce(new TrustRefused("refused", 403)) // no link: a plain line
+      await form().save(on)
+      expect(form().state).toContain("no agent of yours runs there, or the right is not there yet")
+      expect(form().note).toBeNull()
+    })
+
+    it("tells a browser that wants a new click after the pop-up from a cancelled gesture", async () => {
+      const form = await ready()
+      const refuse = (): void => { signs().mockRejectedValueOnce(new DOMException("needs a click", "NotAllowedError")) }
+      closed()
+      vi.spyOn(api, "me").mockResolvedValue({ ...stale, loginFreshUntil: Date.now() + 600_000 })
+      refuse()
+      await form().save(on)
+      expect(form().state).toBe(CLICK_AGAIN)
+      expect(trustSend).not.toHaveBeenCalled()
+      login = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator // within a click: the person cancelled
+      form()
+      refuse()
+      await form().save(on)
+      expect(form().state).toBe("The gesture was cancelled.")
+    })
   })
 
   it("a follow form saves nothing over a newer follow than it was drawn from", async () => {
@@ -1281,5 +1353,116 @@ describe("the Sign of the signed settings where a home may not be written (#1812
     trust = { left: 300, covered: [] }
     expect(page().settings.noRight).toBe(true)
     expect(page().settings.boxOff).toContain("in any home")
+  })
+})
+
+describe("the Manage page as a whole: what it hands to its homes (#1812)", () => {
+  type El = ReactElement<Record<string, unknown> & { children?: ReactNode }>
+  /** Every host element of the page, each component run with hooks of its own. */
+  function grown(node: ReactNode, path = "", out: El[] = []): El[] {
+    if (Array.isArray(node)) { node.forEach((n, i) => grown(n as ReactNode, `${path}/${i}`, out)); return out }
+    if (!isValidElement(node)) return out
+    const el = node as El
+    if (typeof el.type === "function") {
+      const id = `${path}/${el.type.name}:${el.key ?? ""}`
+      return grown(scoped(id, () => (el.type as (p: unknown) => ReactNode)(el.props)), id, out)
+    }
+    out.push(el)
+    return grown(el.props.children, `${path}/${String(el.type)}`, out)
+  }
+  const said = (node: ReactNode): string => Array.isArray(node) ? node.map(said).join("")
+    : typeof node === "string" || typeof node === "number" ? String(node) : ""
+  const onMe = vi.fn(), onAddAgent = vi.fn()
+  let follow: string | undefined
+  let login: Operator
+  const stale = { ...me, loginFreshUntil: Date.now() - 1, freshLogin: "/login?fresh=1" } as Operator
+  const fresh = { ...me, loginFreshUntil: Date.now() + 600_000, freshLogin: "/login?fresh=1" } as Operator
+  const tree = (): El[] => {
+    const out = grown(render(() => Homes({ api, me: login, follow, onMe, onAddAgent })))
+    render(() => null) // the effects of the components below the page
+    return out
+  }
+  const text = (): string => tree().map((e) => said(e.props.children)).join("|")
+  const labelled = (label: string): El[] => tree().filter((e) => e.props["aria-label"] === label)
+  const button = (word: string): El | undefined => tree().find((e) => e.type === "button" && said(e.props.children) === word)
+  const click = (e: El | undefined): void => { (e?.props.onClick as (() => void) | undefined)?.() }
+  const rowAdd = (home: string): El[] => labelled(`Add agent to ${home}`).filter((e) => e.props.className === "homes-icon")
+  const blocked = (): void => { vi.stubGlobal("window", { open: () => null, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } }) }
+  const closed = (): void => { vi.stubGlobal("window", { open: () => ({ closed: true }), addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } }) }
+
+  beforeEach(() => {
+    api = { ...api, homes: async () => data, myAgents: async () => ({ agents: mine ?? [], ...(trust ? { trust } : {}) }), me: async () => who }
+    vi.stubGlobal("document", { addEventListener: () => {}, removeEventListener: () => {} })
+    login = fresh
+    follow = undefined
+    onMe.mockClear()
+    onAddAgent.mockClear()
+  })
+
+  it("a home of another person: the note, one Add agent, the follow's Save off, and on again with her agent there", async () => {
+    mine = [{ name: "a", home: "garden", last_login: 0 }]
+    trust = { left: 300, covered: ["garden"] }
+    follow = "recipes"
+    await vi.waitFor(() => { expect(text()).toContain("No agent of yours here") })
+    expect(rowAdd("recipes")).toEqual([])                       // the open row leaves its own out
+    expect(labelled("Add agent to recipes").length).toBe(1)     // the note's
+    click(labelled("Add agent to recipes")[0])
+    expect(onAddAgent).toHaveBeenCalledWith("recipes")
+    const pick = labelled("Accept tasks from in recipes")[0]
+    ;(pick?.props.onChange as (e: { target: { value: string } }) => void)({ target: { value: "on" } })
+    await vi.waitFor(() => { expect(labelled("Save with passkey for recipes")[0]?.props).toMatchObject({ disabled: true, title: NO_RIGHT_TIP }) })
+  })
+
+  it("a home of another person: a login older than 10 minutes gets its fresh one before the follow's passkey", async () => {
+    mine = [{ name: "a", home: "recipes", last_login: 0 }]
+    trust = { left: 300, covered: ["recipes"] }
+    follow = "recipes"
+    login = stale
+    await vi.waitFor(() => { expect(text()).toContain("Accept tasks from") })
+    expect(text()).not.toContain("No agent of yours here")
+    expect(rowAdd("recipes").length).toBe(1)
+    const pick = labelled("Accept tasks from in recipes")[0]
+    ;(pick?.props.onChange as (e: { target: { value: string } }) => void)({ target: { value: "on" } })
+    await vi.waitFor(() => { expect(labelled("Save with passkey for recipes")[0]?.props.disabled).toBe(false) })
+    closed()
+    who = fresh
+    const read = vi.spyOn(api, "me")
+    click(labelled("Save with passkey for recipes")[0])
+    await vi.waitFor(() => { expect(trustSend).toHaveBeenCalledTimes(1) }, 3000)
+    expect(read).toHaveBeenCalled()                              // the pop-up came first
+    expect(onMe).toHaveBeenCalledWith(expect.objectContaining({ loginFreshUntil: fresh.loginFreshUntil }))
+  })
+
+  it("an own home: the note, one Add agent, No coordinator kept off; and the fresh login before its passkey", async () => {
+    mine = []
+    trust = { left: 300, covered: [] }
+    await vi.waitFor(() => { expect(labelled("Edit garden").length).toBe(1) })
+    expect(rowAdd("garden").length).toBe(1)                      // a closed row keeps its own
+    click(labelled("Edit garden")[0])
+    await vi.waitFor(() => { expect(labelled("No agent of yours in garden").length).toBe(1) })
+    expect(rowAdd("garden")).toEqual([])
+    expect(labelled("Add agent to garden").length).toBe(1)
+    click(button("No coordinator"))
+    expect(button("Save with passkey")?.props).toMatchObject({ disabled: true, title: NO_RIGHT_TIP })
+  })
+
+  it("an own home with her agent: a login older than 10 minutes gets its fresh one before the switch's passkey", async () => {
+    mine = [{ name: "a", home: "garden", last_login: 0 }]
+    trust = { left: 300, covered: ["garden"] }
+    login = stale
+    await vi.waitFor(() => { expect(labelled("Edit garden").length).toBe(1) })
+    click(labelled("Edit garden")[0])
+    await vi.waitFor(() => { expect(button("No coordinator")).toBeDefined() })
+    expect(text()).not.toContain("No agent of yours here")
+    click(button("No coordinator"))
+    expect(button("Save with passkey")?.props.disabled).toBe(false)
+    blocked()
+    click(button("Save with passkey"))
+    await vi.waitFor(() => { expect(text()).toContain("Sign-in pop-up blocked.") })
+    expect(trustSend).not.toHaveBeenCalled()
+    closed()
+    who = fresh
+    click(button("Save with passkey"))
+    await vi.waitFor(() => { expect(onMe).toHaveBeenCalled() }, 3000)
   })
 })

@@ -67,8 +67,8 @@ function Due({ all, off }: { all: SignAll | undefined; off?: string }) {
 }
 
 /** The head while nothing is picked: when the settings end, "Renew" (not beside "Sign", which does the same) and what
- * waits for a signature. */
-function Quiet({ a, f, s, all }: { a: Approvals; f: Foreign; s: SettingsSigning; all: SignAll | undefined }) {
+ * waits for a signature. Exported for its test. */
+export function Quiet({ a, f, s, all }: { a: Approvals; f: Foreign; s: SettingsSigning; all: SignAll | undefined }) {
   const ends = earliestEnd(a.held, f.saved, a.now)
   const soon = endsSoon(ends, a.now) || a.ended !== null || f.ended !== null
   const due = (all?.due ?? 0) > 0

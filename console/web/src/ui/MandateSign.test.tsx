@@ -13,7 +13,8 @@ import { CoordinationSettings } from "./Homes"
 import type { ConsoleApi, HomeAct, HomeAgents, HomeRecord, KeysView, Operator, TrustSend } from "../api/types"
 import { loads, MANDATE_TERM, parse, unb64u } from "../trust/signedobj"
 import { loadMandate, onMandates, saveMandate, type SavedMandate } from "../trust/mandateStore"
-import { forget, pageGlobals, render } from "./hookTestHelper"
+import { forget, leave, pageGlobals, render } from "./hookTestHelper"
+import { CLICK_AGAIN } from "./signRun"
 import { MANDATE_DAYS, mandateProblem, mandateSay, mandateUnsignedMark, mandateUntilSec } from "./MandateSign"
 
 const VIEW = { rp_id: "console.example", keys: [{ credential_id: "b2xk" }], removed: [] } as unknown as KeysView
@@ -239,6 +240,42 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     expect(vi.mocked(sign)).not.toHaveBeenCalled() // no gesture was asked for
     expect(sent).toEqual([]) // nothing sent
     expect(tree().some((e) => (e.props as { href?: string }).href === "/login?fresh=1")).toBe(true)
+  })
+
+  it("after the pop-up: a page left sends nothing, and a browser that wants a new click is told from a cancel (#1812)", async () => {
+    const { sign } = await import("../trust/passkey")
+    vi.mocked(sign).mockClear()
+    const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
+    const fresh = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator
+    vi.stubGlobal("window", { open: () => ({ closed: true }), addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    const sent: TrustSend[] = [], acts: HomeAct[] = []
+    const open = (me: () => Promise<Operator>) => {
+      const api = { trustSend: async (b: TrustSend) => { sent.push(b) }, me } as unknown as ConsoleApi
+      let draft: AgentsDraft = {}
+      const tree = () => all(render(() => CoordinationSettings({
+        home: { name: "alpha", owner: "dion", public: true }, draft,
+        setDraft: (patch: Partial<AgentsDraft>) => { draft = { ...draft, ...patch } }, onAct: (b) => { acts.push(b) },
+        by: { api, anchor: "hu-dion", view: VIEW, fresh: { me: stale } }, homes: { own: ["web"], member: [] },
+      })))
+      const button = (word: string) => tree().find((e) => e.type === "button" && textOf(e.props.children).includes(word))
+      const el = tree().find((e) => e.type === "select" && e.props["aria-label"] === "Whose coordinator gives tasks in alpha")
+      ;((el as unknown as { props: { onChange: (e: { target: { value: string } }) => void } })?.props.onChange)({ target: { value: "web" } })
+      ;(button("Save with passkey")?.props as { onClick: () => void }).onClick()
+      ;(button("Sign")?.props as { onClick: () => void }).onClick()
+      return () => textOf(tree())
+    }
+    const read = vi.fn(async () => { leave(); return fresh }) // the page is left while the pop-up is open
+    open(read)
+    await vi.waitFor(() => { expect(read).toHaveBeenCalled() }, 3000)
+    await new Promise((go) => { setTimeout(go, 20) })
+    expect(vi.mocked(sign)).not.toHaveBeenCalled()
+    expect([sent, acts]).toEqual([[], []])
+    forget()
+    vi.mocked(sign).mockRejectedValueOnce(new DOMException("needs a click", "NotAllowedError"))
+    const text = open(async () => fresh)
+    await vi.waitFor(() => { expect(text()).toContain(CLICK_AGAIN) }, 3000)
+    expect(text()).not.toContain("The gesture was cancelled.")
+    expect([sent, acts]).toEqual([[], []]) // as a cancelled gesture: neither step went on
   })
 
   it("keeps what this browser signed, the newest by iat, and tells the page", () => {

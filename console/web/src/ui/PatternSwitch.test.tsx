@@ -11,7 +11,8 @@ import { NO_RIGHT_TIP } from "./useMyAgents"
 import type { AgentCard, ConsoleApi, KeysView, Operator, TrustSend } from "../api/types"
 import { loads, parse, TERM_MAX, unb64u } from "../trust/signedobj"
 import { loadPattern, onPatterns, savePattern } from "../trust/patternStore"
-import { forget, pageGlobals, render } from "./hookTestHelper"
+import { forget, leave, pageGlobals, render } from "./hookTestHelper"
+import { CLICK_AGAIN } from "./signRun"
 import { olderHosts, patternNow, PatternSwitch, tooOld, type PatternBy } from "./PatternSwitch"
 
 const card = (over: Partial<AgentCard>): AgentCard =>
@@ -181,6 +182,37 @@ describe("the switch Coordinator / No coordinator of a home (ADR-026 point 3, #8
     went.click("Save with passkey")
     await vi.waitFor(() => { expect(sent.length).toBe(1) }, 3000)
     expect(onMe).toHaveBeenCalledWith(expect.objectContaining({ loginFreshUntil: fresh.loginFreshUntil }))
+  })
+
+  it("after the pop-up: a page left sends nothing, and a browser that wants a new click is told from a cancel (#1812)", async () => {
+    const { sign } = await import("../trust/passkey")
+    vi.mocked(sign).mockClear()
+    const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
+    const fresh = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator
+    vi.stubGlobal("window", { open: () => ({ closed: true }), addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    const sent: TrustSend[] = []
+    const read = vi.fn(async () => { leave(); return fresh }) // the page is left while the pop-up is open
+    const gone = page([], sent, VIEW, undefined, { me: stale }, read)
+    gone.click("No coordinator")
+    gone.click("Save with passkey")
+    await vi.waitFor(() => { expect(read).toHaveBeenCalled() }, 3000)
+    await new Promise((go) => { setTimeout(go, 20) })
+    expect(vi.mocked(sign)).not.toHaveBeenCalled()
+    expect(sent).toEqual([])
+    forget()
+    const refuse = (): void => { vi.mocked(sign).mockRejectedValueOnce(new DOMException("needs a click", "NotAllowedError")) }
+    refuse()
+    const again = page([], sent, VIEW, undefined, { me: stale }, async () => fresh)
+    again.click("No coordinator")
+    again.click("Save with passkey")
+    await vi.waitFor(() => { expect(again.shown()).toContain(CLICK_AGAIN) }, 3000)
+    forget()
+    refuse()
+    const cancelled = page([], sent, VIEW, undefined, { me: fresh })
+    cancelled.click("No coordinator")
+    cancelled.click("Save with passkey")
+    await vi.waitFor(() => { expect(cancelled.shown()).toContain("The gesture was cancelled.") })
+    expect(sent).toEqual([])
   })
 
   it("tells the page when a pattern was kept", () => {
