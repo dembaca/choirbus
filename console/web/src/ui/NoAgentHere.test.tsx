@@ -57,6 +57,18 @@ describe("the trust state of the login over the person's own agents (#1812)", ()
   })
 })
 
+describe("the window of an answer that stays standing (#1812)", () => {
+  it("counts the window down from when the answer came, then knows nothing", () => {
+    const at = 1_000_000
+    const mine: Mine = { agents: [agent({ home: "dev" })], trust: { left: 120, covered: [] }, at }
+    expect(maySave(mine, "dev", at + 119_000)).toBe(false)       // the read failed since: still the old word
+    expect(maySave(mine, "dev", at + 120_000)).toBeUndefined()   // its window ran out: no gate
+    expect(maySave(mine, "ops", at + 500_000)).toBe(false)       // no agent there, whatever the window
+    // a window the server itself called over keeps Save on: the pop-up fetches the right at the click
+    expect(maySave({ ...mine, trust: { left: 0, covered: [] } }, "dev", at + 1)).toBe(true)
+  })
+})
+
 describe("an open home where no agent of hers runs (#1812)", () => {
   const forms = (over: { home?: Partial<HomeRecord>; noAgent?: boolean; onAddAgent?: (h: string) => void } = {}) => {
     const tree = <HomeForms home={home(over.home)} by={{ api: mockApi(), anchor: "", view: null }}

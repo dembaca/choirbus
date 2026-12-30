@@ -5,11 +5,14 @@ import type { ConsoleApi, MyAgent, MyAgents } from "../api/types"
  * (30 s): they feed the counts in the rows of other people's homes (RT-6.54 step 8), the levels of signed
  * approvals in the rows and the homes a signed record must reach, and they gate the Save buttons of a
  * home's own settings (#1812). `agents` undefined until read, null where the login service has no such
- * route (an older one); `trust` absent where the console server predates it. Where the page cannot know,
- * no count, no banner and no gate. */
+ * route (an older one); `trust` absent where the console server predates it or does not know yet. `at`:
+ * when the answer came, in the browser's milliseconds — a read that fails leaves the last answer standing,
+ * so `left` is counted down from then (`maySave`). Where the page cannot know, no count, no banner and no
+ * gate. */
 export interface Mine {
   agents: MyAgent[] | null | undefined
   trust?: MyAgents["trust"]
+  at?: number
 }
 
 export function useMyAgents(api: ConsoleApi, on: boolean): Mine {
@@ -18,8 +21,8 @@ export function useMyAgents(api: ConsoleApi, on: boolean): Mine {
     if (!on) return
     const read = (): void => {
       api.myAgents().then((got) => setMine(got === null ? { agents: null } : {
-        agents: got.agents, ...(got.trust ? { trust: got.trust } : {}),
-      })).catch(() => {})
+        agents: got.agents, ...(got.trust ? { trust: got.trust } : {}), at: Date.now(),
+      })).catch(() => {}) // the last answer stands, its window counted down from `at`
     }
     read()
     const timer = setInterval(read, 30_000)
@@ -38,11 +41,14 @@ export function agentIn(mine: Mine, home: string): boolean | undefined {
 /** Whether the home's settings that need the trust right may be saved now (#1812): false where no agent
  * of hers runs there, or the session's credential may not write the home yet; true where it may, and
  * where the login's ten-minute window is over — the login pop-up fetches a fresh credential at the
- * click. Undefined where the page cannot know — the list not read, or a console server without the
- * trust state — then nothing is gated, as before 0.134.0. A gate only keeps a click from a publish the
- * credential could not make anyway. */
-export function maySave(mine: Mine, home: string): boolean | undefined {
+ * click. Undefined where the page cannot know — the list not read, a console server without the
+ * trust state, or an answer whose window ran out since it came (`at`: the reads may have failed since,
+ * and what it said of the credential is old) — then nothing is gated, as before 0.134.0. A gate only
+ * keeps a click from a publish the credential could not make anyway. */
+export function maySave(mine: Mine, home: string, now = Date.now()): boolean | undefined {
   if (mine.agents == null || mine.trust === undefined) return undefined
   if (agentIn(mine, home) !== true) return false
-  return mine.trust.left <= 0 || mine.trust.covered.includes(home)
+  if (mine.trust.left <= 0) return true
+  if (mine.trust.left - (now - (mine.at ?? now)) / 1000 <= 0) return undefined
+  return mine.trust.covered.includes(home)
 }
