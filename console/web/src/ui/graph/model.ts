@@ -406,7 +406,9 @@ const sameIds = (a: { id: string }[], b: { id: string }[]): boolean => {
  * data (a status recolors in place) at prev's positions, no layout. A node
  * or edge came or went: a new layout, in which the nodes that were there
  * keep where they stood, so only the new ones take dagre's place and nothing
- * jumps. */
+ * jumps. With frames on (#1623), before or now, a change of nodes, edges or
+ * of an agent's frame takes the new layout whole: the agents move together
+ * again. */
 export function reconcile(
   prev: Node[], prevEdges: Edge[], next: Node[], nextEdges: Edge[],
 ): { nodes: Node[]; edges: Edge[]; relayout: boolean } {
