@@ -18,10 +18,12 @@ from typing import Any
 
 import pytest
 
-from console_server import threads
+from console_server import auth, threads
 from console_server.homes import Answer
+from console_server.nats_read import PersonReader, View
 from test_everyone import HTTPS, homes_login, person_login, started
 from test_http import get
+from test_person import SETTINGS
 
 LOGIN = "u" + "a" * 55                    # a person login's form: u and 55 of base32
 READ = "0123456789abcdef"
@@ -349,6 +351,120 @@ async def test_two_reads_of_one_login_run_one_after_the_other() -> None:
     second = asyncio.create_task(reads.thread("t", "n1:dev:4", None))
     await asyncio.gather(first, second)
     assert order == ["ask", "read", "ask", "read"]
+
+
+async def test_a_second_read_waits_for_the_firsts_whole_read() -> None:
+    """The lock holds the ask and the read together, and this stub's read gives nothing
+    up until the test lets it: a second read that did not wait under the lock would ask
+    while the first still holds the login's one consumer (the mutation this order pins)."""
+    order: list[str] = []
+    gate = asyncio.Event()
+
+    class Holding(StubReader):
+        async def run_read(self, deliver: str, collect: Any, wait: float) -> None:
+            order.append("read")
+            await gate.wait()               # the read never ends until the test lets it
+
+    class Asked(AskDirectory):
+        async def post_read(self, access: str, body: dict[str, Any]) -> Answer:
+            order.append("ask")
+            return await super().post_read(access, body)
+
+    reader = Holding()
+    directory = Asked([Answer(200, read_answer()), Answer(200, read_answer())])
+    reads = the_reads(reader, directory)
+    first = asyncio.create_task(reads.thread("t", "n1:dev:3", None))
+    for _ in range(200):
+        if order == ["ask", "read"]:
+            break
+        await asyncio.sleep(0.005)
+    assert order == ["ask", "read"]
+    second = asyncio.create_task(reads.thread("t", "n1:dev:4", None))
+    for _ in range(20):
+        assert len(order) == 2, "the second read asked while the first still held the login"
+        await asyncio.sleep(0.005)
+    gate.set()
+    await asyncio.gather(first, second)
+    assert order == ["ask", "read", "ask", "read"]
+
+
+async def test_a_reads_subscription_leaves_with_the_read() -> None:
+    """The read's subscription on the login's deliver subject leaves when the read ends,
+    whatever end it came to: without the unsubscribe the connection would go on taking
+    a later read's deliveries (the mutation the gone list pins)."""
+    gone: list[str] = []
+
+    class Sub:
+        def __init__(self, subject: str) -> None:
+            self.subject = subject
+
+        async def unsubscribe(self) -> None:
+            gone.append(self.subject)
+
+    class Line:
+        is_closed = False
+
+        async def subscribe(self, subject: str, cb: Any = None) -> Sub:
+            return Sub(subject)
+
+        async def flush(self, timeout: float = 0) -> None:
+            pass
+
+    r = PersonReader(SETTINGS, auth.Tokens("a", "r"), lambda _r: None, View("presence"),
+                     until=time.time() + 3600, on_end=lambda: None)
+    deliver = f"deliver.person.{r.login}.thread.{READ}"
+    r._nc = Line()
+    collect = threads.ThreadCollect("bus", "dev", 3, True)
+    await r.run_read(deliver, collect, 0.01)
+    assert gone == [deliver]
+
+
+async def test_two_chat_link_requests_each_get_their_own_answer() -> None:
+    """Two chat link requests of one login run at once, and each answer reaches its own
+    waiter by the request's id, whichever answer comes first — never the other's links
+    (the mutation the two answers' order pins)."""
+    published: list[tuple[str, bytes, str]] = []
+    callbacks: dict[str, Any] = {}
+
+    class Line:
+        is_closed = False
+
+        async def subscribe(self, subject: str, cb: Any = None) -> None:
+            callbacks[subject] = cb
+
+        async def publish(self, subject: str, payload: bytes = b"", reply: str = "") -> None:
+            published.append((subject, payload, reply))
+
+        async def flush(self, timeout: float = 0) -> None:
+            pass
+
+    r = PersonReader(SETTINGS, auth.Tokens("a", "r"), lambda _r: None, View("presence"),
+                     until=time.time() + 3600, on_end=lambda: None)
+    r.anchor = "dion"
+    r._nc = Line()
+    await r._subscribe(r._nc)
+    answer_of = callbacks[r.deliver_req]
+    first = asyncio.create_task(r.chat_links(["n1:dev:3"]))
+    second = asyncio.create_task(r.chat_links(["n1:dev:5"]))
+    for _ in range(200):
+        if len(published) == 2:
+            break
+        await asyncio.sleep(0.005)
+    assert len(published) == 2
+    answers: dict[str, tuple[str, str]] = {}
+    for _subject, payload, reply in published:
+        doc = json.loads(payload)
+        answers[doc["request"]] = (reply, doc["payload"]["ids"][0])
+    assert len(answers) == 2                    # two requests, two ids of their own
+    for rid in reversed(list(answers)):         # the later request's answer comes first
+        reply, post_id = answers[rid]
+        body = json.dumps({"v": 1, "request": rid, "kind": "chatlinks", "part": 1,
+                           "last": True, "result": {"v": 1, "links": [
+                               {"id": post_id, "link": f"https://chat.example/team/{post_id}"}]}}).encode()
+        await answer_of(SimpleNamespace(subject=reply, data=body))
+    links = await asyncio.gather(first, second)
+    assert links == [{"n1:dev:3": "https://chat.example/team/n1:dev:3"},
+                     {"n1:dev:5": "https://chat.example/team/n1:dev:5"}]
 
 
 async def test_the_ask_ids_re_read_what_a_read_left_missing() -> None:
