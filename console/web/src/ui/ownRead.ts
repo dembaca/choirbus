@@ -20,8 +20,8 @@ import { loadKey, nowSec } from "./TrustParts"
 /** The homes whose newest record is by a key the person removed since, each with its number: nothing holds there. */
 export type LostHomes = ReadonlyMap<string, number>
 
-/** What was read of the two whole settings. The follows are only kept; `lost`: of the follows and the patterns. */
-export interface OwnRead { approvals: Side; requests: Side; lost?: { follow: LostHomes; pattern: LostHomes } }
+/** What was read of the two whole settings. The follows are only kept; `lost`: of the follows, the patterns and the mandates. */
+export interface OwnRead { approvals: Side; requests: Side; lost?: Record<HomeKind, LostHomes> }
 export const ALL_READING: OwnRead = { approvals: READING, requests: READING }
 export const ALL_UNREAD: OwnRead = { approvals: UNREAD, requests: UNREAD }
 
@@ -64,8 +64,8 @@ export type WholeKind = "chat-approvals" | "foreign-requests"
 export const endedByRemoval = (own: OwnSettings, kind: WholeKind | HomeKind): (Numbered & { home: string })[] => own.refused.flatMap(({ at, home, iat, gone, kind: of }) =>
   of === kind && iat !== null && gone !== undefined && iat <= gone + NUMBER_AHEAD_SEC ? [{ at, home, iat }] : [])
 
-/** The homes where such a record of a follow or a pattern sets every older one aside. */
-const lostHomes = (own: OwnSettings, kind: "follow" | "pattern"): LostHomes => {
+/** The homes where such a record of a follow, a pattern or a mandate sets every older one aside. */
+const lostHomes = (own: OwnSettings, kind: HomeKind): LostHomes => {
   const gone = endedByRemoval(own, kind)
   return new Map([...own[kind]].flatMap(([home, found]) =>
     found.state === "doubt" && highest(gone.filter((g) => g.home === home)) >= found.iat ? [[home, found.iat] as const] : []))
@@ -187,7 +187,7 @@ async function judged(anchor: string, got: TrustOwn, keys: KeysView, copies: Cop
     approvals: { ...approvals, ended: highest(gone.approvals), ...refusedOf(own, "chat-approvals", own.approvals) },
     requests: { ...requests, ended: highest(gone.requests), ...refusedOf(own, "foreign-requests", own.requests),
       nobody: records.some((r) => requestsAt(own, r.home)[0] === "nobody") },
-    lost: { follow: lostHomes(own, "follow"), pattern: lostHomes(own, "pattern") },
+    lost: { follow: lostHomes(own, "follow"), pattern: lostHomes(own, "pattern"), mandate: lostHomes(own, "mandate") },
   }
 }
 

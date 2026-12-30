@@ -10,7 +10,7 @@ import { mockOwn } from "../api/mockOwn"
 import { httpApi } from "../api/http"
 import type { Ask, ConsoleApi, ForeignInfo, HomesAnswer, KeysView, MyAgent, Operator, TrustOwn, TrustRetry } from "../api/types"
 import { loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
-import { chatApprovalsEnvelope, followEnvelope, patternEnvelope, foreignRequestsEnvelope } from "../trust/build"
+import { chatApprovalsEnvelope, followEnvelope, mandateEnvelope, patternEnvelope, foreignRequestsEnvelope } from "../trust/build"
 import { loadFollows, saveFollow } from "../trust/followStore"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import * as own from "../trust/ownSettings"
@@ -938,6 +938,16 @@ describe("RT-6.52 step 1f what was known stays known", () => {
     expect([[...lost?.follow ?? []], [...lost?.pattern ?? []]]).toEqual([[["recipes", NOW - 9]], [["garden", NOW - 8]]])
     answer = came(["recipes", gone], ["recipes", await follow(NOW - 5, keys.keys[0].credential_id)])
     expect((await readOwn(api, "ann")).lost?.follow.size).toBe(0)
+  })
+
+  it("a mandate by a removed key is reported with its home, until a newer one counts (#1768, #1383)", async () => {
+    const mandate = (iat: number, signerKey = cred) => mandateEnvelope({ ...by(iat), signerKey, home: "garden", coordinator: "web", note: "", until: NOW + DAY })
+    const gone = await mandate(NOW - 9)
+    await older()
+    answer = came(["garden", gone])
+    expect([...(await readOwn(api, "ann")).lost?.mandate ?? []]).toEqual([["garden", NOW - 9]])
+    answer = came(["garden", gone], ["garden", await mandate(NOW - 5, keys.keys[0].credential_id)])
+    expect((await readOwn(api, "ann")).lost?.mandate.size).toBe(0)
   })
 
   it("in a browser without the copy the newer record by a removed key says so", async () => {
