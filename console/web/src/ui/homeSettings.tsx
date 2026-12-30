@@ -1,8 +1,9 @@
-import { useState } from "react"
-import type { ConsoleApi, HomesAnswer, MyAgent, Operator } from "../api/types"
+import { useEffect, useState } from "react"
+import type { ConsoleApi, HomesAnswer, KeysView, MyAgent, Operator } from "../api/types"
 import { ApprovalsCell, ApprovalsSelect, memberApprovals, SignPair, type Pair } from "./ApprovalsHome"
 import { ForeignCell, ForeignSelect, quietGesture } from "./ForeignRequests"
 import { publicHome } from "./foreignState"
+import { useOwnRead } from "./ownRead"
 import { useFollows } from "./TrustFollow"
 import { loadKey, NoteLine } from "./TrustParts"
 import { useApprovals, type Note } from "./useApprovals"
@@ -50,17 +51,26 @@ function usePair(settings: SettingsSigning, notes: readonly (Note | null)[], ope
   }
 }
 
+/** The key list as one word: a key added or removed judges the records read back anew. */
+const keysWord = (view: KeysView | null): string =>
+  view === null ? "" : [...view.keys.map((k) => k.credential_id), "-", ...view.removed.map((k) => k.credential_id)].join(" ")
+
 /** The two signed settings of the Manage page, signed approvals and foreign requests, what a home's row and
  * "Edit" show of them, and the signing of what went out without a signature (RT-6.64). `open`: the own home that is
  * open; `isPublic`: of an own home. One "Sign" and "Discard" per home, below its settings, for every change picked
  * there (#1594). */
 export function useHomeSettings({ api, me, data, mine, open, onMe }: In) {
-  const approvals = useApprovals({ api, me, data, mine, onMe })
-  const foreign = useForeign({ api, me, data, mine, view: approvals.view, onView: approvals.setView, onMe })
   const anchor = me.anchor ?? ""
+  const [listed, setListed] = useState("")
+  const { read, ...own } = useOwnRead(api, anchor, listed)
+  const approvals = useApprovals({ api, me, data, mine, onMe, own: { ...own, side: read.approvals } })
+  const foreign = useForeign({ api, me, data, mine, view: approvals.view, onView: approvals.setView, onMe, own: { ...own, side: read.requests } })
+  const word = keysWord(approvals.view)
+  useEffect(() => { setListed(word) }, [word])
   const keys = keyState(approvals.view, loadKey(anchor)?.cred ?? null)
   const [follows] = useFollows(anchor)
-  const signAll = useSignAll({ api, me, data, view: approvals.view, keys, follows, foreign, onMe })
+  const reads = read.requests.state === "reading"
+  const signAll = useSignAll({ api, reads, me, data, view: approvals.view, keys, follows, foreign, onMe })
   const settings = useSettingsSigning(approvals, foreign, (wanted) => data !== null && quietGesture(foreign, wanted, data))
   const { pair, boxed, inRow, notesInRow } = usePair(settings, [approvals.note, foreign.note], open, approvals.editing)
 
@@ -84,7 +94,7 @@ export function useHomeSettings({ api, me, data, mine, open, onMe }: In) {
     approvals: { ...approvals, again: boxed(approvals.again) },
     foreign: { ...foreign, again: boxed(foreign.again) },
     settings: { ...settings, sign: boxed(settings.sign), renew: boxed(settings.renew) },
-    signAll, keys,
+    signAll, keys, reads,
     inRow, notesInRow, cells, selects, pair, memberParts,
   }
 }

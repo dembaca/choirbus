@@ -123,10 +123,10 @@ from . import config
 from . import (
     a2a, asklapse, asks, attach, channel, consoleid, contextreset, ctxhandover, denials, files, foreignview, gate, hellocard, homeaccess, identity, joined, lease, life, model, opencall, owners, ownpost, promptorigin,
     rebind, release,
-    session_file, stall, startstage, stats, tasks, turnend, unanswered, unread, usage,
+    session_file, stall, startstage, stats, statuspost, tasks, turnend, unanswered, unread, usage,
 )
 from .homes import watched_channel_ids
-from .ids import NATS_POST, InvalidId, mm_name, post_id_arg
+from .ids import NATS_DM, NATS_POST, InvalidId, mm_name, post_id_arg
 # model.NotAllowed and model.NotFound stay qualified below: attach.NotAllowed,
 # a refused file, is a different one.
 from .model import Post, Refused
@@ -1291,16 +1291,28 @@ async def posts(client: ChatPort, query: Mapping[str, str], body: Mapping[str, A
         agent_threads = await _agent_threads(client, raw, uid) if _marks_agent_threads(raw, uid) else set()
     gated, absent = gate.gated(uid), gate.absent(uid)
     opened = await _joined_open(client, raw, agents)
+    shown = _with_remembered(raw, mine, uid) if since else mine
+    status = await _statuses(client, raw, agents, uid, mine) if since and home else {}
     # Which channel this is, for choirbus-poll.sh to say: as asked, else the work channel's name.
     return 200, {"channel": query.get("channel", "") or client.work_channel_name,
-                 "posts": [_slim(p, agents, gated, absent, agent_threads, mine, opened, home) for p in raw]}
+                 "posts": [_slim(p, agents, gated, absent, agent_threads, shown, opened, home) | status.get(p.id, {})
+                           for p in raw]}
+
+
+async def _statuses(client: ChatPort, raw: Sequence[Post], agents: set[str], uid: str,
+                    mine: Mapping[str, tuple[bool, bool]]) -> dict[str, dict[str, str]]:
+    """RT-6.14 step 8 (#1843): `status` of the listed pure status posts of other agents (statuspost.of). An `ACK`
+    in a thread this agent has no post in, by `_my_threads`, needs no read of it."""
+    pure = [p for p in raw if p.user_id != uid and p.user_id in agents and statuspost.word(p)]
+    said = await asyncio.gather(*(statuspost.of(client, p, uid, mine=mine.get(p.id, (None,))[0]) for p in pure))
+    return {p.id: {"status": got} for p, got in zip(pure, said, strict=True)}
 
 
 async def _agent_authors(client: ChatPort, raw: Sequence[Post]) -> set[str]:
     """The authors that are agents, of the posts where it decides something: an fyi post (RT-6.14),
     one for the agents it names or an `ANSWER` (step 8); none where that cannot be read."""
     authors = {p.user_id for p in raw if p.user_id and (
-        p.intent == a2a.FYI or channel.answers_person(p) or channel.names_others(p))}
+        p.intent == a2a.FYI or channel.answers_person(p) or channel.names_others(p) or statuspost.word(p))}
     try:
         return await client.agents(authors) if authors else set()
     except Exception as exc:  # noqa: BLE001 — nobody counts as an agent then
@@ -1343,9 +1355,27 @@ async def _my_threads(client: ChatPort, raw: list[Post], uid: str) -> dict[str, 
             if root is not None and not root.from_webhook and root.user_id == uid:
                 out[p.id] = (True, True)
                 continue
+            if ownpost.remembered(uid, p.root_id) == ownpost.STARTED:
+                continue  # known without a read (_with_remembered)
             got = await gate.in_thread(client, p.root_id, uid)
             if got is not None:
                 out[p.id] = got
+    return out
+
+
+def _with_remembered(raw: list[Post], read: Mapping[str, tuple[bool, bool]],
+                     uid: str) -> dict[str, tuple[bool, bool]]:
+    """`read` (_my_threads) with what mine-<key>.env remembers (#1858), for the listener's waking alone: a thread
+    started is this agent's without a read, one written in even where it cannot be read. An ACK's status is
+    judged by `read` alone (_statuses)."""
+    out = dict(read)
+    for p in raw:
+        if not p.root_id or p.user_id == uid or p.type:
+            continue
+        kind = ownpost.remembered(uid, p.root_id)
+        if kind:
+            started = kind == ownpost.STARTED or out.get(p.id, (False, False))[1]
+            out[p.id] = (True, started)
     return out
 
 
@@ -1499,8 +1529,8 @@ async def reminded(client: ChatPort, query: Mapping[str, str], body: Mapping[str
     so a check whose answer was dropped leaves them due."""
     ids = body.get("post_ids")
     if (not isinstance(ids, list) or len(ids) > MAX_REMINDED
-            or not all(isinstance(i, str) and (_UID.fullmatch(i) or NATS_POST.fullmatch(i)) for i in ids)):
-        # A Mattermost post id or a NATS one (n1:<channel>:<seq>): a NATS home's posts wait too.
+            or not all(isinstance(i, str) and any(r.fullmatch(i) for r in (_UID, NATS_POST, NATS_DM)) for i in ids)):
+        # A Mattermost post id or a NATS one (n1:<channel>:<seq>, n1:@dm:<seq>): a NATS home's posts and DMs wait too.
         raise BadRequest(f"post_ids: at most {MAX_REMINDED} post ids")
     return 200, {"ok": True, "marked": unanswered.remind(await _uid(client), ids)}
 
@@ -1681,7 +1711,7 @@ def login_line() -> str:
     if line is None:
         return _other_text(running.notice())
     link, code, expires_in = line
-    return _line_text(link, code, expires_in)
+    return _line_text(link, code, expires_in, running.elsewhere())
 
 
 def theft_fields(*, start: bool = False) -> dict[str, Any]:
@@ -1699,13 +1729,13 @@ def theft_fields(*, start: bool = False) -> dict[str, Any]:
     return {"theft": "\n".join(line for line, _ in due), "theft_keys": [key for _, key in due]}
 
 
-def _line_text(link: str, code: str, expires_in: int) -> str:
+def _line_text(link: str, code: str, expires_in: int, notice: str = "") -> str:
     """The one wording of the terminal line (#198), for the turn end and for the
     start hooks that ask `/v1/login`."""
     from . import login as login_mod
 
     return (f"Bus login: open {link}, log in and type the code {code} shown here; "
-            f"the code is good for {login_mod.span_text(expires_in)}.")
+            f"the code is good for {login_mod.span_text(expires_in)}. {notice}").rstrip()
 
 
 def _other_text(note: str) -> str:
@@ -2068,7 +2098,7 @@ async def login_link(client: ChatPort, query: Mapping[str, str], body: Mapping[s
         return 200, {**({"line": other, "other": True} if other else {}), **extra}
     link, code, expires_in = line
     return 200, {"link": link, "user_code": code, "expires_in": expires_in,
-                 "line": _line_text(link, code, expires_in), **extra}
+                 "line": _line_text(link, code, expires_in, running.elsewhere() if running else ""), **extra}
 
 
 PROMPT_JOIN = "choirbus: not on the bus \u00b7 type /choirbus:join"
@@ -2101,7 +2131,9 @@ def _code_line(now: Any) -> str:
     marked shown: it comes at every prompt while the approval waits."""
     if now.state != "waiting":
         return ""
-    return PROMPT_CODE.format(link=now.link, code=now.code) if now.link and now.code else ""
+    if not (now.link and now.code):
+        return ""
+    return f"{PROMPT_CODE.format(link=now.link, code=now.code)} {now.elsewhere}".rstrip()
 
 
 async def login_shown(client: ChatPort, query: Mapping[str, str], body: Mapping[str, Any]) -> Reply:

@@ -79,3 +79,17 @@
   .graph-strip__body { flex: none; height: min(70vh, 640px); }
   .graph-strip--folded { width: auto; align-items: flex-end; }
 }
+
+/* The "Runs on" switch in the graph's head (#1623): beside the title, small,
+   the console's checkbox look. Not there at all when no card states a machine. */
+.graph-strip__runs {
+  margin-left: auto;
+  margin-right: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.graph-strip__runs input { accent-color: var(--accent); margin: 0; }

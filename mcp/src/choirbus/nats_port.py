@@ -5196,18 +5196,20 @@ class NatsPort:
         old = (self._history_now_ms() - post.create_at) / 1000 > comeback.MAX_AGE_SEC
         return comeback.DROP if old else comeback.Verdict(True, comeback.UNJUDGED)
 
-    def told(self, post: Post) -> None:
+    def told(self, post: Post, *, ahead: bool = False) -> None:
         """A person's post was handed over to the agent: named in the marks file, so the next process hands it
-        over by neither path again (`backlog.Backlog.told`, RT-6.65 step 8)."""
-        if not post.id or not is_person(post.user_id):
+        over by neither path again (`backlog.Backlog.told`, RT-6.65 step 8). An agent's only where it went
+        `ahead` of an older one that waits, which keeps the read mark before both (RT-6.2 step 1)."""
+        person = is_person(post.user_id)
+        if not post.id or not (ahead or person):
             return
         self._replies_out.pop(post.id, None)
         b = self._backlog()
         if b is not None:
-            b.told(post.id)
+            b.told(post.id, ahead=not person)
 
-    def told_ids(self) -> frozenset[str] | None:
-        """The people's posts an earlier process of this session handed over (`backlog.Marks.told`); None while
+    def told_ids(self) -> dict[str, int] | None:
+        """The posts an earlier process of this session handed over (`told`, `backlog.Marks.told`); None while
         the bus has no backlog yet (not started): asked again."""
         b = self._backlog()
         return b.told_ids() if b is not None else None

@@ -38,7 +38,7 @@ from . import (
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, questions, remnants,
     opencall, owners, ownpost, pattern, permission, persondm, postcount, promptrelay, rebind,
-    identity, joined, login_notice, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, takenback, tasks, threadread, trust,
+    identity, joined, login_notice, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, statuspost, takenback, tasks, threadread, trust,
     unanswered, unread, usage, waiver, workspace_project,
     natsfiles,
     refusals,
@@ -681,7 +681,7 @@ def _instructions() -> str:
         "threads, the lobby (CB_AGENT_LOBBY, not your home) also by @channel or to all "
         "(RT-6.22). Announce yourself with announce(). "
         "Answer a bus post in its thread, never only in your terminal (RT-6.2); "
-        "once your result is on the bus, close in the terminal with one sentence: what you posted where. "
+        "once your result is on the bus, end in the terminal with one sentence: what you posted where. "
         "Files: get_file (RT-6.23); to send one, attach (text or path) or "
         "bus_info.cli/choirbus-post.sh --file (RT-6.33). "
         "Events marked from_trusted_human (server-verified) may approve a specific "
@@ -712,12 +712,12 @@ def _instructions() -> str:
            "Check wait_for_events(timeout_sec=1) at the start of each turn and before each "
            "new activity: without turn hooks (Cursor, OpenCode without its bus plugin) nothing else delivers "
            "messages to you. ")
-        + "Pass a bus word as kind (ACK, RESULT, DONE… are fyi: they wake only whom "
+        + "Pass a bus word as kind (ACK wakes nobody; RESULT, DONE… only whom "
         "you name and the thread's starter; other posts naming agents wake only "
         "them, BLOCKED/NO/CANCEL the starter too); to=\"all\" wakes every agent, "
         "@channel/@here/@all are written plain. "
         "Need something from a human? ask_human — the only place to @-mention "
-        "one; the agent that carries out an action asks for it, the others link "
+        "one; the agent that does an action asks for it, the others link "
         "its ask, even when you also asked in your terminal or UI: your human may "
         "not watch it, the bus shows them what waits (RT-6.11). A line that waits on "
         "a human without an ask (never a BLOCKED) reaches nobody; a new decision after "
@@ -1106,7 +1106,7 @@ async def _wake_items(events: list[Any]) -> list[_PushItem]:
                           **({"foreign": True} if cls == gate.FOREIGN else {}),  # RT-6.6 step 15: the wake budget
                           "post": _looked_at(e.post)})
         item.event = e
-        item[channel.CHANNEL_ID] = e.post.channel_id
+        item[channel.CHANNEL_ID], item[statuspost.MARK] = e.post.channel_id, e.status
         items.append(item)
     return items
 
@@ -1132,11 +1132,12 @@ async def _judged(items: list[_PushItem]) -> tuple[list[str], list[dict[str, Any
         for item in items:
             if channel.skipped(item):
                 continue
-            if await _push_addressed(item, look=True):
+            why = await _push_reason(item, look=True)
+            if channel.at_once(why):
                 now.append(item["kind"])
             elif not (item.get("guest") or item.get("lobby")):  # RT-6.22: no digest
                 later.append({"create_at": item.event.post.create_at, "queued_at": item.event.queued_at,
-                              "fyi": item.get("intent") == a2a.FYI})
+                              "fyi": item.get("intent") == a2a.FYI, "bundled": why == channel.BUNDLE})
     return now, later
 
 
@@ -1708,6 +1709,7 @@ async def _close_inbox() -> None:
         log.info("leave: closing the inbox failed: %s", type(exc).__name__)
     finally:
         _inbox = None
+        _pusher.drop_bundle()  # not handed over yet: the inbox of the join reads it again
 
 
 # A join ended a leave and the agent was not told yet (RT-6.59 step 4). The prompt hook answers `/choirbus:join`
@@ -2076,7 +2078,7 @@ def login_info(reason: str = "", *, for_model: bool = False) -> dict[str, Any]:
         reason = _no_login_reason()
     out = login.describe(running.state() if running is not None else None, _cause_text, reason)
     if for_model and "code" in out and hostjoin.keeps_code_out(stats.client_name()):
-        for key in ("link", "code", "tell_human"):
+        for key in ("link", "code", "tell_human", "notice"):
             out.pop(key, None)
         out["shown"] = SHOWN_ELSEWHERE
     return out
@@ -2927,7 +2929,7 @@ async def _debug_items(events: list[Any], payload: list[dict[str, Any]]) -> None
         mine = await _in_my_thread(item, uid) if uid else None
         if channel.for_the_named(item, slim.root_of(item) in _my_roots):
             mine = False  # RT-6.14 step 8: its thread sleeps over it
-        return await debug.remember(client, item, e.post, state=state, uid=uid, mine=mine,
+        return await debug.remember(client, {**item, statuspost.MARK: e.status}, e.post, state=state, uid=uid, mine=mine,
                                     crown=crown, props_in=props_view(e.post.props),
                                     agent_thread=crown and await _agent_thread(item, uid))
 
@@ -4914,7 +4916,8 @@ async def wait_for_events(
     if lease.has_left():  # RT-6.59 step 2: the answer of a stopped bus, also while it still stops: a read on it
         raise identity.NoName("no NATS name yet")  # would last its whole timeout and hold the pusher back
     inbox = _get_inbox()
-    _tool_idle.clear()  # the pusher steps aside while the agent waits itself
+    _tool_idle.clear()  # the pusher steps aside while the agent waits itself ...
+    _pusher.unbundle()  # ... and leaves it what waits for the 👑's bundle (RT-6.12 step 3)
     try:
         events = await inbox.claim(timeout_sec=timeout_sec, max_events=max_events)
     finally:
@@ -5331,16 +5334,25 @@ async def _note_delivered(events: list[Any], items: list[dict[str, Any]]) -> Non
     not gated, a trusted human's yes/no on its open ask, a human's plain post that
     wakes it (holding the crown, or as the first agent of its author's circle, RT-6.53
     step 6) — so its last IDLE no longer covers the bus and the next
-    turn end asks for a sign-off. A stall event, digest or fyi post does not."""
+    turn end asks for a sign-off. A stall event, a digest or an agent's pure status post
+    (statuspost.py), also one that names this agent, does not."""
     if not events:
         return
     uid = await _my_id(_get_client())
     if not uid:
         return
-    if any((e.kind in ("mention", "dm") and not e.gated) or _on_my_ask(e, i)
-           or (_human_task(e, i) and lease.plain_wake(uid, e.post.user_id, e.post))  # #618: the awaited taker too
-           for e, i in zip(events, items, strict=False)):
-        ownpost.delivered(uid)
+    if news := sum(_news(e, i, uid) for e, i in zip(events, items, strict=False)):
+        ownpost.delivered(uid, news)
+
+
+def _news(e: Any, item: dict[str, Any], uid: str) -> bool:
+    """_note_delivered for one event."""
+    if e.kind in ("mention", "dm") and not e.gated:
+        return getattr(e, "status", "") in ("", statuspost.TAKES)
+    if _on_my_ask(e, item):
+        return True
+    # #618: the awaited taker too
+    return bool(_human_task(e, item) and lease.plain_wake(uid, e.post.user_id, e.post))
 
 
 def _agent_marks(cls: str, post: Any, named: bool | None = None) -> dict[str, Any]:
@@ -5840,6 +5852,7 @@ _tool_idle.set()
 _pusher = channel.Pusher(digest_sec=channel.digest_sec())
 # RT-6.12 step 7: with a confirmed channel a take-up delivers what was pushed.
 receipt.pushes = _pusher.confirmed.is_set
+receipt.bundled = lambda pid: any((h.get("post") or {}).get("id") == pid for h in _pusher.unhandled())
 # Threads this bot posted in: a reply there is for it (RT-6.2, as the listener).
 _my_threads: set[str] = set()
 # Of those, the ones it started: even an fyi reply there is for it (RT-6.14).
@@ -5921,6 +5934,7 @@ def _mine_in(posts: Sequence[Post], root: str, uid: str) -> bool | None:
             unsure = True
         elif got.user_id == uid and not a2a.of_watch(p):  # the watch's posts make no thread its own (RT-6.62)
             _my_threads.add(root)
+            ownpost.keep_thread(uid, root, p.id == root)  # RT-6.2 step 4: kept over a restart (#1858)
             if p.id == root:
                 _my_roots.add(root)
     if root not in _my_threads and any(p.user_id == uid and not a2a.of_watch(p) for p in _held_in(client, root)):
@@ -5938,6 +5952,24 @@ def _held_in(client: Any, root: str) -> Sequence[Post]:
         return list(held(root)) if callable(held) else ()
     except Exception:  # noqa: BLE001 — not known: none
         return ()
+
+
+async def _thread_to_wake(item: dict[str, Any], uid: str, root: str) -> tuple[bool | None, bool]:
+    """(in_my_thread, my_root) to judge a wake by (#1858): what mine-<key>.env remembers (ownpost.remembered),
+    else or with it what _in_my_thread says. Only for waking: what is let through asks the thread itself. A thread
+    remembered as started is this agent's and is not read; one only written in leaves an unread thread in doubt,
+    since the agent may have started it and a BLOCKED, NO or CANCEL post there would be lost."""
+    kind = ownpost.remembered(uid, root)
+    if kind == ownpost.STARTED:
+        return True, True
+    mine = await _in_my_thread(item, uid)
+    return (True if kind and mine is False else mine), root in _my_roots
+
+
+def _mine_in_doubt(uid: str, root: str) -> bool:
+    """Whether a thread that could not be read is this agent's all the same: it is remembered to have written
+    there, or has its own ask open there (RT-6.62 step 7)."""
+    return bool(root) and bool(ownpost.remembered(uid, root) or asks.is_open(uid, root))
 
 
 def _by_trusted(item: dict[str, Any]) -> bool:
@@ -5989,40 +6021,80 @@ async def _view_before_judging(events: list[Any]) -> None:
 
 
 async def _push_addressed(item: dict[str, Any], *, unsure: bool = True, look: bool = False) -> bool:
-    """Whether the pusher wakes the agent with item now (RT-6.12 step 3), _push_reason."""
-    return bool(await _push_reason(item, unsure=unsure, look=look))
+    """Whether the pusher wakes the agent with item now (RT-6.12 step 3), _push_reason; one that waits
+    for the bundle is marked so for the pusher."""
+    why = await _push_reason(item, unsure=unsure, look=look)
+    if why == channel.BUNDLE:
+        item[channel.BUNDLED] = True
+    elif getattr(getattr(item, "event", None), "ack_open", False):
+        item[channel.CHECKING] = True  # not handed over before _ack_settled
+    return channel.at_once(why)
+
+
+def _settle_ack(item: dict[str, Any]) -> None:
+    """RT-6.14 step 8: whether an `ACK` answers the own HANDOVER is read from its thread beside the pusher and
+    /v1/wake, so no other post waits for it. Until then the `ACK` wakes nobody and is not handed over."""
+    event: Any = getattr(item, "event", None)
+    if getattr(event, "ack_open", False):
+        if not event.ack_asked:
+            event.ack_asked = True
+            _in_background(_ack_settled(event))
+    elif getattr(event, "status", ""):
+        item[statuspost.MARK] = event.status  # what the read said since the item was made
+
+
+async def _ack_settled(event: Any) -> None:
+    """The thread of an `ACK` read (statuspost.of): where it answers the own HANDOVER, it wakes after all, the held
+    item by a push, a waiting /v1/wake by its next look; else it stays for the digest. An item that went back into
+    the inbox meanwhile (Pusher.unbundle) is judged there by what the event says now."""
+    client, uid = _get_client(), ""
+    try:
+        uid = await _my_id(client)
+        event.status = await statuspost.of(client, event.post, uid, mine=event.post.root_id in _my_threads or None)
+    except Exception as exc:  # noqa: BLE001 — unsure: it wakes
+        log.info("the ACK %s not judged by its thread: %s", event.post.id, type(exc).__name__)
+        event.status = statuspost.TAKES
+    event.ack_open, wakes = False, event.status == statuspost.TAKES
+    if wakes:
+        hookapi.ring()
+    for item in _pusher.unhandled():
+        if getattr(item, "event", None) is event:
+            await _pusher.settle(item, wakes=wakes)
+    if wakes and uid and event.channel_type:  # live: only then a receipt is owed
+        await receipt.arrived(client, event.post, uid, False, status=event.status)
 
 
 async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool = False) -> str:
     """Why the pusher wakes the agent with item now (channel.wake_reason), "" where it does not.
-    unsure: the answer where the bot or the thread cannot be read; the
-    re-check of held posts (`_crown_returned`) keeps them held then. look: asked for
+    unsure: the answer where the bot or the thread cannot be read (for the thread:
+    _wakes_in_doubt); the re-check of held posts (`_crown_returned`) keeps them held then. look: asked for
     /v1/wake, which hands nothing over (joined.mark)."""
     in_doubt = channel.ADDRESSED if unsure else ""
-    if item.get("gated"):
-        return ""  # data for the digest (RT-6.16)
+    _settle_ack(item)
+    if (got := channel.without_thread(item)) is not None:
+        return got
     try:
         uid = await lease._user_id(_get_client())
     except Exception:  # noqa: BLE001 — unsure: wake rather than hold
         return in_doubt
-    root = slim.root_of(item)
-    event = getattr(item, "event", None)
+    root, event = slim.root_of(item), getattr(item, "event", None)
     await _view_before_judging([] if event is None or look else [event])  # /v1/wake does not wait (#1577)
     # #618: the awaited taker too, for the window without a 👑; RT-6.53 step 6: a person's plain
     # post wakes the first agent of its author's circle, the holder only where none comes first.
     wake = await _open_wake(event, _plain_wake(uid, event.post if event is not None else None))
     if _new_agent_wakes(item, event, wake, uid, look):
         return channel.ADDRESSED  # RT-6.6 step 15: a new agent without a task wakes the holder; marked before any early return
-    mine = await _in_my_thread(item, uid)
+    mine, my_root = await _thread_to_wake(item, uid, root)
     if mine is None:
-        if unsure and not _open_followed(event):
+        if unsure and _wakes_in_doubt(item, event):
             return in_doubt
-        mine = bool(root) and asks.is_open(uid, root)  # RT-6.62 step 7: the thread of its own open ask stays its own
+        mine = _mine_in_doubt(uid, root)
     crown = bool(wake)
     why = channel.wake_reason(_as_judged(item, wake), coordinator=crown, in_my_thread=mine,
-                              my_root=bool(root) and root in _my_roots,
+                              my_root=my_root,
                               routes=await lease.routes(_get_client()) if crown else None,
-                              agent_thread=crown and await _agent_thread(item, uid, wake))
+                              agent_thread=crown and await _agent_thread(item, uid, wake),
+                              holder=lease.wakes_as_crown(uid))
     _mark_crown(item, why, wake)
     _hand_over_open(why, wake, event, look)
     return why
@@ -6039,6 +6111,12 @@ def _open_followed(event: Any) -> bool:
     """RT-6.62 step 7: while `ad-hoc` counts, a post followed as an open call is the open call's to wake: a thread
     that cannot be read is no agent's own then, or every agent would wake for it."""
     return event is not None and opencall.followed(event.post.id) and lease._no_crown_now()
+
+
+def _wakes_in_doubt(item: Mapping[str, Any], event: Any) -> bool:
+    """Whether a post whose thread cannot be read wakes for that doubt: not an open call (_open_followed), nor one
+    that waits for the digest anyway (channel.quiet_in_doubt, #1858)."""
+    return not (_open_followed(event) or (slim.root_of(item) and channel.quiet_in_doubt(item)))
 
 
 def _as_judged(item: dict[str, Any], wake: str) -> Mapping[str, Any]:
@@ -6152,13 +6230,13 @@ async def _crown_events(events: list[Any], items: list[dict[str, Any]]) -> None:
 async def _mark_returned(e: Any, item: dict[str, Any], uid: str, wake: str, routes: Any) -> None:
     """_crown_events for one post that would wake as the crown or for a circle; no mark where its
     thread is unsure, or an agent has dealt with it (#1614: the listener's sessions read here)."""
-    mine = await _in_my_thread(item, uid)
+    root = slim.root_of(item)
+    mine, my_root = await _thread_to_wake(item, uid, root)
     if mine is None:
         return
-    root = slim.root_of(item)
     _mark_crown(item, channel.wake_reason(
         _as_judged({**item, channel.CHANNEL_ID: e.post.channel_id}, wake), coordinator=True, in_my_thread=mine,
-        my_root=bool(root) and root in _my_roots, routes=routes,
+        my_root=my_root, routes=routes,
         agent_thread=await _agent_thread(item, uid, wake)), wake)
     if _woken_plain(item) and (await _worked_on(item) or not await _still_open(e, wake)):
         _mark_crown(item, "")
@@ -6189,7 +6267,7 @@ async def _wakes_unworked(item: dict[str, Any]) -> bool:
     dealt with it (hookapi.worked_on, #1614)."""
     why = await _push_reason(item, unsure=False)
     if why != channel.CROWN or not await _worked_on(item):
-        return bool(why)
+        return channel.at_once(why)
     _mark_crown(item, "")
     return False
 
@@ -6292,20 +6370,28 @@ async def _push_wait(timeout: float) -> list[dict[str, Any]]:
         item.event, item.batch = e, batch
         # For the digest's "+N more" line (RT-6.12 step 3); never pushed.
         item[channel.CHANNEL_ID], item[channel.CREATE_AT] = e.post.channel_id, e.post.create_at
+        item[statuspost.MARK], item[channel.QUEUED_AT] = e.status, e.queued_at
         batch.items.append(item)
     return list(batch.items)
 
 
-async def _push_delivered(item: dict[str, Any]) -> None:
-    """The pusher dealt with an item (pushed, held for the digest, dropped): it
-    counts as delivered now (RT-6.12 step 3, RT-6.2 step 2): handed over to the
-    read watermark first, then the bookkeeping, which never ends the pusher's
-    run: typing (once per batch, for its first mention or DM, else RT-6.5), the
-    sign-off, a pushed post that waits for an answer (RT-6.2 step 2), the stats."""
-    if not isinstance(item, _PushItem):
+async def _push_delivered(*dealt: dict[str, Any]) -> None:
+    """The pusher dealt with an item (pushed, held for the digest, dropped), or with those of a bundle
+    it sent: they count as delivered now (RT-6.12 step 3, RT-6.2 step 2): handed over to the
+    read watermark first, all in one step, then the bookkeeping of each (_push_noted)."""
+    items = [i for i in dealt if isinstance(i, _PushItem)]
+    if not items:
         return
     inbox = _get_inbox()
-    await inbox.ack([item.event], typing=False)
+    await inbox.ack([i.event for i in items], typing=False)
+    for item in items:
+        await _push_noted(inbox, item)
+
+
+async def _push_noted(inbox: WebSocketInbox, item: _PushItem) -> None:
+    """The bookkeeping of a delivered item, which never ends the pusher's
+    run: typing (once per batch, for its first mention or DM, else RT-6.5), the
+    sign-off, a pushed post that waits for an answer (RT-6.2 step 2), the stats."""
     try:
         debug.delivered_via(item.event.post.id, "held for the digest"  # RT-6.31
                             if any(h is item for h in _pusher.held) else "pushed")

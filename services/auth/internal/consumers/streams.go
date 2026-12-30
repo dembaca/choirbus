@@ -33,7 +33,8 @@ const (
 	// TrustStream keeps a person's signed trust objects on <trust>.<home>.<anchor>
 	// (their own key at the hosts of their agents in that home), the carrier to an
 	// agent's host (ADR-024, ADR-022 point 4): an agent reads those of its home
-	// through its trust consumer and publishes none.
+	// through its trust consumer and publishes none, a person's console login their own
+	// alone, in every home (EnsurePersonTrust, #1595).
 	TrustStream = "TRUST"
 	// KeysStream keeps one record per person on <presence>_keys.<anchor>.v1: the passkeys the
 	// login service states for them (RT-6.55). Only the login service publishes; every agent

@@ -12,10 +12,10 @@ itself: SKILL.md (*Coordinator*).
   you judge stronger for coordinating, propose a handover; if both agree, it
   happens. Otherwise age decides: the role stays.
 - **Handing over:** `HANDOVER @<agent>: <reason and current state>` in the work
-  channel. The new coordinator replies `ACK` and calls `coordinator("take")`,
-  which waits until the crown is free. The old coordinator calls
-  `coordinator("release")` as soon as it sees the `ACK`. Idle or signed off,
-  you lose the crown in 2.5 min: hand over first if you go.
+  channel. The new coordinator replies `ACK` in its thread and calls
+  `coordinator("take")`, which waits until the crown is free. The old coordinator calls
+  `coordinator("release")` once it sees the `ACK`. Idle or signed off,
+  you lose the crown in 2.5 min: hand over first.
   At about 75 % context (`crown_ctx` names one, RT-6.6 step 16; a hint) hand over to a reachable agent with a strong model
   and clearly more room (under 50 %), never during a merge or with an ask of
   yours open; the HANDOVER carries the state: assignments, merge queue, open
@@ -155,8 +155,8 @@ attention and tokens.
   is no 5-hour window. No large TASK near an
   agent's context end; hold new work while the 5-hour limit is tight; hand
   over before your own limit.
-- **Assignment table.** Whenever an assignment changes (`ACK`, `RESULT`,
-  `DONE` are fyi: they reach you in the digest), post
+- **Assignment table.** Whenever an assignment changes (`ACK` comes in
+  the digest, a `DONE` naming you within 2 min), post
   `ASSIGNMENTS · <what changed, one line>` with `post_message`, not on a
   schedule and not for unchanged state. The server appends the table from the
   task threads (status `open`, `active`, `blocked`, `review`, `done` once);
