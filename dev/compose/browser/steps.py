@@ -1,8 +1,12 @@
 """What a person does at the console in a real browser (#1810): sign in through Keycloak's form, hold a passkey,
-have a home. The stack's addresses, passwords and its own requests come from `smoke_common` and `approve`."""
+have a home, and find things on its pages. The stack's addresses, passwords and its own requests come from
+`smoke_common` and `approve`; the agents are in `agents.py`.
+
+Every selector of a console page stands here, by role and label: when a page changes, only this file does."""
 
 from __future__ import annotations
 
+import re
 import time
 import urllib.error
 from pathlib import Path
@@ -10,9 +14,9 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import approve
-from playwright.sync_api import Error, Page
+from playwright.sync_api import Error, Locator, Page
 from scrub import place, scrub
-from smoke_common import CONSOLE, ISSUER, console_browser, homes_act, homes_list
+from smoke_common import CONSOLE, ISSUER, _owned, console_browser, console_fetch, homes_act, homes_list
 
 SCREENSHOTS = Path(__file__).resolve().parent / "screenshots"
 KEYCLOAK_HOST = urlsplit(ISSUER).hostname
@@ -43,10 +47,24 @@ def wait_for_console(timeout: float = 120) -> None:
         time.sleep(2)
 
 
+SESSION_SEC = 300   # young enough to make and remove keys (10 minutes) and never renewed within a test
+_sessions: dict[str, tuple[float, Any]] = {}
+
+
+def person_session(user: str) -> Any:
+    """A console session of `user`'s own beside the browser's, for what a test prepares and clears away. Shared by
+    the tests: the login service holds eight logins of a person at once (`CB_AUTH_PERSON_MAX_LOGINS`)."""
+    made, session = _sessions.get(user, (0.0, None))
+    if session is None or time.monotonic() - made > SESSION_SEC:
+        session = console_browser(user)
+        _sessions[user] = (time.monotonic(), session)
+    return session
+
+
 def make_home(user: str, name: str, timeout: float = 60) -> str:
-    """A home of `user`'s own, by the request of the console's Manage page: only a person with a home has the
-    box "Your Passkeys" there. In a session of its own, not the browser's."""
-    session = console_browser(user)
+    """A home of `user`'s own with its Mattermost channel, by the request of the console's Manage page: only a
+    person with a home has the box "Your Passkeys" there. Not in the browser's session."""
+    session = person_session(user)
     end = time.monotonic() + timeout
     while (status := homes_list(session)[0]) != 200:
         if time.monotonic() > end:
@@ -56,7 +74,30 @@ def make_home(user: str, name: str, timeout: float = 60) -> str:
                                        "purpose": "browser test"})
     if status != 201:
         raise StepFailed(f"{user} could not make the home {name}: {status} {scrub(str(body)[:300])}")
+    while not (_owned(session, name).get("chat_ids") or {}).get("mattermost"):
+        if time.monotonic() > end:
+            raise StepFailed(f"the bridge made no Mattermost channel for {name} within {timeout:.0f} s")
+        time.sleep(1)
     return name
+
+
+def is_retired(user: str, home: str) -> bool:
+    """Whether the login service says that `user`'s home is retired."""
+    return bool(_owned(person_session(user), home).get("retired"))
+
+
+def drop_passkeys(user: str) -> None:
+    """Takes every passkey off `user`'s list, so that the next one is a first key again: a virtual authenticator
+    and its keys are gone with their page."""
+    session = person_session(user)
+    status, body = console_fetch(session, "GET", "/v1/keys")
+    if status != 200 or not isinstance(body, dict):
+        raise StepFailed(f"GET /v1/keys answers {user} with {status}")
+    for key in body.get("keys", []):
+        status, _body = console_fetch(session, "POST", "/v1/keys/act",
+                                      {"act": "remove", "credential_id": key["credential_id"]})
+        if status != 200:
+            raise StepFailed(f"a passkey of {user} was not removed: {status}")
 
 
 # --- the browser -----------------------------------------------------------------------
@@ -121,6 +162,130 @@ class Authenticator:
         """For whom it holds a passkey, one entry each. The answer has the private keys too: they stay here."""
         got: dict[str, Any] = self._cdp.send("WebAuthn.getCredentials", {"authenticatorId": self._id})
         return [str(c.get("rpId")) for c in got["credentials"]]
+
+    def signatures(self) -> int:
+        """How often its passkeys signed so far, by their own counters."""
+        got: dict[str, Any] = self._cdp.send("WebAuthn.getCredentials", {"authenticatorId": self._id})
+        return sum(int(c.get("signCount", 0)) for c in got["credentials"])
+
+
+# --- the pages, by role and label ---------------------------------------------------------
+
+VIEWS = {"agents": "Agents", "asks": "Asks", "progress": "Progress", "homes": "Manage", "stats": "Stats"}
+
+
+def show_view(page: Page, view: str) -> None:
+    """The view by its button in the top bar: the page is not loaded again."""
+    label = VIEWS[view]
+    page.get_by_role("navigation", name="Views").get_by_role("button", name=re.compile(rf"^{label}\b")).click()
+    view_heading(page, view).wait_for()
+
+
+def view_heading(page: Page, view: str) -> Locator:
+    return page.get_by_role("heading", name=VIEWS[view], exact=True, level=1)
+
+
+def add_passkey(page: Page, device: str) -> None:
+    """"Add passkey" in the box "Your Passkeys" of the Manage page, which must be open."""
+    keys = page.get_by_role("region", name="Your Passkeys", exact=True)
+    # the box waits for the person's anchor, which `/v1/me` may state only at its next read, 30 s later
+    keys.wait_for(timeout=90_000)
+    keys.get_by_role("button", name="Add passkey", exact=True).click()
+    keys.get_by_label("Device name").fill(device)
+    keys.get_by_role("button", name="Add passkey", exact=True).click()
+    try:
+        keys.get_by_role("button", name=f"Remove {device}", exact=True).wait_for()
+    except Error:
+        said = keys.get_by_role("status").all_inner_texts()
+        raise StepFailed(f"the passkey is not on the list; the page says {said}") from None
+
+
+def home_row(page: Page, home: str) -> Locator:
+    """The row of an own home on the Manage page; a retired one's is folded away, so not visible."""
+    return page.get_by_role("listitem", name=f"Home {home}", exact=True)
+
+
+def open_home(page: Page, home: str) -> Locator:
+    """The home's row with its forms open."""
+    row = home_row(page, home)
+    edit = row.get_by_role("button", name=f"Edit {home}", exact=True)
+    edit.wait_for()
+    if edit.get_attribute("aria-expanded") != "true":
+        edit.click()
+    coordinator_switch(page, home).wait_for()
+    return row
+
+
+def remove_home(page: Page, home: str) -> None:
+    """"Remove" on the home's row, and yes to the browser's own question (`window.confirm`), which Playwright
+    would answer with no."""
+    asked: list[str] = []
+
+    def yes(dialog: Any) -> None:
+        asked.append(dialog.type)
+        dialog.accept()
+
+    page.once("dialog", yes)
+    home_row(page, home).get_by_role("button", name=f"Remove {home}", exact=True).click()
+    home_row(page, home).wait_for(state="hidden")
+    if asked != ["confirm"]:
+        raise StepFailed(f"removing a home asked {asked}, not one question")
+
+
+def coordinator_switch(page: Page, home: str) -> Locator:
+    return page.get_by_role("group", name=f"Coordinator of {home}", exact=True)
+
+
+def coordinator_option(page: Page, home: str, coordinator: bool) -> Locator:
+    """One side of the switch; "Coordinator" has the crown's name before its own."""
+    name = re.compile(r"Coordinator$") if coordinator else re.compile(r"^No coordinator$")
+    return coordinator_switch(page, home).get_by_role("button", name=name)
+
+
+def save_with_passkey(page: Page, home: str) -> Locator:
+    return home_row(page, home).get_by_role("button", name="Save with passkey", exact=True)
+
+
+def ask_item(page: Page, need: str) -> Locator:
+    """An ask on the Asks page, by the question it asks."""
+    return page.get_by_role("region", name="Asks", exact=True).get_by_role("listitem").filter(has_text=need)
+
+
+def unfold_ask(page: Page, need: str, timeout: float = 45_000) -> Locator:
+    """The ask with its answer box open. The page reads the asks when a card changes, else every 30 s."""
+    item = ask_item(page, need)
+    item.wait_for(timeout=timeout)
+    row = item.get_by_role("button", name=re.compile(re.escape(need)))
+    if row.get_attribute("aria-expanded") != "true":
+        row.get_by_text(need, exact=True).click()
+    return item
+
+
+def answer_button(item: Locator, answer: str) -> Locator:
+    return item.get_by_role("button", name=answer, exact=True)
+
+
+def send_answer(item: Locator, answer: str) -> None:
+    """The answer picked and sent, and the page's word that the agent took it."""
+    answer_button(item, answer).click()
+    item.get_by_role("group", name="Send the answer").get_by_role("button", name="Send", exact=True).click()
+    done = item.get_by_text("Answered: the agent took it.")
+    refused = item.get_by_role("alert")
+    done.or_(refused).first.wait_for()
+    if not done.is_visible():
+        raise StepFailed(f"the answer was not taken: {scrub(refused.first.inner_text())[:300]}")
+
+
+def terminal_line(item: Locator) -> Locator:
+    """What the page says once an ask's class has not come for 30 s."""
+    return item.get_by_text("answer at the agent's terminal")
+
+
+def forget_signed_patterns(page: Page) -> None:
+    """Takes away what this browser kept of the patterns it signed (patternStore.ts), so that the switch can only
+    show what the home's agents state."""
+    page.evaluate("Object.keys(localStorage).filter((k) => k.startsWith('cb.trust.pattern.'))"
+                  ".forEach((k) => localStorage.removeItem(k))")
 
 
 def screenshot(page: Page, name: str) -> Path:

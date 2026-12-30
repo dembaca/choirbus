@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 if TYPE_CHECKING:
+    from agents import BusAgent
     from playwright.sync_api import Browser, BrowserContext, Page
 
 
@@ -72,6 +73,40 @@ def home(stack: None) -> Callable[[str], str]:
     from steps import make_home
 
     return lambda user: make_home(user, f"browser-{time.time_ns() // 1_000_000}")
+
+
+@pytest.fixture
+def no_passkeys(stack: None) -> Iterator[Callable[[str], None]]:
+    """`no_passkeys("carol")`: her key list is empty now and is emptied after the test, so that every test may add
+    a first passkey, in whatever order they run."""
+    from steps import drop_passkeys
+
+    people: list[str] = []
+
+    def clear(user: str) -> None:
+        drop_passkeys(user)
+        people.append(user)
+
+    yield clear
+    for user in people:
+        drop_passkeys(user)
+
+
+@pytest.fixture
+def agent(stack: None) -> Iterator[Callable[[str, str], BusAgent]]:
+    """`agent("carol", home)`: an agent of carol's in that home, on the bus until the test ends. Start it before the
+    person signs in in the browser: a login's rights in a home come with the credential made at the sign-in."""
+    from agents import BusAgent
+
+    running: list[BusAgent] = []
+
+    def start(person: str, home: str) -> BusAgent:
+        running.append(BusAgent(f"browser-{len(running) + 1}", person, home))
+        return running[-1].start()
+
+    yield start
+    for one in running:
+        one.stop()
 
 
 @pytest.fixture

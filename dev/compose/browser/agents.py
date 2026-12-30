@@ -1,0 +1,137 @@
+"""An agent on the bus beside the browser (#1810): the smoke test's `Agent`, a real MCP server, run in a thread of
+its own, since Playwright's own loop holds the test's thread.
+
+What it writes stays out of `secrets/`: logcheck.py takes every line of a file there for a secret, and would then
+withhold every log. Nothing of its server's log is ever shown; that one has the login link with its code."""
+
+from __future__ import annotations
+
+import asyncio
+import shutil
+import tempfile
+import threading
+import time
+from collections.abc import Callable, Coroutine
+from concurrent.futures import Future
+from pathlib import Path
+from typing import Any
+
+from scrub import scrub
+from smoke_common import BRIDGE_SILENT, Agent, events_until
+from smoke_rows_signed import MERGE
+from steps import StepFailed
+
+
+class _Elsewhere(Agent):
+    """Its files in a folder of their own."""
+
+    def __init__(self, name: str, person: str, home: str) -> None:
+        super().__init__(name, approver=person, CB_AGENT_HOMES=home, CB_TRUSTED_HUMANS=person)
+        self.folder = Path(tempfile.mkdtemp(prefix="cb-"))
+        self.home = self.folder / name
+        self.work = self.home / "work"
+        self.log_path = self.home / "server.log"
+
+
+class BusAgent:
+    """An agent of `person`'s in `home`, on the bus once `start` returns."""
+
+    def __init__(self, name: str, person: str, home: str) -> None:
+        self.person = person
+        self.home = home
+        self.name = ""      # its name on the bus
+        self._agent = _Elsewhere(name, person, home)
+        self._loop = asyncio.new_event_loop()
+        self._thread = threading.Thread(target=self._loop.run_forever, name=f"agent {name}", daemon=True)
+        self._up: Future[None] = Future()
+        self._leave = asyncio.Event()
+        self._life: Future[None] | None = None
+
+    # --- its life: opened and closed in one task, as the MCP client's scopes want it ---------
+
+    def start(self, timeout: float = 180) -> BusAgent:
+        self._thread.start()
+        self._life = asyncio.run_coroutine_threadsafe(self._live(), self._loop)
+        self._up.result(timeout)
+        return self
+
+    def stop(self) -> None:
+        self._loop.call_soon_threadsafe(self._leave.set)
+        try:
+            if self._life is not None:
+                self._life.result(30)
+        finally:
+            self._loop.call_soon_threadsafe(self._loop.stop)
+            self._thread.join(10)
+            shutil.rmtree(self._agent.folder, ignore_errors=True)
+
+    async def _live(self) -> None:
+        try:
+            async with self._agent:
+                await self._arrive()
+                self._up.set_result(None)
+                await self._leave.wait()
+        except Exception as exc:
+            if self._up.done():
+                raise
+            self._up.set_exception(exc)
+
+    async def _arrive(self) -> None:
+        """Logged in by its person, on the bus, and it hears the bridge (`_heard` of the smoke test)."""
+        if not await self._agent.approve():
+            raise StepFailed(f"the login of {self.person}'s agent was not approved")
+        info = await self._agent.on_bus()
+        if info.get("on_bus") is not True:
+            raise StepFailed(f"{self.person}'s agent is not on the bus")
+        for _ in range(40):
+            if BRIDGE_SILENT not in str(info.get("warning", "")):
+                break
+            await asyncio.sleep(1)
+            info = await self._agent.on_bus()
+        self.name = str((await self._agent.call("get_me")).get("username") or "")
+
+    # --- what a test has it do -----------------------------------------------------------------
+
+    def _run(self, work: Coroutine[Any, Any, Any], timeout: float) -> Any:
+        return asyncio.run_coroutine_threadsafe(work, self._loop).result(timeout)
+
+    def call(self, tool: str, **args: Any) -> Any:
+        return self._run(self._agent.call(tool, **args), 90)
+
+    def info(self, part: str) -> dict[str, Any]:
+        """One part of its bus_info."""
+        got = self.call("bus_info")
+        found = got.get(part) if isinstance(got, dict) else None
+        return found if isinstance(found, dict) else {}
+
+    def info_until(self, part: str, done: Callable[[dict[str, Any]], bool], timeout: float = 60) -> dict[str, Any]:
+        """bus_info's `part` once it is `done`; StepFailed with what it says when the time ends."""
+        end = time.monotonic() + timeout
+        while not done(got := self.info(part)):
+            if time.monotonic() > end:
+                raise StepFailed(f"after {timeout:.0f} s the agent's bus_info.{part} is {scrub(str(got))[:300]}")
+            time.sleep(1)
+        return got
+
+    def pinned(self) -> None:
+        """Its host has taken its person's passkey from the login service's list."""
+        self.info_until("trust", lambda t: t.get("pinned") is True and not t.get("problem"))
+
+    def ask(self, **ask: Any) -> str:
+        """ask_human to its person; the ask's id."""
+        got = self.call("ask_human", human=self.person, **ask)
+        ident = str(got.get("ask") or "") if isinstance(got, dict) else ""
+        if not ident:
+            raise StepFailed(f"ask_human gave no ask: {scrub(str(got))[:300]}")
+        return ident
+
+    def ask_to_merge(self, number: int) -> tuple[str, str]:
+        """An ask of class `effect`, whose yes needs a signature: its id and its question."""
+        need = f"Merge PR {number} into dev?"
+        return self.ask(**{**MERGE, "need": need, "object": f"org/app#{number}"}, answers=["go", "no-go"],
+                        context="All checks passed."), need
+
+    def answer_to(self, ask: str, timeout: float = 45) -> dict[str, Any]:
+        """The answer to `ask` as the agent gets it, {} when none comes."""
+        return self._run(events_until(
+            self._agent, lambda e: e.get("kind") == "reaction" and e.get("ask") == ask, timeout), timeout + 60) or {}
