@@ -55,9 +55,11 @@ _sessions: dict[str, tuple[float, Any]] = {}
 
 def person_session(user: str) -> Any:
     """A console session of `user`'s own beside the browser's, for what a test prepares and clears away. Shared by
-    the tests: the login service holds eight logins of a person at once (`CB_AUTH_PERSON_MAX_LOGINS`)."""
+    the tests: the login service holds eight logins of a person at once (`CB_AUTH_PERSON_MAX_LOGINS`). The console
+    itself ends a person's oldest session at a new login once there are too many, and so may have ended this one."""
     made, session = _sessions.get(user, (0.0, None))
-    if session is None or time.monotonic() - made > SESSION_SEC:
+    if (session is None or time.monotonic() - made > SESSION_SEC
+            or console_fetch(session, "GET", "/v1/me")[0] == 401):
         session = console_browser(user)
         _sessions[user] = (time.monotonic(), session)
     return session
@@ -210,8 +212,12 @@ def add_passkey(page: Page, device: str) -> None:
 
 def passkey_listed(page: Page, device: str) -> None:
     """The Manage page has read the person's key list: before that nothing on it can be signed."""
-    page.get_by_role("region", name="Your Passkeys", exact=True).get_by_role(
-        "button", name=f"Remove {device}", exact=True).wait_for()
+    keys = page.get_by_role("region", name="Your Passkeys", exact=True)
+    try:
+        keys.get_by_role("button", name=f"Remove {device}", exact=True).wait_for()
+    except Error:
+        said = keys.get_by_role("status").all_inner_texts()
+        raise StepFailed(f"the page does not list the passkey {device!r}; it says {said}") from None
 
 
 def home_row(page: Page, home: str) -> Locator:
@@ -294,14 +300,15 @@ def answer_button(item: Locator, answer: str) -> Locator:
 
 
 def send_answer(item: Locator, answer: str) -> None:
-    """The answer picked and sent, and the page's word that the agent took it."""
+    """The answer picked and sent, and the page's word that it went out: "the agent took it" where the agent showed
+    it within 5 s, else "Sent as …". What the agent made of it only the agent says (`BusAgent.answer_to`)."""
     answer_button(item, answer).click()
     item.get_by_role("group", name="Send the answer").get_by_role("button", name="Send", exact=True).click()
-    done = item.get_by_text("Answered: the agent took it.")
+    done = item.get_by_text(re.compile(r"Answered: the agent took it\.|Sent as "))
     refused = item.get_by_role("alert")
     done.or_(refused).first.wait_for()
     if not done.is_visible():
-        raise StepFailed(f"the answer was not taken: {scrub(refused.first.inner_text())[:300]}")
+        raise StepFailed(f"the answer did not go out: {scrub(refused.first.inner_text())[:300]}")
 
 
 def terminal_line(item: Locator) -> Locator:

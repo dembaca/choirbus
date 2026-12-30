@@ -22,6 +22,9 @@ from smoke_rows_signed import MERGE
 from steps import StepFailed
 
 
+NO_WORD_YET = "no fresh word from the bridge"
+
+
 class _Elsewhere(Agent):
     """Its files in a folder of their own."""
 
@@ -117,10 +120,14 @@ class BusAgent:
         """Its host has taken its person's passkey from the login service's list."""
         self.info_until("trust", lambda t: t.get("pinned") is True and not t.get("problem"))
 
-    def ask(self, **ask: Any) -> str:
-        """ask_human to its person; the ask's id."""
-        got = self.call("ask_human", human=self.person, **ask)
-        ident = str(got.get("ask") or "") if isinstance(got, dict) else ""
+    def ask(self, timeout: float = 90, **ask: Any) -> str:
+        """ask_human to its person; the ask's id, or that of its place in the queue while an answered one of this
+        agent's is not resolved. In a home made a moment ago the bridge has not yet said that it posts there: the
+        tool then sends nothing and says to ask again."""
+        end = time.monotonic() + timeout
+        while NO_WORD_YET in str(got := self.call("ask_human", human=self.person, **ask)) and time.monotonic() < end:
+            time.sleep(2)
+        ident = str(got.get("ask") or (got.get("queued") and got.get("id")) or "") if isinstance(got, dict) else ""
         if not ident:
             raise StepFailed(f"ask_human gave no ask: {scrub(str(got))[:300]}")
         return ident

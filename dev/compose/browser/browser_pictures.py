@@ -47,13 +47,15 @@ def _writes_a_goal(agents: list[BusAgent], timeout: float = 120) -> BusAgent:
 def _fill(page: Page, agents: list[BusAgent]) -> tuple[BusAgent, str]:
     """A goal, an answered ask and one open ask per agent; the coordinator, and the question of its open ask."""
     crown = _writes_a_goal(agents)
-    crown.ask(need=QUESTION, kind="question", ask_class="approach", only_human=True,
-              answers=["Compact at turn end", "Ask before each step"], context="Both ways lead there.")
+    asked = crown.ask(need=QUESTION, kind="question", ask_class="approach", only_human=True,
+                      answers=["Compact at turn end", "Ask before each step"], context="Both ways lead there.")
     show_view(page, "asks")
     send_answer(unfold_ask(page, QUESTION), "Compact at turn end")
+    assert crown.answer_to(asked).get("chosen") == "Compact at turn end"
+    # the coordinator's next ask waits in its queue until its heartbeat finds the question answered
     questions = [one.ask_to_merge(number)[1] for number, one in enumerate(agents, start=10)]
     for need in questions:
-        ask_item(page, need).wait_for(timeout=45_000)
+        ask_item(page, need).wait_for(timeout=120_000)
     return crown, questions[agents.index(crown)]
 
 

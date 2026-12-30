@@ -13,7 +13,7 @@ import pytest
 
 if TYPE_CHECKING:
     from agents import BusAgent
-    from playwright.sync_api import Browser, BrowserContext, Page
+    from playwright.sync_api import Browser, BrowserContext, Page, Response
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -51,13 +51,24 @@ def chromium(stack: None) -> Iterator[Browser]:
 @pytest.fixture
 def new_context(chromium: Browser) -> Iterator[Callable[..., BrowserContext]]:
     """A browser of a person's own, with no cookies: `new_context(width=390)` for a narrow one."""
+    from scrub import place
+    from smoke_common import CONSOLE
+
     opened: list[BrowserContext] = []
+    refused: list[str] = []
+
+    def note(response: Response) -> None:
+        if response.status >= 400 and response.url.startswith(f"{CONSOLE}/"):
+            refused.append(f"{response.status} {response.request.method} {place(response.url)}")
 
     def make(width: int = 1280, height: int = 900) -> BrowserContext:
         opened.append(chromium.new_context(viewport={"width": width, "height": height}, locale="en-US"))
+        opened[-1].on("response", note)
         return opened[-1]
 
     yield make
+    if refused:
+        print(f"what the console refused the page: {', '.join(refused)}")
     for context in opened:
         context.close()
 
