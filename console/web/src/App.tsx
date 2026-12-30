@@ -462,12 +462,15 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
         services={services} theme={theme} onToggleTheme={toggle}
       />
       <main className="stage">
-        <SignedOutNotice />
-        <BusNotice reading={reading} on={readsOn} />
-        <PageNotice notice={notice} onDismiss={() => setNotice(null)} />
-        {/* RT-6.34: a warning about the operator's own login key on every page;
-            the Asks page lists it under its heading, with "Seen" */}
-        {view !== "asks" && <NoticeBanner notices={notices} onShow={() => setView("asks")} />}
+        {/* #1878: together, so the fullscreen graph can show them over itself */}
+        <div className="stage__notices">
+          <SignedOutNotice />
+          <BusNotice reading={reading} on={readsOn} />
+          <PageNotice notice={notice} onDismiss={() => setNotice(null)} />
+          {/* RT-6.34: a warning about the operator's own login key on every page;
+              the Asks page lists it under its heading, with "Seen" */}
+          {view !== "asks" && <NoticeBanner notices={notices} onShow={() => setView("asks")} />}
+        </div>
         <div className="solo">
           <div className="view">
             {view === "agents" && (

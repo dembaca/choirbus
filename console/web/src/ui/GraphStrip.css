@@ -100,6 +100,22 @@
 .graph-strip__runs + .graph-strip__full { margin-left: 0; }
 html.graph-full { overflow: hidden; --graph-drawer: clamp(340px, 24vw, 460px); }
 html.graph-full .app { visibility: hidden; }
+/* The page's notices stay, over the graph and the drawer: a session that ended or a bus
+   that is not read must not look like a live graph. In the page they keep their places. */
+.stage__notices { display: contents; }
+html.graph-full .stage__notices {
+  visibility: visible;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  z-index: 31;
+}
 html.graph-full :is(.graph-strip--full, .drawer--detail) { visibility: visible; }
 .graph-strip.graph-strip--full:not(.graph-strip--folded) {
   position: fixed;

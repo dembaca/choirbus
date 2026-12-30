@@ -7,6 +7,8 @@ import { draw, fresh } from "../hooksInTest"
 import { escapeLeaves, useGraphFull } from "./graphFull"
 import { GraphStrip } from "./GraphStrip"
 import { Dot } from "./graph/FullGraph"
+import { BusNotice } from "./BusReading"
+import { sourceText } from "../sourceText"
 
 const on = vi.hoisted(() => ({ hooks: false }))
 vi.mock("react", async (original) => {
@@ -133,5 +135,20 @@ describe("the strip in fullscreen (#1878)", () => {
     expect(dot(false)).toContain("animateMotion")
     expect(dot(true)).not.toContain("animateMotion")
     expect(dot(true)).toContain('cx="4"')
+  })
+})
+
+describe("fullscreen and the page's notices (#1878)", () => {
+  it("shows them over the graph and its drawer: an ended session does not look live", () => {
+    expect(renderToStaticMarkup(<BusNotice reading="ended" on />)).toMatch(/class="notice".*Sign in again/)
+    // every notice of the page stands in the one box fullscreen shows
+    const box = sourceText("App.tsx").split('<div className="stage__notices">')[1]!.split("</div>")[0]!
+    for (const notice of ["<SignedOutNotice", "<BusNotice", "<PageNotice", "<NoticeBanner"]) expect(box).toContain(notice)
+    const css = sourceText("ui/GraphStrip.css")
+    const rule = css.match(/html\.graph-full \.stage__notices\s*\{([^}]*)\}/)![1]!
+    expect(rule).toContain("visibility: visible;")
+    expect(rule).toContain("position: fixed;")
+    expect(Number(rule.match(/z-index: (\d+)/)![1])).toBeGreaterThan(30)  // over the drawer
+    expect(css).toContain(".stage__notices { display: contents; }")  // in the page they keep their places
   })
 })
