@@ -40,13 +40,15 @@ export function patternNow(saved: SavedPattern | null, cards: AgentCard[] | unde
   return telling.some((c) => c.pattern === "ad-hoc") ? "ad-hoc" : "coordinator"
 }
 
-/** Whether "Designated Reviewers" stands on Yes: this browser's own record for SETTLE_SEC; then a home where an
- * agent wants, holds or ends the role says so; else the record while its term runs. The hosts state no such
- * thing, so another browser learns it only from a role in use. */
-export function reviewersNow(saved: SavedPattern | null, cards: AgentCard[] | undefined, home: string, now: number): boolean {
-  const kept = saved && now < saved.until ? saved : null
-  if (kept && now - kept.iat < SETTLE_SEC) return kept.reviewers === true
-  return reviewersOf(cards, home).length > 0 || kept?.reviewers === true
+/** What stands for "Designated Reviewers", by the rule of `patternNow`: this browser's own record for
+ * SETTLE_SEC; then what the home's live agents state, those whose statement counts: one that says Yes wins, as
+ * one `ad-hoc` does. null while none states it (none running, or all older): unknown, never No. */
+export function reviewersNow(saved: SavedPattern | null, cards: AgentCard[] | undefined, home: string,
+  now: number): boolean | null {
+  if (saved && now < saved.until && now - saved.iat < SETTLE_SEC) return saved.reviewers === true
+  const stated = (cards ?? []).filter((c) => bare(c.home) === bare(home) && c.state !== "offline" && !tooOld(c.version)
+    && c.patternCounts && typeof c.reviewers === "boolean")
+  return stated.length === 0 ? null : stated.some((c) => c.reviewers === true)
 }
 
 /** The home's agents that hold the reviewer role, one that ends it too. */
@@ -65,7 +67,7 @@ export interface PatternBy { api: ConsoleApi; anchor: string; view: KeysView | n
 
 /** Has the passkey sign the record, sends it and only then keeps it in this browser. */
 export async function signPattern(by: PatternBy, home: string, pattern: Pattern, now: number,
-  reviewers = false): Promise<SavedPattern> {
+  reviewers: boolean): Promise<SavedPattern> {
   const signer = followSignerOf(by.view, loadKey(by.anchor)?.cred ?? null, location.hostname)
   // a pattern has no form without a signature
   if (signer.key === null || signer.unsigned || by.anchor === "") throw new Error(signer.why ?? "This needs your passkey.")
@@ -91,13 +93,15 @@ function OlderHosts({ hosts }: { hosts: AgentCard[] }) {
 }
 
 /** A line "label  Yes | No" of the two switches. */
-function YesNo({ label, group, yes, onPick }: { label: string; group: string; yes: boolean; onPick: (yes: boolean) => void }) {
+function YesNo({ label, group, yes, onPick }: {
+  label: string; group: string; yes: boolean | null; onPick: (yes: boolean) => void
+}) {
   return (
     <>
       <span className="homes-pattern__label">{label}</span>
       <fieldset className="approvals-levels" aria-label={group}>
-        <button type="button" aria-pressed={yes} onClick={() => { onPick(true) }}>Yes</button>
-        <button type="button" aria-pressed={!yes} onClick={() => { onPick(false) }}>No</button>
+        <button type="button" aria-pressed={yes === true} onClick={() => { onPick(true) }}>Yes</button>
+        <button type="button" aria-pressed={yes === false} onClick={() => { onPick(false) }}>No</button>
       </fieldset>
     </>
   )
@@ -122,7 +126,8 @@ function ReviewerNames({ cards, home }: { cards: AgentCard[] | undefined; home: 
 
 /** "Designated Coordinator" and "Designated Reviewers" of an own home, one signed record (RT-6.70 step 8);
  * `tasks` ("Accept tasks from") stands on the first line only with a coordinator. "Save with passkey" appears
- * once a switch differs from what stands. */
+ * once a switch differs from what stands and signs only once both have a value: an unknown "Designated
+ * Reviewers" is never signed as No. */
 export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy; tasks: ReactNode }) {
   const [picked, setPicked] = useState<Pattern | null>(null)
   const [pickedReviewers, setPickedReviewers] = useState<boolean | null>(null)
@@ -136,7 +141,7 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
   const none = shown === "ad-hoc"
   const switched = shown !== stands || reviewers !== reviewersStand
   const save = async (): Promise<void> => {
-    if (busy) return
+    if (busy || reviewers === null) return
     setBusy(true)
     setNote(null)
     try {
@@ -153,19 +158,19 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
       <div className="homes-pattern__line">
         <YesNo label="Designated Coordinator" group={`Coordinator of ${home}`} yes={!none}
           onPick={(yes) => { setPicked(yes ? "coordinator" : "ad-hoc"); setNote(null) }} />
-        {!switched && (none || reviewers) && <Renew saved={saved} busy={busy} onRenew={() => { void save() }} />}
+        {!switched && reviewers !== null && (none || reviewers) && <Renew saved={saved} busy={busy} onRenew={() => { void save() }} />}
         {!none && tasks}
       </div>
       <div className="homes-pattern__line">
         <YesNo label="Designated Reviewers" group={`Reviewers of ${home}`} yes={reviewers}
           onPick={(yes) => { setPickedReviewers(yes); setNote(null) }} />
-        {reviewers && <ReviewerNames cards={by.cards} home={home} />}
+        {reviewers === true && <ReviewerNames cards={by.cards} home={home} />}
       </div>
       {none && <OlderHosts hosts={olderHosts(by.cards, home)} />}
       {switched && (
         <div className="homes-pattern__save">
           {(none || reviewers) && <span className="homes-note">until {dayText(nowSec() + TERM_MAX)}</span>}
-          <button type="button" className="homes-primary" disabled={busy} onClick={() => { void save() }}>Save with passkey</button>
+          <button type="button" className="homes-primary" disabled={busy || reviewers === null} onClick={() => { void save() }}>Save with passkey</button>
         </div>
       )}
       <NoteLine note={note} />

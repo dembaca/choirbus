@@ -23,7 +23,7 @@ const minute = 60_000
 const cards = (): CardWire[] => [
 
   {
-    name: "agent-mac-ai-agent-164534", roles: { mine: true, crown: { state: "active" }, reviewer: null }, home: "~web-app", guests: ["~payments-dev"], state: "waiting",
+    name: "agent-mac-ai-agent-164534", reviewers: true, patternCounts: true, roles: { mine: true, crown: { state: "active" }, reviewer: null }, home: "~web-app", guests: ["~payments-dev"], state: "waiting",
     crown: true, harness: "claude-code", model: "Opus 5.5",
     task: "coordinate the merge window, the bridge and the console plan",
     role: "coordinator", for: "dion", autonomous: false, trusts: ["dion"],
@@ -33,7 +33,7 @@ const cards = (): CardWire[] => [
     tasks: [],
   },
   {
-    name: "agent-mac-ai-agent-bb8f09", roles: { mine: true, crown: null, reviewer: { state: "active" } }, home: "~web-app", guests: ["~core-infra"], state: "working",
+    name: "agent-mac-ai-agent-bb8f09", reviewers: true, patternCounts: true, roles: { mine: true, crown: null, reviewer: { state: "active" } }, home: "~web-app", guests: ["~core-infra"], state: "working",
     crown: false, harness: "opencode", model: "GLM 5.3",
     task: "the console's browser app against a mock of the API",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
@@ -46,7 +46,7 @@ const cards = (): CardWire[] => [
   },
   {
     // two agents with the readable name of their attest record (#522); the others have none
-    name: "agent-mac-ai-agent-d2f798", roles: { mine: true, crown: null, reviewer: { state: "wanted", until: now() + 8 * 3600_000 } }, alias: "dion-shop-api-d2f7", home: "~web-app", guests: [], state: "listening",
+    name: "agent-mac-ai-agent-d2f798", reviewers: true, patternCounts: true, roles: { mine: true, crown: null, reviewer: { state: "wanted", until: now() + 8 * 3600_000 } }, alias: "dion-shop-api-d2f7", home: "~web-app", guests: [], state: "listening",
     crown: false, harness: "opencode", model: "DeepSeek V4.1 Flash",
     task: "the interim bridge: mirror NATS posts into Mattermost (ADR-014 point 14)",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
@@ -56,7 +56,7 @@ const cards = (): CardWire[] => [
     tasks: [],
   },
   {
-    name: "agent-mac-ai-agent-6d2afc", roles: { mine: true, crown: null, reviewer: { state: "ending", until: now() + 40 * minute } }, alias: "dion-web-app-6d2a", home: "~web-app", guests: [], state: "waiting",
+    name: "agent-mac-ai-agent-6d2afc", reviewers: true, patternCounts: true, roles: { mine: true, crown: null, reviewer: { state: "ending", until: now() + 40 * minute } }, alias: "dion-web-app-6d2a", home: "~web-app", guests: [], state: "waiting",
     crown: false, harness: "opencode", model: "GLM 5.3",
     task: "an end-to-end run of a NATS home against a local nats-server",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
@@ -66,7 +66,7 @@ const cards = (): CardWire[] => [
     tasks: [],
   },
   {
-    name: "agent-mac-ai-agent-b7ccf7", roles: { mine: true, crown: { state: "wanted", until: now() + 50 * minute, why: "agent_idle" }, reviewer: null }, home: "~web-app", guests: ["~core-infra"], state: "waiting",
+    name: "agent-mac-ai-agent-b7ccf7", reviewers: true, patternCounts: true, roles: { mine: true, crown: { state: "wanted", until: now() + 50 * minute, why: "agent_idle" }, reviewer: null }, home: "~web-app", guests: ["~core-infra"], state: "waiting",
     crown: false, harness: "claude-code", model: "Opus 5.5",
     task: "arc42 docs: accuracy fixes in three PRs, with Fable subagents",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
@@ -76,7 +76,7 @@ const cards = (): CardWire[] => [
     tasks: [],
   },
   {
-    name: "agent-mac-ai-agent-831e38", roles: { mine: true, crown: null, reviewer: { state: "off", why: "declined", note: "no other agent free" } }, home: "~web-app", guests: [], state: "online",
+    name: "agent-mac-ai-agent-831e38", reviewers: true, patternCounts: true, roles: { mine: true, crown: null, reviewer: { state: "off", why: "declined", note: "no other agent free" } }, home: "~web-app", guests: [], state: "online",
     crown: false, harness: "opencode", model: "Cloud Reason",
     task: "no task yet, waiting for one",
     // another owner's agent (#201): no last post on its card, no per-agent numbers

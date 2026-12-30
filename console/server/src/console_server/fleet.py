@@ -750,17 +750,19 @@ class Fleet:
         """RT-6.62 step 10, for an agent on the bus: `pattern` "ad-hoc" as its presence states it for its
         home, else null; `patternCounts`: a statement of its would count at all (`home_pattern`'s condition: the
         home's owner is its owner), so its silence says `coordinator`; `crownDespiteAdHoc`: it holds that home's crown, an agent of its owner's, and states
-        none while another there does (an older host)."""
+        none while another there does (an older host). `reviewers`: what its presence states of "Designated
+        Reviewers" (RT-6.70 step 8), only where it counts; null: nothing stated, which is not No."""
         home = self.home_of(agent)
         if self.state_of(agent) == "offline":
-            return {"pattern": None, "patternCounts": False, "crownDespiteAdHoc": False}
+            return {"pattern": None, "patternCounts": False, "crownDespiteAdHoc": False, "reviewers": None}
         att = self._fresh_attestation(agent)
         shown = home_pattern(self._cards.get(agent, PresenceCard()), att, home)
         counts = bool(home_pattern(replace(PresenceCard(), pattern="ad-hoc"), att, home))
         despite = crown == home and crown_despite_adhoc(
             agent, [a for a in self._members.get(home, {}) if self.state_of(a) != "offline"],
             lambda a: self._cards.get(a, PresenceCard()), self._fresh_attestation, home)
-        return {"pattern": shown or None, "patternCounts": counts, "crownDespiteAdHoc": despite}
+        return {"pattern": shown or None, "patternCounts": counts, "crownDespiteAdHoc": despite,
+                "reviewers": self._roles.designated(agent) if counts else None}
 
     def card(self, agent: str, anchor: str | None = None) -> dict[str, Any] | None:
         for card in self.cards(anchor):

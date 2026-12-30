@@ -33,15 +33,14 @@ function page(cards: AgentCard[] = [], sent: TrustSend[] = [], view: KeysView | 
   const by: PatternBy = { api: { trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi, anchor: "hu-dion", view, cards }
   const tree = () => all(render(() => PatternSwitch({ home: "alpha", by, tasks: <span id="tasks">Accept tasks from</span> })))
   const button = (label: string) => tree().find((e) => e.type === "button" && text(e.props.children).includes(label))
+  const option = (group: string, word: string) => all(tree().find((e) => e.props["aria-label"] === `${group} of alpha`)?.props.children)
+    .find((e) => e.type === "button" && text(e.props.children) === word)
   return {
     button,
+    pressed: (group: string, word: string) => option(group, word)?.props["aria-pressed"],
     renew: () => tree().find((e) => e.props["aria-label"] === "Renew"),
     click: (label: string) => { (button(label)?.props.onClick as () => void)() },
-    pick: (group: "Coordinator" | "Reviewers", word: "Yes" | "No") => {
-      const set = tree().find((e) => e.props["aria-label"] === `${group} of alpha`)
-      const found = all(set?.props.children).find((e) => e.type === "button" && text(e.props.children) === word)
-      ;(found?.props.onClick as () => void)()
-    },
+    pick: (group: "Coordinator" | "Reviewers", word: "Yes" | "No") => { (option(group, word)?.props.onClick as () => void)() },
     tasks: () => tree().some((e) => e.props.id === "tasks"),
     shown: () => tree().map((e) => typeof e.props.children === "string" ? e.props.children : text(e.props.children)).join("|"),
   }
@@ -106,6 +105,7 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     const sent: TrustSend[] = []
     const p = page([], sent)
     p.pick("Coordinator", "No")
+    p.pick("Reviewers", "No")
     p.click("Save with passkey")
     await vi.waitFor(() => { expect(loadPattern("hu-dion", "alpha")).not.toBeNull() })
     expect(sent.map((s) => s.home)).toEqual(["alpha"])
@@ -122,6 +122,7 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     const sent: TrustSend[] = []
     const p = page([], sent, { rp_id: "", keys: [], removed: [] } as unknown as KeysView)
     p.pick("Coordinator", "No")
+    p.pick("Reviewers", "No")
     p.click("Save with passkey")
     await vi.waitFor(() => { expect(p.button("Save with passkey")?.props.disabled).toBe(false) })
     expect(sent).toEqual([])
@@ -130,7 +131,7 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
 
   it("renews a standing \"No coordinator\" with one click, its end date the tooltip", async () => {
     const sent: TrustSend[] = []
-    const p = page([card({ pattern: "ad-hoc", patternCounts: true })], sent)
+    const p = page([card({ pattern: "ad-hoc", patternCounts: true, reviewers: false })], sent)
     expect(p.renew()?.props.title).toBe("Renew")
     expect(p.button("Save with passkey")).toBeUndefined()
     ;(p.renew()?.props.onClick as () => void)()
@@ -164,13 +165,31 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     expect(record(1)).not.toHaveProperty("reviewers")
   })
 
-  it("takes a role in use for Yes, but what this browser just signed first", () => {
-    const held = card({ roles: { mine: true, crown: null, reviewer: { state: "active" } } })
-    const saved = { pattern: "coordinator" as const, iat: 1000, until: 1000 + TERM_MAX }
-    expect(reviewersNow(null, [], "alpha", 1600)).toBe(false)
-    expect(reviewersNow(null, [held], "alpha", 1600)).toBe(true)
-    expect(reviewersNow(saved, [held], "alpha", 1100)).toBe(false)
-    expect(reviewersNow({ ...saved, reviewers: true }, [], "alpha", 1600)).toBe(true)
+  it("takes Reviewers from the hosts, Yes winning, and knows nothing where none states it", () => {
+    const says = (reviewers: boolean | null, over: Partial<AgentCard> = {}) => card({ reviewers, patternCounts: true, ...over })
+    const saved = { pattern: "coordinator" as const, iat: 1000, until: 1000 + TERM_MAX, reviewers: true }
+    const now = (cards: AgentCard[], at = 1600) => reviewersNow(saved, cards, "alpha", at)
+    expect(now([says(false), says(true, { name: "b" })])).toBe(true)
+    expect(now([says(false)])).toBe(false)
+    expect(now([says(false)], 1100)).toBe(true) // just signed
+    for (const none of [[], [says(null)], [says(true, { state: "offline" })], [says(true, { version: "0.133.0" })],
+      [says(true, { patternCounts: false })], [says(true, { home: "beta" })]]) expect(now(none)).toBeNull()
+  })
+
+  it("presses neither button while unknown and signs only once both switches are chosen", () => {
+    const sent: TrustSend[] = []
+    const p = page([], sent)
+    expect([p.pressed("Reviewers", "Yes"), p.pressed("Reviewers", "No")]).toEqual([false, false])
+    p.pick("Coordinator", "No")
+    expect(p.button("Save with passkey")?.props.disabled).toBe(true)
+    p.click("Save with passkey")
+    expect(sent).toEqual([])
+    p.pick("Reviewers", "No")
+    expect(p.button("Save with passkey")?.props.disabled).toBe(false)
+  })
+
+  it("renews nothing while Reviewers is unknown", () => {
+    expect(page([card({ pattern: "ad-hoc", patternCounts: true })]).renew()).toBeUndefined()
   })
 
   it("tells the page when a pattern was kept", () => {

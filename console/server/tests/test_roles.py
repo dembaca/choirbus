@@ -147,6 +147,25 @@ def test_another_persons_agent_or_anchor_gets_no_wish_and_no_button() -> None:
     assert marks(f)["reviewer"] is None and marks(f)["mine"] is False
 
 
+def test_reviewers_is_what_a_counting_host_states_and_unknown_is_not_no() -> None:
+    f, feed = fleet()
+
+    def of(agent: str) -> Any:
+        return next(c for c in f.cards("dion") if c["name"] == agent)["reviewers"]
+
+    def states(value: object, owner: str = "dion") -> None:
+        subject, data = presence(A, owner)
+        feed(subject, json.dumps({**json.loads(data), "reviewers": value}).encode())
+
+    assert of(A) is None                                   # an older host states nothing
+    for stated, shown in ((True, True), (False, False), ("yes", None)):
+        states(stated)
+        assert of(A) is shown
+    feed(*att(A, owner="erin"))
+    states(True, "erin")
+    assert of(A) is None                                   # another owner's agent does not count
+
+
 # --- the route ------------------------------------------------------------------------------
 
 def body(**over: str) -> dict[str, str]:

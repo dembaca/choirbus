@@ -318,6 +318,9 @@ export interface AgentCard {
   patternCounts?: boolean
   /** It wears the crown of an `ad-hoc` home of its owner and states no pattern (an older host). */
   crownDespiteAdHoc?: boolean
+  /** "Designated Reviewers" as its host states it (RT-6.70 step 8), only where it counts; null or absent:
+   * not stated, which is not No. */
+  reviewers?: boolean | null
   /** The role symbols (RT-6.70). Absent from an older console. */
   roles?: CardRoles
   /** null: not on the wire (an older MCP server states no card's data in its

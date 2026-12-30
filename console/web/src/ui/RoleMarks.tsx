@@ -44,7 +44,7 @@ export function rolesShown(card: AgentCard, cards: AgentCard[], anchor: string, 
   const saved = loadPattern(anchor, card.home.replace(/^~/, ""))
   const acts: Record<RoleName, boolean> = {
     crown: patternNow(saved, cards, card.home, now) === "coordinator",
-    reviewer: reviewersNow(saved, cards, card.home, now),
+    reviewer: reviewersNow(saved, cards, card.home, now) === true,
   }
   return (["crown", "reviewer"] as const).filter((role) => acts[role] || card.roles?.[role]?.state === "ending")
 }

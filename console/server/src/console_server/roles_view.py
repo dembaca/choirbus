@@ -41,6 +41,12 @@ class RoleBook:
     # agent -> (server time of its presence, the ``review`` key as parsed)
     _reviews: dict[str, tuple[float, object]] = field(default_factory=dict)
 
+    # agent -> what its presence states of "Designated Reviewers" (RT-6.70 step 8); none stated: no entry
+    _designated: dict[str, bool] = field(default_factory=dict)
+
+    def designated(self, agent: str) -> bool | None:
+        return self._designated.get(agent)
+
     def clear(self) -> None:
         """The consumer was made anew: what it no longer covers must not linger."""
         self._wishes.clear()
@@ -71,7 +77,12 @@ class RoleBook:
             obj = json.loads(data)
         except ValueError:
             obj = None
-        value = obj.get("review") if isinstance(obj, dict) else None
+        body = obj if isinstance(obj, dict) else {}
+        if isinstance(body.get("reviewers"), bool):
+            self._designated[agent] = body["reviewers"]
+        else:
+            self._designated.pop(agent, None)
+        value = body.get("review")
         if value is None:
             self._reviews.pop(agent, None)
         else:
