@@ -2105,14 +2105,17 @@ async def _trust_state(view: Any, rows: list[dict[str, Any]],
         return {h for h in homes
                 if any(r.get("home") == h and r.get("last_login", 0) <= at for r in rows)}
 
-    got = trigger.right_homes & homes        # a home that left the list drops from the memory
+    trigger.right_homes &= homes   # a home that left this list drops from the memory, before any wait
+    got = set(trigger.right_homes)
     iat = trigger.credential_iat
     if iat is not None:
         got |= covered(iat)
         if homes - got and left > 0 and await early.renew_for_right(reader, sorted(homes - got)[0]):
             got |= covered(trigger.credential_iat or iat)
-    trigger.right_homes = got
-    return {"left": left, "covered": sorted(got)}
+    # only added, never replaced: a slower ask of the same session (two tabs) holds an older list
+    # and must not delete what a faster one asked for in the meantime
+    trigger.right_homes |= got
+    return {"left": left, "covered": sorted(trigger.right_homes & homes)}
 
 
 def _unauthorized() -> httpd.Response:

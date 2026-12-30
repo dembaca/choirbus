@@ -667,3 +667,23 @@ async def test_a_home_that_left_and_returns_is_checked_anew(
                                   {"home": "dev", "last_login": 600}], person)
     assert got["covered"] == []                   # dev is back with a new agent: checked anew
     assert "dev" in t._tried                      # its renewal was asked for
+
+
+async def test_the_memory_survives_a_slower_ask_of_the_same_session() -> None:
+    """#1812: two asks of one session that overlap (two tabs) — the slower holds the older list and
+    waits for its renewal; it must not delete from the memory what the faster asked for in the
+    meantime, and its answer names the homes of its own list only."""
+    person = _fresh_person()
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    older = [{"home": "dev", "last_login": 100}, {"home": "lab", "last_login": 300}]
+    newer = [{"home": "ops", "last_login": 100}]
+    slow = asyncio.ensure_future(app._trust_state(trust_view_of(t), older, person))
+    await settle()
+    assert "lab" in t._tried                      # the slower ask waits for the renewal of "lab"
+    got = await app._trust_state(trust_view_of(t), newer, person)
+    assert got["covered"] == ["ops"]              # the faster ask covers "ops" meanwhile
+    asyncio.get_running_loop().call_later(0.0, lambda: renewed(t, 400))
+    got = await slow
+    assert got["covered"] == ["dev", "lab"]       # its own list, cut with it
+    assert t.right_homes == {"dev", "lab", "ops"}  # nothing deleted, only added
