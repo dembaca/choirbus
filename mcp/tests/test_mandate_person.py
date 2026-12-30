@@ -242,6 +242,44 @@ async def test_a_record_that_comes_before_the_key_list_is_kept_and_judged_once_i
     assert (m is not None, why) == (True, "")
 
 
+async def test_once_the_list_is_read_another_member_s_records_fill_nothing(
+        pinned: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Where the key list is read, a record of a signer this host pins nobody of is dropped
+    without a word, however many homes it names: the store stays the owner's own — even
+    sixty-four newer records of another member evict nothing of hers."""
+    good = trust.load()
+    # the list is read, but the pins cannot be used: every record fails "not-pinned"
+    monkeypatch.setattr(trust, "load", lambda: trust.State(
+        True, good.pins, good.rp, good.origin, MappingProxyType({}), "the pins cannot be used"))
+    monkeypatch.setattr(trust, "pinned", lambda: True)
+    mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE, home=w.HOME)  # the owner's, at 0
+    for i in range(mandate._PERSON_HOMES):  # newer records of another member, one per home
+        home = f"home-{i:03d}"
+        mandate.offer(w.signed(mandate_obj(home=home, signer=w.FRIEND, at=i + 1), _PHONE),
+                      w.AT, sender=w.FRIEND, home=home)
+    assert set(mandate._person_kept) == {(w.HOME, w.ALICE)}
+
+
+async def test_while_the_list_is_unread_one_member_of_many_homes_displaces_nobody(
+        pinned: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """While the key list is not read nobody can tell whose record counts, so when the store
+    is full the signer with the most entries loses their oldest: a member of many homes
+    evicts neither the owner nor anybody else."""
+    good = trust.load()
+    unread = trust.State(False, (), good.rp, good.origin, MappingProxyType({}),
+                         "the owner's key list is not read yet: nothing counts", True)
+    monkeypatch.setattr(trust, "pinned", lambda: True)
+    monkeypatch.setattr(trust, "load", lambda: unread)
+    mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE, home=w.HOME)  # the owner's, at 0
+    for i in range(mandate._PERSON_HOMES):  # a member of sixty-four homes, all newer
+        home = f"home-{i:03d}"
+        mandate.offer(w.signed(mandate_obj(home=home, signer=w.FRIEND, at=i + 1), _PHONE),
+                      w.AT, sender=w.FRIEND, home=home)
+    assert (w.HOME, w.ALICE) in mandate._person_kept  # the owner's stays
+    assert len(mandate._person_kept) == mandate._PERSON_HOMES
+    assert ("home-000", w.FRIEND) not in mandate._person_kept  # the member's oldest went
+
+
 async def test_another_member_s_record_never_displaces_the_owner_s(
         pinned: None, monkeypatch: pytest.MonkeyPatch) -> None:
     """Kept per home and signer: a record of another member of the home — newer, arriving

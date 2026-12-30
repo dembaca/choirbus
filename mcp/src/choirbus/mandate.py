@@ -292,19 +292,26 @@ def offer(raw: bytes, now: float | None = None, *, sender: str = "", home: str =
     if not sender or sender != c.obj["signer"]:
         return True
     state = trust.load()
+    owners = frozenset(p.anchor for p in state.pins)
     try:
         pinning.mandate(c, pinning.Host(state, int(time.time() if now is None else now)))
     except SignedObjectError as exc:
         if exc.rule in _HOST_SIDE:
-            # the key list is not read yet: keep it and judge it at every use; once the keys
-            # are there it verifies (#1383)
-            _note(("unjudged", c.digest), "mandate: a record for ~%s kept unjudged (%s): "
-                  "the key list is not read yet", c.obj["home"], exc.rule)
-            _keep_person(c)
+            if not state.unread and owners and c.obj["signer"] not in owners:
+                # the list is read and the signer is nobody this host pins: another member's
+                # record, dropped without a word
+                return True
+            # kept and judged at every use: once the keys are there it verifies, or the key it
+            # was signed with counts here by then
+            _note(("unjudged", c.digest), "mandate: a record for ~%s kept unjudged (%s): %s",
+                  c.obj["home"], exc.rule,
+                  "the key list is not read yet" if state.unread
+                  else "the key it was signed with does not count here yet")
+            _keep_person(c, owners)
             return True
         _refused_person(c, exc, sender, state)
         return True
-    _keep_person(c)
+    _keep_person(c, owners)
     return True
 
 
@@ -319,17 +326,28 @@ def _refused_person(c: pinning.Checked, exc: SignedObjectError, sender: str, sta
           c.obj["home"], exc.rule)
 
 
-def _keep_person(c: pinning.Checked) -> None:
+def _keep_person(c: pinning.Checked, owners: frozenset[str]) -> None:
     """The newest by `iat` stays, per home and signer; of the same second the end wins, as a
-    follow's does. Each signer's own is kept, so that nobody else's record displaces the
-    owner's while the key list cannot tell whose counts."""
+    follow's does. Past _PERSON_HOMES the store evicts: another member's entries first — the
+    list is read (`owners`) and says whose counts — and, where it cannot tell, the signer with
+    the most entries loses their oldest, so that one member of many homes displaces nobody."""
     key = (c.obj["home"], c.obj["signer"])
     held = _person_kept.get(key)
     if held is not None and not _newer_person(c, held):
         return
     _person_kept[key] = c
     while len(_person_kept) > _PERSON_HOMES:
-        _person_kept.pop(min(_person_kept, key=lambda k: _person_kept[k].obj["iat"]))
+        keys = list(_person_kept)
+        foreign = [k for k in keys if owners and k[1] not in owners]
+        if foreign:
+            drop = min(foreign, key=lambda k: _person_kept[k].obj["iat"])
+        else:
+            counted: dict[str, list[tuple[str, str]]] = {}
+            for k in keys:
+                counted.setdefault(k[1], []).append(k)
+            of_most = counted[max(counted, key=lambda s: len(counted[s]))]
+            drop = min(of_most, key=lambda k: _person_kept[k].obj["iat"])
+        _person_kept.pop(drop)
     log.info("mandate: a record of %s for ~%s kept (%s, until %d)", c.obj["signer"], c.obj["home"],
              "ends the mandate" if not c.obj["coordinator"] else f"~{c.obj['coordinator']}", c.obj["until"])
 
