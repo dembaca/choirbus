@@ -1178,7 +1178,8 @@ class Console:
                  **_foreign_requests_field(r)}
                 for r in (rows if isinstance(rows, list) else [])
                 if isinstance(r, dict) and isinstance(r.get("name"), str)]
-            doc = {"agents": kept, "trust": await _trust_state(view, kept, _person)}
+            trust = await _trust_state(view, kept, _person)
+            doc = {"agents": kept, **({"trust": trust} if trust is not None else {})}
         return httpd.Response.json(doc, answer.status, API_HEADERS)
 
     def _home_joins(self, lists: tuple[Any, ...], username: str) -> dict[str, Any]:
@@ -2081,7 +2082,7 @@ def _operator_reader(view: Any) -> bool:
 
 
 async def _trust_state(view: Any, rows: list[dict[str, Any]],
-                       person: "auth.Operator") -> dict[str, Any]:
+                       person: "auth.Operator") -> dict[str, Any] | None:
     """`GET /v1/my-agents`'s `trust` (#1812): the seconds left of the login's trust window
     (RT-6.52 step 10a) and the homes of the person's own agents that the session's credential
     may write. A home is covered where one of its rows held a credential already when the
@@ -2092,8 +2093,9 @@ async def _trust_state(view: Any, rows: list[dict[str, Any]],
     decides only for a home new in the list. Such a home gets one early renewal, once per
     home whatever came of it (early's own bookkeeping: no loop, also not when the right
     stays away); a session that sends per signature, a member's or a send-only one, has its
-    credential made at the send, so it covers every agent home. Nobody is granted a right:
-    NATS still refuses the publish."""
+    credential made at the send, so it covers every agent home. None right after the login,
+    while the session's own record has not come: nothing is known of its credential yet, and
+    the page gates nothing then. Nobody is granted a right: NATS still refuses the publish."""
     homes = {r.get("home", "") for r in rows} - {""}
     left = answers.login_fresh_sec(person.auth_time)
     reader = getattr(view, "reader", None)
@@ -2108,12 +2110,13 @@ async def _trust_state(view: Any, rows: list[dict[str, Any]],
     trigger.right_homes &= homes   # a home that left this list drops from the memory, before any wait
     got = set(trigger.right_homes)
     iat = trigger.credential_iat
-    if iat is not None:
-        got |= covered(iat)
-        # the first home not tried yet: one that had its renewal must not stand before the others
-        ask = trigger.right_untried(homes - got) if left > 0 else None
-        if ask is not None and await early.renew_for_right(reader, ask):
-            got |= covered(trigger.credential_iat or iat)
+    if iat is None:
+        return None
+    got |= covered(iat)
+    # the first home not tried yet: one that had its renewal must not stand before the others
+    ask = trigger.right_untried(homes - got) if left > 0 else None
+    if ask is not None and await early.renew_for_right(reader, ask):
+        got |= covered(trigger.credential_iat or iat)
     # only added, never replaced: a slower ask of the same session (two tabs) holds an older list
     # and must not delete what a faster one asked for in the meantime
     trigger.right_homes |= got

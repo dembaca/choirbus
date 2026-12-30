@@ -647,6 +647,19 @@ async def test_the_trust_state_without_a_renewal_or_a_window(monkeypatch: pytest
     assert got["covered"] == ["dev", "ops"]                 # so does a session without a reader
 
 
+async def test_no_trust_state_before_the_session_s_own_record_came() -> None:
+    """#1812: right after the login the reader has no record of its credential yet: the answer
+    carries no `trust` then (an empty `covered` would keep every Save off), and nothing is
+    renewed for it."""
+    t = trigger_of(Fleet(), "dion")
+    rows = [{"home": "dev", "last_login": 100}]
+    assert await app._trust_state(trust_view_of(t), rows, _fresh_person()) is None
+    assert t.dials == 0 and not t._tried_right and not t.right_homes
+    renewed(t, 200)
+    got = await app._trust_state(trust_view_of(t), rows, _fresh_person())
+    assert got is not None and got["covered"] == ["dev"]
+
+
 def _fresh_person() -> auth.Operator:
     """A person whose login's trust window just began (#1812)."""
     return auth.Operator(username="pat", display="Pat", groups=("staff",), sub="sub-pat",
