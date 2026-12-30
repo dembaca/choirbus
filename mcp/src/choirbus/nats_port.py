@@ -237,6 +237,7 @@ BRIDGE_TTL_SEC = 300.0  # how long "CB_MM_BRIDGE_BOT is no bot account" holds be
 GAP_NOTE_SEC = 86400.0  # how long bus_info names posts that may be missing after a restart (RT-6.35 step 3a)
 COPY_READ_CAP = 1000  # Mattermost's most posts in one read after a time: a read this long may be cut
 COPY_SETTLE_SEC = 5.0  # a copy younger than this is not passed by the count (a replica may lag)
+COPY_WORDS_MAX = 4096  # the bridge's words on its own posts a port keeps (ADR-046): the oldest goes first
 ASK_AT_SLACK_SEC = 2.0  # an open ask's time against its post's in the memory (plan B piece 6)
 ASK_PIECE = 6  # plan B's piece of asks to humans and their answers (RT-6.11 step 7)
 REPLY_PIECE = 7  # plan B's piece of replies and reactions to a person's post (RT-6.42 step 13)
@@ -655,6 +656,54 @@ def parse_post_id(value: str) -> tuple[str, int] | None:
     """(channel name, stream sequence) of a NATS post id, None for any other."""
     m = NATS_POST.fullmatch(value or "")
     return (m["channel"], int(m["seq"])) if m else None
+
+
+class BridgeWord(NamedTuple):
+    """The bridge's word on one of its own Mattermost posts, from a history answer's `copies` or `notes`
+    (ADR-046, RT-6.42 step 11): the bus id `of` the post it copies, with that post's NATS `sender` and the
+    stream's timestamp `at` of the original in nanoseconds ("" and 0 where the bridge's id map names
+    none: such a word proves no copy); or, with `note`, the post a note line of the bridge is about."""
+
+    of: str
+    home: str
+    seq: int
+    sender: str = ""
+    at: int = 0
+    note: bool = False
+
+
+def stream_ms(ns: int) -> int:
+    """The milliseconds this host holds for a post whose stream timestamp is `ns` nanoseconds: the
+    delivery's seconds (`natsbus.parse_ack`) times 1000, cut, as `_on_post` sets a post's `create_at`.
+    The bridge's `at` (ADR-046) is compared through it, so both sides hold the same number."""
+    return int(ns / 1e9 * 1000)
+
+
+def _word_seq(channel: str, of: Any) -> int | None:
+    """The sequence of a bus id of `channel` in a bridge's word, None for anything else."""
+    got = parse_post_id(of) if isinstance(of, str) else None
+    return got[1] if got is not None and got[0] == channel else None
+
+
+def _copy_word(channel: str, mm_id: Any, entry: Any) -> BridgeWord | None:
+    """One entry of a history answer's `copies`, read strictly: a Mattermost id, `of` a bus id of the asked
+    channel, `sender` "" or a NATS name, `at` a whole number of nanoseconds (absent: 0). None for any other."""
+    if not isinstance(mm_id, str) or not _ID.fullmatch(mm_id) or not isinstance(entry, Mapping):
+        return None
+    seq, sender, at = _word_seq(channel, entry.get("of")), entry.get("sender", ""), entry.get("at", 0)
+    if seq is None or not isinstance(sender, str) or isinstance(at, bool) or not isinstance(at, int) or at < 0:
+        return None
+    if sender and not is_nats_user(sender):
+        return None
+    return BridgeWord(post_id(channel, seq), channel, seq, sender, at)
+
+
+def _note_word(channel: str, mm_id: Any, of: Any) -> BridgeWord | None:
+    """One entry of a history answer's `notes`, read strictly; None for any other."""
+    seq = _word_seq(channel, of)
+    if seq is None or not isinstance(mm_id, str) or not _ID.fullmatch(mm_id):
+        return None
+    return BridgeWord(post_id(channel, seq), channel, seq, note=True)
 
 
 def _copy_bus_id(ch: str, raw: Mapping[str, Any], props_prefix: str) -> str | None:
@@ -1254,6 +1303,9 @@ class NatsPort:
         self._keys = _Keys()
         self._person_names: dict[str, str] = {}  # person id -> the name the bridge last showed
         self._mm_post_channel: OrderedDict[str, str] = OrderedDict()  # Mattermost post id -> channel name
+        # ADR-046: what the bridge's history answers said of its own posts, by Mattermost id (`_take_words`)
+        self._bridge_words: OrderedDict[str, BridgeWord] = OrderedDict()
+        self._proving: set[str] = set()  # the channels whose bridge answered `copies`: it proves its copies
         # Plan B piece 6: people's replies in the thread of a NATS post (an ask's), by Mattermost id
         self._person_replies: OrderedDict[str, Post] = OrderedDict()
         # Those on their way to the agent, trusted as ever (not `stale`), by id: the root and the person (`told`)
@@ -2947,18 +2999,25 @@ class NatsPort:
             return None
         if home is None or got[0] != home:
             return None
-        return got[1] if await self._bridge_author(home, got[1], post.user_id) else None
+        return got[1] if await self._bridge_author(home, got[1], post.user_id, post.id) else None
 
-    async def _bridge_author(self, home: str, seq: int, user_id: str) -> bool:
+    async def _bridge_author(self, home: str, seq: int, user_id: str, mm_post: str = "") -> bool:
         """Whether `user_id` is the author the bridge copies a NATS post of `home` under: the
         bridge bot, or the bot `<bot prefix><sender>` of that post's own NATS sender (one the
         session has). The one author check the live path uses (`_copy_of`), shared by history.
+
+        A second proof beside the bots' records (ADR-046, RT-6.42 step 11): the bridge named the
+        Mattermost post `mm_post` the copy of exactly this post in a history answer (`_said_copy`),
+        whichever bot it stands under: the bridge's shared one, or one whose record is gone. Either
+        proof is enough.
 
         After a restart the memory may have fallen out, so the sender of a copy is unknown.
         The session's own bot is still the copy's author for a sequence that is an open ask of
         this session (`_asks`, RT-6.11 step 7), and only for one: any other unknown sequence
         names no sender and is no copy.
         """
+        if mm_post and self._said_copy(home, seq, mm_post):
+            return True
         bridge = await self._bridge()
         if bridge and user_id == bridge:
             return True
@@ -3122,8 +3181,10 @@ class NatsPort:
 
     async def _copiers(self, home: str) -> bool:
         """Whether the home can have the bridge's copies: the bridge bot is a bot account, or
-        the bridge's signal named a bot prefix (one read for a batch)."""
-        return bool(self._bot_prefix(home)) or (bool(self._bridge_bot) and bool(await self._bridge()))
+        the bridge's signal named a bot prefix (one read for a batch), or the home's bridge proves
+        its copies in its history answers (ADR-046)."""
+        return bool(self._bot_prefix(home)) or home in self._proving \
+            or (bool(self._bridge_bot) and bool(await self._bridge()))
 
     async def _unmirrored(self, home: str, posts: list[Post], *, after_mark: bool = False) -> list[Post]:
         """Mattermost's posts of the NATS home without the bridge's copies; `after_mark` (a read of what came
@@ -5917,8 +5978,63 @@ class NatsPort:
             if not isinstance(got, list):
                 raise _HistoryError("the bridge's history answer has no post list")
             posts.extend(got)
+            self._take_words(channel, result)
             last = result
         return last, posts
+
+    def _take_words(self, channel: str, result: Mapping[str, Any]) -> None:
+        """ADR-046, RT-6.42 step 11: the bridge's word on its own posts in one part of a history answer, `copies`
+        (the copies its id map names) and `notes` (its note lines), kept by Mattermost id. Each entry is read
+        strictly and one that does not hold is dropped alone: the page is never lost over it. The newest word on a
+        post stands; an answer that does not name a post takes nothing back, and only the bound lets the oldest
+        go (COPY_WORDS_MAX)."""
+        copies, notes = result.get("copies"), result.get("notes")
+        if isinstance(copies, Mapping):
+            self._proving.add(channel)
+        words = [_copy_word(channel, i, e) for i, e in (copies.items() if isinstance(copies, Mapping) else ())]
+        words += [_note_word(channel, i, of) for i, of in (notes.items() if isinstance(notes, Mapping) else ())]
+        ids = [*(copies if isinstance(copies, Mapping) else ()), *(notes if isinstance(notes, Mapping) else ())]
+        for mm_id, word in zip(ids, words):
+            if word is not None:
+                self._bridge_words[mm_id] = word
+                self._bridge_words.move_to_end(mm_id)
+        while len(self._bridge_words) > COPY_WORDS_MAX:
+            self._bridge_words.popitem(last=False)
+
+    def bridge_word(self, mm_post: str) -> BridgeWord | None:
+        """What the bridge said of the Mattermost post `mm_post` in a history answer this port read (ADR-046):
+        the post it copies with its NATS sender, or the post its note line is about; None where it said
+        nothing. For reading and attribution alone: it sets no trust, wakes nobody and makes no task."""
+        return self._bridge_words.get(mm_post)
+
+    def _said_copy(self, home: str, seq: int, mm_post: str) -> bool:
+        """ADR-046: whether the bridge named `mm_post` the copy of exactly the home's post `seq`, of the sender and
+        the time this host holds for it. A post in the memory: its NATS sender and its `create_at`. One the
+        memory lacks: only an open ask of this session, by the session's own name and the ask's second (the asks
+        file keeps whole seconds). A word without a sender or a time proves nothing: a reset stream numbers anew,
+        and the id map may still name the old copy of a number, even one of the same sender."""
+        word = self._bridge_words.get(mm_post)
+        if word is None or word.note or (word.home, word.seq) != (home, seq) or not word.sender or not word.at:
+            return False
+        sender = self._sender_of(home, seq)
+        if sender is not None:
+            return word.sender == sender and stream_ms(word.at) == self._posts[home][seq].create_at
+        bus = self._live()
+        if bus is None or word.sender != bus.name or seq in self._posts.get(home, {}):
+            return False
+        asked = self._open_ask_at(home, seq)
+        return asked is not None and stream_ms(word.at) // 1000 == asked
+
+    def _open_ask_at(self, home: str, seq: int) -> int | None:
+        """The second this session's open ask `seq` of the home was posted at, as the asks file keeps it
+        (`asks.add`: the post's `create_at`, cut to seconds); None for no open ask and where the asks cannot be read."""
+        if self._open_ask(home, seq) is not True:
+            return None
+        try:
+            return next((int(a.asked) for a in self._asks() if a.mm == post_id(home, seq)), None)
+        except Exception as exc:  # noqa: BLE001 — unknown: no proof
+            log.info("nats: the open asks were not read (%s)", type(exc).__name__)
+            return None
 
     async def _history_copies(self, channel: str,
                               raws: Sequence[Mapping[str, Any]]) -> dict[str, str]:
@@ -5940,7 +6056,7 @@ class NatsPort:
             raw_id = _text(raw, "id")
             if not raw_id:
                 continue
-            if not await self._bridge_author(channel, got[1], _text(raw, "user_id")):
+            if not await self._bridge_author(channel, got[1], _text(raw, "user_id"), raw_id):
                 continue
             out[raw_id] = post_id(channel, got[1])
         return out

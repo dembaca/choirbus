@@ -77,6 +77,7 @@ class Host:
     heard: int = 0  # the NATS posts delivered so far
     off_page: set[str] = field(default_factory=set)  # of it, what only a thread's read shows
     posted: list[str] = field(default_factory=list)  # what the server answered in the channel by itself
+    said: dict[str, Any] | None = None  # the answer's `copies` (ADR-046); None: a bridge that sends none
 
     def events(self) -> list[Any]:
         return list(self.p.inbox._waiting())
@@ -158,7 +159,8 @@ def restarted(start: Callable[[], Process], asked: list[str],  # noqa: F811
     monkeypatch.setattr(session_file, "_alias", [])  # the readable name latched here stays out of other tests
 
     async def begin(*history: dict[str, Any], record: tuple[str, ...] | None = None, alias: bool = True,
-                    entry: int = 0, left: bool = False, opens: bool = True) -> Host:
+                    entry: int = 0, left: bool = False, opens: bool = True,
+                    said: Any = None) -> Host:
         p, now, records = start(), time.time(), ()
         # RT-6.65 step 8: the HELLO an earlier process kept; without a trace of one this were a new agent, which
         # gets no person's post from before its start (a copy whose author's look-up failed reads as one)
@@ -174,7 +176,7 @@ def restarted(start: Callable[[], Process], asked: list[str],  # noqa: F811
             await p.presence(f"bot.{LEFT_AGENT}.v1", {"v": 1, "agent": LEFT_AGENT, "bot": LEFTS_BOT, "username": PREFIX + LEFT_AGENT,
                                                 "owner_account": OWNER_ACCOUNT, "iat": int(now) - 7200,
                                                 "exp": int(now) - 3600}, now)
-        h = Host(p, list(history))
+        h = Host(p, list(history), said=said(p) if callable(said) else said)
         _serve(h, monkeypatch)
         if entry:
             foreignhold.hold(Held(post=f"n1:home:{entry}", root="", channel=WORK, kind="mention", source="agent",
@@ -211,6 +213,8 @@ def _serve(h: Host, monkeypatch: pytest.MonkeyPatch) -> None:
 
     async def answer(channel: str, *, thread: str = "", **_kw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         root = next((r["root_id"] or r["id"] for r in h.history if r["id"] == thread), thread)
+        if h.said is not None:  # as NatsPort._history takes the bridge's word from each part
+            p.port._take_words(channel, {"copies": h.said})
         return ({"v": 1, "channel": channel, "channel_id": WORK, "thread": root},
                 [r for r in h.history if (root in (r["id"], r["root_id"]) if root else r["id"] not in h.off_page)])
 
@@ -276,6 +280,28 @@ async def test_a_copy_is_no_task_and_carries_no_mark(
     for item in await h.items():
         _request_only(item)
     assert (await h.tasks()).get("tasks", []) == []
+
+
+def word(n: int, sender: str) -> dict[str, Any]:
+    """The bridge's word in its history answer that `mm(n)` is its copy of `n1:home:<n>` by `sender` (ADR-046)."""
+    return {mm(n): {"of": f"n1:home:{n}", "sender": sender, "at": int(time.time() - 60) * 10 ** 9}}
+
+
+@pytest.mark.parametrize("sender", [STRANGER, SIBLING, "me"])
+@pytest.mark.parametrize("record", SETTINGS, ids=["no record", "nobody", "approved"])
+async def test_a_copy_the_bridge_proved_is_no_task_wakes_nobody_and_carries_no_mark(
+        restarted: Any, sender: str, record: tuple[str, ...] | None) -> None:
+    """ADR-046, RT-6.42 step 11: the bridge's word that a post under its shared bot is its copy, and whose, serves
+    reading and attribution alone. Whoever it names, an agent of the same owner and this agent included, the copy
+    is no task, sets no mark of trust or of an agent's, and wakes nobody."""
+    h = await restarted(copy(7, user=BRIDGE_BOT), record=record,
+                        said=lambda p: word(7, p.me if sender == "me" else sender))
+    got = h.p.port.bridge_word(mm(7))
+    assert got is not None and got.sender == (h.p.me if sender == "me" else sender)
+    for item in await h.items():
+        _request_only(item)
+        assert not item.get("from_agent")
+    assert (await h.tasks()).get("tasks", []) == [] and await h.wake() == (False, "")
 
 
 async def test_a_copy_of_an_own_agent_s_task_is_a_task(restarted: Any) -> None:
