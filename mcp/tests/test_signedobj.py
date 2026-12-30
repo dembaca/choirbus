@@ -89,6 +89,29 @@ def test_a_chat_approvals_is_no_approval_and_no_certificate() -> None:
     assert not set(so.KINDS) & set(so.APPROVAL_SCHEMAS)
 
 
+def test_a_pattern_names_exactly_the_patterns_and_partners_adr_026_gives() -> None:
+    """ADR-026 point 3 (#807): `coordinator` or `ad-hoc`, the partner `allowed` or `none`, by value; the vectors hold
+    each, and one with a pattern a later release may add is refused whole."""
+    assert so.PATTERNS == ("coordinator", "ad-hoc") and so.PARTNERS == ("allowed", "none")
+    good = [json.loads(c["bytes"]) for c in VECTORS["objects"] if c["kind"] == "pattern"]
+    assert {o["pattern"] for o in good} == set(so.PATTERNS) and {o["partners"] for o in good} == set(so.PARTNERS)
+    assert max(o["until"] - o["iat"] for o in good) == so.TERM_MAX
+    assert set(so.SCHEMAS["pattern"]) == {"signer", "signer_key", "home", "pattern", "partners", "until", "iat", "exp",
+                                          "nonce"}
+
+
+def test_a_pattern_never_comes_unsigned() -> None:
+    """Only the passkey sets a pattern (ADR-026 point 2): RT-6.64's unsigned form refuses the kind."""
+    from choirbus import pinning, unsigned
+
+    obj = json.loads(next(c["bytes"] for c in VECTORS["objects"] if c["kind"] == "pattern"))
+    assert so.check_object(obj) == "pattern"  # signed, it is a kind of its own
+    obj["signer_key"] = ""
+    with pytest.raises(so.SignedObjectError) as e:
+        unsigned.parse(pinning.make_envelope(obj, {}))
+    assert e.value.rule == "kind"
+
+
 def test_every_kind_has_a_vector_and_every_vector_a_kind() -> None:
     assert {c["kind"] for c in VECTORS["objects"]} == set(so.KINDS) == set(so.SCHEMAS) == set(so.LIFE)
 
@@ -189,8 +212,10 @@ def test_the_five_kinds_that_left_with_0_123_0_are_refused_as_unknown() -> None:
             so.parse(c["raw"].encode())
         assert e.value.rule == "kind", c["why"]
     # the person's own key (ADR-024), the follow record (ADR-030, RT-6.54) and which approvals need a
-    # signature (#1379), whose foreign requests the agents answer (ADR-045, #1495): nothing that invites
-    assert set(so.KINDS) == {"owner-key", "key-added", "key-removed", "follow", "chat-approvals", "foreign-requests"}
+    # signature (#1379), whose foreign requests the agents answer (ADR-045, #1495), a home owner's organisation
+    # pattern (ADR-026, #807): nothing that invites
+    assert set(so.KINDS) == {"owner-key", "key-added", "key-removed", "follow", "chat-approvals", "foreign-requests",
+                             "pattern"}
 
 
 def test_a_raw_number_is_not_read_as_a_boolean() -> None:

@@ -560,6 +560,14 @@ def test_user_props_refuse_the_keys_the_bridge_sets_on_a_copy():
     assert a2a.user_props({prefix + "mine": 1})[1] == ""
 
 
+def test_user_props_refuse_the_watchs_marks():
+    """RT-6.62 step 9: `<prefix>watch` and `<prefix>term` are the watch's marks: a caller's is refused."""
+    prefix = a2a.user_prefix()
+    for key in ("watch", "term"):
+        extra, why = a2a.user_props({prefix + key: "n1:h:1#1"})
+        assert extra == {} and key in why, (key, why)
+
+
 @pytest.mark.parametrize("value, prefix", [
     (None, "x_"), ("", "x_"), ("bgl_", "bgl_"), ("abc1_", "abc1_"), (" bgl_ ", "bgl_"),
 ])

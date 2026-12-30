@@ -443,7 +443,7 @@ BUS_INFO = {
     "trusted_humans": {"humans": [{"id": "hu:x", "username": "ann"}], "source": "attested"},
     "login": {"state": "token", "reason": "logged in", "link": "https://kc.example/device", "code": "BCDF-GHJK"},
     "settings": {"source": "console", "console": "https://console.example", "differs": [], "fingerprint_source": "given"},
-    "ask_mode": {"mode": "coordinator", "signed": True},
+    "pattern": {"pattern": "ad-hoc", "counts": True, "effect": "no crown"},
     "trust": {"pinned": True, "pins": [{"name": "ann"}]},
     "warning": "a \x1b[31mred\x1b[0m warning",
 }
@@ -481,14 +481,14 @@ def test_me_prints_the_named_fields_and_never_the_login_link_or_code(tmp_path):
     assert seen == [("GET", "/v1/info?what=me")]
 
 
-def test_status_names_connection_console_login_ask_mode_pin_and_warning_without_control_characters(tmp_path):
+def test_status_names_connection_console_login_pattern_pin_and_warning_without_control_characters(tmp_path):
     p, _ = _info(tmp_path, "status", {"what": "status", "info": BUS_INFO})
     assert p.returncode == 0, p.stderr
     out = p.stdout
     assert "Connection: on the bus" in out and "Console: https://console.example" in out
     # RT-6.58: a token's reason is the model's text, so the person's line is the state alone
     assert "Fingerprint: matches (given)" in out and "Login: token\n" in out and "logged in" not in out
-    assert "Ask mode: coordinator (signed)" in out and "Pin and keys: pinned (ann)\n" in out
+    assert "Pattern: ad-hoc (no coordinator: questions go to the person)" in out and "Pin and keys: pinned (ann)\n" in out
     assert "Warning: a [31mred[0m warning" in out and "\x1b" not in out
     assert "BCDF-GHJK" not in out
 

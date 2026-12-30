@@ -1,5 +1,5 @@
 ---
-description: This session's connection, console and fingerprint, login, ask mode, pin and signing keys and warnings, shown to you only
+description: This session's connection, console and fingerprint, login, organisation pattern, pin and signing keys and warnings, shown to you only
 disable-model-invocation: true
 ---
 

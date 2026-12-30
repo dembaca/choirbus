@@ -269,9 +269,10 @@ _HOME_FEEDS = {"goals": "goal record", "trust": "trust object"}
 
 def _take_trust_object(data: bytes, sender: str) -> bool:
     """A record of the trust carrier to the module of its kind; False when neither takes it."""
-    from . import approvallevel, follow, foreignrecord, unsigned  # as in NatsBus._on_trust_msg
+    from . import approvallevel, follow, foreignrecord, pattern, unsigned  # as in NatsBus._on_trust_msg
 
-    return (follow.offer(data, sender=sender) or approvallevel.offer(data, sender=sender)
+    return (follow.offer(data, sender=sender) or pattern.offer(data, sender=sender)
+            or approvallevel.offer(data, sender=sender)
             or foreignrecord.offer(data, sender=sender) or unsigned.offer(data, sender=sender))
 
 
@@ -673,6 +674,8 @@ class PresenceCard:
     # None for an older server and while the number is not known for sure; 0 is a number.
     posts: int | None = None
     post_curve: str | None = None
+    # "ad-hoc" while the home's pattern `ad-hoc` counts at the agent's host (RT-6.62 step 10), else None.
+    pattern: str | None = None
 
 
 CARD_POSTS_MAX = 9999
@@ -863,6 +866,11 @@ def card_state(v: object) -> str | None:
     return v if isinstance(v, str) and v in CARD_STATES else None
 
 
+# RT-6.62 step 10: the one value a presence's `pattern` takes, stated while the home's pattern `ad-hoc`
+# counts at the agent's host (pattern.no_crown), else absent. Never shed: routing reads it.
+PATTERN_AD_HOC = "ad-hoc"
+
+
 def clean_card(card: PresenceCard) -> PresenceCard:
     """The card with every field bounded (the encoder's and the decoder's rule)."""
     return PresenceCard(harness=card_harness(card.harness), model=card_text(card.model, CARD_MODEL_MAX),
@@ -876,16 +884,48 @@ def clean_card(card: PresenceCard) -> PresenceCard:
                         hello=card_hello(card.hello),
                         capabilities=card_text(card.capabilities, CARD_CAPABILITIES_MAX) or None,
                         silent=card_epoch(card.silent) or None,
-                        posts=card_posts(card.posts), post_curve=card_curve(card.post_curve))
+                        posts=card_posts(card.posts), post_curve=card_curve(card.post_curve),
+                        pattern=PATTERN_AD_HOC if card.pattern == PATTERN_AD_HOC else None)
 
 
 _CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release",
-              "state", "project", "since", "background", "hello", "capabilities", "silent", "posts", "post_curve")
+              "state", "project", "since", "background", "hello", "capabilities", "silent", "posts", "post_curve",
+              "pattern")
 # What the encoder makes at most, as ASK_BODY_MAX: the stream's 4096 with a margin for headers a
 # client library may add. Past it the card's text fields go, least needed first (#352); the
 # status, the names, the switches, the counts and the times always stay.
 PRESENCE_BODY_MAX = 3840
 _CARD_SHED = ("posts", "post_curve", "capabilities", "usage", "release", "project", "task", "model", "branch")
+
+
+async def _adhoc_counts() -> bool:
+    """pattern.no_crown for the presence (RT-6.62 step 10), in a thread; in doubt False, never raises."""
+    from . import pattern  # here: pattern imports follow, which imports lease and this module
+
+    try:
+        return await asyncio.to_thread(pattern.no_crown)
+    except Exception as exc:  # noqa: BLE001 — in doubt `coordinator`, never a reason to look offline
+        log.info("nats bus: the home's pattern was not read (%s): not stated", type(exc).__name__)
+        return False
+
+
+def home_pattern(card: PresenceCard, att: Attestation | None, home: str) -> str:
+    """The pattern an agent's presence states, as a roster or the console shows it for `home` (RT-6.62 step
+    10): only where the agent's login record names that home and the home's owner as its own owner, the only
+    agents at which a pattern record counts. "" otherwise."""
+    if card.pattern is None or att is None or att.home != home or att.home_owner != att.owner_anchor:
+        return ""
+    return card.pattern if att.home_owner else ""
+
+
+def crown_despite_adhoc(holder: str, agents: Iterable[str], card_of: Callable[[str], PresenceCard],
+                        attestation_of: Callable[[str], Attestation | None], home: str) -> bool:
+    """RT-6.62 step 10: `holder`, the crown holder of `home`, is an agent of the home's owner and states no
+    pattern while another of `agents` (the home's listening ones) shows `ad-hoc`: an older host's claim."""
+    att = attestation_of(holder)
+    if att is None or card_of(holder).pattern or att.home != home or att.owner_anchor != att.home_owner:
+        return False
+    return bool(att.home_owner) and any(home_pattern(card_of(a), attestation_of(a), home) for a in agents)
 
 
 def presence_gap(agents: int) -> float:
@@ -901,7 +941,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
                     shown: Mapping[str, Any] | None = None,
                     dm_lane: bool = False, follows: bool = False, pinned: bool = False,
                     approvals: Mapping[str, Any] | None = None,
-                    foreign_requests: Mapping[str, Any] | None = None, person_dm: bool = False) -> bytes:
+                    foreign_requests: Mapping[str, Any] | None = None, person_dm: bool = False,
+                    adhoc: bool = False) -> bytes:
     """The presence body; `bot` is the agent's Mattermost bot id (RT-6.37) and `name` that
     bot's username, the name people and coordinator("who") know the agent by (the operator
     console shows it, ADR-015); each left out when ''. `card`: the HELLO card's data
@@ -924,6 +965,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     foreignrecord.stated says; left out without one. `person_dm` (RT-6.67 step 9): this host hands a person's
     direct message to its agent as the event `dm`; the bridge carries one only to an agent whose last presence
     says so. Left out when False, and an older bridge ignores the key.
+    `adhoc` (RT-6.62 step 10): the home's pattern `ad-hoc` counts at this host, stated as `pattern`
+    `"ad-hoc"`; left out otherwise. The agent's own word, and older readers ignore the key.
     """
     if status not in _STATUSES:
         raise MessageError("unknown status")
@@ -934,6 +977,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
         body["name"] = bot_name
     body.update({key: True for key, on in (("dm", dm), ("dm_lane", dm_lane), ("follows", follows),
                                            ("pinned", pinned), ("person_dm", person_dm)) if on})
+    if adhoc:
+        body["pattern"] = PATTERN_AD_HOC
     if approvals is not None:
         body["approvals"] = dict(approvals)
     if foreign_requests is not None:
@@ -3432,6 +3477,7 @@ class NatsBus:
         self.dm_source: Callable[[], bool] | None = None
         # RT-6.54 step 8: (follows, pinned) of this host for its home, stated in every presence
         self.trust_source: Callable[[], tuple[bool, bool]] | None = None
+        self._adhoc_stated = False  # RT-6.62 step 10: what _watch_level read last
         self._trust_flags: dict[str, tuple[bool, bool]] = {}
         from . import everpinned, ownerkeys  # RT-6.55: which owner's key list record counts at this host
 
@@ -3440,6 +3486,9 @@ class NatsBus:
         from . import approvallevel  # RT-6.52 step 12: the home whose level of signed approvals holds
 
         approvallevel.bind(self._level_home)
+        from . import pattern  # ADR-026 point 3: the session's own attestation, by which a pattern record counts
+
+        pattern.bind(self._pattern_attestation)
         # Plan B piece 9: the status the bridge shows for this agent, stated in every presence
         # (`shown`); None or a failing source states none, and the bridge shows nothing of it.
         self.shown_source: Callable[[], Mapping[str, Any] | None] | None = None
@@ -4449,6 +4498,9 @@ class NatsBus:
             # The trust objects of this home (ADR-024, RT-6.52 step 10b): the login service makes the
             # consumer only for an agent with a home; an older one makes none and this stays quiet.
             await nc.subscribe(f"{DELIVER}.{name}.trust", cb=self._on_trust_msg)
+            from . import pattern  # ADR-026 point 3: the wait for the carrier (pattern.opened says when anew)
+
+            pattern.opened()
             # The owner's key list record (RT-6.55): the login service's own stream KEYS and this agent's
             # consumer `<name>_keys`; one that is not made (an older login service) leaves this quiet.
             await nc.subscribe(f"{DELIVER}.{name}.keys", cb=self._on_keys_msg)
@@ -4486,6 +4538,7 @@ class NatsBus:
         self.too_large = False
         self._lost = False  # logged in and subscribed: the next hello says lost only after a new loss
         self._stood = True
+        pattern.stood()  # only an opening that stood lets the next one keep the pattern's wait
         self._member_now.set()  # announce the memberships again on this connection
         if nc.is_closed:  # lost while subscribing
             self._connected = False
@@ -4915,6 +4968,7 @@ class NatsBus:
         from . import approvallevel, follow, foreignrecord  # as in _on_trust_msg
 
         await follow.before_presence()  # RT-6.64: whether an unsigned follow counts, for the presence's flags
+        self._adhoc_stated = await _adhoc_counts()  # RT-6.62 step 10: the presence states `ad-hoc`
         try:  # RT-6.63: the number of the foreign-requests record in force, stated beside
             self._foreign_stated = await foreignrecord.stated()
         except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
@@ -5230,7 +5284,8 @@ class NatsBus:
         """Withdraw this agent's crown claim in a channel (RT-6.38 step 1, #1573): the JSON text
         `"withdrawn"` on its claim subject. The bus forgets its own claim at once, so the claim
         that follows is a plain one without `since` (NatsPort._renewal_since names none without a
-        claim of its own). Only tests call it: coordinator("release") does not use it yet (#807)."""
+        claim of its own). The tick calls it while the home's pattern `ad-hoc` counts (RT-6.62 step 6,
+        lease._adhoc_tick); coordinator("release") does not."""
         ch = self._sendable(channel)
         await self._publish(f"{self._s.presence}.crown.{ch}.{self.name}", encode_withdrawal())
         self._forget_claim(ch, self.name)
@@ -5583,7 +5638,8 @@ class NatsBus:
                                dm_lane=True,  # RT-6.36 step 7: this bus reads its DM lane
                                follows=follows, pinned=pinned, approvals=approvals,
                                foreign_requests=getattr(self, "_foreign_stated", None) if status != "bye" else None,
-                               person_dm=self.person_dm)  # RT-6.67 step 9
+                               person_dm=self.person_dm,  # RT-6.67 step 9
+                               adhoc=self._adhoc_stated)  # RT-6.62 step 10
 
     def _own_trust_flags(self) -> tuple[bool, bool]:
         """(follows, pinned) for this presence (RT-6.54 step 8); a failing source states neither."""
@@ -5768,6 +5824,13 @@ class NatsBus:
         is only as fresh as the last message, and a withdrawal would not arrive."""
         return "" if self._lost else self.home_of(self.name) or ""
 
+    def _pattern_attestation(self) -> Attestation | None:
+        """This session's own attestation, by which a pattern record counts (pattern.py, ADR-026 point 3); None
+        while the connection is lost, as in _level_home, or while it backs no home word (home_of)."""
+        if self._lost or self.home_of(self.name) is None:
+            return None
+        return self.attestation_of(self.name)
+
     def _tell_carrier(self) -> None:
         """Whether this connection gets the trust objects: without them the end of a follow would
         not arrive, so no kept record counts meanwhile (follow.carrier, RT-6.54 step 3)."""
@@ -5783,10 +5846,11 @@ class NatsBus:
         whichever connection it arrives, a record seen twice changes nothing (#1350). Any other kind (an `owner-key`, `key-added`, `key-removed` an older console
         sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038).
         A `chat-approvals` is judged and remembered (approvallevel.offer, RT-6.52 step 12), a
-        `foreign-requests` kept (foreignrecord.offer, RT-6.52 step 1d), an unsigned record of the two kinds
+        `foreign-requests` kept (foreignrecord.offer, RT-6.52 step 1d), a `pattern` judged and kept, whose
+        `ad-hoc` ends the crown (pattern.offer, RT-6.62 step 6), an unsigned record of the two kinds
         that may be one apart from them (unsigned.offer, RT-6.64).
         A message that is not the TRUST consumer's is dropped."""
-        from . import follow  # it imports the crown's view (lease), which this module must not
+        from . import follow, pattern  # follow imports the crown's view (lease), which this module must not
 
         ack = parse_ack(msg.reply, TRUST_STREAM, f"{self.name}_trust")
         if ack is None:
@@ -5803,6 +5867,7 @@ class NatsBus:
         finally:
             # after the record itself: the last one of a replay counts with it
             follow.delivered(ack.pending, first=ack.consumer_seq == 1, since=since)
+            pattern.carrier_moved()  # RT-6.62 step 5a: a record offered before the end counts from now
         if not taken:
             log.debug("nats bus: a trust object of no kind this host reads dropped (seq %d)", ack.stream_seq)
 

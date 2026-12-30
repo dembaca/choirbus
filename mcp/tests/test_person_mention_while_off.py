@@ -1042,7 +1042,7 @@ async def test_a_plain_post_left_waiting_at_a_crash_still_comes_back(monkeypatch
     m = backlog.load_marks(path)
     assert m.seq == {"home": 40} and m.today == {"home": 41}
     await p2.end("kill")
-    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author: server.lease.WAKE_CROWN)
+    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author, post=None: server.lease.WAKE_CROWN)
     p3 = await back(monkeypatch, path)
     assert p3.backlog.fresh
     await p3.deliver(41, post_body(MM, "lunch at twelve?"), age=30.0)
@@ -1088,18 +1088,16 @@ async def test_an_ask_mode_post_read_back_stale_switches_nothing(monkeypatch: py
                                                                  age: float) -> None:
     """RT-6.65 step 8 (#1645, review finding 2), RT-6.25 step 2: a trusted human's `ask-mode coordinator` post
     that names the agent, written while the session was off. Ten minutes old or ten days, it comes back `stale`
-    and switches nothing: the home's mode stays, and the post reaches the agent as data, without
-    `from_trusted_human`."""
+    and is not the server's (no ask mode since #1867; the 👑 would answer a live one): the post reaches the
+    agent as data, without `from_trusted_human`."""
     path = tmp_path / "m.json"
     await away(monkeypatch, path, "bye")
     if age > DAY:
         ended(path, ago=age + HOUR)
     p2 = await back(monkeypatch, path)
-    before = await server.askroute.mode(p2.client, ME)
     await p2.deliver(41, post_body(MM, f"ask-mode coordinator\n@{ME} from now on"), age=age)
     await p2.verdict()
     items = await p2.items()
-    assert await server.askroute.mode(p2.client, ME) == before and before[0] == "direct"
     (item,) = items
     assert item["post"]["id"] == MM
     asks_first(item)
@@ -1144,8 +1142,7 @@ async def test_a_stale_post_of_the_history_is_shown_to_neither_the_ask_mode_nor_
     """RT-6.65 step 8 (#1645, review finding 2), RT-6.25 step 2: the bridge's history brings a trusted human's
     `ask-mode coordinator` post of ten minutes ago (its read reaches a day back, so only a post that young). It
     comes `stale`, where the port judges it (comeback.AWAY) and where it cannot (comeback.UNJUDGED): the backfill
-    shows it to neither `askroute.observe` nor `mandate.observe`, the home's mode stays, and the post reaches the
-    agent as data."""
+    shows it to neither `askroute.observe` nor `mandate.observe`, and the post reaches the agent as data."""
     import choirbus.websocket_inbox as wi
 
     seen: list[str] = []
@@ -1164,13 +1161,11 @@ async def test_a_stale_post_of_the_history_is_shown_to_neither_the_ask_mode_nor_
     p2 = process(monkeypatch, path, history)
     if not judged:
         await _unjudged(monkeypatch, p2)
-    before = await server.askroute.mode(p2.client, ME)
     await _history_read(p2)
     items = [i for i in await p2.items() if i["post"]["id"] == "b" * 26]
     (item,) = items
     asks_first(item, comeback.AWAY if judged else comeback.UNJUDGED)
     assert "b" * 26 not in seen, "a stale post is shown to no observer"
-    assert await server.askroute.mode(p2.client, ME) == before and before[0] == "direct"
     await p2.end()
 
 
@@ -1396,7 +1391,7 @@ async def test_a_plain_post_from_while_the_coordinator_was_off_reaches_it_once(
     history = Threads([])
     await away(monkeypatch, path, "bye", history)
     ended(path)
-    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author: server.lease.WAKE_CROWN)
+    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author, post=None: server.lease.WAKE_CROWN)
     history.posts.append(person_raw(now_ms() - 600_000, "b" * 26, "lunch at twelve?"))
     p2 = await back(monkeypatch, path, history)
     if consumer == "brings it too":
@@ -1451,7 +1446,7 @@ async def test_a_stale_reply_in_another_agents_thread_is_not_the_crowns(monkeypa
     history = Threads([])
     await away(monkeypatch, path, "bye", history)
     ended(path)
-    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author: server.lease.WAKE_CROWN)
+    monkeypatch.setattr(server.lease, "plain_wake", lambda uid, author, post=None: server.lease.WAKE_CROWN)
 
     async def peers(_client: Any, root: str, _uid: str, *, circle: bool = False) -> bool:
         return root == MM_COPY  # the thread of a peer that is reachable now (gate.other_agents_thread)

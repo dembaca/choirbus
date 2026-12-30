@@ -17,7 +17,8 @@ console's twin of the encoding (`console/web/src/trust/`; #817). It holds
   approvals need a signature (ADR-025's amendment of 2026-12-23, #1379), checked and remembered by
   `approvallevel.py`, by which an unsigned approval of an ask counts (`waiver.py`), and
   `foreign-requests`, whose requests the person's agents answer without an ask (ADR-045, #1495),
-  judged by `foreignrecord.py`;
+  judged by `foreignrecord.py`; and `pattern`, a home owner's organisation pattern for that home (ADR-026
+  point 3, #807), judged and kept by `pattern.py` and shown in `bus_info.pattern`; in `ad-hoc` the home has no crown;
 - the **checks of a signature** (ADR-022 point 5): a passkey's WebAuthn assertion (ES256,
   EdDSA, RS256) against a public key the host pinned, the time window by the host's own clock.
   An `owner-key`'s MAC is parsed (`pinning.py`), never checked: from 0.130.0 no host acts on one.
@@ -50,7 +51,7 @@ MAX_OBJECT_BYTES = 8 * 1024  # ADR-022 point 4's limit of a signed answer, an ob
 
 ALGS = ("ES256", "EdDSA", "RS256")
 CLASSES = ("approach", "effect", "host")  # ADR-021
-KINDS = ("owner-key", "key-added", "key-removed", "follow", "chat-approvals", "foreign-requests")
+KINDS = ("owner-key", "key-added", "key-removed", "follow", "chat-approvals", "foreign-requests", "pattern")
 
 # Longest lives, in seconds (ADR-024 points 3, 5 and 6).
 OWNER_KEY_LIFE = 10 * 60
@@ -348,6 +349,12 @@ def _LEVEL(v: Any) -> None:  # noqa: N802 — a check like _HOME
         raise _bad("a level is needed: one word of 1 to 16 lower case letters")
 
 
+# A home's organisation pattern (ADR-026 points 1 and 3; #807): today's crown, or none. Read by value, not by shape:
+# a record with a pattern this release does not know is refused whole, and the home stays `coordinator`.
+PATTERNS = ("coordinator", "ad-hoc")
+PARTNERS = ("allowed", "none")  # whether the home allows the owner's conversation partner (ADR-026 point 6)
+
+
 # A key as a pin holds it (ADR-024 point 1): the credential's id, its public key as SPKI (what
 # `getPublicKey()` gives, so the host parses no CBOR), the algorithm and the device label.
 KEY = _obj({"cred": _bytes(maxlen=1024), "pub": _bytes(maxlen=1024), "alg": _enum(*ALGS),
@@ -386,6 +393,11 @@ SCHEMAS: dict[str, dict[str, Check]] = {
                                               "people": _list(_PERSON, 0, FOREIGN_PEOPLE_MAX)}),
                                         0, FOREIGN_HOMES_MAX),
                          "until": _int(), **_TIMES},
+    # ADR-026 point 3 (#807): the organisation pattern the home's owner sets for `home`, and whether it allows the
+    # owner's conversation partner; `until` at most 90 days after `iat`. Nothing beyond these keys: a record with
+    # any other is refused whole (point 2). A newer record replaces the one before.
+    "pattern": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), "home": _HOME, "pattern": _enum(*PATTERNS),
+                "partners": _enum(*PARTNERS), "until": _int(), **_TIMES},
 }
 # Exactly these kinds `parse` takes: a test holds the two lists together.
 assert set(SCHEMAS) == set(KINDS)
@@ -465,6 +477,7 @@ def parse_approval(raw: bytes) -> tuple[str, dict[str, Any]]:
 LIFE: dict[str, int] = {
     "owner-key": OWNER_KEY_LIFE, "key-added": KEY_ADDED_LIFE, "key-removed": KEY_ADDED_LIFE,
     "follow": KEY_ADDED_LIFE, "chat-approvals": KEY_ADDED_LIFE, "foreign-requests": KEY_ADDED_LIFE,
+    "pattern": KEY_ADDED_LIFE,
 }
 
 
@@ -524,7 +537,7 @@ def _check_foreign_requests(obj: Mapping[str, Any]) -> None:
 
 # What a kind holds beyond its keys, their types and its life.
 _KIND_RULES: dict[str, Check] = {"follow": _check_follow, "chat-approvals": _check_chat_approvals,
-                                 "foreign-requests": _check_foreign_requests}
+                                 "foreign-requests": _check_foreign_requests, "pattern": _check_term}
 
 
 def chat_approval_level(record: Mapping[str, Any], home: str) -> str:

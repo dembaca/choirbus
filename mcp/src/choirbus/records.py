@@ -40,11 +40,6 @@ def root() -> str:
     return url.removesuffix("/release")
 
 
-def modes_url(channel_id: str) -> str:
-    """Where a home's ask mode is published: `…/modes/<id>`."""
-    return f"{root()}/modes/{mm_id(channel_id, 'channel')}"
-
-
 def mandates_url(channel_id: str) -> str:
     """Where a home's mandate is published: `…/mandates/<id>`."""
     return f"{root()}/mandates/{mm_id(channel_id, 'channel')}"
@@ -77,7 +72,7 @@ Http = Callable[[], httpx.AsyncClient]
 
 async def _get(http: Http, url: str, *, name: str, none_error: str = "",
                missing: type[ValueError] = NoMandateEndpoint, exact: bool = False) -> str | None:
-    """GET one signed record from `url`. A 404 is "none" for the ask mode (no `none_error`); for the
+    """GET one signed record from `url`. A 404 is "none" without a `none_error` (the crown record); for the
     others only the bridge's own body (`none_error`; `exact`: that object and nothing else) is, any
     other 404 raises `missing` (a bridge without the endpoint, or a proxy in front of it), so that a
     rollout never reads it as `off`."""
@@ -106,11 +101,6 @@ async def _get(http: Http, url: str, *, name: str, none_error: str = "",
     return record
 
 
-async def ask_mode_record(http: Http, channel_id: str) -> str | None:
-    """The signed ask-mode record of a home: `GET …/modes/<id>`, None on 404."""
-    return await _get(http, modes_url(channel_id), name="ask mode record")
-
-
 async def mandate_record(http: Http, channel_id: str) -> str | None:
     """The signed mandate record of a home: `GET …/mandates/<id>`; only a 404 with the bridge's own
     body `{"error":"no mandate set"}` means none, any other 404 raises NoMandateEndpoint."""
@@ -136,8 +126,8 @@ async def debug_record(http: Http, channel_id: str) -> str | None:
 
 
 class Reader:
-    """The four readers with an HTTP client of their own, made at the first read and closed with
-    the session (`close`): what the port holds (NatsPort.ask_mode_record and the others)."""
+    """The readers with an HTTP client of their own, made at the first read and closed with
+    the session (`close`): what the port holds (NatsPort.mandate_record and the others)."""
 
     def __init__(self) -> None:
         self._client: httpx.AsyncClient | None = None
@@ -151,9 +141,6 @@ class Reader:
         if self._client is not None:
             await self._client.aclose()
             self._client = None
-
-    async def ask_mode_record(self, channel_id: str) -> str | None:
-        return await ask_mode_record(self._http, channel_id)
 
     async def mandate_record(self, channel_id: str) -> str | None:
         return await mandate_record(self._http, channel_id)

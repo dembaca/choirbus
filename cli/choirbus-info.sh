@@ -2,7 +2,7 @@
 # What this session knows of itself and of the bus, for the person at the machine (RT-6.58):
 #
 #   choirbus-info.sh me        # name and alias, home and guests, owner and trusted humans, capabilities, model, version
-#   choirbus-info.sh status    # connection, console and fingerprint, login, ask mode, pin and keys, warnings
+#   choirbus-info.sh status    # connection, console and fingerprint, login, pattern, pin and keys, warnings
 #   choirbus-info.sh roster    # the reachable agents of the home: name, status, model, task, 👑
 #
 # Claude Code's /choirbus:me, /choirbus:status and /choirbus:roster run it from the
@@ -80,7 +80,7 @@ st='
     "Console: " + ($i.settings.console // "none" | t) + " (settings from \($i.settings.source // "none" | t))",
     "Fingerprint: " + (if $i.settings.differs == null then "not compared" elif ($i.settings.differs | length) > 0 then "differs: \([$i.settings.differs[] | t] | join(", "))" else "matches (\($i.settings.fingerprint_source // "none" | t))" end),
     "Login: \($i.login.state | t)" + (if $i.login.reason and $i.login.state != "token" then " (\($i.login.reason | t))" else "" end),
-    "Ask mode: \($i.ask_mode.mode // "not known" | t)" + (if $i.ask_mode.signed then " (signed)" else "" end),
+    "Pattern: \($i.pattern.pattern // "coordinator" | t)" + (if $i.pattern.effect == "no crown" then " (no coordinator: questions go to the person)" else " (questions go to the coordinator first)" end),
     "Pin and keys: " + ($i.trust | pinline) + ($i.trust.keys | keyline),
     (if $i.release.latest // $i.release.newer then "Release: \([$i.release.latest, $i.release.newer] | map(strings) | first | t) is available" else empty end),
     (.status_line | if . == "on" then "Status line: on"

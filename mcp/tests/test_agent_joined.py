@@ -112,7 +112,7 @@ async def test_the_pusher_wakes_only_the_holder(monkeypatch):
 
     monkeypatch.setattr(server, "_in_my_thread", mine)
     holds = {"crown": lease.WAKE_CROWN}
-    monkeypatch.setattr(server.lease, "plain_wake", lambda _uid, _author: holds["crown"])
+    monkeypatch.setattr(server.lease, "plain_wake", lambda _uid, _author, _post=None: holds["crown"])
     item = _push_item(_hello())
     assert await server._push_addressed(item) and item["kind"] == joined.KIND
 
@@ -154,7 +154,7 @@ async def test_the_unsure_paths_still_mark_a_new_agent(monkeypatch):
     monkeypatch.setattr(server.lease, "_user_id", my_id)
     monkeypatch.setattr(server, "_get_client", lambda: None)
     monkeypatch.setattr(server, "_in_my_thread", unsure)
-    monkeypatch.setattr(server.lease, "plain_wake", lambda _uid, _author: lease.WAKE_CROWN)
+    monkeypatch.setattr(server.lease, "plain_wake", lambda _uid, _author, _post=None: lease.WAKE_CROWN)
     for _ in range(2):  # the second time the author is known: no wake from the mark, still marked
         item = _push_item(_hello(task="#12 review"))
         assert await server._push_addressed(item) and item["kind"] == joined.KIND
@@ -232,7 +232,7 @@ async def test_wait_for_events_marks_a_new_agent_as_the_push_does(monkeypatch):
     monkeypatch.setattr(server.lease, "routes", routes)
     for wake, kind in ((lease.WAKE_CROWN, joined.KIND), ("", "watched_channel")):
         joined.forget()
-        monkeypatch.setattr(server.lease, "plain_wake", lambda _uid, _author, w=wake: w)
+        monkeypatch.setattr(server.lease, "plain_wake", lambda _uid, _author, _post=None, w=wake: w)
         post = _hello()
         item = _item(post)
         await server._crown_events([SimpleNamespace(kind="watched_channel", post=post)], [item])

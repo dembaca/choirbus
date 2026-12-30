@@ -184,9 +184,8 @@ SWITCHES = ("ask-mode coordinator", "`ask-mode coordinator`", "mandate: \U0001F4
 
 async def _switched(monkeypatch: pytest.MonkeyPatch, away: bool, where: str, signed: bool) -> dict[str, Any]:
     """A trusted human's switches in `where`, through the inbox: which of them the server kept for
-    itself instead of handing them to the agent, and what they set."""
+    itself instead of handing them to the agent (an `ask-mode …` post sets nothing since #1867)."""
     chat = Chat(away)
-    monkeypatch.setattr(askroute, "signed", lambda: signed)
     monkeypatch.setattr(mandate, "signed", lambda: signed)
     inbox = WebSocketInbox(client=chat, source=FakeEvents(*(  # type: ignore[arg-type]
         PostEvent(post_of({"id": f"{n:026d}", "user_id": HUMAN, "channel_id": where, "root_id": "", "message": text,
@@ -204,9 +203,7 @@ async def _switched(monkeypatch: pytest.MonkeyPatch, away: bool, where: str, sig
 
     monkeypatch.setattr(inbox, "_ask_mode", watched)
     await inbox._read_loop()
-    return {"taken": taken, "kept": askroute.stored(ME, WORK) or askroute.stored(ME, LOBBY_ID) or askroute.stored(ME, ""),
-            "mode": (await askroute.mode(chat, ME))[0],  # type: ignore[arg-type]
-            "home posts": inbox.last_home_at is not None, "said": [*chat.posted, *chat.sent_sync]}
+    return {"taken": taken, "home posts": inbox.last_home_at is not None, "said": [*chat.posted, *chat.sent_sync]}
 
 
 @pytest.mark.parametrize("signed", [False, True], ids=["no keys pinned", "keys pinned"])
@@ -215,7 +212,7 @@ async def test_a_switch_in_the_lobby_sets_nothing_while_the_home_is_missing(
     """An `ask-mode …` or mandate post is read before anything wakes the agent. In the lobby it sets
     nothing and is no post of the home, with the home and without it; in the home it is the server's."""
     monkeypatch.setenv("CB_TRUSTED_HUMANS", "dembaca")
-    nothing = {"taken": [], "kept": None, "mode": askroute.DIRECT, "home posts": False, "said": []}
+    nothing = {"taken": [], "home posts": False, "said": []}
     assert await _switched(monkeypatch, True, LOBBY_ID, signed) == nothing
     assert await _switched(monkeypatch, False, LOBBY_ID, signed) == nothing
     assert await homes.lobby_ids(Chat(True)) == {LOBBY_ID}  # type: ignore[arg-type]
@@ -227,13 +224,12 @@ async def test_a_switch_in_the_lobby_sets_nothing_while_the_home_is_missing(
         for chat in (Chat(True), Chat(False)):
             assert not await askroute.observe(chat, post, ME)  # type: ignore[arg-type]
             assert not await mandate.observe(chat, post, ME)  # type: ignore[arg-type]
-            assert (await askroute.mode(chat, ME))[0] == askroute.DIRECT  # type: ignore[arg-type]
-    home = await _switched(monkeypatch, False, WORK, signed)  # the same posts there do switch
+    home = await _switched(monkeypatch, False, WORK, signed)  # the same posts there are the server's
     assert home["home posts"]
-    if signed:  # with keys pinned a post sets nothing, but it is the server's, a mandate's too
-        assert home["taken"] == list(SWITCHES) and home["mode"] == askroute.DIRECT
+    if signed:  # with keys pinned a mandate post is the server's too
+        assert home["taken"] == list(SWITCHES)
     else:
-        assert home["taken"] == list(SWITCHES[:2]) and home["mode"] == askroute.COORDINATOR and home["kept"]
+        assert home["taken"] == list(SWITCHES[:2])
 
 
 @pytest.mark.parametrize("away", [False, True], ids=["home there", "home missing"])

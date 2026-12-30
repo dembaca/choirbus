@@ -11,7 +11,7 @@ from typing import Any
 import httpx
 import pytest
 
-from choirbus import askroute, attest, channel, debug, gate, lease, server
+from choirbus import attest, channel, debug, gate, lease, mandate, server
 from choirbus.a2a import props_view, with_debug
 from choirbus.model import Channel, NoDebugEndpoint
 
@@ -107,7 +107,7 @@ def _labels(text: str) -> set[str]:
     """The categories a debug text has a line for."""
     found = {line.split(":", 1)[0] for line in text.splitlines()}
     found |= {line.split("**")[1] for line in text.splitlines() if line.startswith("| **")}
-    sig = {"debug record", "attestation", "ask mode", "mandate"}
+    sig = {"debug record", "attestation", "mandate"}
     found |= {"sig"} if found & sig else set()
     return {c for c in ALL if c in found or (c == "props" and "props in" in found)}
 
@@ -342,9 +342,9 @@ async def test_a_slow_read_never_holds_an_event_back(chat, monkeypatch):
     hangs costs that event its lines, never its delivery."""
     monkeypatch.setattr(server, "DEBUG_EVENT_SEC", 0.1)
 
-    async def hang(client, uid):
+    async def hang(client, now=None):
         await asyncio.sleep(30)
-    monkeypatch.setattr(askroute, "info", hang)  # read for the sig line only
+    monkeypatch.setattr(mandate, "current", hang)  # read for the sig line only
     started = time.monotonic()
     slow, later = _post(HOLDER, "@agent-me hi", pid="q" * 26), _post(HUMAN, "@agent-me hi", pid="w" * 26)
     [first, second] = await _items(_event(slow, "mention"), _event(later, "mention"))
@@ -420,7 +420,7 @@ def test_the_push_carries_the_block_escaped_like_the_post():
 
 async def test_the_card_is_a_table_with_one_row_per_fact(chat):
     """RT-6.31 step 5: a two-column table, bold labels, the sig split into the
-    debug record, the ask mode and the mandate (each fact once), props as code
+    debug record and the mandate (each fact once; no ask mode since #1867), props as code
     blocks below it, times short and in UTC."""
     chat.debug_records[WORK] = record(ALL)
     question = _post(HUMAN, "@agent-me why?", pid="q" * 26)
@@ -430,8 +430,7 @@ async def test_the_card_is_a_table_with_one_row_per_fact(chat):
     assert lines[:2] == ["| what | value (times in UTC) |", "|:--|:--|"]
     rows = [ln for ln in lines if ln.startswith("| **")]
     labels = [ln.split("**")[1] for ln in rows]
-    assert labels == ["event", "wake", "identity", "debug record", "ask mode", "mandate", "asks",
-                      "calls"]
+    assert labels == ["event", "wake", "identity", "debug record", "mandate", "asks", "calls"]
     assert all(ln.endswith(" |") and ln.count(" | ") == 1 for ln in rows)
     text = "\n".join(lines)
     assert "| **debug record** | valid, kid " in text and "sig:" not in text
