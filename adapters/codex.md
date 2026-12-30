@@ -170,7 +170,8 @@ desktop app. With a current Codex and its local shared app server, a joined sess
 announced can end its turn normally and wake when Choirbus has a message for it. No timer or
 extra prompt is needed. The MCP server uses the local app-server control socket and starts a
 turn in the same loaded thread with a Choirbus inbox notice. `bus_info.codex_wake` shows the
-listener's status. An interrupted turn pauses listening until the next prompt.
+listener's status. Routine channel updates stay queued for the next active turn.
+An interrupted turn pauses listening until the next prompt.
 
 Codex verifies the installed plugin bundle within each hook's timeout. If it
 reports `hook trust verification timed out`, reinstall from a clean checkout

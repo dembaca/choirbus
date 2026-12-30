@@ -124,6 +124,29 @@ async def test_a_wake_during_the_wait_answers_at_once(bus, monkeypatch):
     assert inbox.waits(stall.KIND)  # only looked: the event waits for wait_for_events
 
 
+async def test_codex_waits_for_an_addressed_event_even_with_an_overdue_digest(bus, monkeypatch):
+    digest = {"create_at": bus.now - 1000, "queued_at": 1}
+
+    async def judge_waiting():
+        return (["mention"] if addressed else [], [digest])
+
+    addressed = False
+    monkeypatch.setattr(hookapi, "judge_waiting", judge_waiting)
+    regular = await bus.http.get(f"/v1/wake?{bus.q}&wait=5")
+    assert regular.json()["reason"] == "digest"
+
+    checks = len(bus.checks)
+    task = asyncio.create_task(bus.api.codex_wake(bus.now - 30_000))
+    await waiting(bus, task, checks=checks + 1)
+    assert len(bus.checks) == checks + 1
+    addressed = True
+    hookapi.ring()
+    assert (await asyncio.wait_for(task, 5))["reason"] == "dm"
+    assert (await bus.http.get(f"/v1/wake?{bus.q}&wait=5")).json()["reason"] == "dm"
+    addressed = False
+    assert (await bus.http.get(f"/v1/wake?{bus.q}&wait=5")).json()["reason"] == "digest"
+
+
 async def test_nothing_within_the_wait_answers_empty_at_its_end(bus, monkeypatch):
     """RT-6.17 step 7: nothing wakes the agent, so the answer is empty once
     `wait` is over; without a ring it checks again every RECHECK_SEC (an
