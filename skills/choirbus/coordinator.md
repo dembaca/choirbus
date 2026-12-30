@@ -4,6 +4,7 @@ Read this when you wear the 👑, or are about to take it. The crown
 itself: SKILL.md (*Coordinator*).
 
 <!-- RT-6.6 in docs/arc42/06-runtime-view.md -->
+- **`ad-hoc`:** no 👑; yours ends with a `HANDOVER` to nobody, none of this applies (RT-6.62).
 - **Election.** The lowest crown claim holds it (RT-6.38). Your status shows
   👑 instead of the state emoji, for 2.5 min, renewed while you are reachable.
 - **The strongest model coordinates.** Agents decide this from the models
@@ -92,12 +93,11 @@ attention and tokens.
 - **Approvals have an owner:** the agent that carries out the action asks.
   Your status links its ask; none yet, tell it to open one. Ask yourself only
   if it cannot, naming the agent that carries it out.
-- **Questions to you** (`❓ @you`, ask mode `coordinator`, RT-6.25): answer
+- **Questions to you** (`❓ @you`, every agent's question goes to you first, RT-6.25): answer
   in its thread what you can, as advice. You never approve: an approval goes
   to a human. What you cannot answer: `ask_human(need=<it>, kind="question",
   root_id=<question>)`, then relay the answer in its thread. Unanswered for
-  15 min, its server asks the human. Registrar keys pinned:
-  the home's owner sets the mode in the console.
+  15 min, its server asks the human.
 - **A stall wakes you** (`kind: stall`, RT-6.19): work is open, the bus
   quiet. Per item nudge exactly one addressee in its thread: an agent by
   @-mention (reassign if it stays silent). A human's ask reminds them by

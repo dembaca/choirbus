@@ -11,6 +11,7 @@ const REFUSED = new Map([
   ["refused", "The bus refused it: you have no right to send for this home (no agent of yours runs there)."],
   ["not_operator", "Only an operator may send."],
   ["rate", "Too many at once. Send again in a minute."],
+  ["owner", "Only the home's owner can change this."],
   ["passkey", NEEDS_KEY],
   ["keys_unread", KEYS_UNREAD],
 ])

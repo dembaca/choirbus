@@ -214,6 +214,8 @@ def build(
     mandated: Mapping[str, str] | None = None,
     followed: Mapping[str, str] = _NONE,
     bots: Mapping[str, str] = _NONE,
+    counted: Callable[[str], bool] | None = None,
+    calls: Collection[str] = (),
 ) -> list[dict[str, Any]]:
     """The tasks of the work channel: top-level TASK / DELEGATE posts and
     their threads, newest change last. Only the task's own thread moves it:
@@ -224,7 +226,8 @@ def build(
     close written while it held the crown (props.a2a.crown) counts too.
     `mandated`: root id -> the mandate post that covers it (RT-6.26 step 5). `followed`: root id
     -> the follow record that covered it (RT-6.54 step 5). `bots`: the bridge's bot records, bot
-    id -> the agent's NATS name (`_author`)."""
+    id -> the agent's NATS name (`_author`). `counted` (RT-6.62 step 8, an `ad-hoc` home): whether a take by
+    that author id counts, None for any; `calls`: roots that are open calls, taken like a TASK."""
     now_ms = now_ms or int(time.time() * 1000)
     order = _live(posts)
 
@@ -241,7 +244,7 @@ def build(
             continue
         if kind == "ASSIGNMENTS":
             last_assignments = p.create_at
-        elif kind in ("TASK", "DELEGATE") and p.id not in untrusted:
+        elif _task_root(p, calls) and p.id not in untrusted:
             msg = p.message
             refs = [*_SPEC.findall(msg), *(f"#{n}" for n in _ISSUE.findall(msg))]
             tasks[p.id] = {
@@ -251,6 +254,7 @@ def build(
                 "mandated": (mandated or {}).get(p.id),
                 "followed": followed.get(p.id),
                 "_candidates": _candidates(msg, bot_named, who(p)),
+                "_counted": counted,
             }
     _follow(tasks, order, _aliases(order, tasks, names, bots), who, coordinators)
 
@@ -410,7 +414,7 @@ def _crown(p: Post, author: str, coordinators: Collection[str]) -> bool:
 def _apply(t: dict[str, Any], p: Post, author: str,
            coordinators: Collection[str] = ()) -> None:
     kind = p.kind or ""
-    if t["agent"] is None and kind in TAKES and author != t["by"]:
+    if t["agent"] is None and kind in TAKES and _takes(t, p, author):
         if not t["_candidates"] or author in t["_candidates"]:
             t["agent"] = author
     if author == t["agent"]:
@@ -430,6 +434,18 @@ def _apply(t: dict[str, Any], p: Post, author: str,
     else:
         return
     t["updated"] = p.create_at
+
+
+def _takes(t: Mapping[str, Any], p: Post, author: str) -> bool:
+    """A take by `author` counts for the task: not its own author's, and (RT-6.62 step 8) in an `ad-hoc` home only
+    one its rule counts."""
+    counted = t.get("_counted")
+    return author != t["by"] and (counted is None or bool(counted(p.user_id)))
+
+
+def _task_root(p: Post, calls: Collection[str]) -> bool:
+    """A root that is a task: a `TASK` or `DELEGATE`, or an open call (RT-6.62 step 8)."""
+    return p.kind in ("TASK", "DELEGATE") or p.id in calls
 
 
 def answering(reactions: Collection[Reaction], names: Mapping[str, str],
@@ -676,7 +692,7 @@ def roster(rows: list[RosterEntry], posts: Sequence[Post], names: Mapping[str, s
     agent that reports them (ADR-008); agents with one `limit_5h.resets_at`
     are on one subscription and get the same `limit_shared`
     {group, agents} (group: 1, 2, … in row order; agents: how many).
-    `version` and `source` (RT-6.30): see the row below."""
+    `version` and `source` (RT-6.30), `pattern` and `crown_despite_ad_hoc` (RT-6.62): see the row below."""
     cards = _cards(posts, names)
     out = []
     for r in rows:
@@ -689,6 +705,8 @@ def roster(rows: list[RosterEntry], posts: Sequence[Post], names: Mapping[str, s
                # A guest that holds its own home's crown (ADR-002).
                "crown": f"{a2a.symbol(Mark.CROWN)} of ~{r.crown_of}" if r.crown_of else None,
                "role": meta.get("role"), **_current(r, card),
+               # RT-6.62 step 10: an `ad-hoc` home; and an owner's older host that still wears the 👑 there
+               "pattern": r.pattern, "crown_despite_ad_hoc": r.crown_despite_ad_hoc,
                "skills": [s.get("name") for s in card.get("skills") or []] or None,
                # RT-6.30: the version its status names, else its HELLO card's;
                # source "unsigned", "plugin" or an older server's "unchecked"; none: unknown.

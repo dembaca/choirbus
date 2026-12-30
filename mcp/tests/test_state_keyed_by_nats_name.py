@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from choirbus import askroute, lease, ownpost, session_file, unanswered
+from choirbus import lease, ownpost, session_file, unanswered
 from choirbus import websocket_inbox as _wi  # noqa: F401 — the wake rule's module
 from choirbus.model import Post
 
@@ -95,13 +95,11 @@ def test_key_checks_accept_a_nats_name_and_still_reject_junk(state: Path) -> Non
     for key in (UID, NAME):
         assert session_file.key_ok(key)
         assert lease._file("presence", key) == state / f"presence-{key}.env"
-        assert askroute._path(key) == state / f"askmode-{key}.env"
     for key in ("", "../x", "a/b", "a.b", "-a", "a b", "a" * 129, "a" * 24, "a" * 27, "b" * 24 + "1",
                 "A" * 26, "Y" * 25, "a" * 25 + "_", "a" * 12 + "-" + "a" * 13, "a" * 12 + "." + "a" * 13,
                 "a" * 12 + "/" + "a" * 12, "agent-" + "a2" * 13):
         assert not session_file.key_ok(key)
         assert lease._file("presence", key) is None
-        assert askroute._path(key) is None
     # Elsewhere a bot id stays 26 characters.
     assert lease._UID.fullmatch(NAME) is None
 

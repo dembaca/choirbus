@@ -194,3 +194,90 @@ async def test_records_only_own_bot_id_judged_by_the_holders_name_not_the_bot(mo
     c.descriptions |= {ME_NAME: "for @carol · trusts @carol · via agent-registrar"}
     _view(monkeypatch, lease.NatsState("ok", lease.CrownView(me=ME_NAME, holder=ME_NAME)))
     assert await mandate.task_marks(c, [_nats_post(BOT, 7)], now=NOW) == {}
+
+
+async def test_in_a_home_without_a_coordinator_the_mandate_does_not_count_and_is_kept(monkeypatch):
+    """RT-6.62 step 6, RT-6.26 (#1867, ADR-026): while `ad-hoc` counts, the mandate ("Accept tasks from",
+    which the console hides without a coordinator) marks nothing and bus_info says why; nothing is
+    deleted: back in `coordinator` it counts again."""
+    from choirbus import pattern
+
+    c = _chat(monkeypatch)
+    mine = _nats_post(HOLDER_NAME, 7)
+    assert await mandate.judge(c, [mine], NOW) == {mine.id: (REC, "dembaca")}
+    monkeypatch.setattr(pattern, "no_crown", lambda now=None: True)
+    assert await mandate.judge(c, [mine], NOW) == {}
+    m, why = await mandate.current(c, NOW)
+    assert m is None and why == mandate.NO_COORDINATOR
+    assert (await mandate.info(c, NOW)) == {"why": mandate.NO_COORDINATOR}
+    monkeypatch.setattr(pattern, "no_crown", lambda now=None: False)
+    assert await mandate.judge(c, [mine], NOW) == {mine.id: (REC, "dembaca")}
+    assert (await mandate.info(c, NOW))["holder"] == HOLDER_NAME
+
+
+async def test_a_mandate_counts_only_once_the_homes_pattern_is_read(monkeypatch):
+    """RT-6.62 step 6: a mandate counts only once the home's pattern is read. Before, `judge` marks
+    nothing and keeps no verdict, so the next look judges the post; once it is read, the post is marked."""
+    from choirbus import pattern
+
+    c = _chat(monkeypatch)
+    mine = _nats_post(HOLDER_NAME, 7)
+    monkeypatch.setattr(pattern, "waits", lambda now=None: True)
+    assert await mandate.judge(c, [mine], NOW) == {}
+    assert await mandate.task_marks(c, [mine], now=NOW) == {}
+    assert mine.id not in mandate._judged
+    monkeypatch.setattr(pattern, "waits", lambda now=None: False)
+    assert await mandate.task_marks(c, [mine], now=NOW) == {mine.id: REC}
+
+
+async def test_the_gate_for_foreign_requests_judges_a_mandated_task_later_until_the_pattern_is_read(monkeypatch):
+    """RT-6.62 step 6, RT-6.63 step 2: a mandate counts only once the home's pattern is read, so the gate
+    for foreign requests judges such a post later, and then as a task."""
+    from choirbus import foreignarrival, foreignjudge, pattern
+
+    c = _chat(monkeypatch)
+    mine = _nats_post(HOLDER_NAME, 7)
+    monkeypatch.setattr(pattern, "waits", lambda now=None: True)
+    assert await foreignjudge.tasks_of(c, [mine]) == {mine.id: foreignarrival.LATER}
+    monkeypatch.setattr(pattern, "waits", lambda now=None: False)
+    assert await foreignjudge.tasks_of(c, [mine]) == {mine.id: "a task by the home's mandate"}
+
+
+async def test_the_gate_for_foreign_requests_judges_a_mandated_task_while_the_pattern_is_read(monkeypatch):
+    """RT-6.62 step 6, RT-6.63 step 2: a mandate counts only once the home's pattern is read; a post the
+    gate for foreign requests judges while it is being read is a task or judged later, never neither."""
+    from choirbus import follow, foreignarrival, foreignjudge, pattern
+
+    c = _chat(monkeypatch)
+    mine = _nats_post(HOLDER_NAME, 7)
+    state = {"waits": True}
+    monkeypatch.setattr(pattern, "waits", lambda now=None: state["waits"])
+    real = follow.judge
+
+    async def read_meanwhile(*a, **k):
+        state["waits"] = False
+        return await real(*a, **k)
+
+    monkeypatch.setattr(follow, "judge", read_meanwhile)
+    assert await foreignjudge.tasks_of(c, [mine]) == {mine.id: foreignarrival.LATER}
+
+
+async def test_a_mandate_counts_nothing_while_the_sessions_own_login_record_is_missing(monkeypatch):
+    """RT-6.62 step 6, the failure rows of step 5a: with an `ad-hoc` record of the owner kept, a session whose own
+    login record is missing (the connection lost, or not back yet after a reconnect whose carrier needs no new
+    wait) cannot tell its pattern: no mandate marks a post, and nothing is kept, so the next look judges it
+    again; once the record is back and `coordinator` counts, the post is marked."""
+    from types import SimpleNamespace
+
+    from choirbus import pattern
+
+    c = _chat(monkeypatch)
+    mine = _nats_post(HOLDER_NAME, 7)
+    monkeypatch.setattr(pattern, "waits", lambda now=None: False)
+    monkeypatch.setattr(pattern, "_own", lambda: None)
+    monkeypatch.setitem(pattern._kept, WORK, SimpleNamespace(obj={"pattern": pattern.AD_HOC, "home": WORK}))
+    assert await mandate.judge(c, [mine], NOW) == {}
+    assert await mandate.task_marks(c, [mine], now=NOW) == {}
+    assert mine.id not in mandate._judged
+    monkeypatch.delitem(pattern._kept, WORK)
+    assert await mandate.task_marks(c, [mine], now=NOW) == {mine.id: REC}

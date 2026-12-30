@@ -1,7 +1,7 @@
-"""The channel header's bus line (RT-6.6 step 7) with the home's ask mode
-(RT-6.25) and its mandate (RT-6.26): only the crown holder's server sends it,
-to the bridge, which writes the header (plan B piece 9); only when it changes,
-and nothing is ever decided from it."""
+"""The channel header's bus line (RT-6.6 step 7) with the ask mode (RT-6.25: always
+`coordinator` from a holder since #1867, whatever the old setting says) and the home's
+mandate (RT-6.26): only the crown holder's server sends it, to the bridge, which writes
+the header (plan B piece 9); only when it changes, and nothing is ever decided from it."""
 
 import time
 
@@ -22,13 +22,13 @@ DAY_MS = mandate.DAY_MS
 END = 1_796_083_200_000  # 2026-12-01T00:00Z
 
 
-def _line(mode: str = "direct", delegation: str = "none", mark: str = BUS_MARK) -> str:
+def _line(mode: str = "coordinator", delegation: str = "none", mark: str = BUS_MARK) -> str:
     """The bus line since #541 (RT-6.6 step 7), as this server sends it: no link."""
     return f"{mark} Choirbus enabled Channel. Ask mode: {mode}, Delegation: {delegation}"
 
 
 SENT = _line(mark=":choirbus:")  # what the bridge is sent: it sets mark and link itself
-SENT_COORD = _line("coordinator", mark=":choirbus:")
+SENT_DIRECT = _line("direct", mark=":choirbus:")  # the form an older holder in `direct` sent
 
 
 def _old_bus(name: str = "agent-old", at: str = "22:40") -> str:
@@ -91,52 +91,49 @@ def test_the_line_per_mode_and_mandate():
     """RT-6.6 step 7, RT-6.25, RT-6.26: both facts always shown, the mandate with
     its end (RT-6.26 step 3) or without one; the custom mark and no link (the bridge sets
     both from its own settings)."""
-    assert lease.bus_line() == SENT
-    assert lease.bus_line(True) == SENT_COORD
-    assert lease.bus_line(mandate=("hub", END)) == _line(delegation=HUB_UNTIL, mark=":choirbus:")
-    assert lease.bus_line(mandate=("hub", 0)) == _line(delegation=f"{CROWN} of ~hub", mark=":choirbus:")
+    assert lease.bus_line() == SENT_DIRECT
+    assert lease.bus_line(True) == SENT
+    assert lease.bus_line(mandate=("hub", END)) == _line("direct", HUB_UNTIL, ":choirbus:")
+    assert lease.bus_line(mandate=("hub", 0)) == _line("direct", f"{CROWN} of ~hub", ":choirbus:")
     assert lease.bus_line(True, ("hub", END)) == _line("coordinator", HUB_UNTIL, ":choirbus:")
 
 
-async def test_a_mode_change_on_the_heartbeat_sends_once(holder, monkeypatch):
-    """RT-6.25 step 8 and RT-6.6 step 7: a changed mode (here CB_ASK_ROUTE, as
-    a record read on the heartbeat would) makes the holder send the line once;
-    an unchanged one sends nothing more."""
+async def test_the_old_setting_changes_no_line(holder, monkeypatch):
+    """RT-6.25 step 2 (#1867) and RT-6.6 step 7: the holder sends `Ask mode: coordinator` once,
+    whatever CB_ASK_ROUTE says, and an unchanged line nothing more."""
     c = _Chat()
     _no_mandate()
-    await lease.header_tick(c, BOT)
-    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
+    monkeypatch.setenv("CB_ASK_ROUTE", "direct")
     for _ in range(3):
         await lease.header_tick(c, BOT)
-    assert holder["bridge"].sent == [SENT, SENT_COORD]
+    assert holder["bridge"].sent == [SENT]
 
 
 async def test_a_non_holder_never_sends(holder, monkeypatch):
     """RT-6.6 step 7: only the home's crown holder sends the line."""
     holder["now"] = False
     c = _Chat()
-    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
     _mandate()
     await lease.header_tick(c, BOT)
     assert holder["bridge"].sent == []
 
 
-async def test_a_kept_switch_shows_at_once(holder):
-    """RT-6.25 step 2 and RT-6.6 step 7: the holder's server that keeps a
-    trusted human's switch sends the line right away."""
+async def test_an_ask_mode_post_changes_no_line(holder):
+    """RT-6.25 step 8 (#1867) and RT-6.6 step 7: a trusted human's `ask-mode direct` post is
+    answered, and the line stays as it was."""
     c = _Chat()
     _no_mandate()
-    assert (await askroute.mode(c, BOT))[0] == askroute.DIRECT
     await lease.header_tick(c, BOT)
     assert holder["bridge"].sent == [SENT]
-    switch = post_of({"id": SWITCH, "message": "ask-mode coordinator", "user_id": HUMAN,
+    switch = post_of({"id": SWITCH, "message": "ask-mode direct", "user_id": HUMAN,
                       "channel_id": WORK, "create_at": 1000})
     assert await askroute.observe(c, switch, BOT) is True
-    assert holder["bridge"].sent == [SENT, SENT_COORD]
+    await lease.header_tick(c, BOT)
+    assert holder["bridge"].sent == [SENT]
 
 
-async def test_a_kept_switch_on_a_non_holder_sends_nothing(holder):
-    """RT-6.6 step 7: a server without the crown keeps the switch, the header stays."""
+async def test_an_ask_mode_post_on_a_non_holder_sends_nothing(holder):
+    """RT-6.6 step 7: a server without the crown takes the post, the header stays."""
     holder["now"] = False
     c = _Chat()
     switch = post_of({"id": SWITCH, "message": "ask-mode coordinator", "user_id": HUMAN,
@@ -181,12 +178,11 @@ async def test_a_failure_is_tried_again_at_the_next_heartbeat(holder, monkeypatc
     next heartbeat sends the line."""
     c = _Chat()
     holder["bridge"].fails.append(failure)
-    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
     _no_mandate()
     await lease.header_tick(c, BOT)
     assert holder["bridge"].sent == []
     await lease.header_tick(c, BOT)
-    assert holder["bridge"].sent == [SENT_COORD]
+    assert holder["bridge"].sent == [SENT]
     await lease.header_tick(c, BOT)
     assert len(holder["bridge"].sent) == 1  # done: not sent again
 
@@ -198,9 +194,9 @@ async def test_a_change_without_the_crown_is_sent_when_it_is_regained(holder, mo
     _no_mandate()
     await lease.header_tick(c, BOT)
     holder["now"] = False
-    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
+    _mandate(end_ms=int(time.time() * 1000) + DAY_MS)
     await lease.header_tick(c, BOT)
     assert holder["bridge"].sent == [SENT]
     holder["now"] = True
     await lease._header(c, WORK, BOT)  # the crown passes to it (take_now)
-    assert holder["bridge"].sent == [SENT, SENT_COORD]
+    assert len(holder["bridge"].sent) == 2 and f"Delegation: {CROWN} of ~hub until " in holder["bridge"].sent[1]

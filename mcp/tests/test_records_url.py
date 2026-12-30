@@ -1,7 +1,7 @@
 """Plan B gate 6, PR 1 (#244, the cutover plan (removed; ADR-032) section 3): with CB_RECORDS_URL
 set, a home's signed records are read from the bridge's address, not the
-registrar's: the ask mode (RT-6.25 step 8), the mandate (RT-6.26 step 8) and the
-debug setting (RT-6.31 step 2). The address is parsed as the release notice
+registrar's: the mandate (RT-6.26 step 8) and the debug setting (RT-6.31 step 2);
+the ask mode (RT-6.25 step 8) is read no more since #1867 (0.134.0). The address is parsed as the release notice
 parses it (release.records_url); a setting it refuses reads nothing, as there.
 Unset, every address is the registrar's, as before. Verification is unchanged:
 a forged key id, another channel or an expired record is still refused."""
@@ -13,11 +13,11 @@ import time
 import httpx
 import pytest
 
-from choirbus import askroute, attest, debug, gate, lease, mandate, release, server
+from choirbus import attest, debug, gate, lease, mandate, release, server
 from choirbus.model import NoDebugEndpoint, NoMandateEndpoint
 
-from fakes import BOT, WORK
-from test_ask_mode_signed import _key, _sign, _x, record as mode_record
+from fakes import WORK
+from test_ask_mode_signed import _key, _sign, _x
 from test_debug import record as debug_record
 from test_mandate import HUMAN, NOW, NOW_MS, OTHER, _Homes
 from test_mandate_signed import record as mandate_record
@@ -35,7 +35,7 @@ def test_unset_no_record_is_read(monkeypatch):
     the bridge only (the registrar's route went with the bot, ADR-032)."""
     monkeypatch.delenv(release.RECORDS_ENV, raising=False)
     c = _adapter()
-    for url in (c.modes_url, c.mandates_url, c.debug_url):
+    for url in (c.mandates_url, c.debug_url):
         with pytest.raises(ValueError, match="is not set: a home's records are read from the bridge only"):
             url(WORK)
     assert c._client is None
@@ -47,12 +47,11 @@ def test_unset_no_record_is_read(monkeypatch):
 ])
 def test_with_the_setting_the_records_come_from_the_bridge(monkeypatch, setting):
     """The setting names the bridge as the release notice reads it (its base, `…/register/v1`,
-    `…/agents` or the full `…/release`); the three records sit beside the release record.
+    `…/agents` or the full `…/release`); the records sit beside the release record.
     """
     monkeypatch.setenv(release.RECORDS_ENV, setting)
     c = _adapter(register="https://reg.example/register/v1/agents")
     root = "https://bridge.example/register/v1"
-    assert c.modes_url(WORK) == f"{root}/modes/{WORK}"
     assert c.mandates_url(WORK) == f"{root}/mandates/{WORK}"
     assert c.debug_url(WORK) == f"{root}/debug/{WORK}"
     assert release.records_signer() == "the bridge"
@@ -65,10 +64,10 @@ def test_with_the_setting_the_records_come_from_the_bridge(monkeypatch, setting)
 async def test_a_refused_setting_reads_nothing_not_the_registrar(monkeypatch, setting):
     """As the release notice does (release.records_url): plain http to a host that is not
     loopback, credentials, a query, another scheme: no request at all, a failed read
-    (the kept mode holds, the mandate goes stale, debug stays off), never the registrar."""
+    (the mandate goes stale, debug stays off), never the registrar."""
     monkeypatch.setenv(release.RECORDS_ENV, setting)
     c = _adapter(register="https://reg.example/register/v1/agents")
-    for read in (c.ask_mode_record, c.mandate_record, c.debug_record):
+    for read in (c.mandate_record, c.debug_record):
         with pytest.raises(ValueError, match="no record is read"):
             await read(WORK)
     assert c._client is None  # no request went anywhere
@@ -76,22 +75,19 @@ async def test_a_refused_setting_reads_nothing_not_the_registrar(monkeypatch, se
 
 # --- the fetch from the bridge, without a bot ---------------------------------------------
 
-async def test_a_session_without_a_bot_reads_all_three_records_from_the_bridge(monkeypatch, bridge):
+async def test_a_session_without_a_bot_reads_the_records_from_the_bridge(monkeypatch, bridge):
     """No Mattermost token, no Authorization header: the bridge's reads are public, as the
     registrar's were; its own 404 bodies still mean none."""
     monkeypatch.setenv(release.RECORDS_ENV, bridge.url)
     c = _adapter(token=None)
-    assert await c.ask_mode_record(WORK) is None
     assert await c.mandate_record(WORK) is None
     assert await c.debug_record(WORK) is None
-    bridge.records[("modes", WORK)] = "m.o.de"
     bridge.records[("mandates", WORK)] = "man.da.te"
     bridge.records[("debug", WORK)] = "de.b.ug"
-    assert await c.ask_mode_record(WORK) == "m.o.de"
     assert await c.mandate_record(WORK) == "man.da.te"
     assert await c.debug_record(WORK) == "de.b.ug"
     paths = [p for p, _ in bridge.seen]
-    assert paths == [f"/register/v1/{k}/{WORK}" for k in ("modes", "mandates", "debug")] * 2
+    assert paths == [f"/register/v1/{k}/{WORK}" for k in ("mandates", "debug")] * 2
     assert all("authorization" not in h for _, h in bridge.seen)
     await c.close()
 
@@ -115,14 +111,12 @@ def _keys():
     return attest.pinned(_x(_key()))
 
 
-@pytest.mark.parametrize("kind", ["modes", "mandates", "debug"])
+@pytest.mark.parametrize("kind", ["mandates", "debug"])
 async def test_the_bridges_record_verifies_against_the_pinned_keys(monkeypatch, bridge, kind):
-    """A record signed by a pinned key, for this home, fresh: verified (RT-6.25, RT-6.26,
-    RT-6.31); a forged kid, another channel's record or an expired one: refused."""
+    """A record signed by a pinned key, for this home, fresh: verified (RT-6.26, RT-6.31); a forged kid, another channel's record or an expired one: refused."""
     monkeypatch.setenv(release.RECORDS_ENV, bridge.url)
     c = _adapter(token=None)
     make, read, verify = {
-        "modes": (mode_record, c.ask_mode_record, attest.verify_mode),
         "mandates": (mandate_record, c.mandate_record, attest.verify_mandate),
         "debug": (debug_record, c.debug_record, attest.verify_debug),
     }[kind]
@@ -155,13 +149,13 @@ async def test_the_bridges_record_verifies_against_the_pinned_keys(monkeypatch, 
 
 async def test_a_redirect_from_the_bridge_is_not_followed(monkeypatch, bridge):
     monkeypatch.setenv(release.RECORDS_ENV, bridge.url)
-    bridge.records[("modes", "e" * 26)] = "m.o.de"
-    bridge.raw[f"/register/v1/modes/{WORK}"] = (
-        302, {"Location": f"{bridge.url}/register/v1/modes/{'e' * 26}"}, b"")
+    bridge.records[("mandates", "e" * 26)] = "man.da.te"
+    bridge.raw[f"/register/v1/mandates/{WORK}"] = (
+        302, {"Location": f"{bridge.url}/register/v1/mandates/{'e' * 26}"}, b"")
     c = _adapter()
     with pytest.raises(httpx.HTTPStatusError):
-        await c.ask_mode_record(WORK)
-    assert [p for p, _ in bridge.seen] == [f"/register/v1/modes/{WORK}"]
+        await c.mandate_record(WORK)
+    assert [p for p, _ in bridge.seen] == [f"/register/v1/mandates/{WORK}"]
     await c.close()
 
 
@@ -171,9 +165,9 @@ async def test_a_body_over_the_cap_and_a_foreign_404_are_refused(monkeypatch, br
     monkeypatch.setenv(release.RECORDS_ENV, bridge.url)
     c = _adapter()
     big = json.dumps({"record": "x" * 9000}).encode()
-    bridge.raw[f"/register/v1/modes/{WORK}"] = (200, {"Content-Type": "application/json"}, big)
+    bridge.raw[f"/register/v1/debug/{WORK}"] = (200, {"Content-Type": "application/json"}, big)
     with pytest.raises(ValueError, match="over 8192 bytes"):
-        await c.ask_mode_record(WORK)
+        await c.debug_record(WORK)
     bridge.raw[f"/register/v1/mandates/{WORK}"] = (404, {}, b'{"error":"' + b"x" * 9000 + b'"}')
     with pytest.raises(NoMandateEndpoint, match="too long"):
         await c.mandate_record(WORK)
@@ -195,23 +189,20 @@ def test_a_fragment_is_refused_and_loopback_http_allowed(monkeypatch, setting, o
     monkeypatch.setenv(release.RECORDS_ENV, setting)
     c = _adapter()
     if ok:
-        assert c.modes_url(WORK).endswith(f"/register/v1/modes/{WORK}")
-        assert c.modes_url(WORK).startswith(setting.split("/register")[0])
+        assert c.mandates_url(WORK).endswith(f"/register/v1/mandates/{WORK}")
+        assert c.mandates_url(WORK).startswith(setting.split("/register")[0])
     else:
         with pytest.raises(ValueError, match="no record is read"):
-            c.modes_url(WORK)
+            c.mandates_url(WORK)
 
 
 class _BridgeChat(_Homes):
-    """The session's port: the home's three records read by a real adapter without a
+    """The session's port: the home's records read by a real adapter without a
     token (from the bridge when CB_RECORDS_URL is set), the rest as the fake."""
 
     def __init__(self, **kw):
         super().__init__(**kw)
         self.adapter = _adapter()
-
-    async def ask_mode_record(self, channel_id):
-        return await self.adapter.ask_mode_record(channel_id)
 
     async def mandate_record(self, channel_id):
         return await self.adapter.mandate_record(channel_id)
@@ -224,56 +215,13 @@ class _BridgeChat(_Homes):
 def e2e(monkeypatch, bridge):
     monkeypatch.setenv(attest.KEYS_ENV, _x(_key()))
     monkeypatch.setenv(release.RECORDS_ENV, bridge.url)
-    for kept in (askroute._warned, askroute._fetched, askroute._noted,
-                 mandate._reads, mandate._fetched, debug._states):
+    for kept in (mandate._reads, mandate._fetched, debug._states):
         kept.clear()
     c = _BridgeChat()
     monkeypatch.setattr(server, "_get_client", lambda: c)
     monkeypatch.setattr(gate, "_coord", None)
     monkeypatch.setattr(lease, "crown_held", lambda uid: False)
     return c
-
-
-async def test_the_ask_mode_end_to_end_from_the_bridge(e2e, bridge, monkeypatch):
-    """RT-6.25 step 8 with the bridge: kept with FROM=bridge and shown as `from: bridge`;
-    an untrusted setter and an older record change nothing; the release record served
-    under /modes/ (another typ) is refused; a refused setting keeps the stored mode, never
-    a switching post."""
-    uid = BOT
-    bridge.records[("modes", WORK)] = mode_record("coordinator", set_at=2000, by=HUMAN)
-    assert await askroute.refresh(e2e, uid, WORK) is True
-    kept = askroute.stored(uid, WORK, source=askroute.REGISTRAR)
-    assert kept is not None and kept["FROM"] == "bridge" and kept["MODE"] == "coordinator"
-    info = await askroute.info(e2e, uid)
-    assert info["source"] == "registrar" and info["from"] == "bridge" and info["signed"] is True
-    bridge.records[("modes", WORK)] = mode_record("direct", set_at=3000, by=OTHER, name="visitor")
-    assert await askroute.refresh(e2e, uid, WORK) is False
-    bridge.records[("modes", WORK)] = mode_record("direct", set_at=1000, by=HUMAN)
-    assert await askroute.refresh(e2e, uid, WORK) is False
-    bridge.records[("modes", WORK)] = mode_record("direct", set_at=4000, by=HUMAN,
-                                                  typ=attest.RELEASE_TYP)
-    assert await askroute.refresh(e2e, uid, WORK) is False
-    monkeypatch.setenv(release.RECORDS_ENV, "http://bridge.example")
-    bridge.records[("modes", WORK)] = mode_record("direct", set_at=5000, by=HUMAN)
-    assert await askroute.refresh(e2e, uid, WORK) is False
-    assert await askroute.mode(e2e, uid) == ("coordinator", "registrar")
-    assert len(bridge.seen) == 4  # the refused setting made no request
-
-
-async def test_the_ask_mode_from_the_registrar_says_no_bridge(e2e, monkeypatch):
-    """Unset: the kept file has no FROM and bus_info no `from`, as before."""
-    monkeypatch.delenv(release.RECORDS_ENV)
-    e2e.adapter = _adapter(register="https://reg.invalid/register/v1/agents")
-
-    async def from_registrar(channel_id):
-        return mode_record("coordinator", set_at=2000, by=HUMAN)
-    monkeypatch.setattr(e2e, "ask_mode_record", from_registrar)
-    assert await askroute.refresh(e2e, BOT, WORK) is True
-    assert "FROM" not in askroute.stored(BOT, WORK, source=askroute.REGISTRAR)
-    assert "from" not in await askroute.info(e2e, BOT)
-    # The kept record stays the registrar's once the setting is set, until a bridge read.
-    monkeypatch.setenv(release.RECORDS_ENV, "https://bridge.example")
-    assert "from" not in await askroute.info(e2e, BOT)
 
 
 async def test_the_mandate_end_to_end_from_the_bridge(e2e, bridge, monkeypatch):

@@ -128,3 +128,13 @@ func TestAPresenceWithTheCardsSinceStillDecodes(t *testing.T) {
 		t.Fatalf("%+v %v: the shown status must decode beside since", s, err)
 	}
 }
+
+// RT-6.62 step 10: an agent of an `ad-hoc` home states `pattern`; the bridge's
+// readers take only the keys they know.
+func TestAPresenceWithThePatternStillDecodes(t *testing.T) {
+	body := []byte(`{"v":1,"status":"online","bot":"bot-1","person_dm":true,"pattern":"ad-hoc"}`)
+	st, bot, err := Decode(body)
+	if err != nil || st != Online || bot != "bot-1" || !DecodePersonDM(body) {
+		t.Fatalf("%v %q %v: a body with the pattern must decode", st, bot, err)
+	}
+}

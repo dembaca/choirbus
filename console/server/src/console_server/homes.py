@@ -63,7 +63,7 @@ ACTS: dict[str, Act] = {
     "withdraw": Act("DELETE", "/v1/homes/{home}/handover", frozenset()),
     "accept": Act("POST", "/v1/homes/{home}/accept", frozenset()),
     "decline": Act("DELETE", "/v1/homes/{home}/offer", frozenset()),
-    "agents": Act("PUT", "/v1/homes/{home}/agents", frozenset({"ask_mode", "mandate", "debug"})),
+    "agents": Act("PUT", "/v1/homes/{home}/agents", frozenset({"mandate", "debug"})),
     "purpose": Act("PUT", "/v1/homes/{home}/purpose", frozenset({"purpose"}), frozenset({"purpose"})),
     "members": Act("PATCH", "/v1/directory/channels/{home}/members",
                    frozenset({"add_names", "remove_names", "remove"})),
@@ -101,7 +101,7 @@ def decode(raw: bytes) -> Request:
     if act_name == "members" and not any(doc.values()):
         raise BadAct("members: add_names, remove_names or remove")
     if act_name == "agents" and not doc:
-        raise BadAct("agents: ask_mode, mandate or debug")
+        raise BadAct("agents: mandate or debug")
     return Request(act_name, home, doc if act.fields else None)
 
 
@@ -201,14 +201,12 @@ FIELDS: dict[str, Callable[[Any], bool]] = {
     "remove_names": lambda v: _strings(v, NAMES_MAX, USER_RE),
     # members by id: one whose name does not resolve has no username
     "remove": lambda v: _strings(v, NAMES_MAX, SUB_RE),
-    "ask_mode": lambda v: v in ("direct", "coordinator", ""),
     "mandate": _mandate,
     "debug": _debug,
 }
 WHY = {"name": "", "why": "why: at most 200 printable characters", "to": "to: a chat username",
        "purpose": "purpose: at most 200 characters, no control character",
        "bridges": "bridges: a list of products",
-       "ask_mode": 'ask_mode: "direct", "coordinator" or "" (clears it)',
        "mandate": "mandate: null, or a home, an optional until (YYYY-MM-DD) and a note of at most"
                   " 200 printable characters",
        "debug": "debug: null, or categories (distinct, of wake, identity, sig, asks, calls, props,"
