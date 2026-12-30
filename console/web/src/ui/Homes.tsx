@@ -981,7 +981,7 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
 
   usePatternsKept()
   const openHome = useOpenHome(data, drafts, agentsDrafts, now)
-  const { approvals, foreign, settings, signAll, keys, reads, inRow, notesInRow, cells, selects, pair, memberParts } =
+  const { approvals, foreign, settings, signAll, keys, reads, patterns, inRow, notesInRow, cells, selects, pair, memberParts } =
     useHomeSettings({ api, me, data, mine, open: openHome.open, onMe })
 
   const count = agentCounts(cards)
@@ -1007,11 +1007,11 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
               onMattermost={setMattermost} onAct={act} />}>
             <OwnedRows data={data} row={(home, d) => (
               <HomeRow key={home.name} home={home} names={d.names} agents={count?.(home.name)} adHoc={adHocOf(cards, home.name)}
-                noCoordinator={patternNow(loadPattern(me.anchor ?? "", home.name), cards, home.name, nowSec()) === "ad-hoc"} chat={d.chat_people?.[home.name]}
+                noCoordinator={patternNow(loadPattern(me.anchor ?? "", home.name), cards, home.name, nowSec(), patterns) === "ad-hoc"} chat={d.chat_people?.[home.name]}
                 open={openHome.open === home.name} onEdit={() => { openHome.toggle(home.name) }}
                 onAct={act} confirm={confirm} onAddAgent={onAddAgent} retiredTermSec={d.retired_term_sec} now={now}
                 approvals={cells(home.name, home.public)}>
-                <HomeForms home={home} by={{ api, anchor: me.anchor ?? "", view: approvals.view, cards }} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
+                <HomeForms home={home} by={{ api, anchor: me.anchor ?? "", view: approvals.view, cards, own: patterns }} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
                   signing={selects(home.name, home.public)} pair={pair(home.name)}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }}
                   setAgentsDraft={(patch) => { setAgentsDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? AGENTS_EMPTY), ...patch } })) }} />

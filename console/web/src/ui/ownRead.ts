@@ -7,7 +7,7 @@ import { loadApprovals, saveApprovals, type SavedApprovals } from "../trust/appr
 import { loadFollows, saveFollow, type SavedFollow } from "../trust/followStore"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { checkSigner, parseEnvelope } from "../trust/envelope"
-import { ownSettings, type Delivered, type FollowRecord, type Found, type OwnSettings } from "../trust/ownSettings"
+import { ownPatterns, ownSettings, type OwnPatterns, type Delivered, type FollowRecord, type Found, type OwnSettings } from "../trust/ownSettings"
 import {
   APPROVAL_HOMES_MAX, APPROVAL_LEVELS, b64u, FOREIGN_LEVELS, LIFE, normalAnchor, SignedObjectError, TERM_MAX, unb64u, type ApprovalLevel, type ForeignLevel,
 } from "../trust/signedobj"
@@ -18,7 +18,7 @@ import { READING, sideAfter, UNREAD, type Side } from "./standing"
 import { loadKey, nowSec } from "./TrustParts"
 
 /** What was read of the two whole settings. The follows are only kept. */
-export interface OwnRead { approvals: Side; requests: Side }
+export interface OwnRead { approvals: Side; requests: Side; patterns?: OwnPatterns } // no `patterns`: not read
 export const ALL_READING: OwnRead = { approvals: READING, requests: READING }
 export const ALL_UNREAD: OwnRead = { approvals: UNREAD, requests: UNREAD }
 
@@ -164,6 +164,7 @@ async function judged(anchor: string, got: TrustOwn, keys: KeysView, copies: Cop
   keepRequests(anchor, records, own.requests, requests)
   keepFollows(anchor, own.follow)
   return {
+    patterns: await ownPatterns(records, anchor, keys, nowSec()),
     approvals: { ...approvals, ended: highest(gone.approvals), ...refusedOf(own, "chat-approvals", own.approvals) },
     requests: { ...requests, ended: highest(gone.requests), ...refusedOf(own, "foreign-requests", own.requests) },
   }
@@ -178,6 +179,7 @@ function remember(api: ConsoleApi, anchor: string, got: OwnRead, came: ReadonlyS
   const was = people.get(anchor) ?? ALL_READING
   const next = {
     approvals: sideAfter(was.approvals, got.approvals, came), requests: sideAfter(was.requests, got.requests, came),
+    patterns: got.approvals.state === "reading" ? was.patterns : got.patterns, // kept while it reads anew
   }
   people.set(anchor, next)
   return next
@@ -201,6 +203,7 @@ async function looked(api: ConsoleApi, anchor: string): Promise<{ read: OwnRead;
   const { got, came } = await recordsOf(anchor, answer, keys, copies)
   const next = {
     approvals: { ...got.approvals, lost: lost?.approvals }, requests: { ...got.requests, lost: lost?.requests },
+    patterns: got.patterns,
   }
   return { read: remember(api, anchor, next, new Set(came)), reads: got === ALL_READING }
 }

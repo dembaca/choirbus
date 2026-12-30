@@ -94,7 +94,7 @@ export function useHomeSettings({ api, me, data, mine, open, onMe }: In) {
     approvals: { ...approvals, again: boxed(approvals.again) },
     foreign: { ...foreign, again: boxed(foreign.again) },
     settings: { ...settings, sign: boxed(settings.sign), renew: boxed(settings.renew) },
-    signAll, keys, reads,
+    signAll, keys, reads, patterns: read.patterns,
     inRow, notesInRow, cells, selects, pair, memberParts,
   }
 }

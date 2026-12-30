@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { Found, OwnPatterns, PatternRecord } from "../trust/ownSettings"
 import { isValidElement, type ReactElement, type ReactNode } from "react"
 
 vi.mock("react", async (orig) => (await import("./hookTestHelper")).hooksOver(await orig<object>()))
@@ -9,9 +10,9 @@ vi.mock("../trust/passkey", async (orig) => ({
 
 import type { AgentCard, ConsoleApi, KeysView, TrustSend } from "../api/types"
 import { loads, parse, TERM_MAX, unb64u } from "../trust/signedobj"
-import { loadPattern, onPatterns, savePattern } from "../trust/patternStore"
+import { loadPattern, onPatterns, savePattern, type SavedPattern } from "../trust/patternStore"
 import { forget, pageGlobals, render } from "./hookTestHelper"
-import { olderHosts, patternNow, PatternSwitch, reviewersNow, tooOld, type PatternBy } from "./PatternSwitch"
+import { olderHosts, patternNow, patternStated, PatternSwitch, reviewersNow, tooOld, type PatternBy } from "./PatternSwitch"
 
 const card = (over: Partial<AgentCard>): AgentCard =>
   ({ name: "a", displayName: "agent-a", home: "alpha", state: "idle", version: "0.134.0", pattern: null, ...over }) as AgentCard
@@ -29,8 +30,8 @@ const text = (node: ReactNode): string => Array.isArray(node) ? node.map(text).j
   : typeof node === "string" ? node : isValidElement(node) ? all(node).slice(0, 1).map((e) =>
     text(typeof e.type === "function" ? (e.type as (p: unknown) => ReactNode)(e.props) : e.props.children)).join("") : ""
 
-function page(cards: AgentCard[] = [], sent: TrustSend[] = [], view: KeysView | null = VIEW) {
-  const by: PatternBy = { api: { trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi, anchor: "hu-dion", view, cards }
+function page(cards: AgentCard[] = [], sent: TrustSend[] = [], own?: OwnPatterns, view: KeysView | null = VIEW) {
+  const by: PatternBy = { api: { trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi, anchor: "hu-dion", view, cards, own }
   const tree = () => all(render(() => PatternSwitch({ home: "alpha", by, tasks: <span id="tasks">Accept tasks from</span> })))
   const button = (label: string) => tree().find((e) => e.type === "button" && text(e.props.children).includes(label))
   const option = (group: string, word: string) => all(tree().find((e) => e.props["aria-label"] === `${group} of alpha`)?.props.children)
@@ -120,7 +121,7 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
 
   it("sends nothing for a person without a passkey", async () => {
     const sent: TrustSend[] = []
-    const p = page([], sent, { rp_id: "", keys: [], removed: [] } as unknown as KeysView)
+    const p = page([], sent, undefined, { rp_id: "", keys: [], removed: [] } as unknown as KeysView)
     p.pick("Coordinator", "No")
     p.pick("Reviewers", "No")
     p.click("Save with passkey")
@@ -209,6 +210,38 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     await vi.waitFor(() => { expect(sent).toHaveLength(1) })
     const env = loads(new TextEncoder().encode(sent[0]?.envelope)) as { object: string }
     expect(parse(unb64u(env.object))[1]).toMatchObject({ pattern: "ad-hoc", reviewers: "designated" })
+  })
+
+  it("reads the own record back: its values count, also in a second browser; none or ended is Yes and No", () => {
+    const record = (over: Partial<PatternRecord> = {}): PatternRecord => ({ home: "alpha", pattern: "ad-hoc", partners: "none",
+      reviewers: "designated", signer: "hu.dion", signer_key: "k", iat: 1000, until: 1000 + TERM_MAX, ...over })
+    const own = (found: Found<PatternRecord> | null): OwnPatterns => ({ found: new Map(found ? [["alpha", found]] : []), full: [] })
+    const hosts = [card({ pattern: "ad-hoc", patternCounts: true, reviewers: true })]
+    const at = (o: OwnPatterns | undefined, saved: SavedPattern | null = null, now = 1600) =>
+      [patternStated(saved, hosts, "~alpha", now, o), reviewersNow(saved, hosts, "~alpha", now, o)]
+    expect(at(own({ state: "in-force", record: record({ pattern: "coordinator" }), at: 0 }))).toEqual(["coordinator", true])
+    for (const found of [null, { state: "ended" as const, record: record(), at: 0 }]) expect(at(own(found))).toEqual(["coordinator", false])
+    // cannot tell: the hosts' word, as before
+    for (const o of [undefined, own({ state: "unknown" }), own({ state: "doubt", why: "suspended", iat: 5 })]) {
+      expect(at(o)).toEqual(["ad-hoc", true])
+    }
+    const just: SavedPattern = { pattern: "coordinator", iat: 1500, until: 1500 + TERM_MAX }
+    expect(at(own({ state: "in-force", record: record(), at: 0 }), just)).toEqual(["coordinator", false])
+    expect(at(own({ state: "in-force", record: record(), at: 0 }), just, 2000)).toEqual(["ad-hoc", true])
+  })
+
+  it("numbers the next record above the one read back", async () => {
+    const sent: TrustSend[] = []
+    const ahead = Math.floor(Date.now() / 1000) + 30
+    const record: PatternRecord = { home: "alpha", pattern: "coordinator", partners: "none", signer: "hu.dion", signer_key: "k",
+      iat: ahead, until: ahead + TERM_MAX }
+    const p = page([], sent, { found: new Map([["alpha", { state: "in-force", record, at: 0 }]]), full: [] })
+    expect([p.pressed("Coordinator", "Yes"), p.pressed("Reviewers", "No")]).toEqual([true, true])
+    p.pick("Reviewers", "Yes")
+    p.click("Save with passkey")
+    await vi.waitFor(() => { expect(sent).toHaveLength(1) })
+    const env = loads(new TextEncoder().encode(sent[0]?.envelope)) as { object: string }
+    expect(parse(unb64u(env.object))[1]).toMatchObject({ iat: ahead + 1 })
   })
 
   it("renews nothing while Reviewers is unknown", () => {

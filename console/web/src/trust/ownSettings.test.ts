@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 import type { KeysView } from "../api/types"
-import { approvalsAt, ownSettings, requestsAt, SUBJECT_KEEPS, type Delivered, type Found, type OwnSettings } from "./ownSettings"
-import { loads, unb64u, type Json } from "./signedobj"
+import { patternEnvelope } from "./build"
+import { softPasskey } from "./softPasskey"
+import { approvalsAt, ownPatterns, ownSettings, patternOf, requestsAt, SUBJECT_KEEPS, type Delivered, type Found, type OwnSettings } from "./ownSettings"
+import { b64u, loads, TERM_MAX, unb64u, type Json } from "./signedobj"
 
 // The page's reader of a person's own trust subjects against the vectors the hosts answer too
 // (tests/vectors/own-settings.json, mcp/tests/test_own_settings_vectors.py; RT-6.52 step 10a, #1595).
@@ -64,5 +66,42 @@ describe("RT-6.52 step 10a the person's own settings, read back and checked in t
 
   it("counts a subject as full at the stream's number", () => {
     expect(SUBJECT_KEEPS).toBe(vectors.subject_keeps)
+  })
+})
+
+describe("the person's `pattern` records read back (RT-6.70 step 8)", () => {
+  const origin = "https://console.example", soft = softPasskey(origin), NOW = 1_800_000_000
+  const person = async (): Promise<{ keys: KeysView; cred: string }> => {
+    const made = await soft.credentials.create({}) as { rawId: ArrayBuffer; response: { getPublicKey(): ArrayBuffer } }
+    const cred = b64u(new Uint8Array(made.rawId))
+    return { cred, keys: { rp_id: "console.example", origin, removed: [], keys: [{ credential_id: cred, alg: "ES256",
+      public_key: b64u(new Uint8Array(made.response.getPublicKey())), label: "k", added: 1 }] } }
+  }
+  const signed = async (cred: string, iat: number, reviewers: boolean, home = "alpha", subject = home): Promise<Delivered> => {
+    vi.stubGlobal("navigator", { credentials: soft.credentials })
+    vi.stubGlobal("window", { PublicKeyCredential: class {} })
+    vi.stubGlobal("PublicKeyCredential", class {})
+    const raw = await patternEnvelope({ signer: "ann", signerKey: cred, home, pattern: "ad-hoc", now: iat,
+      until: iat + TERM_MAX, rp: "console.example", reviewers })
+    return { home: subject, raw }
+  }
+
+  it("takes the newest of the home by the person's key, and knows none, ended and doubt", async () => {
+    const { cred, keys } = await person()
+    const other = await person()
+    const at = async (records: Delivered[], now = NOW) => patternOf(await ownPatterns(records, "ann", keys, now), "alpha")
+    const older = await signed(cred, NOW - 100, true), newer = await signed(cred, NOW - 50, false)
+    expect(await at([])).toEqual({ state: "none" })
+    expect(await at([newer, older])).toMatchObject({ state: "in-force", record: { iat: NOW - 50 } })
+    expect(await at([older], NOW + TERM_MAX)).toMatchObject({ state: "ended" })
+    expect(await at([await signed(cred, NOW - 40, true, "beta", "alpha")])).toEqual({ state: "none" }) // not this home's
+    expect(await at([older, await signed(other.cred, NOW - 10, true)])).toMatchObject({ state: "doubt", why: "suspended" })
+    expect(await at(Array.from({ length: SUBJECT_KEEPS }, () => ({ home: "alpha", raw: new Uint8Array([1]) })))).toEqual({ state: "unknown" })
+    // of one second the record without reviewers counts, whatever came first
+    const tie = [await signed(cred, NOW - 5, false), await signed(cred, NOW - 5, true)]
+    for (const order of [tie, [...tie].reverse()]) {
+      expect((await at(order) as { record: object }).record).not.toHaveProperty("reviewers")
+    }
+    vi.unstubAllGlobals()
   })
 })

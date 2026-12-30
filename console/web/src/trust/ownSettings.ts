@@ -9,7 +9,7 @@ import type { KeysView } from "../api/types"
 import { checkSigner, dotted, parseEnvelope, type Checked, type Claim } from "./envelope"
 import {
   chatApprovalLevel, checkSignedTimes, digest, foreignRequestLevel, FOREIGN_LEVELS, INT_MAX, loads, SignedObjectError, SKEW_SEC,
-  unb64u, type ApprovalLevel, type Bytes, type ChatApprovals, type ForeignLevel, type ForeignRequests, type Json, type Kind,
+  unb64u, type ApprovalLevel, type Pattern, type Bytes, type ChatApprovals, type ForeignLevel, type ForeignRequests, type Json, type Kind,
 } from "./signedobj"
 import { parseUnsigned, type UnsignedKind } from "./unsigned"
 
@@ -117,7 +117,7 @@ class Reading {
     }
     if (c.kind === "follow") await this.follow(c, d.home, at)
     else if (WHOLE.includes(c.kind)) await this.whole(c, d.home, at)
-    else this.refuse(d.home, at, c, "kind") // a home's `pattern` is none of these settings; a key's object no host takes from here (ADR-038)
+    else this.refuse(d.home, at, c, "kind") // a home's `pattern` is none of these settings (`ownPatterns`); a key's object no host takes from here (ADR-038)
   }
 
   private refuse(home: string, at: number, c: { kind: Kind; obj: { iat: number } } | null, reason: string): void {
@@ -220,6 +220,65 @@ function fullHomes(records: Delivered[]): string[] {
   for (const { home } of records) count.set(home, (count.get(home) ?? 0) + 1)
   return [...count].filter(([, n]) => n >= SUBJECT_KEEPS).map(([home]) => home)
 }
+
+export type PatternRecord = Signed & { home: string; pattern: Pattern; partners: string; reviewers?: "designated" }
+
+/** Per home of the person's, the `pattern` record that counts (RT-6.70 step 8), and the homes whose subject held
+ * as many records as the stream keeps. */
+export interface OwnPatterns { found: Map<string, Found<PatternRecord>>; full: string[] }
+
+interface PatternState { held: { record: PatternRecord; at: number; digest: string } | null; suspended: number | null }
+
+/** The order of the hosts (`pattern._newer`): by `iat`; of one second `coordinator`, then partners `none`, then no
+ * reviewers, then the lower digest. */
+function newerPattern(record: PatternRecord, hash: string, held: NonNullable<PatternState["held"]>): boolean {
+  const rank = (r: PatternRecord): number[] =>
+    [r.iat, Number(r.pattern === "coordinator"), Number(r.partners === "none"), Number(r.reviewers !== "designated")]
+  const [a, b] = [rank(record), rank(held.record)]
+  const at = a.findIndex((v, i) => v !== b[i])
+  return at < 0 ? hash < held.digest : a[at] > b[at]
+}
+
+/** One delivery judged for its home's state: nothing where it is no `pattern` of this home by the person. One by a
+ * key this list does not hold suspends the home as the hosts do, so no older one counts. */
+async function takePattern(state: PatternState, d: Delivered, at: number, me: string, keys: KeysView, now: number): Promise<void> {
+  let c: Checked
+  try { c = parseEnvelope(d.raw) } catch (e) { ruleOf(e); return }
+  const record = c.obj as unknown as PatternRecord
+  if (c.kind !== "pattern" || record.home !== d.home) return
+  const reason = await broken(async () => {
+    checkSignedTimes(record, now)
+    await checkSigner(c, me, keys)
+  })
+  if (reason === "signer-key" && record.iat >= (state.held?.record.iat ?? 0)) state.suspended = Math.max(record.iat, state.suspended ?? 0)
+  if (reason !== null) return
+  const hash = await digest(c.raw)
+  if (state.held !== null && !newerPattern(record, hash, state.held)) return
+  state.held = { record, at, digest: hash }
+  if (state.suspended !== null && state.suspended <= record.iat) state.suspended = null
+}
+
+function patternState({ held, suspended }: PatternState, now: number, missing: "none" | "unknown"): Found<PatternRecord> {
+  if (suspended !== null) return { state: "doubt", why: "suspended", iat: suspended }
+  if (held === null) return { state: missing }
+  return { state: held.record.until <= now ? "ended" : "in-force", record: held.record, at: held.at }
+}
+
+/** The person's `pattern` records out of the same deliveries as `ownSettings`. */
+export async function ownPatterns(records: Delivered[], me: string, keys: KeysView, now: number): Promise<OwnPatterns> {
+  const states = new Map<string, PatternState>()
+  for (const [at, d] of records.entries()) {
+    const state = states.get(d.home) ?? { held: null, suspended: null }
+    states.set(d.home, state)
+    await takePattern(state, d, at, me, keys, now)
+  }
+  const full = fullHomes(records)
+  return { found: new Map([...states].map(([home, s]) => [home, patternState(s, now, full.includes(home) ? "unknown" : "none")])), full }
+}
+
+/** A home no record came on has none. */
+export const patternOf = (p: OwnPatterns, home: string): Found<PatternRecord> =>
+  p.found.get(home) ?? { state: p.full.includes(home) ? "unknown" : "none" }
 
 /** The person's settings out of everything their trust subjects delivered, in the stream's order. `me`: their
  * anchor, in either spelling; `keys`: their own key list; `now`: seconds. The caller knows whether everything came. */

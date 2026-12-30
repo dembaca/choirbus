@@ -2,6 +2,7 @@ import { useState, type ReactNode } from "react"
 import { TrustRefused, type AgentCard, type ConsoleApi, type KeysView } from "../api/types"
 import { patternEnvelope } from "../trust/build"
 import { loadPattern, savePattern, type SavedPattern } from "../trust/patternStore"
+import { patternOf, type OwnPatterns } from "../trust/ownSettings"
 import { TERM_MAX, type Pattern } from "../trust/signedobj"
 import { followSignerOf } from "./TrustFollow"
 import { failureText, loadKey, NoteLine, nowSec, sender } from "./TrustParts"
@@ -28,15 +29,38 @@ export const olderHosts = (cards: AgentCard[] | undefined, home: string): AgentC
  * read it and state it. */
 const SETTLE_SEC = 300
 
+/** What the person's own record read back from the bus says (RT-6.52 step 10a): the record that counts, this
+ * browser's own for SETTLE_SEC where that is newer than what was read; null where there is none or it ran out
+ * (Coordinator Yes, Reviewers No); undefined where the read cannot tell (not yet, unreadable, in doubt). */
+export function readPattern(saved: SavedPattern | null, own: OwnPatterns | undefined, home: string,
+  now: number): SavedPattern | null | undefined {
+  if (!own) return undefined
+  const found = patternOf(own, bare(home))
+  if (found.state === "doubt" || found.state === "unknown") return undefined
+  const read = found.state === "in-force" && found.record.until > now ? found.record : null
+  if (saved && saved.iat > readNumber(own, home) && now < saved.until && now - saved.iat < SETTLE_SEC) return saved
+  if (!read) return null
+  return { pattern: read.pattern, iat: read.iat, until: read.until, ...(read.reviewers ? { reviewers: true } : {}) }
+}
+
+/** The number of the newest record read back, which the next one must be above. */
+function readNumber(own: OwnPatterns | undefined, home: string): number {
+  const found = own && patternOf(own, bare(home))
+  if (found && "record" in found) return found.record.iat
+  return found && "iat" in found ? found.iat : 0
+}
+
 /** What stands for a home: the record this browser signed, for SETTLE_SEC; then what its live agents on hosts
  * that know patterns state, those whose statement counts (`patternCounts`: the home owner's own; another owner's
  * never states `ad-hoc`); with none of them running, the signed record while its term runs. */
-export const patternNow = (saved: SavedPattern | null, cards: AgentCard[] | undefined, home: string, now: number): Pattern =>
-  patternStated(saved, cards, home, now) ?? "coordinator"
+export const patternNow = (saved: SavedPattern | null, cards: AgentCard[] | undefined, home: string, now: number,
+  own?: OwnPatterns): Pattern => patternStated(saved, cards, home, now, own) ?? "coordinator"
 
 /** `patternNow` without its default: null where neither this browser nor a counting host says. */
 export function patternStated(saved: SavedPattern | null, cards: AgentCard[] | undefined, home: string,
-  now: number): Pattern | null {
+  now: number, own?: OwnPatterns): Pattern | null {
+  const read = readPattern(saved, own, home, now)
+  if (read !== undefined) return read?.pattern ?? "coordinator"
   const kept = saved && now < saved.until ? saved : null
   if (kept && now - kept.iat < SETTLE_SEC) return kept.pattern
   const telling = (cards ?? []).filter((c) => bare(c.home) === bare(home) && c.state !== "offline" && !tooOld(c.version)
@@ -49,7 +73,9 @@ export function patternStated(saved: SavedPattern | null, cards: AgentCard[] | u
  * SETTLE_SEC; then what the home's live agents state, those whose statement counts: one that says Yes wins, as
  * one `ad-hoc` does. null while none states it (none running, or all older): unknown, never No. */
 export function reviewersNow(saved: SavedPattern | null, cards: AgentCard[] | undefined, home: string,
-  now: number): boolean | null {
+  now: number, own?: OwnPatterns): boolean | null {
+  const read = readPattern(saved, own, home, now)
+  if (read !== undefined) return read?.reviewers === true
   if (saved && now < saved.until && now - saved.iat < SETTLE_SEC) return saved.reviewers === true
   const stated = (cards ?? []).filter((c) => bare(c.home) === bare(home) && c.state !== "offline" && !tooOld(c.version)
     && c.patternCounts && typeof c.reviewers === "boolean")
@@ -68,7 +94,7 @@ const dayText = (sec: number): string => {
 }
 
 /** What the switch signs with. */
-export interface PatternBy { api: ConsoleApi; anchor: string; view: KeysView | null; cards?: AgentCard[] }
+export interface PatternBy { api: ConsoleApi; anchor: string; view: KeysView | null; cards?: AgentCard[]; own?: OwnPatterns }
 
 /** Has the passkey sign the record, sends it and only then keeps it in this browser. */
 export async function signPattern(by: PatternBy, home: string, pattern: Pattern, now: number,
@@ -76,7 +102,7 @@ export async function signPattern(by: PatternBy, home: string, pattern: Pattern,
   const signer = followSignerOf(by.view, loadKey(by.anchor)?.cred ?? null, location.hostname)
   // a pattern has no form without a signature
   if (signer.key === null || signer.unsigned || by.anchor === "") throw new Error(signer.why ?? "This needs your passkey.")
-  const iat = Math.max(now, (loadPattern(by.anchor, home)?.iat ?? 0) + 1), until = iat + TERM_MAX
+  const iat = Math.max(now, (loadPattern(by.anchor, home)?.iat ?? 0) + 1, readNumber(by.own, home) + 1), until = iat + TERM_MAX
   // nothing is awaited before the gesture: the browser asks for the passkey only right after a click
   const raw = await patternEnvelope({ signer: by.anchor, signerKey: signer.key, home, pattern, now: iat, until, rp: signer.rp, reviewers })
   await sender(by.api)(home, raw)
@@ -113,7 +139,10 @@ function YesNo({ label, group, yes, onPick }: {
 }
 
 /** Signs what stands anew, for another 90 days. */
-function Renew({ saved, busy, onRenew }: { saved: SavedPattern | null; busy: boolean; onRenew: () => void }) {
+function Renew({ saved: own, read, busy, onRenew }: {
+  saved: SavedPattern | null; read: SavedPattern | null | undefined; busy: boolean; onRenew: () => void
+}) {
+  const saved = read === undefined ? own : read
   const ends = (saved?.pattern === "ad-hoc" || saved?.reviewers) && nowSec() < saved.until ? saved.until : null
   return (
     <button type="button" className="homes-icon" aria-label="Renew" title={ends === null ? "Renew" : `until ${dayText(ends)}`}
@@ -149,8 +178,9 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
   const saved = loadPattern(by.anchor, home)
-  const stated = patternStated(saved, by.cards, home, nowSec())
-  const reviewersStand = reviewersNow(saved, by.cards, home, nowSec())
+  const stated = patternStated(saved, by.cards, home, nowSec(), by.own)
+  const reviewersStand = reviewersNow(saved, by.cards, home, nowSec(), by.own)
+  const stands = readPattern(saved, by.own, home, nowSec())
   const shown = picked ?? stated
   const reviewers = pickedReviewers ?? reviewersStand
   const none = shown === "ad-hoc"
@@ -175,7 +205,7 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
       <div className="homes-pattern__line">
         <YesNo label="Designated Coordinator" group={`Coordinator of ${home}`} yes={shown === null ? null : !none}
           onPick={(yes) => { setPicked(yes ? "coordinator" : "ad-hoc"); setNote(null) }} />
-        {!switched && chosen && term && <Renew saved={saved} busy={busy} onRenew={() => { void save() }} />}
+        {!switched && chosen && term && <Renew saved={saved} read={stands} busy={busy} onRenew={() => { void save() }} />}
         {!none && tasks}
       </div>
       <div className="homes-pattern__line">
