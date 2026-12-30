@@ -393,7 +393,7 @@ function GroupBlock({ item, by, stats, waiting, lit, homes, posts, selected, pan
           <span className="group__name mono" title={g.label}>{g.label}</span>
           <OlderNote than={g.olderThan} />
           <StateBar states={g.states} total={g.total} />
-          <span className="group__facts muted">{g.reachable} of {g.total} reachable</span>
+          {g.total > 0 && <span className="group__facts muted">{g.reachable} of {g.total} reachable</span>}
           {g.working > 0 && <span className="group__facts muted">{g.working} working</span>}
           {g.asksForYou > 0 && <span className="chip chip--for-me">{g.asksForYou} for you</span>}
           <span className="group__posts">{by === "home" && <PostCount of={posts.get(g.key)} />}</span>
