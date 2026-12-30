@@ -40,10 +40,21 @@ const ReadInactiveThreshold = 30 * time.Second
 // slow-consumer limit and drop the person's whole connection (ADR-015 point 4).
 const ReadRateBits uint64 = 8 << 20
 
-// ReadLatestGap is where a read of an agent's latest posts starts by default: this many
-// sequence numbers before the stream's end. The console extends backwards read by read, from
-// the answer's own numbers, until it has the ten it shows or the stream's first message.
+// ReadLatestGap is where the search for an agent's latest posts starts: this many sequence
+// numbers before the stream's end. The service widens and narrows it from there (the search
+// below), so a silent agent costs one read, not the console dozens that the rate limit
+// refuses.
 const ReadLatestGap = 2000
+
+// ReadLatestWant is how many posts the search waits for: the ten the console shows.
+const ReadLatestWant = 10
+
+// ReadLatestMost is the most the search fetches back before it narrows its gap again, so a
+// busy agent's read delivers hundreds, not thousands.
+const ReadLatestMost = 200
+
+// ReadLatestTries bounds the search: at most this many consumers, one at a time.
+const ReadLatestTries = 12
 
 // ReadMaxIds is how many single posts one read may name (an ask names few).
 const ReadMaxIds = 16
@@ -70,14 +81,15 @@ type ReadWant struct {
 	Kind  string   // ReadThread, ReadLatest or ReadIds
 	Home  string   // the home the posts stand in, and whose membership the route checked
 	Agent string   // ReadLatest: the agent's name, its own subject `ch.<home>.<agent>`
-	Root  uint64   // ReadThread: the root's sequence, where the read starts
-	Start uint64   // ReadLatest: where to start; 0: ReadLatestGap before the stream's end
+	Root  uint64   // ReadThread: the root's sequence
+	Start uint64   // ReadThread: the cursor the last page ended with, the sequence this one delivers from; 0: the root; never before the root
 	Ids   []uint64 // ReadIds: the posts' sequences, one home, at most ReadMaxIds
 }
 
-// ReadMade answers a read: the token and deliver subject to listen on, how many messages
-// wait on the consumer, and the stream's own first and last sequence, from which the console
-// extends a read of an agent's latest posts backwards.
+// ReadMade answers a read: the token and deliver subject to listen on and how many messages
+// wait on the consumer. A thread's and single posts' answers name the stream's own first and
+// last sequence too, for the page's cursor; an agent's latest does not — the service made the
+// search itself, and the console reads what the one consumer delivers.
 type ReadMade struct {
 	Read    string
 	Deliver string
@@ -101,13 +113,14 @@ type readRecord struct {
 }
 
 // EnsureRead makes the login's one read consumer on BUS and answers what to listen for: the
-// consumer's deliver subject with a token fresh per read, the messages pending from where the
-// read starts, and the stream's first and last sequence. It checks that the login is a live
-// login of this person (its own record on PRESENCE, written at each issue), deletes the
-// login's previous read consumer first — one read a login, whatever came of the last — and
-// schedules this one's deletion after ReadLife; JetStream's inactivity threshold is the
-// backstop. The emergency brake's sweep (#336) and a halt's or retirement's sweep
-// (SweepChannel) find it by its metadata like any consumer of the person's.
+// consumer's deliver subject with a token fresh per read, and the messages pending from
+// where the read starts. It checks that the login is a live login of this person (its own
+// record on PRESENCE, written at each issue), deletes the login's previous read consumer
+// first — one read a login, whatever came of the last — and schedules this one's deletion
+// after ReadLife, under the person's lock and only while the consumer is still this read's
+// own; JetStream's inactivity threshold is the backstop. The emergency brake's sweep (#336)
+// and a halt's or retirement's sweep (SweepChannel) find it by its metadata like any
+// consumer of the person's.
 func (m *Manager) EnsureRead(ctx context.Context, person, login string, id Identity, want ReadWant) (ReadMade, error) {
 	start, filters, err := m.readWant(person, login, want)
 	if err != nil {
@@ -118,27 +131,38 @@ func (m *Manager) EnsureRead(ctx context.Context, person, login string, id Ident
 	}
 	defer m.lock("person\x00" + person)()
 	name := PersonReadName(person, login)
-	if err := m.dropPersonConsumer(ctx, BusStream, name, person); err != nil {
-		return ReadMade{}, err
-	}
 	state, err := m.busState(ctx)
 	if err != nil {
 		return ReadMade{}, err
 	}
-	if want.Kind == ReadLatest && (want.Start == 0 || want.Start < state.First) {
-		// where the latest read starts by default: the gap before the stream's end, never
-		// before its first message (an unsigned step would run around the whole range)
-		start = state.First
-		if gap := uint64(ReadLatestGap); state.Last > gap {
-			start = max(state.Last-gap+1, state.First)
-		}
+	if want.Kind == ReadLatest {
+		// the search for the agent's ten latest posts is the service's own: one read, not
+		// the console's dozens that the rate limit would refuse
+		return m.searchLatest(ctx, person, login, id, want, state)
 	}
-	read, err := readToken()
+	if err := m.dropPersonConsumer(ctx, BusStream, name, person); err != nil {
+		return ReadMade{}, err
+	}
+	ci, deliver, read, err := m.addRead(ctx, person, login, id, want, start, filters, name)
 	if err != nil {
 		return ReadMade{}, err
 	}
+	m.dropReadLater(person, name, deliver)
+	return ReadMade{Read: read, Deliver: deliver, Pending: ci.NumPending,
+		First: state.First, Last: state.Last}, nil
+}
+
+// addRead makes the login's read consumer on BUS as the read names it and answers its info,
+// deliver subject and token.
+func (m *Manager) addRead(ctx context.Context, person, login string, id Identity, want ReadWant,
+	start uint64, filters []string, name string) (*nats.ConsumerInfo, string, string, error) {
+	read, err := readToken()
+	if err != nil {
+		return nil, "", "", err
+	}
+	deliver := PersonDeliver(login, ReadDeliverWhat+"."+read)
 	cfg := &nats.ConsumerConfig{
-		Durable: name, DeliverSubject: PersonDeliver(login, ReadDeliverWhat+"."+read),
+		Durable: name, DeliverSubject: deliver,
 		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverByStartSequencePolicy, OptStartSeq: start,
 		FilterSubjects: filters, InactiveThreshold: ReadInactiveThreshold, RateLimit: ReadRateBits,
 		Metadata:      id.into(map[string]string{metaPerson: person, metaPersonLogin: login, metaChannels: want.Home}),
@@ -146,23 +170,76 @@ func (m *Manager) EnsureRead(ctx context.Context, person, login string, id Ident
 	}
 	ci, err := m.js.AddConsumer(BusStream, cfg, nats.Context(ctx))
 	if err != nil {
-		return ReadMade{}, fmt.Errorf("consumer %s: %w", name, err)
+		return nil, "", "", fmt.Errorf("consumer %s: %w", name, err)
 	}
+	return ci, deliver, read, nil
+}
+
+// searchLatest finds where a read of an agent's latest posts starts: it makes the login's
+// read consumer again and again — a fresh token each time, one consumer at a time — and moves
+// the start until the agent's own posts that wait on it are the ReadLatestWant the console
+// shows, at most ReadLatestMost, or the stream's beginning is reached: the gap ReadLatestGap
+// doubles back until then, halves when too many wait, ReadLatestTries attempts at most, and
+// it is still one read — one consumer, one answer, one of the minute's thirty.
+func (m *Manager) searchLatest(ctx context.Context, person, login string, id Identity, want ReadWant,
+	state busState) (ReadMade, error) {
+	name := PersonReadName(person, login)
+	filters := []string{m.cfg.Bus + ".ch." + want.Home + "." + want.Agent}
+	gap := uint64(ReadLatestGap)
+	var made ReadMade
+	for try := 0; ; try++ {
+		start := state.First
+		if state.Last > gap {
+			start = max(state.Last-gap+1, state.First)
+		}
+		if err := m.dropPersonConsumer(ctx, BusStream, name, person); err != nil {
+			return ReadMade{}, err
+		}
+		ci, deliver, read, err := m.addRead(ctx, person, login, id, want, start, filters, name)
+		if err != nil {
+			return ReadMade{}, err
+		}
+		made = ReadMade{Read: read, Deliver: deliver, Pending: ci.NumPending}
+		if try+1 >= ReadLatestTries {
+			break
+		}
+		if ci.NumPending > ReadLatestMost {
+			gap = max(gap/2, 1)
+			continue
+		}
+		if ci.NumPending >= ReadLatestWant || start <= state.First {
+			break // the ten are waiting, or the beginning is reached
+		}
+		gap *= 2
+	}
+	m.dropReadLater(person, name, made.Deliver)
+	return made, nil
+}
+
+// dropReadLater deletes the login's read consumer after ReadLife — under the person's lock,
+// and only while the consumer is still this read's own: the login's next read reuses the name
+// with a deliver subject of its own, and the old timer must not end the next one's read.
+func (m *Manager) dropReadLater(person, name, deliver string) {
 	m.after(ReadLife, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		unlock := m.lock("person\x00" + person)
+		defer unlock()
+		ci, err := m.info(ctx, BusStream, name)
+		if err != nil || ci == nil || ci.Config.DeliverSubject != deliver {
+			return // gone, or the login's next read's own
+		}
 		if err := m.dropPersonConsumer(ctx, BusStream, name, person); err != nil {
 			m.log.Warn("consumers", "event", "read consumer not deleted", "person", person, "consumer", name, "err", err)
 		}
 	})
-	return ReadMade{Read: read, Deliver: cfg.DeliverSubject, Pending: ci.NumPending,
-		First: state.First, Last: state.Last}, nil
 }
 
 // readWant checks what the read asks for and answers where it starts and what it filters: a
 // thread and single posts read the home's own two subjects (`ch` and `hu`, never `dm`), the
-// agent's latest posts its own one; the start is the root's, the smallest id's or the named
-// sequence. The home and the agent are the store's forms; the ids' sequences are numbers.
+// agent's latest posts its own one; a thread starts at its cursor — never before the root —
+// the single posts at their smallest id's sequence. The home and the agent are the store's
+// forms; the ids' sequences are numbers.
 func (m *Manager) readWant(person, login string, want ReadWant) (uint64, []string, error) {
 	bad := func() (uint64, []string, error) { return 0, nil, ErrBadRead }
 	if !personRE.MatchString(person) || !personLoginRE.MatchString(login) || !channelRE.MatchString(want.Home) {
@@ -173,14 +250,14 @@ func (m *Manager) readWant(person, login string, want ReadWant) (uint64, []strin
 		if want.Root == 0 {
 			return bad()
 		}
-		return want.Root, []string{m.cfg.Bus + ".ch." + want.Home + ".*", m.cfg.Bus + ".hu." + want.Home + ".*"}, nil
+		return max(want.Start, want.Root), []string{m.cfg.Bus + ".ch." + want.Home + ".*", m.cfg.Bus + ".hu." + want.Home + ".*"}, nil
 	case ReadLatest:
-		if !agentRE.MatchString(want.Agent) {
+		if !agentRE.MatchString(want.Agent) || want.Start != 0 { // start is a thread's cursor
 			return bad()
 		}
-		return want.Start, []string{m.cfg.Bus + ".ch." + want.Home + "." + want.Agent}, nil
+		return 0, []string{m.cfg.Bus + ".ch." + want.Home + "." + want.Agent}, nil
 	case ReadIds:
-		if len(want.Ids) == 0 || len(want.Ids) > ReadMaxIds {
+		if want.Start != 0 || len(want.Ids) == 0 || len(want.Ids) > ReadMaxIds {
 			return bad()
 		}
 		first := want.Ids[0]
@@ -268,17 +345,22 @@ func readToken() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-// ParsePostId is a post id of the bus (`n1:<home>:<seq>`, never a Mattermost id) as the
-// console's server hands it to the read: the home it stands in and its sequence in the BUS
-// stream. ok is false for any other form; the id is never trusted beyond its form.
+// ParsePostId is a post id of the bus (`n1:<home>:<seq>`, never a Mattermost id, never a form
+// without the `n1:`) as the console's server hands it to the read: the home it stands in and
+// its sequence in the BUS stream. ok is false for any other form; the id is never trusted
+// beyond its form.
 func ParsePostId(id string) (home string, seq uint64, ok bool) {
-	id, n, found := strings.Cut(strings.TrimPrefix(id, "n1:"), ":")
-	if !found || !channelRE.MatchString(id) || n == "" || len(n) > 18 {
+	rest, has := strings.CutPrefix(id, "n1:")
+	if !has {
+		return "", 0, false
+	}
+	rest, n, found := strings.Cut(rest, ":")
+	if !found || !channelRE.MatchString(rest) || n == "" || len(n) > 18 {
 		return "", 0, false
 	}
 	s, err := strconv.ParseUint(n, 10, 64)
 	if err != nil || s == 0 {
 		return "", 0, false
 	}
-	return id, s, true
+	return rest, s, true
 }

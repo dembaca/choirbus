@@ -52,9 +52,12 @@ const DefaultPersonPrefix = "person-"
 // separate sessions); each holds two consumers until 15 minutes after it ends.
 const DefaultMaxLogins = 8
 
-// maxPersonSubs: the login's deliver subjects — presence, stats, notices, goals, askcards and
-// prompts, and a thread read's own (deliver.person.<login>.thread.<read>, #796) — with room
-// for a reconnect.
+// maxPersonSubs: the login's subscriptions — the deliver subjects of its six consumers
+// (presence, stats, notices, goals, askcards, prompts), a thread read's own
+// (deliver.person.<login>.thread.<read>, #796) and the answers of the console's requests
+// (deliver.person.<login>.req.>) — eight at once at the worst; the server counts them per
+// connection, so a reconnect holds the same eight again (pinned by
+// TestAPersonsSubscriptionsFitTheConsolesConsumersThroughAReconnect).
 const maxPersonSubs = 8
 
 // Console is the console's path in the configuration.

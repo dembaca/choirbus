@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/homegroups"
 )
 
 // The console's read of a home's posts (#796, ADR-015's amendment of 2026-12-11): the route
@@ -156,21 +158,21 @@ func TestAReadOfAClosedOrPublicHomeIsRefused(t *testing.T) {
 }
 
 // TestAReadNamesOneReadOfOneHome: the body names a login, a home and one of the three reads,
-// its ids of that home and nothing else; anything else is a 400, the person without an
-// identity record a 403.
+// its ids of that home and nothing else — `start` a thread read's cursor alone; anything
+// else is a 400, the person without an identity record a 403.
 func TestAReadNamesOneReadOfOneHome(t *testing.T) {
 	rec := &readRec{}
 	e := readEnv(t, rec)
 	home, ids := readHome(t, e, nil)
-	// the three reads reach the manager as they are
+	// the four reads reach the manager as they are
 	readAsk(t, e, e.console("bob", false), `{"login":"`+readLogin+`","home":"`+home+`","thread":"`+ids[0]+`"}`)
+	readAsk(t, e, e.console("bob", false), `{"login":"`+readLogin+`","home":"`+home+`","thread":"`+ids[0]+`","start":900}`)
 	readAsk(t, e, e.console("bob", false), `{"login":"`+readLogin+`","home":"`+home+`","agent":"agent-a"}`)
-	readAsk(t, e, e.console("bob", false), `{"login":"`+readLogin+`","home":"`+home+`","agent":"agent-a","start":900}`)
 	readAsk(t, e, e.console("bob", false), `{"login":"`+readLogin+`","home":"`+home+`","ids":["`+ids[1]+`"]}`)
 	for i, want := range []consumers.ReadWant{
 		{Kind: consumers.ReadThread, Home: home, Root: 3},
+		{Kind: consumers.ReadThread, Home: home, Root: 3, Start: 900},
 		{Kind: consumers.ReadLatest, Home: home, Agent: "agent-a"},
-		{Kind: consumers.ReadLatest, Home: home, Agent: "agent-a", Start: 900},
 		{Kind: consumers.ReadIds, Home: home, Ids: []uint64{7}},
 	} {
 		got := rec.calls()[i].want
@@ -179,19 +181,28 @@ func TestAReadNamesOneReadOfOneHome(t *testing.T) {
 			t.Fatalf("read %d wanted %+v, got %+v", i, want, got)
 		}
 	}
-	// a body that names two reads, none, a foreign id or an unknown field
+	// an agent's latest posts answer carries no cursor: the search was the service's own
+	if got := readAsk(t, e, e.console("bob", false), `{"login":"`+readLogin+`","home":"`+home+`","agent":"agent-a"}`); got["first"] != nil || got["last"] != nil {
+		t.Fatalf("the latest read's answer names the stream's ends: %v", got)
+	}
+	// a body that names two reads, none, a foreign id, a start outside a thread read, an id
+	// without the bus's own prefix, or an unknown field
 	for _, bad := range []string{
 		`{"login":"` + readLogin + `","home":"` + home + `","thread":"` + ids[0] + `","agent":"a"}`,
 		`{"login":"` + readLogin + `","home":"` + home + `"}`,
 		`{"login":"` + readLogin + `","home":"` + home + `","thread":"n1:other:3"}`,
+		`{"login":"` + readLogin + `","home":"` + home + `","thread":"` + home + `:3"}`,
 		`{"login":"` + readLogin + `","home":"` + home + `","ids":["n1:other:3"]}`,
+		`{"login":"` + readLogin + `","home":"` + home + `","ids":["` + home + `:3"]}`,
 		`{"login":"` + readLogin + `","home":"` + home + `","ids":[]}`,
+		`{"login":"` + readLogin + `","home":"` + home + `","agent":"agent-a","start":900}`,
+		`{"login":"` + readLogin + `","home":"` + home + `","ids":["` + ids[1] + `"],"start":900}`,
 		`{"login":"` + readLogin + `","home":"` + home + `","text":"hi"}`,
 		`{"home":"` + home + `","thread":"` + ids[0] + `"}`,
 	} {
 		e.send(t, "POST", "/v1/post-read", e.console("bob", false), bad, 400)
 	}
-	if got := len(rec.calls()); got != 4 {
+	if got := len(rec.calls()); got != 5 {
 		t.Fatalf("a bad body reached the manager: %d calls", got)
 	}
 	// a home that is not, and a person without an identity record
@@ -227,6 +238,34 @@ func TestTheReadRouteIsOffWithoutAManager(t *testing.T) {
 	home, ids := readHome(t, e, nil)
 	e.send(t, "POST", "/v1/post-read", e.console("bob", false),
 		`{"login":"`+readLogin+`","home":"`+home+`","thread":"`+ids[0]+`"}`, 501)
+}
+
+// TestAReadTakesTheMembersRightTheTokensGroupsGive: the same rule as the person's own list
+// of homes (ADR-043 point 5) — a group the home counts makes the reading person a member
+// while their token claims it; a claim the home does not count, and a token without one,
+// are refused.
+func TestAReadTakesTheMembersRightTheTokensGroupsGive(t *testing.T) {
+	rec := &readRec{}
+	e := readEnv(t, rec)
+	home, ids := readHome(t, e, nil)
+	a, err := homegroups.Parse([]byte("/teams/alpha\n"), "")
+	noErr(t, err)
+	e.store.UseHomeGroups(a, nil)
+	e.groups(t, groupsCall{path: "/v1/homes/" + home + "/groups", tok: e.console("carol", false),
+		body: `{"add":["/teams/alpha"]}`, code: http.StatusOK})
+	body := `{"login":"` + readLogin + `","home":"` + home + `","thread":"` + ids[0] + `"}`
+	// the group the home counts, claimed by the token
+	readAsk(t, e, e.consoleIn("dave", "/teams/alpha"), body)
+	// a claim the home does not count, and none at all: no member's right, no read
+	e.send(t, "POST", "/v1/post-read", e.consoleIn("dave", "/teams/beta"), body, 403)
+	e.send(t, "POST", "/v1/post-read", e.console("dave", false), body, 403)
+	if got := len(rec.calls()); got != 1 {
+		t.Fatalf("the manager saw %d reads, not the group member's one", got)
+	}
+	calls := rec.calls()
+	if calls[0].id.Sub != "sub-dave" {
+		t.Fatalf("the reading person: %+v", calls[0])
+	}
 }
 
 // anchorOfSub reads the identity record's anchor, as the route does for the person's name.

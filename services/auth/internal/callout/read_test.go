@@ -2,8 +2,10 @@ package callout
 
 import (
 	"errors"
+	"net"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -203,7 +205,9 @@ func TestAReadNeedsALiveLoginOfThatPerson(t *testing.T) {
 		{Kind: consumers.ReadThread, Home: "dev"},
 		{Kind: consumers.ReadThread, Home: "Bad Home", Root: root},
 		{Kind: consumers.ReadLatest, Home: "dev", Agent: "bad agent"},
+		{Kind: consumers.ReadLatest, Home: "dev", Agent: "agent-a", Start: 5}, // start is a thread's cursor
 		{Kind: consumers.ReadIds, Home: "dev", Ids: []uint64{root, 0}},
+		{Kind: consumers.ReadIds, Home: "dev", Ids: []uint64{root}, Start: 5},
 		{Kind: "other", Home: "dev"},
 	} {
 		if _, err := c.mgr.EnsureRead(ctx5(t), readPerson, login, identity, bad); !errors.Is(err, consumers.ErrBadRead) {
@@ -217,43 +221,171 @@ func TestAReadNeedsALiveLoginOfThatPerson(t *testing.T) {
 	}
 }
 
-// TestTheLatestReadStartsWhereItIsTold: an agent's latest posts start where the console
-// names — the read before last had fewer than the gap, so it starts at the stream's first —
-// and the single posts behind ids start at their smallest sequence.
-func TestTheLatestReadStartsWhereItIsTold(t *testing.T) {
+// TestTheLatestReadSearchesForTheAgentsLatestPosts: the service finds where an agent's
+// latest posts start — one read, however silent the agent — doubling its gap back until the
+// ten the console shows are waiting or the stream's beginning is reached, halving it when
+// more than two hundred wait, at most ReadLatestTries consumers one at a time, each with a
+// token of its own; the answer names no cursor, for the search was the service's own.
+func TestTheLatestReadSearchesForTheAgentsLatestPosts(t *testing.T) {
+	identity := consumers.Identity{Sub: "sub-ann"}
+	latest := func() consumers.ReadWant { return consumers.ReadWant{Kind: consumers.ReadLatest, Home: "dev", Agent: "agent-a"} }
+	// twelve posts: the default gap already holds them, one attempt
+	t.Run("the default gap holds them", func(t *testing.T) {
+		c, _, _ := readLab(t)
+		_, login := c.readLogin(t, readPerson, time.Now().Add(15*time.Minute))
+		first := c.publishN("bus.ch.dev.agent-a", 12)
+		made, err := c.mgr.EnsureRead(ctx5(t), readPerson, login, identity, latest())
+		if err != nil {
+			t.Fatalf("the latest read: %v", err)
+		}
+		if made.Pending != 12 || made.First != 0 || made.Last != 0 {
+			t.Fatalf("the latest read's answer: %+v", made)
+		}
+		if ci := c.info("BUS", consumers.PersonReadName(readPerson, login)); ci == nil ||
+			ci.Config.OptStartSeq != first || ci.Config.DeliverSubject != made.Deliver ||
+			!strings.EqualFold(strings.Join(ci.Config.FilterSubjects, ","), "bus.ch.dev.agent-a") {
+			t.Fatalf("the latest read's consumer: %+v", ci.Config)
+		}
+	})
+	// a busy agent: more than ReadLatestMost wait within the gap, so the search halves
+	// its gap back until the window holds no more than two hundred
+	t.Run("a busy agent narrows the gap", func(t *testing.T) {
+		c, _, _ := readLab(t)
+		_, login := c.readLogin(t, readPerson, time.Now().Add(15*time.Minute))
+		c.publishN("bus.ch.dev.agent-a", 262)
+		made, err := c.mgr.EnsureRead(ctx5(t), readPerson, login, identity, latest())
+		if err != nil {
+			t.Fatalf("the busy latest read: %v", err)
+		}
+		if made.Pending != 125 {
+			t.Fatalf("the busy latest read's answer: %+v", made)
+		}
+		if ci := c.info("BUS", consumers.PersonReadName(readPerson, login)); ci == nil ||
+			ci.Config.OptStartSeq != c.last("BUS")-124 || ci.Config.DeliverSubject != made.Deliver {
+			t.Fatalf("the busy latest read's consumer: %+v", ci.Config)
+		}
+	})
+	// a silent agent: its posts lie before the gap, so the search doubles back until the
+	// beginning is reached; an agent with no post at all ends there too
+	t.Run("a silent agent doubles back", func(t *testing.T) {
+		c, _, _ := readLab(t)
+		_, login := c.readLogin(t, readPerson, time.Now().Add(15*time.Minute))
+		c.publishN("bus.ch.dev.agent-a", 3)
+		c.publishN("bus.ch.dev.agent-b", 3000)
+		made, err := c.mgr.EnsureRead(ctx5(t), readPerson, login, identity, latest())
+		if err != nil {
+			t.Fatalf("the silent latest read: %v", err)
+		}
+		if made.Pending != 3 {
+			t.Fatalf("the silent latest read's answer: %+v", made)
+		}
+		if ci := c.info("BUS", consumers.PersonReadName(readPerson, login)); ci == nil ||
+			ci.Config.OptStartSeq != 1 || ci.Config.DeliverSubject != made.Deliver {
+			t.Fatalf("the silent latest read's consumer: %+v", ci.Config)
+		}
+		made, err = c.mgr.EnsureRead(ctx5(t), readPerson, login, identity,
+			consumers.ReadWant{Kind: consumers.ReadLatest, Home: "dev", Agent: "agent-none"})
+		if err != nil || made.Pending != 0 {
+			t.Fatalf("the agent without a post: %+v %v", made, err)
+		}
+	})
+}
+
+// publishN stores n posts on the subject and answers the sequence of the first of them.
+func (c *cl) publishN(subject string, n int) uint64 {
+	c.t.Helper()
+	before := c.last("BUS")
+	for i := 0; i < n; i++ {
+		if err := c.nc.Publish(subject, []byte(`{"v":1}`)); err != nil {
+			c.t.Fatal(err)
+		}
+	}
+	_ = c.nc.Flush()
+	deadline := time.Now().Add(5 * time.Second)
+	for c.last("BUS") < before+uint64(n) && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	return before + 1
+}
+
+// TestTheOldReadsTimerEndsOnlyItsOwnConsumer: the deletion after ReadLife takes the
+// person's lock and deletes only the consumer that is still its read's own — the login's
+// next read reuses the name with a deliver subject of its own, and the old timer must not
+// end the next one's read.
+func TestTheOldReadsTimerEndsOnlyItsOwnConsumer(t *testing.T) {
+	c, _, run := readLab(t)
+	_, login := c.readLogin(t, readPerson, time.Now().Add(15*time.Minute))
+	root := c.publish("bus.ch.dev.agent-a", `{"v":1}`)
+	want := consumers.ReadWant{Kind: consumers.ReadThread, Home: "dev", Root: root}
+	first, err := c.mgr.EnsureRead(ctx5(t), readPerson, login, consumers.Identity{Sub: "sub-ann"}, want)
+	if err != nil {
+		t.Fatalf("the first read: %v", err)
+	}
+	second, err := c.mgr.EnsureRead(ctx5(t), readPerson, login, consumers.Identity{Sub: "sub-ann"}, want)
+	if err != nil {
+		t.Fatalf("the second read: %v", err)
+	}
+	if first.Read == second.Read {
+		t.Fatalf("two reads share a token: %q", first.Read)
+	}
+	// the first read's timer fires after the second read: the second's consumer stands
+	(<-run)()
+	if ci := c.info("BUS", consumers.PersonReadName(readPerson, login)); ci == nil ||
+		ci.Config.DeliverSubject != second.Deliver {
+		t.Fatalf("the old timer ended the next read's consumer: %+v", ci.Config)
+	}
+	// its own timer ends it
+	(<-run)()
+	waitFor(t, "the read consumer gone", func() bool { return c.info("BUS", consumers.PersonReadName(readPerson, login)) == nil })
+}
+
+// TestAThreadReadStartsAtItsCursorNeverBeforeTheRoot: `start` is the thread read's cursor,
+// the sequence it delivers from — never before the root, 0 the root itself.
+func TestAThreadReadStartsAtItsCursorNeverBeforeTheRoot(t *testing.T) {
 	c, _, _ := readLab(t)
 	_, login := c.readLogin(t, readPerson, time.Now().Add(15*time.Minute))
-	identity := consumers.Identity{Sub: "sub-ann"}
-	// fewer messages than the gap: the default start is the stream's first
-	first := c.publish("bus.ch.dev.agent-a", `{"v":1}`)
-	second := c.publish("bus.ch.dev.agent-a", `{"v":1}`)
-	made, err := c.mgr.EnsureRead(ctx5(t), readPerson, login, identity,
-		consumers.ReadWant{Kind: consumers.ReadLatest, Home: "dev", Agent: "agent-a"})
-	if err != nil {
-		t.Fatalf("the latest read: %v", err)
+	root := c.publish("bus.ch.dev.agent-a", `{"v":1}`)
+	c.publish("bus.ch.dev.agent-a", `{"v":1}`)
+	name := consumers.PersonReadName(readPerson, login)
+	for _, start := range []uint64{0, root - 1, root, root + 1} {
+		made, err := c.mgr.EnsureRead(ctx5(t), readPerson, login, consumers.Identity{Sub: "sub-ann"},
+			consumers.ReadWant{Kind: consumers.ReadThread, Home: "dev", Root: root, Start: start})
+		if err != nil {
+			t.Fatalf("start %d: %v", start, err)
+		}
+		if ci := c.info("BUS", name); ci == nil || ci.Config.OptStartSeq != max(start, root) {
+			t.Fatalf("start %d: the consumer %+v", start, ci.Config)
+		}
+		if made.First != 1 || made.Last != c.last("BUS") {
+			t.Fatalf("start %d: the answer %+v", start, made)
+		}
 	}
-	if made.Pending != 2 || made.First != first || made.Last != second {
-		t.Fatalf("the latest read's answer: %+v", made)
-	}
-	if ci := c.info("BUS", consumers.PersonReadName(readPerson, login)); ci == nil ||
-		ci.Config.OptStartSeq != made.First || !strings.EqualFold(strings.Join(ci.Config.FilterSubjects, ","), "bus.ch.dev.agent-a") {
-		t.Fatalf("the latest read's consumer: %+v", ci.Config)
-	}
-	// a named start: the read extends backwards from there
-	made, err = c.mgr.EnsureRead(ctx5(t), readPerson, login, identity,
-		consumers.ReadWant{Kind: consumers.ReadLatest, Home: "dev", Agent: "agent-a", Start: second})
-	if err != nil || made.Pending != 1 {
-		t.Fatalf("a read from a named start: %+v %v", made, err)
-	}
-	// single posts behind ids: the smallest id's sequence
-	made, err = c.mgr.EnsureRead(ctx5(t), readPerson, login, identity,
-		consumers.ReadWant{Kind: consumers.ReadIds, Home: "dev", Ids: []uint64{second, first}})
-	if err != nil || made.Pending != 2 {
-		t.Fatalf("the ids read: %+v %v", made, err)
-	}
-	if ci := c.info("BUS", consumers.PersonReadName(readPerson, login)); ci == nil || ci.Config.OptStartSeq != first ||
-		!strings.EqualFold(strings.Join(ci.Config.FilterSubjects, ","), "bus.ch.dev.*,bus.hu.dev.*") {
-		t.Fatalf("the ids read's consumer: %+v", ci.Config)
+}
+
+// TestParsePostIdTakesOnlyTheBusForm: a post id is the bus's own `n1:<home>:<seq>` — a form
+// without the prefix, a bad home, a zero or a non-number is no id of any post.
+func TestParsePostIdTakesOnlyTheBusForm(t *testing.T) {
+	for _, tc := range []struct {
+		id   string
+		home string
+		seq  uint64
+		ok   bool
+	}{
+		{"n1:dev:3", "dev", 3, true},
+		{"dev:3", "", 0, false},   // no bus prefix
+		{"mm:abc123", "", 0, false}, // a Mattermost id
+		{"n1:dev", "", 0, false},
+		{"n1:dev:0", "", 0, false},
+		{"n1:dev:x", "", 0, false},
+		{"n1:dev:3:4", "", 0, false},
+		{"n1:Bad Home:3", "", 0, false},
+		{"n1::3", "", 0, false},
+		{"", "", 0, false},
+	} {
+		home, seq, ok := consumers.ParsePostId(tc.id)
+		if home != tc.home || seq != tc.seq || ok != tc.ok {
+			t.Errorf("%q: got (%q, %d, %v), want (%q, %d, %v)", tc.id, home, seq, ok, tc.home, tc.seq, tc.ok)
+		}
 	}
 }
 
@@ -268,6 +400,124 @@ func readTokenOK(read string) bool {
 		}
 	}
 	return true
+}
+
+// dialerToCut is a dialer the test can cut: it keeps the latest socket, so the client loses
+// the connection and reconnects through it again.
+type dialerToCut struct {
+	mu   sync.Mutex
+	conn net.Conn
+}
+
+func (d *dialerToCut) Dial(network, address string) (net.Conn, error) {
+	conn, err := net.Dial(network, address)
+	if err != nil {
+		return nil, err
+	}
+	d.mu.Lock()
+	d.conn = conn
+	d.mu.Unlock()
+	return conn, nil
+}
+
+func (d *dialerToCut) cut() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.conn != nil {
+		_ = d.conn.Close()
+	}
+}
+
+// TestAPersonsSubscriptionsFitTheConsolesConsumersThroughAReconnect: the console's server
+// holds, per login, all eight subscriptions at once — the six consumers' deliver subjects, a
+// thread read's own and the answers of its requests — and the server counts them per
+// connection, so a reconnect takes the same eight again (the credential's limit is
+// maxPersonSubs; #796 review).
+func TestAPersonsSubscriptionsFitTheConsolesConsumersThroughAReconnect(t *testing.T) {
+	c, _ := personLab(t)
+	key := newHost()
+	pub, _ := key.PublicKey()
+	login := loginToken(key)
+	d := &dialerToCut{}
+	errs := make(chan error, 16)
+	nc, err := nats.Connect(c.url, nats.Nkey(pub, key.Sign), nats.Token(c.consoleToken("ann", nil)),
+		nats.Timeout(operatorWait), nats.ReconnectWait(50*time.Millisecond), nats.MaxReconnects(10),
+		nats.SetCustomDialer(d),
+		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, e error) { errs <- e }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	// a thread read of the person's own home, as the console's server makes one
+	root := c.publish("bus.ch.home.agent-x", `{"v":1}`)
+	made, err := c.mgr.EnsureRead(ctx5(t), "person-ann~k", login,
+		consumers.Identity{Anchor: "ann.k", Sub: "sub-ann"},
+		consumers.ReadWant{Kind: consumers.ReadThread, Home: "home", Root: root})
+	if err != nil {
+		t.Fatalf("the read: %v", err)
+	}
+	// the eight subscriptions of a login at its worst
+	got := make(chan *nats.Msg, 256)
+	for _, s := range []string{
+		"deliver.person." + login + ".presence",
+		"deliver.person." + login + ".stats",
+		"deliver.person." + login + ".notices",
+		"deliver.person." + login + ".goals",
+		"deliver.person." + login + ".askcards",
+		"deliver.person." + login + ".prompts",
+		made.Deliver,
+		"deliver.person." + login + ".req.>",
+	} {
+		if _, err := nc.ChanSubscribe(s, got); err != nil {
+			t.Fatalf("subscribe %s: %v", s, err)
+		}
+	}
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	readOf := func(subject string) bool { // a delivery keeps the post's own subject
+		for {
+			select {
+			case m := <-got:
+				if m.Subject == subject {
+					return true
+				}
+			case <-time.After(2 * time.Second):
+				return false
+			}
+		}
+	}
+	// the read's delivery and a request's answer reach the login
+	c.publish("bus.ch.home.agent-x", `{"v":1,"more":true}`)
+	if !readOf("bus.ch.home.agent-x") {
+		t.Fatal("the read's delivery did not reach the login")
+	}
+	if err := c.nc.Publish("deliver.person."+login+".req.abc", []byte(`{"v":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	c.flush(t)
+	if !readOf("deliver.person." + login + ".req.abc") {
+		t.Fatal("a request's answer did not reach the login")
+	}
+	// the connection is cut and comes back: the same eight subscriptions again
+	d.cut()
+	waitFor(t, "the connection lost", func() bool { return nc.Status() == nats.RECONNECTING })
+	waitFor(t, "the connection back", func() bool { return nc.Status() == nats.CONNECTED })
+	c.publish("bus.ch.home.agent-x", `{"v":1,"page":2}`)
+	if !readOf("bus.ch.home.agent-x") {
+		t.Fatal("the read's delivery did not survive the reconnect")
+	}
+	// no subscription hit the credential's limit
+	for {
+		select {
+		case e := <-errs:
+			if strings.Contains(strings.ToLower(e.Error()), "subscription") {
+				t.Fatalf("the eight subscriptions: %v", e)
+			}
+		default:
+			return
+		}
+	}
 }
 
 // listenAdmin subscribes on the lab's own connection, which may read anything: the
