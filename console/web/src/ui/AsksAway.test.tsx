@@ -87,6 +87,40 @@ describe("an ask of an agent whose session ended (#1547)", () => {
     expect(state).toEqual(ANSWER_START)
   })
 
+  const noAfterYes = (outcome: "sent" | "refused" | "unsure") => {
+    let state = answerStep(ANSWER_START, { type: "done", outcome: { kind: "sent" }, choice: "go" })
+    state = answerStep(state, { type: "server", sent: true, answer: "go" })
+    state = answerStep(state, { type: "pick", at: 1, again: true })
+    state = answerStep(state, { type: "sending" })
+    const end = outcome === "sent" ? { kind: outcome }
+      : outcome === "unsure" ? { kind: outcome, text: "may not" } : { kind: outcome, text: "not sent", login: null }
+    return answerStep(state, { type: "done", outcome: end, choice: "no" })
+  }
+  const boxWith = (state: typeof ANSWER_START, sent?: "go" | "no") => renderToStaticMarkup(
+    <AnswerView answers={["Yes", "No"]} away sent={sent} state={state} onPick={noop} onSend={noop} onCancel={noop} />)
+
+  it("a no just sent stands while the server still says go", () => {
+    const html = boxWith(noAfterYes("sent"), "go")
+    expect(html).toContain('<button type="button" disabled="" aria-pressed="false"><span>Yes</span></button>')
+    expect(html).toContain('<button type="button" disabled="" aria-pressed="true"><span>No</span></button>')
+    // the server names the no: its word counts again
+    const caughtUp = answerStep(noAfterYes("sent"), { type: "server", sent: true, answer: "no" })
+    expect(caughtUp.justSent).toBeUndefined()
+    expect(boxWith(caughtUp, "no")).toBe(html)
+  })
+
+  it.each(["refused", "unsure"] as const)("after a %s no the yes stays pressed and the no still goes", (kind) => {
+    const html = boxWith(noAfterYes(kind), "go")
+    expect(html).toContain('<button type="button" disabled="" aria-pressed="true"><span>Yes</span></button>')
+    expect(html).toContain('<button type="button" aria-pressed="false"><span>No</span></button>')
+  })
+
+  it("once the server says sent no more, both buttons come back after a no too", () => {
+    const state = answerStep(noAfterYes("sent"), { type: "server", sent: false })
+    expect(state).toEqual(ANSWER_START)
+    expect(boxWith(state)).not.toContain('disabled=""')
+  })
+
   it("a login too old for the no after a yes shows the way to a fresh one", () => {
     const stale = (ask: Ask) => renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onThread={noop}
       login={{ stale: true, href: "/login?fresh=1" }} />)

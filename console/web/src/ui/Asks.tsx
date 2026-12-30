@@ -890,10 +890,14 @@ export interface AnswerState {
   picked: number | null; card: string | null; busy: boolean; outcome: Outcome | null
   /** The server has said `sent` for this ask (#1547, serverSays). */
   serverSent?: boolean
+  /** The answer that last went out from this box: it wins over the server's `sent` until the server names
+   * the same one, so a "no" just sent after a yes is not shown as not sent meanwhile. */
+  justSent?: AnswerChoice
 }
 export type AnswerAction =
   | { type: "pick"; at: number; card?: string; again?: boolean } | { type: "cancel" } | { type: "sending" }
-  | { type: "card"; card: string } | { type: "server"; sent: boolean } | { type: "done"; outcome: Outcome }
+  | { type: "card"; card: string } | { type: "server"; sent: boolean; answer?: AnswerChoice }
+  | { type: "done"; outcome: Outcome; choice?: AnswerChoice }
 export const ANSWER_START: AnswerState = { picked: null, card: null, busy: false, outcome: null }
 
 const sentAlready = (s: AnswerState): boolean =>
@@ -910,9 +914,17 @@ const noPick = (s: AnswerState, again = false): boolean => s.busy || (sentAlread
 
 /** The server's word on an ended agent's ask (#1547): once it said "sent" and says it no more (a signed
  * approval's `exp` passed, or the agent published a newer record), the open card forgets what it sent. */
-function serverSays(s: AnswerState, sent: boolean): AnswerState {
-  if (sent) return s.serverSent ? s : { ...s, serverSent: true }
-  return s.serverSent ? ANSWER_START : s
+function serverSays(s: AnswerState, sent: boolean, answer?: AnswerChoice): AnswerState {
+  if (!sent) return s.serverSent ? ANSWER_START : s
+  const caughtUp = s.justSent !== undefined && s.justSent === answer
+  if (s.serverSent && !caughtUp) return s
+  return { ...s, serverSent: true, justSent: caughtUp ? undefined : s.justSent }
+}
+
+/** A send's end: the pick is cleared, and an answer that went out is remembered. */
+function sendEnded(s: AnswerState, outcome: Outcome, choice?: AnswerChoice): AnswerState {
+  const next: AnswerState = { ...ANSWER_START, outcome, serverSent: s.serverSent, justSent: s.justSent }
+  return sentAlready(next) ? { ...next, justSent: choice } : next
 }
 
 export function answerStep(s: AnswerState, a: AnswerAction): AnswerState {
@@ -921,8 +933,8 @@ export function answerStep(s: AnswerState, a: AnswerAction): AnswerState {
     case "cancel": return s.busy ? s : { ...s, picked: null, card: null }
     case "card": return s.picked === null || s.busy || s.card === a.card ? s : { ...s, picked: null, card: null }
     case "sending": return s.picked === null || s.busy ? s : { ...s, busy: true }
-    case "done": return { picked: null, card: null, busy: false, outcome: a.outcome, serverSent: s.serverSent }
-    case "server": return serverSays(s, a.sent)
+    case "done": return sendEnded(s, a.outcome, a.choice)
+    case "server": return serverSays(s, a.sent, a.answer)
   }
 }
 
@@ -1023,13 +1035,13 @@ function AnswerHere({ api, ask, answers, onAnswered, who, onLoginStale }: {
   useEffect(() => { dispatch({ type: "card", card }) }, [card])
   useEffect(() => {
     if (ask.sent === undefined) last.current = null   // buttons that come back take no focus
-    dispatch({ type: "server", sent: ask.sent !== undefined })
+    dispatch({ type: "server", sent: ask.sent !== undefined, answer: ask.sent })
   }, [ask.sent])
   useAnswerFocus(state, { buttons, sendButton, status, last })
   const send = async (at: number, pickedOn: string | null) => {
     dispatch({ type: "sending" })
     const outcome = await sendAnswer(api, ask, answers, at, pickedOn, sign)
-    dispatch({ type: "done", outcome })
+    dispatch({ type: "done", outcome, choice: choiceOf(answers, at) })
     if (outcome.kind === "refused" && outcome.login) onLoginStale(outcome.login)
     if (outcome.kind !== "refused" || outcome.text === REFUSED.card) onAnswered()
     // RT-6.54 step 9: the yes is out (or taken); the follow is the form's own act, with the passkey
@@ -1108,10 +1120,12 @@ export function AnswerView({ answers, state, buttons, sendButton, status, who = 
 }
 
 /** The answer buttons, the follow offer and the second step that sends; gone while a send runs (#1598). */
-function AnswerChoices({ answers, state, buttons, sendButton, sent: earlier, follow, held = () => false, onPick,
+function AnswerChoices({ answers, state, buttons, sendButton, sent: served, follow, held = () => false, onPick,
   onSend, onCancel }:
   Omit<Parameters<typeof AnswerView>[0], "status" | "who">) {
   const { picked } = state
+  // what this box just sent wins over an older `sent` of the server's
+  const earlier = served && (state.justSent ?? served)
   const following = follow?.picked === true && picked === 0
   const sent = sentAlready(state)
   const off = (at: number) => earlier === undefined ? sent : !stillGoes(answers, earlier, at)
