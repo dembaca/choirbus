@@ -71,7 +71,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import ownerkeys, pinning, trust
 from . import a2a, attest, follow, gate, lease, owners, release, stats
-from .everpinned import MANDATE_CHECKS, NEVER, ONCE, UNSURE
+from .everpinned import MANDATE_CHECKS, NEVER, ONCE
 from .ids import _ID, NATS_POST
 from .model import CrownNotKnown, Mark, NoMandateEndpoint, Post
 from .signedobj import SignedObjectError
@@ -560,7 +560,7 @@ async def _person(client: ChatPort, now: float) -> _Read:
             if state.unread:
                 # the key list is not read yet: the record came before it and is kept — judged
                 # again at every use, no verdict meanwhile
-                raise follow._Unsure("the owner's key list is not read yet: no verdict until it is")
+                raise follow._Unsure("the owner's key list is not read yet: no verdict until it is") from exc
             # the list is read: the key the record was signed with does not count here
             return _Read(None, f"the key the owner's record was signed with does not count here "
                                f"({exc.rule}): none holds", at=now)

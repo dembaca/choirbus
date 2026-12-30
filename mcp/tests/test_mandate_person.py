@@ -436,7 +436,7 @@ async def test_where_the_directory_knows_the_home_not_only_the_id_comes_from_the
     await mandate.refresh(bridge, float(w.AT))
     m, why = await mandate.current(bridge, float(w.AT))
     assert (m.role, m.home, m.home_id, m.by, m.note, why) == \
-        (f"coordinator of ~nowhere", "nowhere", cid, w.ALICE, "release", "")
+        ("coordinator of ~nowhere", "nowhere", cid, w.ALICE, "release", "")
     # a record that names another home gives no id: none holds, the why names the other home
     mandate._bridge.clear()  # the read is kept for the home, as a crown record's is
     other = _Bridge(token("elsewhere", "x" * 26))
@@ -572,7 +572,7 @@ async def test_over_nats_the_foreign_home_s_id_comes_from_the_bridge_s_record(
     port, _ = await _agent(rig, "alice")  # type: ignore[arg-type]
     mandate._bridge.clear()  # another test's read of this home counts no longer here
     cid = "h" * 26
-    with pytest.raises(Exception):
+    with pytest.raises(NotFound):
         await port.get_channel_id("harbor")  # the directory knows the foreign home not
     from test_mandate_signed import record
 
