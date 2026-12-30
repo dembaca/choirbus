@@ -60,6 +60,10 @@ export function patternKept(anchor: string, home: string, lost: LostHomes | unde
   return saved !== null && saved.iat <= (lost?.get(home) ?? 0) ? null : saved
 }
 
+/** Whether "No coordinator" ended in the home with the passkey that signed it: it can be signed anew. */
+const endedWithKey = ({ anchor, lost }: PatternBy, home: string): boolean =>
+  lost?.has(home) === true && patternKept(anchor, home, lost) === null && loadPattern(anchor, home)?.pattern === "ad-hoc"
+
 /** Has the passkey sign the record, sends it and only then keeps it in this browser. */
 export async function signPattern(by: PatternBy, home: string, pattern: Pattern, now: number): Promise<SavedPattern> {
   const signer = followSignerOf(by.view, loadKey(by.anchor)?.cred ?? null, location.hostname)
@@ -88,8 +92,10 @@ function OlderHosts({ hosts }: { hosts: AgentCard[] }) {
   )
 }
 
-/** Beside "Coordinator", which holds since the passkey that signed "No coordinator" was removed. */
-function SignRemoved({ home, busy, sign }: { home: string; busy: boolean; sign: () => void }) {
+/** Beside "Coordinator", which holds since the passkey that signed "No coordinator" was removed. `picked`: another
+ * choice than what stands is to be saved. */
+function SignRemoved({ home, by, picked, busy, sign }: { home: string; by: PatternBy; picked: boolean; busy: boolean; sign: () => void }) {
+  if (picked || !endedWithKey(by, home)) return null
   return (
     <span className="approvals-buttons">
       <span className="approvals-ends">No coordinator: passkey removed</span>
@@ -105,8 +111,6 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
   const saved = patternKept(by.anchor, home, by.lost)
-  // "No coordinator" ended with its passkey, and can be signed anew
-  const removed = saved === null && by.lost?.has(home) === true && loadPattern(by.anchor, home)?.pattern === "ad-hoc"
   const stands = patternNow(saved, by.cards, home, nowSec())
   const shown = picked ?? stands
   const none = shown === "ad-hoc"
@@ -137,7 +141,7 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
           <button type="button" className="homes-icon" aria-label="Renew" title={ends === null ? "Renew" : `until ${dayText(ends)}`}
             disabled={busy} onClick={() => { void save() }}><RenewIcon /></button>
         )}
-        {removed && shown === stands && <SignRemoved home={home} busy={busy} sign={() => { void save("ad-hoc") }} />}
+        <SignRemoved home={home} by={by} picked={shown !== stands} busy={busy} sign={() => { void save("ad-hoc") }} />
         {!none && tasks}
       </div>
       {none && <OlderHosts hosts={olderHosts(by.cards, home)} />}

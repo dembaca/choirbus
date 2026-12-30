@@ -5,6 +5,7 @@ import { SignedOutError } from "../api/http"
 import { TrustSection } from "./Trust"
 import { useHomeSettings } from "./homeSettings"
 import { OtherHomes } from "./TrustFollow"
+import type { OwnRead } from "./ownRead"
 import { patternKept, patternNow, PatternSwitch, type PatternBy } from "./PatternSwitch"
 import { onPatterns } from "../trust/patternStore"
 import { nowSec, useNow } from "./TrustParts"
@@ -933,6 +934,9 @@ function usePersonTurn(me: Operator | null): number {
   return turn.current
 }
 
+/** The homes whose follow or pattern went with its passkey (#1768), none while they are not read. */
+const lostIn = (lost: OwnRead["lost"]): Partial<NonNullable<OwnRead["lost"]>> => lost ?? {}
+
 /** `other`: another person was signed in on this page before. */
 function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
   other: boolean; api: ConsoleApi; me: Operator; cards?: AgentCard[]; onAddAgent?: (home: string) => void; follow?: string
@@ -981,8 +985,9 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
 
   usePatternsKept()
   const openHome = useOpenHome(data, drafts, agentsDrafts, now)
-  const { approvals, foreign, settings, signAll, keys, reads, lost, inRow, notesInRow, cells, selects, pair, memberParts } =
+  const { approvals, foreign, settings, signAll, keys, reads, lost: gone, inRow, notesInRow, cells, selects, pair, memberParts } =
     useHomeSettings({ api, me, data, mine, open: openHome.open, onMe })
+  const lost = lostIn(gone)
 
   const count = agentCounts(cards)
   return (
@@ -1007,11 +1012,11 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
               onMattermost={setMattermost} onAct={act} />}>
             <OwnedRows data={data} row={(home, d) => (
               <HomeRow key={home.name} home={home} names={d.names} agents={count?.(home.name)} adHoc={adHocOf(cards, home.name)}
-                noCoordinator={patternNow(patternKept(me.anchor ?? "", home.name, lost?.pattern), cards, home.name, nowSec()) === "ad-hoc"} chat={d.chat_people?.[home.name]}
+                noCoordinator={patternNow(patternKept(me.anchor ?? "", home.name, lost.pattern), cards, home.name, nowSec()) === "ad-hoc"} chat={d.chat_people?.[home.name]}
                 open={openHome.open === home.name} onEdit={() => { openHome.toggle(home.name) }}
                 onAct={act} confirm={confirm} onAddAgent={onAddAgent} retiredTermSec={d.retired_term_sec} now={now}
                 approvals={cells(home.name, home.public)}>
-                <HomeForms home={home} by={{ api, anchor: me.anchor ?? "", view: approvals.view, cards, lost: lost?.pattern }} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
+                <HomeForms home={home} by={{ api, anchor: me.anchor ?? "", view: approvals.view, cards, lost: lost.pattern }} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
                   signing={selects(home.name, home.public)} pair={pair(home.name)}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }}
                   setAgentsDraft={(patch) => { setAgentsDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? AGENTS_EMPTY), ...patch } })) }} />
@@ -1019,7 +1024,7 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
             )} />
           </YourHomes>
           {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine} open={follow} onAddAgent={onAddAgent}
-            approvals={memberParts} keys={keys} reads={reads} lost={lost?.follow} onKeys={approvals.setView} />}
+            approvals={memberParts} keys={keys} reads={reads} lost={lost.follow} onKeys={approvals.setView} />}
         </div>
       )}
     </>
