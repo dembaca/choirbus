@@ -14,12 +14,15 @@ session's server as under Claude Code (RT-6.17); its path stands in probe-env.sh
 the installer (scripts/vibe-plugin-install.sh), and this adds the workspace of the plugin's
 mcp.json as CB_WORKSPACE, and CB_JOIN_URL and CB_SETTINGS_URL from it, whose values the
 script never prints; and it hands the Vibe process's pid on as CB_VIBE_PID, the number the
-script and the hooks key this session's files on (#532). Nothing is marked shown (no POST
-/v1/login/shown): a call that hangs before the lines are printed would lose them to this
-process's alarm, and Claude Code's command makes none either. Whatever `vibe` was started
-with, the script sees this session's server only: the variables of another harness's shell
-(a Claude Code session id, another project, an endpoint, another state folder) are SCRUBbed
-out, and without a server our own first line answers, not the script's Claude-Code advice.
+script and the hooks key this session's files on (#532). A VIBE_SESSION the shell that started
+`vibe` inherited goes too: with it the script would take its own parent — this hook — for that
+process and find no server, where CB_VIBE_PID is the number it wants. Nothing is marked
+shown (no POST /v1/login/shown): a call that hangs before the lines are printed would lose
+them to this process's alarm, and Claude Code's command makes none either. Whatever `vibe`
+was started with, the script sees this session's server only: the variables of another
+harness's shell (a Claude Code session id, another project, an endpoint, another state
+folder) are SCRUBbed out, and without a server our own first line answers, not the script's
+Claude-Code advice.
 Stdlib only; run by pre-agent.sh.
 """
 
@@ -52,10 +55,12 @@ NOT_STARTED = ("No bus session answers here: the agent starts it with its first 
 #: What never reaches the script (cli/choirbus-lib.sh reads each before CB_WORKSPACE): a
 #: shell that started `vibe` may hold another harness's or another session's leftovers,
 #: which would have the script show a login that is not this session's
-#: (tests/vibe/test_vibe_join.py). CB_BUS_ENDPOINT/CB_BUS_KEY are the script's env fallback.
+#: (tests/vibe/test_vibe_join.py). CB_BUS_ENDPOINT/CB_BUS_KEY are the script's env fallback;
+#: VIBE_SESSION is a Vibe the shell started from, whose process is not this session's
+#: (cb_vibe_pid takes its parent then, and this hook's CB_VIBE_PID is the one to read).
 SCRUB = ("CLAUDE_CODE_SESSION_ID", "CB_HOOK_SESSION_ID", "CLAUDE_PROJECT_DIR",
          "CURSOR_PROJECT_DIR", "CB_BUS_ENDPOINT", "CB_BUS_KEY", "OPENCODE_SESSION_ID",
-         "PI_SESSION_ID", "XDG_STATE_HOME")
+         "PI_SESSION_ID", "XDG_STATE_HOME", "VIBE_SESSION")
 
 
 def mcp_env() -> dict[str, str]:

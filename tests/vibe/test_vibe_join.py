@@ -80,6 +80,26 @@ def test_the_probe_log_keeps_one_word_of_state() -> None:
                 if w in join.state_of(lines)]
 
 
+def test_the_login_script_never_sees_the_shells_vibe_session(tmp_path: Path) -> None:
+    """#532 review: a Vibe started from a Vibe shell hands VIBE_SESSION on to this hook and to the
+    script it runs, and there `cb_vibe_pid` takes the script's own parent — join.py — for the
+    session's process, reads a file no server wrote and finds no server at all. SCRUB drops it;
+    the hook's own CB_VIBE_PID is the number the script keys this session's files on."""
+    script = tmp_path / "login.sh"
+    script.write_text('printf "VIBE_SESSION=%s\\nCB_VIBE_PID=%s\\n" "${VIBE_SESSION:-none}" '
+                      '"${CB_VIBE_PID:-none}"\n')
+    got = subprocess.run([sys.executable, "-IS", str(ROOT / "vibe/hooks/join.py")],
+                         input=json.dumps({"prompt": "/choirbus-join", "cwd": str(tmp_path)}),
+                         env={"HOME": str(tmp_path), "PATH": os.environ["PATH"],
+                              "PLUGIN_ROOT": str(tmp_path / "plugin"), "PLUGIN_DATA": str(tmp_path),
+                              "CB_LOGIN_SCRIPT": str(script), "VIBE_SESSION": "1",
+                              "CB_VIBE_PID": "4321"},
+                         capture_output=True, text=True, timeout=30)
+    assert got.returncode == 0, got.stderr
+    assert "VIBE_SESSION=none" in got.stdout, got.stdout
+    assert "CB_VIBE_PID=4321" in got.stdout, got.stdout
+
+
 #: Two invented logins, this session's and another's.
 LINK_OWN, LINK_OTHER = "https://kc.example/realms/bus/mine", "https://kc.example/realms/bus/OTHER"
 
