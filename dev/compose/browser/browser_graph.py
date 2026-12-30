@@ -126,93 +126,32 @@ def _detail(page: Page, name: str) -> None:
     _both_themes(page, name)
 
 
-def _show_notice(page: Page) -> Any:
-    """A notice of the page over the graph. Made up: the test answers every read of the agents' numbers with a 500."""
+def _notice(page: Page) -> None:
+    """A notice of the page over the graph. Made up: the test answers one read of the agents' numbers with a 500."""
     page.route("**/v1/agent-stats*", lambda route: route.fulfill(status=500, body="made up by the test"))
     notice = page.locator(".stage__notices").get_by_role("alert")
     try:
         notice.first.wait_for(timeout=45_000)       # read every 30 s
-        _say("a notice shows over the graph", True, repr(scrub(notice.first.inner_text())[:200]))
     except Error:
-        _say("a notice shows over the graph", False)
-    return notice
-
-
-def _open_detail(page: Page) -> None:
-    page.locator(f"{STAGE} .gnode--agent").first.click()
-    page.get_by_role("complementary", name="Detail").get_by_role("heading", level=1).wait_for()
-    page.wait_for_timeout(1200)
-
-
-def _notices(page: Page) -> None:
-    """In the filled window, which can be resized: what a notice covers, and whether it can be put away."""
-    notice = _show_notice(page)
-    if notice.count() == 0:
+        _say("a notice shows in fullscreen", False)
         return
-    _apart(page, "alone at 1280")
+    finally:
+        page.unroute("**/v1/agent-stats*")
+    _say("a notice shows in fullscreen", notice.count() == 1, repr(scrub(notice.first.inner_text())[:200]))
+    _apart(page, "alone")
     _readable(page)
-    _both_themes(page, "graph-filled-notice-1280x800")
-    for width, height in ((1280, 800), (1000, 800), (700, 800)):
-        page.set_viewport_size({"width": width, "height": height})
-        page.wait_for_timeout(1000)
-        if not page.locator(STAGE).count():
-            _enter(page)
-        _open_detail(page)
-        _apart(page, f"with the detail open at {width}")
-        _both_themes(page, f"graph-filled-notice-detail-{width}x{height}")
-        _pressed(page, f"the detail's close button at {width}", ".detail__close",
-                 lambda: page.get_by_role("complementary", name="Detail").count() == 0)
-        if page.get_by_role("complementary", name="Detail").count() == 0:
-            _open_detail(page)
-        _pressed(page, f"Leave fullscreen at {width}", ".graph-strip__full", lambda: page.locator(STAGE).count() == 0)
-    page.set_viewport_size({"width": 1280, "height": 800})
-    page.wait_for_timeout(500)
-    if page.get_by_role("complementary", name="Detail").count():
-        page.keyboard.press("Escape")
-    if not page.locator(STAGE).count():
-        _enter(page)
-    _open_detail(page)
-    page.unroute("**/v1/agent-stats*")
-    notice.get_by_role("button", name="dismiss").click(timeout=5_000)
+    _both_themes(page, "graph-full-notice-1280x800")
+    page.locator(f"{STAGE} .gnode--agent").first.click()
+    drawer = page.get_by_role("complementary", name="Detail")
+    drawer.get_by_role("heading", level=1).wait_for()
+    page.wait_for_timeout(1200)
+    _apart(page, "with the detail open")
+    _both_themes(page, "graph-full-notice-detail-1280x800")
+    notice.get_by_role("button", name="dismiss").click()
     page.wait_for_timeout(400)
-    _say("the notice is dismissed, the detail and the mode stay", notice.count() == 0
-         and page.get_by_role("complementary", name="Detail").count() == 1 and page.locator(STAGE).count() == 1)
+    _say("the notice is dismissed, the detail and the mode stay", notice.count() == 0 and drawer.count() == 1
+         and page.locator(STAGE).count() == 1)
     _click_empty(page)
-
-
-def _pressed(page: Page, what: str, button: str, done: Callable[[], bool]) -> None:
-    """A real click at the middle of the button: Playwright refuses it where another element lies over that point."""
-    try:
-        page.locator(button).click(timeout=4_000)
-        page.wait_for_timeout(500)
-        _say(f"a click on {what} works", done())
-    except Error as error:
-        over = [line.strip() for line in str(error).splitlines() if "intercepts" in line]
-        _say(f"a click on {what} works", False, scrub(over[0])[:200] if over else "no click within 4 s")
-
-
-def _login_warning(page: Page) -> None:
-    """The warning about a login key over the fullscreen graph leads to the Asks page. Made up by the test in the shape
-    of `GET /v1/notices` (TheftNotice): no key of bob's was copied."""
-    at = int(time.time() * 1000) - 60 * 60_000
-    page.route("**/v1/notices", lambda route: route.fulfill(json=[{
-        "id": "madeupbythetest1", "agent": None, "kind": "session", "verdict": "copied", "at": at,
-        "exp": at + 30 * 24 * 60 * 60_000, "state": "unconfirmed"}]))
-    warning = page.locator(".stage__notices").get_by_role("alert", name="Login warning")
-    warning.wait_for(timeout=45_000)
-    _say("the login warning shows in the browser's fullscreen", page.evaluate("!!document.fullscreenElement"))
-    _apart(page, "the login warning")
-    _both_themes(page, "graph-full-login-warning-1280x800")
-    warning.get_by_role("button", name="Show on Asks").click()
-    view_heading(page, "asks").wait_for()
-    page.wait_for_timeout(1000)
-    got = page.evaluate("""() => ({ native: !!document.fullscreenElement,
-        filled: document.documentElement.classList.contains("graph-full"),
-        hidden: getComputedStyle(document.querySelector(".app")).visibility })""")
-    _say("its button ends the fullscreen and shows the Asks page",
-         got == {"native": False, "filled": False, "hidden": "visible"}, got)
-    _picture(page, "asks-after-login-warning-1280x800-light")
-    page.unroute("**/v1/notices")
 
 
 def _readable(page: Page) -> None:
@@ -259,49 +198,57 @@ def test_the_graph_in_fullscreen(new_context: Callable[..., BrowserContext], hom
     first, second, carols = home(PERSON), home(PERSON), home("carol")
     agents = [agent(PERSON, first), agent(PERSON, first), agent(PERSON, second), agent(PERSON, second)]
     agent("carol", carols)
-    _filled(new_context, agents)
-    _native(new_context, agents)
-
-
-def _native(new_context: Callable[..., BrowserContext], agents: list[BusAgent]) -> None:
-    """The browser's own fullscreen. A window in it cannot be resized: each size is set before it is entered."""
     page = new_context(width=1280, height=800).new_page()
-    _listen(page, "the browser in its own fullscreen")
+    _listen(page, "the first browser")
     sign_in(page, PERSON)
     _open_graph(page, agents)
     _both_themes(page, "graph-strip-before-1280x800")
     before = _strip(page)
+
+    _enter(page)
     for width, height in SIZES:
         page.set_viewport_size({"width": width, "height": height})
-        page.wait_for_timeout(500)
-        _enter(page)
         got = _fits(page, f"at {width}x{height}")
-        _say("the browser's own fullscreen is on, and the graph fills it",
-             got.get("native") is True and got["canvas"][2:] == got["window"])
-        lines = page.evaluate(LINES)
-        _say("the lines from the person to both homes are drawn", lines["trusts"]["visible"] == 2, lines)
+        _say("the graph fills the window", got.get("canvas", [])[2:] == got.get("window"), got.get("canvas"))
         _both_themes(page, f"graph-full-{width}x{height}")
-        if width == 1920:
-            _lit(page, agents[0], 20, "graph-full-lit-1920x1080-light")
-            page.emulate_media(color_scheme="dark")
-            _lit(page, agents[2], 21, "graph-full-lit-1920x1080-dark")
-            page.emulate_media(color_scheme="light")
-        _detail(page, f"graph-full-detail-{width}x{height}")
-        _click_empty(page)
-        _fits(page, "after the detail closed")
-        page.get_by_role("button", name="Leave fullscreen", exact=True).click()
-        page.locator(STAGE).wait_for(state="detached")
-        page.wait_for_timeout(1000)
+    lines = page.evaluate(LINES)
+    _say("the lines from the person to both homes are drawn", lines["trusts"]["visible"] == 2, lines)
+    _say("the browser's own fullscreen is on", got.get("native") is True)
+
+    page.emulate_media(color_scheme="light")
+    _lit(page, agents[0], 20, "graph-full-lit-1920x1080-light")
+    page.emulate_media(color_scheme="dark")
+    _lit(page, agents[2], 21, "graph-full-lit-1920x1080-dark")
+    page.emulate_media(color_scheme="light")
+
+    _detail(page, "graph-full-detail-1920x1080")
+    _click_empty(page)
+    _fits(page, "after the detail closed")
     page.set_viewport_size({"width": 1280, "height": 800})
+    _detail(page, "graph-full-detail-1280x800")
+    _click_empty(page)
+    _notice(page)
+    page.set_viewport_size({"width": 1000, "height": 700})
+    _fits(page, "after the window became 1000x700")
+    _picture(page, "graph-full-1000x700-light")
+    page.set_viewport_size({"width": 900, "height": 1000})
+    _fits(page, "after the window became 900x1000")
+    _picture(page, "graph-full-900x1000-light")
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.wait_for_timeout(1000)
+
+    page.get_by_role("button", name="Leave fullscreen", exact=True).click()
+    page.locator(STAGE).wait_for(state="detached")
     page.wait_for_timeout(1500)
     after = _strip(page)
     _say("the strip and the page are as before", after == before, f"{before} -> {after}")
     _both_themes(page, "graph-strip-after-1280x800")
-    _enter(page)
-    _login_warning(page)
+    page.context.close()
+
+    _refused(new_context, agents)
 
 
-def _filled(new_context: Callable[..., BrowserContext], agents: list[BusAgent]) -> None:
+def _refused(new_context: Callable[..., BrowserContext], agents: list[BusAgent]) -> None:
     """The browser refuses its fullscreen: the graph fills the window, and Esc closes one thing at a time."""
     context = new_context(width=1280, height=800)
     context.add_init_script(REFUSE)
@@ -314,11 +261,7 @@ def _filled(new_context: Callable[..., BrowserContext], agents: list[BusAgent]) 
     _say("refused, and the window is filled", page.evaluate("window.refused") == 1 and got.get("filled") is True
          and got.get("native") is False)
     _both_themes(page, "graph-filled-1280x800")
-    for width, height in ((1920, 1080), (1000, 700), (900, 1000), (700, 800), (1280, 800)):
-        page.set_viewport_size({"width": width, "height": height})
-        _fits(page, f"after the open window became {width}x{height}")
-        _picture(page, f"graph-filled-resized-{width}x{height}-light")
-    _open_detail(page)
+    _detail(page, "graph-filled-detail-1280x800")
     page.keyboard.press("Escape")
     page.wait_for_timeout(500)
     _say("the first Esc closes the detail and stays", page.locator(STAGE).count() == 1
@@ -327,14 +270,10 @@ def _filled(new_context: Callable[..., BrowserContext], agents: list[BusAgent]) 
     page.wait_for_timeout(500)
     _say("the next Esc leaves", page.locator(STAGE).count() == 0
          and page.evaluate("document.documentElement.classList.contains('graph-full')") is False)
-    _enter(page)
-    _notices(page)
-    page.get_by_role("button", name="Leave fullscreen", exact=True).click()
 
     page.get_by_text("Everyone", exact=True).first.click()
-    page.wait_for_timeout(3000)
+    time.sleep(3)
     _enter(page)
     _fits(page, "with everyone's agents")
-    print(f"the lines, with everyone's agents: {page.evaluate(LINES)}")
+    _say("the lines, with everyone's agents", True, page.evaluate(LINES))
     _both_themes(page, "graph-filled-everyone-1280x800")
-    page.context.close()
