@@ -6338,17 +6338,22 @@ Point 2 holds: a pattern only routes and wakes. So does a role.
    or `reviewer` and equals the body's `role`, so the two wishes for one agent do not overwrite each other),
    `{"v":1,"role":"crown"|"reviewer","want":"on"|"end","iat":…,"until":…}`. A wish for another
    person's agent in the owner's home is not possible: such a card has no symbol, and a reader drops
-   a wish whose agent's owner, as that agent's presence or attestation states it, is not the
-   subject's anchor. A card shows a symbol only where it acts: 👑 only while the home has a
+   a wish whose agent's owner, that agent's attestation's `owner.anchor` in token form (never the
+   presence's owner token, the Keycloak name), is not the subject's anchor. A card shows a symbol only where it acts: 👑 only while the home has a
    coordinator (not `ad-hoc`), the reviewer symbol only while "Designated Reviewers" is Yes. The
    console server writes the wish on the owner's own connection; `until` is `iat` + 1 h for the
    crown, + 8 h for the reviewer, and a reader drops a wish past `until`, with a longer term, with `iat` more than
    60 s ahead of its clock, or with any other fault (the shared cases in `tests/vectors/roles.json`); a
    lapsed wish is renewed only by a new click. The login service grants the publish to the Operator
-   credential (`personPermissions`) and the Send-only credential (`senderPermissions`), only under
-   the login's own anchor and only for homes the directory names it the owner of; the Member reader
-   only reads. The right does not depend on the ten-minute window of a fresh login (`trustRightOf`),
-   so a click works at any time in the login. A reader takes a wish only when the subject's anchor
+   credential (`personPermissions`) and the Member reader (`memberPermissions`) as two fixed subjects per
+   own agent, `<presence>.wish.<home>.<agent>.crown.<anchor>` and `….reviewer.<anchor>`, under the login's
+   own anchor, for each home the directory names it the owner of and each of its own agents there, no `*`
+   in the agent or role position: "only the owner's own agents" is a NATS check as well, and a person
+   has exactly two wish subjects per own agent, so wishes cannot push attestations, crown claims and
+   anchor records out of `PRESENCE` (16 MiB, old messages discarded). No deny on `<presence>.wish.>`:
+   an owner named "wish" keeps its presence. The Send-only credential cannot carry it (it exists only
+   within the ten-minute window of a fresh login, `trustRightOf`, and for the homes of one's own agents).
+   The right does not depend on that window, so a click works at any time in the login. A reader takes a wish only when the subject's anchor
    is the `home_owner` its own session's attestation states (as point 3's check). A wish grants
    nothing: it is a request to the coordinator, who carries it out when it fits, and in `ad-hoc`
    (with "Designated Reviewers" Yes) the request to the agent itself. While an owner's `want: end`
@@ -6361,9 +6366,12 @@ Point 2 holds: a pattern only routes and wakes. So does a role.
    crown wish;
    `until` only on an `ending` entry, at most 8 h ahead: an active role does not expire, only a wish
    and the `ending` state do. It counts while its writer is the holder in the reader's crown
-   view. A crown change ends no role, since the crown moves often, for example before a
-   compaction: the last holder's record keeps counting, as it stands, until the new holder adopts its
-   entries in its own role record. Only when nobody has held the crown for one hour does the role
+   view and its `iat` is after that holder's crown claim time of this tenure, so a holder's old record
+   (up to 24 h in `PRESENCE`) does not count again when the crown comes back to it. Otherwise the last
+   holder's record counts, the same for every reader: of the home's role records whose writer held the
+   crown at the record's `iat`, the one with the newest `iat`. A crown change ends no role, since the
+   crown moves often, for example before a compaction: the last holder's record keeps counting, as it
+   stands, until the new holder writes its own, adopting its entries. Only when nobody has held the crown for one hour does the role
    end: each reviewer's host moves to `ending`, with `until` 8 h after that moment, the usual hard
    end. The reviewer's host echoes its role in its presence as one key,
    `review: {"state":"active"|"ending","until":…}` (`until` only while `ending`; `role` already
@@ -6386,12 +6394,13 @@ Point 2 holds: a pattern only routes and wakes. So does a role.
    from claims alone, so two crowns cannot appear. A crown wish is used up as soon as the wished
    agent has worn the crown after the wish's `iat`, also across restarts: then it moves nothing,
    even within `until`, so the crown does not swing back and forth, and the role record lists the
-   outcome, so a new holder knows it. A wish that expires moves nothing back. In `ad-hoc` a crown
+   outcome `used`, so a new holder knows it and a host that restarts within the wish's hour reads it
+   back. A wish that expires moves nothing back. In `ad-hoc` a crown
    wish counts nowhere. In a home set to "No coordinator" the one-hour rule of point 2 does not apply, since
    nobody ever wears the crown: there a reviewer's role ends only by the owner's `want: end` or the switch
    "Designated Reviewers", and switching to "No coordinator" keeps a reviewer's role.
 5. **The coordinator assigns reviewers by itself** while `reviewers` is `designated`, at most three,
-   only the home owner's own agents (their owner as their presence or attestation states it), never
+   only the home owner's own agents (their attestation's `owner.anchor`, in token form), never
    another person's agent in the home, which no wish can name either (point 1), and never the author
    of the work under review; the owner's wishes may go beyond the three, up to the record's eight.
    "Only the owner's own" is checked by the server as well: `coordinator("reviewer", …)` refuses another
@@ -6406,7 +6415,14 @@ Point 2 holds: a pattern only routes and wakes. So does a role.
 ([the resource directory and the rights matrix](08-crosscutting-concepts.md#83-nats-resources-and-rights)).
 The key `reviewers` ships in the same release as the `pattern` record itself (0.134.0), so every
 host that reads `pattern` knows the key; no released host reads `pattern`. The wishes and the role
-records need the login service's rights, so the release's proposed `Needs:` line is
+records need the login service's rights and two consumer filters more per home (agents:
+`<presence>.wish.<home>.>` and `<presence>.role.<home>.*`; the console's `personFilters` and
+`memberFilters` both); a running host gets them with its next credential, in place, but what was stored
+before is not delivered to it, so a wish from that window arrives only after a restart and the role
+record heals at its hourly rewrite. A just-started agent is not yet in the console login's credential:
+the console server fetches a fresh one once, without a new login, and retries once; refused again, the
+card shows the reason. The build needs callout tests for the wish rights, in the style of
+`pattern_rights_test.go`. So the release's proposed `Needs:` line is
 `Needs: login service 0.134.0 for wishes and role records`; the build needs a test that a host
 whose role record an older login service refuses keeps its connection. A stolen console login can
 only wish, for the owner's own agents: the coordinator decides, and the wish lapses after 1 h for
