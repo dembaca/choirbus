@@ -571,6 +571,42 @@ async def test_a_home_of_their_agents_gets_one_renewal_of_the_trust_right() -> N
     assert await early.renew_for_right(SimpleNamespace(), "dev") is False   # no trigger: nothing asked
 
 
+async def test_the_trust_right_s_renewal_has_a_list_of_its_own() -> None:
+    """#1812: what the answer right tried for a home does not count for the trust right: a
+    home whose answer renewal came and brought nothing still gets its one renewal here."""
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 100)
+    t._tried["dev"] = t.standing                        # the answer right's renewal stood already
+    done = asyncio.ensure_future(t.renew_right("dev"))
+    await settle()
+    assert not done.done()                              # asked for, not refused at once
+    renewed(t, 200)
+    assert await done is True
+    assert t._tried == {"dev": 1} and list(t._tried_right) == ["dev"]
+
+
+async def test_the_trust_state_asks_for_the_first_home_not_tried(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1812: a home whose renewal brought nothing does not stand before the others: the next
+    ask renews for the first home not tried yet, and a session where every one had its
+    renewal asks for none."""
+    monkeypatch.setattr(early, "ANSWER_WAIT_SEC", 0.05)
+    person = _fresh_person()
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    rows = [{"home": "dev", "last_login": 300}]
+    asyncio.get_running_loop().call_later(0.0, lambda: renewed(t, 250))   # came, brought nothing
+    got = await app._trust_state(trust_view_of(t), rows, person)
+    assert got is not None and got["covered"] == []
+    rows = [{"home": "dev", "last_login": 300}, {"home": "ops", "last_login": 350}]
+    asyncio.get_running_loop().call_later(0.0, lambda: renewed(t, 400))
+    got = await app._trust_state(trust_view_of(t), rows, person)
+    assert got is not None and got["covered"] == ["dev", "ops"]           # asked for ops, the untried one
+    assert list(t._tried_right) == ["dev", "ops"]
+    dials = t.dials
+    got = await app._trust_state(trust_view_of(t), [*rows, {"home": "dev", "last_login": 300}], person)
+    assert t.dials == dials and t.right_untried({"dev", "ops"}) is None  # nothing more is asked
+
+
 async def test_the_trust_state_covers_by_the_login_service_s_own_clock() -> None:
     """#1812 (``app._trust_state``): a home is covered where an agent of the person's held a
     credential already when the session's credential was issued (`last_login`, the login
@@ -628,12 +664,12 @@ async def test_a_home_once_covered_stays_it_while_the_agent_renews() -> None:
     asyncio.get_running_loop().call_later(0.0, lambda: renewed(t, 400))
     got = await app._trust_state(trust_view_of(t), [{"home": "dev", "last_login": 250}], person)
     assert got["covered"] == ["dev"]
-    assert t._tried == {"dev": 2}                  # that one renewal, nothing more since
+    assert t._tried_right == {"dev": 2}                  # that one renewal, nothing more since
     # the agent renews twice more: still covered, and no renewal of the console's is asked for
     got = await app._trust_state(trust_view_of(t), [{"home": "dev", "last_login": 260}], person)
     assert got["covered"] == ["dev"]
     got = await app._trust_state(trust_view_of(t), [{"home": "dev", "last_login": 270}], person)
-    assert got["covered"] == ["dev"] and t._tried == {"dev": 2}
+    assert got["covered"] == ["dev"] and t._tried_right == {"dev": 2}
 
 
 async def test_one_renewal_covers_two_homes_that_came_at_once() -> None:
@@ -647,7 +683,7 @@ async def test_one_renewal_covers_two_homes_that_came_at_once() -> None:
     asyncio.get_running_loop().call_later(0.0, lambda: renewed(t, 400))
     got = await app._trust_state(trust_view_of(t), rows, person)
     assert got["covered"] == ["dev", "lab", "ops"]
-    assert list(t._tried) == ["lab"]              # one renewal for both of them
+    assert list(t._tried_right) == ["lab"]        # one renewal for both of them
 
 
 async def test_a_home_that_left_and_returns_is_checked_anew(
@@ -666,7 +702,7 @@ async def test_a_home_that_left_and_returns_is_checked_anew(
                                  [{"home": "ops", "last_login": 500},
                                   {"home": "dev", "last_login": 600}], person)
     assert got["covered"] == []                   # dev is back with a new agent: checked anew
-    assert "dev" in t._tried                      # its renewal was asked for
+    assert "dev" in t._tried_right                      # its renewal was asked for
 
 
 async def test_the_memory_survives_a_slower_ask_of_the_same_session() -> None:
@@ -680,7 +716,7 @@ async def test_the_memory_survives_a_slower_ask_of_the_same_session() -> None:
     newer = [{"home": "ops", "last_login": 100}]
     slow = asyncio.ensure_future(app._trust_state(trust_view_of(t), older, person))
     await settle()
-    assert "lab" in t._tried                      # the slower ask waits for the renewal of "lab"
+    assert "lab" in t._tried_right                      # the slower ask waits for the renewal of "lab"
     got = await app._trust_state(trust_view_of(t), newer, person)
     assert got["covered"] == ["ops"]              # the faster ask covers "ops" meanwhile
     asyncio.get_running_loop().call_later(0.0, lambda: renewed(t, 400))

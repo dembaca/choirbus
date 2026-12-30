@@ -2110,7 +2110,9 @@ async def _trust_state(view: Any, rows: list[dict[str, Any]],
     iat = trigger.credential_iat
     if iat is not None:
         got |= covered(iat)
-        if homes - got and left > 0 and await early.renew_for_right(reader, sorted(homes - got)[0]):
+        # the first home not tried yet: one that had its renewal must not stand before the others
+        ask = trigger.right_untried(homes - got) if left > 0 else None
+        if ask is not None and await early.renew_for_right(reader, ask):
             got |= covered(trigger.credential_iat or iat)
     # only added, never replaced: a slower ask of the same session (two tabs) holds an older list
     # and must not delete what a faster one asked for in the meantime

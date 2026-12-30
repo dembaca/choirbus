@@ -165,6 +165,9 @@ class Trigger:
         self._credential: tuple[int, int] | None = None   # (iat, exp) of the record last taken
         self._covered: set[str] | None = None              # None: no record yet
         self._tried: dict[str, int] = {}                   # home: the connect its renewal is
+        # the same for the trust right (#1812), a list of its own: a home whose answer right
+        # had its renewal, or got none, may still be renewed once for the trust right
+        self._tried_right: dict[str, int] = {}
         # the homes seen covered by the trust right (#1812): once covered, a home stays it
         # while the login service lists it, for `last_login` names each renewal of an agent's
         # credential, so comparing it anew would wrongly unset a long-granted home
@@ -194,6 +197,7 @@ class Trigger:
     def scheduled(self) -> None:
         """A renewal in its time: every home may trigger again."""
         self._tried.clear()
+        self._tried_right.clear()
 
     async def hold(self, closed: "asyncio.Future[None]", rest: float) -> bool:
         """Wait at most `rest` seconds, the time to the scheduled renewal, for the connection's
@@ -283,19 +287,30 @@ class Trigger:
         with the login service's word of the person's agents, both its own clock."""
         return self._credential[0] if self._credential is not None else None
 
+    def right_untried(self, homes: set[str]) -> str | None:
+        """The first of `homes` no renewal for the trust right was asked for yet (#1812), else
+        the first whose renewal is still to stand, so its caller waits for that one; None
+        where every one had its renewal."""
+        fresh = sorted(homes - self._tried_right.keys())
+        if fresh:
+            return fresh[0]
+        coming = sorted(h for h in homes if self.standing < self._tried_right[h])
+        return coming[0] if coming else None
+
     async def renew_right(self, home: str) -> bool:
         """The trust right in `home` (#1812), a home of the person's own agents the caller
         names: as ``renew_for``, but no attested answer home is asked for. True once a newer
         credential stands; False when `home` had its renewal already, finds no slot or is not
         there within ANSWER_WAIT_SEC. One renewal per home until the next scheduled one,
-        whatever came of it: no loop, also not when the right stays away."""
+        whatever came of it: no loop, also not when the right stays away. Its list is its
+        own: what the answer right tried for a home does not count here."""
         deadline = time.monotonic() + ANSWER_WAIT_SEC
-        dial = self._tried.get(home)
+        dial = self._tried_right.get(home)
         if dial is None:
             wait = self.limits.answer.reserve(ANSWER_WAIT_SEC)
             if wait is None:
                 return False
-            dial = self._tried[home] = self.dials + 1
+            dial = self._tried_right[home] = self.dials + 1
             # not awaited: a caller that goes away leaves the renewal asked for
             asyncio.get_running_loop().call_later(wait, self._fire, dial)
         elif self.standing >= dial:
