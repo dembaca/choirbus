@@ -6332,47 +6332,71 @@ Point 2 holds: a pattern only routes and wakes. So does a role.
 
 *Decision.*
 
-1. **A wish, unsigned.** A click on a role symbol of an agent's card in a home the person owns is a
-   *wish*: a plain JSON record on `<presence>.wish.<home>.<agent>.<anchor>` (`PRESENCE`, last per
-   subject), `{"v":1,"role":"crown"|"reviewer","want":"on"|"end","iat":…,"until":…}`. The console
-   server writes it on the owner's own connection; `until` is `iat` + 1 h for the crown, + 8 h for the
-   reviewer, and a reader drops a wish past `until` or with a longer term. The login service grants
-   the publish only under the login's own anchor and only for homes the directory names it the
-   owner of; a reader takes a wish only when the subject's anchor is the `home_owner` its own
-   session's attestation states (as point 3's check). A wish grants nothing: it is a request to the
-   coordinator, who carries it out when it fits, and in `ad-hoc` the request to the agent itself.
+1. **A wish, unsigned, for the owner's own agents only.** A click on a role symbol of the card of
+   one of the owner's own agents in a home the person owns is a *wish*: a plain JSON record on
+   `<presence>.wish.<home>.<agent>.<anchor>` (`PRESENCE`, last per subject),
+   `{"v":1,"role":"crown"|"reviewer","want":"on"|"end","iat":…,"until":…}`. A wish for another
+   person's agent in the owner's home is not possible: such a card has no symbol, and a reader drops
+   a wish whose agent's owner, as that agent's presence or attestation states it, is not the
+   subject's anchor. A card shows a symbol only where it acts: 👑 only while the home has a
+   coordinator (not `ad-hoc`), the reviewer symbol only while "Designated Reviewers" is Yes. The
+   console server writes the wish on the owner's own connection; `until` is `iat` + 1 h for the
+   crown, + 8 h for the reviewer, and a reader drops a wish past `until` or with a longer term; a
+   lapsed wish is renewed only by a new click. The login service grants the publish to the Operator
+   credential (`personPermissions`) and the Send-only credential (`senderPermissions`), only under
+   the login's own anchor and only for homes the directory names it the owner of; the Member reader
+   only reads. The right does not depend on the ten-minute window of a fresh login (`trustRightOf`),
+   so a click works at any time in the login. A reader takes a wish only when the subject's anchor
+   is the `home_owner` its own session's attestation states (as point 3's check). A wish grants
+   nothing: it is a request to the coordinator, who carries it out when it fits, and in `ad-hoc`
+   (with "Designated Reviewers" Yes) the request to the agent itself. While an owner's `want: end`
+   is valid, the coordinator does not give the same role to the same agent again by itself.
 2. **The active role.** The crown holder publishes the home's reviewers on
    `<presence>.role.<home>.<agent>` (its own name, its home only, as its crown claim):
-   `{"v":1,"reviewers":[{"agent","since","until","state":"active"|"ending"}],
-   "wishes":[{"agent","iat","outcome":"done"|"declined","why"}]}`. It counts only while its writer is
-   the holder in the reader's crown view. The reviewer's host echoes its role in its presence
-   (`role`, `role_state`, `role_until`): the card shows it lit only when both agree. No lease of its
-   own: the record lives on the holder's crown.
+   `{"v":1,"reviewers":[{"agent","since","state":"active"|"ending","until"}],
+   "wishes":[{"agent","role","iat","outcome":"done"|"declined","why"}]}`, at most eight reviewers;
+   `until` only on an `ending` entry, at most 8 h ahead: an active role does not expire, only a wish
+   and the `ending` state do. It counts only while its writer is the holder in the reader's crown
+   view. The reviewer's host echoes its role in its presence as one key,
+   `review: {"state":"active"|"ending","until":…}` (`until` only while `ending`; `role` already
+   names coordinator or member in the console): the card shows it lit only when both agree. No
+   lease of its own: the record lives on the holder's crown. A new holder adopts the live entries
+   as they are and extends no `until`. An older login service that refuses the record's publish
+   does not disturb the host's connection: the refusal is taken quietly.
 3. **The home switches, signed.** `pattern` gets an optional key `reviewers`, value `designated`;
    absent means none, today's behaviour, and is what every record without it says. "Designated
    Coordinator: Yes|No" is the `pattern` value as before. Setting either to No acts as `want: end`
    on every holder of that role: the current review is finished, no new one starts, and the role
-   ends at the latest 8 h after the record's `iat`. The crown keeps today's `ad-hoc` behaviour
-   (`lease._adhoc_tick`, RT-6.62 step 6). A same-second tie orders `none` before `designated`.
-4. **The crown wish uses the handover.** The holder hands over with `HANDOVER` and
-   `release(to=…)` (RT-6.38 step 12). When the holder is gone, the claims ahead of a standing,
-   awake wished agent step aside once per wish `iat`, by the rule of step 12(d); the holder is still
-   computed from claims alone, so two crowns cannot appear, and a wish that expires moves nothing
-   back. In `ad-hoc` a crown wish counts nowhere.
-5. **The coordinator assigns reviewers by itself** while `reviewers` is `designated`, never the
-   author of the work under review. A reviewer that takes the crown with nobody else there is no
-   reviewer any more.
+   ends at the latest 8 h after the record's `iat`. On "Designated Coordinator: No" the crown
+   symbol shows "ending" until the holder's handover or withdrawal is posted; otherwise the crown
+   keeps today's `ad-hoc` behaviour and `lease._adhoc_tick` acts at once (RT-6.62 step 6). A
+   same-second tie orders `none` before `designated`.
+4. **The crown wish uses the handover.** A crown wish never moves the crown from a holder without
+   that holder's decision: it hands over with `HANDOVER` and `release(to=…)` (RT-6.38 step 12), or
+   declines with a reason. When the holder is gone, the claims ahead of a standing, awake wished
+   agent step aside once per wish `iat`, by the rule of step 12(d); the holder is still computed
+   from claims alone, so two crowns cannot appear. A crown wish is used up as soon as the wished
+   agent has worn the crown after the wish's `iat`, also across restarts: then it moves nothing,
+   even within `until`, so the crown does not swing back and forth, and the role record lists the
+   outcome, so a new holder knows it. A wish that expires moves nothing back. In `ad-hoc` a crown
+   wish counts nowhere.
+5. **The coordinator assigns reviewers by itself** while `reviewers` is `designated`, at most three,
+   never the author of the work under review; the owner's wishes may go beyond the three, up to the
+   record's eight. "Never the author" is the coordinator's rule; no host checks it. A reviewer that
+   takes the crown with nobody else there is no reviewer any more.
 6. **No role releases or approves anything.** A reviewer's word is an agent's post: never an
    approval, mandate, trust or `from_trusted_human`; ADR-027's record stays the only account of a
    review. No credential right depends on a role.
 
-*Consequences.* Two new `PRESENCE` subjects and three rights
+*Consequences.* Two new `PRESENCE` subjects and their rights
 ([the resource directory and the rights matrix](08-crosscutting-concepts.md#83-nats-resources-and-rights)).
 The key `reviewers` ships in the same release as the `pattern` record itself (0.134.0), so every
 host that reads `pattern` knows the key; no released host reads `pattern`. The wishes and the role
 records need the login service's rights, so the release's proposed `Needs:` line is
-`Needs: login service 0.134.0 for wishes and role records`. A stolen console login can only
-reshuffle who coordinates for at most 1 h or who reviews for at most 8 h.
+`Needs: login service 0.134.0 for wishes and role records`; the build needs a test that a host
+whose role record an older login service refuses keeps its connection. A stolen console login can
+only wish, for the owner's own agents: the coordinator decides, and the wish lapses after 1 h for
+the crown or 8 h for a reviewer.
 
 *Alternatives.* The wish on `<bus>.note` (a remark's subject, operators only, a history stream, no
 read-back): rejected. On the owner's trust subject: rejected, its 32 messages a subject would push out
