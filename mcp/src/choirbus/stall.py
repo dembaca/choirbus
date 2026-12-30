@@ -776,6 +776,15 @@ def _marker(client: ChatPort, p: Post, posts: Sequence[Post], unplaced: bool = F
     return bool(owner) and circle is not None and circle[0] == owner
 
 
+MARK_DIGITS = 3  # a watch mark's number has at most this many digits (`_mark_number`)
+
+
+def _mark_number(n: str) -> bool:
+    """Whether `n` is a watch mark's number: ASCII decimal digits, at most MARK_DIGITS (anyone can write props; a
+    superscript digit passes str.isdigit and fails int())."""
+    return 0 < len(n) <= MARK_DIGITS and n.isascii() and n.isdecimal()
+
+
 def _reminders(client: ChatPort, posts: Sequence[Post]) -> dict[str, tuple[int, int]]:
     """Item id -> (its reminders so far, ms of the last) by the watch marks standing in the home (props
     `<prefix>watch`, which a bridge's copy keeps): each item's backoff, the same on every server and across a
@@ -784,7 +793,7 @@ def _reminders(client: ChatPort, posts: Sequence[Post]) -> dict[str, tuple[int, 
     for p in posts:
         mark = p.props.get(key)
         item, _, n = mark.rpartition("#") if isinstance(mark, str) else ("", "", "")
-        if not (item and n.isdigit() and _marker(client, p, posts)):
+        if not (item and _mark_number(n) and _marker(client, p, posts)):
             continue
         had, last = out.get(item, (0, 0))
         out[item] = (max(had, int(n)), max(last, _at(p)))

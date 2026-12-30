@@ -275,6 +275,15 @@ def waits(now: float | None = None) -> bool:
     return _opened is not None and _could_count() and not ready(now)
 
 
+def own_missing() -> bool:
+    """Whether the pattern is in doubt for want of the session's own login record (RT-6.62 step 5a's rows): an
+    `ad-hoc` record of the owner is kept, but the record is missing (the connection lost, or not back yet after a
+    reconnect whose carrier needs no new wait, `opened`), so `current` cannot judge it and says `coordinator`
+    (`no_crown` False) without `waits`. A mandate counts nothing then (mandate.judge). No such record kept: no
+    doubt, a home without one keeps its crown."""
+    return _own() is None and any(c.obj.get("pattern") == AD_HOC for c in _kept.values())
+
+
 def wait_left(now: float | None = None) -> float | None:
     """Seconds until the bounded wait ends by its time (`WAIT_SEC` from the opening), None while none runs
     (RT-6.62 step 5a: the heartbeat ticks then)."""

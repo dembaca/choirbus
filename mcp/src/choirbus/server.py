@@ -3683,12 +3683,13 @@ async def _claimed(client: ChatPort, root_id: str, message: str, uid: str,
         return result
     try:
         thread = await client.thread(root_id)
-        names = await client.usernames({p.user_id for p in thread.posts} - {""})
+        posts = _originals(client, thread.posts) if lease._no_crown_now() else list(thread.posts)
+        names = await client.usernames({p.user_id for p in posts} - {""})
     except Exception as exc:  # noqa: BLE001 — the post is out; only the hint is missing
         log.info("claim in %s not checked: %s", root_id, exc)
         return result
     root = thread.root_id or root_id
-    row = next((r for r in tasks.build(thread.posts, names, **_counted_acks(thread.posts, root))
+    row = next((r for r in tasks.build(posts, names, **_counted_acks(posts, root))
                 if r["task"] == root), None)
     if row is None or not row.get("agent"):
         return result
@@ -3696,11 +3697,18 @@ async def _claimed(client: ChatPort, root_id: str, message: str, uid: str,
         _my_tasks.add(root_id)
         ownpost.keep_took(uid, root_id)
         if a2a.word(message) in CARD_TAKES:
-            root_post = next((p for p in thread.posts if p.id == root), None)
+            root_post = next((p for p in posts if p.id == root), None)
             await _card_task(client, uid, row.get("title", ""), root_post)
     else:
         result["taken_by"] = row["agent"]
     return result
+
+
+def _originals(client: ChatPort, posts: Sequence[Post]) -> list[Post]:
+    """RT-6.62 step 8 while `ad-hoc` counts (`_counted_acks`; a home with a coordinator reads the thread as before):
+    a thread's posts as their authors wrote them: a bridge's copy of an agent's post stands as its original where
+    the session knows it, one it does not counts as nobody's (foreignview.original, as opencall._posts_of)."""
+    return [got for p in posts if (got := foreignview.original(client, p, posts)) is not None]
 
 
 def _counted_acks(posts: Sequence[Post], root: str) -> dict[str, Any]:
