@@ -111,17 +111,17 @@ class _UnderWay:
 
     def __init__(self) -> None:
         self._calls: dict[tuple[str, str], tuple[int, asyncio.Task[homes.Answer]]] = {}
-        self._acts: dict[str, int] = {}
+        self._act = 0  # one count for the console server: an act ends the sharing, wherever it happens
 
-    def act(self, session: str) -> None:
-        """An act of the session goes out: what is read after it is read anew, never a read begun before it."""
-        self._acts[session] = self._acts.get(session, 0) + 1
+    def act(self) -> None:
+        """An act goes out, or is over: what is read after it is read anew, never a read begun before it."""
+        self._act += 1
 
     async def call(self, session: str, route: str,
                    make: Callable[[], Awaitable[homes.Answer]]) -> homes.Answer:
         """`make`, or the answer of that session's call of `route` still under way (`asyncio.shield`: a caller that
         is cancelled leaves the call to the others)."""
-        gen, key = self._acts.get(session, 0), (session, route)
+        gen, key = self._act, (session, route)
         if (got := self._calls.get(key)) is not None and got[0] == gen:
             return await asyncio.shield(got[1])
         task: asyncio.Task[homes.Answer] = asyncio.ensure_future(make())
@@ -1266,13 +1266,15 @@ class Console:
         if not self._act_allowed(person.sub or person.username):
             return httpd.Response.json({"error": "too many requests"}, 429, API_HEADERS)
         assert self.directory is not None
-        self._under_way.act(self._session_token(headers) or "")  # a read begun before it is not joined after it
+        self._under_way.act()  # a read begun before it is not joined after it
         try:
             answer = await self.directory.act(access, req)
         except homes.Unreachable as exc:
             log.warning("console homes: %s %s: %s", req.act, req.home, exc)
             return httpd.Response.json({"error": "the login service did not answer"}, 502,
                                        API_HEADERS)
+        finally:
+            self._under_way.act()  # nor is one begun during it: the login service may have done the act anyway
         log.info("console homes: %s %s by %s: %d%s", req.act, req.home, person.username,
                  answer.status, _refusal(answer))
         return _from_login(answer.doc, answer)
@@ -1355,13 +1357,15 @@ class Console:
         if not self._act_allowed(person.sub or person.username):
             return httpd.Response.json({"error": "too many requests"}, 429, API_HEADERS)
         assert self.directory is not None
-        self._under_way.act(self._session_token(headers) or "")  # a read begun before it is not joined after it
+        self._under_way.act()  # a read begun before it is not joined after it
         try:
             answer = await self.directory.keys_act(access, req)
         except homes.Unreachable as exc:
             log.warning("console keys: %s: %s", req.act, exc)
             return httpd.Response.json({"error": "the login service did not answer"}, 502,
                                        API_HEADERS)
+        finally:
+            self._under_way.act()  # nor is one begun during it: the login service may have done the act anyway
         log.info("console keys: %s by %s: %d", req.act, person.username, answer.status)
         return _from_login(answer.doc, answer)
 
