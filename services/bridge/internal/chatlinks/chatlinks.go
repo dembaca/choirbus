@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/postlinks"
@@ -27,6 +28,11 @@ import (
 
 // MaxIds is how many posts one request may name (a page shows fewer).
 const MaxIds = 16
+
+// WholeTimeout bounds one chat link request as a whole: the login service's one
+// answer and the copies' lookups share it, so a request holds one of the
+// request workers for no longer, however many ids it names.
+const WholeTimeout = 5 * time.Second
 
 // idRE is a bus post's id (`n1:<home>:<seq>`), as the rest of the bus writes it; a
 // Mattermost id is none and is refused before anything is asked of the store.
@@ -67,6 +73,9 @@ type Handler struct {
 // post without a copy is simply left out: the console shows no link for it, no error.
 // A post of a home the asking person is no member of — or whose people the login service
 // would not say — is left out alike: no link, no error, never another home's posts.
+// The ids name one home — a page's posts stand in one — so the login service is asked
+// once, and the whole request, its answer and the copies' lookups, is bounded
+// (WholeTimeout): no request holds one of the workers long.
 func (h *Handler) Piece(ctx context.Context, _ string, req requests.Request) ([]requests.Reply, error) {
 	if h.People == nil {
 		return nil, errors.New("the bridge reads no home's people, so no link can be checked")
@@ -81,28 +90,36 @@ func (h *Handler) Piece(ctx context.Context, _ string, req requests.Request) ([]
 	if err := dec.Decode(&p); err != nil || p.V != 1 || len(p.Ids) == 0 || len(p.Ids) > MaxIds {
 		return nil, errors.New("the payload is not {\"v\":1,\"ids\":[post ids]}, at most " + strconv.Itoa(MaxIds) + " ids")
 	}
-	may := map[string]bool{} // the homes the anchor may read, asked once each
-	member := func(home string) bool {
-		if allowed, known := may[home]; known {
-			return allowed
-		}
-		people, err := h.People.People(ctx, home)
-		allowed := err == nil && slices.Contains(people.Anchors, anchor)
-		if err != nil {
-			h.log().Warn("chatlinks: the home's people were not read; its posts get no link",
-				"home", home, "err", err.Error())
-		}
-		may[home] = allowed
-		return allowed
-	}
-	links := []link{}
+	home := ""
 	for _, id := range p.Ids {
-		home, seq, err := parsePostId(id)
+		of, _, err := parsePostId(id)
 		if err != nil {
 			return nil, err
 		}
-		if !member(home) {
+		switch {
+		case home == "":
+			home = of
+		case home != of:
+			return nil, errors.New("the ids name more than one home: one home a request")
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, WholeTimeout)
+	defer cancel()
+	// the login service is asked once, for the one home the ids name
+	people, err := h.People.People(ctx, home)
+	member := err == nil && slices.Contains(people.Anchors, anchor)
+	if err != nil {
+		h.log().Warn("chatlinks: the home's people were not read; its posts get no link",
+			"home", home, "err", err.Error())
+	}
+	links := []link{}
+	for _, id := range p.Ids {
+		if !member {
 			continue
+		}
+		_, seq, err := parsePostId(id)
+		if err != nil {
+			return nil, err
 		}
 		mm, ok, err := h.Copies.Copy(ctx, home, seq)
 		if err != nil {

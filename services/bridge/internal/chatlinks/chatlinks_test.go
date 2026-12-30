@@ -11,11 +11,11 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
 
-// fakeCopies answers from a map: the sequences of one home and their Mattermost ids.
-type fakeCopies map[uint64]string
+// fakeCopies answers from a map: each home's sequences and their Mattermost ids.
+type fakeCopies map[string]map[uint64]string
 
-func (f fakeCopies) Copy(_ context.Context, _ string, seq uint64) (string, bool, error) {
-	id, ok := f[seq]
+func (f fakeCopies) Copy(_ context.Context, home string, seq uint64) (string, bool, error) {
+	id, ok := f[home][seq]
 	return id, ok, nil
 }
 
@@ -40,13 +40,13 @@ func ask(ids string) requests.Request {
 	return requests.Request{V: 1, Kind: "chatlinks", Who: "ann~k", Payload: json.RawMessage(ids)}
 }
 
-// TestThePieceAnswersTheLinksOfTheIdsItIsHanded: every id of a home the asking person is
-// a member of, with a copy, becomes the site's absolute link — the site address, the team
-// and the copy's id, in that order — and an id without a copy is left out, no error: the
-// console shows that post without a link.
+// TestThePieceAnswersTheLinksOfTheIdsItIsHanded: every id of a home the asking person
+// is a member of, with a copy, becomes the site's absolute link — the site address, the
+// team and the copy's id, in that order — and an id without a copy is left out, no error:
+// the console shows that post without a link.
 func TestThePieceAnswersTheLinksOfTheIdsItIsHanded(t *testing.T) {
-	h := &Handler{Site: "https://chat.example", Team: "ops", Copies: fakeCopies{3: "mmabc", 7: "mmdef"},
-		People: fakePeople{"dev": {"ann.k", "bob.k"}}}
+	h := &Handler{Site: "https://chat.example", Team: "ops",
+		Copies: fakeCopies{"dev": {3: "mmabc", 7: "mmdef"}}, People: fakePeople{"dev": {"ann.k", "bob.k"}}}
 	replies, err := h.Piece(context.Background(), "ulogin",
 		ask(`{"v":1,"ids":["n1:dev:3","n1:dev:9","n1:dev:7"]}`))
 	if err != nil || len(replies) != 1 {
@@ -72,24 +72,42 @@ func TestThePieceAnswersTheLinksOfTheIdsItIsHanded(t *testing.T) {
 	}
 }
 
-// TestThePieceAnswersOnlyAMembersLinks: a post of a home the asking person is no member
-// of gets no link, and neither does one whose people the login service would not say —
-// no error either, and a member's own home's links still come: one ask, two homes.
+// TestThePieceTakesTheCopyOfTheIdOwnHome: the copy is had per home and per sequence, so
+// an id of another home finds its own home's copy, never a namesake's.
+func TestThePieceTakesTheCopyOfTheIdOwnHome(t *testing.T) {
+	h := &Handler{Site: "https://chat.example", Team: "ops",
+		Copies: fakeCopies{"dev": {3: "mmdev"}, "eve": {3: "mmeve"}}, People: fakePeople{"eve": {"ann.k"}}}
+	replies, err := h.Piece(context.Background(), "ulogin", ask(`{"v":1,"ids":["n1:eve:3"]}`))
+	if err != nil || len(replies) != 1 {
+		t.Fatalf("the piece answered %d replies, err %v", len(replies), err)
+	}
+	if !strings.Contains(string(replies[0].Result), "mmeve") || strings.Contains(string(replies[0].Result), "mmdev") {
+		t.Fatalf("the copy came from the wrong home: %s", replies[0].Result)
+	}
+}
+
+// TestThePieceAnswersOnlyAMembersLinks: a home whose people the login service names, but
+// the asking person among them not, gets no link — the home has somebody is not the
+// person's right — and neither does one whose people the login service would not say; no
+// error either, and a member's own home's links still come.
 func TestThePieceAnswersOnlyAMembersLinks(t *testing.T) {
 	h := &Handler{Site: "https://chat.example", Team: "ops",
-		Copies: fakeCopies{3: "mmabc", 5: "mmeve"},
-		People: fakePeople{"dev": {"ann.k"}}}
-	replies, err := h.Piece(context.Background(), "ulogin",
-		ask(`{"v":1,"ids":["n1:dev:3","n1:eve:5"]}`))
+		Copies: fakeCopies{"dev": {3: "mmabc", 5: "mmdev"}, "other": {5: "mmoth"}},
+		People: fakePeople{"dev": {"ann.k"}, "other": {"bob.k"}}}
+	replies, err := h.Piece(context.Background(), "ulogin", ask(`{"v":1,"ids":["n1:dev:3"]}`))
+	if err != nil || len(replies) != 1 {
+		t.Fatalf("a member's ask answered %d replies, err %v", len(replies), err)
+	}
+	// a home with people, none of them the asker
+	replies, err = h.Piece(context.Background(), "ulogin", ask(`{"v":1,"ids":["n1:other:5"]}`))
 	if err != nil || len(replies) != 1 {
 		t.Fatalf("a stranger's ask answered %d replies, err %v", len(replies), err)
 	}
-	if strings.Contains(string(replies[0].Result), "n1:eve:5") ||
-		!strings.Contains(string(replies[0].Result), "n1:dev:3") {
-		t.Fatalf("the links: %s", replies[0].Result)
+	if strings.Contains(string(replies[0].Result), "n1:other:5") {
+		t.Fatalf("a stranger's links: %s", replies[0].Result)
 	}
 	down := &Handler{Site: "https://chat.example", Team: "ops",
-		Copies: fakeCopies{3: "mmabc"}, People: downPeople{}}
+		Copies: fakeCopies{"dev": {3: "mmabc"}}, People: downPeople{}}
 	if replies, err := down.Piece(context.Background(), "ulogin", ask(`{"v":1,"ids":["n1:dev:3"]}`)); err != nil {
 		t.Fatalf("an unreadable people list is an error: %v", err)
 	} else if strings.Contains(string(replies[0].Result), "n1:dev:3") {
@@ -97,11 +115,28 @@ func TestThePieceAnswersOnlyAMembersLinks(t *testing.T) {
 	}
 }
 
+// TestThePieceTakesOneHomeARequest: a request that names the posts of two homes is an
+// error the scaffold answers, not links of either home.
+func TestThePieceTakesOneHomeARequest(t *testing.T) {
+	h := &Handler{Site: "https://chat.example", Team: "ops",
+		Copies: fakeCopies{"dev": {3: "mmabc"}, "eve": {5: "mmeve"}},
+		People: fakePeople{"dev": {"ann.k"}, "eve": {"ann.k"}}}
+	if replies, err := h.Piece(context.Background(), "ulogin",
+		ask(`{"v":1,"ids":["n1:dev:3","n1:eve:5"]}`)); err == nil {
+		t.Fatalf("two homes in one ask answered: %v", replies)
+	}
+	// the same home twice is one home
+	if _, err := h.Piece(context.Background(), "ulogin",
+		ask(`{"v":1,"ids":["n1:dev:3","n1:dev:3"]}`)); err != nil {
+		t.Fatalf("one home twice: %v", err)
+	}
+}
+
 // TestThePieceRefusesWhatItDoesNotTake: a payload that is not the one form, too many ids,
 // an id that is not a bus post's, an ask without a person and a bridge without the
 // people list are errors the scaffold answers, not links.
 func TestThePieceRefusesWhatItDoesNotTake(t *testing.T) {
-	h := &Handler{Site: "https://chat.example", Team: "ops", Copies: fakeCopies{3: "mmabc"},
+	h := &Handler{Site: "https://chat.example", Team: "ops", Copies: fakeCopies{"dev": {3: "mmabc"}},
 		People: fakePeople{"dev": {"ann.k"}}}
 	many := make([]string, MaxIds+1)
 	for i := range many {
@@ -127,8 +162,27 @@ func TestThePieceRefusesWhatItDoesNotTake(t *testing.T) {
 	if replies, err := h.Piece(context.Background(), "ulogin", noOne); err == nil {
 		t.Fatalf("an ask without a person answered: %v", replies)
 	}
-	noList := &Handler{Site: "https://chat.example", Team: "ops", Copies: fakeCopies{3: "mmabc"}}
+	noList := &Handler{Site: "https://chat.example", Team: "ops", Copies: fakeCopies{"dev": {3: "mmabc"}}}
 	if replies, err := noList.Piece(context.Background(), "ulogin", ask(`{"v":1,"ids":["n1:dev:3"]}`)); err == nil {
 		t.Fatalf("a bridge without the people list answered: %v", replies)
+	}
+}
+
+// TestThePieceTakesAtMostSixteenIds: sixteen ids are answered, seventeen are refused —
+// the limit is a page's worth, not a formality that bends.
+func TestThePieceTakesAtMostSixteenIds(t *testing.T) {
+	h := &Handler{Site: "https://chat.example", Team: "ops", Copies: fakeCopies{"dev": {3: "mmabc"}},
+		People: fakePeople{"dev": {"ann.k"}}}
+	sixteen := make([]string, 16)
+	for i := range sixteen {
+		sixteen[i] = "n1:dev:3"
+	}
+	if _, err := h.Piece(context.Background(), "ulogin",
+		ask(`{"v":1,"ids":["`+strings.Join(sixteen, `","`)+`"]}`)); err != nil {
+		t.Fatalf("sixteen ids: %v", err)
+	}
+	if replies, err := h.Piece(context.Background(), "ulogin",
+		ask(`{"v":1,"ids":["`+strings.Join(append(sixteen, "n1:dev:3"), `","`)+`"]}`)); err == nil {
+		t.Fatalf("seventeen ids answered: %v", replies)
 	}
 }
