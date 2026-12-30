@@ -5799,7 +5799,7 @@ chat account already has on that host.
 
 ## ADR-026: Organisation patterns per home, and what a pattern may not change
 
-**Status:** Accepted 2026-12-23 by the owner (bus ask n1:ai-agent-bus-dev:36125); not built, except that hosts, bridge and console read a withdrawn crown claim from 0.133.0 (part 3, #1573) and that the owner's hosts hold no crown in `ad-hoc` from 0.134.0 (point 5's no crown and ask mode, `lease._adhoc_tick`, #807), with its open call and counted `ACK` (point 5, `opencall.py`, RT-6.62 steps 7 and 8) and the watch that wakes no model (point 5, `stall.watch_check`, RT-6.62 step 9). Designed from 2026-12-08, updated 2026-12-23 (#807). The first design of the goal *orchestration-modes*; ADR-030 (accepted 2026-12-15) gives `coordinator` one holder per home, built in 0.123.0 (RT-6.53). The update brings it to what `dev` does today and to the build plan of 2026-12-23 in #807: the record now follows the follow record's shape ([RT-6.62](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)), the pin scope `pattern` is dropped, an open call wakes one agent, as the owner decided (point 5), and the other open points of point 8 are settled as proposed there; the owner accepted it all. Its first part is planned for 0.134.0.
+**Status:** Accepted 2026-12-23 by the owner (bus ask n1:ai-agent-bus-dev:36125); not built, except that hosts, bridge and console read a withdrawn crown claim from 0.133.0 (part 3, #1573) and that the owner's hosts hold no crown in `ad-hoc` from 0.134.0 (point 5's no crown and ask mode, `lease._adhoc_tick`, #807), with its open call and counted `ACK` (point 5, `opencall.py`, RT-6.62 steps 7 and 8) and the watch that wakes no model (point 5, `stall.watch_check`, RT-6.62 step 9). Designed from 2026-12-08, updated 2026-12-23 (#807). The first design of the goal *orchestration-modes*; ADR-030 (accepted 2026-12-15) gives `coordinator` one holder per home, built in 0.123.0 (RT-6.53). The update brings it to what `dev` does today and to the build plan of 2026-12-23 in #807: the record now follows the follow record's shape ([RT-6.62](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)), the pin scope `pattern` is dropped, an open call wakes one agent, as the owner decided (point 5), and the other open points of point 8 are settled as proposed there; the owner accepted it all. Its first part is planned for 0.134.0. The amendment of 2026-12-30 at the end (#1643, steering roles by the owner's wish, the reviewer and the crown) is proposed, not built.
 
 **Built as / notes:** it rests on the owner's five answers of 2026-12-08:
 - a pattern per home, never per task (bus ask n1:ai-agent-bus-dev:12312);
@@ -6321,6 +6321,63 @@ a host's pattern or make the partner approve, and fail. Later: the partner (kind
   start (point 3's wait), and a host of another owner never reads one.
 - **The skill splits** into core and patterns, which keeps each agent's
   context to its own pattern.
+
+**Amendment 2026-12-30 (proposed; [#1643](https://github.com/dembaca/choirbus/issues/1643)): steering roles, the reviewer and the crown, by the owner's wish.**
+Status: Proposed 2026-12-30 (#1643), decided in substance by the owner and the coordinator; not built, planned for 0.134.0. The scenario is
+[RT-6.70](06-runtime-view.md#670-steering-roles-the-owners-wish-the-reviewer-and-the-crown).
+
+*Context.* A home's owner wants to say which agent coordinates and which agents review, from the
+agent's card, without a passkey gesture each time, and to switch both roles off for the whole home.
+Point 2 holds: a pattern only routes and wakes. So does a role.
+
+*Decision.*
+
+1. **A wish, unsigned.** A click on a role symbol of an agent's card in a home the person owns is a
+   *wish*: a plain JSON record on `<presence>.wish.<home>.<agent>.<anchor>` (`PRESENCE`, last per
+   subject), `{"v":1,"role":"crown"|"reviewer","want":"on"|"end","iat":…,"until":…}`. The console
+   server writes it on the owner's own connection; `until` is `iat` + 1 h for the crown, + 8 h for the
+   reviewer, and a reader drops a wish past `until` or with a longer term. The login service grants
+   the publish only under the login's own anchor and only for homes the directory names it the
+   owner of; a reader takes a wish only when the subject's anchor is the `home_owner` its own
+   session's attestation states (as point 3's check). A wish grants nothing: it is a request to the
+   coordinator, who carries it out when it fits, and in `ad-hoc` the request to the agent itself.
+2. **The active role.** The crown holder publishes the home's reviewers on
+   `<presence>.role.<home>.<agent>` (its own name, its home only, as its crown claim):
+   `{"v":1,"reviewers":[{"agent","since","until","state":"active"|"ending"}],
+   "wishes":[{"agent","iat","outcome":"done"|"declined","why"}]}`. It counts only while its writer is
+   the holder in the reader's crown view. The reviewer's host echoes its role in its presence
+   (`role`, `role_state`, `role_until`): the card shows it lit only when both agree. No lease of its
+   own: the record lives on the holder's crown.
+3. **The home switches, signed.** `pattern` gets an optional key `reviewers`, value `designated`;
+   absent means none, today's behaviour, and is what every record without it says. "Designated
+   Coordinator: Yes|No" is the `pattern` value as before. Setting either to No acts as `want: end`
+   on every holder of that role: the current review is finished, no new one starts, and the role
+   ends at the latest 8 h after the record's `iat`. The crown keeps today's `ad-hoc` behaviour
+   (`lease._adhoc_tick`, RT-6.62 step 6). A same-second tie orders `none` before `designated`.
+4. **The crown wish uses the handover.** The holder hands over with `HANDOVER` and
+   `release(to=…)` (RT-6.38 step 12). When the holder is gone, the claims ahead of a standing,
+   awake wished agent step aside once per wish `iat`, by the rule of step 12(d); the holder is still
+   computed from claims alone, so two crowns cannot appear, and a wish that expires moves nothing
+   back. In `ad-hoc` a crown wish counts nowhere.
+5. **The coordinator assigns reviewers by itself** while `reviewers` is `designated`, never the
+   author of the work under review. A reviewer that takes the crown with nobody else there is no
+   reviewer any more.
+6. **No role releases or approves anything.** A reviewer's word is an agent's post: never an
+   approval, mandate, trust or `from_trusted_human`; ADR-027's record stays the only account of a
+   review. No credential right depends on a role.
+
+*Consequences.* Two new `PRESENCE` subjects and three rights
+([the resource directory and the rights matrix](08-crosscutting-concepts.md#83-nats-resources-and-rights)).
+The key `reviewers` ships in the same release as the `pattern` record itself (0.134.0), so every
+host that reads `pattern` knows the key; no released host reads `pattern`. The wishes and the role
+records need the login service's rights, so the release's proposed `Needs:` line is
+`Needs: login service 0.134.0 for wishes and role records`. A stolen console login can only
+reshuffle who coordinates for at most 1 h or who reviews for at most 8 h.
+
+*Alternatives.* The wish on `<bus>.note` (a remark's subject, operators only, a history stream, no
+read-back): rejected. On the owner's trust subject: rejected, its 32 messages a subject would push out
+signed records. A signed wish: rejected by the owner, a wish grants nothing. A reviewer lease like the
+crown's: not needed, the role is the holder's record.
 
 ---
 
