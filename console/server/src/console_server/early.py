@@ -11,8 +11,10 @@ The login service tells no reader which homes a credential holds, so a home coun
 when the console knew it at the moment the credential's own record came. Only the login
 service's attestation names a home here, never what an agent states about itself.
 
-A home gets one early renewal until the next scheduled one, whatever came of it (no loop),
-and all sessions of the process share two limits (``Limits``), one for the home-triggered
+A home gets one early renewal per right until the next scheduled one, whatever came of it
+(no loop): one for the answer right, and one of its own for the trust right of a home of the
+person's own agents (#1812, ``Trigger.renew_right``), which what the answer right tried does
+not use up. All sessions of the process share two limits (``Limits``), one for the home-triggered
 renewals and one for the safety net's, so an agent that trusts many people cannot use up what
 an answer needs: the login service takes logins at 1 a second, 30 at once, per source address,
 and the console's server is one address.
