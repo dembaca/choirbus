@@ -330,7 +330,8 @@ running from a release you checked.
    | `auth.admin.enabled: true`, its certificate, `networkPolicy.adminFrom` | the directory's admin API, reached from your administrators' network (the VPN's addresses) |
    | `auth.admin.expose.type: LoadBalancer` (optional; default `None`) | the admin API from outside the cluster: a Service `<release>-auth-admin` with the admin port alone, `externalTrafficPolicy: Local`, on `expose.port` (443); `expose.annotations`, `.labels`, `.loadBalancerSourceRanges`. Refused unless the sources are restricted ([the admin API from outside](#the-admin-api-from-outside-the-cluster)) |
    | `bridge.natsUrl`, `bridge.mattermost.url`, `.team` | the bridge's NATS and Mattermost |
-   | `console.enabled`, `.publicUrl`, `.issuer`, `.clientId`, `.operatorGroup`, `.natsUrl`, `.directoryApi` | the console |
+   | `bridge.mattermost.site` | the Mattermost site people open, for the console's chat links (#796): https, or http to a loopback host; empty: the console shows no chat link |
+   | `console.enabled`, `.publicUrl`, `.issuer`, `.clientId`, `.operatorGroup`, `.natsUrl`, `.directoryApi`, `.chatSite` | the console; the last names the one chat site its chat links may lead to (empty: no link) |
    | `auth.consoleClientId`, `auth.operatorGroup`, `auth.consoleRpId`, `auth.consoleOrigin` | the login service's side of the console; the last two are the console's host name and origin, for passkeys |
    | `console.ingress.*` or `console.route.*`, `console.trustedProxies`, `bridge.trustedProxies` | one host name: `/register/v1/` to the bridge, the rest to the console, by an Ingress or a Gateway API `HTTPRoute`. The proxies' addresses are required, or every client shares one rate-limit bucket |
    | `networkPolicy.ingressController.from`, `.dns`, `.egress.keycloak`, `.egress.mattermost` | where your Ingress controller, DNS, Keycloak and Mattermost are |
