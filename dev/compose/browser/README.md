@@ -33,7 +33,7 @@ the screenshots; everything that may change is here, not in the workflow.
 | `steps.py` | signing in, the virtual authenticator (one per page, a pop-up needs its own), a person's home and keys, and every selector of a console page, by role and label |
 | `agents.py` | an agent on the bus: the smoke test's `Agent` in a thread of its own; its files stay out of `secrets/`, its server's log is never shown |
 | `compose.runner.yml` | laid over `compose.yml`: the bus's services run as the runner's user, who owns `secrets/` |
-| `logcheck.py`, `scrub.py` | what may reach the job log (below) |
+| `logcheck.py`, `scrub.py`, `logfields.py`, `pictures.py` | what may reach the job log and the artifact (below) |
 
 Collecting is fine anywhere, from the repository's root:
 
@@ -48,7 +48,10 @@ uv run --directory mcp --locked --with playwright==1.66.1 \
 The repository, its job logs and its artifacts are public.
 
 - **The artifact** holds `screenshots/*.png` and nothing else: no trace, video or page source.
-  `steps.screenshot` takes only pages of the console without a password field.
+  `steps.screenshot` takes only pages of the console without a password field. A failed test leaves a picture of each
+  page it had open, `failure-<test>-<n>.png`, or a line in the log that says why there is none: only a page at the
+  console's address, and none where the address, the text or a field has what `logcheck.py` looks for, a login link or
+  a code (`pictures.py`). In doubt there is no picture.
 - **The job log.** What `seed.sh`, the tests and the containers say goes to files. `logcheck.py` prints a file
   only when it finds none of the stack's own secrets in it (`.env`, `secrets/`) and nothing in the form of one
   made while the stack ran (a JWT, a bearer or cookie header, NATS credentials, a login's `code=` or `state=`, a
@@ -56,8 +59,12 @@ The repository, its job logs and its artifacts are public.
   Mattermost id has the form of a Mattermost token, so Mattermost's log is as good as always withheld.
 - **A test's error** loses what was typed into a field and the query of every address first (`scrub.py`).
 
-The containers' logs are shown only after a failure. The tests of all this need no stack:
-[`tests/hooks/test_browser_logcheck.py`](../../../tests/hooks/test_browser_logcheck.py).
+The containers' logs are shown only after a failure. Of Keycloak's, the console's, the login service's, the bridge's
+and Mattermost's only JSON lines count, and of these only the time, the level and, for the login service, the `event`
+(`logfields.py`), before `logcheck.py` checks what is left; Keycloak and the console log plain text here, so of theirs
+only the number of lines is told. The tests of all this need no stack:
+[`test_browser_logcheck.py`](../../../tests/hooks/test_browser_logcheck.py) and
+[`test_browser_failure_output.py`](../../../tests/hooks/test_browser_failure_output.py).
 
 ## When the sign-in fails
 

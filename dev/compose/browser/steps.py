@@ -16,6 +16,8 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import approve
+import logcheck
+import pictures
 from playwright.sync_api import Error, Locator, Page
 from scrub import place, scrub
 from smoke_common import CONSOLE, ISSUER, _owned, console_browser, console_fetch, homes_act, homes_list
@@ -95,6 +97,13 @@ def make_home(user: str, name: str, timeout: float = 60) -> str:
             raise StepFailed(f"the bridge made no Mattermost channel for {name} within {timeout:.0f} s")
         time.sleep(1)
     return name
+
+
+def add_member(owner: str, home: str, person: str) -> None:
+    """`owner` adds `person` to their home. The directory knows a person by name after a first login."""
+    person_session(person)
+    _act(f"{owner} adds {person} to {home}", lambda: homes_act(person_session(owner), {
+        "act": "members", "home": home, "add_names": [person]}), 200)
 
 
 def is_retired(user: str, home: str) -> bool:
@@ -290,6 +299,64 @@ def coordination(page: Page, home: str) -> Locator:
     return page.get_by_role("region", name=f"Coordination Settings of {home}", exact=True)
 
 
+NOT_SIGNED = re.compile(r"\bnot signed\b")     # beside each setting that went out without a signature (RT-6.64)
+
+
+def default_settings(page: Page) -> Locator:
+    """The box of the settings for all homes on the Manage page."""
+    return page.get_by_role("region", name="Default Settings", exact=True)
+
+
+def foreign_level(page: Page, level: str) -> Locator:
+    """A level of "Accept foreign requests from" for all homes: "Nobody", "People I approve"."""
+    return default_settings(page).get_by_role("group", name="Accept foreign requests from", exact=True) \
+        .get_by_role("button", name=level, exact=True)
+
+
+def others_home(page: Page, home: str, owner: str) -> Locator:
+    """The row of another person's home the person belongs to."""
+    return page.get_by_role("listitem", name=f"Home {home} of {owner}", exact=True)
+
+
+def save_foreign_unsigned(page: Page, level: str) -> None:
+    """The level picked and saved by a person who never had a passkey: "Save", not "Sign"."""
+    foreign_level(page, level).click()
+    save = default_settings(page).get_by_role("button", name="Save", exact=True)
+    save.click()
+    try:
+        save.wait_for(state="detached")
+    except Error:
+        said = default_settings(page).get_by_role("status").all_inner_texts()
+        raise StepFailed(f"the level was not saved; the page says {scrub(str(said))[:300]}") from None
+
+
+def save_follow_unsigned(page: Page, home: str, owner: str) -> None:
+    """"Accept tasks from" of another person's home set to its coordinator, without a passkey."""
+    row = others_home(page, home, owner)
+    row.get_by_role("button", name=f"Edit {home}", exact=True).click()
+    row.get_by_label(f"Accept tasks from in {home}", exact=True).select_option("on")
+    row.get_by_role("button", name=f"Save for {home}", exact=True).click()
+    try:
+        row.get_by_text(NOT_SIGNED).first.wait_for()
+    except Error:
+        said = [*row.get_by_role("status").all_inner_texts(), *row.get_by_role("alert").all_inner_texts()]
+        raise StepFailed(f"the follow was not saved; the page says {scrub(str(said))[:300]}") from None
+
+
+def sign_settings(page: Page, count: int) -> None:
+    """The dialog "Sign N settings", which opens by itself after the first passkey, signed to its end."""
+    page.get_by_role("dialog", name=f"Sign {count} settings", exact=True) \
+        .get_by_role("button", name="Sign", exact=True).click()
+    done = page.get_by_role("dialog", name=f"{count} settings signed", exact=True)
+    try:
+        done.wait_for()
+    except Error:
+        said = page.get_by_role("dialog").all_inner_texts()
+        raise StepFailed(f"the settings were not all signed; the dialog says {scrub(str(said))[:400]}") from None
+    done.get_by_role("button", name="Done", exact=True).click()
+    page.get_by_role("dialog").wait_for(state="detached")
+
+
 def ask_item(page: Page, need: str) -> Locator:
     """An ask on the Asks page, by the question it asks."""
     return page.get_by_role("region", name="Asks", exact=True).get_by_role("listitem").filter(has_text=need)
@@ -367,3 +434,32 @@ def screenshot(page: Page, name: str) -> Path:
     path = SCREENSHOTS / f"{name}.png"
     page.screenshot(path=path, full_page=True, animations="disabled")
     return path
+
+
+def _seen(page: Page) -> list[str]:
+    """What a picture of the page could show as text: its title, its text and what stands in its fields."""
+    return [page.title(), page.locator("body").inner_text(timeout=5_000), *page.evaluate(
+        "[...document.querySelectorAll('input, textarea, select')].flatMap((e) => [e.value, e.placeholder ?? ''])")]
+
+
+def picture_of_failure(page: Page, name: str) -> str:
+    """The page as it stood when a test failed, as screenshots/<name>.png, or why there is none (`pictures.why_not`).
+    The page is looked at before and after: it may change while the picture is taken."""
+    def refused() -> str | None:
+        if page.locator("input[type=password]").count():
+            return "it has a password field"
+        return pictures.why_not(page.url, CONSOLE, _seen(page), secrets, len(page.frames))
+
+    try:
+        secrets = logcheck.own_secrets(Path(__file__).resolve().parent.parent)
+        why = refused()
+        if why is None:
+            taken = page.screenshot(animations="disabled", timeout=10_000)
+            why = refused()
+    except Exception as exc:  # noqa: BLE001 - in doubt no picture, and the error's text may quote the page
+        why = f"it could not be looked at ({type(exc).__name__})"
+    if why is not None:
+        return f"no picture of the page: {why}"
+    SCREENSHOTS.mkdir(exist_ok=True)
+    (SCREENSHOTS / f"{name}.png").write_bytes(taken)
+    return f"picture of the page: {name}.png"

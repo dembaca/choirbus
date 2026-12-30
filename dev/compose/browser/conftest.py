@@ -16,16 +16,30 @@ if TYPE_CHECKING:
     from playwright.sync_api import Browser, BrowserContext, Page, Response
 
 
+CONTEXTS: pytest.StashKey[list[BrowserContext]] = pytest.StashKey()     # the browsers a test opened
+
+
 @pytest.hookimpl(hookwrapper=True)
-def pytest_runtest_makereport() -> Iterator[None]:
+def pytest_runtest_makereport(item: pytest.Item) -> Iterator[None]:
     """An error's text goes to a public job log: without what was typed and without the codes in addresses.
-    run.sh checks the whole output once more before it prints it (logcheck.py)."""
+    run.sh checks the whole output once more before it prints it (logcheck.py). A failed test leaves a picture of
+    each page it had open, where the page may be shown (pictures.py)."""
     outcome: Any = yield
     report = outcome.get_result()
     if report.failed and report.longrepr is not None:
         from scrub import scrub
 
         report.longrepr = scrub(str(report.longrepr))
+    if report.failed and report.when == "call":
+        _pictures(item)
+
+
+def _pictures(item: pytest.Item) -> None:
+    pages = [page for context in item.stash.get(CONTEXTS, []) for page in context.pages]
+    for number, page in enumerate(pages, 1):
+        from steps import picture_of_failure
+
+        print(picture_of_failure(page, f"failure-{item.name}-{number}"))
 
 
 @pytest.fixture(scope="session")
@@ -49,12 +63,13 @@ def chromium(stack: None) -> Iterator[Browser]:
 
 
 @pytest.fixture
-def new_context(chromium: Browser) -> Iterator[Callable[..., BrowserContext]]:
+def new_context(chromium: Browser, request: pytest.FixtureRequest) -> Iterator[Callable[..., BrowserContext]]:
     """A browser of a person's own, with no cookies: `new_context(width=390)` for a narrow one."""
     from scrub import place
     from smoke_common import CONSOLE
 
     opened: list[BrowserContext] = []
+    request.node.stash[CONTEXTS] = opened
     refused: list[str] = []
 
     def note(response: Response) -> None:
