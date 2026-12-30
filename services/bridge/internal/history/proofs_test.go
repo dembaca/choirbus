@@ -231,8 +231,8 @@ func TestTheHistoryAnswerIsTheHostFixture(t *testing.T) {
 	answer := fixed(reply, person, 1700000003000, "Yes, go ahead.")
 	answer["root_id"] = ask
 	r.mm.threads[ask] = []map[string]any{root, second, line, answer}
-	r.h.Copies = copies{"home.7": {ID: ask, Asker: "agent-a", Sender: "agent-a", At: 1700000000123456789},
-		"home.9": {ID: shared, RootID: ask, Sender: "agent-b", At: 1700000001000000000}}
+	r.h.Copies = copies{"home.7": {ID: ask, Asker: "agent-a", Sender: "q7k2m7x4p3r5t6v2w3y4z5a6b", At: 1700000000123456789},
+		"home.9": {ID: shared, RootID: ask, Sender: "b6a5z4y3w2v6t5r3p4x7m2k7q", At: 1700000001000000000}}
 	r.h.PropsPrefix, r.h.BridgeBot = "cb_", bridge
 	replies, err := r.ask(t, fmt.Sprintf(`{"channel":%q,"thread":%q}`, channel, ask))
 	if err != nil {

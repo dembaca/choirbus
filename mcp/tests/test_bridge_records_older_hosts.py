@@ -421,6 +421,9 @@ PROVEN = {
         "b5a0a05931705f281646c49e16def4a1cf33754e4130d756cb119c81cace32b7",
     "bridge_records/goal_record.json":
         "b13bcd08329ad449dbb7589c88bfaeec94a92012b26b7069ca8c66d844fed368",
+    # ADR-046: the history answer's result with `copies` and `notes`; its rows are test_history_answer_older_hosts.py's
+    "bridge_records/history_answer_copies.json":
+        "ee2694668796bd60988a76f97029207f10d220f6ee142fe33e00db0d4fad731a",
     "bridge_records/mirror_refused.json":
         "ff8360c67bd76aec5d7e5eeece5bc964cb81564537e1a4776ae4c43c9192581f",
     "bridge_records/person_post.json":
