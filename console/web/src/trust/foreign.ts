@@ -4,9 +4,8 @@
 import type { ForeignInfo, HomesAnswer, KeysView } from "../api/types"
 import type { SavedForeign } from "./foreignStore"
 import { parseUnsigned } from "./unsigned"
-import {
-  b64u, loads, normalAnchor, parse, unb64u, verifyAssertion, type ForeignRequests,
-} from "./signedobj"
+import { checkSigner, parseEnvelope } from "./envelope"
+import { b64u, normalAnchor, unb64u, type ForeignRequests } from "./signedobj"
 
 const AHEAD_SEC = 300
 
@@ -43,29 +42,14 @@ export function requester(f: ForeignInfo, me: string, data: HomesAnswer | null):
 
 export type HeldRecord = ForeignRequests & { iat: number; signer: string; signer_key: string }
 
-async function verified(record: string, keys: KeysView): Promise<HeldRecord | null> {
-  const env = loads(unb64u(record)) as { object?: unknown; proofs?: { assertion?: Record<string, unknown> } }
-  const raw = unb64u(env.object)
-  const [kind, parsed] = parse(raw)
-  const obj = parsed as unknown as HeldRecord
-  const key = keys.keys.find((k) => k.credential_id === obj.signer_key)
-  const proof = env.proofs?.assertion
-  if (kind !== "foreign-requests" || key === undefined || proof === undefined) return null
-  await verifyAssertion({
-    public: unb64u(key.public_key), alg: key.alg, authenticatorData: unb64u(proof.authenticator_data),
-    clientDataJSON: unb64u(proof.client_data_json), signature: unb64u(proof.signature),
-    challengeBytes: raw, rpId: keys.rp_id, origin: keys.origin,
-  })
-  return obj
-}
-
 /** The card's record, only where `me` signed it with a key still on their list and it has the card's number. */
 export async function heldRecord(f: ForeignInfo, me: string, keys: KeysView, now: number): Promise<HeldRecord | null> {
   try {
-    const obj = await verified(f.record, keys)
-    const fits = obj !== null && normalAnchor(obj.signer) === normalAnchor(me) && obj.iat === f.iat
-      && obj.iat <= now + AHEAD_SEC
-    return fits ? obj : null
+    const c = parseEnvelope(unb64u(f.record))
+    const obj = c.obj as unknown as HeldRecord
+    if (c.kind !== "foreign-requests" || obj.iat !== f.iat || obj.iat > now + AHEAD_SEC) return null
+    await checkSigner(c, me, keys)
+    return obj
   } catch { return null }
 }
 

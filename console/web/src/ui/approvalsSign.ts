@@ -194,6 +194,8 @@ export async function signApprovals(i: {
   /** The highest number the agents state (`statedNumber`): a record signed elsewhere, by a fast clock too. */
   stated?: number
   waiting?: Waiting
+  /** Between the gesture and the sending: throws where nothing may go out or be kept any more. */
+  check?: () => void
 }): Promise<SignResult> {
   // a running number: a host takes only a newer one, so it never repeats or goes back in this browser
   const iat = Math.max(i.now, (i.last?.iat ?? 0) + 1, (i.stated ?? 0) + 1)
@@ -202,6 +204,7 @@ export async function signApprovals(i: {
   const raw = await chatApprovalsEnvelope({
     signer: i.anchor, signerKey: i.signerKey, default: i.level, homes: i.homes, now: iat, until, rp: i.rp,
   })
+  i.check?.()
   const record: SavedApprovals = {
     default: i.level, homes: i.homes, until, iat, envelope: new TextDecoder().decode(raw),
     exp: iat + LIFE["chat-approvals"], took: [], old: held(i.last, i.now), failed: [],

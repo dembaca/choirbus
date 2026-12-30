@@ -5702,6 +5702,10 @@ the host tells them apart.
    **What gets signed never comes from the agents:** a steered one can state anything about itself. It comes from what this browser
    signed last, or "All" for every home where it signed nothing or an agent states a newer number. A row whose level would change
    shows both, old and new, before the gesture. "Renew" is there only in a browser that knows the last signed setting.
+   *From 0.134.0 (#1595; accepted by the owner on 2026-12-29, bus ask n1:ai-agent-bus-dev:64743):*
+   a browser also knows a newer setting signed in another one: it reads the person's records back over their own login and checks
+   the signature itself (RT-6.52 steps 1f, 10a and 10d). That needs one new read right on the person's own trust subjects and no
+   right to write. Where a newer one exists that it cannot show, the setting is locked until "Start over".
    Every agent on the bus can read a presence, so where an unsigned approval is enough and until when (not the other homes
    listed): a hint which chat account is worth taking, at "Off" a strong one, but no approval.
 
@@ -9007,7 +9011,8 @@ who are no operators see more in the console (#927).
   is a post in the home).
 - **A captured console server** holds members' readers beside the operators'. Each reads less
   than an operator's, and nothing a member's reader reads is outside an operator's reading, so
-  capture gains nothing new to read. A captured server could name the kind `person-read` or the
+  capture gains nothing new to read, but from 0.134.0 the signed settings of each person logged in
+  (RT-6.52 step 10d, RISK-12): their own reader alone gets them. A captured server could name the kind `person-read` or the
   send-only kind for a member; both are her own rights already. **Since 0.131.0 (point 4 as
   amended) a captured server can answer as a logged-in member**, unsigned, in the homes where
   her credential may answer, for as long as it can renew her credential, as it can as an
@@ -10881,7 +10886,8 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      has signed again after that time, and until then "as today" holds. "Renew" on the Manage page is
      enough for that. So a carrier that holds the newest record back can make no older, looser one count
      on a new host.
-   - No new subject, stream or right, and no new record beside this kind ([the rights matrix, section
+   - No new subject, stream or right for the record (from 0.134.0 one read right, for the person's own
+     login, below), and no new record beside this kind ([the rights matrix, section
      8.3](08-crosscutting-concepts.md#83-nats-resources-and-rights)).
    - **A yes to one person lives in the record:** "Yes, and here" signs a new record with the person
      added to that home's `people`. **Revoked** by a new record without them: the Manage page lists the
@@ -10894,10 +10900,38 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      console server hand to that person's own agents' rows from 0.132.0; RT-6.52 step 13); where the
      browser or any agent knows a higher `iat` than the card's record, the page signs nothing and offers
      only "Once" and "No". The Manage page in a
-     second browser cannot read that record: it says that someone signed elsewhere, shows no level and
+     second browser could not read that record up to 0.133.0 (from 0.134.0 it does, next point). Where it
+     does not have the newest one it says "Changed elsewhere", shows no level and
      signs nothing, until the person explicitly chooses "Start over". They then pick anew, the page says
      before the gesture that the other browser's approvals are dropped, and the new record's `iat` is above
      the highest one an agent states (as for signed approvals).
+   - **Reading the own records back** (#1595, from 0.134.0; accepted by the owner on 2026-12-29, bus ask
+     n1:ai-agent-bus-dev:64743; built: the login service's consumer, the console server's route and the
+     browser's check, RT-6.52 steps 10a, 10d and 1f). Each console login that reads gets its own person's records from the trust carrier
+     ([RT-6.52 step 10a](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)), and
+     the browser judges them itself, by the hosts' rules and against the person's own key list, so the
+     console's server can hold a record back but, as long as it hands on the login service's key list
+     unchanged, make none up (the list is not signed, and the page itself comes from that server too,
+     ADR-025 point 9; `trust/ownSettings.ts`, `trust/envelope.ts`; host and browser answer the same vectors, `tests/vectors/own-settings.json`).
+     The newest `chat-approvals` and `foreign-requests` count over all homes, a `follow` for the home of
+     its subject, which must be the home it names. Two of one second, one of the future, one this release
+     cannot read and a follow by a key off the list are a doubt, and no older record is shown instead; an
+     ended record is shown as ended; a record without a signature (RT-6.64) is listed as such and never as
+     a setting. A record the hosts refuse is never shown either, but where nothing else is known of a
+     setting the page says "Changed elsewhere", not "not set"; beside a record or a kept copy that counts
+     it changes nothing, so a forged one cannot lock the setting. **One exception: a newer record by a key
+     removed since**, read back or kept here. It ends what it signed and no older record comes back, as at a
+     host that saw it: the setting is "Changed elsewhere" until the person signs anew or a valid record with
+     a higher number comes. The key list names the removed keys but keeps no public key of them, so such a
+     record cannot be verified; it only locks, and only with a number at most 5 minutes after the removal
+     by the login service's clock. The next number goes above it, up to that bound also where the browser's
+     clock is slow, so "Start over" and one signature always lead out. **The kept copy is checked whenever
+     the key list was read**, also where the records were not; a list that was not read takes no copy away.
+     Where a subject holds 32 records, as many as the stream keeps, a missing one is "unknown",
+     not "none". **What the browser cannot tell:** which keys a host lets count for approvals, a fixed pin
+     (`CB_OWNER_PIN`), the end of the published key list, the highest number a host has seen, a doubt a host
+     has after more than eight records of one setting, and records the stream dropped by age or by its
+     total size. So it shows what the person signed, never what a host holds.
    - **The record on the full card** names the approved persons of every home of the record to whoever
      reads the card; that adds no reader, since every agent of the home reads the record from the trust
      carrier already (its filter `<trust>.<home>.*`).
