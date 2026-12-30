@@ -220,6 +220,8 @@ WHY = {"name": "", "why": "why: at most 200 printable characters", "to": "to: a 
 class Answer:
     status: int
     doc: Any
+    # The wait a 429 names (#1883), `Retry-After` as the login service sent it: "" for none.
+    retry_after: str = ""
 
 
 class Unreachable(Exception):
@@ -274,7 +276,7 @@ class Directory:
                 # (#927): a missing route, not an outage
                 return Answer(404, {"error": "not found"}), ""
             raise Unreachable("the login service's answer is no JSON") from None
-        return Answer(res.status_code, doc), res.headers.get("etag", "")
+        return Answer(res.status_code, doc, res.headers.get("retry-after", "")), res.headers.get("etag", "")
 
     async def list(self, token: str) -> Answer:
         """``GET /v1/homes``: the person's own homes, those offered to them, their names."""

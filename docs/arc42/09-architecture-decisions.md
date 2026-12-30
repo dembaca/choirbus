@@ -2743,6 +2743,11 @@ by. Unsaved input keeps the home open with no confirmation dialog.
 and `crownDespiteAdHoc` as the presences and the login records show them
 ([RT-6.62 step 10](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)); an own home's
 row on the Manage page shows a "No coordinator" chip and, beside the 👑, the owner's older host that still wears it.
+
+**Addition (2026-12-30): the login service's wait reaches the Manage page (#1883).** The admin API's two 429s name
+their wait in `Retry-After`, in whole seconds rounded up and at least one, and a refused try takes no token, so a
+refusal never pushes the next one further back. The console passes that one header of the login service's answer on
+and no other; the page then waits as named instead of guessing (RT-6.50 step 10).
 Display only: no function or route is added or gated.
 
 **Note 2026-12-25 (#1598): a send under way is shown.** From the tap on a button that answers (an ask's "Send", a foreign

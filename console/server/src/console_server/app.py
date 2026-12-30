@@ -103,6 +103,14 @@ STATIC_TYPES = {".html": "text/html; charset=utf-8",
                 ".png": "image/png", ".ico": "image/x-icon",
                 ".woff2": "font/woff2", ".json": "application/json"}
 
+def _from_login(doc: Any, answer: "homes.Answer") -> "httpd.Response":
+    """The login service's answer passed on, with the one header a page may use: `Retry-After`, when a 429 names a
+    wait in whole seconds (#1883). No other header of the login service's answer goes on."""
+    wait = answer.retry_after if answer.retry_after.isdigit() else ""
+    extra = (("Retry-After", wait),) if wait else ()
+    return httpd.Response.json(doc, answer.status, API_HEADERS + extra)
+
+
 API_HEADERS = (("Cache-Control", "no-store"),
                ("X-Content-Type-Options", "nosniff"),
                ("Referrer-Policy", "no-referrer"),
@@ -1146,7 +1154,7 @@ class Console:
         self._keep_directory(view, answer)
         if answer.status == 200 and isinstance(doc, dict):
             doc["join"] = self._home_joins((doc.get("owned"), doc.get("member")), person.username)
-        return httpd.Response.json(doc, answer.status, API_HEADERS)
+        return _from_login(doc, answer)
 
     async def _my_agents(self, query: dict[str, str],
                          headers: dict[str, str]) -> httpd.Response:
@@ -1177,7 +1185,7 @@ class Console:
                  **_foreign_requests_field(r)}
                 for r in (rows if isinstance(rows, list) else [])
                 if isinstance(r, dict) and isinstance(r.get("name"), str)]}
-        return httpd.Response.json(doc, answer.status, API_HEADERS)
+        return _from_login(doc, answer)
 
     def _home_joins(self, lists: tuple[Any, ...], username: str) -> dict[str, Any]:
         """The join URL and commands of each home of the person's own and of each they are
@@ -1232,7 +1240,7 @@ class Console:
                                        API_HEADERS)
         log.info("console homes: %s %s by %s: %d%s", req.act, req.home, person.username,
                  answer.status, _refusal(answer))
-        return httpd.Response.json(answer.doc, answer.status, API_HEADERS)
+        return _from_login(answer.doc, answer)
 
     async def _join_pending(self, query: dict[str, str],
                             headers: dict[str, str]) -> httpd.Response:
@@ -1282,7 +1290,7 @@ class Console:
             log.warning("console keys: %s", exc)
             return httpd.Response.json({"error": "the login service did not answer"}, 502,
                                        API_HEADERS)
-        return httpd.Response.json(answer.doc, answer.status, API_HEADERS)
+        return _from_login(answer.doc, answer)
 
     async def _keys_act(self, query: dict[str, str],
                         headers: dict[str, str]) -> httpd.Response:
@@ -1317,7 +1325,7 @@ class Console:
             return httpd.Response.json({"error": "the login service did not answer"}, 502,
                                        API_HEADERS)
         log.info("console keys: %s by %s: %d", req.act, person.username, answer.status)
-        return httpd.Response.json(answer.doc, answer.status, API_HEADERS)
+        return _from_login(answer.doc, answer)
 
     def _act_allowed(self, who: str) -> bool:
         now = time.monotonic()
