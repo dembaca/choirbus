@@ -168,25 +168,31 @@ type WishTarget struct {
 	Agent string
 }
 
+// WishTargetsMax bounds a person's wish targets (RT-6.70 step 2): each takes two subjects of the
+// credential, so a login never fails because of the number of agents. The agents with the newest
+// credentials are kept; the others get no wish right until a newer one is cut instead.
+const WishTargetsMax = 256
+
 // WishTargets lists, sorted by home and agent, the person's own running agents whose attested home
 // is an open home the identity `sub` owns (the channel record's owner, as the owned homes of
 // /v1/homes; halted and retired homes are not among them): the agents the person's console login
 // may publish a role wish for (RT-6.70 step 2, ADR-026's amendment of 2026-12-30). An agent of
 // another person in the owned home is not in it, nor an own agent whose home is another person's.
-// Both from the directory and the trust index the login service writes itself, never from a
-// request. Without an anchor it is empty. Fails closed: a read that fails is an error, no partial
-// list.
-func (p Persons) WishTargets(ctx context.Context, sub string) ([]WishTarget, error) {
+// At most WishTargetsMax, those with the newest credentials (the trust index's issue time); cut
+// counts the ones left out. Both from the directory and the trust index the login service writes
+// itself, never from a request. Without an anchor it is empty. Fails closed: a read that fails is
+// an error, no partial list.
+func (p Persons) WishTargets(ctx context.Context, sub string) (targets []WishTarget, cut int, err error) {
 	if err := checkKey(sub); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	id, _, ok, err := p.Store.Identity(ctx, sub)
 	if err != nil || !ok || id.Anchor == "" {
-		return nil, err
+		return nil, 0, err
 	}
 	all, err := p.Store.ListChannels(ctx)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	owned := map[string]bool{}
 	for _, c := range all {
@@ -195,7 +201,7 @@ func (p Persons) WishTargets(ctx context.Context, sub string) ([]WishTarget, err
 		}
 	}
 	if len(owned) == 0 {
-		return nil, nil
+		return nil, 0, nil
 	}
 	now := time.Now()
 	if p.Now != nil {
@@ -203,18 +209,32 @@ func (p Persons) WishTargets(ctx context.Context, sub string) ([]WishTarget, err
 	}
 	agents, err := p.Store.AgentsOf(ctx, id.Anchor, now)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	var out []WishTarget
-	for _, a := range agents {
-		if owned[a.Home] {
-			out = append(out, WishTarget{Home: a.Home, Agent: a.Agent})
-		}
-	}
-	slices.SortFunc(out, func(a, b WishTarget) int {
+	targets, cut = newestWishTargets(agents, owned, WishTargetsMax)
+	slices.SortFunc(targets, func(a, b WishTarget) int {
 		return cmp.Or(strings.Compare(a.Home, b.Home), strings.Compare(a.Agent, b.Agent))
 	})
-	return slices.Compact(out), nil
+	return targets, cut, nil
+}
+
+// newestWishTargets takes from agents, newest credential first as AgentsOf gives them, the targets
+// whose home is owned, each once, at most room; cut counts the distinct ones left out.
+func newestWishTargets(agents []AgentTrust, owned map[string]bool, room int) (out []WishTarget, cut int) {
+	seen := map[WishTarget]bool{}
+	for _, a := range agents {
+		t := WishTarget{Home: a.Home, Agent: a.Agent}
+		if !owned[a.Home] || seen[t] {
+			continue
+		}
+		seen[t] = true
+		if len(out) < room {
+			out = append(out, t)
+		} else {
+			cut++
+		}
+	}
+	return out, cut
 }
 
 // SphereAgentsMax bounds the agents of a member's sphere (ADR-035 point 2): each takes two filters

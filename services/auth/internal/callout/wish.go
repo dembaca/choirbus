@@ -36,10 +36,11 @@ func WishSubject(presence, home, agent, role, tok string) string {
 }
 
 // PersonWishTargets is what a Persons offers beyond Persons to give a person the wish right
-// (directory.Persons.WishTargets): their own running agents in the homes they own. A directory
-// without it grants no wish right (fail closed).
+// (directory.Persons.WishTargets): their own running agents in the homes they own, at most
+// directory.WishTargetsMax, and how many were cut. A directory without it grants no wish right
+// (fail closed).
 type PersonWishTargets interface {
-	WishTargets(ctx context.Context, sub string) ([]directory.WishTarget, error)
+	WishTargets(ctx context.Context, sub string) ([]directory.WishTarget, int, error)
 }
 
 // The service's directory gives the wish right: without the method every login would lose it
@@ -56,15 +57,19 @@ type wishRight struct {
 // wishRightOf reads the person's wish targets at every issue, so an agent started since the last
 // credential is in the next one (RT-6.70 step 1). Neither the fresh-login window nor the TRUST
 // stream counts: a click works at any time in the login. A read that fails refuses the credential,
-// as the other directory reads of an issue do.
+// as the other directory reads of an issue do; a cut at directory.WishTargetsMax never does, it
+// logs one line with the number cut.
 func (s *Service) wishRightOf(ctx context.Context, dir Persons, sub string) (wishRight, error) {
 	wd, ok := dir.(PersonWishTargets)
 	if !ok {
 		return wishRight{}, nil
 	}
-	targets, err := wd.WishTargets(ctx, sub)
+	targets, cut, err := wd.WishTargets(ctx, sub)
 	if err != nil {
 		return wishRight{}, fmt.Errorf("%w: wish targets: %v", token.ErrDirectory, err)
+	}
+	if cut > 0 {
+		s.log.Info("auth callout", "event", "wish targets cut", "sub", sub, "cut", cut, "max", directory.WishTargetsMax)
 	}
 	return wishRight{prefix: s.cfg.Subjects.Presence, targets: targets}, nil
 }

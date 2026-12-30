@@ -9,6 +9,7 @@ package callout
 // Through the real server, with the real directory and trust index.
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"slices"
@@ -364,19 +365,25 @@ func wishResponseBytes(t *testing.T, homes, agents, homeLen, agentLen, anchorLen
 // the example configuration raises: the callout's answer with the user JWT is one message.
 const natsDefaultMaxPayload = 1 << 20
 
-// RT-6.70 step 2: two subjects per own agent in each owned home. A person owning 20 homes with 30
-// agents each, with names as long as they come (homes 64, agents 26 with a short name prefix,
-// anchors 64), stays far below the server's payload limit for the callout's answer; with every name
-// at its longest (agent names of 128) as well.
+// RT-6.70 step 2: two subjects per own agent in each owned home, for at most
+// directory.WishTargetsMax agents. The most a person gets, WishTargetsMax agents in SphereHomesMax
+// homes, with names as long as they come (homes 64, agents 26 with a short name prefix, anchors
+// 64), stays far below the server's payload limit for the callout's answer; with every name at its
+// longest (agent names of 128) still under half of it.
 func TestTheWishRightsFitTheCalloutsAnswer(t *testing.T) {
+	const homes = directory.SphereHomesMax
+	const each = directory.WishTargetsMax / homes
 	for _, tc := range []struct {
 		name                                        string
 		homes, agents, homeLen, agentLen, anchorLen int
 		under                                       int
 	}{
-		{"20 homes x 30 agents, hashed names", 20, 30, 64, 26, 64, natsDefaultMaxPayload / 2},
-		{"20 homes x 30 agents, longest names", 20, 30, 64, 128, 64, natsDefaultMaxPayload},
+		{"WishTargetsMax agents, hashed names", homes, each, 64, 26, 64, natsDefaultMaxPayload / 4},
+		{"WishTargetsMax agents, longest names", homes, each, 64, 128, 64, natsDefaultMaxPayload / 2},
 	} {
+		if tc.homes*tc.agents != directory.WishTargetsMax {
+			t.Fatalf("%s: %d targets", tc.name, tc.homes*tc.agents)
+		}
 		j, s := wishResponseBytes(t, tc.homes, tc.agents, tc.homeLen, tc.agentLen, tc.anchorLen)
 		t.Logf("%s: user JWT %d bytes, sealed answer %d bytes (limit %d)", tc.name, j, s, natsDefaultMaxPayload)
 		if s >= tc.under {
@@ -386,7 +393,8 @@ func TestTheWishRightsFitTheCalloutsAnswer(t *testing.T) {
 }
 
 // The same through the real server: an operator owning 20 homes with 30 agents each logs in, and
-// the credential holds all 1200 wish subjects.
+// the credential holds the wish subjects of the directory.WishTargetsMax agents with the newest
+// credentials, none of the older ones.
 func TestAnOwnerOfManyAgentsStillLogsIn(t *testing.T) {
 	c, dir := answerLab(t)
 	exp := time.Now().Add(Lifetime).Unix()
@@ -397,12 +405,15 @@ func TestAnOwnerOfManyAgentsStillLogsIn(t *testing.T) {
 			t.Fatal(err)
 		}
 		for a := range 30 {
-			agent := fmt.Sprintf("%025d", h*30+a)
+			i := h*30 + a
+			agent := fmt.Sprintf("%025d", i)
 			if err := dir.PutAgentTrust(ctx5(t), directory.AgentTrust{Agent: agent, Owner: "ann.k", Channels: []string{home},
-				Home: home, Exp: exp}); err != nil {
+				Home: home, Exp: exp, Iat: int64(1000 + i)}); err != nil {
 				t.Fatal(err)
 			}
-			want = append(want, WishSubject("presence", home, agent, "crown", "ann~k"), WishSubject("presence", home, agent, "reviewer", "ann~k"))
+			if i >= 600-directory.WishTargetsMax {
+				want = append(want, WishSubject("presence", home, agent, "crown", "ann~k"), WishSubject("presence", home, agent, "reviewer", "ann~k"))
+			}
 		}
 	}
 	slices.Sort(want)
@@ -416,5 +427,32 @@ func TestAnOwnerOfManyAgentsStillLogsIn(t *testing.T) {
 	uc := c.claimsOf(t, c.consoleToken("ann", nil), "")
 	if got := wishesOf(uc.Permissions); !slices.Equal(got, want) {
 		t.Errorf("%d wish rights, want %d", len(got), len(want))
+	}
+}
+
+// cutWishDir is a directory whose wish targets were cut at the bound.
+type cutWishDir struct {
+	Persons
+	cut int
+}
+
+func (d cutWishDir) WishTargets(context.Context, string) ([]directory.WishTarget, int, error) {
+	return []directory.WishTarget{{Home: "home", Agent: "agent-x"}}, d.cut, nil
+}
+
+// RT-6.70 step 2: a cut at directory.WishTargetsMax never refuses the credential; it logs one line
+// with the number cut, and none without a cut.
+func TestAWishTargetCutLogsOneLineAndRefusesNothing(t *testing.T) {
+	for _, cut := range []int{0, 7} {
+		var logs syncBuffer
+		s := &Service{cfg: Config{Subjects: Subjects{Presence: "presence"}}, log: slogTo(&logs)}
+		w, err := s.wishRightOf(context.Background(), cutWishDir{cut: cut}, "sub-ann")
+		if err != nil || len(w.targets) != 1 {
+			t.Fatalf("cut %d: %v, %v", cut, w, err)
+		}
+		lines := strings.Count(logs.String(), `"event":"wish targets cut"`)
+		if cut == 0 && lines != 0 || cut > 0 && (lines != 1 || !strings.Contains(logs.String(), `"cut":7,"max":256`)) {
+			t.Errorf("cut %d: log %s", cut, logs.String())
+		}
 	}
 }

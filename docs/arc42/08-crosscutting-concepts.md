@@ -298,8 +298,10 @@ stream, right or limit: [the pattern record
 holder's role record `<presence>.role.<home>.<agent>` in `PRESENCE`, with the rights in the rows above: the steering
 roles of [ADR-026's amendment of 2026-12-30](09-architecture-decisions.md#adr-026-organisation-patterns-per-home-and-what-a-pattern-may-not-change),
 [RT-6.70](06-runtime-view.md#670-steering-roles-the-owners-wish-the-reviewer-and-the-crown). A person has exactly two wish subjects per own agent
-(its running agents by the trust index, in the open homes the person owns: none in a halted or retired home; 20 homes of 30 agents
-give 1200 subjects, about 400 KB of the callout's answer under the server's 1 MiB `max_payload`),
+(its running agents by the trust index, in the open homes the person owns: none in a halted or retired home), for at most 256 agents
+(`directory.WishTargetsMax`): those with the newest credentials by the trust index's issue time, the rest get no wish right and the login
+service logs the number cut, so no login fails for the number of agents (512 subjects with every name at its longest are about 310 KB
+of the callout's answer under the server's 1 MiB `max_payload`),
 so wishes cannot push attestations, crown claims and anchor records out of `PRESENCE` (16 MiB, old messages discarded); no deny on
 `<presence>.wish.>`, since an owner named "wish" keeps its presence. The agents' presence consumer gets the filters
 `<presence>.wish.<home>.>` and `<presence>.role.<home>.*`, the console's `personFilters` and `memberFilters` both: two filters more per
