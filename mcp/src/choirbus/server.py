@@ -540,11 +540,12 @@ def _bye_asks() -> list[natsbus.OpenAsk]:
 
 
 def _kept_at_bye(a: natsbus.OpenAsk, now: float) -> bool:
-    """Whether the record at the bye keeps `a`: unanswered, under 24 h, and none of the asks nobody
+    """Whether the record at the bye keeps `a`: one an answer still counts for (not lapsed, under 24 h),
+    unanswered (also one whose answer was taken back), and none of the asks nobody
     receives an answer to once the session ended: a login approval (login_notice.ASK_TITLE) or the
     server's own ask, for a held foreign request (RT-6.63) or for `/clear` (RT-6.68). A permission
-    prompt is never in _open_asks (asks.records leaves it out)."""
-    return (not a.answered and now - a.asked < asks.APPROVAL_SEC
+    prompt is never in _open_asks (asks.records leaves it out), and an asks file that cannot be read gives none."""
+    return (not a.answered and not a.lapsed and now - a.asked < asks.APPROVAL_SEC
             and a.scope not in asks.SERVER_SCOPES and a.title != login_notice.ASK_TITLE)
 
 
