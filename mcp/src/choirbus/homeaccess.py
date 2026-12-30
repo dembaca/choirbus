@@ -79,4 +79,4 @@ def others_text(chans: list[str], here: bool, off: str = "") -> str:
 
 def open_titles(uid: str) -> list[str]:
     titles = asks.titles(uid)
-    return [titles.get(pid) or pid for pid in asks.open_asks(uid)]
+    return [titles.get(pid) or pid for pid in asks.agent_asks(uid)]

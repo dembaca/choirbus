@@ -273,6 +273,19 @@ def props(message: str = "", to: str = "", kind: str = "",
     return out or None
 
 
+CONTEXT_RESET = "context_reset"  # the note's key on the server's ask for `/clear` (RT-6.68)
+
+
+def marked_context_reset(post_props: Mapping[str, Any]) -> dict[str, Any]:
+    """The note of `post_props` with the mark of the server's ask for `/clear` (RT-6.68)."""
+    return {"a2a": {**post_props.get("a2a", {}), CONTEXT_RESET: "1"}}
+
+
+def is_context_reset(post_props: Mapping[str, Any] | None) -> bool:
+    note = (post_props or {}).get("a2a")
+    return isinstance(note, Mapping) and bool(note.get(CONTEXT_RESET))
+
+
 def crown_moved_props(old: str, new: str, why: str) -> dict[str, Any]:
     """The props of the server's `crown_moved` line (ADR-007 amendment 2 point 2, #539): the kind
     and who had it, who has it, why; told, never believed (no server acts on them)."""

@@ -280,7 +280,7 @@ sub-agent: it returns the conclusion, not the reads.
 For a new, unrelated task, prefer a fresh session: post a `BYE` handoff, and
 the next session picks up from your thread.
 After `/clear` you keep your bus name, crown and HELLO thread; your server
-names your open TASKs in the new context (RT-6.60).
+names your open TASKs and latest posts (RT-6.60, RT-6.68).
 
 <!-- RT-6.14 -->
 **Noise.** Post changes of state, not chatter, and pass the word as `kind`

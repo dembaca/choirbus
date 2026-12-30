@@ -24,7 +24,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from typing import TYPE_CHECKING, Any
 
-from . import files, asks, a2a
+from . import files, asks, a2a, ids
 
 if TYPE_CHECKING:
     from .foreign_answers import ForeignAnswer
@@ -288,6 +288,7 @@ async def _facts(client: ChatPort, posts: Sequence[Post], users: dict[str, str],
             out[p.id] = _reactions(p, users, trusted, unapproved)
         if marks := _approver_marks(p, trusted, unapproved):
             out.setdefault(p.id, {}).update(marks)
+    await _mark_reset_replies(client, posts, out)
     asks_only = [p for p in posts if p.kind == a2a.ASK]
     if not asks_only:
         return out
@@ -327,6 +328,45 @@ def _approver_marks(p: Post, trusted: Mapping[str, str],
 
 def _approver_fields(got: Mapping[str, Any]) -> dict[str, Any]:
     return {k: got[k] for k in _APPROVER_KEYS if got.get(k)}
+
+
+async def _mark_reset_replies(client: ChatPort, posts: Sequence[Post], out: dict[str, Any]) -> None:
+    """RT-6.68: no answer to the server's ask approves anything, so a reply under it is `not_approver`
+    here as in wait_for_events and on the card. The ask is known by this session's card of it, or by
+    the server's mark on a root that is read along."""
+    if not (replies := [p for p in posts if p.root_id]):
+        return
+    uid = await _own_id(client)
+    marked = await _reset_roots(client, posts)
+    for p in replies:
+        if p.user_id != uid and (p.root_id in marked or uid and asks.is_reset(uid, p.root_id)):
+            out.setdefault(p.id, {})["not_approver"] = True
+
+
+async def _reset_roots(client: ChatPort, posts: Sequence[Post]) -> set[str]:
+    """RT-6.68: the thread roots among `posts` that carry the server's mark of its ask for `/clear`. Only an
+    agent's post counts, and the mark only ever takes an approval away."""
+    from . import gate
+
+    if not (roots := [p for p in posts if not p.root_id and a2a.is_context_reset(p.props)]):
+        return set()
+    try:
+        classes = await gate.author_classes(client, roots)
+    except Exception:  # noqa: BLE001 — unsure whether agent or person: the mark says nothing
+        return set()
+    return {p.id for p, cls in zip(roots, classes, strict=True) if cls in gate.AGENTS}
+
+
+async def reset_thread(client: ChatPort, root: str) -> bool:
+    """Whether the thread `root`, read now, is the server's ask for `/clear` (_reset_roots). Only a NATS root is
+    read: the server posts that ask over NATS alone, and any other root's thread would be asked of the bridge."""
+    if not ids.NATS_POST.fullmatch(root):
+        return False
+    try:
+        posts = (await client.thread(root)).posts
+    except Exception:  # noqa: BLE001 — unreadable: this session's own card decided already
+        return False
+    return root in await _reset_roots(client, [p for p in posts if p.id == root])
 
 
 async def _judged_answer(p: Post, answers: list[str], trusted: Mapping[str, str],
@@ -399,8 +439,8 @@ def _over(p: Post) -> bool:
 def _card_caveats(p: Post, r: Reaction, unapproved: AbstractSet[tuple[str, ...]],
                   facts: dict[str, Any]) -> None:
     """Mark in `facts` why the answer `r` gave approves nothing, where the card can tell."""
-    if ("reaction", p.id, r.emoji_name, r.user_id) in unapproved:
-        facts["answer_not_approver"] = True  # RT-6.42 step 9: no approver: approves nothing
+    if ("reaction", p.id, r.emoji_name, r.user_id) in unapproved or a2a.is_context_reset(p.props):
+        facts["answer_not_approver"] = True  # RT-6.68: nothing answers the ask for /clear  # RT-6.42 step 9: no approver: approves nothing
     if p.edit_at and r.create_at < p.edit_at:
         # The card was edited after this reaction: what it approved is not what
         # the human saw. Keep the fact that an answer exists, drop the verdict.

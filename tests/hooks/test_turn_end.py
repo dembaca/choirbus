@@ -13,7 +13,7 @@ import pytest
 from fakes import FakeEvents
 from hook_rig import (CHANNEL, IN_PROJECT, IN_PROJECT_SWITCH, ME, OWNER, PROJECT, ROOT, TEAM, MmChat, hook_api,
                       presence_of)
-from choirbus import a2a, hookapi, login as login_mod, owners, ownpost, server, stall
+from choirbus import a2a, contextreset, hookapi, login as login_mod, owners, ownpost, server, stall
 from choirbus.websocket_inbox import WebSocketInbox
 
 STOP = "hooks/stop-inbox-check.sh"
@@ -1362,3 +1362,48 @@ def test_listener_takes_a_queued_plain_post_with_the_digest(mm, run, monkeypatch
     assert "window over" in r.stdout, r.stdout
     r = listen(run, window=WAKES, CB_LISTEN_DIGEST_SEC="5")
     assert "Bus digest: 1 post(s)" in r.stdout, r.stdout
+
+
+def test_a_long_session_is_asked_for_its_handoff_also_on_a_turn_the_bus_started(mm, run, monkeypatch):
+    """RT-6.68 step 2: two compactions, a turn end with nothing running: the Stop hook asks for the
+    handoff once, also where no sign-off would be asked, and the ask follows the IDLE, not the request."""
+    monkeypatch.setattr(server, "_client_kind", "claude-code")
+    posted: list[str] = []
+
+    async def ask(why: str) -> str:
+        posted.append(why)
+        return "n1:proj:9"
+
+    monkeypatch.setattr(contextreset, "sink", ask)
+    quiet = json.dumps({"background_tasks": []})
+    assert run("cli/choirbus-post.sh", "HELLO working on x").code == 0
+    assert run("hooks/after-compact.sh").code == 0
+    assert run("hooks/after-compact.sh").code == 0
+    mm.own_post("HELLO working on x")
+    state = run.state_dir / f"turn-{ME}.env"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text("DRAINS=0\nSIGNOFF_ASKED=1\nBY_BUS=1\n")
+    r = run(STOP, stdin=quiet, CB_LISTEN_SEC="0")
+    assert r.blocked and "run long (2 compactions" in r.reason and "kind IDLE" in r.reason
+    assert run(STOP, stdin=quiet, CB_LISTEN_SEC="0").passed and posted == []
+    assert run("cli/choirbus-post.sh", "--kind", "IDLE", "IDLE · done: x").code == 0
+    assert run(STOP, stdin=quiet, CB_LISTEN_SEC="0").passed
+    assert len(posted) == 1
+
+
+def test_the_handoff_request_is_the_turns_sign_off_and_marks_the_answer_due(mm, run, monkeypatch):
+    """RT-6.68 step 2 with RT-6.2 step 2: an unanswered post and the handoff request share one block; the post
+    is marked reminded, and no sign-off is asked on top in the same turn, also where its interval is over."""
+    monkeypatch.setattr(server, "_client_kind", "claude-code")
+    quiet = json.dumps({"background_tasks": []})
+    assert run("cli/choirbus-post.sh", "HELLO working on x").code == 0
+    assert run("hooks/after-compact.sh").code == 0
+    assert run("hooks/after-compact.sh").code == 0
+    mm.own_post("HELLO working on x")
+    unanswered(run)
+    r = run(STOP, stdin=quiet, CB_LISTEN_SEC="0")
+    assert r.blocked and r.reason.index(f"post {ASKED} by dembaca") < r.reason.index("Then: ")
+    assert "run long" in r.reason
+    assert " 1\n" in (run.state_dir / f"unanswered-{ME}.env").read_text()
+    monkeypatch.setenv("CB_IDLE_ASK_SEC", "0")
+    assert run(STOP, stdin=quiet, CB_LISTEN_SEC="0", CB_IDLE_ASK_SEC="0").passed

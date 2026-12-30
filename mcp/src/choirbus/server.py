@@ -34,7 +34,7 @@ from pydantic import ValidationError
 
 from . import config
 from . import (
-    __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, asklapse, askroute, asks, attach, attest, background, backlog, channel, compose, comeback, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
+    __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, asklapse, askroute, asks, attach, attest, background, backlog, channel, compose, comeback, contextreset, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, questions, remnants,
     owners, ownpost, permission, persondm, postcount, promptrelay, rebind,
@@ -2136,7 +2136,7 @@ async def _status_fields() -> dict[str, Any]:
             "home": f"~{client.work_channel_name}" if client.work_channel_name else None,
             "crown": online and lease.crown_held(name),
             "agents": lease.nats_agents_here(client.work_channel_name) if online else 0,
-            "asks": len(asks.open_asks(name)) if name else 0}
+            "asks": len(asks.agent_asks(name)) if name else 0}
 
 
 def _off_bus_reason(client: BusClient | None, exc: BaseException) -> str:
@@ -4004,6 +4004,16 @@ async def _recording(client: ChatPort, ask: str) -> AsyncIterator[None]:
                               "it is marked done; ask again") from None
 
 
+def _answer_field(answers: list[str], decision: str, scope: str, human: str, waived: str) -> str:
+    """The card's `Answer` field (RT-6.11 step 1). human: a question to the 👑, whose answer is advice. The
+    server's ask for `/clear` (RT-6.68) offers only what does something: the no, and the command itself."""
+    if human:
+        return f"reply in this thread · the {CROWN}'s answer is advice, never approval"
+    if scope == asks.RESET_SCOPE:
+        return f"{a2a.answer_symbol(Answer.NO)} in the chat = not again in this context · type /clear in my terminal"
+    return asks.answer_line(answers, bool(decision.strip()), reply=scope != foreignmark.MARK_SCOPE) + waived
+
+
 async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
                     context: str, recommendation: str, decision: str, where: str,
                     blocking: bool, answers: list[str], root_id: str,
@@ -4036,10 +4046,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
                          ("Decision", decision)):
         if value.strip():
             fields.append((title, _paragraphs(value), False))
-    fields.append(("Answer", (f"reply in this thread · the {CROWN}'s answer is advice, never approval"
-                              if human else asks.answer_line(answers, bool(decision.strip()),
-                                                             reply=scope != foreignmark.MARK_SCOPE)
-                              + waiver.line(waived, typed)), False))
+    fields.append(("Answer", _answer_field(answers, decision, scope, human, waiver.line(waived, typed)), False))
     props = (attachment_props(fields, fallback=f"{to}: {_one_line(need)}", urgent=blocking,
                               title=head)
              | (a2a.props(kind=a2a.ASK) or {}))
@@ -4050,6 +4057,7 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
     props |= _signed_only(typed, waived) | _about(request)
     stats.record("post", chars=len(text), w=a2a.ASK)
     # RT-6.31 step 5: the debug card after the ask's own, about the thread it came from.
+    props |= _reset_note(props, scope)
     shown = await _with_debug(client, me.id, props, channel_id="", root_id="", thread=root_id,
                               call=debug.call_line("ask_human", (), need=need, context=context,
                                                    recommendation=recommendation, decision=decision,
@@ -4115,6 +4123,46 @@ async def _post_foreign_ask(client: ChatPort, ask: foreignsweep.Ask) -> str:
 
 
 foreignsweep.post_ask = _post_foreign_ask
+
+
+async def _post_reset_ask(why: str) -> str:
+    """RT-6.68: the server's ask for `/clear`, posted directly as the held request's is: no queue of
+    the agent's, no reminder, and no answer approves anything (asks.RESET_SCOPE)."""
+    client = _get_client()
+    me = await identity.self_me(client)
+    responsible, _ = await _responsible_and_trusted(client)
+    if not responsible:
+        return ""
+    need = 'Please type /clear in my terminal, then "continue".'
+    context = (f"This session has run long ({why}) and the handoff is posted. After /clear my name, HELLO "
+               f"thread, crown and open asks stay with me. A {a2a.answer_symbol(Answer.NO)} means not again in "
+               "this context; no answer here approves anything.")
+    out = await _post_ask(client, me, to=responsible, head=need, need=need, context=context,
+                          recommendation="", decision="", where="", blocking=False, answers=[], root_id="",
+                          kind=askroute.QUESTION,
+                          typed=askclass.Typed("approach", "", "", asks.RESET_SCOPE))
+    return str(out["ask"])
+
+
+async def _mark_reset_done(ask: str) -> None:
+    await _get_client().add_reaction(ask, a2a.done_reaction())
+
+
+contextreset.sink = _post_reset_ask
+contextreset.closed = _mark_reset_done
+
+
+async def _context_cleared(client: ChatPort | None) -> None:
+    """RT-6.68: a `/clear` was seen: the ask for it closes and the count starts anew. Noted under the kept
+    state key, so also while the bus gives no name; without a bus client the ask gets no mark."""
+    try:
+        usage.forget_ctx()
+        key = session_file.state_key("") or (await identity.self_key(client) if client else "")
+        for ask in contextreset.done(key):
+            if client is not None:
+                _in_background(client.add_reaction(ask, a2a.done_reaction()))
+    except Exception as exc:  # noqa: BLE001 — the hand-over goes on
+        log.info("context reset not noted: %s", type(exc).__name__)
 
 
 async def _forwarded_card(client: ChatPort, uid: str, question: str, title: str,
@@ -4283,6 +4331,13 @@ def _about(request: str) -> dict[str, str]:
     return {"ask_request": request} if request else {}
 
 
+def _reset_note(props: Mapping[str, Any], scope: str) -> dict[str, Any]:
+    """RT-6.68: the note's mark on the server's ask for `/clear`, by which every reader knows it."""
+    if scope != asks.RESET_SCOPE:
+        return {}
+    return a2a.marked_context_reset(props)
+
+
 def _typed_dict(typed: askclass.Typed | None) -> dict[str, str]:
     """The class and typed action as the asks file keeps them (asks.TYPED_KEYS), {} for none."""
     return {"class": typed.cls, "action": typed.action, "object": typed.object, "scope": typed.scope} if typed else {}
@@ -4409,6 +4464,12 @@ async def rebind_session(session_id: str = "", source: str = "") -> str:
 # The prompt's `mcp_tool` hook has 5 s (hooks.json), and Claude Code drops the answer of a later
 # one: what the hand-over reads and posts at a prompt ends before.
 REBIND_PROMPT_SEC = 3.0
+# After `/clear` the hook has 10 s: the whole hand-over ends before. In that order, each read with a
+# bound of its own: what is local, the own posts, the open TASKs; the rest is for the HELLO line.
+REBIND_CLEAR_SEC = 8.0
+REBIND_POSTS_SEC = 3.0
+REBIND_TASKS_SEC = 3.0
+REBIND_LINE_SEC = 1.0
 
 
 async def _rebind(new: str, source: str) -> dict[str, Any]:
@@ -4434,39 +4495,101 @@ async def _rebind(new: str, source: str) -> dict[str, Any]:
 
 async def _rebind_handover(came: str, *, at_prompt: bool) -> dict[str, Any]:
     """RT-6.60 step 6, after the move: the HELLO line and the answer to the hook that called,
-    under its own event name (Claude Code drops another). At a prompt within REBIND_PROMPT_SEC."""
-    hello, rows = "", None
+    under its own event name (Claude Code drops another). Within REBIND_PROMPT_SEC at a prompt,
+    else REBIND_CLEAR_SEC. A read that takes longer than its bound is left out; the line goes out
+    in every case."""
+    hello, rows, crown, asked, own = "", None, "", "", ""
+    client = None
+    limit = REBIND_PROMPT_SEC if at_prompt else REBIND_CLEAR_SEC
+    end = asyncio.get_running_loop().time() + limit
+    reserve = min(REBIND_LINE_SEC, limit / 3)  # for the line
+
+    def left() -> float:
+        return max(0.0, end - asyncio.get_running_loop().time())
+
     try:
-        async with asyncio.timeout(REBIND_PROMPT_SEC if at_prompt else None):
+        async with asyncio.timeout_at(end):
             client = await _bus_client()
+            if came == "clear":
+                await _context_cleared(client)  # also off the bus (RT-6.68): it is noted locally
             if client is None:
                 return {}
-            hello, rows = await _rebind_state(client)
-            ids = None if rows is None else [str(r.get("task")) for r in rows]
-            await lease.hello_line(client, rebind.line(came, ids))
+            hello = await _rebind_hello(client)
+            crown = await _rebind_crown(client)
+            if came == "clear":
+                asked = await _rebind_asks(client, listed=bool(crown))
+            own = await _rebind_posts(client, min(REBIND_POSTS_SEC, (limit - reserve) / 2))
+            rows = await _rebind_tasks(client, min(REBIND_TASKS_SEC, left() - reserve))
     except TimeoutError:
-        log.info("rebind: the hand-over took longer than %s s", REBIND_PROMPT_SEC)
+        log.info("rebind: the hand-over took longer than %s s", limit)
+    if client is not None:
+        ids = None if rows is None else [str(r.get("task")) for r in rows]
+        # waited for, never cancelled: the line goes out although the answer can wait no longer
+        await asyncio.wait({_in_background(lease.hello_line(client, rebind.line(came, ids)))}, timeout=left())
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit" if at_prompt else "SessionStart",
-                                   "additionalContext": rebind.context(came, hello, rows)}}
+                                   "additionalContext": rebind.context(came, hello, rows, asked + own + crown)}}
+
+
+async def _rebind_hello(client: ChatPort) -> str:
+    """The HELLO thread's root, "" where none is kept or it cannot be read (local data)."""
+    try:
+        return str(ownpost.read((await identity.self_me(client)).id).get("HELLO") or "")
+    except Exception as exc:  # noqa: BLE001 — the context goes without it
+        log.info("rebind: HELLO thread not read: %s", type(exc).__name__)
+        return ""
+
+
+async def _rebind_crown(client: ChatPort) -> str:
+    """The crown's note for the new conversation, "" without the crown or where it cannot be read."""
+    try:
+        return hookapi.crown_note(await identity.self_key(client), "claude-code")
+    except Exception as exc:  # noqa: BLE001 — the context goes without it
+        log.info("rebind: crown not read: %s", type(exc).__name__)
+        return ""
+
+
+async def _rebind_asks(client: ChatPort, *, listed: bool) -> str:
+    """RT-6.68: the open and queued asks for the context after `/clear` (local data)."""
+    try:
+        return hookapi.asks_back(await identity.self_key(client), listed=listed)
+    except Exception as exc:  # noqa: BLE001 — the context goes without them
+        log.info("rebind: asks not read: %s", type(exc).__name__)
+        return ""
+
+
+async def _rebind_posts(client: ChatPort, sec: float) -> str:
+    """The own latest posts, read within `sec`, and the last IDLE where they do not hold it (kept
+    locally, so also without the posts)."""
+    own = ""
+    try:
+        async with asyncio.timeout(sec):
+            own = await hookapi.own_latest(client)
+    except Exception as exc:  # noqa: BLE001 — the context goes without them
+        log.info("rebind: own posts not read: %s", type(exc).__name__)
+    try:
+        return own + await hookapi.kept_handoff(client, own)
+    except Exception as exc:  # noqa: BLE001 — the context goes without it
+        log.info("rebind: last handoff not read: %s", type(exc).__name__)
+        return own
 
 
 def _key16(sid: str) -> str:
     return hashlib.sha1(sid.encode()).hexdigest()[:16] if sid else "-"
 
 
-async def _rebind_state(client: ChatPort) -> tuple[str, list[dict[str, Any]] | None]:
-    """The HELLO thread's root and the open TASKs this agent took (tasks.build's `agent`); None
-    where they could not be read."""
+async def _rebind_tasks(client: ChatPort, sec: float) -> list[dict[str, Any]] | None:
+    """The open TASKs this agent took (tasks.build's `agent`), read within `sec`; None where they
+    could not be read."""
     try:
-        me = await identity.self_me(client)
-        posts, names = await _work_posts(client)
-        mine = {me.id, me.username}
-        rows = [r for r in await _tasks(client, posts, names)
-                if r.get("agent") in mine and r.get("state") != "completed"]
-        return str(ownpost.read(me.id).get("HELLO") or ""), rows
+        async with asyncio.timeout(sec):
+            me = await identity.self_me(client)
+            posts, names = await _work_posts(client)
+            mine = {me.id, me.username}
+            return [r for r in await _tasks(client, posts, names)
+                    if r.get("agent") in mine and r.get("state") != "completed"]
     except Exception as exc:  # noqa: BLE001 — the line and the context go without the tasks
-        log.info("rebind: open tasks not read: %s", exc)
-        return "", None
+        log.info("rebind: open tasks not read: %s", type(exc).__name__)
+        return None
 
 
 @tool()
@@ -4998,8 +5121,8 @@ def _note_counted(uid: str, event: Any, item: Mapping[str, Any], cls: str) -> No
 def _may_approve(uid: str, root: str, cls: str, item: Mapping[str, Any]) -> bool:
     """A trusted human's answer to an ask that is not already one that approves nothing (RT-6.42 step 9), nor
     the notice of a signed approval that ran out before it was read (RT-6.56 step 5a, `expired_hint`)."""
-    if item.get(persondm.TASK_ONLY):
-        return False  # RT-6.67 step 10: a person's direct message approves nothing, whoever wrote it
+    if item.get(persondm.TASK_ONLY) or asks.is_reset(uid, root):
+        return False  # RT-6.68: nor any answer to the server's ask for /clear; RT-6.67 step 10: a person's direct message approves nothing, whoever wrote it
     return bool(uid and root) and cls == gate.TRUSTED and not item.get("not_approver") and not item.get("expired_hint")
 
 
@@ -5362,6 +5485,14 @@ async def _roots_from_trusted(client: ChatPort, roots: set[str],
     return out
 
 
+async def _reset_answer(client: ChatPort, uid: str, root: str, cls: str, item: dict[str, Any]) -> None:
+    """RT-6.68: a reply in the thread of the server's ask for `/clear` approves nothing. Where this session no
+    longer holds that ask's card, the mark on the thread's root says it, read for an answer that would count."""
+    if uid and root and (asks.is_reset(uid, root)
+                         or _may_approve(uid, root, cls, item) and await slim.reset_thread(client, root)):
+        item["not_approver"] = True
+
+
 def _note_answer(uid: str, root: str, create_at_ms: int, *, thread: bool, questions: Mapping[str, str],
                  chosen: str = "") -> None:
     """RT-6.9: a trusted human's first answer to an ask, with its wait and its
@@ -5652,6 +5783,7 @@ async def _event_items(events: list[Any], raw: bool = False) -> list[dict[str, A
         if uid and root and cls in gate.AGENTS and root in questions:
             item["advice"] = root
             stats.record("advice", id=root)  # RT-6.9: the 👑 settled it (first one counts)
+        await _reset_answer(client, uid, root, cls, item)
         if uid and root and cls == gate.TRUSTED:
             _mark_late(uid, root, e, item)
         await _judge_unsigned(uid, root, cls, e, item)
