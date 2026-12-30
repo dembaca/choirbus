@@ -40,7 +40,8 @@ PROVEN = {
     # the mark also carries the held post's text (#1495), which no older host's card has, and such an ask always counts as cut: the tags pass again
     # #1692: clean_ask collapses with card_flat, card_block's former body, and marks an ask with spacing in a
     # code block `cut`; decode_ask_record joined the readers: the tags pass
-    "natsbus.py clean_ask+ask_card_sha256+decode_ask_record": "c3cea39be1228c27a16e60bda688db26046016208a11aee5362b5f3b27fbdc20",
+    # RT-6.11: OpenAsk gained `lapsed`, which no record carries: the tags pass again
+    "natsbus.py clean_ask+ask_card_sha256+decode_ask_record": "77aae2b684f67bd252a46805b6cc33a4f008d4441c1d71e7469b2bdcd87450b6",
 }
 
 
@@ -94,7 +95,7 @@ def test_every_host_reads_the_record_of_an_ask_with_a_code_block(host: str, monk
 # the readers of an ask's `Answer` field (#1493), apart: a2a needs its own tag's `symbols`
 # #1548 PR 4 (0.133.0): a2a.py lost card()'s `attestation=` (no session has one of its own), which
 # the walk from ask_card reaches; no reader of an ask's answers changed: the tags pass again.
-ANSWER_PROVEN = {"a2a.py ask_card+ask_answers": "4a77c8f465ff9d0a99fa11551014870c62e03042461f217b9328e4bb0fb08fc3"}
+ANSWER_PROVEN = {"a2a.py ask_card+ask_answers": "6654b78cb90433bb7920ab72e3b3a5a0fdf91ff8728c2b68d0aa34106ada91e5"}
 
 
 def _answer_digests() -> dict[str, str]:

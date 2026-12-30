@@ -17,6 +17,8 @@ never gated. What the gate did lives next to asks-<uid>.env, in gate-<uid>.env:
     GATED=<post_id> <epoch>     a gated post: the listener does not wake for it
     GATED=<ask>:<user>:<emoji> <epoch>   a gated reaction to an open ask, likewise
     DEPARTED=<root_id>:<name> <epoch>  a thread told that agent is gone (RT-6.21)
+    OPENCALL=<root_id> <epoch>  an open call the watch answered "no agent took it" (RT-6.62 step 7)
+    NOCOORD=<root_id> <epoch>   a question for a coordinator answered "no coordinator" in `ad-hoc` (RT-6.62)
 
 Entries older than MAX_AGE_SEC are dropped.
 """
@@ -129,8 +131,9 @@ class _Root:
 
     def add(self, post: Post) -> None:
         """A post in the thread, the root aside: its author has posted, at its time; one that
-        names agents is a forward to them."""
-        if not post.user_id or post.from_webhook:
+        names agents is a forward to them. A post of the watch (a2a.of_watch, RT-6.62 step 9) is none: it makes
+        no thread its author's, also after a switch back to `coordinator`."""
+        if not post.user_id or post.from_webhook or a2a.of_watch(post):
             return
         self.posters.add(post.user_id)
         self.last[post.user_id] = max(self.last.get(post.user_id, 0), post.create_at)
@@ -384,6 +387,16 @@ async def left_to_named(client: ChatPort, post: Post, uid: str, named: bool | No
     return got is not None and not got[1]
 
 
+async def left_to_crown(client: ChatPort, post: Post, uid: str) -> bool:
+    """RT-6.14 step 8 (#1787): an agent's post (the caller knows the author) is an `ANSWER` that wakes the
+    coordinator and its thread's starter, and `uid` did not start the thread. An unreadable thread: not
+    left, it wakes as before."""
+    if not (post.root_id and channel.answers_person(post)):
+        return False
+    got = await in_thread(client, post.root_id, uid)
+    return got is not None and not got[1]
+
+
 def wake_reason(kind: str, post: Post, in_my_thread: bool) -> str:
     """Why the post would wake a worker (RT-6.2 step 4): mention, dm, thread or
     broadcast (@channel in the text, or props to="all"); '' for a post that
@@ -403,7 +416,7 @@ def digest_only(uid: str, event: Any) -> bool:
         return False
     if event.guest or event.lobby:
         return True
-    return not lease.plain_wake(uid, event.post.user_id)
+    return not lease.plain_wake(uid, event.post.user_id, event.post)
 
 
 async def author_name(client: ChatPort, post: Post) -> str:
@@ -479,6 +492,16 @@ async def reply_text(client: ChatPort, author: str, *, dm: bool, guest: str = ""
     if coord:
         return f"{head}. {coord} ({a2a.symbol(Mark.CROWN)}) will look at it."
     where = f"~{(await client.get_channel(guest)).name}" if guest else "right now"
+    return await _ask_trusted(client, head, where)
+
+
+async def no_crown_text(client: ChatPort, author: str) -> str:
+    """RT-6.16 step 4's line for no crown holder, which the watch posts in an `ad-hoc` home (RT-6.62 step 7): an
+    older host's crown there is none (ADR-026 point 5)."""
+    return await _ask_trusted(client, f"Not woken: {author} is not on my trusted list", "right now")
+
+
+async def _ask_trusted(client: ChatPort, head: str, where: str) -> str:
     trusted = await client.trusted_humans()
     names = list(dict.fromkeys(n for n in trusted.values() if n)) or sorted(
         (await client.usernames(set(trusted))).values())
@@ -493,7 +516,10 @@ def _read(uid: str) -> dict[str, dict[str, float]]:
     # REPLIED: a thread the gate answered; GATED: a post held back; DEPARTED:
     # `<root>:<agent>`, a thread told about it (RT-6.21 step 4); ABSENT: a post
     # naming an absent agent that this server answers, so it wakes (step 5).
-    state: dict[str, dict[str, float]] = {"REPLIED": {}, "GATED": {}, "DEPARTED": {}, "ABSENT": {}}
+    # OPENCALL, NOCOORD: a thread the open call answered "no agent took it", "no coordinator" (RT-6.62 step 7).
+    # PENDING: `<key>:<root>`, an answer claimed and not posted yet (`claim_reply`).
+    state: dict[str, dict[str, float]] = {"REPLIED": {}, "GATED": {}, "DEPARTED": {}, "ABSENT": {}, "OPENCALL": {},
+                                          "NOCOORD": {}, "PENDING": {}}
     try:
         lines = _path(uid).read_text().splitlines()
     except OSError:
@@ -577,8 +603,32 @@ def first_reply(uid: str, root_id: str, key: str = "REPLIED", *, every: float = 
     return True
 
 
+CLAIM_SEC = 120.0  # an answer claimed but never posted (its host gone on the way) frees the thread after this long
+
+
+def claim_reply(uid: str, root_id: str, key: str) -> bool:
+    """Claim the thread for the one answer before it is posted: False when it had it, or another look's claim
+    is younger than CLAIM_SEC (it may be posting now). The claim holds for good only once posted (`confirm_reply`);
+    one not posted goes (`forget_reply`), and one whose host ended before its post lapses: a later look posts it."""
+    state = _read(uid)
+    if root_id in state[key] or _claimed(state["PENDING"].get(f"{key}:{root_id}"), CLAIM_SEC):
+        return False
+    state["PENDING"][f"{key}:{root_id}"] = time.time()
+    _write(uid, state)
+    return True
+
+
+def confirm_reply(uid: str, root_id: str, key: str) -> None:
+    """The claimed answer is posted: the thread had its one answer."""
+    state = _read(uid)
+    state["PENDING"].pop(f"{key}:{root_id}", None)
+    state[key][root_id] = time.time()
+    _write(uid, state)
+
+
 def forget_reply(uid: str, root_id: str, key: str = "REPLIED") -> None:
     """The answer was not posted: the next gated post there may try again."""
     state = _read(uid)
-    if state[key].pop(root_id, None) is not None:
+    done, pending = state[key].pop(root_id, None), state["PENDING"].pop(f"{key}:{root_id}", None)
+    if done is not None or pending is not None:
         _write(uid, state)

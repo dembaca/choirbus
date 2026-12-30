@@ -987,6 +987,49 @@
    }
   },
   {
+   "why": "a home's pattern, no setting of these (ADR-026 point 3), beside approvals that count",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EQXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EQXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVNHeGZhV1JxZEVsa01rdDVOM1V3VXpOWWIxcHhTME5VUlc5ME55MXJOSEZNWDJVMk1UQmFZekpOTkNKOSIsInNpZ25hdHVyZSI6Ik1FVUNJRDBZYXV1UEt2aVRQRjZsUlBaMkZqR0NySFhWNWJsamtEcWllSjIzN0lOVEFpRUF3Umc1SVpmbHJxT2xqUThRVGxUUEFSMjU0U3h2YXNFc3JZWnJpWEtiSm5jIn19LCJ2IjoxfQ"
+    },
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUprWldaaGRXeDBJam9pWVd4c0lpd2laWGh3SWpveE9EQXdNREF6TlRBd0xDSm9iMjFsY3lJNlczc2lhRzl0WlNJNkluQnliMnBsYTNRdGVDSXNJbXhsZG1Wc0lqb2lhRzl6ZENKOVhTd2lhV0YwSWpveE56azVPVGs1T1RBd0xDSnJhVzVrSWpvaVkyaGhkQzFoY0hCeWIzWmhiSE1pTENKdWIyNWpaU0k2SWtGQlFVRkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRWlMQ0p6YVdkdVpYSWlPaUpoYm00dWF5SXNJbk5wWjI1bGNsOXJaWGtpT2lKWk0wcHNXa014ZG1ReU5IUmpNbFl3WkVkc2RWb3pUWFJpUjBaM1pFYzVkeUlzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaWNHcEpSR2xYY0hGdll6azRiRmRXTlVoWmRsWXRYMlZNVTBvNVdtMUlibmxPWlRBeWQxWnBVVE51WXlKOSIsInNpZ25hdHVyZSI6Ik1FUUNJRmNLTkhsYlVsQl9Qc1RBaXdaOFZxbUVJQkw5bVp0X2FWS1hSRWpnTG5pMEFpQXNSbHpORzh0TUVoUWN2aHpWM3kzd0pXaEpJUTFFcl9oazJZVVlzdDRha2cifX0sInYiOjF9"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "in-force",
+     "at": 1
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "refused": [
+     {
+      "at": 0,
+      "reason": "kind"
+     }
+    ],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "host",
+      "as-today",
+      []
+     ]
+    }
+   }
+  },
+  {
    "why": "approvals refused, the older one stays: signed for another person",
    "now": 1800001000,
    "records": [

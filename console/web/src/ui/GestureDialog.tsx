@@ -90,7 +90,7 @@ export function GestureDialog({ a, f, s, data }: { a: Approvals; f: Foreign; s: 
     <div className="approvals-scrim" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); s.cancel() } }}>
       <section className="approvals-ask sign" role="alertdialog" aria-modal="true" aria-label={title}>
         <h3>{title}</h3>
-        <ul className="sign__list">
+        <ul className="sign__list sign__list--cols">
           <GestureRow gesture={{ a, f, wanted: flow.wanted, data }} foreign={foreign} busy={s.busy} />
         </ul>
         <Foot flow={flow} s={s} go={go} />

@@ -12,6 +12,7 @@ import os
 import re
 from collections.abc import Mapping
 
+SHOWN_MAX = 260
 _BLANKS = " \t\n\r\f\v"  # [[:space:]] of the shell in the C locale
 _URL = re.compile(r"([Hh][Tt][Tt][Pp][Ss]?)://([^/?#]*@)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)"
                   r"(:[0-9]{0,5})?([/?#].*)?", re.DOTALL)
@@ -26,6 +27,13 @@ def console_id(url: str) -> str:
     scheme = found[1].lower()
     port = int((found[4] or "")[1:] or (443 if scheme == "https" else 80))
     return f"{scheme}://{found[3].lower()}:{port}"
+
+
+def shown(value: str) -> str:
+    """A console as a note shows it: only a normalised URL of at most SHOWN_MAX characters."""
+    if not value:
+        return "set by hand"
+    return value if len(value) <= SHOWN_MAX and console_id(value) == value else "unreadable"
 
 
 def _stated(value: str) -> str:

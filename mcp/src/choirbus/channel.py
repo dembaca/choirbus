@@ -37,6 +37,7 @@ import re
 import secrets
 import signal
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable, Collection, Coroutine, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -278,6 +279,34 @@ def wakes_starter(post: Post) -> bool:
     return (post.kind or a2a.word(post.message) or "").upper() in ("BLOCKED", "NO", "CANCEL")
 
 
+# An item's or a listed post's mark: an agent's `ANSWER` that also wakes the coordinator (answers_person).
+ANSWERS_PERSON = "answers_person"
+
+
+def answers_person(post: Post) -> bool:
+    """RT-6.14 step 8 (#1787): an `ANSWER` without the fyi intent: it wakes the coordinator, which checks that
+    the person's question is settled, and its thread's starter, not the others in the thread. The caller
+    knows whether the author is an agent."""
+    return (post.kind or "").upper() == a2a.ANSWER and post.intent != a2a.FYI
+
+
+# An item's mark: the agents such an `ANSWER` @-mentions are its author alone (names_agent).
+NAMES_ITSELF = "names_itself"
+
+
+def names_agent(post: Post) -> bool:
+    """RT-6.6 step 5: the text @-mentions an agent, so it is not the coordinator's to route. An `ANSWER` for
+    the coordinator (answers_person) that names its own author alone does not (RT-6.14 step 8)."""
+    if answers_person(post):
+        return tasks.names_beside(post.message, post.user_id)
+    return bool(tasks.mentions(post.message))
+
+
+def item_names_agent(item: Mapping[str, Any]) -> bool:
+    """names_agent for a delivered item, by its mark."""
+    return not item.get(NAMES_ITSELF) and bool(tasks.mentions(str((item.get("post") or {}).get("message", ""))))
+
+
 def for_the_named(item: Mapping[str, Any], my_root: bool) -> bool:
     """RT-6.14 step 8: the item is an agent's post for the agents it names (names_others), which
     leaves this thread asleep; a BLOCKED, NO or CANCEL one not where this agent started it
@@ -293,7 +322,7 @@ _OWN_KINDS = ("mention", "dm", "reaction", "stall")
 
 def _addressed(item: Mapping[str, Any]) -> bool:
     """RT-6.2 step 4: for this agent or for all, outside a guest channel."""
-    return any((item.get("kind") in (*_OWN_KINDS, a2a.HOME_ACCESS, a2a.SESSION_BACK), item.get("to") == a2a.ALL,
+    return any((item.get("kind") in (*_OWN_KINDS, a2a.HOME_ACCESS, a2a.ASK_LAPSED, a2a.SESSION_BACK), item.get("to") == a2a.ALL,
                 item.get("departed"), item.get("not_here"),
                 broadcast(str((item.get("post") or {}).get("message", "")))))
 
@@ -304,7 +333,20 @@ def _guest_reason(item: Mapping[str, Any], in_my_thread: bool, my_root: bool) ->
         return ADDRESSED
     if not in_my_thread:
         return ""
-    return ADDRESSED if my_root or item.get("intent") != a2a.FYI else ""
+    fyi = item.get("intent") == a2a.FYI or item.get(ANSWERS_PERSON)
+    return "" if fyi and not my_root else ADDRESSED
+
+
+def _in_thread_or_plain(item: Mapping[str, Any], coordinator: bool, in_my_thread: bool, my_root: bool) -> str:
+    """wake_reason for a post that wakes by its thread or as a plain one: an fyi post only the thread's
+    starter, an ANSWER without that intent the starter and the coordinator (RT-6.14 step 8)."""
+    if my_root:
+        return ADDRESSED if in_my_thread else CROWN if coordinator else ""
+    if item.get("intent") == a2a.FYI:
+        return ""
+    if in_my_thread and not item.get(ANSWERS_PERSON):
+        return ADDRESSED
+    return CROWN if coordinator else ""
 
 
 def _held(item: Mapping[str, Any]) -> bool:
@@ -312,6 +354,38 @@ def _held(item: Mapping[str, Any]) -> bool:
     a human or its link post that does not name this agent (RT-6.6 step 5, #666): the
     asking agent owns it."""
     return bool(item.get("gated")) or (bool(item.get("human_ask")) and item.get("kind") not in ("mention", "dm"))
+
+
+# How often one person's remarks wake a session per home (ADR-031 point 7); further ones are data.
+REMARK_WAKES, REMARK_WINDOW_SEC = 20, 3600.0
+
+
+class RemarkWakes:
+    """The hourly bound of a session's wakes by console remarks (RT-6.11 step 14)."""
+
+    def __init__(self) -> None:
+        self._woke: dict[tuple[str, str], deque[float]] = {}
+
+    def take(self, key: tuple[str, str]) -> bool:
+        """Whether a remark of this (person, home) may wake: at most REMARK_WAKES within REMARK_WINDOW_SEC."""
+        now = time.monotonic()
+        woke = self._woke.setdefault(key, deque())
+        while woke and now - woke[0] >= REMARK_WINDOW_SEC:
+            woke.popleft()
+        if len(woke) >= REMARK_WAKES:
+            return False
+        woke.append(now)
+        return True
+
+
+def _own_rules(item: Mapping[str, Any], in_my_thread: bool, my_root: bool) -> str | None:
+    """wake_reason's verdict for an item with rules of its own, None for every other: one held
+    back, a console remark, a post in a guest channel."""
+    if _held(item):
+        return ""
+    if item.get("kind") == "remark":  # RT-6.11 step 14: a trusted person's, within the hourly bound
+        return ADDRESSED if item.get("remark_by_trusted") and not item.get("remark_held") else ""
+    return _guest_reason(item, in_my_thread, my_root) if item.get("guest") else None
 
 
 def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: bool,
@@ -339,6 +413,9 @@ def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: boo
     digest. An agent's post that names agents (item names_others,
     RT-6.14 step 8) wakes only those: the rest of its thread, its starter
     included, gets it in the digest; a BLOCKED or NO one still wakes the starter.
+    An agent's ANSWER without the fyi intent (item answers_person, #1787) wakes the
+    thread's starter and the coordinator, not the others in the thread; its author's own
+    name in it names no agent (item names_itself).
     In a guest channel (item guest, RT-6.22) only a mention, a DM, a
     reaction or a reply in its own thread wakes it: no broadcast, no
     coordinator, and what does not wake goes into no digest either. In the
@@ -351,10 +428,8 @@ def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: boo
     human and its link post (item human_ask, #666) wake nobody, the coordinator and
     the task thread's starter included, unless they name this agent: the
     asking agent owns them, and they reach the others in the digest."""
-    if _held(item):
-        return ""
-    if item.get("guest"):
-        return _guest_reason(item, in_my_thread, my_root)
+    if (own := _own_rules(item, in_my_thread, my_root)) is not None:
+        return own
     if _addressed(item):
         return ADDRESSED
     if for_the_named(item, my_root):
@@ -364,13 +439,11 @@ def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: boo
         coordinator = False  # RT-6.22 step 3: not the home, no routing here
     if coordinator and routes is not None and where and where not in routes:
         coordinator = False  # a guest here: this channel has its own crown
-    if coordinator and tasks.mentions(str((item.get("post") or {}).get("message", ""))):
+    if coordinator and item_names_agent(item):
         coordinator = False  # RT-6.6 step 5: for the agent it names, not to route
     if coordinator and agent_thread and not my_root:
         return ""  # RT-6.6 step 5: a human's reply in another agent's thread is that agent's
-    if not (coordinator or in_my_thread) or (not my_root and item.get("intent") == a2a.FYI):
-        return ""
-    return ADDRESSED if in_my_thread else CROWN
+    return _in_thread_or_plain(item, coordinator, in_my_thread, my_root)
 
 
 # A digest lists at most this many posts, the rest as one line (RT-6.12 step 3).
@@ -404,6 +477,7 @@ def digest(items: Sequence[Mapping[str, Any]], since: float) -> dict[str, Any]:
         text = inert(" ".join(tasks.compact(str(post.get("message", ""))).split()))
         where = f"post {post.get('id', '')}" + (f", thread {post['root_id']}" if post.get("root_id") else "")
         mark = "(not trusted) " if item.get("gated") else ""
+        mark = "(remark) " if item.get("kind") == "remark" else mark  # RT-6.11 step 14
         line = (f"- {item.get('kind')}: {text[:300]}" if not post.get("id") else  # the server's own (RT-6.25)
                 f"- {mark}[{post.get('at', '')}] {post.get('author', '')} ({where}): {text[:300]}")
         if attached := files.attribute(post.get("files")):
@@ -442,8 +516,10 @@ _FLAGS = (
     "stale",  # RT-6.65 step 8: written while the session was off, not trusted; stale_hint says to ask again
     "for_crown",  # RT-6.6 step 5: the crown holder's to answer or route
     "for_circle",  # RT-6.53 step 6: the first agent of the author's circle answers
+    "open_call",  # RT-6.62 step 7: an `ad-hoc` home's open call woke this agent: take it with ACK, or leave it
     "task_only",  # RT-6.67 step 10: a person's direct message: a task at most, never an approval
     "cut",  # RT-6.67 step 10: the bridge shortened that direct message's body at its bound
+    "remark_by_trusted",  # RT-6.11 step 14: a console remark's writer is trusted; it approves nothing
 )
 
 
@@ -466,8 +542,12 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
                 "home", "channels", "granted",  # home_access (RT-6.10 step 8)
                 "unsigned_hint",  # RT-6.52 (#1153): where a signed answer comes from
                 "withdrawn_hint",  # RT-6.11 step 3: the ask waits again, nothing done on it is undone
+                "lapsed_hint",  # RT-6.11: ask_lapsed: no answer to the ask holds, ask again
                 "stale_hint",  # RT-6.65 step 8: why a post read back is not trusted, and to ask again
+                "asks_unread_hint",  # RT-6.11: the asks file could not judge the answer: it approves nothing
                 "expired_hint",  # RT-6.56 step 5a (#1656): a signed approval that ran out before it was read
+                "edited_hint",  # RT-6.42 step 1: an edited post's yes approves nothing: close the ask, ask anew
+                "answers_ask_of",  # RT-6.62 step 7: an open call answering a gone agent's ask: approves nothing
                 "signature_waived",  # RT-6.11 step 12: the answer needs no signature, by which level and setting; its words may say no
                 *joined.FIELDS):  # RT-6.6 step 15: a new agent's card (agent_joined)
         if item.get(key):

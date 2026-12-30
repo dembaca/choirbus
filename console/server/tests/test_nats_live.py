@@ -146,17 +146,10 @@ async def rig(tmp_path):
         + "] } }\n")
     proc = natsproc.popen([binary, "-c", str(conf)],
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    natsproc.await_up(proc, port, tmp_path / "nats.log")
     admin = NatsClient()
     try:
-        for _ in range(100):
-            try:
-                await admin.connect(url, user="admin", password=admin_pw,
-                                    allow_reconnect=False)
-                break
-            except Exception:  # noqa: BLE001
-                await asyncio.sleep(0.1)
-        else:
-            pytest.fail("nats-server did not start")
+        await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False)
         for name, spec in (("PRESENCE", PRESENCE_STREAM), ("STATS", STATS_STREAM),
                            ("KV_BUS_NOTICES", NOTICES_STREAM)):
             reply = await admin.request(f"$JS.API.STREAM.CREATE.{name}",

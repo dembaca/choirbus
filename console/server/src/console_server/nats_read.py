@@ -33,8 +33,9 @@ token without the operators' group or of another ``sub``, ends the
 session. A connect the login service refuses (not an operator, unknown to
 the directory, too many logins; NATS says the same when the service is
 down) is retried with fresh tokens and backoff until the current
-credential's ``exp``; then the reading ends, its key and tokens wiped,
-its reason shown to the browser.
+credential's ``exp``, at the first login for 15 minutes, an operator's and a
+member's alike, and there only while a page of the session is open; then the
+reading ends, its key and tokens wiped, its reason shown to the browser.
 
 Connection rules as the mcp package's transport (``natsbus``): ``tls://``
 anywhere, ``nats://`` only to a loopback host, TLS first on the connection.
@@ -46,6 +47,7 @@ import base64
 import contextlib
 import json
 import logging
+import math
 import os
 import re
 import ssl
@@ -61,14 +63,14 @@ from nats.errors import Error as NatsError
 
 import hmac
 
-from choirbus import natsbus
+from choirbus import natsbus, signedobj
 from choirbus.natsbus import NO_OWNER
 from choirbus.natsbus import connect_reason as _connect_reason
 
 from . import answers, askcards, config, early, goals, groups, notices, owntrust, prompt_answer, prompts, reading, service_health, trustsend, verdicts
 from .auth import Refused, Tokens
 from .dedupe import Dedupe
-from .fleet import ASK_EXPIRED_SEC, Fleet
+from .fleet import ASK_EXPIRED_SEC, Fleet, Sent
 from .stats_view import StatsBook
 
 T = TypeVar("T")
@@ -117,7 +119,6 @@ MEMBER_READ_KIND = "person-read"
 RECORD_MAX = 4096
 RECORD_WAIT_SEC = 30.0     # no own record this long after a connect: say so
 CREDENTIAL_SEC = 900.0     # a person's credential, when no record told its exp
-MEMBER_FIRST_SEC = 120.0   # a member's reader refused before its first record: retried this long
 RECORD_LEEWAY_SEC = 60.0   # an own record's iat may lie this far ahead
 RECORD_SPAN_MAX_SEC = 1200.0   # exp at most 20 minutes after iat
 SEEN_ALL_BURST = 10        # "Seen all": the login service takes 10 of an owner's confirmations at once,
@@ -125,6 +126,9 @@ SEEN_ALL_GAP_SEC = 1.1     # then 1 a second (RT-6.34); the rest of the list goe
 REPLACE_WAIT_SEC = 20.0    # a reader that replaces another has its own record by then, or the old one stays
 CONFIRM_WAIT_SEC = 5.0     # "Seen": how long the route waits for the confirmed record
 
+# the state of a reading whose connect NATS refused until the end (``PersonReader._retry_until``)
+REFUSED = ("refused: the bus refused this login (not an operator or member, unknown to the directory,"
+           " too many logins, or the login service is down); log out and in again")
 
 # nats-py's text of the server's -ERR, lower-cased (#628)
 _PUB_DENIED = re.compile(r'permissions violation for publish to "([^"]*)"')
@@ -206,6 +210,7 @@ class OwnRecord(NamedTuple):
     exp: int               # the credential's end (Unix seconds)
     answer_until: int | None   # the answer right's end; 0 none; None: the record names none
     iat: int               # the credential's issue (Unix seconds)
+    answer_grace: int = 0  # #1547: seconds past an agent's credential its person may answer; 0 none
 
 
 _RECORD_KEYS = frozenset({"v", "name", "anchor", "iat", "exp"})
@@ -252,7 +257,7 @@ def decode_record(data: bytes, now: float | None = None) -> OwnRecord | None:
     fields, or those and ``answer_until`` or ``answer_grace``, ``v`` the integer 1,
     ``iat`` not ahead (a minute's leeway), ``exp`` still ahead and at most 20 minutes
     after ``iat``, ``answer_until`` 0 or within ``iat`` and ``exp``, ``answer_grace``
-    an integer from 0 to 7 days (#1547, ignored); anything else is None and dropped."""
+    an integer from 0 to 7 days (#1547), 0 when absent; anything else is None and dropped."""
     if len(data) > RECORD_MAX:
         return None
     try:
@@ -267,7 +272,23 @@ def decode_record(data: bytes, now: float | None = None) -> OwnRecord | None:
     if not (_int(v) and v == 1 and _names_ok(name, anchor) and _times_ok(iat, exp, at)
             and _until_ok(doc, iat, exp) and _grace_ok(doc)):
         return None
-    return OwnRecord(name, anchor, exp, until, iat)
+    return OwnRecord(name, anchor, exp, until, iat, doc.get("answer_grace", 0))
+
+
+def _signed_until(proof: str, now: float) -> float:
+    """When "sent" ends for an answer (#1547): without a proof never; with a signed approval at its `exp`,
+    past which the host takes it for no approval (RT-6.56 step 5a), and at the latest the longest life an
+    approval has from `now` (the server's time), which also stands for an `exp` that does not read. Never
+    raises: the proof is the page's own bytes."""
+    if not proof:
+        return float("inf")
+    latest = now + signedobj.APPROVAL_LIFE + signedobj.SKEW_SEC
+    try:
+        env = json.loads(signedobj.unb64u(proof))
+        exp = float(json.loads(signedobj.unb64u(env["object"]))["exp"])
+    except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
+        return latest
+    return latest if math.isnan(exp) else min(exp, latest)
 
 
 class View:
@@ -298,6 +319,7 @@ class View:
         self.services = service_health.ServiceBook(presence_subject)
         self.fleet.card_lookup = self.card_book.card
         self.wakes: set[asyncio.Event] = set()
+        self._pages = 0               # the session's open pages, by their fleet streams
         self.reader: PersonReader | None = None
         # a person outside the operators group sends over no reader (the login service's send-only
         # credential subscribes to nothing, RT-6.52 step 10a; a member's reader reads, ADR-035): one key
@@ -323,6 +345,17 @@ class View:
     def fire(self) -> None:
         for wake in list(self.wakes):
             wake.set()
+
+    def page_opened(self) -> None:
+        self._page(1)
+
+    def page_closed(self) -> None:
+        self._page(-1)
+
+    def _page(self, more: int) -> None:
+        self._pages += more
+        if self.reader is not None:
+            self.reader.page_open(self._pages > 0)
 
     def close(self) -> None:
         """The session ended: the reader stops and drops key and tokens."""
@@ -354,7 +387,16 @@ class View:
         """The open asks this session's consumers delivered (RT-6.43 step 6): "for me" and
         "may answer" compare the operator's anchor from the login's own record, never the
         login name; n/a until that record came."""
-        return self.fleet.asks(self.anchor())
+        rows = self.fleet.asks(self.anchor())
+        if self.fleet.synced:
+            shown = {row["id"] for row in rows}
+            self.fleet.sent_answers = {k: v for k, v in self.fleet.sent_answers.items() if k in shown}
+        return rows
+
+    @property
+    def sent_answers(self) -> dict[str, Sent]:
+        """The answers this login sent to ended agents' asks (#1547), in this server's memory alone."""
+        return self.fleet.sent_answers
 
     def notices(self) -> list[dict[str, Any]]:
         """`/v1/notices`: the login service's theft notices about the operator's own anchor
@@ -517,7 +559,7 @@ class View:
         whole = self.fleet.full_card(agent, ask)
         if ask.cut and whole is None:
             return "cut", None
-        if self.fleet.state_of(agent) == "offline":
+        if not self.fleet.reachable(agent, ask):
             return "agent_gone", None
         if not answers.release_answers(self.fleet.release_of(agent)):
             return "agent_release", None
@@ -586,9 +628,17 @@ class View:
             return now is not None and now.answered and now.chosen == want
 
         before = shown()
+        mark = self.fleet.record_mark(agent)   # the record the person answered, not one that lands meanwhile
+        until = _signed_until(req.proof, self.fleet.server_now)   # read before the answer is out
         if self.reader is None:
             return "unavailable"
         out = await self.reader.answer(req, name)
+        if self.fleet.state_of(agent) == "offline":
+            # an ended agent's record shows nothing before its host runs again (#1547): `sent` at
+            # once, kept for the page; a refusal shows on the button, which stays
+            if out == "sent":
+                self.fleet.sent_answers[req.ask] = Sent(req.choice, mark, until)
+            return out
         if out != "sent":
             return out   # refused (403 login_stale) or unavailable: nothing reached the agent
         if before or not want:
@@ -1119,6 +1169,8 @@ class PersonReader(_Publisher):
         self.connects = 0
         self._ended: asyncio.Future[None] | None = None   # the end of the connection in `_nc`
         self._pace = reading.Pace(BACKOFF_MAX_SEC)
+        self._page_open = asyncio.Event()       # cleared when the session's last page closed
+        self._page_open.set()                   # until the first one opens: a login is on its way to it
         self._task: asyncio.Task[None] | None = None
         self._stopped = False
         self._presence = Dedupe()
@@ -1194,6 +1246,13 @@ class PersonReader(_Publisher):
     def holds_secrets(self) -> bool:
         return self._key is not None or self._tokens is not None
 
+    def page_open(self, is_open: bool) -> None:
+        """Whether a page of this session is open: its fleet stream (``View.page_opened``)."""
+        if is_open:
+            self._page_open.set()
+        else:
+            self._page_open.clear()
+
     def _wipe(self) -> None:
         self._tokens = None
         if self._key is not None:
@@ -1229,7 +1288,10 @@ class PersonReader(_Publisher):
         assert self._tokens is not None
         access: str | None = self._tokens.access   # the login's own, fresh
         backoff = 1.0
+        refused = False                            # the last connect, by NATS
         while True:
+            if refused:
+                await self._for_a_page()
             if time.time() >= self.until:
                 raise Ended("ended: the console session ran out")
             if access is None:
@@ -1247,28 +1309,14 @@ class PersonReader(_Publisher):
             self._issued.clear()
             dial = self.early.dialing()
             dialed = time.time()
+            refused = False
             try:
                 nc = await self.dial(access, lost)
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001
                 access = None
-                self.failing.failed()
-                if self._trial:   # a refusal costs the console's address with the login service: never repeated
-                    raise Ended("refused: no second login beside the first") from None
-                if "authorization" in str(exc).lower():
-                    # NATS says the same for a refusal (no operator, no
-                    # anchor, too many logins) and for a login service that
-                    # is down or slow: retried until _retry_until, then the
-                    # reading ends and its secrets go
-                    if time.time() >= self._retry_until():
-                        raise Ended("refused: the bus refused this login (not an"
-                                    " operator or member, unknown to the directory,"
-                                    " too many logins, or the login service is"
-                                    " down); log out and in again") from None
-                    self.state = "waiting: the bus refused the connect; retrying"
-                else:
-                    self.state = "waiting: the bus is unreachable"
+                refused = self._connect_failed(exc)
                 log.warning("console: login %.10s… cannot connect (%s); retrying in %.0f s",
                             self.login, connect_reason(exc), backoff)
                 await asyncio.sleep(backoff)
@@ -1302,6 +1350,35 @@ class PersonReader(_Publisher):
             else:
                 self.state = "waiting: for the login's own record"
             await self._hold(closed, dialed, dial)
+
+    def _connect_failed(self, exc: Exception) -> bool:
+        """Note a failed connect in the state; whether NATS refused it."""
+        self.failing.failed()
+        if self._trial:   # a refusal costs the console's address with the login service: never repeated
+            raise Ended("refused: no second login beside the first") from None
+        if "authorization" not in str(exc).lower():
+            self.state = "waiting: the bus is unreachable"
+            return False
+        # NATS says the same for a refusal (no operator, no anchor, too many
+        # logins) and for a login service that is down or slow: retried until
+        # _retry_until, then the reading ends and its secrets go
+        if time.time() >= self._retry_until():
+            raise Ended(REFUSED) from None
+        self.state = "waiting: the bus refused the connect; retrying"
+        return True
+
+    async def _for_a_page(self) -> None:
+        """A first login the bus refused is tried again only while a page of the session is open: with the
+        last one closed no try leaves until one opens again, and at ``_retry_until`` the reading ends as after
+        a refusal, so key and tokens stay no longer. A login that has read before goes on without a page."""
+        if self.credential_exp is not None or self._page_open.is_set():
+            return
+        end = self._retry_until()
+        try:
+            await asyncio.wait_for(self._page_open.wait(), max(0.0, min(end, self.until) - time.time()))
+        except asyncio.TimeoutError:
+            if end < self.until:                   # else the session itself ran out, which _loop says
+                raise Ended(REFUSED) from None
 
     async def _hold(self, closed: "asyncio.Future[None]", dialed: float, dial: int) -> None:
         """Hold one connection until its renewal, early or in its time, or its end. When it renews comes from
@@ -1364,11 +1441,10 @@ class PersonReader(_Publisher):
         renews at its ``exp`` (#628), so it gets that margin after it, as a login service
         restarted at that moment, or a credential issued in the window's last second and
         expired on arrival, must not end the reading; with no record, CREDENTIAL_SEC after
-        the reader's start."""
+        the reader's start, a member's as an operator's (#1818)."""
         exp = self.credential_exp
         if exp is None:
-            # a member's first reader: a refusal (no member, the brake) is not retried for long
-            return self._started + (MEMBER_FIRST_SEC if self.member else CREDENTIAL_SEC)
+            return self._started + CREDENTIAL_SEC
         return exp + RENEW_BEFORE_SEC if self._capped() else float(exp)
 
     def _renew_after(self, dialed: float) -> float:
@@ -1430,7 +1506,8 @@ class PersonReader(_Publisher):
                 if record is None:
                     log.warning("console: login %.10s…: an unreadable own record", login)
                 else:
-                    self.name, self.anchor, self.credential_exp, self.answer_until, self.credential_iat = record
+                    self.name, self.anchor, self.credential_exp, self.answer_until, self.credential_iat, \
+                        view.fleet.answer_grace = record
                     self.early.issued(record.iat, record.exp)
                     self._record.set()
                     self._issued.set()

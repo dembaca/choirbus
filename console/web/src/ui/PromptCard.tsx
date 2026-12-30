@@ -47,18 +47,32 @@ function Age({ p, nowMs }: { p: PermissionPrompt; nowMs: number }) {
   return <span className="prompts__age num muted">{since(p.asked * 1000, nowMs)}</span>
 }
 
+export const DOUBT = "answered at the terminal?"
+
+/** The age; on a prompt that may already be answered, that question beside it. Both then stand in the line's
+ * flow, so that neither covers the other however narrow the card is. */
+function End({ p, nowMs }: { p: PermissionPrompt; nowMs: number }) {
+  if (!p.doubt) return <Age p={p} nowMs={nowMs} />
+  return (
+    <span className="prompts__end">
+      <span className="chip prompts__maybe">{DOUBT}</span>
+      <Age p={p} nowMs={nowMs} />
+    </span>
+  )
+}
+
 /** The kind, the tool, the agent by its readable name with its id beside it, the home and the age. */
 export function Head({ p, shown, nowMs }: { p: PermissionPrompt; shown: Shown | null; nowMs: number }) {
   const tool = toolOf(p, shown)
   return (
-    <div className="prompts__head">
+    <div className={p.doubt ? "prompts__head prompts__head--maybe" : "prompts__head"}>
       <Kind />
       {tool !== null && <Title tool={tool} />}
       <span className="prompts__who">
         <span className="prompts__name"><Drawn text={nameOf(p)} /></span>
         <Where p={p} id={nameOf(p) !== p.agent} />
       </span>
-      <Age p={p} nowMs={nowMs} />
+      <End p={p} nowMs={nowMs} />
     </div>
   )
 }

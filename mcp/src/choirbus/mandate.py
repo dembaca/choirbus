@@ -36,10 +36,15 @@ trusted humans are all this session's (owners.is_peer, the split active).
 Its TASK root in the home, or its reply in a TASK's thread there, posted
 within the mandate's time, is marked with the mandate post's id. It approves
 nothing: its author stays an agent, never trusted (RT-6.8, RT-6.11).
+
+In a home without a coordinator (pattern `ad-hoc` counts, RT-6.62 step 6, #1867) the home's
+mandate counts for nothing: `current` gives none with NO_COORDINATOR, so nothing is marked
+and bus_info says why. The record is kept, and counts again once the home is `coordinator`.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -165,6 +170,38 @@ CROWN_CACHE_SEC = 30  # a crown record read is kept at most this long; it lives 
 CROWN_RETRY_SEC = 5  # a failed read (not known yet, unreadable) is tried again after this
 NOT_KNOWN_YET = "not known yet"
 _crowns: dict[str, tuple[float, str | None, str]] = {}  # home id -> (read at, JWS or None, why not read)
+
+
+# RT-6.62 step 6 (#1867): why no mandate holds in a home whose pattern `ad-hoc` counts; the record is kept.
+NO_COORDINATOR = ("this home has no coordinator (pattern ad-hoc, RT-6.62): no mandate counts here; "
+                  "it counts again once the home has one")
+
+
+async def _no_coordinator() -> bool:
+    """Whether the home's pattern `ad-hoc` counts here (pattern.no_crown, read as askroute reads it)."""
+    from . import pattern  # here: pattern imports follow, which imports lease
+
+    return await asyncio.to_thread(pattern.no_crown)
+
+
+async def _pattern_waits() -> bool:
+    """Whether the home's pattern is not read yet (pattern.waits, RT-6.62 step 5a)."""
+    from . import pattern
+
+    return await asyncio.to_thread(pattern.waits)
+
+
+async def unread_pattern(client: ChatPort, posts: Sequence[Post], now: float | None = None) -> set[str]:
+    """A mandate counts only once the home's pattern is read (RT-6.62 step 6): the ids of `posts` the mandate
+    would cover while it is not, for a caller to judge again later (foreignjudge.tasks_of); nothing kept.
+    Never raises: unsure, none."""
+    try:
+        if not posts or not await _pattern_waits():
+            return set()
+        return set(await _judge(client, posts, time.time() if now is None else now))
+    except Exception as exc:  # noqa: BLE001 — unsure: none
+        log.info("mandate: events not judged: %s", exc)
+        return set()
 
 
 NOT_KNOWN = ("the plan B switches of this home are not known (not read yet, or their record "
@@ -300,7 +337,16 @@ async def current(client: ChatPort, now: float | None = None,
 
 async def _current(client: ChatPort, now: float | None, channel: str,
                    only: bool | None) -> tuple[Mandate | None, str]:
-    """current with the switches read once by the caller (`only`, switches)."""
+    """current with the switches read once by the caller (`only`, switches). In a home without a
+    coordinator the home's own mandate is none (RT-6.62 step 6, #1867): nothing read or deleted."""
+    if only is not None and not channel and await _no_coordinator():
+        return None, NO_COORDINATOR
+    return await _kept(client, now, channel, only)
+
+
+async def _kept(client: ChatPort, now: float | None, channel: str,
+                only: bool | None) -> tuple[Mandate | None, str]:
+    """The mandate read and kept for the home or `channel`, as it holds now."""
     now = time.time() if now is None else now
     if only is None:  # step 10: none holds, and no Mattermost call is made, until they are known
         return None, NOT_KNOWN
@@ -605,12 +651,16 @@ async def judge(client: ChatPort, posts: Sequence[Post],
                 now: float | None = None) -> dict[str, tuple[str, str]]:
     """Step 4, when the events arrive: of these posts by peer agents, the
     ones the home's mandate covers now, each with (mandate post id, the
-    human's name). A TASK root is judged once and kept so (step 5). Never
-    raises: unsure, no marker."""
+    human's name). A TASK root is judged once and kept so (step 5). A mandate
+    counts only once the home's pattern is read (RT-6.62 step 6): before, no
+    marker and nothing kept, so a later look judges again. Never raises:
+    unsure, no marker."""
     if not posts:
         return {}
     now = time.time() if now is None else now
     try:
+        if await _pattern_waits():  # a mandate counts only once the home's pattern is read: nothing kept
+            return {}
         out = await _judge(client, posts, now)
     except Exception as exc:  # noqa: BLE001 — unsure: no marker
         log.info("mandate: events not judged: %s", exc)

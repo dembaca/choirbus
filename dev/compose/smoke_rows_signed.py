@@ -29,8 +29,9 @@ from mcp.client.extension import NotificationBinding
 from mcp_types import Implementation
 from pydantic import BaseModel
 from smoke_common import (
-    Agent, CONSOLE, HOME_CH, NATS_URL, SECRETS, WALK_PERSON, _heard, _members, _mm_copy, _owned, _react, _until,
-    channel_id, check, console_browser, console_fetch, events_until, homes_act, homes_list, mm, person_token, say,
+    Agent, CONSOLE, HERE, HOME_CH, NATS_URL, SECRETS, WALK_PERSON, _heard, _members, _mm_copy, _owned, _react, _until,
+    agent_env, channel_id, check, console_browser, console_fetch, events_until, homes_act, homes_list, mm,
+    person_token, say,
 )
 
 SIGN_LINE = "Approving needs your signature"
@@ -536,7 +537,7 @@ class _Prompt:
         there, row = await self.shown_as(state="closed", outcome=outcome, call=None, description=None, salt=None)
         check(self.s.row, there, f"{what}: the console shows it closed, {outcome}, without call and description", row)
         kept = await prompt_messages(self.s.name, self.id)
-        flat = [m for part in kept.values() for m in part]
+        flat = [m for part, all_of in kept.items() if part != "doubt" for m in all_of]  # no text: never taken back
         check(self.s.row, bool(flat) and all(m.get("kind") == "closed" and m.get("outcome") == outcome
                                              and not {"data", "salt"} & set(m) for m in flat),
               f"{what}: every message of its text on the stream is overwritten", kept)
@@ -732,6 +733,62 @@ async def _row23_variable(s: _Signed, a: _ClaudeCode) -> None:
 SECRET_VAR = "SMOKE_SECRET"
 
 
+async def _hook(a: _ClaudeCode, script: str, **data: str) -> bool:
+    """One of the plugin's turn hooks, as Claude Code runs it: the event on stdin, the workspace in
+    CLAUDE_PROJECT_DIR, by which it finds this session's server (RT-6.17)."""
+    plugin = HERE.parents[1]
+    env = agent_env(a.home, **a.env_extra, CLAUDE_PROJECT_DIR=str(a.work), CLAUDE_PLUGIN_ROOT=str(plugin))
+    run = await asyncio.create_subprocess_exec("bash", str(plugin / "hooks" / script), cwd=a.work, env=env,
+                                               stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.DEVNULL)
+    await asyncio.wait_for(run.communicate(json.dumps(data).encode()), 30)
+    return run.returncode == 0
+
+
+async def _row23_asked(p: _Prompt, what: str, **who: str) -> None:
+    """A prompt Claude Code opens together with its PermissionRequest hook, `who` naming a subagent."""
+    # The host judges who asked by every request and report for the tool within 10 s (promptorigin.NEAR_SEC).
+    await asyncio.sleep(11)
+    p.since = time.time()
+    await p.a.asks(p.id, p.command, p.says)
+    check(p.s.row, await _hook(p.a, "permission-request.sh", tool_name="Bash", **who),
+          f"{what}: its PermissionRequest hook ran")
+    p.dm = await _until(lambda: next((d for d in _dms(SIGNER, p.since) if not d.get("root_id")
+                                      and f"id `{p.id}`" in d["message"]), None), 45) or {}
+    there, row = await p.shown_as(state="open", doubt=False, allow="signed", answerable=True)
+    check(p.s.row, bool(p.dm) and there, f"{what}: open in the console, without doubt", row)
+
+
+async def _row23_doubt(s: _Signed, a: _ClaudeCode) -> None:
+    """A prompt that stays open past the person's next prompt says so in the console (#1696, RT-6.13 step 5):
+    the host's real hooks say who asks and that the person wrote. A prompt of the main conversation, closed by
+    that next prompt, shows that the hooks' words reach the server: without them it too would stay, in doubt."""
+    main = _Prompt(s, a, "echo main", "Say main")
+    sub = _Prompt(s, a, "echo sub", "Say sub")
+    await _row23_asked(main, "a main conversation's prompt")
+    await _row23_asked(sub, "a subagent's prompt", agent_id="sub-1")
+    await asyncio.sleep(2)  # the hook's time of the next prompt is in whole seconds
+    check(s.row, await _hook(a, "turn-status.sh", prompt="and now?"), "the person's next prompt: its hook ran")
+    there, row = await main.shown_as(state="closed")
+    check(s.row, there, "the next prompt closes the main conversation's prompt in the console", row)
+    there, row = await sub.shown_as(state="open", doubt=True, call=sub.call, allow="signed", answerable=True)
+    check(s.row, there, "the subagent's prompt: GET /v1/prompts shows doubt true, open and signable", row)
+    await asyncio.sleep(3)  # a verdict would be here
+    check(s.row, not a.got(sub.id) and not a.got(main.id), "the next prompt sends Claude Code no verdict", a.verdicts)
+    control = _Prompt(s, a, "echo after", "Say after")
+    if await control.opens("a prompt asked after the person's"):
+        there, row = await control.shown_as(state="open", doubt=False)
+        check(s.row, there and sub.shown().get("doubt") is True, "a prompt without doubt shows doubt false beside it", row)
+        control.denies()
+        await control.closed("the prompt without doubt, denied", "deny", "denied")
+    got = sub.answers("allow", proof=sub.signed())
+    check(s.row, got == (200, {"state": "confirmed", "outcome": "allowed"}),
+          "a signed allow of the prompt in doubt is confirmed", got)
+    await sub.closed("the signed allow of the prompt in doubt", "allow", "allowed")
+    said = (await prompt_messages(s.name, sub.id)).get("doubt", [])
+    check(s.row, bool(said) and all(set(m) == {"v", "kind", "asked", "iat", "exp"} for m in said),
+          "the doubt message, which stays on the stream, holds no call and no description", said)
+
+
 async def _row23_agent(row: str, browser: Any, home: str) -> None:
     a = await _heard(row, "smoke-prompt", _ClaudeCode, approver=SIGNER, CB_AGENT_HOMES=home, CB_TRUSTED_HUMANS=SIGNER,
                      **{SECRET_VAR: f"v{secrets.token_hex(12)}"})
@@ -749,6 +806,7 @@ async def _row23_agent(row: str, browser: Any, home: str) -> None:
             await _row23_terminal(s, a)
             await _row23_levels(s, a)
             await _row23_variable(s, a)
+            await _row23_doubt(s, a)
     finally:
         await s.drop_key()
         await a.__aexit__()

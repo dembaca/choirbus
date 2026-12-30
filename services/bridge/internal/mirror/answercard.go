@@ -17,7 +17,8 @@ package mirror
 //
 // The person's post is what the bridge itself carried onto NATS
 // (`<bus>.hu.<home>.<anchor>`, RT-6.42 step 2: never a bot's), read by the home's
-// reader in stream order before the agent's answer. What the reader did not see
+// reader in stream order before the agent's answer, or their console remark
+// (remarkAsked). What the reader did not see
 // (a restart, a thread evicted) gives a plain post. The name and the quote are a
 // person's text: links and domains become the word "link", Markdown is escaped,
 // no @-mention takes effect.
@@ -31,6 +32,7 @@ import (
 
 	"github.com/dembaca/choirbus/services/bridge/internal/linkguard"
 	"github.com/dembaca/choirbus/services/bridge/internal/message"
+	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 )
 
 const (
@@ -54,8 +56,8 @@ const (
 // busWords are the bus's convention words (a2a.WORDS in the MCP server,
 // docs/protocol.md), which a host writes as a post's first word.
 var busWords = map[string]bool{"TASK": true, "DELEGATE": true, "ACK": true, "PROGRESS": true,
-	"BLOCKED": true, "WAITING": true, "RESULT": true, "DONE": true, "NO": true, "CANCEL": true,
-	"HELLO": true, "IDLE": true, "BYE": true, "HANDOVER": true, "ASSIGNMENTS": true}
+	"BLOCKED": true, "WAITING": true, "RESULT": true, "ANSWER": true, "DONE": true, "NO": true,
+	"CANCEL": true, "HELLO": true, "IDLE": true, "BYE": true, "HANDOVER": true, "ASSIGNMENTS": true}
 
 // keptWords are bus words that say something to a person ("NO – not trusted",
 // "WAITING for approval"): the card keeps them.
@@ -99,12 +101,21 @@ var noAnswer = map[string]bool{"ACK": true, "PROGRESS": true, "WAITING": true, "
 	"ASSIGNMENTS": true, "CANCEL": true}
 
 // question is a person's last post in a thread: the username as it is and
-// escaped, and the quoted line.
+// escaped (for a remark without one, remarkAsked), and the quoted line.
 type question struct {
 	raw, name, line string
 	at              uint64
 	answered        map[string]bool
+	remark          string    // the id of the console remark it is, "" for a post
+	before          *question // what stood in the thread before it (trim)
 }
+
+// answersRemark is the flat prop (after the props prefix) by which the asking agent's
+// server says which console remark its reply follows: the one it took (RT-6.11 step 14).
+const answersRemark = "answers_remark"
+
+// maxRemarks bounds the remarks kept in a thread, beside its last post.
+const maxRemarks = 16
 
 type answerCards struct {
 	mu      sync.Mutex
@@ -122,9 +133,50 @@ func (m *Mirror) PersonPosted(root, post, name, text string) {
 	if root == "" || !usernameRE.MatchString(name) {
 		return
 	}
-	a := &m.asked
+	m.asked.keep(root, &question{raw: name, name: markdown.Replace(name), line: quoteLine(text)})
+}
+
+// remarkAsked keeps a person's console remark (RT-6.42 step 16) as the last post of the
+// Mattermost thread root, always over the one before, so no answer names the person of an
+// earlier post. who is the copy's name: `@username`, or the anchor where no account is
+// bound or none was found in time. Then the card shows the name the console wrote into the
+// body, which nobody checked, never without the anchor, which NATS did. The bridge cannot
+// tell whether the host took the remark (its writer may not be one the agent trusts): it
+// counts only for a reply that names it (questionOf).
+func (m *Mirror) remarkAsked(root, who string, in remarkIn) {
+	if root == "" {
+		return
+	}
+	q := &question{line: quoteLine(in.Text), remark: m.natsID(in.seq)}
+	if name := strings.TrimPrefix(who, "@"); usernameRE.MatchString(name) {
+		q.raw, q.name = name, markdown.Replace(name)
+	} else {
+		anchor := presence.OwnerAnchor(in.token)
+		q.raw = defuseAll(unlinked(in.Name)) + " (" + anchor + ")"
+		q.name = quoteLine(in.Name) + " (`" + anchor + "`)"
+	}
+	m.asked.keep(root, q)
+}
+
+// holds says the console remark with this id is among the thread's questions.
+func (q *question) holds(remark string) bool {
+	for ; q != nil; q = q.before {
+		if q.remark == remark {
+			return true
+		}
+	}
+	return false
+}
+
+// keep makes q the thread's question, which every agent may answer with a card. A console
+// remark that is kept already (its copy failed and is tried again) stays as it is, with who
+// has answered it.
+func (a *answerCards) keep(root string, q *question) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if q.remark != "" && a.threads[root].holds(q.remark) {
+		return
+	}
 	if a.threads == nil {
 		a.threads = map[string]*question{}
 	}
@@ -132,8 +184,29 @@ func (m *Mirror) PersonPosted(root, post, name, text string) {
 	if _, ok := a.threads[root]; !ok && len(a.threads) >= MaxAnswerThreads {
 		a.evict()
 	}
-	a.threads[root] = &question{raw: name, name: markdown.Replace(name), line: quoteLine(text),
-		at: a.tick, answered: map[string]bool{}}
+	q.before = a.threads[root]
+	q.trim()
+	q.at, q.answered = a.tick, map[string]bool{}
+	a.threads[root] = q
+}
+
+// trim keeps the newest maxRemarks remarks and the last post, which remarks never push out.
+func (q *question) trim() {
+	last, remarks, posts := (*question)(nil), 0, 0
+	for ; q != nil; q = q.before {
+		count, most := &posts, 1
+		if q.remark != "" {
+			count, most = &remarks, maxRemarks
+		}
+		if *count++; *count > most {
+			continue
+		}
+		if last != nil {
+			last.before = q
+		}
+		last = q
+	}
+	last.before = nil
 }
 
 // evict drops the thread whose person's post is the oldest.
@@ -147,11 +220,28 @@ func (a *answerCards) evict() {
 	delete(a.threads, oldest)
 }
 
-// open is the thread's question while sender has not answered it yet, else nil.
-func (a *answerCards) open(sender, root string) *question {
+// questionOf is the question a reply answers: the console remark it names (taken, its
+// answersRemark), also under a later post, nil where that one is not held (any more): nobody is
+// named for it. A reply that names none answers the thread's last post.
+func (a *answerCards) questionOf(root, taken string) *question {
+	q := a.threads[root]
+	for q != nil && q.remark != taken {
+		q = q.before
+	}
+	return q
+}
+
+// taken is the console remark msg follows by its agent's server, "" for none.
+func (m *Mirror) taken(msg message.Msg) string {
+	id, _ := msg.Props[m.Prefix+answersRemark].(string)
+	return id
+}
+
+// open is the thread's question for a reply (questionOf) while sender has not answered it yet, else nil.
+func (a *answerCards) open(sender, root, taken string) *question {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	q := a.threads[root]
+	q := a.questionOf(root, taken)
 	if q == nil || q.answered[sender] {
 		return nil
 	}
@@ -181,7 +271,7 @@ type answerUndo struct {
 // card), nor for a card too long.
 func (m *Mirror) answerForm(in answerIn) *answerUndo {
 	u := &answerUndo{in: in, plain: *in.text, key: m.Prefix + AnswerCardProp}
-	q := m.asked.open(in.sender, in.root)
+	q := m.asked.open(in.sender, in.root, m.taken(in.msg))
 	if q == nil || !m.answers(q, in.msg, *in.cards) {
 		return u
 	}
@@ -325,7 +415,7 @@ func (m *Mirror) answered(sender, root string, msg message.Msg) {
 	a := &m.asked
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	q := a.threads[root]
+	q := a.questionOf(root, m.taken(msg))
 	if q == nil || toAgent(msg.Text, q.raw) {
 		return
 	}

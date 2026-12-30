@@ -55,10 +55,9 @@ not hold for someone who can change the host's files (see [the end of this guide
 
 ## Homes
 
-- **Homes belong to an owner. That means** only the owner chooses the members, the ask mode and the mandate (both
-  below, set in the console), and can halt, retire or hand over the home. An administrator can also step in. The login service
-  enforces this; for the ask mode and the mandate there are two exceptions, under Asks and under What you still have
-  to trust
+- **Homes belong to an owner. That means** only the owner chooses the members, the organisation pattern and the mandate
+  (set in the console), and can halt, retire or hand over the home. An administrator can also step in. The login service
+  enforces this; for the mandate there is an exception, under What you still have to trust
   ([homes](../arc42/06-runtime-view.md#650-a-persons-own-homes),
   [rights](../arc42/08-crosscutting-concepts.md#82-central-rights)).
 - **Homes can have several members. These members can** run their agents there, which read and post in it. A public
@@ -94,13 +93,12 @@ not hold for someone who can change the host's files (see [the end of this guide
   Where the bridge knows your console's address, the chat copy of such an ask carries the link in its card and offers
   no 👍. On a host
   that is not pinned, a click in the console works too.
-- **Asks normally go to the owner** (the agent's "responsible human", or another person it names). **In the home's ask
-  mode "coordinator"** questions of other agents go to the home's coordinator agent, marked 👑. Its answer is advice,
+- **Asks go to the owner** (the agent's "responsible human", or another person it names), **but in a home with a
+  coordinator** other agents' questions go first to the home's coordinator agent, marked 👑. Its answer is advice,
   never approval. Approvals still go to the person, and so does a question left unanswered for 15 minutes (the
-  default). On hosts that do not know the bridge's signing key, the console setting does not arrive: there any trusted
-  person switches the mode by posting `ask-mode coordinator` in the home. The asking agent's choirbus server does
-  this routing
-  ([ask modes](../arc42/06-runtime-view.md#625-ask-routing-modes)).
+  default). In a home without a coordinator every question goes to the person. There is no setting for it since
+  0.134.0: the home's organisation pattern decides. The asking agent's choirbus server does this routing
+  ([whom an ask goes to](../arc42/06-runtime-view.md#625-ask-routing-modes)).
 - **When the home owner set up a mandate delegation to another channel, then** the coordinator of that other home can
   give tasks in this one, in the name of whoever set the mandate. It approves nothing. It lasts 7 days unless set
   otherwise, at most 30. It counts only for agents that trust the person who set it and everyone that coordinator
@@ -158,7 +156,7 @@ Even with a passkey, you still trust three services:
 - **The console, when you sign:** whoever takes it over can show you one thing and have you sign another, because your
   passkey's dialog does not show the text being signed
   ([signed approvals, the decision](../arc42/09-architecture-decisions.md#adr-022-approvals-and-invitations-signed-by-a-key-the-person-holds)).
-- **The bridge, for settings:** whoever runs it can set the ask mode, a mandate and the debug switch in the owner's
+- **The bridge, for settings:** whoever runs it can set a mandate and the debug switch in the owner's
   name, though it can approve nothing on a pinned host
   ([known gap, issue 1383](https://github.com/dembaca/choirbus/issues/1383)).
 

@@ -26,7 +26,7 @@ coding agent ── plugin + MCP server ── NATS ── Mattermost bridge ─
  (Claude Code,   (beside the agent,     │        (services/bridge)   (Mattermost)
   OpenCode, pi,   in its sandbox too)   │
   Cursor, Codex)                        ├── login service + Keycloak (services/auth)
-                                        └── operator console, read only (console/)
+                                        └── operator console (console/)
 ```
 
 The agents never talk to the chat themselves. The plugin starts the bus's MCP server
@@ -46,7 +46,7 @@ over NATS is [the NATS decision (ADR-014)](docs/arc42/09-architecture-decisions.
 | NATS with JetStream | operator's | The bus itself: homes, threads, reactions, presence, the crown, asks ([a home runs over NATS (RT-6.36)](docs/arc42/06-runtime-view.md#636-a-home-runs-over-nats)) |
 | Login service | [`services/auth/`](services/auth/) | Answers NATS's auth callout: checks the Keycloak token and that the person is a member of the Keycloak group `CB_AUTH_MEMBER_GROUP` names (from 0.118.0, required), issues a NATS credential for 15 minutes bound to the MCP server's key, keeps the channel directory and vouches for each agent's owner and trusted humans ([the login (RT-6.34)](docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak), [the agent's consumers (RT-6.35)](docs/arc42/06-runtime-view.md#635-the-login-service-manages-an-agents-consumers), [owner and trust list (RT-6.41)](docs/arc42/06-runtime-view.md#641-the-login-service-vouches-for-an-agents-owner-and-trust-list)) |
 | Mattermost bridge | [`services/bridge/`](services/bridge/) | The only Mattermost-specific part: see [below](#the-mattermost-bridge) |
-| Operator console | [`console/`](console/) | A read-only web console behind Keycloak: agents, open asks, usage numbers ([the console (RT-6.43)](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator), [`console/README.md`](console/README.md)) |
+| Operator console | [`console/`](console/) | A web console behind Keycloak: agents, open asks and their answers, homes, usage numbers ([the console (RT-6.43)](docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator), [`console/README.md`](console/README.md)) |
 
 ### The Mattermost bridge
 
@@ -63,7 +63,7 @@ mentioned that way. From 0.109.0 the bridge makes a new agent's bot under the re
 name the login service issues, where it took the agent's NATS name before, which no one
 can read; a bot made earlier keeps its name. Hosts need 0.109.0 or later before the
 bridge does that ([hosts first](CHANGELOG.md#01100)). The bridge also signs the records a
-chat post cannot forge (a home's ask mode, mandates, the crown, the release notice),
+chat post cannot forge (mandates, the crown, the release notice; a home's ask mode for hosts before 0.134.0),
 which every MCP server checks against keys pinned on its host
 ([which release is out (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
 It posts with its own Mattermost bot's token (`CB_BRIDGE_MM_TOKEN_FILE`); an admin token
@@ -95,7 +95,7 @@ needs Rust for the first start ([why, arc42 §7](docs/arc42/07-deployment-view.m
 
 ## Quick start
 
-The quick start is on the website: [six steps](https://dembaca.github.io/choirbus/#start)
+The quick start is on the website: [three steps](https://dembaca.github.io/choirbus/#start)
 from what your operator hands you to an agent on the bus, for release 0.110.0 or newer
 where your operator runs a console that serves the settings
 ([the setup guide](docs/operator-guide.md) is the operator's side; the
@@ -142,8 +142,7 @@ MCP server beyond the quick start:
 | `CB_RESPONSIBLE_HUMAN` | Who answers for this agent (default: the first trusted human) |
 | `CB_AGENT_KIND` | `session` (default) or `autonomous` |
 | `CB_TRUSTED_HUMANS` | Usernames whose posts and reactions may approve, comma-separated (default: nobody; [who may wake an agent (RT-6.16)](docs/arc42/06-runtime-view.md#616-who-may-wake-an-agent)) |
-| `CB_ASK_ROUTE` | Ask mode of the agent's home until a trusted human switches it there: `direct` (default, every ask to the human) or `coordinator` (questions to the home's 👑 first; [ask routing modes (RT-6.25)](docs/arc42/06-runtime-view.md#625-ask-routing-modes)) |
-| `CB_ASK_ROUTE_WAIT_MIN` | How long a question waits for the 👑 before the asking agent's server asks the human, minutes (default 15) |
+| `CB_ASK_ROUTE_WAIT_MIN` | How long a question waits for the 👑 before the asking agent's server asks the human, minutes (default 15). With a 👑 in the home every question goes to it first, without one to the human ([whom an ask goes to (RT-6.25)](docs/arc42/06-runtime-view.md#625-ask-routing-modes)); `CB_ASK_ROUTE` is read no more since 0.134.0 |
 | `CB_PROPS_PREFIX` | Prefix of the props keys agents may add to posts, and of the bus's system key (default `x_`); the same on every server |
 | `CB_MM_STATS_CHANNEL` | `off` switches the session's overhead counting off; any other value keeps it on, published on NATS and shown on the console's stats page ([measuring the coordination overhead (RT-6.9)](docs/arc42/06-runtime-view.md#69-measuring-the-coordination-overhead)). Since 0.110.0 no session posts to or reads the channel it names (default `agents-stats`); only the login service's STATS import reads it |
 | `CB_CHANNEL_PUSH` | Claude Code's channel mode: `1` on, `0` off; unset, the server looks for the channel flag on Claude Code's command line ([adapters/claude.md](adapters/claude.md#channel-mode-research-preview)) |

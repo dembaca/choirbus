@@ -18,6 +18,7 @@ people, hand-written) are read from their text with the same rules.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from collections.abc import Mapping
@@ -36,6 +37,9 @@ V = 1
 # nothing. An fyi post wakes only whom it names and the thread's starter; another that names
 # agents wakes only those, BLOCKED, NO and CANCEL the starter too (channel.names_others).
 ACTION, REPLY, FYI = "action", "reply", "fyi"
+# An agent's answer to a person (#1787): the server sets it (questions.py), and leaves its intent out where
+# the coordinator is to read it too (annotate's `to_crown`).
+ANSWER = "ANSWER"
 
 # The bus's convention words (protocol.md) → (bus status, A2A TaskState, intent).
 # Status is what ASSIGNMENTS shows; None: the word moves no task.
@@ -47,6 +51,7 @@ WORDS: dict[str, tuple[str | None, str | None, str]] = {
     "BLOCKED": ("blocked", "input-required", REPLY),
     "WAITING": ("blocked", "input-required", FYI),
     "RESULT": ("review", "input-required", FYI),
+    ANSWER: (None, None, FYI),
     "DONE": ("done", "completed", FYI),
     "NO": ("open", "rejected", REPLY),
     "CANCEL": ("canceled", "canceled", ACTION),
@@ -66,7 +71,8 @@ REMINDER = "reminder"
 # humans read as `🙋 <headline>` linked (RT-6.15 step 2): a pointer to the ask,
 # never an ask itself (RT-6.11 step 1, RT-6.19).
 ASK_LINK = "ask_link"
-# The 👑's acknowledgement of an ask mode switch (RT-6.25 step 2): fyi.
+# The 👑's answer to an `ask-mode …` post that there is no ask mode any more (RT-6.25 step 8,
+# #1867; before 0.134.0 its acknowledgement of a switch): fyi.
 ASK_MODE = "ask_mode"
 # The coordinator's one hint under a pinned mandate post when the registrar's keys are
 # pinned and the post mandates nothing (RT-6.26 step 8): fyi.
@@ -82,6 +88,7 @@ CROWN_TAKEN = "crown_taken"
 # to and why. Told, never believed: no server acts on one (crownmove.py).
 CROWN_MOVED = "crown_moved"
 HOME_ACCESS = "home_access"  # the server's own event, never a post's: the own home, a guest or the lobby came or went (RT-6.10 step 8)
+ASK_LAPSED = "ask_lapsed"  # the server's own event, never a post's: an open ask of the agent's lapsed (RT-6.11, asklapse.py)
 SESSION_BACK = "session_back"  # the server's own event, never a post's: `/choirbus:join` signed the session on again (RT-6.59 step 4)
 # The server's line in a guest channel when the session's bus comes up (`joined as guest`) and
 # when it leaves (`left`), RT-6.22 step 9: fyi and quiet, it wakes nobody (arrival.py).
@@ -225,13 +232,19 @@ def branch(message: str) -> str | None:
     return str(found[-1]) if found else None
 
 
+def _written_intent(kind: str, to_crown: bool) -> str | None:
+    """The intent a post's props carry: none on an ANSWER the coordinator is to read too (annotate)."""
+    return None if to_crown and kind == ANSWER else intent(kind)
+
+
 def annotate(message: str = "", to: str = "", kind: str = "",
-             crown: bool = False, home: str = "") -> dict[str, Any] | None:
+             crown: bool = False, home: str = "", to_crown: bool = False) -> dict[str, Any] | None:
     """props.a2a for a post the server writes, or None for a plain message.
     kind: one the server sets itself (ask, permission, reminder); else the first word.
     pr, branch: what the text names. crown: the author held the crown when it
     posted (RT-6.14 step 3). home: the author's home, on a post in a guest
-    channel (RT-6.22)."""
+    channel (RT-6.22). to_crown: an ANSWER the coordinator is to read too goes without
+    its intent, as a plain reply does (step 2)."""
     w = kind or word(message)
     named = {"pr": pr(message), "branch": branch(message), "crown": crown or None,
              "home": home or None}
@@ -240,7 +253,7 @@ def annotate(message: str = "", to: str = "", kind: str = "",
     out: dict[str, Any] = {"v": V}
     if w is not None:
         out["kind"] = w if w in _OWN else w.lower()
-        for key, value in (("state", state(w)), ("intent", intent(w))):
+        for key, value in (("state", state(w)), ("intent", _written_intent(w, to_crown))):
             if value:
                 out[key] = value
     if to:
@@ -251,14 +264,27 @@ def annotate(message: str = "", to: str = "", kind: str = "",
 
 def props(message: str = "", to: str = "", kind: str = "",
           card: dict[str, Any] | None = None, crown: bool = False,
-          home: str = "") -> dict[str, Any] | None:
+          home: str = "", to_crown: bool = False) -> dict[str, Any] | None:
     """The props of a post the server writes: the agent's card on its HELLO,
     props.a2a (annotate); None for a plain message."""
     out: dict[str, Any] = {"agent_card": card} if card else {}
-    note = annotate(message, to, kind, crown, home)
+    note = annotate(message, to, kind, crown, home, to_crown)
     if note:
         out["a2a"] = note
     return out or None
+
+
+CONTEXT_RESET = "context_reset"  # the note's key on the server's ask for `/clear` (RT-6.68)
+
+
+def marked_context_reset(post_props: Mapping[str, Any]) -> dict[str, Any]:
+    """The note of `post_props` with the mark of the server's ask for `/clear` (RT-6.68)."""
+    return {"a2a": {**post_props.get("a2a", {}), CONTEXT_RESET: "1"}}
+
+
+def is_context_reset(post_props: Mapping[str, Any] | None) -> bool:
+    note = (post_props or {}).get("a2a")
+    return isinstance(note, Mapping) and bool(note.get(CONTEXT_RESET))
 
 
 def crown_moved_props(old: str, new: str, why: str) -> dict[str, Any]:
@@ -318,17 +344,20 @@ def system_key() -> str:
 USER_PROPS_MAX = 2000  # serialised characters
 
 
-# The keys the bridge sets on its copies (`services/bridge/internal/mirror`): a caller may not
+# The keys the bridge sets on its copies or reads of the server (`services/bridge/internal/mirror`): a caller may not
 # claim one. A forged `<prefix>nats_id` would make a session take another agent's post for a copy
 # of its own and drop it, or re-root a person's reply onto its ask (#441's Fable read).
 BRIDGE_KEYS = frozenset({"nats_id", "nats_root", "shown_as", "ask_card", "ask_answers", "ask_to",
-                         "ask_signed", "ask_request", "a2a_kind"})
+                         "ask_signed", "ask_request", "a2a_kind", "answers_remark"})
+# The marks of an `ad-hoc` home's watch (`watch_key`, stall.term_notice): a caller's would make its own post the
+# watch's, so a thread it started would be nobody's and an "on it" with it no answer (RT-6.62 step 9).
+WATCH_KEYS = frozenset({"watch", "term"})
 
 
 def user_props(raw: object) -> tuple[dict[str, Any], str]:
     """The caller's props and "", or {} and why they are refused: not an
-    object, a key without the prefix, the bus's own `<prefix>system` or a key the bridge
-    sets on its copies (`BRIDGE_KEYS`), or too long."""
+    object, a key without the prefix, the bus's own `<prefix>system`, a key the bridge
+    sets on its copies (`BRIDGE_KEYS`) or a mark of the watch (`WATCH_KEYS`), or too long."""
     if raw is None or raw == {}:
         return {}, ""
     if not isinstance(raw, Mapping):
@@ -336,11 +365,12 @@ def user_props(raw: object) -> tuple[dict[str, Any], str]:
     prefix, system = user_prefix(), system_key()
     bad = sorted(str(k) for k in raw
                  if not str(k).startswith(prefix) or k == system
-                 or str(k)[len(prefix):] in BRIDGE_KEYS)
+                 or str(k)[len(prefix):] in BRIDGE_KEYS | WATCH_KEYS)
     if bad:
         return {}, (f"props: only keys starting with {prefix} are allowed, and {system} "
                     f"is the bus's own; so are the keys the bridge sets on copies "
-                    f"({', '.join(sorted(BRIDGE_KEYS))}) (refused: {', '.join(bad)})")
+                    f"({', '.join(sorted(BRIDGE_KEYS))}) and the watch's marks "
+                    f"({', '.join(sorted(WATCH_KEYS))}) (refused: {', '.join(bad)})")
     try:
         size = len(json.dumps(raw, ensure_ascii=False))
     except (TypeError, ValueError):
@@ -371,6 +401,22 @@ def visible(text: str) -> str:
 def defused(text: str) -> bool:
     """An @ with such a character right after it, as the bridge writes one in its copies: no mention in Mattermost."""
     return bool(text and _DEFUSED.search(text))
+
+
+def watch_key() -> str:
+    """The prop that marks a post of an `ad-hoc` home's watch (RT-6.62 steps 7 and 9): its reminders, with the
+    item and number, and the open call's line that no agent took a post. A bridge's copy keeps it."""
+    return f"{user_prefix()}watch"
+
+
+def of_watch(post: Post) -> bool:
+    """A post of the watch (`watch_key`): a system post, or a bridge's copy (a Mattermost post naming the NATS
+    post it mirrors), which loses `system` but keeps this prop. An agent's plain post with the prop is none."""
+    got = post.props.get(watch_key())
+    if not (isinstance(got, str) and got):
+        return False
+    copy = not post.id.startswith("n1:") and bool(post.props.get(user_prefix() + "nats_id"))
+    return system(post) or copy
 
 
 def system(post: Post) -> bool:
@@ -437,6 +483,16 @@ def kind_of(post: Mapping[str, Any]) -> str | None:
     if opening.ask:
         return ASK
     return word(message)
+
+
+def noted(p: Post) -> Post:
+    """An agent's copy with the kind, the intent and the mentions of its original: the bridge breaks a mention
+    with a character nobody sees, and writes the bus's note flat (`<props prefix>a2a_…`), which a Mattermost post is not read by, as anyone can
+    write props. Never its crown: a copy's is no server's word (`tasks._crown`, #1307)."""
+    flat = f"{user_prefix()}a2a_"
+    note = {"message": p.message, "props": {"a2a": {k: p.props.get(flat + k) for k in ("kind", "intent")}}}
+    return dataclasses.replace(p, message=visible(p.message), kind=kind_of(note) or p.kind,
+                               intent=intent_of(note) or p.intent)
 
 
 def _slug(name: str) -> str:

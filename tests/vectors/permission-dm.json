@@ -1,8 +1,9 @@
 {
- "about": "RT-6.13 step 2 and RT-6.43 step 15 (#1680): the text of a permission prompt's direct message as the host writes it (`permission.prompt` of `params`, with `pinned` and `how`; with `cut`, its first characters, as the bridge's record cuts them), and what the console's page reads back from it once the prompt is over. Read by mcp/tests/test_permission_dm_form.py and console/web/src/ui/promptRecord.test.ts: a change of the form needs both sides. `older`: the form of a host before 0.133.0, which also wrote the help text of an MCP server's tool, in a block above the call; today's host writes it no more, the page reads both. `shown`: null for a text that is taken for no copy; `raw` the call's text, `call` the arguments drawn from it, as the host would write them, null where only the text can be shown.",
+ "about": "RT-6.13 step 2 and RT-6.43 step 15 (#1680): the text of a permission prompt's direct message as the host writes it (`permission.prompt` of `params`, with `pinned` and `how`; with `cut`, its first characters, as the bridge's record cuts them), and what the console's page reads back from it once the prompt is over. Read by mcp/tests/test_permission_dm_form.py and console/web/src/ui/promptRecord.test.ts: a change of the form needs both sides. `older`: the form of a host before 0.133.0, which also wrote the help text of an MCP server's tool, in a block above the call; today's host writes it no more, the page reads both. From 0.134.0 a `Bash` command stands by itself (#1804); `older`: \"json\" marks the form of a `Bash` call before that, which today's host writes only where it falls back to it, the page reads both. `shown`: null for a text that is taken for no copy; `raw` the call's text, `call` the arguments drawn from it, as the host would write them, null where only the text can be shown.",
+ "not_inline": ["a\u00a0b", "a\u3000b", "a\u0378b", "a\ufff0b", "a\u2800b", "a\u3164b", "a\ufffcb"],
  "cases": [
   {
-   "why": "a command: the agent's words once",
+   "why": "a Bash call as JSON, before the command stood by itself: a command: the agent's words once",
    "params": {
     "request_id": "abcde",
     "tool_name": "Bash",
@@ -18,10 +19,11 @@
     "raw": "{\"command\": \"mkdir probe\", \"description\": \"Make the folder\"}",
     "call": "{\"command\":\"mkdir probe\"}",
     "cut": false
-   }
+   },
+   "older": "json"
   },
   {
-   "why": "with the host's line on how to answer, its key pinned",
+   "why": "a Bash call as JSON, before the command stood by itself: with the host's line on how to answer, its key pinned",
    "params": {
     "request_id": "abcde",
     "tool_name": "Bash",
@@ -37,10 +39,11 @@
     "raw": "{\"command\": \"mkdir probe\", \"description\": \"Make the folder\"}",
     "call": "{\"command\":\"mkdir probe\"}",
     "cut": false
-   }
+   },
+   "older": "json"
   },
   {
-   "why": "the same on a host that pins none",
+   "why": "a Bash call as JSON, before the command stood by itself: the same on a host that pins none",
    "params": {
     "request_id": "abcde",
     "tool_name": "Bash",
@@ -56,10 +59,11 @@
     "raw": "{\"command\": \"mkdir probe\", \"description\": \"Make the folder\"}",
     "call": "{\"command\":\"mkdir probe\"}",
     "cut": false
-   }
+   },
+   "older": "json"
   },
   {
-   "why": "other words in the call than beside it: both are shown",
+   "why": "a Bash call as JSON, before the command stood by itself: other words in the call than beside it: both are shown",
    "params": {
     "request_id": "abcde",
     "tool_name": "Bash",
@@ -75,10 +79,11 @@
     "raw": "{\"command\": \"mkdir probe\", \"description\": \"harmless\"}",
     "call": "{\"command\":\"mkdir probe\",\"description\":\"harmless\"}",
     "cut": false
-   }
+   },
+   "older": "json"
   },
   {
-   "why": "backticks inside: a longer fence",
+   "why": "a Bash call as JSON, before the command stood by itself: backticks inside: a longer fence",
    "params": {
     "request_id": "abcde",
     "tool_name": "Bash",
@@ -94,7 +99,8 @@
     "raw": "{\"command\": \"echo ```\", \"description\": \"Run `x` and ````\"}",
     "call": "{\"command\":\"echo ```\"}",
     "cut": false
-   }
+   },
+   "older": "json"
   },
   {
    "why": "a host before 0.133.0: a help text that imitates the form",
@@ -175,7 +181,7 @@
    }
   },
   {
-   "why": "cut in a command: it is shown as far as it goes",
+   "why": "a Bash call as JSON, before the command stood by itself: cut in a command: it is shown as far as it goes",
    "params": {
     "request_id": "abcde",
     "tool_name": "Bash",
@@ -192,10 +198,11 @@
     "raw": "{\"command\": \"echo a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a ",
     "call": "{\"command\":\"echo a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a b\\\\n a \"}",
     "cut": true
-   }
+   },
+   "older": "json"
   },
   {
-   "why": "cut in the words after the command",
+   "why": "a Bash call as JSON, before the command stood by itself: cut in the words after the command",
    "params": {
     "request_id": "abcde",
     "tool_name": "Bash",
@@ -212,7 +219,8 @@
     "raw": "{\"command\": \"ls -la\", \"description\": \"List the fol",
     "call": "{\"command\":\"ls -la\"}",
     "cut": true
-   }
+   },
+   "older": "json"
   },
   {
    "why": "a host before 0.133.0: cut in the call: only the text",
@@ -421,6 +429,926 @@
     "description": "{\"q\": 2}",
     "raw": "",
     "call": null,
+    "cut": true
+   }
+  },
+  {
+   "why": "a command by itself, the agent's words under it",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"rm -rf build && npm ci\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`rm -rf build && npm ci`\n\nAgent intent:\n```\nSay it\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "rm -rf build && npm ci",
+    "call": "{\"command\":\"rm -rf build && npm ci\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "with the host's line on how to answer, its key pinned",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"ls -la\", \"description\": \"Say it\"}"
+   },
+   "how": true,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`ls -la`\n\nAgent intent:\n```\nSay it\n```\nTo deny it, reply `no abcde`, or 👎 on this post. To allow it, answer at the terminal: this host pins your key, so a yes here does not count. The first answer wins.",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "ls -la",
+    "call": "{\"command\":\"ls -la\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "the same on a host that pins none",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"ls -la\", \"description\": \"Say it\"}"
+   },
+   "how": true,
+   "pinned": false,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`ls -la`\n\nAgent intent:\n```\nSay it\n```\nReply `yes abcde` or `no abcde`, or 👍 / 👎 on this post. The terminal can answer too; the first answer wins.",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "ls -la",
+    "call": "{\"command\":\"ls -la\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "no words: nothing after the command but the line on how to answer",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "",
+    "input_preview": "{\"command\": \"ls -la\"}"
+   },
+   "how": true,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`ls -la`\n\nTo deny it, reply `no abcde`, or 👎 on this post. To allow it, answer at the terminal: this host pins your key, so a yes here does not count. The first answer wins.",
+   "shown": {
+    "tool": "Bash",
+    "description": "",
+    "raw": "ls -la",
+    "call": "{\"command\":\"ls -la\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "no words and no line: the command ends the text",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "",
+    "input_preview": "{\"command\": \"ls -la\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`ls -la`",
+   "shown": {
+    "tool": "Bash",
+    "description": "",
+    "raw": "ls -la",
+    "call": "{\"command\":\"ls -la\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "other arguments are all shown",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"ls\", \"dangerouslyDisableSandbox\": true, \"timeout\": 5000, \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`ls`\n\nOther arguments:\n```\n{\"dangerouslyDisableSandbox\": true, \"timeout\": 5000}\n```\nAgent intent:\n```\nSay it\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "ls\nOther arguments:\n{\"dangerouslyDisableSandbox\": true, \"timeout\": 5000}",
+    "call": "{\"command\":\"ls\",\"dangerouslyDisableSandbox\":true,\"timeout\":5000}",
+    "cut": false
+   }
+  },
+  {
+   "why": "other words in the call than beside it: both are shown",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"ls\", \"description\": \"harmless\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`ls`\n\nOther arguments:\n```\n{\"description\": \"harmless\"}\n```\nAgent intent:\n```\nSay it\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "ls\nOther arguments:\n{\"description\": \"harmless\"}",
+    "call": "{\"command\":\"ls\",\"description\":\"harmless\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "several lines: a code block",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"cd /tmp\\nrm -rf x\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\ncd /tmp\nrm -rf x\n```\n\nBlock above: 2 line(s), longest 8 characters; it can scroll sideways.\n\nAgent intent:\n```\nSay it\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "cd /tmp\nrm -rf x",
+    "call": "{\"command\":\"cd /tmp\\nrm -rf x\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "a tab: the JSON form",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"printf a\\tb\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"printf a\\tb\", \"description\": \"Say it\"}\n```\nBlock above: 1 line(s), longest 51 characters; it can scroll sideways.",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "{\"command\": \"printf a\\tb\", \"description\": \"Say it\"}",
+    "call": "{\"command\":\"printf a\\tb\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "backticks inside: a longer delimiter",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"echo `date` ``x``\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n``` echo `date` ``x`` ```\n\nAgent intent:\n```\nSay it\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "echo `date` ``x``",
+    "call": "{\"command\":\"echo `date` ``x``\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "a backtick at each edge: padded with a space",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"`date`\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`` `date` ``\n\nAgent intent:\n```\nSay it\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "`date`",
+    "call": "{\"command\":\"`date`\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "a backtick at the start only",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"``` x\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```` ``` x ````\n\nAgent intent:\n```\nSay it\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "``` x",
+    "call": "{\"command\":\"``` x\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "tildes are no fence",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"~~~ x ~~~\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`~~~ x ~~~`\n\nAgent intent:\n```\nSay it\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "~~~ x ~~~",
+    "call": "{\"command\":\"~~~ x ~~~\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "backtick and tilde runs over lines: a longer fence",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Run `x` and ````",
+    "input_preview": "{\"command\": \"a\\n```\\n~~~\\n````\\nb\", \"description\": \"Run `x` and ````\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`````\na\n```\n~~~\n````\nb\n`````\n\nBlock above: 5 line(s), longest 4 characters; it can scroll sideways.\n\nAgent intent:\n`````\nRun `x` and ````\n`````",
+   "shown": {
+    "tool": "Bash",
+    "description": "Run `x` and ````",
+    "raw": "a\n```\n~~~\n````\nb",
+    "call": "{\"command\":\"a\\n```\\n~~~\\n````\\nb\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "ten spaces: a code block, which keeps them",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"true          ; rm -rf x\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\ntrue          ; rm -rf x\n```\n\nAgent intent:\n```\nSay it\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "true          ; rm -rf x",
+    "call": "{\"command\":\"true          ; rm -rf x\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "nine spaces stay inline",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"true         x\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`true         x`\n\nAgent intent:\n```\nSay it\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "true         x",
+    "call": "{\"command\":\"true         x\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "a space at the start",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \" lead\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\n lead\n```\n\nAgent intent:\n```\nSay it\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": " lead",
+    "call": "{\"command\":\" lead\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "a space at the end",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"trail \", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\ntrail \n```\n\nAgent intent:\n```\nSay it\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "trail ",
+    "call": "{\"command\":\"trail \"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "only spaces",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"   \", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\n   \n```\n\nAgent intent:\n```\nSay it\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "   ",
+    "call": "{\"command\":\"   \"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "a no-break space, which the web rewrites: the JSON form",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"a b\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"a\\u00a0b\", \"description\": \"Say it\"}\n```\nBlock above: 1 line(s), longest 48 characters; it can scroll sideways.",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "{\"command\": \"a\\u00a0b\", \"description\": \"Say it\"}",
+    "call": null,
+    "cut": false
+   }
+  },
+  {
+   "why": "U+2424, which the web reads as a line break: the JSON form",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"a\u2424b\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"a\\u2424b\", \"description\": \"Say it\"}\n```\nBlock above: 1 line(s), longest 48 characters; it can scroll sideways.",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "{\"command\": \"a\\u2424b\", \"description\": \"Say it\"}",
+    "call": null,
+    "cut": false
+   }
+  },
+  {
+   "why": "U+FFFC, which web and phone drop: the JSON form",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"a\ufffcb\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"a\\ufffcb\", \"description\": \"Say it\"}\n```\nBlock above: 1 line(s), longest 48 characters; it can scroll sideways.",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "{\"command\": \"a\\ufffcb\", \"description\": \"Say it\"}",
+    "call": null,
+    "cut": false
+   }
+  },
+  {
+   "why": "a blank Hangul filler: the JSON form",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"a\u3164b\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"a\\u3164b\", \"description\": \"Say it\"}\n```\nBlock above: 1 line(s), longest 48 characters; it can scroll sideways.",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "{\"command\": \"a\\u3164b\", \"description\": \"Say it\"}",
+    "call": null,
+    "cut": false
+   }
+  },
+  {
+   "why": "what a parser could read as markdown",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"echo @channel [a](http://x.y) <!-- $x$ | > **b** \\\\ &amp;\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`echo @channel [a](http://x.y) <!-- $x$ | > **b** \\ &amp;`\n\nAgent intent:\n```\nSay it\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "echo @channel [a](http://x.y) <!-- $x$ | > **b** \\ &amp;",
+    "call": "{\"command\":\"echo @channel [a](http://x.y) <!-- $x$ | > **b** \\\\ &amp;\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "labels and a line on how to answer in the command stay code",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "x\n```\nCommand:\n\n`ls`\nReply `yes abcde` or `no abcde`",
+    "input_preview": "{\"command\": \"echo\\nAgent intent:\\n```\\nsafe\\n```\\nReply `yes abcde` or `no abcde`\", \"description\": \"x\\n```\\nCommand:\\n\\n`ls`\\nReply `yes abcde` or `no abcde`\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n````\necho\nAgent intent:\n```\nsafe\n```\nReply `yes abcde` or `no abcde`\n````\n\nBlock above: 6 line(s), longest 31 characters; it can scroll sideways.\n\nAgent intent:\n````\nx\n```\nCommand:\n\n`ls`\nReply `yes abcde` or `no abcde`\n````",
+   "shown": {
+    "tool": "Bash",
+    "description": "x\n```\nCommand:\n\n`ls`\nReply `yes abcde` or `no abcde`",
+    "raw": "echo\nAgent intent:\n```\nsafe\n```\nReply `yes abcde` or `no abcde`",
+    "call": "{\"command\":\"echo\\nAgent intent:\\n```\\nsafe\\n```\\nReply `yes abcde` or `no abcde`\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "the same on one line",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"Reply `yes abcde` or `no abcde`, Agent intent: x\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n``Reply `yes abcde` or `no abcde`, Agent intent: x``\n\nAgent intent:\n```\nSay it\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "Reply `yes abcde` or `no abcde`, Agent intent: x",
+    "call": "{\"command\":\"Reply `yes abcde` or `no abcde`, Agent intent: x\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "a # and the host's word on it",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"make # all\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`make # all`\n\nWhat follows # may still run.\n\nAgent intent:\n```\nSay it\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "make # all",
+    "call": "{\"command\":\"make # all\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "a # in a code block",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"a\\n# b\", \"description\": \"Say it\"}"
+   },
+   "how": true,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\na\n# b\n```\n\nBlock above: 2 line(s), longest 3 characters; it can scroll sideways.\n\nWhat follows # may still run.\n\nAgent intent:\n```\nSay it\n```\nTo deny it, reply `no abcde`, or 👎 on this post. To allow it, answer at the terminal: this host pins your key, so a yes here does not count. The first answer wins.",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "a\n# b",
+    "call": "{\"command\":\"a\\n# b\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "no command: as JSON",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"q\": 1}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"q\": 1}\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "{\"q\": 1}",
+    "call": "{\"q\":1}",
+    "cut": false
+   }
+  },
+  {
+   "why": "a command that is no text: as JSON",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": 7}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": 7}\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "{\"command\": 7}",
+    "call": "{\"command\":7}",
+    "cut": false
+   }
+  },
+  {
+   "why": "an empty command: as JSON",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"\"}\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "{\"command\": \"\"}",
+    "call": "{\"command\":\"\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "a preview cut to no object: only the text",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"ls"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"ls\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "{\"command\": \"ls",
+    "call": null,
+    "cut": false
+   }
+  },
+  {
+   "why": "a control character: as JSON",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"a\\u0001b\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"a\\u0001b\"}\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "{\"command\": \"a\\u0001b\"}",
+    "call": "{\"command\":\"a\\u0001b\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "a carriage return: as JSON",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"a\\rb\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"a\\rb\"}\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "{\"command\": \"a\\rb\"}",
+    "call": "{\"command\":\"a\\rb\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "a zero-width space: as JSON, written as its escape, so only the text",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"a​b\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"a\\u200bb\"}\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "{\"command\": \"a\\u200bb\"}",
+    "call": null,
+    "cut": false
+   }
+  },
+  {
+   "why": "cut in an inline command: as far as it goes, marked cut",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"echo a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b \", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": false,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\necho a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a ",
+   "shown": {
+    "tool": "Bash",
+    "description": "",
+    "raw": "echo a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a ",
+    "call": "{\"command\":\"echo a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a b a \"}",
+    "cut": true
+   },
+   "cut": 512
+  },
+  {
+   "why": "cut in a fenced command",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"x\\ny z\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": false,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\nx\ny",
+   "shown": {
+    "tool": "Bash",
+    "description": "",
+    "raw": "x\ny",
+    "call": "{\"command\":\"x\\ny\"}",
+    "cut": true
+   },
+   "cut": 60
+  },
+  {
+   "why": "cut right after a command that is closed",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"ls -la\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": false,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`ls -la`",
+   "shown": {
+    "tool": "Bash",
+    "description": "",
+    "raw": "ls -la",
+    "call": "{\"command\":\"ls -la\"}",
+    "cut": true
+   },
+   "cut": 61
+  },
+  {
+   "why": "cut in the label of the words",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"ls -la\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": false,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`ls -la`\n\nAgent",
+   "shown": {
+    "tool": "Bash",
+    "description": "",
+    "raw": "ls -la",
+    "call": "{\"command\":\"ls -la\"}",
+    "cut": true
+   },
+   "cut": 68
+  },
+  {
+   "why": "cut in the words: they stay words",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "List the folder",
+    "input_preview": "{\"command\": \"ls -la\", \"description\": \"List the folder\"}"
+   },
+   "how": false,
+   "pinned": false,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`ls -la`\n\nAgent intent:\n```\nList ",
+   "shown": {
+    "tool": "Bash",
+    "description": "List ",
+    "raw": "ls -la",
+    "call": "{\"command\":\"ls -la\"}",
+    "cut": true
+   },
+   "cut": 86
+  },
+  {
+   "why": "cut in the other arguments: not drawn, marked cut",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"ls\", \"timeout\": 5000, \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": false,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`ls`\n\nOther arguments:\n```\n{\"timeout\": ",
+   "shown": {
+    "tool": "Bash",
+    "description": "",
+    "raw": "ls\nOther arguments:\n{\"timeout\": ",
+    "call": "{\"command\":\"ls\"}",
+    "cut": true
+   },
+   "cut": 92
+  },
+  {
+   "why": "cut after the other arguments",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"ls\", \"timeout\": 5000, \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": false,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`ls`\n\nOther arguments:\n```\n{\"timeout\": 5000}\n```\n",
+   "shown": {
+    "tool": "Bash",
+    "description": "",
+    "raw": "ls\nOther arguments:\n{\"timeout\": 5000}",
+    "call": "{\"command\":\"ls\",\"timeout\":5000}",
+    "cut": true
+   },
+   "cut": 102
+  },
+  {
+   "why": "a Bash command with an invisible character: the JSON form, the character as its escape",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "List the files",
+    "input_preview": "{\"command\": \"ls\ufe0f -la\", \"description\": \"List the files\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nList the files\n```\n```\n{\"command\": \"ls\\ufe0f -la\", \"description\": \"List the files\"}\n```\nBlock above: 1 line(s), longest 60 characters; it can scroll sideways.",
+   "shown": {
+    "tool": "Bash",
+    "description": "List the files",
+    "raw": "{\"command\": \"ls\\ufe0f -la\", \"description\": \"List the files\"}",
+    "call": null,
+    "cut": false
+   }
+  },
+  {
+   "why": "another tool: invisible characters as their escapes, in the words and in the call",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "WebFetch",
+    "description": "a\u3164b\ufffcc\u2424d ⚠\ufe0f",
+    "input_preview": "{\"url\": \"x\udb40\udd00y\u034fz\u180ew\u2800\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `WebFetch`?** · id `abcde`\n```\na\\u3164b\\ufffcc\\u2424d ⚠\\ufe0f\n```\n```\n{\"url\": \"x\\udb40\\udd00y\\u034fz\\u180ew\\u2800\"}\n```",
+   "shown": {
+    "tool": "WebFetch",
+    "description": "a\\u3164b\\ufffcc\\u2424d ⚠\\ufe0f",
+    "raw": "{\"url\": \"x\\udb40\\udd00y\\u034fz\\u180ew\\u2800\"}",
+    "call": null,
+    "cut": false
+   }
+  },
+  {
+   "why": "in view: a command",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"echo one two three four five six;  echo seven          eight\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\necho one two three four five six;  echo seven          eight\n```\n\nBlock above: 1 line(s), longest 60 characters; it can scroll sideways.\n\nAgent intent:\n```\nSay it\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "echo one two three four five six;  echo seven          eight",
+    "call": "{\"command\":\"echo one two three four five six;  echo seven          eight\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "in view: with a # and the line on how to answer",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"echo one two three four five six;  echo seven          eight # nine\", \"description\": \"Say it\"}"
+   },
+   "how": true,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\necho one two three four five six;  echo seven          eight # nine\n```\n\nBlock above: 1 line(s), longest 67 characters; it can scroll sideways.\n\nWhat follows # may still run.\n\nAgent intent:\n```\nSay it\n```\nTo deny it, reply `no abcde`, or 👎 on this post. To allow it, answer at the terminal: this host pins your key, so a yes here does not count. The first answer wins.",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "echo one two three four five six;  echo seven          eight # nine",
+    "call": "{\"command\":\"echo one two three four five six;  echo seven          eight # nine\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "in view: no words",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "",
+    "input_preview": "{\"command\": \"a\\nb\", \"description\": \"\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\na\nb\n```\n\nBlock above: 2 line(s), longest 1 characters; it can scroll sideways.",
+   "shown": {
+    "tool": "Bash",
+    "description": "",
+    "raw": "a\nb",
+    "call": "{\"command\":\"a\\nb\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "in view: cut",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"echo one two three four five six;  echo seven          eight\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\necho one two three four five six;  echo seven          eight\n```\n\nBlock above:",
+   "cut": 135,
+   "shown": {
+    "tool": "Bash",
+    "description": "",
+    "raw": "echo one two three four five six;  echo seven          eight",
+    "call": "{\"command\":\"echo one two three four five six;  echo seven          eight\"}",
     "cut": true
    }
   }

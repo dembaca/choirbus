@@ -272,6 +272,16 @@
 .asks__chev { display: inline-block; width: 10px; color: var(--muted); font-weight: 600; transition: transform .12s; }
 .asks__chev--open { transform: rotate(90deg); }
 
+/* #1820: the expired asks, one folded section below the open ones, muted: they wait on nobody */
+.asks--expired { margin-top: 16px; }
+.asks--expired .asks__list { border-top: 1px solid var(--line); }
+.asks--expired .asks__group-name,
+.asks--expired .asks__need,
+.asks--expired .asks__decision { color: var(--muted); }
+.asks--expired .asks__need { font-weight: 400; }
+.asks--expired .asks__box { border-color: var(--line); background: var(--surface); }
+.asks--expired .asks__chat { border: 1px solid var(--line); background: var(--surface); color: var(--accent); }
+
 /* the Show and Group by controls side by side, wrapping on a narrow page */
 .asks__controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
 
@@ -300,3 +310,17 @@
 .asks__foreign-buttons button { min-height: 32px; padding: 0 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
 .asks__foreign-buttons .asks__foreign-yes { border-color: var(--accent); background: var(--accent); color: var(--on-btn); font-weight: 500; }
 .asks__foreign-buttons button:disabled { opacity: .55; cursor: not-allowed; }
+/* RT-6.43 step 14, ADR-031: the free text to the asking agent */
+.asks__remark { display: flex; flex-direction: column; gap: 8px; }
+.asks__remark textarea {
+  display: block; width: 100%; min-height: 75px; resize: vertical; padding: 8px 10px;
+  border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2);
+  font: inherit; color: inherit;
+}
+.asks__remark textarea:disabled, .asks__remark button:disabled { opacity: .55; cursor: not-allowed; }
+.asks__remark-row { display: flex; gap: 8px; align-items: center; justify-content: flex-end; }
+.asks__remark-row button {
+  padding: 6px 14px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface);
+}
+.asks__remark-over { color: var(--danger); font-weight: 600; }
+.asks__remark-sent p { margin: 0; }

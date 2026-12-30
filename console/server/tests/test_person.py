@@ -635,11 +635,11 @@ def test_the_own_record_is_decoded_strictly() -> None:
     now = 1_800_000_000
     good = {"v": 1, "name": "person-ann", "anchor": "ann", "iat": now, "exp": now + 900}
     assert nats_read.decode_record(json.dumps(good).encode(), now=now) == (
-        "person-ann", "ann", now + 900, None, now)
+        "person-ann", "ann", now + 900, None, now, 0)
     # answer_until (#628): 0 none, else within iat and exp; absent from an older service
     capped = {**good, "exp": now + 600, "answer_until": now + 600}
     assert nats_read.decode_record(json.dumps(capped).encode(), now=now) == (
-        "person-ann", "ann", now + 600, now + 600, now)
+        "person-ann", "ann", now + 600, now + 600, now, 0)
     assert nats_read.decode_record(json.dumps({**good, "answer_until": 0}).encode(),
                                    now=now).answer_until == 0  # type: ignore[union-attr]
     for bad in ({**good, "v": True}, {**good, "v": 1.0}, {**good, "iat": float(now)},
@@ -655,19 +655,19 @@ def test_the_own_record_is_decoded_strictly() -> None:
 
 def test_the_own_record_may_carry_answer_grace() -> None:
     """#1547: a login service from 0.134.0 adds ``answer_grace`` (seconds); the console from
-    0.133.0 accepts it as an integer from 0 to 7 days and ignores it, any other value drops
-    the record as before."""
+    0.133.0 accepts it as an integer from 0 to 7 days, the console from 0.134.0 reads it, any
+    other value drops the record as before."""
     now = 1_800_000_000
     good = {"v": 1, "name": "person-ann", "anchor": "ann", "iat": now, "exp": now + 900,
             "answer_until": now + 600}
-    want = ("person-ann", "ann", now + 900, now + 600, now)
+    want = ("person-ann", "ann", now + 900, now + 600, now)   # and the grace, 0 when absent
     for grace in (86400, 0, 7 * 86400):
         doc = json.dumps({**good, "answer_grace": grace}).encode()
-        assert nats_read.decode_record(doc, now=now) == want, grace
+        assert nats_read.decode_record(doc, now=now) == (*want, grace), grace
     no_until = {k: v for k, v in good.items() if k != "answer_until"}
     assert nats_read.decode_record(json.dumps({**no_until, "answer_grace": 86400}).encode(),
-                                   now=now) == ("person-ann", "ann", now + 900, None, now)
-    assert nats_read.decode_record(json.dumps(good).encode(), now=now) == want
+                                   now=now) == ("person-ann", "ann", now + 900, None, now, 86400)
+    assert nats_read.decode_record(json.dumps(good).encode(), now=now) == (*want, 0)
     for bad in (-1, "86400", 86400.0, True, None, 7 * 86400 + 1, 10**18):
         doc = json.dumps({**good, "answer_grace": bad}).encode()
         assert nats_read.decode_record(doc, now=now) is None, bad
@@ -1349,7 +1349,7 @@ async def test_a_members_reader_without_its_record_ends_its_reading() -> None:
 async def test_a_member_the_login_service_refuses_ends_her_reading_not_her_session() -> None:
     """ADR-035 point 6: a member taken out of the bus's member group (or without it at her login)
     is refused by the login service at each issue; NATS says "authorization violation". Her reader
-    retries for MEMBER_FIRST_SEC, then its reading ends `refused: …`, key and tokens wiped; the
+    retries for CREDENTIAL_SEC, then its reading ends `refused: …`, key and tokens wiped; the
     session stays, so its Manage page still shows."""
     dialer = Dialer(*["authz"] * 50)
     ended: list[bool] = []
@@ -1357,7 +1357,7 @@ async def test_a_member_the_login_service_refuses_ends_her_reading_not_her_sessi
     async def renew(refresh: str) -> auth.Tokens:
         return auth.Tokens("x", "y")
     r, view = reader_with(dialer, renew, on_end=lambda: ended.append(True), member=True)
-    with mock.patch.object(nats_read, "MEMBER_FIRST_SEC", 0.3), \
+    with mock.patch.object(nats_read, "CREDENTIAL_SEC", 0.3), \
             mock.patch.object(nats_read, "BACKOFF_MAX_SEC", 0.05):
         r.start()
         await until(lambda: not r.running)
@@ -1365,6 +1365,144 @@ async def test_a_member_the_login_service_refuses_ends_her_reading_not_her_sessi
     assert view.bus()["state"] == r.state
     assert not r.holds_secrets and ended == []
     assert len(dialer.tokens) >= 2
+
+
+class Clock:
+    """The reader's wall clock and its sleeps: a sleep takes no real time and moves the clock."""
+
+    def __init__(self) -> None:
+        self.now = 1_800_000_000.0
+        self._sleep = asyncio.sleep              # the real one: a test's own waits, and a turn of the loop
+
+    def time(self) -> float:
+        return self.now
+
+    async def sleep(self, sec: float) -> None:
+        self.now += sec
+        await self._sleep(0)
+
+
+@pytest.mark.parametrize("member", [False, True])
+async def test_a_refused_first_login_is_tried_for_15_minutes_an_operators_and_a_members_alike(member: bool) -> None:
+    """RT-6.43 step 4, ADR-035 point 6 (#1818): the bus refuses every connect of a login (too many
+    logins, no member, a login service that is down: NATS says the same). The reader tries at 0, 1, 3,
+    7, 15 and 31 s, then once a minute, 21 times in all, each try with one refresh at Keycloak, and
+    then its reading ends. The count is what a person who is neither operator nor member costs the login
+    service, and it stays below a person's own bucket there (12 a minute, a burst of 6)."""
+    clock, tried = Clock(), []
+    refreshes: list[str] = []
+
+    async def renew(refresh: str) -> auth.Tokens:
+        refreshes.append(refresh)
+        return auth.Tokens("x", "y")
+
+    async def dial(_access: str, _lost: Any) -> Any:
+        tried.append(clock.now - 1_800_000_000)
+        raise Exception("nats: 'Authorization Violation'")
+    with mock.patch.object(nats_read.time, "time", clock.time), \
+            mock.patch.object(nats_read.asyncio, "sleep", clock.sleep):
+        r, _view = reader_with(Dialer(), renew, member=member)
+        r.dial = dial  # type: ignore[method-assign]
+        r.start()
+        assert r._task is not None
+        await asyncio.wait_for(r._task, 10)
+    assert tried == [0, 1, 3, 7, 15, 31, *range(63, 904, 60)]
+    assert len(tried) == 21 and len(refreshes) == 20
+    assert r.state.startswith("refused:") and not r.holds_secrets
+    # the login service's bucket for a person's readers never runs dry
+    left, at = 6.0, 0.0
+    for t in tried:
+        left, at = min(6.0, left + (t - at) * 12 / 60) - 1, t
+        assert left >= 0
+
+
+async def test_a_member_refused_for_minutes_reads_by_itself_once_the_bus_lets_them_in() -> None:
+    """#1818: a slot that frees after ten minutes brings a member's page back with no new login."""
+    clock = Clock()
+    dialer = Dialer(*["authz"] * 15)
+
+    async def renew(refresh: str) -> auth.Tokens:
+        return auth.Tokens("x", "y")
+    with mock.patch.object(nats_read.time, "time", clock.time), \
+            mock.patch.object(nats_read.asyncio, "sleep", clock.sleep):
+        r, _view = reader_with(dialer, renew, member=True)
+        r.start()
+        try:
+            for _ in range(500):
+                await clock._sleep(0)
+                if r.connects:
+                    break
+            assert r.connects == 1 and len(dialer.tokens) == 16
+            assert clock.now - 1_800_000_000 > 600 and r.holds_secrets
+        finally:
+            await r.aclose()
+
+
+@pytest.mark.parametrize("member", [False, True])
+async def test_no_page_open_no_try_and_a_page_again_tries_on(member: bool) -> None:
+    """RT-6.43 step 4 (#1818): the last page closed ends the tries of a refused first login at once;
+    a page again (a reload, a stream the network cut) takes them up, the session being the same."""
+    dialer = Dialer(*["authz"] * 500)
+
+    async def renew(refresh: str) -> auth.Tokens:
+        return auth.Tokens("x", "y")
+    r, view = reader_with(dialer, renew, member=member)
+    with mock.patch.object(nats_read, "BACKOFF_MAX_SEC", 0.02):
+        r.start()
+        try:
+            view.page_opened()
+            view.page_opened()
+            await until(lambda: len(dialer.tokens) >= 3)
+            view.page_closed()                      # one of two tabs: the tries go on
+            seen = len(dialer.tokens)
+            await until(lambda: len(dialer.tokens) >= seen + 2)
+            view.page_closed()
+            seen = len(dialer.tokens)
+            await asyncio.sleep(0.3)
+            assert len(dialer.tokens) == seen and r.running
+            view.page_opened()
+            await until(lambda: len(dialer.tokens) >= seen + 2)
+        finally:
+            await r.aclose()
+
+
+async def test_a_refused_login_nobody_looks_at_keeps_its_secrets_no_longer() -> None:
+    """RT-6.43 step 4 (#1818): with every page closed the reading still ends at the end of the 15
+    minutes, key and tokens wiped, as with a page open."""
+    dialer = Dialer(*["authz"] * 500)
+    ended: list[bool] = []
+
+    async def renew(refresh: str) -> auth.Tokens:
+        return auth.Tokens("x", "y")
+    r, view = reader_with(dialer, renew, on_end=lambda: ended.append(True), member=True)
+    with mock.patch.object(nats_read, "BACKOFF_MAX_SEC", 0.02), \
+            mock.patch.object(nats_read, "CREDENTIAL_SEC", 0.5):
+        r.start()
+        view.page_opened()
+        await until(lambda: bool(dialer.tokens))
+        view.page_closed()
+        seen = len(dialer.tokens)
+        await until(lambda: not r.running)
+    assert len(dialer.tokens) == seen
+    assert r.state.startswith("refused:") and not r.holds_secrets and ended == []
+
+
+async def test_a_logout_ends_a_refused_logins_tries_at_once() -> None:
+    """RT-6.43 step 9 (#1818): the session's end stops the reader in the middle of its wait."""
+    dialer = Dialer(*["authz"] * 500)
+
+    async def renew(refresh: str) -> auth.Tokens:
+        return auth.Tokens("x", "y")
+    r, view = reader_with(dialer, renew, member=True)
+    with mock.patch.object(nats_read, "BACKOFF_MAX_SEC", 0.02):
+        r.start()
+        await until(lambda: len(dialer.tokens) >= 3)
+        view.close()                                # what the logout does (auth.Sessions.drop)
+        seen = len(dialer.tokens)
+        assert not r.holds_secrets
+        await until(lambda: not r.running)
+        await asyncio.sleep(0.2)
+    assert len(dialer.tokens) == seen
 
 
 def test_the_members_kind_is_the_login_services() -> None:

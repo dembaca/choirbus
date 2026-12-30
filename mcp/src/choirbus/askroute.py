@@ -1,4 +1,4 @@
-"""Ask routing modes (RT-6.25 in docs/arc42/06-runtime-view.md; ADR-005 phases 1, 2).
+"""Where an agent's ask goes (RT-6.25 in docs/arc42/06-runtime-view.md; ADR-005, as amended by #1867).
 
 Two classes of ask. A *question* is content: approach A or B, what first, who
 does X. An *approval* is an action with effect. ask_human takes the class the
@@ -7,57 +7,33 @@ its decision, answers or need's questions name an action with effect (FLOOR,
 the one list of them; all of need without a decision, `decided`): the floor
 decides, never the agent, and unclear stays approval.
 
-Two modes per home. `direct`: every ask goes to its human (RT-6.11).
-`coordinator`: a question of an agent that does not hold its home's crown goes
-to the home's 👑; approvals, the 👑's own asks and every ask in `direct` go to
-the human. Routing is not authority: the 👑's answer is from_agent, never
-from_trusted_human, so it approves nothing (ADR-001).
-
-The default is CB_ASK_ROUTE. A trusted human switches a home with a top-level
-post there whose first line is `ask-mode coordinator` or `ask-mode direct`
-(command). Each server that sees it keeps it in askmode-<uid>.env, 0600:
-
-    MODE=<direct|coordinator>
-    SOURCE=post            (a file without it is post)
-    POST=<the switching post's id>
-    AT=<its create_at, epoch ms>
-    HOME=<the home's channel id>
-    SET_BY=<the human's name>
-    CONFIRMED=1            (once the 👑's server confirmed it)
-
-A server reads no posts of the home for a switch (ADR-032, #831: no history read at the
-crown's tick): without that file and without pinned keys the mode is the host's default
-(CB_ASK_ROUTE) until a trusted human's switch arrives as an event. The 👑's server
-acknowledges a switch once in its thread; a holder that took the crown after
-the switch does so on the heartbeat.
-
-With the registrar's keys pinned (CB_RECORD_SIGNERS, ADR-005 phase 2, step 8)
-only the signed record sets the mode: since 0.115.0 the home's owner sets it in the
-console (the Homes page, ADR-029), earlier a human typed `/agent-ask-mode
-direct|coordinator` in the home; every server reads
-`<registrar>/register/v1/modes/<home>` at its first mode() and then every
-REFRESH_SEC on the heartbeat, verifies it (attest.verify_mode) and keeps it
-when it is newer (SOURCE=registrar, AT=set_at_ms) and set by one of its
-trusted humans. A switching post then changes nothing.
+No mode since 0.134.0 (#1867): the home's organisation pattern decides. With a
+coordinator, a question of an agent that does not hold its home's crown goes to
+the home's 👑 first (`coordinator`); approvals, `only_human` questions and the
+👑's own asks go to the human. Without one (pattern `ad-hoc`, RT-6.62, or no 👑
+reachable) every ask goes to the human at once. Routing is not authority: the
+👑's answer is from_agent, never from_trusted_human, so it approves nothing
+(ADR-001). The old setting (`CB_ASK_ROUTE`, the signed mode record) is read no
+more; older hosts still read the record themselves. A trusted human's `ask-mode …`
+post still goes to no agent's model: the 👑's server answers it once that there is
+no ask mode any more (observe).
 
 A question to the 👑 that neither it nor a trusted human answered within
 CB_ASK_ROUTE_WAIT_MIN minutes (default 15) is asked of the human by the asking
 agent's server, once (tick, from the reminders' heartbeat and under their lock,
 remind.tick). The post itself is the server's (fallback): it builds an ask card.
-(The rule that asked sooner when the 👑 set no receipt, ADR-007 step 5, never fired over
-NATS and was removed with the Mattermost election, #902.)
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
-from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import a2a, askclass, asks, askwords, attest, lease, owners, release, session_file, stats
+from . import a2a, askclass, asks, askwords, lease, owners, stats
 from . import config
 from .model import Mark, Post
 
@@ -70,18 +46,12 @@ QUESTION, APPROVAL = "question", "approval"
 CROWN = a2a.symbol(Mark.CROWN)
 NO_CROWN = f"no {CROWN} reachable in your home: asked the human at once"
 KINDS = (QUESTION, APPROVAL)
-DIRECT, COORDINATOR = "direct", "coordinator"
-MODES = (DIRECT, COORDINATOR)
-ENV = "CB_ASK_ROUTE"
 WAIT_ENV = "CB_ASK_ROUTE_WAIT_MIN"
 WAIT_MIN = 15
 # The server's own event when it asked the human instead of the 👑 (step 6).
 KIND = "ask_route"
 # The server's own fyi when it posted a queued ask (RT-6.11 step 2).
 POSTED = "ask_posted"
-# How many posts of the home `_confirm` reads to see whether the signed switch was acknowledged.
-READ_POSTS = 200
-ENV_SOURCE = "env"
 
 # --- the floor: actions with effect (step 1) -------------------------------------------
 # The plural nouns "tags" and "pushes" name things, not actions, and do not lift; every
@@ -258,22 +228,7 @@ def classify(declared: str, *texts: str) -> tuple[str, str | None]:
         return APPROVAL, named
     return kind, None
 
-
-# --- the mode (step 2) -----------------------------------------------------------------
-
-_warned: set[str] = set()
-
-
-def env_mode() -> str:
-    """CB_ASK_ROUTE: direct or coordinator; unset or anything else is direct,
-    the latter logged once."""
-    raw = config.env(ENV).strip().lower()
-    if raw in MODES:
-        return raw
-    if raw and raw not in _warned:
-        _warned.add(raw)
-        log.warning("%s=%r is no ask mode (direct, coordinator): direct", ENV, raw)
-    return DIRECT
+# --- whom a question goes to (step 2) ----------------------------------------------------
 
 
 def wait_sec() -> int:
@@ -283,342 +238,67 @@ def wait_sec() -> int:
     return (max(1, int(raw)) if raw.isdigit() else WAIT_MIN) * 60
 
 
+# RT-6.62 step 6: the route note while the home has no coordinator.
+NO_COORDINATOR = "this home has no coordinator (pattern ad-hoc, RT-6.62): asked the human at once"
+
+
+# --- an `ask-mode …` post (step 8, #1867) -------------------------------------------------
+
 _COMMAND = re.compile(r"`?ask-mode\s+(direct|coordinator)`?[.!]?", re.I)
+# The 👑's one answer in the thread of a trusted human's `ask-mode …` post (#1867).
+GONE = (f"There is no ask mode any more (since 0.134.0): with a coordinator the agents here ask "
+        f"the {CROWN} their questions first, without one the person. Approvals always go to a "
+        "person, never to an agent. This post changes nothing.")
 
 
 def command(message: str) -> str | None:
-    """The mode a post's first line sets: `ask-mode coordinator` or
-    `ask-mode direct`, any case, in backticks too; None for anything else."""
+    """The mode a post's first line names: `ask-mode coordinator` or `ask-mode direct`,
+    any case, in backticks too; None for anything else."""
     first = (message or "").strip().split("\n", 1)[0].strip()
     m = _COMMAND.fullmatch(first)
     return m[1].lower() if m else None
 
 
-POST_SOURCE, REGISTRAR = "post", "registrar"
-# How often a server reads the registrar's record of its home again (step 8),
-# on the reminders' heartbeat; the first mode() of a process reads it at once.
-REFRESH_SEC = 120
-
-
-def _path(uid: str) -> Path | None:
-    key = session_file.state_key(uid)
-    return session_file.state_dir() / f"askmode-{key}.env" if session_file.key_ok(key) else None
-
-
-def signed() -> bool:
-    """Whether the registrar's keys are pinned (CB_RECORD_SIGNERS): then only
-    its signed record sets a home's mode (step 8), else a trusted human's post
-    (step 2)."""
-    return attest.configured()
-
-
-def stored(uid: str, home: str, *, source: str | None = None) -> dict[str, str] | None:
-    """What is kept for this home: MODE, SOURCE (post or registrar; a file
-    without it is post), AT, HOME, POST or SET_BY, CONFIRMED once the 👑's
-    server confirmed it; None without one, or with `source` one from another."""
-    path = _path(uid)
-    try:
-        lines = path.read_text().splitlines() if path else []
-    except OSError:
-        return None
-    got = {k: v for k, sep, v in (line.partition("=") for line in lines) if sep}
-    if got.get("HOME") != home or got.get("MODE") not in MODES or not got.get("AT", "").isdigit():
-        return None
-    got.setdefault("SOURCE", POST_SOURCE)
-    return got if source is None or got["SOURCE"] == source else None
-
-
-def _current(uid: str, home: str) -> dict[str, str] | None:
-    """The kept mode that counts: the registrar's record with keys pinned,
-    else a switching post."""
-    return stored(uid, home, source=REGISTRAR if signed() else POST_SOURCE)
-
-
-def _signer(origin: str) -> str:
-    """Who signed a kept record: the bridge when it was read from CB_RECORDS_URL
-    (FROM=bridge, plan B gate 6), else the registrar."""
-    return "the bridge" if origin == "bridge" else "the registrar"
-
-
-def _write(uid: str, fields: dict[str, str]) -> bool:
-    path = _path(uid)
-    if path is None:
+async def _by_trusted_human(client: ChatPort, post: Post, home: str) -> bool:
+    """A top-level post in the home by a trusted human (by the account, as for
+    from_trusted_human, RT-6.8), never a webhook's or an agent's."""
+    if (post.channel_id != home or post.root_id or post.type or post.from_webhook
+            or post.delete_at or not post.user_id):
         return False
-    try:
-        session_file.write_private(path, "".join(f"{k}={v}\n" for k, v in fields.items() if v))
-    except OSError as exc:
-        log.info("ask mode not kept: %s", exc)
+    if post.user_id not in await client.trusted_humans():
         return False
-    return True
-
-
-def _store(uid: str, home: str, post: Post, mode: str, who: str) -> bool:
-    """Keep the switch when it is newer than the one kept; whether it was."""
-    old = stored(uid, home, source=POST_SOURCE)
-    if old is not None and int(old["AT"]) >= post.create_at:
-        return False
-    if not _write(uid, {"MODE": mode, "SOURCE": POST_SOURCE, "POST": post.id,
-                        "AT": str(post.create_at), "HOME": home, "SET_BY": who}):
-        return False
-    log.info("ask mode %s from post %s", mode, post.id)
-    return True
-
-
-async def _switches(client: ChatPort, post: Post, home: str) -> tuple[str, str] | None:
-    """The mode the post switches its home to and the human's name: a
-    top-level post in the home, by a trusted human (by the account, as for
-    from_trusted_human, RT-6.8), never a webhook's or an agent's, with the
-    command; None otherwise."""
-    mode = command(post.message)
-    if (mode is None or post.channel_id != home or post.root_id or post.type
-            or post.from_webhook or post.delete_at or not post.user_id):
-        return None
-    trusted = await client.trusted_humans()
-    if post.user_id not in trusted:
-        return None
-    if post.user_id in await client.agents({post.user_id}):
-        return None
-    return mode, trusted[post.user_id]
-
-
-_ACK = {
-    COORDINATOR: (f"ask-mode coordinator, set by {{who}}: the agents here ask the {CROWN} their "
-                  "questions first; approvals still go to a human, never to an agent. A "
-                  "question unanswered for {wait} min goes to its human."),
-    DIRECT: "ask-mode direct, set by {who}: every ask goes to its human again.",
-}
-# Step 8: the confirmation of a registrar's record names its source.
-_SIGNED = "{who} in the console (signed by {signer})"
-_HINT = ("With the registrar's keys pinned, the home's owner sets the mode `{mode}` in the console "
-         "(the Homes page), signed by {signer}, so this post changes nothing.")
-
-
-async def _reply_once(client: ChatPort, post_id: str, text: str, uid: str,
-                      thread_posts: tuple[Post, ...] | None = None) -> None:
-    """The 👑's one reply in a switch's thread; none when the thread has one
-    already (another holder, a restart)."""
-    posts = (await client.thread(post_id)).posts if thread_posts is None else thread_posts
-    if any(p.kind == a2a.ASK_MODE for p in posts):
-        return
-    text = lease.with_crown(text, uid, here=await lease.crown_here(client, uid, root_id=post_id))
-    stats.record("post", chars=len(text), w="other")  # RT-6.9: the 👑's acknowledgement, the server's own
-    await client.post(text, root_id=post_id, props=a2a.props(kind=a2a.ASK_MODE))
-
-
-async def _acknowledge(client: ChatPort, post_id: str, mode: str, uid: str, who: str = "") -> None:
-    """The 👑's one reply in the switch's thread (step 2)."""
-    posts = (await client.thread(post_id)).posts
-    if not who:  # kept before 0.68.0, without SET_BY
-        root = next((p for p in posts if p.id == post_id), None)
-        if root is not None and root.user_id:
-            who = (await client.usernames({root.user_id})).get(root.user_id, "")
-    text = _ACK[mode].format(who=who or "a trusted human", wait=wait_sec() // 60)
-    await _reply_once(client, post_id, text, uid, posts)
-
-
-async def _confirm(client: ChatPort, uid: str, home: str) -> None:
-    """The 👑's server confirms the kept mode once (steps 2, 8): a switching
-    post in its thread, a registrar's record top-level in the home. None when
-    one is there already (another holder, a restart); either way it is marked
-    CONFIRMED. Also for a switch kept while no server held the crown."""
-    got = _current(uid, home)
-    if got is None or got.get("CONFIRMED"):
-        return
-    mode = got["MODE"]
-    if got["SOURCE"] == REGISTRAR:
-        since = int(got["AT"]) - attest.SKEW_SEC * 1000
-        head = f"ask-mode {mode},"
-        posts = await client.channel_posts(home, per_page=READ_POSTS)
-        if not any(p.kind == a2a.ASK_MODE and not p.root_id and p.create_at >= since
-                   and head in p.message for p in posts):
-            who = _SIGNED.format(who=got.get("SET_BY") or "a trusted human",
-                                  signer=_signer(got.get("FROM", "")))
-            text = _ACK[mode].format(who=who, wait=wait_sec() // 60)
-            text = lease.with_crown(text, uid, here=await lease.crown_here(client, uid, home))
-            stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own post
-            await client.post(text, channel_id=home, props=a2a.props(kind=a2a.ASK_MODE))
-    elif got.get("POST"):
-        await _acknowledge(client, got["POST"], mode, uid, got.get("SET_BY", ""))
-    _write(uid, {**got, "CONFIRMED": "1"})
+    return post.user_id not in await client.agents({post.user_id})
 
 
 async def observe(client: ChatPort, post: Post, uid: str) -> bool:
-    """A post the inbox sees, live or in its backfill: True when it is a
-    switch by a trusted human in the home, which goes to no agent's model.
-    Kept when newer than the kept one; the 👑's server acknowledges it then.
-    With the registrar's keys pinned it switches nothing: the 👑's server
-    answers it once with how the mode is set (step 8). Fails open: False on
-    any error, and the post goes on as any post."""
+    """A post the inbox sees, live or in its backfill: True when it is a trusted
+    human's `ask-mode …` post in the home, which goes to no agent's model; the 👑's
+    server answers it once in its thread (GONE) and nothing is kept or switched.
+    Anyone else's is a post like any other, and so is every one while `ad-hoc` counts
+    (no 👑 to answer it: it reaches the agents as a person's post). Fails open: False
+    on any error."""
     if command(post.message) is None:
         return False
     try:
-        home = await lease.home_id(client)  # crown_held below: this home's crown only (#258)
-        found = await _switches(client, post, home)
-        if found is None:
+        if await no_crown() or not await _by_trusted_human(client, post, await lease.home_id(client)):
             return False
-        mode, who = found
-        if signed():
-            if lease.crown_held(uid):  # the crown of this home only (ADR-002, #258)
-                await _reply_once(client, post.id, _HINT.format(mode=mode, signer=release.records_signer()), uid)
-            return True
-        if _store(uid, home, post, mode, who) and lease.crown_held(uid):
-            await _confirm(client, uid, home)
-            await lease.header_tick(client, uid)  # RT-6.6 step 7: the header shows it
+        if lease.crown_held(uid):  # the crown of this home only (ADR-002, #258)
+            posts = (await client.thread(post.id)).posts
+            if not any(p.kind == a2a.ASK_MODE for p in posts):  # another holder, a restart
+                text = lease.with_crown(GONE, uid, here=await lease.crown_here(client, uid, root_id=post.id))
+                stats.record("post", chars=len(text), w="other")  # RT-6.9: the server's own
+                await client.post(text, root_id=post.id, props=a2a.props(kind=a2a.ASK_MODE))
         return True
     except Exception as exc:  # noqa: BLE001 — fail open
         log.info("ask mode post %s not read: %s", post.id or None, exc)
         return False
 
 
-# --- the registrar's signed record (step 8, ADR-005 phase 2) ---------------------------
+async def no_crown() -> bool:
+    """Whether the home's pattern `ad-hoc` counts here (pattern.no_crown): then no 👑 to ask."""
+    from . import pattern  # here: pattern imports follow, which imports lease
 
-_fetched: dict[str, float] = {}  # home -> when this process last asked the registrar
-_noted: set[tuple[str, ...]] = set()  # refused or ignored records, logged once
-# home -> why the last read gave no record to go by: not read, refused, or set by someone who
-# is not a trusted human here; '' after a read that answered (a record, or none set) (#728)
-_unread: dict[str, str] = {}
-
-
-def _note(key: tuple[str, ...], msg: str, *args: object) -> None:
-    if key not in _noted:
-        _noted.add(key)
-        log.info(msg, *args)
-
-
-async def refresh(client: ChatPort, uid: str, home: str, now: float | None = None) -> bool:
-    """Step 8: read the registrar's record of the home, verify it against the
-    pinned keys and keep it when it is newer than the kept one and set by a
-    trusted human of this session (by id: authority from trust, ADR-001); the
-    👑's server confirms a record it newly kept. Whether it kept one. Never
-    raises: what is kept holds, and the next cadence tries again."""
-    _fetched[home] = time.time() if now is None else now
-    # Where this read goes (plan B gate 6), kept with what it gives: FROM=bridge.
-    origin = "bridge" if release.records_configured() else ""
-    signer = release.records_signer()
-    try:
-        token = await client.ask_mode_record(home)
-    except Exception as exc:  # noqa: BLE001 — the kept one holds
-        log.info("ask mode: %s's record not read: %s", signer, exc)
-        _unread[home] = f"{signer}'s record not read ({type(exc).__name__})"  # no text: the model reads it
-        return False
-    _unread[home] = ""
-    if token is None:
-        return False  # none set there: the kept one holds (`direct` is the reset)
-    try:
-        record, why = attest.verify_mode(token, attest.pinned(), channel_id=home)
-        if record is None:
-            _note((home, why), "ask mode: %s's record for %s refused: %s", signer, home, why)
-            _unread[home] = f"{signer}'s record refused: {why}"
-            return False
-        if record.set_by_id not in await client.trusted_humans():
-            _note((home, record.set_by_id, str(record.set_at_ms)),
-                  "ask mode %s by %s ignored: not a trusted human of this session", record.mode,
-                  record.set_by)
-            _unread[home] = (f"{signer}'s record ({record.mode}) was set by {record.set_by}, "
-                             "not a trusted human of this session")
-            return False
-        old = stored(uid, home, source=REGISTRAR)
-        if old is not None and int(old["AT"]) >= record.set_at_ms:
-            return False
-        if not _write(uid, {"MODE": record.mode, "SOURCE": REGISTRAR, "AT": str(record.set_at_ms),
-                            "HOME": home, "SET_BY": record.set_by, "SET_BY_ID": record.set_by_id,
-                            "FROM": origin}):
-            return False
-        log.info("ask mode %s from %s, set by %s", record.mode, _signer(origin), record.set_by)
-        if lease.crown_held(uid):
-            await _confirm(client, uid, home)
-        return True
-    except Exception as exc:  # noqa: BLE001 — the kept one holds
-        log.info("ask mode: %s's record not kept: %s", signer, exc)
-        _unread[home] = f"{signer}'s record not kept: {type(exc).__name__}"
-        return False
-
-
-async def _heartbeat(client: ChatPort, uid: str, now: float) -> None:
-    """On the reminders' heartbeat: read the registrar's record again every
-    REFRESH_SEC (keys pinned), and the 👑's server confirms a kept mode no one
-    confirmed yet (one kept while no server held the crown). Never raises."""
-    try:
-        home = await lease.home_id(client)
-        last = _fetched.get(home)
-        if signed() and (last is None or now - last >= REFRESH_SEC):
-            await refresh(client, uid, home, now)
-        if lease.crown_held(uid):
-            await _confirm(client, uid, home)
-    except Exception as exc:  # noqa: BLE001 — the next heartbeat tries again
-        log.info("ask mode: not refreshed: %s", exc)
-
-
-async def _mode(client: ChatPort, uid: str) -> tuple[str, str, str]:
-    try:
-        home = await client.work_channel_id()
-    except Exception as exc:  # noqa: BLE001 — the default
-        log.info("ask mode: no home: %s", exc)
-        return env_mode(), ENV_SOURCE, ""
-    if signed():  # step 8: the registrar's record only, read once here, then on the heartbeat
-        if home not in _fetched:
-            await refresh(client, uid, home)
-        got = stored(uid, home, source=REGISTRAR)
-        return ((got["MODE"], REGISTRAR, got.get("SET_BY", "")) if got
-                else (env_mode(), ENV_SOURCE, ""))
-    got = stored(uid, home, source=POST_SOURCE)
-    return (got["MODE"], got.get("POST") or ENV_SOURCE, "") if got else (env_mode(), ENV_SOURCE, "")
-
-
-def known(uid: str, home: str) -> bool:
-    """Whether this session knows the home's mode as the signed records say it (#728): always
-    without pinned keys; with them, when it keeps a signed record, or its last read answered
-    that none is set while this host's CB_ASK_ROUTE is `direct` too (the reset: what the
-    records' silence means). Not before the first read, nor after one that was not read, was
-    refused or was set by someone not trusted here, nor with nothing set and CB_ASK_ROUTE
-    `coordinator` (step 8: that host's own default, not the home's mode): then as 👑 it
-    writes no bus part into the header (RT-6.6 step 7)."""
-    if not signed() or stored(uid, home, source=REGISTRAR) is not None:
-        return True
-    return home in _fetched and not _unread.get(home) and env_mode() == DIRECT
-
-
-def _unknown_why(uid: str, home: str) -> str:
-    """Why known() is False, for bus_info; '' when it is True."""
-    if known(uid, home):
-        return ""
-    if home not in _fetched:
-        return "the signed record is not read yet"
-    return _unread.get(home) or (f"{release.records_signer()} has no mode set for this home; "
-                                 f"{ENV}={env_mode()} is this host's own default")
-
-
-async def mode(client: ChatPort, uid: str) -> tuple[str, str]:
-    """The home's ask mode and its source: "registrar" (keys pinned, step 8),
-    the switching post's id, or "env". Keys pinned: the registrar's record
-    only, read at the first call and then on the heartbeat. Else the kept
-    switch, else the default; no post is read. An error leaves what is kept,
-    else the default."""
-    found, source, _ = await _mode(client, uid)
-    return found, source
-
-
-async def info(client: ChatPort, uid: str) -> dict[str, object]:
-    """bus_info's ask_mode: mode, source, set_by for the registrar's record,
-    and whether the mode is signed; `from: bridge` when that record was read
-    from CB_RECORDS_URL (plan B gate 6; `source` stays "registrar")."""
-    found, source, who = await _mode(client, uid)
-    kept = None
-    home = ""
-    try:
-        home = await client.work_channel_id()
-    except Exception:  # noqa: BLE001 — no home now: no `from`, no `unread`
-        home = ""
-    if source == REGISTRAR and home:
-        kept = stored(uid, home, source=REGISTRAR)
-    bridge = kept is not None and kept.get("FROM") == "bridge"
-    # #728: keys pinned and no signed record to go by: say why, and that the mode shown is only
-    # this host's default, which a 👑 does not write into the header.
-    why = _unknown_why(uid, home) if signed() and source != REGISTRAR and home else ""
-    return {"mode": found, "source": source, **({"set_by": who} if who else {}),
-            "signed": source == REGISTRAR, **({"from": "bridge"} if bridge else {}),
-            **({"unread": why, "warning": "the signed ask mode record was not taken; this is the "
-                                          "host's default, not the home's mode"} if why else {})}
+    return await asyncio.to_thread(pattern.no_crown)
 
 
 async def _peer_holder(client: ChatPort, holder: str) -> bool:
@@ -635,10 +315,13 @@ async def _peer_holder(client: ChatPort, holder: str) -> bool:
 async def coordinator(client: ChatPort, username: str) -> tuple[str, str]:
     """The home's 👑 to ask a question (RT-6.25 step 3), as coordinator("who") finds
     it, and why not: a live 👑 among the agents of the home that is a peer of
-    this session. ('', note) for none, for the asking agent itself, for a 👑
+    this session. ('', note) for none, for a home without a coordinator (pattern
+    `ad-hoc`, RT-6.62 step 6), for the asking agent itself, for a 👑
     that is no peer (foreign, unbound, not readable, owner split off: a
     question never goes to one) or when the roster cannot be read (step 5:
     the human)."""
+    if await no_crown():
+        return "", NO_COORDINATOR
     try:
         holder = await lease.coordinator_of(client, await client.work_channel_id())
     except Exception as exc:  # noqa: BLE001 — unsure: the human
@@ -687,11 +370,8 @@ async def _answered(client: ChatPort, uid: str, pid: str, coord: str) -> bool:
 async def tick(client: ChatPort, uid: str, now: float | None = None) -> float | None:
     """The questions to the 👑 whose wait is over: settled ones are marked,
     the others asked of the human (fallback). Seconds until the next is due,
-    None for none. Never raises: a failed one is tried at the next tick.
-    First the mode's heartbeat: the registrar's record read again, a kept
-    mode confirmed by the 👑's server (steps 2, 8)."""
+    None for none. Never raises: a failed one is tried at the next tick."""
     now = now or time.time()
-    await _heartbeat(client, uid, now)
     wait, nxt = wait_sec(), None
     questions = asks.questions_open(uid)
     for pid, at, coord, human in questions:

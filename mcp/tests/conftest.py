@@ -70,6 +70,17 @@ _HARNESS_SESSION_ENV = ("CLAUDE_CODE_SESSION_ID", "OPENCODE_SESSION_ID", "PI_SES
 
 
 @pytest.fixture(autouse=True)
+def _reconnect_soon(request, monkeypatch):
+    """The live rig's drops reconnect within 0.5 to 1 s, as before #1819, so their timeouts hold; the
+    host's own fast phase waits 1 to 5 s (RT-6.36 step 2), which test_reconnect.py reads unpatched."""
+    if request.module.__name__.endswith("test_reconnect"):
+        return
+    from choirbus import reconnect
+
+    monkeypatch.setattr(reconnect, "FAST_WAIT_SEC", (0.5, 1.0))
+
+
+@pytest.fixture(autouse=True)
 def _no_harness_session(monkeypatch):
     """No test inherits the session id of the harness it runs in (#491)."""
     for name in _HARNESS_SESSION_ENV:
@@ -190,6 +201,7 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
 
     monkeypatch.setattr(_hostsettings, "_state", _hostsettings.State())
     monkeypatch.setattr(_hostsettings, "LOOKUP_PAUSES", (0.0, 0.0))  # no waiting between tries
+    monkeypatch.setattr(_hostsettings, "FETCH_PAUSES", (0.0, 0.0))
     # What failed at this start (#825): none, and its file lies in the test's own state dir.
     from choirbus import startstage as _startstage
 
@@ -221,6 +233,16 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     # The crown's handover over NATS (RT-6.38 step 12): the named agent, the step-asides done.
     monkeypatch.setattr(_lease, "_handover_to", None)
     monkeypatch.setattr(_lease, "_stepped_aside", set())
+    # No crown in `ad-hoc` (RT-6.62 step 6): the withdrawal and the holder's HANDOVER to nobody, once each.
+    monkeypatch.setattr(_lease, "_adhoc_withdrawn", False)
+    monkeypatch.setattr(_lease, "_adhoc_handed", False)
+    monkeypatch.setattr(_lease, "_adhoc_lost", False)
+    monkeypatch.setattr(_lease, "_pattern_seen", None)  # RT-6.62: the pattern the last tick acted on
+    monkeypatch.setattr(_lease, "_pattern_told", None)
+    monkeypatch.setattr(_lease, "_pattern_waited", False)
+    from choirbus import opencall as _opencall
+
+    _opencall.reset()
     # Plan B piece 9: the status the presence states, and the warning about piece 2.
     monkeypatch.setattr(_lease, "_shown", None)
     # The status is shown by the bridge in every home (ADR-032, #831): the chat fake of the test
@@ -262,7 +284,7 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
 
     monkeypatch.setattr(_lease, "_over_bridge", over_bridge)
     monkeypatch.setattr(_lease, "_to_bridge", to_bridge)
-    from choirbus import askroute, debug, lease, life, mandate, owners, receipt, usage
+    from choirbus import debug, lease, life, mandate, owners, receipt, usage
 
     debug.reset()  # the debug record read and the events seen (RT-6.31)
     usage.reset()  # the last usage report of the session (ADR-008)
@@ -281,7 +303,6 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.delenv("CB_SETTINGS_URL", raising=False)
     # The home crown_held compares CROWN_HOME with (ADR-002, #258).
     monkeypatch.setattr(lease, "_home", [""])
-    askroute._fetched.clear()
     # What the mandate reader keeps per process (RT-6.26).
     for kept in (mandate._reads, mandate._fetched, mandate._judged, mandate._noted, mandate._crowns):
         kept.clear()
@@ -309,6 +330,7 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     monkeypatch.setattr(_login, "_current", None)
     monkeypatch.setattr(_login, "_task", None)
     monkeypatch.setattr(_server, "_nats_phase", "")
+    monkeypatch.setattr(_server, "_stale_trusted", {})  # by post id, and tests share their ids
     monkeypatch.setattr(_server, "_bus_since", None)  # the card's `since` (#367): per process
     yield
     # monkeypatch restores the real environment itself; session_start also writes
@@ -366,13 +388,15 @@ TEST_INSTALLATION = ("https://kc.example.test/realms/bus", "agent-bus")
 @pytest.fixture(autouse=True)
 def _signed_approvals_forgotten() -> Iterator[None]:
     """The signed approvals records and the bound home of one test never reach the next (RT-6.52 step 12)."""
-    from choirbus import approvallevel, foreignrecord
+    from choirbus import approvallevel, foreignrecord, pattern
 
     approvallevel.reset()
     foreignrecord.reset()
+    pattern.reset()  # the pattern records, the bound attestation and the start's wait (ADR-026 point 3)
     yield
     approvallevel.reset()
     foreignrecord.reset()
+    pattern.reset()
 
 
 @pytest.fixture(autouse=True)

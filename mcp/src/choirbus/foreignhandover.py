@@ -46,19 +46,26 @@ def _takeable_here(h: Held, digest_now: str) -> bool:
     return h.takeable(digest_now) and h.key not in foreignentry._handed
 
 
+def not_handed(entry: str) -> None:
+    """What `take` gave out reached no agent: the session ended meanwhile, and the next one hands it over, or its way to
+    the queue broke off. Or its answer is void since the post changed: the next answer releases the post as it is then (`Gate.ask_anew`)."""
+    foreignentry._handed.discard(entry)
+
+
 def handed_here(entry: str) -> bool:
     """This process handed the released post to its agent already (`take`)."""
     return entry in foreignentry._handed
 
 
-def collected(entry: str) -> None:
+def collected(entry: str, digest_now: str = "") -> None:
     """The agent collected the post this process handed over: a released one's entry is no longer `pending`, one
-    handed on the inbox's way (`out`) goes."""
+    handed on the inbox's way (`out`) goes. `digest_now`, the digest of what it collected: an older text ends nothing
+    for the one released since (an edit)."""
     def done(s: _State) -> None:
         h = s.held.get(entry)
         if h is not None and h.out:
             del s.held[entry]
-        elif h is not None and h.pending:
+        elif h is not None and h.pending and (not digest_now or h.takeable(digest_now)):
             s.held[entry] = replace(h, pending=False)
     foreignhold._change(done, local=True, strict=True)
 

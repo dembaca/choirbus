@@ -117,7 +117,7 @@ class Reading {
     }
     if (c.kind === "follow") await this.follow(c, d.home, at)
     else if (WHOLE.includes(c.kind)) await this.whole(c, d.home, at)
-    else this.refuse(d.home, at, c, "kind") // a key's object: no host takes one from here (ADR-038)
+    else this.refuse(d.home, at, c, "kind") // a home's `pattern` is none of these settings; a key's object no host takes from here (ADR-038)
   }
 
   private refuse(home: string, at: number, c: { kind: Kind; obj: { iat: number } } | null, reason: string): void {

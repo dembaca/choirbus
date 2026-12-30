@@ -26,12 +26,12 @@ from typing import Any
 
 import pytest
 from test_console_answer import ASK_ID, World, _body
-from test_natsbus import HOUR_NS, Rig, _api, _login_service, until
+from test_natsbus import HOUR_NS, Rig, _login_service, hold_reconnect, make_consumer, until
 from replay_rig import MM2, History, _ids, _raw, _reaction, _setup
 from replay_rig import _events, _queued, _settle
 from test_renewal_drain import _renew, _slow_bob
 
-from choirbus import asks, natsbus, server
+from choirbus import asks, natsbus, reconnect, server
 from choirbus.nats_port import person_id
 from choirbus.natsbus import HU_SINCE, NatsBus, NatsSettings, PersonEvent
 
@@ -57,7 +57,7 @@ def _people(agent: str, ch: str, start: Start = NEW) -> dict[str, Any]:
     answers and remarks; where `start` says (the hello's `@hu.<ch>` + 1, its pause)."""
     cfg: dict[str, Any] = {"durable_name": f"{agent}_hu_{ch}", "deliver_subject": f"deliver.{agent}.hu.{ch}",
                            "ack_policy": "none", "deliver_policy": "new", "inactive_threshold": HOUR_NS,
-                           "filter_subjects": [f"bus.hu.{ch}.*", f"bus.ans.{ch}.*", f"bus.remark.{ch}.*"],
+                           "filter_subjects": [f"bus.hu.{ch}.*", f"bus.ans.{ch}.*", f"bus.note.{ch}.*"],
                            "metadata": {"agent": agent}}
     if start.seq:
         cfg["deliver_policy"], cfg["opt_start_seq"] = "by_start_sequence", start.seq + 1
@@ -69,8 +69,7 @@ def _people(agent: str, ch: str, start: Start = NEW) -> dict[str, Any]:
 
 async def _make_people(rig: Rig, agent: str, ch: str, start: Start = NEW) -> None:
     await rig.admin.request(f"$JS.API.CONSUMER.DELETE.BUS.{agent}_hu_{ch}", b"", timeout=5)
-    await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.BUS.{agent}_hu_{ch}",
-               {"stream_name": "BUS", "config": _people(agent, ch, start)})
+    await make_consumer(rig.admin, "BUS", _people(agent, ch, start))
 
 
 def _service(rig: Rig, ref: list[NatsBus], channels: list[str]) -> Callable[[int], Awaitable[None]]:
@@ -144,6 +143,7 @@ async def test_lost_stays_through_failed_logins_until_one_succeeds(
     a connection that logged in and subscribed clears it."""
     hellos = _spy_hellos(monkeypatch)
     monkeypatch.setattr(natsbus, "reconnect_waits", lambda jitter=None, cap=0.0: iter(lambda: 0.05, None))
+    monkeypatch.setattr(reconnect, "FAST_WAIT_SEC", (0.05, 0.05))  # the server-away waits (#1819)
     login = rig.logins["bob"]
     bob, _ = await rig.agent("bob", bus_kw={"renew_sec": 2.0})
     real_dial, fails = bob._dial, {"left": 0}
@@ -484,6 +484,7 @@ async def test_a_first_connect_that_failed_sends_no_lost(rig: Rig, monkeypatch: 
     once); after that connection a lost one says it."""
     hellos = _spy_hellos(monkeypatch)
     monkeypatch.setattr(natsbus, "reconnect_waits", lambda jitter=None, cap=0.0: iter(lambda: 0.05, None))
+    monkeypatch.setattr(reconnect, "FAST_WAIT_SEC", (0.05, 0.05))  # the server-away waits (#1819)
     login = rig.logins["bob"]
     bob = NatsBus(NatsSettings(servers=(rig.url,), home="home"), login, "bob", lambda e: None, heartbeat_sec=0.2)
     await _login_service(rig.admin, bob.name, ["home"], {})
@@ -512,6 +513,7 @@ async def test_a_late_persons_post_and_reaction_come_marked_replayed(
     agent marked `replayed`, as the bridge's replay marked them; one of a short drop does not."""
     monkeypatch.setattr(natsbus, "PEOPLE_LATE_SEC", 1.0)  # the rig's stand-in for 60 s
     monkeypatch.setattr(natsbus, "reconnect_waits", lambda jitter=None, cap=0.0: iter(lambda: 1.5, None))
+    monkeypatch.setattr(reconnect, "FAST_WAIT_SEC", (1.5, 1.5))  # the server-away waits (#1819)
     port, _inner, fake = _setup(monkeypatch, History([]))
     ev = await _events(port)
     told: list[Any] = []
@@ -526,6 +528,7 @@ async def test_a_late_persons_post_and_reaction_come_marked_replayed(
     rig.logins["alice"].hook = _service(rig, ref, ["home"])
     alice, _ = await rig.agent("alice", bus_kw={"on_person": port._on_person})
     ref.append(alice)
+    hold_reconnect(monkeypatch, alice, 1.5)  # the outage outlasts PEOPLE_LATE_SEC
     await _make_people(rig, alice.name, "home")
     await _person(rig, "home", {"kind": "post", "mm": "e" * 26, "text": "live"})
     await until(lambda: alice._last_seq.get("hu.home", 0) > 0, what="the live post")

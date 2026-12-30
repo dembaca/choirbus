@@ -6,6 +6,7 @@ would make, so no server is needed (the live ones are test_nats_live).
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -543,6 +544,42 @@ def test_an_idle_agents_renewed_empty_record_keeps_its_home() -> None:
     assert f.home_of(AGENT_A) == "alpha"
 
 
+def test_the_post_mark_stands_still_while_the_agents_clock_runs_ahead() -> None:
+    """#1644, RT-6.43 step 16: one post, stated 60 s ahead of the server's clock. `lastPostAt` moves with
+    each presence until the clock is there; the mark, which lights the agent, does not."""
+    f = Fleet()
+    feed(f, (*attestation_of(AGENT_A, "dion", "dion"), ack("PRESENCE", "console", 1, 1, 1763980700.0)))
+    seen = []
+    for i, at in enumerate((1763980710.0, 1763980740.0)):
+        feed(f, (*presence_with(AGENT_A, PresenceCard(last_post=1763980770)),
+                 ack("PRESENCE", "console", 2 + i, 2 + i, at)))
+        card = f.card(AGENT_A, "dion")
+        assert card is not None
+        seen.append((card["lastPostAt"], card["postMark"]))
+    assert seen == [(1763980710_000, 1763980770), (1763980740_000, 1763980770)]
+
+
+def test_the_posts_of_the_day_and_the_curve_are_the_presences_and_none_offline() -> None:
+    """#1644, RT-6.43 step 17: `posts24h` and `postCurve` as the presence states them; unknown from an older MCP
+    server, a flat curve without a post in the last hour, and none once the agent is offline."""
+    f = Fleet()
+    feed(f, (*attestation_of(AGENT_A, "dion", "dion"), ack("PRESENCE", "console", 1, 1, 1763980700.0)))
+
+    def shown(seq: int, card: PresenceCard, status: str = "online") -> tuple[Any, Any]:
+        feed(f, (f"presence.dion.{AGENT_A}", encode_presence(status, "", "", card),
+                 ack("PRESENCE", "console", seq, seq, 1763980700.0 + seq)))
+        got = f.card(AGENT_A, "dion")
+        assert got is not None
+        return got["posts24h"], got["postCurve"]
+
+    assert shown(2, PresenceCard(posts=37, post_curve="0000120z0001")) == (37, [0, 0, 0, 0, 1, 2, 0, 35, 0, 0, 0, 1])
+    assert shown(3, PresenceCard(posts=36)) == (36, [0] * 12)
+    assert shown(4, PresenceCard(posts=0)) == (0, [0] * 12)
+    assert shown(5, PresenceCard(harness="pi")) == (None, None)
+    assert shown(6, PresenceCard(post_curve="0000120z0001")) == (None, None)
+    assert shown(7, PresenceCard(posts=37), status="bye") == (None, None)
+
+
 def test_the_last_post_shows_only_on_own_or_trusted_cards() -> None:
     """RT-6.37 step 6, ADR-015 point 6 (the owner's decision of 2026-11-27, #201): the
     presence carries the last post for every reader, but the console puts it only on the
@@ -557,14 +594,21 @@ def test_the_last_post_shows_only_on_own_or_trusted_cards() -> None:
          (*atestation(other, "erin", [("carol", "carol")], 1e12),
           ack("PRESENCE", "console", 3, 3, 1_699_999_000.0)))
     for i, agent in enumerate((own, trusting, other, bare)):
-        feed(f, (*presence_with(agent, PresenceCard(task="t", last_post=1_600_000_000)),
+        feed(f, (*presence_with(agent, PresenceCard(task="t", last_post=1_600_000_000, posts=3)),
                  ack("PRESENCE", "console", 10 + i, 10 + i, 1_700_000_000.0)))
     shown = {c["name"]: c["lastPostAt"] for c in f.cards("dion")}
     assert shown == {own: 1_600_000_000_000, trusting: 1_600_000_000_000, other: None, bare: None}
     for anchor in (None, "", "-", "dion-not"):
         assert {c["lastPostAt"] for c in f.cards(anchor)} == {None}, anchor
+    # the light's marks (#1644) go with it: another owner's agent has none
+    marks = {c["name"]: (c["ownOrTrusted"], c["postMark"]) for c in f.cards("dion")}
+    assert marks == {own: (True, 1_600_000_000), trusting: (True, 1_600_000_000), other: (False, None), bare: (False, None)}
+    assert {(c["ownOrTrusted"], c["postMark"]) for c in f.cards()} == {(False, None)}
+    # and so do its posts (step 17)
+    assert {c["name"]: c["posts24h"] for c in f.cards("dion")} == {own: 3, trusting: 3, other: None, bare: None}
+    assert {(c["posts24h"], c["postCurve"]) for c in f.cards()} == {(None, None)}
     # nothing else on the card depends on the anchor, but the count of the operator's asks (#201)
-    anchored = ("lastPostAt", "asksForOperator")
+    anchored = ("lastPostAt", "asksForOperator", "ownOrTrusted", "postMark", "posts24h", "postCurve")
     strip = [{k: v for k, v in c.items() if k not in anchored} for c in f.cards("dion")]
     assert strip == [{k: v for k, v in c.items() if k not in anchored} for c in f.cards()]
 
@@ -1084,3 +1128,38 @@ def test_an_older_console_drops_a_withdrawal_and_keeps_the_claim(tag: str, monke
          ("presence.crown.home.a", b'"withdrawn"', ack("PRESENCE", "console", 2, 2, 1010.0)),
          ("presence.crown.home.b", b'"withdrawn"', ack("PRESENCE", "console", 3, 3, 1020.0)))
     assert errors == [1, 1] and f._claims == {"home": {"a": 1}}
+
+
+def test_a_claim_leaves_the_view_at_24h_without_a_delivery(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1687 (RT-6.38 step 1): the console's clock runs on between deliveries, and a claim is out
+    of view at 24 h when read, as on the hosts and the bridge, not only at the next delivery."""
+    clock = [50.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    f = Fleet()
+    now = 1000.0 + 86400.0 - 30.0
+    feed(f, ("presence.crown.home.a", encode_claim(), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         ("presence.member.home.a", b'{"v":1}', ack("PRESENCE", "console", 2, 2, now)),
+         (*presence("a"), ack("PRESENCE", "console", 3, 3, now)))
+    assert f.holder_of("home") == "a"
+    clock[0] += 40.0
+    assert f.holder_of("home") is None
+
+
+@pytest.mark.parametrize(("states", "owner"), [(True, "dion"), (False, "dion"), (True, "ann")])
+def test_ad_hoc_and_an_older_hosts_crown(states: bool, owner: str) -> None:
+    """RT-6.62 step 10: a card shows `pattern` for an agent of the home's owner that states `ad-hoc`, and
+    marks that owner's crown holder that states none while another does."""
+    f = Fleet()
+    rows = [(f"presence.dion.{agent}", encode_presence("online", adhoc=agent == "a" and states)) for agent in "ab"]
+    for agent in "ab":
+        subject, data = atestation(agent, "dion" if agent == "b" else owner, [], 9000)
+        rows.append((subject, json.dumps({**json.loads(data), "home": "dev", "home_owner": "dion"}).encode()))
+        rows.append((f"presence.member.dev.{agent}", encode_claim()))
+    rows.append(("presence.crown.dev.b", encode_claim()))
+    feed(f, *[(s, d, ack("PRESENCE", "console", i, i, 1000.0 + i)) for i, (s, d) in enumerate(rows, 1)])
+    cards = {c["name"]: c for c in f.cards()}
+    shows = states and owner == "dion"
+    assert [cards[a]["pattern"] for a in "ab"] == ["ad-hoc" if shows else None, None]
+    assert [cards[a]["crownDespiteAdHoc"] for a in "ab"] == [False, shows]
+    assert [cards[a]["patternCounts"] for a in "ab"] == [owner == "dion", True]   # silence counts too
+    assert cards["b"]["crown"] is True

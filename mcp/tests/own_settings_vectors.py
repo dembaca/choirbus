@@ -153,8 +153,13 @@ def form_cases() -> list[Obj]:
         ("a signed one that names no key", "schema", of(good | {"signer_key": ""})),
     ]
     removal = {"v": 1, "kind": "key-removed", "signer": ME, "signer_key": LAPTOP.cred, "target": PHONE.cred, **times(0)}
+    pattern = {"v": 1, "kind": "pattern", "signer": ME, "signer_key": LAPTOP.cred, "home": HOME, "pattern": "ad-hoc",
+               "partners": "none", "until": NOW + 30 * DAY, **times(0)}
     return [case(f"a follow refused: {why}", raw, refused=[refused(rule)]) for why, rule, raw in broken] + [
-        case("a key's object, which no host takes from here", signed(removal), refused=[refused("kind")])]
+        case("a key's object, which no host takes from here", signed(removal), refused=[refused("kind")]),
+        case("a home's pattern, no setting of these (ADR-026 point 3), beside approvals that count", signed(pattern),
+             signed(approvals(at=-100)), refused=[refused("kind")], **{APPROVALS: in_force(1)},
+             levels={HOME: ["host", "as-today", []]})]
 
 
 def signature_cases() -> list[Obj]:

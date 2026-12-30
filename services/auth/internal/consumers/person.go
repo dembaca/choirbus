@@ -198,13 +198,16 @@ type MemberAgent struct {
 }
 
 // MemberSphere is what a member's presence consumer reads (ADR-035 point 3): the homes of the
-// sphere and its agents.
+// sphere, its running agents and, after them, those whose last credential ended within the answer
+// grace (#1547), for their last presence and attestation.
 type MemberSphere struct {
 	Homes  []string
 	Agents []MemberAgent
+	Ended  []MemberAgent
 }
 
-// memberFilters: the login's own record; for each agent its exact presence subject
+// memberFilters: the login's own record; for each agent, running ones first, then the ended ones
+// (#1547), its exact presence subject
 // <presence>.<owner token>.<agent> and its attestation <presence>.attest.<agent>.v1; for each home
 // its crown claims, memberships and ask records. Exact subjects for the agents, never
 // <presence>.*.* nor <presence>.<owner>.*: no two filters may overlap (NATS refuses such a
@@ -223,7 +226,7 @@ func (m *Manager) memberFilters(login string, sp MemberSphere) []string {
 		}
 	}
 	dropped := 0
-	for _, a := range sp.Agents {
+	for _, a := range slices.Concat(sp.Agents, sp.Ended) {
 		tok := ownerToken(a.Owner)
 		if tok == "-" || !agentRE.MatchString(a.Name) || a.Name == PersonDeliverToken {
 			dropped++
@@ -283,7 +286,7 @@ func (m *Manager) memberPresence(login, name string, sp MemberSphere, meta map[s
 	return &nats.ConsumerConfig{
 		Durable: name, DeliverSubject: PersonDeliver(login, "presence"),
 		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverLastPerSubjectPolicy,
-		FilterSubjects:    m.memberFilters(login, MemberSphere{Homes: homes, Agents: sp.Agents}),
+		FilterSubjects:    m.memberFilters(login, MemberSphere{Homes: homes, Agents: sp.Agents, Ended: sp.Ended}),
 		InactiveThreshold: PersonInactiveThreshold, Metadata: meta, MemoryStorage: true,
 	}
 }
@@ -629,9 +632,20 @@ func samePerson(have, want nats.ConsumerConfig) bool {
 	return slices.Equal(filtersOf(have), filtersOf(want)) &&
 		have.DeliverSubject == want.DeliverSubject && have.AckPolicy == nats.AckNonePolicy &&
 		!have.FlowControl && have.Heartbeat == want.Heartbeat && have.DeliverGroup == "" &&
-		have.InactiveThreshold == want.InactiveThreshold && have.DeliverPolicy == want.DeliverPolicy &&
+		have.InactiveThreshold == want.InactiveThreshold && sameReplay(have, want) &&
 		have.MemoryStorage == want.MemoryStorage &&
 		sameMeta(have.Metadata, want.Metadata, metaPersonLogin, metaChannels, metaAnchor, metaSub, metaMember)
+}
+
+// sameReplay: the existing consumer replays what is wanted, how it is wanted. The start time
+// is the login's now less the history, so a kept consumer's is earlier than the wanted one and
+// an exact match would make it anew at every login: it differs only when it starts later (it
+// would hold less history) or when only one of the two names a start.
+func sameReplay(have, want nats.ConsumerConfig) bool {
+	sameStart := have.OptStartTime == want.OptStartTime || // neither names one
+		have.OptStartTime != nil && want.OptStartTime != nil && !have.OptStartTime.After(*want.OptStartTime)
+	return sameStart && have.DeliverPolicy == want.DeliverPolicy && have.ReplayPolicy == want.ReplayPolicy &&
+		have.HeadersOnly == want.HeadersOnly && have.RateLimit == want.RateLimit
 }
 
 // capLogins refuses a new login when the person's other logins on PRESENCE

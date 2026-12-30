@@ -77,7 +77,7 @@ func TestATrustFilterIsTheLoginsOwnAnchorInEveryHome(t *testing.T) {
 func TestAHeartbeatNamesHowManyOfThePersonsOwnRecordsCame(t *testing.T) {
 	t.Parallel()
 	m, ctx := trustLogin(t)
-	publishEach(t, m.nc, [][2]string{{"trust.home.ann~k", "1"}, {"trust.home.bob~k", "x"}, {"trust.other.ann~k", "2"},
+	publishEach(t, m.nc, TrustStream, [][2]string{{"trust.home.ann~k", "1"}, {"trust.home.bob~k", "x"}, {"trust.other.ann~k", "2"},
 		{"trust.home.ann~k", "3"}, {"trust.home.ann", "x"}, {"trust.in.home.ann~k", "x"}})
 	carol := consoleLogin{"person-carol", "u" + strings.Repeat("d", 55)}
 	annSub, carolSub := subscribeTrust(t, m.nc, ann1), subscribeTrust(t, m.nc, carol)
@@ -97,7 +97,7 @@ func TestAHeartbeatNamesHowManyOfThePersonsOwnRecordsCame(t *testing.T) {
 func TestARenewalKeepsTheTrustConsumerAndItsNumber(t *testing.T) {
 	t.Parallel()
 	m, ctx := trustLogin(t)
-	publishEach(t, m.nc, [][2]string{{"trust.home.ann~k", "1"}, {"trust.other.ann~k", "2"}})
+	publishEach(t, m.nc, TrustStream, [][2]string{{"trust.home.ann~k", "1"}, {"trust.other.ann~k", "2"}})
 	first := subscribeTrust(t, m.nc, ann1)
 	ensureTrustOf(t, m, ctx, ann1, annID)
 	if got, last := untilHeartbeat(t, first); len(got) != 2 || last != "2" {

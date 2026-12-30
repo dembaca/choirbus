@@ -84,7 +84,7 @@ def _judged(home: str, raw: bytes, at: pinning.Host) -> tuple[str, str]:
             return exc.rule, ""
         c = unsigned.parse(raw)
         return _rule(unsigned._check, c, ME, at.now) or _astray(c, home), c.kind
-    if not natsbus._take_trust_object(raw, ME):
+    if not natsbus._take_trust_object(raw, ME) or c.kind == "pattern":  # taken too (pattern.py), but none of these settings
         return "kind", ""
     if c.kind == FOLLOW:
         return _astray(c, home) or _rule(pinning.follow, c, at), ""

@@ -88,9 +88,28 @@ func (l *raceLab) login(seen uint64, between func()) {
 	real := l.m.js
 	l.m.js = &postingJS{JetStreamContext: real, name: "agent-a_ch_dev", post: between}
 	defer func() { l.m.js = real }()
-	if err := l.m.Reconcile(l.ctx, "agent-a", "alice", "alice", []string{"dev"}, "dev", map[string]uint64{"dev": seen}); err != nil {
+	l.loginSince(map[string]uint64{"dev": seen})
+}
+
+// reconnected runs a login as a host makes it: sub's connection is closed before, so nothing is
+// bound and the login pauses nothing (pausedIfBound), and the new one subscribes after.
+func (l *raceLab) reconnected(sub **nats.Subscription, login func()) {
+	l.t.Helper()
+	deliver := (*sub).Subject
+	if (*sub).IsValid() { // else its process had ended
+		if err := (*sub).Unsubscribe(); err != nil {
+			l.t.Fatal(err)
+		}
+	}
+	if err := l.nc.Flush(); err != nil {
 		l.t.Fatal(err)
 	}
+	login()
+	again, err := l.nc.SubscribeSync(deliver)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	*sub = again
 }
 
 // delivered are the messages delivered until none comes for a moment.

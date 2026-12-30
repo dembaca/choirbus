@@ -7,7 +7,7 @@
 // `key-removed` (ADR-038): no host takes a key from its carrier, and a key leaves the list on "Your Passkeys".
 import {
   MAX_OBJECT_BYTES, OWNER_KEY_LIFE, V, b64u, canonical, KEY_ADDED_LIFE, checkObject,
-  SignedObjectError, type Bytes, type Json,
+  SignedObjectError, type Bytes, type Json, type Pattern,
 } from "./signedobj"
 import { sign, type PinKey } from "./passkey"
 import { checkUnsigned, NO_KEY, UNSIGNED, type SignerKey, type UnsignedKind } from "./unsigned"
@@ -90,6 +90,16 @@ export function followEnvelope(i: FollowIn): Promise<Bytes> {
     ...owner(i), home: i.home, persons: [...i.persons], owner: i.anyOwner ? "any" : "named",
     sandboxed: i.sandboxed ? "yes" : "no", repo: i.repo, hosts: [...i.hosts], until: i.until,
   }, i)
+}
+
+export type PatternIn = {
+  signer: string; signerKey: string; home: string; pattern: Pattern; now: number; until: number; rp: string
+}
+
+/** A `pattern` (ADR-026 point 3, #807): the organisation pattern a home's owner sets for it, signed by their own
+ * passkey. `partners` is `none`, the safer value: nobody reads it yet. */
+export function patternEnvelope(i: PatternIn): Promise<Bytes> {
+  return signed("pattern", { ...owner(i), home: i.home, pattern: i.pattern, partners: "none", until: i.until }, i.rp, i.signerKey)
 }
 
 export type ChatApprovalsIn = {

@@ -53,7 +53,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import a2a, config, session_file
+from . import a2a, config, contextreset, postcount, session_file
 from .model import Post
 
 if TYPE_CHECKING:
@@ -88,7 +88,9 @@ def record(uid: str, channel_id: str, post: Post) -> None:
     global _here
     _here = post.id
     message = a2a.strip_crown(post.message).strip()
+    contextreset.posted(uid, post.id, message, post.create_at)
     prev = read(uid)
+    postcount.note(uid, channel_id, post, prev)
     hello = post.id if not post.root_id and a2a.word(message) == "HELLO" else (
         prev.get("HELLO", "") if prev.get("CHANNEL") == channel_id else "")
     lines = [f"CHANNEL={channel_id}", f"ID={post.id}", f"AT={post.create_at}",
@@ -253,6 +255,8 @@ def remove(uid: str) -> None:
         (session_file.state_dir() / f"last-{uid}.env").unlink(missing_ok=True)
         threads_path(uid).unlink(missing_ok=True)
         (session_file.state_dir() / f"threads-{uid}.env").unlink(missing_ok=True)
+        postcount.path(uid).unlink(missing_ok=True)
+        contextreset.path(uid).unlink(missing_ok=True)
 
 
 # Guest threads (RT-6.22): at most this many are kept; a thread whose latest

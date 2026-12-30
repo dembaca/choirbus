@@ -171,12 +171,15 @@ def _called(p: Mapping[str, Any], username: str, coord: bool) -> bool:
     return (not marked and named(p, username)) or (coord and bool(p.get("joined_open")))
 
 
-def _wakes_thread(p: Mapping[str, Any], mine: bool) -> bool:
+def _wakes_thread(p: Mapping[str, Any], mine: bool, plain: bool) -> bool:
     """A reply in a thread of the agent's wakes it, `mine` where it started the thread: an fyi post
     only its starter (RT-6.14), an agent's post for the agents it names nobody, but a BLOCKED, NO or
-    CANCEL one the starter (step 8)."""
+    CANCEL one the starter, and an ANSWER without the fyi intent the starter and the coordinator
+    (step 8; `plain`: the post is this agent's as one that names nobody)."""
     if p.get("names_others"):
         return mine and bool(p.get("starter_too"))
+    if p.get("answers_person"):
+        return mine or plain
     return mine or not p.get("fyi")
 
 
@@ -189,7 +192,8 @@ def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]]
     its server answers (RT-6.21), one in a thread it posted in, or holding the
     👑 one that names no agent (RT-6.6 step 5), wakes it at once unless it is an agent's
     fyi post in a thread the agent did not start (RT-6.14), an agent's post that names
-    others (names_others, step 8; BLOCKED, NO or CANCEL still wakes the starter) or gated (RT-6.16);
+    others (names_others, step 8; BLOCKED, NO or CANCEL still wakes the starter), an agent's ANSWER
+    (answers_person, step 8: the starter and the 👑 alone) or gated (RT-6.16);
     holding the 👑, a human's reply in another agent's thread (agent_thread)
     wakes it in no way but a name (RT-6.6 step 5);
     `plain` (RT-6.53 step 6, #1057) decides per post instead of `coordinator`: a person's plain
@@ -210,11 +214,12 @@ def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]]
         coord = coord_of(p)
         others_thread = coord and bool(p.get("agent_thread"))  # RT-6.6 step 5
         # my_thread / my_root: from the whole thread (RT-6.2 step 4), beyond `recent`.
-        seen = not others_thread and ((coord and not p.get("names_agent"))
+        routed = coord and not p.get("names_agent")
+        seen = not others_thread and (routed
                                       or (bool(root) and root in threads) or bool(p.get("my_thread")))
         mine = (bool(root) and root in roots) or bool(p.get("my_root"))
         if not p.get("gated") and (_called(p, username, coord) or p.get("absent")
-                                   or (seen and _wakes_thread(p, mine))):
+                                   or (seen and _wakes_thread(p, mine, routed))):
             addressed += 1
         else:
             others.append(p)
@@ -328,19 +333,87 @@ def skill_body(text: str) -> str:
     return _FRONT_MATTER.sub("", text, count=1).strip()
 
 
-def handoff(posts: Iterable[Mapping[str, Any]], me: str, *, skill: str = "", runtime: str = "") -> str:
+# How many open asks the crown note names, and how much of each title.
+NOTE_ASKS, NOTE_TITLE = 5, 60
+
+
+def _ask_lines(asks_: Collection[tuple[str, str, bool | None]]) -> tuple[list[str], str]:
+    """The notes' lines for own asks as (id, title, answered), oldest first, the newest NOTE_ASKS: those an
+    answer still counts for, and the block for those it does not (answered None), "" for none."""
+    valid: list[str] = []
+    over: list[str] = []
+    for pid, title, done in asks_:
+        line = f"- {pid} {' '.join(title.split())[:NOTE_TITLE]}".rstrip()
+        if done is None:
+            over.append(line)
+        else:
+            valid.append(line + (" (answered; resolve_ask once settled)" if done else ""))
+    for lines in (valid, over):
+        if more := max(len(lines) - NOTE_ASKS, 0):
+            lines[:] = [*lines[more:], f"- and {more} older"]
+    block = ("\nNo answer to these counts any more: close each with resolve_ask and, if still needed, "
+             "ask again:\n" + "\n".join(over)) if over else ""
+    return valid, block
+
+
+def crown_note(word: str, asks_: Collection[tuple[str, str, bool | None]], *, runtime: str = "") -> str:
+    """For the crown's holder after a compaction or `/clear` (RT-6.6 step 17, RT-6.7, RT-6.60):
+    that it holds the crown (`word` "held"; "unknown": ask who does), its own open asks as
+    (id, title, answered) oldest first, coordinator.md and the hourly check. "" without the crown."""
+    if not word:
+        return ""
+    check = ('call CronList and recreate the hourly check if it is missing (do not assume it '
+             'survived)' if runtime == "claude-code" else
+             "your hourly check runs at the first stall notice an hour after the last one")
+    duty = f"read coordinator.md next to the choirbus skill, and {check}."
+    head = (f"You hold the crown (coordinator): {duty}" if word == "held" else
+            "Your server cannot tell whether you still hold the crown: call "
+            f'coordinator("who"). Only if it names you: {duty}')
+    lines, over = _ask_lines(asks_)
+    open_ = ("\nYour open asks, do not ask them again:\n" + "\n".join(lines)) if lines \
+        else "" if over else "\nYou have no open ask."
+    return "\n\n" + head + open_ + over
+
+
+def asks_back(open_: Collection[tuple[str, str, bool | None]], queued: Collection[tuple[str, str]]) -> str:
+    """The open and queued asks for the context after `/clear` (RT-6.68), "" for none."""
+    lines, over = _ask_lines(open_)
+    lines += [f"- {qid} {' '.join(need.split())[:NOTE_TITLE]} (queued, not posted yet)" for qid, need in queued]
+    return ("\nYour asks, do not ask them again:\n" + "\n".join(lines) if lines else "") + over
+
+
+def kept_handoff(kept: Mapping[str, Any], shown: str) -> str:
+    """The last `IDLE` (`kept`: {message}) where `shown`, the latest posts' text, lacks it."""
+    message = re.sub(r"\n+", " ", str(kept.get("message") or ""))
+    return f"\nYour last handoff (IDLE {kept.get('id', '')}): {message}" if message and message not in shown else ""
+
+
+def prepare_reset(why: str) -> dict[str, Any]:
+    """The turn end's request for the handoff before a `/clear` (RT-6.68)."""
+    reason = (f"This session has run long ({why}). Before you finish, post your handoff: reply in your "
+              "HELLO thread, kind IDLE, headline `IDLE · <gist>` and a line each for `**done:**`, `**open:**`, "
+              "`**next:**` (links, post ids in full), enough to go on from it alone after /clear. Your server "
+              "then asks your human for /clear; do not ask for it yourself. Then end the turn with one "
+              "sentence in your terminal saying what you posted.")
+    return {"action": "prepare", "reason": reason,
+            "banner": f"{a2a.symbol(Mark.SIGNOFF)} A long session: handoff first, then /clear"}
+
+
+def handoff(posts: Iterable[Mapping[str, Any]], me: str, *, skill: str = "", runtime: str = "",
+            crown: str = "") -> str:
     """After a compaction (RT-6.7): the agent's own latest posts, the newest
     three, each cut to 600 characters, and where its HELLO thread is; then the
     bus skill (`skill`, SKILL.md's text) verbatim, or for a runtime that would
     cut it (CAPPED) the line that reloads it and the rules most often broken,
     which need no SKILL.md here (the runtime loads its own). '' with neither
-    own posts in the work channel nor a skill to hand back."""
+    own posts in the work channel nor a skill to hand back. `crown`:
+    crown_note's text, after the posts."""
     own = [p for p in posts if p.get("user_id") == me and not p.get("type")]
     body = skill_body(skill) if skill else ""
     capped = runtime in CAPPED
-    if not own and not body and not capped:
+    if not (own or body or capped or crown):
         return ""
-    text = "Your conversation was just compacted." + (_posts(own) if own else "")
+    text = "Your conversation was just compacted." + (_posts(own) if own else "") + crown
     end = "\nBefore you continue, check the bus with wait_for_events(timeout_sec=1)."
     full = (text + "\n\nThe bus skill (choirbus) is no longer in your "
             "context; here it is again, verbatim. Follow it.\n\n" + body + "\n" + end) if body else text + end
@@ -349,6 +422,12 @@ def handoff(posts: Iterable[Mapping[str, Any]], me: str, *, skill: str = "", run
         return full
     return (text + "\n\nThe bus skill (choirbus) is no longer in your context. " + reload + "\n"
             + RULES + end)
+
+
+def own_posts(posts: Iterable[Mapping[str, Any]], me: str) -> str:
+    """The agent's own latest posts as a fresh context gets them (RT-6.7, RT-6.60 step 6), "" for none."""
+    own = [p for p in posts if p.get("user_id") == me and not p.get("type")]
+    return _posts(own) if own else ""
 
 
 def _posts(own: list[Mapping[str, Any]]) -> str:

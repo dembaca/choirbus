@@ -171,6 +171,7 @@ test("RT-6.9 step 2: OpenCode usage: which tool goes where", () => {
   assert.equal(busWord({ kind: "hello" }), "HELLO")
   assert.equal(busWord({ message: "PR #12 is up" }), "RESULT")
   assert.equal(busWord({ message: "**BYE** · done" }), "BYE")
+  assert.equal(busWord({ kind: "answer" }), "ANSWER") // RT-6.14 step 2 (#1787)
   assert.equal(busWord({ message: "thanks" }), "")
   assert.equal(toolCategory("post_message", { message: "IDLE · x" }), OVERHEAD)
   assert.equal(toolCategory("reply_in_thread", { message: "sure" }), COORDINATION)

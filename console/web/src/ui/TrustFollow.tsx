@@ -406,7 +406,7 @@ function MemberSettings({ m, owner, follow, select, now, followed }: {
   )
 }
 
-/** A home of another person in the grid of the own ones: no chat mirror and no ask mode to show. `follow` is
+/** A home of another person in the grid of the own ones: no chat mirror to show. `follow` is
  * null where nothing can be signed: an empty "Tasks from", no "Edit". */
 function MemberRow({ m, owner, stated, followed, follow, now, open, onToggle, onAddAgent, parts }: {
   m: MemberHome; owner: string; stated: string | null; follow: RowFollow | null; now: number
@@ -417,7 +417,6 @@ function MemberRow({ m, owner, stated, followed, follow, now, open, onToggle, on
     <li className={`home-row${shown ? " home-row--open" : ""}`} aria-label={`Home ${m.name} of ${owner}`}>
       <div className="home-row__main" data-cols="">
         <MemberName m={m} owner={owner} />
-        <div className="home-row__cell" />
         <div className="home-row__cell" />
         {parts.cell}
         <FollowCell look={follow && unsignedLook(followLook(follow.saved, m.owner_anchor, now), follow.saved, follow.keys)} stated={stated} />

@@ -9,7 +9,7 @@ import { recordOf } from "./promptRecord"
 // for the page.
 
 type Case = { why: string; text: string; cut?: number; older?: true; shown: { tool: string; description: string; raw: string; call: string | null; cut: boolean } | null }
-const V = JSON.parse(readFileSync(fileURLToPath(new URL("../../../../tests/vectors/permission-dm.json", import.meta.url)), "utf8")) as { cases: Case[] }
+const V = JSON.parse(readFileSync(fileURLToPath(new URL("../../../../tests/vectors/permission-dm.json", import.meta.url)), "utf8")) as { cases: Case[]; not_inline: string[] }
 const of = (text: string, cut = false, id = "abcde") => recordOf({ id, text, cut })
 
 describe("RT-6.43 the record's copy of a direct message", () => {
@@ -19,6 +19,57 @@ describe("RT-6.43 the record's copy of a direct message", () => {
   })
 
   const good = V.cases[0].text
+
+  const labelled = V.cases.filter((c) => c.text.includes("\nCommand:\n") && c.cut === undefined && c.shown !== null)
+
+  it.each(labelled.map((c) => [c.why, c] as const))(
+    "cut at every place, %s: no part passes for the whole, no words for a command", (_why, c) => {
+      const want = c.shown!
+      const command = JSON.parse(want.call!).command as string
+      for (let at = 0; at < c.text.length; at++) {
+        const got = of(c.text.slice(0, at), true)
+        if (got === null) continue
+        const held = got.call === null ? got.raw.split("\nOther arguments:\n")[0] : JSON.parse(write(got.call)).command as string
+        if (got.cut) expect([at, command.includes(held), want.description.startsWith(got.description)]).toEqual([at, true, true])
+        else expect([at, write(got.call!), got.description]).toEqual([at, want.call, want.description])
+      }
+    })
+
+  const plain = labelled[0].text
+
+  it.each([
+    ["no blank line under the head", plain.replace("\n\nCommand", "\nCommand")], ["a word before the label", plain.replace("\n\nCommand", "\n\nx\nCommand")],
+    ["a longer delimiter than needed", plain.replace("`rm -rf build && npm ci`", "``rm -rf build && npm ci``")],
+    ["a space inside the delimiter", plain.replace("`rm -rf build && npm ci`", "` rm -rf build && npm ci `")],
+    ["a block for an inline command", plain.replace("`rm -rf build && npm ci`", "```\nrm -rf build && npm ci\n```")],
+    ["a line after it", plain + "\nx"], ["a start of the host's note, not cut", plain.split("\n\nAgent")[0] + "\n\nWhat"], ["the command among the other arguments", plain.replace("Agent intent:", "Other arguments:\n```\n{\"command\": \"x\"}\n```\nAgent intent:")],
+    ["another tool", plain.replace("`Bash`", "`Write`")],
+  ])("%s: not the host's form", (_why, text) => {
+    expect(of(text)).toBeNull()
+  })
+
+  const wide = labelled.find((c) => c.why.startsWith("in view: a command"))!.text
+  const note = /\n\nBlock above: [^\n]*/.exec(wide)![0]
+
+  it.each([
+    ["in view 1", wide.replace(note, "")], ["in view 2", wide.replace("longest 60", "longest 61")],
+    ["in view 3", wide.replace("1 line(s)", "2 line(s)")], ["in view 4", wide.replace(note, note + note)],
+    ["in view 5", plain.replace("\n\nAgent", note + "\n\nAgent")],
+    ["in view 6", wide.replace(";  echo", ";\t echo")], ["in view 7", wide.replace(";  echo", ";\u00a0 echo")],
+  ])("%s: the approval shows whether the whole command is in view", (_why, text) => {
+    expect(of(text)).toBeNull()
+  })
+
+  it("the approval shows whether the whole command is in view: a Bash call as JSON", () => {
+    const today = V.cases.find((c) => c.why.startsWith("a tab: the JSON form"))!.text
+    const line = /\nBlock above: [^\n]*$/.exec(today)![0]
+    expect(of(today.replace(line, ""))).toEqual(of(today))
+    expect([of(today + line), of(today.replace("longest ", "longest 9"))]).toEqual([null, null])
+  })
+
+  it.each(V.not_inline)("%j is not read as inline code, as the host never writes it so", (command) => {
+    expect(of(plain.replace("`rm -rf build && npm ci`", () => `\`${command}\``))).toBeNull()
+  })
 
   it("every start of it, cut there, is read without an error and never as whole; no other text is", () => {
     for (let at = 0; at < good.length; at++) {

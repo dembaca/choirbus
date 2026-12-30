@@ -11,8 +11,10 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/inbound"
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/permission"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/store"
+	"github.com/nats-io/nats.go"
 )
 
 // mmID is a Mattermost id: 26 characters of a-z and 0-9.
@@ -48,7 +50,16 @@ func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.P
 	if err != nil || !ok {
 		return err
 	}
-	if h.Claims != nil && h.Claims.Claims(channel, p) {
+	if h.carriedBefore(channel, p) {
+		// the prompt's poll carried it before any edit: it counted then, so no line,
+		// noted as a prompt's answer (step 7)
+		h.noteDone(ctx, p.ID, "n")
+		return nil
+	}
+	if permission.EditedYes(p) {
+		return h.editedYes(ctx, b, channel, p)
+	}
+	if h.claimed(channel, p) {
 		// a prompt's answer: the permission handler carries it once (step 7); noted,
 		// so a later read (the overlap, a prompt's close passed) leaves it too
 		h.noteDone(ctx, p.ID, "n")
@@ -70,16 +81,80 @@ func (h *Handler) judge(ctx context.Context, b *botState, channel string, p mm.P
 		return h.handled(ctx, b, channel, p, reason) // decided without the root
 	}
 	// the root read comes after the limits: they bound the root reads per account
-	if line, err := h.rootLine(ctx, b, p); err != nil || line != "" {
-		if err != nil {
-			return err
-		}
-		return h.answerLine(ctx, b, channel, p, line)
+	if answered, err := h.rootAnswered(ctx, b, channel, p); answered {
+		return err
 	}
 	return h.carry(ctx, b, channel, p, u, anchor)
 }
 
-// wroteYes notes that writer said yes for the post (giveUp's `aged`).
+// rootAnswered posts the line for a reply whose root names one (rootLine): true when
+// the line went out, or the root read or the line failed (with the error); false when
+// the post is carried.
+func (h *Handler) rootAnswered(ctx context.Context, b *botState, channel string, p mm.Post) (bool, error) {
+	line, err := h.rootLine(ctx, b, p)
+	if err != nil || line == "" {
+		return err != nil, err
+	}
+	return true, h.answerLine(ctx, b, channel, p, line)
+}
+
+// carriedBefore says whether the prompt's poll carried the post as it read it before
+// any edit (Claims.Carried, step 7).
+func (h *Handler) carriedBefore(channel string, p mm.Post) bool {
+	return h.Claims != nil && h.Claims.Carried(channel, p)
+}
+
+// claimed says whether the post is an open or lately closed prompt's answer, which
+// the permission handler carries once (step 7).
+func (h *Handler) claimed(channel string, p mm.Post) bool {
+	return h.Claims != nil && h.Claims.Claims(channel, p)
+}
+
+// editedYes handles a yes from an edited post (step 7, permission.EditedYes): never
+// carried, with or without a prompt. One who may write gets the line, once per post
+// and edit through the Teller the prompts' poll shares (in the post's thread, else
+// top-level, as a notice); anyone else gets `other`. A line that failed is an error:
+// the post is judged again at the next poll, NoticeTries times in all, as a notice
+// is (handled), then left. The request slot is taken before the Teller's lock, so
+// the poll never waits on it behind the reader's rate. Under that lock Carried is
+// asked again right before the line: a yes the prompt's poll is carrying as it read
+// it before the edit counted then, and gets no line.
+func (h *Handler) editedYes(ctx context.Context, b *botState, channel string, p mm.Post) error {
+	if _, ok, err := h.writer(ctx, b, channel, p); err != nil || !ok {
+		return err
+	}
+	h.wroteYes(p.ID) // rests as one who may write while the line fails (step 1)
+	if h.Edited != nil {
+		h.take(ctx)
+		posted, err := h.Edited.TellUnless(ctx, p, h.carried(channel, p), func(ctx context.Context, text string) error {
+			_, err := b.bot.CreateQuiet(ctx, channel, text, p.RootID, h.noticeProps())
+			return ofBot(err)
+		})
+		if err != nil {
+			if h.noticeTried(p.ID) < NoticeTries {
+				return err
+			}
+			h.pauseOn(err)
+			h.Log.Warn("persondm: the line on an edited yes failed too often; the post is left", "agent", b.agent,
+				"post", p.ID, "error", err)
+		}
+		if posted {
+			h.Log.Info("persondm: a yes from an edited post was not carried", "agent", b.agent, "post", p.ID)
+		}
+	}
+	h.noteDone(ctx, p.ID, "n")
+	return nil
+}
+
+// carried is Claims.Carried for the post, asked under the Teller's lock; nil without Claims.
+func (h *Handler) carried(channel string, p mm.Post) func() bool {
+	if h.Claims == nil {
+		return nil
+	}
+	return func() bool { return h.Claims.Carried(channel, p) }
+}
+
+// wroteYes notes that writer said yes for the post (dmRest.said, giveUp's `aged`).
 func (h *Handler) wroteYes(post string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -161,7 +236,8 @@ func (h *Handler) carry(ctx context.Context, b *botState, channel string, p mm.P
 		return err
 	}
 	subject := h.BusPrefix + ".hu.dm." + b.agent + "." + inbound.SenderToken(anchor)
-	if err := h.Publisher.Publish(subject, data); err != nil {
+	// the post's Mattermost times in the header (RT-6.67 step 7), never in the body
+	if err := h.Publisher.PublishMsg(&nats.Msg{Subject: subject, Data: data, Header: inbound.DMHeader(p)}); err != nil {
 		return err
 	}
 	h.noteDone(ctx, p.ID, carriedValue(b.agent, channel))

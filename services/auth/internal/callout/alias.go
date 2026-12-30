@@ -410,7 +410,7 @@ func (s *Service) issueAliasAndAttest(ctx context.Context, at Attester, tr Trust
 	}
 	facts := s.homeFacts(ctx, home)
 	return s.attest(ctx, at, tr, Attestation{Agent: agent, Home: home, Alias: readable,
-		HomeOwner: facts.Owner, HomePublic: facts.Public, OwnerKeyList: keyList,
+		HomeOwner: facts.Owner, HomePublic: facts.Public, OwnerKeyList: keyList, Remarks: readsRemarks(hello.Remarks),
 		Owner: directory.Trusted{Anchor: anchor, Name: id.Owner}, Iat: now.Unix(), Exp: exp},
 		hello.Trusted, hello.TrustedCut)
 }

@@ -194,7 +194,7 @@ func TestAGroupMemberReadsTheHomeButGetsNoAnswerRightOrTrust(t *testing.T) {
 	wantFilter(t, c.info("GOALS", consumers.PersonGoalsName("person-ann~k", login)), "goals.grouphome.v1")
 	pres, _ := consumers.PersonConsumerNames("person-ann~k", login)
 	wantFilter(t, c.info("PRESENCE", pres), "presence.x~k.agent-x3")
-	deniedEach(t, a, []string{"bus.ans.grouphome.ann~k", "bus.remark.grouphome.ann~k", "trust.grouphome.ann~k"})
+	deniedEach(t, a, []string{"bus.ans.grouphome.ann~k", "bus.note.grouphome.ann~k", "trust.grouphome.ann~k"})
 	want(t, c.published(t, a, "bus.ans.memberhome.ann~k", answerBody(0)), "her answer right of ADR-035 changed")
 }
 

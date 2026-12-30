@@ -18,6 +18,7 @@ export interface Claim { obj: Obj; raw: Bytes; proofs: { assertion?: Json } }
 const PROOFS: Record<Kind, readonly string[]> = {
   "owner-key": ["assertion", "mac"], "key-added": ["assertion", "new_key_assertion"], "key-removed": ["assertion"],
   follow: ["assertion"], "chat-approvals": ["assertion"], "foreign-requests": ["assertion"],
+  pattern: ["assertion"],
 }
 const ASSERTION = ["authenticator_data", "client_data_json", "signature"] as const
 

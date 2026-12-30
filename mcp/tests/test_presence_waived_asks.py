@@ -124,10 +124,10 @@ async def test_the_heartbeat_states_them_and_a_posted_ask_goes_out_soon(host: Ho
     asked: list[int] = []
     host.fake.presence_soon = lambda: asked.append(1)  # type: ignore[method-assign]
     needs_one = await host.ask(**HOST)
-    assert not asked                                                          # needs a signature: nothing to state
+    assert asked == [1]                                                       # a post as any other (#1644), no more
     asks.resolve(ME, needs_one)
     ident = await host.ask(**IMPACT)
-    assert asked == [1]
+    assert asked == [1, 1, 1]                                                 # the post, and the ask to be named
     bus, _ = _unit_bus(heartbeat_sec=0.05)
     bus.waived_source = server._waived_asks
     nc, beat = await _beating(bus)

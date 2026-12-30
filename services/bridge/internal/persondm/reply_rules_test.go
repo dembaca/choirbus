@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -545,6 +546,79 @@ func TestRT667ResendsOfOneIDAreBounded(t *testing.T) {
 	r.bot.mu.Unlock()
 	if reads == 0 || reads > AttemptsPerMinute {
 		t.Fatalf("%d root reads for 60 tries", reads)
+	}
+}
+
+// RT-6.67 step 11: past the attempts' bound the refusal names that limit, not
+// Mattermost, and the seconds until an attempt is taken again.
+func TestRT667TheAttemptsRefusalNamesTheLimitAndTheWait(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	ask := func() error {
+		_, err := r.askID(t, "req-one", replyTo("alice", "hi", id("unknown")))
+		return err // a taken attempt ends at the root: nothing is stored
+	}
+	first := r.c.Now() // the first attempt, before the request bound's sleeps move the clock
+	for range AttemptsPerMinute {
+		if err := ask(); codeOf(err) != "root" {
+			t.Fatal(err)
+		}
+	}
+	says := func() {
+		t.Helper()
+		secs := int(math.Ceil(first.Add(time.Minute).Sub(r.c.Now()).Seconds()))
+		want := fmt.Sprintf("the bridge's limit of 18 reply attempts a minute for this agent is reached (resends "+
+			"count): ask again in %d s", secs)
+		if err := ask(); codeOf(err) != "retry" || err.Error() != want {
+			t.Fatalf("%q %v", codeOf(err), err)
+		}
+	}
+	says()
+	r.c.add(20*time.Second + time.Millisecond) // a part of a second rounds up
+	says()
+	r.c.add(first.Add(time.Minute).Sub(r.c.Now()))
+	if err := ask(); codeOf(err) != "root" {
+		t.Fatalf("after the named wait: %v", err)
+	}
+}
+
+// wantEach asks n times and wants each refused with code.
+func wantEach(t *testing.T, n int, code string, ask func(i int) error) {
+	t.Helper()
+	for i := range n {
+		if err := ask(i); codeOf(err) != code {
+			t.Fatalf("ask %d: %v, want the code %q", i, err, code)
+		}
+	}
+}
+
+// RT-6.67 step 11: a try refused because the bridge is not ready yet asks nothing
+// of Mattermost and counts no attempt: three replies resent through a start all go
+// out once it is ready, and the bound holds from then on.
+func TestRT667TriesBeforeReadyCountNoAttempt(t *testing.T) {
+	r := newRig(t)
+	r.started(t)
+	r.carriedDM(t, dmA, alice, "please look")
+	reply := func(i int) error { // three replies, resent in turn
+		_, err := r.askID(t, fmt.Sprint("req-start-", i%3), replyTo("alice", "hi", ""))
+		return err
+	}
+	r.att.unread = true
+	wantEach(t, 8*3, "retry", reply) // before the bridge is ready
+	r.att.unread = false
+	for i := range 3 {
+		if err := reply(i); err != nil {
+			t.Fatalf("reply %d once ready: %v", i, err)
+		}
+	}
+	ask := func(int) error {
+		_, err := r.askID(t, "req-root", replyTo("alice", "hi", id("unknown")))
+		return err
+	}
+	wantEach(t, AttemptsPerMinute-3, "root", ask)
+	if err := ask(0); codeOf(err) != "retry" || !strings.Contains(err.Error(), "reply attempts a minute") {
+		t.Fatalf("past the bound: %v", err)
 	}
 }
 

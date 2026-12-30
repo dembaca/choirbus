@@ -47,6 +47,8 @@ export interface WireAsk {
   thread_id: string
   /** #1265: the emoji (shortcode, "" for a reply) and the time in ms of an unsigned answer. */
   unsigned_reaction?: { emoji: string; at: number }
+  /** #1547: the choice this login sent to an ended agent's ask; absent for none. */
+  sent?: string
   /** Only for the asked human and those the asking agent trusts; absent for
    * everyone else (and from a server before the card). */
   card?: WireAskCard
@@ -73,6 +75,7 @@ export interface WireAskCard {
   /** The console may answer it: an ask over NATS, whole, open, of a reachable agent whose
    * release reads console answers. A hint; the server checks again. */
   console_answer?: boolean
+  console_remark?: boolean
   /** Asked outside the asking agent's attested home (the lobby, a guest channel): no console
    * answer reaches it there, so it is answered in the chat. Absent otherwise. */
   outside_home?: boolean
@@ -133,7 +136,7 @@ export function promptOf(row: Partial<PermissionPrompt>): PermissionPrompt {
     ...(row as PermissionPrompt),
     tool: textOrNull(row.tool), allow: wordOf(row.allow, ["plain", "signed", "terminal"] as const),
     salt: textOrNull(row.salt), call: textOrNull(row.call), description: textOrNull(row.description),
-    answerable: row.answerable === true, last: wordOf(row.last, ["refused"] as const),
+    answerable: row.answerable === true, doubt: row.doubt === true, last: wordOf(row.last, ["refused"] as const),
     outcome: wordOf(row.outcome, PROMPT_OUTCOMES),
   }
 }
@@ -274,6 +277,22 @@ function classOf(card: NonNullable<WireAsk["card"]>): Pick<Ask, "typed" | "class
     scope: card.scope ?? "", agent: card.agent ?? "" } }
 }
 
+/** What the card says the console can do here: answer, write a text, or neither for another home. */
+function writableOf(card: NonNullable<WireAsk["card"]>): Partial<Ask> {
+  return {
+    ...(card.console_answer === undefined ? {} : { consoleAnswer: card.console_answer }),
+    ...(card.console_remark === true ? { consoleRemark: true } : {}),
+    ...(card.outside_home === true ? { outsideHome: true } : {}),
+  }
+}
+
+const CHOICES: readonly string[] = ["go", "no", "A", "B", "C", "D"]
+
+/** The answer this login sent to an ended agent's ask (#1547), only a choice the protocol knows. */
+function sentOf(row: WireAsk): Pick<Ask, "sent"> {
+  return typeof row.sent === "string" && CHOICES.includes(row.sent) ? { sent: row.sent as AnswerChoice } : {}
+}
+
 function askOf(row: WireAsk): Ask {
   return {
     id: row.id,
@@ -293,6 +312,7 @@ function askOf(row: WireAsk): Ask {
     agentGone: row.agent_gone,
     threadId: row.thread_id,
     ...sometimesOf(row),
+    ...sentOf(row),
     ...(row.card === undefined ? {} : {
       context: row.card.context,
       recommendation: row.card.recommendation,
@@ -303,8 +323,7 @@ function askOf(row: WireAsk): Ask {
       ...(row.card.sha256 === undefined ? {} : { cardSha256: row.card.sha256 }),
       ...(row.card.cut === undefined ? {} : { cut: row.card.cut }),
       ...(row.card.full === undefined ? {} : { full: row.card.full }),
-      ...(row.card.console_answer === undefined ? {} : { consoleAnswer: row.card.console_answer }),
-      ...(row.card.outside_home === true ? { outsideHome: true } : {}),
+      ...writableOf(row.card),
       ...classOf(row.card),
     }),
   }
@@ -454,6 +473,19 @@ export function httpApi(base: string): ConsoleApi {
       const login = typeof body.login === "string" && body.login.startsWith("/login") ? body.login : null
       throw new AnswerRefused(typeof body.state === "string" ? body.state : String(res.status),
                               res.status, login)
+    },
+    async sendRemark(askId: string, text: string): Promise<void> {
+      const path = "/v1/asks/remark"
+      const res = await call(`${strip}${path}`, {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ask: askId, text }),
+      })
+      const body = await res.json().catch(() => ({})) as { state?: unknown; login?: unknown }
+      // only a 200 that says so is sent: the server answers it when NATS refused nothing
+      if (res.status === 200 && body.state === "sent") return
+      const login = typeof body.login === "string" && body.login.startsWith("/login") ? body.login : null
+      throw new AnswerRefused(typeof body.state === "string" ? body.state : "unavailable", res.status, login)
     },
     async groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer> {
       return await json(strip, `/v1/groups?by=${by}&scope=${scope}`)
