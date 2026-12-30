@@ -1009,9 +1009,15 @@ async def arrive(a: _Arrival) -> str:
     if got := _taken_elsewhere(a, copy):
         return got
     kept = foreignhold.held_for(a.me).get(a.event.post.id)
-    if kept is not None and not kept.later:  # judged before (a restart, a backfill, an edit): as it was decided
+    if kept is not None and _decided_before(kept):  # as it was decided
         return await _as_kept(a, kept)
     return await _judged_now(a, kept, copy)
+
+
+def _decided_before(kept: Held) -> bool:
+    """Judged before (a restart, a backfill, an edit), so its verdict is the one it has: not one that only waited to
+    be judged (`later`)."""
+    return not kept.later
 
 
 def _taken_elsewhere(a: _Arrival, copy: str) -> str:
