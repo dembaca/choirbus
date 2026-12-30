@@ -620,7 +620,8 @@ function postLink(id: string, refs: PostRefs, key: number): ReactNode {
   if (info) {
     const name = authorShown(info.author, refs.cards)
     return (
-      <button type="button" key={key} className="md__post" title={authorTitle(info.author, refs.cards)}
+      <button type="button" key={key} className="md__post"
+        title={`${id} · ${authorTitle(info.author, refs.cards)}`}
         onClick={(e) => { e.stopPropagation(); refs.onOpen(info.rootId ?? id) }}>
         <SpeechBubbleIcon size={11} label={`Thread, ${name.text}`} />
         {name.text}, {clock(info.at)}

@@ -60,7 +60,10 @@ describe("the drawer's opened thread (#796)", () => {
     }
     const list = propsOf(drawer(a), "LatestPosts")
     ;(list?.onOpen as (threadId: string) => void)("n1:dev:3")
-    expect(texts(drawer(a))).toContain("Agent · for dion")   // the line stays, not the back arrow alone
+    const opened = drawer(a)
+    expect(texts(opened)).toContain("Agent · for dion")   // the line stays, not the back arrow alone
+    const back = allOf(opened, "thread__back")[0]        // and the arrow names the agent in full
+    expect(back.title).toBe("agent-a")
   })
 
   it("keeps the opened thread while the agent stays, and resets it on a switch", () => {

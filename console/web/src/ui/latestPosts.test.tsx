@@ -173,7 +173,7 @@ describe("the author's name of a post or a reference (#796)", () => {
     const refs = refsOf([{ id: "n1:dev:3", rootId: null, author: "kestrelg5mil2h32zqhbbgo6qzqu", at }], [], cards)
     const link = renderToStaticMarkup(<MarkdownInline text="see n1:dev:3" refs={refs} />)
     expect(link).toContain("kestrel-7,")
-    expect(link).toContain('title="kestrelg5mil2h32zqhbbgo6qzqu"')
+    expect(link).toContain('title="n1:dev:3 · kestrelg5mil2h32zqhbbgo6qzqu"')   // the full id and the full name
     const row = renderToStaticMarkup(<PostRow post={{
       id: "n1:dev:3", rootId: null, author: "kestrelg5mil2h32zqhbbgo6qzqu", at, message: "a post",
     }} cards={cards} />)

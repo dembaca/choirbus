@@ -79,7 +79,8 @@ export function Detail({ api, card, ask, asks, cards = [], stats = null, light, 
   if (opened !== null) return (
     <div className="detail">
       <div className="detail__kicker">
-        <button type="button" className="thread__back" onClick={() => { setOpen(null) }}>
+        <button type="button" className="thread__back" title={named?.id}
+          onClick={() => { setOpen(null) }}>
           ← {title || "back"}
         </button>
         <span>{kicker(card)}</span>
