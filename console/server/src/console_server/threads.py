@@ -17,6 +17,7 @@ import logging
 from collections import deque
 from dataclasses import dataclass
 from typing import Any, Protocol
+from urllib.parse import urlsplit
 
 from choirbus import ids, natsbus
 from choirbus.natsbus import parse_ack
@@ -466,12 +467,39 @@ class Reads:
              "author": post.author, "at": int(post.at * 1000)}
             for post_id, post in sorted(found.items())]})
 
-    async def chat_link(self, post_id: str) -> dict[str, str] | None:
+    async def chat_link(self, access: str, post_id: str) -> dict[str, str] | None:
         """The chat's link of one post (the thread's root, for the page's button): the
-        bridge's alone to give. None without one — no bridge, no copy, no answer."""
-        if parse_post_id(post_id) is None:
+        bridge's alone to give, and only for a home the person sees that is not closed —
+        the halt or retirement is the home's own record's, the same the read route holds
+        against a read — and only to the configured chat site. None without one — no
+        site configured, no bridge, no copy, no answer, another site, a closed home, a
+        record that did not come: fail closed, never a wrong link."""
+        parsed = parse_post_id(post_id)
+        if parsed is None or not self.settings.chat_site:
             return None
-        return await self.reader.chat_links([post_id])
+        try:
+            channel = await self.directory.channel(access, parsed[0])
+        except homes.Unreachable:
+            return None
+        doc = channel.doc if channel.status == 200 else None
+        if (not isinstance(doc, dict) or doc.get("halt") is not None
+                or doc.get("retired") is not None):
+            return None
+        links = await self.reader.chat_links([post_id])
+        if links is None:
+            return None
+        return {pid: link for pid, link in links.items() if _same_site(link, self.settings.chat_site)} or None
+
+
+def _same_site(link: str, site: str) -> bool:
+    """A link the bridge answered names the configured chat site: https, the same host
+    and port. Anything else is never shown."""
+    try:
+        got, want = urlsplit(link), urlsplit(site)
+        _ = got.port, want.port
+    except ValueError:
+        return False
+    return got.scheme == "https" and got.netloc == want.netloc
 
 
 def row(post: Post) -> dict[str, Any]:

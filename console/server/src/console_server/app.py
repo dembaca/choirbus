@@ -1168,12 +1168,12 @@ class Console:
         got = await self._reads(headers)
         if isinstance(got, httpd.Response):
             return got
-        reads, _access = got
+        reads, access = got
         post_id = unquote(path.removeprefix("/v1/chat-link/"))
         if not post_id or "/" in post_id:
             return httpd.Response.text("the chat link is named by one post's id", 400)
         return httpd.Response.json(
-            {"link": (await reads.chat_link(post_id) or {}).get(post_id)}, headers=API_HEADERS)
+            {"link": (await reads.chat_link(access, post_id) or {}).get(post_id)}, headers=API_HEADERS)
 
     async def _ask_posts(self, query: dict[str, str], headers: dict[str, str]) -> httpd.Response:
         """`GET /v1/posts?ids=<id>,…`: the posts behind the ids an ask names, their

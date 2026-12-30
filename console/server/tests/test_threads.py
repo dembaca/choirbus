@@ -9,6 +9,7 @@ stream's end, and ids far apart are re-read."""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import secrets
 import time
@@ -228,7 +229,7 @@ def the_reads(reader: StubReader, directory: AskDirectory) -> threads.Reads:
 
 @pytest.fixture
 async def secure():
-    c = await started(HTTPS)
+    c = await started(dataclasses.replace(HTTPS, chat_site="https://chat.example"))
     try:
         yield c
     finally:
@@ -540,6 +541,53 @@ async def test_the_chat_link_is_limited_per_session(secure) -> None:
         assert status == 200
     status, _h, body = await get(secure, "/v1/chat-link/n1%3Adev%3A3", cookie=cookie)
     assert status == 429 and json.loads(body) == {"error": "too many requests"}
+
+
+async def test_the_chat_link_needs_the_home_open_and_the_sites_own(secure) -> None:
+    """A closed home gets no chat link — the halt and the retirement are the home's own
+    record's, the same the read route holds against a read — nor does a home the person
+    does not see, nor one whose record did not come; and the bridge's link is taken only
+    when it names the configured chat site. A console without a chat site shows no link
+    at all."""
+    cookie, authd = await a_reader(secure, StubReader(
+        links={"n1:dev:3": "https://chat.example/team/pl/abc",
+               "n1:moor:4": "https://chat.example/team/pl/def",
+               "n1:gone:5": "https://chat.example/team/pl/ghi",
+               "n1:lost:6": "https://chat.example/team/pl/jkl",
+               "n1:other:7": "https://elsewhere.example/team/pl/x"}))
+    # the home's record, as the login service answers it: open, halted, retired, unseen
+    authd.answers[("GET", "/v1/directory/channels/dev")] = (200, {"name": "dev"}, {})
+    authd.answers[("GET", "/v1/directory/channels/moor")] = (
+        200, {"name": "moor", "halt": {"why": "a break", "at": 1}}, {})
+    authd.answers[("GET", "/v1/directory/channels/gone")] = (
+        200, {"name": "gone", "retired": {"at": 2}}, {})
+    authd.answers[("GET", "/v1/directory/channels/lost")] = (404, {"error": "no such channel"}, {})
+    for post_id, want in (("n1%3Adev%3A3", "https://chat.example/team/pl/abc"),
+                          ("n1%3Amoor%3A4", None), ("n1%3Agone%3A5", None),
+                          ("n1%3Alost%3A6", None), ("n1%3Aother%3A7", None)):
+        status, _h, body = await get(secure, f"/v1/chat-link/{post_id}", cookie=cookie)
+        assert status == 200 and json.loads(body) == {"link": want}, post_id
+    # the record is asked as the person, their access token with it
+    assert [c[:2] for c in authd.calls if c[0] == "GET" and "channels/" in c[1]][0] == (
+        "GET", "/v1/directory/channels/dev")
+    assert any(c[0] == "GET" and c[1] == "/v1/directory/channels/dev"
+               and c[2].startswith("Bearer ") for c in authd.calls)
+    # a login service that does not answer: fail closed, never a link (its own
+    # session, for the link route's burst is five)
+    cookie_b, authd_b = await a_reader(secure, StubReader(
+        links={"n1:dev:3": "https://chat.example/team/pl/abc"}))
+    authd_b.answers[("GET", "/v1/directory/channels/dev")] = (500, {"error": "x"}, {})
+    status, _h, body = await get(secure, "/v1/chat-link/n1%3Adev%3A3", cookie=cookie_b)
+    assert status == 200 and json.loads(body) == {"link": None}
+    # a console without a chat site configured shows no link at all
+    plain = await started(HTTPS)
+    try:
+        cookie, _authd = await a_reader(plain, StubReader(
+            links={"n1:dev:3": "https://chat.example/team/pl/abc"}))
+        status, _h, body = await get(plain, "/v1/chat-link/n1%3Adev%3A3", cookie=cookie)
+        assert status == 200 and json.loads(body) == {"link": None}
+    finally:
+        await plain.stop()
 
 
 async def test_the_reads_need_a_session_and_the_login_service(secure) -> None:

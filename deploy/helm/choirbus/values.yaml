@@ -397,6 +397,8 @@ console:
   directoryCa: {}
   # The dashboard the service tiles on the Stats page link to (CB_CONSOLE_GRAFANA_URL); empty: no link.
   grafanaUrl: ""
+  # The one chat site the bridge's chat links may lead to (CB_CONSOLE_CHAT_SITE); empty: no link.
+  chatSite: ""
   trustedProxies: ""
   # The unattended metrics page (both secrets or neither): the metrics user's seed and the scrape token.
   metrics:

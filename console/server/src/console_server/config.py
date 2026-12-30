@@ -165,6 +165,9 @@ class Settings:
     directory_ca_file: str = ""
     # the dashboard the Stats page's service tiles link to (ADR-044); "": no link
     grafana_url: str = ""
+    # the one chat site the bridge's chat links may lead to (#796); "": no chat link
+    # is shown — a link to any other site is never taken
+    chat_site: str = ""
 
 
 def find() -> Settings:
@@ -251,6 +254,7 @@ def find() -> Settings:
         directory_api=given("CB_CONSOLE_DIRECTORY_API").rstrip("/"),
         directory_ca_file=given("CB_CONSOLE_DIRECTORY_CA_FILE"),
         grafana_url=given("CB_CONSOLE_GRAFANA_URL"),
+        chat_site=given("CB_CONSOLE_CHAT_SITE"),
     )
     check_pin(settings)
     if bool(settings.metrics_nkey_file) != bool(settings.metrics_token_file):
@@ -498,6 +502,7 @@ def _check(s: Settings) -> None:
     _check_operator_group(s)
     _check_directory(s)
     _check_grafana(s)
+    _check_chat_site(s)
     if s.login_off and s.listen_host not in ("127.0.0.1", "::1", "localhost"):
         raise ConfigError("CB_CONSOLE_LOGIN_OFF=1 refuses a non-loopback"
                           " CB_CONSOLE_ADDR: it would serve without a login")
@@ -559,6 +564,22 @@ def _check_grafana(s: Settings) -> None:
         raise ConfigError("CB_CONSOLE_GRAFANA_URL: not a URL") from None
     if parts.scheme not in ("https", "http") or not parts.hostname or "@" in parts.netloc:
         raise ConfigError("CB_CONSOLE_GRAFANA_URL: an https:// or http:// URL with a host and no user")
+
+
+def _check_chat_site(s: Settings) -> None:
+    """CB_CONSOLE_CHAT_SITE names the one chat site the bridge's chat links may lead to:
+    an https URL with a host, no user and no path; unset, no chat link is shown."""
+    if not s.chat_site:
+        return
+    try:
+        parts = urlsplit(s.chat_site)
+        _ = parts.port
+    except ValueError:
+        raise ConfigError("CB_CONSOLE_CHAT_SITE: not a URL") from None
+    if (parts.scheme != "https" or not parts.hostname or "@" in parts.netloc
+            or parts.path not in ("", "/") or parts.query or parts.fragment):
+        raise ConfigError("CB_CONSOLE_CHAT_SITE: an https:// URL with a host,"
+                          " no user and no path")
 
 
 def _check_subjects(s: Settings) -> None:
