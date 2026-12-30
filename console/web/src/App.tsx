@@ -24,6 +24,7 @@ import { loadReads, saveReads, type Reads } from "./reads"
 import { Glance } from "./ui/Glance"
 import { GraphStrip, graphHeightPatch, graphPatch, listedMark, listedNames, runsOnPatch } from "./ui/GraphStrip"
 import { Stats } from "./ui/Stats"
+import { useGraphFull } from "./ui/graphFull"
 import { useServices } from "./ui/Services"
 import { Progress } from "./ui/Progress"
 import { Homes } from "./ui/Homes"
@@ -423,6 +424,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   const onVisible = useCallback((names: string[]) => { order.current = names }, [])
   const threadRow = threadAsk ? asks.find((a) => a.id === threadAsk) ?? null : null
   const detail = agent !== null || askRow !== null || threadRow !== null
+  const graphFull = useGraphFull(view, prefs.graph, detail)
   // Esc closes the drawer; arrow up and down move to the next agent of the list
   // — never while the keys belong to a field.
   useEffect(() => {
@@ -487,7 +489,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                   runsOn={prefs.runsOn === "on"} onRunsOn={(on) => setPrefs(runsOnPatch(on))}
                   api={api} scope={prefs.scope} query={listQuery} listed={listedMark(answer)} names={listedNames(answer)}
                   cards={cards} fleetSeen={fleetSeen}
-                  selected={agent?.name ?? null} lit={lit} theme={theme} onOpenAgent={openAgent} onFail={fail} />
+                  selected={agent?.name ?? null} lit={lit} theme={theme} onOpenAgent={openAgent} onFail={fail}
+                  fullscreen={{ on: graphFull.on, onToggle: graphFull.toggle, onEmpty: closeDetail, openAsks: open, asksLoaded }} />
               </div>
             )}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}

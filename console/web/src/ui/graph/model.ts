@@ -49,6 +49,8 @@ export type FlowData = {
    * `red` when one vanished without signing off, `grey` when all signed off
    * or nothing states a reason; absent while one of them runs. */
   gone?: "grey" | "red"
+  /** drawn by the fullscreen graph: lines may end on any side (#1878) */
+  staged?: boolean
   /** agent, channel: its light; absent where it has none (#1644) */
   light?: Light
 }

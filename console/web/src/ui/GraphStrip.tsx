@@ -1,10 +1,12 @@
 import { lazy, Suspense, useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent } from "react"
-import { ChevronRight } from "lucide-react"
+import { ChevronRight, Maximize2, Minimize2 } from "lucide-react"
 import type { AgentCard, GroupsAnswer } from "../api/types"
 import { matches } from "./AgentList"
 import { GRAPH_HEIGHT, graphHeightOf, type Prefs } from "../prefs"
 import type { GraphProps } from "./GraphView"
 import { GraphIcon } from "./icons"
+import { unknownYet, useReading } from "./BusReading"
+import { allPosts, PostCount } from "./PostCount"
 import "./GraphStrip.css"
 
 /** The graph and its drawing libraries (React Flow, dagre) as a chunk of their
@@ -77,13 +79,53 @@ function HeightNow() {
   return <i ref={mark} hidden aria-hidden="true" />
 }
 
+/** The fullscreen mode (#1878) as the strip needs it: App holds it (useGraphFull). */
+export type FullMode = {
+  on: boolean
+  onToggle: () => void
+  /** A click on empty space: the detail closes. */
+  onEmpty: () => void
+  openAsks: number
+  asksLoaded: boolean
+}
+
+function FullButton({ full }: { full?: FullMode }) {
+  if (!full) return null
+  const label = full.on ? "Leave fullscreen" : "Fullscreen"
+  return (
+    <button type="button" className="graph-strip__toggle graph-strip__full" aria-label={label} title={label}
+      onClick={full.onToggle}>
+      {full.on ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
+    </button>
+  )
+}
+
+/** The live signs at the top left in fullscreen: the open asks and today's posts, and while the bus is not read,
+ * that it is not. */
+function FullSigns({ full, cards }: { full: FullMode; cards: readonly AgentCard[] }) {
+  const reading = useReading()
+  return (
+    <div className="graph-strip__signs">
+      {full.asksLoaded && (
+        <span className="graph-strip__asks">Asks <b className={full.openAsks > 0 ? "is-open" : undefined}>{full.openAsks}</b></span>
+      )}
+      <PostCount of={allPosts(cards)} />
+      {reading !== "yes" && <span className="hint">{unknownYet(reading, "reading the bus…")}</span>}
+    </div>
+  )
+}
+
+const stripClass = (height: number | null, full: boolean): string =>
+  ["graph-strip", height !== null && "graph-strip--sized", full && "graph-strip--full"].filter(Boolean).join(" ")
+
 /** The graph as a strip at the right edge of the Agents page (#353, the owner's
  * design note of 2026-11-28): folded, a narrow unlabeled strip with one icon;
  * a click unfolds the graph from the right, 400 to 460 px wide, with the
  * people, channels and agents of the list's scope and search. A click on an
  * agent opens the detail drawer, which lies over the graph. Not in the menu:
  * the strip belongs to the Agents page. */
-export function GraphStrip({ open, onToggle, height = null, onHeight, runsOn, onRunsOn, names, cards, ...graph }: GraphProps & {
+export function GraphStrip({ open, onToggle, height = null, onHeight, runsOn, onRunsOn, names, cards, fullscreen, ...graph }: GraphProps & {
+  fullscreen?: FullMode
   open: boolean
   onToggle: (open: boolean) => void
   /** The height the operator dragged the graph to (px, null: it fills the window's height). */
@@ -98,7 +140,8 @@ export function GraphStrip({ open, onToggle, height = null, onHeight, runsOn, on
   /** The pick to remember after a click on the "Runs on" switch. */
   onRunsOn?: (on: boolean) => void
 }) {
-  const shown = height
+  const inFull = fullscreen?.on === true
+  const shown = inFull ? null : height
   // The drag works on the elements themselves, not on state: the page does not re-render
   // at every pointer move, and the prefs get the height once, when the drag ends.
   const bodyOf = (grip: HTMLElement): HTMLElement | null => grip.previousElementSibling as HTMLElement | null
@@ -159,32 +202,38 @@ export function GraphStrip({ open, onToggle, height = null, onHeight, runsOn, on
     )
   }
   return (
-    <aside className={"graph-strip" + (shown !== null ? " graph-strip--sized" : "")} aria-label="Graph">
+    <aside className={stripClass(shown, inFull)} aria-label="Graph">
       <div className="graph-strip__head">
-        <h2>Graph</h2>
+        {inFull ? <FullSigns full={fullscreen!} cards={cards} /> : <h2>Graph</h2>}
         {/* #1623: the "Runs on" frames, off at start; the switch is not there at
-            all when no shown agent states a machine (a member who may see none) */}
-        {hasMachine(cards, names, graph.query) && (
+            all when no shown agent states a machine (a member who may see none),
+            nor in fullscreen, which draws no frames (#1878) */}
+        {!inFull && hasMachine(cards, names, graph.query) && (
           <label className="graph-strip__runs" title="Group the graph by the machine each agent runs on">
             <input type="checkbox" checked={runsOn === true} onChange={(e) => onRunsOn?.(e.target.checked)} />
             Runs on
           </label>
         )}
-        <button type="button" className="graph-strip__toggle" aria-expanded={true}
-          aria-label="Fold the graph" title="Fold the graph" onClick={() => onToggle(false)}>
-          <ChevronRight size={15} aria-hidden="true" />
-        </button>
+        <FullButton full={fullscreen} />
+        {!inFull && (
+          <button type="button" className="graph-strip__toggle" aria-expanded={true}
+            aria-label="Fold the graph" title="Fold the graph" onClick={() => onToggle(false)}>
+            <ChevronRight size={15} aria-hidden="true" />
+          </button>
+        )}
       </div>
-      <p className="hint graph-strip__hint">
-        People, homes and agents of the list beside it. A click on an agent opens its detail.
-      </p>
+      {!inFull && (
+        <p className="hint graph-strip__hint">
+          People, homes and agents of the list beside it. A click on an agent opens its detail.
+        </p>
+      )}
       <HeightNow />
       <div className="graph-strip__body" style={shown !== null ? { height: shown } : undefined}>
         <Suspense fallback={<p className="hint">loading the graph…</p>}>
-          <GraphView {...graph} cards={cards} runsOn={runsOn} />
+          <GraphView {...graph} cards={cards} runsOn={runsOn} full={inFull} onEmpty={fullscreen?.onEmpty} />
         </Suspense>
       </div>
-      {onHeight && (
+      {onHeight && !inFull && (
         <div className="graph-strip__grip" role="separator" aria-orientation="horizontal" tabIndex={0}
           aria-label="Graph height" aria-valuemin={GRAPH_HEIGHT.min} aria-valuemax={GRAPH_HEIGHT.max}
           aria-valuenow={shown ?? undefined}

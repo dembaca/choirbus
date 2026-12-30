@@ -11,6 +11,7 @@ import { nodeTypes } from "./graph/nodes"
 import type { Theme } from "../theme"
 import type { Lit } from "../live"
 import { answerShown, unknownYet, useReading, type Read } from "./BusReading"
+import FullGraph from "./graph/FullGraph"
 import "./GraphView.css"
 
 /** The graph endpoint is read again this long after the agents, their homes,
@@ -40,6 +41,10 @@ export type GraphProps = {
   theme: Theme
   onOpenAgent: (card: AgentCard) => void
   onFail: (what: string, error: unknown) => void
+  /** #1878: draw the fullscreen graph in place of the strip's, which stays as it was. */
+  full?: boolean
+  /** #1878: a click on empty space in fullscreen. */
+  onEmpty?: () => void
 }
 
 /** The graph in the strip beside the agents list (#353), on React Flow: the
@@ -52,6 +57,7 @@ export type GraphProps = {
  * place. A click on an agent opens the same detail drawer as the list. */
 export default function GraphView({
   api, scope, query, listed, cards, fleetSeen, selected, lit, runsOn, theme, onOpenAgent, onFail,
+  full = false, onEmpty,
 }: GraphProps) {
   const reading = useReading()
   const [got, setGot] = useState<Read<GraphData>>({ answer: null, under: reading })
@@ -90,7 +96,9 @@ export default function GraphView({
   return (
     <ReactFlowProvider>
       <LiveGraph graph={graph} cards={cards} fleetSeen={fleetSeen} query={query} selected={selected}
-        lit={lit} runsOn={runsOn} theme={theme} onNodeClick={onNodeClick} />
+        lit={lit} runsOn={runsOn} theme={theme} onNodeClick={onNodeClick} hidden={full} />
+      {full && <FullGraph graph={graph} cards={cards} fleetSeen={fleetSeen} query={query} selected={selected}
+        lit={lit} theme={theme} onNodeClick={onNodeClick} onEmpty={onEmpty} />}
     </ReactFlowProvider>
   )
 }
@@ -102,7 +110,7 @@ export function NoNodes({ searching, read = true }: { searching: boolean; read?:
   return <p className="hint">{searching ? "No agent matches this search." : "No agent in this scope."}</p>
 }
 
-function LiveGraph({ graph, cards, fleetSeen, query, selected, lit, runsOn, theme, onNodeClick }: {
+function LiveGraph({ graph, cards, fleetSeen, query, selected, lit, runsOn, theme, onNodeClick, hidden }: {
   graph: GraphData | null
   cards: AgentCard[]
   fleetSeen: boolean
@@ -112,6 +120,8 @@ function LiveGraph({ graph, cards, fleetSeen, query, selected, lit, runsOn, them
   runsOn?: boolean
   theme: Theme
   onNodeClick: (event: unknown, node: Node) => void
+  /** Kept with its places and view while the fullscreen graph is shown. */
+  hidden: boolean
 }) {
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([])
   const [edges, setEdges] = useEdgesState<Edge>([])
@@ -139,15 +149,18 @@ function LiveGraph({ graph, cards, fleetSeen, query, selected, lit, runsOn, them
   const { fitView } = useReactFlow()
   const ready = useNodesInitialized()
   useEffect(() => {
-    if (ready && !fitted.current && nodes.length > 0) {
+    if (hidden || !ready || fitted.current || nodes.length === 0) return
+    // a moment later: a canvas just shown again has no size yet
+    const later = setTimeout(() => {
       fitted.current = true
       void fitView({ padding: 0.1 })
-    }
-  }, [ready, nodes, fitView])
+    }, 50)
+    return () => { clearTimeout(later) }
+  }, [hidden, ready, nodes, fitView])
 
   if (!graph || nodes.length === 0) return <NoNodes searching={query.trim() !== ""} read={graph !== null} />
   return (
-    <div className="graph__canvas" role="group" aria-label="The graph: people, agents and channels of the list">
+    <div className="graph__canvas" hidden={hidden} role="group" aria-label="The graph: people, agents and channels of the list">
       <ReactFlow
         nodes={nodes}
         edges={edges}

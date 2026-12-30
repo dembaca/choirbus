@@ -2364,6 +2364,19 @@ The rule that an operator reads the guest channels of agents that trust them onl
     browser's local storage, 240 to 2400 px, anything else dropped) and written once when
     a drag ends. An unknown `scope` is a
     400; the route is behind the login and counted under its own bucket.
+    **Fullscreen** (#1878): a symbol button in the graph's head (tooltip and `aria-label`, no text) shows the graph
+    alone and asks the browser for fullscreen of the whole document, so the detail drawer can be drawn there; a
+    browser without that API, or one that refuses, leaves the graph filling the window. Each home is an area with
+    its agents in two columns (a single last one centred; more than 8 agents: more columns, and only the lit
+    lines), the homes form the grid that can be shown largest, one owner's homes and homes tied by a guest next to
+    each other, the people between them. The layout follows from the homes, agents and window size alone: a change
+    of the window or of who is where lays it out anew and fits it, a status or light moves nothing. A click on an
+    agent opens its detail at the right and the graph makes room; its close button or a click on empty space
+    closes it. In the browser's fullscreen Esc is the browser's and leaves the mode; in the filled window Esc
+    closes the detail first, then the mode. At the top left stand the open asks and today's posts (step 17's
+    numbers, summed over the homes), at the top right the button that leaves; the dot on a lit line stands still
+    when the system has animations off. The "Runs on" switch and its frames are not in fullscreen. Leaving shows
+    the page and the strip's graph as they were. Nothing is stored.
 13. **The Progress page** (#326, ADR-015 point 10).
     `GET /v1/goals?by=home|repo|owner|none&scope=mine|trusting|everyone` answers
     the console's fourth view, between Asks and Stats, from the session's own

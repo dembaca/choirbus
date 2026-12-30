@@ -2002,6 +2002,12 @@ that front end: it is the operators' view of the bus itself.
    step 12). A narrow strip at the right edge of Agents, folded at the start, unfolds the people, channels and
    agents of the list's scope and search; a click on an agent opens the same drawer. Since 0.120.0 the strip fills
    the window to its bottom and a handle changes its height, kept per person (the owner's wish of 2026-12-13).
+   - **Fullscreen** (#1878, the owner's wish): a symbol button in the graph's head shows the graph alone, for a large
+     screen, in a layout of its own without dagre: one area per home with its agents, the homes in a grid, their
+     people between them. The browser's fullscreen takes the whole document, so the detail drawer is drawn there
+     too; where it is missing or refused, the graph fills the window
+     ([RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 12). The same data, no new read,
+     nothing stored.
    - **The server filters by the scope:** `GET /v1/graph?scope=…` takes the scope by the same function as
      `/v1/groups`, from the login's own record's anchor, and answers only the agents of that scope, their owners and
      their channels, so the graph names no more of another owner's agents than the list does.

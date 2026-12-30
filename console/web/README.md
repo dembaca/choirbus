@@ -120,6 +120,10 @@ image.
     operator's own node is marked "you", and a click on an agent opens the
     detail drawer over the graph. The graph and both libraries are a chunk of
     their own, imported the first time the strip unfolds.
+  - **Fullscreen** (#1878, RT-6.43 step 12; `src/ui/graphFull.ts`,
+    `src/ui/graph/stage.ts`, `src/ui/graph/FullGraph.tsx`): the button in the
+    graph's head shows the graph alone, laid out per home (no dagre), with the
+    open asks and today's posts above it and the detail drawer beside it.
   - **The lights** (#1644, [RT-6.43 step 16](../../docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator);
     `src/live.ts`, `src/ui/Led.tsx`): on own and trusted agents and their homes. A new light is a class
     with a CSS transition, never a keyframe animation: that would run whenever an element appears.
