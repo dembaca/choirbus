@@ -270,7 +270,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
           </span>
         </div>
         <div className="agents__controls">
-          <AddAgentButton onClick={onAddAgent} />
+          <AddAgentButton onClick={onAddAgent} className="homes-primary" />
           <label className="agents__search">
             <SearchIcon />
             <span className="sr-only">Search home, agent or person</span>
