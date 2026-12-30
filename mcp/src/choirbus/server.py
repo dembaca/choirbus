@@ -4065,9 +4065,9 @@ async def _post_ask(client: ChatPort, me: Any, *, to: str, head: str, need: str,
         # Answer line (a text that is itself "yes" or holds a " · " broke that)
         props["ask_answers"] = list(answers)
     props |= _signed_only(typed, waived) | _about(request)
+    props |= _reset_note(props, scope)
     stats.record("post", chars=len(text), w=a2a.ASK)
     # RT-6.31 step 5: the debug card after the ask's own, about the thread it came from.
-    props |= _reset_note(props, scope)
     shown = await _with_debug(client, me.id, props, channel_id="", root_id="", thread=root_id,
                               call=debug.call_line("ask_human", (), need=need, context=context,
                                                    recommendation=recommendation, decision=decision,

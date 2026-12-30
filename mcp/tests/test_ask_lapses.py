@@ -323,7 +323,7 @@ async def test_the_records_name_no_lapsed_ask_as_answerable(live: Live, monkeypa
 
 def test_the_card_of_a_lapsed_ask_shows_its_answer_expired(live: Live) -> None:
     at_ms = int(time.time() * 1000)
-    post = SimpleNamespace(id=ASK_ID, user_id=ME, edit_at=0, create_at=at_ms)
+    post = SimpleNamespace(id=ASK_ID, user_id=ME, edit_at=0, create_at=at_ms, props={})
     said: Any = SimpleNamespace(emoji_name="+1", user_id="u", create_at=at_ms + 5)
     facts: dict[str, Any] = {"answer": "yes"}
     slim._card_caveats(post, said, frozenset(), facts)  # type: ignore[arg-type]
