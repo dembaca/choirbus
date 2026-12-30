@@ -254,11 +254,12 @@ _HOME_FEEDS = {"goals": "goal record", "trust": "trust object"}
 
 def _take_trust_object(data: bytes, sender: str) -> bool:
     """A record of the trust carrier to the module of its kind; False when neither takes it."""
-    from . import approvallevel, follow, foreignrecord, pattern, unsigned  # as in NatsBus._on_trust_msg
+    from . import approvallevel, follow, foreignrecord, mandate, pattern, unsigned  # as in NatsBus._on_trust_msg
 
     return (follow.offer(data, sender=sender) or pattern.offer(data, sender=sender)
             or approvallevel.offer(data, sender=sender)
-            or foreignrecord.offer(data, sender=sender) or unsigned.offer(data, sender=sender))
+            or foreignrecord.offer(data, sender=sender) or mandate.offer(data, sender=sender)
+            or unsigned.offer(data, sender=sender))
 
 
 def feed_refused(text: str, name: str) -> str:
@@ -5205,8 +5206,9 @@ class NatsBus:
         sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038).
         A `chat-approvals` is judged and remembered (approvallevel.offer, RT-6.52 step 12), a
         `foreign-requests` kept (foreignrecord.offer, RT-6.52 step 1d), a `pattern` judged and kept, whose
-        `ad-hoc` ends the crown (pattern.offer, RT-6.62 step 6), an unsigned record of the two kinds
-        that may be one apart from them (unsigned.offer, RT-6.64).
+        `ad-hoc` ends the crown (pattern.offer, RT-6.62 step 6), a `mandate` kept, the owner's own record
+        of whose crown's tasks this home accepts (mandate.offer, ADR-025's amendment, #1383), an unsigned
+        record of the two kinds that may be one apart from them (unsigned.offer, RT-6.64).
         A message that is not the TRUST consumer's is dropped."""
         from . import follow, pattern  # follow imports the crown's view (lease), which this module must not
 

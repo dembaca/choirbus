@@ -208,6 +208,17 @@ def pattern(c: Checked, host: Host) -> Mapping[str, Any]:
     return c.obj
 
 
+def mandate(c: Checked, host: Host) -> Mapping[str, Any]:
+    """A `mandate` (ADR-025's amendment of 2026-12-30, #1383): judged as a `follow` is, in the same
+    order. Returns the object; the server keeps it in memory and judges it again at every use
+    (mandate.py, the person's record beside the bridge's)."""
+    _kind(c, "mandate")
+    check_signed_times(c.obj, host.now)
+    pin = _signer(host, c)
+    _not_removed(host.state, pin.anchor, c.obj["iat"])
+    return c.obj
+
+
 # --- ADR-025's amendment of 2026-12-23: which approvals need a signature ---------------------------
 
 def chat_approvals(c: Checked, host: Host) -> None:

@@ -303,7 +303,8 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     # The home crown_held compares CROWN_HOME with (ADR-002, #258).
     monkeypatch.setattr(lease, "_home", [""])
     # What the mandate reader keeps per process (RT-6.26).
-    for kept in (mandate._reads, mandate._fetched, mandate._judged, mandate._noted, mandate._crowns):
+    for kept in (mandate._reads, mandate._fetched, mandate._judged, mandate._noted, mandate._crowns,
+                mandate._person_kept, mandate._person_suspended):
         kept.clear()
     # The version segment of the status text (RT-6.30) only where a test asks
     # for it (test_release.py): the others compare whole status texts.
