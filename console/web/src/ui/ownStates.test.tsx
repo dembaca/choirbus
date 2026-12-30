@@ -785,6 +785,21 @@ describe("RT-6.52 step 1f what was known stays known", () => {
     expect([pressed(FOREIGN), shut(FOREIGN)]).toEqual([["People I approve"], false])
   })
 
+  it("an approvals setting is signed by a key that counts for approvals, not by this browser's own (#1768)", async () => {
+    const own2 = await newKey()
+    keys = { ...keys, keys: [keys.keys[0], own2] }
+    localStorage.setItem("cb.trust.key.ann", JSON.stringify({ cred: own2.credential_id, pub: own2.public_key, alg: "ES256", label: "k" }))
+    await settled()
+    page().approvals.setView(keys)
+    page().approvals.pick("host")
+    page().foreign.pick("nobody")
+    expect([await page().approvals.go("picked"), await page().foreign.sign("picked")]).toEqual([true, true])
+    for (const s of [loadApprovals("ann"), loadForeign("ann")]) {
+      const env = loads(new TextEncoder().encode(s?.envelope)) as { object: string }
+      expect(loads(unb64u(env.object))).toMatchObject({ signer_key: cred })
+    }
+  })
+
   /** The first key was removed, and the older records are by a second one that still stands. */
   const older = async (): Promise<[string, Bytes][]> => {
     const second = await newKey(), by2 = { signerKey: second.credential_id }

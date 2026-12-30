@@ -23,7 +23,7 @@ import { Markdown } from "./markdown"
 import type { ShownName } from "./agents"
 import { approvalLines, FOREIGN_LABEL, publicHome, WITHOUT_RECORD, type ApprovalLine, type ForeignSetting, type Mark, type Marked } from "./foreignState"
 import { homeOf, MarkedPeople } from "./ForeignRequests"
-import { followSignerOf } from "./TrustFollow"
+import { approvalsSignerOf } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
 import type { Outcome } from "./Asks"
 
@@ -115,7 +115,7 @@ const newestHere = (me: Operator, own: Side): number => Math.max(loadForeign(me.
 /** The passkey to sign with and the key list it stands on, null where either is missing. */
 function passkey(me: Operator, keys: KeysView | null): { key: string; rp: string; keys: KeysView } | null {
   if (keys === null) return null
-  const { key, rp } = followSignerOf(keys, loadKey(me.anchor ?? "")?.cred ?? null, location.hostname)
+  const { key, rp } = approvalsSignerOf(keys, loadKey(me.anchor ?? "")?.cred ?? null, location.hostname)
   return key === null ? null : { key, rp, keys }
 }
 

@@ -4,7 +4,7 @@ import { loadApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import type { ApprovalLevel } from "../trust/signedobj"
 import { goneHomes, sendAgain, signApprovals, stillLacking, targetsFor, type Gone, type SignResult } from "./approvalsSign"
 import { boxState, approvalNumbers, endedOf, NO_PICKS, pairHome, settingOf, statedNumber, turnsOff, type Picks, type Setting } from "./approvalsState"
-import { followSignerOf } from "./TrustFollow"
+import { approvalsSignerOf } from "./TrustFollow"
 import { useWaiting, type Waiting } from "./rateWait"
 import { failureText, loadKey } from "./TrustParts"
 import { useLeft } from "./useLeft"
@@ -57,7 +57,7 @@ function useSaved(anchor: string, turn: number): [SavedApprovals | null, (s: Sav
 
 /** The passkey to sign with, or why none can. */
 export function signerNow(me: Operator, view: KeysView | null): { key: string; rp: string } | Note {
-  const signer = followSignerOf(view, loadKey(me.anchor ?? "")?.cred ?? null, location.hostname)
+  const signer = approvalsSignerOf(view, loadKey(me.anchor ?? "")?.cred ?? null, location.hostname)
   return signer.key === null ? { text: signer.why ?? "", login: null } : { key: signer.key, rp: signer.rp }
 }
 

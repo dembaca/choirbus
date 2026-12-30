@@ -5,6 +5,7 @@ import { NotSigned } from "./NotSigned"
 import type { ConsoleApi, KeysView, MemberHome, MyAgent, Operator } from "../api/types"
 import { followEnvelope } from "../trust/build"
 import { followNumber, loadFollows, nextFollowIat, onFollows, saveFollow, type FollowChoice, type SavedFollow } from "../trust/followStore"
+import { approvalKeys } from "../trust/approvalKeys"
 import { KeysChanged, keyState, stillNever, UNSIGNED, unsignedMark, type KeyState, type SignerKey, type Unsigned } from "../trust/unsigned"
 import { FOLLOW_MAX, FOLLOW_REPO_MAX, TERM_MAX } from "../trust/signedobj"
 import { Chip, RowButton } from "./Homes"
@@ -103,6 +104,13 @@ export function followSignerOf(view: Pick<KeysView, "rp_id" | "keys"> & Partial<
   const key = keyToSignWith(view.keys.map((k) => k.credential_id), stored)
   const unsigned = keyState(view, stored) === "never" ? { unsigned: true as const } : {}
   return { key, rp: view.rp_id || here, why: key === null ? NO_PASSKEY : null, ...unsigned }
+}
+
+/** The signer of the approvals' settings, "Require Signed Approvals" and "Accept foreign requests from": only a key that
+ * counts for approvals, else as `followSignerOf`, since a host that never saw another list may count any. */
+export function approvalsSignerOf(view: KeysView | null, stored: string | null, here: string): FollowSigner {
+  const able = view === null ? [] : approvalKeys(view)
+  return followSignerOf(view === null || able.length === 0 ? view : { ...view, keys: able }, stored, here)
 }
 
 /** What a follow or a `foreign-requests` record goes out with, null where nothing can send one. */

@@ -835,7 +835,8 @@ credential id and the day, with the settings that stopped counting because it ha
 **Replacing a passkey:** add the new one and sign it with the old one, wait until every host lists it
 under `bus_info.trust.keys.approvals` (the first 8 characters of its credential id), and only then remove the
 old one with "Sign with <new key> & remove", which signs the settings again first (before 0.134.0: sign them
-again by hand, then remove). **On a host that does not list the remaining passkey under `approvals`, the
+again by hand, then remove). That keeps "Require Signed Approvals" and "Accept foreign requests from" on every host where
+that key counts for approvals; the console offers only a key that does by its list. **On a host that does not list the remaining passkey under `approvals`, the
 person can approve nothing any more once the old one is removed**, so check first, then remove; the console
 cannot see it. A host that already remembers the person's keys and
 only sees the new key once the one that signed it is gone takes no approval from it; another

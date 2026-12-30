@@ -7,7 +7,7 @@ import { loads, parse, unb64u } from "../trust/signedobj"
 import type { Operator } from "../api/types"
 import {
   conditionsSet,
-  FOLLOW_DEFAULT, followEnded, followSignerOf, LIST_UNREAD, NO_PASSKEY, readFollowSigner, followProblem, followLook, hostsOf, loadFollows, OtherHomes, repoOf, saveFollow, saveLabel, signFollow, type SavedFollow,
+  FOLLOW_DEFAULT, followEnded, approvalsSignerOf, followSignerOf, LIST_UNREAD, NO_PASSKEY, readFollowSigner, followProblem, followLook, hostsOf, loadFollows, OtherHomes, repoOf, saveFollow, saveLabel, signFollow, type SavedFollow,
 } from "./TrustFollow"
 
 vi.mock("../trust/passkey", async (orig) => ({
@@ -162,6 +162,16 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     storage()
     const down = { ...mockApi(), keysList: vi.fn(async () => { throw new Error("down") }) }
     expect((await readFollowSigner(down, "ann", "page.example")).why).toBe(LIST_UNREAD)
+  })
+
+  it("an approvals setting prefers a key that counts for approvals, and takes any where none is known to (#1768)", () => {
+    const key = (id: string, by?: string) => ({ credential_id: id, added: 1, ...(by ? { key_added: by } : {}) })
+    const view = { rp_id: "console.example", keys: [key("Zmlyc3Q"), key("aGVyZQ"), key("aW4", "x")], removed: [] as object[] }
+    const by = (stored: string | null) => approvalsSignerOf(view as never, stored, "page.example").key
+    expect([by("aGVyZQ"), by("aW4"), by(null)]).toEqual(["Zmlyc3Q", "aW4", "Zmlyc3Q"])
+    view.removed = [{ credential_id: "b2xk", at: 1 }]
+    expect(by("aGVyZQ")).toBe("aGVyZQ")
+    expect(approvalsSignerOf(null, "aGVyZQ", "page.example")).toEqual({ key: "aGVyZQ", rp: "page.example", why: null })
   })
 
   it("keeps nothing when the gesture is cancelled or the send is refused", async () => {

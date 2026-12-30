@@ -94,6 +94,12 @@ describe("RT-6.63 what Yes, and here would sign", () => {
       { home: "~web-shop", members: null, people: [{ who: "mira", mark: "+" }] },
       { home: "~data-lab", members: null, people: [{ who: "erin", mark: "" }] }])
   })
+  it("signs with a key that counts for approvals, not with this browser's own (#1768)", async () => {
+    const first = keys.keys[0]
+    keys = { ...keys, keys: [first, { ...first, credential_id: "b3du" }] }
+    localStorage.setItem("cb.trust.key.alex", JSON.stringify({ cred: "b3du", pub: "cHVi", alg: "ES256", label: "own" }))
+    expect(await prepare(info(), alex(), data(), NOW)).toMatchObject({ signerKey: first.credential_id })
+  })
   it("signs nothing without a lookup, a record, a key, a verifying record or with a newer number", async () => {
     const why = (f: ForeignInfo, d: ForeignData = data(), me = alex()) => prepare(f, me, d, NOW)
     expect(await why(info({ who: "mallory" }))).toBe(WHY.unconfirmed)

@@ -15,7 +15,7 @@ import {
 import type { Own } from "./ownRead"
 import { useWaiting, type Waiting } from "./rateWait"
 import { basisOf, CHANGED_TEXT, copyOf, keyRemoved, locked, newestKnown, standingOf, statedTop, type Standing } from "./standing"
-import { followSignerOf, ownSignerKey } from "./TrustFollow"
+import { approvalsSignerOf, ownSignerKey } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
 import { useLeft } from "./useLeft"
 import type { Note } from "./useApprovals"
@@ -93,7 +93,7 @@ const storedKey = (anchor: string): string | null => loadKey(anchor)?.cred ?? nu
 
 /** What the next record goes out with, a passkey or none, or why nothing can go out. */
 function signerOr({ me, view }: ForeignIn): { key: SignerKey; rp: string } | Note {
-  const signer = followSignerOf(view, storedKey(me.anchor ?? ""), location.hostname)
+  const signer = approvalsSignerOf(view, storedKey(me.anchor ?? ""), location.hostname)
   const key = ownSignerKey(signer)
   return key === null ? { text: signer.why ?? "", login: null } : { key, rp: signer.rp }
 }
