@@ -54,8 +54,8 @@ from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 from nats.errors import Error as NatsError, SlowConsumerError
 
-from . import (a2a, askhint, askstate, backlog, foreignmark, handover, ids, outage, reconnect, refusals,
-               secret_scan)
+from . import (a2a, askhint, askstate, backlog, foreignmark, handover, ids, machine as machine_mod, outage,
+               reconnect, refusals, secret_scan)
 from .backlog import Backlog, Item as BacklogItem, Pin, Skipped, Stuck
 from .login import LoginError, NKey
 from .model import StatusMark
@@ -180,7 +180,7 @@ NAME_HASH_LEN = 25
 # a name equal to one (in any case) is no agent's (#274). Go callout.reservedNames.
 RESERVED_NAMES = frozenset((
     "account", "accounts", "anchor", "ask", "askhint", "askstate", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
-    "copied", "crown", "deliver", "directory", "dm", "hu", "identity", "import", "mattermost", "member",
+    "copied", "crown", "deliver", "directory", "dm", "hu", "identity", "import", "machine", "mattermost", "member",
     "metrics", "moved", "notice", "person", "planb", "presence", "req", "stats", "v1", "x",
 ))
 # The login service refuses a name that starts with its person prefix while the console is on
@@ -1030,6 +1030,43 @@ def decode_presence_name(data: bytes) -> str:
     except MessageError:
         return ""
     return name if isinstance(name, str) and USERNAME_RE.fullmatch(name) else ""
+
+
+# The machine record's subject token (#1623), where a home's other records carry theirs
+# (crown, member, ask); Go consumers.MachineToken.
+MACHINE_TOKEN = "machine"
+
+
+def machine_subject(presence: str, owner: str, name: str) -> str:
+    """`<presence>.machine.<owner token>.<agent>`: the record that states on which machine an
+    agent runs (#1623). The owner token is pinned as in the presence subject, and the agent
+    states the value itself: no right, filter or decision ever follows from it."""
+    return f"{presence}.{MACHINE_TOKEN}.{owner_token(owner)}.{name}"
+
+
+def encode_machine(machine: str) -> bytes:
+    """The machine record's body (#1623): `{"v":1,"machine":…}`. Bounded like every PRESENCE
+    body; a name that does not fit is never sent (machine.name_of already bounds it, and a
+    name that cannot be shown whole is never cut into another one)."""
+    body = _dumps({"v": 1, "machine": machine}).encode()
+    if len(body) > PRESENCE_BODY_MAX:
+        raise MessageError("a machine name that does not fit the stream")
+    return body
+
+
+def decode_machine(data: bytes) -> str | None:
+    """The machine name a machine record states (#1623), None when the body states none or is
+    malformed (an older host sent nothing anyway; the view says unknown). The agent states it
+    of itself: a label for the console, never an identity."""
+    try:
+        obj = _obj(data)
+    except MessageError:
+        return None
+    if obj.get("v") != 1:
+        return None
+    machine = obj.get("machine")
+    return machine if isinstance(machine, str) and machine and len(machine) <= machine_mod.MAX \
+        and not machine_mod.PRINTABLE_RE.search(machine) else None
 
 
 def decode_presence_dm(data: bytes) -> bool:
@@ -2946,6 +2983,11 @@ class NatsSettings:
     internal_window: float = INTERNAL_WINDOW
     trusted: tuple[str, ...] = ()  # this session's trusted humans' names, for the hello (normalised)
     trusted_cut: bool = False  # normalising dropped or truncated names (set by __post_init__)
+    # Which machine this agent runs on (#1623), None when it states none: the value
+    # of machine.name_of (CB_AGENT_MACHINE, else Kubernetes and its namespace, else
+    # "Cloud", else the short host name). Display only, published on
+    # <presence>.machine.<owner token>.<name>, read by the console alone.
+    machine: str | None = None
 
     def __post_init__(self) -> None:
         # One spelling per scheme: a URL's scheme is lowercased here, and _check_server refuses
@@ -3510,6 +3552,8 @@ class NatsBus:
         self._cards_refused_until = 0.0  # no card publish before this (monotonic) after a refusal
         self._cards_refused_logged = False
         self._states_refused_until = 0.0  # #1295: no ask state publish before this after a refusal
+        self._machine_refused_until = 0.0  # #1623: no machine record before this after a refusal
+        self._machine_refused_logged = False
         self._loop: asyncio.AbstractEventLoop | None = None  # the bus's loop, for asks_changed
         self._synced = False
         self._synced_at = 0.0  # time.monotonic() when it last turned True (#1420)
@@ -4508,6 +4552,7 @@ class NatsBus:
             self._open_presences += 1
             await nc.publish(self._presence_subject, self._presence_body("online", approvals),
                              headers=self._sending())
+            await self._publish_machine(nc)  # #1623: beside the first presence, its own rhythm
             await self._sync(nc, timeout=OPEN_SYNC_SEC)
             if self._presence_subject in self._denied:
                 # A host and a login service of different releases (RT-6.37): the presence
@@ -4934,6 +4979,8 @@ class NatsBus:
                     sent = True
                 except Exception as exc:
                     log.warning("nats bus: heartbeat: %s", type(exc).__name__)
+            if nc is not None and self._connected:
+                await self._publish_machine(nc)  # #1623: the record's day is the heartbeat's
             self._check_own_echo()
             self._note_stale_records()
             if soon and not sent and not (self._stopping or self._fatal):
@@ -5331,6 +5378,34 @@ class NatsBus:
         """`<presence>.<owner>.<name>` (RT-6.37): the login service lets this agent publish
         its presence there and nowhere else, so the owner in it is pinned like the name."""
         return f"{self._s.presence}.{owner_token(self._owner)}.{self.name}"
+
+    @property
+    def _machine_subject(self) -> str:
+        """`<presence>.machine.<owner token>.<name>` (#1623): the record that states on which
+        machine this agent runs, beside the presence, the owner pinned the same way."""
+        return f"{self._s.presence}.{MACHINE_TOKEN}.{owner_token(self._owner)}.{self.name}"
+
+    async def _publish_machine(self, nc: NatsClient) -> None:
+        """#1623: the machine record of this agent, with the presence's rhythm so the stream's
+        day holds it while it runs. A record without a name states nothing (the view says
+        unknown), and the bye states none either: the record ages out and the console keeps
+        the machine's frame with its offline mark. A refused publish (a login service before
+        0.134.0, no right) is logged once and tried again after CARD_RETRY_SEC, quietly: no
+        reconnect cures a right, and the agent's own behaviour never follows from it.
+        Publishes on `nc` as the first presence does: at that point of _open the bus is not
+        connected yet for _publish's check."""
+        if self._s.machine is None or time.monotonic() < self._machine_refused_until:
+            return
+        try:
+            async with self._send_lock:
+                await self._publish_locked(nc, self._machine_subject, encode_machine(self._s.machine))
+        except NatsBusError as exc:
+            self._machine_refused_until = time.monotonic() + CARD_RETRY_SEC
+            if not self._machine_refused_logged:
+                self._machine_refused_logged = True
+                log.info("nats bus: the machine record was not published (%s): an older "
+                         "login service, tried again in %d s; the console says unknown",
+                         exc, CARD_RETRY_SEC)
 
     # --- the ask record and the STATS lines (RT-6.43 steps 5 and 7) -------------------------
 
@@ -7287,6 +7362,8 @@ class NatsBus:
                 self._records_on = True
                 self._latch_alias(t[2], att)  # #413: the own record's readable name
                 self._heed_key_list(t[2], att)
+            elif len(t) == 4 and t[0] == p and t[1] == MACHINE_TOKEN:
+                pass  # #1623: the console's alone; a consumer this wide is not the login service's, and no agent reads one
             else:
                 log.warning("nats bus: dropped a presence message with an unexpected subject")
         except MessageError as exc:

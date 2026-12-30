@@ -54,6 +54,7 @@ from choirbus.natsbus import (
     card_harness,
     card_text,
     crown_candidates,
+    decode_machine,
     decode_notice,
     crown_holder,
     decode,
@@ -64,8 +65,10 @@ from choirbus.natsbus import (
     decode_presence_name,
     encode,
     encode_claim,
+    encode_machine,
     encode_presence,
     link_tag,
+    machine_subject,
     owner_of_token,
     owner_token,
     parse_ack,
@@ -297,6 +300,25 @@ def test_presence_names_its_bot() -> None:
         raw = json.dumps({"v": 1, "status": "online", "bot": bad}).encode()
         assert decode_presence(raw) == "online" and decode_presence_bot(raw) == ""
     assert decode_presence_bot(b"junk") == ""
+
+
+def test_the_machine_record_subject_and_body() -> None:
+    """#1623: the record that states on which machine an agent runs, beside the presence, the
+    owner token pinned the same way; a body the console cannot show whole states nothing."""
+    assert machine_subject("presence", "andreas.dembach", "agent-x") == "presence.machine.andreas~dembach.agent-x"
+    assert machine_subject("presence", "", "agent-x") == "presence.machine.-.agent-x"
+    body = encode_machine("Kubernetes · choirbus")
+    assert decode_machine(body) == "Kubernetes · choirbus"
+    assert decode_machine(encode_machine("x" * 64)) == "x" * 64
+    for bad in (b"junk", b"[]", b'{"v":2,"machine":"m"}', b'{"v":1}', b'{"v":1,"machine":""}',
+                b'{"v":1,"machine":"a\\tb"}', b'{"v":1,"machine":7}',
+                json.dumps({"v": 1, "machine": "x" * 65}).encode()):
+        assert decode_machine(bad) is None, bad
+
+
+def test_a_machine_name_that_does_not_fit_is_never_sent() -> None:
+    with pytest.raises(MessageError):
+        encode_machine("x" * 3841)
 
 
 def test_presence_states_its_bots_username() -> None:
@@ -1431,13 +1453,15 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     users = [f'{{user: admin, password: "{admin_pw}"}}']
     for w, lg in logins.items():
         n = names[w]
-        # exactly what callout/perms.go grants for the channel `home`
+        # exactly what callout/perms.go grants for the channel `home`; carol's is an older
+        # login service's (its presence subject is, so its machine right is none, #1623)
         deny = _denied_feeds(w, n)
+        machine = "" if w == "carol" else f'"presence.machine.{w}.{n}", '
         users.append(
             f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: ["bus.ch.home.{n}", '
             f'"presence.crown.home.{n}", "presence.member.home.{n}", "bus.dm.*.{n}", '
             f'"presence.ask.home.{n}", "presence.askhint.home.{n}", "presence.askstate.home.{n}", '
-            f'"req.*.{n}", '
+            f'"req.*.{n}", {machine}'
             f'"{f"presence.{n}" if w == "carol" else f"presence.{w}.{n}"}"]}}, '
             f'subscribe: {{allow: ["deliver.{n}.>"]{deny}}}}}}}')
     proc, (port, ws_port) = natsproc.start(binary, tmp_path / "nats.conf", lambda port, ws_port: (
@@ -1479,7 +1503,8 @@ async def wss_rig(tmp_path: Path) -> AsyncIterator[tuple[Rig, Path]]:
         users.append(
             f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: '
             f'["bus.ch.home.{n}", "presence.crown.home.{n}", "presence.member.home.{n}", '
-            f'"bus.dm.*.{n}", "presence.{w}.{n}"]}}, subscribe: {{allow: ["deliver.{n}.>"]}}}}}}')
+            f'"bus.dm.*.{n}", "presence.{w}.{n}", "presence.machine.{w}.{n}"]}}, '
+            f'subscribe: {{allow: ["deliver.{n}.>"]}}}}}}')
     proc, (port, wss_port) = natsproc.start(binary, tmp_path / "nats-wss.conf", lambda port, wss_port: (
                     f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
                     f'websocket {{ port: {wss_port}\n host: 127.0.0.1\n tls {{ cert_file: "{cert}", '
@@ -1714,6 +1739,56 @@ async def test_a_refused_presence_subject_is_said_in_words(rig: Rig, caplog: pyt
     caplog.clear()
     await rig.agent("alice")
     assert "update the login service" not in caplog.text
+
+
+async def test_the_machine_record_goes_out_and_stays(rig: Rig) -> None:
+    """#1623: the record that states on which machine an agent runs goes out with the first
+    presence and again on each heartbeat, so the stream's day holds it while it runs; without
+    a name (machine=None, the default) nothing is published at all."""
+    seen: list[str] = []
+
+    async def tap(msg: Any) -> None:
+        seen.append(msg.subject)
+
+    await rig.admin.subscribe("presence.machine.>", cb=tap)
+    await rig.admin.flush()
+    quiet, _ = await rig.agent("bob")
+    await asyncio.sleep(0.05)
+    assert seen == []  # no name, no record
+    alice, _ = await rig.agent("alice", machine="Kubernetes · bus")
+    await until(lambda: f"presence.machine.alice.{alice.name}" in seen, what="the machine record")
+    assert seen == [f"presence.machine.alice.{alice.name}"]  # once with the first presence
+    n = len(seen)
+    await asyncio.sleep(0.6)  # heartbeat_sec is 0.2 in the rig
+    assert len(seen) > n  # and again with each heartbeat, the stream's day in mind
+    assert decode_machine(b"") is None  # the console's decoder lives beside the encoder
+
+
+async def test_a_refused_machine_record_is_taken_quietly(rig: Rig, monkeypatch: pytest.MonkeyPatch,
+                                                          caplog: pytest.LogCaptureFixture) -> None:
+    """#1623: a login service before 0.134.0 grants no machine right. The host takes the
+    refusal quietly: one line, never a warning, no reconnect, and it tries again after
+    CARD_RETRY_SEC; nothing of the agent's own behaviour follows from it."""
+    monkeypatch.setattr(natsbus, "CARD_RETRY_SEC", 1.0)
+    caplog.set_level(logging.INFO)
+    seen: list[str] = []
+
+    async def tap(msg: Any) -> None:
+        seen.append(msg.subject)
+
+    await rig.admin.subscribe("presence.machine.>", cb=tap)
+    await rig.admin.flush()
+    carol, _ = await rig.agent("carol", machine="Kubernetes · bus")  # the older credential: no right
+    await asyncio.sleep(0.6)
+    assert seen == []  # nothing arrives, then
+    assert "the machine record was not published" in caplog.text
+    assert caplog.text.count("the machine record was not published") == 1  # said once, tried again quietly
+    assert not any(r.levelno >= logging.WARNING and "machine" in r.getMessage()
+                   for r in caplog.records)  # never a warning of it (the presence's is carol's own, 1711)
+    assert carol._connected and carol.fatal is None  # no reconnect, the agent is untouched
+    caplog.clear()
+    await asyncio.sleep(1.3)  # CARD_RETRY_SEC: one quiet try again, no second line
+    assert "the machine record was not published" not in caplog.text
 
 
 async def test_connect_json_and_reconnect_with_fresh_token_and_since(
@@ -3339,7 +3414,7 @@ async def test_an_answer_over_the_part_or_byte_cap_is_an_error(
 # --- #274: names without a prefix, and the reserved tokens (RT-6.36 step 8) ----------------------
 
 RESERVED = ("account", "accounts", "anchor", "ask", "askhint", "askstate", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
-            "copied", "crown", "deliver", "directory", "dm", "hu", "identity", "import", "mattermost", "member",
+            "copied", "crown", "deliver", "directory", "dm", "hu", "identity", "import", "machine", "mattermost", "member",
             "metrics", "moved", "notice", "person", "planb", "presence", "req", "stats", "v1", "x")
 
 

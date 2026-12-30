@@ -1,0 +1,55 @@
+"""Which machine an agent runs on (#1623): machine.name_of's order and bounds.
+
+The agent states the value itself, so no right, filter or decision ever follows
+from it; the tests pin the order (a setting, Kubernetes with its namespace, a
+cloud session, the short host name) and the bound (at most 64 printable
+characters, else nothing).
+"""
+
+from choirbus import machine
+
+
+def read_file_throwing(path: str) -> str:
+    raise OSError(path)
+
+
+def test_a_setting_names_the_machine():
+    assert machine.name_of({"CB_AGENT_MACHINE": "demo-box"}) == "demo-box"
+    # stripped, and the first of the order: nothing else is looked at
+    assert machine.name_of({"CB_AGENT_MACHINE": " demo-box ", "KUBERNETES_SERVICE_HOST": "10.0.0.1"}) == "demo-box"
+    assert machine.name_of({"CB_AGENT_MACHINE": ""}, hostname="host.example.org") == "host"
+
+
+def test_kubernetes_names_the_cluster_and_the_namespace():
+    env = {"KUBERNETES_SERVICE_HOST": "10.96.0.1"}
+    # the pod's service-account file first, never the node's name
+    assert machine.name_of(env, hostname="node-3", read_namespace_file=lambda p: "choirbus\n") == "Kubernetes · choirbus"
+    # without the file: the setting, else "Kubernetes" alone
+    assert machine.name_of(env, hostname="node-3", read_namespace_file=read_file_throwing) == "Kubernetes"
+    assert machine.name_of({**env, "POD_NAMESPACE": "agents"}, hostname="node-3",
+                           read_namespace_file=read_file_throwing) == "Kubernetes · agents"
+
+
+def test_a_cloud_session_names_the_cloud():
+    assert machine.name_of({"CLAUDE_CODE_REMOTE": "true"}, hostname="worker-1") == "Cloud"
+    assert machine.name_of({"CLAUDE_CODE_REMOTE": "True "}, hostname="worker-1") == "Cloud"
+    # only a literal true, as hostjoin reads it
+    assert machine.name_of({"CLAUDE_CODE_REMOTE": "false"}, hostname="worker-1") == "worker-1"
+
+
+def test_the_short_host_name_and_no_container_id():
+    assert machine.name_of({}, hostname="Mariusz-MacBook.local") == "Mariusz-MacBook"
+    assert machine.name_of({}, hostname="host.example.org") == "host"
+    # a container id states nothing: the view says unknown
+    assert machine.name_of({}, hostname="a1b2c3d4e5f6") is None
+    assert machine.name_of({}, hostname="0f1e2d3c4b5a6f7") is None
+
+
+def test_nothing_over_the_bound_or_not_printable():
+    over = "x" * 65
+    assert machine.name_of({"CB_AGENT_MACHINE": over}) is None
+    assert machine.name_of({"CB_AGENT_MACHINE": "x" * 64}) == "x" * 64
+    assert machine.name_of({"CB_AGENT_MACHINE": "a\tb"}) is None
+    assert machine.name_of({"CB_AGENT_MACHINE": "café"}) is None
+    # a blank value is unset: the next of the order states the machine
+    assert machine.name_of({"CB_AGENT_MACHINE": "  "}, hostname="host.example.org") == "host"
