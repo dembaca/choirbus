@@ -103,6 +103,15 @@ function YesNo({ label, group, yes, onPick }: { label: string; group: string; ye
   )
 }
 
+/** Signs what stands anew, for another 90 days. */
+function Renew({ saved, busy, onRenew }: { saved: SavedPattern | null; busy: boolean; onRenew: () => void }) {
+  const ends = (saved?.pattern === "ad-hoc" || saved?.reviewers) && nowSec() < saved.until ? saved.until : null
+  return (
+    <button type="button" className="homes-icon" aria-label="Renew" title={ends === null ? "Renew" : `until ${dayText(ends)}`}
+      disabled={busy} onClick={onRenew}><RenewIcon /></button>
+  )
+}
+
 function ReviewerNames({ cards, home }: { cards: AgentCard[] | undefined; home: string }) {
   return (
     <ul className="homes-people" aria-label={`Reviewers in ${home}`}>
@@ -126,7 +135,6 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
   const reviewers = pickedReviewers ?? reviewersStand
   const none = shown === "ad-hoc"
   const switched = shown !== stands || reviewers !== reviewersStand
-  const ends = (saved?.pattern === "ad-hoc" || saved?.reviewers) && nowSec() < saved.until ? saved.until : null
   const save = async (): Promise<void> => {
     if (busy) return
     setBusy(true)
@@ -145,10 +153,7 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
       <div className="homes-pattern__line">
         <YesNo label="Designated Coordinator" group={`Coordinator of ${home}`} yes={!none}
           onPick={(yes) => { setPicked(yes ? "coordinator" : "ad-hoc"); setNote(null) }} />
-        {!switched && (none || reviewers) && (
-          <button type="button" className="homes-icon" aria-label="Renew" title={ends === null ? "Renew" : `until ${dayText(ends)}`}
-            disabled={busy} onClick={() => { void save() }}><RenewIcon /></button>
-        )}
+        {!switched && (none || reviewers) && <Renew saved={saved} busy={busy} onRenew={() => { void save() }} />}
         {!none && tasks}
       </div>
       <div className="homes-pattern__line">

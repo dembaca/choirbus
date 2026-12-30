@@ -267,7 +267,7 @@ class Fleet:
                 else:
                     self._bots.pop(agent, None)
                 self._take_card(agent, data)
-                self._roles.on_presence(agent, data)
+                self._roles.on_presence(agent, data, ack.time)
                 label = decode_presence_name(data)
                 if label:
                     self._names[agent] = label
@@ -320,10 +320,9 @@ class Fleet:
             return self._roles.on_record(t[2], t[3], data, at)
         return kind != "wish" and self._on_ask_record(kind, t[2], t[3], data, ack)
 
-    def home_ad_hoc(self, home: str) -> bool:
-        """Whether an agent whose statement counts says `home` has no coordinator (RT-6.62 step 10)."""
-        return any(self.home_of(a) == home and self._pattern_marks(a, None)["pattern"] == "ad-hoc"
-                   for a in self.agents())
+    def ad_hoc_homes(self) -> set[str]:
+        """The homes that an agent whose statement counts says have no coordinator (RT-6.62 step 10)."""
+        return {self.home_of(a) for a in self.agents() if self._pattern_marks(a, None)["pattern"] == "ad-hoc"}
 
     def owns(self, agent: str, home: str, anchor: str | None) -> bool:
         """`agent` is `anchor`'s own, in a home its attestation says `anchor` owns (RT-6.70 step 1)."""
@@ -337,22 +336,23 @@ class Fleet:
         att = self._fresh_attestation(agent)
         return owner_token(att.home_owner) if att and att.home == self.home_of(agent) and att.home_owner else ""
 
-    def _facts(self, agent: str, home: str, owner: str) -> roles_view.Facts:
+    def _facts(self, agent: str, home: str, owner: str, ad_hoc: bool) -> roles_view.Facts:
         now = self.server_now
         holder = self.holder_of(home) or ""
         owners = {a for a, row in self._attests.items() if owner_token(row[2].owner_anchor) == owner}
         stated = release.from_status(self._cards.get(agent, PresenceCard()).release or "")
         return roles_view.Facts(
             agent, now, self.state_of(agent), roles_view.old_host(stated.get("version", "")),
-            self.home_ad_hoc(home), bool(holder),
+            ad_hoc, bool(holder),
             self._roles.record(home, holder, self.claim_times(home).get(holder, 0.0), owners, now))
 
-    def _role_marks(self, agent: str, wears: bool, anchor: str | None) -> dict[str, Any]:
+    def _role_marks(self, agent: str, wears: bool, anchor: str | None,
+                    ad_hoc: set[str]) -> dict[str, Any]:
         """The card's role symbols (RT-6.70 step 11): `mine` says the reader may click them."""
         home, owner = self.home_of(agent), self._home_owner(agent)
         if not owner:
             return {"mine": False, "crown": {"state": "active"} if wears else None, "reviewer": None}
-        facts = self._facts(agent, home, owner)
+        facts = self._facts(agent, home, owner, home in ad_hoc)
         att = self._fresh_attestation(agent)
         own = att is not None and owner_token(att.owner_anchor) == owner   # another's agent takes no wish
         wish = {r: self._roles.wish(home, agent, r, owner, facts.now) if own else None
@@ -659,9 +659,10 @@ class Fleet:
             holder = self.holder_of(channel)
             if holder:
                 crowns[holder] = channel
+        ad_hoc = self.ad_hoc_homes()
         for agent in self.agents():
             out.append(self._card_row(agent, mine=mine, crowns=crowns, for_operator=for_operator)
-                       | {"roles": self._role_marks(agent, agent in crowns, anchor)})
+                       | {"roles": self._role_marks(agent, agent in crowns, anchor, ad_hoc)})
         return out
 
     def _asks_for_operator(self, anchor: str | None) -> dict[str, int] | None:

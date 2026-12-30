@@ -2,7 +2,7 @@
  * wanted (dim), active (lit) or ending (slow pulse), the reason in the tooltip. A click on the card's button is
  * the home owner's wish (`POST /v1/fleet/wish`); the coordinator carries it out or declines. */
 import { useState } from "react"
-import { AnswerRefused, type AgentCard, type ConsoleApi, type RoleMark, type RoleName } from "../api/types"
+import { AnswerRefused, type AgentCard, type ConsoleApi, type Operator, type RoleMark, type RoleName } from "../api/types"
 import { loadPattern } from "../trust/patternStore"
 import { patternNow, reviewersNow } from "./PatternSwitch"
 import { CrownIcon, EyeIcon } from "./icons"
@@ -72,8 +72,25 @@ function RoleButton({ api, card, role, onSaid }: {
   )
 }
 
+/** The roles in the detail's head: the reader's own card gets its buttons, another's the symbols. */
+export function HeadRoles({ api, card, cards = [], me }: {
+  api: ConsoleApi; card: AgentCard; cards?: AgentCard[]; me?: Operator | null
+}) {
+  if (card.roles?.mine) return <RoleButtons api={api} card={card} cards={cards} anchor={me?.anchor ?? ""} />
+  return (
+    <>
+      {card.roles?.reviewer && <RowRoles card={{ ...card, roles: { ...card.roles, crown: null } }} />}
+      {card.crown && (
+        <span className="pill pill--bus pill--plain detail__crown">
+          <CrownIcon size={12} /> coordinator of {card.home}
+        </span>
+      )}
+    </>
+  )
+}
+
 /** The card's role buttons, one for each role that acts there. */
-export function RoleButtons({ api, card, cards, anchor }: {
+function RoleButtons({ api, card, cards, anchor }: {
   api: ConsoleApi; card: AgentCard; cards: AgentCard[]; anchor: string
 }) {
   const [said, setSaid] = useState("")

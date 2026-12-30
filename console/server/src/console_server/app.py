@@ -910,7 +910,7 @@ class Console:
             return self._trust_refused("owner", 403)
         if no := await self._home_refused(headers, req.home):
             return no
-        if req.role == "crown" and view.fleet.home_ad_hoc(req.home):
+        if req.role == "crown" and req.home in view.fleet.ad_hoc_homes():
             return self._trust_refused("no_coordinator", 409)
         if not self.wish_bounds.take(person.sub or person.username):
             return self._trust_refused("rate", 429)

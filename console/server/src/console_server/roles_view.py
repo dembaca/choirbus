@@ -38,8 +38,8 @@ class RoleBook:
     _wishes: dict[tuple[str, str, str, str], tuple[tuple[float, int], roles.Wish]] = field(default_factory=dict)
     # home -> writer -> ((server time, stream seq), the record as it came)
     _records: dict[str, dict[str, tuple[tuple[float, int], bytes]]] = field(default_factory=dict)
-    # agent -> the ``review`` key of its presence, as parsed
-    _reviews: dict[str, object] = field(default_factory=dict)
+    # agent -> (server time of its presence, the ``review`` key as parsed)
+    _reviews: dict[str, tuple[float, object]] = field(default_factory=dict)
 
     def clear(self) -> None:
         """The consumer was made anew: what it no longer covers must not linger."""
@@ -66,7 +66,7 @@ class RoleBook:
         self._records.setdefault(home, {})[writer] = (at, data)
         return True
 
-    def on_presence(self, agent: str, data: bytes) -> None:
+    def on_presence(self, agent: str, data: bytes, written: float) -> None:
         try:
             obj = json.loads(data)
         except ValueError:
@@ -75,17 +75,17 @@ class RoleBook:
         if value is None:
             self._reviews.pop(agent, None)
         else:
-            self._reviews[agent] = value
+            self._reviews[agent] = (written, value)
 
     def wish(self, home: str, agent: str, role: str, anchor: str, now: float) -> roles.Wish | None:
         held = self._wishes.get((home, agent, role, anchor))
         return held[1] if held is not None and now - held[0][0] < KEPT_SEC else None
 
     def review(self, agent: str, now: float) -> roles.Review | None:
-        value = self._reviews.get(agent)
-        if value is None:
+        held = self._reviews.get(agent)
+        if held is None:
             return None
-        got = roles.decode_review(value, int(now))
+        got = roles.decode_review(held[1], int(now), int(held[0]))
         return None if isinstance(got, roles.Refused) else got
 
     def record(self, home: str, holder: str, since: float, owners: set[str],
@@ -95,15 +95,16 @@ class RoleBook:
         rows = {w: r for w, r in self._records.get(home, {}).items() if now - r[0][0] < KEPT_SEC}
         mine = rows.get(holder)
         if mine is not None and mine[0][0] >= since:
-            return _decoded(mine[1], now)
-        for _at, data in sorted((r for w, r in rows.items() if w in owners), reverse=True):
-            if (got := _decoded(data, now)) is not None:
+            return _decoded(mine, now)
+        for row in sorted((r for w, r in rows.items() if w in owners), reverse=True):
+            if (got := _decoded(row, now)) is not None:
                 return got
         return None
 
 
-def _decoded(data: bytes, now: float) -> roles.RoleRecord | None:
-    got = roles.decode_role_record(data, int(now))
+def _decoded(row: tuple[tuple[float, int], bytes], now: float) -> roles.RoleRecord | None:
+    """A kept record, its terms judged from the server's time of its message."""
+    got = roles.decode_role_record(row[1], int(now), int(row[0][0]))
     return None if isinstance(got, roles.Refused) else got
 
 

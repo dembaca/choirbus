@@ -45,7 +45,7 @@ def wish(agent: str = A, role: str = "reviewer", want: str = "on", iat: int = in
 
 def record(writer: str = B, reviewers: tuple[roles.Reviewer, ...] = (),
            outcomes: tuple[roles.Outcome, ...] = ()) -> tuple[str, bytes]:
-    body = roles.RoleRecord(int(NOW) - 30, reviewers, outcomes).to_json()
+    body = roles.RoleRecord(reviewers, outcomes).to_json()
     return f"presence.role.dev.{writer}", json.dumps(body).encode()
 
 
