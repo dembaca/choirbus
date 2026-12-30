@@ -344,14 +344,15 @@ def lapse(uid: str, post_id: str, now: float) -> bool:
 
 
 def lapses_untold(uid: str) -> list[tuple[str, bool]]:
-    """The lapsed asks the agent was not told of, oldest first, each with True; while the file cannot be read, the
-    posts `lapse` was called for, each with False: nobody knows whether an ask is open there."""
+    """The lapsed asks the agent was not told of, oldest first, each with True, without the server's ask for `/clear`
+    (RT-6.68); while the file cannot be read, the posts `lapse` was called for, each with False: nobody knows whether
+    an ask is open there."""
     path = _path(uid)
     if not readable(uid):
         return [(pid, False) for (where, pid) in _lapsing if where == path and (path, pid) not in _lapse_told]
     asks, seen, whom = _read_all(uid)
     return [(pid, True) for pid in sorted(_lapsed_of(uid, asks, seen, whom), key=lambda p: asks[p])
-            if f"{pid}:{LAPSE_TOLD}" not in seen and (path, pid) not in _lapse_told]
+            if f"{pid}:{LAPSE_TOLD}" not in seen and (path, pid) not in _lapse_told and not is_reset(uid, pid)]
 
 
 def lapse_told(uid: str, post_id: str) -> None:
@@ -764,7 +765,7 @@ def question_settled(uid: str, post_id: str) -> None:
 
 FOREIGN_SCOPE = "foreign_request/1"  # foreignmark.MARK_SCOPE: the server's ask for a held foreign request
 RESET_SCOPE = "context_reset/1"  # the server's ask for `/clear` (RT-6.68)
-_SERVER_SCOPES = (FOREIGN_SCOPE, RESET_SCOPE)  # asks the server posts on its own: in no queue of the agent's
+SERVER_SCOPES = (FOREIGN_SCOPE, RESET_SCOPE)  # asks the server posts on its own: in no queue of the agent's
 
 
 def is_foreign(uid: str, post_id: str) -> bool:
@@ -780,7 +781,7 @@ def is_reset(uid: str, post_id: str) -> bool:
 
 def is_server(uid: str, post_id: str) -> bool:
     """An ask the server posted on its own (RT-6.63, RT-6.68), not one the agent asked."""
-    return typed_of(_all_cards(uid).get(post_id, "")).get("scope") in _SERVER_SCOPES
+    return typed_of(_all_cards(uid).get(post_id, "")).get("scope") in SERVER_SCOPES
 
 
 def agent_asks(uid: str) -> list[str]:
@@ -796,7 +797,7 @@ def open_to(uid: str, human: str) -> list[str]:
     if not to:
         return to
     cards = _all_cards(uid)
-    return [pid for pid in to if typed_of(cards.get(pid, "")).get("scope") not in _SERVER_SCOPES]
+    return [pid for pid in to if typed_of(cards.get(pid, "")).get("scope") not in SERVER_SCOPES]
 
 
 def expired(uid: str, post_id: str, at: float = 0, *, thread: bool = False) -> bool:
