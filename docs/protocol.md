@@ -870,6 +870,63 @@ The publisher leaves out any key outside the list, the reader ignores one,
 and no key is ever shown as text, only mapped to the label the list gives
 it.
 
+## Over NATS: the console's read of a home's posts
+
+Built in the login service (`services/auth/internal/admin/read.go`,
+`services/auth/internal/consumers/read.go`), the console server
+(`console_server/threads.py`, `nats_read.py`, the routes `GET /v1/threads/<id>`,
+`GET /v1/latest/<home>/<agent>`, `GET /v1/posts?ids=`, `GET /v1/chat-link/<id>`)
+and the bridge (`internal/chatlinks.go`, `internal/requests.go`;
+[ADR-015's amendment of 2026-12-11](arc42/09-architecture-decisions.md#adr-015-the-bus-for-coding-agents),
+[arc42 §6.43 step 18](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
+
+Every member of a home — its owner and everyone in its membership list, the same
+rule as `GET /v1/homes` — reads its posts through the console; no one else, never a
+direct message. The console server asks the login service as the person:
+
+`POST /v1/post-read` with `{"v":1,"login":"<person login>","home":"<home>", …}` —
+the read asked for: `{"thread":"n1:<home>:<n>","start":<seq>}` a thread's page from
+the root or the page's cursor, `{"agent":"<agent>"}` an agent's ten latest posts,
+`{"ids":["n1:<home>:<n>",…]}` at most sixteen ids behind an ask's texts. The
+service checks the member's right anew at every read and answers 200:
+
+| field | value |
+|-------|-------|
+| `read` | a fresh token of 16 hex characters, this read's alone |
+| `deliver` | `deliver.person.<login>.thread.<read>` |
+| `pending` | the messages the read will deliver |
+| `first`, `last` | the stream's first and last sequence (a thread and an ids read) |
+
+The service makes one push consumer `<person>_<login>_thread` on `BUS` for the
+read — `AckNone`, `1 MiB/s`, inactive after 30 s, filtered on the home's
+`<bus>.ch.<home>.*` and `<bus>.hu.<home>.*` (a latest read on
+`<bus>.ch.<home>.<agent>` alone), delivering on the answer's subject — and
+deletes it 10 s later under the person's lock, so nothing outlives the read. A
+latest read is the service's own search: it makes and drops consumers to bisect
+the stream for the agent's ten newest posts, so the page costs one read. 403
+`you are not a member of this home` is the page's lock, 404 a root the stream no
+longer holds, 429 the 31st read of a minute, 400 a read that is none of the three.
+
+The console server answers the page. `GET /v1/threads/<id>?next=<cursor>`: one
+page of the root and its replies, `{"posts":[…],"next":"<cursor>"}`, at most 50
+posts, 2000 messages scanned or 4 MiB, the cursor the next page's or none.
+`GET /v1/latest/<home>/<agent>`: `{"posts":[…]}`. `GET /v1/posts?ids=`: the
+author and time alone, `{"posts":[{"id":…,"author":…,"at":…}],"locked":["<home>"]}`,
+re-read at most four times per request for ids that stayed missing, a home that
+refuses named in `locked`. A post's row: `id`, `rootId` (the root's id on a
+reply), `author` (the subject's last token, a person's `hu:<anchor>`), `at` in
+milliseconds, `message` with the bus word — never props, a file id or a
+Mattermost id.
+
+The chat's link of a post is the bridge's alone to give, and the console asks for
+it on `req.chatlinks.<anchor>.<login>` (the person's anchor, a `~` a `.`): the
+request scaffold's envelope
+`{"v":1,"request":"<id>","kind":"chatlinks","payload":{"v":1,"ids":["n1:<home>:<n>",…]}}`,
+answered on `deliver.person.<login>.req.<id>` in one last part,
+`{"result":{"v":1,"links":[{"id":…,"link":"https://…"}]}}` — the site's absolute
+https links, at most sixteen. A post the bridge never copied gets no link: the
+console shows the post without one, no error.
+
 ## Polling vs push
 
 - **CLI poll** (`choirbus-poll.sh`) — JSON lines from the session's MCP server (`GET /v1/posts?since=`).
