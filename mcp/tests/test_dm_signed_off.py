@@ -283,3 +283,31 @@ async def test_a_dm_while_the_bus_is_not_connected_says_so_and_names_no_recipien
     assert out["posted"] is False
     assert out["refused"] == f"the bus is not connected right now: nothing sent to {to}; try again later"
     assert _sent(fake) == []
+
+
+@pytest.mark.parametrize("to", ["bb-" + OLD, "@BB-" + READABLE.upper()])
+async def test_a_dm_to_a_signed_off_agent_by_its_bot_name_waits_as_by_its_nats_name(
+        monkeypatch: pytest.MonkeyPatch, to: str) -> None:
+    """RT-6.36 step 7 (#1746): `shown_as`, the bridge's bot of the NATS name or of the readable name (its home's bridge
+    prefix before it), addresses a signed-off agent as its NATS name does: the DM goes over NATS and waits."""
+    port, _, fake = make()
+    assert fake is not None
+    fake.prefixes["home"] = "bb-"
+    _gone(fake, OLD)
+    out = await _post(port, monkeypatch, to)
+    assert (out["posted"], out["over"], out["to"]) == (True, "nats", OLD)
+    assert [t[1] for t in _sent(fake)] == [OLD]
+    assert "recipient offline (signed off since" in out["message"]
+
+
+async def test_a_dm_to_a_signed_off_agent_by_its_bot_of_another_home_waits_by_the_bridges_record(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.36 step 7 (#1746): the bridge's bot of a home whose prefix this session does not know names the signed-off
+    agent its bot record names, fresh or stale (`recorded_bot`): the DM goes over NATS and waits."""
+    port, _, fake = make()
+    assert fake is not None
+    _gone(fake, OLD)
+    monkeypatch.setattr(fake, "recorded_bot", lambda username: OLD if username == "far-" + OLD else "",
+                        raising=False)
+    out = await _post(port, monkeypatch, "far-" + OLD)
+    assert (out["posted"], out["over"], out["to"]) == (True, "nats", OLD)

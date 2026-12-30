@@ -2573,13 +2573,30 @@ class NatsPort:
     def _kept_hits(self, bus: BusLike, want: str) -> tuple[list[str], bool]:
         """(the kept, not fresh names `want` names, whether a fresh agent names it too): by the
         NATS name itself or by the readable name of any record the bus kept (attestations_of,
-        24 h; alias_of knows the fresh one only), RT-6.36 step 7 (#1640)."""
+        24 h; alias_of knows the fresh one only), RT-6.36 step 7 (#1640); either also as the
+        bridge's bot of it, the `shown_as` a post showed (_kept_forms, #1746)."""
         snap = bus.presence_snapshot()
+        wants = self._kept_forms(bus, want)
         named = [n for n in snap
-                 if (n.lower() == want and is_nats_user(n))
-                 or any((a.alias or "").lower() == want for a in bus.attestations_of(n))]
+                 if (n.lower() in wants and is_nats_user(n))
+                 or any((a.alias or "").lower() in wants for a in bus.attestations_of(n))]
         fresh = any(bus.presence_of(n) != "offline" for n in named)
         return [n for n in named if bus.presence_of(n) == "offline" and bus.dm_lane_of(n)], fresh
+
+    def _kept_forms(self, bus: BusLike, want: str) -> set[str]:
+        """`want` and the name it stands for as the bridge's bot of a kept agent (#1746): the rest
+        after a home's bridge prefix (the NATS name or the readable name), and the agent whose
+        bridge bot record, fresh or stale, names the bot `want` (recorded_bot: a home whose prefix
+        this session does not know). The bridge alone names its bots so, and the DM goes to the
+        NATS name, which only that session reads: it decides no trust."""
+        forms = {want}
+        for home in self._homes:
+            prefix = bus.bridge_prefix(home).lower()
+            if prefix and len(want) > len(prefix) and want.startswith(prefix):
+                forms.add(want[len(prefix):])
+        if agent := bus.recorded_bot(want):
+            forms.add(agent.lower())
+        return forms
 
     def named_signed_off(self, to: str) -> str:
         """The one signed-off or lapsed NATS name `to` names (RT-6.36 step 7, #1640): a kept
