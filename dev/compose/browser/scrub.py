@@ -40,5 +40,10 @@ def state_word(body: str | bytes | None) -> str:
 
 
 def homes_sent_to(bodies: list[str | None]) -> str:
-    """For how many homes these requests were: a number, never the names."""
-    return f"{len(bodies)} requests for {len({_field(body, 'home') for body in bodies})} different homes"
+    """For how many homes these requests were, and how many of those the tests made: numbers, never the names. The page
+    sends a setting to every home of the person, and passes over a `refused` where no agent of theirs runs
+    (console/web/src/ui/approvalsSign.ts); the tests' agents run only in homes the tests made."""
+    homes = {_field(body, "home") for body in bodies}
+    ours = [home for home in homes if home.startswith("browser-")]
+    return f"{len(bodies)} requests for {len(homes)} different homes, {len(ours)} of them made by these tests " \
+           "(expected with `refused`: homes without an agent of the person)"

@@ -139,5 +139,7 @@ def test_a_refusal_shows_nothing_else(body: str | bytes | None) -> None:
 
 
 def test_refused_settings_are_counted_and_no_home_is_named() -> None:
-    bodies = [json.dumps({"home": home, "envelope": FREE}) for home in ("one", "two", "one", "two")]
-    assert scrub.homes_sent_to(bodies) == "4 requests for 2 different homes"
+    bodies = [json.dumps({"home": home, "envelope": FREE}) for home in ("one", "browser-1", "one", "two")]
+    said = scrub.homes_sent_to(bodies)
+    assert said.startswith("4 requests for 3 different homes, 1 of them made by these tests")
+    assert "browser-1" not in said
