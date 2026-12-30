@@ -2656,16 +2656,19 @@ subject, so no NATS filter selects one thread. Direct messages are read only by 
    read that runs out of time never looks complete: the thread answers its partial page with the cursor, latest and
    ids 503. A root outside the stream answers 404, a Mattermost id the empty list. **The chat's link** beside a
    thread is the bridge's answer to the console's own request (`req.chatlinks.<anchor>.<login>`): a permalink when
-   the bridge holds one, none without — no bridge, no copy, no answer, a closed home, a link that names a site other
-   than the console's configured chat's (`CB_CONSOLE_CHAT_SITE`; unset, none is): no link and no error, and a
-   session asks at most five in five seconds (past that 429).
+   the bridge holds one, none without — no bridge, no copy, no answer, no link that names a site other than the
+   console's configured chat's (`CB_CONSOLE_CHAT_SITE`; unset, none is): no link and no error. The console asks no
+   record of the home — the bridge checks the home's owner and members itself, and the page asks a link only once
+   the thread's first page came, a read that refuses closed homes and non-members — and a session asks at most
+   five in five seconds, behind the session's check (past that 429).
 3. **What a thread shows:** each post's id, `rootId` (the root's id on a reply), author (the subject's last token,
    an agent's name or `hu:<anchor>`, never a body field; the page shows the cards' readable names), `at` in
    milliseconds and text with the bus word, decoded strictly; never raw props, file ids or the `mm` id. Answers on
    `<bus>.ans` are not read. An ids read answers author and time alone, and a reply's root's id — the page opens
-   the root's thread; ids of a home the login is not a member of (the service's 403) or that is not (404) are
-   collected under `locked` and the page shows its lock with the home's name, any other refusal — a closed home, a
-   login gone — leaves its ids missing without the lock, and ids that stayed missing stay text.
+   the root's thread; ids of a home the login is not a member of (the service's 403) alone are collected under
+   `locked` and the page shows its lock with the home's name; any other refusal — a closed home, a home that is
+   not (404), a login gone — leaves its ids missing like a post the stream no longer holds, and ids that stayed
+   missing stay text.
 4. **Bounds:** a thread page at most 50 posts, 2000 messages scanned or 4 MiB, ending early with a cursor, never an
    error, and a latest read reads past them to the stream's end for its one agent, or its ten would be older ones;
    an ids read re-reads at most four times for posts that stayed missing, one budget for the whole request, and
@@ -7863,13 +7866,17 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
      per home; further ones come as data in the digest, so a flood costs no model turns.
 8. **The thread read is a dependency, not part of this record.** "Chat with agent" needs
    the ask's thread; how the console reads a home's
-   threads, which threads and from which channels is decided in its own issue (#796, an
-   amendment to ADR-015, built as decided there). The box keeps its word — what is written
-   here reaches the agent in Mattermost — until point 9's signature carries it.
+   threads, which threads and from which channels is decided in its own issue (#796,
+   ADR-015's amendment of 2026-12-11, settled by the owner through the plan
+   n1:ai-agent-bus-dev:65774 to 65788, built as decided there). What is written here
+   reaches the agent as a remark on the bus, over its own `note` subject; the bridge's
+   copy into the ask's Mattermost thread (point 6) is for the people there, and the
+   console's thread read shows the thread itself — the remark stays outside it, and the
+   ask card shows it (point 10).
 9. **Signed later, not now.**
-   - The remark is not signed with the person's passkey or session key now: signed
-     approvals (ADR-022) are not built (they are since 0.125.0, RT-6.56; the remark is still
-     unsigned), and a remark approves nothing.
+   - The remark is not signed with the person's passkey or session key now, and a remark
+     approves nothing: signing it is a decision of its own. (ADR-022's signed approvals
+     are built since 0.125.0, RT-6.56; the remark is still unsigned.)
    - Once ADR-022's session key exists, the console signs each remark with it, without a
      gesture, and a host that pins the person's key (ADR-024) marks a signed remark as
      such. Only then may a later decision let a signed remark carry a task as a chat reply

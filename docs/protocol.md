@@ -916,8 +916,10 @@ posts, 2000 messages scanned or 4 MiB, the cursor the next page's or none.
 author and time alone, and a reply's root's id — the page opens the root's
 thread, not the post's own —
 `{"posts":[{"id":…,"rootId":…,"author":…,"at":…}],"locked":["<home>"]}`,
-re-read at most four times per request for ids that stayed missing, a home that
-refuses named in `locked`. A post's row: `id`, `rootId` (the root's id on a
+re-read at most four times per request for ids that stayed missing, a home the
+reader is no member of named in `locked` — any other refusal, a closed home, a
+home that is not, leaves its ids missing like a post the stream no longer
+holds. A post's row: `id`, `rootId` (the root's id on a
 reply), `author` (the subject's last token, a person's `hu:<anchor>`), `at` in
 milliseconds, `message` with the bus word — never props, a file id or a
 Mattermost id.
@@ -929,11 +931,13 @@ request scaffold's envelope
 answered on `deliver.person.<login>.req.<id>` in one last part,
 `{"result":{"v":1,"links":[{"id":…,"link":"https://…"}]}}` — the site's absolute
 https links, at most sixteen. A post the bridge never copied gets no link: the
-console shows the post without one, no error. A closed home — halted or
-retired — gets no link either, and a link is shown only when it names the
-console's configured chat site (`CB_CONSOLE_CHAT_SITE`; unset, none is): a
-wrong link is never shown. A session asks at most five links in five seconds;
-past that the route answers 429.
+console shows the post without one, no error. The console asks no record of the
+home — the bridge checks the home's owner and members itself, and the page asks
+a link only once the thread's first page came, a read that refuses closed homes
+and non-members — and a link is shown only when it names the console's
+configured chat site (`CB_CONSOLE_CHAT_SITE`; unset, none is): a wrong link is
+never shown. A session asks at most five links in five seconds, behind the
+session's own check; past that the route answers 429.
 
 ## Polling vs push
 

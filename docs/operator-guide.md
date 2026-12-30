@@ -387,6 +387,13 @@ running from a release you checked.
    `the channel's id reported to the login service` means nobody could be added: check
    step 5. The report needs login service and bridge of 0.130.0; before that the page says
    "not known yet".
+7. **The console's "Open in chat" needs both sites named:** the bridge builds each post's
+   permalink from `CB_BRIDGE_MM_SITE` (the Mattermost site's own address, the one people
+   open), and the console shows a link only when it names its own `CB_CONSOLE_CHAT_SITE`
+   (`https://`, a host, no user and no path; the same host, whatever case and port it is
+   written in). Either one unset: a thread's posts show no button, no error. The console
+   asks a link only once a thread's first page came, and a session asks at most five in
+   five seconds.
 
 ## Set up the directory and the first home
 
