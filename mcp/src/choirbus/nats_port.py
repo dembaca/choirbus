@@ -2663,10 +2663,15 @@ class NatsPort:
         signed-off or unknown agent's name, `dm_unreachable`'s word; a person this session knows,
         `ask_human`; an agent of this bus without a DM lane now, to mention it in its home; any other
         name (a Mattermost bot that is no Choirbus agent, a person this session does not know) is no
-        agent it knows."""
+        agent it knows. While the bus is not connected, no name is judged: what it reads of the agents
+        may be old, so that is the reason, and the sender tries again later."""
         to = username.strip().lstrip("@")
         if why := self.alone():
             return f"nothing sent: {why}"
+        if self._fatal is not None:
+            return f"nothing sent: {self._fatal}"
+        if self._bus is None or not self._bus.connected:
+            return f"the bus is not connected right now: nothing sent to {to}; try again later"
         if why := self.dm_unreachable(to.lower()):
             return why
         if self._person_named(to):

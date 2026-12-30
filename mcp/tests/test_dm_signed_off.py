@@ -266,3 +266,20 @@ async def test_while_the_list_is_loading_a_signed_off_one_never_wins_over_a_runn
     out = await _post(port, monkeypatch, READABLE)
     assert out["to"] == NEW and "offline" not in out["message"]
     assert [t[1] for t in _sent(fake)] == [NEW]
+
+
+@pytest.mark.parametrize("to", [NEW, OLD, "nobody"])
+async def test_a_dm_while_the_bus_is_not_connected_says_so_and_names_no_recipient(
+        monkeypatch: pytest.MonkeyPatch, to: str) -> None:
+    """RT-6.36 step 7 (#1746): while the bus is not connected, a DM to a running agent, a signed-off one or any name is
+    refused for that reason, nothing sent, to be tried again later; never blamed on the recipient or its name."""
+    port, _, fake = make()
+    assert fake is not None
+    _gone(fake, OLD)
+    fake.presence[NEW] = "online"
+    fake.dm_lane.add(NEW)
+    fake.connected = False
+    out = await _post(port, monkeypatch, to)
+    assert out["posted"] is False
+    assert out["refused"] == f"the bus is not connected right now: nothing sent to {to}; try again later"
+    assert _sent(fake) == []
