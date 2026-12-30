@@ -450,10 +450,12 @@ cb_load_session_file() {
 #      the agent starts have it), then a hook input's session id
 #      (CB_HOOK_SESSION_ID): endpoint-sid-<sha1(id)>.env; without one, the
 #      workspace's file of one of these ids (cb_bus_claude_workspace, RT-6.57).
-#      Never with VIBE_SESSION set (#532): a shell of Vibe's that was started from
-#      a Claude Code session carries its id, and that agent's file is not this
-#      session's: the Vibe tie answers first, and only it (endpoint-vibe-<folder
-#      key>-<pid>.env, #532).
+#      Never with VIBE_SESSION set, unless a hook input names a session id itself
+#      (#532): a shell of Vibe's that was started from a Claude Code session carries
+#      its id, and that agent's file is not this session's, so the Vibe tie answers
+#      first (endpoint-vibe-<folder key>-<pid>.env, #532) — but a hook of another
+#      harness started from a Vibe shell inherits VIBE_SESSION and has no Vibe
+#      session of its own, and its own id is then the only file it can want.
 #   2. Else (no such id) the workspace from CLAUDE_PROJECT_DIR, CURSOR_PROJECT_DIR or
 #      CB_WORKSPACE, the first one set, resolved: endpoint-<sha1(dir)>.env of
 #      exactly that directory, no walk.
@@ -483,9 +485,12 @@ cb_bus_file() {
   [[ "${1:-}" == --any-tie ]] && any=1
   # A command of Vibe's shell tool inherits the environment of the shell Vibe serves (#532):
   # started from a Claude Code session, it carries CLAUDE_CODE_SESSION_ID, and the file under
-  # that id is that agent's — speaking through it posts as another agent (RT-6.10). With
-  # VIBE_SESSION set the Vibe tie below is asked first and Claude's id never.
-  [[ -n "${VIBE_SESSION:-}" ]] && vibe=1
+  # that id is that agent's through the Vibe session's own: speaking through it posts as another
+  # agent (RT-6.10). With VIBE_SESSION set the Vibe tie below is asked first — unless a hook
+  # input's id names a session (CB_HOOK_SESSION_ID, which only a hook that read its own payload
+  # sets): another harness's hook, started from a Vibe shell, inherits VIBE_SESSION and has no
+  # Vibe session of its own to ask for, and that id is the only file it can want.
+  [[ -n "${VIBE_SESSION:-}" && -z "${CB_HOOK_SESSION_ID:-}" ]] && vibe=1
   if [[ -z "$vibe" ]]; then
     # In every state folder, the newest file where several hold it (cb_state_pick, #356).
     for sid in "${CLAUDE_CODE_SESSION_ID:-}" "${CB_HOOK_SESSION_ID:-}"; do
@@ -782,11 +787,12 @@ cb_console_refusal() {
 # session's start-stage-vibe-<folder key>-<pid>.json, else the workspace's
 # start-stage-<key>.json, keyed as the endpoint file is (same candidates, same order as
 # cb_bus_file, without its tie check: the file is read as data only; and never a Claude Code id
-# where VIBE_SESSION names a Vibe session, #532). Prints the newest such file in the state
-# folders, returns 1 when there is none.
+# where VIBE_SESSION names a Vibe session, #532 — unless a hook input names a session id itself,
+# CB_HOOK_SESSION_ID, as cb_bus_file has it). Prints the newest such file in the state folders,
+# returns 1 when there is none.
 cb_start_file() {
   local dir key v sid="${CLAUDE_CODE_SESSION_ID:-}" pid vibe=""
-  [[ -n "${VIBE_SESSION:-}" ]] && vibe=1
+  [[ -n "${VIBE_SESSION:-}" && -z "${CB_HOOK_SESSION_ID:-}" ]] && vibe=1
   sid="${sid//[[:space:]]/}"
   if [[ -z "$vibe" && -n "$sid" ]]; then
     key="$(printf '%s' "$sid" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"

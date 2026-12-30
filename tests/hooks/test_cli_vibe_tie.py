@@ -239,3 +239,37 @@ def test_a_shell_in_a_subfolder_is_told_the_folder_that_works(tmp_path):
     r = _lib("cb_bus_explain", tmp_path, where=sub, **env)
     assert f"'cd {tmp_path} && exec <script>'" in r.stderr, r.stderr
     assert "belongs to another" not in r.stderr, r.stderr
+
+
+def test_a_hooks_claude_session_in_a_vibe_shell_finds_its_own_file(tmp_path):
+    """#532 review, RT-6.10: another harness started from a Vibe shell inherits VIBE_SESSION=1, and
+    each of its commands then looks for the Vibe session's file — which no such process has, so a
+    hook finds no server at all. A hook hands its input's session id on (CB_HOOK_SESSION_ID), and
+    that file is the session's own; only a command without one asks the Vibe tie, as a Vibe shell
+    always did (a plain command there names nothing and still exits 3)."""
+    parent = str(os.getpid())
+    hook = _endpoint(tmp_path, f"endpoint-sid-{_key('h-1')}.env", f"claude:{_key('h-1')}")
+    vibe = _endpoint(tmp_path, _vibe_name(tmp_path, parent), _vibe_tie(tmp_path, parent))
+    env = {"VIBE_SESSION": "1", "CB_HOOK_SESSION_ID": "h-1"}
+    r = _lib("cb_bus_file", tmp_path, **env)
+    assert r.returncode == 0 and r.stdout == str(hook), (r.returncode, r.stdout, r.stderr)
+    r = _lib("cb_bus_file", tmp_path, VIBE_SESSION="1")  # no hook input: the Vibe session's own
+    assert r.returncode == 0 and r.stdout == str(vibe), (r.returncode, r.stdout, r.stderr)
+
+
+def test_a_hooks_claude_session_in_a_vibe_shell_finds_its_own_start_report(tmp_path):
+    """The same rule for cb_start_file: the start report keyed on the session id the hook input
+    names, never the Vibe session's — and the Vibe one for a command that names no id."""
+    parent = str(os.getpid())
+    d = tmp_path / "s" / "choirbus"
+    d.mkdir(parents=True)
+    d.chmod(0o700)
+    hook = d / f"start-stage-sid-{_key('c-1')}.json"
+    hook.write_text("[]")
+    vibe = d / f"start-stage-vibe-{_key(_folder(tmp_path))}-{parent}.json"
+    vibe.write_text("[]")
+    env = {"VIBE_SESSION": "1", "CLAUDE_CODE_SESSION_ID": "c-1", "CB_HOOK_SESSION_ID": "c-1"}
+    r = _lib("cb_start_file", tmp_path, **env)
+    assert r.returncode == 0 and r.stdout == str(hook), (r.returncode, r.stdout, r.stderr)
+    r = _lib("cb_start_file", tmp_path, VIBE_SESSION="1", CLAUDE_CODE_SESSION_ID="c-1")
+    assert r.returncode == 0 and r.stdout == str(vibe), (r.returncode, r.stdout, r.stderr)
