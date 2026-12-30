@@ -898,8 +898,8 @@ class Fleet:
         None without one (an older MCP server: unknown, never guessed) or once a newer record
         removed it, and `machineOwner`, the person id of the record's owner where an
         attestation proves it, else None. Display only. The last attestation counts, an
-        expired one too, so a group that failed stays: `own` asks for a fresh one, this does
-        not. An operator's view shows every record; a member's view (``presence_only``) shows
+        expired one too, so the card keeps the machine of a group that failed: `own` (the "Mine"
+        scope) asks for a fresh one, this does not. An operator's view shows every record; a member's view (``presence_only``) shows
         their own agents alone, strictly: the record's owner token and that attestation both
         name them, and any other agent's card gets neither key."""
         row = self._machines.get(agent)

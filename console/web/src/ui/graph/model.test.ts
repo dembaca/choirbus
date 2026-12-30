@@ -332,12 +332,35 @@ describe("no frame around a foreign agent (#1623)", () => {
     }
   })
 
+  it("gives the same agents in the same frames the same heights, however often they changed", () => {
+    const places = (nodes: Placed) => Object.fromEntries(nodes.map((n) => [n.id, n.position]))
+    const step = (from: ReturnType<typeof reconcile>, all: AgentCard[], runsOn = true) => {
+      const next = flowOf(all, runsOn)
+      return reconcile(from.nodes, from.edges, next.nodes, next.edges)
+    }
+    const start = step({ nodes: [], edges: [], relayout: false }, four)
+    let shown = start
+    for (let i = 0; i < 10; i++) {
+      shown = step(shown, four.filter((c) => c.name !== a1))  // the search hides one
+      shown = step(shown, four)
+      expect(places(shown.nodes)).toEqual(places(start.nodes))
+    }
+    // the switch off and on again: the column is the unframed one's, then the framed one's
+    const plain = step({ nodes: [], edges: [], relayout: false }, four, false)
+    for (let i = 0; i < 3; i++) {
+      shown = step(shown, four, false)
+      expect(places(shown.nodes)).toEqual(places(plain.nodes))
+      shown = step(shown, four)
+      expect(places(shown.nodes)).toEqual(places(start.nodes))
+    }
+  })
+
   it("after an agent moves to the other machine, with the same nodes", () => {
     const flow = flowOf(four)
     const first = reconcile([], [], flow.nodes, flow.edges)
     const next = flowOf([on(a1, "server", "dev"), ...four.slice(1)])
     const again = reconcile(first.nodes, first.edges, next.nodes, next.edges)
-    expect(again.relayout).toBe(false)
+    expect(again.relayout).toBe(true)  // a changed frame is laid out anew
     clean(again.nodes)
   })
 

@@ -71,6 +71,14 @@ def test_nothing_over_the_bound_or_not_printable():
     # a namespace of Kubernetes' full 63 characters fits
     assert machine.name_of({"KUBERNETES_SERVICE_HOST": "x", "POD_NAMESPACE": "n" * 63},
                            read_namespace_file=read_file_throwing) == "Kubernetes · " + "n" * 63
+    # up to three combining marks on a letter, no more
+    assert machine.name_of({"CB_AGENT_MACHINE": "a" + "\u0301" * 3 + "b"}) is not None
+    assert machine.name_of({"CB_AGENT_MACHINE": "a" + "\u0301" * 4}) is None
+    assert machine.name_of({"CB_AGENT_MACHINE": "a" + "\u0301" * 30}) is None
+    # a hand-set namespace that cannot be shown leaves the cluster's name
+    for bad in ("n" * 68, "a\u3164b"):
+        assert machine.name_of({"KUBERNETES_SERVICE_HOST": "x", "POD_NAMESPACE": bad},
+                               read_namespace_file=read_file_throwing) == "Kubernetes", bad
     # str.isprintable: control and direction characters are out, letters of any alphabet in
     assert machine.name_of({"CB_AGENT_MACHINE": "café"}) == "café"
     assert machine.name_of({"CB_AGENT_MACHINE": "Küche"}) == "Küche"

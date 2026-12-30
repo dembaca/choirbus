@@ -2015,7 +2015,9 @@ that front end: it is the operators' view of the bus itself.
      agent's own record states (`<presence>.machine.<owner>.<agent>`, display only), n/a when it
      states none. An operator sees every record; a member sees the machines of their own agents
      alone, and on another's agent the line is left out. The owner's right to see it holds past the
-     attestation's expiry, so a group that failed stays.
+     attestation's expiry, so under "Everyone" a group
+     that failed stays; under "Mine" and "Trusting me" an agent drops out at most 15 minutes
+     after its last login, as in the whole graph today.
    - Not back from the old Graph view: asks as nodes, edges to trusted humans and between agents (coordination,
      tasks, mandates) and transitive edges.
 
