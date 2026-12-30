@@ -1981,9 +1981,9 @@ class Console:
         seen = view.fleet
         agents = sum(c["state"] != "offline" for c in seen.cards(view.anchor())) if seen.synced else None
         age = time.monotonic() - seen.last_delivery_at if seen.last_delivery_at else None
-        tiles = [view.services.tile("auth", seen.server_now),
+        tiles = [view.services.tile("auth", seen.server_now, reading=not seen.synced),
                  service_health.nats_tile(self.nats_check, agents),
-                 view.services.tile("bridge", seen.server_now),
+                 view.services.tile("bridge", seen.server_now, reading=not seen.synced),
                  service_health.console_tile(self.pin.status, self.started, age)]
         return httpd.Response.json({"services": tiles, "grafana": self.settings.grafana_url or None},
                                    headers=API_HEADERS)

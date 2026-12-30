@@ -20,7 +20,8 @@
 .service__state { display: flex; align-items: center; gap: 6px; font-size: 18px; font-weight: 700; }
 .service--ok .service__state { color: var(--done); }
 .service--fault .service__state { color: var(--gone); }
-.service--none .service__state { color: var(--muted); }
+.service--none .service__state,
+.service--loading .service__state { color: var(--muted); }
 .service__time { color: var(--muted); }
 .service__figures { margin: 0; display: flex; flex-wrap: wrap; gap: 4px 20px; }
 .service__figures div { display: flex; flex-direction: column-reverse; }

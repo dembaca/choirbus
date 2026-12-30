@@ -6,6 +6,7 @@ The login service and the bridge each write a status record on
 operator's own presence consumer delivers it beside the fleet. NATS and the console itself are
 judged by this process. A record is another process's input: anything outside the rules is
 dropped whole, and a service without a readable record that is young enough shows no report.
+While the session still reads its records, a service without one is loading instead.
 The age is the NATS server's (the record's stream time against the newest one seen), never the
 writing service's clock.
 """
@@ -27,6 +28,7 @@ NUMBERS = {"auth": ("logins_1h", "refused_1h"),
 RECORD_MAX = 4096          # bytes
 EVERY_MAX = 3600           # seconds between two records
 STALE_AFTER = 3            # intervals without a record: no report
+LOADING_SEC = 60.0         # a session still reading says loading this long at most: the writers' interval
 NUMBER_MAX = 10 ** 9
 TIME_MAX = 10 ** 11        # Unix seconds
 REASON_MAX = 32
@@ -85,6 +87,7 @@ class ServiceBook:
     presence_subject: str = "presence"
     # service -> (server time, stream sequence, record)
     _records: dict[str, tuple[float, int, Record]] = field(default_factory=dict)
+    opened: float = field(default_factory=time.monotonic)   # the session's view, for LOADING_SEC
 
     def on_delivery(self, subject: str, data: bytes, reply: str | None,
                     stream: str, consumer: str) -> None:
@@ -100,13 +103,15 @@ class ServiceBook:
         if (ack.time, ack.stream_seq) > (at, seq):
             self._records[t[2]] = (ack.time, ack.stream_seq, record)
 
-    def tile(self, service: str, now: float) -> dict[str, Any]:
+    def tile(self, service: str, now: float, *, reading: bool = False) -> dict[str, Any]:
         """The service's tile at the server time ``now``: no report without a record, or with one
-        older than three of its intervals; then its numbers are n/a."""
+        older than three of its intervals; then its numbers are n/a. ``reading``: the session's
+        first replay is not complete, so a missing record says nothing yet (for LOADING_SEC)."""
         unknown: dict[str, int | None] = dict.fromkeys(NUMBERS[service])
         row = self._records.get(service)
         if row is None:
-            return _tile(service, "none", unknown)
+            loading = reading and time.monotonic() - self.opened <= LOADING_SEC
+            return _tile(service, "loading" if loading else "none", unknown)
         at, _seq, record = row
         if now - at > STALE_AFTER * record.every:
             return _tile(service, "none", unknown, last=int(at))
