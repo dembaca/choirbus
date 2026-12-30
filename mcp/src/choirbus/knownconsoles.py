@@ -40,20 +40,36 @@ _PORTS = {"https": 443, "http": 80}
 def address(url: str) -> str:
     """`url`'s scheme, host and port as one short printable address, "" for anything else: https, or
     http on this machine alone, ASCII, no user info."""
-    if not url.isascii() or not url.isprintable() or " " in url or "\\" in url:
+    parts = _split(url) if _plain_text(url) else None
+    if parts is None:
         return ""
+    scheme, netloc, host, port = parts
+    if not _allowed(scheme, host) or "@" in netloc:
+        return ""
+    return _joined(scheme, host, port, ADDRESS_MAX)
+
+
+def _plain_text(url: str) -> bool:
+    """Printable ASCII without a space or a backslash."""
+    return url.isascii() and url.isprintable() and " " not in url and "\\" not in url
+
+
+def _split(url: str) -> tuple[str, str, str, int | None] | None:
+    """`url`'s scheme, netloc, host ("" for none) and port; None when it does not parse."""
     try:
         parts = urlsplit(url)
-        host, port = parts.hostname or "", parts.port
+        return parts.scheme, parts.netloc, parts.hostname or "", parts.port
     except ValueError:
-        return ""
-    if not _allowed(parts.scheme, host) or "@" in parts.netloc:
-        return ""
+        return None
+
+
+def _joined(scheme: str, host: str, port: int | None, limit: int) -> str:
+    """The address of an http or https `scheme`, its default port left out; "" past `limit`."""
     shown = f"[{host}]" if ":" in host else host
-    if port is not None and port != _PORTS[parts.scheme]:
+    if port is not None and port != _PORTS[scheme]:
         shown += f":{port}"
-    out = f"{parts.scheme}://{shown}"
-    return out if len(out) <= ADDRESS_MAX else ""
+    out = f"{scheme}://{shown}"
+    return out if len(out) <= limit else ""
 
 
 def _allowed(scheme: str, host: str) -> bool:
@@ -62,18 +78,13 @@ def _allowed(scheme: str, host: str) -> bool:
 
 def _key(url: str) -> str:
     """What two addresses are compared by: scheme, host and port, whole; "" for no web address."""
-    try:
-        parts = urlsplit(url)
-        host, port = parts.hostname or "", parts.port
-    except ValueError:
+    parts = _split(url)
+    if parts is None:
         return ""
-    if parts.scheme not in _PORTS or not host:
+    scheme, _, host, port = parts
+    if scheme not in _PORTS or not host:
         return ""
-    shown = f"[{host}]" if ":" in host else host
-    if port is not None and port != _PORTS[parts.scheme]:
-        shown += f":{port}"
-    out = f"{parts.scheme}://{shown}"
-    return out if len(out) <= KEY_MAX else ""
+    return _joined(scheme, host, port, KEY_MAX)
 
 
 def _origin(value: str) -> tuple[str, str]:
