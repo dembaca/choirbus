@@ -16,7 +16,7 @@ log_payload pre_agent "$payload"
 prompt="$(json_field "$payload" prompt)"
 case "$prompt" in
   /choirbus-join|'/choirbus-join again')
-    if out="$(printf '%s' "$payload" | probe_python join.py 2>/dev/null)" \
+    if out="$(printf '%s' "$payload" | hook_python join.py 2>/dev/null)" \
       && [ -n "$out" ] \
       && answer="$(json_say decision deny system_message "$out")"; then
       printf '%s\n' "$answer"

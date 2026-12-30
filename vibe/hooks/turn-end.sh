@@ -8,4 +8,4 @@ set -eu
 . "${PLUGIN_ROOT}/hooks/hook-lib.sh"
 payload="$(cat)"
 log_payload post_agent "$payload"
-printf '%s' "$payload" | probe_python turn_end.py 2>/dev/null || :
+printf '%s' "$payload" | hook_python turn_end.py 2>/dev/null || :

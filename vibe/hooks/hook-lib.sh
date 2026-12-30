@@ -26,7 +26,7 @@ fi
 CB_VIBE_PID="$PPID"
 export CB_VIBE_PID
 
-probe_python() {
+hook_python() {
   # $1: a script of this folder, then its arguments
   py="${CB_PROBE_PYTHON:-python3}"
   command -v "$py" >/dev/null 2>&1 || py=python3
@@ -35,22 +35,22 @@ probe_python() {
   "$py" -IS "$script" "$@"
 }
 
-probe_json() {
-  probe_python hook_json.py "$@"
+hook_json() {
+  hook_python hook_json.py "$@"
 }
 
 log_payload() {
   # $1: event name, $2: the payload JSON. Only the fields hook_json.py lists
   # are kept; a log that cannot be written never fails the hook.
-  printf '%s' "$2" | probe_json log "$1" 2>/dev/null || :
+  printf '%s' "$2" | hook_json log "$1" 2>/dev/null || :
 }
 
 json_field() {
   # $1: the payload JSON, $2: the name of one of its own string fields
-  printf '%s' "$1" | probe_json field "$2"
+  printf '%s' "$1" | hook_json field "$2"
 }
 
 json_say() {
   # name value …: the hook's answer, one JSON object
-  probe_json say "$@"
+  hook_json say "$@"
 }

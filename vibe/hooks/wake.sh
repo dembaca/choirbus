@@ -16,6 +16,6 @@ case "$payload" in
   *'"prompt": "Choirbus wake\nRead what waits for you on the bus with wait_for_events and deal with it."'*) ;;
   *) exit 0 ;;
 esac
-came="$({ . "${PLUGIN_ROOT}/hooks/hook-lib.sh" && printf '%s' "$payload" | probe_python wake.py; } 2>/dev/null)"
+came="$({ . "${PLUGIN_ROOT}/hooks/hook-lib.sh" && printf '%s' "$payload" | hook_python wake.py; } 2>/dev/null)"
 [ "$came" = wake ] && exit 0
 printf '{"decision":"deny","reason":"Choirbus: no reason to wake the agent; the next pass of the loop asks again.","hide_message":true}\n'
