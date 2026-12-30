@@ -312,14 +312,25 @@ def chat_link_links(rid: str, body: bytes) -> dict[str, str] | None:
         if (not isinstance(result, dict) or result.get("v") != 1
                 or not isinstance(result.get("links"), list)):
             raise ValueError("not the links' form")
+        links: dict[str, str] = {}
         for row in result["links"]:
-            if (not isinstance(row, dict) or not isinstance(row.get("id"), str)
-                    or not isinstance(row.get("link"), str)
-                    or not row["link"].startswith("https://")):
+            got = _link_row(row)
+            if got is None:
                 raise ValueError("not the links' form")
-        return {row["id"]: row["link"] for row in result["links"]}
+            links[got[0]] = got[1]
+        return links
     except (ValueError, KeyError, TypeError):
         return None
+
+
+def _link_row(row: Any) -> tuple[str, str] | None:
+    """One row of the bridge's links: the post's id and its https link, or None when the
+    row is not the form — never shown then, never an error."""
+    if (not isinstance(row, dict) or not isinstance(row.get("id"), str)
+            or not isinstance(row.get("link"), str)
+            or not row["link"].startswith("https://")):
+        return None
+    return row["id"], row["link"]
 
 
 @dataclass(slots=True)
@@ -414,11 +425,11 @@ class Reads:
         homes together; what the budget does not reach is simply missing. After each
         read every id it passed is done, found or no longer in the stream, so the next
         starts at what is left and a deleted id blocks no later one. A home the login is
-        not a member of — the service's 403 in its own words — or one the service does
-        not hold (404) is skipped and named in `locked`: its ids show the page's lock;
-        any other refusal, a closed home, a login gone, is skipped alone, its ids stay
-        missing without an error; and a read that ran out of time answers 503, never ids
-        that look found and are not."""
+        not a member of — the service's 403 in its own words — alone is named in
+        `locked`: its ids show the page's lock; any other refusal, a closed home, a home
+        that is not (404), a login gone, is skipped, its ids stay missing like a post
+        the stream no longer holds, without an error; and a read that ran out of time
+        answers 503, never ids that look found and are not."""
         if not post_ids or len(post_ids) > ASK_IDS_MAX:
             return homes.Answer(400, {"error": "name at most 16 post ids"})
         homes_of: dict[str, list[int]] = {}
@@ -431,59 +442,62 @@ class Reads:
         locked: list[str] = []
         budget = IDS_READS_MAX       # one budget for the request, not one per home
         for home, seqs in homes_of.items():
-            want = set(seqs)
-            while want and budget > 0:
-                budget -= 1
-                collect = IdsCollect(self.settings.bus_subject, home, want)
-                answer = await self._run(access, {"login": self.reader.login, "home": home,
-                                                 "ids": [f"n1:{home}:{s}" for s in sorted(want)]},
-                                        collect)
-                if answer.status in (403, 404):
-                    # a home the login may not read — the member's 403 in the service's
-                    # own words, or one it does not hold — shows the page's lock; any
-                    # other refusal, a closed home, a login gone, is skipped: its ids
-                    # stay missing without an error. The rest of the request goes on.
-                    if answer.status == 404 or (isinstance(answer.doc, dict) and
-                                                answer.doc.get("error") == "you are not a member of this home"):
-                        locked.append(home)
-                    break
-                if answer.status != 200:
-                    return answer
-                if not collect.complete:
-                    return homes.Answer(503, {"error": "the read did not finish"})
-                for post in collect.posts:
-                    found[post.id] = post
-                # every id the read passed is done — found, or no longer in the stream:
-                # the next read starts at what is left, so a deleted id blocks no later
-                # one and costs one read, not IDS_READS_MAX
-                want = {seq for seq in want if seq > collect.last_seq}
-                log_read("ids", home, 0, len(collect.posts), self.person, collect.refused)
-                if collect.nothing or collect.past:
-                    break               # the stream holds nothing more of these ids
-                if collect.pending_end:
-                    break               # the read saw the stream's end: no id is behind it
+            got = await self._ids_of_home(access, home, set(seqs), budget)
+            if isinstance(got, homes.Answer):
+                return got          # a read that ran out of time ends the request
+            found_of, is_locked, budget = got
+            if is_locked:
+                locked.append(home)
+            found.update(found_of)
         return homes.Answer(200, {"locked": sorted(locked), "posts": [
             {"id": post_id, "rootId": f"n1:{post.home}:{post.root}" if post.root else None,
              "author": post.author, "at": int(post.at * 1000)}
             for post_id, post in sorted(found.items())]})
 
-    async def chat_link(self, access: str, post_id: str) -> dict[str, str] | None:
+    async def _ids_of_home(self, access: str, home: str, want: set[int],
+                           budget: int) -> tuple[dict[str, Post], bool, int] | homes.Answer:
+        """One home's part of the ids: read after read from the budget given, until all
+        are found, one is behind the stream's end or the budget is gone. Answers the
+        posts found, whether the home is the member's lock (the service's own 403) and
+        the budget left; an Answer ends the request whole (a read that ran out of time,
+        the service's other words). Any other refusal — a closed home, a home that is
+        not (404), a login gone — ends the home's reads with its ids missing, like a
+        post the stream no longer holds, and the rest of the request goes on."""
+        found: dict[str, Post] = {}
+        while want and budget > 0:
+            budget -= 1
+            collect = IdsCollect(self.settings.bus_subject, home, want)
+            answer = await self._run(access, {"login": self.reader.login, "home": home,
+                                             "ids": [f"n1:{home}:{s}" for s in sorted(want)]},
+                                    collect)
+            if answer.status in (403, 404):
+                return {}, (isinstance(answer.doc, dict)
+                            and answer.doc.get("error") == "you are not a member of this home"), budget
+            if answer.status != 200:
+                return answer
+            if not collect.complete:
+                return homes.Answer(503, {"error": "the read did not finish"})
+            for post in collect.posts:
+                found[post.id] = post
+            # every id the read passed is done — found, or no longer in the stream:
+            # the next read starts at what is left, so a deleted id blocks no later
+            # one and costs one read, not IDS_READS_MAX
+            want = {seq for seq in want if seq > collect.last_seq}
+            log_read("ids", home, 0, len(collect.posts), self.person, collect.refused)
+            if collect.nothing or collect.past:
+                break               # the stream holds nothing more of these ids
+            if collect.pending_end:
+                break               # the read saw the stream's end: no id is behind it
+        return found, False, budget
+
+    async def chat_link(self, post_id: str) -> dict[str, str] | None:
         """The chat's link of one post (the thread's root, for the page's button): the
-        bridge's alone to give, and only for a home the person sees that is not closed —
-        the halt or retirement is the home's own record's, the same the read route holds
-        against a read — and only to the configured chat site. None without one — no
-        site configured, no bridge, no copy, no answer, another site, a closed home, a
-        record that did not come: fail closed, never a wrong link."""
-        parsed = parse_post_id(post_id)
-        if parsed is None or not self.settings.chat_site:
-            return None
-        try:
-            channel = await self.directory.channel(access, parsed[0])
-        except homes.Unreachable:
-            return None
-        doc = channel.doc if channel.status == 200 else None
-        if (not isinstance(doc, dict) or doc.get("halt") is not None
-                or doc.get("retired") is not None):
+        bridge's alone to give — it checks the home's owner and members itself — and the
+        page asks only once the thread's first page came, a read that refuses closed
+        homes and non-members. None without one — no site configured, no bridge, no
+        copy, no answer — and only a link that names the configured chat site: fail
+        closed, never a wrong link."""
+        if parse_post_id(post_id) is None or not self.settings.chat_site:
             return None
         links = await self.reader.chat_links([post_id])
         if links is None:
@@ -492,14 +506,17 @@ class Reads:
 
 
 def _same_site(link: str, site: str) -> bool:
-    """A link the bridge answered names the configured chat site: https, the same host
-    and port. Anything else is never shown."""
+    """A link the bridge answered names the configured chat site: the same host, whatever
+    case it is written in, and the same port, 443 when none is named — never a host that
+    merely begins with the site's. It says nothing of https: the strict parser
+    (`chat_link_links`) refuses a link that is not https before it."""
     try:
         got, want = urlsplit(link), urlsplit(site)
         _ = got.port, want.port
     except ValueError:
         return False
-    return got.scheme == "https" and got.netloc == want.netloc
+    return (got.hostname or "").lower() == (want.hostname or "").lower() \
+        and (got.port or 443) == (want.port or 443)
 
 
 def row(post: Post) -> dict[str, Any]:

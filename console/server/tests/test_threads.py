@@ -528,10 +528,10 @@ async def test_one_missing_id_costs_one_read() -> None:
 
 
 async def test_a_locked_home_is_skipped_and_named() -> None:
-    """A home the login is not a member of (the service's 403 in its own words) or one
-    the service does not hold (404) is skipped and named in `locked`: its ids show the
-    page's lock; a closed home's 403 is no lock, its ids stay missing, and the rest of
-    the request goes on either way."""
+    """A home the login is not a member of (the service's 403 in its own words) alone is
+    named in `locked`: its ids show the page's lock. Any other refusal — a closed home's
+    403, a home that is not (404), a login gone — is skipped, its ids stay missing like a
+    post the stream no longer holds, and the rest of the request goes on."""
     reader = StubReader(per_read=[[post(3, pending=0)]])       # dev's read finds its id
     directory = AskDirectory([Answer(403, {"error": "you are not a member of this home"}),
                               Answer(200, read_answer(pending=1)),
@@ -540,7 +540,7 @@ async def test_a_locked_home_is_skipped_and_named() -> None:
     reads = the_reads(reader, directory)
     answer = await reads.ask_ids("t", ["n1:harbor:5", "n1:dev:3", "n1:moor:7", "n1:gone:9"])
     assert answer.status == 200
-    assert answer.doc["locked"] == ["gone", "harbor"]
+    assert answer.doc["locked"] == ["harbor"]
     assert [p["id"] for p in answer.doc["posts"]] == ["n1:dev:3"]
     assert [b["home"] for b in directory.bodies] == ["harbor", "dev", "moor", "gone"]
 
@@ -659,42 +659,23 @@ async def test_the_chat_link_is_limited_per_session(secure) -> None:
     assert status == 429 and json.loads(body) == {"error": "too many requests"}
 
 
-async def test_the_chat_link_needs_the_home_open_and_the_sites_own(secure) -> None:
-    """A closed home gets no chat link — the halt and the retirement are the home's own
-    record's, the same the read route holds against a read — nor does a home the person
-    does not see, nor one whose record did not come; and the bridge's link is taken only
-    when it names the configured chat site. A console without a chat site shows no link
-    at all."""
+async def test_the_chat_link_is_the_bridges_word_of_the_sites_address(secure) -> None:
+    """The chat's link is the bridge's alone to give: the console asks no record of the
+    home — the bridge checks the home's owner and members itself, and the page asks a
+    link only once the thread's first page came, a read that refuses closed homes and
+    non-members — it takes only a link that names the configured chat site. A console
+    without a chat site shows no link at all."""
     cookie, authd = await a_reader(secure, StubReader(
         links={"n1:dev:3": "https://chat.example/team/pl/abc",
-               "n1:moor:4": "https://chat.example/team/pl/def",
-               "n1:gone:5": "https://chat.example/team/pl/ghi",
-               "n1:lost:6": "https://chat.example/team/pl/jkl",
+               "n1:Chat.Example:4": "https://chat.example/team/pl/def",
                "n1:other:7": "https://elsewhere.example/team/pl/x"}))
-    # the home's record, as the login service answers it: open, halted, retired, unseen
-    authd.answers[("GET", "/v1/directory/channels/dev")] = (200, {"name": "dev"}, {})
-    authd.answers[("GET", "/v1/directory/channels/moor")] = (
-        200, {"name": "moor", "halt": {"why": "a break", "at": 1}}, {})
-    authd.answers[("GET", "/v1/directory/channels/gone")] = (
-        200, {"name": "gone", "retired": {"at": 2}}, {})
-    authd.answers[("GET", "/v1/directory/channels/lost")] = (404, {"error": "no such channel"}, {})
     for post_id, want in (("n1%3Adev%3A3", "https://chat.example/team/pl/abc"),
-                          ("n1%3Amoor%3A4", None), ("n1%3Agone%3A5", None),
-                          ("n1%3Alost%3A6", None), ("n1%3Aother%3A7", None)):
+                          ("n1%3AChat.Example%3A4", None),   # no such post: the bridge's None
+                          ("n1%3Aother%3A7", None)):          # another site: never shown
         status, _h, body = await get(secure, f"/v1/chat-link/{post_id}", cookie=cookie)
         assert status == 200 and json.loads(body) == {"link": want}, post_id
-    # the record is asked as the person, their access token with it
-    assert [c[:2] for c in authd.calls if c[0] == "GET" and "channels/" in c[1]][0] == (
-        "GET", "/v1/directory/channels/dev")
-    assert any(c[0] == "GET" and c[1] == "/v1/directory/channels/dev"
-               and c[2].startswith("Bearer ") for c in authd.calls)
-    # a login service that does not answer: fail closed, never a link (its own
-    # session, for the link route's burst is five)
-    cookie_b, authd_b = await a_reader(secure, StubReader(
-        links={"n1:dev:3": "https://chat.example/team/pl/abc"}))
-    authd_b.answers[("GET", "/v1/directory/channels/dev")] = (500, {"error": "x"}, {})
-    status, _h, body = await get(secure, "/v1/chat-link/n1%3Adev%3A3", cookie=cookie_b)
-    assert status == 200 and json.loads(body) == {"link": None}
+    # no record of any home is asked on the way
+    assert not any("channels/" in c[1] for c in authd.calls)
     # a console without a chat site configured shows no link at all
     plain = await started(HTTPS)
     try:
@@ -704,6 +685,37 @@ async def test_the_chat_link_needs_the_home_open_and_the_sites_own(secure) -> No
         assert status == 200 and json.loads(body) == {"link": None}
     finally:
         await plain.stop()
+
+
+def test_the_sites_own_link_alone_is_taken() -> None:
+    """`_same_site` names the configured chat site: the same host, whatever case it is
+    written in, and the same port, 443 when none is named — never a host that merely
+    begins with the site's, never another port. It says nothing of https: the strict
+    parser (`chat_link_links`) refuses a link that is not https before it."""
+    assert threads._same_site("https://chat.example/team/pl/abc", "https://chat.example")
+    assert threads._same_site("https://Chat.Example:443/x", "https://chat.example")
+    assert threads._same_site("https://chat.example/x", "https://Chat.Example")
+    assert not threads._same_site("https://chat.example.evil.com/x", "https://chat.example")
+    assert not threads._same_site("https://chat.example:8443/x", "https://chat.example")
+    assert not threads._same_site("https://elsewhere.example/x", "https://chat.example")
+    assert not threads._same_site("https://chat.example/x", "")
+    assert threads._same_site("http://chat.example/x", "https://chat.example")
+
+
+async def test_a_request_without_a_session_hears_the_login_not_the_bound(secure) -> None:
+    """The link bound is counted only behind the session's check: a request without a
+    login is refused as one, however many came before, and consumes none of the bound —
+    a session's five stay whole."""
+    for _ in range(6):                     # past the burst, still the login's answer
+        status, _h, _b = await get(secure, "/v1/chat-link/n1%3Adev%3A3")
+        assert status == 401
+    cookie, _authd = await a_reader(secure, StubReader(
+        links={"n1:dev:3": "https://chat.example/team/pl/abc"}))
+    for _ in range(5):
+        status, _h, _b = await get(secure, "/v1/chat-link/n1%3Adev%3A3", cookie=cookie)
+        assert status == 200
+    status, _h, _b = await get(secure, "/v1/chat-link/n1%3Adev%3A3", cookie=cookie)
+    assert status == 429
 
 
 async def test_the_reads_need_a_session_and_the_login_service(secure) -> None:

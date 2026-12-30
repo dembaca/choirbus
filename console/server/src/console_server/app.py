@@ -1129,6 +1129,19 @@ class Console:
             return httpd.Response.json({"error": "the read could not run"}, 503, API_HEADERS)
         return httpd.Response.json(answer.doc, answer.status, API_HEADERS)
 
+    async def _read_route(self, path: str, query: dict[str, str],
+                          headers: dict[str, str]) -> httpd.Response:
+        """One of the four read routes of a home's posts (#796): a thread's page, an
+        agent's latest posts, the posts behind the ids an ask names, or the chat's link
+        of one post."""
+        if path.startswith("/v1/threads/"):
+            return await self._thread_page(path, query, headers)
+        if path.startswith("/v1/latest/"):
+            return await self._latest_list(path, headers)
+        if path.startswith("/v1/chat-link/"):
+            return await self._chat_link(path, headers)
+        return await self._ask_posts(query, headers)
+
     async def _thread_page(self, path: str, query: dict[str, str],
                            headers: dict[str, str]) -> httpd.Response:
         """`GET /v1/threads/<id>[?next=<cursor>]`: one page of the thread whose root the
@@ -1161,19 +1174,19 @@ class Console:
         names, the bridge's answer to the session's own request; null without one — no
         bridge, no copy of the post, no answer in time. Never an error: the page's
         button is simply not there; but one session's requests are bounded the
-        confirmations' way, and past the bound the answer is 429."""
-        token = self._session_token(headers) or ""
-        if not self._link_allowed(token):
-            return httpd.Response.json({"error": "too many requests"}, 429, API_HEADERS)
+        confirmations' way — behind the session's own check, so a request without a
+        login consumes none of it — and past the bound the answer is 429."""
         got = await self._reads(headers)
         if isinstance(got, httpd.Response):
             return got
-        reads, access = got
+        reads, _access = got
+        if not self._link_allowed(self._session_token(headers) or ""):
+            return httpd.Response.json({"error": "too many requests"}, 429, API_HEADERS)
         post_id = unquote(path.removeprefix("/v1/chat-link/"))
         if not post_id or "/" in post_id:
             return httpd.Response.text("the chat link is named by one post's id", 400)
         return httpd.Response.json(
-            {"link": (await reads.chat_link(access, post_id) or {}).get(post_id)}, headers=API_HEADERS)
+            {"link": (await reads.chat_link(post_id) or {}).get(post_id)}, headers=API_HEADERS)
 
     async def _ask_posts(self, query: dict[str, str], headers: dict[str, str]) -> httpd.Response:
         """`GET /v1/posts?ids=<id>,…`: the posts behind the ids an ask names, their
@@ -1690,20 +1703,12 @@ class Console:
                                       self._view(self._session_token(headers))).encode(),
                                   content_type="text/plain; version=0.0.4; charset=utf-8",
                                   headers=API_HEADERS)
-        if path.startswith("/v1/threads/"):
-            # one page of a thread (#796): the session's own read of a home's posts, the
-            # login service's bounds; the member's right is the service's to check at
-            # every read, and its refusal is the page's lock
-            return await self._thread_page(path, query, headers)
-        if path.startswith("/v1/latest/"):
-            # an agent's ten latest posts in its home (#796), one read the service searches
-            return await self._latest_list(path, headers)
-        if path.startswith("/v1/chat-link/"):
-            # the chat's link of one post (#796): the bridge's alone to give
-            return await self._chat_link(path, headers)
-        if path == "/v1/posts":
-            # the posts behind the ids an ask names (#796): their author and time alone
-            return await self._ask_posts(query, headers)
+        if (path.startswith(("/v1/threads/", "/v1/latest/", "/v1/chat-link/"))
+                or path == "/v1/posts"):
+            # the reads of a home's posts (#796): the session's own read under the login
+            # service's bounds; the member's right is the service's to check at every
+            # read, and its refusal is the page's lock
+            return await self._read_route(path, query, headers)
         if path == "/logout":
             own = urlsplit(s.public_url)
             want = f"{own.scheme}://{own.netloc}"

@@ -300,13 +300,6 @@ class Directory:
                                              passthrough=frozenset({501, 503}))
             return answer
 
-    async def channel(self, token: str, home: str) -> Answer:
-        """``GET /v1/directory/channels/<home>``: the home's own record, the same one
-        the members change reads; a private home the person does not see answers 404."""
-        async with self._client() as client:
-            answer, _etag = await self._call(client, "GET", f"/v1/directory/channels/{home}", token)
-            return answer
-
     async def keys_list(self, token: str) -> Answer:
         """``GET /v1/me/keys`` (RT-6.55 step 4): the person's own key list."""
         async with self._client() as client:
