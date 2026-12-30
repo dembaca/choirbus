@@ -69,9 +69,7 @@ def _check(page: Page, where: str) -> None:
     print(f"CHECK {'ok' if rows and not worse else 'NOT OK'}: {where}: the right column's texts whole, inside it and over nothing in "
           f"{len(rows) - len(worse)} of {len(rows)} rows")
     for row in (bad or worse or rows)[:3]:
-        # a whole id has the form of a Mattermost token, which logcheck.py withholds: its length and start are enough
-        short = f"{row['id'][:4]}... ({len(row['id'])})"
-        print(f"  {row | {'id': short}}")
+        print(f"  {row}")
 
 
 def _press(page: Page, name: str) -> None:
