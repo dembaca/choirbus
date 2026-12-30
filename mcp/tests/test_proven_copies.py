@@ -298,6 +298,63 @@ async def test_a_number_used_again_is_another_post_for_an_open_ask_under_the_age
         await port.stop()
 
 
+DAY_MS = 86_400_000
+
+
+def _card(port: NatsPort, of: str, made: int) -> Post:
+    """A post under the agent's own bot that names `of`, as it comes live from the chat, made at `made`."""
+    return Post(id=COPY, channel_id=WORK, user_id=OWN_BOT, create_at=made, message="the text",
+                props={f"{port._s.props_prefix}nats_id": of})
+
+
+@pytest.mark.parametrize("made, copy", [(-DAY_MS, False), (0, False), (2000, True), (3 * DAY_MS, True)],
+                         ids=["a day before", "no time", "right after", "days after"])
+async def test_a_copy_is_never_older_than_its_original_as_it_comes_live(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, made: int, copy: bool) -> None:
+    """ADR-046: a card under the agent's own bot, the number given anew. The card was made before the new ask, so
+    it is no copy of it, whatever names its bot; one made after it, however late, is."""
+    port, _inner = await _setup(rig, monkeypatch)
+    try:
+        _own_bot(port, monkeypatch, rig.names["alice"])
+        mine = await port.post("the new ask", channel_id=WORK)
+        card = _card(port, mine.id, mine.create_at + made if made else 0)
+        assert await port.mirrored(card) is copy
+    finally:
+        await port.stop()
+
+
+@pytest.mark.parametrize("word", [False, True], ids=["by the bot's record", "by the bridge's word too"])
+async def test_a_copy_is_never_older_than_its_original_in_the_history(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, word: bool) -> None:
+    """ADR-046: the same card in the bridge's history, with a trusted human's 👍 set after the new ask: the 👍
+    stays the card's and the person's reply its thread's, by either proof."""
+    port, _inner = await _setup(rig, monkeypatch)
+    try:
+        me = rig.names["alice"]
+        _own_bot(port, monkeypatch, me)
+        mine = await port.post("the new ask", channel_id=WORK)
+        rows = _rows(port, mine.id, OWN_BOT)
+        rows[0]["create_at"] = rows[0]["update_at"] = mine.create_at - DAY_MS
+        copies = {COPY: _said(mine.id, me, _ns(mine.create_at))} if word else {}
+        assert not _is_copy(await _read(rig, port, _with(rows, copies=copies)), mine.id)
+        rows[0]["create_at"] = 0
+        assert not _is_copy(await _read(rig, port, _with(rows, copies=copies)), mine.id)
+    finally:
+        await port.stop()
+
+
+async def test_a_copy_made_long_after_its_original_is_its_copy(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-046: the bridge was away for days and copies the post then; the copy counts."""
+    port, _inner = await _setup(rig, monkeypatch)
+    try:
+        me = rig.names["alice"]
+        _own_bot(port, monkeypatch, me)
+        of = _hold(port, 5, me, _now() * 1000 - 3 * DAY_MS)
+        assert _is_copy(await _read(rig, port, _with(_rows(port, of, OWN_BOT), copies={})), of)
+    finally:
+        await port.stop()
+
+
 async def test_the_ports_memory_of_the_bridges_words_is_bounded_and_forgets_only_by_its_bound(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-046: a later answer that does not name a post takes no earlier word back; only the bound lets the

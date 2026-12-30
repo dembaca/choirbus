@@ -3012,9 +3012,9 @@ class NatsPort:
             return None
         if home is None or got[0] != home:
             return None
-        return got[1] if await self._bridge_author(home, got[1], post.user_id, post.id) else None
+        return got[1] if await self._bridge_author(home, got[1], post.user_id, post.id, post.create_at) else None
 
-    async def _bridge_author(self, home: str, seq: int, user_id: str, mm_post: str = "") -> bool:
+    async def _bridge_author(self, home: str, seq: int, user_id: str, mm_post: str = "", made: int = 0) -> bool:
         """Whether `user_id` is the author the bridge copies a NATS post of `home` under: the
         bot `<bot prefix><sender>` of that post's own NATS sender (one the session has; no session
         can read the bridge bot's own id, #457, ADR-032). The one author check the live path uses
@@ -3025,13 +3025,17 @@ class NatsPort:
         whichever bot it stands under: the bridge's shared one, or one whose record is gone. Either
         proof is enough. A number used again is another post: where the bridge's word names a time for the copy
         that is not the one this host holds for the post, the bot's record does not make it this post's copy
-        (`_said_another`).
+        (`_said_another`). A copy is never older than its original: one made (`made`, the Mattermost
+        post's `create_at`) before the time this host holds for the post is no copy of it by either proof
+        (`_older_than_original`).
 
         After a restart the memory may have fallen out, so the sender of a copy is unknown.
         The session's own bot is still the copy's author for a sequence that is an open ask of
         this session (`_asks`, RT-6.11 step 7), and only for one: any other unknown sequence
         names no sender and is no copy.
         """
+        if self._older_than_original(home, seq, made):
+            return False  # a copy is never older than its original
         if mm_post and self._said_copy(home, seq, mm_post):
             return True
         if mm_post and self._said_another(home, seq, mm_post):
@@ -6060,6 +6064,20 @@ class NatsPort:
         asked = self._open_ask_at(home, seq)
         return asked is not None and stream_ms(word.at) // 1000 != asked
 
+    def _older_than_original(self, home: str, seq: int, made: int) -> bool:
+        """A copy is never older than its original: whether a Mattermost post made at `made` (its `create_at`, ms)
+        lies before the time this host holds for the home's post `seq` (the post in its memory, else the open
+        ask), the margin for two clocks left out (asks.BEFORE_ASK_SEC). A post without a time is taken for older.
+        No where the host holds no time for the post."""
+        if seq in self._posts.get(home, {}):
+            held = self._posts[home][seq].create_at
+        else:
+            asked = self._open_ask_at(home, seq)
+            if asked is None:
+                return False
+            held = asked * 1000
+        return made <= 0 or held - made > asks.BEFORE_ASK_SEC * 1000
+
     def _open_ask_at(self, home: str, seq: int) -> int | None:
         """The second this session's open ask `seq` of the home was posted at, as the asks file keeps it
         (`asks.add`: the post's `create_at`, cut to seconds); None for no open ask and where the asks cannot be read."""
@@ -6091,7 +6109,9 @@ class NatsPort:
             raw_id = _text(raw, "id")
             if not raw_id:
                 continue
-            if not await self._bridge_author(channel, got[1], _text(raw, "user_id"), raw_id):
+            made = raw.get("create_at")
+            if not await self._bridge_author(channel, got[1], _text(raw, "user_id"), raw_id,
+                                             made if isinstance(made, int) and not isinstance(made, bool) else 0):
                 continue
             out[raw_id] = post_id(channel, got[1])
         return out
