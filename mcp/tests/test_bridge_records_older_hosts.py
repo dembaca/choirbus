@@ -395,7 +395,9 @@ PROVEN = {
         # as this walk reaches them; no reader of a bridge record changed: the tags pass again
         # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed: the tags pass
         # #1843 (0.134.0) merged with chain/0134-ad-hoc: both sides above, recomputed: the tags pass
-        "940277e3f37b9d7428159cdcf53073d772ba38bb41a72ae59415d13e544ce861",
+        # #1843 (0.134.0): the marks file's ids with their hand-over time (`told_ids`), which this walk reaches; no
+        # reader of a bridge record changed: the tags pass again
+        "98e7060d2b0fec583eee7d8efc29434b33a583679712c71556b3bb2992703780",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
