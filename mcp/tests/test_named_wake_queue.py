@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from choirbus import lease, server, tasks
+from choirbus import a2a, lease, server, tasks, threadread
 from choirbus.websocket_inbox import WebSocketInbox
 
 from fakes import WORK
@@ -18,6 +18,7 @@ import test_listener_opens_inbox as listener
 from test_listener_opens_inbox import EMPTY, OTHER, PERSON, UID, Fresh
 
 fresh = listener.fresh  # the hook API over an inbox never opened
+REAL_IN_MY_THREAD = server._in_my_thread
 NAMED = "n" * 26
 PID = "a" * 26
 ROOT = "h"  # the fixture's HELLO: this agent's own thread
@@ -115,3 +116,73 @@ async def test_a_post_for_the_holder_wakes_me_once_the_crown_moved_to_me(
     crown[0] = True
     got = await fresh.wake()
     assert got["wake"], got
+
+
+# --- RT-6.2 step 4, RT-6.14 step 8 (#1858): an older thread that cannot be read after a restart ---
+
+
+@pytest.fixture
+def unreadable(here: Here, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def lost(_client: Any, _root: str) -> Any:
+        raise RuntimeError("not in this session's memory")
+
+    monkeypatch.setattr(server, "_in_my_thread", REAL_IN_MY_THREAD)
+    monkeypatch.setattr(threadread, "read", lost)
+
+
+def said(message: str, word: str = "") -> dict[str, Any]:
+    return {"a2a": a2a.annotate(message, kind=word)} if word else {}
+
+
+async def pushes(fresh: Fresh) -> bool:
+    """What the channel push decides for the one queued post."""
+    [event] = [e for e in fresh.inbox.unhanded() if e.post.id == PID]
+    [item] = await server._wake_items([event])
+    return await server._push_addressed(item)
+
+
+@pytest.mark.parametrize(("message", "word"), [("RESULT the build is green", "RESULT"),
+                                               ("@agent-named rebase, please", ""),
+                                               ("RESULT @agent-named done", "RESULT")])
+async def test_an_fyi_post_or_one_for_another_in_an_unread_thread_comes_with_the_digest(
+        fresh: Fresh, unreadable: None, monkeypatch: pytest.MonkeyPatch, message: str, word: str) -> None:
+    arrive(fresh, message, props=said(message, word))
+    assert await fresh.woken(tries=2) == EMPTY
+    assert not await pushes(fresh)
+    monkeypatch.setenv("CB_LISTEN_DIGEST_SEC", "1")
+    await asyncio.sleep(1.1)
+    got = await fresh.wake()
+    assert (got["wake"], got["reason"], got["count"]) == (True, "digest", 1), got
+    assert [e.post.id for e in await fresh.inbox.wait_for_events(timeout_sec=1)] == [PID]
+
+
+@pytest.mark.parametrize(("message", "word", "user"), [
+    ("who has the key?", "", OTHER), ("TASK rebase the branch", "TASK", OTHER),
+    ("BLOCKED @agent-named needs the key", "BLOCKED", OTHER), ("NO @agent-named not mine", "NO", OTHER),
+    ("CANCEL @agent-named stop", "CANCEL", OTHER), ("RESULT I merged it", "RESULT", PERSON),
+    ("@agent-named is right", "", PERSON),
+])
+async def test_what_may_wait_on_this_agent_still_wakes_in_doubt(
+        fresh: Fresh, unreadable: None, message: str, word: str, user: str) -> None:
+    arrive(fresh, message, user=user, props=said(message, word))
+    got = await fresh.woken(tries=2)
+    assert (got["wake"], got["reason"]) == (True, "addressed"), got
+    assert await pushes(fresh)
+
+
+async def test_the_long_poll_leaves_the_fyi_post_of_an_unread_thread_too(fresh: Fresh, unreadable: None) -> None:
+    arrive(fresh, "RESULT the build is green", props=said("RESULT the build is green", "RESULT"))
+    assert await fresh.woken(tries=2) == EMPTY
+    assert await fresh.wake(listener.LONG_POLL) == EMPTY
+
+
+@pytest.mark.parametrize(("marks", "wakes"), [
+    ({}, False),
+    ({"kind": "dm"}, True), ({"kind": "mention"}, True), ({"to": a2a.ALL}, True),
+    ({"guest": True}, True), ({"lobby": True}, True),  # no digest there
+])
+async def test_an_fyi_post_of_an_unread_thread_still_wakes_where_it_is_addressed_or_has_no_digest(
+        fresh: Fresh, unreadable: None, marks: dict[str, Any], wakes: bool) -> None:
+    item = {"kind": "watched_channel", "from_agent": True, "intent": a2a.FYI,
+            "post": {"id": PID, "root_id": "r" * 26, "message": "RESULT done"}, **marks}
+    assert await server._push_addressed(item) is wakes
