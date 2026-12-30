@@ -139,6 +139,7 @@ def _notice(page: Page) -> None:
         page.unroute("**/v1/agent-stats*")
     _say("a notice shows in fullscreen", notice.count() == 1, repr(scrub(notice.first.inner_text())[:200]))
     _apart(page, "alone")
+    _readable(page)
     _both_themes(page, "graph-full-notice-1280x800")
     page.locator(f"{STAGE} .gnode--agent").first.click()
     drawer = page.get_by_role("complementary", name="Detail")
@@ -151,6 +152,18 @@ def _notice(page: Page) -> None:
     _say("the notice is dismissed, the detail and the mode stay", notice.count() == 0 and drawer.count() == 1
          and page.locator(STAGE).count() == 1)
     _click_empty(page)
+
+
+def _readable(page: Page) -> None:
+    """The notice's colours as the browser computed them, in each theme: nothing may shine through."""
+    for theme in ("light", "dark"):
+        page.emulate_media(color_scheme=theme)
+        page.wait_for_timeout(300)
+        got = page.evaluate("""() => { const e = document.querySelector(".stage__notices .notice")
+            const s = getComputedStyle(e); return { background: s.backgroundColor, image: s.backgroundImage.slice(0, 160),
+              text: getComputedStyle(e.querySelector("span")).color, opacity: s.opacity } }""")
+        print(f"notice, {theme}: {got}")
+    page.emulate_media(color_scheme="light")
 
 
 def _apart(page: Page, when: str) -> None:
