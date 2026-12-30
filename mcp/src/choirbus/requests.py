@@ -40,6 +40,9 @@ HISTORY_SEC = 35.0  # a history read may take the bridge up to 30 s: give it hea
 # and reads the post back, three Mattermost calls of up to 20 s each; what it posts after 5 s is still
 # a live prompt, so the host waits as long as for a history read. Its notes keep REQUEST_SEC.
 PROMPT_SEC = HISTORY_SEC
+# How much shorter than its own wait the host tells the bridge it is (`wait_ms`): the bridge's clock starts
+# when it takes the request up, so it posts nothing the host has stopped waiting for (RT-6.13 step 7).
+LATE_MARGIN_SEC = 2.0
 LATE = "late"  # the bridge's code when the host's wait passed before it posted: it posted nothing
 KINDS = ("history", "file", "header", "permission", "goal", "dm", "persondm")  # permission: plan B piece 10,
 # RT-6.13; goal: a home's goal record (RT-6.46); dm: a DM through the bridge for a session with no
@@ -274,8 +277,8 @@ async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = N
     ``written`` is called once the request is on the connection: whatever fails before it,
     the bridge does not have the request. ``request_id``: the id of a request sent before (``new_id``), for a
     repeat the bridge must know as one (RT-6.67 step 11); in any other form a ``ValueError``. Without it every
-    call has an id of its own. ``tell_wait`` puts ``timeout`` into the envelope as ``wait_ms``, so the bridge posts
-    nothing after it (RT-6.13 step 7). ``headers``: filled with the NATS headers of the answer's first part, which
+    call has an id of its own. ``tell_wait`` puts ``timeout`` less ``LATE_MARGIN_SEC`` into the envelope as
+    ``wait_ms``, so the bridge posts nothing after it (RT-6.13 step 7). ``headers``: filled with the NATS headers of the answer's first part, which
     only the bridge may publish (RT-6.13 step 7: the prompt post's time); nothing in the body.
 
     Raises ``RequestError`` when the bus is not connected, when nothing answers within
@@ -290,7 +293,7 @@ async def request(bus: NatsBus, kind: str, payload: Mapping[str, Any] | None = N
     prefix = prefix or bus._s.req  # noqa: SLF001 - the settings the bus was made with
     subject = f"{prefix}.{kind}.{bus.name}"
     answer_subject = f"deliver.{bus.name}.req.{request_id}"
-    body = _body(request_id, kind, payload, round(timeout * 1000) if tell_wait else None)
+    body = _body(request_id, kind, payload, round((timeout - LATE_MARGIN_SEC) * 1000) if tell_wait else None)
     nc = _connection(bus)
     answers: asyncio.Queue[Any] = asyncio.Queue()
     first = [headers is not None]

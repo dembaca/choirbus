@@ -6,7 +6,7 @@
 // today's host still writes for every other tool and where it shows a `Bash` call as JSON.
 import type { PermissionPrompt } from "../api/types"
 import { drawable, parseCall, textAt, type Call } from "../trust/promptCall"
-import { block, ended, HOW, NOTHING, startsHow, type Block } from "./promptBlock"
+import { block, ended, HOW, NOTHING, startsHow, widthNote, type Block } from "./promptBlock"
 import { commandCopy, LABELLED } from "./promptCommand"
 
 /** What is shown of a prompt. `raw`: the call's text; `call`: the same as arguments, null where it can only be
@@ -16,11 +16,19 @@ export interface Shown { tool: string | null; call: Call | null; raw: string; de
 const HEAD = /^\S{1,8} \*\*Permission for `([A-Za-z0-9_.:-]{1,128})`\?\*\* · id `([a-km-z]{5})`$/u
 const COMMAND = /^\{"command": ("(?:[^"\\\u0000-\u001f]|\\(?:["\\bfnrt]|u[0-9a-f]{4}))+)/
 
+/** The call's block without the host's line of `widthNote`, which a `Bash` call may have under it (0.134.0). */
+function unnoted(call: Block): Block {
+  const note = call.whole ? widthNote(call.text) : ""
+  const found = note !== "" && `${call.rest}\n`.startsWith(`${note}\n`)
+  return found ? { ...call, rest: call.rest.slice(note.length + 1) } : call
+}
+
 /** The two blocks under the head: the description, then the call. */
-function bothBlocks(text: string, cut: boolean): [Block, Block] | null {
+function bothBlocks(tool: string, text: string, cut: boolean): [Block, Block] | null {
   const said = block(text)
   if (said === null) return null
-  const call = block(said.rest)
+  const found = block(said.rest)
+  const call = found && tool === "Bash" ? unnoted(found) : found
   if (cut) return [said, call ?? NOTHING]
   return call !== null && ended(call) ? [said, call] : null
 }
@@ -34,11 +42,11 @@ const isCall = (first: Block): boolean => first.whole ? startsHow(first.rest) : 
 function serverBlocks(text: string, cut: boolean): [Block, Block] | null {
   const first = block(text)
   if (first === null || (cut && first.whole && first.rest === "")) return null
-  return (cut ? isCall(first) : ended(first)) ? [NOTHING, first] : bothBlocks(text, cut)
+  return (cut ? isCall(first) : ended(first)) ? [NOTHING, first] : bothBlocks("", text, cut)
 }
 
 const blocks = (tool: string, text: string, cut: boolean): [Block, Block] | null =>
-  tool.startsWith("mcp__") ? serverBlocks(text, cut) : bothBlocks(text, cut)
+  tool.startsWith("mcp__") ? serverBlocks(text, cut) : bothBlocks(tool, text, cut)
 
 /** A command as far as the cut copy holds it. */
 function commandStart(tool: string, text: string): Call | null {

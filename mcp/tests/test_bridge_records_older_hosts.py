@@ -364,6 +364,7 @@ PROVEN = {
         # walk reaches; no reader of a bridge record changed: the tags pass again, v0.133.0 too
         # merged with dev (#1838) into the remarks chain, recomputed: the tags pass
         # a console remark is tried again as a person's event (RT-6.65 step 4), no reader of a record: the tags pass again
+        # RT-6.13 step 7: requests.py gained LATE_MARGIN_SEC, which this walk reaches: the tags pass again
         "4a3a058dbc947260a899c91391cb9d493ba61a4f2e72fd770bea113301413bf8",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;

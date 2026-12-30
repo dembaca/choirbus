@@ -4,6 +4,7 @@ know it yet."""
 from __future__ import annotations
 
 import asyncio
+import time
 import contextlib
 import json
 from pathlib import Path
@@ -59,12 +60,13 @@ class _Bus:
 
 @pytest.mark.parametrize("tell", [True, False])
 async def test_the_wait_goes_into_the_envelope_never_into_the_payload(tell: bool) -> None:
-    """RT-6.13 step 7: the bridge reads each payload strictly and the envelope leniently."""
+    """RT-6.13 step 7: the bridge reads each payload strictly and the envelope leniently. The wait it is told ends
+    two seconds before the host's own, so it posts no prompt the host has stopped waiting for."""
     bus = _Bus({"result": {"v": 1, "post": POST}})
     await requests.request(bus, "permission", {"op": "prompt"}, timeout=35, tell_wait=tell)  # type: ignore[arg-type]
     sent = bus.sent[0]
     assert sent["payload"] == {"op": "prompt"}
-    assert sent.get("wait_ms") == (35000 if tell else None) and ("wait_ms" in sent) is tell
+    assert sent.get("wait_ms") == (33000 if tell else None) and ("wait_ms" in sent) is tell
 
 
 async def test_no_answer_at_all_is_unanswered_and_no_refusal() -> None:
@@ -178,6 +180,43 @@ async def test_a_held_answer_is_judged_also_when_the_request_fails(host: Host, m
     await host.asks()
     assert host.claude == [] and promptrelay._relay.held == [] and promptrelay._relay.get(ID) is not None
     assert [n["text"] for n in host.bridge.notes if not n["close"]] == [permission.unposted_answer(ID)]
+
+
+async def test_a_held_thumbs_down_on_an_unknown_post_is_said_not_to_count(host: Host,
+                                                                          monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.13 step 7 (#1743): as a held yes reaction, a held no reaction on a post nobody knows denies nothing
+    and gets the line under the prompt."""
+    monkeypatch.setattr(permission, "SETTLE_SEC", 0.05)
+    host.pins, host.bridge.lost = trust.UNPINNED, True
+
+    async def reacts() -> None:
+        await within(host.dm(emoji="-1"), 1)
+        assert promptrelay._relay.held
+
+    host.bridge.after = reacts
+    await host.asks()
+    assert host.claude == [] and promptrelay._relay.held == [] and promptrelay._relay.get(ID) is not None
+    assert [n["text"] for n in host.bridge.notes if not n["close"]] == [permission.unposted_answer(ID)]
+
+
+async def test_one_open_request_holds_up_the_answers_behind_it_only_once(host: Host,
+                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.13 step 7: SETTLE_SEC is waited once per open request, not once per answer, so a written "stop"
+    behind several answers to a prompt is not held up by each of them."""
+    monkeypatch.setattr(permission, "SETTLE_SEC", 0.2)
+    host.pins = trust.UNPINNED
+    took: list[float] = []
+
+    async def answers() -> None:
+        start = time.monotonic()
+        for _ in range(6):
+            await within(host.dm(emoji="+1"), 1)
+        took.append(time.monotonic() - start)
+        assert len(promptrelay._relay.held) == 6
+
+    host.bridge.after = answers
+    await host.asks()
+    assert took[0] < 0.6 and host.claude == ["allow"]
 
 
 async def test_a_reaction_on_a_closed_prompts_post_is_neither_held_nor_said_to_miss_an_unposted_one(
