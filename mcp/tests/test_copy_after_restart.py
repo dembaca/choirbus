@@ -493,6 +493,21 @@ async def test_a_person_s_reply_the_setting_lets_through_is_shown(
     assert await _read_without_entry(h) == [SECRET] * 2
 
 
+@pytest.mark.parametrize("said", [None, {}, "no sender"], ids=["no copies named", "none named", "a word without a sender"])
+async def test_a_thread_the_agent_wrote_in_is_its_own_by_the_posts_it_holds(restarted: Any, said: Any) -> None:
+    """RT-6.63 step 5: a person writes the root, the agent replies, the person replies again. The agent's reply
+    stands in the read as the bridge's copy; the session holds that reply itself, which needs no proof, so the
+    thread is its own and the person's reply reaches it."""
+    words = {mm(9): {"of": "n1:home:9", "sender": ""}} if said == "no sender" else said
+    root = copy(5, "z" * 26, "the build is red", bot=False, anchor=ME, props={})
+    h = await restarted(root, copy(9, BRIDGE_BOT, "on it", root_id=mm(5)), _person(11, ME, "thanks, and the tests?"),
+                        said=words)
+    await h.remembers(h.p.me, 9, "on it", mm_root=mm(5))
+    await _settled()
+    server._my_threads.discard(mm(5))
+    assert await server._in_my_thread({"post": {"root_id": mm(5)}}, h.p.me) is True
+
+
 @pytest.mark.parametrize("root", [STRANGERS_BOT, SIBLINGS_BOT], ids=["a stranger's agent", "an own agent"])
 async def test_a_person_s_reply_under_another_s_copied_post_is_shown(restarted: Any, root: str) -> None:
     h = await restarted(copy(5, root, ASK), _person(9, BOB), record=NOBODY)
