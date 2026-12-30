@@ -1,7 +1,8 @@
 """The presence key `pattern` across host versions (RT-6.62 step 10): an older host's own reader
 takes the presence as before and keeps nothing of the key.
 
-`testdata/presence_pattern.json` is what today's encoder writes for an agent of an `ad-hoc` home.
+`testdata/presence_pattern.json` is what today's encoder writes for an agent of an `ad-hoc` home whose pattern
+record designates reviewers (`reviewers`, RT-6.70 step 8, #1643).
 An older host's `_on_presence_msg`, loaded from the release tag (older_hosts.py), reads it. Without
 the tags PROVEN (the fixture's digest) stands in: the older hosts' code never changes, so the proof
 holds while the fixture does, and CI fails once it changed until the rows run again with the tags.
@@ -22,7 +23,8 @@ from choirbus import natsbus
 TEST = "mcp/tests/test_presence_pattern_older_hosts.py"
 FIXTURE = TESTDATA / "presence_pattern.json"
 NOW = 1_800_000_000
-PROVEN = {"presence_pattern.json": "1e257b2c672342f0bed3ae697b0496ca911d6dbe3c0490458a2cb0fabb40c1c5"}
+# RT-6.70 step 8 (#1643): the fixture gained `reviewers`; every older host's reader passes with the tags
+PROVEN = {"presence_pattern.json": "258d29667d55d038117ef51dccbb16e25eda6b698e2ad2effe735bc28498a78f"}
 
 
 def _digests() -> dict[str, str]:
@@ -30,7 +32,7 @@ def _digests() -> dict[str, str]:
 
 
 def test_today_writes_the_fixture() -> None:
-    assert natsbus.encode_presence("online", dm_lane=True, adhoc=True) == FIXTURE.read_bytes()
+    assert natsbus.encode_presence("online", dm_lane=True, adhoc=True, reviewers=True) == FIXTURE.read_bytes()
 
 
 @pytest.mark.parametrize("host", (*OLDER_HOSTS, *RENAMED_HOSTS, "v0.132.0", "v0.133.0"))

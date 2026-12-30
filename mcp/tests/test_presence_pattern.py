@@ -21,6 +21,33 @@ def test_the_presence_states_ad_hoc_or_nothing() -> None:
     assert decode_presence_card(encode_presence("online")).pattern is None
 
 
+def test_the_presence_states_designated_reviewers_or_nothing() -> None:
+    """RT-6.70 step 8 (#1643): `reviewers` only as the literal `designated`, beside `pattern` and without it."""
+    assert json.loads(encode_presence("online", reviewers=True))["reviewers"] == "designated"
+    assert "reviewers" not in json.loads(encode_presence("online", adhoc=True))
+    both = encode_presence("online", adhoc=True, reviewers=True)
+    card = decode_presence_card(both)
+    assert (card.pattern, card.reviewers) == ("ad-hoc", "designated")
+    assert decode_presence_card(encode_presence("online")).reviewers is None
+
+
+@pytest.mark.parametrize("raw", ["none", "Designated", True, False, 1, ["designated"], None])
+def test_a_reader_takes_no_other_reviewers_value(raw: object) -> None:
+    data = json.dumps({"v": 1, "status": "online", "state": "idle", "reviewers": raw}).encode()
+    card = decode_presence_card(data)
+    assert card.reviewers is None and card.state == "idle"
+
+
+@pytest.mark.parametrize("designated", [True, False])
+async def test_the_bus_states_the_reviewers_its_host_judges(designated: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    bus = natsbus.NatsBus(unattested._settings(), FakeLogin(), "alice", lambda _e: None)
+    assert "reviewers" not in json.loads(bus._presence_body("online"))  # nothing read yet
+    monkeypatch.setattr(pattern, "reviewers_designated", lambda *_a: designated)
+    await bus._watch_level()
+    for status in ("online", "bye"):
+        assert json.loads(bus._presence_body(status)).get("reviewers") == ("designated" if designated else None)
+
+
 @pytest.mark.parametrize("raw", ["coordinator", "AD-HOC", True, 1, ["ad-hoc"], None])
 def test_a_reader_takes_no_other_value(raw: object) -> None:
     data = json.dumps({"v": 1, "status": "online", "state": "idle", "pattern": raw}).encode()
@@ -31,9 +58,9 @@ def test_a_reader_takes_no_other_value(raw: object) -> None:
 def test_the_pattern_is_never_shed() -> None:
     long = "\U0001F600" * 200
     card = PresenceCard(model=long, task=long, project="a" * 100, branch="b" * 100, capabilities=long)
-    data = encode_presence("online", "a" * 26, "n" * 64, card, adhoc=True,
+    data = encode_presence("online", "a" * 26, "n" * 64, card, adhoc=True, reviewers=True,
                            approvals={"level": "x" * 3000})
-    assert json.loads(data)["pattern"] == "ad-hoc"
+    assert json.loads(data)["pattern"] == "ad-hoc" and json.loads(data)["reviewers"] == "designated"
 
 
 @pytest.mark.parametrize("counts", [True, False])

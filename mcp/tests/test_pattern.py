@@ -162,6 +162,30 @@ def test_step4_of_the_same_second_and_pattern_partners_none_wins_in_either_order
 
 
 @pytest.mark.parametrize("first", [0, 1])
+def test_step4_of_the_same_second_pattern_and_partners_reviewers_none_wins_in_either_order(first: int) -> None:
+    """RT-6.70 step 8 (#1643): a record without `reviewers` goes before one with `designated` of the same second."""
+    pair = [signed(rec("coordinator", reviewers="designated")), signed(rec("coordinator"))]
+    offer(pair[first])
+    offer(pair[1 - first])
+    assert "reviewers" not in pattern._kept[HOME].obj
+    assert pattern.reviewers_designated(AT) is False
+
+
+def test_the_record_that_counts_says_whether_it_designates_reviewers() -> None:
+    """RT-6.70 step 8: `Record.reviewers` and `reviewers_designated` for the record that counts; none without the key,
+    without a record and in doubt."""
+    assert pattern.reviewers_designated(AT) is False
+    offer(signed(rec("coordinator")))
+    got = pattern.current(AT)[0]
+    assert got is not None and got.reviewers is False and pattern.reviewers_designated(AT) is False
+    offer(signed(rec("coordinator", 5, reviewers="designated")))
+    got = pattern.current(AT)[0]
+    assert got is not None and got.reviewers is True and pattern.reviewers_designated(AT) is True
+    pattern.bind(lambda: replace(OWN_ATT, home_owner=""))
+    assert pattern.reviewers_designated(AT) is False
+
+
+@pytest.mark.parametrize("first", [0, 1])
 def test_step4_of_the_same_second_pattern_and_partners_the_lower_digest_wins_in_either_order(
         first: int, caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.INFO, "choirbus.pattern")

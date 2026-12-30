@@ -680,6 +680,9 @@ class PresenceCard:
     post_curve: str | None = None
     # "ad-hoc" while the home's pattern `ad-hoc` counts at the agent's host (RT-6.62 step 10), else None.
     pattern: str | None = None
+    # "designated" while the home's pattern record in force designates reviewers at the agent's host (RT-6.70
+    # step 8), else None.
+    reviewers: str | None = None
 
 
 CARD_POSTS_MAX = 9999
@@ -873,6 +876,10 @@ def card_state(v: object) -> str | None:
 # RT-6.62 step 10: the one value a presence's `pattern` takes, stated while the home's pattern `ad-hoc`
 # counts at the agent's host (pattern.no_crown), else absent. Never shed: routing reads it.
 PATTERN_AD_HOC = "ad-hoc"
+# RT-6.70 step 8: the one value a presence's `reviewers` takes, stated while the pattern record in force at the
+# agent's host designates reviewers (pattern.reviewers_designated), else absent, which a reader takes as none.
+# Never shed, as `pattern`.
+REVIEWERS_DESIGNATED = "designated"
 
 
 def clean_card(card: PresenceCard) -> PresenceCard:
@@ -889,12 +896,13 @@ def clean_card(card: PresenceCard) -> PresenceCard:
                         capabilities=card_text(card.capabilities, CARD_CAPABILITIES_MAX) or None,
                         silent=card_epoch(card.silent) or None,
                         posts=card_posts(card.posts), post_curve=card_curve(card.post_curve),
-                        pattern=PATTERN_AD_HOC if card.pattern == PATTERN_AD_HOC else None)
+                        pattern=PATTERN_AD_HOC if card.pattern == PATTERN_AD_HOC else None,
+                        reviewers=REVIEWERS_DESIGNATED if card.reviewers == REVIEWERS_DESIGNATED else None)
 
 
 _CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release",
               "state", "project", "since", "background", "hello", "capabilities", "silent", "posts", "post_curve",
-              "pattern")
+              "pattern", "reviewers")
 # What the encoder makes at most, as ASK_BODY_MAX: the stream's 4096 with a margin for headers a
 # client library may add. Past it the card's text fields go, least needed first (#352); the
 # status, the names, the switches, the counts and the times always stay.
@@ -910,6 +918,17 @@ async def _adhoc_counts() -> bool:
         return await asyncio.to_thread(pattern.no_crown)
     except Exception as exc:  # noqa: BLE001 — in doubt `coordinator`, never a reason to look offline
         log.info("nats bus: the home's pattern was not read (%s): not stated", type(exc).__name__)
+        return False
+
+
+async def _reviewers_counts() -> bool:
+    """pattern.reviewers_designated for the presence (RT-6.70 step 8), in a thread; in doubt False, never raises."""
+    from . import pattern  # here, as in _adhoc_counts
+
+    try:
+        return await asyncio.to_thread(pattern.reviewers_designated)
+    except Exception as exc:  # noqa: BLE001 — in doubt none, never a reason to look offline
+        log.info("nats bus: the home's reviewers were not read (%s): not stated", type(exc).__name__)
         return False
 
 
@@ -940,13 +959,19 @@ def presence_gap(agents: int) -> float:
     return min(HEARTBEAT_SEC, PRESENCE_SOON_SEC * max(1.0, agents / PRESENCE_SOON_AGENTS))
 
 
+def _pattern_keys(adhoc: bool, reviewers: bool) -> dict[str, str]:
+    """The presence's keys of the pattern record in force (RT-6.62 step 10, RT-6.70 step 8), each only when on."""
+    return {key: value for key, value, on in (("pattern", PATTERN_AD_HOC, adhoc),
+                                              ("reviewers", REVIEWERS_DESIGNATED, reviewers)) if on}
+
+
 def encode_presence(status: str, bot: str = "", bot_name: str = "",
                     card: PresenceCard | None = None, dm: bool = False,
                     shown: Mapping[str, Any] | None = None,
                     dm_lane: bool = False, follows: bool = False, pinned: bool = False,
                     approvals: Mapping[str, Any] | None = None,
                     foreign_requests: Mapping[str, Any] | None = None, person_dm: bool = False,
-                    adhoc: bool = False) -> bytes:
+                    adhoc: bool = False, reviewers: bool = False) -> bytes:
     """The presence body; `bot` is the agent's Mattermost bot id (RT-6.37) and `name` that
     bot's username, the name people and coordinator("who") know the agent by (the operator
     console shows it, ADR-015); each left out when ''. `card`: the HELLO card's data
@@ -971,6 +996,8 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
     says so. Left out when False, and an older bridge ignores the key.
     `adhoc` (RT-6.62 step 10): the home's pattern `ad-hoc` counts at this host, stated as `pattern`
     `"ad-hoc"`; left out otherwise. The agent's own word, and older readers ignore the key.
+    `reviewers` (RT-6.70 step 8): the pattern record in force at this host designates reviewers, stated as
+    `reviewers` `"designated"`; left out otherwise. Older readers ignore the key.
     """
     if status not in _STATUSES:
         raise MessageError("unknown status")
@@ -981,8 +1008,7 @@ def encode_presence(status: str, bot: str = "", bot_name: str = "",
         body["name"] = bot_name
     body.update({key: True for key, on in (("dm", dm), ("dm_lane", dm_lane), ("follows", follows),
                                            ("pinned", pinned), ("person_dm", person_dm)) if on})
-    if adhoc:
-        body["pattern"] = PATTERN_AD_HOC
+    body.update(_pattern_keys(adhoc, reviewers))
     if approvals is not None:
         body["approvals"] = dict(approvals)
     if foreign_requests is not None:
@@ -3514,6 +3540,7 @@ class NatsBus:
         # RT-6.54 step 8: (follows, pinned) of this host for its home, stated in every presence
         self.trust_source: Callable[[], tuple[bool, bool]] | None = None
         self._adhoc_stated = False  # RT-6.62 step 10: what _watch_level read last
+        self._reviewers_stated = False  # RT-6.70 step 8: what _watch_level read last
         self._trust_flags: dict[str, tuple[bool, bool]] = {}
         from . import everpinned, ownerkeys  # RT-6.55: which owner's key list record counts at this host
 
@@ -5009,6 +5036,7 @@ class NatsBus:
 
         await follow.before_presence()  # RT-6.64: whether an unsigned follow counts, for the presence's flags
         self._adhoc_stated = await _adhoc_counts()  # RT-6.62 step 10: the presence states `ad-hoc`
+        self._reviewers_stated = await _reviewers_counts()  # RT-6.70 step 8: and `reviewers`
         try:  # RT-6.63: the number of the foreign-requests record in force, stated beside
             self._foreign_stated = await foreignrecord.stated()
         except Exception as exc:  # noqa: BLE001 — a display, never a reason to look offline
@@ -5679,7 +5707,8 @@ class NatsBus:
                                follows=follows, pinned=pinned, approvals=approvals,
                                foreign_requests=getattr(self, "_foreign_stated", None) if status != "bye" else None,
                                person_dm=self.person_dm,  # RT-6.67 step 9
-                               adhoc=self._adhoc_stated)  # RT-6.62 step 10
+                               adhoc=self._adhoc_stated,  # RT-6.62 step 10
+                               reviewers=getattr(self, "_reviewers_stated", False))  # RT-6.70 step 8
 
     def _own_trust_flags(self) -> tuple[bool, bool]:
         """(follows, pinned) for this presence (RT-6.54 step 8); a failing source states neither."""

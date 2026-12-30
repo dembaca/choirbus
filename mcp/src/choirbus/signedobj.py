@@ -290,15 +290,20 @@ def _obj(schema: Mapping[str, Check]) -> Check:
     return check
 
 
-def _fit(v: Any, schema: Mapping[str, Check]) -> None:
+def _fit(v: Any, schema: Mapping[str, Check], optional: Mapping[str, Check] | None = None) -> None:
+    """`v` holds exactly the keys of `schema`, and of `optional` those it has, each passing its check."""
+    optional = optional or {}
     if not isinstance(v, dict):
         raise _bad("an object is needed")
-    if (extra := set(v) - set(schema)):
+    if (extra := set(v) - set(schema) - set(optional)):
         raise _bad(f"a key the kind does not have: {sorted(extra)[0]}")
     if (missing := set(schema) - set(v)):
         raise _bad(f"a key is missing: {sorted(missing)[0]}")
     for k, check in schema.items():
         check(v[k])
+    for k, check in optional.items():
+        if k in v:
+            check(v[k])
 
 
 _ANCHOR = _str(128)
@@ -355,6 +360,9 @@ def _LEVEL(v: Any) -> None:  # noqa: N802 — a check like _HOME
 # a record with a pattern this release does not know is refused whole, and the home stays `coordinator`.
 PATTERNS = ("coordinator", "ad-hoc")
 PARTNERS = ("allowed", "none")  # whether the home allows the owner's conversation partner (ADR-026 point 6)
+# Whether the home has designated reviewers (ADR-026's amendment of 2026-12-30, point 3; RT-6.70, #1643): an optional
+# key with this one value; absent means none. Any other value, "none" included, refuses the record whole.
+REVIEWERS = ("designated",)
 
 
 # A key as a pin holds it (ADR-024 point 1): the credential's id, its public key as SPKI (what
@@ -403,6 +411,9 @@ SCHEMAS: dict[str, dict[str, Check]] = {
 }
 # Exactly these kinds `parse` takes: a test holds the two lists together.
 assert set(SCHEMAS) == set(KINDS)
+# The keys a kind may leave out, beside SCHEMAS' (which it must hold); any key in neither refuses the object.
+# `pattern`'s `reviewers` (ADR-026's amendment of 2026-12-30, point 3): absent, the home has none.
+OPTIONAL: dict[str, dict[str, Check]] = {"pattern": {"reviewers": _enum(*REVIEWERS)}}
 
 # ADR-022 point 3 (#1047): what a person signs to approve an ask, and the certificate by which a passkey
 # lets a session key sign `effect` approvals for a day; and `signed-verdict`, by which a passkey allows one
@@ -493,7 +504,7 @@ def check_object(obj: Any) -> str:
     kind = obj.get("kind")
     if not isinstance(kind, str) or kind not in SCHEMAS:
         raise SignedObjectError("kind", "an unknown kind")
-    _fit({k: v for k, v in obj.items() if k not in ("v", "kind")}, SCHEMAS[kind])
+    _fit({k: v for k, v in obj.items() if k not in ("v", "kind")}, SCHEMAS[kind], OPTIONAL.get(kind))
     # What holds whatever the clock says: a life that ends after it begins and within the kind's
     # longest (ADR-024 points 3 and 5).
     if obj["exp"] <= obj["iat"] or obj["exp"] - obj["iat"] > LIFE[kind]:
