@@ -405,3 +405,71 @@ def _fits(reviewers: Sequence[Reviewer], wishes: Sequence[HeldOutcome], dropped:
         return None
     raw = encode_role_record(reviewers, kept)
     return raw if len(raw) <= MAX_ROLE_RECORD_BYTES else None
+
+
+# -- which record counts ----------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class RoleCandidate:
+    """One agent's last message on `<presence>.role.<home>.<agent>`: its raw body, the server's time of
+    the message, and that agent's attestation `owner.anchor` in token form, None when unknown."""
+    agent: str
+    raw: bytes
+    written: int
+    owner: str | None
+
+
+@dataclass(frozen=True)
+class PickedRecord:
+    """The role record that counts and the agent that wrote it."""
+    agent: str
+    record: RoleRecord
+
+    def to_json(self) -> dict[str, Any]:
+        return {"agent": self.agent, "record": self.record.to_json()}
+
+
+def pick_record(records: Sequence[RoleCandidate], holder: str | None, since: int | None, owner: str | None,
+                now: int) -> PickedRecord | None:
+    """Which role record counts (RT-6.70 step 5), the one rule the host and the console share; the
+    shared cases are tests/vectors/roles.json, `pick`. Server times alone decide, never a time inside a
+    record.
+
+    1. The current crown holder's record (`holder`, None without a holder or a coordinator) when the
+       server wrote it at or after the holder's takeover (`since`, the server's time of the crown claim
+       it took the crown with) and it decodes.
+    2. Otherwise, of the records whose writer's attestation `owner.anchor` equals `owner` (the
+       `home_owner`; an unknown one never matches), the newest by server time that decodes. In a tie of
+       `written`, the agent name that sorts first (by code point) counts.
+    3. Otherwise None.
+
+    A record that does not decode (`decode_role_record` with `now` and its `written`) counts as if it
+    were not there, the holder's too: the rule goes on to the next one."""
+    held = _holder_record(records, holder, since, now)
+    return held if held is not None else _owner_record(records, owner, now)
+
+
+def _decoded(candidate: RoleCandidate, now: int) -> PickedRecord | None:
+    record = decode_role_record(candidate.raw, now, candidate.written)
+    return None if isinstance(record, Refused) else PickedRecord(agent=candidate.agent, record=record)
+
+
+def _holder_record(records: Sequence[RoleCandidate], holder: str | None, since: int | None,
+                   now: int) -> PickedRecord | None:
+    if holder is None or since is None:
+        return None
+    for candidate in records:
+        if candidate.agent == holder and candidate.written >= since:
+            return _decoded(candidate, now)
+    return None
+
+
+def _owner_record(records: Sequence[RoleCandidate], owner: str | None, now: int) -> PickedRecord | None:
+    if owner is None:
+        return None
+    ours = [c for c in records if c.owner == owner]
+    for candidate in sorted(ours, key=lambda c: (-c.written, c.agent)):
+        picked = _decoded(candidate, now)
+        if picked is not None:
+            return picked
+    return None
