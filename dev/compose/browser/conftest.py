@@ -8,6 +8,7 @@ import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -65,16 +66,28 @@ def chromium(stack: None) -> Iterator[Browser]:
 @pytest.fixture
 def new_context(chromium: Browser, request: pytest.FixtureRequest) -> Iterator[Callable[..., BrowserContext]]:
     """A browser of a person's own, with no cookies: `new_context(width=390)` for a narrow one."""
-    from scrub import place
+    from playwright.sync_api import Error
+    from scrub import homes_sent_to, place, state_word
     from smoke_common import CONSOLE
 
     opened: list[BrowserContext] = []
     request.node.stash[CONTEXTS] = opened
     refused: list[str] = []
+    settings: list[str | None] = []     # the refused sends of a person's own settings; only their homes are counted
+
+    def why(response: Response) -> str:
+        """The state word of a refused send of a setting: which of the console's reasons it was."""
+        if response.status != 403 or urlsplit(response.url).path != "/v1/trust/send":
+            return ""
+        settings.append(response.request.post_data)
+        try:
+            return f" ({state_word(response.body())})"
+        except Error:
+            return " (its answer could not be read)"
 
     def note(response: Response) -> None:
         if response.status >= 400 and response.url.startswith(f"{CONSOLE}/"):
-            refused.append(f"{response.status} {response.request.method} {place(response.url)}")
+            refused.append(f"{response.status} {response.request.method} {place(response.url)}{why(response)}")
 
     def make(width: int = 1280, height: int = 900) -> BrowserContext:
         opened.append(chromium.new_context(viewport={"width": width, "height": height}, locale="en-US"))
@@ -84,6 +97,8 @@ def new_context(chromium: Browser, request: pytest.FixtureRequest) -> Iterator[C
     yield make
     if refused:
         print(f"what the console refused the page: {', '.join(refused)}")
+    if settings:
+        print(f"refused settings: {homes_sent_to(settings)}")
     for context in opened:
         context.close()
 

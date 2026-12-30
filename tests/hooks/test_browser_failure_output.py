@@ -120,3 +120,24 @@ def test_the_script_cuts_each_json_log_before_it_shows_it() -> None:
     assert f"{' | '.join(('keycloak', 'console', 'authd', 'bridge', 'mattermost'))})" in run
     assert set(logfields.FIELDS) == {"keycloak", "console", "authd", "bridge", "mattermost"}
     assert 'show "log of $s, only time, level and event" "$LOGS/fields-$s"' in run
+
+
+scrub = _module("scrub")
+
+
+@pytest.mark.parametrize("word", ["login_stale", "refused", "owner", "keys_unread"])
+def test_a_refusal_shows_its_state_word(word: str) -> None:
+    assert scrub.state_word(json.dumps({"state": word, "login": "/login?x=1", "error": FREE})) == word
+
+
+@pytest.mark.parametrize("body", [
+    None, "", b"", FREE, "[]", "null", "{}", json.dumps({"state": FREE}), json.dumps({"state": 7}), json.dumps({"state": "a" * 21}),
+    json.dumps({"state": "refused\n"}), json.dumps({"state": "/login"}), b"\xff\xfe\x00",
+])
+def test_a_refusal_shows_nothing_else(body: str | bytes | None) -> None:
+    assert scrub.state_word(body) == "no plain word"
+
+
+def test_refused_settings_are_counted_and_no_home_is_named() -> None:
+    bodies = [json.dumps({"home": home, "envelope": FREE}) for home in ("one", "two", "one", "two")]
+    assert scrub.homes_sent_to(bodies) == "4 requests for 2 different homes"
