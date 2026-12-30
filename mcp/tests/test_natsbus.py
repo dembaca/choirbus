@@ -1798,10 +1798,11 @@ async def test_a_failed_machine_record_is_tried_again_at_the_next_heartbeat(
         raise natsbus.NatsBusError("the connection stopped answering; the post may have arrived")
 
     monkeypatch.setattr(alice, "_publish", failing)
-    alice._machine_sent_at = 0.0  # the hour is over, so each heartbeat wants to send one
-    await asyncio.sleep(0.45)  # two heartbeats
+    # the hour is over, so each heartbeat wants to send one; 0.0 would not say so on a host up
+    # for less than that hour (the monotonic clock counts from the boot, as on a CI runner)
+    alice._machine_sent_at = time.monotonic() - natsbus.MACHINE_RENEW_SEC - 1
+    await until(lambda: "the machine record was not published" in caplog.text, what="the failure's line")
     assert alice._machine_refused_until == 0.0  # a failure is no refusal: no ten minutes
-    assert "the machine record was not published" in caplog.text
     assert "an older login service" not in caplog.text  # and never that wording
     monkeypatch.undo()
     await until(lambda: len(seen) == 2, what="the machine record after the failure")
