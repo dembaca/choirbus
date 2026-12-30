@@ -534,8 +534,8 @@ def _spared(u: Item, items: list[Item], keep: list[Item], after: int) -> frozens
 
 
 def _says(i: Item) -> bool:
-    """An answer, its withdrawal or a reply; no remark."""
-    return i.answer or i.kind == POST
+    """An answer, its withdrawal or a reply; no remark (RT-6.11 step 14): it is no word of its person on the ask."""
+    return (i.answer or i.kind == POST) and not i.remark
 
 
 def _anew(seq: int, group: list[Item], on: set[int]) -> bool:
