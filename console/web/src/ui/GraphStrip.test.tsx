@@ -5,9 +5,10 @@ import { isValidElement, type ReactElement, type ReactNode } from "react"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
+import type { AgentCard } from "../api/types"
 import { DEFAULT_PREFS, loadPrefs, savePrefs } from "../prefs"
 import { sourceText } from "../sourceText"
-import { GraphStrip, GRAPH_STEP, clampGraphHeight, graphHeightPatch, graphPatch, listedMark } from "./GraphStrip"
+import { GraphStrip, GRAPH_STEP, clampGraphHeight, graphHeightPatch, graphPatch, listedMark, runsOnPatch } from "./GraphStrip"
 import { GRAPH_HEIGHT } from "../prefs"
 
 // The graph's module stands in here: the counter says whether it was imported.
@@ -144,5 +145,31 @@ describe("the graph's height (the operator's drag, remembered per person)", () =
     expect(withHandle).toContain("graph-strip__body")
     expect(withHandle).toMatch(/<i hidden="" aria-hidden="true"><\/i>/)   // the mark HeightNow finds the strip by
 
+  })
+})
+
+describe("the Runs on switch (#1623)", () => {
+  const onCard = { name: "agent-mac-aaaaaa", displayName: "aaaaaa", statedName: "", nameShared: false,
+    home: "dev", guests: [], state: "working", crown: false, harness: "claude-code", model: "m",
+    task: "t", role: "member", for: "dion", autonomous: false, trusts: [], capabilities: [],
+    project: "p", branch: null, pr: null, ctx: null, limits: null, version: "0",
+    openAsks: 0, asksForOperator: 0, helloAt: 0, lastPostAt: null, background: null,
+    helloPostId: "h", tasks: [], machine: "dion-mbp" } as AgentCard
+
+  it("is not there at all when no shown card states a machine", () => {
+    const html = renderToStaticMarkup(<GraphStrip open onToggle={() => {}} {...props} />)
+    expect(html).not.toContain("Runs on")
+  })
+
+  it("sits in the graph's head, off at start, and its pick is remembered per person", () => {
+    const withMachine = { ...props, cards: [onCard] }
+    const off = renderToStaticMarkup(<GraphStrip open onToggle={() => {}} {...withMachine} runsOn={false} />)
+    expect(off).toContain("Runs on")
+    expect(off).toMatch(/<input[^>]*type="checkbox"[^>]*\/>/)  // React leaves an unchecked box bare
+    const on = renderToStaticMarkup(<GraphStrip open onToggle={() => {}} {...withMachine} runsOn={true} />)
+    expect(on).toMatch(/<input[^>]*type="checkbox"[^>]*checked=""/)
+    expect(runsOnPatch(true)).toEqual({ runsOn: "on" })
+    expect(runsOnPatch(false)).toEqual({ runsOn: "off" })
+    expect(DEFAULT_PREFS.runsOn).toBe("off")
   })
 })

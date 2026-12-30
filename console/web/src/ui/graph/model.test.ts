@@ -184,3 +184,84 @@ describe("the strip's layout (#353)", () => {
     }
   })
 })
+
+describe("the machines' frames (#1623)", () => {
+  const machines = [
+    card(A, { machine: "dion-mbp" }),
+    card(B, { home: "ops", state: "listening", crown: true, guests: [], machine: "build-server" }),
+  ]
+  const frameIds = (g: { nodes: { id: string; data: unknown }[] }) =>
+    g.nodes.filter((n) => (n.data as FlowData).kind === "machine").map((n) => n.id)
+  const D = "machine:dion\u001fdion-mbp"
+  const S = "machine:dion\u001fbuild-server"
+
+  it("frames nothing while the switch is off, and one frame per machine of an owner on", () => {
+    expect(frameIds(toFlow({ graph: mine, cards: machines, fleetSeen: true }))).toEqual([])
+    const on = toFlow({ graph: mine, cards: machines, fleetSeen: true, runsOn: true })
+    expect(frameIds(on)).toEqual([S, D])  // one per machine, agents of one owner
+    expect(dataOf(on, D)).toMatchObject({ kind: "machine", label: "dion-mbp", members: [`agent:${A}`] })
+    expect(dataOf(on, S)).toMatchObject({ label: "build-server", members: [`agent:${B}`] })
+    // the hidden chain edges keep a frame's agents together; they draw nothing
+    expect(on.edges.filter((e) => (e.data as { kind: string }).kind === "frame")).toEqual([])
+  })
+
+  it("never merges two owners' machines of the same name", () => {
+    const two = toFlow({ graph: mine, cards: machines, fleetSeen: true, runsOn: true,
+      query: "" })
+    expect(frameIds(two)).toHaveLength(2)
+    const cross = [card(A, { machine: "Kubernetes · agents" }),
+      card(B, { home: "ops", guests: [], machine: "Kubernetes · agents", for: "carol" })]
+    const flow = toFlow({ graph: mine, cards: cross, fleetSeen: true, runsOn: true })
+    expect(frameIds(flow)).toEqual(["machine:carol\u001fKubernetes · agents", "machine:dion\u001fKubernetes · agents"])
+  })
+
+  it("leaves no frame for an agent that states no machine, and none outside the scope", () => {
+    const flow = toFlow({ graph: mine, cards, fleetSeen: true, runsOn: true })
+    expect(frameIds(flow)).toEqual([])  // no card states a machine
+    const withC = toFlow({ graph: mine, cards: [...machines, card(C, { for: "carol", home: "lab", machine: "build-server" })],
+      fleetSeen: true, runsOn: true })
+    expect(frameIds(withC)).not.toContain("machine:carol\u001fbuild-server")  // C is not in the scope
+  })
+
+  it("marks a frame whose agents are all gone: red when one vanished, grey when all signed off", () => {
+    const gone = (left: "signed_off" | "vanished" | undefined) =>
+      toFlow({ graph: mine, cards: [card(A, { machine: "dion-mbp", state: "offline", left })],
+        fleetSeen: true, runsOn: true })
+    expect(dataOf(gone("vanished"), D).gone).toBe("red")
+    expect(dataOf(gone("signed_off"), D).gone).toBe("grey")
+    expect(dataOf(gone(undefined), D).gone).toBe("grey")  // unknown is grey too
+    // one agent of the frame still runs: no mark
+    const running = toFlow({ graph: mine, cards: [
+      card(A, { machine: "dion-mbp", state: "offline", left: "vanished" }),
+      card(B, { home: "ops", guests: [], machine: "dion-mbp" })], fleetSeen: true, runsOn: true })
+    expect(dataOf(running, D).gone).toBeUndefined()
+  })
+
+  it("wraps the frame around its agents and keeps them together in the column", () => {
+    const flow = toFlow({ graph: mine, cards: machines, fleetSeen: true, runsOn: true })
+    const laid = layout(flow.nodes, flow.edges)
+    const agents = laid.filter((n) => n.id.startsWith("agent:"))
+    expect(agents.map((n) => n.position.x)).toEqual([190, 190])  // both in the agents' column
+    const frame = laid.find((n) => n.id === D)!
+    const a = laid.find((n) => n.id === `agent:${A}`)!
+    // the frame holds its agent, with the label's room above it
+    expect(frame.position.x).toBeLessThanOrEqual(a.position.x)
+    expect(frame.position.y).toBeLessThan(a.position.y)
+    expect(Number(frame.style?.width)).toBeGreaterThan(0)
+    expect(Number(frame.style?.height)).toBeGreaterThan(44)
+  })
+
+  it("moves the frame with its agents on a relayout, and recolors it in place", () => {
+    const first = toFlow({ graph: mine, cards: machines, fleetSeen: true, runsOn: true })
+    const laid = reconcile([], [], first.nodes, first.edges)
+    const frame = laid.nodes.find((n) => n.id === D)!
+    // its agent goes offline and vanished: the same ids, no relayout, the mark in place
+    const next = toFlow({ graph: mine, cards: [card(A, { machine: "dion-mbp", state: "offline", left: "vanished" }),
+      machines[1]], fleetSeen: true, runsOn: true })
+    const again = reconcile(laid.nodes, laid.edges, next.nodes, next.edges)
+    expect(again.relayout).toBe(false)
+    const marked = again.nodes.find((n) => n.id === D)!
+    expect((marked.data as FlowData).gone).toBe("red")
+    expect(marked.position).toEqual(frame.position)
+  })
+})

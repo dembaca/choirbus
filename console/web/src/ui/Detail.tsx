@@ -256,6 +256,8 @@ function Facts({ card }: { card: AgentCard }) {
   const facts: Array<[string, ReactNode, boolean?]> = [
     ["Id on the bus", card.name, true],
     ["Home", card.home, true],
+    // #1623: the machine its record states; n/a when an older MCP server sent none
+    ["Runs on", card.machine ?? "n/a"],
     ["Guest in", card.guests.join(", ") || "–", true],
     ["Role", card.role],
     ["For", `${card.for}${card.autonomous ? " · autonomous" : ""}`],

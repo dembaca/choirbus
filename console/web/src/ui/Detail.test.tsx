@@ -112,3 +112,16 @@ describe("a post in a thread (#1464)", () => {
     expect(cost(4_000) / cost(500)).toBeLessThan(3)
   }, 30_000)
 })
+
+describe("the drawer's machine (#1623)", () => {
+  it("says n/a when the record states no machine, never a made-up one", () => {
+    const html = shown(card())
+    expect(html).toContain("<dt>Runs on</dt><dd>n/a</dd>")
+  })
+
+  it("shows the machine the record states, and its cluster's namespace", () => {
+    expect(shown(card({ machine: "dion-mbp" }))).toContain("<dt>Runs on</dt><dd>dion-mbp</dd>")
+    expect(shown(card({ machine: "Kubernetes · agents" }))).toContain(
+      '<dt>Runs on</dt><dd>Kubernetes · agents</dd>')
+  })
+})

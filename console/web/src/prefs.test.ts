@@ -25,11 +25,11 @@ describe("what the console remembers per person (#283)", () => {
   })
 
   it("keeps the panel, the grouping, the folded groups and the scope per person", () => {
-    savePrefs("dion", { panel: "folded", by: "owner", scope: "everyone", folded: { "owner:carol": false }, range: "7d", graph: "folded", graphHeight: null,
+    savePrefs("dion", { panel: "folded", by: "owner", scope: "everyone", folded: { "owner:carol": false }, range: "7d", graph: "folded", runsOn: "off", graphHeight: null,
       goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, goalSections: { "repo:acme/bus:paused": false },
       asksBy: "owner", asksFolded: { "owner\u001fcarol": true }, asksState: "answered" })
     expect(loadPrefs("dion")).toEqual({ panel: "folded", by: "owner", scope: "everyone",
-      folded: { "owner:carol": false }, range: "7d", graph: "folded", graphHeight: null,
+      folded: { "owner:carol": false }, range: "7d", graph: "folded", runsOn: "off", graphHeight: null,
       goalsBy: "repo", goalsFolded: { "dev/plan-b": true }, goalSections: { "repo:acme/bus:paused": false },
       asksBy: "owner", asksFolded: { "owner\u001fcarol": true }, asksState: "answered" })
     expect(loadPrefs("carol")).toEqual(DEFAULT_PREFS)  // another person on the same browser

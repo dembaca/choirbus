@@ -20,9 +20,12 @@ export type GraphInput = {
   selected?: string | null
   /** The agents that are lit (#1644). */
   lit?: Lit
+  /** #1623: draw a labelled frame around the agents of each machine, grouped by
+   * owner, from their cards' `machine`. Off: the graph as it was. */
+  runsOn?: boolean
 }
 
-export type FlowKind = "person" | "agent" | "channel"
+export type FlowKind = "person" | "agent" | "channel" | "machine"
 
 /** What a custom node renders. `kind` doubles as the React Flow node type. */
 export type FlowData = {
@@ -40,22 +43,88 @@ export type FlowData = {
   selected?: boolean
   /** channel: some shown agent's home, else a guest channel */
   role?: "home" | "guest"
+  /** machine: the frame's agents (agent node ids), its box computed from theirs */
+  members?: string[]
+  /** machine: why the frame is marked, when every agent of it is gone (#1623):
+   * `red` when one vanished without signing off, `grey` when all signed off
+   * or nothing states a reason; absent while one of them runs. */
+  gone?: "grey" | "red"
   /** agent, channel: its light; absent where it has none (#1644) */
   light?: Light
 }
 
 export type FlowEdgeKind = "trusts" | "coordinates" | "guest"
 
-/** The column a kind stands in, left to right: people, agents, channels. */
-const COLUMN: Record<FlowKind, number> = { person: 0, agent: 1, channel: 2 }
+/** The column a kind stands in, left to right: people, agents, channels. A machine
+ * frame (#1623) stands in none: it is laid out around its agents, not by dagre. */
+const COLUMN: Record<Exclude<FlowKind, "machine">, number> = { person: 0, agent: 1, channel: 2 }
 const COLUMN_GAP = 190
 
 /** Node sizes for the layout; the CSS gives the nodes the same width. The
- * strip is 400 to 460 px wide: three columns fit it at a zoom near 0.8. */
-export const NODE_SIZE: Record<FlowKind, { width: number; height: number }> = {
+ * strip is 400 to 460 px wide: three columns fit it at a zoom near 0.8. A
+ * machine frame's size is computed around its agents (frameUp). */
+export const NODE_SIZE: Record<Exclude<FlowKind, "machine">, { width: number; height: number }> = {
   person: { width: 120, height: 32 },
   agent: { width: 150, height: 44 },
   channel: { width: 130, height: 30 },
+}
+
+/** The room a machine frame leaves around its agents (#1623): enough for the
+ * frame's label above them and air on every side. */
+const FRAME_PAD = { x: 12, top: 30, bottom: 12 } as const
+
+const machineId = (owner: string, machine: string): string => `machine:${owner}\u001f${machine}`
+
+/** The machine frames of the shown agents (#1623): one per machine an owner's
+ * agents name, keyed by owner so two owners' "Kubernetes" never merge (the
+ * owner's decision, n1:ai-agent-bus-dev:58908). An agent without a machine
+ * stands in no frame; a frame whose agents are all gone is marked — red when
+ * one of them vanished without signing off, grey when all signed off or
+ * nothing states a reason. */
+function framesOf(cards: readonly AgentCard[], shown: ReadonlySet<string>):
+    Map<string, { label: string, members: string[], gone?: "grey" | "red" }> {
+  const groups = new Map<string, { label: string, members: string[], cards: AgentCard[] }>()
+  for (const c of cards) {
+    if (!c.machine || !shown.has(c.name)) continue
+    const id = machineId(c.for, c.machine)
+    const g = groups.get(id) ?? { label: c.machine, members: [], cards: [] }
+    g.members.push(agentId(c.name))
+    g.cards.push(c)
+    groups.set(id, g)
+  }
+  const out = new Map<string, { label: string, members: string[] }>()
+  for (const [id, g] of groups) {
+    const gone = g.cards.every((c) => c.state === "offline")
+      ? (g.cards.some((c) => c.left === "vanished") ? "red" : "grey")
+      : undefined
+    out.set(id, { label: g.label, members: g.members, ...(gone ? { gone } : {}) })
+  }
+  return out
+}
+
+/** Places the machine frames around their agents, from the agents' places:
+ * the box that holds them all, with the label's room above. Nothing for a
+ * frame without members (its agents are all hidden by the search). */
+function frameUp(nodes: Node[]): Node[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]))
+  return nodes.map((n) => {
+    const d = n.data as FlowData
+    if (d.kind !== "machine") return n
+    const members = (d.members ?? []).map((id) => byId.get(id)).filter((m): m is Node => m !== undefined)
+    if (members.length === 0) return n
+    const xs = members.map((m) => m.position.x)
+    const ys = members.map((m) => m.position.y)
+    const sizes = members.map((m) => {
+      const kind = (m.data as FlowData).kind as Exclude<FlowKind, "machine">
+      return { w: m.measured?.width ?? m.style?.width ?? NODE_SIZE[kind].width,
+               h: m.measured?.height ?? m.style?.height ?? NODE_SIZE[kind].height }
+    })
+    const x = Math.min(...xs) - FRAME_PAD.x
+    const y = Math.min(...ys) - FRAME_PAD.top
+    const width = Math.max(...members.map((m, i) => m.position.x - x + Number(sizes[i].w))) + FRAME_PAD.x
+    const height = Math.max(...members.map((m, i) => m.position.y - y + Number(sizes[i].h))) + FRAME_PAD.bottom
+    return { ...n, position: { x, y }, style: { ...n.style, width, height } }
+  })
 }
 
 const channelName = (name: string): string => name.replace(/^~/, "")
@@ -126,8 +195,8 @@ export function toFlow(input: GraphInput): { nodes: Node[]; edges: Edge[] } {
   const link = (kind: FlowEdgeKind, from: string, to: string) => {
     if (from === to || !nodes.has(from) || !nodes.has(to)) return
     // Drawn left to right whatever the edge's direction.
-    const [source, target] = COLUMN[kindOf(nodes.get(from)!)] <= COLUMN[kindOf(nodes.get(to)!)]
-      ? [from, to] : [to, from]
+    const col = (id: string): number => COLUMN[kindOf(nodes.get(id)!) as Exclude<FlowKind, "machine">]
+    const [source, target] = col(from) <= col(to) ? [from, to] : [to, from]
     const id = `${kind}:${from}->${to}`
     if (edges.has(id)) return
     edges.set(id, {
@@ -178,7 +247,28 @@ export function toFlow(input: GraphInput): { nodes: Node[]; edges: Edge[] } {
   }
 
   const order = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-  return lightUp([...nodes.values()].sort(order), [...edges.values()].sort(order), cards, input.lit)
+  const out = lightUp([...nodes.values()].sort(order), [...edges.values()].sort(order), cards, input.lit)
+  if (input.runsOn !== true) return out
+  // #1623: one labelled frame per machine an owner's shown agents name, and a
+  // hidden chain per frame that keeps its agents together in the column, so
+  // the frame wraps a block and not the whole column.
+  const shown = new Set(out.nodes.filter((n) => kindOf(n) === "agent").map((n) => nameOf(n.id)))
+  const frames = [...framesOf(cards, shown)].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+  for (const [id, frame] of frames) {
+    out.nodes.push({
+      id, type: "machine", position: { x: 0, y: 0 }, connectable: false, zIndex: -1,
+      data: { kind: "machine", label: frame.label, members: frame.members, ...(frame.gone ? { gone: frame.gone } : {}) },
+    })
+    const members = [...frame.members].sort()
+    members.slice(1).forEach((to, i) => {
+      const from = members[i]
+      out.edges.push({
+        id: `frame:${id}#${i}`, source: from, target: to, type: "default", hidden: true,
+        className: "graph__edge graph__edge--frame", data: { kind: "frame", from, to },
+      })
+    })
+  }
+  return out
 }
 
 /** Places the nodes in three columns, left to right: people, agents, channels.
@@ -192,29 +282,32 @@ export function layout(nodes: Node[], edges: Edge[]): Node[] {
   g.setDefaultEdgeLabel(() => ({}))
   const ROOT = "\u0000root"
   g.setNode(ROOT, { width: 1, height: 1 })
-  const byId = new Map(nodes.map((n) => [n.id, n]))
-  for (const n of nodes) {
-    const kind = kindOf(n)
+  // A machine frame (#1623) is not a column node: dagre places its agents, and
+  // frameUp wraps the box around them afterwards.
+  const laid = nodes.filter((n) => kindOf(n) !== "machine")
+  for (const n of laid) {
+    const kind = kindOf(n) as Exclude<FlowKind, "machine">
     g.setNode(n.id, { ...NODE_SIZE[kind] })
     g.setEdge(ROOT, n.id, { minlen: COLUMN[kind] + 1, weight: 1 })
   }
   for (const e of edges) {
-    const s = byId.get(e.source)
-    const t = byId.get(e.target)
+    const s = laid.find((n) => n.id === e.source)
+    const t = laid.find((n) => n.id === e.target)
     if (!s || !t) continue
-    const span = COLUMN[kindOf(t)] - COLUMN[kindOf(s)]
+    const span = COLUMN[kindOf(t) as Exclude<FlowKind, "machine">] - COLUMN[kindOf(s) as Exclude<FlowKind, "machine">]
     if (span <= 0) continue
     g.setEdge(e.source, e.target, { minlen: span, weight: 2 })
   }
   dagre.layout(g)
-  return nodes.map((n) => {
-    const kind = kindOf(n)
+  const placed = laid.map((n) => {
+    const kind = kindOf(n) as Exclude<FlowKind, "machine">
     const p = g.node(n.id)
     return {
       ...n,
       position: { x: COLUMN[kind] * COLUMN_GAP, y: Math.round(p.y - NODE_SIZE[kind].height / 2) },
     }
   })
+  return frameUp([...placed, ...nodes.filter((n) => kindOf(n) === "machine")])
 }
 
 type Box = { x: number; y: number; width: number; height: number }
@@ -224,8 +317,8 @@ type Box = { x: number; y: number; width: number; height: number }
 const box = (n: Node): Box => ({
   x: n.position.x,
   y: n.position.y,
-  width: n.measured?.width ?? NODE_SIZE[kindOf(n)].width,
-  height: n.measured?.height ?? NODE_SIZE[kindOf(n)].height,
+  width: n.measured?.width ?? NODE_SIZE[kindOf(n) as Exclude<FlowKind, "machine">].width,
+  height: n.measured?.height ?? NODE_SIZE[kindOf(n) as Exclude<FlowKind, "machine">].height,
 })
 
 /** The y nearest to `want.y` at which `want` overlaps none of `taken` (with
@@ -268,16 +361,20 @@ export function reconcile(
   }
   const placed = layout(next, nextEdges)
   // The nodes that stay are held where they were; a new node takes the free
-  // slot of its column nearest to dagre's place.
-  const held = placed.filter((n) => before.has(n.id)).map(keep)
-  const fresh = placed.filter((n) => !before.has(n.id))
-  const taken = held.map(box)
+  // slot of its column nearest to dagre's place. A machine frame (#1623) is
+  // held only while nothing moved: a relayout wraps it around its agents'
+  // new places (layout already did), so it never holds a slot of its own.
+  const held = placed.filter((n) => before.has(n.id))
+    .map((n) => kindOf(n) === "machine" ? n : keep(n))
+  const fresh = placed.filter((n) => !before.has(n.id) && kindOf(n) !== "machine")
+  const taken = held.filter((n) => kindOf(n) !== "machine").map(box)
   for (const n of fresh) {
     const b = box(n)
     const y = freeY(b, taken)
     taken.push({ ...b, y })
     held.push({ ...n, position: { x: b.x, y } })
   }
+  held.push(...placed.filter((n) => !before.has(n.id) && kindOf(n) === "machine"))
   const order = new Map(next.map((n, i) => [n.id, i]))
   held.sort((a, b) => order.get(a.id)! - order.get(b.id)!)
   return { nodes: held, edges: nextEdges, relayout: true }

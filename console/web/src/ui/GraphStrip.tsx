@@ -24,6 +24,11 @@ export function graphPatch(open: boolean): Pick<Prefs, "graph"> {
   return { graph: open ? "open" : "folded" }
 }
 
+/** The remembered change a click on the "Runs on" switch makes (#1623, per person). */
+export function runsOnPatch(on: boolean): Pick<Prefs, "runsOn"> {
+  return { runsOn: on ? "on" : "off" }
+}
+
 /** The remembered height a drag or a key press makes (prefs.ts, per person), or null to go
  * back to filling the window. */
 export function graphHeightPatch(px: number | null): Pick<Prefs, "graphHeight"> {
@@ -66,13 +71,18 @@ function HeightNow() {
  * people, channels and agents of the list's scope and search. A click on an
  * agent opens the detail drawer, which lies over the graph. Not in the menu:
  * the strip belongs to the Agents page. */
-export function GraphStrip({ open, onToggle, height = null, onHeight, ...graph }: GraphProps & {
+export function GraphStrip({ open, onToggle, height = null, onHeight, runsOn, onRunsOn, cards, ...graph }: GraphProps & {
   open: boolean
   onToggle: (open: boolean) => void
-  /** The height the operator dragged the graph to (px), null: it fills the window's height. */
+  /** The height the operator dragged the graph to (px, null: it fills the window's height). */
   height?: number | null
   /** The height to remember after a drag or a key press; null: back to filling the window. */
   onHeight?: (px: number | null) => void
+  /** #1623: whether the graph frames the agents by the machine they run on;
+   * the frames are off at start (the pref's default). */
+  runsOn?: boolean
+  /** The pick to remember after a click on the "Runs on" switch. */
+  onRunsOn?: (on: boolean) => void
 }) {
   const shown = height
   // The drag works on the elements themselves, not on state: the page does not re-render
@@ -138,6 +148,14 @@ export function GraphStrip({ open, onToggle, height = null, onHeight, ...graph }
     <aside className={"graph-strip" + (shown !== null ? " graph-strip--sized" : "")} aria-label="Graph">
       <div className="graph-strip__head">
         <h2>Graph</h2>
+        {/* #1623: the "Runs on" frames, off at start; the switch is not there at
+            all when no shown card states a machine (a member who may see none) */}
+        {cards.some((c) => c.machine) && (
+          <label className="graph-strip__runs" title="Group the graph by the machine each agent runs on">
+            <input type="checkbox" checked={runsOn === true} onChange={(e) => onRunsOn?.(e.target.checked)} />
+            Runs on
+          </label>
+        )}
         <button type="button" className="graph-strip__toggle" aria-expanded={true}
           aria-label="Fold the graph" title="Fold the graph" onClick={() => onToggle(false)}>
           <ChevronRight size={15} aria-hidden="true" />
@@ -149,7 +167,7 @@ export function GraphStrip({ open, onToggle, height = null, onHeight, ...graph }
       <HeightNow />
       <div className="graph-strip__body" style={shown !== null ? { height: shown } : undefined}>
         <Suspense fallback={<p className="hint">loading the graph…</p>}>
-          <GraphView {...graph} />
+          <GraphView {...graph} cards={cards} runsOn={runsOn} />
         </Suspense>
       </div>
       {onHeight && (

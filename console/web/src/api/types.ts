@@ -305,6 +305,15 @@ export interface AgentCard {
   state: AgentState
   /** The crown is a mark on the card, not a column (ADR-015 point 6). */
   crown: boolean
+  /** Which machine the agent runs on, as its record states it (#1623): `null`
+   * when an older MCP server sent none (unknown, never a guess). Absent from
+   * an older server; a member sees it on their own agents alone. */
+  machine?: string | null
+  /** Why the agent is gone, when it is offline (#1623): `signed_off` (its
+   * presence said bye), `vanished` (one that never did went stale) or
+   * `unknown` (nothing states a reason). `null` while it runs; absent from an
+   * older server. The graph's frames read it for grey and red. */
+  left?: "signed_off" | "vanished" | "unknown" | null
   /** null: not on the wire (an older MCP server states no card's data in its
    * presence). Harness, model, task, branch and open asks are self-stated
    * (RT-6.37): shown as text, never trusted. */
