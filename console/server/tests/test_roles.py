@@ -285,6 +285,15 @@ def test_a_role_seen_active_is_held_and_one_seen_ending_is_not() -> None:
     assert "reviewer" not in f._roles.history(A)[0]
 
 
+def test_a_delivery_a_day_later_prunes_the_role_history() -> None:
+    f, feed = fleet()
+    feed(*record(reviewers=(ACTIVE,)))
+    feed(*presence(A), at=NOW + roles_view.KEPT_SEC - 100)              # A stays: only its age drops the history
+    assert "reviewer" in f._roles.history(A)[0]
+    feed(*presence(B), at=NOW + roles_view.KEPT_SEC + 1)
+    assert f._roles.history(A) == ({}, set())
+
+
 def test_a_wish_on_another_anchor_counts_for_nothing() -> None:
     f, feed = fleet(wish(anchor="erin"))
     assert marks(f)["reviewer"] is None and marks(f, anchor="erin")["mine"] is False

@@ -171,17 +171,20 @@ async function judged(anchor: string, got: TrustOwn, keys: KeysView, copies: Cop
 }
 
 /** What each person's readings gave so far, for the page's life: `api` lives as long as the page. */
-const known = new WeakMap<ConsoleApi, Map<string, OwnRead>>()
+const known = new WeakMap<ConsoleApi, Map<string, { read: OwnRead; turn: number }>>()
+let asked = 0
 
-function remember(api: ConsoleApi, anchor: string, got: OwnRead, came: ReadonlySet<string>): OwnRead {
-  const people = known.get(api) ?? new Map<string, OwnRead>()
+function remember(api: ConsoleApi, anchor: string, got: OwnRead, came: ReadonlySet<string>, turn: number): OwnRead {
+  const people = known.get(api) ?? new Map<string, { read: OwnRead; turn: number }>()
   known.set(api, people)
-  const was = people.get(anchor) ?? ALL_READING
+  const kept = people.get(anchor)
+  if (kept && kept.turn > turn) return kept.read // an older, slower answer replaces no newer one
+  const was = kept?.read ?? ALL_READING
   const next = {
     approvals: sideAfter(was.approvals, got.approvals, came), requests: sideAfter(was.requests, got.requests, came),
     patterns: got.approvals.state === "reading" ? was.patterns : got.patterns, // kept while it reads anew
   }
-  people.set(anchor, next)
+  people.set(anchor, { read: next, turn })
   return next
 }
 
@@ -193,6 +196,7 @@ export async function readOwn(api: ConsoleApi, anchor: string): Promise<OwnRead>
 
 /** The same; `reads`: the server still reads. */
 async function looked(api: ConsoleApi, anchor: string): Promise<{ read: OwnRead; reads: boolean }> {
+  const turn = ++asked
   const answer = await api.trustOwn().catch(() => null)
   // before the list is asked for: a copy signed meanwhile may be by a key that this list does not hold yet
   const copies = { approvals: loadApprovals(anchor), requests: loadForeign(anchor) }
@@ -205,7 +209,7 @@ async function looked(api: ConsoleApi, anchor: string): Promise<{ read: OwnRead;
     approvals: { ...got.approvals, lost: lost?.approvals }, requests: { ...got.requests, lost: lost?.requests },
     patterns: got.patterns,
   }
-  return { read: remember(api, anchor, next, new Set(came)), reads: got === ALL_READING }
+  return { read: remember(api, anchor, next, new Set(came), turn), reads: got === ALL_READING }
 }
 
 /** What the server's answer says of the records; `came`: those that were judged. */

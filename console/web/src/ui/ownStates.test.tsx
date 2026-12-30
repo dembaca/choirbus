@@ -10,7 +10,7 @@ import { mockOwn } from "../api/mockOwn"
 import { httpApi } from "../api/http"
 import type { Ask, ConsoleApi, ForeignInfo, HomesAnswer, KeysView, MyAgent, Operator, TrustOwn, TrustRetry } from "../api/types"
 import { loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
-import { chatApprovalsEnvelope, followEnvelope, foreignRequestsEnvelope } from "../trust/build"
+import { chatApprovalsEnvelope, followEnvelope, foreignRequestsEnvelope, patternEnvelope } from "../trust/build"
 import { loadFollows, saveFollow } from "../trust/followStore"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import * as own from "../trust/ownSettings"
@@ -21,7 +21,8 @@ import { ForeignCell, UNKNOWN_EARLIER } from "./ForeignRequests"
 import { GestureDialog } from "./GestureDialog"
 import { useForeignAnswer, useForeignData, prepare, signRecord, WHY, type Plan } from "./ForeignAsk"
 import { forget, leave, pageGlobals, render } from "./hookTestHelper"
-import { Homes } from "./Homes"
+import { HomeRow, Homes } from "./Homes"
+import { PatternSwitch, type PatternBy } from "./PatternSwitch"
 import { useHomeSettings } from "./homeSettings"
 import { LATER_TEXT, readOwn } from "./ownRead"
 import { seenAny } from "./ownInTest"
@@ -1188,5 +1189,75 @@ describe("RT-6.63 step 7 the Asks page reads the person's record first", () => {
     const { requests: own } = await readOwn(api, "ann")
     expect(own).toMatchObject({ state: "unread", lost: loadForeign("ann")?.envelope })
     expect(await prepare(foreign, me, { homes: { ...data, names: { "s-erin": "erin" } } as HomesAnswer, keys, own }, NOW)).toBe(WHY.newer)
+  })
+})
+
+type El = { type: unknown; props: Record<string, unknown> }
+/** Every element of a tree, with what the list of the person's own homes draws. */
+function elements(node: unknown, out: El[] = []): El[] {
+  if (Array.isArray(node)) node.forEach((n) => elements(n, out))
+  else if (typeof node === "object" && node !== null && "props" in node) {
+    const el = node as El
+    out.push(el)
+    const { row, data: of } = el.props as { row?: (home: unknown, d: unknown) => unknown; data?: HomesAnswer }
+    if (typeof row === "function" && of) elements(of.owned.map((h) => row(h, of)), out)
+    elements(Object.values(el.props).filter((v) => typeof v === "object"), out)
+  }
+  return out
+}
+
+describe("the own `pattern` record, from the console's answer to the switch (RT-6.70 step 8)", () => {
+  const record = (over: Partial<Parameters<typeof patternEnvelope>[0]> = {}) => patternEnvelope({
+    ...by(NOW - 900), home: "garden", pattern: "ad-hoc", until: NOW + 30 * DAY, reviewers: true, ...over })
+
+  /** The Manage page once it read its own records: the home's row and what its switch is given. */
+  const garden = async (): Promise<{ noCoordinator: unknown; pressed: string[] }> => {
+    api = { ...api, homes: async () => data }
+    vi.stubGlobal("document", { addEventListener: () => {}, removeEventListener: () => {} })
+    const inner = () => render(() => {
+      const shell = Homes({ api, me }) as unknown as El & { type: (p: unknown) => unknown }
+      return elements(shell.type(shell.props))
+    })
+    const row = () => inner().find((e) => e.type === HomeRow && (e.props.home as { name: string }).name === "garden")
+    await vi.waitFor(() => { expect(((row()?.props.children as El | undefined)?.props.by as PatternBy | undefined)?.own).toBeDefined() })
+    const found = row() as El
+    const given = (found.props.children as El).props.by as PatternBy
+    forget()
+    const tree = elements(render(() => PatternSwitch({ home: "garden", by: given, tasks: null })))
+    const pressedIn = (label: string): string => {
+      const yes = tree.find((e) => e.props.group === `${label} of garden`)?.props.yes
+      return yes === true ? "Yes" : yes === false ? "No" : ""
+    }
+    return { noCoordinator: found.props.noCoordinator, pressed: [pressedIn("Coordinator"), pressedIn("Reviewers")] }
+  }
+
+  it("shows the record's values in the row and the switch", async () => {
+    answer = came(["garden", await record()])
+    expect(await garden()).toEqual({ noCoordinator: true, pressed: ["No", "Yes"] })
+  })
+
+  it("takes no record dated in the future, of another signer or with a broken signature", async () => {
+    const mine = text(await record()), other = JSON.parse(text(await record({ pattern: "coordinator" }))) as { object: string }
+    const broken = new TextEncoder().encode(mine.replace((JSON.parse(mine) as { object: string }).object, other.object))
+    for (const [raw, shown] of [
+      [await record({ now: NOW + 7200 }), ["", ""]],
+      [await record({ signer: "bob" }), ["Yes", "No"]],
+      [broken, ["Yes", "No"]],
+    ] as const) {
+      reopen()
+      answer = came(["garden", raw])
+      expect(await garden()).toEqual({ noCoordinator: false, pressed: shown })
+    }
+  })
+
+  it("lets no older, slower answer replace a newer one", async () => {
+    const newer = came(["garden", await record()])
+    let slow: (got: TrustOwn) => void = () => {}
+    const answers = [new Promise<TrustOwn>((go) => { slow = go }), Promise.resolve(newer)]
+    api = { ...api, trustOwn: () => answers.shift() as Promise<TrustOwn> }
+    const first = readOwn(api, "ann")
+    expect((await readOwn(api, "ann")).patterns?.found.size).toBe(1)
+    slow(came())
+    expect((await first).patterns?.found.size).toBe(1)
   })
 })

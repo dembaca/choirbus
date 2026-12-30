@@ -227,7 +227,12 @@ export type PatternRecord = Signed & { home: string; pattern: Pattern; partners:
  * as many records as the stream keeps. */
 export interface OwnPatterns { found: Map<string, Found<PatternRecord>>; full: string[] }
 
-interface PatternState { held: { record: PatternRecord; at: number; digest: string } | null; suspended: number | null }
+interface PatternState {
+  held: { record: PatternRecord; at: number; digest: string } | null
+  suspended: number | null
+  future: number | null // the highest number of a verified record dated ahead of this clock
+  unread: boolean // a record came and there is no key to check it with
+}
 
 /** The order of the hosts (`pattern._newer`): by `iat`; of one second `coordinator`, then partners `none`, then no
  * reviewers, then the lower digest. */
@@ -240,27 +245,42 @@ function newerPattern(record: PatternRecord, hash: string, held: NonNullable<Pat
 }
 
 /** One delivery judged for its home's state: nothing where it is no `pattern` of this home by the person. One by a
- * key this list does not hold suspends the home as the hosts do, so no older one counts. */
+ * key this list does not hold suspends the home as the hosts do, so no older one counts; one dated ahead of `now`
+ * puts the home in doubt, as for the approvals; with an empty key list nothing can be told. */
 async function takePattern(state: PatternState, d: Delivered, at: number, me: string, keys: KeysView, now: number): Promise<void> {
   let c: Checked
   try { c = parseEnvelope(d.raw) } catch (e) { ruleOf(e); return }
   const record = c.obj as unknown as PatternRecord
   if (c.kind !== "pattern" || record.home !== d.home) return
+  if (keys.keys.length === 0) {
+    state.unread = true
+    return
+  }
   const reason = await broken(async () => {
-    checkSignedTimes(record, now)
     await checkSigner(c, me, keys)
+    checkSignedTimes(record, now)
   })
-  if (reason === "signer-key" && record.iat >= (state.held?.record.iat ?? 0)) state.suspended = Math.max(record.iat, state.suspended ?? 0)
-  if (reason !== null) return
+  if (reason !== null) {
+    refusedPattern(state, reason, record.iat)
+    return
+  }
   const hash = await digest(c.raw)
   if (state.held !== null && !newerPattern(record, hash, state.held)) return
   state.held = { record, at, digest: hash }
   if (state.suspended !== null && state.suspended <= record.iat) state.suspended = null
 }
 
-function patternState({ held, suspended }: PatternState, now: number, missing: "none" | "unknown"): Found<PatternRecord> {
+/** What a refused record says of its home: nothing, or a doubt. */
+function refusedPattern(state: PatternState, reason: string, iat: number): void {
+  if (reason === "iat-future") state.future = Math.max(iat, state.future ?? 0)
+  if (reason === "signer-key" && iat >= (state.held?.record.iat ?? 0)) state.suspended = Math.max(iat, state.suspended ?? 0)
+}
+
+function patternState({ held, suspended, future, unread }: PatternState, now: number,
+  missing: "none" | "unknown"): Found<PatternRecord> {
+  if (future !== null) return { state: "doubt", why: "future", iat: Math.max(future, suspended ?? 0) }
   if (suspended !== null) return { state: "doubt", why: "suspended", iat: suspended }
-  if (held === null) return { state: missing }
+  if (held === null) return { state: unread ? "unknown" : missing }
   return { state: held.record.until <= now ? "ended" : "in-force", record: held.record, at: held.at }
 }
 
@@ -268,7 +288,7 @@ function patternState({ held, suspended }: PatternState, now: number, missing: "
 export async function ownPatterns(records: Delivered[], me: string, keys: KeysView, now: number): Promise<OwnPatterns> {
   const states = new Map<string, PatternState>()
   for (const [at, d] of records.entries()) {
-    const state = states.get(d.home) ?? { held: null, suspended: null }
+    const state = states.get(d.home) ?? { held: null, suspended: null, future: null, unread: false }
     states.set(d.home, state)
     await takePattern(state, d, at, me, keys, now)
   }

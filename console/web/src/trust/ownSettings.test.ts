@@ -104,4 +104,16 @@ describe("the person's `pattern` records read back (RT-6.70 step 8)", () => {
     }
     vi.unstubAllGlobals()
   })
+
+  it("is in doubt over a record dated ahead, numbered by it, and over one it has no key to check", async () => {
+    const { cred, keys } = await person()
+    const older = await signed(cred, NOW - 100, true), ahead = await signed(cred, NOW + 7200, false)
+    const at = async (records: Delivered[], list = keys) => patternOf(await ownPatterns(records, "ann", list, NOW), "alpha")
+    for (const order of [[older, ahead], [ahead, older]]) {
+      expect(await at(order)).toEqual({ state: "doubt", why: "future", iat: NOW + 7200 })
+    }
+    expect(await at([older], { ...keys, keys: [] })).toEqual({ state: "unknown" })
+    expect(await at([], { ...keys, keys: [] })).toEqual({ state: "none" })
+    vi.unstubAllGlobals()
+  })
 })

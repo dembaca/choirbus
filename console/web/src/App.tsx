@@ -414,6 +414,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     return () => { clearInterval(timer) }
   }, [loadGroups])
   useSentRefresh(readsOn, asks, loadAsks)
+  // judging every home's switch costs a pass over the cards; `view`: a switch signed on Manage counts on the way back
+  const listCards = useMemo(() => underSwitches(cards, me, nowSec()), [cards, me, view])
   const cardsMark = cards.map((c) => `${c.name}:${c.state}:${c.home}`).join(",")
   useWhile(readsOn, () => {
     const timer = setTimeout(() => { void loadGroups() }, 250)
@@ -477,7 +479,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                   onShowAsk={showAsk} joins={joins.count} onShowJoins={() => setView("asks")} />
                 <div className="agents-page__list">
                   <JoinHint count={joins.count} onShow={() => setView("asks")} />
-                  <AgentList answer={answer} cards={underSwitches(cards, me, nowSec())} asks={asks} stats={agentStats}
+                  <AgentList answer={answer} cards={listCards} asks={asks} stats={agentStats}
                     prefs={prefs} onPrefs={setPrefs} query={listQuery} onQuery={setListQuery}
                     selected={agent?.name ?? null} panelFolded={panelFolded} lit={lit}
                     onOpenAgent={openAgent} onVisible={onVisible} onAddAgent={() => { openAddAgent("") }} />
