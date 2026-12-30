@@ -5,6 +5,7 @@ agent does not get to read it: while it waits over 30 s (RT-6.42 step 9a), or wh
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Callable
 from typing import Any
@@ -18,7 +19,7 @@ from test_console_remark import TEXT, _body
 from test_nats_port import ME
 from test_natsbus import until
 
-from choirbus import asks, backlog, lease, natsbus
+from choirbus import asks, backlog, events, lease, natsbus, websocket_inbox
 from choirbus.model import Post
 from choirbus.nats_port import person_id
 from choirbus.questions import Question
@@ -114,3 +115,93 @@ async def test_one_that_always_fails_is_skipped_leaves_nothing_and_its_ask_lapse
     assert len(notes) == 2 and f"your ask {ASK_ID} lapsed" in notes[0] and SKIPPED in notes[1], notes
     assert asks.lapsed(ME, ASK_ID) and asks.answered(ME, ASK_ID, chosen="yes") is None
     assert backlog.load_marks(heard.path).seq == {"home": n + 1}
+
+
+# --- in the inbox -----------------------------------------------------------------------------------
+
+@pytest.fixture
+def soon(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert websocket_inbox.TRIES == 5
+    monkeypatch.setattr(websocket_inbox, "TRY_AGAIN_SEC", 0.01)
+
+
+def _event(mark: backlog.Pin | None = None) -> events.RemarkEvent:
+    post = Post(id="n1:home:90", channel_id="c", root_id=ASK_ID, user_id=person_id("dembaca"), create_at=1, message=TEXT)
+    return events.RemarkEvent(post, "c", mark=mark)
+
+
+@pytest.mark.parametrize("point", ["_put", "_queue_now"])
+@pytest.mark.parametrize("times", [1, 4])
+async def test_one_the_inbox_fails_to_queue_is_tried_again_and_arrives_once(heard: Session, soon: None, point: str,
+                                                                            times: int) -> None:
+    ib, n = heard.w.inbox, heard.first
+    setattr(ib, point, fails(getattr(ib, point), times, _of(n)))
+    await _comes(heard, n)
+    await _arrives_once(heard, n)
+
+
+async def test_one_the_inbox_always_fails_to_queue_is_given_up_and_its_ask_lapses(heard: Session, soon: None) -> None:
+    ib, n = heard.w.inbox, heard.first
+    ib._put = fails(ib._put, ALWAYS, _of(n))  # type: ignore[method-assign]
+    await _comes(heard, n)
+    await heard.passed(n + 1)
+    await until(lambda: asks.lapsed(ME, ASK_ID), what="the lapse")
+    items = [*await heard.told(), *await heard.told()]
+    assert sorted(i["kind"] for i in items) == ["ask_lapsed", "mention"], items
+    assert asks.answered(ME, ASK_ID, chosen="yes") is None
+    assert backlog.load_marks(heard.path).seq == {"home": n + 1}
+
+
+async def test_one_cut_off_on_its_way_to_the_queue_keeps_its_place_and_is_taken_when_it_comes_again(
+        heard: Session, soon: None) -> None:
+    ib, let_go = heard.w.inbox, list[backlog.Pin]()
+
+    class Owner:
+        def _unpin(self, p: backlog.Pin) -> None:
+            let_go.append(p)
+
+    mark, real, begun = backlog.Pin(Owner(), "home", 90), ib._put, asyncio.Event()
+
+    async def waits(_e: Any) -> None:
+        begun.set()
+        await asyncio.Event().wait()
+
+    ib._put = waits  # type: ignore[method-assign]
+    task = asyncio.create_task(ib._on_remark(_event(mark)))
+    await begun.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    backlog.let_go(mark)
+    assert let_go == [] and not asks.lapsed(ME, ASK_ID)
+    ib._put = real  # type: ignore[method-assign]
+    await ib._on_remark(_event(mark))
+    assert [i["kind"] for i in await heard.told()] == ["remark"]
+    assert let_go == [mark]
+
+
+@pytest.mark.parametrize("first_fails", [False, True])
+async def test_the_same_one_coming_meanwhile_arrives_once(heard: Session, monkeypatch: pytest.MonkeyPatch,
+                                                          first_fails: bool) -> None:
+    """While the first is on its way to the queue, or waits for its next try."""
+    monkeypatch.setattr(websocket_inbox, "TRY_AGAIN_SEC", 0.1)
+    ib, real, begun, go, calls = heard.w.inbox, heard.w.inbox._put, asyncio.Event(), asyncio.Event(), list[int]()
+
+    async def slow(e: Any) -> None:
+        calls.append(1)
+        if len(calls) == 1:
+            begun.set()
+            if first_fails:
+                raise KeyError("x")
+            await go.wait()
+        await real(e)
+
+    ib._put = slow  # type: ignore[method-assign]
+    task = asyncio.create_task(ib._on_remark(_event()))
+    await begun.wait()
+    await asyncio.sleep(0)
+    await ib._on_remark(_event())
+    go.set()
+    await task
+    assert [i["kind"] for i in await heard.told()] == ["remark"]
+    assert not asks.lapsed(ME, ASK_ID)

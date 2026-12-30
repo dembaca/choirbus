@@ -156,7 +156,7 @@ def _forgets(exc: Exception) -> bool:
 # A call joins a connect under way for at least this long (RT-6.2 step 1): a one-second check on a
 # reconnect gets through a short backfill instead of always answering "catching up".
 CONNECT_JOIN_MIN_SEC = 5.0
-TRIES, TRY_AGAIN_SEC = 5, 0.5  # an answer or a withdrawal whose hand-over fails (RT-6.65 step 4), as natsbus.BACKLOG_STUCK_AFTER and _TICK_SEC
+TRIES, TRY_AGAIN_SEC = 5, 0.5  # an answer, a withdrawal or a console remark whose hand-over fails (RT-6.65 step 4), as natsbus.BACKLOG_STUCK_AFTER and _TICK_SEC
 PEOPLE_POLL_SEC = 0.1  # how often a read looks whether what people sent can be judged now (RT-6.42 step 9a)
 
 # An older ask's question, `🙋 @<human> — **<need>**`, as client.ask_title
@@ -933,28 +933,61 @@ class WebSocketInbox:
 
     async def _on_remark(self, event: RemarkEvent) -> None:
         """Queue a console remark (RT-6.11 step 14): none of a post's rules apply to it (no command,
-        gate, receipt or departed check). Its sender the port checked."""
+        gate, receipt or departed check). Its sender the port checked. One that fails on its way to the queue
+        is tried again, and what comes later waits; after TRIES in a row it is given up and its ask lapses, since the
+        agent does not get to read it."""
         post = event.post
         if post.id in self._seen_ids:
             return
-        self._seen_ids.add(post.id)
+        backlog.judging(event.mark)
         held = {"held": not self._remark_wakes.take((post.user_id, post.channel_id))}
-        await self._put(ClassifiedEvent(kind=REMARK, post=post, raw=held, replayed=event.replayed, stale=event.stale,
-                                        mark=event.mark))
+        remark = ClassifiedEvent(kind=REMARK, post=post, raw=held, replayed=event.replayed, stale=event.stale,
+                                 mark=event.mark)
+        if error := await self._tried(lambda: self._put_once(remark), TRIES):
+            log.warning("a console remark was not handed on, tried %d times (%s): its ask lapses", TRIES, error)
+            self._lapse(post.root_id, event.mark)
+
+    async def _put_once(self, event: ClassifiedEvent) -> None:
+        """Queue `event` unless its post is seen. Seen from the start, so the same post coming meanwhile is no second
+        one; where it does not get into the queue it is not, and a cancel keeps its place for the next connection or
+        process."""
+        pid = event.post.id
+        if pid in self._seen_ids:
+            return
+        self._seen_ids.add(pid)
+        try:
+            await self._put(event)
+        except BaseException as exc:
+            self._seen_ids.discard(pid)
+            if not isinstance(exc, Exception):
+                backlog.keep(event.mark)
+            raise
+
+    @staticmethod
+    async def _tried(call: Callable[[], Awaitable[None]], times: int) -> str:
+        """`call`, tried again when it fails, `times` in all: "" once it went through, else the last error's type (the
+        type only: a message may carry a post's text)."""
+        error = ""
+        for n in range(times):
+            if n:
+                await asyncio.sleep(TRY_AGAIN_SEC)
+            try:
+                await call()
+                return ""
+            except Exception as exc:  # noqa: BLE001
+                error = type(exc).__name__
+        return error
 
     async def _on_reaction(self, event: ReactionEvent) -> None:
         """A person's reaction, or its withdrawal, whose hand-over fails is tried again, and what comes later waits;
         after TRIES in a row it is given up and its ask lapses (RT-6.11), since an answer the agent holds may have
         ended with it. A remark ends none: one that fails is dropped."""
-        r, error = event.reaction, ""
+        r = event.reaction
         answer = asks.is_answer(r.emoji_name)
-        for n in range(TRIES if answer else 1):
-            if n:
-                await asyncio.sleep(TRY_AGAIN_SEC)
-            try:
-                return await (self._on_withdrawal(event) if event.withdrawn else self._queue_reaction(event))
-            except Exception as exc:  # noqa: BLE001 — the type only: a message may carry a post's text
-                error = type(exc).__name__
+        error = await self._tried(lambda: self._on_withdrawal(event) if event.withdrawn else self._queue_reaction(event),
+                                  TRIES if answer else 1)
+        if not error:
+            return
         if answer:
             log.warning("%s was not handed on, tried %d times (%s): its ask lapses",
                         "a withdrawal" if event.withdrawn else "an answer", TRIES, error)
