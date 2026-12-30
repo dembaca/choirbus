@@ -272,8 +272,8 @@ async def test_a_post_on_its_way_at_the_loss_does_not_move_the_read_mark_back(
     await until(lambda: lane in watermark.read(w.name), what="the mark at the loss")
     gone = watermark.read(w.name)[lane]
     puts: list[Any] = []
-    put = w.inbox._queue.put
-    monkeypatch.setattr(w.inbox._queue, "put", lambda e: (puts.append(e), put(e))[1])
+    put = w.inbox._queue.put_nowait
+    monkeypatch.setattr(w.inbox._queue, "put_nowait", lambda e: (puts.append(e), put(e))[1])
     free.set()
     await until(lambda: any(e.post.message == text for e in puts), what="the post in the inbox")
     assert watermark.read(w.name)[lane] == gone

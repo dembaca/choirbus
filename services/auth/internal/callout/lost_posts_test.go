@@ -11,8 +11,8 @@ package callout
 //
 // The fix (RT-6.35 step 3a): the host says in its hello that its previous connection was
 // lost (Hello.Lost), and the consumers this login makes anew start paused until the new
-// connection has subscribed; the people's consumer has a since too (consumers.SinceHu). A
-// host without the field (an older one) keeps today's loss, which the older-host test pins.
+// connection has subscribed; the people's consumer has a since too (consumers.SinceHu). Without
+// the field they start paused only while the old consumer still has a subscriber.
 
 import (
 	"context"
@@ -271,22 +271,20 @@ func TestLostPostsFrozenOldConnection1363(t *testing.T) {
 	}
 }
 
-// An older host sends no Lost: its consumers are made anew unpaused, as before the fix, and
-// with its old connection dead but counted alive p2 goes to the dead socket alone, also
-// after the server dropped it (AckNone: it counts as delivered). This pins that the pause
-// comes only with the hello's field.
-func TestLostPostsAnOlderHostWithoutLostLosesAsBefore1363(t *testing.T) {
+// A login that says no Lost while the old connection still counts alive, a renewal or an older host's:
+// the consumer the since makes anew is paused all the same, since the old one still had a subscriber,
+// and p2 reaches the new connection once.
+func TestALoginWithoutLostWaitsWhileTheOldConsumerIsBound(t *testing.T) {
 	for _, tc := range lostCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			c, b, got, p2, bch := lostRun(t, tc, lostHow{frozen: true})
-			if until, _ := c.pausedUntil(b.name + tc.consumer); !until.IsZero() {
-				t.Fatalf("a hello without lost made %s paused until %v", tc.consumer, until)
+			if n := count(got, "p2"); n != 1 {
+				t.Fatalf("%s: B received p2 %d times within the pause and 2 s, want once", tc.name, n)
 			}
 			c.waitFrozenDropped()
-			got = append(got, take(bch, 2*time.Second)...)
-			if has(got, "p2") {
-				t.Fatalf("%s: an older host's login received p2: the pause came without Lost?", tc.name)
+			if more := take(bch, 500*time.Millisecond); len(more) != 0 {
+				t.Fatalf("%s: %d messages more once the old connection is gone", tc.name, len(more))
 			}
 			c.wantCountedDelivered(tc.name, b.name+tc.consumer, p2)
 		})

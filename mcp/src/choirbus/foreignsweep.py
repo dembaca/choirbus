@@ -18,6 +18,7 @@ from .foreignentry import Held
 from .foreignrecord import Setting
 from .foreignslot import Sent
 from .foreignpost import UNREAD, again_note, close_ask, close_open, lost, off_loop, original, system_reply
+from .ids import dm_seq
 
 log = logging.getLogger(__name__)
 
@@ -76,7 +77,8 @@ async def sweep(g: Any) -> None:
     went out, the slot of one that did not), a release not handed over is handed over, a post not judged yet is
     judged, one handed on and not collected is handed on again by a new process; at a new process's first sweep
     every held entry is judged again too, until none of them waits to be judged; then the posts that wait for a
-    slot are asked about. One sweep per agent at a time: two connects in a row ask nothing twice."""
+    slot are asked about. One sweep per agent at a time: two connects in a row ask nothing twice. One that fails (the
+    store not read) is made again in RETRY_SEC."""
     if g.me in _SWEEPING:
         g.once_in(_SWEEP, RETRY_SEC, g.sweep)  # it may be that of a session that ended: this one's own comes after it
         return
@@ -86,6 +88,9 @@ async def sweep(g: Any) -> None:
         if await sweep_once(g, first) and first and not g.over:
             _SWEPT.add(g.me)
         await g.ask_waiting()
+    except Exception as exc:  # noqa: BLE001 — made again: an entry held must not wait for the next connect
+        log.info("foreign requests: a sweep failed, made again: %s", type(exc).__name__)
+        g.once_in(_SWEEP, RETRY_SEC, g.sweep)
     finally:
         _SWEEPING.discard(g.me)
     keep_sweeping(g)
@@ -377,10 +382,12 @@ async def recall(g: Any, pid: str, event: Any, channel_type: str | None) -> Held
     settled = foreignhandover.settled_here(foreignentry.key(g.me, pid)) or pid in foreignhold.held_for(g.me)
     if settled and not newer(g, event):
         g._waiting.pop(pid, None)
-        g.let_go(pid, edits=True)
+        g.let_go(pid, edits=event is not None)  # an edit with a timer of its own (`behind`) keeps its pin
         return None
     if event is None:
         waiting: Held | None = g._waiting.get(pid)
+        if waiting is None:
+            g.let_go(pid)  # nothing of the post waits any more, but such an edit
         return waiting
     await g._judge_again(event, channel_type)
     return None
@@ -430,7 +437,7 @@ def queued(g: Any, event: Any) -> bool:
     entry = foreignentry.key(g.me, pid)
     if g.over and not event.held_back:  # "held back" hands nothing on, and is told where this inbox opens again
         g.now().keep_sweeping()  # the next session judges the post
-        return not _its_own(g, event)
+        return not its_own(g, event)
     flying, mine = g.flying(entry, event), g._acting.get(pid)
     if (g._waiting.pop(pid, None) is not None or flying) and mine is not None and not g.superseded(event):
         g.note_queued(pid, mine.text, event.held_back)
@@ -443,18 +450,26 @@ def _goes_on(g: Any, event: Any, entry: str) -> None:
     """`event`, not held back, is queued: its pins go with it, and the `entry` it hands on counts as handed on."""
     g.pins_queued(event)
     if entry:
+        event.owed = entry_owes(entry, event.post)
         foreignhandover.queued(entry)
 
 
-def _its_own(g: Any, event: Any) -> bool:
-    """The gate waits for the post, or `event` hands its entry on."""
+def entry_owes(entry: str, post: Any) -> bool:
+    """The entry of a post handed over brings it back to a new process until the agent collected it: the home's consumer
+    starts at it (foreignrewind), a person's is read from the history. Not a direct message, whose lane is read
+    again from its read mark alone, and no entry of this session alone: there that mark passes none that waits."""
+    return dm_seq(post.id) is None and not foreignhold.only_here(entry)
+
+
+def its_own(g: Any, event: Any) -> bool:
+    """The gate waits for the post, or `event` hands its entry on: either brings it back by itself."""
     return event.post.id in g._waiting or g.flying(foreignentry.key(g.me, event.post.id), event)
 
 
 def broken_off(g: Any, event: Any, channel_type: str | None) -> None:
     """An error or a cancel ended `event`'s way: a post that still waits, or that it was handing on, is looked at
     again, from its timer and by the sweep, with nothing of the verdict it had; the people position waits for it."""
-    if _its_own(g, event):
+    if its_own(g, event):
         g._pin(event)
         again = None if event.held_back else replace(event, request_ok=False, gated="", unaddressed=False)
         g.look_again(again, channel_type, event.post.id)

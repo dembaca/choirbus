@@ -47,8 +47,8 @@ def _takeable_here(h: Held, digest_now: str) -> bool:
 
 
 def not_handed(entry: str) -> None:
-    """What `take` gave out reached no agent (the session ended meanwhile): the next session hands it over. Or its
-    answer is void since the post changed: the next answer releases the post as it is then (`Gate.ask_anew`)."""
+    """What `take` gave out reached no agent: the session ended meanwhile, and the next one hands it over, or its way to
+    the queue broke off. Or its answer is void since the post changed: the next answer releases the post as it is then (`Gate.ask_anew`)."""
     foreignentry._handed.discard(entry)
 
 

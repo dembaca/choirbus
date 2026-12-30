@@ -147,8 +147,7 @@ def test_a_hold_after_the_release_still_arrives(env: Any, monkeypatch: pytest.Mo
 def test_a_dropped_event_never_collects_the_release(env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.63, #1613 (2): the request_ok is never lost. The channel pusher took the held_back event (held for the
     digest) and acknowledges it after the release; a read then drops nothing but finds the request_ok, and the
-    session ends before it is acknowledged. Neither marks the release collected nor lets the read mark pass the
-    post: the entry stays `pending` (a new process hands it over again) and the request_ok still waits, counted."""
+    session ends before it is acknowledged. Neither marks the release collected: the entry stays `pending` (a new process hands it over again) and the request_ok still waits, counted."""
     post = _post()
     i = _setup(env, monkeypatch, post)
     lane = _lane(post)
@@ -167,7 +166,7 @@ def test_a_dropped_event_never_collects_the_release(env: Any, monkeypatch: pytes
         assert foreignhold.held_for(AGENT)[post.id].pending
         assert foreignhandover.handed_here(held.key)
         assert [p.waiting for p in i.queued()] == [1]    # the request_ok still counts as waiting
-        assert i._first_waiting(lane) == post.create_at  # ... and holds the read mark at its post
+        assert i._first_waiting(lane) is None  # ... and holds no read mark: its entry brings it back
         await i.ack(out, typing=False)                   # once it is handed over, it is collected
         await asyncio.sleep(0.01)
         assert not foreignhold.held_for(AGENT)[post.id].pending

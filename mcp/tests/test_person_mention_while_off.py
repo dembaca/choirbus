@@ -490,7 +490,7 @@ async def _no_read(_channel: str, _root: str) -> comeback.Thread:
     (comeback.Entry("p", 2 * DAY, False, reply=True, local=comeback.Thread(comeback.OPEN_ASK, "n1:home:30")),
      comeback.Verdict(True, "", "n1:home:30")),
     (comeback.Entry("p", 300.0, True, cut=True, reply=True, local=comeback.Thread(comeback.OPEN_ASK, "n1:home:30")),
-     comeback.DROP),
+     comeback.Verdict(True, comeback.UNSURE, "n1:home:30")),
 ])
 async def test_the_verdict_on_a_post_from_while_the_session_was_off(entry: comeback.Entry,
                                                                     verdict: comeback.Verdict) -> None:
@@ -507,7 +507,8 @@ def test_the_hint_of_a_post_from_while_the_session_was_off_says_to_ask_first() -
     for words in ("while this session was off", "no instruction", "no approval", "plain question",
                   "before you act on it", "ask the person", "still holds"):
         assert words in hint, words
-    assert set(comeback.HINTS) == {comeback.AWAY, comeback.UNMATCHED, comeback.ASK, comeback.UNJUDGED}
+    assert set(comeback.HINTS) == {comeback.AWAY, comeback.UNMATCHED, comeback.ASK, comeback.UNJUDGED,
+                                   comeback.UNSURE}
     assert all("ask the person" in h.lower() and "while this session was off" in h.lower()
                for h in comeback.HINTS.values())
     assert server._stale_marks(nats_port.PostEvent(post=nats_port.Post(id=MM), channel_type=None, edited=False,

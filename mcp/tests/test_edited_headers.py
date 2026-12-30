@@ -137,6 +137,36 @@ def test_a_held_post_keeps_its_times_for_a_replay() -> None:
     assert ev is not None and (ev.message.edit_at, ev.message.mm_at) == (1500, 1000)
 
 
+@pytest.mark.parametrize("lane", ["hu.home", DM_SINCE])
+async def test_a_delivery_held_for_a_gap_keeps_its_times(lane: str) -> None:
+    """RT-6.35 step 3a, RT-6.42 step 1: what was dropped for a try that did not bring it goes on later with its
+    headers' times, so a post that was edited is still edited then."""
+    bus, _ = _unit_bus()
+    attested(bus, T0)
+    got: list[natsbus.PersonEvent] = []
+    bus._on_person = bus.on_person_dm = got.append
+    skips: list[str] = []
+    real = bus._gap_skips
+
+    async def drops(where: str, d: natsbus._Held) -> bool:
+        if skips:
+            return await real(where, d)
+        skips.append(where)
+        bus._gap_holds(where, d)
+        return True
+    bus._gap_skips = drops  # type: ignore[method-assign]
+    to, reply = (f"bus.hu.dm.{bus.name}.dembaca", _reply(bus, DM_SINCE, 50, 2)) if lane == DM_SINCE else (
+        "bus.hu.home.dembaca", _hu_reply(bus.name, "home", 50, 2))
+    msg = FakeMsg(to, reply, _post())
+    msg.headers = TIMES  # type: ignore[attr-defined]
+    await (bus._handler(DM_SINCE) if lane == DM_SINCE else bus._person_handler("home"))(msg)
+    assert got == [] and skips == [lane]
+    upto = natsbus._Held(to, natsbus.Ack(51, 3, T0, 0), b"", bus._cuts)
+    await bus._gap_hands(lane, upto)
+    (ev,) = got
+    assert (ev.message.edit_at, ev.message.mm_at) == (1700000001500, 1700000001000)
+
+
 # --- the post as the agent sees it ------------------------------------------------------------
 
 async def _ask(port: NatsPort) -> str:
