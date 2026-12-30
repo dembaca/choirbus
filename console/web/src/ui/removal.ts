@@ -234,7 +234,8 @@ interface PerHome<R> {
 }
 
 /** A setting with one record a home. One that only this browser knows, or that a full subject may have pushed out, is
- * said to be unsure. */
+ * said to be unsure. A home that takes no record now is not signed and does not stop the removal, also where only the
+ * right is still to come (`right`) and an agent of the person's runs: the dialog says so before the click. */
 function perHome<R extends RecordOf>(j: Judged, { kind, label, now, without, found, holds, counts, kept }: PerHome<R>): Part {
   const part: Part = { kind, label, rows: [], signs: [] }
   for (const home of j.live.filter(holds)) {
