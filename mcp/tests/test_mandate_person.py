@@ -336,10 +336,37 @@ async def test_a_sweep_while_nobody_knew_the_owner_is_no_certain_none(
     assert (m is not None, why) == (True, "")
     # and the doubt returns nothing: it ends with the carrier read anew as well
     mandate._person_kept.clear()
-    mandate._person_evicted.add(w.HOME)
+    mandate._person_evicted[w.HOME] = follow.reading()
     w.follow.reset()  # a lost connection: the carrier is unread
     await mandate.current(_Home(), float(w.AT))
     w.follow.delivered(0, first=True)  # read anew from its start
+    m, why = await mandate.current(_Home(), float(w.AT))
+    assert m is None and why == "none signed by this host's owner: no mandate"
+
+
+async def test_a_sweep_in_the_reading_that_ends_keeps_the_doubt_alive(
+        pinned: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The sweep hits while the carrier is being read; the doubt outlives that reading's end,
+    for within it the swept entry cannot come back — only a new reading, after a lost
+    connection, brings every record again, and without her entry it ends (#1383 review)."""
+    good = trust.load()
+    unread = trust.State(False, (), good.rp, good.origin, MappingProxyType({}),
+                         "the owner's key list is not read yet: nothing counts", True)
+    monkeypatch.setattr(trust, "pinned", lambda: True)
+    monkeypatch.setattr(trust, "load", lambda: unread)
+    monkeypatch.setattr(ownerkeys, "_owner", lambda: "")  # no attestation names her
+    w.follow.reset()  # a new reading of the carrier is under way
+    mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE, home=w.HOME)  # hers first, the oldest
+    for i in range(mandate._PERSON_HOMES):  # sixty-four other signers sweep hers away mid-reading
+        signer = f"mem~ber{i:02d}"
+        mandate.offer(w.signed(mandate_obj(signer=signer, at=i + 1)), w.AT, sender=signer, home=w.HOME)
+    assert (w.HOME, w.ALICE) not in mandate._person_kept
+    monkeypatch.setattr(trust, "load", lambda: good)  # the key list record came
+    w.follow.delivered(0, first=True)  # the reading is through — her swept entry cannot come back in it
+    m, why = await mandate.current(_Home(), float(w.AT))
+    assert m is None and "swept" in why  # the doubt outlives the reading's end: no certain none
+    w.follow.lost()  # a lost connection: a new reading brings every record again
+    w.follow.delivered(0, first=True)  # it is through without her entry
     m, why = await mandate.current(_Home(), float(w.AT))
     assert m is None and why == "none signed by this host's owner: no mandate"
 

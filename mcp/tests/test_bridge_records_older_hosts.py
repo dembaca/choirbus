@@ -401,8 +401,10 @@ PROVEN = {
         # them per home and signer, recomputed; the fourth drops another member's records
         # once the list is read, recomputed; the fifth splits `_person` (its ground, the
         # sweep and the kept record's judgement) out of mandate.py, no reader's behaviour:
-        # recomputed
-        "db4c529145aad6d3025ea775833d21cba0934cc5a46cb21598af67e2c6ec840b",
+        # recomputed; its review remembers the reading of the carrier an entry fell in
+        # (`_person_evicted`, follow.reading) instead of clearing on the unread-to-read
+        # change, no reader's behaviour: recomputed
+        "3bcc0dd1994523a56f197dae71851f4a8c1378dfa4616952d6743851d735edf2",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
