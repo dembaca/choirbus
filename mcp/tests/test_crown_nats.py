@@ -96,11 +96,9 @@ def _fill_in(fake: FakeNats) -> None:
         "goal_record": lambda home: None,
         "notice_teller": lambda agent: agent,
         "publish_stats": publish_stats,
-        "accounts_of": lambda anchor: [ACCOUNT + anchor] if anchor else [],
-        "account_person": lambda account: None,
     }
     for name, shim in shims.items():
-        if not hasattr(fake, name) or name in ("bot_record", "accounts_of"):  # the bridge's records of fake.bots
+        if not hasattr(fake, name) or name == "bot_record":  # the bridge's records of fake.bots
             setattr(fake, name, shim)
     fake.prefixes.setdefault(HOME, PREFIX)
 

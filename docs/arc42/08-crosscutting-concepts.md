@@ -61,8 +61,8 @@ record that cannot be read. The upgrade order that avoids it is in the
   an ask state (`presence.askstate.<home>.<agent>`, #1295), a crown claim, an agent's post, a request and a goal payload.
 - **The login service's other records that hosts read** (the home state record has its row):
   the channel record
-  (`presence.directory.<agent>.v1`, `decode_channel_record_full`), the account
-  record (`presence.account.mattermost.<account>`, `decode_account`) and the notices
+  (`presence.directory.<agent>.v1`, `decode_channel_record_full`), the anchor
+  record (`presence.anchor.<anchor>.v1`, `decode_anchor`) and the notices
   (`presence.notice.<owner anchor>.<verdict>.v1`, `decode_notice`). The login
   service writes them, not the bridge.
 - **A request answer's result per kind** (a history read, a file, a goal): the
@@ -125,7 +125,7 @@ step 6): a session's trusted humans are the anchors of its own
 attestation by the login service alone (`NatsPort._attested_humans`), and one of
 them approves an ask, an answer read back from history and a permission prompt
 by being trusted: no approver flag is read (`NatsPort._person_approves`,
-`_account_approves`, `_history_approves`, `permission_approves`); on a host that pins keys a permission prompt takes a yes only with
+`_history_approves`, `permission_approves`); on a host that pins keys a permission prompt takes a yes only with
 the owner's signature, checked against those keys (RT-6.13 step 11). Neither the attestation
 nor a person's event is signed: the attestation is plain JSON on
 `presence.attest.<agent>.v1` (`services/auth/internal/callout/attest.go`,

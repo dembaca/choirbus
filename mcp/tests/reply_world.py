@@ -38,7 +38,6 @@ def _world(monkeypatch: pytest.MonkeyPatch,
     port.unmention = server._unmention_text
     port._ids = {"home": WORK}
     fake.attestations[ME] = _att()
-    fake.accounts[HUMAN] = "dembaca"
     fake.approvers.add("dembaca")
     fake.switched.add("home")
     monkeypatch.setattr(server, "_get_client", lambda: port)

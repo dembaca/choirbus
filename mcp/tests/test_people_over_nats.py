@@ -27,7 +27,6 @@ from choirbus.natsbus import (
     MessageError,
     PersonEvent,
     PersonMessage,
-    decode_account,
     decode_bridge_signal,
     decode_bridge_signal_full,
     decode_person,
@@ -125,11 +124,6 @@ def test_a_persons_body_is_decoded_strictly(body: bytes) -> None:
         decode_person(body)
 
 
-def _account(**kw: Any) -> bytes:
-    return _body(**({"account": ACCOUNT, "anchor": "dembaca", "name": "dembaca", "approver": True,
-                     "token_iat": 1, "iat": 2, "exp": 3} | kw))
-
-
 async def test_the_bridges_signal_names_its_bot_prefix() -> None:
     """RT-6.36 step 4: the signal may name the bridge's bot prefix (the agents' own bots); a
     signal without one keeps the prefix last named, one that is no username's start is refused."""
@@ -152,14 +146,7 @@ async def test_the_bridges_signal_names_its_bot_prefix() -> None:
     assert bus.bridge_prefix("home") == "mm-"  # the copies made stay in the channel
 
 
-def test_an_account_record_and_the_bridges_signal_are_decoded_strictly() -> None:
-    rec = decode_account(_account(), ACCOUNT)
-    assert (rec.anchor, rec.approver, rec.exp) == ("dembaca", True, 3.0)
-    assert decode_account(_account(anchor=None, name=None, approver=False), ACCOUNT).anchor is None
-    for bad in (b"", _account(extra=1), _account(account=HUMAN), _account(anchor="A B"), _account(approver=1),
-                _account(exp="3")):
-        with pytest.raises(MessageError):
-            decode_account(bad, ACCOUNT)
+def test_the_bridges_signal_is_decoded_strictly() -> None:
     sig = _body(home="home", people=True, iat=1, exp=9)
     assert decode_bridge_signal(sig, "home") == 9.0
     for bad in (b"", _body(home="home", people=False, iat=1, exp=9), _body(home="other", people=True, iat=1, exp=9),
@@ -199,34 +186,24 @@ async def test_the_persons_consumer_gives_the_author_from_the_subject(caplog: py
     assert bus.since() == {}  # people's sequences are not the channel's `since`
 
 
-async def test_the_records_and_the_signal_count_by_the_servers_clock() -> None:
-    """RT-6.42 steps 3, 7, 10: an account's anchor and approver flag, the bridge's signal;
-    a message there that does not decode erases what was there (fail closed)."""
+async def test_the_signal_counts_by_the_servers_clock_and_an_account_record_is_read_by_nobody() -> None:
+    """RT-6.42 steps 3, 7, 10: the bridge's signal counts by the server's clock; a message on the
+    account record's subject of before 0.118.0 (`<presence>.account.mattermost.<id>.v1`) makes
+    nobody an approver."""
     bus, _ = _unit_bus()
     bus._connected, bus._nc = True, object()  # type: ignore[assignment]  # a live connection
 
     async def presence(subject: str, seq: int, t: float, data: bytes) -> None:
         await bus._on_presence_msg(FakeMsg(subject, _presence_reply(bus, seq, seq, t), data))
 
-    acct = f"presence.account.mattermost.{ACCOUNT}.v1"
-    assert bus.anchor_of_account(ACCOUNT) == UNBOUND and not bus.approver("dembaca")
-    await presence(acct, 1, T0, _account(exp=int(T0) + 900))
-    assert bus.anchor_of_account(ACCOUNT) == "dembaca" and bus.approver("dembaca")
-    assert not bus.approver(UNBOUND)
+    account = _body(account=ACCOUNT, anchor="dembaca", name="dembaca", approver=True, token_iat=1,
+                    iat=int(T0), exp=int(T0) + 900)
+    await presence(f"presence.account.mattermost.{ACCOUNT}.v1", 1, T0, account)
+    assert not bus.approver("dembaca") and not bus.approver(UNBOUND)
     await presence("presence.bridge.home.v1", 2, T0 + 1, _body(home="home", people=True, iat=int(T0), exp=int(T0) + 180))
     assert bus.people_switched("home") and not bus.people_switched("other")
     await presence(f"presence.-.{bus.name}", 3, T0 + 901, b'{"v":1,"status":"online"}')  # the clock moves
-    assert not bus.approver("dembaca") and bus.anchor_of_account(ACCOUNT) == "dembaca"  # stale: no approval
     assert not bus.people_switched("home")  # the signal ran out
-    await presence(acct, 4, T0 + 902, _account(exp=int(T0) + 2000))
-    assert bus.approver("dembaca")
-    await presence(acct, 5, T0 + 903, b"")  # a stray answer erased it: no approver
-    # the keys still know the anchor last read (Fable finding 8), the trust does not
-    assert bus.anchor_of_account(ACCOUNT) == "dembaca" and not bus.approver("dembaca")
-    await presence(acct, 4, T0 + 902, _account(exp=int(T0) + 2000))  # an older one never overrides
-    assert not bus.approver("dembaca")
-    await presence(acct, 6, T0 + 904, _account(anchor=None, name=None))  # unbound by the service
-    assert bus.anchor_of_account(ACCOUNT) == UNBOUND
 
 
 def _anchor(**kw: Any) -> bytes:
@@ -280,7 +257,7 @@ async def test_a_signal_counts_only_while_connected_and_never_past_its_cap() -> 
         await bus._on_presence_msg(FakeMsg(subject, _presence_reply(bus, seq, seq, t), data))
 
     await presence("presence.bridge.home.v1", 1, T0, _body(home="home", people=True, iat=1, exp=int(T0) + 99999))
-    await presence(f"presence.account.mattermost.{ACCOUNT}.v1", 2, T0, _account(exp=int(T0) + 99999))
+    await presence("presence.anchor.dembaca.v1", 2, T0, _anchor(exp=int(T0) + 99999))
     assert not bus.people_switched("home")  # not connected
     bus._connected, bus._nc = True, object()  # type: ignore[assignment]
     assert bus.people_switched("home") and bus.approver("dembaca")

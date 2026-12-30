@@ -465,7 +465,7 @@ async def test_an_id_in_no_record_is_never_asked_of_mattermost_without_a_bot(bl:
     records lapsed. Without a bot their ids are named by themselves and are no agents; nothing is
     asked of Mattermost, which cannot be read (it raised "bot token required", hidden)."""
     old_bot = "b" * 26
-    for name, default in (("account_person", None), ("bot_records", {})):
+    for name, default in (("bot_records", {}),):
         if not hasattr(bl.world.fake, name):
             setattr(bl.world.fake, name, lambda *_a, _d=default: _d)
     assert await bl.port.usernames({old_bot}) == {old_bot: old_bot}

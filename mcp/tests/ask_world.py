@@ -50,10 +50,6 @@ class Records(FakeNats):
 
     carries: set[str] = {"home"}  # channels whose fresh bridge signal names every piece
 
-    def __init__(self, *a: Any, **kw: Any) -> None:
-        super().__init__(*a, **kw)
-        self.stale: set[str] = set()  # accounts whose own record is stale: they name nobody
-
     def bridge_pieces(self, channel: str) -> frozenset[int]:
         return ALL_PIECES if channel in self.carries else frozenset()
 
@@ -63,9 +59,6 @@ class Records(FakeNats):
     def channel_ids(self) -> dict[str, str] | None:
         return {"home": WORK}  # the credential's channel record (piece 1)
 
-    def account_person(self, account: str) -> tuple[str, str] | None:
-        anchor = self.accounts.get(account, "-")
-        return (anchor, anchor) if anchor != "-" and account not in self.stale else None
 
 
 def _att() -> Attestation:
@@ -85,7 +78,6 @@ def _world(monkeypatch: pytest.MonkeyPatch) -> tuple[NatsPort, Recording, Record
     port.unmention = server._unmention_text
     port._ids = {"home": WORK}
     fake.attestations[ME] = _att()
-    fake.accounts[HUMAN] = "dembaca"
     fake.approvers.add("dembaca")
     fake.switched.add("home")  # the bridge carries the home's people (RT-6.42 step 7)
     monkeypatch.setattr(server, "_get_client", lambda: port)

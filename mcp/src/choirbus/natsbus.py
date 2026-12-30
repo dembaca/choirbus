@@ -254,15 +254,11 @@ def _jumped(last: int, seq: int) -> bool:
     return bool(last) and seq > last + 1
 
 
-def _person_record(p: str, t: list[str]) -> tuple[str, str] | None:
-    """("anchor", anchor) for `<presence>.anchor.<token>.v1` (ADR-032 point 4), ("account", id)
-    for `<presence>.account.mattermost.<id>.v1` (before 0.118.0), None for any other subject."""
-    if len(t) == 4 and t[0] == p and t[1] == "anchor" and t[3] == "v1" and owner_of_token(t[2]):
-        return "anchor", owner_of_token(t[2])
-    if len(t) == 5 and t[0] == p and t[1:3] == ["account", "mattermost"] and t[4] == "v1" \
-            and BOT_RE.fullmatch(t[3]):
-        return "account", t[3]
-    return None
+def _anchor_record(p: str, t: list[str]) -> str:
+    """The anchor of `<presence>.anchor.<token>.v1` (ADR-032 point 4), "" for any other subject."""
+    if len(t) == 4 and t[0] == p and t[1] == "anchor" and t[3] == "v1":
+        return owner_of_token(t[2])
+    return ""
 
 _PUBLISH_DENIED_RE = re.compile(r'permissions violation for publish to "([^"]*)"', re.IGNORECASE)
 _SUBSCRIBE_DENIED_RE = re.compile(r'permissions violation for subscription to "([^"]*)"', re.IGNORECASE)
@@ -1852,21 +1848,20 @@ def decode_claim_since(data: bytes) -> float:
 # The central bridge publishes a person's post or reaction in a bound Mattermost channel
 # on `<bus>.hu.<channel>.<anchor>`; the anchor (the subject's last token, "." as "~") is
 # the person, UNBOUND an account bound to nobody. The login service writes one record per
-# bound Mattermost account (`<presence>.account.mattermost.<user id>.v1`), the bridge its
-# signal per channel (`<presence>.bridge.<channel>.v1`). Every decoder here is strict:
+# person (`<presence>.anchor.<anchor>.v1`, ADR-032 point 4), the bridge its signal per
+# channel (`<presence>.bridge.<channel>.v1`). Every decoder here is strict:
 # format v1 with exactly its fields, no unknown or duplicate key; an empty message is no
 # JSON and refused (a JetStream answer routed onto one of these subjects, ADR-016 step 2).
 
 UNBOUND = "-"  # the sender token of an account bound to nobody: never an anchor (OWNER_RE)
 PEOPLE_TEXT_MAX = 16000  # the bridge cuts a person's text there (characters)
 SIGNAL_MAX_SEC = 180.0  # a bridge signal counts at most this long after it was published
-ACCOUNT_MAX_SEC = 900.0  # an account record's approver flag at most this long after its write
+ACCOUNT_MAX_SEC = 900.0  # a person's record's approver flag at most this long after its write
 _PEOPLE_KEYS = {
     "post": ({"v", "kind", "text", "name", "mm"}, {"mm_root", "root", "files", "cut"}),
     "reaction": ({"v", "kind", "emoji", "name", "mm"}, {"ref"}),
     "unreaction": ({"v", "kind", "emoji", "name", "mm"}, {"ref"}),
 }
-_ACCOUNT_KEYS = {"v", "account", "anchor", "name", "approver", "token_iat", "iat", "exp"}
 # ADR-032 point 4 (#842): the login service's record of a person for the hosts, without `sub`,
 # LDAP id or any Mattermost id (`<presence>.anchor.<anchor token>.v1`).
 _ANCHOR_KEYS = {"v", "anchor", "approver", "token_iat", "iat", "exp"}
@@ -2218,37 +2213,6 @@ def decode_console_verdict(data: bytes) -> ConsoleVerdict:
     if obj["behavior"] not in ("allow", "deny"):
         raise MessageError("behavior is neither allow nor deny")
     return ConsoleVerdict(obj["agent"], obj["request"], obj["behavior"], _verdict_proof(obj), _verdict_ref(obj))
-
-
-@dataclass(frozen=True)
-class AccountRecord:
-    """The login service's record of a Mattermost account (RT-6.42 step 3): the person it is
-    bound to (`anchor`, None once unbound), whether the Keycloak token behind it placed the
-    person in the approvers' group, and until when that counts (`exp`, server time)."""
-
-    account: str
-    anchor: str | None
-    name: str | None
-    approver: bool
-    exp: float
-
-
-def decode_account(data: bytes, account: str) -> AccountRecord:
-    """Strict: exactly the fields of a v1 record of `account`; anything else raises."""
-    obj = _obj(data)
-    _exact(obj, _ACCOUNT_KEYS)
-    if obj["account"] != account:
-        raise MessageError("record of another account")
-    anchor, name = obj["anchor"], obj["name"]
-    if anchor is not None and (not isinstance(anchor, str) or not OWNER_RE.fullmatch(anchor)):
-        raise MessageError("anchor is not an anchor")
-    if name is not None and (not isinstance(name, str) or not USERNAME_RE.fullmatch(name)):
-        raise MessageError("name is not a username")
-    if not isinstance(obj["approver"], bool):
-        raise MessageError("approver is not a boolean")
-    _int(obj, "token_iat")
-    _int(obj, "iat")
-    return AccountRecord(account, anchor, name, obj["approver"], float(_int(obj, "exp")))
 
 
 @dataclass(frozen=True)
@@ -3541,9 +3505,6 @@ class NatsBus:
         self._own_echo = time.monotonic()  # when this agent's own presence last came back (monotonic, never server time)
         self._own_echo_wall = time.time()  # the same moment by the wall clock, which runs on through a sleep (#539)
         self._open_wall = self._own_echo_wall  # when the current connection was set up (#1363)
-        # RT-6.42: account -> (stream sequence, server time, record); None: a message there that
-        # does not decode (a stray answer erased it): unbound and no approver, fail closed.
-        self._accounts: dict[str, tuple[int, float, AccountRecord | None]] = {}
         # ADR-032 point 4: anchor -> (stream sequence, server time, record); None: a message there
         # that does not decode: no approver, fail closed.
         self._anchors: dict[str, tuple[int, float, AnchorRecord | None]] = {}
@@ -3581,7 +3542,6 @@ class NatsBus:
         # ids; None before the first. Judged with the home, so the port never sees one without the other.
         self.other_grants: dict[str, str] | None = None
         self.on_other_grants: Callable[[], None] | None = None  # they changed (the port)
-        self._last_anchor: dict[str, str] = {}  # account -> the anchor of its last record that decoded
 
     def __repr__(self) -> str:
         return f"NatsBus(name={self._name!r}, connected={self._connected})"
@@ -6139,73 +6099,19 @@ class NatsBus:
         """The agents that announced their membership of `channel` within 24 h, sorted."""
         return sorted(self._members.get(channel, {}))
 
-    def account_person(self, account: str) -> tuple[str, str] | None:
-        """(anchor, name) of a Mattermost account the login service's FRESH record binds to a
-        person with a name (RT-6.42 step 3); None for no record, a stale one, an unbound one
-        or one without a name."""
-        got = self._accounts.get(account)
-        rec = got[2] if got is not None else None
-        if rec is None or not rec.anchor or not rec.name or rec.exp <= self._server_now:
-            return None
-        return rec.anchor, rec.name
-
-    def accounts_of(self, anchor: str) -> list[str]:
-        """The accounts whose fresh record binds `anchor`, sorted (RT-6.44 step 2)."""
-        if not anchor or anchor == UNBOUND:
-            return []
-        return sorted(a for a, (_, _, rec) in self._accounts.items()
-                      if rec is not None and rec.anchor == anchor and rec.exp > self._server_now)
-
-    def anchor_of_account(self, account: str) -> str:
-        """The person a Mattermost account is bound to by the login service's record, as the
-        sender token the bridge publishes it under: the anchor, UNBOUND for none (no record,
-        one that did not decode, or `anchor` null). A stale record still names the anchor."""
-        got = self._accounts.get(account)
-        if got is not None and got[2] is None:
-            # Erased by a message that does not decode: the anchor last read, for the
-            # keys only (the bridge may still hold it); it binds no trust (approver).
-            return self._last_anchor.get(account, UNBOUND)
-        rec = got[2] if got is not None else None
-        return rec.anchor if rec is not None and rec.anchor else UNBOUND
-
-    def bound_accounts(self) -> dict[str, str]:
-        """Mattermost account -> anchor, for each account a record of the login service that
-        decodes binds to a person (RT-6.42 step 3), a stale one too: a stale record still names
-        the person, only its `approver` needs it fresh (as the bridge reads it). A record erased
-        by a message that does not decode, and `anchor` null, bind none. Plan B piece 4 judges a
-        Mattermost account's trust and approval by it (RT-6.41 step 6): the login service writes a
-        record only for a binding it proved (OpenID or LDAP) and keeps it, from its directory,
-        only while Mattermost shows the account so (#266)."""
-        return {account: rec.anchor for account, (_, _, rec) in self._accounts.items()
-                if rec is not None and rec.anchor}
-
     def approver(self, anchor: str) -> bool:
-        """A fresh record (exp after the server's now) binds an account to `anchor` and says
-        `approver` (RT-6.42 step 9, ADR-016 step 2 point 8); never for UNBOUND."""
+        """The login service's fresh anchor record of `anchor` (exp after the server's now, ADR-032
+        point 4) says `approver` (RT-6.42 step 9, ADR-016 step 2 point 8); never for UNBOUND."""
         if anchor == UNBOUND:
             return False
         got = self._anchors.get(anchor)
-        if got is not None and got[2] is not None and got[2].approver and got[2].exp > self._server_now:
-            return True  # the login service's anchor record (ADR-032 point 4)
-        return any(rec is not None and rec.anchor == anchor and rec.approver and rec.exp > self._server_now
-                   for _, _, rec in self._accounts.values())
+        return got is not None and got[2] is not None and got[2].approver and got[2].exp > self._server_now
 
     def _prune_people(self, cut: float) -> None:
-        """Drop the account and anchor records older than `cut` (server time)."""
-        for account, (_, t, _r) in list(self._accounts.items()):
-            if t < cut:
-                del self._accounts[account]
-                self._last_anchor.pop(account, None)
+        """Drop the anchor records older than `cut` (server time)."""
         for anchor, (_, t, _a) in list(self._anchors.items()):
             if t < cut:
                 del self._anchors[anchor]
-
-    def _on_person_record(self, person: tuple[str, str], msg: Any, ack: Any) -> None:
-        kind, key = person
-        if kind == "anchor":
-            self._on_anchor_msg(key, msg, ack)
-        else:
-            self._on_account_msg(key, msg, ack)
 
     async def _on_keys_msg(self, msg: Any) -> None:
         """RT-6.55: the owner's key list record `<presence>_keys.<anchor token>.v1`, written by the login
@@ -6262,28 +6168,6 @@ class NatsBus:
         """The person of this host's own Keycloak login (the token's `preferred_username`), whom the
         login service must attest as the owner for the owner's keys to count (RT-6.55 step 7a, #1397)."""
         return self._owner
-
-    def _on_account_msg(self, account: str, msg: Any, ack: Any) -> None:
-        """RT-6.42 step 3: the newest message counts; one that does not decode erases the record
-        (unbound, no approver) until the login service writes it again. Since 0.118.0 it writes
-        none (ADR-032 point 4); read for a login service before it."""
-        seq0, at0, _rec = self._accounts.get(account, (0, 0.0, None))
-        if (ack.time, ack.stream_seq) <= (at0, seq0):
-            return
-        try:
-            rec: AccountRecord | None = decode_account(msg.data, account)
-            assert rec is not None
-            # Never longer than a credential lives (15 min) from its write.
-            rec = dataclasses.replace(rec, exp=min(rec.exp, ack.time + ACCOUNT_MAX_SEC))
-            if rec.anchor:
-                self._last_anchor[account] = rec.anchor
-            else:
-                self._last_anchor.pop(account, None)
-        except MessageError:
-            rec = None
-            log.warning("nats bus: an account record that does not decode (seq %d): unbound",
-                        ack.stream_seq)
-        self._accounts[account] = (ack.stream_seq, ack.time, rec)
 
     def _on_anchor_msg(self, anchor: str, msg: Any, ack: Any) -> None:
         """ADR-032 point 4: the newest message of an anchor counts unless an older token wrote
@@ -7252,8 +7136,8 @@ class NatsBus:
             elif len(t) == 5 and t[0] == p and t[1] == "notice" and t[3] in NOTICE_VERDICTS \
                     and t[4] == "v1" and owner_of_token(t[2]):
                 await self._on_notice_msg(t[2], t[3], msg, ack)
-            elif (person := _person_record(p, t)) is not None:
-                self._on_person_record(person, msg, ack)
+            elif anchor := _anchor_record(p, t):
+                self._on_anchor_msg(anchor, msg, ack)
             elif len(t) == 4 and t[0] == p and t[1] == "bridge" and t[3] == "v1" and CHANNEL_RE.fullmatch(t[2]):
                 # RT-6.42 step 7: the bridge carries the channel's people while this is fresh.
                 seq0, at0, _exp = self._bridge_signal.get(t[2], (0, 0.0, 0.0))

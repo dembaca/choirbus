@@ -93,10 +93,9 @@ class FakeNats:
         self.claims: dict[str, dict[str, tuple[int, float]]] = {}  # channel -> agent -> (sequence, server time)
         self.echo_age = 0.0  # monotonic seconds since the own presence came back (RT-6.38 step 2)
         self.echo_wall_age: float | None = None  # its wall-clock age when a test sets one (#539)
-        # People over NATS (RT-6.42): the bridge's signals, the login service's account records.
+        # People over NATS (RT-6.42): the bridge's signals, the login service's anchor records.
         self.switched: set[str] = set()
         self.prefixes: dict[str, str] = {}  # channel -> the bot prefix its signal named (RT-6.36 step 4)
-        self.accounts: dict[str, str] = {}  # Mattermost account -> anchor
         self.approvers: set[str] = set()  # anchors with a fresh approver record
         self.cuts: set[str] = set()  # asks its last published record marked cut (RT-6.11 step 8)
         # Plan B piece 3: dm_source is what use_bus sets (the home's switch, read for this
@@ -112,7 +111,6 @@ class FakeNats:
         # channel -> the pieces the bridge's fresh signal names (RT-6.42 step 7); a channel not
         # named here: every piece, the bridge of an all-on world
         self.bridge_signal: dict[str, frozenset[int]] = {}
-        self.persons: dict[str, tuple[str, str]] = {}  # account -> (anchor, name) of a fresh record
         self.cards: dict[str, natsbus.PresenceCard] = {}
         self.goals: dict[str, dict[str, Any]] = {}
 
@@ -139,12 +137,6 @@ class FakeNats:
 
     def bridge_pieces(self, channel: str) -> frozenset[int]:
         return self.bridge_signal.get(channel, ALL_PIECES)
-
-    def account_person(self, account: str) -> tuple[str, str] | None:
-        return self.persons.get(account)
-
-    def accounts_of(self, anchor: str) -> list[str]:
-        return sorted(a for a, x in self.accounts.items() if x == anchor and x not in ("", "-"))
 
     def card_of(self, agent: str) -> natsbus.PresenceCard:
         return self.cards.get(agent, natsbus.PresenceCard(release=self.release))
@@ -286,17 +278,11 @@ class FakeNats:
         # (the bus keeps every record 24 h), the fake's tests fill them by bot id
         return self.records_by_bot_id.get(bot_id)
 
-    def anchor_of_account(self, account: str) -> str:
-        return self.accounts.get(account, "-")
-
     def approver(self, anchor: str) -> bool:
         return anchor in self.approvers
 
     def card_cut(self, ask: str) -> bool:
         return ask in self.cuts
-
-    def bound_accounts(self) -> dict[str, str]:
-        return {a: x for a, x in self.accounts.items() if x != "-"}
 
     async def start(self) -> None: ...
 
@@ -1419,7 +1405,6 @@ async def test_the_sessions_own_post_comes_back_under_its_own_bot_as_a_copy() ->
     inner.token = None
     # the bridge's bot record of this session (RT-6.44): the session holds no bot of its own
     fake.server_now = 1_000_000.0
-    fake.accounts = {HUMAN: "u1"}  # the owner account the record names binds the session's owner
     fake.owners[fake.name] = "u1"
     fake.attestations[fake.name] = natsbus.Attestation(
         "u1", "alice", (("u1", "alice"),), False, fake.server_now + 600)

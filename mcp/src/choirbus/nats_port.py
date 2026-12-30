@@ -541,11 +541,7 @@ class BusLike(Protocol):
 
     async def wait_channel_ids(self, timeout: float) -> dict[str, str] | None: ...
 
-    def anchor_of_account(self, account: str) -> str: ...
-
     def approver(self, anchor: str) -> bool: ...
-
-    def bound_accounts(self) -> dict[str, str]: ...
 
 
     def bot_of(self, agent: str) -> str: ...
@@ -559,10 +555,6 @@ class BusLike(Protocol):
     def card_of(self, agent: str) -> natsbus.PresenceCard: ...
 
     def member_names(self, channel: str) -> list[str]: ...
-
-    def account_person(self, account: str) -> tuple[str, str] | None: ...
-
-    def accounts_of(self, anchor: str) -> list[str]: ...
 
     @property
     def synced(self) -> bool: ...
@@ -1333,9 +1325,6 @@ class NatsPort:
         # RT-6.65 step 4: the nonce a console answer spent and that answer, when its hand-over failed after it
         self._claimed: tuple[str, approvals.Binding | None] | None = None
         self._claim_lock = threading.Lock()  # `_spend`: a cancelled claim ends before the next one looks
-        # ... and those judged with one: plan B piece 4 judges every other event of a bound
-        # Mattermost account at the read, by that account's record then (`unapproved`)
-        self._approved: OrderedDict[tuple[str, ...], float] = OrderedDict()
         self._watch: asyncio.Task[None] | None = None
         self._homes_task: asyncio.Task[None] | None = None  # #825: the grant check after the start
         # The HELLO card's data the presence carries (RT-6.37, ADR-015); the MCP server sets
@@ -2876,9 +2865,8 @@ class NatsPort:
         bots on, the mirror posts this session's own post under the session's own bot, so
         that bot is the copy's author for this session's own NATS name (#429 point 5).
 
-        Plan B piece 2 (RT-6.37 step 6): an id the bridge's fresh bot record or the login
-        service's account record knows (_known2) is judged by them alone, with no Mattermost
-        read. A session without a bot has no other way to tell a copy (#457): it asks no
+        Plan B piece 2 (RT-6.37 step 6): an id the bridge's fresh bot record knows (_known2) is
+        judged by it alone, with no Mattermost read. A session without a bot has no other way to tell a copy (#457): it asks no
         Mattermost, and for an id no fresh record knows it takes the bridge's record of that bot
         id even when stale, or not owned_link's (`recorded_agent`; the bus keeps every record
         natsbus.MAX_AGE_SEC): the copies of an agent that left, or whose owner's account record
@@ -3157,7 +3145,6 @@ class NatsPort:
             return True
         if await self._person_on_mattermost(event):
             return True
-        self._judge_on_mattermost(event)  # plan B piece 4
         self._note_mattermost(event)
         if isinstance(event, PostEvent) and self._ids is not None:
             # plan B piece 7: a reaction on a post of a channel not over NATS stays on Mattermost
@@ -3282,20 +3269,14 @@ class NatsPort:
         return token, bus
 
     def _file_author(self, answer: Mapping[str, Any]) -> dict[str, Any]:
-        """The fetched file's author, judged by the rule a Mattermost account
-        approves by (_account_approves, RT-6.41 step 6): a bot account is an
-        agent's; a person's file is trusted only when the login service's
-        record binds the posting person's account to one of this session's
-        attested trusted anchors; without a fresh own attestation, or unsure,
-        it stays not trusted (RT-6.16), and a foreign owner is not told apart
-        here."""
+        """The fetched file's author: a bot account is an agent's; a Mattermost
+        account approves nothing (may_approve), so a person's file stays not
+        trusted (RT-6.16), and a foreign owner is not told apart here."""
         out: dict[str, Any] = {"author": str(answer.get("author_name") or answer.get("author") or ""),
                               "from_trusted_human": False, "from_agent": False}
         if answer.get("bot"):
             out["from_agent"] = True
             return out
-        uid = str(answer.get("author") or "")
-        out["from_trusted_human"] = bool(uid) and self._account_approves(uid)
         return out
 
 
@@ -4405,8 +4386,7 @@ class NatsPort:
                 self._tell(PostEvent(post=self.with_links(p), channel_type=None, edited=False))
             for r in sorted(p.reactions, key=lambda r: r.create_at):
                 if (r.create_at >= since and person(r.user_id)
-                        and self._keys.take_reaction("reaction", p.id, r.emoji_name,
-                                                     bus.anchor_of_account(r.user_id))):
+                        and self._keys.take_reaction("reaction", p.id, r.emoji_name, natsbus.UNBOUND)):
                     self._tell(ReactionEvent(r, cid))
 
     async def _person_on_mattermost(self, event: ChatEvent) -> bool:
@@ -4460,7 +4440,7 @@ class NatsPort:
         if isinstance(event, PostEvent):
             return False if event.edited else not self._keys.take(("post", event.post.id))
         r = event.reaction
-        return not self._keys.take_reaction("reaction", r.post_id, r.emoji_name, bus.anchor_of_account(uid))
+        return not self._keys.take_reaction("reaction", r.post_id, r.emoji_name, natsbus.UNBOUND)
 
     async def _on_person(self, ev: natsbus.PersonEvent) -> None:
         """A person's event over NATS (RT-6.42 step 9): a PostEvent or ReactionEvent while the
@@ -5500,7 +5480,7 @@ class NatsPort:
 
     def _answering_reactors(self, post: Post) -> set[str]:
         """Who has a yes, no or alternative reaction on `post`, as person ids: a reaction read
-        from the chat's history names the Mattermost account, which its record binds."""
+        from the chat's history that names a Mattermost account is nobody's (UNBOUND)."""
         bus = self._live()
         out: set[str] = set()
         for r in post.reactions:
@@ -5509,7 +5489,7 @@ class NatsPort:
             if bus is None or is_person(r.user_id):
                 out.add(r.user_id)
             else:
-                out.add(person_id(bus.anchor_of_account(r.user_id)))
+                out.add(person_id(natsbus.UNBOUND))
         return out
 
     def _card_mismatch(self, ask: natsbus.OpenAsk, got: str, cut: bool, v1: str, full: str) -> str:
@@ -5624,10 +5604,10 @@ class NatsPort:
     def _judge(self, key: tuple[str, ...], anchor: str, approved: bool | None = None, *,
                lift: bool = True) -> None:
         """Remember how an event was judged as it came (RT-6.42 step 9): when `anchor` does not
-        approve (_person_approves; or, when given, not `approved`) for the reads; when it does
-        too, which plan B piece 4 reads (`unapproved`). `lift=False` is the history read's: it
-        may only add a key to `_unapproved`, never lift a live event's judgement by today's
-        record (a forged or replayed answer would otherwise approve an answer held back)."""
+        approve (_person_approves; or, when given, not `approved`) for the reads. `lift=False` is
+        the history read's: it may only add a key to `_unapproved`, never lift a live event's
+        judgement by today's record (a forged or replayed answer would otherwise approve an
+        answer held back)."""
         bus = self._live()
         if bus is None:
             if lift:
@@ -5637,9 +5617,7 @@ class NatsPort:
             if not lift:
                 return
             self._unapproved.pop(key, None)
-            _remember(self._approved, key)
         else:
-            self._approved.pop(key, None)
             _remember(self._unapproved, key)
 
     async def held_by_askers(self, posts: Sequence[Post]) -> dict[str, bool]:
@@ -5659,36 +5637,19 @@ class NatsPort:
     async def unapproved(self, posts: Sequence[Post]) -> set[tuple[str, ...]]:
         """What of these came over NATS from a person without a fresh approver record, as
         the event was judged (RT-6.42 step 9): a post by its Mattermost id, a reaction by
-        its post, emoji and the anchor its account's record names. With plan B piece 4 on,
-        also every post and reaction of a Mattermost account that the login service's record
-        binds to a person and that this session did not judge as it came (history, a
-        backfill, a reconnect, a time without its own attestation or before the session):
-        unless that account approves now (_account_approves), as if it came now. Fail
+        its post, emoji and its person's anchor (UNBOUND for a Mattermost account). Fail
         closed: a non-approver's answer never answers an ask (tasks.ask_answered)."""
         bus = self._live()
-        piece4 = self._piece4()
-        if bus is None or not (self._unapproved or piece4):
+        if bus is None or not self._unapproved:
             return set()
-        bound = bus.bound_accounts() if piece4 else {}
-        approves: dict[str, bool] = {}
-
-        def unjudged(key: tuple[str, ...], uid: str) -> bool:
-            # plan B piece 4: a bound account's event judged neither way, judged by its record now
-            if uid not in bound or key in self._approved:
-                return False
-            if uid not in approves:
-                approves[uid] = self._account_approves(uid)
-            return not approves[uid]
-
         out: set[tuple[str, ...]] = set()
         for p in posts:
-            if ("post", p.id) in self._unapproved or unjudged(("post", p.id), p.user_id):
+            if ("post", p.id) in self._unapproved:
                 out.add(("post", p.id))
             for r in p.reactions:
                 # a reaction read from the NATS memory names its person (hu:<anchor>) itself
-                anchor = r.user_id[len(PERSON):] if is_person(r.user_id) else bus.anchor_of_account(r.user_id)
-                key = ("reaction", p.id, r.emoji_name, anchor)
-                if key in self._unapproved or unjudged(key, r.user_id):
+                anchor = r.user_id[len(PERSON):] if is_person(r.user_id) else natsbus.UNBOUND
+                if ("reaction", p.id, r.emoji_name, anchor) in self._unapproved:
                     out.add(("reaction", p.id, r.emoji_name, r.user_id))
         return out
 
@@ -5741,25 +5702,21 @@ class NatsPort:
 
     async def humans_among(self, names: set[str]) -> set[str]:
         """The names of people (RT-6.11), from the directory alone, without a Mattermost read:
-        the usernames a fresh account record of the login service binds to a person, and the
-        people of this session's own attestation. Without the bus, nobody: the names stay as
-        written, and the bridge posts every mention but an ask's own as plain text."""
+        the people of this session's own attestation (ADR-032 point 4). Without the bus, nobody:
+        the names stay as written, and the bridge posts every mention but an ask's own as plain
+        text."""
         bus = self._live()
         if bus is None:
             return set()
-        people = {p[1].lower() for a in bus.bound_accounts() if (p := bus.account_person(a))}
-        # ADR-032 point 4: no account record names a person any more; the people this session
-        # trusts, as its own fresh attestation names them, are people
         att = self._own_attestation()
-        people |= {n.lower() for _, n in (att.trusted if att is not None else ()) if n}
+        people = {n.lower() for _, n in (att.trusted if att is not None else ()) if n}
         return {n for n in names if n.lower() in people}
 
     async def may_approve(self, user_id: str) -> bool | None:
-        """A person over NATS approves by being one of the attested trusted anchors and a
-        Mattermost account by the trusted anchor its record binds it to (_person_approves,
-        _account_approves; RT-6.42 step 9)."""
+        """A person over NATS approves by being one of the attested trusted anchors
+        (_person_approves, RT-6.42 step 9); a Mattermost account never does."""
         if not is_person(user_id):
-            return self._account_approves(user_id)
+            return False
         return self._person_approves(user_id[len(PERSON):])
 
     def _person_approves(self, anchor: str) -> bool:
@@ -6740,27 +6697,22 @@ class NatsPort:
 
     def _name2(self, user_id: str, bots: dict[str, tuple[str, natsbus.BotRecord]]) -> str:
         """The name of a Mattermost account id from NATS records alone (plan B piece 2, RT-6.37
-        step 6): the bridge's bot record names the agent's bot (its username); the login
-        service's fresh account record names a person (its name); an id in no record is named by
-        itself: no Mattermost call."""
+        step 6): the bridge's bot record names the agent's bot (its username); an id in no record
+        is named by itself: no Mattermost call."""
         if user_id in bots:
             return bots[user_id][1].username or user_id
-        bus = self._live()
-        person = bus.account_person(user_id) if bus is not None else None
-        return person[1] if person is not None else user_id
+        return user_id
 
     def _known2(self, ids: set[str]) -> tuple[dict[str, tuple[str, natsbus.BotRecord]], set[str]]:
         """Plan B piece 2 (RT-6.37 step 6): the bridge's bot records and those of the Mattermost
-        ids `ids` the NATS records know: a bot of a fresh bot record, an account the login
-        service's fresh record binds to a person. Every other id (a registrar's or other bot in
+        ids `ids` the NATS records know: a bot of a fresh bot record. Every other id (a registrar's or other bot in
         the lobby, a guest channel, the Mattermost half of a split home, a bot whose record
         lapsed) is answered by Mattermost as with the switch off: never a person by default.
         ({}, set()) with the switch off."""
         if not self._piece2():
             return {}, set()
         bots = self._bots2()
-        bus = self._live()
-        return bots, {i for i in ids if i in bots or (bus is not None and bus.account_person(i) is not None)}
+        return bots, {i for i in ids if i in bots}
 
     async def usernames(self, user_ids: set[str]) -> dict[str, str]:
         relayed = {i: self._relay_names[i] for i in user_ids if i in self._relay_names}
@@ -7043,40 +6995,17 @@ class NatsPort:
 
     def _attested_humans(self) -> dict[str, str]:
         """Piece 4: this session's trusted humans, {id: name}, by the anchors of its own fresh
-        attestation alone: first each Mattermost account the login service's record binds to
-        one of them, in their order (RT-6.42 step 3; a stale record too, as the bridge reads it), then each
-        anchor as a person over NATS (hu:<anchor>), under the name it was attested with. {}
-        without a fresh attestation: nobody (fail closed). Nothing from the host's ids, no
-        lookup with the bot token."""
+        attestation alone: each anchor as a person over NATS (hu:<anchor>), under the name it was
+        attested with. {} without a fresh attestation: nobody (fail closed). Nothing from the
+        host's ids, no lookup with the bot token."""
         att = self._own_attestation()
         bus = self._live()
         if att is None or bus is None:
             return {}
-        names = dict(att.trusted)
-        bound = sorted(bus.bound_accounts().items())
-        out = {account: name for person, name in names.items() for account, anchor in bound if anchor == person}
+        out: dict[str, str] = {}
         for anchor, name in att.trusted:
             out.setdefault(person_id(anchor), name)
         return out
-
-    def _account_anchor(self, user_id: str) -> str:
-        """Piece 4: the anchor of one of this session's trusted humans that the login service's
-        record binds the Mattermost account `user_id` to; '' for every other account."""
-        att = self._own_attestation()
-        bus = self._live()
-        if att is None or bus is None:
-            return ""
-        anchor = bus.bound_accounts().get(user_id, "")
-        return anchor if anchor and any(a == anchor for a, _ in att.trusted) else ""
-
-    def _account_approves(self, user_id: str) -> bool:
-        """Piece 4: a Mattermost account approves as a person over NATS does: when the login
-        service's record binds it to one of this session's attested trusted anchors (RT-6.41
-        step 6, the owner's decision of 2026-11-27, #266). The binding was proven at a login
-        (OpenID or LDAP) and the login service keeps the record only while Mattermost shows the
-        account so; no approver flag, so no 15 minutes after a login. Without a fresh own
-        attestation, nothing (fail closed)."""
-        return bool(self._account_anchor(user_id))
 
     async def trust_closed(self) -> bool:
         """Piece 4 on and no fresh own attestation (RT-6.41 step 6), or a pinned host of which
@@ -7088,31 +7017,6 @@ class NatsPort:
         if att is None:
             return True
         return not att.trusted and trust.pinned()
-
-    def _judge_on_mattermost(self, event: ChatEvent) -> None:
-        """Piece 4: a post or reaction that comes on Mattermost (a DM, a channel without the
-        bridge's fresh signal) from an account the login service's record binds to a person is
-        judged as it comes, as one over NATS is (_judge): without that account's approval
-        (_account_approves; none while this session has no fresh own attestation) the reads
-        mark it not_approver. One the session did not see come, the reads judge (unapproved)."""
-        bus = self._live() if self._piece4() else None
-        if bus is None:
-            return
-        key: tuple[str, ...]
-        if isinstance(event, PostEvent):
-            post = event.post
-            if post.from_webhook or post.type or event.edited:
-                return
-            uid, key = post.user_id, ("post", post.id)
-            anchor = bus.bound_accounts().get(uid, "")
-        elif isinstance(event, ReactionEvent):
-            r = event.reaction
-            uid, anchor = r.user_id, bus.bound_accounts().get(r.user_id, "")
-            key = ("reaction", r.post_id, r.emoji_name, anchor)
-        else:
-            return
-        if anchor:
-            self._judge(key, anchor, self._account_approves(uid))
 
     async def _owner4(self, user_id: str, *, at: float | None = None) -> str | None:
         """Piece 4: an agent's owner from the login service alone, never a bot's description
