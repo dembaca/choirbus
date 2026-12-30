@@ -407,13 +407,15 @@ def test_asks_no_answer_counts_for_are_named_apart():
     to be asked again; a lapsed one and one older than 24 h are to be asked again."""
     now = time.time()
     for n, (title, at) in enumerate([("valid ask", now - 600), ("old ask", now - asks.APPROVAL_SEC - 5),
-                                     ("lapsed ask", now - 500)], 1):
+                                     ("lapsed ask", now - 500), ("replied ask", now - asks.APPROVAL_SEC - 5)], 1):
         asks.add(BOT, f"n1:proj:{n}", "dembaca", f"n1:proj:{n}", title=title, at=at)
     assert asks.lapse(BOT, "n1:proj:3", now)
+    assert asks.answered(BOT, "n1:proj:4", now - asks.APPROVAL_SEC)
     for note in (hookapi.asks_back(BOT, listed=False), turnend.crown_note("held", hookapi.own_asks(BOT))):
         valid, _, over = note.partition("No answer to these counts")
         assert "valid ask" in valid and "old ask" not in valid and "lapsed ask" not in valid
         assert "old ask" in over and "lapsed ask" in over and "ask again" in over and "valid ask" not in over
+        assert "replied ask" in valid and "replied ask" not in over
 
 
 async def test_another_agent_reading_the_thread_sees_the_reply_approves_nothing(bus, monkeypatch):

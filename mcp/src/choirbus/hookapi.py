@@ -1955,9 +1955,9 @@ def crown_note(uid: str, runtime: str) -> str:
 
 def own_asks(uid: str) -> list[tuple[str, str, bool | None]]:
     """The agent's own open asks as (id, title, answered), never the server's; answered is None where no
-    answer counts any more (lapsed, or older than 24 h)."""
+    answer counts any more (lapsed, or unanswered and older than 24 h)."""
     gone, now = asks.lapsed_asks(uid), time.time()
-    return [(pid, title, None if pid in gone or now - at >= asks.APPROVAL_SEC else done)
+    return [(pid, title, None if pid in gone or (not done and now - at >= asks.APPROVAL_SEC) else done)
             for pid, at, _, title, _, done, _ in asks.records(uid) if not asks.is_server(uid, pid)]
 
 
