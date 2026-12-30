@@ -91,7 +91,8 @@ export function mandateKept(by: MandateBy | undefined, home: string): SavedManda
   return saved !== null && saved.iat <= (by?.lostMandate?.get(home) ?? 0) ? null : saved
 }
 
-/** The mandate that ended in the home with the passkey that signed it, before its end date: it can be signed anew. */
+/** The mandate that ended in the home with the passkey that signed it, before the day it ends (UTC): it can be signed anew,
+ * to the start of that day (`mandateUntilSec`). */
 export function mandateRemoved(by: MandateBy | undefined, home: string, now: number): SavedMandate | null {
   if (by?.lostMandate?.has(home) !== true || mandateKept(by, home) !== null) return null
   const saved = loadMandate(by.anchor, home)
