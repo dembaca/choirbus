@@ -168,21 +168,48 @@ def test_step4_of_the_same_second_pattern_and_partners_reviewers_none_wins_in_ei
     offer(pair[first])
     offer(pair[1 - first])
     assert "reviewers" not in pattern._kept[HOME].obj
-    assert pattern.reviewers_designated(AT) is False
+    assert pattern.reviewers_state(AT) == "none"
 
 
 def test_the_record_that_counts_says_whether_it_designates_reviewers() -> None:
-    """RT-6.70 step 8: `Record.reviewers` and `reviewers_designated` for the record that counts; none without the key,
-    without a record and in doubt."""
-    assert pattern.reviewers_designated(AT) is False
+    """RT-6.70 step 8: `Record.reviewers` and `reviewers_state` for the record that counts: a sure "none" without
+    the key and without a record, "designated" with it, None in doubt."""
+    assert pattern.reviewers_state(AT) == "none"  # the carrier read to its end, no record kept: surely none
     offer(signed(rec("coordinator")))
     got = pattern.current(AT)[0]
-    assert got is not None and got.reviewers is False and pattern.reviewers_designated(AT) is False
+    assert got is not None and got.reviewers is False and pattern.reviewers_state(AT) == "none"
     offer(signed(rec("coordinator", 5, reviewers="designated")))
     got = pattern.current(AT)[0]
-    assert got is not None and got.reviewers is True and pattern.reviewers_designated(AT) is True
+    assert got is not None and got.reviewers is True and pattern.reviewers_state(AT) == "designated"
+    assert pattern.reviewers_state(NOW + 5 + 30 * DAY) == "none"  # the record ran out: surely none
     pattern.bind(lambda: replace(OWN_ATT, home_owner=""))
-    assert pattern.reviewers_designated(AT) is False
+    assert pattern.reviewers_state(AT) is None
+
+
+def test_reviewers_right_after_the_start_are_not_known() -> None:
+    """RT-6.70 step 8 (#1643): before the trust carrier is read to its end the host does not know; not "none"."""
+    follow.reset()
+    assert pattern.reviewers_state(AT) is None
+    follow.delivered(2, first=True)  # still reading
+    assert pattern.reviewers_state(AT) is None
+    follow.delivered(0)
+    assert pattern.reviewers_state(AT) == "none"
+
+
+def test_reviewers_after_a_lost_connection_are_not_known() -> None:
+    """RT-6.70 step 8 (#1643): a lost connection makes the reviewers unknown, never "none", until the replay is
+    through; without the session's own login record, too."""
+    follow.reset()
+    _a_replay_proved()
+    offer(signed(rec("coordinator", reviewers="designated")))
+    assert pattern.reviewers_state(AT) == "designated"
+    follow.lost()  # the carrier is set back
+    assert pattern.reviewers_state(AT) is None
+    follow.delivered(1, first=True)
+    follow.delivered(0)
+    assert pattern.reviewers_state(AT) == "designated"
+    pattern.bind(lambda: None)  # NatsBus._pattern_attestation while the connection is lost
+    assert pattern.reviewers_state(AT) is None
 
 
 @pytest.mark.parametrize("first", [0, 1])
@@ -435,9 +462,10 @@ def test_bus_info_says_the_pattern_and_its_effect() -> None:
     """RT-6.62 step 10 (#807): `effect` is "no crown" while `ad-hoc` counts (step 6), "none" otherwise."""
     offer(signed(rec()))
     assert asyncio.run(pattern.info(AT)) == {"pattern": "ad-hoc", "by": ALICE, "until": "2027-02-14T08:00:00Z",
-                                             "counts": True, "effect": "no crown"}
+                                             "counts": True, "effect": "no crown", "reviewers": "none"}
     pattern.bind(lambda: replace(OWN_ATT, home_owner=""))
     assert asyncio.run(pattern.info(AT)) == {"pattern": "coordinator", "counts": False, "effect": "none",
-                                             "why": f"the login service names no owner of ~{HOME}"}
+                                             "why": f"the login service names no owner of ~{HOME}",
+                                             "reviewers": "unknown"}
     client: Any = SimpleNamespace()
     assert asyncio.run(server._home_records(client, "me"))["pattern"]["effect"] == "none"

@@ -42,6 +42,7 @@ log = logging.getLogger(__name__)
 COORDINATOR = "coordinator"
 AD_HOC = "ad-hoc"
 DESIGNATED = "designated"  # the one value of the optional key `reviewers` (RT-6.70 step 8)
+NO_REVIEWERS = "none"  # reviewers_state when surely none: no key, the record ran out, or none kept
 HOMES_MAX = 64      # homes a record is kept for; the one with the oldest record goes first
 NOTED_MAX = 256     # log lines kept once each; the oldest goes first
 WAIT_SEC = 30.0     # the bounded wait from the opening of the trust consumer (ADR-026 point 3)
@@ -382,14 +383,21 @@ def coordinator_sure(now: float | None = None) -> bool:
     record saying `coordinator`, run out, or none kept. In doubt (a lost connection until the replay is through,
     no own login record, a record that no longer verifies) False, though `no_crown` is False then too."""
     now = time.time() if now is None else now
+    sure = _sure_ground()
+    return sure is not None and _kept_ends(*sure, now)
+
+
+def _sure_ground() -> tuple[str, Attestation, trust.State] | None:
+    """The home, the own login record and the pins when a judgment can be sure: the carrier read to its end, the
+    session's own login record naming its home and owner, the pins usable, the home not suspended; else None."""
     own = _own()
     home, why = _home_gap(own)
     if why or own is None:
-        return False
+        return None
     state = trust.load()
     if not state.pinned or state.problem or _carrier_gap() or home in _suspended:
-        return False
-    return _kept_ends(home, own, state, now)
+        return None
+    return home, own, state
 
 
 def _kept_ends(home: str, own: Attestation, state: trust.State, now: float) -> bool:
@@ -424,18 +432,45 @@ def no_crown(now: float | None = None) -> bool:
     return rec is not None and rec.pattern == AD_HOC
 
 
-def reviewers_designated(now: float | None = None) -> bool:
-    """Whether the record that counts for this session's home now designates reviewers (RT-6.70 step 8). Anything
-    in doubt, and a record without the key, is none, today's behaviour."""
-    rec, _why = current(now)
-    return rec is not None and rec.reviewers
+REVIEWERS_UNKNOWN = "unknown"  # bus_info.pattern's `reviewers` in doubt
+
+
+def reviewers_state(now: float | None = None) -> str | None:
+    """What this session's home says of designated reviewers now (RT-6.70 step 8), on `coordinator_sure`'s
+    ground: DESIGNATED while the record that counts designates them; NO_REVIEWERS when surely none (the record
+    that counts has no key `reviewers`, the kept record ran out, or none is kept); None in doubt (the carrier
+    not read to its end, a lost connection until the replay is through, no own login record, a kept record
+    that no longer verifies or does not count for another reason). The holder and the reviewer's host end roles
+    only on NO_REVIEWERS and assign new reviewers only on DESIGNATED."""
+    now = time.time() if now is None else now
+    sure = _sure_ground()
+    if sure is None:
+        return None
+    rec, _why = _judged(*sure, now)
+    if rec is not None:
+        return DESIGNATED if rec.reviewers else NO_REVIEWERS
+    return NO_REVIEWERS if _kept_gone(sure[0], sure[2], now) else None
+
+
+def _kept_gone(home: str, state: trust.State, now: float) -> bool:
+    """`reviewers_state`'s last test: no record kept for `home`, or the kept one ran out."""
+    c = _kept.get(home)
+    if c is None:
+        return True
+    try:
+        return _record(c, state, int(now)).until <= now
+    except SignedObjectError:
+        return False
 
 
 async def info(now: float | None = None) -> Mapping[str, Any]:
     """bus_info's `pattern`: the pattern, who signed it, until when, whether it counts and otherwise why, and
-    what it does (`effect`: "no crown" while `ad-hoc` counts, else "none")."""
+    what it does (`effect`: "no crown" while `ad-hoc` counts, else "none"), and `reviewers`: "designated",
+    "none" or, in doubt, "unknown" (reviewers_state, RT-6.70 step 8)."""
     rec, why = await asyncio.to_thread(current, now)
+    reviewers = await asyncio.to_thread(reviewers_state, now) or REVIEWERS_UNKNOWN
     if rec is None:
-        return {"pattern": COORDINATOR, "counts": False, "why": why, "effect": EFFECT_NONE}
+        return {"pattern": COORDINATOR, "counts": False, "why": why, "effect": EFFECT_NONE, "reviewers": reviewers}
     effect = EFFECT_NO_CROWN if rec.pattern == AD_HOC else EFFECT_NONE
-    return {"pattern": rec.pattern, "by": rec.by, "until": _utc(rec.until), "counts": True, "effect": effect}
+    return {"pattern": rec.pattern, "by": rec.by, "until": _utc(rec.until), "counts": True, "effect": effect,
+            "reviewers": reviewers}
