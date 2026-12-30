@@ -1421,9 +1421,18 @@ func (m *Manager) sweepInfo(ctx context.Context, streams []string, choose func(c
 }
 
 // WatchBrake looks at the brake every BrakeInterval until ctx ends and
-// removes the consumers of the owners it holds. It returns at once.
+// removes the consumers of the owners it holds. It also sweeps the reads'
+// consumers, at once here — the manager's start — and with every look: a
+// read's deletion runs by a timer in this process alone, so a restart within
+// ReadLife or a failed delete would else leave it standing (SweepReads, #796).
+// It returns at once.
 func (m *Manager) WatchBrake(ctx context.Context, b BrakeCheck) {
 	go func() {
+		cctx, cancel := context.WithTimeout(ctx, sweepTimeout)
+		if err := m.SweepReads(cctx); err != nil && ctx.Err() == nil {
+			m.log.Warn("consumers", "event", "read sweep failed", "reason", err.Error())
+		}
+		cancel()
 		t := time.NewTicker(m.cfg.BrakeInterval)
 		defer t.Stop()
 		for {
@@ -1434,6 +1443,9 @@ func (m *Manager) WatchBrake(ctx context.Context, b BrakeCheck) {
 				cctx, cancel := context.WithTimeout(ctx, sweepTimeout)
 				if err := m.SweepBrake(cctx, b); err != nil && ctx.Err() == nil {
 					m.log.Warn("consumers", "event", "brake sweep failed", "reason", err.Error())
+				}
+				if err := m.SweepReads(cctx); err != nil && ctx.Err() == nil {
+					m.log.Warn("consumers", "event", "read sweep failed", "reason", err.Error())
 				}
 				cancel()
 			}

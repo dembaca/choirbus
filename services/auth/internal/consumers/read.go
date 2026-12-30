@@ -123,7 +123,8 @@ type readRecord struct {
 // record on PRESENCE, written at each issue), deletes the login's previous read consumer
 // first — one read a login, whatever came of the last — and schedules this one's deletion
 // after ReadLife, under the person's lock and only while the consumer is still this read's
-// own; JetStream's inactivity threshold is the backstop. The emergency brake's sweep (#336)
+// own; JetStream's inactivity threshold is the backstop, and the manager sweeps what
+// outlives its timer, also past a restart (SweepReads). The emergency brake's sweep (#336)
 // and a halt's or retirement's sweep (SweepChannel) find it by its metadata like any
 // consumer of the person's.
 func (m *Manager) EnsureRead(ctx context.Context, person, login string, id Identity, want ReadWant) (ReadMade, error) {
@@ -188,7 +189,8 @@ func (m *Manager) addRead(ctx context.Context, person, login string, id Identity
 // was too small and the narrowest that was too large, ReadLatestTries attempts at most,
 // and at the end the smallest gap that held at least ReadLatestWant wins — an agent that
 // posted much and has been silent for days is the search's normal case, not a corner. It
-// is still one read: one consumer at a time, one answer, one of the minute's thirty.
+// is still one read: one consumer at a time, one answer, one of the minute's thirty. A
+// search that ends halfway deletes the consumer of its last try like one that ends well.
 func (m *Manager) searchLatest(ctx context.Context, person, login string, id Identity, want ReadWant,
 	state busState) (ReadMade, error) {
 	name := PersonReadName(person, login)
@@ -197,17 +199,25 @@ func (m *Manager) searchLatest(ctx context.Context, person, login string, id Ide
 	var tooFew, tooMany uint64 // the widest gap with too few waiting, the narrowest with too many
 	var bestGap, bestStart uint64
 	var made ReadMade
+	// halfway ends a search that fails on a consumer of its own: the one its last try
+	// made is deleted after ReadLife, never left to the inactivity alone
+	halfway := func(err error) (ReadMade, error) {
+		if made.Deliver != "" {
+			m.dropReadLater(person, name, made.Deliver)
+		}
+		return ReadMade{}, err
+	}
 	for try := 0; ; try++ {
 		start := state.First
 		if state.Last > gap {
 			start = max(state.Last-gap+1, state.First)
 		}
 		if err := m.dropPersonConsumer(ctx, BusStream, name, person); err != nil {
-			return ReadMade{}, err
+			return halfway(err)
 		}
 		ci, deliver, read, err := m.addRead(ctx, person, login, id, want, start, filters, name)
 		if err != nil {
-			return ReadMade{}, err
+			return halfway(err)
 		}
 		made = ReadMade{Read: read, Deliver: deliver, Pending: ci.NumPending}
 		if ci.NumPending >= ReadLatestWant && (bestGap == 0 || gap < bestGap) {
@@ -244,11 +254,11 @@ func (m *Manager) searchLatest(ctx context.Context, person, login string, id Ide
 	// attempt may be a narrow one without them
 	if bestGap != 0 {
 		if err := m.dropPersonConsumer(ctx, BusStream, name, person); err != nil {
-			return ReadMade{}, err
+			return halfway(err)
 		}
 		ci, deliver, read, err := m.addRead(ctx, person, login, id, want, bestStart, filters, name)
 		if err != nil {
-			return ReadMade{}, err
+			return halfway(err)
 		}
 		made = ReadMade{Read: read, Deliver: deliver, Pending: ci.NumPending}
 	}
@@ -273,6 +283,21 @@ func (m *Manager) dropReadLater(person, name, deliver string) {
 			m.log.Warn("consumers", "event", "read consumer not deleted", "person", person, "consumer", name, "err", err)
 		}
 	})
+}
+
+// SweepReads deletes every read consumer on BUS that stands beyond its read: the deletion
+// after ReadLife runs by a timer in this process alone, so a restart within it loses the
+// timer, and a failed delete is only logged. The manager runs this sweep at its start and
+// with every look at the brake (WatchBrake), so a read always ends. A read's consumer is a
+// person's with the read's own name (PersonReadName's `_thread` end), never an agent's.
+func (m *Manager) SweepReads(ctx context.Context) error {
+	return m.sweepInfo(ctx, []string{BusStream}, func(ci *nats.ConsumerInfo) string {
+		md := ci.Config.Metadata
+		if md[metaPerson] != "" && md[metaAgent] == "" && strings.HasSuffix(ci.Name, "_thread") {
+			return "read"
+		}
+		return ""
+	}, "the read ended")
 }
 
 // readWant checks what the read asks for and answers where it starts and what it filters: a
