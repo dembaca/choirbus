@@ -356,26 +356,14 @@ func (b *Bots) Client(ctx context.Context, name, channel string) (*mm.Client, er
 	return b.client(ctx, name, channel, checkChannel)
 }
 
-// Own returns name's own bot with no channel step: neither joined nor checked
-// anywhere, for a DM it opens itself (the DM relay, #460). nil while it has
-// none; never the bridge bot.
-func (b *Bots) Own(ctx context.Context, name string) *mm.Client {
-	c, err := b.client(ctx, name, "", noChannel)
-	if err != nil {
-		return nil
-	}
-	return c
-}
-
 // step is what client does with the channel: join it (Bot), check the
 // membership and join the bot only when it is missing, under the read's own
-// throttles (Client), or nothing at all (Own).
+// throttles (Client).
 type step int
 
 const (
 	joinChannel step = iota
 	checkChannel
-	noChannel
 )
 
 // client is Bot, Client and Own, by the step: an empty channel is never taken
