@@ -1328,6 +1328,7 @@ class NatsPort:
         # ADR-046: what the bridge's history answers said of its own posts, by Mattermost id (`_take_words`)
         self._bridge_words: OrderedDict[str, BridgeWord] = OrderedDict()
         self._proving: set[str] = set()  # the channels whose bridge answered `copies`: it proves its copies
+        self._shown_words: OrderedDict[str, str] = OrderedDict()  # a shown copy's bus id -> its Mattermost id
         # Plan B piece 6: people's replies in the thread of a NATS post (an ask's), by Mattermost id
         self._person_replies: OrderedDict[str, Post] = OrderedDict()
         # Those on their way to the agent, trusted as ever (not `stale`), by id: the root and the person (`told`)
@@ -6011,8 +6012,20 @@ class NatsPort:
     def bridge_word(self, mm_post: str) -> BridgeWord | None:
         """What the bridge said of the Mattermost post `mm_post` in a history answer this port read (ADR-046):
         the post it copies with its NATS sender, or the post its note line is about; None where it said
-        nothing. For reading and attribution alone: it sets no trust, wakes nobody and makes no task."""
-        return self._bridge_words.get(mm_post)
+        nothing. A copy a read showed under its bus id (`_shown_post`) is found by that id too, where the word
+        names that very post. For reading and attribution alone: it sets no trust, wakes nobody and makes no task."""
+        shown = self._shown_words.get(mm_post)
+        if shown is None:
+            return self._bridge_words.get(mm_post)
+        word = self._bridge_words.get(shown)
+        return word if word is not None and word.of == mm_post else None
+
+    def _shown_under(self, bus_id: str, mm_post: str) -> None:
+        """Notes that a read shows the copy `mm_post` under `bus_id`, for `bridge_word`; bounded as the words are."""
+        self._shown_words[bus_id] = mm_post
+        self._shown_words.move_to_end(bus_id)
+        while len(self._shown_words) > COPY_WORDS_MAX:
+            self._shown_words.popitem(last=False)
 
     def _said_copy(self, home: str, seq: int, mm_post: str) -> bool:
         """ADR-046: whether the bridge named `mm_post` the copy of exactly the home's post `seq`, of the sender and
@@ -6744,6 +6757,8 @@ class NatsPort:
         pid, root = bus_id or post.id, shown.get(post.root_id, post.root_id)
         if (pid, root) == (post.id, post.root_id):
             return post
+        if pid != post.id:
+            self._shown_under(pid, post.id)
         reactions = tuple(dataclasses.replace(r, post_id=pid) for r in post.reactions)
         return dataclasses.replace(post, id=pid, root_id=root, reactions=reactions,
                                    raw=MappingProxyType({**post.raw, "id": pid, "root_id": root}))

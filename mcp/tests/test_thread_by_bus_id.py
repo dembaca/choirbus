@@ -297,6 +297,30 @@ async def test_the_copies_of_every_part_of_an_answer_count_for_what_is_shown(
         await port.stop()
 
 
+async def test_a_copy_shown_under_its_bus_id_keeps_the_bridges_word(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1642, RT-6.63 step 5: the read shows the copy under its bus id, and the sender the bridge named for it is
+    read by that id too, so `get_thread` by a bus id reads back the copy of an agent without a bot of its own. A
+    post the bridge did not name has no word under any id."""
+    from choirbus import foreignview
+
+    port, _inner = await _setup(rig, monkeypatch)
+    _pieces(port, monkeypatch, 6, 7, 13)
+    rows, me = _thread(port, _now() * 1000), rig.names["alice"]
+    result = _result(rows, thread=ROOT_MM)
+    result["copies"] = {REPLY_MM: {"of": "n1:home:6", "sender": me, "at": 1_700_000_000_000_000_000}}
+    try:
+        async with Bridge(rig, lambda _p: result):
+            got = await port.shown_thread("n1:home:6")
+        by_id = {p.id: p for p in got.posts}
+        assert set(by_id) == {ROOT_MM, P2, "n1:home:6"}
+        assert foreignview._said_sender(port, by_id["n1:home:6"]) == me
+        assert port.bridge_word("n1:home:6") == port.bridge_word(REPLY_MM) is not None
+        assert port.bridge_word("n1:home:5") is None and port.bridge_word(ROOT_MM) is None
+    finally:
+        await port.stop()
+
+
 def _hold(port: NatsPort, seq: int, user_id: str, message: str) -> None:
     """A post n1:home:<seq> in the session's memory, as a NATS post it received."""
     post = Post(id=f"n1:home:{seq}", channel_id=WORK, root_id="", user_id=user_id,
