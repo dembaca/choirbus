@@ -212,6 +212,14 @@ function ownerLines(grid: Grid, owned: Map<string, string[]>, spotOf: Map<string
   }))
 }
 
+/** Folds a new layout over the shown nodes. What React Flow knows of a node stays with it,
+ * but its measured size is the layout's: React Flow fits by `measured` before `width`, so a
+ * size of the window before would fit the graph wrongly until it measured again. */
+export function restage(shown: Node[], next: Node[]): Node[] {
+  const before = new Map(shown.map((n) => [n.id, n]))
+  return next.map((n) => ({ ...before.get(n.id), ...n, measured: { width: n.width!, height: n.height! } }))
+}
+
 /** The model's nodes and edges (toFlow, without the machine frames) as the fullscreen graph shows them. */
 export function stageFlow(flow: Flow, screen: Screen): Flow {
   const t = ties(flow.edges)

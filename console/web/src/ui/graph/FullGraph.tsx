@@ -11,7 +11,7 @@ import type { Lit } from "../../live"
 import type { Theme } from "../../theme"
 import { toFlow } from "./model"
 import { nodeTypes } from "./nodes"
-import { stageFlow, type Screen } from "./stage"
+import { restage, stageFlow, type Screen } from "./stage"
 
 const STILL = "(prefers-reduced-motion: reduce)"
 const prefersStill = (): boolean => typeof window !== "undefined" && window.matchMedia?.(STILL).matches === true
@@ -82,11 +82,7 @@ function Stage({ graph, cards, fleetSeen, query, selected, lit, theme, onNodeCli
     [graph, cards, fleetSeen, query, selected, lit, screen])
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([])
   useEffect(() => {
-    // what React Flow measured stays with its node
-    setNodes((old) => {
-      const before = new Map(old.map((n) => [n.id, n]))
-      return next.nodes.map((n) => ({ ...before.get(n.id), ...n }))
-    })
+    setNodes((shown) => restage(shown, next.nodes))
   }, [next, setNodes])
 
   const { fitView } = useReactFlow()

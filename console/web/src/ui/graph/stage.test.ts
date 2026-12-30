@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 import type { AgentCard, AgentState, GraphData } from "../../api/types"
 import { toFlow } from "./model"
 import { nodeTypes } from "./nodes"
-import { agentColumns, stageFlow } from "./stage"
+import { agentColumns, restage, stageFlow } from "./stage"
 
 const WIDE = { width: 1920, height: 1080 }
 const TALL = { width: 800, height: 1400 }
@@ -144,3 +144,17 @@ describe("the fullscreen layout (#1878)", () => {
     expect(places(stage(who, WIDE, "idle", new Set(["a-00"])))).toEqual(places(before))
   })
 })
+
+describe("a new window size (#1878)", () => {
+  it("leaves no node with the size measured before: the fit goes by the new one", () => {
+    const next = stage(home("meadow", "ada", 9), TALL).nodes
+    // every node as it was measured in another window, bigger than it is now
+    const shown = next.map((n) => ({ ...n, measured: { width: n.width! + 50, height: n.height! + 140 }, selected: true }))
+    const after = restage(shown, next)
+    for (const [i, n] of after.entries()) {
+      expect(n.measured).toEqual({ width: next[i]!.width, height: next[i]!.height })
+      expect(n.selected).toBe(true)  // what React Flow knows of the node stays
+    }
+  })
+})
+
