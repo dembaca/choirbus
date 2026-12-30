@@ -334,7 +334,7 @@ describe("RT-6.43 a permission prompt's contract, console to host (shared vector
 // --- the console's route and its page -----------------------------------------------------------
 
 const ROW_KEYS = ["agent", "name", "home", "id", "text", "cut", "asked", "state", "closed", "where", "tool", "allow", "salt", "call",
-  "description", "answerable", "last", "outcome"]
+  "description", "answerable", "doubt", "last", "outcome"]
 /** Every answer the page can get to its POST: the state (null: none) and its status. */
 const ANSWERS = ["401 null", "403 cross_site", "403 not_operator", "403 login_stale", "403 no_right", "404 unknown", "409 proof",
   "409 not_offered", "409 agent_gone", "409 agent_release", "413 body", "400 body", "415 media_type", "429 rate", "503 unavailable",

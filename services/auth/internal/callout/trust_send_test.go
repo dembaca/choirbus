@@ -52,7 +52,7 @@ func TestANonOperatorMemberGetsACredentialThatPublishesOnlyTheirOwnTrustSubjects
 		"trust.annhome.bob~k", "trust.in.memberhome.bob~k", // another's anchor
 		"trust.bobhome.ann~k", "trust.in.bobhome.ann~k", "trust.memberhome.ann~k", // another's home, a member's owner subject
 		"trust.>", "trust.annhome.*", // a wildcard
-		"bus.ans.annhome.ann~k", "bus.remark.annhome.ann~k", // the operators' answer and remark
+		"bus.ans.annhome.ann~k", "bus.note.annhome.ann~k", // the operators' answer and remark
 		"notice.confirm.ann~k.x",                                     // the login's confirmation
 		"$JS.API.STREAM.INFO.TRUST", "$JS.API.CONSUMER.CREATE.TRUST", // no JetStream API
 		"_INBOX.x", "bus.ch.annhome.ann~k", "presence.ann~k.x", // nothing else

@@ -165,6 +165,18 @@ def take_band(now: float | None = None) -> bool:
     return True
 
 
+def ctx() -> float | None:
+    """The last report's context share, None where unknown (never 0)."""
+    got = (_last or {}).get("ctx")
+    return None if got is None else float(got)
+
+
+def forget_ctx() -> None:
+    """A `/clear` (RT-6.68): the last context share is the old conversation's."""
+    if _last:
+        _last.pop("ctx", None)
+
+
 def ctx_line_due() -> bool:
     """Whether the last report's `ctx` reached CTX_LINE_AT and no line came for this
     context window yet (ADR-008 step 4, RT-6.6 step 9). A report below

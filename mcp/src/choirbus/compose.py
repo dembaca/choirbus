@@ -90,7 +90,8 @@ class Remembered:
                                           props=props, file_ids=file_ids)
         # The chat resolved the channel (the home when none was named): the
         # post carries it, so no request is repeated here.
-        await _remember(self.port, identity.key_now(self.port), post.channel_id, post)
+        if not a2a.is_context_reset(props):  # RT-6.68: the server's ask undoes no IDLE of the agent's
+            await _remember(self.port, identity.key_now(self.port), post.channel_id, post)
         return post
 
 

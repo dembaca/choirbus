@@ -207,6 +207,19 @@ def read_message(subject: str, raw: bytes) -> tuple[int, Obj]:
     return part, obj
 
 
+def read_doubt(subject: str, raw: bytes) -> Obj:
+    m = re.fullmatch(r"prompt\.([^.]+)\.([^.~]+)~([a-km-z]{5})~doubt", subject)
+    need(m is not None and natsbus.owner_of_token(m[1]) and natsbus.agent_ok(m[2]), "subject")
+    obj = read_object(raw, 4096)
+    need(obj.get("v") == 1 and type(obj.get("v")) is int, "version")
+    need(obj.get("kind") == "doubt", "kind")
+    keys(obj, "v kind asked iat exp")
+    for k in ("asked", "iat", "exp"):
+        number(obj[k])
+    need(obj["iat"] < obj["exp"] <= obj["iat"] + LIFE, "times")
+    return obj
+
+
 SAME = ("parts", "salt", "tool", "allow", "asked", "size", "call_size")
 
 
@@ -303,6 +316,11 @@ def test_a_note_is_taken_as_the_file_says(case: Obj) -> None:
 @pytest.mark.parametrize("case", VECTORS["messages"]["cases"], ids=ids)
 def test_a_message_to_the_console_is_judged_by_its_rule(case: Obj) -> None:
     assert rule_of(lambda: read_message(case["subject"], raw_of(case))) == case["rule"]
+
+
+@pytest.mark.parametrize("case", VECTORS["doubts"]["cases"], ids=ids)
+def test_a_doubt_message_is_judged_by_its_rule(case: Obj) -> None:
+    assert rule_of(lambda: read_doubt(case["subject"], raw_of(case))) == case["rule"]
 
 
 @pytest.mark.parametrize("case", VECTORS["joined"]["cases"], ids=ids)
@@ -453,6 +471,7 @@ def test_the_vectors_cover_every_rule_and_are_what_their_maker_makes() -> None:
     assert rules(VECTORS["messages"]["cases"]) == head | {
         "subject", "body-size", "version", "number", "kind", "salt", "tool", "allow", "text-size", "call-size", "empty-call",
         "parts", "part", "data", "data-size", "offer", "last", "times", "outcome"}
+    assert rules(VECTORS["doubts"]["cases"]) == head | {"subject", "version", "kind", "number", "times"}
     assert rules(VECTORS["joined"]["cases"], "state") == {"whole", "withheld", "cut", "closed", "none"}
     assert rules(VECTORS["verdicts"]["cases"]) == head | {
         "body-size", "version", "number", "kind", "agent", "request", "behavior", "proof", "prompt-ref"}

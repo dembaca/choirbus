@@ -226,6 +226,12 @@ class Thread:
     order: tuple[str, ...] = ()
     posts: tuple[Post, ...] = ()
 
+    def has_root(self) -> bool:
+        """Whether the read gave the thread's root: every read that succeeds does (nats_port.NatsPort.thread), and a
+        thread without it was not read (a failed read through the bridge, nats_port._history_thread), never an
+        empty or deleted thread (RT-6.62's failure table)."""
+        return any(p.id == self.root_id for p in self.posts)
+
     def json(self) -> dict[str, Any]:
         """The JSON get_thread returns with raw=true."""
         return {"root_id": self.root_id, "order": list(self.order),

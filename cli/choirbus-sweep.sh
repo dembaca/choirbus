@@ -18,7 +18,7 @@
 # process; while that process is alive the session is in use and is skipped.
 #
 # Per-bot state files next to them (asks-, coord-, gate-, last-, listen-, posts-, presence-, turn-, update-<uid>.env,
-# stats-<uid>.jsonl, permission-<uid>.log) hold no token and are not sessions. Last, the sweep removes
+# stats-<uid>.jsonl, permission-<uid>.log, context-<uid>.json) hold no token and are not sessions. Last, the sweep removes
 # those whose bot has no session file left and that were untouched for a day: a
 # live session keeps writing them, and one whose token was exported by hand has
 # no session file but would lose its crown lease if they went sooner.
@@ -124,7 +124,7 @@ is_live() {
 # sender per bot takes (session_file.lock_key: the reminders, the ask queue, the
 # stats part). A counter move a kill interrupted leaves its claim on the source
 # side, stats-<uid>.jsonl.moving-<pid> (RT-6.2 step 9): the bot's file too.
-STATE_RE='^(askmode|asks|channel|coord|gate|last|listen|nonce|notice|posts|presence|read|receipts|remind|stall|theft|threads|turn|unanswered|update)-[a-z0-9]{26}\.env$|^(asks|remind|stats)-[a-z0-9]{26}\.lock$|^stats-[a-z0-9]{26}\.jsonl(\.moving-[0-9]+)?$|^(permission|crown)-[a-z0-9]{26}\.log$'
+STATE_RE='^(askmode|asks|channel|coord|gate|last|listen|nonce|notice|posts|presence|read|receipts|remind|stall|theft|threads|turn|unanswered|update)-[a-z0-9]{26}\.env$|^(asks|remind|stats)-[a-z0-9]{26}\.lock$|^stats-[a-z0-9]{26}\.jsonl(\.moving-[0-9]+)?$|^(permission|crown)-[a-z0-9]{26}\.log$|^context-[a-z0-9]{26}\.json$'
 # The MCP server's hook API endpoint (RT-6.17, endpoint-[sid-]<key>.env): no
 # session and no token. A server removes its own at exit; one left by a crash
 # names a port nobody listens on, and the hooks stay quiet. Section 3 removes
@@ -139,7 +139,7 @@ is_state_file() { [[ "$(basename "$1")" =~ $STATE_RE ]]; }
 # a bot's token or registration name is a session, whatever its name.
 # A counter move a crash interrupted leaves <kind>-<name>.jsonl.moving-<pid> (RT-6.2 step 9):
 # the name's file too.
-NAME_STATE_RE='^[a-z]+-[a-z2-7]{25}\.(env|jsonl|log|lock)(\.moving-[0-9]+)?$'
+NAME_STATE_RE='^[a-z]+-[a-z2-7]{25}\.(env|jsonl|log|lock)(\.moving-[0-9]+)?$|^context-[a-z2-7]{25}\.json$'
 # Whether a process holds the flock on $1 (macOS has no flock(1): perl's flock, the same
 # BSD lock the MCP server takes). Without perl a lock file counts as held: kept. The probe
 # takes a shared lock, never the exclusive one the server holds: a held exclusive lock
@@ -333,7 +333,7 @@ for f in ${FOUND+"${FOUND[@]}"}; do
   KEEP_NAMES+="$(field "$f" CB_STATE_KEY) "
 done
 stale=0
-for f in "$STATE_DIR"/*-*.env "$STATE_DIR"/*-*.lock "$STATE_DIR"/stats-*.jsonl "$STATE_DIR"/stats-*.jsonl.moving-* "$STATE_DIR"/permission-*.log "$STATE_DIR"/crown-*.log; do
+for f in "$STATE_DIR"/*-*.env "$STATE_DIR"/*-*.lock "$STATE_DIR"/stats-*.jsonl "$STATE_DIR"/stats-*.jsonl.moving-* "$STATE_DIR"/permission-*.log "$STATE_DIR"/crown-*.log "$STATE_DIR"/context-*.json; do
   is_state_file "$f" || continue
   [[ "$f" == *.lock ]] && lock_held "$f" && continue   # a server still takes it
   uid="$(basename "$f")"; uid="${uid#*-}"; uid="${uid%%.*}"
@@ -359,7 +359,7 @@ fi
 shopt -s nullglob
 NAMES=" "
 for f in "$STATE_DIR"/*-*.env "$STATE_DIR"/*-*.jsonl "$STATE_DIR"/*-*.log "$STATE_DIR"/*-*.lock \
-         "$STATE_DIR"/*-*.jsonl.moving-*; do
+         "$STATE_DIR"/*-*.jsonl.moving-* "$STATE_DIR"/context-*.json; do
   is_name_state_file "$f" || continue
   n="$(basename "$f")"; n="${n#*-}"; n="${n%%.*}"
   [[ "$NAMES" == *" $n "* ]] || NAMES+="$n "
@@ -373,7 +373,7 @@ for n in $NAMES; do
   lock_held "$STATE_DIR/key-$n.lock" && continue
   files=()
   for f in "$STATE_DIR"/*-"$n".env "$STATE_DIR"/*-"$n".jsonl "$STATE_DIR"/*-"$n".log "$STATE_DIR"/*-"$n".lock \
-           "$STATE_DIR"/*-"$n".jsonl.moving-*; do
+           "$STATE_DIR"/*-"$n".jsonl.moving-* "$STATE_DIR"/context-"$n".json; do
     is_name_state_file "$f" && files+=("$f")
   done
   (( ${#files[@]} )) || continue   # bash 3.2 with set -u: no empty "${files[@]}"

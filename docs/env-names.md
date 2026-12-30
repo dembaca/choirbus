@@ -441,7 +441,7 @@ each component's pull request renames its own reads.
 | `CB_MM_CHANNEL` | `CB_AGENT_LOBBY` | yes | `cli/choirbus-lib.sh`, `mcp/src/choirbus/config.py` | the name 0.117.x read for the lobby: read with a notice from 0.118.0 to 0.121.x, refused since 0.122.0; the same setting as the row above |
 | `MM_CHANNEL_ID` | `CB_MM_CHANNEL_ID` | yes | read by nothing since 0.131.0 (#1130); refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | the lobby is known by its name and its channel record |
 | `MM_CHANNEL_PUSH` | `CB_CHANNEL_PUSH` | no | `channel.py`, `server.py`; `cli/choirbus-lib.sh`, `testrig/src/bus_testrig/bus.py` | Claude Code's channel mode, not a Mattermost channel |
-| `MM_CHAT_URL` | `CB_MM_CHAT_URL` | yes | `compose.py`, `release.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh`, `testrig/src/bus_testrig/bus.py` | |
+| `MM_CHAT_URL` | `CB_MM_CHAT_URL` | yes | `compose.py`, `release.py`, `server.py`, `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh` | |
 | `MATTERMOST_URL` | `CB_MM_CHAT_URL` | yes | `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh` | alias of `MM_CHAT_URL` today; dropped with the fallbacks |
 | `MM_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `lease.py` | the bridge reads it too ([its table](#the-bridge-40), #597) |
 | `MM_CROWN_LEASE_SEC` | `CB_CROWN_LEASE_SEC` | no | `lease.py`, `life.py` | |

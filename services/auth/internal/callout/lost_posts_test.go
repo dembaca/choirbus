@@ -11,14 +11,16 @@ package callout
 //
 // The fix (RT-6.35 step 3a): the host says in its hello that its previous connection was
 // lost (Hello.Lost), and the consumers this login makes anew start paused until the new
-// connection has subscribed; the people's consumer has a since too (consumers.SinceHu). A
-// host without the field (an older one) keeps today's loss, which the older-host test pins.
+// connection has subscribed; the people's consumer has a since too (consumers.SinceHu). Without
+// the field they start paused only while the old consumer still has a subscriber.
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -83,14 +85,24 @@ func (d *freezeDialer) Dial(network, address string) (net.Conn, error) {
 const (
 	lostPing     = 4 * time.Second
 	lostPingsOut = 2
-	lostPause    = 2 * time.Second // the lab's PauseAfterLoss: well within the dead connection's life
+	lostPause    = 2 * time.Second   // the lab's PauseAfterLoss: well within the dead connection's life
+	longestPause = lostPause * 3 / 2 // the people's and the direct messages' consumers' (Manager.pauseOf)
 )
 
 func lostLab(t *testing.T) *cl {
 	c := newConsumerLabServer(t, func(cfg *consumers.Config) { cfg.PauseAfterLoss = lostPause },
 		func(o *server.Options) { o.PingInterval, o.MaxPingsOut = lostPing, lostPingsOut })
 	c.setup()
+	c.liftPauses(c.mgr)
 	return c
+}
+
+// liftPauses runs mgr's LiftPauses beside the logins, as the service does, until the test ends.
+func (c *cl) liftPauses(mgr *consumers.Manager) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); mgr.LiftPauses(ctx) }()
+	c.t.Cleanup(func() { cancel(); <-done })
 }
 
 // loginVia is c.login through a dialer.
@@ -164,7 +176,7 @@ func lostRun(t *testing.T, tc lostCase, how lostHow) (c *cl, b *agent, got []*na
 	}
 	bch = c.listen(b, subs...) // listen's flush: the server has the subscriptions
 	t.Logf("#1363 %s: from the login's start to B's last subscribe: %v", tc.name, time.Since(began))
-	return c, b, take(bch, lostPause+2*time.Second), p2, bch
+	return c, b, take(bch, longestPause+2*time.Second), p2, bch
 }
 
 // onlyOn says whether msgs is the one message data, delivered on subject.
@@ -259,22 +271,20 @@ func TestLostPostsFrozenOldConnection1363(t *testing.T) {
 	}
 }
 
-// An older host sends no Lost: its consumers are made anew unpaused, as before the fix, and
-// with its old connection dead but counted alive p2 goes to the dead socket alone, also
-// after the server dropped it (AckNone: it counts as delivered). This pins that the pause
-// comes only with the hello's field.
-func TestLostPostsAnOlderHostWithoutLostLosesAsBefore1363(t *testing.T) {
+// A login that says no Lost while the old connection still counts alive, a renewal or an older host's:
+// the consumer the since makes anew is paused all the same, since the old one still had a subscriber,
+// and p2 reaches the new connection once.
+func TestALoginWithoutLostWaitsWhileTheOldConsumerIsBound(t *testing.T) {
 	for _, tc := range lostCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			c, b, got, p2, bch := lostRun(t, tc, lostHow{frozen: true})
-			if until, _ := c.pausedUntil(b.name + tc.consumer); !until.IsZero() {
-				t.Fatalf("a hello without lost made %s paused until %v", tc.consumer, until)
+			if n := count(got, "p2"); n != 1 {
+				t.Fatalf("%s: B received p2 %d times within the pause and 2 s, want once", tc.name, n)
 			}
 			c.waitFrozenDropped()
-			got = append(got, take(bch, 2*time.Second)...)
-			if has(got, "p2") {
-				t.Fatalf("%s: an older host's login received p2: the pause came without Lost?", tc.name)
+			if more := take(bch, 500*time.Millisecond); len(more) != 0 {
+				t.Fatalf("%s: %d messages more once the old connection is gone", tc.name, len(more))
 			}
 			c.wantCountedDelivered(tc.name, b.name+tc.consumer, p2)
 		})
@@ -345,6 +355,52 @@ func TestALostLoginMakesThePresenceConsumerPaused1401(t *testing.T) {
 	}
 	if until, _ := c.pausedUntil(a.name + "_ch_home"); until.IsZero() {
 		t.Fatal("the channel's consumer of a lost login is not paused")
+	}
+}
+
+// After a real login after a lost connection every pause is lifted at its end (RT-6.35 step 3a),
+// with no more than the login service's documented JetStream rights.
+func TestTheDocumentedRightsLiftEveryPauseOfALostLogin(t *testing.T) {
+	c := newConsumerLabServer(t, nil, nil)
+	c.setup()
+	denied := make(chan error, 16)
+	nc, err := nats.Connect(c.url, nats.UserInfo("jsmin", "pwd"),
+		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, err error) { denied <- err }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	mgr, err := consumers.New(nc, consumers.Config{Bus: "bus", Presence: "presence", Log: slogTo(c.logs), PauseAfterLoss: lostPause})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.svc.SetConsumers(mgr)
+	c.liftPauses(mgr)
+	a, err := c.login("alice", newHost(), Hello{Home: "home", Lost: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all := map[string]string{"_ch_home": "BUS", "_hu_home": "BUS", "_dm": "BUS", "_presence": "PRESENCE", "_goals": "GOALS",
+		"_trust": "TRUST", "_keys": "KEYS"}
+	hasPause := func(consumer, stream string) bool {
+		r, err := c.nc.Request("$JS.API.CONSUMER.INFO."+stream+"."+a.name+consumer, nil, 2*time.Second)
+		if err != nil || strings.Contains(string(r.Data), `"error"`) {
+			t.Fatalf("%s: %v %s", consumer, err, r.Data)
+		}
+		return strings.Contains(string(r.Data), `"pause_until"`)
+	}
+	for consumer, stream := range all {
+		if !hasPause(consumer, stream) {
+			t.Errorf("%s is not made paused", consumer)
+		}
+	}
+	for consumer, stream := range all {
+		waitUpTo(t, longestPause+3*time.Second, consumer+" lifted", func() bool { return !hasPause(consumer, stream) })
+	}
+	select {
+	case err := <-denied:
+		t.Fatalf("a right is missing: %v", err)
+	default:
 	}
 }
 

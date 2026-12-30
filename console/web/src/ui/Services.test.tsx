@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import { mockApi } from "../api/mock"
 import type { ServiceTile } from "../api/types"
-import { ServiceMark, Services, sentence, stamp } from "./Services"
+import { SERVICES_EVERY_MS, SERVICES_LOADING_MS, ServiceMark, Services, sentence, servicesEvery, stamp } from "./Services"
 import { Stats } from "./Stats"
 
 const tile = (over: Partial<ServiceTile>): ServiceTile =>
@@ -37,6 +37,23 @@ describe("the service tiles (ADR-044)", () => {
     expect(sentence(tile({ id: "auth", state: "none", last: at }))).toBe("The login service stopped writing reports, so its state is not known.")
     expect(sentence(tile({ id: "auth", state: "none" }))).toBe("The login service has sent no report, so its state is not known.")
     expect(shown(tile({ id: "auth", state: "none", last: at }))).toContain('aria-label="Login service: No report, last report 14 Dec, 07:30"')
+  })
+
+  it("shows a service whose record was not read yet as loading, without an outage", () => {
+    const loading = tile({ id: "auth", state: "loading", numbers: { logins_1h: null, refused_1h: null } })
+    const html = shown(loading)
+    expect(html).toContain('aria-label="Login service: Loading…"')
+    expect(html).not.toContain("No report")
+    expect(html).not.toContain("n/a")
+    expect(html).not.toContain("service__why")
+    expect(renderToStaticMarkup(<ServiceMark answer={{ services: [loading], grafana: null }} />)).toBe("")
+  })
+
+  it("asks again soon only while a tile is loading", () => {
+    const answer = (...tiles: ServiceTile[]) => ({ services: tiles, grafana: null })
+    expect(servicesEvery(answer(tile({}), tile({ state: "loading" })))).toBe(SERVICES_LOADING_MS)
+    expect(servicesEvery(answer(tile({}), tile({ state: "none" })))).toBe(SERVICES_EVERY_MS)
+    expect(servicesEvery(null)).toBe(SERVICES_EVERY_MS)
   })
 
   it("writes today's time alone", () => {

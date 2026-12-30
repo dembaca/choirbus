@@ -13,7 +13,7 @@ export function ordered(prompts: readonly PermissionPrompt[]): PermissionPrompt[
 /** Everything of the list that can move a row or change what a button means. The age is not in it. */
 export function signatureOf(rows: readonly PermissionPrompt[], ...more: (string | number | boolean)[]): string {
   return JSON.stringify([more, rows.map((p) => [p.agent, p.id, p.name, p.home, p.state, p.tool, p.allow, p.salt, p.call,
-    p.description, p.text, p.cut, p.answerable, p.last, p.outcome])])
+    p.description, p.text, p.cut, p.answerable, p.doubt, p.last, p.outcome])])
 }
 
 export const LOCK_MS = 1000

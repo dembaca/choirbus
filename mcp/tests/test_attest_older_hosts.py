@@ -44,3 +44,19 @@ def test_every_host_keeps_an_attestation_that_speaks_of_a_key_list(host: str, va
     if from_tag:  # today's host reads the key, and stands in for a tag this checkout lacks
         assert read == without
     check_proven(from_tag, _digests, PROVEN)
+
+
+@pytest.mark.parametrize("host", ("today", *OLDER_HOSTS, *RENAMED_HOSTS, "v0.130.0", "v0.131.0", "v0.133.0"))
+def test_every_host_keeps_an_attestation_that_speaks_of_remarks(host: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#770: the login service of 0.134.0 states `remarks` for a host that reads them; the others ignore the key."""
+    mods, from_tag = {"natsbus": natsbus}, False
+    if host != "today":
+        mods, from_tag = older(host, mods, PROVEN, _digests, monkeypatch, TEST)
+    record = json.loads(FIXTURE.read_bytes())
+    read = mods["natsbus"].decode_attestation(json.dumps(record | {"remarks": True}).encode(), AGENT)
+    without = mods["natsbus"].decode_attestation(json.dumps(record).encode(), AGENT)
+    if from_tag:
+        assert read == without
+    else:
+        assert (read.remarks, without.remarks) == (True, False)
+    check_proven(from_tag, _digests, PROVEN)

@@ -430,6 +430,10 @@ func TestWhatIsNoPersonsOwnPostIsDropped(t *testing.T) {
 		{PostID: pid(7), UserID: aliceID, ChannelID: cid, Message: "changed", CreateAt: at, EditAt: at},
 		{PostID: pid(8), UserID: aliceID, ChannelID: elsewID, Message: "elsewhere", CreateAt: at},
 		{PostID: "not-an-id", UserID: aliceID, ChannelID: cid, Message: "x", CreateAt: at},
+		// the bridge's copy of a person's console text (ADR-031) never comes back
+		{PostID: pid(9), UserID: botID, ChannelID: cid, RootID: pid(8), CreateAt: at,
+			Message: "@alice wrote in the console at 2026-12-05 13:03:07 UTC:\n> go",
+			Props:   map[string]any{"a2a.nats_id": "n1:home:9"}},
 	} {
 		r.send(p)
 	}
@@ -891,6 +895,13 @@ func (g *untilRight) Publish(subject string, data []byte) error {
 	return g.next.Publish(subject, data)
 }
 
+func (g *untilRight) PublishMsg(m *nats.Msg) error {
+	if !g.open.Load() && strings.HasPrefix(m.Subject, "bus.hu.") {
+		return errors.New("publish " + m.Subject + ": refused: permissions violation")
+	}
+	return g.next.PublishMsg(m)
+}
+
 type refuser struct{ signals atomic.Int64 }
 
 func (f *refuser) Publish(subject string, _ []byte) error {
@@ -900,6 +911,8 @@ func (f *refuser) Publish(subject string, _ []byte) error {
 	}
 	return errors.New("publish " + subject + ": refused: permissions violation")
 }
+
+func (f *refuser) PublishMsg(m *nats.Msg) error { return f.Publish(m.Subject, m.Data) }
 
 // Confirmed returns the server's refusal of a publish as an error.
 func TestConfirmedSeesARefusal(t *testing.T) {

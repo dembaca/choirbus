@@ -35,7 +35,7 @@ func TestTheBridgeConsumerOfAHome(t *testing.T) {
 	c := ci.Config
 	if c.DeliverSubject != "deliver.bridge.dev" || c.AckPolicy != nats.AckExplicitPolicy || c.AckWait != BridgeAckWait ||
 		c.DeliverPolicy != nats.DeliverNewPolicy || c.Heartbeat != 0 ||
-		!slices.Equal(filtersOf(c), []string{"bus.ans.dev.*", "bus.ch.dev.*", "bus.hu.dev.*", "bus.remark.dev.*"}) {
+		!slices.Equal(filtersOf(c), []string{"bus.ans.dev.*", "bus.ch.dev.*", "bus.hu.dev.*", "bus.note.dev.*"}) {
 		t.Fatalf("config %+v", c)
 	}
 	if err := m.EnsureBridgeHome(ctx, "dev"); err != nil { // kept as it is
@@ -53,7 +53,7 @@ func TestTheBridgeConsumerOfAHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	ci, err = m.js.ConsumerInfo(BusStream, "bridge_ops")
-	if err != nil || !slices.Equal(filtersOf(ci.Config), []string{"bus.ans.ops.*", "bus.ch.extra.*", "bus.ch.ops.*", "bus.hu.ops.*", "bus.remark.ops.*"}) ||
+	if err != nil || !slices.Equal(filtersOf(ci.Config), []string{"bus.ans.ops.*", "bus.ch.extra.*", "bus.ch.ops.*", "bus.hu.ops.*", "bus.note.ops.*"}) ||
 		ci.Config.Metadata[metaService] != bridgeMark {
 		t.Fatalf("not taken on: %+v %v", ci, err)
 	}

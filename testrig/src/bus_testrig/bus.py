@@ -55,13 +55,6 @@ RECONNECTS = 40
 RETRY_SEC = 0.25
 
 PROTOCOL = "2025-06-18"
-# Two tokens, two bots: the stub answers `users/me` with the one the bearer
-# names. The ids are well-formed Mattermost ids and belong to no real bot.
-SENDER_TOKEN = "testrig-sender"
-RECEIVER_TOKEN = "testrig-receiver"
-SENDER_ID = "s" * 26
-RECEIVER_ID = "r" * 26
-
 _ERROR = re.compile(r"Traceback|Error|Exception|failed|refused|raised")
 
 
@@ -69,8 +62,8 @@ class McpError(RuntimeError):
     """The server answered, and the answer says the call failed."""
 
 
-def _clean_env(base_url: str, token: str, state_dir: str) -> dict[str, str]:
-    """The server's environment: the rig's URL and nothing that reaches home.
+def _clean_env(state_dir: str) -> dict[str, str]:
+    """The server's environment: nothing that reaches home.
 
     Every inherited `CB_*`/`MM_*`/`MATTERMOST_*` goes — this machine runs a real bus,
     and a server started for a run must not touch it — as do the corral and
@@ -79,19 +72,15 @@ def _clean_env(base_url: str, token: str, state_dir: str) -> dict[str, str]:
     so session and release files land there and nowhere else.
 
     `HTTP(S)_PROXY`/`ALL_PROXY` go too, with their lower-case forms (follow-up
-    review point 4): the stub and the proxy are loopback, and `httpx` — which
-    the server itself uses for every REST call — reads those variables and
-    would send the run's own traffic through a proxy that is not the stub.
-    That failed the run at `get_me` before it measured anything, and the
-    server's client is not this rig's to change.
+    review point 4): everything a run dials is loopback, and `httpx` — which
+    the server itself uses — reads those variables and would send the run's
+    own traffic through a proxy.
     """
     env = {name: value for name, value in os.environ.items()
            if not name.startswith(("CB_", "MM_", "MATTERMOST_", "CORRAL_", "CLAUDE"))
            and name != "XDG_STATE_HOME"
            and name.upper() not in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")}
     env.update({
-        "CB_MM_CHAT_URL": base_url,
-        # no CB_MM_BOT_TOKEN: set with a value it refuses the start since 0.118.0 (ADR-032)
         "CB_MM_TEAM": "agents",
         "CB_AGENT_LOBBY": "agents",
         "CB_CHANNEL_PUSH": "0",
@@ -191,12 +180,10 @@ class BusProcess:
     exactly like a hang.
     """
 
-    def __init__(self, base_url: str, *, token: str, tail: int = TAIL,
+    def __init__(self, *, tail: int = TAIL,
                  module: str = "choirbus",
                  extra_env: dict[str, str] | None = None,
                  state_dir: str | None = None) -> None:
-        self.base_url = base_url
-        self.token = token
         #: the module `-m` runs: the bus itself, or the NATS transport's shim
         #: (`natsserver`), which runs the same entry point after it installed
         #: the stand-in login
@@ -240,7 +227,7 @@ class BusProcess:
         # failed run.
         argv = await interpreter_async() + ["-m", self.module]
         self._state = self._kept_state or tempfile.mkdtemp(prefix="bus-testrig-")
-        env = _clean_env(self.base_url, self.token, self._state)
+        env = _clean_env(self._state)
         env.update(self.extra_env)
         try:
             self._proc = await asyncio.create_subprocess_exec(

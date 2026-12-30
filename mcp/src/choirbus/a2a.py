@@ -18,6 +18,7 @@ people, hand-written) are read from their text with the same rules.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from collections.abc import Mapping
@@ -87,6 +88,7 @@ CROWN_TAKEN = "crown_taken"
 # to and why. Told, never believed: no server acts on one (crownmove.py).
 CROWN_MOVED = "crown_moved"
 HOME_ACCESS = "home_access"  # the server's own event, never a post's: the own home, a guest or the lobby came or went (RT-6.10 step 8)
+ASK_LAPSED = "ask_lapsed"  # the server's own event, never a post's: an open ask of the agent's lapsed (RT-6.11, asklapse.py)
 SESSION_BACK = "session_back"  # the server's own event, never a post's: `/choirbus:join` signed the session on again (RT-6.59 step 4)
 # The server's line in a guest channel when the session's bus comes up (`joined as guest`) and
 # when it leaves (`left`), RT-6.22 step 9: fyi and quiet, it wakes nobody (arrival.py).
@@ -272,6 +274,19 @@ def props(message: str = "", to: str = "", kind: str = "",
     return out or None
 
 
+CONTEXT_RESET = "context_reset"  # the note's key on the server's ask for `/clear` (RT-6.68)
+
+
+def marked_context_reset(post_props: Mapping[str, Any]) -> dict[str, Any]:
+    """The note of `post_props` with the mark of the server's ask for `/clear` (RT-6.68)."""
+    return {"a2a": {**post_props.get("a2a", {}), CONTEXT_RESET: "1"}}
+
+
+def is_context_reset(post_props: Mapping[str, Any] | None) -> bool:
+    note = (post_props or {}).get("a2a")
+    return isinstance(note, Mapping) and bool(note.get(CONTEXT_RESET))
+
+
 def crown_moved_props(old: str, new: str, why: str) -> dict[str, Any]:
     """The props of the server's `crown_moved` line (ADR-007 amendment 2 point 2, #539): the kind
     and who had it, who has it, why; told, never believed (no server acts on them)."""
@@ -329,11 +344,11 @@ def system_key() -> str:
 USER_PROPS_MAX = 2000  # serialised characters
 
 
-# The keys the bridge sets on its copies (`services/bridge/internal/mirror`): a caller may not
+# The keys the bridge sets on its copies or reads of the server (`services/bridge/internal/mirror`): a caller may not
 # claim one. A forged `<prefix>nats_id` would make a session take another agent's post for a copy
 # of its own and drop it, or re-root a person's reply onto its ask (#441's Fable read).
 BRIDGE_KEYS = frozenset({"nats_id", "nats_root", "shown_as", "ask_card", "ask_answers", "ask_to",
-                         "ask_signed", "ask_request", "a2a_kind"})
+                         "ask_signed", "ask_request", "a2a_kind", "answers_remark"})
 # The marks of an `ad-hoc` home's watch (`watch_key`, stall.term_notice): a caller's would make its own post the
 # watch's, so a thread it started would be nobody's and an "on it" with it no answer (RT-6.62 step 9).
 WATCH_KEYS = frozenset({"watch", "term"})
@@ -468,6 +483,16 @@ def kind_of(post: Mapping[str, Any]) -> str | None:
     if opening.ask:
         return ASK
     return word(message)
+
+
+def noted(p: Post) -> Post:
+    """An agent's copy with the kind, the intent and the mentions of its original: the bridge breaks a mention
+    with a character nobody sees, and writes the bus's note flat (`<props prefix>a2a_…`), which a Mattermost post is not read by, as anyone can
+    write props. Never its crown: a copy's is no server's word (`tasks._crown`, #1307)."""
+    flat = f"{user_prefix()}a2a_"
+    note = {"message": p.message, "props": {"a2a": {k: p.props.get(flat + k) for k in ("kind", "intent")}}}
+    return dataclasses.replace(p, message=visible(p.message), kind=kind_of(note) or p.kind,
+                               intent=intent_of(note) or p.intent)
 
 
 def _slug(name: str) -> str:

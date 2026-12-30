@@ -538,6 +538,31 @@ def test_while_the_last_message_is_taken_the_answer_is_still_unsure_and_the_next
     assert _held(during[0]) and w.setting().level == "approved"
 
 
+@pytest.mark.parametrize("noted", [False, True])
+def test_a_setting_counts_only_once_everything_before_it_is_read(noted: bool, host: Path,
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.64: an older one counts not, and is not noted, while the newer one arrives and ends the replay."""
+    if noted:
+        w.send(APPROVED, MEMBERS)
+        assert w.setting().level == "members"
+        w.restart()
+    follow.reset()
+    w.send(APPROVED)
+    before, real, came = w.entry(host), unsigned.requests, []
+
+    def then_the_rest_comes(*a: Any, **kw: Any) -> Any:
+        got = real(*a, **kw)
+        if not came:
+            came.append(1)
+            w.send(MEMBERS)
+            follow.delivered(0, first=True)
+        return got
+    monkeypatch.setattr(unsigned, "requests", then_the_rest_comes)
+    got = w.setting()
+    assert came and _held(got) and w.entry(host) == before
+    assert w.setting().level == "members"
+
+
 # --- rule 8: the ask, its mark and its answers -------------------------------------------------------------------------------
 
 def _mark(setting: rec.Setting) -> foreignmark.Mark:

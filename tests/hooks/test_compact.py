@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import time
 
 import pytest
+from hook_rig import ME
 
 COMPACT = "hooks/after-compact.sh"
 
@@ -69,6 +71,20 @@ def test_compaction_reloads_the_skill_within_the_cap(mm, run):
         assert "there is no `question` argument" in c and "## Contract" not in c
         mm.own_post("IDLE · done: a", 9000)
     assert "] IDLE · done: a" in c
+
+
+def test_a_compaction_tells_the_crowns_holder(mm, run):
+    """RT-6.7 step 1, RT-6.6 step 17: the holder is told it holds the crown, its own open asks,
+    coordinator.md and the hourly check; a session without the crown gets none of it."""
+    mm.own_post("IDLE · done: a", 9000)
+    assert "crown" not in context(run(COMPACT))
+    run.state_dir.mkdir(parents=True, exist_ok=True)
+    (run.state_dir / f"coord-{ME}.env").write_text(f"CROWN_UNTIL={int(time.time()) + 600}\n")
+    (run.state_dir / f"asks-{ME}.env").write_text(
+        f"ASK=ask1 {time.time()} dembaca ask1\nTITLE=ask1 Merge PR 27?\n")
+    c = context(run(COMPACT))
+    assert "You hold the crown" in c and "- ask1 Merge PR 27?" in c
+    assert "coordinator.md" in c and "CronList" in c and len(c) <= 10_000
 
 
 def test_nothing_to_hand_back_without_a_bus(mm, run):

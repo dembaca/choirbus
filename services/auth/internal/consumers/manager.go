@@ -172,6 +172,10 @@ type Manager struct {
 	// stream PROMPTS, an operator may delete any) is made again when a consumer on
 	// it finds it missing (remade, #1180).
 	remakes sync.Map // stream name -> func(context.Context) error
+
+	// pauses are the consumers made paused whose pause LiftPauses has yet to lift.
+	pmu    sync.Mutex
+	pauses map[named]pause
 }
 
 type agentLock struct {
@@ -194,7 +198,8 @@ func New(nc *nats.Conn, cfg Config) (*Manager, error) {
 	if err != nil {
 		return nil, fmt.Errorf("consumers: %w", err)
 	}
-	return &Manager{nc: nc, js: js, cfg: cfg, log: log, locks: map[string]*agentLock{}}, nil
+	return &Manager{nc: nc, js: js, cfg: cfg, log: log, locks: map[string]*agentLock{},
+		pauses: map[named]pause{}}, nil
 }
 
 // defaults fills what the operator left out.
@@ -422,8 +427,8 @@ type spec struct {
 }
 
 // desired: goals is GoalsOn as the caller read it once (ReconcileGoals), so
-// the consumers it wants and those it looks for agree.
-func (m *Manager) desired(agent, anchor, home string, channels []string, goals bool) []spec {
+// the consumers it wants and those it looks for agree. remarks is ReadsRemarks.
+func (m *Manager) desired(agent, anchor, home string, channels []string, goals, remarks bool) []spec {
 	var out []spec
 	// every agent: owner token and name; everyone's attestation (the login
 	// service's vouching for an agent's owner and trust list)
@@ -453,8 +458,7 @@ func (m *Manager) desired(agent, anchor, home string, channels []string, goals b
 			// them apart by the subject.
 			spec{stream: BusStream, name: agent + "_hu_" + ch, hu: true, channel: ch,
 				deliver: DeliverPrefix + "." + agent + ".hu." + ch,
-				filters: []string{m.cfg.Bus + ".hu." + ch + ".*", m.cfg.Bus + ".ans." + ch + ".*",
-					m.cfg.Bus + ".remark." + ch + ".*"}}) // a person's remark in an ask's thread (#770, ADR-031 point 3)
+				filters: m.peopleFilters(ch, remarks)}) // with a person's remarks (#770) for a host that reads them
 		filters = append(filters, m.cfg.Presence+".crown."+ch+".*", m.cfg.Presence+".member."+ch+".*",
 			m.cfg.Presence+".bridge."+ch+".v1", // whether the bridge carries the channel's people
 			// the channel's agents' ask state records (#1295, RT-6.52 step 8): whether an ask is
@@ -766,7 +770,7 @@ type reconcile struct {
 func (r *reconcile) plan(ctx context.Context, anchor, home string) error {
 	m := r.m
 	r.goalsOn = m.GoalsOn() // read once: what is wanted and what is looked for agree
-	r.want = m.desired(r.agent, anchor, home, r.chans, r.goalsOn)
+	r.want = m.desired(r.agent, anchor, home, r.chans, r.goalsOn, remarksOf(ctx))
 	r.wanted = map[string]bool{}
 	for _, w := range r.want {
 		r.wanted[w.stream+"/"+w.name] = true
@@ -1085,7 +1089,6 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 		return err
 	}
 	seq, restart := restartOf(key, starts, ci, freshSession)
-	addCtx := m.pausedIfBound(ctx, ci, freshSession) // read before the old one is deleted (#1401)
 	if ci != nil {
 		if ci.Config.Metadata[metaAgent] != agent {
 			return fmt.Errorf("consumer %s %w", w.name, errOtherAgent)
@@ -1120,7 +1123,8 @@ func (m *Manager) ensureConsumer(ctx context.Context, w spec, agent string, owne
 	if err := m.startOf(ctx, cfg, startAt{key: key, seq: seq, restart: restart}); err != nil {
 		return err
 	}
-	if err := m.add(addCtx, w, cfg); err != nil {
+	// ci was read before the old one was deleted (#1401)
+	if err := m.add(m.pausedIfBound(ctx, w, ci, freshSession), w, cfg); err != nil {
 		return fmt.Errorf("consumer %s: %w", w.name, err)
 	}
 	return nil
@@ -1346,7 +1350,7 @@ func (m *Manager) SweepChannel(ctx context.Context, channel string) error {
 		m.cfg.Bus + ".ch." + channel + ".*":     true,
 		m.cfg.Bus + ".hu." + channel + ".*":     true,
 		m.cfg.Bus + ".ans." + channel + ".*":    true,
-		m.cfg.Bus + ".remark." + channel + ".*": true,
+		m.remarkFilter(channel):                 true,
 		m.cfg.Goals + "." + channel + ".v1":     true,
 		m.cfg.AskCards + "." + channel + ".*.*": true,
 		m.cfg.Trust + "." + channel + ".*":      true,

@@ -270,3 +270,24 @@ async def test_the_gate_for_foreign_requests_judges_a_mandated_task_while_the_pa
 
     monkeypatch.setattr(follow, "judge", read_meanwhile)
     assert await foreignjudge.tasks_of(c, [mine]) == {mine.id: foreignarrival.LATER}
+
+
+async def test_a_mandate_counts_nothing_while_the_sessions_own_login_record_is_missing(monkeypatch):
+    """RT-6.62 step 6, the failure rows of step 5a: with an `ad-hoc` record of the owner kept, a session whose own
+    login record is missing (the connection lost, or not back yet after a reconnect whose carrier needs no new
+    wait) cannot tell its pattern: no mandate marks a post, and nothing is kept, so the next look judges it
+    again; once the record is back and `coordinator` counts, the post is marked."""
+    from types import SimpleNamespace
+
+    from choirbus import pattern
+
+    c = _chat(monkeypatch)
+    mine = _nats_post(HOLDER_NAME, 7)
+    monkeypatch.setattr(pattern, "waits", lambda now=None: False)
+    monkeypatch.setattr(pattern, "_own", lambda: None)
+    monkeypatch.setitem(pattern._kept, WORK, SimpleNamespace(obj={"pattern": pattern.AD_HOC, "home": WORK}))
+    assert await mandate.judge(c, [mine], NOW) == {}
+    assert await mandate.task_marks(c, [mine], now=NOW) == {}
+    assert mine.id not in mandate._judged
+    monkeypatch.delitem(pattern._kept, WORK)
+    assert await mandate.task_marks(c, [mine], now=NOW) == {mine.id: REC}

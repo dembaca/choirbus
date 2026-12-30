@@ -27,7 +27,7 @@ import (
 //	ask card          <askcards>.<home>.<sender>.<ask seq>    (its open asks' full cards, only in its home, stream ASKCARDS; #667, RT-6.43)
 //	request           <req>.<kind>.<agent>                    (history, file or header; never kept; ADR-014 phase 5)
 //	console answer    <prefix>.ans.<home>.<anchor>            (a person's answer to an ask, issue 285: no agent may publish it)
-//	console remark    <prefix>.remark.<home>.<anchor>         (a person's remark in an ask's thread, #770: no agent may publish it)
+//	console remark    <prefix>.note.<home>.<anchor>           (a person's remark in an ask's thread, #770: no agent may publish it)
 //	reading           deliver.<agent>.<...>, only from push consumers the login
 //	                  service creates (ack none, no flow control, subscribed by
 //	                  their literal deliver subject)

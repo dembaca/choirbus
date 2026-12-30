@@ -211,10 +211,11 @@ async def _no_coordinator() -> bool:
 
 
 async def _pattern_waits() -> bool:
-    """Whether the home's pattern is not read yet (pattern.waits, RT-6.62 step 5a)."""
+    """Whether the home's pattern is not read yet (pattern.waits, RT-6.62 step 5a), or cannot be judged for want of
+    the session's own login record while an `ad-hoc` record is kept (pattern.own_missing)."""
     from . import pattern
 
-    return await asyncio.to_thread(pattern.waits)
+    return await asyncio.to_thread(lambda: pattern.waits() or pattern.own_missing())
 
 
 async def unread_pattern(client: ChatPort, posts: Sequence[Post], now: float | None = None) -> set[str]:

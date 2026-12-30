@@ -26,7 +26,7 @@ PROOF = json.loads(CHAIN["post"])["proof"]
 AGENT_FACTS = {"name": "agent a", "home": HOME, "reachable": True, "release": "0.132.0", "mine": True}
 EMPTY = {"agent": AGENT, "name": "agent a", "home": HOME, "id": ID, "text": TEXT, "cut": False, "asked": NOW, "state": "open",
          "closed": 0, "where": WHERE, "tool": None, "allow": None, "salt": None, "call": None, "description": None,
-         "answerable": False, "last": None, "outcome": None}
+         "answerable": False, "doubt": False, "last": None, "outcome": None}
 WHOLE = {"tool": "Bash", "allow": "signed", "salt": b64u(SALT), "call": CALL, "description": SAYS}
 LONG = {"tool": "Bash", "allow": "signed", "salt": b64u(SALT), "call": pv.LONG, "description": pv.LONG_SAYS}
 END = {"state": "closed", "closed": NOW + 60}

@@ -37,6 +37,7 @@ import re
 import secrets
 import signal
 import time
+from collections import deque
 from collections.abc import Awaitable, Callable, Collection, Coroutine, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -321,7 +322,7 @@ _OWN_KINDS = ("mention", "dm", "reaction", "stall")
 
 def _addressed(item: Mapping[str, Any]) -> bool:
     """RT-6.2 step 4: for this agent or for all, outside a guest channel."""
-    return any((item.get("kind") in (*_OWN_KINDS, a2a.HOME_ACCESS, a2a.SESSION_BACK), item.get("to") == a2a.ALL,
+    return any((item.get("kind") in (*_OWN_KINDS, a2a.HOME_ACCESS, a2a.ASK_LAPSED, a2a.SESSION_BACK), item.get("to") == a2a.ALL,
                 item.get("departed"), item.get("not_here"),
                 broadcast(str((item.get("post") or {}).get("message", "")))))
 
@@ -353,6 +354,38 @@ def _held(item: Mapping[str, Any]) -> bool:
     a human or its link post that does not name this agent (RT-6.6 step 5, #666): the
     asking agent owns it."""
     return bool(item.get("gated")) or (bool(item.get("human_ask")) and item.get("kind") not in ("mention", "dm"))
+
+
+# How often one person's remarks wake a session per home (ADR-031 point 7); further ones are data.
+REMARK_WAKES, REMARK_WINDOW_SEC = 20, 3600.0
+
+
+class RemarkWakes:
+    """The hourly bound of a session's wakes by console remarks (RT-6.11 step 14)."""
+
+    def __init__(self) -> None:
+        self._woke: dict[tuple[str, str], deque[float]] = {}
+
+    def take(self, key: tuple[str, str]) -> bool:
+        """Whether a remark of this (person, home) may wake: at most REMARK_WAKES within REMARK_WINDOW_SEC."""
+        now = time.monotonic()
+        woke = self._woke.setdefault(key, deque())
+        while woke and now - woke[0] >= REMARK_WINDOW_SEC:
+            woke.popleft()
+        if len(woke) >= REMARK_WAKES:
+            return False
+        woke.append(now)
+        return True
+
+
+def _own_rules(item: Mapping[str, Any], in_my_thread: bool, my_root: bool) -> str | None:
+    """wake_reason's verdict for an item with rules of its own, None for every other: one held
+    back, a console remark, a post in a guest channel."""
+    if _held(item):
+        return ""
+    if item.get("kind") == "remark":  # RT-6.11 step 14: a trusted person's, within the hourly bound
+        return ADDRESSED if item.get("remark_by_trusted") and not item.get("remark_held") else ""
+    return _guest_reason(item, in_my_thread, my_root) if item.get("guest") else None
 
 
 def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: bool,
@@ -395,10 +428,8 @@ def wake_reason(item: Mapping[str, Any], *, coordinator: bool, in_my_thread: boo
     human and its link post (item human_ask, #666) wake nobody, the coordinator and
     the task thread's starter included, unless they name this agent: the
     asking agent owns them, and they reach the others in the digest."""
-    if _held(item):
-        return ""
-    if item.get("guest"):
-        return _guest_reason(item, in_my_thread, my_root)
+    if (own := _own_rules(item, in_my_thread, my_root)) is not None:
+        return own
     if _addressed(item):
         return ADDRESSED
     if for_the_named(item, my_root):
@@ -446,6 +477,7 @@ def digest(items: Sequence[Mapping[str, Any]], since: float) -> dict[str, Any]:
         text = inert(" ".join(tasks.compact(str(post.get("message", ""))).split()))
         where = f"post {post.get('id', '')}" + (f", thread {post['root_id']}" if post.get("root_id") else "")
         mark = "(not trusted) " if item.get("gated") else ""
+        mark = "(remark) " if item.get("kind") == "remark" else mark  # RT-6.11 step 14
         line = (f"- {item.get('kind')}: {text[:300]}" if not post.get("id") else  # the server's own (RT-6.25)
                 f"- {mark}[{post.get('at', '')}] {post.get('author', '')} ({where}): {text[:300]}")
         if attached := files.attribute(post.get("files")):
@@ -487,6 +519,7 @@ _FLAGS = (
     "open_call",  # RT-6.62 step 7: an `ad-hoc` home's open call woke this agent: take it with ACK, or leave it
     "task_only",  # RT-6.67 step 10: a person's direct message: a task at most, never an approval
     "cut",  # RT-6.67 step 10: the bridge shortened that direct message's body at its bound
+    "remark_by_trusted",  # RT-6.11 step 14: a console remark's writer is trusted; it approves nothing
 )
 
 
@@ -509,8 +542,11 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
                 "home", "channels", "granted",  # home_access (RT-6.10 step 8)
                 "unsigned_hint",  # RT-6.52 (#1153): where a signed answer comes from
                 "withdrawn_hint",  # RT-6.11 step 3: the ask waits again, nothing done on it is undone
+                "lapsed_hint",  # RT-6.11: ask_lapsed: no answer to the ask holds, ask again
                 "stale_hint",  # RT-6.65 step 8: why a post read back is not trusted, and to ask again
+                "asks_unread_hint",  # RT-6.11: the asks file could not judge the answer: it approves nothing
                 "expired_hint",  # RT-6.56 step 5a (#1656): a signed approval that ran out before it was read
+                "edited_hint",  # RT-6.42 step 1: an edited post's yes approves nothing: close the ask, ask anew
                 "answers_ask_of",  # RT-6.62 step 7: an open call answering a gone agent's ask: approves nothing
                 "signature_waived",  # RT-6.11 step 12: the answer needs no signature, by which level and setting; its words may say no
                 *joined.FIELDS):  # RT-6.6 step 15: a new agent's card (agent_joined)

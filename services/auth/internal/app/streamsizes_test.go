@@ -90,9 +90,9 @@ func TestOwnStreamsIsTheFixedList(t *testing.T) {
 	}
 }
 
-// jsLab is an in-process NATS server on loopback with JetStream, ended with the
-// test, and a JetStream client of it.
-func jsLab(t *testing.T) jetstream.JetStream {
+// natsLab is an in-process NATS server on loopback with JetStream, ended with the
+// test, and a connection to it.
+func natsLab(t *testing.T) *nats.Conn {
 	t.Helper()
 	srv, err := server.NewServer(&server.Options{Host: "127.0.0.1", Port: -1, JetStream: true, StoreDir: t.TempDir(), NoLog: true, NoSigs: true})
 	must(t, err)
@@ -104,7 +104,13 @@ func jsLab(t *testing.T) jetstream.JetStream {
 	nc, err := nats.Connect(srv.ClientURL())
 	must(t, err)
 	t.Cleanup(nc.Close)
-	js, err := jetstream.New(nc)
+	return nc
+}
+
+// jsLab is a JetStream client of a natsLab.
+func jsLab(t *testing.T) jetstream.JetStream {
+	t.Helper()
+	js, err := jetstream.New(natsLab(t))
 	must(t, err)
 	return js
 }

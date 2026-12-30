@@ -410,7 +410,7 @@ func match(filter, subject string) bool {
 // read the ask state record beside it (TestAnAgentReadsTheAskStatesOfItsGrantedChannels).
 func TestNoAgentConsumerDeliversAnAskRecord(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats"}}
-	for _, w := range m.desired("agent-a", "alice", "home", []string{"home", "ga"}, true) {
+	for _, w := range m.desired("agent-a", "alice", "home", []string{"home", "ga"}, true, true) {
 		for _, f := range w.filters {
 			for _, s := range []string{"presence.ask.home.agent-b", "presence.ask.ga.agent-a", "stats.agent-b"} {
 				if match(f, s) {
@@ -441,7 +441,7 @@ func TestAnAgentReadsNoPlanBRecord(t *testing.T) {
 func presenceGets() func(string) bool {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats"}}
 	return func(s string) bool {
-		for _, w := range m.desired("agent-a", "alice", "home", []string{"home", "ga"}, true) {
+		for _, w := range m.desired("agent-a", "alice", "home", []string{"home", "ga"}, true, true) {
 			for _, f := range w.filters {
 				if match(f, s) {
 					return w.presence
@@ -512,7 +512,7 @@ func TestMissingStatsRightsAreNamed(t *testing.T) {
 func TestTheGoalsConsumerIsTheHomesOnly(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats", Goals: "goals"}}
 	var goals []spec
-	for _, w := range m.desired("agent-a", "alice", "home", []string{"home", "ga"}, true) {
+	for _, w := range m.desired("agent-a", "alice", "home", []string{"home", "ga"}, true, true) {
 		if w.goals {
 			goals = append(goals, w)
 		}
@@ -529,7 +529,7 @@ func TestTheGoalsConsumerIsTheHomesOnly(t *testing.T) {
 		t.Errorf("deliver policy %v", c.DeliverPolicy)
 	}
 	for _, home := range []string{"", "ga", "elsewhere"} {
-		for _, w := range m.desired("agent-a", "alice", home, []string{"home"}, true) {
+		for _, w := range m.desired("agent-a", "alice", home, []string{"home"}, true, true) {
 			if w.goals {
 				t.Errorf("home %q: a goal consumer", home)
 			}
@@ -542,7 +542,7 @@ func TestTheGoalsConsumerIsTheHomesOnly(t *testing.T) {
 func TestThePresenceConsumerDeliversItsOwnersNotice(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats"}}
 	var filters []string
-	for _, w := range m.desired("agent-a", "alice", "home", []string{"home"}, true) {
+	for _, w := range m.desired("agent-a", "alice", "home", []string{"home"}, true, true) {
 		if w.presence {
 			filters = w.filters
 		}
@@ -564,7 +564,7 @@ func TestThePresenceConsumerDeliversItsOwnersNotice(t *testing.T) {
 	}
 	// The subject token form: a dotted anchor is written with "~".
 	filters = nil
-	for _, w := range m.desired("agent-a", "alice.example", "home", []string{"home"}, true) {
+	for _, w := range m.desired("agent-a", "alice.example", "home", []string{"home"}, true, true) {
 		if w.presence {
 			filters = w.filters
 		}
@@ -581,7 +581,7 @@ func TestThePresenceConsumerDeliversItsOwnersNotice(t *testing.T) {
 	// An anchor that is no lower-case username gives "-", as the publisher's
 	// ownerToken does, so the filter still matches what the service publishes.
 	filters = nil
-	for _, w := range m.desired("agent-a", "Alice", "home", []string{"home"}, true) {
+	for _, w := range m.desired("agent-a", "Alice", "home", []string{"home"}, true, true) {
 		if w.presence {
 			filters = w.filters
 		}
@@ -604,7 +604,7 @@ func TestThePresenceConsumerDeliversItsOwnersNotice(t *testing.T) {
 func TestThePresenceConsumerDeliversTheBotRecords(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats"}}
 	var filters []string
-	for _, w := range m.desired("agent-a", "alice", "home", []string{"home"}, true) {
+	for _, w := range m.desired("agent-a", "alice", "home", []string{"home"}, true, true) {
 		if w.presence {
 			filters = w.filters
 		}
@@ -651,7 +651,7 @@ func TestAPersonReadsTheNoticesOfItsOwnAnchorOnly(t *testing.T) {
 		}
 	}
 	// An agent's filter is unchanged: its owner's notices, as before.
-	for _, w := range m.desired("agent-a", "alice.example", "", nil, true) {
+	for _, w := range m.desired("agent-a", "alice.example", "", nil, true, true) {
 		for _, f := range w.filters {
 			if strings.Contains(f, ".notice.") && !strings.HasPrefix(f, "presence.notice.alice~example.") {
 				t.Errorf("agent filter %q", f)
@@ -692,7 +692,7 @@ func TestAPromptsTextSubjectsFallUnderTheOwnersFilterOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	record, part1, part2 := "prompt.ann~k.agent-x", "prompt.ann~k.agent-x~abcde~1", "prompt.ann~k.agent-x~abcde~2"
-	publishEach(t, m.nc, [][2]string{{record, "record"}, {part1, "text"}, {part2, "text"},
+	publishEach(t, m.nc, PromptsStream, [][2]string{{record, "record"}, {part1, "text"}, {part2, "text"},
 		{"prompt.ann.agent-x~abcde~1", "another"}, {"prompt.bob~k.agent-x~abcde~1", "another"}, {part1, "closed"}})
 	si, err := js.StreamInfo(PromptsStream, &nats.StreamInfoRequest{SubjectsFilter: PersonPromptsFilter("prompt", "ann.k")})
 	if err != nil {
@@ -708,9 +708,16 @@ func TestAPromptsTextSubjectsFallUnderTheOwnersFilterOnly(t *testing.T) {
 	}
 }
 
-// publishEach publishes each subject's body, in order, and waits until the server has them.
-func publishEach(t *testing.T, nc *nats.Conn, msgs [][2]string) {
+// publishEach publishes each subject's body, in order, on core NATS and waits until the
+// stream holds them. A flush says only that the server has the messages; JetStream stores
+// them from a queue of its own, and a no_ack stream such as PROMPTS sends no PubAck to wait for.
+func publishEach(t *testing.T, nc *nats.Conn, stream string, msgs [][2]string) {
 	t.Helper()
+	js, err := nc.JetStream()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := lastSeq(t, js, stream)
 	for _, msg := range msgs {
 		if err := nc.Publish(msg[0], []byte(msg[1])); err != nil {
 			t.Fatal(err)
@@ -719,6 +726,30 @@ func publishEach(t *testing.T, nc *nats.Conn, msgs [][2]string) {
 	if err := nc.Flush(); err != nil {
 		t.Fatal(err)
 	}
+	waitStored(t, js, stream, before+uint64(len(msgs)))
+}
+
+// waitStored waits, up to five seconds, until the stream's last sequence is at least want,
+// so each message published before it is stored (or, past a limit, already replaced).
+func waitStored(t *testing.T, js nats.JetStreamContext, stream string, want uint64) {
+	t.Helper()
+	last := lastSeq(t, js, stream)
+	for end := time.Now().Add(5 * time.Second); last < want; last = lastSeq(t, js, stream) {
+		if time.Now().After(end) {
+			t.Fatalf("%s stored up to sequence %d within 5 s, want %d", stream, last, want)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// lastSeq is the stream's newest sequence.
+func lastSeq(t *testing.T, js nats.JetStreamContext, stream string) uint64 {
+	t.Helper()
+	si, err := js.StreamInfo(stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return si.State.LastSeq
 }
 
 // The PROMPTS prefix must differ from every other one.

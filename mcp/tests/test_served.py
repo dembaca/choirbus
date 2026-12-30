@@ -215,13 +215,14 @@ def test_a_certificate_the_trust_store_does_not_know_names_its_cause() -> None:
 def test_the_worker_ends_itself_after_the_deadline() -> None:
     """RT-6.48: after fetch() gave up, the worker that still reads stops at its next
     chunk instead of reading on from a console that trickles."""
+    import threading
     import time as clock
 
     def trickle(request: httpx.Request) -> httpx.Response:
         return httpx.Response(200, content=iter([b"{", b'"form": 1', b"}"]))
     with pytest.raises(served.Refused, match="not read within"):
         served._get("https://c.example.org/settings/v1", 5.0, httpx.MockTransport(trickle), None, True,
-                    clock.monotonic() - 1)
+                    clock.monotonic() - 1, threading.Event())
 
 
 def test_a_duplicated_key_is_refused_without_echoing_its_name() -> None:
