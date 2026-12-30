@@ -1337,8 +1337,11 @@ const closedReason = "home halted or retired"
 
 // SweepChannel ends at once every consumer's reading of a channel that was halted
 // or retired (ADR-023 point 5, RT-6.50 step 8). It deletes the consumers whose
-// filters name the channel as a whole subject token. Only a console login's
-// consumer that names other channels too stays: it loses the closed one's filter
+// filters name the channel as a whole subject token, and a read of the home's
+// posts (#796): its latest read's filter names the home alone (`ch.<home>.<agent>`),
+// so the sweep finds it by its metadata, like the brake finds every consumer of
+// the person's. Only a console login's consumer
+// that names other channels too stays: it loses the closed one's filter
 // and keeps its position (trim); when that fails it is deleted, and the login's
 // next credential makes it again. A stream's trims start after its deletes, and the
 // sweep goes on to the next stream meanwhile: a busy login holds up no delete, and a
@@ -1369,14 +1372,20 @@ func (m *Manager) SweepChannel(ctx context.Context, channel string) error {
 	for _, st := range m.sweptStreams() {
 		var stay []loginConsumer
 		err := m.sweepInfo(ctx, []string{st}, func(ci *nats.ConsumerInfo) string {
+			md := ci.Config.Metadata
 			switch {
-			case !home.names(ci.Config):
-				return ""
-			case home.trims(ci.Config): // not deleted here
-				stay = append(stay, loginConsumer{st, ci.Name, ci.Config.Metadata[metaPerson]})
-				return ""
+			case home.names(ci.Config):
+				if home.trims(ci.Config) { // not deleted here
+					stay = append(stay, loginConsumer{st, ci.Name, md[metaPerson]})
+					return ""
+				}
+				return "filter"
+			case st == BusStream && md[metaPerson] != "" && md[metaAgent] == "" && md[metaChannels] == channel:
+				// a read of the home's posts (#796): the search's filter names the home
+				// alone, so it is found by its metadata, never by its name
+				return "metadata"
 			}
-			return "filter"
+			return ""
 		}, closedReason)
 		errs = append(errs, err)
 		trims.start(ctx, stay)

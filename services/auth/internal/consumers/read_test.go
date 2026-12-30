@@ -145,3 +145,25 @@ func waitForGone(t *testing.T, m *Manager, name, reason string) {
 	}
 }
 
+
+// TestSweepChannelEndsAReadOfTheAgentLatestPosts: a halted or retired home ends a read of
+// its posts also when the search made the read's consumer — its filter names the home
+// alone (`ch.<home>.<agent>`), which no whole-token match finds, so the sweep takes it by
+// its metadata; another home's latest read stays.
+func TestSweepChannelEndsAReadOfTheAgentLatestPosts(t *testing.T) {
+	nc, m := readManager(t)
+	login := readLogin(t, nc, "person-ann")
+	name := readOf(t, nc, m, "person-ann", login, "dev", ReadLatest, "agent-a")
+	// another login's read of another home's agent: not the closed home's
+	other := readLogin(t, nc, "person-bob")
+	stays := readOf(t, nc, m, "person-bob", other, "other", ReadLatest, "agent-b")
+	if err := m.SweepChannel(ctx20(t), "dev"); err != nil {
+		t.Fatalf("the sweep: %v", err)
+	}
+	if !gone(t, m, BusStream, name) {
+		t.Fatal("the closed home's latest read still stands")
+	}
+	if gone(t, m, BusStream, stays) {
+		t.Fatal("the sweep ended another home's read")
+	}
+}
