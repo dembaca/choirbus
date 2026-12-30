@@ -147,7 +147,7 @@ async def test_an_edit_that_adds_a_mention_is_receipted_once(bus, monkeypatch):
     from choirbus import receipt
     calls = []
 
-    async def arrived(client, post, uid, gated, mine=False, kind="", dm=False):
+    async def arrived(client, post, uid, gated, mine=False, kind="", dm=False, status=""):
         calls.append((post.id, kind))
     monkeypatch.setattr(receipt, "arrived", arrived)
     await _stream(bus, _posted(P1, "deploy is done"), _edited(P1, "@agent-me deploy is done"),
@@ -163,7 +163,7 @@ async def test_a_broadcast_is_passed_to_the_receipt_as_one_for_every_agent(bus, 
     from choirbus import receipt
     calls = []
 
-    async def arrived(client, post, uid, gated, mine=False, kind="", dm=False):
+    async def arrived(client, post, uid, gated, mine=False, kind="", dm=False, status=""):
         calls.append((post.id, kind))
     monkeypatch.setattr(receipt, "arrived", arrived)
     await _stream(bus, _posted(P1, "@channel standup now"), _posted(P2, "deploy is done"))
@@ -177,7 +177,7 @@ async def test_a_broadcast_in_a_guest_channel_is_no_broadcast_for_the_receipt(bu
     from choirbus import receipt
     calls = []
 
-    async def arrived(client, post, uid, gated, mine=False, kind="", dm=False):
+    async def arrived(client, post, uid, gated, mine=False, kind="", dm=False, status=""):
         calls.append((post.id, kind))
     monkeypatch.setattr(receipt, "arrived", arrived)
     bus.inbox.guest_channel_ids = {PROJ}
