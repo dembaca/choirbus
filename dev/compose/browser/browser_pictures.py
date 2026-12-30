@@ -11,7 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from playwright.sync_api import Error, Page, Route
+from playwright.sync_api import Page
 from smoke_common import CONSOLE
 from steps import (
     StepFailed, agent_row, agent_title, answer_button, ask_item, coordinator_option, coordinator_switch, goal,
@@ -58,47 +58,6 @@ def _fill(page: Page, agents: list[BusAgent]) -> tuple[BusAgent, str]:
     for need in needs:
         ask_item(page, need).wait_for(timeout=45_000)
     return crown, needs[0]
-
-
-def _temporary_looks(page: Page, need: str, screenshot: Callable[[Page, str], Path]) -> None:
-    """TEMPORARY (#311): the ask in the drawer while it waits and once its answer is out, which the test makes up in the
-    server's answer (`sent`); and where the activity chart's labels and the next line stand."""
-    def with_sent(route: Route) -> None:
-        answer = route.fetch()
-        rows = answer.json()
-        for row in rows:
-            if row.get("need") == need:
-                row["sent"] = "go"
-        route.fulfill(response=answer, json=rows)
-
-    for width in WIDTHS:
-        page.set_viewport_size({"width": width, "height": 900})
-        page.goto(f"{CONSOLE}/?view=asks")
-        unfold_ask(page, need).get_by_role("button", name="Chat with agent").click()
-        drawer = page.get_by_role("complementary", name="Detail")
-        drawer.wait_for()
-        page.wait_for_timeout(SETTLED_MS)
-        for name in ("waits", "sent"):
-            if name == "sent":
-                page.route("**/v1/asks*", with_sent)
-                try:
-                    drawer.locator(".chip--sent").first.wait_for(timeout=45_000)
-                except Error:
-                    print(f"CHECK NOT OK: no sent chip in the drawer at {width}")
-            print(f"drawer, {name}, {width}: {drawer.locator('.chip').all_inner_texts()}")
-            for theme in THEMES:
-                page.emulate_media(color_scheme=theme)
-                page.wait_for_timeout(300)
-                screenshot(page, f"ask-drawer-{name}-{width}-{theme}")
-        page.unroute("**/v1/asks*")
-        page.goto(f"{CONSOLE}/?view=stats")
-        show_range(page, "24 h")
-        page.wait_for_timeout(SETTLED_MS)
-        print(f"activity chart, {width}: " + str(page.evaluate("""() => {
-          const y = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round) }
-          const labels = [...document.querySelectorAll(".stats-activity__label")].filter((e) => e.offsetParent && e.innerText).map(y)
-          const plot = document.querySelector(".stats-activity__plot"), next = plot?.nextElementSibling
-          return { labels, plot: plot ? y(plot) : null, next: next ? y(next) : null } }""")))
 
 
 def test_every_view_has_its_picture(page: Page, home: Callable[[str], str], agent: Callable[[str, str], BusAgent],
@@ -153,4 +112,3 @@ def test_every_view_has_its_picture(page: Page, home: Callable[[str], str], agen
                 page.emulate_media(color_scheme=theme)
                 page.wait_for_timeout(300)
                 screenshot(page, f"{name}-{width}-{theme}")
-    _temporary_looks(page, need, screenshot)

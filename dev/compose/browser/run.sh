@@ -85,13 +85,6 @@ trap 'exit 143' TERM
 
 rm -rf "$HERE/screenshots"
 
-# TEMPORARY (#311, #1810): the web part of another branch, for its pictures.
-OTHER=0718a9dc7cce7a9d2bd14fcab3b9a70c794f8c49
-say "console/web of $OTHER"
-git -C "$REPO" fetch --quiet --depth 1 origin "$OTHER"
-rm -rf "${REPO:?}/console/web"
-git -C "$REPO" checkout --quiet "$OTHER" -- console/web
-
 # Before the stack there is no secret: this log is shown as it is.
 phase "browser install" 3 install "${TOOLS[@]}" playwright install --with-deps --only-shell chromium ||
     { rc=$?; tail -n 40 "$LOGS/install"; exit "$rc"; }
