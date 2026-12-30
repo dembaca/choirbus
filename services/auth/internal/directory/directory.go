@@ -986,6 +986,15 @@ func (s *Store) settle(ctx context.Context, sub, product, name, from, released s
 // revision (ErrConflict otherwise, ErrNotFound when there is none). The
 // identity `sub` must exist (ErrNoIdentity). The move says where the name
 // came from, when that was another `sub`.
+//
+// A move to another identity is safe by ByAccount's rule: it needs the index
+// key and the identity's record to agree, so a write that stops half way
+// leaves "not found" or the new holder, never the old one once the key moved,
+// in any order of the records. So the order of the steps is fixed: the key
+// moves first (compare and set over rev, after a mark of the move,
+// beginMove), then the new holder's record, last the old holder's
+// (finishAccount); a move that stops is finished from its mark by the next
+// write of that name (settle).
 func (s *Store) PutAccount(ctx context.Context, sub, product, name string, rev uint64) (AccountMove, error) {
 	if err := checkKey(sub); err != nil {
 		return AccountMove{}, err
