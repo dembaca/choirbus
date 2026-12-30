@@ -35,7 +35,7 @@ pytestmark = pytest.mark.skipif(VIBE is None, reason="`vibe` is not on the PATH:
 
 def test_the_texts_agree_on_the_loops_words() -> None:
     """RT-6.69: what the session_start text has the agent schedule is what wake.sh matches."""
-    start = (ROOT / "vibe/hooks/probe-session-start.sh").read_text()
+    start = (ROOT / "vibe/hooks/session-start.sh").read_text()
     wake = (ROOT / "vibe/hooks/wake.sh").read_text()
     assert json.dumps(LOOP)[1:-1] in start, "the text names title and instructions word for word"
     assert "interval_seconds 300" in start

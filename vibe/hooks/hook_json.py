@@ -1,10 +1,10 @@
-"""The JSON of the choirbus-vibe hooks (stdlib only, called by probe-lib.sh and turn_end.py).
+"""The JSON of the choirbus-vibe hooks (stdlib only, called by hook-lib.sh and turn_end.py).
 
-    probe_json.py field <name>         the payload on stdin: prints its own string field <name>,
+    hook_json.py field <name>         the payload on stdin: prints its own string field <name>,
                                        never one nested in a tool's arguments; nothing when it
                                        is missing, null or no string
-    probe_json.py log <event>          the payload on stdin: adds its KEPT fields to the log
-    probe_json.py say <name> <value>…  prints one JSON object of these strings
+    hook_json.py log <event>          the payload on stdin: adds its KEPT fields to the log
+    hook_json.py say <name> <value>…  prints one JSON object of these strings
 """
 
 from __future__ import annotations

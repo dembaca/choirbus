@@ -5,7 +5,7 @@
 # model as a message. Without a server, an answer or Python the turn ends as it would.
 # The log notes that the turn ended and what came of it, never the agent's answer.
 set -eu
-. "${PLUGIN_ROOT}/hooks/probe-lib.sh"
+. "${PLUGIN_ROOT}/hooks/hook-lib.sh"
 payload="$(cat)"
 log_payload post_agent "$payload"
 printf '%s' "$payload" | probe_python turn_end.py 2>/dev/null || :

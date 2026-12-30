@@ -85,7 +85,7 @@ class Vibe:
             "/bin/sh", str(self.root / "hooks" / script), cwd=self.root,
             env={"PATH": os.environ["PATH"], "HOME": str(self.home), "PLUGIN_ROOT": str(self.root),
                  "PLUGIN_DATA": str(self.data), "CB_PROBE_PYTHON": self.python,
-                 # no CB_VIBE_PID: the shell's probe-lib.sh takes the process for this session
+                 # no CB_VIBE_PID: the shell's hook-lib.sh takes the process for this session
                  # from $PPID alone, and that is this test's process (#532).
                  # neither may lead the hook away from its own server
                  "HTTP_PROXY": "http://127.0.0.1:9", "XDG_STATE_HOME": "/nowhere"},
@@ -260,7 +260,7 @@ async def test_another_sessions_file_is_never_used(vibe, waits):
 
 
 async def test_without_a_pid_the_hook_stays_inert(vibe, waits):
-    """#532: run without its shell (probe-lib.sh) the hook has no pid, and it reads none from
+    """#532: run without its shell (hook-lib.sh) the hook has no pid, and it reads none from
     anywhere else — never from the folder, which another session shares."""
     vibe.folder_file(9)
     waits["dm"] = 1
@@ -392,7 +392,7 @@ async def test_in_doubt_a_pass_does_not_wake(vibe, serve, waits):
     assert await vibe.lets_through()
 
 
-@pytest.mark.parametrize("broken", ["wake.py", "probe-lib.sh", "probe_json.py"])
+@pytest.mark.parametrize("broken", ["wake.py", "hook-lib.sh", "hook_json.py"])
 async def test_a_broken_hook_does_not_wake(vibe, serve, waits, broken):
     """RT-6.69: Vibe lets a prompt through when its hook fails, so this one never fails open."""
     await serve(at_home("IDLE · done"))

@@ -84,4 +84,4 @@ override `mcp_servers` in the agent TOML. OpenCode: a permission
 `"<bus-server-name>_*": "deny"`. Cursor: a `beforeMCPExecution` hook
 (subagent files have no tool list). Vibe: nothing to configure, the plugin
 itself denies sub-agents the bus tools (`parent_session_id`,
-`vibe/hooks/probe-pre-tool.sh`). Still put the rule in the sub-agent's prompt.
+`vibe/hooks/pre-tool.sh`). Still put the rule in the sub-agent's prompt.

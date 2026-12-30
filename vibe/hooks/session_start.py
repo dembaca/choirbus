@@ -18,8 +18,8 @@ under a pty, one Vibe session's four turns, /clear, /resume and /fork included: 
 reports the same app-server parent, so the number the tie is hashed from does not change.
 
 Nothing here ever fails the hook: a file that is not there, and every other OSError, is
-swallowed. Nothing goes to stdout (the hook's answer is probe-session-start.sh's);
-probe_json.write_log notes what came of it, as the other hooks do. Stdlib only.
+swallowed. Nothing goes to stdout (the hook's answer is session-start.sh's);
+hook_json.write_log notes what came of it, as the other hooks do. Stdlib only.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from typing import Any
 
 sys.dont_write_bytecode = True  # Vibe keeps its copy of the plugin read-only
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import probe_json  # noqa: E402
+import hook_json  # noqa: E402
 import turn_end  # noqa: E402
 
 #: The `source`s of a session_start that may meet a dead session's number, as Vibe names them.
@@ -42,7 +42,7 @@ BEGIN = ("startup", "resume")
 
 def kept_file(payload: dict[str, Any]) -> Path | None:
     """The file this session's name would be kept in (turn_end.state_file, the name the server
-    owns), None while no Vibe process names the session (CB_VIBE_PID, hooks/probe-lib.sh)."""
+    owns), None while no Vibe process names the session (CB_VIBE_PID, hooks/hook-lib.sh)."""
     if not turn_end.vibe_pid():
         return None
     return turn_end.state_file("nonce", payload)
@@ -90,7 +90,7 @@ def came_of(payload: dict[str, Any]) -> str:
 
 def main() -> None:
     try:
-        payload = probe_json.read()
+        payload = hook_json.read()
     except (OSError, ValueError):
         return  # no payload: nothing is named, so nothing is forgotten
     try:
@@ -101,7 +101,7 @@ def main() -> None:
     if isinstance(payload.get("source"), str):
         seen["source"] = payload["source"]
     try:
-        probe_json.write_log("session_start_name", seen)
+        hook_json.write_log("session_start_name", seen)
     except (OSError, KeyError):
         pass  # no PLUGIN_DATA, no folder to write in: a probe log that cannot be written
 

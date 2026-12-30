@@ -818,7 +818,7 @@ cb_start_file() {
 }
 
 # The pid of the Vibe process this shell belongs to (#532), empty for a shell Vibe did not
-# start. CB_VIBE_PID is set by the plugin's own hooks (hooks/probe-lib.sh) for the shell they
+# start. CB_VIBE_PID is set by the plugin's own hooks (hooks/hook-lib.sh) for the shell they
 # start; in the shell tool, Vibe sets VIBE_SESSION=1 and the parent is that process only for a
 # command that replaces Vibe's own shell (`exec script`): Vibe runs each command as a child of
 # a fresh shell (tests/vibe/test_vibe_shell_tool.py measures it), so a plain `script`, or
@@ -832,7 +832,7 @@ cb_vibe_pid() {
     # environment brought along — that one could name another session's server.
     v="$PPID"
   else
-    # A shell a hook starts, as /choirbus-join's: the hook hands its own number on (probe-lib.sh),
+    # A shell a hook starts, as /choirbus-join's: the hook hands its own number on (hook-lib.sh),
     # because a wrapper or the login script itself sits between it and the Vibe process.
     v="${CB_VIBE_PID:-}"
   fi

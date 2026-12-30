@@ -268,7 +268,7 @@ command = '''printf '{{"decision":"deny","reason":"{DENY_REASON}"}}' '''
 timeout = 10.0
 """
 
-#: TEST ONLY, appended to the copied plugin's hooks/probe-lib.sh: a hook reads the Vibe process
+#: TEST ONLY, appended to the copied plugin's hooks/hook-lib.sh: a hook reads the Vibe process
 #: from $PPID alone (#532), and no test can be Vibe, so the tests give the hooks a number of
 #: their own here and write the files that number names. The real line above is untouched.
 TEST_PID = """\
@@ -328,7 +328,7 @@ class World:
     with_dummy: bool = True
     #: The pid the copied plugin's hooks are told names their Vibe process (TEST ONLY, below), so
     #: a test can write the files that number names (#532). Vibe itself is the only parent a hook
-    #: takes its number from (hooks/probe-lib.sh): the real derivation is proved in
+    #: takes its number from (hooks/hook-lib.sh): the real derivation is proved in
     #: test_vibe_parent_pid.py and by the real server of the gated run.
     vibe_pid: str = "4242"
     project: Path = field(init=False)
@@ -345,11 +345,11 @@ class World:
         shutil.copytree(ROOT / "vibe", plugin)  # follows the skill's symlink, as the installer does
         # The folder the plugin serves goes into mcp.json as the installer writes it, and no pid:
         # a hook takes the Vibe process from $PPID alone (#532), never from a setting it was
-        # started with. Only the copied probe-lib.sh below is given a number, and only by a test.
+        # started with. Only the copied hook-lib.sh below is given a number, and only by a test.
         config = json.loads((plugin / "mcp.json").read_text())
         config["mcpServers"]["choirbus-vibe"]["env"]["CB_WORKSPACE"] = str(self.project)
         (plugin / "mcp.json").write_text(json.dumps(config))
-        with (plugin / "hooks/probe-lib.sh").open("a") as fh:
+        with (plugin / "hooks/hook-lib.sh").open("a") as fh:
             fh.write(TEST_PID)
         server = plugin / "server.sh"
         server.write_text(STAND_IN_SERVER.format(python=sys.executable, dummy=DUMMY,
@@ -363,7 +363,7 @@ class World:
         (self.top / "home/.cache/uv").symlink_to(cache)
         env = {name: value for name, value in self.env("").items() if not name.endswith("_PROXY")}
         got = subprocess.run(
-            [str(ROOT / "scripts/vibe-probe-install.sh"), "--checkout", str(ROOT), "--workspace", str(self.project)],
+            [str(ROOT / "scripts/vibe-plugin-install.sh"), "--checkout", str(ROOT), "--workspace", str(self.project)],
             env=env | {"CB_AGENT_HOMES": "e2e-home"} | settings, capture_output=True, text=True, timeout=300)
         assert got.returncode == 0, got.stderr
         return got.stdout
@@ -387,7 +387,7 @@ class World:
             "HOME": f"{self.top}/home", "VIBE_HOME": f"{self.top}/vibe-home", "TMPDIR": f"{self.top}/tmp",
             "VIBE_TEST_DISABLE_KEYRING": "1", "VIBE_TEST_DISABLE_AUTO_TITLE": "1",
             "HTTPS_PROXY": proxy, "HTTP_PROXY": proxy, "ALL_PROXY": proxy, "NO_PROXY": "127.0.0.1,localhost",
-            # TEST ONLY, the copied probe-lib.sh's: never a number the real plugin reads (#532).
+            # TEST ONLY, the copied hook-lib.sh's: never a number the real plugin reads (#532).
             **({"CB_TEST_VIBE_PID": self.vibe_pid} if self.with_dummy else {}),
         }
 

@@ -1,7 +1,7 @@
 """#532 follow-up: a command the Vibe shell tool runs reaching the bus through a cli/ script.
 
 The Vibe tie is the pid of the Vibe app server: the plugin's hooks and its MCP server are its
-children, so `$PPID` names the session (`vibe/hooks/probe-lib.sh`, `vibe/server.sh`, proved in
+children, so `$PPID` names the session (`vibe/hooks/hook-lib.sh`, `vibe/server.sh`, proved in
 test_vibe_two_sessions.py). A command of Vibe's shell tool is a child of that same process only
 when Vibe's shell is replaced by it — and `cli/choirbus-lib.sh` rests on the parent being that
 process (`cb_vibe_pid`: `$CB_VIBE_PID`, which only a hook sets, else `$PPID` when `VIBE_SESSION`
@@ -89,7 +89,7 @@ printf 'WHO cb_vibe_pid=%s rc=%s ppid=%s file=%s frc=%s\\n' \\
   "${pid:-none}" "$rc" "$PPID" "$name" "$frc"
 """
 
-#: A project hook: the process this session's hooks run under, as vibe/hooks/probe-lib.sh takes it
+#: A project hook: the process this session's hooks run under, as vibe/hooks/hook-lib.sh takes it
 #: (#532) — Vibe starts the hook, so $PPID is the Vibe process itself. One number per line, once
 #: per turn.
 HOOK = """\

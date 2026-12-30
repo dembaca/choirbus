@@ -946,9 +946,9 @@ list, so a name here is one the guard accepts in the code without a mapping.
 | `MM_KEPT` | a name stem in patterns and comments |
 | `MM_REL` | a name stem in patterns and comments |
 | `MM_RR` | a name stem in patterns and comments |
-| `CB_PROBE_STATE_DIR` | the Vibe plugin's probe only (`vibe/hooks/probe-statusline.sh`, `turn_end.py`, #532): another state directory for its status line, its turn-end check and its wake loop than the session's own; no setting of the server, goes with the probe |
-| `CB_PROBE_PYTHON` | the Vibe plugin's probe only (`vibe/hooks/probe-lib.sh`, #532): the Python its hooks run, written into the installed copy by `scripts/vibe-probe-install.sh`; nobody sets it, goes with the probe |
-| `CB_LOGIN_SCRIPT` | the Vibe plugin's probe only (`vibe/hooks/join.py`, #532): `cli/choirbus-login.sh` of the checkout, the one copy of `/choirbus-join`'s lines, written into the installed copy by `scripts/vibe-probe-install.sh`; nobody sets it, goes with the probe |
+| `CB_PROBE_STATE_DIR` | the Vibe plugin's probe only (`vibe/hooks/statusline.sh`, `turn_end.py`, #532): another state directory for its status line, its turn-end check and its wake loop than the session's own; no setting of the server, goes with the probe |
+| `CB_PROBE_PYTHON` | the Vibe plugin's probe only (`vibe/hooks/hook-lib.sh`, #532): the Python its hooks run, written into the installed copy by `scripts/vibe-plugin-install.sh`; nobody sets it, goes with the probe |
+| `CB_LOGIN_SCRIPT` | the Vibe plugin's probe only (`vibe/hooks/join.py`, #532): `cli/choirbus-login.sh` of the checkout, the one copy of `/choirbus-join`'s lines, written into the installed copy by `scripts/vibe-plugin-install.sh`; nobody sets it, goes with the probe |
 
 Script locals in upper case (`STATE_DIR`, `ROOT`, `LISTEN_UNTIL` and so on) are
 set and read inside one script; they are covered by

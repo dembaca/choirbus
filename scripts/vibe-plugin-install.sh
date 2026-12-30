@@ -13,7 +13,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: vibe-probe-install.sh --checkout DIR --workspace DIR [--source DIR] [--venv DIR]
+Usage: vibe-plugin-install.sh --checkout DIR --workspace DIR [--source DIR] [--venv DIR]
   --checkout   the choirbus checkout the server runs from
   --workspace  the project the bus session serves; the plugin goes into its .vibe/plugins
   --source     the plugin directory to copy (default: <checkout>/vibe)
@@ -27,7 +27,7 @@ EOF
 }
 
 die() {
-  echo "vibe-probe-install: $1" >&2
+  echo "vibe-plugin-install: $1" >&2
   exit 1
 }
 
@@ -117,7 +117,7 @@ new="$stage/new"
 cp -RL "$source_dir" "$new"
 printf 'CB_PROBE_PYTHON=%q\n' "$python" > "$new/hooks/probe-env.sh"
 # The one copy of /choirbus-join's lines (cli/choirbus-login.sh), run by the pre_agent hook;
-# exported: join.py reads it as a child process of probe-lib.sh
+# exported: join.py reads it as a child process of hook-lib.sh
 printf 'CB_LOGIN_SCRIPT=%q\nexport CB_LOGIN_SCRIPT\n' "$checkout/cli/choirbus-login.sh" >> "$new/hooks/probe-env.sh"
 
 written="$("$python" -I - "$new" "$checkout" "$workspace" "$venv" <<'PY'
@@ -143,13 +143,13 @@ try:
         raise ValueError(f"{server['command']} is not executable")
     hooks = tomllib.loads((plugin / "ai.mistral.vibe/hooks.toml").read_text())["hooks"]
     scripts = [re.findall(r"\$PLUGIN_ROOT/([^\"]+)", hook["command"]) for hook in hooks]
-    for name in ["skills/choirbus/SKILL.md", "hooks/probe-lib.sh", "hooks/probe_json.py",
+    for name in ["skills/choirbus/SKILL.md", "hooks/hook-lib.sh", "hooks/hook_json.py",
                  "hooks/turn_end.py", "hooks/wake.py", "hooks/join.py", "hooks/session_start.py",
                  *sum(scripts, [])]:
         if not (plugin / name).is_file():
             raise ValueError(f"{name} is missing")
 except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-    sys.exit(f"vibe-probe-install: the plugin in the source is broken: {type(exc).__name__}: {exc}")
+    sys.exit(f"vibe-plugin-install: the plugin in the source is broken: {type(exc).__name__}: {exc}")
 
 env = server.setdefault("env", {})
 env |= {"CB_AGENT_BUS_ROOT": checkout, "CB_WORKSPACE": workspace, "UV_PROJECT_ENVIRONMENT": venv,

@@ -1,4 +1,4 @@
-"""scripts/vibe-probe-install.sh: what it writes into a project, and what it leaves alone (#532).
+"""scripts/vibe-plugin-install.sh: what it writes into a project, and what it leaves alone (#532).
 
 `uv` is a stand-in here, so nothing is built and no Vibe is needed; the install with the real
 `uv`, the real server and a real Vibe is in test_vibe_e2e.py.
@@ -57,7 +57,7 @@ class Machine:
         env = {"PATH": f"{self.top}/bin:{os.environ['PATH']}", "HOME": f"{self.top}/home", "LANG": "en_US.UTF-8",
                "TMPDIR": str(self.top), "CB_AGENT_HOMES": homes, **(settings or {})}
         return subprocess.run(
-            [str(ROOT / "scripts/vibe-probe-install.sh"), "--checkout", str(ROOT),
+            [str(ROOT / "scripts/vibe-plugin-install.sh"), "--checkout", str(ROOT),
              "--workspace", str(workspace or self.project), *args],
             env=env, cwd=self.top, capture_output=True, text=True, timeout=60)
 
@@ -160,8 +160,8 @@ def test_a_flag_sets_no_setting(machine: Machine) -> None:
 BREAKS: dict[str, Callable[[Path], object]] = {
     "no plugin.json": lambda s: (s / "plugin.json").unlink(),
     "bad mcp.json": lambda s: (s / "mcp.json").write_text("{"),
-    "a hook's script is missing": lambda s: (s / "hooks/probe-pre-tool.sh").unlink(),
-    "a hook's script is no shell": lambda s: (s / "hooks/probe-pre-tool.sh").write_text("if\n"),
+    "a hook's script is missing": lambda s: (s / "hooks/pre-tool.sh").unlink(),
+    "a hook's script is no shell": lambda s: (s / "hooks/pre-tool.sh").write_text("if\n"),
     "no skill": lambda s: shutil.rmtree(s / "skills/choirbus"),
 }
 

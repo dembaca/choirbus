@@ -16,7 +16,7 @@ from typing import Any
 
 sys.dont_write_bytecode = True  # Vibe keeps its copy of the plugin read-only
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import probe_json  # noqa: E402
+import hook_json  # noqa: E402
 import turn_end  # noqa: E402
 
 #: This process ends after so long, whatever it waits for: below the hook's 15 s in hooks.toml,
@@ -51,14 +51,14 @@ def ask(payload: dict[str, Any]) -> tuple[str, bool]:
 
 def main() -> None:
     signal.alarm(LIMIT_SEC)
-    payload = probe_json.read()
+    payload = hook_json.read()
     try:
         came, wakes = ask(payload)
     except Exception as exc:  # noqa: BLE001 — whatever fails, this pass does not wake
         came, wakes = f"failed: {type(exc).__name__}", False
     if wakes:
         print("wake", flush=True)
-    probe_json.write_log("wake", {**payload, "bus": came})
+    hook_json.write_log("wake", {**payload, "bus": came})
 
 
 if __name__ == "__main__":

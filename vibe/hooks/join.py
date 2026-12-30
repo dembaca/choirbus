@@ -1,7 +1,7 @@
 """The person's /choirbus-join under Vibe (RT-6.34 step 10, #532): the lines of
 cli/choirbus-login.sh for the person alone — never the model, never the log.
 
-vibe/hooks/probe-pre-agent.sh hands this the payload of the exact prompt `/choirbus-join`
+vibe/hooks/pre-agent.sh hands this the payload of the exact prompt `/choirbus-join`
 (or `/choirbus-join again`) and turns what this prints into the deny's `system_message`:
 the transcript shows it to the person, and the model never sees it, not later either, also
 after a resume (tests/vibe/test_vibe_join.py). The lines are the script's one copy — the same
@@ -11,7 +11,7 @@ extension share (tests/vectors/login-lines.json): a waiting login's link and cod
 #1617), the NATS login state with its start errors, and without a server the script's own
 causes with the last start's failure and its next step (#825). The script finds this
 session's server as under Claude Code (RT-6.17); its path stands in probe-env.sh, written by
-the installer (scripts/vibe-probe-install.sh), and this adds the workspace of the plugin's
+the installer (scripts/vibe-plugin-install.sh), and this adds the workspace of the plugin's
 mcp.json as CB_WORKSPACE, and CB_JOIN_URL and CB_SETTINGS_URL from it, whose values the
 script never prints; and it hands the Vibe process's pid on as CB_VIBE_PID, the number the
 script and the hooks key this session's files on (#532). Nothing is marked shown (no POST
@@ -20,7 +20,7 @@ process's alarm, and Claude Code's command makes none either. Whatever `vibe` wa
 with, the script sees this session's server only: the variables of another harness's shell
 (a Claude Code session id, another project, an endpoint, another state folder) are SCRUBbed
 out, and without a server our own first line answers, not the script's Claude-Code advice.
-Stdlib only; run by probe-pre-agent.sh.
+Stdlib only; run by pre-agent.sh.
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True  # Vibe keeps its copy of the plugin read-only
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import probe_json  # noqa: E402
+import hook_json  # noqa: E402
 import turn_end  # noqa: E402
 
 #: This process ends after so long, whatever it waits for: below the hook's 10 s in hooks.toml.
@@ -86,17 +86,17 @@ def state_of(lines: list[str]) -> str:
 
 def note(state: str) -> None:
     try:
-        probe_json.write_log("join", {"bus": state})
+        hook_json.write_log("join", {"bus": state})
     except Exception:  # noqa: BLE001 — a log that cannot be written never fails the command
         pass
 
 
 def main() -> None:
     signal.alarm(LIMIT_SEC)
-    payload = probe_json.read()
+    payload = hook_json.read()
     script = os.environ.get("CB_LOGIN_SCRIPT", "")
     if not script or not os.path.isfile(script):
-        note("no script")  # probe-pre-agent.sh answers with its one plain line
+        note("no script")  # pre-agent.sh answers with its one plain line
         return
     env = dict(os.environ)
     for name in SCRUB:  # another session's or another harness's leftovers never name ours

@@ -29,7 +29,7 @@ MAIL="$(printf '\342\234\211')"               # U+2709, unread
 HAND="$(printf '\360\237\231\213')"          # U+1F64B, an open ask
 NEWER="$(printf '\342\254\206')"              # U+2B06, a newer release
 CROWN_MARK="$(printf '\360\237\221\221')"    # U+1F451, the crown
-. "${PLUGIN_ROOT}/hooks/probe-lib.sh"
+. "${PLUGIN_ROOT}/hooks/hook-lib.sh"
 payload="$(cat)"
 # A sub-agent or a fork runs in its parent's process: it gets no line of its own (#532).
 parent="$(json_field "$payload" parent_session_id)"

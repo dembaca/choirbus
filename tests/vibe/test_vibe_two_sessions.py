@@ -48,13 +48,13 @@ exec "__PYTHON__" -I "__MCP__" "__MESSAGES__" "__PARENTS__"
 """
 
 #: A hook of the plugin itself, as the production one is: the process its session runs under
-#: (probe-lib.sh: CB_VIBE_PID=$PPID) and the state file that number and the folder name — the
-#: folder hashed as probe-statusline.sh hashes it, so a hook and the server must find one name.
+#: (hook-lib.sh: CB_VIBE_PID=$PPID) and the state file that number and the folder name — the
+#: folder hashed as statusline.sh hashes it, so a hook and the server must find one name.
 HOOK = """\
 #!/bin/sh
 set -eu
 umask 077
-. "${PLUGIN_ROOT}/hooks/probe-lib.sh"
+. "${PLUGIN_ROOT}/hooks/hook-lib.sh"
 payload="$(cat)"
 state="${CB_PROBE_STATE_DIR:-$HOME/.local/state/choirbus}"
 pid="${CB_VIBE_PID:-}"

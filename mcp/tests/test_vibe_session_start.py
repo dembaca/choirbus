@@ -21,7 +21,7 @@ inside one: the app server keeps running (measured under a pty, every hook event
 process reports one ppid across /clear, /resume and /fork), so its lock is held and its tie is
 unchanged, and the name stays either way.
 
-The hook is run as Vibe runs it (hooks/probe-lib.sh: `python -IS session_start.py`, the payload on
+The hook is run as Vibe runs it (hooks/hook-lib.sh: `python -IS session_start.py`, the payload on
 stdin, CB_VIBE_PID from the hook's own parent), and what came of it is read from the log it
 writes into PLUGIN_DATA.
 """
@@ -141,7 +141,7 @@ def test_clear_and_fork_never_forget_the_name_even_without_a_server(tmp_path: Pa
 
 
 def test_without_a_vibe_pid_nothing_is_named(tmp_path: Path) -> None:
-    """A hook Vibe did not start names no session (probe-lib.sh hands no CB_VIBE_PID): no part
+    """A hook Vibe did not start names no session (hook-lib.sh hands no CB_VIBE_PID): no part
     of another session's is ever read or removed."""
     w = World(tmp_path)
     kept = w.kept_already()

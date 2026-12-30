@@ -10,7 +10,7 @@
 # prompt is refused: the login is the person's, no model answers it. The probe log keeps
 # none of the lines.
 set -eu
-. "${PLUGIN_ROOT}/hooks/probe-lib.sh"
+. "${PLUGIN_ROOT}/hooks/hook-lib.sh"
 payload="$(cat)"
 log_payload pre_agent "$payload"
 prompt="$(json_field "$payload" prompt)"

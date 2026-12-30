@@ -206,7 +206,7 @@ def _secret(haystack: str) -> list[str]:
 
 
 def _probe_env(w: Any) -> None:
-    """What the installer writes beside the plugin (scripts/vibe-probe-install.sh): the one
+    """What the installer writes beside the plugin (scripts/vibe-plugin-install.sh): the one
     copy of the command's lines, cli/choirbus-login.sh of this checkout, exported for the
     hook's child process."""
     (w.project / ".vibe/plugins/choirbus-vibe/hooks/probe-env.sh").write_text(

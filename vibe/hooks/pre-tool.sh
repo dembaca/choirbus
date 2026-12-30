@@ -5,7 +5,7 @@
 # the payload's own fields, never ones inside the tool's arguments; a payload
 # that cannot be read is refused.
 set -eu
-. "${PLUGIN_ROOT}/hooks/probe-lib.sh"
+. "${PLUGIN_ROOT}/hooks/hook-lib.sh"
 payload="$(cat)"
 if ! parent="$(json_field "$payload" parent_session_id)" \
   || ! tool="$(json_field "$payload" tool_name)"; then

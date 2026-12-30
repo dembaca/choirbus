@@ -11,7 +11,7 @@
 umask 077
 
 # The installer names the Python of the server's environment here
-# (scripts/vibe-probe-install.sh); without it, python3 of the PATH. It names the checkout's
+# (scripts/vibe-plugin-install.sh); without it, python3 of the PATH. It names the checkout's
 # cli/choirbus-login.sh too (CB_LOGIN_SCRIPT, the one copy of /choirbus-join's lines).
 if [ -f "${PLUGIN_ROOT}/hooks/probe-env.sh" ]; then
   . "${PLUGIN_ROOT}/hooks/probe-env.sh"
@@ -36,11 +36,11 @@ probe_python() {
 }
 
 probe_json() {
-  probe_python probe_json.py "$@"
+  probe_python hook_json.py "$@"
 }
 
 log_payload() {
-  # $1: event name, $2: the payload JSON. Only the fields probe_json.py lists
+  # $1: event name, $2: the payload JSON. Only the fields hook_json.py lists
   # are kept; a log that cannot be written never fails the hook.
   printf '%s' "$2" | probe_json log "$1" 2>/dev/null || :
 }

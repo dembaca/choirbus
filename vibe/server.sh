@@ -10,7 +10,7 @@
 #
 # Vibe starts a plugin's MCP server with a default environment plus the
 # mcp.json env: the CB_* settings of the session do NOT reach it, so the
-# installed mcp.json carries them (scripts/vibe-probe-install.sh writes it).
+# installed mcp.json carries them (scripts/vibe-plugin-install.sh writes it).
 set -eu
 
 root="${CB_AGENT_BUS_ROOT:-}"
@@ -40,7 +40,7 @@ fi
 # so $PPID is that process; handed on because `uv` below may sit between it and the server.
 # Never a number that is already there (no ${CB_VIBE_PID:-…}): the server never sees Vibe's own
 # environment, a hook does, so an inherited one would let a hook read another session's file.
-# The hooks take the same $PPID (hooks/probe-lib.sh), so each session finds its own endpoint
+# The hooks take the same $PPID (hooks/hook-lib.sh), so each session finds its own endpoint
 # file and never another's.
 CB_VIBE_PID="$PPID"
 export CB_VIBE_PID

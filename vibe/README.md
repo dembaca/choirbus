@@ -137,7 +137,7 @@ export CB_TRUSTED_HUMANS='<you>'                  # whose yes counts for your ag
 
 # 3. install into the project
 cd /ABS/PATH/choirbus-vibe
-scripts/vibe-probe-install.sh --checkout "$PWD" --workspace /ABS/PATH/project
+scripts/vibe-plugin-install.sh --checkout "$PWD" --workspace /ABS/PATH/project
 
 # 4. start a new session, in the project's folder itself
 cd /ABS/PATH/project && vibe
@@ -194,7 +194,7 @@ git -C /ABS/PATH/clone worktree add --detach /ABS/PATH/project/.worktrees/choirb
 
 # step 3, with the venv inside the checkout (the default under ~/.cache is not visible)
 cd /ABS/PATH/project/.worktrees/choirbus-vibe
-scripts/vibe-probe-install.sh --checkout "$PWD" --workspace /ABS/PATH/project --venv "$PWD/mcp/.venv"
+scripts/vibe-plugin-install.sh --checkout "$PWD" --workspace /ABS/PATH/project --venv "$PWD/mcp/.venv"
 ```
 
 Only Vibe itself runs in the sandbox; the installer runs outside it, as above. This

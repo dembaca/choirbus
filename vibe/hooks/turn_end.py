@@ -34,7 +34,7 @@ from typing import Any
 
 sys.dont_write_bytecode = True  # Vibe keeps its copy of the plugin read-only
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import probe_json  # noqa: E402
+import hook_json  # noqa: E402
 
 #: Vibe's budget of retries per turn (_MAX_POST_AGENT_RETRIES, Vibe 3.2.1).
 MAX_RETRIES = 3
@@ -61,7 +61,7 @@ def workspace(payload: dict[str, Any]) -> str:
 
 
 def vibe_pid() -> str:
-    """The Vibe process this hook runs under (CB_VIBE_PID, hooks/probe-lib.sh), "" without one:
+    """The Vibe process this hook runs under (CB_VIBE_PID, hooks/hook-lib.sh), "" without one:
     a plain pid of ASCII digits above 1, as session_file.vibe_pid reads it in the server (the
     check comes before `int`, which would raise for "²")."""
     pid = os.environ.get("CB_VIBE_PID", "").strip()
@@ -222,7 +222,7 @@ def ask(payload: dict[str, Any]) -> tuple[str, dict[str, str] | None]:
 
 
 def main() -> None:
-    payload = probe_json.read()
+    payload = hook_json.read()
     try:
         note_end()  # held or not: the end that follows a retry notes a later one
         came, said = ask(payload)
@@ -230,7 +230,7 @@ def main() -> None:
         came, said = f"failed: {type(exc).__name__}", None
     if said:
         print(json.dumps(said), flush=True)
-    probe_json.write_log("turn_end", {**payload, "bus": came})
+    hook_json.write_log("turn_end", {**payload, "bus": came})
 
 
 if __name__ == "__main__":
