@@ -364,6 +364,44 @@ async def test_the_ask_ids_re_read_what_a_read_left_missing() -> None:
         {"login": LOGIN, "home": "dev", "ids": ["n1:dev:3000"]}]
 
 
+async def test_a_deleted_id_blocks_no_later_one() -> None:
+    """An id the stream no longer holds is done the moment the read passes it: the next
+    read starts at what is left, so a far id behind a deleted one is still found."""
+    monkey = pytest.MonkeyPatch()
+    monkey.setattr(threads, "PAGE_SCANNED", 2)
+    try:
+        reader = StubReader(per_read=[[post(4, pending=2999), post(5, pending=2998)],
+                                      [post(3000, pending=0)]])
+        directory = AskDirectory([Answer(200, read_answer(pending=3000)),
+                                  Answer(200, read_answer(pending=1))])
+        reads = the_reads(reader, directory)
+        answer = await reads.ask_ids("t", ["n1:dev:3", "n1:dev:3000"])
+    finally:
+        monkey.undo()
+    assert answer.status == 200 and answer.doc["locked"] == []
+    assert [p["id"] for p in answer.doc["posts"]] == ["n1:dev:3000"]
+    assert directory.bodies == [
+        {"login": LOGIN, "home": "dev", "ids": ["n1:dev:3", "n1:dev:3000"]},
+        {"login": LOGIN, "home": "dev", "ids": ["n1:dev:3000"]}]
+
+
+async def test_one_missing_id_costs_one_read() -> None:
+    """A single id the stream no longer holds needs exactly one read: the read passes it,
+    and what it passed is done — no re-read of the same id until the budget is gone."""
+    monkey = pytest.MonkeyPatch()
+    monkey.setattr(threads, "PAGE_SCANNED", 2)
+    try:
+        reader = StubReader(per_read=[[post(4, pending=2999), post(5, pending=2998)]])
+        directory = AskDirectory([Answer(200, read_answer(pending=3000))])
+        reads = the_reads(reader, directory)
+        answer = await reads.ask_ids("t", ["n1:dev:3"])
+    finally:
+        monkey.undo()
+    assert answer.status == 200
+    assert answer.doc == {"locked": [], "posts": []}
+    assert len(directory.bodies) == 1
+
+
 async def test_a_locked_home_is_skipped_and_named() -> None:
     """A home the login service refuses (403) or does not hold (404) is skipped and named
     in `locked`: its ids show the page's lock, and the rest of the request goes on."""

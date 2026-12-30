@@ -48,8 +48,9 @@ LATEST_MAX = 10
 IDS_MAX = 16
 
 # The posts behind the ids an ask names: the ids of one home, at most this many in all;
-# a read that ends before the largest named one is made again for what is missing, at
-# most this many reads per request (ids far apart in a busy home).
+# a read that ends before the largest named one is made again for what is missing, from
+# one budget of at most this many reads for the whole request, its homes together (ids
+# far apart in a busy home); what the budget does not reach stays missing, normal text.
 ASK_IDS_MAX = 16
 IDS_READS_MAX = 4
 
@@ -239,6 +240,7 @@ class IdsCollect(_Collect):
         super().__init__(bus, home)
         self.want = want
         self.largest = max(want)
+        self.past = False    # a delivery passed the largest id: the rest are gone
 
     def take_post(self, post: Post) -> None:
         if post.seq in self.want:
@@ -252,6 +254,7 @@ class IdsCollect(_Collect):
             # past the largest id: the named posts are gone from the stream, and
             # nothing older can follow in one that delivers by sequence
             self.done = True
+            self.past = True
             return
         super().take(subject, data, reply)
 
@@ -402,10 +405,14 @@ class Reads:
     async def ask_ids(self, access: str, post_ids: list[str]) -> homes.Answer:
         """The posts behind the ids an ask names: their author and time alone, in one
         read per home, made again for what a read left missing — ids far apart in a
-        busy home — at most IDS_READS_MAX reads per request. A home the login service
-        refuses to read (403) or does not hold (404) is skipped and named in `locked`:
-        its ids show the page's lock; the rest stay missing without an error, and a
-        read that ran out of time answers 503, never ids that look found and are not."""
+        busy home — from one budget of IDS_READS_MAX reads for the whole request, its
+        homes together; what the budget does not reach is simply missing. After each
+        read every id it passed is done, found or no longer in the stream, so the next
+        starts at what is left and a deleted id blocks no later one. A home the login
+        service refuses to read (403) or does not hold (404) is skipped and named in
+        `locked`: its ids show the page's lock; the rest stay missing without an error,
+        and a read that ran out of time answers 503, never ids that look found and are
+        not."""
         if not post_ids or len(post_ids) > ASK_IDS_MAX:
             return homes.Answer(400, {"error": "name at most 16 post ids"})
         homes_of: dict[str, list[int]] = {}
@@ -416,11 +423,11 @@ class Reads:
             homes_of.setdefault(parsed[0], []).append(parsed[1])
         found: dict[str, Post] = {}
         locked: list[str] = []
+        budget = IDS_READS_MAX       # one budget for the request, not one per home
         for home, seqs in homes_of.items():
             want = set(seqs)
-            for _ in range(IDS_READS_MAX):
-                if not want:
-                    break
+            while want and budget > 0:
+                budget -= 1
                 collect = IdsCollect(self.settings.bus_subject, home, want)
                 answer = await self._run(access, {"login": self.reader.login, "home": home,
                                                  "ids": [f"n1:{home}:{s}" for s in sorted(want)]},
@@ -436,10 +443,13 @@ class Reads:
                     return homes.Answer(503, {"error": "the read did not finish"})
                 for post in collect.posts:
                     found[post.id] = post
-                    want.discard(post.seq)
+                # every id the read passed is done — found, or no longer in the stream:
+                # the next read starts at what is left, so a deleted id blocks no later
+                # one and costs one read, not IDS_READS_MAX
+                want = {seq for seq in want if seq > collect.last_seq}
                 log_read("ids", home, 0, len(collect.posts), self.person, collect.refused)
-                if collect.nothing:
-                    break               # the stream holds nothing at or after these ids
+                if collect.nothing or collect.past:
+                    break               # the stream holds nothing more of these ids
         return homes.Answer(200, {"locked": sorted(locked), "posts": [
             {"id": post_id, "author": post.author, "at": int(post.at * 1000)}
             for post_id, post in sorted(found.items())]})
