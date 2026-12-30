@@ -1,0 +1,81 @@
+"""The browser test's fixtures (#1810). Playwright and the stack's helpers are imported inside them, so a pytest
+run that only walks through this directory needs neither."""
+
+from __future__ import annotations
+
+import os
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Browser, BrowserContext, Page
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport() -> Iterator[None]:
+    """An error's text goes to a public job log: without what was typed and without the codes in addresses.
+    run.sh checks the whole output once more before it prints it (logcheck.py)."""
+    outcome: Any = yield
+    report = outcome.get_result()
+    if report.failed and report.longrepr is not None:
+        from scrub import scrub
+
+        report.longrepr = scrub(str(report.longrepr))
+
+
+@pytest.fixture(scope="session")
+def stack() -> None:
+    """The seeded stack, its console ready for a login. Only on a GitHub runner (README)."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        pytest.exit("the browser test runs only on a GitHub Actions runner (dev/compose/browser/README.md)", 2)
+    from steps import wait_for_console
+
+    wait_for_console()
+
+
+@pytest.fixture(scope="session")
+def chromium(stack: None) -> Iterator[Browser]:
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch()
+        yield browser
+        browser.close()
+
+
+@pytest.fixture
+def new_context(chromium: Browser) -> Iterator[Callable[..., BrowserContext]]:
+    """A browser of a person's own, with no cookies: `new_context(width=390)` for a narrow one."""
+    opened: list[BrowserContext] = []
+
+    def make(width: int = 1280, height: int = 900) -> BrowserContext:
+        opened.append(chromium.new_context(viewport={"width": width, "height": height}, locale="en-US"))
+        return opened[-1]
+
+    yield make
+    for context in opened:
+        context.close()
+
+
+@pytest.fixture
+def page(new_context: Callable[..., BrowserContext]) -> Page:
+    return new_context().new_page()
+
+
+@pytest.fixture
+def home(stack: None) -> Callable[[str], str]:
+    """`home("carol")`: a new home of carol's."""
+    from steps import make_home
+
+    return lambda user: make_home(user, f"browser-{time.time_ns() // 1_000_000}")
+
+
+@pytest.fixture
+def screenshot() -> Callable[[Page, str], Path]:
+    from steps import screenshot as take
+
+    return take
