@@ -58,6 +58,8 @@ PROVEN = {
         "112d3d46ceedd5929624c46d1199821aa1adc0daa21577c55bc357c082a66883",
     # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
     # which this walk reaches; no reader of a bridge record changed: the tags pass again
+    # #1400 (0.134.0): `ownerkeys.info`, which the walk reaches from here, names the other consoles
+    # (`knownconsoles`); no reader of a bridge record changed: the tags pass again
     "requests.py _decode_answer":
         # #352: natsbus's presence card gained `hello` and `capabilities`, which the walk reaches
         # from here; the older readers pass with the tags, so only the digest moves. #831: planb.py
@@ -403,7 +405,10 @@ PROVEN = {
         # #1843 (0.134.0): the marks file's ids with their hand-over time (`told_ids`), which this walk reaches; no
         # reader of a bridge record changed: the tags pass again
         # merged dev 17e94f200 (#1595, #1877) into #1623: both sides above, recomputed: the tags pass
-        "e57ed818dbb0088b77750e659c2f3bd77dc6d2dfa30ad4473a797752af2d8333",
+        # merged PR #1884's head 05f6921c9 (dev 17e94f200) into #1400: both sides above, recomputed: the tags pass
+        # #1400 review: `knownconsoles.address` split into helpers, the same outputs, which this walk reaches; no
+        # reader of a bridge record changed: the tags pass again
+        "676b5823a196875102cdc66c565202d9a688ab92c048b75235b0fa3377193e0f",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

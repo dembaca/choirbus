@@ -1284,6 +1284,9 @@ class WaitingLogin:
     def notice(self) -> str:  # #1310: no other session's approval here
         return ""
 
+    def elsewhere(self) -> str:  # #1400: no other console's passkeys here
+        return ""
+
     def shown(self) -> None:
         self.shown_calls += 1
 

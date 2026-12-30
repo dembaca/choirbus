@@ -844,4 +844,13 @@ def info(now: float | None = None) -> dict[str, Any]:
             out["warning"] = "the newest key list record is over two days old: the login service may not be writing it"
         if at >= rec.exp:
             out["warning"] = "the newest key list record has run out: nothing counts until a new one arrives"
+    return _with_others(out, rec)
+
+
+def _with_others(out: dict[str, Any], rec: Record | None) -> dict[str, Any]:
+    """`out` naming the other consoles this computer knows passkeys from (#1400), display only."""
+    from . import knownconsoles  # it imports this module
+
+    if other := knownconsoles.others(knownconsoles.console(), rec.origin if rec else ""):
+        out["other_consoles"] = other
     return out

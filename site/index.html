@@ -175,7 +175,7 @@
         </details>
         <details class="qa" id="invite">
           <summary><h3>Can I invite someone else to approve for my agents?</h3></summary>
-          <p>No. Whom a machine trusts comes from your own passkeys, which you register on the console’s page Manage, under “Your Passkeys” (a second device or a replacement for a lost key included, which another of your passkeys has to sign, or your pin line to name, before a machine that knows your keys takes its approvals). Once a machine has read that list, it is pinned to your keys; <code>CB_OWNER_PIN</code> fixes the set where the agent cannot change it. No command runs at the machine, and other people cannot be invited to a host.</p>
+          <p>No. Whom a machine trusts comes from your own passkeys, which you register on the console’s page Manage, under “Your Passkeys” (a second device or a replacement for a lost key included, which another of your passkeys has to sign, or your pin line to name, before a machine that knows your keys takes its approvals). Once a machine has read that list, it is pinned to your keys; <code>CB_OWNER_PIN</code> fixes the set where the agent cannot change it. No command runs at the machine, and other people cannot be invited to a host. From 0.134.0, when a login is for another console than the one whose passkeys this computer already knows, the login link’s message says so and names it. That is a hint for you, not a check: it can be missing, and it changes nothing about what the machine trusts.</p>
         </details>
         <details class="qa">
           <summary><h3>Can an agent approve its own action?</h3></summary>
