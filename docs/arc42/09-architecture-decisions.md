@@ -10875,8 +10875,9 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      browser's check, RT-6.52 steps 10a, 10d and 1f). Each console login that reads gets its own person's records from the trust carrier
      ([RT-6.52 step 10a](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)), and
      the browser judges them itself, by the hosts' rules and against the person's own key list, so the
-     console's server can hold a record back but make none up (`trust/ownSettings.ts`,
-     `trust/envelope.ts`; host and browser answer the same vectors, `tests/vectors/own-settings.json`).
+     console's server can hold a record back but, as long as it hands on the login service's key list
+     unchanged, make none up (the list is not signed, and the page itself comes from that server too,
+     ADR-025 point 9; `trust/ownSettings.ts`, `trust/envelope.ts`; host and browser answer the same vectors, `tests/vectors/own-settings.json`).
      The newest `chat-approvals` and `foreign-requests` count over all homes, a `follow` for the home of
      its subject, which must be the home it names. Two of one second, one of the future, one this release
      cannot read and a follow by a key off the list are a doubt, and no older record is shown instead; an

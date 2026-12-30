@@ -83,9 +83,15 @@ export const newestKnown = ({ stated, side }: Pick<Facts, "stated" | "side">): n
 export function standingOf(f: Facts): Standing {
   if (f.side.state === "reading") return "reading"
   const newest = newestKnown(f)
-  if (f.over !== null && newest <= f.over) return newest > (f.saved?.iat ?? 0) || f.saved === null ? "started" : "known"
+  if (f.over !== null && newest <= f.over) return startedOver(f, newest)
   if (f.saved === null) return withoutCopy(f, newest)
   return newest > f.saved.iat ? "elsewhere" : "known"
+}
+
+/** After "Start over", while nothing newer came. A reading that says since that there never was a setting settles it. */
+function startedOver(f: Facts, newest: number): Standing {
+  if (f.saved === null) return withoutCopy(f, newest) === "unset" ? "unset" : "started"
+  return newest > f.saved.iat ? "started" : "known"
 }
 
 function withoutCopy({ side, mine }: Facts, newest: number): Standing {
@@ -94,6 +100,10 @@ function withoutCopy({ side, mine }: Facts, newest: number): Standing {
   if (newest > 0 || side.full || side.refused !== undefined) return "elsewhere"
   return mine === undefined ? "reading" : "unset" // the agents may still state one
 }
+
+/** Whether the person started over and picked nothing yet: what holds is still not shown, so no level is drawn as
+ * chosen. */
+export const undecided = (s: { standing: Standing; pending: boolean }): boolean => s.standing === "started" && !s.pending
 
 /** What a gesture rests on: whose page it is, how the setting stands there and the record it was drawn from. A click
  * signs only while this is still the same (RT-6.52 step 1b). */

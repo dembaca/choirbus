@@ -160,6 +160,20 @@ describe("RT-6.52 step 1f what a setting's row says", () => {
       page().foreign.startOver()
       page().approvals.startOver()
       expect([shut(APPROVALS), shut(FOREIGN)]).toEqual([false, false])
+      // what holds is still not shown: no level is pressed and the page says why, until one is picked
+      for (const label of [APPROVALS, FOREIGN]) {
+        expect(pressed(label)).toEqual([])
+        expect(row(label)).toContain(ELSEWHERE_TEXT)
+        expect(row(label)).not.toContain("Start over")
+      }
+      expect(html()).not.toContain("Approval classes")
+      expect(page().settings.pending).toBe(false)
+      page().foreign.pick("nobody")
+      page().approvals.pick("none")
+      expect([pressed(APPROVALS), pressed(FOREIGN)]).toEqual([["Off"], ["Nobody"]])
+      expect(row(APPROVALS)).toContain("— → Off")
+      expect(row(APPROVALS)).toContain("Approval classes")
+      expect(html()).not.toContain(ELSEWHERE_TEXT)
     }
   })
 
@@ -259,6 +273,22 @@ describe("RT-6.52 step 1f what a setting's row says", () => {
     expect(row(FOREIGN)).toContain(UNREAD_TEXT)
     expect(row(FOREIGN)).toContain(`Try again: ${FOREIGN}`)
     expect(html()).not.toContain("Start over")
+  })
+
+  it("5b. after Start over nothing is pressed, until a reading says that nothing was ever set", async () => {
+    answer = { state: "unreadable", records: [] }
+    await settled()
+    page().approvals.startOver()
+    page().foreign.startOver()
+    for (const label of [APPROVALS, FOREIGN]) {
+      expect([pressed(label), shut(label)]).toEqual([[], false])
+      expect(row(label)).toContain(UNREAD_TEXT)
+    }
+    answer = came()
+    page().foreign.own.again()
+    await vi.waitFor(() => { expect(row(FOREIGN)).toContain(NOT_SET) })
+    expect([pressed(APPROVALS), pressed(FOREIGN)]).toEqual([["All"], []])
+    expect(html()).not.toMatch(/Changed elsewhere|Could not be read/)
   })
 
   it("5b. Start over after it says that approvals of another browser are not kept", async () => {
@@ -962,6 +992,22 @@ describe("RT-6.52 step 1f what was known stays known", () => {
     await settled()
     if (locks) elsewhere()
     else expect([pressed(APPROVALS), pressed(FOREIGN), shut(APPROVALS), shut(FOREIGN)]).toEqual([["Off"], ["People I approve"], false, false])
+  })
+
+  it.each([[-60, true], [60, false]])("a removal's time a day and %i s ahead of this browser's clock is read: %s", async (more, reads) => {
+    const rows = await older(), at = NOW + DAY + more
+    keys = { ...keys, removed: keys.removed.map((r) => ({ ...r, at })) }
+    answer = came(...rows, ["garden", await approvals(at)], ["garden", await requests(at)])
+    await settled()
+    for (const label of [APPROVALS, FOREIGN]) expect([pressed(label), shut(label)]).toEqual([[], true])
+    if (reads) { elsewhere(); return }
+    expect(html()).toContain(UNREAD_TEXT)
+    expect([loadApprovals("ann"), loadForeign("ann")]).toEqual([null, null])
+    // nor does it give a number: what is signed after "Start over" is numbered by this browser's clock
+    await signAnew()
+    for (const iat of [loadApprovals("ann")?.iat, loadForeign("ann")?.iat]) expect(Math.abs((iat ?? 0) - NOW)).toBeLessThan(60)
+    await poll()
+    expect([pressed(APPROVALS), pressed(FOREIGN)]).toEqual([["Host only"], ["Nobody"]])
   })
 
   it.each([["another copy", true], ["no copy", false]])("a second browser with a slow clock and %s says \"Changed elsewhere\" of the new record until its clock is there, then takes it", async (_what, copy) => {

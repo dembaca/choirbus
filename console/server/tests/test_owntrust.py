@@ -10,10 +10,12 @@ from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
+import httpx
 import pytest
 
 from console_server import nats_read, owntrust
 from console_server.app import Console
+from console_server.auth import AuthError, Refused
 from console_server.nats_read import PersonReader
 from console_server.owntrust import OwnTrust
 from test_http import get
@@ -94,7 +96,7 @@ def test_a_message_that_is_dropped_still_came() -> None:
 
 def test_two_connections_of_a_renewal_count_each_record_once() -> None:
     t = joined()
-    feed(t, rec(1), rec(2), beat(2))
+    feed(t, rec(1), rec(2), beat(2), now=99.0)
     t.join(2, 100.0)
     assert t.state(101.0) == "complete"     # a renewal hides nothing
     feed(t, rec(4), conn=2, now=101.0)      # the new connection is ahead of the old one
@@ -109,9 +111,48 @@ def test_two_connections_of_a_renewal_count_each_record_once() -> None:
 def test_a_connection_without_heartbeats_ends_a_complete_reading() -> None:
     """An older login service again, or a consumer it could not keep: the records may be old by now."""
     t = joined()
-    feed(t, beat(0))
+    feed(t, beat(0), now=99.0)
     t.join(2, 100.0)
     assert t.state(114.0) == "complete" and t.state(115.0) == "unreadable"
+
+
+def test_heartbeats_that_stop_end_a_complete_reading_on_a_standing_connection() -> None:
+    """The consumer is gone and the connection stands: what was read may be old by now."""
+    t = joined()
+    feed(t, rec(1), beat(1), now=1.0)
+    feed(t, beat(1), now=6.0)
+    assert [t.state(at) for at in (20.9, 21.0)] == ["complete", "unreadable"] and not t.gap
+    t.wait_again(30.0)
+    assert [t.state(at) for at in (44.9, 45.0)] == ["reading", "unreadable"]
+    feed(t, beat(1), now=50.0)
+    assert t.state(50.0) == "complete" and got(t) == [("dev", "raw-1")]
+
+
+def test_a_delivery_is_a_sign_of_life_too() -> None:
+    """A consumer that delivers sends no idle heartbeat meanwhile."""
+    t = joined()
+    feed(t, beat(0), now=1.0)
+    feed(t, rec(1), now=14.0)
+    assert [t.state(at) for at in (28.9, 29.0)] == ["complete", "unreadable"]
+
+
+def test_a_renewal_after_silence_waits_anew_and_carries_nothing() -> None:
+    t = joined()
+    feed(t, beat(0), now=1.0)
+    t.join(2, 100.0)
+    assert [t.state(at) for at in (100.0, 114.9, 115.0)] == ["reading", "reading", "unreadable"]
+
+
+def test_a_late_repeat_past_the_remembered_deliveries_is_no_gap() -> None:
+    """`Dedupe` remembers 512: a new connection may read later what the old one read long before."""
+    t = joined()
+    feed(t, rec(1), beat(1))
+    t.join(2, 2.0)
+    feed(t, rec(2), rec(3), beat(3), conn=1, now=2.0)
+    t._order._seen.clear()
+    t._order._seen_set.clear()
+    feed(t, rec(2), rec(3), beat(3), conn=2, now=3.0)
+    assert t.state(3.0) == "complete" and not t.gap and len(got(t)) == 3
 
 
 @pytest.mark.parametrize("conn", [1, 2])
@@ -314,6 +355,40 @@ async def test_a_replacement_that_fails_leaves_the_reader_and_the_session(consol
     assert view.reader is old and old.running and old.state == "reading" and len(dialer.tokens) == 2
     assert view._next is None and console.sessions.view(cookie.split("=", 1)[1]) is view
     assert not dialer.conns[0].is_closed
+
+
+@pytest.mark.parametrize("error", [Refused("no"), AuthError("down"), httpx.ConnectError("gone")])
+async def test_without_an_access_token_try_again_fails_and_costs_no_replacement(console: Console, error: Exception) -> None:  # noqa: F811
+    dialer = Dialer()
+    cookie = await logged_in(console, dialer)
+    view = console.sessions.view(cookie.split("=", 1)[1])
+    await gap(view, dialer.conns[0])
+    with mock.patch.object(view.keys, "access", mock.AsyncMock(side_effect=error)):
+        for _ in range(3):
+            assert await retry(console, cookie) == (200, {"did": "failed"})
+    assert not view._replacing and len(dialer.tokens) == 1
+    assert await replace(console, cookie, dialer) == "replaced"
+
+
+async def test_a_logout_while_the_access_token_is_fetched_starts_no_reader(console: Console) -> None:  # noqa: F811
+    dialer = Dialer()
+    cookie = await logged_in(console, dialer)
+    view = console.sessions.view(cookie.split("=", 1)[1])
+    await gap(view, dialer.conns[0])
+    asked = asyncio.Event()
+
+    async def access() -> str:
+        await asked.wait()
+        return "fresh"
+
+    with mock.patch.object(PersonReader, "start") as start, mock.patch.object(view.keys, "access", access):
+        job = asyncio.create_task(view.own_trust_retry())
+        await asyncio.sleep(0)
+        console.sessions.drop(cookie.split("=", 1)[1])
+        asked.set()
+        assert await job == "failed"
+    start.assert_not_called()
+    assert view._next is None
 
 
 async def test_two_retries_at_once_start_one_reader(console: Console) -> None:  # noqa: F811

@@ -14,7 +14,7 @@ import {
 } from "./foreignState"
 import type { Own } from "./ownRead"
 import { useWaiting, type Waiting } from "./rateWait"
-import { basisOf, CHANGED_TEXT, copyOf, locked, newestKnown, standingOf, statedTop, type Standing } from "./standing"
+import { basisOf, CHANGED_TEXT, copyOf, locked, newestKnown, standingOf, statedTop, undecided, type Standing } from "./standing"
 import { followSignerOf, ownSignerKey } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
 import { useLeft } from "./useLeft"
@@ -261,10 +261,10 @@ function shownFrom(
   }
 }
 
-/** The level drawn as chosen: none while nothing is known or was ever set, and after the setting's end, until one is
- * picked. */
+/** The level drawn as chosen: none while nothing is known or was ever set, and after the setting's end or "Start over",
+ * until one is picked. */
 function pressedOf(s: { standing: Standing; closed: boolean; over: boolean }, { draft, pending }: ReturnType<typeof foreignBox>): ForeignLevel | null {
-  if (s.closed) return null
+  if (s.closed || undecided({ standing: s.standing, pending })) return null
   return pending || !(s.over || s.standing === "unset") ? draft.def : null
 }
 
