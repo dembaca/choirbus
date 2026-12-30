@@ -311,3 +311,35 @@ async def test_a_dm_to_a_signed_off_agent_by_its_bot_of_another_home_waits_by_th
                         raising=False)
     out = await _post(port, monkeypatch, "far-" + OLD)
     assert (out["posted"], out["over"], out["to"]) == (True, "nats", OLD)
+
+
+async def test_a_readable_name_two_running_agents_carry_is_refused_as_ambiguous(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.36 step 7 (#1746): a readable name two running agents' records state (never honestly) names neither: the
+    refusal says so and which NATS names to use, nothing sent; it never says no such agent is known."""
+    port, _, fake = make()
+    assert fake is not None
+    for name in (NEW, OLD2):
+        fake.presence[name] = "online"
+        fake.dm_lane.add(name)
+        _record(fake, name)
+    out = await _post(port, monkeypatch, READABLE)
+    assert out["posted"] is False
+    assert out["refused"] == (f"{READABLE} is ambiguous: it names 2 agents ({NEW}, {OLD2}); nothing sent: address "
+                              "one by its NATS name")
+    assert _sent(fake) == []
+
+
+async def test_a_readable_name_while_the_list_of_agents_is_loading_says_it_is_loading(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.36 step 7 (#1746): before the presences are read (`synced` false) a readable name of no agent read yet may
+    be one not read yet: said so, nothing sent; once synced and still nobody's, it is `no agent of that name is known`."""
+    port, _, fake = make()
+    assert fake is not None
+    fake.synced = False
+    out = await _post(port, monkeypatch, READABLE)
+    assert out["posted"] is False
+    assert out["refused"] == f"the list of agents is still loading: nothing sent to {READABLE}; try again in a moment"
+    assert _sent(fake) == []
+    fake.synced = True
+    assert "no agent of that name is known" in (await _post(port, monkeypatch, READABLE))["refused"]

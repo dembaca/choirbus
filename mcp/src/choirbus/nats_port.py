@@ -735,6 +735,12 @@ def is_person(user_id: str) -> bool:
     return user_id.startswith(PERSON)
 
 
+def _loading_refusal(to: str) -> str:
+    """A DM refused while the presences are not read yet (RT-6.36 step 7, #1640): the name may be an agent's not
+    read yet, so nothing is said of it."""
+    return f"the list of agents is still loading: nothing sent to {to}; try again in a moment"
+
+
 def _person_refusal(to: str) -> str:
     """A DM to a person is refused (RT-6.36 step 7, RT-6.47): people are asked with ask_human."""
     return f"{to} is a person: ask people with ask_human; nothing sent"
@@ -2558,17 +2564,22 @@ class NatsPort:
         bridge's bot of it (bridge_name: the record bound to the name's owner; since #991 also
         foreign_bridge_name, the same record for an agent of another home). Never a name a
         presence states of itself. '' for none, and for a `to` that would name two."""
+        found = self._fresh_named(to)
+        return next(iter(found)) if len(found) == 1 else ""
+
+    def _fresh_named(self, to: str) -> set[str]:
+        """Every fresh NATS name `to` names the ways `named` reads (#402, #413): more than one
+        only where two agents' records state one readable name (never honestly), which `named`
+        then leaves unnamed, no guess, and `dm_refusal` calls ambiguous."""
         bus = self._live()
         want = to.strip().lstrip("@").lower()
         if bus is None or not want:
-            return ""
+            return set()
         fresh = [n for n in bus.presence_snapshot() if bus.presence_of(n) != "offline"]
         found = {n for n in fresh if n.lower() == want and is_nats_user(n)}
-        # #413: the bare readable name, only from the fresh records — two agents'
-        # records naming one (never honestly) leave it unnamed, no guess.
-        found |= {n for n in fresh if self.alias_of(n).lower() == want}
+        found |= {n for n in fresh if self.alias_of(n).lower() == want}  # #413: only the fresh records
         found |= self._named_by_bot(fresh, want)
-        return next(iter(found)) if len(found) == 1 else ""
+        return found
 
     def _kept_hits(self, bus: BusLike, want: str) -> tuple[list[str], bool]:
         """(the kept, not fresh names `want` names, whether a fresh agent names it too): by the
@@ -2625,8 +2636,7 @@ class NatsPort:
             return ""
         loading = not getattr(bus, "synced", True)  # the presences are not read yet (start, reconnect)
         if loading and self._waits_for_presences(hits, want):
-            return (f"the list of agents is still loading: nothing sent to {want}; "
-                    "try again in a moment")
+            return _loading_refusal(want)
         if len(hits) > 1:
             return (f"{to.strip()} is ambiguous: it names {len(hits)} signed-off agents "
                     f"({', '.join(sorted(hits))}); nothing sent: address one by its NATS name")
@@ -2678,10 +2688,12 @@ class NatsPort:
         Mattermost (#1746, RT-6.47), so whatever `dm` did not carry is refused here, by this server,
         and nothing is asked of the bridge. A session without a channel says why (`alone`); a
         signed-off or unknown agent's name, `dm_unreachable`'s word; a person this session knows,
-        `ask_human`; an agent of this bus without a DM lane now, to mention it in its home; any other
-        name (a Mattermost bot that is no Choirbus agent, a person this session does not know) is no
-        agent it knows. While the bus is not connected, no name is judged: what it reads of the agents
-        may be old, so that is the reason, and the sender tries again later."""
+        `ask_human`; an agent of this bus without a DM lane now, to mention it in its home; a name two
+        running agents carry, ambiguous, with the NATS names to use; any other name (a Mattermost bot
+        that is no Choirbus agent, a person this session does not know) is no agent it knows, or, while
+        the presences are not read yet, not known yet. While the bus is not connected, no name is
+        judged: what it reads of the agents may be old, so that is the reason, and the sender tries
+        again later."""
         to = username.strip().lstrip("@")
         if why := self.alone():
             return f"nothing sent: {why}"
@@ -2696,6 +2708,11 @@ class NatsPort:
         if name := self.named(username):
             return (f"{name} reads no direct message over NATS now: nothing sent to {to}; mention it in its "
                     f"home (@{name})")
+        if len(many := self._fresh_named(to)) > 1:
+            return (f"{to} is ambiguous: it names {len(many)} agents ({', '.join(sorted(many))}); nothing sent: "
+                    "address one by its NATS name")
+        if not getattr(self._bus, "synced", True):  # an agent of the name may not be read yet
+            return _loading_refusal(to)
         return f"no agent of that name is known: nothing sent to {to}; a person is asked with ask_human"
 
     def _person_named(self, to: str) -> bool:
