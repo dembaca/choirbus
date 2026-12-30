@@ -50,6 +50,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import ssl
 import time
 from collections import deque
@@ -67,7 +68,7 @@ from choirbus import natsbus, signedobj
 from choirbus.natsbus import NO_OWNER
 from choirbus.natsbus import connect_reason as _connect_reason
 
-from . import answers, askcards, config, early, goals, groups, notices, prompt_answer, prompts, reading, service_health, trustsend, verdicts
+from . import answers, askcards, config, early, goals, groups, notices, prompt_answer, prompts, reading, service_health, threads, trustsend, verdicts
 from .auth import Refused, Tokens
 from .dedupe import Dedupe
 from .fleet import ASK_EXPIRED_SEC, Fleet, Sent
@@ -139,6 +140,11 @@ _OPTIONAL_DENIED = re.compile(r'permissions violation for subscription to "deliv
 
 class Ended(Exception):
     """The session's reading ends; its text is the state the browser sees."""
+
+
+class NoConnection(Exception):
+    """A read or a request of a login whose connection is not live (ADR-015's amendment
+    of 2026-12-11: the page says the read could not run, never that it was empty)."""
 
 
 Renew = Callable[[str], Awaitable[Tokens]]   # the refresh token → fresh tokens
@@ -314,6 +320,9 @@ class View:
         # the full ask cards of the asks in the records (#667 part 2, RT-6.43 steps 6 and 14)
         self.card_book = askcards.CardBook()
         self.prompt_book = prompts.PromptBook()
+        # the threads the session read (#796, ADR-015's amendment of 2026-12-11, point 5):
+        # bounded, kept minutes, dropped at the session's end — nothing to disk
+        self.thread_book = threads.ThreadBook()
         # the status records of the login service and the bridge (ADR-044, an operator's reader)
         self.services = service_health.ServiceBook(presence_subject)
         self.fleet.card_lookup = self.card_book.card
@@ -357,6 +366,7 @@ class View:
         self._closed = True
         if self._seen_all is not None:
             self._seen_all.cancel()
+        self.thread_book = threads.ThreadBook()   # the threads it read go with it (#796)
         if self.reader is not None:
             self.reader.stop()
         if self.sender is not None:
@@ -1089,6 +1099,12 @@ class PersonReader(_Publisher):
         # the login's prompts consumer (RT-6.43, the permission prompts, read only)
         self.deliver_prompts = f"{base}.prompts"
         self.deliver_notices = f"{base}.notices"
+        # the answers of the console's requests (#796): one wildcard under the login's own
+        # deliver right, not one subscription per request — eight subscriptions is all the
+        # credential allows (maxPersonSubs)
+        self.deliver_req = f"{base}.req.>"
+        # the chat link requests waiting for their answer, by request id
+        self._req_answers: dict[str, asyncio.Future[bytes]] = {}
         self.record_subject = f"{settings.presence_subject}.{PERSON}.{self.login}.v1"
         self.name: str | None = None            # from the login's own record
         self.anchor: str | None = None
@@ -1456,6 +1472,14 @@ class PersonReader(_Publisher):
                                                  msg.reply, consumer, self._notices.anew):
                 view.fire()
 
+        async def req_answer(msg: Any) -> None:
+            # an answer to one of the console's requests (#796): the subject's last token
+            # is the request id, and the answer is the waiter's alone
+            rid = msg.subject.rsplit(".", 1)[-1]
+            waiter = self._req_answers.get(rid)
+            if waiter is not None and not waiter.done():
+                waiter.set_result(msg.data)
+
         await nc.subscribe(self.deliver_presence, cb=presence)
         if not self.member:
             # a member's reader has no stats consumer and its subscribe right denies the subject
@@ -1473,6 +1497,10 @@ class PersonReader(_Publisher):
             if not self._prompts_logged:
                 self._prompts_logged = True
                 log.warning("console: no prompts subscription (%s): no permission prompts shown", exc)
+        try:
+            await nc.subscribe(self.deliver_req, cb=req_answer)
+        except Exception as exc:   # a login service before the requests: none are answered
+            log.warning("console: no request answers subscription (%s)", exc)
         await nc.subscribe(self.deliver_notices, cb=notice)
         await nc.flush()
 
@@ -1544,3 +1572,90 @@ class PersonReader(_Publisher):
         if out == "refused" and await self.early.renew_for(home, since):
             out = await self._send(subject, body, what)
         return out
+
+    # --- the console's reads of a home's posts (#796) -----------------------------
+
+    async def run_read(self, deliver: str, collect: Any, wait: float) -> None:
+        """One read's deliveries (ADR-015's amendment of 2026-12-11, point 2): subscribe
+        the read's deliver subject on the connection in use, hand each delivery to
+        ``collect.take`` until the read is done — the count, a bound or ``wait`` seconds —
+        then leave the subject again: a read never outlives its page. The consumer is the
+        login service's, which it deletes after ten seconds whatever this does; a renewal
+        that replaced the connection meanwhile ends the read at ``wait`` with what came.
+        A delivery the collector refuses is its own word; an error here says the read
+        could not run (no connection, a subscribe refused)."""
+        nc = self._nc
+        if nc is None or nc.is_closed:
+            raise NoConnection(self.login)
+        done = asyncio.Event()
+
+        async def delivery(msg: Any) -> None:
+            try:
+                collect.take(msg.subject, msg.data, msg.reply)
+            except Exception:  # noqa: BLE001 - a bad delivery never fails the read
+                log.warning("console: login %.10s…: a read's delivery was not taken", self.login)
+                return
+            if collect.done:
+                done.set()
+
+        sub = await nc.subscribe(deliver, cb=delivery)
+        try:
+            await nc.flush()
+            if not collect.done:
+                try:
+                    await asyncio.wait_for(done.wait(), wait)
+                except asyncio.TimeoutError:
+                    pass
+        finally:
+            try:
+                await sub.unsubscribe()
+            except Exception:  # noqa: BLE001 - the connection may already be gone
+                pass
+
+    async def chat_links(self, post_ids: list[str], wait: float = 5.0) -> dict[str, str] | None:
+        """The chat's https links of the posts named (#796): one request to the bridge on
+        ``<req>.chatlinks.<anchor>.<login>`` — the asker is the person's login under the
+        anchor the login's own record states, which the credential's right fixes, and the
+        bridge checks against the home's owner and members — with the answer on
+        ``deliver.person.<login>.req.<request id>``, which the login's wildcard
+        subscription takes. The reply is set before the publish, so an answer that
+        outruns the flush is kept; the publish is not checked (a bridge without the site
+        answers nothing): a request without an answer in ``wait`` seconds is None, and
+        the page shows no link. The payload and the answer are read strictly."""
+        if not post_ids or len(post_ids) > 16:
+            return None
+        anchor = self.anchor or ""
+        if anchor == NO_OWNER or not notices.TOKEN_RE.fullmatch(anchor):
+            return None
+        nc = self._nc
+        if nc is None or nc.is_closed:
+            return None
+        rid = secrets.token_hex(8)
+        reply = f"deliver.{PERSON}.{self.login}.req.{rid}"
+        loop = asyncio.get_running_loop()
+        waiter: asyncio.Future[bytes] = loop.create_future()
+        self._req_answers[rid] = waiter
+        try:
+            await nc.publish(f"{self.settings.req_subject}.chatlinks.{anchor}.{self.login}",
+                             json.dumps({"v": 1, "ids": post_ids}).encode(), reply=reply)
+            await nc.flush()
+            body = await asyncio.wait_for(asyncio.shield(waiter), wait)
+        except Exception:  # noqa: BLE001 - no answer in time is no link
+            return None
+        finally:
+            self._req_answers.pop(rid, None)
+        try:
+            doc = json.loads(body)
+            if (not isinstance(doc, dict) or doc.get("v") != 1
+                    or not isinstance(doc.get("links"), list)):
+                raise ValueError("not the answer's form")
+            for row in doc["links"]:
+                if (not isinstance(row, dict) or not isinstance(row.get("id"), str)
+                        or not isinstance(row.get("link"), str)
+                        or not row["link"].startswith("https://")):
+                    raise ValueError("not the answer's form")
+            links = {row["id"]: row["link"] for row in doc["links"]}
+        except (ValueError, KeyError, TypeError):
+            log.warning("console: login %.10s…: a chat link answer was dropped", self.login)
+            return None
+        return links

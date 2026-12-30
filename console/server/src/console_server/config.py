@@ -117,6 +117,10 @@ class Settings:
     # the trust carrier's prefix (the login service's CB_AUTH_TRUST_PREFIX): a person's signed
     # object goes out on <trust>.<home>.<anchor> (RT-6.52 step 10c)
     trust_subject: str = "trust"
+    # the request scaffold's prefix (the login service's CB_AUTH_REQ_PREFIX): the console's
+    # chat link request goes out on <req>.chatlinks.<login> and is answered on the login's
+    # own deliver subject (#796)
+    req_subject: str = "req"
     # the bot username prefixes the agent list strips for its short names (#467);
     # none by default: names are shown whole
     name_prefixes: tuple[str, ...] = ()
@@ -229,6 +233,7 @@ def find() -> Settings:
         stats_stream=given_or("CB_CONSOLE_STATS_STREAM", "STATS"),
         bus_subject=given_or("CB_CONSOLE_BUS_SUBJECT", "bus"),
         trust_subject=given_or("CB_CONSOLE_TRUST_SUBJECT", "trust"),
+        req_subject=given_or("CB_CONSOLE_REQ_PREFIX", "req"),
         name_prefixes=_listed(given("CB_CONSOLE_NAME_PREFIXES")),
         web_dir=given("CB_CONSOLE_WEB_DIR"),
         metrics_nkey_file=given("CB_CONSOLE_METRICS_NKEY_SEED_FILE"),
@@ -562,7 +567,8 @@ def _check_subjects(s: Settings) -> None:
     for names, what in (((s.presence_subject, s.presence_stream), "CB_CONSOLE_PRESENCE_SUBJECT/STREAM"),
                         ((s.stats_subject, s.stats_stream), "CB_CONSOLE_STATS_SUBJECT/STREAM"),
                         ((s.bus_subject,), "CB_CONSOLE_BUS_SUBJECT"),
-                        ((s.trust_subject,), "CB_CONSOLE_TRUST_SUBJECT")):
+                        ((s.trust_subject,), "CB_CONSOLE_TRUST_SUBJECT"),
+                        ((s.req_subject,), "CB_CONSOLE_REQ_PREFIX")):
         if any(not name or any(c in name for c in ". *>") for name in names):
             raise ConfigError(f"{what}: one plain token")
     if s.stats_subject in (s.presence_subject, "deliver"):
@@ -572,6 +578,10 @@ def _check_subjects(s: Settings) -> None:
                           " not deliver or notice")
     if s.trust_subject in (s.presence_subject, s.stats_subject, s.bus_subject, "deliver", "notice"):
         raise ConfigError("CB_CONSOLE_TRUST_SUBJECT: not the presence, stats or bus prefix,"
+                          " not deliver or notice")
+    if s.req_subject in (s.presence_subject, s.stats_subject, s.bus_subject, s.trust_subject,
+                         "deliver", "notice"):
+        raise ConfigError("CB_CONSOLE_REQ_PREFIX: not the presence, stats, bus or trust prefix,"
                           " not deliver or notice")
 
 
