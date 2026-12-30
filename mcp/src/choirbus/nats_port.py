@@ -4669,8 +4669,8 @@ class NatsPort:
     def _holds_any(self, key: str, target: str) -> bool:
         """Whether the agent holds an answer to its ask `target` that counted or whose person may approve, no refusal
         and not taken back (`asks.held_by`), or a reply there is on its way to it (`_reply_waits`). Never to the
-        server's own ask for a held foreign request."""
-        if asks.is_foreign(key, target):
+        server's own ask."""
+        if asks.is_server(key, target):
             return False
         if self._reply_waits(key, target):
             return True
@@ -4689,11 +4689,11 @@ class NatsPort:
         return unknown or self._person_approves(anchor)
 
     def lapsed_asks(self) -> tuple[str, ...]:
-        """This session's open asks that lapsed (RT-6.11), for bus_info; never the server's own for a held foreign
-        request (RT-6.63 step 7)."""
+        """This session's open asks that lapsed (RT-6.11), for bus_info; never the server's own (RT-6.63
+        step 7, RT-6.68)."""
         key = identity.key_now(self)
         try:
-            return tuple(sorted(pid for pid in asks.lapsed_asks(key) if not asks.is_foreign(key, pid)))
+            return tuple(sorted(pid for pid in asks.lapsed_asks(key) if not asks.is_server(key, pid)))
         except UnicodeError:  # an asks file that cannot be read names none
             return ()
 

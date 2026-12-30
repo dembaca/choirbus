@@ -114,9 +114,9 @@ async def test_the_answer_of_somebody_who_may_not_approve_is_none(begin: Begin, 
     assert await _judged(s) == ([] if readable else ["ask_lapsed"])
 
 
-async def test_the_servers_own_ask_for_a_held_request_stays(begin: Begin, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
+async def test_the_servers_own_ask_stays(begin: Begin, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
     s = await begin(["+1"])
-    monkeypatch.setattr(asks, "is_foreign", lambda _uid, pid: pid == ASK_ID)
+    monkeypatch.setattr(asks, "is_server", lambda _uid, pid: pid == ASK_ID)
     _gap(s, "cut")
     await _judged(s)
     assert not asks.lapsed(ME, ASK_ID)

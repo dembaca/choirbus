@@ -494,6 +494,18 @@ async def test_the_agent_hears_nothing_of_a_foreign_requests_ask_that_lapsed(liv
     assert not [n for n in lease.backlog_notes() if OTHER_ID in n]
 
 
+async def test_the_agent_hears_nothing_of_the_servers_ask_for_clear_that_lapsed(live: Live, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.68: the agent never asked it, so neither an event nor bus_info names it."""
+    _told_by(monkeypatch, live.w, live.bus)
+    asks.add(ME, OTHER_ID, "dembaca", OTHER_ID, kind="question", typed={"class": "approach", "scope": asks.RESET_SCOPE})
+    _breaks(live.bus, 60)
+    live.lane.comes(60, _reaction_body(OTHER, "two"))
+    live.lane.comes(61, _post(mm="s"))
+    await live.passed(61)
+    assert asks.lapsed(ME, OTHER_ID) and _kinds(await live.told()) == ["mention"]
+    assert not [n for n in lease.backlog_notes() if OTHER_ID in n]
+
+
 async def test_the_heartbeat_tells_what_was_not_told_yet(monkeypatch: pytest.MonkeyPatch) -> None:
     looked: list[str] = []
     monkeypatch.setattr(asklapse, "tell", looked.append)

@@ -282,9 +282,9 @@ async def test_one_found_under_an_open_ask_by_the_threads_read_lapses_it_too(beg
     assert _lapsed_and_stale(await _items(s)) and asks.lapsed(ME, ASK_ID)
 
 
-async def test_the_servers_own_ask_for_a_held_request_does_not_lapse(begin: Begin, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_the_servers_own_ask_does_not_lapse(begin: Begin, monkeypatch: pytest.MonkeyPatch) -> None:
     s = await begin(["+1"])
-    monkeypatch.setattr(asks, "is_foreign", lambda _uid, pid: pid == ASK_ID)
+    monkeypatch.setattr(asks, "is_server", lambda _uid, pid: pid == ASK_ID)
     assert not s.w.port._agent_has("home", backlog.Item(61, "dembaca", backlog.POST, SEQ))
 
 

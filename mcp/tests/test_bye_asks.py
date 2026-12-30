@@ -82,7 +82,7 @@ def test_a_crash_publishes_nothing_new() -> None:
 
 def _file(monkeypatch: Any) -> int:
     """The asks file of one session: kept, answered, old, resolved, a login approval, a held
-    foreign request's ask and a permission prompt."""
+    foreign request's ask, the server's ask for `/clear` and a permission prompt."""
     monkeypatch.setattr(stats, "_uid", UID)
     now = int(time.time())
     asks.add(UID, "n1:home:1", "dembaca", "n1:home:1", title="kept", at=now - 600)
@@ -94,15 +94,17 @@ def _file(monkeypatch: Any) -> int:
     asks.add(UID, "n1:home:5", "dembaca", "n1:home:5", title=login_notice.ASK_TITLE, at=now - 200)
     asks.add(UID, "n1:home:6", "dembaca", "n1:home:6", title="A request from mallory", at=now - 100,
              typed={"class": "approach", "scope": asks.FOREIGN_SCOPE})
+    asks.add(UID, "n1:home:7", "dembaca", "n1:home:7", title="Please type /clear", at=now - 50,
+             typed={"class": "approach", "scope": asks.RESET_SCOPE})
     asks.add(UID, "n1:home:8")  # a permission prompt
     return now
 
 
 def test_the_bye_keeps_only_own_open_asks_under_24_hours(monkeypatch) -> None:
-    """No answered, resolved or older ask; no login approval, no held foreign request's ask and no
-    permission prompt: nobody receives their answer once the session ended."""
+    """No answered, resolved or older ask; no login approval, neither of the server's own asks (a held foreign
+    request's, the one for `/clear`, RT-6.68) and no permission prompt: nobody receives their answer once the session ended."""
     _file(monkeypatch)
-    assert {a.mm for a in server._open_asks()} >= {"n1:home:2", "n1:home:3", "n1:home:5", "n1:home:6"}
+    assert {a.mm for a in server._open_asks()} >= {"n1:home:2", "n1:home:3", "n1:home:5", "n1:home:6", "n1:home:7"}
     assert [a.mm for a in server._bye_asks()] == ["n1:home:1"]
 
 
