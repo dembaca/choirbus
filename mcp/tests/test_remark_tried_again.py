@@ -1,6 +1,7 @@
 """RT-6.11 step 14, RT-6.65 step 4: a console remark whose hand-over fails is tried again as a person's event is, live
 and from the backlog: it arrives exactly once and before what came after it. One that always fails is skipped and named,
-nothing of it stays behind, and no ask lapses by it: it is never an answer."""
+nothing of it stays behind, and the ask stays: a remark is never an answer, and an ask lapses through it only while it
+waits unread (RT-6.42 step 9a)."""
 
 from __future__ import annotations
 
@@ -95,7 +96,7 @@ async def test_with_an_asks_file_that_can_be_read_only_at_a_later_try_it_arrives
 
 
 @pytest.mark.parametrize("before", [None, Question("mallory", to_agent=True)], ids=["no post before", "a post before"])
-async def test_one_that_always_fails_is_skipped_leaves_nothing_and_no_ask_lapses(heard: Session,
+async def test_one_that_always_fails_is_skipped_leaves_nothing_and_the_ask_stays(heard: Session,
                                                                                  before: Question | None) -> None:
     """The agent's next reply in the thread answers whom it would have answered without the remark."""
     port, n = heard.w.port, heard.first

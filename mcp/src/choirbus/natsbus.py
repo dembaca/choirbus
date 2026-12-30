@@ -3972,7 +3972,8 @@ class NatsBus:
         """Whether the event `i` of `ch`, which failed `times` times in a row since `started`, is tried no more: after
         BACKLOG_STUCK_AFTER, but one that bears on an open ask (`bears_on_ask`, asked anew at each try) only once
         ASK_LAPSES_SEC are over: it may end or change an answer, so its ask lapses (RT-6.11) before it is skipped. A
-        console remark is tried as long, but never ends an answer: no ask lapses by it."""
+        console remark is tried as long and is never an answer: an ask lapses through it only while it waits unread
+        (RT-6.42 step 9a), not here."""
         if times < BACKLOG_STUCK_AFTER:
             return False
         on_ask = self.bears_on_ask is not None and self.bears_on_ask(ch, i)
@@ -4080,8 +4081,9 @@ class NatsBus:
     async def _hand_held(self, d: _Delivery) -> None:
         """A person's event dropped for a try that did not bring it. Its person may have said more since that is missing:
         an answer to an open ask counts not and its ask lapses, a reply on one goes on marked REPLY, as in a backlog that
-        is not whole (RT-6.65 step 4). A console remark goes on marked CUT, as there, and no ask lapses by it: it is never
-        an answer. A no and a withdrawal only end an answer: they go on, as everything else does."""
+        is not whole (RT-6.65 step 4). A console remark goes on marked CUT, as there. It is never an answer:
+        an ask lapses through it only while it waits unread (RT-6.42 step 9a). A no and a withdrawal only end an
+        answer: they go on, as everything else does."""
         if d.remark:
             await self._hand_live(d, off=backlog.CUT)
             return
