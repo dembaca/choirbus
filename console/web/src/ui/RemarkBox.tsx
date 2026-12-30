@@ -20,7 +20,7 @@ const REFUSED: Readonly<Record<string, RemarkFailure>> = {
 
 export function remarkFailure(err: unknown): RemarkFailure {
   if (err instanceof SignedOutError) return { text: "Not sent.", login: null }
-  // no answer of the server, or no ack of the stream: it may have gone out
+  // no answer of the server: it may have gone out
   if (!(err instanceof AnswerRefused) || err.state === "unavailable") return UNSURE
   return REFUSED[err.state] ?? { text: "Not sent.", login: err.login }
 }
