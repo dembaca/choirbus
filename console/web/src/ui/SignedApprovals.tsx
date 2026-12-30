@@ -14,6 +14,8 @@ import type { Foreign } from "./useForeign"
 import { earliestEnd } from "./foreignState"
 import type { SettingsSigning } from "./useSettingsSigning"
 import { NotSigned } from "./NotSigned"
+import { BothUnread, notRead, SettingState } from "./SettingState"
+import { undecided } from "./standing"
 import { SignAllDialog } from "./SignAllDialog"
 import type { SignAll } from "./useSignAll"
 
@@ -67,7 +69,7 @@ function Due({ all }: { all: SignAll | undefined }) {
  * waits for a signature. */
 function Quiet({ a, f, s, all }: { a: Approvals; f: Foreign; s: SettingsSigning; all: SignAll | undefined }) {
   const ends = earliestEnd(a.held, f.saved, a.now)
-  const soon = endsSoon(ends, a.now)
+  const soon = endsSoon(ends, a.now) || a.ended !== null || f.ended !== null
   const due = (all?.due ?? 0) > 0
   return (
     <>
@@ -94,32 +96,40 @@ function Head({ a, f, s, all, inRow }: { a: Approvals; f: Foreign; s: SettingsSi
   )
 }
 
-function Setting({ a }: { a: Approvals }) {
+function Setting({ a, told }: { a: Approvals; told: boolean }) {
   return (
     <div className="approvals-body">
       <div className="approvals-row">
         <span className="home-row__label">{DEFAULT_LABEL}</span>
-        <fieldset className="approvals-levels" aria-label={DEFAULT_LABEL} disabled={a.busy}>
+        <fieldset className="approvals-levels" aria-label={DEFAULT_LABEL} disabled={a.busy || a.locked}>
           {APPROVAL_LEVELS.map((l) => (
-            <button key={l} type="button" aria-pressed={a.draft.def === l} onClick={() => { a.pick(l) }}>{LEVEL_NAMES[l]}</button>
+            <button key={l} type="button" aria-pressed={a.pressed === l} onClick={() => { a.pick(l) }}>{LEVEL_NAMES[l]}</button>
           ))}
         </fieldset>
-        {a.pending && a.draft.def !== a.base.def && <span className="approvals-moves">{LEVEL_NAMES[a.base.def]} → {LEVEL_NAMES[a.draft.def]}</span>}
+        {a.pending && a.draft.def !== a.base.def && <span className="approvals-moves">{a.standing === "started" ? "—" : LEVEL_NAMES[a.base.def]} → {LEVEL_NAMES[a.draft.def]}</span>}
+        <SettingState s={a} label={DEFAULT_LABEL} told={told} />
       </div>
-      <div className="approvals-row">
-        <span className="home-row__label">Approval classes</span>
-        <ul className="approvals-classes" aria-live="polite">
-          {CLASSES.map((c) => {
-            const signed = c.signed.includes(a.draft.def)
-            return (
-              <li key={c.name} aria-label={`${c.name}: ${signed ? "signature needed" : "no signature"}`} data-signed={signed}>
-                <span className="approvals-mark" aria-hidden="true"><SignIcon signed={signed} /></span>
-                <span><span className="approvals-class">{c.name}:</span> <span className="approvals-example">e.g. {c.example}</span></span>
-              </li>
-            )
-          })}
-        </ul>
-      </div>
+      {!a.locked && !undecided(a) && <Classes level={a.draft.def} />}
+    </div>
+  )
+}
+
+/** Which approvals need a signature at `level`; after a setting's end that is "All". */
+function Classes({ level }: { level: ApprovalLevel }) {
+  return (
+    <div className="approvals-row">
+      <span className="home-row__label">Approval classes</span>
+      <ul className="approvals-classes" aria-live="polite">
+        {CLASSES.map((c) => {
+          const signed = c.signed.includes(level)
+          return (
+            <li key={c.name} aria-label={`${c.name}: ${signed ? "signature needed" : "no signature"}`} data-signed={signed}>
+              <span className="approvals-mark" aria-hidden="true"><SignIcon signed={signed} /></span>
+              <span><span className="approvals-class">{c.name}:</span> <span className="approvals-example">e.g. {c.example}</span></span>
+            </li>
+          )
+        })}
+      </ul>
     </div>
   )
 }
@@ -146,11 +156,11 @@ export function SignedApprovals({ a, f, s, all, api, me, cards, data, inRow = fa
 }) {
   const homes = approvalHomes(data)
   if (homes.length === 0) return null // nothing of theirs to send for
+  const told = notRead(a) && notRead(f)
   return (
     <section className="homes-card approvals" aria-label={BOX_TITLE}>
       <Head a={a} f={f} s={s} all={all} inRow={inRow} />
-      {a.anchor !== "" && <Setting a={a} />}
-      {a.anchor !== "" && <ForeignDefault f={f} />}
+      {a.anchor !== "" && <><BothUnread of={[a, f]} label={BOX_TITLE} /><Setting a={a} told={told} /><ForeignDefault f={f} told={told} /></>}
       <Missing what="Not updated" homes={a.missing} busy={a.busy} again={a.again} />
       <Missing what={`${FOREIGN_LABEL}, not updated`} homes={f.missing} busy={f.busy} again={f.again} />
       {!notesInRow && <><NoteLine note={a.note} /><NoteLine note={f.note} /></>}

@@ -1,8 +1,9 @@
+import { readKept, writeKept } from "./kept"
 import { APPROVAL_HOMES_MAX, APPROVAL_LEVELS, type ApprovalLevel } from "./signedobj"
 
-/** What this browser signed last as `chat-approvals` (ADR-025's amendment of 2026-12-23, point 11, #1379),
- * kept per anchor. The next record is built from this and from what the person picks, never from what
- * agents state; a browser that signed nothing knows nothing and shows "All". */
+/** The newest `chat-approvals` this browser knows (ADR-025's amendment of 2026-12-23, point 11, #1379), kept per
+ * anchor: signed here, or from 0.134.0 read back from the bus and verified (ui/ownRead.ts, RT-6.52 step 1f). The next
+ * record is built from this and from what the person picks, never from what agents state. */
 export interface SavedApprovals {
   default: ApprovalLevel
   homes: { home: string; level: ApprovalLevel }[]
@@ -51,7 +52,7 @@ function isSaved(v: Partial<SavedApprovals> | null): v is SavedApprovals {
 
 export function loadApprovals(anchor: string): SavedApprovals | null {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY(anchor)) ?? "null") as Partial<SavedApprovals> | null
+    const v = JSON.parse(readKept(KEY(anchor)) ?? "null") as Partial<SavedApprovals> | null
     return isSaved(v) ? v : null
   } catch { return null }
 }
@@ -59,5 +60,5 @@ export function loadApprovals(anchor: string): SavedApprovals | null {
 /** Keeps `s`, unless this browser has meanwhile kept a newer record (another tab). */
 export function saveApprovals(anchor: string, s: SavedApprovals): void {
   if ((loadApprovals(anchor)?.iat ?? 0) > s.iat) return
-  try { localStorage.setItem(KEY(anchor), JSON.stringify(s)) } catch { /* private mode */ }
+  writeKept(KEY(anchor), JSON.stringify(s))
 }

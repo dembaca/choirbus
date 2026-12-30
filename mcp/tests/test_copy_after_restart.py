@@ -702,7 +702,8 @@ async def test_a_live_copy_gets_no_receipt_as_a_mention(restarted: Any, monkeypa
     h = await restarted()
     kinds: list[str] = []
 
-    async def arrived(_client: Any, _post: Any, _me: str, _gated: bool, _mine: bool, kind: str, _dm: bool) -> None:
+    async def arrived(_client: Any, _post: Any, _me: str, _gated: bool, _mine: bool, kind: str, _dm: bool,
+                      _status: str) -> None:
         kinds.append(kind)
     monkeypatch.setattr(receipt, "arrived", arrived)
     for n, text in ((7, TASK), (8, TASK.replace("\u200b", ""))):
