@@ -85,13 +85,6 @@ trap 'exit 143' TERM
 
 rm -rf "$HERE/screenshots"
 
-# TEMPORARY (#311, #1810): the web part of another branch, for its pictures.
-OTHER=47a791cc8a987a354937135f7c96bc7b3b368a56
-say "console/web of $OTHER"
-git -C "$REPO" fetch --quiet --depth 1 origin "$OTHER"
-rm -rf "${REPO:?}/console/web"
-git -C "$REPO" checkout --quiet "$OTHER" -- console/web
-
 # Before the stack there is no secret: this log is shown as it is.
 phase "browser install" 3 install "${TOOLS[@]}" playwright install --with-deps --only-shell chromium ||
     { rc=$?; tail -n 40 "$LOGS/install"; exit "$rc"; }
@@ -104,6 +97,6 @@ free -m
 docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' || true
 
 rc=0
-phase "tests" 12 tests "${TOOLS[@]}" pytest -c "$HERE/pytest.ini" --rootdir "$HERE" "$HERE/browser_pictures.py" || rc=$?
+phase "tests" 12 tests "${TOOLS[@]}" pytest -c "$HERE/pytest.ini" --rootdir "$HERE" "$HERE" || rc=$?
 show "pytest" "$LOGS/tests"
 exit "$rc"
