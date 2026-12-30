@@ -366,7 +366,7 @@ const (
 	checkChannel
 )
 
-// client is Bot, Client and Own, by the step: an empty channel is never taken
+// client is Bot and Client, by the step: an empty channel is never taken
 // as "no step", so a caller's empty channel still fails the membership check.
 func (b *Bots) client(ctx context.Context, name, channel string, how step) (*mm.Client, error) {
 	join := how == joinChannel

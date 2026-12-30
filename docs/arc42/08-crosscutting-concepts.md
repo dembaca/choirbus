@@ -14,7 +14,7 @@ bridge writes is also read by hosts of older releases, each with the strict read
 of its own release. Each plain-JSON record has a fixture in
 `mcp/tests/testdata/bridge_records/` that its Go writer's test compares byte for
 byte (`go test ./internal/agentbots ./internal/inbound ./internal/mirror
-./internal/goal ./internal/requests -run HostFixture -update-bridge-records`
+./internal/goal ./internal/requests -run 'HostFixture|FixtureTheHostReads' -update-bridge-records`
 rewrites them). The MCP server's rows
 ([`test_bridge_records_older_hosts.py`](../../mcp/tests/test_bridge_records_older_hosts.py),
 [#566](https://github.com/dembaca/choirbus/issues/566)) run every fixture

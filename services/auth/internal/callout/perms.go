@@ -119,9 +119,9 @@ func checkToken(s string) error {
 // 285) are denied outright besides: no allow above can match them (every
 // prefix is one plain token, and the post and DM rights have "ch" and "dm" as
 // their second token), and the deny keeps it so whatever right is added
-// later, since a deny wins over every allow. The same holds for the DM relay's
-// replies (<prefix>.relay.>, #460, RT-6.47), which only the bridge's static
-// user publishes.
+// later, since a deny wins over every allow. The same holds for <prefix>.relay.>
+// (RT-6.47 step 13): only the bridge's credential publishes there, its report
+// of an agent's refused post.
 func (s Subjects) permissions(agent, owner, home string, channels []string) jwt.Permissions {
 	var p jwt.Permissions
 	for _, ch := range channels {

@@ -60,8 +60,8 @@ type Locks struct {
 
 var shared Locks
 
-// Open is DirectChannel through the locks the permission prompts and the DM
-// relay share: one lock per (bot, user), whichever of the two opens it.
+// Open is DirectChannel through the locks the permission prompts share: one
+// lock per (bot, user), whichever prompt opens it.
 func Open(ctx context.Context, bot Opener, user string) (string, error) {
 	return shared.Open(ctx, bot, user)
 }

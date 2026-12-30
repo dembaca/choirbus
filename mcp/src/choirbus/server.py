@@ -3167,9 +3167,10 @@ _DM_NO_THREAD = ("a direct message has no thread: answer it with post_message(to
 
 async def _dm_send(client: ChatPort, to: str, message: str, props: dict[str, Any] | None) -> str:
     """The NATS name a direct message went to over NATS (plan B piece 3, RT-6.36 step 7), ''
-    when the message stays on Mattermost. Only the port of a NATS home has `dm`, and it
-    answers '' for every case it leaves to Mattermost (the switch off, the recipient not on
-    NATS, files, an ask); a send it made over NATS that fails raises, as a post does."""
+    when it went nowhere. Only the port of a NATS home has `dm`, and it answers '' for every
+    case it does not carry (the switch off, the recipient not on NATS, files, an ask, the bus
+    not connected): `_dm_refusal` says why, and nothing goes to Mattermost (RT-6.47); a send it
+    made over NATS that fails raises, as a post does."""
     send = getattr(client, "dm", None)
     return str(await send(to, message, props=props) or "") if send is not None else ""
 

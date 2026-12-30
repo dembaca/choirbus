@@ -2938,8 +2938,8 @@ class NatsPort:
         judged by it alone, with no Mattermost read. A session without a bot has no other way to tell a copy (#457): it asks no
         Mattermost, and for an id no fresh record knows it takes the bridge's record of that bot
         id even when stale, or not owned_link's (`recorded_agent`; the bus keeps every record
-        natsbus.MAX_AGE_SEC): the copies of an agent that left, or whose owner's account record
-        is missing, stay copies, and such a record grants nothing else."""
+        natsbus.MAX_AGE_SEC): the copies of an agent that left stay copies, and such a record
+        grants nothing else."""
         bus = self._live()
         if bus is not None and user_id and senders and bus.name in senders:
             mine = identity.key_now(self)
@@ -3579,18 +3579,16 @@ class NatsPort:
                  file_ids: Sequence[str] = ()) -> str:
         """A direct message to another agent (plan B piece 3, ADR-014 phase 5): its answer is
         the NATS name of the recipient the message went to over the bus's own subject
-        `<bus>.dm.<recipient>.<sender>`, and '' when the caller keeps the Mattermost DM.
+        `<bus>.dm.<recipient>.<sender>`, and '' when it went nowhere.
 
-        Over NATS when this home runs agent DMs over NATS (the switch always on (ADR-032)) and
-        the recipient names that too in its presence, or (RT-6.36 step 7) when this sender has
-        no Mattermost path of its own - no bot here, or none the recipient's presence names -
-        and the recipient says it reads its DM lane. The two are linked either way: the username
-        `to` is a Mattermost bot whose status carries the tag of a fresh NATS name whose presence
-        names that very bot (RT-6.37, the one test of a link). A person, an unknown name, an
-        unlinked or absent recipient, a recipient whose flags are off or not stated, files, an
-        ask and a reply (a DM has no thread) all give '': the caller refuses it (`dm_refusal`,
-        RT-6.36 step 7). A send that was made over NATS and fails raises: nothing falls back to
-        Mattermost, as for a post."""
+        Over NATS when `to` names one agent (`_dm_linked`: its NATS name, its readable name or
+        the bridge's bot of either; a fresh one, else one signed-off or lapsed whose presence is
+        kept) and that agent's presence states that its home runs agent DMs over NATS (the switch
+        always on, ADR-032) or that it reads its DM lane (RT-6.36 step 7). A person, an unknown
+        name, a recipient whose flags are off or not stated, files, an ask, a reply (a DM has no
+        thread), a session without a channel and a bus that is not connected all give '': the
+        caller refuses it (`dm_refusal`, RT-6.36 step 7); there is no other way, nothing goes to
+        the bridge (RT-6.47). A send that was made over NATS and fails raises, as a post does."""
         if not to.strip() or root_id or file_ids:
             return ""
         if a2a.kind_of({"props": props or {}, "message": message}) == a2a.ASK:
@@ -3627,11 +3625,10 @@ class NatsPort:
         return f"{'signed off' if seen[1] == 'bye' else 'not seen'} since {_clock_of(seen[0], bus.server_now or time.time())}"
 
     async def _dm_recipient(self, bus: BusLike, to: str) -> str:
-        """The NATS name a DM to the bot username `to` goes to, '' when it stays off NATS: the
-        linked name whose own presence says its home runs agent DMs over NATS while this home
-        runs the switch too (plan B piece 3); or, RT-6.36 step 7, one that says it reads its DM
-        lane while this sender has no Mattermost path of its own to that agent (no bot here, or
-        none the recipient's presence names)."""
+        """The NATS name a DM to `to` goes to, '' when it goes nowhere (`dm_refusal` says why): the
+        name `to` names (`_dm_linked`) whose own presence says its home runs agent DMs over NATS
+        while this home runs the switch too (plan B piece 3), or, RT-6.36 step 7, that it reads its
+        DM lane."""
         name = await self._dm_linked(bus, to)
         if not name:
             return ""
@@ -3649,11 +3646,11 @@ class NatsPort:
         return True
 
     async def _dm_linked(self, bus: BusLike, to: str) -> str:
-        """The one fresh NATS name `to` names: the NATS name itself or the bridge's bot of it
-        (named, #402, no Mattermost read), else the one linked to the bot username `to` (RT-6.37:
-        the bot's status names the name's tag and the name's presence names that bot), '' when
-        there is none or a tag fits two names. A person, an unknown name, another bot of the
-        bridge's form and a failed read name nobody."""
+        """The one NATS name `to` names: a fresh one by its NATS name, its readable name or the
+        bridge's bot of either (named, #402, no Mattermost read), else the one signed-off or lapsed
+        agent whose presence is kept (named_signed_off, #1640), '' when there is none or `to` fits
+        two. A person, an unknown name and another bot of the bridge's form name nobody:
+        `dm_refusal` refuses them."""
         name = to.strip().lstrip("@").lower()
         if not name:
             return ""
@@ -3662,8 +3659,8 @@ class NatsPort:
         if found := self.named_signed_off(name):
             return found  # kept presence, no fresh agent of the name (RT-6.36 step 7, #1640)
         if self.bridge_part(name):
-            return ""  # the bridge's bot of no fresh name: direct_channel_with_bot refuses it
-        return ""  # no Mattermost read: direct_channel_with_bot refuses it
+            return ""  # the bridge's bot of no fresh name: dm_refusal refuses it
+        return ""  # no Mattermost read: dm_refusal refuses it
 
     def post_sync(self, message: str, *, channel_id: str, root_id: str = "",
                   props: dict[str, Any] | None = None, timeout: float = 5.0) -> Post:

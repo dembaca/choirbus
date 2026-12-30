@@ -247,9 +247,9 @@ def test_the_remembered_bots_are_bounded_and_the_newest_read_wins(monkeypatch: p
     assert port._seen_bots == {"b1": "a9", "b3": "a3"}
 
 
-async def test_a_stale_account_record_names_no_person(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_mattermost_account_gets_no_name_read_and_is_no_agent(monkeypatch: pytest.MonkeyPatch) -> None:
     port, bus, inner = await _world(monkeypatch)
-    await _presence(bus, "z" * 25, 80, T0 + 901, owner="alice")  # past the record's 15 minutes
+    await _presence(bus, "z" * 25, 80, T0 + 901, owner="alice")  # the server's clock 15 minutes on
     inner.names[ALICE] = "alice-mm"
     assert await port.usernames({ALICE}) == {ALICE: ALICE}  # no Mattermost name is read (#479)
     assert await port.agents({ALICE}) == set()
@@ -408,12 +408,11 @@ async def test_without_a_bot_the_bridges_copy_is_told_by_its_bot_record(monkeypa
     assert asked == [] and "bots_named" not in inner.reads
 
 
-async def test_without_a_bot_a_bot_record_without_an_account_record_tells_the_copy(
+async def test_without_a_bot_the_bridges_bot_record_alone_tells_the_copy(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """#458 cross-review, ADR-032 point 4: a bot record without any account record of the
-    login service (it writes none since 0.118.0) names the bridge's copy for a session without
-    a bot, by the record of that bot id; Mattermost is not asked, and another sender's bot
-    hides nothing."""
+    """#458 cross-review, ADR-032 point 4: the bridge's bot record alone names the bridge's copy
+    for a session without a bot, by the record of that bot id; Mattermost is not asked, and
+    another sender's bot hides nothing."""
     port, bus, inner = await _world(monkeypatch, records=False)
     inner.token, inner.registrar.session = None, None
     asked: list[str] = []
@@ -422,7 +421,7 @@ async def test_without_a_bot_a_bot_record_without_an_account_record_tells_the_co
         asked.append("bots_named")
         raise RuntimeError("no bot")
     inner.bots_named = no_token  # type: ignore[method-assign]
-    await _record(bus, AGENT_A, 40, T0)  # the bridge's record, no account record
+    await _record(bus, AGENT_A, 40, T0)  # the bridge's record, nothing else
     assert BOT_A in port._bots2()  # the bridge's word links it (ADR-032 point 4)
     await port._on_event(natsbus.Event("home", AGENT_A, 10, T0, natsbus.Message("post", "hello")))
     await port._on_event(natsbus.Event("home", AGENT_B, 11, T0, natsbus.Message("post", "from b")))

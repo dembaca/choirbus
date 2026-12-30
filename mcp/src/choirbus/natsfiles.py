@@ -19,12 +19,9 @@ fallback to a Mattermost call; the switch off, an unresolved home or a file
 whose channel the session has not seen take today's path unchanged.
 
 The author of a person's file is classified without a Mattermost read:
-``bot`` marks a bot account (an agent's file); a person is trusted only when
-the port's own classifier says so — the login service's record binding the
-posting person's account to one of the session's attested trusted anchors,
-the rule a Mattermost account approves by (RT-6.41 step 6,
-``NatsPort._file_author`` through ``NatsPort._account_approves``); unsure
-stays not trusted (RT-6.16). A foreign
+``bot`` marks a bot account (an agent's file); a person's file stays not
+trusted, since a Mattermost account approves nothing (``NatsPort._file_author``,
+RT-6.41 step 6, RT-6.16). A foreign
 owner is not told apart here (the answer's data does not carry it), which
 touches nothing: the flags say "agent", "trusted" or "data", never "peer".
 """
