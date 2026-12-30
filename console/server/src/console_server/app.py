@@ -1993,9 +1993,12 @@ async def _trust_state(view: Any, rows: list[dict[str, Any]],
     (RT-6.52 step 10a) and the homes of the person's own agents that the session's credential
     may write. A home is covered where one of its rows held a credential already when the
     credential was issued (`last_login`, the login service's own clock: it read the trust
-    index at the issue). A home that appeared after it gets one early renewal, once per home
-    whatever came of it (early's own bookkeeping: no loop, also not when the right stays
-    away); a session that sends per signature, a member's or a send-only one, has its
+    index at the issue) — but `last_login` names the issue of each agent's *current*
+    credential, renewed at least every 15 minutes, so a home once covered stays it for the
+    session while the login service lists it (`early.Trigger.right_homes`); the comparison
+    decides only for a home new in the list. Such a home gets one early renewal, once per
+    home whatever came of it (early's own bookkeeping: no loop, also not when the right
+    stays away); a session that sends per signature, a member's or a send-only one, has its
     credential made at the send, so it covers every agent home. Nobody is granted a right:
     NATS still refuses the publish."""
     homes = {r.get("home", "") for r in rows} - {""}
@@ -2009,13 +2012,13 @@ async def _trust_state(view: Any, rows: list[dict[str, Any]],
         return {h for h in homes
                 if any(r.get("home") == h and r.get("last_login", 0) <= at for r in rows)}
 
+    got = trigger.right_homes & homes        # a home that left the list drops from the memory
     iat = trigger.credential_iat
-    if iat is None or left <= 0:
-        # no record yet, or the window is over: a renewal cannot bring the trust right
-        return {"left": left, "covered": sorted(covered(iat)) if iat is not None else []}
-    got = covered(iat)
-    if homes - got and await early.renew_for_right(reader, sorted(homes - got)[0]):
-        got = covered(trigger.credential_iat or iat)
+    if iat is not None:
+        got |= covered(iat)
+        if homes - got and left > 0 and await early.renew_for_right(reader, sorted(homes - got)[0]):
+            got |= covered(trigger.credential_iat or iat)
+    trigger.right_homes = got
     return {"left": left, "covered": sorted(got)}
 
 

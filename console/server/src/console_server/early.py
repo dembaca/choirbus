@@ -165,6 +165,10 @@ class Trigger:
         self._credential: tuple[int, int] | None = None   # (iat, exp) of the record last taken
         self._covered: set[str] | None = None              # None: no record yet
         self._tried: dict[str, int] = {}                   # home: the connect its renewal is
+        # the homes seen covered by the trust right (#1812): once covered, a home stays it
+        # while the login service lists it, for `last_login` names each renewal of an agent's
+        # credential, so comparing it anew would wrongly unset a long-granted home
+        self.right_homes: set[str] = set()
         self._last = -math.inf
         self._task: asyncio.Task[None] | None = None
 
