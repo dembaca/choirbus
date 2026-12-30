@@ -131,7 +131,8 @@ class _Read:
 _reads: dict[str, _Read] = {}     # home id -> the last good read
 _fetched: dict[str, float] = {}   # home id -> when this process last tried
 _judged: dict[str, str] = {}      # TASK root id -> mandate post id, '' none
-_noted: set[tuple[str, ...]] = set()
+_noted: dict[tuple[str, ...], None] = {}   # log lines kept once each, as a follow's (_note)
+NOTED_MAX = 256      # the oldest goes first, so a flood of records cannot grow it
 # The owner's own signed record (#1383), as a follow record is kept: in memory only, replayed
 # by the carrier at every login, judged again at every use; the one with the oldest `iat` goes.
 # A record the key list cannot judge yet is kept too and judged once the keys are read — per
@@ -166,7 +167,9 @@ def _carrier_read_anew() -> None:
 
 def _note(key: tuple[str, ...], msg: str, *args: object) -> None:
     if key not in _noted:
-        _noted.add(key)
+        _noted[key] = None
+        while len(_noted) > NOTED_MAX:
+            del _noted[next(iter(_noted))]
         log.info(msg, *args)
 
 
@@ -381,8 +384,11 @@ def _keep_person(c: pinning.Checked, owners: frozenset[str]) -> None:
         if not owners and not attested:  # nobody knew the owner: what fell may have been hers
             _person_evicted.add(drop[0])
         _person_kept.pop(drop)
-    log.info("mandate: a record of %s for ~%s kept (%s, until %d)", c.obj["signer"], c.obj["home"],
-             "ends the mandate" if not c.obj["coordinator"] else f"~{c.obj['coordinator']}", c.obj["until"])
+    if c.obj["signer"] == attested or c.obj["signer"] in owners:
+        # only an entry that can count is worth a line: a host without pins would log every
+        # member's record otherwise
+        log.info("mandate: a record of %s for ~%s kept (%s, until %d)", c.obj["signer"], c.obj["home"],
+                 "ends the mandate" if not c.obj["coordinator"] else f"~{c.obj['coordinator']}", c.obj["until"])
 
 
 def _newer_person(c: pinning.Checked, held: pinning.Checked) -> bool:
