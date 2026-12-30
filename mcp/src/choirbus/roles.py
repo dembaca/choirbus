@@ -5,18 +5,39 @@ records and of the reviewer's presence key, pure and without I/O.
   `{"v":1,"role":"crown"|"reviewer","want":"on"|"end","iat":…,"until":…}`. The subject's role token is
   `crown` or `reviewer` and the body's `role` must equal it.
 - The crown holder's *role record* on `<presence>.role.<home>.<holder>`:
-  `{"v":1,"iat":…,"reviewers":[{"agent","since","state","until"?}],"wishes":[{"agent","role","iat",
-  "outcome","why"?}]}`.
+  `{"v":1,"reviewers":[{"agent","since","state","until"?}],"wishes":[{"agent","role","iat",
+  "outcome","why"?}]}`. It carries no write time of its own: which record counts, and which is the
+  newest, goes by the stream's message time (RT-6.70 step 5). An outcome's `iat` is the wish's `iat`,
+  kept as the wish's identifier: it is compared for equality only (this outcome belongs to that wish),
+  never as earlier or later, since it comes from the console's clock. The body is at most
+  MAX_ROLE_RECORD_BYTES, below `PRESENCE`'s message limit with room for headers; the holder fits it
+  with `fit_role_record` before it writes.
 - The reviewer host's presence key `review`: `{"state":"active"|"ending","until"?}`.
 
+Two clocks. `written` is the server's time of the message (the JetStream message time, in seconds),
+the same for every reader; `now` is the reader's own clock.
+- `written` judges how the writer formed a value: an `ending` until (in the role record and in
+  `review`) lies at most ENDING_MAX_SEC + SKEW_SEC after it, so a writer whose clock runs up to a
+  minute ahead of the server's still passes, and every reader decides alike whatever its own clock.
+- `now` judges what is still in force: an `ending` entry whose until is not after `now` is left out
+  of the role record, and an `ending` review is `lapsed`. An outcome carries no until, so the reader
+  keeps every outcome; the holder drops them when it writes (RT-6.70 step 5).
+- The wish keeps its own `iat`/`until` against `now`: the console writes it with its clock, and its
+  end is its own `until`; its `iat` may lie at most SKEW_SEC ahead of `now`. The crown events a wish
+  sets off (the claims step aside once per wish; the wish is used once the wished agent wore the crown
+  after it) go by the wish message's server time, which the holder takes from the message, not by
+  `iat`: a console clock that is off moves no crown event. The decoder needs neither.
+
 Every reader refuses the whole value on any fault, with a short reason; the shared cases are
-tests/vectors/roles.json. Each decoder returns the value or a `Refused`.
+tests/vectors/roles.json. Each decoder returns the value or a `Refused`. Every integer field
+(`v`, `iat`, `until`, `since`) refuses a float and a boolean.
 """
 from __future__ import annotations
 
 import json
 import re
 import unicodedata
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -24,14 +45,15 @@ from choirbus.natsbus import AGENT_RE
 
 CROWN_WISH_SEC = 3600  # the longest term of a crown wish (until - iat)
 REVIEWER_WISH_SEC = 28800  # the longest term of a reviewer wish
-ENDING_MAX_SEC = 28800  # an `ending` role's until lies at most this far ahead of now
+ENDING_MAX_SEC = 28800  # an `ending` role's until lies at most this far (+ SKEW_SEC) after `written`
 MAX_REVIEWERS = 8  # reviewers in one role record
 AUTO_REVIEWERS = 3  # reviewers the holder assigns by itself; the owner's wishes go up to MAX_REVIEWERS
 MAX_OUTCOMES = 16  # wish outcomes in one role record: one per own agent and role at most
-SKEW_SEC = 60  # how far a wish's or a role record's iat may lie ahead of the reader's clock
+SKEW_SEC = 60  # how far a wish's iat may lie ahead of now, and the slack on an ending until's term
 MAX_WISH_BYTES = 256
-MAX_ROLE_RECORD_BYTES = 4096
+MAX_ROLE_RECORD_BYTES = 3840  # the body; PRESENCE's max_msg_size is 4096 (presenceMaxMsgSize), the rest for headers
 MAX_WHY = 120  # characters of a declined wish's reason
+MAX_WHY_BYTES = 240  # its UTF-8 bytes; whichever bound is hit first refuses
 MARKS_MAX = 3  # combining marks in a row in a reason (machine.py's rule)
 
 ROLES = ("crown", "reviewer")
@@ -99,12 +121,11 @@ class Outcome:
 
 @dataclass(frozen=True)
 class RoleRecord:
-    iat: int
     reviewers: tuple[Reviewer, ...]
     wishes: tuple[Outcome, ...]
 
     def to_json(self) -> dict[str, Any]:
-        return {"v": 1, "iat": self.iat, "reviewers": [r.to_json() for r in self.reviewers],
+        return {"v": 1, "reviewers": [r.to_json() for r in self.reviewers],
                 "wishes": [w.to_json() for w in self.wishes]}
 
 
@@ -177,13 +198,15 @@ def _stacked(text: str) -> bool:
 
 def _why(value: object) -> str:
     text = _str(value)
-    if not text.strip() or len(text) > MAX_WHY or not text.isprintable() or INVISIBLE_RE.search(text) or _stacked(text):
+    if not text.strip() or len(text) > MAX_WHY or len(text.encode("utf-8")) > MAX_WHY_BYTES:
+        raise _Bad("why")
+    if not text.isprintable() or INVISIBLE_RE.search(text) or _stacked(text):
         raise _Bad("why")
     return text
 
 
 def _version(obj: dict[str, Any]) -> None:
-    if isinstance(obj["v"], bool) or obj["v"] != 1:
+    if type(obj["v"]) is not int or obj["v"] != 1:  # neither 1.0 nor true
         raise _Bad("v")
 
 
@@ -226,29 +249,28 @@ def _wish(raw: bytes, subject_role: str, now: int) -> Wish:
 
 # -- the role record ---------------------------------------------------------------------------------
 
-def decode_role_record(raw: bytes, now: int) -> RoleRecord | Refused:
-    """The crown holder's role record, or why every reader drops it. An `ending` entry whose until
-    has passed is left out of the value (its host has ended the echo); the record itself stays."""
+def decode_role_record(raw: bytes, now: int, written: int) -> RoleRecord | Refused:
+    """The crown holder's role record, or why every reader drops it. `written` is the message's server
+    time: an `ending` until lies at most ENDING_MAX_SEC + SKEW_SEC after it. An `ending` entry whose
+    until is not after `now` is left out of the value (its host has ended the echo); the record stays."""
     try:
-        return _role_record(raw, now)
+        return _role_record(raw, now, written)
     except _Bad as bad:
         return Refused(bad.reason)
 
 
-def _role_record(raw: bytes, now: int) -> RoleRecord:
+def _role_record(raw: bytes, now: int, written: int) -> RoleRecord:
     obj = _load(raw, MAX_ROLE_RECORD_BYTES)
-    _keys(obj, {"v", "iat", "reviewers", "wishes"})
+    _keys(obj, {"v", "reviewers", "wishes"})
     _version(obj)
-    iat = _int(obj["iat"])
-    _not_future(iat, now)
     reviewers = _list(obj["reviewers"], MAX_REVIEWERS)
     wishes = _list(obj["wishes"], MAX_OUTCOMES)
-    revs = [_reviewer(entry, now) for entry in reviewers]
+    revs = [_reviewer(entry, written) for entry in reviewers]
     outs = [_outcome(entry) for entry in wishes]
     if len({r.agent for r in revs}) != len(revs) or len({(o.agent, o.role) for o in outs}) != len(outs):
         raise _Bad("duplicate")
     live = tuple(r for r in revs if r.until is None or r.until > now)
-    return RoleRecord(iat=iat, reviewers=live, wishes=tuple(outs))
+    return RoleRecord(reviewers=live, wishes=tuple(outs))
 
 
 def _list(value: object, most: int) -> list[Any]:
@@ -259,23 +281,24 @@ def _list(value: object, most: int) -> list[Any]:
     return value
 
 
-def _reviewer(entry: object, now: int) -> Reviewer:
+def _reviewer(entry: object, written: int) -> Reviewer:
     obj = _obj(entry)
     _keys(obj, {"agent", "since", "state"}, frozenset({"until"}))
     agent, since = _agent(obj["agent"]), _int(obj["since"])
     state = _one_of(obj["state"], STATES, "state")
-    until = _until(obj, state, now)
+    until = _until(obj, state, written)
     return Reviewer(agent=agent, since=since, state=state, until=until)
 
 
-def _until(obj: dict[str, Any], state: str, now: int) -> int | None:
-    """An `ending` state's until, required there and refused on `active`, at most ENDING_MAX_SEC ahead."""
+def _until(obj: dict[str, Any], state: str, written: int) -> int | None:
+    """An `ending` state's until, required there and refused on `active`, at most ENDING_MAX_SEC +
+    SKEW_SEC after the message's server time `written`."""
     if ("until" in obj) != (state == "ending"):
         raise _Bad("until")
     if state != "ending":
         return None
     until = _int(obj["until"])
-    if until - now > ENDING_MAX_SEC:
+    if until - written > ENDING_MAX_SEC + SKEW_SEC:
         raise _Bad("term")
     return until
 
@@ -296,20 +319,89 @@ def _outcome(entry: object) -> Outcome:
 
 # -- the reviewer's presence key ---------------------------------------------------------------------
 
-def decode_review(value: object, now: int) -> Review | Refused:
+def decode_review(value: object, now: int, written: int) -> Review | Refused:
     """The presence key `review` of a reviewer's host, already parsed from the presence JSON, or
-    why a reader takes it for no review at all. An `ending` review is over at its until."""
+    why a reader takes it for no review at all. `written` is the presence message's server time, which
+    an `ending` until's term is measured from; an `ending` review is over at its until by `now`."""
     try:
-        return _review(value, now)
+        return _review(value, now, written)
     except _Bad as bad:
         return Refused(bad.reason)
 
 
-def _review(value: object, now: int) -> Review:
+def _review(value: object, now: int, written: int) -> Review:
     obj = _obj(value)
     _keys(obj, {"state"}, frozenset({"until"}))
     state = _one_of(obj["state"], STATES, "state")
-    until = _until(obj, state, now)
+    until = _until(obj, state, written)
     if until is not None and now >= until:
         raise _Bad("lapsed")
     return Review(state=state, until=until)
+
+
+# -- the holder writes -------------------------------------------------------------------------------
+
+@dataclass(frozen=True)
+class HeldOutcome:
+    """An outcome as the crown holder keeps it, with its wish's `until` (the record carries none)."""
+    outcome: Outcome
+    until: int
+
+
+class RecordTooLarge(ValueError):
+    """The reviewers and the outcomes that must stay do not fit MAX_ROLE_RECORD_BYTES."""
+
+
+def encode_role_record(reviewers: Sequence[Reviewer], outcomes: Sequence[Outcome]) -> bytes:
+    """The role record's wire form: compact JSON in UTF-8, as the holder writes it."""
+    record = RoleRecord(reviewers=tuple(reviewers), wishes=tuple(outcomes))
+    return json.dumps(record.to_json(), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def fit_role_record(reviewers: Sequence[Reviewer], wishes: Sequence[HeldOutcome], now: int) -> bytes:
+    """The role record the holder writes (RT-6.70 step 5): it measures before it writes, so the body
+    is at most MAX_ROLE_RECORD_BYTES with at most MAX_OUTCOMES outcomes, and decodes through
+    `decode_role_record`.
+
+    `wishes` come in the order the holder recorded their outcomes, the oldest first. Outcomes are
+    dropped, one at a time, until both bounds hold: first the expired ones (their wish's `until` not
+    after the holder's `now`), then the oldest by that order. "Oldest" never compares `iat` values: an
+    outcome's `iat` is its wish's identifier, written by the console's clock, compared for equality only.
+    A reviewer is never dropped, and neither is a `used` outcome whose wish is still valid: dropped, a
+    holder that restarts would take the crown wish for a new one and hand the crown over a second time.
+    The kept outcomes keep their order.
+
+    If the reviewers and those protected outcomes alone break a bound (eight `ending` reviewers
+    with 128-character names leave room for eleven `used` outcomes with such names), it raises RecordTooLarge rather
+    than drop a protected outcome: the holder then writes nothing, and the last record keeps counting.
+    More than MAX_REVIEWERS reviewers raise it too."""
+    if len(reviewers) > MAX_REVIEWERS:
+        raise RecordTooLarge("reviewers")
+    dropped: set[int] = set()
+    for index in _drop_order(wishes, now):
+        raw = _fits(reviewers, wishes, dropped)
+        if raw is not None:
+            return raw
+        dropped.add(index)
+    raw = _fits(reviewers, wishes, dropped)
+    if raw is None:
+        raise RecordTooLarge("protected outcomes")
+    return raw
+
+
+def _protected(held: HeldOutcome, now: int) -> bool:
+    return held.outcome.outcome == "used" and held.until > now
+
+
+def _drop_order(wishes: Sequence[HeldOutcome], now: int) -> list[int]:
+    """The indexes of the droppable outcomes, in the order they go: expired first, then by position."""
+    free = [i for i, held in enumerate(wishes) if not _protected(held, now)]
+    return sorted(free, key=lambda i: (wishes[i].until > now, i))
+
+
+def _fits(reviewers: Sequence[Reviewer], wishes: Sequence[HeldOutcome], dropped: set[int]) -> bytes | None:
+    kept = [held.outcome for i, held in enumerate(wishes) if i not in dropped]
+    if len(kept) > MAX_OUTCOMES:
+        return None
+    raw = encode_role_record(reviewers, kept)
+    return raw if len(raw) <= MAX_ROLE_RECORD_BYTES else None

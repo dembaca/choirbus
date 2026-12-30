@@ -35,12 +35,12 @@ def test_wish(case: dict[str, Any]) -> None:
 
 @pytest.mark.parametrize("case", VECTORS["role_record"], ids=lambda c: c["why"])
 def test_role_record(case: dict[str, Any]) -> None:
-    _check(roles.decode_role_record(_raw(case), case["now"]), case)
+    _check(roles.decode_role_record(_raw(case), case["now"], case["written"]), case)
 
 
 @pytest.mark.parametrize("case", VECTORS["review"], ids=lambda c: c["why"])
 def test_review(case: dict[str, Any]) -> None:
-    _check(roles.decode_review(case["value"], case["now"]), case)
+    _check(roles.decode_review(case["value"], case["now"], case["written"]), case)
 
 
 def test_every_reason_has_a_case() -> None:
@@ -53,3 +53,4 @@ def test_every_reason_has_a_case() -> None:
 def test_constants() -> None:
     assert (roles.CROWN_WISH_SEC, roles.REVIEWER_WISH_SEC, roles.ENDING_MAX_SEC) == (3600, 28800, 28800)
     assert (roles.MAX_REVIEWERS, roles.AUTO_REVIEWERS) == (8, 3)
+    assert (roles.MAX_ROLE_RECORD_BYTES, roles.MAX_WHY, roles.MAX_WHY_BYTES) == (3840, 120, 240)
