@@ -10896,6 +10896,9 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      (`CB_OWNER_PIN`), the end of the published key list, the highest number a host has seen, a doubt a host
      has after more than eight records of one setting, and records the stream dropped by age or by its
      total size. So it shows what the person signed, never what a host holds.
+     A home's `pattern` (ADR-026) is read back by the same rules, per home as a follow (#1768): the dialog
+     before a passkey is removed names it among what ends, and offers to sign all of it again with another
+     passkey before the removal ([RT-6.55 step 5](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
    - **The record on the full card** names the approved persons of every home of the record to whoever
      reads the card; that adds no reader, since every agent of the home reads the record from the trust
      carrier already (its filter `<trust>.<home>.*`).
