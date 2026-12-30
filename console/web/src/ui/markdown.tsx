@@ -1,5 +1,9 @@
 import { Fragment, type ReactNode } from "react"
+import { NATS_POST_ID } from "../api/types"
+import { clock } from "../clock"
 import { codeLines, codeText, running, unseen } from "./gaps"
+import { authorName, homeOf, type PostRefs } from "./postRefs"
+import { LockIcon, SpeechBubbleIcon } from "./icons"
 import "./markdown.css"
 
 /* Markdown rendered inert, for an ask (#519, RT-6.43 step 6, ADR-015's addition of
@@ -69,15 +73,19 @@ const MAX_COLUMNS = 50
 const MAX_LABEL = 500
 const MAX_TARGET = 2048
 
-/** The text as blocks: paragraphs, code blocks, headings, quotes, lists and tables. */
-export function Markdown({ text, className }: { text: string; className?: string }) {
+/** The text as blocks: paragraphs, code blocks, headings, quotes, lists and tables.
+ * With `refs` (#796, #1624), every post id the text names becomes a link to its
+ * thread — in text and in code spans, never in a code block or a link. */
+export function Markdown({ text, className, refs = null }: {
+  text: string; className?: string; refs?: PostRefs | null
+}) {
   const blocks = parseBlocks(splitLines(text), 0)
-  return <div className={className ? `md ${className}` : "md"}>{renderBlocks(blocks)}</div>
+  return <div className={className ? `md ${className}` : "md"}>{renderBlocks(blocks, refs)}</div>
 }
 
 /** One line, such as an ask's need: emphasis, code and links, no blocks. */
-export function MarkdownInline({ text }: { text: string }) {
-  return <>{inline(text)}</>
+export function MarkdownInline({ text, refs = null }: { text: string; refs?: PostRefs | null }) {
+  return <>{inline(text, [], refs)}</>
 }
 
 /** An anchor's authority: ASCII letters, digits, hyphens and dots between
@@ -456,39 +464,39 @@ function staysInList(line: string, head: Marker, inner: number): boolean {
   return m !== null && isSibling(m, head)
 }
 
-function renderBlocks(blocks: Block[]): ReactNode[] {
-  return blocks.map(renderBlock)
+function renderBlocks(blocks: Block[], refs: PostRefs | null = null): ReactNode[] {
+  return blocks.map((b, key) => renderBlock(b, key, refs))
 }
 
-function renderBlock(b: Block, key: number): ReactNode {
+function renderBlock(b: Block, key: number, refs: PostRefs | null): ReactNode {
   if (b.t === "code") return renderCode(b.info, b.text, key)
-  if (b.t === "p") return <p key={key}>{withBreaks(b.lines)}</p>
-  if (b.t === "h") return renderHeading(b.level, b.text, key)
-  if (b.t === "table") return renderTable(b, key)
+  if (b.t === "p") return <p key={key}>{withBreaks(b.lines, refs)}</p>
+  if (b.t === "h") return renderHeading(b.level, b.text, key, refs)
+  if (b.t === "table") return renderTable(b, key, refs)
   if (b.t === "blank") return <div key={key}>{running(b.text)}</div>
-  if (b.t === "quote") return <blockquote key={key}>{renderBlocks(b.blocks)}</blockquote>
-  if (!b.ordered) return <ul key={key}>{b.items.map((it, i) => <li key={i}>{renderBlocks(it)}</li>)}</ul>
+  if (b.t === "quote") return <blockquote key={key}>{renderBlocks(b.blocks, refs)}</blockquote>
+  if (!b.ordered) return <ul key={key}>{b.items.map((it, i) => <li key={i}>{renderBlocks(it, refs)}</li>)}</ul>
   // each item keeps the number written for it (`1.` then `5.` reads 1 and 5)
-  return <ol key={key}>{b.items.map((it, i) => <li key={i} value={b.nums[i]}>{renderBlocks(it)}</li>)}</ol>
+  return <ol key={key}>{b.items.map((it, i) => <li key={i} value={b.nums[i]}>{renderBlocks(it, refs)}</li>)}</ol>
 }
 
 /** A table in a box of its own, which scrolls sideways when the table is wider than
  * the card. A short row ends in one empty cell over the columns it has no text for, so
  * the elements stay linear in the text however many columns the header has. */
-function renderTable({ head, align, rows }: Table, key: number): ReactNode {
+function renderTable({ head, align, rows }: Table, key: number, refs: PostRefs | null): ReactNode {
   const cls = (i: number) => (align[i] ? `md__${align[i]}` : undefined)
   return (
     <div key={key} className="md__table" role="group" aria-label="Table" tabIndex={0}>
       <table>
         <thead>
-          <tr>{head.map((c, i) => <th key={i} className={cls(i)}>{inline(c)}</th>)}</tr>
+          <tr>{head.map((c, i) => <th key={i} className={cls(i)}>{inline(c, [], refs)}</th>)}</tr>
         </thead>
         <tbody>
           {rows.map((row, r) => (
             <tr key={r}>
               {typeof row === "string" ? <td colSpan={head.length}>{running(row)}</td> : (
                 <>
-                  {row.map((c, i) => <td key={i} className={cls(i)}>{inline(c)}</td>)}
+                  {row.map((c, i) => <td key={i} className={cls(i)}>{inline(c, [], refs)}</td>)}
                   {row.length < head.length && <td colSpan={head.length - row.length} />}
                 </>
               )}
@@ -515,9 +523,9 @@ function renderCode(info: string, text: string, key: number): ReactNode {
 /** A heading inside an ask card or a post, below the page's own `h1` and the captions:
  * `#` is an `h3`, `##` an `h4`, `###` an `h5`, deeper ones `h6`; the written level stays
  * in the class, so the card's sizes follow it. Its text is inline Markdown. */
-function renderHeading(level: number, text: string, key: number): ReactNode {
+function renderHeading(level: number, text: string, key: number, refs: PostRefs | null): ReactNode {
   const className = `md__h md__h${level}`
-  const body = inline(text)
+  const body = inline(text, [], refs)
   if (level === 1) return <h3 key={key} className={className}>{body}</h3>
   if (level === 2) return <h4 key={key} className={className}>{body}</h4>
   if (level === 3) return <h5 key={key} className={className}>{body}</h5>
@@ -525,9 +533,9 @@ function renderHeading(level: number, text: string, key: number): ReactNode {
 }
 
 /** The paragraph's lines, the written line breaks kept as `<br>`. */
-function withBreaks(lines: string[]): ReactNode[] {
+function withBreaks(lines: string[], refs: PostRefs | null): ReactNode[] {
   return lines.map((line, i) => (
-    <Fragment key={i}>{i > 0 && <br />}{inline(line)}</Fragment>
+    <Fragment key={i}>{i > 0 && <br />}{inline(line, [], refs)}</Fragment>
   ))
 }
 
@@ -549,11 +557,12 @@ type Scan = {
   noClose: Set<Mark>        // marks with no closing delimiter left
   found: Map<string, Found> // the nearest `]` last found, and from where
   target: Found             // the last `](`'s position (from) and its target's closing `)` (at)
+  refs: PostRefs | null     // the posts behind the ids this text may link (#1624)
 }
 
 /** One line's inline Markdown: escapes, code spans, emphasis, links and images. */
-function inline(s: string, inside: Mark[] = []): ReactNode[] {
-  const sc: Scan = { s, i: 0, text: "", out: [], inside, noRun: new Set(), noClose: new Set(), found: new Map(), target: { from: -1, at: -1 } }
+function inline(s: string, inside: Mark[] = [], refs: PostRefs | null = null): ReactNode[] {
+  const sc: Scan = { s, i: 0, text: "", out: [], inside, noRun: new Set(), noClose: new Set(), found: new Map(), target: { from: -1, at: -1 }, refs }
   while (sc.i < s.length) {
     if (!step(sc)) sc.text += s[sc.i++]
   }
@@ -578,8 +587,47 @@ function markAt(s: string, j: number): Mark | null {
 }
 
 function flush(sc: Scan) {
-  if (sc.text) sc.out.push(<Fragment key={sc.out.length}>{running(sc.text)}</Fragment>)
+  if (sc.text) emitText(sc, sc.text)
   sc.text = ""
+}
+
+/** A stretch of plain text, its post ids linked when the scan carries refs
+ * (#1624): the id itself where the server named neither its post nor its lock. */
+function emitText(sc: Scan, text: string): void {
+  if (!sc.refs) {
+    sc.out.push(<Fragment key={sc.out.length}>{running(text)}</Fragment>)
+    return
+  }
+  const ids = new RegExp(NATS_POST_ID.source.slice(1, -1), "g")
+  let last = 0
+  let m: RegExpExecArray | null
+  while ((m = ids.exec(text)) !== null) {
+    if (m.index > last) sc.out.push(<Fragment key={sc.out.length}>{running(text.slice(last, m.index))}</Fragment>)
+    sc.out.push(postLink(m[0], sc.refs, sc.out.length))
+    last = m.index + m[0].length
+  }
+  if (last < text.length) sc.out.push(<Fragment key={sc.out.length}>{running(text.slice(last))}</Fragment>)
+}
+
+/** One post id as the console shows it (#1624): the speech bubble and
+ * "robin, 12:58" of a post the reader may open, a click opens its thread; the
+ * lock and `~home` of one they may not read, not clickable; a post the stream
+ * no longer holds, a disturbance or a page past its bound stays the plain id. */
+function postLink(id: string, refs: PostRefs, key: number): ReactNode {
+  const info = refs.posts.get(id)
+  if (info) return (
+    <button type="button" key={key} className="md__post" title={id} onClick={() => refs.onOpen(id)}>
+      <SpeechBubbleIcon size={11} label={`Thread, ${authorName(info.author)}`} />
+      {authorName(info.author)}, {clock(info.at)}
+    </button>
+  )
+  const home = homeOf(id)
+  if (home !== null && refs.locked.has(home)) return (
+    <span key={key} className="md__post md__post--locked" title={`Members of ~${home} may read this post`}>
+      <LockIcon /> ~{home}
+    </span>
+  )
+  return <Fragment key={key}>{id}</Fragment>
 }
 
 function emit(sc: Scan, node: ReactNode) {
@@ -636,7 +684,20 @@ function codeSpan(sc: Scan): boolean {
   }
   let body = sc.s.slice(sc.i + k, end - k)
   if (body.length > 2 && body.startsWith(" ") && body.endsWith(" ") && body.trim() !== "") body = body.slice(1, -1)
-  emit(sc, <code key={sc.out.length}>{running(body)}</code>)
+  if (!sc.refs) emit(sc, <code key={sc.out.length}>{running(body)}</code>)
+  else {
+    // a code span's ids link like the text's (#1624) — a code block's never do
+    flush(sc)
+    const ids = new RegExp(NATS_POST_ID.source.slice(1, -1), "g")
+    let last = 0
+    let m: RegExpExecArray | null
+    while ((m = ids.exec(body)) !== null) {
+      if (m.index > last) sc.out.push(<code key={sc.out.length}>{running(body.slice(last, m.index))}</code>)
+      sc.out.push(postLink(m[0], sc.refs, sc.out.length))
+      last = m.index + m[0].length
+    }
+    if (last < body.length) sc.out.push(<code key={sc.out.length}>{running(body.slice(last))}</code>)
+  }
   sc.i = end
   return true
 }
@@ -728,7 +789,7 @@ function emphasis(sc: Scan, mark: Mark): boolean {
   if (close === -1) sc.noClose.add(mark)
   if (close <= from || unseen(sc.s.slice(from, close))) return false
   const Tag = TAG[mark]
-  emit(sc, <Tag key={sc.out.length}>{inline(sc.s.slice(from, close), [...sc.inside, mark])}</Tag>)
+  emit(sc, <Tag key={sc.out.length}>{inline(sc.s.slice(from, close), [...sc.inside, mark], sc.refs)}</Tag>)
   sc.i = close + mark.length
   return true
 }

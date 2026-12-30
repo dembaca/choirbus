@@ -92,7 +92,7 @@ describe("the theft notice (RT-6.34)", () => {
   })
 
   it("sits under the Asks heading, above the asks", () => {
-    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[]} onThread={() => {}}
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[]} onOpenThread={() => {}} onThread={() => {}}
       notices={<Notices notices={[base]} onSeen={noSeen} nowMs={NOW} />} />)
     const heading = html.indexOf("<h1>Asks</h1>")
     const warning = html.indexOf('aria-label="Login warnings"')

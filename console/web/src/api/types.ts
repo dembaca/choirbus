@@ -624,6 +624,13 @@ export interface PostInfo {
   at: number
 }
 
+/** `GET /v1/posts?ids=…` (#796, #1624): the posts found behind the ids an ask names,
+ * and the homes the login service refused to read (their ids show the lock). */
+export interface PostIdsAnswer {
+  posts: PostInfo[]
+  locked: string[]
+}
+
 /** How the agents list groups its rows (#283): the server groups and counts. */
 export type GroupBy = "home" | "repo" | "owner" | "status" | "version" | "none"
 
@@ -978,9 +985,10 @@ export interface ConsoleApi {
   /** `GET /v1/chat-link/<id>` (#796): the chat's absolute https link of one post, the
    * bridge's alone to give; null without one — no chat, no copy, no bridge. */
   chatLink(postId: string): Promise<string | null>
-  /** `GET /v1/posts?ids=…` (#796): the author and time behind the post ids an ask names
-   * (at most sixteen); a 403 is the lock, and ids the answer leaves out show as ids. */
-  postInfos(ids: string[]): Promise<PostInfo[]>
+  /** `GET /v1/posts?ids=…` (#796, #1624): the author and time behind the post ids an
+   * ask names (at most sixteen), and the homes the login service refused to read —
+   * their ids show the lock; ids the answer leaves out show as plain text. */
+  postInfos(ids: string[]): Promise<PostIdsAnswer>
   /** `GET /v1/homes`: the person's homes, the offers to them and the join texts. */
   homes(): Promise<HomesAnswer>
   /** `GET /v1/my-agents` (#927): her own agents that hold a credential now; null when the login

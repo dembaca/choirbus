@@ -282,7 +282,7 @@ describe("RT-6.63 the row", () => {
   const me = { username: "alex", anchor: "alex", operator: true } as unknown as Operator
 
   it("stands open with the looked-up name, Once and No, and no Yes before the lookups are done", () => {
-    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} operator={me} onThread={() => {}} />)
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} operator={me} onOpenThread={() => {}} onThread={() => {}} />)
     expect(html).toContain("review-bot (Mira) asks build-bot")
     expect(html).not.toContain("<blockquote")
     expect(html).not.toContain("Request <code>")
@@ -295,7 +295,7 @@ describe("RT-6.63 the row", () => {
 
   it("titles a requesting agent with the name the console shows for it", () => {
     const cards = [{ name: "review-bot", displayName: "Review Bot" } as AgentCard]
-    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} cards={cards} operator={me} onThread={() => {}} />)
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} cards={cards} operator={me} onOpenThread={() => {}} onThread={() => {}} />)
     expect(html).toContain("Review Bot (Mira) asks build-bot")
   })
 })
@@ -303,7 +303,7 @@ describe("RT-6.63 the row", () => {
 describe("RT-6.63 the request's text on the Asks page", () => {
   const row = (over: Partial<ForeignInfo>): string => renderToStaticMarkup(
     <Asks api={mockApi()} operator={{ username: "alex", anchor: "alex", operator: true } as unknown as Operator}
-      onThread={() => {}} asks={[{
+      onOpenThread={() => {}} onThread={() => {}} asks={[{
         id: "n1:web-shop:5", home: "web-shop", by: "build-bot", need: "A request", kind: "question", human: "alex",
         at: 0, end: "open", forMe: true, mayAnswer: true, agentGone: false, threadId: "n1:web-shop:5",
         answers: ["Yes, and here", "Once", "No"], cardSha256: "a".repeat(64), consoleAnswer: true,

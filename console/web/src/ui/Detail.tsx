@@ -1,7 +1,6 @@
 import { X } from "lucide-react"
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react"
-import type { AgentCard, AgentStatsRow, Ask, ConsoleApi, Post, PostInfo, ThreadPage } from "../api/types"
-import { NATS_POST_ID } from "../api/types"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
+import type { AgentCard, AgentStatsRow, Ask, ConsoleApi, Post, ThreadPage } from "../api/types"
 import { clock, since } from "../clock"
 import {
   NO_LAST_POST, STATS_ROWS_NOTE, agentName, askerName, equivalentsFact, harnessAndModel, type Fact, isOpen,
@@ -15,6 +14,7 @@ import { PostCount, agentPosts } from "./PostCount"
 import type { Light } from "../live"
 import { running } from "./gaps"
 import { Markdown, MarkdownInline } from "./markdown"
+import { usePostRefs } from "./postRefs"
 import "./Detail.css"
 
 type Fail = (what: string, error: unknown) => void
@@ -25,32 +25,6 @@ const busAge = (at: number | null): string => (at === null ? "n/a" : since(at))
 
 /** The bus-start time as the detail's facts show it: the bus's start (#367), n/a when not stated. */
 const helloFact = (at: number | null): string => (at === null ? "n/a" : `${clock(at)} · ${busAge(at)} ago`)
-
-/** The drawer's threads: the ask's when no card is open, the HELLO thread and the agent's
- * open asks' threads. */
-function Threads({ api, card, ask, itsAsks, onFail }: {
-  api: ConsoleApi
-  card: AgentCard | null
-  ask: Ask | null
-  itsAsks: Ask[]
-  onFail: Fail
-}) {
-  return (
-    <>
-      {!card && ask && (
-        <Thread key={ask.threadId} title="Ask thread" api={api} onFail={onFail} threadId={ask.threadId} />
-      )}
-      {card?.helloPostId && (
-        <Thread key={card.helloPostId} title="HELLO thread" api={api}
-          onFail={onFail} threadId={card.helloPostId} />
-      )}
-      {itsAsks.map((a) => (
-        <Thread key={a.id} title={`Ask thread · ${a.need}`} api={api}
-          onFail={onFail} threadId={a.threadId} />
-      ))}
-    </>
-  )
-}
 
 /** The agent's asks nobody answered: the threads of an expired one stay too, until its agent ends it. */
 function unansweredOf(card: AgentCard | null, asks: Ask[]): Ask[] {
@@ -68,7 +42,7 @@ function TitleLed({ light }: { light?: Light }) {
  * unanswered asks. An ask opened from a list shows on top of its agent's detail, or alone
  * when its agent is gone. Read-only: no answer button (stage 1). The cross
  * closes it; the drawer around it handles Esc and the arrow keys (App). */
-export function Detail({ api, card, ask, asks, stats = null, light, onClose, onFail, onShowAsk, threads = true }: {
+export function Detail({ api, card, ask, asks, stats = null, light, onClose, onFail, onShowAsk }: {
   api: ConsoleApi
   card: AgentCard | null
   ask: Ask | null
@@ -83,15 +57,14 @@ export function Detail({ api, card, ask, asks, stats = null, light, onClose, onF
   /** A click on an ask here: the Asks page with that ask unfolded (#669); without
    * it the ask's link loads that address. */
   onShowAsk?: (ask: Pick<Ask, "id" | "by">) => void
-  /** false: no threads here (a member's own view, ADR-035: GET /v1/threads is the operators'). */
-  threads?: boolean
 }) {
   // #199: the agent's name; its id on the bus in the title and the facts
   const named = card ? agentName(card) : ask ? askerName(ask, []) : null
   const title = named?.text ?? ""
   const itsAsks = unansweredOf(card, asks)
-  // #796: the thread a latest post or an ask's named post opened
-  const [openedThread, setOpenedThread] = useState<string | null>(null)
+  // #796: the thread a latest post or an ask's named post opened, in place of the list
+  const [opened, setOpen] = useState<string | null>(null)
+  useEffect(() => { setOpen(null) }, [card?.name, ask?.id])   // another agent: another thread
   // its other open asks, beside the one opened; tinted when one is yours
   const others = itsAsks.filter((a) => isOpen(a) && a.id !== ask?.id)
   const othersForYou = others.some((a) => a.forMe === true)
@@ -170,15 +143,15 @@ export function Detail({ api, card, ask, asks, stats = null, light, onClose, onF
             </section>
           )}
 
-          {card && <LatestPosts api={api} card={card} onOpen={setOpenedThread} onFail={onFail} />}
-          {openedThread && <Thread key={openedThread} title="Thread" api={api}
-            onFail={onFail} threadId={openedThread} />}
-          {threads && <Threads api={api} card={card} ask={ask} itsAsks={itsAsks} onFail={onFail} />}
+          {card && (opened === null
+            ? <LatestPosts api={api} card={card} onOpen={setOpen} onFail={onFail} />
+            : <ThreadView key={opened} api={api} threadId={opened} agent={card.name}
+                onBack={() => { setOpen(null) }} onFail={onFail} />)}
         </div>
 
         <aside className="detail__side">
           {ask && <AskBlock api={api} ask={ask} by={card && card.name === ask.by ? agentName(card) : askerName(ask, [])}
-            onShow={onShowAsk} onOpenThread={setOpenedThread} />}
+            onShow={onShowAsk} onOpenThread={setOpen} />}
           {card && others.length > 0 && (
             <section className={"panel detail__asks" + (othersForYou ? " detail__asks--for-you" : "")}
               aria-label={othersForYou ? "Waiting on you" : "Its open asks"}>
@@ -299,31 +272,10 @@ function WhoseChip({ ask }: { ask: Ask }) {
   return ask.mayAnswer ? <span className="chip chip--may-answer">may answer</span> : null
 }
 
-/** The pieces of an ask's need: text between the post ids it names, and
- * those ids themselves, in order (#796); every id becomes a link to its
- * thread, wherever in the need it stands. */
-export type NeedPart = { text: string } | { id: string }
-
-export function needParts(need: string): NeedPart[] {
-  // the id pattern without its ^ and $ anchors: an id may stand anywhere in the need
-  const ids = new RegExp(NATS_POST_ID.source.slice(1, -1), "g")
-  const parts: NeedPart[] = []
-  let last = 0
-  let m: RegExpExecArray | null
-  while ((m = ids.exec(need)) !== null) {
-    if (m.index > last) parts.push({ text: need.slice(last, m.index) })
-    parts.push({ id: m[0] })
-    last = m.index + m[0].length
-  }
-  if (last < need.length) parts.push({ text: need.slice(last) })
-  return parts
-}
-
 /** One ask on the page: its title, kind, who asked whom. Read-only: it is
  * answered on the Asks page, where its link leads (#669), or in its thread in
- * the chat. The post ids the need names link to their threads (#796): the
- * author and time the server names of them, the bare id until then, a lock
- * when the reader may not read the post. */
+ * the chat. The post ids the need names link to their threads (#1624), in the
+ * Markdown renderer: backticks and bold around them stay what they are. */
 function AskBlock({ api, ask, by, onShow, onOpenThread }: {
   api: ConsoleApi
   ask: Ask
@@ -332,49 +284,13 @@ function AskBlock({ api, ask, by, onShow, onOpenThread }: {
   onOpenThread: (threadId: string) => void
 }) {
   const expired = ask.end === "expired"
-  const parts = useMemo(() => needParts(ask.need), [ask.need])
-  const ids = parts.flatMap((part) => ("id" in part ? [part.id] : []))
-  const [infos, setInfos] = useState<Record<string, PostInfo | "locked">>({})
-  useEffect(() => {
-    if (ids.length === 0) return
-    let gone = false
-    setInfos({})
-    api.postInfos(ids)
-      .then((found) => {
-        if (gone) return
-        setInfos(Object.fromEntries(ids.map((id) => [id, found.find((info) => info.id === id) ?? "locked" as const])))
-      })
-      .catch(() => { if (!gone) setInfos(Object.fromEntries(ids.map((id) => [id, "locked" as const]))) })
-    return () => { gone = true }
-  }, [api, ask.need])
-  const idPart = (id: string): ReactNode => {
-    const info = infos[id]
-    if (info === undefined) return (
-      <button type="button" className="detail__id-link mono" onClick={() => onOpenThread(id)}>{id}</button>
-    )
-    if (info === "locked") return (
-      <button type="button" className="detail__id-link mono" title="You may not read this post"
-        onClick={() => onOpenThread(id)}>
-        <LockIcon /> {id}
-      </button>
-    )
-    return (
-      <button type="button" className="detail__id-link" title={id} onClick={() => onOpenThread(id)}>
-        {info.author} · {clock(info.at)}
-      </button>
-    )
-  }
+  const refs = usePostRefs(api, [ask.need], onOpenThread)
   return (
     <section className="detail__ask" aria-label="The ask">
       <h2 className="section-title detail__ask-title">
         {expired ? "Expired ask" : ask.forMe && !ask.sent ? "Waiting on you" : "Open ask"}
       </h2>
-      <strong className="detail__ask-need">
-        {parts.map((part, i) =>
-          "id" in part
-            ? <Fragment key={i}>{idPart(part.id)}</Fragment>
-            : <MarkdownInline key={i} text={part.text} />)}
-      </strong>
+      <strong className="detail__ask-need"><MarkdownInline text={ask.need} refs={refs} /></strong>
       <span className="muted">
         {ask.kind} by <AgentLabel name={by} />
         {ask.human && <> to {ask.human}</>} · asked {since(ask.at)} ago
@@ -436,50 +352,83 @@ export function PostRow({ post }: { post: Post }) {
 
 /** A thread as the bus has it (GET /v1/threads/<id>): the page the server
  * sends, then any page its cursor names — the whole thread at last. */
-function Thread({ title, api, onFail, threadId }: {
-  title: string
+/** How many pages a thread loads of itself (#796): the rest waits behind the
+ * More button, so one drawer costs the login service few reads. */
+const THREAD_PAGES = 5
+
+/** The thread a click opened, in place of the latest posts (#796): the back
+ * arrow above, "loading…" while the first page comes, "No longer available"
+ * for a root the stream no longer holds or a read that came up empty, five
+ * pages of itself and then a More button, and the chat's button below — a
+ * permalink when the bridge holds one, none without. */
+function ThreadView({ api, threadId, agent, onBack, onFail }: {
   api: ConsoleApi
-  onFail: Fail
   threadId: string
+  agent: string
+  onBack: () => void
+  onFail: Fail
 }) {
   const [pages, setPages] = useState<ThreadPage[]>([])
+  const [gone, setGone] = useState(false)      // nothing came: no thread to show
   const [chatLink, setChatLink] = useState<string | null>(null)
   useEffect(() => {
-    // Another thread than the one shown resets what was read: opening a
-    // second agent must not pile the first's posts under it.
     setPages([])
+    setGone(false)
     setChatLink(null)
-    let gone = false
-    const load = async (cursor: string | null) => {
+    let cancelled = false
+    const load = async (cursor: string | null, left: number) => {
       try {
         const page = await api.thread(threadId, cursor)
-        if (gone) return
+        if (cancelled) return
         setPages((all) => [...all, page])
-        if (page.next) await load(page.next)
+        if (page.next && left > 1) await load(page.next, left - 1)
       } catch (error: unknown) {
-        if (!gone) onFail("thread", error)
+        if (cancelled) return
+        onFail("thread", error)
+        setGone(true)
       }
     }
-    void load(null)
-    // The chat's link to the thread (#796): a permalink when the bridge holds
-    // one, none without — the thread stays here either way.
+    void load(null, THREAD_PAGES)
     api.chatLink(threadId)
-      .then((link) => { if (!gone) setChatLink(link) })
-      .catch(() => { if (!gone) setChatLink(null) })
-    return () => { gone = true }
+      .then((link) => { if (!cancelled) setChatLink(link) })
+      .catch(() => { if (!cancelled) setChatLink(null) })
+    return () => { cancelled = true }
   }, [api, onFail, threadId])
   const posts: Post[] = pages.flatMap((page) => page.posts)
-  if (posts.length === 0) return null
+  const next = pages.length > 0 ? pages[pages.length - 1].next : null
+  if (!gone && posts.length === 0) return (
+    <section className="panel thread" aria-label="Thread">
+      <div className="thread__top">
+        <button type="button" className="thread__back" onClick={onBack}>← {agent}</button>
+      </div>
+      <p className="muted thread__note">loading…</p>
+    </section>
+  )
+  if (gone && posts.length === 0) return (
+    <section className="panel thread" aria-label="Thread">
+      <div className="thread__top">
+        <button type="button" className="thread__back" onClick={onBack}>← {agent}</button>
+      </div>
+      <p className="muted thread__note">No longer available</p>
+    </section>
+  )
   return (
-    <section className="panel thread" aria-label={title}>
-      <div className="panel__head">
-        <h2>{title}</h2>
-        {chatLink && <a className="thread__chat" href={chatLink} target="_blank" rel="noreferrer">Open in chat</a>}
-        <span className="muted">{posts.length} posts</span>
+    <section className="panel thread" aria-label="Thread">
+      <div className="thread__top">
+        <button type="button" className="thread__back" onClick={onBack}>← {agent}</button>
       </div>
       <ol className="thread__posts">
         {posts.map((post) => <PostRow key={post.id} post={post} />)}
       </ol>
+      {next && <button type="button" className="thread__more" onClick={() => {
+        void (async () => {
+          try {
+            const page = await api.thread(threadId, next)
+            setPages((all) => [...all, page])
+          } catch (error: unknown) { onFail("thread", error) }
+        })()
+      }}>More</button>}
+      {chatLink && <a className="thread__chat-btn" href={chatLink} target="_blank" rel="noreferrer">Open in chat</a>}
     </section>
   )
 }
@@ -506,9 +455,13 @@ export function headlineOf(message: string): string {
   return line.length > 120 ? `${line.slice(0, 120).trimEnd()} […]` : line
 }
 
-/** The agent's latest posts in its home (GET /v1/latest, #796): one row each,
- * a click opens the post's thread; none until the server named them, nothing
- * at all when it posted nothing the stream holds. */
+/** The agent's latest posts in its home (GET /v1/latest, #796), as the
+ * approved picture draws them: one row each, the newest first, time, the bus
+ * word in its colour, the first line and a `›`; a click replaces the list with
+ * the post's thread. "No posts" when it posted nothing the stream holds; the
+ * lock and "Members of ~home" for a home the reader is no member of — never
+ * an error line; anything else that failed shows its reason as the page's
+ * notice and no list. */
 function LatestPosts({ api, card, onOpen, onFail }: {
   api: ConsoleApi
   card: AgentCard
@@ -516,27 +469,41 @@ function LatestPosts({ api, card, onOpen, onFail }: {
   onFail: Fail
 }) {
   const [posts, setPosts] = useState<Post[] | null>(null)
+  const [locked, setLocked] = useState(false)
   useEffect(() => {
     let gone = false
+    setPosts(null)
+    setLocked(false)
     api.latest(card.home, card.name)
       .then((latest) => { if (!gone) setPosts(latest) })
-      .catch((error: unknown) => { if (!gone) onFail("latest posts", error) })
+      .catch((error: unknown) => {
+        if (gone) return
+        if (error instanceof Error && error.message.includes("not a member")) setLocked(true)
+        else onFail("latest posts", error)
+      })
     return () => { gone = true }
   }, [api, card.home, card.name, onFail])
-  if (posts === null || posts.length === 0) return null
+  const home = card.home.startsWith("~") ? card.home : `~${card.home}`
   return (
     <section className="panel latest" aria-label="Latest posts">
-      <div className="panel__head"><h2>Latest posts</h2><span className="muted">{posts.length}</span></div>
+      <div className="panel__head"><h2>Latest posts</h2><span className="muted mono">{home}</span></div>
+      {locked && <p className="muted latest__note"><LockIcon /> Members of {home}</p>}
+      {posts !== null && posts.length === 0 && !locked && <p className="muted latest__note">No posts</p>}
       <ul className="latest__posts">
-        {posts.map((post) => (
-          <li key={post.id}>
-            <button type="button" className="latest__row" onClick={() => onOpen(threadRootOf(post))}>
-              <span className="latest__time">{clock(post.at)}</span>
-              <span className="latest__word">{busWord(post.message).word ?? "·"}</span>
-              <span className="latest__line">{headlineOf(post.message)}</span>
-            </button>
-          </li>
-        ))}
+        {[...(posts ?? [])].reverse().map((post) => {
+          const word = busWord(post.message).word
+          return (
+            <li key={post.id}>
+              <button type="button" className="latest__row" onClick={() => onOpen(threadRootOf(post))}>
+                <span className="latest__time">{clock(post.at)}</span>
+                <span className={"latest__word" + (word ? ` latest__word--${wordTone(word)}` : "")}>
+                  {word ?? "·"}</span>
+                <span className="latest__line">{headlineOf(post.message)}</span>
+                <span className="latest__go" aria-hidden="true">›</span>
+              </button>
+            </li>
+          )
+        })}
       </ul>
     </section>
   )

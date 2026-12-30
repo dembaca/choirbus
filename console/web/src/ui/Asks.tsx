@@ -4,13 +4,14 @@ import { AnswerRefused, isNatsPostId, type AgentCard, type AnswerChoice, type As
 import { loginHref, SignedOutError } from "../api/http"
 import { askerName, isOpen } from "./agents"
 import { AgentLabel } from "./AgentList"
-import { loadThread } from "./threadPosts"
+import { threadPart } from "./threadPosts"
 import { answerDisabled, overNats } from "./ThreadDrawer"
 import { since } from "../clock"
 import { repliesByOthers, unread, type Reads } from "../reads"
 import { SpeechBubbleIcon, ClockIcon } from "./icons"
 import { running } from "./gaps"
-import { Markdown } from "./markdown"
+import { Markdown, MarkdownInline } from "./markdown"
+import { usePostRefs } from "./postRefs"
 import { Decision } from "./Decision"
 import { DEFAULT_PREFS, type AskState, type Prefs } from "../prefs"
 import { GOAL_BY_LABEL } from "./Progress"
@@ -109,16 +110,6 @@ export function toggled(was: ReadonlySet<string>, key: string): ReadonlySet<stri
  * number) and the replies by others (the red number's base). */
 interface Counts { total: number; others: number }
 
-const NO_ASKS: Ask[] = []
-
-/** A member's own view reads asks without threads (ADR-035 point 5): no thread counted, no
- * thread opened. Whether she answers is `/v1/me`'s word (`memberAnswers`, ``Unfolded``). */
-export function readOnlyOf(operator: Operator | null, asks: Ask[], onThread: (ask: Ask) => void): {
-  counted: Ask[]; thread: ((ask: Ask) => void) | null
-} {
-  return operator?.memberView === true ? { counted: NO_ASKS, thread: null } : { counted: asks, thread: onThread }
-}
-
 /** The posts of each ask's thread, read from the API (GET /v1/threads/<id>), again
  * whenever the asks are read again. An ask whose thread cannot be read has no entry:
  * no count, never a guessed 0. */
@@ -127,7 +118,7 @@ function useCounts(api: ConsoleApi, asks: Ask[], operator: Operator | null): Rec
   useEffect(() => {
     let gone = false
     for (const ask of asks.slice(0, MAX_COUNTED)) {
-      loadThread(api, ask.threadId).then((posts) => {
+      threadPart(api, ask.threadId).then(({ posts }) => {
         if (gone) return
         const row = { total: posts.length, others: repliesByOthers(posts, ask.threadId, operator) }
         setCounts((was) => ({ ...was, [askKey(ask)]: row }))
@@ -194,10 +185,10 @@ export function answeredText(ask: Ask): string {
  * (ExpiredAsks); those of an agent without fresh presence are "away" (RT-6.43 step 6). The answer buttons send (RT-6.43 step 14) only where the server
  * says the console may answer (`consoleAnswer`: an ask over NATS, whole, open, of a
  * reachable agent on 0.111.0 or later); elsewhere they are disabled and say where to
- * answer (whyNotHere). The need is plain text, never markup. */
-export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThread, notices = null,
-  onAnswered = () => {}, focus = null, loaded = true, onClearFocus = () => {}, prefs = DEFAULT_PREFS,
-  onPrefs = () => {}, onFollow, onManage, waitingPrompts }: {
+ * answer (whyNotHere). */
+export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThread, onOpenThread,
+  notices = null, onAnswered = () => {}, focus = null, loaded = true, onClearFocus = () => {},
+  prefs = DEFAULT_PREFS, onPrefs = () => {}, onFollow, onManage, waitingPrompts }: {
   api: ConsoleApi
   /** Open a home's follow form on the Manage page (RT-6.54 step 9); without it no ask offers
    * "Yes, and accept tasks from <owner> here". */
@@ -230,13 +221,12 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   /** Who is looking: their own posts in a thread never count as new. */
   operator?: Operator | null
   onThread: (ask: Ask) => void
+  /** A click on a post id an ask's texts name: open that post's thread (#1624). */
+  onOpenThread: (postId: string) => void
 }) {
   const all = [...asks].sort((a, b) =>
     Number(b.forMe) - Number(a.forMe) || a.at - b.at)
-  // a member reads her sphere's asks without threads and without answers (ADR-035 point 5):
-  // GET /v1/threads and the answer stay the operators'
-  const { counted, thread } = readOnlyOf(operator, asks, onThread)
-  const counts = useCounts(api, counted, operator)
+  const counts = useCounts(api, asks, operator)
   const offers = useFollowOffers(api, operator, onFollow)
   const signer = useSigner(api, operator, asks)
   const waived = useWaived(api, asks)
@@ -269,15 +259,15 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
     const count = counts[key]
     const fresh = freshOf(count, reads, ask.id)
     return (
-      <AskRow {...foreignRow({ ask, api, cards, me: operator, data: foreign, threads: thread !== null,
+      <AskRow {...foreignRow({ ask, api, cards, me: operator, data: foreign, threads: true,
         onAnswered, onLoginStale: loginStale })} key={key} ask={ask} cards={cards} open={unfolded.has(key)} onToggle={() => toggle(key)}
         waived={waived(ask)}
         onManage={onManage}
-        onThread={thread}
+        onThread={onThread} onOpenThread={onOpenThread} api={api}
         total={count?.total} fresh={fresh} item={itemProps(key === focusKey, focusRow)}>
         <Unfolded api={api} ask={ask} fresh={fresh}
-          onThread={thread} onAnswered={onAnswered} who={operator?.username ?? null}
-          memberAnswers={operator?.memberAnswers}
+          onThread={onThread} onAnswered={onAnswered} who={operator?.username ?? null}
+          memberAnswers={operator?.memberAnswers} onOpenThread={onOpenThread}
           login={login} onLoginStale={loginStale} />
       </AskRow>
     )
@@ -506,16 +496,20 @@ function RowChips({ ask }: { ask: Ask }) {
 }
 
 /** One ask's row and, unfolded, its detail (the children). */
-function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, children, waived, onManage, title, box }: {
+function AskRow({ api, ask, cards, open, onToggle, onThread, onOpenThread, total, fresh, item, children,
+  waived, onManage, title, box }: {
   ask: Ask
+  /** The ids the need names resolve and link through it (#1624). */
+  api: ConsoleApi
   waived: Waived | null
   onManage?: () => void
   /** In place of the ask's need. */
   title?: string
   /** Stands open under the row, which then unfolds nothing. */
   box?: ReactNode
-  /** null: no thread here (a member's read-only view, ADR-035). */
-  onThread: ((ask: Ask) => void) | null
+  onThread: (ask: Ask) => void
+  /** A click on a post id the need names (#1624). */
+  onOpenThread: (postId: string) => void
   cards: readonly AgentCard[]
   open: boolean
   onToggle: () => void
@@ -524,12 +518,13 @@ function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, chil
   item: ReturnType<typeof itemProps>
   children: ReactNode
 }) {
+  const refs = usePostRefs(api, [title ?? ask.need], onOpenThread)
   return (
     <li {...item}>
       <div className="asks__row" {...(box ? {} : toggling(open, onToggle))}>
         <RowChips ask={ask} />
         <span className="asks__main">
-          <span className="asks__need">{running(title ?? ask.need)}</span>
+          <span className="asks__need"><MarkdownInline text={title ?? ask.need} refs={refs} /></span>
           <span className="asks__meta small muted">
             <AgentLabel name={askerName(ask, cards)} /> · {ask.home} · asked{" "}
             {ask.human ?? "no listed human"} · {ask.kind}
@@ -595,12 +590,13 @@ const CARD_PARTS = [["Context", "context"], ["Recommendation", "recommendation"]
  * (LoginAgain).
  * "Chat with agent" comes last, below the card, at its left edge. */
 export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered = () => {}, who = null,
-  login = FRESH_GATE, onLoginStale = () => {} }: {
+  onOpenThread, login = FRESH_GATE, onLoginStale = () => {} }: {
   api: ConsoleApi
   ask: Ask
   fresh: number
-  /** null: a member's view (ADR-035): no chat; an answer box only with `memberAnswers` "yes". */
-  onThread: ((ask: Ask) => void) | null
+  onThread: (ask: Ask) => void
+  /** A click on a post id the card's texts name: open that post's thread (#1624). */
+  onOpenThread: (postId: string) => void
   /** A member's right to answer here (#1341); absent for an operator. */
   memberAnswers?: MemberAnswers
   onAnswered?: () => void
@@ -611,10 +607,13 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
   /** The server refused an answer as `login_stale`, with the path of a fresh login. */
   onLoginStale?: (href: string | null) => void
 }) {
-  const mine = mayType(ask, onThread !== null, memberAnswers)
+  const mine = mayType(ask, true, memberAnswers)
   const answered = ask.end === "answered"
   const list = answersOf(ask)
   const remark = remarkField(api, ask, mine, onThread, who)
+  // the card's texts and the need: one fetch for the ids they name (#1624)
+  const refs = usePostRefs(api,
+    [ask.need, ...CARD_PARTS.map(([, key]) => ask[key] ?? "")], onOpenThread)
   return (
     <div className="asks__unfolded">
       <UnsignedNote ask={ask} />
@@ -625,7 +624,7 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
           return text ? (
             <div key={key} className="asks__part">
               <p className="small muted asks__caption">{caption}</p>
-              <Markdown className="asks__text" text={text} />
+              <Markdown className="asks__text" text={text} refs={refs} />
             </div>
           ) : null
         })}
@@ -633,7 +632,7 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
           login={login} onLoginStale={onLoginStale} threads={onThread !== null} remark={remark} />}
         {(!mine || answered) && list.length > 0 && <AnswersText ask={ask} answers={list} />}
         {answered && <Answered ask={ask} remark={remark} />}
-        <ReaderNote reads={onThread === null} mine={mine} member={memberAnswers} ask={ask} />
+        <ReaderNote mine={mine} member={memberAnswers} ask={ask} />
       </div>
       <ChatButton ask={ask} fresh={fresh} onThread={onThread} />
     </div>
@@ -662,7 +661,10 @@ function Answered({ ask, remark }: { ask: Ask; remark: ReactNode }) {
 /** Whether the answer box stands under an ask: it is for the person or they may answer it,
  * and their view answers at all, an operator's (it has threads) or a member's with the right. */
 function mayType(ask: Ask, threads: boolean, member: MemberAnswers | undefined): boolean {
-  return (threads || member === "yes") && (ask.forMe === true || ask.mayAnswer === true)
+  // a member answers where `/v1/me` says so (#1341); an operator where the view has
+  // the thread — which since #796 every view has, so the operator's word is `threads`
+  const may = member === undefined ? threads : member === "yes"
+  return may && (ask.forMe === true || ask.mayAnswer === true)
 }
 
 /** What a member reads under an ask of hers without an answer box (#1341): the chat counts
@@ -675,14 +677,17 @@ function memberNote(ask: Ask): string {
   return `This ask is ${ask.human ? `${ask.human}'s` : "not yours"} to answer; you read it.`
 }
 
-/** Under an unfolded ask without an answer box: whom it is for, or for a member why not here. */
-function ReaderNote({ reads, mine, member, ask }: {
-  reads: boolean; mine: boolean; member?: MemberAnswers; ask: Ask
+/** Under an unfolded ask without an answer box: for a member whose it is or why hers
+ * cannot be answered here (#1341), for an ask not the reader's to answer that word,
+ * for anyone else the chat. */
+function ReaderNote({ mine, member, ask }: {
+  mine: boolean; member?: MemberAnswers; ask: Ask
 }) {
   if (mine) return null
-  if (!reads) return <p className="muted">This ask is not meant for you; you read it.</p>
-  return <p className="muted">{member ? memberNote(ask)
-    : "You read this ask here; answer it in the chat, where its agent posted it."}</p>
+  if (member) return <p className="muted">{memberNote(ask)}</p>
+  if (ask.forMe !== true && ask.mayAnswer !== true)
+    return <p className="muted">This ask is not meant for you; you read it.</p>
+  return <p className="muted">You read this ask here; answer it in the chat, where its agent posted it.</p>
 }
 
 /** "Chat with agent", none in a member's read-only view. */

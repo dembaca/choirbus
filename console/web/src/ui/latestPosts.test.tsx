@@ -1,9 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import { mockApi } from "../api/mock"
-import type { AgentCard, Ask, Post } from "../api/types"
-import { Detail, headlineOf, needParts, threadRootOf } from "./Detail"
+import type { AgentCard, Ask, Post, PostInfo } from "../api/types"
+import { Detail, headlineOf, threadRootOf } from "./Detail"
 import { LockIcon } from "./icons"
+import { Markdown, MarkdownInline } from "./markdown"
+import { authorName, homeOf, postIdsOf, type PostRefs } from "./postRefs"
 
 function card(extra: Partial<AgentCard> = {}): AgentCard {
   return {
@@ -27,36 +29,83 @@ function askWith(need: string): Ask {
 const drawer = (need: string) => renderToStaticMarkup(
   <Detail api={mockApi()} card={null} ask={askWith(need)} asks={[]} onClose={() => {}} onFail={() => {}} />)
 
-describe("the pieces of an ask's need at the post ids it names (#796)", () => {
-  it("splits text and ids in order, wherever the ids stand", () => {
-    expect(needParts("Look at n1:ai-agent-bus-dev:42, then n1:ai-agent-bus-dev:43"))
-      .toEqual([
-        { text: "Look at " },
-        { id: "n1:ai-agent-bus-dev:42" },
-        { text: ", then " },
-        { id: "n1:ai-agent-bus-dev:43" },
-      ])
+/** The refs of an answer the server gave: the posts found, the homes locked, where a click goes. */
+const refsOf = (posts: PostInfo[], locked: string[] = []): PostRefs => ({
+  posts: new Map(posts.map((p) => [p.id, p])),
+  locked: new Set(locked),
+  onOpen: () => {},
+})
+
+describe("the pieces the ids resolve from (#1624)", () => {
+  it("collect the ids of several texts in order, at most sixteen", () => {
+    const make = (n: number) => Array.from({ length: n }, (_v, i) => `post ${i}: n1:ai-agent-bus-dev:${i + 1}`)
+    expect(postIdsOf(["one n1:ai-agent-bus-dev:42 here", "n1:ai-agent-bus-dev:42 twice, n1:ai-agent-bus-dev:43"]))
+      .toEqual(["n1:ai-agent-bus-dev:42", "n1:ai-agent-bus-dev:43"])
+    expect(postIdsOf(make(20)).length).toBe(16)
+    expect(postIdsOf(["no id at all"])).toEqual([])
   })
 
-  it("keeps a need without ids one text, a bare id one id", () => {
-    expect(needParts("nothing to open")).toEqual([{ text: "nothing to open" }])
-    expect(needParts("n1:ai-agent-bus-dev:7")).toEqual([{ id: "n1:ai-agent-bus-dev:7" }])
-  })
-
-  it("leaves near-ids text: the wrong shape never becomes a link", () => {
-    expect(needParts("task-123 and n1:home:0 and n1:Home:1")).toEqual([{ text: "task-123 and n1:home:0 and n1:Home:1" }])
+  it("name an id's home and show a person's name without the hu:", () => {
+    expect(homeOf("n1:harbor:7")).toBe("harbor")
+    expect(homeOf("not-an-id")).toBeNull()
+    expect(authorName("hu:ann~k")).toBe("ann~k")
+    expect(authorName("agent-a")).toBe("agent-a")
   })
 })
 
-describe("the drawer shows the ids an ask's need names (#796)", () => {
-  it("renders them as links to open, the bare id until the server names its author", () => {
-    const html = drawer("Approve n1:ai-agent-bus-dev:42?")
-    expect(html).toContain('class="detail__id-link mono"')
-    expect(html).toContain("n1:ai-agent-bus-dev:42")
+describe("an id in rendered Markdown (#1624)", () => {
+  const at = 1765000800000                     // 12:58 on the day the clock formats it
+
+  it("becomes the speech bubble, name and time of a post the reader may open", () => {
+    const refs = refsOf([{ id: "n1:dev:3", author: "hu:robin", at }])
+    const html = renderToStaticMarkup(<MarkdownInline text="see n1:dev:3 please" refs={refs} />)
+    expect(html).toContain('class="md__post"')
+    expect(html).toContain("robin,")
   })
 
-  it("renders a need without ids as before, no link buttons", () => {
-    expect(drawer("Approve the deploy?")).not.toContain("detail__id-link")
+  it("keeps the text's shape around a linked id: bold stays bold, a code span's own id loses its backticks", () => {
+    const refs = refsOf([{ id: "n1:dev:3", author: "agent-a", at }])
+    const html = renderToStaticMarkup(
+      <MarkdownInline text="see `n1:dev:3` and **n1:dev:3**" refs={refs} />)
+    expect(html).toContain("<strong>")
+    expect((html.match(/class="md__post"/g) ?? []).length).toBe(2)   // the backticked and the bold one
+    const both = renderToStaticMarkup(<MarkdownInline text="x `see n1:dev:3` y" refs={refs} />)
+    expect(both).toContain("<code>")
+  })
+
+  it("never links inside a code block or a link's label (#1624)", () => {
+    const refs = refsOf([{ id: "n1:dev:3", author: "agent-a", at }])
+    const html = renderToStaticMarkup(
+      <Markdown text={"```sh\ngit log n1:dev:3\n```"} refs={refs} />)
+    expect(html).not.toContain('class="md__post"')
+    const link = renderToStaticMarkup(
+      <MarkdownInline text="[n1:dev:3](https://example.com/x)" refs={refs} />)
+    expect(link).toContain("https://example.com/x")
+    expect(link).not.toContain('class="md__post"')
+  })
+
+  it("shows the lock and ~home of a home the reader may not read, and plain text for the rest", () => {
+    const refs = refsOf([], ["harbor"])
+    const html = renderToStaticMarkup(
+      <MarkdownInline text="n1:harbor:5 gone, n1:dev:3 left" refs={refs} />)
+    expect(html).toContain("md__post--locked")
+    expect(html).toContain("~harbor")
+    expect(html).toContain("n1:dev:3")            // missing, locked nowhere: the plain id
+    expect(html).not.toContain('class="md__post"')
+  })
+
+  it("stays plain ids without refs: nothing resolved yet, nothing guessed", () => {
+    const html = renderToStaticMarkup(<MarkdownInline text="see n1:dev:3" />)
+    expect(html).toContain("see n1:dev:3")
+    expect(html).not.toContain("md__post")
+  })
+})
+
+describe("the drawer shows the need as written until the ids resolve (#1624)", () => {
+  it("renders the ids as plain text before any answer", () => {
+    const html = drawer("Approve n1:ai-agent-bus-dev:42?")
+    expect(html).toContain("n1:ai-agent-bus-dev:42")
+    expect(html).not.toContain("md__post")
   })
 })
 

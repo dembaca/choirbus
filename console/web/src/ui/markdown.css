@@ -70,3 +70,23 @@
 .md__label, .md__url { unicode-bidi: isolate; }
 .md__target { color: var(--muted); overflow-wrap: anywhere; }
 .md__info { color: var(--muted); }
+
+/* a post id the text names, as the console's link to its thread (#1624): the
+ * speech bubble and "robin, 12:58" of a post the reader may open; the lock and
+ * ~home of one they may not; a code span's ids link like the text's */
+.md__post {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.md__post:hover { text-decoration: underline; }
+.md__post--locked { color: var(--muted); cursor: default; }
+.md__post--locked:hover { text-decoration: none; }

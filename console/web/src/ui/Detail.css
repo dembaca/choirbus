@@ -169,12 +169,51 @@
 .thread__chat { margin-right: auto; font-size: 12px; color: var(--accent); text-decoration: none; white-space: nowrap; }
 .thread__chat:hover { text-decoration: underline; }
 
+/* the thread a click opened (#796): the back arrow above, the posts, a More
+ * button for the pages behind the first five, the chat's button below */
+.thread__top { padding: 0 0 8px; }
+.thread__back {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.thread__back:hover { text-decoration: underline; }
+.thread__note { margin: 0; padding: 8px 0; }
+.thread__more {
+  margin-top: 8px;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.thread__chat-btn {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.thread__chat-btn:hover { border-color: var(--accent); color: var(--accent); }
+
 /* the latest posts' rows (#796): a full-width button, so a click anywhere opens
- * the post's thread; time and bus word stay narrow, the line takes the rest */
+ * the post's thread; time and bus word stay narrow, the line takes the rest,
+ * the arrow closes it */
 .latest__posts { list-style: none; margin: 0; padding: 0; }
 .latest__row {
   display: grid;
-  grid-template-columns: 44px 80px minmax(0, 1fr);
+  grid-template-columns: 44px 80px minmax(0, 1fr) 12px;
   gap: 10px;
   align-items: baseline;
   width: 100%;
@@ -188,6 +227,7 @@
   cursor: pointer;
 }
 .latest__row:first-child { border-top: 0; }
+.latest__row:hover .latest__go { color: var(--accent); }
 .latest__time { color: var(--muted); font-size: 12px; }
 .latest__word {
   justify-self: start;
@@ -200,22 +240,8 @@
   background: var(--idle-bg);
 }
 .latest__line { min-width: 0; overflow-wrap: anywhere; }
-
-/* a post id the ask's need names, as a link to its thread (#796): the author
- * and time once named, the id until then, a lock when the reader may not read
- * the post */
-.detail__id-link {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: var(--accent);
-  font: inherit;
-  font-weight: inherit;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: baseline;
-  gap: 4px;
-  overflow-wrap: anywhere;
-}
-.detail__id-link:hover { text-decoration: underline; }
-.detail__id-link .mono { overflow-wrap: anywhere; }
+.latest__go { color: var(--muted); font-weight: 600; }
+.latest__word--ask { color: var(--ask-text); background: var(--ask-bg); }
+.latest__word--task { color: var(--task); background: var(--task-bg); }
+.latest__word--done { color: var(--done); background: var(--done-bg); }
+.latest__note { display: flex; align-items: baseline; gap: 6px; margin: 0; padding: 8px 0; }

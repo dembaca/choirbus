@@ -12,7 +12,7 @@ import type {
   Activity, ActivityBar,
   AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, KeysView, HomesAnswer, JoinPending, MyAgent, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
-  GroupsAnswer, NoticeSeen, NoticesSeenAll, Operator, Post, PostInfo, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
+  GroupsAnswer, NoticeSeen, NoticesSeenAll, Operator, Post, PostIdsAnswer, PostInfo, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
   AnswerChoice, AnswerSent, PromptsAnswer, ServicesAnswer,
 } from "./types"
 import { mockGoals } from "./mockGoals"
@@ -807,10 +807,14 @@ export function mockApi(): ConsoleApi {
         ? "https://chat.example.test/console-team/pl/kqf8rmkpdbg9xrfxwenc7hjkqe"
         : null
     },
-    async postInfos(ids: string[]): Promise<PostInfo[]> {
-      // #796: the author and time behind the ids an ask names.
-      return ids.filter((id) => /^n1:[a-z0-9][a-z0-9_-]{0,63}:[1-9][0-9]{0,17}$/.test(id))
-        .map((id, i) => ({ id, author: "agent-dion-web", at: now() - (i + 3) * minute }))
+    async postInfos(ids: string[]): Promise<PostIdsAnswer> {
+      // #796: the author and time behind the ids an ask names; a home named
+      // "locked" answers none of its ids — the lock.
+      return {
+        posts: ids.filter((id) => /^n1:[a-z0-9][a-z0-9_-]{0,63}:[1-9][0-9]{0,17}$/.test(id) && !id.startsWith("n1:locked:"))
+          .map((id, i) => ({ id, author: "agent-dion-web", at: now() - (i + 3) * minute })),
+        locked: ids.some((id) => id.startsWith("n1:locked:")) ? ["locked"] : [],
+      }
     },
     myAgents(): Promise<MyAgent[] | null> {
       return Promise.resolve([{ name: "agent-dion-web", alias: "dion-web-ab12", home: "main", last_login: Math.floor(Date.now() / 1000) - 120 }])

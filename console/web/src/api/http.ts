@@ -16,7 +16,7 @@
 // load, and no further request leaves (RT-6.43 step 1, #526).
 import type {
   AgentCard, AgentStatsRow, Ask, ConsoleApi, ForeignInfo, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
-  GroupsAnswer, HomeAct, ServicesAnswer, TrustSend, HomesAnswer, JoinInfo, JoinPending, MyAgent, NoticeSeen, NoticesSeenAll, Post, PostInfo, RangeKey, Report, Scope, ThreadPage,
+  GroupsAnswer, HomeAct, ServicesAnswer, TrustSend, HomesAnswer, JoinInfo, JoinPending, MyAgent, NoticeSeen, NoticesSeenAll, Post, PostIdsAnswer, PostInfo, RangeKey, Report, Scope, ThreadPage,
   AnswerChoice, AnswerSent, KeysView, Operator, PromptsAnswer,
 } from "./types"
 import { PROMPT_OUTCOMES, READINGS, AnswerRefused, KeysRefused, TrustRefused } from "./types"
@@ -519,11 +519,14 @@ export function httpApi(base: string): ConsoleApi {
       const got = await json<{ link?: unknown }>(strip, `/v1/chat-link/${encodeURIComponent(postId)}`)
       return typeof got.link === "string" && got.link.startsWith("https://") ? got.link : null
     },
-    async postInfos(ids: string[]): Promise<PostInfo[]> {
-      if (ids.length === 0) return []
-      const got = await json<{ posts?: unknown }>(strip,
+    async postInfos(ids: string[]): Promise<PostIdsAnswer> {
+      if (ids.length === 0) return { posts: [], locked: [] }
+      const got = await json<{ posts?: unknown; locked?: unknown }>(strip,
         `/v1/posts?ids=${ids.map(encodeURIComponent).join(",")}`)
-      return (Array.isArray(got.posts) ? got.posts : []) as PostInfo[]
+      return {
+        posts: (Array.isArray(got.posts) ? got.posts : []) as PostInfo[],
+        locked: (Array.isArray(got.locked) ? got.locked : []).filter((h): h is string => typeof h === "string"),
+      }
     },
     async homes(): Promise<HomesAnswer> {
       const path = "/v1/homes"
