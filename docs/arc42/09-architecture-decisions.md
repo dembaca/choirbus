@@ -1859,7 +1859,7 @@ that front end: it is the operators' view of the bus itself.
      cross or a second click closes it; arrow up and down move to the next agent. It shows the item's data and,
      where the bus has one, its thread. A short-answer dialog on an ask's badge is optional, never the only way.
    - **An ask's link** (a panel entry, an ask in the drawer) opens the Asks page with that ask unfolded and
-     scrolled to, `?view=asks&agent=<asker>&ask=<id>`, with a note when it is not in view (#669, RT-6.43 step 11).
+     scrolled to, `?view=asks&agent=<asker>&ask=<id>`, with a note when it is not in view (#669, RT-6.43 step 11). An ask's card says under the answer buttons what the host refused of a person's signature (#1881, RT-6.56 step 5b): one sentence by rule, from the host's own `askrefused` record, drawn as a note and never as a state of the ask.
    - **A channel header's link** (#541, RT-6.6 step 7) opens Agents with `?group=home&open=<home>` for that page
      load only, **never stored:** anyone who may edit a header can write such a link, so the remembered choices
      stay the operator's own (a later pick of the operator's is stored without the link's).
