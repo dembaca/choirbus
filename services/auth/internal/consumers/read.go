@@ -36,6 +36,11 @@ const ReadLife = 10 * time.Second
 // on its deliver subject for this long, also when the service's own deletion went missing.
 const ReadInactiveThreshold = 30 * time.Second
 
+// readSweepGrace is what the sweep adds to ReadLife before it takes a read's consumer: the
+// timer's own term and its margin, so the sweep never ends a read whose deletion is still
+// to come — it is the lost timer's backstop, not a second end beside it.
+const readSweepGrace = 5 * time.Second
+
 // ReadRateBits is the consumer's delivery rate: 1 MiB/s, so a read cannot pass the server's
 // slow-consumer limit and drop the person's whole connection (ADR-015 point 4).
 const ReadRateBits uint64 = 8 << 20
@@ -285,19 +290,65 @@ func (m *Manager) dropReadLater(person, name, deliver string) {
 	})
 }
 
-// SweepReads deletes every read consumer on BUS that stands beyond its read: the deletion
-// after ReadLife runs by a timer in this process alone, so a restart within it loses the
-// timer, and a failed delete is only logged. The manager runs this sweep at its start and
-// with every look at the brake (WatchBrake), so a read always ends. A read's consumer is a
-// person's with the read's own name (PersonReadName's `_thread` end), never an agent's.
+// SweepReads deletes every read consumer on BUS that has stood beyond its read: the
+// deletion after ReadLife runs by a timer in this process alone, so a restart within it
+// loses the timer, and a failed delete is only logged. The manager runs this sweep at
+// its start and with every look at the brake (WatchBrake), so a read always ends — but
+// as the lost timer's backstop, not a second end beside it: each candidate is taken
+// under its person's lock, only when it is still the consumer the sweep saw and older
+// than ReadLife and five more seconds after it was made (dropReadSwept), so a read
+// still running keeps its consumer, and the login's next read of the same name is
+// never the old one's to end. A read's consumer is a person's with the read's own name
+// (PersonReadName's `_thread` end), never an agent's.
 func (m *Manager) SweepReads(ctx context.Context) error {
-	return m.sweepInfo(ctx, []string{BusStream}, func(ci *nats.ConsumerInfo) string {
+	cis, err := m.list(ctx, BusStream)
+	if isAPI(err, errStreamNotFound) { // a stream not made (yet) holds no consumer
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("stream %s: %w", BusStream, err)
+	}
+	var errs []error
+	for _, ci := range cis {
 		md := ci.Config.Metadata
-		if md[metaPerson] != "" && md[metaAgent] == "" && strings.HasSuffix(ci.Name, "_thread") {
-			return "read"
+		if md[metaPerson] == "" || md[metaAgent] != "" || !strings.HasSuffix(ci.Name, "_thread") {
+			continue
 		}
-		return ""
-	}, "the read ended")
+		gone, err := m.dropReadSwept(ctx, ci, true)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		if gone {
+			m.log.Info("consumers", "event", "removed", "person", md[metaPerson], "consumer", ci.Name,
+				"reason", "the read ended", "by", "read")
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// dropReadSwept deletes a read consumer a sweep has chosen, under its person's lock:
+// it reads the consumer again — the login's next read may have re-made the name with a
+// deliver subject of its own — and deletes it only when it is still the one the sweep
+// saw and, when past is true, only when it is older than ReadLife and readSweepGrace
+// after it was made, so a read still running keeps its consumer, whatever the sweep's
+// list said. It answers whether the consumer was deleted; the sweep goes on to the
+// next one when it was not.
+func (m *Manager) dropReadSwept(ctx context.Context, ci *nats.ConsumerInfo, past bool) (bool, error) {
+	person := ci.Config.Metadata[metaPerson]
+	unlock := m.lock("person\x00" + person)
+	defer unlock()
+	again, err := m.info(ctx, BusStream, ci.Name)
+	if err != nil || again == nil || again.Config.DeliverSubject != ci.Config.DeliverSubject {
+		return false, err // gone, or the login's next read's own
+	}
+	if past && again.Created.After(m.cfg.Now().Add(-(ReadLife + readSweepGrace))) {
+		return false, nil // its read may still run; the timer after ReadLife ends it
+	}
+	if err := m.dropPersonConsumer(ctx, BusStream, ci.Name, person); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // readWant checks what the read asks for and answers where it starts and what it filters: a

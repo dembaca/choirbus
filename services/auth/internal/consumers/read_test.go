@@ -2,9 +2,11 @@ package consumers
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,15 +16,64 @@ import (
 // The read's ends (#796): a read's consumer is deleted by a timer in this process alone,
 // so the manager sweeps what outlives it — at its start, with every look at the brake,
 // and when the home was halted or retired, which finds the latest read's consumer by its
-// metadata.
+// metadata. The sweep is the lost timer's backstop, not a second end beside it: it takes
+// a consumer only when it is still the one it saw and past its read's life.
 
-// readManager is a manager on an embedded server whose read timers never fire, as one
-// whose process was restarted within the read's life, and whose brake looks often.
-func readManager(t *testing.T) (*nats.Conn, *Manager) {
+// aClock is the manager's clock under test: it stands at the real now and moves only
+// when the test moves it, so a consumer made now is as old as the test says, without a
+// wait for the real one.
+type aClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *aClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+// Move moves the clock, and with it every consumer's age.
+func (c *aClock) Move(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+}
+
+// readTimers records the read consumers' deletion timers instead of running them,
+// as a process restarted within a read's life never does; the test runs them (drop).
+type readTimers struct {
+	mu   sync.Mutex
+	funs []func()
+}
+
+func (t *readTimers) after(_ time.Duration, f func()) {
+	t.mu.Lock()
+	t.funs = append(t.funs, f)
+	t.mu.Unlock()
+}
+
+// drop runs the recorded timers once and answers how many there were.
+func (t *readTimers) drop() int {
+	t.mu.Lock()
+	funs := t.funs
+	t.funs = nil
+	t.mu.Unlock()
+	for _, f := range funs {
+		f()
+	}
+	return len(funs)
+}
+
+// readClockManager is a manager on an embedded server whose read timers never fire but
+// are recorded, whose clock the test moves and whose brake looks as often as it says.
+func readClockManager(t *testing.T, brake time.Duration) (*nats.Conn, *Manager, *aClock, *readTimers) {
 	t.Helper()
+	clock := &aClock{now: time.Now()}
+	timers := &readTimers{}
 	nc := embedded(t)
 	m, err := New(nc, Config{Bus: "bus", Presence: "presence", Log: slog.New(slog.DiscardHandler),
-		BrakeInterval: 50 * time.Millisecond, AfterFunc: func(time.Duration, func()) {}})
+		BrakeInterval: brake, Now: clock.Now, AfterFunc: timers.after})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,6 +82,12 @@ func readManager(t *testing.T) (*nats.Conn, *Manager) {
 	if err := m.EnsureStreams(ctx); err != nil {
 		t.Fatal(err)
 	}
+	return nc, m, clock, timers
+}
+
+// readManager is readClockManager at the tests' usual brake interval.
+func readManager(t *testing.T) (*nats.Conn, *Manager) {
+	nc, m, _, _ := readClockManager(t, 50*time.Millisecond)
 	return nc, m
 }
 
@@ -90,15 +147,16 @@ func (noBrake) Holds(string, string) string { return "" }
 
 // TestTheManagerSweepsTheReadsItsLostTimerLeft: the deletion after ReadLife runs in this
 // process alone, so a consumer whose timer went missing — a restart within the ten
-// seconds, a failed delete — ends by the manager's own sweep, and an agent's consumer of
-// the same home stays.
+// seconds, a failed delete — ends by the manager's own sweep once it is past its read's
+// life, and an agent's consumer of the same home stays.
 func TestTheManagerSweepsTheReadsItsLostTimerLeft(t *testing.T) {
-	nc, m := readManager(t)
+	nc, m, clock, _ := readClockManager(t, 50*time.Millisecond)
 	login := readLogin(t, nc, "person-ann")
 	name := readOf(t, nc, m, "person-ann", login, "dev", ReadThread, "agent-a")
 	if err := m.Reconcile(ctx20(t), "agent-a", "alice", "alice", []string{"dev"}, "dev", nil); err != nil {
 		t.Fatal(err)
 	}
+	clock.Move(ReadLife + 6*time.Second)
 	if err := m.SweepReads(ctx20(t)); err != nil {
 		t.Fatalf("the sweep: %v", err)
 	}
@@ -110,26 +168,168 @@ func TestTheManagerSweepsTheReadsItsLostTimerLeft(t *testing.T) {
 	}
 }
 
+// TestTheSweepLeavesAReadThatStillRuns: the sweep is the lost timer's backstop, not a
+// second end beside it: a read still within its life keeps its consumer — the page
+// reads on it — and only a consumer older than its read by five seconds beyond ReadLife
+// goes, so whatever the sweep finds, a running read is never ended by it alone.
+func TestTheSweepLeavesAReadThatStillRuns(t *testing.T) {
+	nc, m, clock, _ := readClockManager(t, 50*time.Millisecond)
+	login := readLogin(t, nc, "person-ann")
+	name := readOf(t, nc, m, "person-ann", login, "dev", ReadThread, "agent-a")
+	if err := m.SweepReads(ctx20(t)); err != nil {
+		t.Fatalf("the sweep: %v", err)
+	}
+	if gone(t, m, BusStream, name) {
+		t.Fatal("the sweep ended a read still within its life")
+	}
+	clock.Move(ReadLife + 6*time.Second)
+	if err := m.SweepReads(ctx20(t)); err != nil {
+		t.Fatalf("the sweep: %v", err)
+	}
+	if !gone(t, m, BusStream, name) {
+		t.Fatal("the sweep left a read past its life")
+	}
+}
+
 // TestWatchBrakeSweepsTheReadsAtItsStartAndWithEveryLook: the reads' sweep runs at the
-// manager's start, not only once the brake's interval passed, and with every look at the
-// brake after it.
+// manager's start, not only once the brake's interval passed, and with every look at
+// the brake after it — each time only what is past its read's life.
 func TestWatchBrakeSweepsTheReadsAtItsStartAndWithEveryLook(t *testing.T) {
-	nc, m := readManager(t)
+	nc, m, clock, _ := readClockManager(t, 50*time.Millisecond)
 	if err := m.Reconcile(ctx20(t), "agent-a", "alice", "alice", []string{"dev"}, "dev", nil); err != nil {
 		t.Fatal(err)
 	}
 	login := readLogin(t, nc, "person-ann")
 	name := readOf(t, nc, m, "person-ann", login, "dev", ReadThread, "agent-a")
+	clock.Move(ReadLife + 6*time.Second)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	m.WatchBrake(ctx, noBrake{})
 	// the leftover goes at the manager's start
 	waitForGone(t, m, name, "the reads' sweep did not run at the manager's start")
-	// one that comes later goes with a look at the brake
+	// one that comes later goes with a look at the brake, once it is past its life
 	readOf(t, nc, m, "person-ann", login, "dev", ReadThread, "agent-a")
+	clock.Move(ReadLife + 6*time.Second)
 	waitForGone(t, m, name, "the reads' sweep did not run with a look at the brake")
 	if gone(t, m, BusStream, "agent-a_ch_dev") {
 		t.Fatal("the sweep took an agent's consumer")
+	}
+}
+
+// TestWatchBrakeSweepsTheReadsAtTheManagerStart: the reads' cleanup runs at the manager's
+// start, before the brake's first look — a restart within a read's life is the case it is
+// for — so a brake that looks long after leaves nothing standing either. The interval
+// here is an hour, so the start alone can take the leftover.
+func TestWatchBrakeSweepsTheReadsAtTheManagerStart(t *testing.T) {
+	nc, m, clock, _ := readClockManager(t, time.Hour)
+	login := readLogin(t, nc, "person-ann")
+	name := readOf(t, nc, m, "person-ann", login, "dev", ReadThread, "agent-a")
+	clock.Move(ReadLife + 6*time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	m.WatchBrake(ctx, noBrake{})
+	waitForGone(t, m, name, "the reads' cleanup did not run at the manager's start")
+}
+
+// failingDeletes is a JetStream context whose first consumer delete fails, as a store
+// that will not answer once: the search's next try meets it and must end halfway.
+type failingDeletes struct {
+	nats.JetStreamContext
+	misses int
+}
+
+func (f *failingDeletes) DeleteConsumer(stream, name string, opts ...nats.JSOpt) error {
+	if f.misses > 0 {
+		f.misses--
+		return errors.New("the store did not answer")
+	}
+	return f.JetStreamContext.DeleteConsumer(stream, name, opts...)
+}
+
+// TestASearchThatEndsHalfwayDeletesItsLastTry: a search for an agent's latest posts that
+// fails on a consumer of its own — here the store will not delete the try before its
+// next — schedules the consumer of the try it last made like one that ends well: the
+// half-done search leaves no consumer to the inactivity alone.
+func TestASearchThatEndsHalfwayDeletesItsLastTry(t *testing.T) {
+	nc, m, _, timers := readClockManager(t, 50*time.Millisecond)
+	login := readLogin(t, nc, "person-ann")
+	// more posts than one window may hold, so the search must narrow after its first try
+	for i := 0; i < ReadLatestMost+1; i++ {
+		if err := nc.Publish("bus.ch.dev.agent-a", []byte(`{"v":1}`)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	// JetStream takes the messages in only after the flush; wait for them, so
+	// the search's first window really holds too many
+	waitPosted(t, m, uint64(ReadLatestMost+1))
+	m.js = &failingDeletes{JetStreamContext: m.js, misses: 1}
+	if _, err := m.EnsureRead(ctx20(t), "person-ann", login, Identity{Anchor: "ann.k", Sub: "sub-ann"},
+		ReadWant{Kind: ReadLatest, Home: "dev", Agent: "agent-a"}); err == nil {
+		t.Fatal("the search did not fail halfway")
+	}
+	if n := timers.drop(); n == 0 {
+		t.Fatal("the half-done search scheduled no deletion")
+	}
+	if !gone(t, m, BusStream, PersonReadName("person-ann", login)) {
+		t.Fatal("the half-done search left its last try's consumer")
+	}
+}
+
+// waitPosted waits until the BUS stream holds as many messages as were
+// published: a flush says the server took them, JetStream stores them only a
+// moment later.
+func waitPosted(t *testing.T, m *Manager, last uint64) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st, err := m.busState(ctx20(t))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if st.Last >= last {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the posts never reached the stream: %d of %d", st.Last, last)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// TestTheSweepDeletesTheConsumerItSawNotTheNextReadOfTheName: the sweep takes the
+// person's lock and reads the consumer again before it deletes it — the login's next
+// read re-makes the same name with a deliver subject of its own, and what the sweep
+// saw, the old read, must never end the new one.
+func TestTheSweepDeletesTheConsumerItSawNotTheNextReadOfTheName(t *testing.T) {
+	nc, m, clock, _ := readClockManager(t, 50*time.Millisecond)
+	login := readLogin(t, nc, "person-ann")
+	name := readOf(t, nc, m, "person-ann", login, "dev", ReadThread, "agent-a")
+	saw, err := m.info(ctx20(t), BusStream, name)
+	if err != nil || saw == nil {
+		t.Fatalf("the read's consumer: %v", err)
+	}
+	// the login's next read, of another home: the same name, its own deliver subject
+	readOf(t, nc, m, "person-ann", login, "other", ReadThread, "agent-a")
+	clock.Move(ReadLife + 6*time.Second)
+	if gone, err := m.dropReadSwept(ctx20(t), &saw.ConsumerInfo, true); err != nil || gone {
+		t.Fatalf("the sweep took the next read of the name: gone %v, err %v", gone, err)
+	}
+	if gone(t, m, BusStream, name) {
+		t.Fatal("the sweep ended the next read of the name")
+	}
+	// the one the sweep sees now — the next read's own — is the one that goes
+	fresh, err := m.info(ctx20(t), BusStream, name)
+	if err != nil || fresh == nil {
+		t.Fatalf("the next read's consumer: %v", err)
+	}
+	if gone, err := m.dropReadSwept(ctx20(t), &fresh.ConsumerInfo, true); err != nil || !gone {
+		t.Fatalf("the sweep left the read it saw: gone %v, err %v", gone, err)
+	}
+	if !gone(t, m, BusStream, name) {
+		t.Fatal("the sweep left the read it saw standing")
 	}
 }
 
@@ -148,7 +348,8 @@ func waitForGone(t *testing.T, m *Manager, name, reason string) {
 // TestSweepChannelEndsAReadOfTheAgentLatestPosts: a halted or retired home ends a read of
 // its posts also when the search made the read's consumer — its filter names the home
 // alone (`ch.<home>.<agent>`), which no whole-token match finds, so the sweep takes it by
-// its metadata; another home's latest read stays.
+// its metadata; another home's latest read stays. It ends at once, however young the
+// read: the home's halt ended the membership the read stood on.
 func TestSweepChannelEndsAReadOfTheAgentLatestPosts(t *testing.T) {
 	nc, m := readManager(t)
 	login := readLogin(t, nc, "person-ann")

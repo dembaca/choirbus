@@ -1340,7 +1340,7 @@ const closedReason = "home halted or retired"
 // filters name the channel as a whole subject token, and a read of the home's
 // posts (#796): its latest read's filter names the home alone (`ch.<home>.<agent>`),
 // so the sweep finds it by its metadata, like the brake finds every consumer of
-// the person's. Only a console login's consumer
+// the person's, and takes it only when it is still the one it saw. Only a console login's consumer
 // that names other channels too stays: it loses the closed one's filter
 // and keeps its position (trim); when that fails it is deleted, and the login's
 // next credential makes it again. A stream's trims start after its deletes, and the
@@ -1382,8 +1382,11 @@ func (m *Manager) SweepChannel(ctx context.Context, channel string) error {
 				return "filter"
 			case st == BusStream && md[metaPerson] != "" && md[metaAgent] == "" && md[metaChannels] == channel:
 				// a read of the home's posts (#796): the search's filter names the home
-				// alone, so it is found by its metadata, never by its name
-				return "metadata"
+				// alone, so it is found by its metadata, never by its name. It ends at
+				// once, however young — the home's halt ended the membership the read
+				// stood on — but like the reads' own sweep only when it is still the
+				// one this sweep saw (dropReadSwept, without the age).
+				return m.closedRead(ctx, ci, &errs)
 			}
 			return ""
 		}, closedReason)
@@ -1391,6 +1394,25 @@ func (m *Manager) SweepChannel(ctx context.Context, channel string) error {
 		trims.start(ctx, stay)
 	}
 	return errors.Join(append(errs, trims.wait())...)
+}
+
+// closedRead ends the read of the closed home that the sweep found by its metadata:
+// at once, however young — the home's halt ended the membership the read stood on —
+// but under the person's lock and only when it is still the one the sweep saw
+// (dropReadSwept, without the age). A failure goes to errs and the sweep goes on to
+// the next consumer like sweepInfo's own.
+func (m *Manager) closedRead(ctx context.Context, ci *nats.ConsumerInfo, errs *[]error) string {
+	gone, err := m.dropReadSwept(ctx, ci, false)
+	if err != nil {
+		*errs = append(*errs, err)
+		return ""
+	}
+	if gone {
+		md := ci.Config.Metadata
+		m.log.Info("consumers", "event", "removed", "person", md[metaPerson], "consumer", ci.Name,
+			"reason", closedReason, "by", "metadata")
+	}
+	return ""
 }
 
 // sweep deletes the consumers this service made whose metadata choose names
