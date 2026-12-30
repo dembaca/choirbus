@@ -51,7 +51,7 @@ class OwnTrust:
         self._order = Dedupe()                       # which delivery is a repeat, and which consumer is new
         self._conn: int | None = None                # the newest connection,
         self._conn_at = 0.0                          # since when it stands,
-        self._conn_beats = False                     # whether a heartbeat came on it,
+        self._alive: float | None = None             # when its consumer was last heard, from its first heartbeat on,
         self._carried = False                        # and whether the reading was complete before it
         self._since = time.monotonic() if now is None else now   # since when the reading is not complete
         self._denied = False
@@ -68,13 +68,13 @@ class OwnTrust:
 
     def join(self, conn: int, now: float | None = None) -> None:
         """Connection `conn` is about to subscribe. The first one starts the wait. A renewal keeps what is complete,
-        for as long as the new connection's first heartbeat may take."""
+        for as long as the new connection's first heartbeat may take; what was not waits that long again."""
         at = _clock(now)
         self._carried = self.state(at) == "complete"
         self._order.join(conn)
-        if self._conn is None:
+        if self._conn is None or (self._whole() and not self._carried):
             self._since = at
-        self._conn, self._conn_at, self._conn_beats = conn, at, False
+        self._conn, self._conn_at, self._alive = conn, at, None
 
     def deny(self) -> None:
         """NATS refused the subscription: the login service made no such consumer for this login."""
@@ -107,7 +107,7 @@ class OwnTrust:
             self._made_anew(now)
         self._told = max(count, self._told or 0)
         if conn == self._conn:
-            self._conn_beats, self._denied = True, False
+            self._alive, self._denied = now, False
         return True
 
     def _record(self, subject: str, data: bytes, reply: str | None, conn: int, now: float) -> bool:
@@ -116,8 +116,12 @@ class OwnTrust:
             return False
         if self._order.anew:
             self._made_anew(now)
+        if conn == self._conn and self._alive is not None:
+            self._alive = now                        # a consumer that delivers sends no idle heartbeat
         ack = parse_ack(reply)
         assert ack is not None                       # `take` read it
+        if ack.consumer_seq <= self._upto or ack.consumer_seq in self._ahead:
+            return False                             # a late repeat, older than what `Dedupe` remembers
         self._count(ack.consumer_seq)                # also one that is dropped below: it came
         home, _, token = subject.removeprefix(self._prefix).partition(".")
         if subject.startswith(self._prefix) and _HOME.fullmatch(home) and token and "." not in token:
@@ -162,7 +166,8 @@ class OwnTrust:
         at = _clock(now)
         if self._over or self._denied:
             return "unreadable"
-        if self._whole() and (self._conn_beats or (self._carried and at - self._conn_at < WAIT_SEC)):
+        heard = self._alive if self._alive is not None else self._conn_at if self._carried else None
+        if self._whole() and heard is not None and at - heard < WAIT_SEC:
             return "complete"
         return "reading" if at - self._since < WAIT_SEC else "unreadable"
 
@@ -196,6 +201,10 @@ class Replaced:
             return False
         self._at.append(at)
         return True
+
+    def not_used(self) -> None:
+        """The last one allowed started no reader."""
+        self._at.pop()
 
 
 def answer(reader: Any, reads: str, replacing: bool) -> dict[str, Any]:

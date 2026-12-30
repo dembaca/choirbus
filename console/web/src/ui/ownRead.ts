@@ -161,10 +161,18 @@ function keepFollows(anchor: string, follow: OwnSettings["follow"]): void {
 
 interface Copies { approvals: Copy; requests: Copy }
 
+const REMOVED_AHEAD_SEC = 86_400
+
+/** A removal's time far in the future counts as not read (RT-6.52 step 1f). A day leaves room for a slow clock here. */
+function timesRead(keys: KeysView): void {
+  if (keys.removed.some((k) => k.at > nowSec() + REMOVED_AHEAD_SEC)) throw new Error("a removal's time is far in the future")
+}
+
 /** Judges a complete answer against the key list and keeps what is newer than the copies here. While the person never had a passkey a
  * setting without a signature holds (RT-6.64): one sent in another browser is not shown, but it is not "nothing set"
  * either. Throws where a record cannot be judged: nothing is known then. */
 async function judged(anchor: string, got: TrustOwn, keys: KeysView, copies: Copies): Promise<OwnRead> {
+  timesRead(keys)
   const records = got.records.map((r) => ({ home: r.home, raw: unb64u(r.envelope) }))
   const own = await ownSettings(records, anchor, keys, nowSec())
   // one without a signature holds only while there never was a passkey

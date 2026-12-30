@@ -731,9 +731,15 @@ class View:
         what comes by the stream's own time and sequence. One that does not get there is stopped, and its end never
         ends the session."""
         try:
-            new = old.successor(await self.keys.access())
-        except Refused:
+            access = await self.keys.access()
+        except Exception as exc:  # noqa: BLE001 - refused, or the realm or the network: no login was tried
+            log.warning("console: no access token to read a person's settings anew (%s)", type(exc).__name__)
+            self._replaced.not_used()
             return False
+        if self._closed or self.reader is not old:   # the session or its reader ended during the wait
+            self._replaced.not_used()
+            return False
+        new = old.successor(access)
         self._next = new
         new.start()
         try:

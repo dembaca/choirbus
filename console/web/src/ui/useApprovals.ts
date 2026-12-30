@@ -10,7 +10,7 @@ import { failureText, loadKey } from "./TrustParts"
 import { useLeft } from "./useLeft"
 import { loginOld, thenFresh } from "./freshLogin"
 import type { Own } from "./ownRead"
-import { basisOf, CHANGED_TEXT, copyOf, keyRemoved, locked, newestKnown, standingOf, statedTop, type Standing } from "./standing"
+import { basisOf, CHANGED_TEXT, copyOf, keyRemoved, locked, newestKnown, standingOf, statedTop, undecided, type Standing } from "./standing"
 
 export interface ApprovalsIn {
   api: ConsoleApi; me: Operator; data: HomesAnswer | null
@@ -160,11 +160,12 @@ function useSigning(setSaved: (s: SavedApprovals | null) => void, reread: () => 
   return { busy, note, sign, clear: () => { setNote(null) } }
 }
 
-/** The level drawn as chosen: none while nothing is known, and after a setting's end until one is picked; "All" where the
- * passkey that signed the setting was removed, for that holds then. */
-function pressedOf({ draft, pending }: ReturnType<typeof boxState>, s: { closed: boolean; ended: boolean; removed: boolean }): ApprovalLevel | null {
+/** The level drawn as chosen: none while nothing is known, and after a setting's end or "Start over" until one is
+ * picked; "All" where the passkey that signed the setting was removed, for that holds then. */
+function pressedOf(s: { standing: Standing; ended: boolean; removed: boolean }, { draft, pending }: ReturnType<typeof boxState>): ApprovalLevel | null {
   if (s.removed) return "all"
-  return s.closed || (s.ended && !pending) ? null : draft.def
+  if (locked(s.standing) || undecided({ standing: s.standing, pending })) return null
+  return s.ended && !pending ? null : draft.def
 }
 
 /** What this browser signed, against what the agents state: the state shown, and what may be sent again. */
@@ -179,7 +180,7 @@ function shown(saved: SavedApprovals | null, picks: Picks, input: ApprovalsIn & 
   const removed = keyRemoved(stands, { stated: stated(input, now), side: input.own.side }, saved)
   return {
     ...state, standing: stands, locked: closed, ended, removed, basis: basisOf(me, stands, saved),
-    pressed: pressedOf(state, { closed, ended: ended !== null, removed: removed !== null }),
+    pressed: pressedOf({ standing: stands, ended: ended !== null, removed: removed !== null }, state),
     /** What "Renew" signs, and whether that turns signing off anew. */
     renews: running === null ? state.base : settingOf(running),
     renewsOff: ended !== null && turnsOff(state.base, settingOf(ended)),

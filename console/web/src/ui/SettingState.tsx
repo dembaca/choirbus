@@ -1,7 +1,7 @@
 // What stands beside a setting's levels where they do not say it themselves (#1595, RT-6.52 step 1f).
 import { ClockIcon } from "./icons"
 import { LATER_TEXT, type Own } from "./ownRead"
-import type { Standing } from "./standing"
+import { undecided, type Standing } from "./standing"
 import { shortDay } from "./term"
 
 export const ELSEWHERE_TEXT = "Changed elsewhere"
@@ -41,9 +41,10 @@ export function SettingState({ s, label, without, unset = false, told = false }:
   )
 }
 
-/** "not set", or the end of a setting that ended, while nothing is picked. */
+/** "not set", the end of a setting that ended, or after "Start over" why no level shows, while nothing is picked. */
 function Rest({ s, unset }: { s: Stated; unset: boolean }) {
   if (s.pending) return null
+  if (undecided(s)) return <span className="approvals-ends" role="status">{s.own.side.state === "unread" ? UNREAD_TEXT : ELSEWHERE_TEXT}</span>
   if (s.standing === "unset" && unset) return <span className="homes-note">{NOT_SET}</span>
   return s.ended === null ? null : <span className="term-soon"><ClockIcon />ended {shortDay(s.ended.until)}</span>
 }
