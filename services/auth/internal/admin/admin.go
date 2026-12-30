@@ -214,12 +214,14 @@ func (h *handler) allow(m map[string]*rate.Limiter, key string, perSec float64, 
 		l = rate.NewLimiter(rate.Limit(perSec), burst)
 		m[key] = l
 	}
-	r := l.ReserveN(time.Now(), 1)
+	// one clock for the three: after `CancelAt`, a wait that has just passed returns nothing
+	now := time.Now()
+	r := l.ReserveN(now, 1)
 	if !r.OK() {
 		return false, time.Second // one token is always within the burst
 	}
-	if wait := r.Delay(); wait > 0 {
-		r.CancelAt(time.Now())
+	if wait := r.DelayFrom(now); wait > 0 {
+		r.CancelAt(now)
 		return false, wait
 	}
 	return true, 0

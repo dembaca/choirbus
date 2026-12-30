@@ -11,6 +11,8 @@ import asyncio
 import json
 from typing import Any
 
+import pytest
+
 from console_server.app import Console
 from test_everyone import homes_login, secure  # noqa: F401 — the console the page talks to
 from test_http import _read_answer, get
@@ -43,6 +45,20 @@ async def test_a_refused_read_passes_the_wait_and_no_other_header(secure: Consol
     got = _lower(headers)
     assert status == 429 and got.get("retry-after") == "3"
     assert "x-login-only" not in got
+
+
+@pytest.mark.parametrize(("status", "named", "passed"), [
+    (429, "2", "2"),        # the wait as the login service names it
+    (429, "soon", ""),      # `str.isdigit` refused this one already; the form is checked, not just "digits"
+    (429, "123456", ""),    # five digits at most
+    (200, "2", ""),         # a wait beside another status is not the page's business
+], ids=["named", "not digits", "six digits", "not a 429"])
+async def test_only_a_429_names_a_wait_a_page_may_use(secure: Console, status: int, named: str,
+                                                      passed: str) -> None:
+    cookie, authd = await homes_login(secure)
+    authd.answers[("GET", "/v1/homes")] = (status, {"owned": []}, {"Retry-After": named})
+    got, headers, _body = await get(secure, "/v1/homes", cookie=cookie)
+    assert got == status and _lower(headers).get("retry-after") == (passed or None)
 
 
 async def test_a_refused_act_passes_the_wait(secure: Console) -> None:

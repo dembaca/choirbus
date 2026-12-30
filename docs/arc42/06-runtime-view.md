@@ -2020,7 +2020,7 @@ The rule that an operator reads the guest channels of agents that trust them onl
 | Step | Failure | System Response |
 |------|---------|----------------|
 | 1 | `CB_AUTH_ADMIN_LISTEN_ADDR` without `CB_AUTH_DIRECTORY_ADMIN_GROUP`, or a non-loopback address without a certificate | The service does not start (configuration error) |
-| 1 | Too many requests from one address before the token is checked, or from one identity after it (a refused try takes no token, so it never pushes the next wait back); a body over 64 KiB | 429 with `Retry-After` in whole seconds, rounded up, at least one; 413 |
+| 1 | Too many requests from one address before the token is checked, or from one identity after it (the limiter that refuses takes no token, so it never pushes its own next wait back; an identity refusal has spent the address's one on the way in); a body over 64 KiB | 429 with `Retry-After` in whole seconds, rounded up, at least one; 413 |
 | 2 | No token, an invalid, expired or foreign one | 401, the reason without the token |
 | 2 | The chat account cannot be looked up | 503, try again |
 | 2 | A valid token without the admin group on an admin route | 403 |

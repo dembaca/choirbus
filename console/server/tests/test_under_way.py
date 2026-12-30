@@ -109,7 +109,7 @@ async def test_two_homes_reads_at_once_make_one_request(secure: Console) -> None
 
 async def test_a_read_that_ran_during_an_act_is_not_joined_after_it(secure: Console) -> None:
     """The act is held at the login service and a read runs while it is under way; once it is over, a read begun after
-    it asks anew: the list from before the act stays where it was read (#1884's review)."""
+    it asks anew: the list from before the act stays where it was read (#1883's review)."""
     cookie, acted = await _acted(secure)
     calls = _joiners(secure)
     act = asyncio.ensure_future(_post(secure, "/v1/homes/act", {"act": "retire", "home": "dev"}, cookie))

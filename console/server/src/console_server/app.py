@@ -106,8 +106,9 @@ STATIC_TYPES = {".html": "text/html; charset=utf-8",
 class _UnderWay:
     """The login-service reads a session has under way (#1883): a second caller of the same session and the same
     route joins the first one's answer, so one load of the Manage page spends one request where it spent two. Never
-    across sessions, and never across an act: a read begun before the session's last act is not joined after it. An
-    error, or a caller that goes away, does not take the callers that joined with it."""
+    across sessions, and never across an act: any act on this console server ends the sharing, so a read begun before
+    it is not joined after it, nor one begun while it runs. An error, or a caller that goes away, does not take the
+    callers that joined with it."""
 
     def __init__(self) -> None:
         self._calls: dict[tuple[str, str], tuple[int, asyncio.Task[homes.Answer]]] = {}
@@ -135,10 +136,11 @@ class _UnderWay:
 
 
 def _from_login(doc: Any, answer: "homes.Answer") -> "httpd.Response":
-    """The login service's answer passed on, with the one header a page may use: `Retry-After`, when a 429 names a
-    wait in whole seconds (#1883). No other header of the login service's answer goes on."""
-    wait = answer.retry_after if answer.retry_after.isdigit() else ""
-    extra = (("Retry-After", wait),) if wait else ()
+    """The login service's answer passed on, with the one header a page may use: `Retry-After`, for a 429 whose body
+    names a wait in whole seconds, 1 to 5 digits (#1883). No other header of the login service's answer goes on, and
+    a header it sends with another status is its own business."""
+    named = re.fullmatch(r"[0-9]{1,5}", answer.retry_after) if answer.status == 429 else None
+    extra = (("Retry-After", named.group()),) if named else ()
     return httpd.Response.json(doc, answer.status, API_HEADERS + extra)
 
 
