@@ -2,13 +2,14 @@ import { useEffect, useState } from "react"
 import type { ConsoleApi, HomesAnswer, KeysView, Operator } from "../api/types"
 import { ApprovalsCell, ApprovalsSelect, memberApprovals, SignPair, type Pair } from "./ApprovalsHome"
 import { ForeignCell, ForeignSelect, quietGesture } from "./ForeignRequests"
-import { publicHome } from "./foreignState"
+import { changedForeignHomes, publicHome } from "./foreignState"
 import { useOwnRead } from "./ownRead"
 import { useFollows } from "./TrustFollow"
 import { loadKey, NoteLine } from "./TrustParts"
 import { useApprovals, type Note } from "./useApprovals"
 import { useForeign } from "./useForeign"
-import { maySave, type Mine } from "./useMyAgents"
+import { signGate, type Mine } from "./useMyAgents"
+import { changedHomes } from "./approvalsState"
 import { useSettingsSigning, type SettingsSigning } from "./useSettingsSigning"
 import { useSignAll } from "./useSignAll"
 import { keyState } from "../trust/unsigned"
@@ -30,10 +31,10 @@ type In = {
 }
 
 /** Which home's "Sign" and "Discard" are shown, and where what the signing said stands: beside the pair that was
- * clicked, in a home that is still open or edited, else in the box. `gate` names the homes whose settings may not
- * be saved now (#1812): their pair's "Sign" stays off. */
+ * clicked, in a home that is still open or edited, else in the box. `off`: why what is picked may not be signed
+ * now (#1812, `signGate`), null where it may: the pair's "Sign" stays off wherever it stands. */
 function usePair(settings: SettingsSigning, notes: readonly (Note | null)[], open: string | null, editing: string | null,
-                gate: (home: string) => boolean | undefined) {
+                off: string | null) {
   // the home whose "Sign" was clicked last; null: the box's
   const [at, setAt] = useState<string | null>(null)
   const pairAt = settings.pairAt(open)
@@ -46,7 +47,7 @@ function usePair(settings: SettingsSigning, notes: readonly (Note | null)[], ope
     const act: Pair = {
       busy: settings.busy, unsigned: settings.unsigned, discard: settings.discard,
       sign: () => { setAt(home); settings.sign() },
-      ...(gate(home) ? { noRight: true } : {}),
+      ...(off !== null ? { noRight: true, why: off } : {}),
     }
     return <HomeSign pair={shown ? act : null} notes={notesHere(home) ? notes : []} />
   }
@@ -79,13 +80,11 @@ export function useHomeSettings({ api, me, data, mine, open, onMe }: In) {
   const reads = read.requests.state === "reading"
   const signAll = useSignAll({ api, reads, me, data, view: approvals.view, keys, follows, foreign, onMe })
   const settings = useSettingsSigning(approvals, foreign, (wanted) => data !== null && quietGesture(foreign, wanted, data))
-  // the homes of her own agents: the box's records reach every one of them, so its "Sign" and "Renew"
-  // stay off only while none may be written (#1812)
-  const agentHomes = [...new Set((mine.agents ?? []).map((a) => a.home))]
-  const noBox = mine.trust !== undefined && agentHomes.length > 0
-    && agentHomes.every((h) => maySave(mine, h) === false)
-  const { pair, boxed, inRow, notesInRow } = usePair(settings, [approvals.note, foreign.note], open,
-                                                     approvals.editing, (h) => maySave(mine, h) === false)
+  // every home picked anew counts, wherever "Sign" stands: a closed row moves the button into the box, and a
+  // home that may not be written would be passed over there (#1812)
+  const changed = [...new Set([...changedHomes(approvals.base, approvals.draft), ...changedForeignHomes(foreign.base, foreign.draft)])]
+  const off = signGate(mine, changed), boxOff = signGate(mine, [])
+  const { pair, boxed, inRow, notesInRow } = usePair(settings, [approvals.note, foreign.note], open, approvals.editing, off)
 
   const cells = (home: string, isPublic: boolean | undefined) =>
     <><ApprovalsCell a={approvals} home={home} /><ForeignCell f={foreign} home={home} open={isPublic} /></>
@@ -107,7 +106,7 @@ export function useHomeSettings({ api, me, data, mine, open, onMe }: In) {
     approvals: { ...approvals, again: boxed(approvals.again) },
     foreign: { ...foreign, again: boxed(foreign.again) },
     settings: { ...settings, sign: boxed(settings.sign), renew: boxed(settings.renew),
-                ...(noBox ? { noRight: true } : {}) },
+                ...(off !== null ? { noRight: true, why: off } : {}), ...(boxOff !== null ? { boxOff } : {}) },
     signAll, keys, reads,
     inRow, notesInRow, cells, selects, pair, memberParts,
   }

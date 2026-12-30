@@ -38,6 +38,25 @@ export function agentIn(mine: Mine, home: string): boolean | undefined {
   return mine.agents.some((a) => a.home === home)
 }
 
+/** Why a gated "Save" or "Sign" is off (#1812), as the button's tooltip. */
+export const NO_RIGHT_TIP = "No agent of yours runs here, or your login's write of this home has not renewed yet."
+const noRightIn = (homes: readonly string[]): string =>
+  `No agent of yours runs in ${homes.join(", ")}, or your login's write there has not renewed yet.`
+export const NO_AGENT_TIP = "No agent of yours runs in any home, or your login's write of them has not renewed yet."
+
+/** Why the "Sign" of the signed settings stays off (#1812), as its tooltip; null: it may go. `changed`: the
+ * homes whose own setting is picked anew, wherever the button stands — in the home's row or, once that is
+ * closed, in the box: one of them that may not be saved would be passed over silently. And the record
+ * reaches the homes of her own agents only, so with none of them writable — none at all too — nothing
+ * could be written. Off only where the list is really read and the server says the trust state. */
+export function signGate(mine: Mine, changed: readonly string[], now = Date.now()): string | null {
+  if (mine.agents == null || mine.trust === undefined) return null
+  const off = changed.filter((h) => maySave(mine, h, now) === false)
+  if (off.length > 0) return noRightIn(off)
+  const homes = [...new Set(mine.agents.map((a) => a.home))]
+  return homes.every((h) => maySave(mine, h, now) === false) ? NO_AGENT_TIP : null
+}
+
 /** Whether the home's settings that need the trust right may be saved now (#1812): false where no agent
  * of hers runs there, or the session's credential may not write the home yet; true where it may, and
  * where the login's ten-minute window is over — the login pop-up fetches a fresh credential at the

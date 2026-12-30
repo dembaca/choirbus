@@ -42,6 +42,10 @@ const APPROVALS = "Require Signed Approvals", FOREIGN = "Accept foreign requests
 let keys: KeysView, cred: string
 let answer: TrustOwn | null | Error
 let mine: MyAgent[] | null
+/** The trust state `/v1/my-agents` says beside the agents (#1812); undefined: a server that says none. */
+let trust: { left: number; covered: string[] } | undefined
+/** The own home whose row is open. */
+let opened: string | null
 const trustSend = vi.fn(async (_: { home: string; envelope: string }) => {})
 const retry = vi.fn(async (): Promise<TrustRetry> => "waiting")
 let who: Operator
@@ -83,6 +87,8 @@ beforeEach(async () => {
   keys = { rp_id: "console.example", origin: ORIGIN, removed: [], keys: [key] }
   answer = { state: "complete", records: [] }
   mine = []
+  trust = undefined
+  opened = null
 })
 afterEach(async () => {
   leave()
@@ -105,7 +111,7 @@ const kept = async (iat: number, over: Partial<SavedForeign> = {}): Promise<Save
   default: "nobody", homes: [], own: [], iat, until: iat + 30 * DAY, envelope: text(await requests(iat, { default: "nobody", homes: [] })), exp: iat + 7 * DAY, took: ["garden"], old: {}, failed: [], ...over })
 const agent = (iat: number): MyAgent => ({ name: "a", home: "garden", last_login: 0, approvals: { level: "host", iat }, foreign_requests: { iat } })
 
-const page = () => render(() => useHomeSettings({ api, me: who, data, mine: { agents: mine }, open: null }))
+const page = () => render(() => useHomeSettings({ api, me: who, data, mine: { agents: mine, ...(trust ? { trust, at: Date.now() } : {}) }, open: opened }))
 const html = () => { const p = page(); return renderToStaticMarkup(<SignedApprovals a={p.approvals} f={p.foreign} s={p.settings} api={api} me={me} data={data} />) }
 /** One setting's row, from its label to the next. */
 const row = (label: string): string => {
@@ -1188,5 +1194,72 @@ describe("RT-6.63 step 7 the Asks page reads the person's record first", () => {
     const { requests: own } = await readOwn(api, "ann")
     expect(own).toMatchObject({ state: "unread", lost: loadForeign("ann")?.envelope })
     expect(await prepare(foreign, me, { homes: { ...data, names: { "s-erin": "erin" } } as HomesAnswer, keys, own }, NOW)).toBe(WHY.newer)
+  })
+})
+
+describe("the Sign of the signed settings where a home may not be written (#1812)", () => {
+  const signIn = (markup: string): string => /<button type="button" class="homes-primary"[^>]*>Sign</.exec(markup)?.[0] ?? ""
+  const pairOf = (home: string): string => renderToStaticMarkup(<>{page().pair(home)}</>)
+
+  it("checks every home picked anew, in the row and, once that is closed, in the box", async () => {
+    mine = [{ name: "a", home: "garden", last_login: 0 }]   // an agent of hers in garden, none in recipes
+    trust = { left: 300, covered: ["garden"] }
+    await settled()
+    page().approvals.setView(keys)
+    page().approvals.pickHome("recipes", "host")
+    opened = "recipes"
+    expect(signIn(pairOf("recipes"))).toContain('disabled=""')
+    expect(signIn(pairOf("recipes"))).toContain("No agent of yours runs in recipes")
+    opened = null // the row is closed: the button stands in the box, and is as off there
+    expect(page().settings).toMatchObject({ pending: true, noRight: true })
+    expect(signIn(html())).toContain('disabled=""')
+    expect(signIn(html())).toContain("No agent of yours runs in recipes")
+    // a pick in the home with her agent beside it does not open it: recipes would be passed over
+    page().approvals.pickHome("garden", "host")
+    opened = "garden"
+    expect(signIn(pairOf("garden"))).toContain('disabled=""')
+    page().approvals.pickHome("recipes", "")
+    expect(signIn(pairOf("garden"))).not.toContain("disabled")
+    expect(page().settings.noRight).toBeUndefined()
+  })
+
+  it("a foreign-requests pick of such a home counts as well", async () => {
+    mine = [{ name: "a", home: "garden", last_login: 0 }]
+    trust = { left: 300, covered: ["garden"] }
+    await settled()
+    page().approvals.setView(keys)
+    page().foreign.pickHome("recipes", "nobody")
+    expect(page().settings.why).toContain("recipes")
+    trust = { left: 0, covered: [] } // the window is over: recipes still has no agent of hers
+    expect(page().settings.noRight).toBe(true)
+  })
+
+  it("with no agent at all the box's Sign is off, once the list is really read", async () => {
+    trust = { left: 300, covered: [] }
+    await settled()
+    page().approvals.setView(keys)
+    page().approvals.pick("host")
+    expect(page().settings).toMatchObject({ noRight: true, boxOff: expect.stringContaining("in any home") as string })
+    expect(signIn(html())).toContain('disabled=""')
+    expect(signIn(html())).toContain("No agent of yours runs in any home")
+    mine = null // the login service has no such route: the page cannot know
+    expect(page().settings.noRight).toBeUndefined()
+    expect(signIn(html())).not.toContain("disabled")
+    mine = []
+    trust = undefined // a server that says no trust state: nothing is gated
+    expect(page().settings.noRight).toBeUndefined()
+    expect(page().settings.boxOff).toBeUndefined()
+  })
+
+  it("an agent home that may be written keeps the default's Sign on", async () => {
+    mine = [{ name: "a", home: "garden", last_login: 0 }, { name: "b", home: "recipes", last_login: 0 }]
+    trust = { left: 300, covered: ["garden"] } // recipes waits for the renewal: the default still reaches garden
+    await settled()
+    page().approvals.setView(keys)
+    page().approvals.pick("host")
+    expect(page().settings.noRight).toBeUndefined()
+    trust = { left: 300, covered: [] }
+    expect(page().settings.noRight).toBe(true)
+    expect(page().settings.boxOff).toContain("in any home")
   })
 })
