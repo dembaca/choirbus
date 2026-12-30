@@ -371,7 +371,8 @@ func TestAnOperatorReadsThroughTheirOwnConsumersOnly(t *testing.T) {
 	want := []string{"presence.person." + login + ".v1", "presence.*.*", "presence.attest.*.v1",
 		"presence.service.*.v1", // the central services' status records (RT-6.66)
 		"presence.machine.*.*",  // every agent's machine record (#1623)
-		"presence.crown.home.*", "presence.member.home.*", "presence.ask.home.*", "presence.askhint.home.*"}
+		"presence.crown.home.*", "presence.member.home.*", "presence.ask.home.*", "presence.askhint.home.*",
+		"presence.askrefused.home.*"} // the refused signed answer (#1881, RT-6.56 step 5b)
 	if !slices.Equal(ci.Config.FilterSubjects, want) || ci.Config.InactiveThreshold != 15*time.Minute ||
 		ci.Config.DeliverPolicy != nats.DeliverLastPerSubjectPolicy || ci.Config.AckPolicy != nats.AckNonePolicy ||
 		ci.Config.DeliverSubject != "deliver.person."+login+".presence" || ci.Config.Metadata["agent"] != "" {
@@ -403,6 +404,7 @@ func TestAnOperatorReadsThroughTheirOwnConsumersOnly(t *testing.T) {
 	}
 	ownSubject := "$KV." + notices.Bucket + "." + notices.AnchorKey("ann.k") + "." + own
 	for _, s := range []string{"presence.alice.agent-x", "presence.ask.home.agent-x", "presence.ask.secret.agent-y",
+		"presence.askrefused.home.agent-x", // #1881, RT-6.56 step 5b: a refused signed answer, beside the ask hint
 		"presence.notice.bob.copied.v1", "presence.notice.ann~k.copied.v1", "stats.agent-x",
 		"presence.machine.alice.agent-x"} { // #1623: every machine record
 		if err := c.nc.Publish(s, []byte(`{"v":1}`)); err != nil {
@@ -411,7 +413,7 @@ func TestAnOperatorReadsThroughTheirOwnConsumersOnly(t *testing.T) {
 	}
 	seen := map[string]bool{}
 	deadline := time.After(3 * time.Second)
-	for len(seen) < 6 {
+	for len(seen) < 7 {
 		select {
 		case m := <-got:
 			seen[m.Subject] = true
@@ -430,9 +432,9 @@ func TestAnOperatorReadsThroughTheirOwnConsumersOnly(t *testing.T) {
 		break
 	}
 	if !seen["presence.person."+login+".v1"] || !seen["presence.alice.agent-x"] || !seen["presence.ask.home.agent-x"] ||
-		!seen["presence.machine.alice.agent-x"] ||
+		!seen["presence.askrefused.home.agent-x"] || !seen["presence.machine.alice.agent-x"] ||
 		!seen["stats.agent-x"] || seen["presence.ask.secret.agent-y"] || !seen[ownSubject] ||
-		seen["presence.notice.ann~k.copied.v1"] || seen["presence.notice.bob.copied.v1"] || len(seen) != 6 {
+		seen["presence.notice.ann~k.copied.v1"] || seen["presence.notice.bob.copied.v1"] || len(seen) != 7 {
 		t.Fatalf("delivered %v", seen)
 	}
 

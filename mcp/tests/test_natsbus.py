@@ -1464,7 +1464,8 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
         users.append(
             f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: ["bus.ch.home.{n}", '
             f'"presence.crown.home.{n}", "presence.member.home.{n}", "bus.dm.*.{n}", '
-            f'"presence.ask.home.{n}", "presence.askhint.home.{n}", "presence.askstate.home.{n}", '
+            f'"presence.ask.home.{n}", "presence.askhint.home.{n}", "presence.askrefused.home.{n}", '
+            f'"presence.askstate.home.{n}", '
             f'"req.*.{n}", {machine}'
             f'"{f"presence.{n}" if w == "carol" else f"presence.{w}.{n}"}"]}}, '
             f'subscribe: {{allow: ["deliver.{n}.>"]{deny}}}}}}}')
@@ -3461,7 +3462,8 @@ async def test_an_answer_over_the_part_or_byte_cap_is_an_error(
 
 # --- #274: names without a prefix, and the reserved tokens (RT-6.36 step 8) ----------------------
 
-RESERVED = ("account", "accounts", "anchor", "ask", "askhint", "askstate", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
+RESERVED = ("account", "accounts", "anchor", "ask", "askhint", "askrefused", "askstate", "attest", "bot", "bridge", "bus", "ch",
+            "console-metrics",
             "copied", "crown", "deliver", "directory", "dm", "hu", "identity", "import", "machine", "mattermost", "member",
             "metrics", "moved", "notice", "person", "planb", "presence", "req", "stats", "v1", "x")
 

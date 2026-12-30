@@ -137,15 +137,17 @@ func MachineFilter(presence string) string {
 // personFilters: the login's own record, every agent's presence and
 // attestation, every machine record (#1623), the central services' status
 // records (RT-6.66), and for each visible channel its crown claims,
-// memberships and ask records. The theft notices come on a consumer of their
-// own, from the notices bucket (RT-6.34), not from PRESENCE. No two filters
-// overlap (NATS refuses such a consumer): the four-token ones differ in their
-// second token.
+// memberships, ask records and, beside the ask hint, the refused-answer
+// record (#1881, RT-6.56 step 5b). The theft notices come on a consumer of
+// their own, from the notices bucket (RT-6.34), not from PRESENCE. No two
+// filters overlap (NATS refuses such a consumer): the four-token ones differ
+// in their second token (ask, askhint, askrefused).
 func (m *Manager) personFilters(login string, channels []string) []string {
 	p := m.cfg.Presence
 	f := []string{PersonRecordSubject(p, login), p + ".*.*", p + ".attest.*.v1", ServiceStatusFilter(p), MachineFilter(p)}
 	for _, ch := range channels {
-		f = append(f, p+".crown."+ch+".*", p+".member."+ch+".*", p+".ask."+ch+".*", p+".askhint."+ch+".*")
+		f = append(f, p+".crown."+ch+".*", p+".member."+ch+".*", p+".ask."+ch+".*", p+".askhint."+ch+".*",
+			p+".askrefused."+ch+".*") // #1881, RT-6.56 step 5b: a refused signed answer, beside the ask hint
 	}
 	return f
 }
@@ -232,11 +234,12 @@ type MemberSphere struct {
 // (#1547), its exact presence subject
 // <presence>.<owner token>.<agent> and its attestation <presence>.attest.<agent>.v1; of the
 // agents the member owns alone (the sphere's Anchor) also its machine record
-// <presence>.machine.<owner token>.<agent> (#1623); for each home its crown claims, memberships and
-// ask records. Exact subjects for the agents, never
-// <presence>.*.* nor <presence>.<owner>.*: no two filters may overlap (NATS refuses such a
-// consumer), and every three-token filter here is a literal. An agent or owner that is no subject
-// token, and a home that is no channel token, is left out, never widened to a wildcard.
+// <presence>.machine.<owner token>.<agent> (#1623); for each home its crown claims, memberships,
+// ask records and, beside the ask hint, the refused-answer record (#1881, RT-6.56 step 5b). Exact
+// subjects for the agents, never <presence>.*.* nor <presence>.<owner>.*: no two filters may
+// overlap (NATS refuses such a consumer), and every three-token filter here is a literal. An agent
+// or owner that is no subject token, and a home that is no channel token, is left out, never
+// widened to a wildcard.
 func (m *Manager) memberFilters(login string, sp MemberSphere) []string {
 	p := m.cfg.Presence
 	f := []string{PersonRecordSubject(p, login)}
@@ -267,7 +270,8 @@ func (m *Manager) memberFilters(login string, sp MemberSphere) []string {
 			dropped++
 			continue
 		}
-		add(p+".crown."+ch+".*", p+".member."+ch+".*", p+".ask."+ch+".*", p+".askhint."+ch+".*")
+		add(p+".crown."+ch+".*", p+".member."+ch+".*", p+".ask."+ch+".*", p+".askhint."+ch+".*",
+			p+".askrefused."+ch+".*") // #1881, RT-6.56 step 5b: a refused signed answer, beside the ask hint
 	}
 	if dropped > 0 && m.log != nil {
 		// the count only: a value that is no subject token is not written to the log either
