@@ -33,6 +33,8 @@ import { promptFocusOf, agentOf, askPlace, asPlace, focusOf, loadedDeepLink, loa
   followPlace, type Place } from "./nav"
 import { DEFAULT_PREFS, linkedPrefs, loadPrefs, picked, savePrefs, type Linked, type Prefs } from "./prefs"
 import { useTheme } from "./theme"
+import { underSwitches } from "./ui/RoleMarks"
+import { nowSec } from "./ui/TrustParts"
 
 /** The whole console (the agreed design, 2026-11-25; #283): a top bar with the
  * four views Agents (the start page, with the graph strip at its right edge,
@@ -475,7 +477,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                   onShowAsk={showAsk} joins={joins.count} onShowJoins={() => setView("asks")} />
                 <div className="agents-page__list">
                   <JoinHint count={joins.count} onShow={() => setView("asks")} />
-                  <AgentList answer={answer} cards={cards} asks={asks} stats={agentStats}
+                  <AgentList answer={answer} cards={underSwitches(cards, me, nowSec())} asks={asks} stats={agentStats}
                     prefs={prefs} onPrefs={setPrefs} query={listQuery} onQuery={setListQuery}
                     selected={agent?.name ?? null} panelFolded={panelFolded} lit={lit}
                     onOpenAgent={openAgent} onVisible={onVisible} onAddAgent={() => { openAddAgent("") }} />

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 
 import type { AgentCard } from "../api/types"
-import { markNow, remember, rolesShown, RowRoles, sentFor, sentMark, underSwitch } from "./RoleMarks"
+import { markNow, remember, rolesShown, RoleButton, RowRoles, sentFor, sentMark, underSwitch, underSwitches } from "./RoleMarks"
 import { roleTitle, wantOn } from "./roles"
 
 const card = (roles: AgentCard["roles"], over: Partial<AgentCard> = {}): AgentCard =>
@@ -73,5 +73,14 @@ describe("the role symbols (RT-6.70 step 11, #1643)", () => {
     expect(rolesShown(held, [held], "hu", 100)).toEqual(["crown", "reviewer"])
     const adHoc = card({ mine: true, ...none }, { pattern: "ad-hoc", patternCounts: true })
     expect(rolesShown(adHoc, [adHoc], "hu", 100)).toEqual([])
+    const waiting = card({ mine: true, crown: null, reviewer: { state: "wanted" } }) // reviewers unknown
+    expect(rolesShown(waiting, [waiting], "hu", 100)).toEqual(["crown", "reviewer"])
+  })
+
+  it("draws a worn crown as ending in the list too where the home has no coordinator", () => {
+    const worn = card({ mine: true, crown: { state: "active" }, reviewer: null }, { pattern: "ad-hoc", patternCounts: true })
+    expect(underSwitches([worn], null, 100)[0]?.roles?.crown).toEqual({ state: "ending" })
+    const plain = card({ mine: true, crown: { state: "active" }, reviewer: null })
+    expect(underSwitches([plain], null, 100)[0]).toBe(plain)
   })
 })

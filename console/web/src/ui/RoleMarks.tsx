@@ -92,7 +92,7 @@ export function rolesShown(card: AgentCard, cards: AgentCard[], anchor: string, 
   const acts = rolesAct(card, cards, anchor, now)
   return (["crown", "reviewer"] as const).filter((role) => {
     const state = card.roles?.[role]?.state
-    return acts[role] || state === "active" || state === "ending"
+    return acts[role] || state === "wanted" || state === "active" || state === "ending" // a sent wish can be taken back
   })
 }
 
@@ -102,13 +102,20 @@ export function underSwitch(role: RoleName, card: AgentCard, acts: boolean): Age
   return { ...card, roles: { ...card.roles, crown: { state: "ending" } } }
 }
 
+/** The cards as every view draws them, list and head alike (`underSwitch`). */
+export function underSwitches(cards: AgentCard[], me: Operator | null | undefined, now: number): AgentCard[] {
+  const anchor = me?.anchor ?? ""
+  return cards.map((card) => card.roles?.crown?.state === "active"
+    ? underSwitch("crown", card, rolesAct(card, cards, anchor, now).crown) : card)
+}
+
 /** What a click on the symbol makes of it until the card says: an end of a wish not yet held is just off. */
 export function sentMark(want: "on" | "end", stated: RoleMark | null, until: number): RoleMark {
   if (want === "on") return { state: "wanted", until }
   return { state: stated?.state === "active" || stated?.state === "ending" ? "ending" : "off", until }
 }
 
-function RoleButton({ api, card, role, acts, onSaid }: {
+export function RoleButton({ api, card, role, acts, onSaid }: {
   api: ConsoleApi; card: AgentCard; role: RoleName; acts: boolean; onSaid: (said: string) => void
 }) {
   const [busy, setBusy] = useState(false)

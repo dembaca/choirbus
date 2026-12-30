@@ -269,6 +269,27 @@ def test_the_role_history_is_per_agent_and_goes_with_the_agent_or_its_age() -> N
     assert f._roles.history(A) == ({}, set())
 
 
+def test_a_role_seen_active_is_held_and_one_seen_ending_is_not() -> None:
+    lapsed = wish(iat=int(NOW) - 4000, term=3600)
+    ending = roles.Reviewer(A, int(NOW) - 100, "ending", int(NOW) + 900)
+    for seen, mark in (({"state": "active"}, None), ({"state": "ending", "until": int(NOW) + 900}, "expired")):
+        f, feed = fleet()
+        feed(*lapsed, at=NOW - 4000)
+        subject, data = presence(A)
+        feed(subject, json.dumps({**json.loads(data), "review": seen}).encode(), at=NOW + 1)
+        feed(*presence(A), at=NOW + 2)                                  # the echo is gone again
+        assert (marks(f)["reviewer"] or {}).get("why") == mark
+    f, feed = fleet()
+    feed(*lapsed, at=NOW - 4000)
+    feed(*record(reviewers=(ending,)), at=NOW - 3000)
+    assert "reviewer" not in f._roles.history(A)[0]
+
+
+def test_a_wish_on_another_anchor_counts_for_nothing() -> None:
+    f, feed = fleet(wish(anchor="erin"))
+    assert marks(f)["reviewer"] is None and marks(f, anchor="erin")["mine"] is False
+
+
 async def test_another_persons_agent_in_the_own_home_is_no_wish_of_mine(console: Any, monkeypatch: Any) -> None:
     f, feed = fleet()
     feed(*att(A, owner="erin"))
@@ -410,7 +431,7 @@ async def test_a_wish_renews_once_per_agent_and_takes_no_answers_slot() -> None:
         got, _ = await asyncio.gather(trigger.renew_for_wish("dev", agent, trigger.standing), reconnect())
         assert got is True
     assert await trigger.renew_for_wish("dev", "d" * 25, trigger.standing) is False
-    assert limits.answer.reserve(0) == 0                                        # the answers' is untouched
+    assert [limits.answer.reserve(0) for _ in range(early.BURST)] == [0] * early.BURST   # the answers' is whole
     assert not trigger._tried                                                   # an answer's renewal stays due
     trigger.scheduled()
     assert not trigger._wished

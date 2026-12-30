@@ -100,7 +100,7 @@ class RoleBook:
         self._records.setdefault(home, {})[writer] = (at, data)
         record = _decoded((at, data), at[0])
         if record is not None:
-            for entry in record.reviewers:
+            for entry in (r for r in record.reviewers if r.state == "active"):   # one ending was not newly held
                 self.held(entry.agent, "reviewer", at[0])
             for out in record.wishes:
                 if out.outcome != "declined":
@@ -123,7 +123,8 @@ class RoleBook:
             self._reviews.pop(agent, None)
         else:
             self._reviews[agent] = (written, value)
-            self.held(agent, "reviewer", written)
+            if isinstance(value, dict) and value.get("state") == "active":
+                self.held(agent, "reviewer", written)
 
     def wish(self, home: str, agent: str, role: str, anchor: str, now: float) -> roles.Wish | None:
         held = self._wishes.get((home, agent, role, anchor))
