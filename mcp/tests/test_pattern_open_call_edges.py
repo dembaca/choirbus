@@ -526,3 +526,33 @@ async def test_the_watchs_inbox_tells_the_thread_a_named_agent_is_gone(
     await inbox._departed(event)
     await asyncio.gather(*list(inbox._gate_tasks))
     assert told == [[gone]] and not event.departed
+
+
+class _FailedBridgeRead(Chat):
+    """A person's thread whose read through the bridge failed: nats_port._history_thread gives the asked root with
+    no posts; the session's NATS memory still holds the thread."""
+
+    def __init__(self, memory: tuple[Post, ...]) -> None:
+        super().__init__(posts=())
+        self.memory = memory
+
+    async def thread(self, post_id: str) -> Thread:
+        return Thread(post_id)
+
+    def thread_in_memory(self, root: str) -> list[Post]:
+        return list(self.memory)
+
+
+async def test_a_failed_bridge_read_is_not_read_and_the_memory_counts(three: World) -> None:  # noqa: F811
+    """RT-6.62 step 7's error rows: a thread read through the bridge that comes back without its root (the read
+    failed) is not read: the session's memory counts (agent-b's post there keeps the reply its own), and the root is
+    not read again for UNREAD_SEC."""
+    root = Post(id="mmroot0000000000000000000d", channel_id="work", user_id=OWNER_POST, message="the build",
+                create_at=999_000)
+    by_b = Post(id=f"n1:{HOME}:30", root_id=root.id, channel_id="work", user_id=NAME_B, message="on it",
+                create_at=1_000_000)
+    chat = _FailedBridgeRead((root, by_b))
+    opencall._unread.pop(root.id, None)
+    posts, _reacts = await opencall._root_reads(chat, root.id)
+    assert by_b in posts and root.id in opencall._unread
+    assert by_b in await opencall._thread_posts(chat, root.id)

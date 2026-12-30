@@ -739,3 +739,37 @@ def test_a_needs_question_counts_without_its_code_quotes_and_urls():
         "Is a word like   an action?")
     assert server._asked("Which next? `git push` runs later.") == "Which next?"
     assert server._asked("PR #5 is merged and deployed.") == ""
+
+
+@pytest.mark.asyncio
+async def test_a_system_reply_of_the_crown_settles_no_question(monkeypatch):
+    """RT-6.62 step 6, RT-6.25 step 6: the former 👑's system reply ("No coordinator in this home … Ask your
+    human", props.<prefix>system) under an older host's question is no answer: the question goes to the human."""
+    from choirbus import a2a
+
+    c = _Client()
+    called = _fallback(monkeypatch)
+    at = _asked(c)
+    c.posts.append(post_of({"id": "r" * 26, "root_id": ASK, "user_id": COORD, "channel_id": WORK,
+                            "message": "No coordinator in this home. Ask your human.", "create_at": 2000,
+                            "props": {a2a.system_key(): True}}))
+    await askroute.tick(c, BOT, at + WAIT)
+    assert called == [(ASK, "dembaca", "agent-coord")]
+
+
+@pytest.mark.asyncio
+async def test_a_question_not_read_is_not_settled_and_a_deleted_one_is(monkeypatch):
+    """RT-6.25 step 6, RT-6.62's failure table: a read that gives no question (Thread.has_root: a failed read
+    through the bridge) settles nothing and passes nothing on, the next tick tries again; a deleted question is
+    settled."""
+    c = _Client()
+    called = _fallback(monkeypatch)
+    at = _asked(c)
+    question = c.posts[0]
+    c.posts = []
+    await askroute.tick(c, BOT, at + WAIT)
+    assert called == [] and [q[0] for q in asks.questions_open(BOT)] == [ASK]
+    c.posts = [post_of({"id": ASK, "user_id": BOT, "channel_id": WORK, "create_at": question.create_at,
+                        "message": question.message, "delete_at": 3000})]
+    await askroute.tick(c, BOT, at + WAIT + 60)
+    assert called == [] and asks.questions_open(BOT) == []
