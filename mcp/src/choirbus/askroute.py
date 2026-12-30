@@ -343,8 +343,8 @@ fallback: Callable[[ChatPort, str, str, str], Awaitable[str]] | None = None
 
 
 async def _answered(client: ChatPort, uid: str, pid: str, coord: str) -> bool:
-    """A reply in the question's thread after it by the 👑 or a trusted human,
-    or a yes/no reaction by either; or the question gone. The 👑 counts only
+    """A reply in the question's thread after it by the 👑 or a trusted human (never a system reply, such as
+    "No coordinator in this home", RT-6.62), or a yes/no reaction by either; or the question gone. The 👑 counts only
     while it is a peer of this session (ADR-001): a crown that moved to a
     foreign agent since the question closes nothing."""
     posts = (await client.thread(pid)).posts
@@ -363,8 +363,8 @@ async def _answered(client: ChatPort, uid: str, pid: str, coord: str) -> bool:
 
     if any(asks.is_answer(r.emoji_name) and by(r.user_id) for r in reactions):
         return True
-    return any(p.id != pid and p.create_at > ask.create_at and not p.delete_at and by(p.user_id)
-               for p in posts)
+    return any(p.id != pid and p.create_at > ask.create_at and not p.delete_at and not a2a.system(p)
+               and by(p.user_id) for p in posts)
 
 
 async def tick(client: ChatPort, uid: str, now: float | None = None) -> float | None:
