@@ -4408,6 +4408,9 @@ the card of an ask of an agent that classes (0.125.0 or later), and refuses an u
 card never comes is answered in the chat or at the terminal, and no wait ends in an unsigned yes. Carrying the class in
 the ask record would have needed a change of the hosts and of the record's strict readers.
 
+**Amendment 2026-12-30 (built; #1804): the approval shows whether the whole command is in view**
+([RT-6.13 step 2](06-runtime-view.md#613-permission-prompts-answered-from-mattermost)).
+
 ## ADR-023: A person's own homes, and what an administrator may do to a home
 
 **Status:** Accepted 2026-12-08 (bus ask n1:ai-agent-bus-dev:12288); built 0.114.0 to 0.116.0

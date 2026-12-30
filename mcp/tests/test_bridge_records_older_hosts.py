@@ -358,7 +358,8 @@ PROVEN = {
         # with #1872's fix in backlog.py, which this walk reaches: recomputed, the tags pass
         # The setting for foreign requests asks first whether the carrier is read (RT-6.63 step 4): the tags pass again
         # merged with dev (#1873) into the permission-prompt chain, recomputed: the tags pass
-        "e502441baab345d6132bf65b6351abe8ba13a2947159671651cce9757ce7dc0c",
+        # RT-6.13 step 7: requests.py gained LATE_MARGIN_SEC, which this walk reaches: the tags pass again
+        "fec61f8d3abd7a74b48950226384c2b14f13b9b09f4c1ef26c02ba956174c193",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

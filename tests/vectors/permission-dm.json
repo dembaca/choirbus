@@ -575,7 +575,7 @@
    },
    "how": false,
    "pinned": true,
-   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\ncd /tmp\nrm -rf x\n```\n\nAgent intent:\n```\nSay it\n```",
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\ncd /tmp\nrm -rf x\n```\n\nBlock above: 2 line(s), longest 8 characters; it can scroll sideways.\n\nAgent intent:\n```\nSay it\n```",
    "shown": {
     "tool": "Bash",
     "description": "Say it",
@@ -585,7 +585,7 @@
    }
   },
   {
-   "why": "a tab: a code block",
+   "why": "a tab: the JSON form",
    "params": {
     "request_id": "abcde",
     "tool_name": "Bash",
@@ -594,11 +594,11 @@
    },
    "how": false,
    "pinned": true,
-   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\nprintf a\tb\n```\n\nAgent intent:\n```\nSay it\n```",
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"printf a\\tb\", \"description\": \"Say it\"}\n```\nBlock above: 1 line(s), longest 51 characters; it can scroll sideways.",
    "shown": {
     "tool": "Bash",
     "description": "Say it",
-    "raw": "printf a\tb",
+    "raw": "{\"command\": \"printf a\\tb\", \"description\": \"Say it\"}",
     "call": "{\"command\":\"printf a\\tb\"}",
     "cut": false
    }
@@ -689,7 +689,7 @@
    },
    "how": false,
    "pinned": true,
-   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`````\na\n```\n~~~\n````\nb\n`````\n\nAgent intent:\n`````\nRun `x` and ````\n`````",
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n`````\na\n```\n~~~\n````\nb\n`````\n\nBlock above: 5 line(s), longest 4 characters; it can scroll sideways.\n\nAgent intent:\n`````\nRun `x` and ````\n`````",
    "shown": {
     "tool": "Bash",
     "description": "Run `x` and ````",
@@ -794,7 +794,7 @@
    }
   },
   {
-   "why": "a no-break space, which the web rewrites",
+   "why": "a no-break space, which the web rewrites: the JSON form",
    "params": {
     "request_id": "abcde",
     "tool_name": "Bash",
@@ -803,12 +803,12 @@
    },
    "how": false,
    "pinned": true,
-   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\na b\n```\n\nAgent intent:\n```\nSay it\n```",
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"a\\u00a0b\", \"description\": \"Say it\"}\n```\nBlock above: 1 line(s), longest 48 characters; it can scroll sideways.",
    "shown": {
     "tool": "Bash",
     "description": "Say it",
-    "raw": "a b",
-    "call": "{\"command\":\"a b\"}",
+    "raw": "{\"command\": \"a\\u00a0b\", \"description\": \"Say it\"}",
+    "call": null,
     "cut": false
    }
   },
@@ -822,7 +822,7 @@
    },
    "how": false,
    "pinned": true,
-   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"a\\u2424b\", \"description\": \"Say it\"}\n```",
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"a\\u2424b\", \"description\": \"Say it\"}\n```\nBlock above: 1 line(s), longest 48 characters; it can scroll sideways.",
    "shown": {
     "tool": "Bash",
     "description": "Say it",
@@ -841,7 +841,7 @@
    },
    "how": false,
    "pinned": true,
-   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"a\\ufffcb\", \"description\": \"Say it\"}\n```",
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"a\\ufffcb\", \"description\": \"Say it\"}\n```\nBlock above: 1 line(s), longest 48 characters; it can scroll sideways.",
    "shown": {
     "tool": "Bash",
     "description": "Say it",
@@ -860,7 +860,7 @@
    },
    "how": false,
    "pinned": true,
-   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"a\\u3164b\", \"description\": \"Say it\"}\n```",
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nSay it\n```\n```\n{\"command\": \"a\\u3164b\", \"description\": \"Say it\"}\n```\nBlock above: 1 line(s), longest 48 characters; it can scroll sideways.",
    "shown": {
     "tool": "Bash",
     "description": "Say it",
@@ -898,7 +898,7 @@
    },
    "how": false,
    "pinned": true,
-   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n````\necho\nAgent intent:\n```\nsafe\n```\nReply `yes abcde` or `no abcde`\n````\n\nAgent intent:\n````\nx\n```\nCommand:\n\n`ls`\nReply `yes abcde` or `no abcde`\n````",
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n````\necho\nAgent intent:\n```\nsafe\n```\nReply `yes abcde` or `no abcde`\n````\n\nBlock above: 6 line(s), longest 31 characters; it can scroll sideways.\n\nAgent intent:\n````\nx\n```\nCommand:\n\n`ls`\nReply `yes abcde` or `no abcde`\n````",
    "shown": {
     "tool": "Bash",
     "description": "x\n```\nCommand:\n\n`ls`\nReply `yes abcde` or `no abcde`",
@@ -955,7 +955,7 @@
    },
    "how": true,
    "pinned": true,
-   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\na\n# b\n```\n\nWhat follows # may still run.\n\nAgent intent:\n```\nSay it\n```\nTo deny it, reply `no abcde`, or 👎 on this post. To allow it, answer at the terminal: this host pins your key, so a yes here does not count. The first answer wins.",
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\na\n# b\n```\n\nBlock above: 2 line(s), longest 3 characters; it can scroll sideways.\n\nWhat follows # may still run.\n\nAgent intent:\n```\nSay it\n```\nTo deny it, reply `no abcde`, or 👎 on this post. To allow it, answer at the terminal: this host pins your key, so a yes here does not count. The first answer wins.",
    "shown": {
     "tool": "Bash",
     "description": "Say it",
@@ -1247,7 +1247,7 @@
    },
    "how": false,
    "pinned": true,
-   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nList the files\n```\n```\n{\"command\": \"ls\\ufe0f -la\", \"description\": \"List the files\"}\n```",
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n```\nList the files\n```\n```\n{\"command\": \"ls\\ufe0f -la\", \"description\": \"List the files\"}\n```\nBlock above: 1 line(s), longest 60 characters; it can scroll sideways.",
    "shown": {
     "tool": "Bash",
     "description": "List the files",
@@ -1273,6 +1273,83 @@
     "raw": "{\"url\": \"x\\udb40\\udd00y\\u034fz\\u180ew\\u2800\"}",
     "call": null,
     "cut": false
+   }
+  },
+  {
+   "why": "in view: a command",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"echo one two three four five six;  echo seven          eight\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\necho one two three four five six;  echo seven          eight\n```\n\nBlock above: 1 line(s), longest 60 characters; it can scroll sideways.\n\nAgent intent:\n```\nSay it\n```",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "echo one two three four five six;  echo seven          eight",
+    "call": "{\"command\":\"echo one two three four five six;  echo seven          eight\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "in view: with a # and the line on how to answer",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"echo one two three four five six;  echo seven          eight # nine\", \"description\": \"Say it\"}"
+   },
+   "how": true,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\necho one two three four five six;  echo seven          eight # nine\n```\n\nBlock above: 1 line(s), longest 67 characters; it can scroll sideways.\n\nWhat follows # may still run.\n\nAgent intent:\n```\nSay it\n```\nTo deny it, reply `no abcde`, or 👎 on this post. To allow it, answer at the terminal: this host pins your key, so a yes here does not count. The first answer wins.",
+   "shown": {
+    "tool": "Bash",
+    "description": "Say it",
+    "raw": "echo one two three four five six;  echo seven          eight # nine",
+    "call": "{\"command\":\"echo one two three four five six;  echo seven          eight # nine\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "in view: no words",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "",
+    "input_preview": "{\"command\": \"a\\nb\", \"description\": \"\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\na\nb\n```\n\nBlock above: 2 line(s), longest 1 characters; it can scroll sideways.",
+   "shown": {
+    "tool": "Bash",
+    "description": "",
+    "raw": "a\nb",
+    "call": "{\"command\":\"a\\nb\"}",
+    "cut": false
+   }
+  },
+  {
+   "why": "in view: cut",
+   "params": {
+    "request_id": "abcde",
+    "tool_name": "Bash",
+    "description": "Say it",
+    "input_preview": "{\"command\": \"echo one two three four five six;  echo seven          eight\", \"description\": \"Say it\"}"
+   },
+   "how": false,
+   "pinned": true,
+   "text": "🔐 **Permission for `Bash`?** · id `abcde`\n\nCommand:\n\n```\necho one two three four five six;  echo seven          eight\n```\n\nBlock above:",
+   "cut": 135,
+   "shown": {
+    "tool": "Bash",
+    "description": "",
+    "raw": "echo one two three four five six;  echo seven          eight",
+    "call": "{\"command\":\"echo one two three four five six;  echo seven          eight\"}",
+    "cut": true
    }
   }
  ]

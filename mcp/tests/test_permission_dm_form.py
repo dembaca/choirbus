@@ -86,7 +86,8 @@ def test_a_long_description_beside_the_command_is_not_repeated() -> None:
     {"command": "a\u200bb"}, {"command": "a\u2028b"}, {"command": "a\ue000"}, {"command": "a\ud800"},
     {"command": "a\ufe0fb"}, {"command": "a\U000e0100b"}, {"command": "a\u034fb"}, {"command": "a\u180eb"},
     {"command": "a\u115fb"}, {"command": "a\u3164b"}, {"command": "a\u2424b"}, {"command": "a\u2800b"},
-    {"command": "a\ufffcb"}])
+    {"command": "a\ufffcb"}, {"command": "a\tb"}, {"command": "a\u00a0b"}, {"command": "a\u3000b"},
+    {"command": "a\u2003b"}])
 def test_what_is_no_plain_command_shows_as_json_as_before(args: Any) -> None:
     text = _bash(args)
     assert "Command:" not in text and text.split("\n")[1:4] == ["```", "Say it", "```"]
@@ -100,9 +101,37 @@ def test_a_visible_command_is_inline_code(command: str, line: str) -> None:
 
 
 @pytest.mark.parametrize("command", [
-    "a\nb", "a\tb", " a", "a ", "   ", "a" + " " * 10 + "b", "a\u00a0b", "a\u3000b", "a ``` \n ````"])
+    "a\nb", " a", "a ", "   ", "a" + " " * 10 + "b", "a ``` \n ````"])
 def test_any_other_command_is_a_code_block(command: str) -> None:
     assert f"Command:\n\n{permission._fenced(command)}\n" in _bash({"command": command})
+
+
+def _note(lines: int, longest: int) -> str:
+    return f"Block above: {lines} line(s), longest {longest} characters; it can scroll sideways."
+
+
+@pytest.mark.parametrize("command,note", [
+    ("x " * 30 + "y", None), (" " + "x" * 39, None), (" " + "x" * 40, _note(1, 41)), ("ab\nc", _note(2, 2)),
+    (" " + "\u6f22" * 20, _note(1, 21))], ids=ascii)
+def test_the_approval_shows_whether_the_whole_command_is_in_view(command: str, note: str | None) -> None:
+    """RT-6.13 step 2: the approval shows whether the whole command is in view."""
+    lines = _bash({"command": command}, "").split("\n")[1:]
+    assert [line for line in lines if line.startswith("Block above:")] == ([note] if note else [])
+    if note:
+        assert lines[-2:] == ["", note]
+
+
+def test_the_whole_command_in_view_2() -> None:
+    lines = _bash({"command": "a\tb; " + "x" * 40}).split("\n")
+    assert lines[-1] == _note(1, len(lines[-3])) and lines[-2] == "```"
+    assert "Block above:" not in _bash({"command": "a\tb"}) + _dm("mcp__x__y", "", '{"q": "' + "x " * 40 + '"}')
+
+
+@pytest.mark.parametrize("command,shown", [
+    ("a\tb", r'{"command": "a\tb"}'), ("a\u00a0b", r'{"command": "a\u00a0b"}'), ("a\u3000b", r'{"command": "a\u3000b"}'),
+    ("a\\t\tb", r'{"command": "a\\t\tb"}'), ("a\\u00a0\u00a0", r'{"command": "a\\u00a0\u00a0"}')], ids=ascii)
+def test_the_whole_command_in_view_3(command: str, shown: str) -> None:
+    assert _bash({"command": command}, "").split("\n")[5] == shown
 
 
 def test_a_command_with_a_hash_has_the_hosts_word_on_it() -> None:
