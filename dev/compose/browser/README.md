@@ -16,9 +16,9 @@ The tests share one stack and depend on no order: each makes its own homes and a
 begin with an empty key list and leave one (`no_passkeys`). Two things of the services show in them:
 
 - **A home made right after the bridge's start** may get no asks until another home comes (`first_home` in
-  `conftest.py` says why): the run makes one home that nobody uses first. That steps round the gap, no test covers it.
+  `conftest.py` says why, #1882): the run makes one home that nobody uses first. That steps round the gap, no test covers it.
 - **The login service takes ten requests of a person at once, then two a second**, the page's and the test's alike.
-  A test waits `REFILL_MS` where a click right after a page load would be refused with a 429.
+  A test waits `REFILL_MS` where a click right after a page load would be refused with a 429 (#1883).
 
 **It runs only on a GitHub Actions runner.** `run.sh` and the tests refuse to start anywhere else: the script
 seeds and throws away the default stack, and a browser does not start in the sandboxes agents run in.

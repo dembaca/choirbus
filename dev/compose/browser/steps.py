@@ -50,7 +50,8 @@ def wait_for_console(timeout: float = 120) -> None:
 
 
 # The login service takes ten requests of a person at once and then two a second, whoever sends them: the page, the
-# test's own session, reads and acts alike. After this pause a click on the page is not refused with a 429.
+# test's own session, reads and acts alike. After this pause a click on the page is not refused with a 429. The way
+# round #1883 (the page does not try again): take it out with that.
 REFILL_MS = 6_000
 SESSION_SEC = 300   # young enough to make and remove keys (10 minutes) and never renewed within a test
 _sessions: dict[str, tuple[float, Any]] = {}

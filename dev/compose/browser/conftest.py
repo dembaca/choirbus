@@ -81,7 +81,7 @@ def page(new_context: Callable[..., BrowserContext]) -> Page:
 @pytest.fixture(scope="session")
 def first_home(stack: None) -> None:
     """A home nobody uses, made before all others: the way round a gap of the bridge that these tests met
-    (services/bridge/cmd/bridged/renew.go, RT-6.36 step 9). The homes in the bridge's first list after its start count
+    (#1882; services/bridge/cmd/bridged/renew.go, RT-6.36 step 9). The homes in the bridge's first list after its start count
     as those its credential holds; one made between the start and that list is not in it. The bridge then may not
     speak there (NATS: Publish Violation on `presence.bridge.<home>.v1`) and agents cannot ask there until another home
     comes or the credential runs out (an hour). In the runs of this stack that gap lasted past the first two homes.
