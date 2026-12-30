@@ -1,7 +1,7 @@
 """RT-6.11 step 14, RT-6.65 step 4: a console remark whose hand-over fails is tried again as a person's event is, live
 and from the backlog: it arrives exactly once and before what came after it. One that always fails is skipped and named,
-nothing of it stays behind, and the ask stays: a remark is never an answer, and an ask lapses through it only while it
-waits unread (RT-6.42 step 9a)."""
+nothing of it stays behind, and its ask lapses. A remark is never an answer; an ask lapses through it only when the
+agent does not get to read it: while it waits over 30 s (RT-6.42 step 9a), or when its handover is given up."""
 
 from __future__ import annotations
 
@@ -96,7 +96,7 @@ async def test_with_an_asks_file_that_can_be_read_only_at_a_later_try_it_arrives
 
 
 @pytest.mark.parametrize("before", [None, Question("mallory", to_agent=True)], ids=["no post before", "a post before"])
-async def test_one_that_always_fails_is_skipped_leaves_nothing_and_the_ask_stays(heard: Session,
+async def test_one_that_always_fails_is_skipped_leaves_nothing_and_its_ask_lapses(heard: Session,
                                                                                  before: Question | None) -> None:
     """The agent's next reply in the thread answers whom it would have answered without the remark."""
     port, n = heard.w.port, heard.first
@@ -106,9 +106,11 @@ async def test_one_that_always_fails_is_skipped_leaves_nothing_and_the_ask_stays
     port._tell_person = fails(port._tell_person, ALWAYS, _of(n))  # type: ignore[method-assign]
     await _comes(heard, n)
     await heard.passed(n + 1)
-    assert [i["kind"] for i in await heard.told()] == ["mention"]
+    items = await heard.told()
+    assert sorted(i["kind"] for i in items) == ["ask_lapsed", "mention"]
+    assert [i["ask"] for i in items if i["kind"] == "ask_lapsed"] == [ASK_ID]
     assert port.remarks_of(ASK_ID) == [] and port.questions.of(ASK_ID) is before
     notes = lease.backlog_notes()
-    assert len(notes) == 1 and SKIPPED in notes[0], notes
-    assert not asks.lapsed(ME, ASK_ID) and _words() == {"dembaca": YES} and backlog.load_marks(heard.path).seq == {
-        "home": n + 1}
+    assert len(notes) == 2 and f"your ask {ASK_ID} lapsed" in notes[0] and SKIPPED in notes[1], notes
+    assert asks.lapsed(ME, ASK_ID) and asks.answered(ME, ASK_ID, chosen="yes") is None
+    assert backlog.load_marks(heard.path).seq == {"home": n + 1}

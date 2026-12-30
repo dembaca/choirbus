@@ -501,8 +501,8 @@ def _doubtful(c: _Channel, i: Item) -> bool:
 def _reply_in_doubt(c: _Channel, i: Item, processed: int) -> bool:
     """A reply on an open ask of a backlog that is not whole after which its person may have written more: read back, or
     as an answer that is `_doubtful`. Never one the process before handed on, nor a console remark, which goes on
-    `stale` as every one from while no process ran: it is never an answer, and an ask lapses through it only while it
-    waits unread (RT-6.11 step 14)."""
+    `stale` as every one from while no process ran. A remark is never an answer. An ask lapses through it only when the
+    agent does not get to read it: while it waits over 30 s, or when its handover is given up (RT-6.11 step 14)."""
     if i.kind != POST or i.remark or i.target not in c.asks:
         return False
     if i.live:

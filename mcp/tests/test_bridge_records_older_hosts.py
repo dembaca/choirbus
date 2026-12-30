@@ -362,7 +362,7 @@ PROVEN = {
         # reader reaches: the tags pass, only the digest moves
         # merged with dev (#1838) into the remarks chain, recomputed: the tags pass
         # a console remark is tried again as a person's event (RT-6.65 step 4), no reader of a record: the tags pass again
-        "d86e9f2a5e5a9aad7a68767f181596066fb8c3cd9d3ca810953f517d42029e39",
+        "4a3a058dbc947260a899c91391cb9d493ba61a4f2e72fd770bea113301413bf8",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
