@@ -21,7 +21,9 @@ fi
 # hook as its own child, and it outlives /clear and /resume. A hook is such a child, so $PPID
 # is that process; the pid is exported because the Python hooks cannot read a parent's
 # environment, and it is what keeps two sessions in one folder off each other's files.
-CB_VIBE_PID="${CB_VIBE_PID:-$PPID}"
+# Never a number that is already there: the server never sees Vibe's own environment, a hook
+# does, so a preset one would let a hook read another session's file.
+CB_VIBE_PID="$PPID"
 export CB_VIBE_PID
 
 probe_python() {

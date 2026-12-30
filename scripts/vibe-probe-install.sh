@@ -144,7 +144,8 @@ try:
     hooks = tomllib.loads((plugin / "ai.mistral.vibe/hooks.toml").read_text())["hooks"]
     scripts = [re.findall(r"\$PLUGIN_ROOT/([^\"]+)", hook["command"]) for hook in hooks]
     for name in ["skills/choirbus/SKILL.md", "hooks/probe-lib.sh", "hooks/probe_json.py",
-                 "hooks/turn_end.py", "hooks/wake.py", "hooks/join.py", *sum(scripts, [])]:
+                 "hooks/turn_end.py", "hooks/wake.py", "hooks/join.py", "hooks/session_start.py",
+                 *sum(scripts, [])]:
         if not (plugin / name).is_file():
             raise ValueError(f"{name} is missing")
 except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:

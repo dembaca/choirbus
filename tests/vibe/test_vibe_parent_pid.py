@@ -5,8 +5,10 @@ a hook, a shell and the MCP server belong to. This file proves whether that hold
 `vibe -p` run, against a fake model and a stand-in MCP server, with nothing of the person's
 read: `uv run --directory mcp pytest ../tests/vibe/test_vibe_parent_pid.py -s` prints what it saw.
 
-What it does not cover: `/clear`, `/resume` and `/fork` need the TUI (see the runtime view,
-RT-6.69); they are checked by hand on a real session and by `scripts/vibe-two-sessions.sh`.
+What it does not cover: `/clear`, `/resume` and `/fork` are TUI-only (headless `-p` passes them to the
+model as text). `/clear` was driven under a pty in the session that proved this: four turns, one parent,
+the session id changed. A fork was driven over the app server's own JSON-RPC: see
+`test_vibe_two_sessions.py` and the fork guard in `mcp/tests/test_vibe_turn_end.py`.
 """
 
 from __future__ import annotations

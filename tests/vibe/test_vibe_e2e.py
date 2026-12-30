@@ -24,6 +24,7 @@ API, without Vibe: mcp/tests/test_vibe_turn_end.py.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import http.server
 import json
 import os
@@ -196,10 +197,10 @@ class FakeBus(http.server.ThreadingHTTPServer):
 
     def endpoint_file(self, world: World) -> None:
         """Where the plugin's hook looks for the server of this project: the file the server
-        writes, keyed on the Vibe process (#532)."""
+        writes, keyed on the folder and the Vibe process (#532)."""
         state = world.top / "home/.local/state/choirbus"
         state.mkdir(parents=True, exist_ok=True)
-        (state / f"endpoint-vibe-{world.vibe_pid}.env").write_text(
+        (state / f"endpoint-vibe-{world.folder_key()}-{world.vibe_pid}.env").write_text(
             f"CB_BUS_ENDPOINT=http://127.0.0.1:{self.server_address[1]}\nCB_BUS_KEY={self.key}\n")
 
 
@@ -266,6 +267,24 @@ command = '''printf '{{"decision":"deny","reason":"{DENY_REASON}"}}' '''
 timeout = 10.0
 """
 
+#: TEST ONLY, appended to the copied plugin's hooks/probe-lib.sh: a hook reads the Vibe process
+#: from $PPID alone (#532), and no test can be Vibe, so the tests give the hooks a number of
+#: their own here and write the files that number names. The real line above is untouched.
+TEST_PID = """\
+# TEST ONLY (#532): the number of the Vibe process, from the test that runs the session.
+if [ -n "${CB_TEST_VIBE_PID:-}" ]; then CB_VIBE_PID="$CB_TEST_VIBE_PID"; fi
+export CB_VIBE_PID
+"""
+
+#: The stand-in for the plugin's server: the dummy MCP server and nothing else. A state file it
+#: wrote would be named with "${{CB_TEST_VIBE_PID:-$PPID}}", the number this test's plugin keys
+#: on; the real server takes $PPID alone (vibe/server.sh).
+STAND_IN_SERVER = """\
+#!/bin/sh
+# TEST ONLY: no state file of its own; the number would be "${{CB_TEST_VIBE_PID:-$PPID}}".
+exec "{python}" -I "{dummy}" "{messages}"
+"""
+
 
 @dataclass
 class Run:
@@ -306,8 +325,9 @@ class World:
 
     top: Path
     with_dummy: bool = True
-    #: The pid the plugin's hooks and server are told names their Vibe process (#532), so a test
-    #: can write the files they read; the real $PPID derivation is proved in
+    #: The pid the copied plugin's hooks are told names their Vibe process (TEST ONLY, below), so
+    #: a test can write the files that number names (#532). Vibe itself is the only parent a hook
+    #: takes its number from (hooks/probe-lib.sh): the real derivation is proved in
     #: test_vibe_parent_pid.py and by the real server of the gated run.
     vibe_pid: str = "4242"
     project: Path = field(init=False)
@@ -322,16 +342,17 @@ class World:
     def _copy_plugin(self) -> None:
         plugin = self.project / ".vibe/plugins/choirbus-vibe"
         shutil.copytree(ROOT / "vibe", plugin)  # follows the skill's symlink, as the installer does
-        # mcp.json stays the plugin's; only the server behind it is the dummy. The state files a
-        # hook reads are keyed on the Vibe process (#532); Vibe gives a hook the environment it
-        # was started with and the server only its mcp.json env, so both get this number here —
-        # a test knows it and can write the files, while the real derivation from $PPID is
-        # checked in test_vibe_parent_pid.py and by the real server of the gated run.
+        # The folder the plugin serves goes into mcp.json as the installer writes it, and no pid:
+        # a hook takes the Vibe process from $PPID alone (#532), never from a setting it was
+        # started with. Only the copied probe-lib.sh below is given a number, and only by a test.
         config = json.loads((plugin / "mcp.json").read_text())
-        config["mcpServers"]["choirbus-vibe"]["env"]["CB_VIBE_PID"] = self.vibe_pid
+        config["mcpServers"]["choirbus-vibe"]["env"]["CB_WORKSPACE"] = str(self.project)
         (plugin / "mcp.json").write_text(json.dumps(config))
+        with (plugin / "hooks/probe-lib.sh").open("a") as fh:
+            fh.write(TEST_PID)
         server = plugin / "server.sh"
-        server.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{DUMMY}" "{self.top}/mcp.jsonl"\n')
+        server.write_text(STAND_IN_SERVER.format(python=sys.executable, dummy=DUMMY,
+                                                 messages=self.top / "mcp.jsonl"))
         server.chmod(0o755)
 
     def install(self, **settings: str) -> str:
@@ -346,12 +367,17 @@ class World:
         assert got.returncode == 0, got.stderr
         return got.stdout
 
+    def folder_key(self) -> str:
+        """The first 16 hex of sha1 of the folder the plugin serves: what its hooks and its
+        server hash into the name of this session's files (#532)."""
+        return hashlib.sha1(str(self.project).encode()).hexdigest()[:16]
+
     def show_status(self) -> None:
-        """The status file a bus server without a login would write, keyed on the Vibe process
-        (#532), as the server writes it."""
+        """The status file a bus server without a login would write, keyed on the folder and the
+        Vibe process (#532), as the server writes it."""
         state = self.top / "home/.local/state/choirbus"
         state.mkdir(parents=True, exist_ok=True)
-        (state / f"status-vibe-{self.vibe_pid}.json").write_text(json.dumps(
+        (state / f"status-vibe-{self.folder_key()}-{self.vibe_pid}.json").write_text(json.dumps(
             {"written_at": int(time.time()), "name": "nova", "conn": "off", "why": "login"}))
 
     def env(self, proxy: str) -> dict[str, str]:
@@ -360,7 +386,8 @@ class World:
             "HOME": f"{self.top}/home", "VIBE_HOME": f"{self.top}/vibe-home", "TMPDIR": f"{self.top}/tmp",
             "VIBE_TEST_DISABLE_KEYRING": "1", "VIBE_TEST_DISABLE_AUTO_TITLE": "1",
             "HTTPS_PROXY": proxy, "HTTP_PROXY": proxy, "ALL_PROXY": proxy, "NO_PROXY": "127.0.0.1,localhost",
-            **({"CB_VIBE_PID": self.vibe_pid} if self.with_dummy else {}),
+            # TEST ONLY, the copied probe-lib.sh's: never a number the real plugin reads (#532).
+            **({"CB_TEST_VIBE_PID": self.vibe_pid} if self.with_dummy else {}),
         }
 
     def run_on_bus(self, plan: list[dict[str, Any] | None]) -> Run:

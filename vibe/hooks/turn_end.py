@@ -6,10 +6,11 @@ takes its `deny` as a retry and gives the `reason` to the model as a user messag
 other way out prints nothing, and the turn ends: no server, no bus session, no answer, a file
 that cannot be written. Stdlib only; run by turn-end.sh.
 
-Which server is this session's, the Vibe process's pid says (CB_VIBE_PID, #532): that process
-starts the plugin's MCP server and runs the hooks as its own children, and it outlives /clear
-and /resume, so its pid names one session and its files — never the folder, which two sessions
-of one project share (RT-6.10: never another session's file).
+Which server is this session's, the Vibe process's pid and the folder the plugin serves say
+(CB_VIBE_PID, #532): that process starts the plugin's MCP server and runs the hooks as its own
+children, and it outlives /clear and /resume, so its pid names one session and its files — never
+the folder alone, which two sessions of one project share, and never the number alone, which
+comes round again after a reboot (RT-6.10: never another session's file).
 
 Vibe allows a turn three retries, for all hooks together, and drops a fourth `deny` unseen.
 So the turn's state is kept in $PLUGIN_DATA/turn-end, one file per session while a turn is
@@ -48,8 +49,9 @@ def workspace(payload: dict[str, Any]) -> str:
     """The folder this plugin's server serves: CB_WORKSPACE of its own mcp.json, where the
     installer wrote it, else the session's folder.
 
-    Kept for join.py, which hands it to cli/choirbus-login.sh; no file is keyed on it any more
-    (#532): two Vibe sessions in one folder cannot be told apart by it (RT-6.10)."""
+    It is what the hook and the server cut the folder key of this session's files from
+    (state_file, #532): two Vibe sessions in one folder are told apart by their pids, and a
+    process number that comes round again after a reboot by their folders."""
     try:
         servers = json.loads((Path(os.environ["PLUGIN_ROOT"]) / "mcp.json").read_text())["mcpServers"]
         named = servers["choirbus-vibe"]["env"].get("CB_WORKSPACE")
@@ -58,23 +60,49 @@ def workspace(payload: dict[str, Any]) -> str:
     return os.path.realpath(str(named or payload["cwd"]))
 
 
-def server() -> tuple[int, str] | None:
-    """Port and key from the endpoint file of this session's server (RT-6.17 step 2), None
-    without one. The file is keyed on the Vibe process the hook runs under (CB_VIBE_PID, #532),
-    never on the workspace: two sessions in one folder share the workspace, and their pids keep
-    each from reading the other's files (RT-6.10). Without the pid the hook finds no server and
-    stays inert rather than fall back to a folder-keyed file that may belong to another session.
-    The state folder is the one under HOME: Vibe hands the server no XDG_STATE_HOME. It must be
-    this user's own directory; the key goes to 127.0.0.1 only."""
+def vibe_pid() -> str:
+    """The Vibe process this hook runs under (CB_VIBE_PID, hooks/probe-lib.sh), "" without one:
+    a plain pid of ASCII digits above 1, as session_file.vibe_pid reads it in the server (the
+    check comes before `int`, which would raise for "²")."""
     pid = os.environ.get("CB_VIBE_PID", "").strip()
-    if not pid.isdigit() or int(pid) <= 1:
+    return pid if pid.isascii() and pid.isdigit() and int(pid) > 1 else ""
+
+
+def state_folder() -> str:
+    """The state folder of this session's files: CB_PROBE_STATE_DIR names another one; else the
+    one under HOME, which is the session's own (Vibe hands the server no XDG_STATE_HOME)."""
+    return os.environ.get("CB_PROBE_STATE_DIR") or os.path.join(os.environ["HOME"], ".local/state/choirbus")
+
+
+def state_file(prefix: str, payload: dict[str, Any] | None = None) -> Path:
+    """Where the server keyed `<prefix>` for this session (#532): the folder the plugin serves and
+    the Vibe process, hashed as session_file.keyed_path and cb_bus_file key it
+    (<prefix>-vibe-<folder key>-<pid>.env). `payload` names the folder without the mcp.json entry
+    (workspace); without one the hook's own directory is taken, so a file of another session is
+    never named by a guess."""
+    folder = workspace(payload or {"cwd": os.getcwd()})
+    key = hashlib.sha1(folder.encode()).hexdigest()[:16]
+    return Path(state_folder()) / f"{prefix}-vibe-{key}-{vibe_pid()}.env"
+
+
+def server(payload: dict[str, Any] | None = None) -> tuple[int, str] | None:
+    """Port and key from the endpoint file of this session's server (RT-6.17 step 2), None
+    without one. The file is keyed on the Vibe process the hook runs under and the folder the
+    plugin serves (CB_VIBE_PID, #532), never on the workspace alone: two sessions in one folder
+    share the workspace, and their pids keep each from reading the other's files (RT-6.10).
+    Without the pid the hook finds no server and stays inert rather than fall back to a
+    folder-keyed file that may belong to another session. The state folder is the one under
+    HOME: Vibe hands the server no XDG_STATE_HOME. It must be this user's own directory; the key
+    goes to 127.0.0.1 only."""
+    pid = vibe_pid()
+    if not pid:
         return None
-    folder = os.environ.get("CB_PROBE_STATE_DIR") or os.path.join(os.environ["HOME"], ".local/state/choirbus")
+    folder = state_folder()
     try:
         own = os.lstat(folder)
         if not stat.S_ISDIR(own.st_mode) or own.st_uid != os.geteuid():
             return None
-        lines = (Path(folder) / f"endpoint-vibe-{pid}.env").read_text().splitlines()
+        lines = state_file("endpoint", payload).read_text().splitlines()
     except OSError:
         return None
     values = dict(line.split("=", 1) for line in lines if "=" in line)
@@ -171,7 +199,7 @@ def ask(payload: dict[str, Any]) -> tuple[str, dict[str, str] | None]:
         return "sub-agent", None
     until = time.monotonic() + DEADLINE_SEC
     turn = Turn(payload)
-    to = server()
+    to = server(payload)
     if to is None:
         turn.over()
         return "no server", None

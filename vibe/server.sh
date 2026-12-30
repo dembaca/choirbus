@@ -38,9 +38,11 @@ fi
 
 # One Vibe process is one session (#532). Vibe starts this script as the process's own child,
 # so $PPID is that process; handed on because `uv` below may sit between it and the server.
-# The hooks get the same number as $PPID (hooks/probe-lib.sh), so each session finds its own
-# endpoint file and never another's.
-CB_VIBE_PID="${CB_VIBE_PID:-$PPID}"
+# Never a number that is already there (no ${CB_VIBE_PID:-…}): the server never sees Vibe's own
+# environment, a hook does, so an inherited one would let a hook read another session's file.
+# The hooks take the same $PPID (hooks/probe-lib.sh), so each session finds its own endpoint
+# file and never another's.
+CB_VIBE_PID="$PPID"
 export CB_VIBE_PID
 
 exec uv run --locked --directory "$root/mcp" choirbus-mcp

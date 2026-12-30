@@ -1,10 +1,12 @@
-"""#532: in Vibe a session is the app server's process, not the folder (RT-6.10, RT-6.17).
+"""#532: in Vibe a session is the app server's process and the folder it serves (RT-6.10, RT-6.17).
 
 Vibe starts a plugin's hooks and the commands of its shell tool as children of one process, and
 sets VIBE_SESSION for them: there $PPID is that process. A hook hands the number on as
 CB_VIBE_PID (the login script it starts has another parent). The session's endpoint file is
-endpoint-vibe-<pid>.env and its tie vibe:<first 16 hex of sha1(pid)>; the folder's own server is
-another session's and is never spoken for. Cursor, Codex and OpenCode keep the workspace's file.
+endpoint-vibe-<folder key>-<pid>.env and its tie vibe:<first 16 hex of sha1("<pid>\0<folder>")>,
+so neither the number alone — which comes round again after a reboot — nor the folder alone —
+which two sessions share — names a session; the folder's own server is another session's and is
+never spoken for. Cursor, Codex and OpenCode keep the workspace's file.
 """
 
 from __future__ import annotations
@@ -15,6 +17,8 @@ import re
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from hook_rig import ROOT
 
 LIB = ROOT / "cli" / "choirbus-lib.sh"
@@ -23,6 +27,21 @@ PID = "4321"
 
 def _key(text: str) -> str:
     return hashlib.sha1(text.encode()).hexdigest()[:16]
+
+
+def _folder(tmp_path: Path) -> str:
+    """The folder the library cuts the key from: the shell's $PWD, resolved (cb_workspace_dir)."""
+    return str(tmp_path.resolve())
+
+
+def _vibe_name(tmp_path: Path, pid: str, folder: str | None = None) -> str:
+    """The endpoint file of a Vibe session: its folder and its process (#532)."""
+    return f"endpoint-vibe-{_key(folder or _folder(tmp_path))}-{pid}.env"
+
+
+def _vibe_tie(tmp_path: Path, pid: str, folder: str | None = None) -> str:
+    """session_file.tie's `vibe:` answer: the hash of the process and the folder both."""
+    return "vibe:" + _key(f"{pid}\0{folder or _folder(tmp_path)}")
 
 
 def _lib(script: str, tmp_path: Path, **env: str) -> subprocess.CompletedProcess:
@@ -54,9 +73,9 @@ def _said(stderr: str) -> bool:
 
 
 def test_a_vibe_shell_finds_the_file_of_the_process_that_started_it(tmp_path):
-    """$PPID is the app server: the file keyed on it is this session's, whatever the folder."""
+    """$PPID is the app server: the file keyed on it and this folder is this session's."""
     parent = str(os.getpid())
-    f = _endpoint(tmp_path, f"endpoint-vibe-{parent}.env", f"vibe:{_key(parent)}")
+    f = _endpoint(tmp_path, _vibe_name(tmp_path, parent), _vibe_tie(tmp_path, parent))
     r = _lib("cb_bus_file", tmp_path, VIBE_SESSION="1")
     assert r.returncode == 0 and r.stdout == str(f)
     r = _lib("cb_bus_file", tmp_path)  # elsewhere nothing changes: a plain shell takes none
@@ -64,23 +83,37 @@ def test_a_vibe_shell_finds_the_file_of_the_process_that_started_it(tmp_path):
 
 
 def test_the_pid_the_hooks_hand_on_names_the_file(tmp_path):
-    """The plugin's hooks pass the server's pid as CB_VIBE_PID (#532)."""
-    f = _endpoint(tmp_path, f"endpoint-vibe-{PID}.env", f"vibe:{_key(PID)}")
-    r = _lib("cb_bus_file", tmp_path, VIBE_SESSION="1", CB_VIBE_PID=PID)
+    """A shell a hook starts — /choirbus-join's — takes the number the hook hands on (#532)."""
+    f = _endpoint(tmp_path, _vibe_name(tmp_path, PID), _vibe_tie(tmp_path, PID))
+    r = _lib("cb_bus_file", tmp_path, CB_VIBE_PID=PID)
     assert r.returncode == 0 and r.stdout == str(f)
 
 
-def test_the_pid_handed_on_wins_over_the_parent(tmp_path):
-    """A login script the hooks start has the hook for a parent, so the variable decides."""
+def test_a_command_vibes_shell_tool_runs_takes_its_parent_never_a_variable(tmp_path):
+    """#532 review: Vibe's shell tool hands its environment on, so a CB_VIBE_PID in it could name
+    another session's server. There the parent decides, and the variable is not read."""
     parent = str(os.getpid())
-    ppid_file = _endpoint(tmp_path, f"endpoint-vibe-{parent}.env", f"vibe:{_key(parent)}")
-    r = _lib("cb_bus_file", tmp_path, VIBE_SESSION="1")
-    assert r.returncode == 0 and r.stdout == str(ppid_file)  # without the variable: $PPID
-    f = _endpoint(tmp_path, f"endpoint-vibe-{PID}.env", f"vibe:{_key(PID)}")
+    ppid_file = _endpoint(tmp_path, _vibe_name(tmp_path, parent), _vibe_tie(tmp_path, parent))
+    _endpoint(tmp_path, _vibe_name(tmp_path, PID), _vibe_tie(tmp_path, PID))
     r = _lib("cb_bus_file", tmp_path, VIBE_SESSION="1", CB_VIBE_PID=PID)
-    assert r.returncode == 0 and r.stdout == str(f)
+    assert r.returncode == 0 and r.stdout == str(ppid_file)
     r = _lib("cb_shell_tie", tmp_path, VIBE_SESSION="1", CB_VIBE_PID=PID)
-    assert r.stdout == f"vibe:{_key(PID)}"
+    assert r.stdout == _vibe_tie(tmp_path, parent)
+
+
+def test_the_same_process_in_another_folder_is_another_session(tmp_path):
+    """#532: the number comes round again after a reboot, so the folder is in the name too; the
+    other folder's file is never this shell's."""
+    parent = str(os.getpid())
+    other = tmp_path / "other"
+    other.mkdir()
+    elsewhere = _endpoint(tmp_path, _vibe_name(tmp_path, parent, folder=str(other.resolve())),
+                          _vibe_tie(tmp_path, parent, folder=str(other.resolve())))
+    r = _lib("cb_bus_file", tmp_path, VIBE_SESSION="1")
+    assert r.returncode == 1 and r.stdout == "", (r.returncode, r.stdout, elsewhere)
+    f = _endpoint(tmp_path, _vibe_name(tmp_path, parent), _vibe_tie(tmp_path, parent))
+    r = _lib("cb_bus_file", tmp_path, VIBE_SESSION="1")
+    assert r.returncode == 0 and r.stdout == str(f)
 
 
 def test_the_folders_server_is_another_sessions_in_vibe(tmp_path):
@@ -111,15 +144,29 @@ def test_a_workspace_tie_is_another_sessions_in_vibe_and_the_shells_elsewhere(tm
     assert r.stdout.strip() == "ok", r.stderr
 
 
-def test_a_vibe_shells_tie_is_its_process(tmp_path):
+def test_a_vibe_shells_tie_is_its_process_and_folder(tmp_path):
     """session_file.tie's `vibe:` answer, beside the OpenCode and pi ones that stay as they are."""
-    r = _lib("cb_shell_tie", tmp_path, VIBE_SESSION="1", CB_VIBE_PID=PID)
-    assert r.stdout == f"vibe:{_key(PID)}"
-    r = _lib("cb_shell_tie", tmp_path, VIBE_SESSION="1")  # Vibe's shell tool: $PPID
-    assert r.stdout == f"vibe:{_key(str(os.getpid()))}"
+    parent = str(os.getpid())
+    r = _lib("cb_shell_tie", tmp_path, VIBE_SESSION="1", CB_VIBE_PID=PID)  # the parent decides
+    assert r.stdout == _vibe_tie(tmp_path, parent)
+    r = _lib("cb_shell_tie", tmp_path, CB_VIBE_PID=PID)  # a hook's shell: the number handed on
+    assert r.stdout == _vibe_tie(tmp_path, PID)
     r = _lib("cb_shell_tie", tmp_path, OPENCODE_SESSION_ID="oc-1")
     assert r.stdout == f"opencode:{_key('oc-1')}"
     r = _lib("cb_shell_tie", tmp_path, PI_SESSION_ID="pi-1")
     assert r.stdout == f"pi:{_key('pi-1')}"
     r = _lib("cb_shell_tie", tmp_path)  # no harness session at all: nothing to say
     assert r.returncode == 0 and r.stdout == ""
+
+
+@pytest.mark.parametrize("value", ["0", "1", "00", "01", " 2x", "²"])
+def test_a_number_no_process_has_names_no_session(tmp_path, value):
+    """0 and 1 belong to no Vibe process, and anything but digits is no number (#532)."""
+    r = _lib("cb_vibe_pid || echo none", tmp_path, CB_VIBE_PID=value)
+    assert r.returncode == 0 and r.stdout.strip() == "none", r.stderr
+
+
+def test_the_number_is_printed_without_leading_zeros(tmp_path):
+    """"08" is 8: the number goes into a file name, and the server writes it without a zero."""
+    r = _lib("cb_vibe_pid", tmp_path, CB_VIBE_PID="08")
+    assert r.returncode == 0 and r.stdout == "8", r.stderr

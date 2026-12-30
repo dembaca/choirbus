@@ -29,7 +29,15 @@ state="${CB_PROBE_STATE_DIR:-$HOME/.local/state/choirbus}"
 pid="${CB_VIBE_PID:-}"
 case "$pid" in ''|*[!0-9]*) exit 0 ;; esac
 [ "$pid" -gt 1 ] || exit 0  # 0 and 1 belong to no Vibe process
-f="$state/status-vibe-$pid.json"
+# The folder too, as the server keys it (#532): the installer's CB_WORKSPACE, else the session's.
+dir=""
+if [ -f "${PLUGIN_ROOT}/mcp.json" ]; then
+  dir="$(sed -n 's/.*"CB_WORKSPACE"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${PLUGIN_ROOT}/mcp.json")"
+fi
+[ -n "$dir" ] || dir="$(json_field "$payload" cwd)"
+[ -n "$dir" ] || exit 0
+key="$(printf '%s' "$dir" | { shasum 2>/dev/null || sha1sum; } | cut -c1-16)"
+f="$state/status-vibe-$key-$pid.json"
 [ -f "$f" ] || exit 0
 st="$(cat "$f" 2>/dev/null || true)"
 [ -n "$st" ] || exit 0

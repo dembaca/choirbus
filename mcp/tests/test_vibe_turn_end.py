@@ -55,9 +55,15 @@ class Vibe:
             folder.mkdir()
         self.root = top / "plugin"
         shutil.copytree(ROOT / "vibe", self.root, ignore=shutil.ignore_patterns("skills"))
+        # The folder the plugin serves, as the installer writes it into mcp.json: the hooks and
+        # the server cut the same folder key from it (#532).
+        config = json.loads((self.root / "mcp.json").read_text())
+        config["mcpServers"]["choirbus-vibe"]["env"]["CB_WORKSPACE"] = str(self.project)
+        (self.root / "mcp.json").write_text(json.dumps(config))
         self.python = sys.executable
-        #: The Vibe process this hook runs under (#532): its files are keyed on this number.
-        self.pid = "4321"
+        #: The Vibe process this hook runs under (#532): a hook reads it from $PPID alone, and
+        #: this process is the parent of every hook it starts, so the two sides agree.
+        self.pid = str(os.getpid())
 
     async def turn_ends(self, turn="t1", session="s1", parent=None):
         """The hook's answer, {} for none."""
@@ -65,10 +71,11 @@ class Vibe:
                                                "parent_session_id": parent,
                                                "turn_id": turn, "response_text": "SECRET-REPLY"})
 
-    async def lets_through(self, prompt="\n".join(LOOP)):
+    async def lets_through(self, prompt=None):
         """Whether a prompt reaches the model: a pass of the wake loop, unless another is given."""
         got = await self.hook("wake.sh", {"hook_event_name": "pre_agent", "session_id": "s1", "turn_id": "t1",
-                                          "input_kind": "user", "prompt": prompt})
+                                          "input_kind": "user",
+                                          "prompt": "\n".join(LOOP) if prompt is None else prompt})
         assert not got or got["decision"] == "deny"
         return not got
 
@@ -77,7 +84,9 @@ class Vibe:
         hook = await asyncio.create_subprocess_exec(
             "/bin/sh", str(self.root / "hooks" / script), cwd=self.root,
             env={"PATH": os.environ["PATH"], "HOME": str(self.home), "PLUGIN_ROOT": str(self.root),
-                 "PLUGIN_DATA": str(self.data), "CB_PROBE_PYTHON": self.python, "CB_VIBE_PID": self.pid,
+                 "PLUGIN_DATA": str(self.data), "CB_PROBE_PYTHON": self.python,
+                 # no CB_VIBE_PID: the shell's probe-lib.sh takes the process for this session
+                 # from $PPID alone, and that is this test's process (#532).
                  # neither may lead the hook away from its own server
                  "HTTP_PROXY": "http://127.0.0.1:9", "XDG_STATE_HOME": "/nowhere"},
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
@@ -107,18 +116,22 @@ class Vibe:
     def kept(self):
         return list((self.data / "turn-end").glob("*"))
 
+    def folder_key(self):
+        """The first 16 hex of sha1 of the folder the plugin serves: what the hooks and the
+        server hash into the name of this session's files (#532)."""
+        return hashlib.sha1(str(self.project.resolve()).encode()).hexdigest()[:16]
+
     def point_at(self, port, key="k", pid=None):
-        """An endpoint file as the server writes it, for a stand-in: keyed on the Vibe process
-        (#532), never on the folder."""
+        """An endpoint file as the server writes it, for a stand-in: keyed on the folder and the
+        Vibe process (#532), never on the folder alone."""
         self.state.mkdir(parents=True, exist_ok=True)
-        (self.state / f"endpoint-vibe-{pid or self.pid}.env").write_text(
+        (self.state / f"endpoint-vibe-{self.folder_key()}-{pid or self.pid}.env").write_text(
             f"CB_BUS_ENDPOINT=http://127.0.0.1:{port}\nCB_BUS_KEY={key}\n")
 
     def folder_file(self, port, key="k"):
         """The file a server of an older release wrote: keyed on the folder, never this hook's."""
         self.state.mkdir(parents=True, exist_ok=True)
-        name = hashlib.sha1(str(self.project.resolve()).encode()).hexdigest()[:16]
-        (self.state / f"endpoint-{name}.env").write_text(
+        (self.state / f"endpoint-{self.folder_key()}.env").write_text(
             f"CB_BUS_ENDPOINT=http://127.0.0.1:{port}\nCB_BUS_KEY={key}\n")
 
 
@@ -132,8 +145,8 @@ async def serve(vibe, monkeypatch):
     """The server's hook API for a chat client, its endpoint file written by itself."""
     monkeypatch.setenv("XDG_STATE_HOME", str(vibe.home / ".local/state"))
     monkeypatch.setenv("CB_WORKSPACE", str(vibe.project))
-    # The server this fixture starts writes the file the hook reads (#532): keyed on the same
-    # Vibe process the hook is told it runs under.
+    # The server this fixture starts writes the file the hook reads (#532): keyed on this
+    # process and this folder, and the hook takes the same process from its own $PPID.
     monkeypatch.setenv("CB_VIBE_PID", vibe.pid)
     hookapi._own_cache.clear()
     made = []
@@ -247,7 +260,8 @@ async def test_another_sessions_file_is_never_used(vibe, waits):
 
 
 async def test_without_a_pid_the_hook_stays_inert(vibe, waits):
-    """#532: the Python hook reads the pid from CB_VIBE_PID alone — never the folder."""
+    """#532: run without its shell (probe-lib.sh) the hook has no pid, and it reads none from
+    anywhere else — never from the folder, which another session shares."""
     vibe.folder_file(9)
     waits["dm"] = 1
     got = await vibe.without_the_shell()

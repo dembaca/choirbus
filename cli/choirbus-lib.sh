@@ -493,10 +493,13 @@ cb_bus_file() {
     cb_bus_claude_workspace "$ties" "$any"
     return
   fi
-  # A Vibe session's file is keyed on its process (#532): the folder's file may be another Vibe
-  # session's in the same checkout, so it is never taken — not even for --any-tie (RT-6.10).
+  # A Vibe session's file is keyed on its process and the folder it serves (#532): the folder's
+  # file may be another Vibe session's in the same checkout, and a process number comes round
+  # again after a reboot, so neither part alone names one — the pair does, and a file of the
+  # folder's own is never taken, not even for --any-tie (RT-6.10).
   if pid="$(cb_vibe_pid)"; then
-    f="$(cb_state_pick "endpoint-vibe-${pid}.env")" || return 1
+    key="$(cb_workspace_key)" || return 1
+    f="$(cb_state_pick "endpoint-vibe-${key}-${pid}.env")" || return 1
     printf '%s' "$f"
     return 0
   fi
@@ -568,17 +571,23 @@ cb_key16() {
   printf '%s' "$1" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16
 }
 
-# The key of this shell's workspace as session_file.workspace() resolves it: the first of
+# The directory this shell's workspace is, as session_file.workspace() resolves it: the first of
 # CLAUDE_PROJECT_DIR, CURSOR_PROJECT_DIR and CB_WORKSPACE that is set, else the real $PWD.
-cb_workspace_key() {
-  local v dir
+cb_workspace_dir() {
+  local v
   for v in CLAUDE_PROJECT_DIR CURSOR_PROJECT_DIR CB_WORKSPACE; do
     [[ -n "${!v:-}" ]] || continue
-    dir="$(cd "${!v}" 2>/dev/null && pwd -P)" || return 1
-    cb_key16 "$dir"
+    ( cd "${!v}" 2>/dev/null && pwd -P ) || return 1
     return
   done
-  dir="$(pwd -P 2>/dev/null)" || return 1
+  pwd -P 2>/dev/null || return 1
+}
+
+# The key of this shell's workspace as session_file.workspace() resolves it (cb_workspace_dir):
+# the first 16 hex of sha1 of it.
+cb_workspace_key() {
+  local dir
+  dir="$(cb_workspace_dir)" || return 1
   cb_key16 "$dir"
 }
 
@@ -745,16 +754,25 @@ cb_console_refusal() {
   printf '%s' "the MCP server this folder's endpoint file names follows the console ${theirs:-set by hand}, but ${why}. Tell your human: run each installation's harness in its own folder or git worktree, or set CB_JOIN_URL in this shell's environment to the console meant (your human sets it, do not set it yourself)"
 }
 
-# This session's start-stage file (startstage.py, #825): start-stage-sid-<key>.json, else the
-# workspace's start-stage-<key>.json, keyed as the endpoint file is (same candidates, same
-# order as cb_bus_file, without its tie check: the file is read as data only). Prints the
-# newest such file in the state folders, returns 1 when there is none.
+# This session's start-stage file (startstage.py, #825): start-stage-sid-<key>.json, else a Vibe
+# session's start-stage-vibe-<folder key>-<pid>.json, else the workspace's
+# start-stage-<key>.json, keyed as the endpoint file is (same candidates, same order as
+# cb_bus_file, without its tie check: the file is read as data only). Prints the newest such
+# file in the state folders, returns 1 when there is none.
 cb_start_file() {
-  local dir key v sid="${CLAUDE_CODE_SESSION_ID:-}"
+  local dir key v sid="${CLAUDE_CODE_SESSION_ID:-}" pid
   sid="${sid//[[:space:]]/}"
   if [[ -n "$sid" ]]; then
     key="$(printf '%s' "$sid" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
     [[ -n "$key" ]] && cb_state_pick "start-stage-sid-${key}.json"
+    return
+  fi
+  # A Vibe session's report is its process's and its folder's (#532): the folder's file may be
+  # the other session's, whose failure is not this one's to tell. The folder is taken exactly,
+  # never walked up: the server keys on the workspace it serves.
+  if pid="$(cb_vibe_pid)"; then
+    key="$(cb_workspace_key)" || return 1
+    cb_state_pick "start-stage-vibe-${key}-${pid}.json"
     return
   fi
   for v in CLAUDE_PROJECT_DIR CURSOR_PROJECT_DIR CB_WORKSPACE; do
@@ -775,26 +793,42 @@ cb_start_file() {
 
 # The pid of the Vibe process this shell belongs to (#532), empty for a shell Vibe did not
 # start. CB_VIBE_PID is set by the plugin's own hooks (hooks/probe-lib.sh) for the shell they
-# start; in the shell tool, Vibe sets VIBE_SESSION=1 and the command's parent is the process.
+# start; in the shell tool, Vibe sets VIBE_SESSION=1 and the parent is that process only for a
+# command that replaces Vibe's own shell (`exec script`): Vibe runs each command as a child of
+# a fresh shell (tests/vibe/test_vibe_shell_tool.py measures it), so a plain `script`, or
+# `cd x && script`, names no session and exits 3 — run the bus tools there instead.
+# 0 and 1 belong to no Vibe process, and the number is printed without leading zeros, as the
+# server writes it ("08" is 8): both sides name the same file.
 cb_vibe_pid() {
-  local v="${CB_VIBE_PID:-}"
-  if [[ -z "$v" && -n "${VIBE_SESSION:-}" ]]; then
+  local v="" n
+  if [[ -n "${VIBE_SESSION:-}" ]]; then
+    # A command the shell tool runs (#532): its own parent, never a number the person's
+    # environment brought along — that one could name another session's server.
     v="$PPID"
+  else
+    # A shell a hook starts, as /choirbus-join's: the hook hands its own number on (probe-lib.sh),
+    # because a wrapper or the login script itself sits between it and the Vibe process.
+    v="${CB_VIBE_PID:-}"
   fi
   [[ "$v" =~ ^[0-9]+$ ]] || return 1
-  (( v > 1 ))
-  printf '%s' "$v"
+  n=$((10#$v))
+  (( n > 1 )) || return 1
+  printf '%s' "$n"
 }
 
 # This shell's harness session as the server writes it (CB_TIE,
 # session_file.session_tie and tie): `opencode:` or `pi:` and the first 16 hex
 # of sha1 of OPENCODE_SESSION_ID or PI_SESSION_ID, the first one set; `vibe:` and the
-# hash of the Vibe process (#532); empty without one. CLAUDE_CODE_SESSION_ID needs none:
-# it keys its own file.
+# hash of the Vibe process and the folder it serves, as session_file.session_tie keeps them
+# (#532: a process number comes round again after a reboot); empty without one.
+# CLAUDE_CODE_SESSION_ID needs none: it keys its own file.
 cb_shell_tie() {
-  local pair var v
+  local pair var v dir
   if v="$(cb_vibe_pid)"; then
-    printf 'vibe:%s' "$(cb_key16 "$v")"
+    dir="$(cb_workspace_dir)" || return 1
+    # The two parts joined by a NUL, never by a character a path may hold, as
+    # session_file.session_tie joins them: cb_key16 cannot carry it, so the hash is cut here.
+    printf 'vibe:%s' "$(printf '%s\000%s' "$v" "$dir" | { sha1sum 2>/dev/null || shasum; } | cut -c1-16)"
     return 0
   fi
   for pair in opencode:OPENCODE_SESSION_ID pi:PI_SESSION_ID; do
@@ -996,9 +1030,9 @@ cb_bus_explain() {
     # #532: a Vibe session has its own file, keyed on its process; this shell has no server of
     # its own, and the folder's is another session's (or this shell is not Vibe's child).
     if other="$(cb_bus_workspace_file --any-tie 2>/dev/null)"; then
-      echo "choirbus: this project's MCP server belongs to another Vibe session; use the bus tools of your session, or run this command alone in the shell tool (RT-6.10, RT-6.17)" >&2
+      echo "choirbus: this project's MCP server belongs to another Vibe session; use the bus tools of your session (RT-6.10, RT-6.17)" >&2
     else
-      echo "choirbus: no MCP server of this session found — a Vibe session's server is found by its process, so run this command on its own in the shell tool; use the bus tools of your session (RT-6.10)" >&2
+      echo "choirbus: no MCP server of this session found — a Vibe session's server is found by its process, and the shell tool runs each command as a child of a fresh shell: run the script as 'exec <script>'; use the bus tools of your session (RT-6.10)" >&2
     fi
   elif [[ -z "${CB_BUS_FROM:-}" ]] && other="$(cb_bus_file --any-tie 2>/dev/null)" \
       && refused="$(cb_console_refusal "$other")"; then
