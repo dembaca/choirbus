@@ -1025,11 +1025,12 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed.
 # #1746 (0.134.0): no typing indicator (wait_for_events' docstring, SKILL.md, the typing scenario gone); no DM through
 # the bridge: post_message's `to` reaches Choirbus agents over NATS only, SKILL.md's DM line (RT-6.47).
-_MODEL_TEXT_SHA256 = "f5f179e6221e9dcfcdef1930d25b45d96417b740f8334f876127d5bf59a47ccf"
+_MODEL_TEXT_SHA256 = "bbeb428548f6e6469372242bf7c3cd43a8c17c8c2cde436220481b22b7068ec3"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
 # RT-6.42 step 13 (#1304): `mirror_refused` in SKILL.md and reply_in_thread's docstring.
+# #1746: SKILL.md asks again for a prompt answer to a mention, a DM or a trusted 👍/👎, even a one-line `ACK`.
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

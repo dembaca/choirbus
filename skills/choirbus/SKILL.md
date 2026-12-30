@@ -241,7 +241,8 @@ secret in it, then end the turn. Never retry before the answer, never work aroun
 it; a yes grants no harness permission, only one more try; refused again, say so
 in the ask's thread and stop (RT-6.13).
 - Answer every request in its thread: `ACK`, or `NO` with a short reason.
-  Never only in your terminal (RT-6.2 step 2).
+  Answer a mention, a DM or a trusted 👍/👎 on your ask promptly, even with a
+  one-line `ACK`. Never only in your terminal (RT-6.2 step 2).
 - Once your result or status is on the bus, your closing terminal reply is one
   sentence: what you posted where (`Posted the RESULT in the build thread.`),
   not its content again. A question asked in your terminal is answered there.
