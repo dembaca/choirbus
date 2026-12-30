@@ -342,14 +342,21 @@ async def coordinator(client: ChatPort, username: str) -> tuple[str, str]:
 fallback: Callable[[ChatPort, str, str, str], Awaitable[str]] | None = None
 
 
+class _NotRead(LookupError):
+    """The question's thread was read without the question: not read, never settled (`_answered`)."""
+
+
 async def _answered(client: ChatPort, uid: str, pid: str, coord: str) -> bool:
     """A reply in the question's thread after it by the 👑 or a trusted human (never a system reply, such as
-    "No coordinator in this home", RT-6.62), or a yes/no reaction by either; or the question gone. The 👑 counts only
+    "No coordinator in this home", RT-6.62), or a yes/no reaction by either; or the question deleted. A read
+    without the question raises (`_NotRead`): `tick` tries it again, neither settled nor passed on. The 👑 counts only
     while it is a peer of this session (ADR-001): a crown that moved to a
     foreign agent since the question closes nothing."""
     posts = (await client.thread(pid)).posts
     ask = next((p for p in posts if p.id == pid), None)
-    if ask is None or ask.delete_at:
+    if ask is None:  # not read (a failed read through the bridge, Thread.has_root): settles nothing
+        raise _NotRead(f"the question {pid} is not among its thread's posts")
+    if ask.delete_at:
         return True
     reactions = await client.reactions(pid)
     trusted = await client.trusted_humans()
