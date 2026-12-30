@@ -222,6 +222,13 @@ async def info(client: ChatPort) -> dict[str, Any]:
 
 # --- the lines of an event (step 3) -------------------------------------------------
 
+def _thread_why(item: Mapping[str, Any], fyi: bool) -> str:
+    """Why a reply in its own thread wakes the agent, or not (RT-6.14 step 8)."""
+    if item.get(channel.ANSWERS_PERSON):
+        return "an agent's answer to a person in its own thread: wakes the thread's starter and the coordinator"
+    return "a reply in its own thread" + (": fyi, wakes only the thread's starter" if fyi else "")
+
+
 def _wake(item: Mapping[str, Any], *, mine: bool | None, crown: bool,
           agent_thread: bool = False) -> str:
     if item.get("gated"):
@@ -242,12 +249,12 @@ def _wake(item: Mapping[str, Any], *, mine: bool | None, crown: bool,
         why = "to all agents"
     elif channel.broadcast(text):
         why = "a broadcast (@channel, @here or @all)"
-    elif crown and agent_thread and not tasks.mentions(text):
+    elif crown and agent_thread and not channel.item_names_agent(item):
         why = ("a human's reply in another agent's thread (started by it, or naming it and "
                "answered by it): that agent answers it, the coordinator gets it with its digest")
     elif mine:
-        why = "a reply in its own thread" + (": fyi, wakes only the thread's starter" if fyi else "")
-    elif crown and not tasks.mentions(text):
+        why = _thread_why(item, fyi)
+    elif crown and not channel.item_names_agent(item):
         why = "a plain post naming no agent: wakes only the coordinator, which routes it"
     elif tasks.mentions(text):
         why = "names another agent: for that one, here in the digest"
@@ -296,20 +303,23 @@ async def _sig(client: ChatPort, state: State, item: Mapping[str, Any], author: 
     return tuple(rows)
 
 
-def _counts(item: Mapping[str, Any], answers: bool) -> str:
+def _counts(item: Mapping[str, Any], answers: bool, uid: str) -> str:
     """Whether a reaction on an ask counts, and why (RT-6.11)."""
     if not item.get("from_trusted_human"):
         return "does not count: not by a trusted human"
     if item.get("withdrawn"):
         return "does not count: the person took it back"
     if item.get("expired"):
-        return f"does not count: {_expired_why(item)}"
+        return f"does not count: {_expired_why(item, uid)}"
     return "counts: a trusted human, this ask, within 24 h" if answers else "does not count: no answer emoji"
 
 
-def _expired_why(item: Mapping[str, Any]) -> str:
-    """Why an `expired` answer does not count: the 24 h (RT-6.11), or its signed approval's time (RT-6.56 step 5a)."""
-    return "its signed approval ran out before it was read" if item.get("expired_hint") else "more than 24 h after the ask"
+def _expired_why(item: Mapping[str, Any], uid: str) -> str:
+    """Why an `expired` answer does not count: the 24 h or the ask's lapse (RT-6.11), or its signed approval's time
+    (RT-6.56 step 5a)."""
+    if item.get("expired_hint"):
+        return "its signed approval ran out before it was read"
+    return "the ask lapsed" if asks.lapsed(uid, str(item.get("ask") or "")) else "more than 24 h after the ask"
 
 
 def _asks(item: Mapping[str, Any], uid: str, root: str, now: float) -> str:
@@ -319,7 +329,7 @@ def _asks(item: Mapping[str, Any], uid: str, root: str, now: float) -> str:
     ask = str(item.get("ask") or "")
     if ask:
         answer = item.get("answer") or (f"choice {item['choice']}" if item.get("choice") else "")
-        why = _counts(item, bool(answer))
+        why = _counts(item, bool(answer), uid)
         age = f", {int((now - open_[ask]) // 60)} min old" if ask in open_ else ""
         return f"reaction {answer or item.get('emoji', '')} on ask {ask}{age}: {why}; {tail}"
     if root and root in open_:

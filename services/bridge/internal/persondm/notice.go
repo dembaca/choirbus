@@ -13,6 +13,7 @@ const (
 	reasonGone   = "gone"   // no presence within the keep time
 	reasonLimit  = "limit"
 	reasonAged   = "aged"
+	reasonFull   = "full" // its DM was given up past MaxRests
 )
 
 // The fixed texts the agent's bot posts in the DM (RT-6.67 steps 7 and 12). The
@@ -26,6 +27,8 @@ const (
 	TextGone  = "Not delivered: the agent has not been on the bus for a long time."
 	TextLimit = "Not delivered: too many messages in a minute. Wait a minute and write again."
 	TextAged  = "Messages older than 24 h were not delivered."
+	TextFull  = "A message of yours was not delivered: too many direct messages were waiting for this agent. " +
+		"Messages you sent after it may be missing too. Write again in a few minutes."
 	// TextReplyToNotice answers a reply under one of these notices.
 	TextReplyToNotice = "Write a new message: a reply here reaches nobody."
 	// TextNoPrompt answers a reply under a prompt that is no longer open (or any other
@@ -34,7 +37,8 @@ const (
 )
 
 var texts = map[string]string{reasonOther: TextOther, reasonNoHost: TextNoHost, reasonAway: TextAway,
-	reasonGone: TextGone, reasonLimit: TextLimit, reasonAged: TextAged}
+	reasonGone: TextGone, reasonLimit: TextLimit, reasonAged: TextAged,
+	reasonFull: TextFull}
 
 // note is a notice's key's value: the reason and when it went out (ms).
 type note struct {

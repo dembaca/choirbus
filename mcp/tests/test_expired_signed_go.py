@@ -21,7 +21,10 @@ from test_pinning import OWN_PHONE
 from test_signed_approval_answer import OWNER, _approval, _world
 from test_signed_go_after_crash import ANSWER_SEQ, _crashed, _deliver, _key, _next
 
+from test_natsbus import attested
+
 from choirbus import approvals, asks, channel, server, signedobj, trust
+from choirbus.events import ReactionEvent
 from choirbus.nats_port import REPEAT, person_id
 from choirbus.model import Reaction
 from choirbus.natsbus import AnswerEvent, ConsoleAnswer, Event, Message
@@ -283,7 +286,7 @@ async def test_the_bus_reads_a_go_signed_while_away_back_after_11_minutes_and_te
         w, bus, b = _wired(monkeypatch, path, None if first else {"home": [SEQ]}, ask=False)
         w.port._nonces = NonceStore(keystore.HostFile(tmp_path / "login"))
         if not first:
-            bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+            attested(bus)
             bus._presence_read = True
             b.cuts_id = "a" * 32
             b.cut = (b.cuts_id, frozenset())
@@ -319,6 +322,55 @@ async def test_the_bus_reads_a_go_signed_while_away_back_after_11_minutes_and_te
             await w.inbox.close()
     _ask_still_open()
     assert _store_files(tmp_path) == {}
+
+
+async def test_a_go_signed_anew_while_the_session_is_still_away_counts_beside_the_one_that_ran_out(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """#1547: the console frees the buttons of an ended agent at the signature's `exp`, so a person may sign the
+    go again before the session is back. The next process reads both: the fresh one approves."""
+    from test_two_people_marks import _reaction_body, _wired
+
+    from choirbus import keystore
+    from choirbus.approvals import NonceStore
+
+    path, signed_at = tmp_path / "m.json", time.time()
+
+    def body(card: str, env: bytes) -> bytes:
+        return json.dumps({"v": 1, "kind": "answer", "ask": SEQ, "choice": "go", "card": card, "name": "Ann",
+                           "proof": b64u(env)}).encode()
+
+    seed = _world(monkeypatch, tmp_path)
+    old = body(*_approval(seed))
+    w, bus, _b = _wired(monkeypatch, path, None, ask=False)
+    try:
+        await w.inbox.ensure_connected()
+        await bus._on_person_deliver("home", "bus.hu.home.dembaca",
+                                     f"$JS.ACK.BUS.{bus.name}_hu_home.1.59.1.{int((signed_at - 60) * 1e9)}.0",
+                                     _reaction_body(SEQ + 400, "eyes"))
+        assert await w.inbox.take(timeout_sec=0.3, max_events=10) == []
+    finally:
+        await w.inbox.close()
+    _later(monkeypatch)  # the person signs again 11 minutes later, the session still away
+    new = body(*_approval(seed, nonce=b64u(bytes(range(1, 17)))))
+    later = time.time()
+    w, bus, b = _wired(monkeypatch, path, {"home": [SEQ]}, ask=False)
+    w.port._nonces = NonceStore(keystore.HostFile(tmp_path / "login"))
+    attested(bus)
+    bus._presence_read = True
+    b.cuts_id = "a" * 32
+    b.cut = (b.cuts_id, frozenset())
+    try:
+        await w.inbox.ensure_connected()
+        for seq, at, data in ((60, signed_at + 1, old), (61, later + 1, new)):
+            await bus._on_person_deliver(
+                "home", f"bus.ans.home.{OWNER}",
+                f"$JS.ACK.BUS.{bus.name}_hu_home.1.{seq}.{seq - 59}.{int(at * 1e9)}.{61 - seq}", data)
+        await bus._backlog_tick()
+        ((e, go),) = await w.items()
+        assert go["signed"] is True and "expired" not in go and server._ask_answer(e, go)
+        assert asks.chosen_answers(ME)[ASK_ID] == "go"
+    finally:
+        await w.inbox.close()
 
 
 # --- the notice and a person's other answers (the review of #1657) --------------------------------
@@ -752,7 +804,8 @@ async def test_a_no_that_waits_stays_the_last_word_when_the_thumb_leaves_for_its
     w2 = _next(monkeypatch, tmp_path)
     try:
         await w2.inbox.ensure_connected()
-        await w2.inbox._queue_reaction(Reaction(user_id=owner, post_id=ASK_ID, emoji_name="-1", create_at=ms - 60_000), "")
+        await w2.inbox._queue_reaction(ReactionEvent(
+            Reaction(user_id=owner, post_id=ASK_ID, emoji_name="-1", create_at=ms - 60_000), ""))
         await _reads_show(w2, ms)
         assert w2.inbox._words[(ASK_ID, owner)] == asks.Word("yes", ms, since=ms - 60_000)
         assert await _deliver(w2, card, env, at) == ""
@@ -761,8 +814,8 @@ async def test_a_no_that_waits_stays_the_last_word_when_the_thumb_leaves_for_its
                 break
             await asyncio.sleep(0.01)
         assert w2.inbox._words[(ASK_ID, owner)] == asks.Word("no", ms - 60_000)
-        await w2.inbox._queue_reaction(
-            Reaction(user_id=owner, post_id=ASK_ID, emoji_name="white_check_mark", create_at=ms - 90_000), "")
+        await w2.inbox._queue_reaction(ReactionEvent(
+            Reaction(user_id=owner, post_id=ASK_ID, emoji_name="white_check_mark", create_at=ms - 90_000), ""))
         got = await w2.items()
         assert [i["answer"] for _e, i in got if "expired" not in i] == ["no"]
         assert [i.get("expired") for _e, i in got] == [None, True]

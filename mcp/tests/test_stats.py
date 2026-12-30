@@ -925,6 +925,10 @@ async def test_wait_for_events_counts_the_poll_and_what_it_handed_in(monkeypatch
 
     class Inbox:
         pending = 0
+        people_wait = False
+
+        def unjudged(self, event):
+            return False
 
         def __init__(self, batches):
             self.batches = batches
@@ -1167,6 +1171,10 @@ async def test_a_counter_that_fails_never_fails_wait_for_events(monkeypatch):
     """RT-6.9: the poll's counting is bookkeeping: should it raise, the events still go out."""
     class Inbox:
         pending = 0
+        people_wait = False
+
+        def unjudged(self, event):
+            return False
 
         async def claim(self, timeout_sec, max_events):
             return []

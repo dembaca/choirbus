@@ -13,7 +13,7 @@ from types import MappingProxyType
 from typing import Any
 
 import pytest
-from test_natsbus import _unit_bus
+from test_natsbus import _unit_bus, attested
 from test_permission_prompt_vectors import read_note, read_prompt
 from test_pinning import ORIGIN, RP, Dev
 from ask_world import ALL_PIECES
@@ -64,6 +64,8 @@ class Bridge:
         self.prompts: list[Obj] = []
         self.notes: list[Obj] = []  # each closing or open line that reached it, `ok` False when it refused it
         self.open: set[str] = set()
+        self.doubts: list[Obj] = []  # each `doubt` that reached it, `ok` False when it refused it
+        self.older = False  # a bridge from before #1696, which has no op `doubt`
         self.refuse = ""  # an explicit refusal of the prompt
         self.lost = False  # it made the prompt, its answer never came
         self.unsent: Exception | None = None  # what fails before the request is on the connection
@@ -77,6 +79,8 @@ class Bridge:
         raw = json.dumps(payload, ensure_ascii=False).encode()
         if payload["op"] == "note":
             return self._note(payload, raw)
+        if payload["op"] == "doubt":
+            return self._doubt(payload)
         read_prompt(raw)
         if self.unsent:
             self.prompts.append(dict(payload))
@@ -104,6 +108,15 @@ class Bridge:
         if closes:
             self.open.discard(payload["id"])
         return {"v": 1, "posted": True}
+
+    def _doubt(self, payload: Obj) -> Obj:
+        assert set(payload) == {"op", "channel", "id"}
+        known = payload["id"] in self.open and not self.older
+        self.doubts.append(dict(payload) | {"ok": known})
+        if not known:
+            raise requests.RequestError('op "doubt" is not prompt or note' if self.older else "no open prompt",
+                                        refused=True)
+        return {"v": 1}
 
     def told(self) -> list[tuple[bool, str | None]]:
         """(close, outcome) of each line it took."""
@@ -172,6 +185,7 @@ class Host:
         self._seq += 1
         raw = body if isinstance(body, bytes) else json.dumps(body).encode()
         reply = f"$JS.ACK.BUS.{self.bus.name}_hu_{home}.1.{self._seq}.{self._seq}.{int(time.time() * 1e9)}.0"
+        attested(self.bus, time.time())  # by the clock of the case (RT-6.42 step 9a)
         await self.bus._on_person_deliver(home, f"bus.ans.{home}.{sender}", reply, raw)
 
     async def settle(self) -> None:

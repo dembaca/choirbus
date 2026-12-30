@@ -29,7 +29,7 @@ const NAME = "nats-alice-docs-4f2k"
 const row = (over: Partial<PermissionPrompt> = {}): PermissionPrompt => ({
   agent: AGENT, name: NAME, home: "demo", id: "abcde", text: "", cut: false, asked: NOW / 1000 - 60, state: "open", closed: 0,
   where: "", tool: "Bash", allow: "signed", salt: SALT, call: '{"command":"npm test"}', description: "Run the tests",
-  answerable: true, last: null, outcome: null, ...over })
+  answerable: true, doubt: false, last: null, outcome: null, ...over })
 const over = (more: Partial<PermissionPrompt> = {}): PermissionPrompt => row({ state: "closed", outcome: "allowed", tool: null, allow: null,
   salt: null, call: null, description: null, answerable: false, text: V.cases[0].text, ...more })
 
@@ -145,8 +145,10 @@ describe("RT-6.43 a prompt that is over", () => {
 
   it.each(V.cases.filter((c) => c.shown !== null).map((c) => [c.why, c] as const))("shows no Markdown: %s", (_why, c) => {
     const seen = textOf(card(over({ text: c.text, cut: c.cut !== undefined })))
-    expect(seen).not.toMatch(/\*\*|id `|🔐|Permission for/)
-    if (!c.why.includes("backticks") && !c.why.includes("imitates")) expect(seen).not.toContain("`")
+    expect(seen).not.toMatch(/id `|🔐|Permission for/)
+    const agents = JSON.stringify(c.shown) // its own marks are shown as written
+    if (!agents.includes("**")) expect(seen).not.toContain("**")
+    if (!agents.includes("`")) expect(seen).not.toContain("`")
   })
 
   it("says which ones were allowed and denied, and where a copy is cut", () => {

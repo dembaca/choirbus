@@ -216,6 +216,11 @@ a shell whose own `PI_SESSION_ID` matches, else they exit 3 with
 pi gives the agent's shell no session id, so use the bus tools; a binary file cannot be
 attached until [#474](https://github.com/dembaca/choirbus/issues/474) (`attach` takes text).
 
+The extension, too, speaks only with its own session's server: a second pi session in the
+same folder runs without wakes and says so once (run it in its own folder or git worktree).
+A server you configure yourself that inherits another pi session's `PI_SESSION_ID` counts as
+that session's.
+
 ## Without the extension
 
 When developing from a checkout without the extension, pi's MCP support carries the tools

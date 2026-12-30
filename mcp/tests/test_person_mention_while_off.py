@@ -24,7 +24,7 @@ from typing import Any
 import pytest
 from fakes import WORK
 from test_nats_port import ALICE, ME
-from test_natsbus import FakeLogin, _unit_bus
+from test_natsbus import FakeLogin, _unit_bus, attested
 from test_replay_after_outage import History
 from test_ask_over_nats import HUMAN, MM_COPY, MM_REPLY, P, _world
 
@@ -120,12 +120,13 @@ class Proc:
     _cseq: int = 0
 
     async def deliver(self, sseq: int, body: bytes, *, age: float = 600.0, pending: int = 0,
-                      subject: str = "bus.hu.home.dembaca") -> None:
-        """One delivery of this process's people consumer of home: stream sequence `sseq`, stored `age` s ago."""
+                      subject: str = "bus.hu.home.dembaca", headers: Mapping[str, str] | None = None) -> None:
+        """One delivery of this process's people consumer of home: stream sequence `sseq`, stored `age` s ago,
+        with the bridge's `headers` (Cb-Edited: its catch-up read the post after it was edited, RT-6.42 step 1)."""
         self._cseq += 1
         reply = (f"$JS.ACK.BUS.{self.bus.name}_hu_home.1.{sseq}.{self._cseq}."
                  f"{int((time.time() - age) * 1e9)}.{pending}")
-        await self.bus._on_person_deliver("home", subject, reply, body)
+        await self.bus._on_person_deliver("home", subject, reply, body, headers)
 
     async def verdict(self) -> None:
         """The backlog's verdict (RT-6.65 step 4), the record of this login read."""
@@ -173,7 +174,7 @@ def process(monkeypatch: pytest.MonkeyPatch, path: Path, history: History | None
     bus._on_person = port._on_person
     bus.on_people_off = port._on_people_off
     bus.on_answer = port._on_console_answer
-    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    attested(bus)
     bus._presence_read = True
     # the echo of its own presence came back: the server's clock is known, `skew` s ahead of the host's
     bus._echo = (now + skew, time.monotonic(), now, now)
@@ -414,13 +415,19 @@ async def test_a_thumbs_up_on_an_ask_older_than_24_h_does_not_come_back(monkeypa
 
 # --- an answer to an open ask keeps its own rules ------------------------------------------------------
 
+@pytest.mark.parametrize("edited", [False, True])
 @pytest.mark.parametrize("path_", ["the consumer", "the history"])
 async def test_a_reply_to_an_open_ask_from_while_the_session_was_off_keeps_its_rules(
-        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path_: str) -> None:
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, path_: str, edited: bool) -> None:
     """RT-6.65 steps 5 and 8 (#1645), RT-6.11: "always ask first" is not for an answer to an ask that is still
     open. The session asked an hour ago and ended; the person's "go ahead" in the ask's thread, written while it
     was off, comes `replayed` under the ask and as the usual rules judge it: `from_trusted_human`, not `stale`,
-    not `expired`. By the people's consumer, and by the bridge's history."""
+    not `expired`. By the people's consumer, and by the bridge's history.
+
+    RT-6.42 step 1: a yes counts only from a post never edited, a no always. The person edited the reply while the
+    session was off, and the bridge read it only after the edit: by the consumer with its Cb-Edited header, by the
+    history with its edit_at. It reaches the agent all the same, `edited` and `not_approver`, with `edited_hint`;
+    the ask stays open and its yes is noted as no answer."""
     path = tmp_path / "m.json"
     history = Threads([])
     p1 = await first(monkeypatch, path, history)
@@ -434,16 +441,23 @@ async def test_a_reply_to_an_open_ask_from_while_the_session_was_off_keeps_its_r
     history.posts.append(ask_copy(ask, now_ms() - HOUR_MS))
     if path_ == "the consumer":
         p2 = await back(monkeypatch, path, history)
-        await p2.deliver(got[1] + 1, post_body(MM_REPLY, "go ahead", root=got[1], mm_root=MM_COPY))
+        edit = {natsbus.EDITED_HEADER: str(now_ms() - 300_000)} if edited else None
+        await p2.deliver(got[1] + 1, post_body(MM_REPLY, "go ahead", root=got[1], mm_root=MM_COPY), headers=edit)
         await p2.verdict()
     else:
-        history.posts.append(person_raw(now_ms() - 600_000, MM_REPLY, "go ahead", root=MM_COPY))
+        raw = person_raw(now_ms() - 600_000, MM_REPLY, "go ahead", root=MM_COPY)
+        history.posts.append(raw | ({"edit_at": now_ms() - 300_000} if edited else {}))
         p2 = process(monkeypatch, path, history)
         await _history_read(p2)
     (item,) = [i for i in await p2.items() if i["post"]["id"] == MM_REPLY]
     assert item.get("replayed") is True and item["post"]["root_id"] == ask
     assert item["from_trusted_human"] is True and item.get("trusted_human")
     assert STALE not in item and STALE_HINT not in item and "expired" not in item
+    assert bool(item["post"].get("edited")) is edited and bool(item.get("edited")) is edited
+    assert bool(item.get("not_approver")) is edited
+    assert item.get("edited_hint") == (server.EDITED_HINT if edited else None)
+    assert channel.notification(item)["meta"].get("edited_hint") == (server.EDITED_HINT if edited else None)
+    assert ask in asks.open_asks(ME) and bool(asks.waiting(ME)) is edited
     await p2.end()
 
 
@@ -476,7 +490,7 @@ async def _no_read(_channel: str, _root: str) -> comeback.Thread:
     (comeback.Entry("p", 2 * DAY, False, reply=True, local=comeback.Thread(comeback.OPEN_ASK, "n1:home:30")),
      comeback.Verdict(True, "", "n1:home:30")),
     (comeback.Entry("p", 300.0, True, cut=True, reply=True, local=comeback.Thread(comeback.OPEN_ASK, "n1:home:30")),
-     comeback.DROP),
+     comeback.Verdict(True, comeback.UNSURE, "n1:home:30")),
 ])
 async def test_the_verdict_on_a_post_from_while_the_session_was_off(entry: comeback.Entry,
                                                                     verdict: comeback.Verdict) -> None:
@@ -493,7 +507,8 @@ def test_the_hint_of_a_post_from_while_the_session_was_off_says_to_ask_first() -
     for words in ("while this session was off", "no instruction", "no approval", "plain question",
                   "before you act on it", "ask the person", "still holds"):
         assert words in hint, words
-    assert set(comeback.HINTS) == {comeback.AWAY, comeback.UNMATCHED, comeback.ASK, comeback.UNJUDGED}
+    assert set(comeback.HINTS) == {comeback.AWAY, comeback.UNMATCHED, comeback.ASK, comeback.UNJUDGED,
+                                   comeback.UNSURE}
     assert all("ask the person" in h.lower() and "while this session was off" in h.lower()
                for h in comeback.HINTS.values())
     assert server._stale_marks(nats_port.PostEvent(post=nats_port.Post(id=MM), channel_type=None, edited=False,

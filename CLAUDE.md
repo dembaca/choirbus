@@ -129,8 +129,8 @@ the owner's decisions of 2026-12-19 and 2026-12-20). It replaces the release bra
 follows it).
 
 - **PRs target `dev`.** Every fix and feature PR targets `dev` (`gh pr create --base dev`). The
-  lab runs `dev`'s head, and its services will run the images built from `dev` (tag `dev` in
-  ghcr.io) once that build exists.
+  lab runs `dev`'s head, and its services run the images built from `dev` (tag `dev` in
+  ghcr.io, `dev-images.yml`).
   `dev` carries the next version: right after a release merge a PR into `dev` bumps it to the
   next minor version with its CHANGELOG entry.
 - **The gate for a merge into `dev`** is the local checks (*Before you push*), the compose smoke
@@ -141,11 +141,10 @@ follows it).
 - **CI on `dev` is deferred, never skipped.** A PR into `dev` runs no CI once the workflows' gates
   test for `dev` (not built yet; until then such a PR runs its CI as a PR into `main`); the `ci`
   label starts a run of its own where one is needed. Once a night, when `dev`'s head moved, a dispatcher on
-  `main` runs the whole suite on `dev` (`checks.yml`, `auth.yml`, `bridge.yml`, `keycloak.yml`,
+  `main` (`nightly-dev.yml`) runs the whole suite on `dev` (`checks.yml`, `auth.yml`, `bridge.yml`, `keycloak.yml`,
   `testrig.yml` with its 50-stop statistics); the 👑 sends each failure to its PR's author. A
   run by hand covers a branch, not a PR: `checks.yml` that way makes no doc map check (each PR's
-  doc-check is in its local checks). Until the dispatcher is built, the 👑 starts that run by
-  hand.
+  doc-check is in its local checks).
 - **A release** is a PR from `dev` into `main`, merged as a merge commit with the owner's go.
   Before it the 👑 starts the whole suite by hand on `dev`'s head (`gh workflow run <file> --ref
   dev`; `testrig.yml` with its input `stops` at 5, about 20 min, at 50, about 90 min, only for a

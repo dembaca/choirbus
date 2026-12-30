@@ -5,6 +5,7 @@ CB_TEST_NATS=1; with it, a missing binary is a failure, not a skip (CI sets it).
 
 import asyncio
 import base64
+import contextlib
 import json
 import logging
 import os
@@ -26,7 +27,7 @@ import pytest
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError
 
-from choirbus import a2a, natsbus
+from choirbus import a2a, natsbus, reconnect
 from choirbus.login import LoginError, NKey
 from choirbus.natsbus import (
     Event,
@@ -106,29 +107,41 @@ class _RecordingWaits:
 
 
 def test_a_login_failure_backs_off_slower_than_a_server_that_is_away(monkeypatch) -> None:
-    """#222 review: while the server does not answer, a reconnect is tried again within
-    5 s; a login failure may need a human or a restarted login service and keeps the
-    slower growth to 30 s."""
+    """#222 review, #1819 (RT-6.36 step 2): while the server does not answer, a reconnect takes
+    reconnect.Schedule's waits; a login failure may need a human or a restarted login service and
+    keeps the slower growth to 30 s."""
     made: list[_RecordingWaits] = []
+    server_pulls: list[float] = []
 
-    def fake_waits(jitter: Any = None, *, cap: float = natsbus.RECONNECT_MAX_SEC) -> Any:
+    def fake_waits(jitter: Any = None, *, cap: float = natsbus.LOGIN_RECONNECT_MAX_SEC) -> Any:
         waits = _RecordingWaits(cap)
         made.append(waits)
         return waits
 
-    monkeypatch.setattr(natsbus, "reconnect_waits", fake_waits)
+    def fake_wait(self: Any, now: float) -> float:
+        server_pulls.append(now)
+        return 0.0
 
-    async def run(exc: Exception) -> list[tuple[float, int]]:
+    monkeypatch.setattr(natsbus, "reconnect_waits", fake_waits)
+    monkeypatch.setattr(reconnect.Schedule, "wait", fake_wait)
+
+    async def run(exc: Exception) -> tuple[int, int]:
         made.clear()
+        server_pulls.clear()
         bus = natsbus.NatsBus.__new__(natsbus.NatsBus)
         bus._stopping = False
         bus._wake = asyncio.Event()
         bus._planned = False
+        bus._close_chosen = False
         bus._lost = False
         bus._stood = False
         bus._looks_until = 0.0
+        bus._gap_task = None
         bus._ready = asyncio.Event()
         bus._send_lock = asyncio.Lock()
+        bus._reconnect = reconnect.Schedule()
+        bus._up_at = bus._dial_at = 0.0
+        bus._renew_task = None
         bus.too_large = False
         calls = []
 
@@ -145,27 +158,26 @@ def test_a_login_failure_backs_off_slower_than_a_server_that_is_away(monkeypatch
         bus._close_old = fake_close  # type: ignore[method-assign]
         bus._wake.set()
         await asyncio.wait_for(bus._supervise(), 5)
-        return [(w.cap, w.pulls) for w in made]
+        return len(server_pulls), sum(w.pulls for w in made if w.cap == natsbus.LOGIN_RECONNECT_MAX_SEC)
 
     cases = ((ConnectionError("the server is down"), False),
              (natsbus.LoginError("the login failed"), True),
              (AuthorizationError(), True),  # the auth callout refused the credential
              (nats.errors.Error("nats: 'Authorization Violation'"), True))  # the handshake
     for exc, login_expected in cases:
-        waits = asyncio.run(run(exc))
-        pulls = {cap: count for cap, count in waits}
+        server, login = asyncio.run(run(exc))
         # The first attempt after a drop waits on the jittered server schedule; a login
         # failure then takes the slower one.
-        assert pulls.get(natsbus.RECONNECT_MAX_SEC, 0) >= 1, (exc, waits)
-        assert (pulls.get(natsbus.LOGIN_RECONNECT_MAX_SEC, 0) >= 1) is login_expected, (exc, waits)
+        assert server >= 1, (exc, server, login)
+        assert (login >= 1) is login_expected, (exc, server, login)
+        assert server == (1 if login_expected else 3), (exc, server, login)
 
 
-def test_the_reconnect_wait_doubles_to_five_seconds() -> None:
-    """#222: the wait before a reconnect attempt starts at a second and doubles, but stops
-    at 5 s, so a nats-server that comes back is reached again soon instead of after the
-    next 30 s step (the rig measured up to 20 s beyond the downtime before, 1 to 5 s now)."""
+def test_the_login_failure_wait_doubles_to_thirty_seconds() -> None:
+    """#222: after a failed login the wait starts at a second and doubles to 30 s, each stretched
+    by 0.5 to 1.0; a server that is away takes reconnect.Schedule's waits (#1819, test_reconnect)."""
     waits = natsbus.reconnect_waits(jitter=lambda: 1.0)
-    assert [next(waits) for _ in range(7)] == [1.0, 2.0, 4.0, 5.0, 5.0, 5.0, 5.0]
+    assert [next(waits) for _ in range(7)] == [1.0, 2.0, 4.0, 8.0, 16.0, 30.0, 30.0]
     # The jitter only stretches a wait below the cap.
     stretched = natsbus.reconnect_waits(jitter=lambda: 0.5)
     assert [next(stretched) for _ in range(3)] == [0.5, 1.0, 2.0]
@@ -563,6 +575,62 @@ async def test_an_early_presence_asked_while_disconnected_goes_out_on_the_reconn
         task.cancel()
 
 
+def test_the_gap_between_early_presences_grows_with_the_agents_on_the_bus() -> None:
+    """#1644, RT-6.37 step 1: 2 s up to 20 agents, linear above, at most the heartbeat's 30 s; so all agents
+    together send at most ten early presences a second up to 300 agents."""
+    gap = natsbus.presence_gap
+    assert [gap(n) for n in (0, 1, 10, 20, 21, 50, 100, 300, 1000)] == [2, 2, 2, 2, 2.1, 5, 10, 30, 30]
+    assert max(n / gap(n) for n in range(1, 301)) <= 10.0001
+
+
+async def test_the_agents_counted_for_the_gap_are_those_on_the_bus() -> None:
+    bus, _ = _unit_bus()
+    await _presence(bus, "agent-old", 1, T0)
+    late = T0 + natsbus.PRESENCE_FRESH_SEC
+    for i, status in enumerate(("online", "away", "bye"), 2):
+        await _presence(bus, f"agent-{status}", i, late, status=status)
+    assert bus._agents_here() == 2
+
+
+@pytest.mark.parametrize("gap, heartbeat, most", [(0.3, 30.0, 0.29), (0.3, 0.4, 0.29)])
+async def test_two_posts_in_a_row_send_two_presences_and_the_gap_delays_no_heartbeat(
+        monkeypatch: pytest.MonkeyPatch, gap: float, heartbeat: float, most: float) -> None:
+    """#1644, RT-6.37 step 1: the first post's presence goes out at once, the second's after the gap; the
+    heartbeat after them comes a heartbeat after the last presence, the gap not added to it. The gap is the
+    one for the agents on the bus."""
+    counted: list[int] = []
+    monkeypatch.setattr(natsbus, "presence_gap", lambda agents: counted.append(agents) or gap)
+    bus, _ = _unit_bus(heartbeat_sec=heartbeat)
+    for i, status in enumerate(("online", "away", "online", "bye"), 1):
+        await _presence(bus, f"agent-{i}", i, T0, status=status)
+    sent: list[float] = []
+
+    class Nc:
+        async def publish(self, subject: str, data: bytes, headers: dict[str, str] | None = None) -> None:
+            sent.append(time.monotonic())
+
+    bus._nc = Nc()  # type: ignore[assignment]
+    bus._connected = True
+    bus._own_echo = time.monotonic()
+    bus._loop = asyncio.get_running_loop()
+    task = asyncio.create_task(bus._heartbeat())
+    try:
+        start = time.monotonic()
+        bus.presence_soon()
+        await asyncio.sleep(0.1)
+        assert len(sent) == 1 and sent[0] - start < 0.1
+        bus.presence_soon()
+        bus.presence_soon()
+        await asyncio.sleep(gap + 0.1)
+        assert len(sent) == 2 and sent[1] - sent[0] >= most
+        assert counted == [3, 3]
+        if heartbeat < 1:
+            await asyncio.sleep(heartbeat)
+            assert len(sent) == 3 and heartbeat - 0.05 <= sent[2] - sent[1] < gap + heartbeat - 0.05
+    finally:
+        task.cancel()
+
+
 async def test_forgetting_the_claims_unsyncs_until_the_replay_is_read() -> None:
     """RT-6.38 step 1: after the consumer is made anew the view is not synced until a
     delivery with pending 0, so a tick in the replay window does not claim."""
@@ -600,6 +668,7 @@ def test_hello_json() -> None:
     assert json.loads(build_hello("T", "home", (), False, {})) == {"token": "T", "home": "home"}
     # #428: the lobby's channel crosses too, so the login service can name a mismatch with its
     # CB_AUTH_LOBBY instead of granting nothing in silence.
+    assert json.loads(build_hello("T", "home", (), False, {}, remarks=True))["remarks"] is True  # RT-6.11 step 14
     h = json.loads(build_hello("T", "home", (), True, {}, lobby_name="agents"))
     assert h["lobby"] is True and h["lobby_name"] == "agents"
     assert "lobby_name" not in json.loads(build_hello("T", "home", (), False, {}, lobby_name="agents"))
@@ -933,6 +1002,20 @@ async def test_a_refused_membership_does_not_stop_the_others() -> None:
     assert sent == ["g2", "lobby"]
 
 
+async def test_a_holder_asked_for_an_earlier_time_keeps_the_claim_order_of_that_time() -> None:
+    """RT-6.38 step 1: `holder` and `candidates` with a `now` read the claim times at it too,
+    not at the newest server time, where the claims may be out of view (#1687)."""
+    bus, _ = _unit_bus()
+    for seq, who in ((1, "agent-b"), (2, "agent-a")):  # the delivery numbers only rise
+        await _presence(bus, who, seq, T0 + 20)
+        await _crown_msg(bus, "member", who, seq + 2, T0 + 20, encode_claim())
+    await _crown_msg(bus, "crown", "agent-b", 5, T0 + 10, encode_claim())
+    await _crown_msg(bus, "crown", "agent-a", 6, T0, encode_claim())  # the older claim, the later sequence
+    bus._server_now = T0 + 25 * 3600
+    assert bus.candidates("home", T0 + 60) == ["agent-a", "agent-b"]
+    assert bus.holder("home", T0 + 60) == "agent-a"
+
+
 async def test_claims_and_presence_age_out_after_24_hours() -> None:
     bus, _ = _unit_bus()
     await _presence(bus, "agent-old", 1, T0)
@@ -1224,6 +1307,36 @@ async def _api(nc: NatsClient, subject: str, body: dict[str, Any] | str | None =
     return out
 
 
+_LIFTS: set[asyncio.Task[None]] = set()  # asyncio keeps only a weak reference to a task
+
+
+async def make_consumer(nc: NatsClient, stream: str, cfg: dict[str, Any]) -> dict[str, Any]:
+    """The consumer `cfg` made in `stream`; a pause of it is lifted at its end, as the login service lifts one
+    (RT-6.35 step 3a, consumers/lift.go)."""
+    name = cfg["durable_name"]
+    made = await _api(nc, f"$JS.API.CONSUMER.CREATE.{stream}.{name}", {"stream_name": stream, "config": cfg})
+    if "pause_until" in cfg:
+        task = asyncio.create_task(_lift(nc, f"{stream}.{name}"))
+        _LIFTS.add(task)
+        task.add_done_callback(_LIFTS.discard)
+    return made
+
+
+async def _lift(nc: NatsClient, consumer: str) -> None:
+    """Lifts the pause once the server says that it is over. A consumer that is gone or a server that has ended needs
+    nothing; one made anew meanwhile is looked at again at its own end, but for one made in the one round trip between
+    the look and the lift, which the login service's lock of the agent rules out: its pause ends early."""
+    with contextlib.suppress(nats.errors.Error):
+        while True:
+            info = json.loads((await nc.request(f"$JS.API.CONSUMER.INFO.{consumer}", b"", timeout=5)).data)
+            if "pause_until" not in info.get("config", {}):
+                return
+            if not info.get("paused"):
+                break
+            await asyncio.sleep(max(info.get("pause_remaining", 0) / 1e9, 0.001))
+        await nc.request(f"$JS.API.CONSUMER.PAUSE.{consumer}", b"", timeout=5)
+
+
 async def _login_service(admin: NatsClient, agent: str, channels: list[str],
                          since: Mapping[str, int | tuple[int, int]]) -> None:
     # The login service reads `since` as sequences from the hello; the bus's cursor also
@@ -1243,6 +1356,22 @@ async def server_has_subs(nc: NatsClient) -> None:
     """Returns once the server holds `nc`'s subscriptions, so another connection's request finds
     them: two flushes, since nats-py writes a flush's PING past the pending SUB (#1699)."""
     await NatsBus._sync(nc)
+
+
+def attested(bus: NatsBus, at: float = 0.0) -> NatsBus:
+    """`bus` with a fresh attestation of its own, which what people send waits for (RT-6.42 step 9a);
+    written `at` the server's time, now without it."""
+    bus._keep_attestation(bus.name, 1, at or time.time(), natsbus.Attestation(
+        owner_anchor="alice", owner_name="alice", trusted=(("alice", "alice"), ("dembaca", "dembaca")), cut=False, exp=1e12))
+    return bus
+
+
+def hold_reconnect(monkeypatch: pytest.MonkeyPatch, bus: NatsBus, sec: float) -> None:
+    """`bus` waits `sec` before each try after a lost connection. A server that is away takes reconnect.Schedule's
+    waits since #1819 (RT-6.36 step 2), `reconnect_waits` before it; the schedule is patched where the bus has one."""
+    monkeypatch.setattr(natsbus, "reconnect_waits", lambda jitter=None, cap=0.0: iter(lambda: sec, None))
+    if (schedule := getattr(bus, "_reconnect", None)) is not None:
+        monkeypatch.setattr(schedule, "wait", lambda now: sec)
 
 
 class Rig:
@@ -1266,12 +1395,6 @@ class Rig:
         await bus.start()
         self.buses.append(bus)
         return bus, events
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return int(s.getsockname()[1])
 
 
 def _server_binary() -> str | None:
@@ -1317,27 +1440,14 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
             f'"req.*.{n}", '
             f'"{f"presence.{n}" if w == "carol" else f"presence.{w}.{n}"}"]}}, '
             f'subscribe: {{allow: ["deliver.{n}.>"]{deny}}}}}}}')
-    port = _free_port()
-    ws_port = _free_port()
-    conf = tmp_path / "nats.conf"
-    conf.write_text(f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
+    proc, (port, ws_port) = natsproc.start(binary, tmp_path / "nats.conf", lambda port, ws_port: (
+                    f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
                     f'websocket {{ port: {ws_port}\n host: 127.0.0.1\n no_tls: true }}\n'
-                    f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n')
-    proc = natsproc.popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n'), ports=2)
     admin = NatsClient()
     try:
         url = f"nats://127.0.0.1:{port}"
-        # nats-py waits reconnect_time_wait (2 s) before it retries a server that does not
-        # listen yet, which every rig paid at its start (#1484).
-        for _ in range(100):
-            try:
-                await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False,
-                                    reconnect_time_wait=0.1)
-                break
-            except Exception:
-                await asyncio.sleep(0.1)
-        else:
-            pytest.fail("nats-server did not start")
+        await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False)
         for name, cfg in (("BUS", BUS_STREAM), ("PRESENCE", PRESENCE_STREAM)):
             await _api(admin, f"$JS.API.STREAM.CREATE.{name}", cfg)
         r = Rig(url, admin, names, logins, ws_url=f"ws://127.0.0.1:{ws_port}")
@@ -1370,25 +1480,15 @@ async def wss_rig(tmp_path: Path) -> AsyncIterator[tuple[Rig, Path]]:
             f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: '
             f'["bus.ch.home.{n}", "presence.crown.home.{n}", "presence.member.home.{n}", '
             f'"bus.dm.*.{n}", "presence.{w}.{n}"]}}, subscribe: {{allow: ["deliver.{n}.>"]}}}}}}')
-    port, wss_port = _free_port(), _free_port()
-    conf = tmp_path / "nats-wss.conf"
-    conf.write_text(f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
+    proc, (port, wss_port) = natsproc.start(binary, tmp_path / "nats-wss.conf", lambda port, wss_port: (
+                    f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
                     f'websocket {{ port: {wss_port}\n host: 127.0.0.1\n tls {{ cert_file: "{cert}", '
                     f'key_file: "{key}" }} }}\n'
-                    f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n')
-    proc = natsproc.popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n'), ports=2)
     admin = NatsClient()
     try:
         url = f"nats://127.0.0.1:{port}"
-        for _ in range(100):
-            try:
-                await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False,
-                                    reconnect_time_wait=0.1)
-                break
-            except Exception:
-                await asyncio.sleep(0.1)
-        else:
-            pytest.fail("nats-server did not start")
+        await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False)
         for name, cfg in (("BUS", BUS_STREAM), ("PRESENCE", PRESENCE_STREAM)):
             await _api(admin, f"$JS.API.STREAM.CREATE.{name}", cfg)
         r = Rig(url, admin, names, logins, ws_url=f"wss://127.0.0.1:{wss_port}")
@@ -1636,7 +1736,8 @@ async def test_connect_json_and_reconnect_with_fresh_token_and_since(
     bob, b_ev = await rig.agent("bob")
     alice, a_ev = await rig.agent("alice")
     # bob was first: no since, but a new session says it has not read the presence stream yet
-    assert hellos[0] == {"token": "tok-1", "home": "home", "since": {"@presence": 1}}
+    assert natsbus.CUTS_ID_RE.fullmatch(hellos[0].pop("cuts"))  # every login's own id, for its channel record
+    assert hellos[0] == {"token": "tok-1", "home": "home", "since": {"@presence": 1}, "remarks": True}
     await alice.post("home", "one")
     await until(lambda: any(e.message.text == "one" for e in b_ev))
     seen = b_ev[-1].stream_seq
@@ -2638,6 +2739,36 @@ def test_the_card_carries_the_hello_post_and_the_capabilities_bounded() -> None:
     assert decode_presence(body) == "online"
 
 
+def test_the_card_carries_the_posts_of_the_day_and_the_hours_curve() -> None:
+    """#1644, RT-6.37 step 6: `posts`, 0 to 9999, and `post_curve`, twelve base-36 digits; a bad value is
+    dropped and never the message; 0 is a number, unknown is left out."""
+    card = PresenceCard(posts=37, post_curve="0000120z0001")
+    body = encode_presence("online", BOT, card=card)
+    assert (json.loads(body)["posts"], json.loads(body)["post_curve"]) == (37, "0000120z0001")
+    assert decode_presence_card(body) == card
+    assert len(body) - len(encode_presence("online", BOT, card=PresenceCard())) <= 41
+    assert json.loads(encode_presence("online", card=PresenceCard(posts=0))) == {"v": 1, "status": "online", "posts": 0}
+    assert not {"posts", "post_curve"} & set(json.loads(encode_presence("online", card=PresenceCard())))
+    assert decode_presence_card(encode_presence("online", card=PresenceCard(posts=12345))).posts == 9999
+
+    def read(**fields: Any) -> PresenceCard:
+        return decode_presence_card(json.dumps({"v": 1, "status": "online", **fields}).encode())
+
+    for bad in (True, -1, 1.5, "7", None, [7]):
+        assert read(posts=bad).posts is None, bad
+    for bad in ("", "0" * 11, "0" * 13, "00000000000Z", "00000000000 ", "00000000000\n", 7, ["0"] * 12):
+        assert read(post_curve=bad).post_curve is None, bad
+
+
+def test_the_posts_leave_a_presence_that_is_too_large_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The number goes before its curve: a number without a curve says that the last hour had no post."""
+    card = PresenceCard(posts=37, post_curve="0000120z0001", capabilities="gh")
+    whole = len(encode_presence("online", BOT, card=card))
+    monkeypatch.setattr(natsbus, "PRESENCE_BODY_MAX", whole - 1)
+    assert decode_presence_card(encode_presence("online", BOT, card=card)) == \
+        PresenceCard(post_curve="0000120z0001", capabilities="gh")
+
+
 def test_the_card_carries_the_silence_as_the_last_sign() -> None:
     """#848: `silent` is the epoch second of the last sign of an agent that shows none (the
     silence rule), left out while it is alive; a bad value is dropped, never repaired."""
@@ -3412,19 +3543,24 @@ async def test_a_claim_past_a_week_rotates_the_same_on_a_host_in_view_and_one_th
     """RT-6.38 step 1: one rotation a week, by one rule on both paths: a claim whose place is more
     than RENEW_SINCE_MAX_SEC older than its renewal renews as a plain claim, whether the host has
     the claim in view or reads only the renewal (the reviewer's day-8 case: both name one holder)."""
-    day8 = T0 + 8 * 86400
-    orders = []
-    for in_view in (True, False):
-        bus, _ = _unit_bus()
-        for who, seq in (("agent-a", 1), ("agent-b", 3)):
-            await _presence(bus, who, seq, day8)
-            await _crown_msg(bus, "member", who, seq + 1, day8, encode_claim())
-        await _crown_msg(bus, "crown", "agent-b", 20, day8 - 100_000, encode_claim())  # claimed on day 7
-        if in_view:
-            await _crown_msg(bus, "crown", "agent-a", 21, T0, encode_claim())  # day 0, the holder's claim
-        await _crown_msg(bus, "crown", "agent-a", 30, day8, encode_claim(since=T0))
-        orders.append(bus.candidates("home"))
+    orders = [await _day8_order(in_view) for in_view in (True, False)]
     assert orders[0] == orders[1] == ["agent-b", "agent-a"]
+
+
+async def _day8_order(in_view: bool) -> list[str]:
+    """The claim order on day 8 of a host that has the holder's week of claims in view, or not."""
+    day8 = T0 + 7 * 86400 + 3600
+    bus, _ = _unit_bus()
+    for who, seq in (("agent-a", 1), ("agent-b", 3)):
+        await _presence(bus, who, seq, day8)
+        await _crown_msg(bus, "member", who, seq + 1, day8, encode_claim())
+    await _crown_msg(bus, "crown", "agent-b", 20, day8 - 50_000, encode_claim())  # claimed on day 6
+    if in_view:
+        await _crown_msg(bus, "crown", "agent-a", 21, T0, encode_claim())  # day 0, the holder's claim
+        for day in range(1, 8):  # renewed every 23 h, so still in view (#1687)
+            await _crown_msg(bus, "crown", "agent-a", 21 + day, T0 + day * 82_800, encode_claim(since=T0))
+    await _crown_msg(bus, "crown", "agent-a", 30, day8, encode_claim(since=T0))
+    return bus.candidates("home")
 
 
 async def test_a_handed_to_agent_that_renews_keeps_its_place_in_front() -> None:
@@ -3609,10 +3745,17 @@ async def test_a_connect_over_the_control_line_is_tried_again_rarely_and_logged_
     bus, _ = _unit_bus()
     made: list[_RecordingWaits] = []
 
-    def fake_waits(jitter: Any = None, *, cap: float = natsbus.RECONNECT_MAX_SEC) -> Any:
+    def fake_waits(jitter: Any = None, *, cap: float = natsbus.LOGIN_RECONNECT_MAX_SEC) -> Any:
         made.append(_RecordingWaits(cap))
         return made[-1]
 
+    server_waits: list[float] = []
+
+    def fake_server_wait(self: Any, now: float) -> float:
+        server_waits.append(now)
+        return 0.0
+
+    monkeypatch.setattr(reconnect.Schedule, "wait", fake_server_wait)
     long_waits: list[int] = []
 
     def fake_long() -> float:
@@ -3646,6 +3789,7 @@ async def test_a_connect_over_the_control_line_is_tried_again_rarely_and_logged_
         await asyncio.wait_for(sup, 5)
     assert len(long_waits) == 1 + 4  # before the first try, and after each of the four refusals
     assert all(w.pulls == 0 for w in made), [(w.cap, w.pulls) for w in made]
+    assert server_waits == []  # nor reconnect.Schedule's (#1819)
     lines = [r for r in caplog.records if "reconnect failed" in r.getMessage()]
     assert len(lines) == 4 and all(r.levelno == logging.DEBUG for r in lines)  # start() said it
 
@@ -3656,11 +3800,11 @@ def test_a_changed_connect_reason_is_said_once_at_warning(caplog: pytest.LogCapt
     bus, _ = _unit_bus()
     caplog.set_level(logging.DEBUG, logger=natsbus.log.name)
     waits = iter([0.0] * 10)
-    wait = bus._reconnect_failed(nats.errors.Error(_CONTROL_LINE_ERR), 7, waits, waits)
+    wait = bus._reconnect_failed(nats.errors.Error(_CONTROL_LINE_ERR), 7, waits)
     assert 0.9 * natsbus.CONTROL_LINE_RETRY_SEC <= wait <= 1.1 * natsbus.CONTROL_LINE_RETRY_SEC
     assert bus.too_large
-    bus._reconnect_failed(nats.errors.Error(_CONTROL_LINE_ERR), 8, waits, waits)
-    bus._reconnect_failed(ConnectionRefusedError("no"), 9, waits, waits)
+    bus._reconnect_failed(nats.errors.Error(_CONTROL_LINE_ERR), 8, waits)
+    bus._reconnect_failed(ConnectionRefusedError("no"), 9, waits)
     assert not bus.too_large
     levels = [r.levelno for r in caplog.records if "reconnect failed" in r.getMessage()]
     assert levels == [logging.WARNING, logging.DEBUG, logging.WARNING]
@@ -3679,23 +3823,15 @@ async def test_a_connect_over_the_servers_control_line_live(tmp_path: Path) -> N
     procs: list[subprocess.Popen[bytes]] = []
 
     def server(limit: int) -> str:
-        port = _free_port()
-        conf = tmp_path / f"control-line-{limit}.conf"
-        conf.write_text(f"port: {port}\nhost: 127.0.0.1\nmax_control_line: {limit}\n")
-        procs.append(natsproc.popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL))
+        proc, (port,) = natsproc.start(binary, tmp_path / f"control-line-{limit}.conf", lambda port: (
+            f"port: {port}\nhost: 127.0.0.1\nmax_control_line: {limit}\n"))
+        procs.append(proc)
         return f"nats://127.0.0.1:{port}"
 
     async def connect(url: str, token: str) -> NatsClient:
-        for _ in range(100):
-            nc = NatsClient()
-            try:
-                await nc.connect(url, token=token, allow_reconnect=False, connect_timeout=2,
-                                 reconnect_time_wait=0.1)
-                return nc
-            except (OSError, nats.errors.NoServersError):  # not listening yet
-                await asyncio.sleep(0.1)
-        pytest.fail("nats-server did not start")
+        nc = NatsClient()
+        await nc.connect(url, token=token, allow_reconnect=False, connect_timeout=2)
+        return nc
 
     token = "t" * 12_000
     try:
@@ -3736,5 +3872,5 @@ async def test_the_renewal_vectors_order_as_on_the_bridge(case: dict[str, Any]) 
     now, n = float(case["now"]), len(case["events"])
     for i, name in enumerate(sorted({ev["name"] for ev in case["events"]})):
         await _presence(bus, name, n + 1 + i, now)
-    assert crown_candidates(bus._claims.get("home", {}), bus.presence_snapshot(), now,
-                            at=bus.claim_times("home")) == case["order"]
+    claims = {agent: seq for agent, (seq, _) in bus.claim_info("home").items()}
+    assert crown_candidates(claims, bus.presence_snapshot(), now, at=bus.claim_times("home")) == case["order"]

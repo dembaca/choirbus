@@ -3,6 +3,7 @@ import { keepAnchor } from "./anchorWait"
 import { useLaterMe } from "./laterMe"
 import { usePolled, useWhile } from "./polled"
 import { useAsks } from "./useAsks"
+import { agentLight, useLive } from "./live"
 import { readEvery, usePrompts } from "./usePrompts"
 import type {
   AgentCard, AgentStatsRow, Ask, ConnState, ConsoleApi, FleetEvent, GroupsAnswer, Operator, Reading, ServicesAnswer, TheftNotice,
@@ -16,7 +17,7 @@ import { JoinHint, JoinPendingView, useJoinPending } from "./ui/JoinPending"
 import { Asks } from "./ui/Asks"
 import { NoticeBanner, Notices, openNotices } from "./ui/Notices"
 import { PermissionPrompts, openPrompts } from "./ui/PermissionPrompts"
-import { BusNotice, ReadingContext, answerShown, type Read } from "./ui/BusReading"
+import { BusNotice, LiveContext, ReadingContext, answerShown, type Read } from "./ui/BusReading"
 import { Detail } from "./ui/Detail"
 import { ThreadDrawer } from "./ui/ThreadDrawer"
 import { loadReads, saveReads, type Reads } from "./reads"
@@ -133,6 +134,19 @@ function PageNotice({ notice, onDismiss }: { notice: string | null; onDismiss: (
   )
 }
 
+/** The bus is read and the fleet stream stands: only then is anything lit (#1644). */
+const busLive = (reading: Reading, conn: ConnState): boolean => reading === "yes" && conn === "live"
+
+/** #1547: a sent signed answer ends on the server at its `exp`, with no delivery to say so, so the asks
+ * are read again while one is shown as sent. */
+function useSentRefresh(on: boolean, asks: readonly Ask[], load: () => Promise<unknown>): void {
+  const anySent = asks.some((a) => a.sent !== undefined)
+  useWhile(on && anySent, () => {
+    const timer = setInterval(() => { void load() }, 30_000)
+    return () => { clearInterval(timer) }
+  }, [anySent, load])
+}
+
 /** `initialMe`: null in the app; for tests, the person as if `/v1/me` had answered. */
 export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator | null }) {
   const [cards, setCards] = useState<AgentCard[]>([])
@@ -176,7 +190,11 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     return true
   }, [])
 
+  // the lights (#1644): kept here, so no view, filter or grouping that comes or goes lights one
+  const live = busLive(reading, conn)
+  const { lit, take } = useLive(live)
   const onEvent = useCallback((event: FleetEvent) => {
+    take(event)
     if (event.type === "snapshot") {
       setCards(inColumnOrder(event.cards))
       setFleetSeen(true)
@@ -185,7 +203,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     } else if (event.type === "drop") {
       setCards((all) => all.filter((c) => c.name !== event.name))
     }
-  }, [])
+  }, [take])
   const onState = useCallback((state: ConnState) => {
     if (state !== "error") {
       setConn(state)
@@ -393,6 +411,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     const timer = setInterval(loadGroups, 30_000)
     return () => { clearInterval(timer) }
   }, [loadGroups])
+  useSentRefresh(readsOn, asks, loadAsks)
   const cardsMark = cards.map((c) => `${c.name}:${c.state}:${c.home}`).join(",")
   useWhile(readsOn, () => {
     const timer = setTimeout(() => { void loadGroups() }, 250)
@@ -433,7 +452,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   const warnings = openNotices(notices).length
 
   return (
-    <ReadingContext.Provider value={reading}><div className="app">
+    <ReadingContext.Provider value={reading}><LiveContext.Provider value={live}><div className="app">
       <TopBar
         view={view} setView={setView}
         openAsks={open} asksLoaded={asksLoaded} forMe={forMe} warnings={warnings} joins={joins.count}
@@ -458,7 +477,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                   <JoinHint count={joins.count} onShow={() => setView("asks")} />
                   <AgentList answer={answer} cards={cards} asks={asks} stats={agentStats}
                     prefs={prefs} onPrefs={setPrefs} query={listQuery} onQuery={setListQuery}
-                    selected={agent?.name ?? null} panelFolded={panelFolded}
+                    selected={agent?.name ?? null} panelFolded={panelFolded} lit={lit}
                     onOpenAgent={openAgent} onVisible={onVisible} onAddAgent={() => { openAddAgent("") }} />
                 </div>
                 {/* #353: the graph of the list's scope and search, folded at
@@ -467,7 +486,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                   height={prefs.graphHeight} onHeight={(px) => setPrefs(graphHeightPatch(px))}
                   api={api} scope={prefs.scope} query={listQuery} listed={listedMark(answer)}
                   cards={cards} fleetSeen={fleetSeen}
-                  selected={agent?.name ?? null} theme={theme} onOpenAgent={openAgent} onFail={fail} />
+                  selected={agent?.name ?? null} lit={lit} theme={theme} onOpenAgent={openAgent} onFail={fail} />
               </div>
             )}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
@@ -489,13 +508,13 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
         <aside className="drawer drawer--detail" aria-label="Detail">
           {threadRow
             ? <ThreadDrawer api={api} ask={threadRow} operator={me} onClose={closeDetail} onRead={onRead} onFail={fail} />
-            : <Detail api={api} card={agent} ask={askRow} asks={asks} stats={agentStats}
+            : <Detail api={api} card={agent} ask={askRow} asks={asks} stats={agentStats} light={agentLight(agent, lit)}
                 onClose={closeDetail} onFail={fail} onShowAsk={showAsk} threads={!member} />}
         </aside>
       )}
       <AddAgentDrawer state={addAgent} me={me} cards={cards} reads={counts} />
       <Footer build={me?.build ?? null} />
-    </div></ReadingContext.Provider>
+    </div></LiveContext.Provider></ReadingContext.Provider>
   )
 }
 

@@ -5,6 +5,7 @@ of then (RT-6.25), told to the agent, shown to the human and in `tasks`."""
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -268,6 +269,19 @@ async def test_a_question_queued_for_the_crown_goes_to_the_human_when_the_mode_i
 
 
 @pytest.mark.asyncio
+async def test_a_lapsed_open_ask_blocks_until_it_is_closed_and_the_hint_names_it(bus):
+    """RT-6.11 step 5: as an ask of more than 24 h; once it is closed the queue moves on."""
+    first = await _ask(need="Merge #61?")
+    behind = await _ask(need="Archive #60?")
+    assert behind["queued"] is True and asks.lapse(BOT, first["ask"], time.time())
+    out = await _ask(need="Tag it?")
+    assert out["posted"] is False and "lapsed" in out["hint"] and "24 h" not in out["hint"]
+    assert len(bus.posted) == 1
+    await server.resolve_ask(first["ask"])
+    assert len(bus.posted) == 2
+
+
+@pytest.mark.asyncio
 async def test_an_expired_open_ask_blocks_and_is_not_queued_behind(bus):
     first = await _ask(need="Merge #61?")
     asks._write(BOT, {first["ask"]: time.time() - asks.APPROVAL_SEC - 60}, set(),
@@ -419,6 +433,60 @@ async def test_a_failure_before_the_ask_is_out_keeps_the_entry(bus):
     await remind.tick(bus, BOT)
     assert len(bus.posted) == 2 and asks.queued(BOT) == []
 
+
+@pytest.mark.asyncio
+async def test_a_queued_ask_is_not_spent_by_another_ask_going_out_meanwhile(bus, monkeypatch):
+    """RT-6.11 step 2 (#1848): the queued entry's post fails while another ask of the session is added."""
+    first = await _ask(need="Merge #61?")
+    await _ask(need="Archive #60?")
+
+    async def refused(*_a, **_kw):
+        asks.add(BOT, "o" * 26, "dembaca", title="another")
+        raise OSError("network down")
+
+    monkeypatch.setattr(bus, "post", refused)
+    await server.resolve_ask(first["ask"])
+    assert [e["need"] for e in asks.queued(BOT)] == ["Archive #60?"]
+
+
+@pytest.mark.asyncio
+async def test_a_queued_ask_that_is_sent_and_then_fails_does_not_go_out_again(bus, monkeypatch):
+    """RT-6.11 step 2 (#1848): _post_ask raises after the send, once the ask is noted in the open asks."""
+    first = await _ask(need="Merge #61?")
+    await _ask(need="Archive #60?")
+
+    async def broken(*_a, **_kw):
+        raise OSError("link lost")
+
+    with monkeypatch.context() as m:
+        m.setattr(server.slim, "post", broken)
+        await server.resolve_ask(first["ask"])
+    assert asks.queued(BOT) == [] and len(bus.posted) == 2
+    await remind.tick(bus, BOT)
+    assert len(bus.posted) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_queued_ask_that_could_not_be_noted_stays_first_in_the_queue(bus, monkeypatch):
+    """RT-6.11 step 1: its post gets the done mark, so the entry is not used up and nothing says it is posted."""
+    first = await _ask(need="Merge #61?")
+    await _ask(need="Archive #60?")
+    await _ask(need="Drop #59?")
+    told = []
+    monkeypatch.setattr(server, "_get_inbox", lambda: SimpleNamespace(notify=lambda *a, **_kw: told.append(a)))
+
+    def unwritable(*_a, **_kw):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as m:
+        m.setattr(asks, "add", unwritable)
+        await server.resolve_ask(first["ask"])
+    assert [e["need"] for e in asks.queued(BOT)] == ["Archive #60?", "Drop #59?"]
+    assert len(bus.posted) == 2 and (bus.ids()[1], a2a.done_reaction()) in bus.reacted
+    assert not [t for t in told if "is posted" in str(t)]
+    await remind.tick(bus, BOT)
+    assert len(bus.posted) == 3 and [e["need"] for e in asks.queued(BOT)] == ["Drop #59?"]
+    assert [t for t in told if "is posted" in str(t)]
 
 @pytest.mark.asyncio
 async def test_a_queued_ask_has_an_id_and_is_withdrawn_by_it(bus):

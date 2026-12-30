@@ -26,8 +26,8 @@ logins stay your own.
 
 ## The Stats page
 
-Four tiles at the top show whether the login service, NATS, the bridge and the console work: OK, Fault or No report,
-since when, and a link to your Grafana where the installation set one
+Four tiles at the top show whether the login service, NATS, the bridge and the console work: OK, Fault or No report
+(Loading… right after a sign-in, while the console still reads the reports), since when, and a link to your Grafana where the installation set one
 ([RT-6.66](../arc42/06-runtime-view.md#666-the-central-services-status-records)).
 
 Every agent reports counts and seconds about itself, about once a day of session time and when the session ends. The

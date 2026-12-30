@@ -2,9 +2,11 @@
 
 import asyncio
 import json
+import re
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 import anyio
 import pytest
@@ -43,12 +45,25 @@ def test_reply_format(message, verdict):
     assert permission.parse(message) == verdict
 
 
+def test_what_is_not_ascii_in_a_tool_name_is_written_as_its_escape():
+    text = permission.prompt(REQUEST | {"tool_name": "Ba\u3164s\u115fh\u00e9"})
+    assert "**Permission for `Ba\\u3164s\\u115fh\\u00e9`?**" in text.splitlines()[0]
+    assert "Command:" not in text  # not the Bash form: it is another tool
+
+
+@pytest.mark.parametrize("name", ["Bash\u3164", "Wr\u3164ite"])
+def test_file_content_stays_hidden_under_a_name_that_filters_to_another(name):
+    preview = json.dumps({"file_path": "/x/.netrc", "content": "machine host password s3cret"})
+    text = permission.prompt(REQUEST | {"tool_name": name, "input_preview": preview})
+    assert "s3cret" not in text and "chars" in text
+
+
 def test_prompt_shows_untrusted_text_as_code():
     """RT-6.13 step 2: description and preview come from the model's tool call;
     no backtick run inside them can close the block."""
     text = permission.prompt(REQUEST | {"tool_name": "Bash**`x", "input_preview": "a ```` b"})
-    assert "`Bash**x`" not in text and "`Bashx`" in text
-    assert "`````\na ```` b\n`````" in text
+    assert "`Bash**`x`" not in text and "`Bash\\u002a\\u002a\\u0060x`" in text
+    assert "`````\na ```` b\n`````" in text  # not JSON: the call's text in a block, as before
     assert "yes abcde" in text and "no abcde" in text
     long = permission.prompt(REQUEST | {"input_preview": "x" * 20000})
     assert len(long) < 13000 and "⋯ cut" in long
@@ -85,16 +100,47 @@ def test_a_prompt_the_bridge_would_refuse_goes_out_cut_and_says_so(what):
 def test_a_cut_part_never_looks_whole():
     """Each part that is cut says so itself, the one that is not does not."""
     text = permission.prompt(REQUEST | {"description": "d" * 20000})
-    head, description, args = text.split("```\n")[0], text.split("```")[1], text.split("```")[3]
-    assert "cut" not in head and description.endswith("⋯ cut\n") and args == '\n{"command": "jira comment PROJ-1"}\n'
+    head, description = text.split("```\n")[0], text.split("```")[1]
+    assert "cut" not in head and "`jira comment PROJ-1`" in head and description.endswith("⋯ cut\n")
 
 
 def test_half_of_a_surrogate_pair_does_not_lose_the_prompt():
-    """UTF-8 has no form for one: the bridge reads U+FFFD, and a pair's two halves as their character,
-    as it read the escapes before."""
+    """UTF-8 has no form for one: it is written as its escape, as every unseen character is."""
     text = permission.prompt(REQUEST | {"description": "a\ud800b\udc00", "input_preview": "\ud83d\ude00\ud83d"})
     got = _sent(text)
-    assert "a\ufffdb\ufffd" in got and "😀\ufffd" in got and "`abcde`" in got
+    assert "a\\ud800b\\udc00" in got and "\\ud83d\\ude00\\ud83d" in got and "`abcde`" in got
+
+
+@pytest.mark.parametrize("sign,shown", [
+    ("\x01", "\\u0001"), ("\r", "\\u000d"), ("\x7f", "\\u007f"), ("\x85", "\\u0085"), ("\u202e", "\\u202e"),
+    ("\u2066", "\\u2066"), ("\u200b", "\\u200b"), ("\u200d", "\\u200d"), ("\ufeff", "\\ufeff"), ("\u2028", "\\u2028"),
+    ("\u2029", "\\u2029"), ("\ue000", "\\ue000"), ("\u0378", "\\u0378"), ("\U000e0041", "\\udb40\\udc41"),
+    ("\ufe00", "\\ufe00"), ("\ufe0f", "\\ufe0f"), ("\U000e0100", "\\udb40\\udd00"), ("\U000e01ef", "\\udb40\\uddef"),
+    ("\u034f", "\\u034f"), ("\u180e", "\\u180e"), ("\u180f", "\\u180f"), ("\u115f", "\\u115f"), ("\u3164", "\\u3164"),
+    ("\uffa0", "\\uffa0"), ("\ufff0", "\\ufff0"), ("\U000e0fff", "\\udb43\\udfff"), ("\u2424", "\\u2424"),
+    ("\u2800", "\\u2800"), ("\ufffc", "\\ufffc")])
+def test_an_unseen_character_is_written_as_its_escape(sign, shown):
+    """RT-6.13 step 2 (#1804): invisible and bidi characters, in the description and in the call."""
+    for preview in (json.dumps({"q": f"c{sign}d"}, ensure_ascii=False), f"e{sign}f"):
+        text = permission.prompt(REQUEST | {"tool_name": "WebFetch", "description": f"a{sign}b",
+                                            "input_preview": preview}, how=False)
+        assert f"a{shown}b" in text and sign not in text.replace("\n", "")
+        assert shown in text.split("```")[3] or sign == "\r"  # dumped as \r already
+
+
+def test_the_hosts_list_holds_the_bridges():
+    go = (Path(__file__).resolve().parents[2] / "services/bridge/internal/linkguard/odd.go").read_text()
+    held = re.search(r"var hidden = regexp\.MustCompile\(`\[(.*)\]`\)", go)[1]
+    spans = re.findall(r"\\x\{([0-9a-f]+)\}(?:-\\x\{([0-9a-f]+)\})?", held)
+    bridges = {n for low, high in spans for n in range(int(low, 16), int(high or low, 16) + 1)}
+    odd = re.compile(f"[{permission._ODD}]")
+    assert bridges == {n for n in range(sys.maxunicode + 1) if odd.match(chr(n))}
+
+
+def test_line_breaks_tabs_and_visible_characters_stay():
+    words = "a\n\tb ä 漢 😀 \u00a0 \u0301"
+    text = permission.prompt(REQUEST | {"tool_name": "WebFetch", "description": words, "input_preview": words})
+    assert text.count(words) == 2
 
 
 @pytest.mark.parametrize("kind", requests.KINDS)

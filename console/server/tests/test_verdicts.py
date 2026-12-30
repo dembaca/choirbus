@@ -17,7 +17,7 @@ from choirbus import signedobj
 
 from console_server import answers, verdicts
 from console_server.nats_read import View
-from console_server.prompts import PromptBook, Refused, decode_text, rows
+from console_server.prompts import PromptBook, Refused, decode_doubt, decode_text, rows
 from test_answers import A, B, NOW, Reader, console, fleet_of, post, view_of  # noqa: F401 - a fixture
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -68,6 +68,10 @@ class Bridge:
 
     def record(self, *ids: str, state: str = "open") -> None:
         assert self.put(f"prompt.dion.{self.agent}", record(*ids, state=state))
+
+    def doubt(self, asked: int = int(NOW) - 60, rid: str = RID, **over: Any) -> None:
+        message = {"v": 1, "kind": "doubt", "asked": asked, "iat": int(NOW), "exp": int(NOW) + 1800, **over}
+        assert self.put(f"prompt.dion.{self.agent}~{rid}~doubt", json.dumps(message).encode())
 
     def text(self, *messages: dict[str, Any], rid: str = RID, first: int = 1) -> None:
         for part, message in enumerate(messages, first):
@@ -216,7 +220,7 @@ async def test_the_rows_home_is_the_one_the_answer_goes_to(console, monkeypatch,
 # --- the rows ------------------------------------------------------------------------------------
 
 ROW_KEYS = {"agent", "name", "home", "id", "text", "cut", "asked", "state", "closed", "where",
-            "tool", "allow", "salt", "call", "description", "answerable", "last", "outcome"}
+            "tool", "allow", "salt", "call", "description", "answerable", "last", "outcome", "doubt"}
 
 
 def test_the_rows_are_the_union_of_record_and_texts_each_once() -> None:
@@ -232,6 +236,93 @@ def test_the_rows_are_the_union_of_record_and_texts_each_once() -> None:
     assert (b["state"], b["call"], b["description"], b["salt"], b["answerable"]) == (
         "open", CALL, SAYS, SALT, True)
     assert (c["text"], c["cut"], c["asked"], c["state"]) == ("", False, int(NOW) - 60, "open")
+
+
+# --- the doubt message (#1696) -------------------------------------------------------------------
+
+@pytest.mark.parametrize("case", VECTORS["doubts"]["cases"], ids=lambda c: c["why"])
+def test_a_doubt_message_is_taken_or_refused_as_the_vectors_say(case: dict[str, Any]) -> None:
+    if case["rule"] == "ok":
+        assert decode_doubt(case["subject"], raw_of(case))[1] == json.loads(raw_of(case))
+        with pytest.raises(Refused):                    # the reader of a console without it: refused
+            decode_text(case["subject"], raw_of(case))
+    else:
+        with pytest.raises(Refused):
+            decode_doubt(case["subject"], raw_of(case))
+
+
+def _doubts_of(view: View) -> dict[str, bool]:
+    return {r["id"]: r["doubt"] for r in view.prompts()["prompts"]}
+
+
+def test_a_doubt_marks_its_prompt_and_no_other_and_changes_nothing_else() -> None:
+    view, _reader, bridge = setup()
+    bridge.record("aaaaa", "bbbbb")
+    bridge.text(*texts(), rid="bbbbb")
+    bridge.text(*texts(), rid="ccccc")                  # one the record does not list
+    before = {r["id"]: r for r in view.prompts()["prompts"]}
+    assert not any(r["doubt"] for r in before.values())
+    for rid in ("aaaaa", "bbbbb", "ddddd"):             # ddddd: a doubt alone is no row
+        bridge.doubt(rid=rid)
+    after = {r["id"]: r for r in view.prompts()["prompts"]}
+    assert after == {rid: {**row, "doubt": rid != "ccccc"} for rid, row in before.items()}
+    bridge.doubt(rid="ccccc")
+    assert _doubts_of(view) == {"aaaaa": True, "bbbbb": True, "ccccc": True}
+
+
+@pytest.mark.parametrize("doubt_first", [False, True], ids=["closed-then-doubt", "doubt-then-closed"])
+@pytest.mark.parametrize("by", ["messages", "record", "record-answered-under-open-texts", "messages-under-open-record"])
+def test_a_closed_prompt_wins_over_doubt_in_either_order(doubt_first: bool, by: str) -> None:
+    view, _reader, bridge = setup()
+    if by == "messages-under-open-record":
+        bridge.record(RID)
+    if by == "record-answered-under-open-texts":
+        bridge.text(*texts())
+
+    def end() -> None:
+        if by.startswith("record"):
+            bridge.record(RID, state="answered")
+        else:
+            bridge.text(closed("terminal"))
+
+    steps = [bridge.doubt, end] if doubt_first else [end, bridge.doubt]
+    for step in steps:
+        step()
+    assert _doubts_of(view) == {RID: False}
+
+
+def test_the_same_id_asked_again_is_not_in_doubt() -> None:
+    view, _reader, bridge = setup()
+    bridge.doubt(asked=int(NOW) - 600)                  # of an earlier asking with this id
+    bridge.text(*texts())
+    assert _doubts_of(view) == {RID: False}
+    bridge.record(RID)
+    assert _doubts_of(view) == {RID: False}
+    bridge.doubt()
+    assert _doubts_of(view) == {RID: True}
+    bridge.text(*texts(asked=int(NOW) - 5))             # asked again: the text shown is the new one
+    assert _doubts_of(view) == {RID: False}
+
+
+@pytest.mark.parametrize("over", [{"exp": int(NOW)}, {"iat": int(NOW) - 1801, "exp": int(NOW) - 1}],
+                         ids=["bad-times", "expired"])
+def test_a_broken_or_expired_doubt_leaves_record_and_texts_standing(over: dict[str, Any]) -> None:
+    view, _reader, bridge = setup()
+    bridge.record(RID)
+    bridge.text(*texts())
+    before = view.prompts()["prompts"]
+    message = {"v": 1, "kind": "doubt", "asked": int(NOW) - 60, "iat": int(NOW), "exp": int(NOW) + 1800, **over}
+    bridge.put(f"prompt.dion.{A}~{RID}~doubt", json.dumps(message).encode())
+    assert not bridge.put(f"prompt.dion.{A}~{RID}~doubt", b"{")
+    assert view.prompts()["prompts"] == before and before[0]["doubt"] is False
+
+
+def test_a_broken_doubt_leaves_the_one_held() -> None:
+    view, _reader, bridge = setup()
+    bridge.text(*texts())
+    bridge.doubt()
+    assert not bridge.put(f"prompt.dion.{A}~{RID}~doubt", b"{")
+    assert _doubts_of(view) == {RID: True}
 
 
 def test_the_text_is_passed_on_unchanged() -> None:

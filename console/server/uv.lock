@@ -232,7 +232,7 @@ wheels = [
 
 [[package]]
 name = "choirbus"
-version = "0.133.0"
+version = "0.134.0"
 source = { editable = "../../mcp" }
 dependencies = [
     { name = "aiohttp" },
@@ -267,6 +267,7 @@ dev = [
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
     { name = "pytest-timeout", specifier = "==2.4.0" },
+    { name = "pytest-xdist", specifier = "==3.8.0" },
 ]
 
 [[package]]

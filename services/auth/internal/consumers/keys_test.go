@@ -59,7 +59,7 @@ func TestTheKeysPrefixMustDiffer(t *testing.T) {
 func TestAnAgentsKeysConsumerReadsAllRecords(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats", Trust: "trust"}}
 	find := func(home string) *spec {
-		for _, w := range m.desired("agent-a", "alice", home, []string{"home"}, true) {
+		for _, w := range m.desired("agent-a", "alice", home, []string{"home"}, true, true) {
 			if w.keys {
 				return &w
 			}

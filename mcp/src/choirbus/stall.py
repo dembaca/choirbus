@@ -5,8 +5,8 @@ sees work stall. The MCP server of the agent wearing the 👑 looks for it in it
 heartbeat (lease.heartbeat, watch()): no model, no tokens while it is quiet.
 
 A **stall** is something open — a task in open / active / blocked / review
-(tasks.build, as coordinator("tasks") gives them, not one whose assignee said
-WAITING: that wait is on purpose), an ask_human ask without its answer, or a
+(tasks.build, as coordinator("tasks") gives them, not one that waits on
+purpose: who is next said WAITING, the coordinator as well, _waits), an ask_human ask without its answer, or a
 post in the work channel that @-mentions a reachable agent and has no reply
 by that agent in its thread after it (not an agent's fyi post, not older than
 a day) — and for CB_STALL_SEC (default 600 s) no post there by an agent or a
@@ -31,14 +31,17 @@ any event: pushed as a channel tag (RT-6.12), from wait_for_events, and the
 hooks' pending count (/v1/pending) includes it for the Stop hook's drain and
 the listener.
 
-Wakes in one quiet period back off: CB_STALL_SEC after the last activity,
-then twice that after the wake, doubling, each gap capped at
-CB_REMIND_MAX_SEC (8 h); any activity starts over. The server looks at every
-heartbeat while it holds the crown (one read of the work channel, as
+Wakes back off: CB_STALL_SEC after the last activity, then twice that after
+the wake, doubling, each gap capped at CB_REMIND_MAX_SEC (8 h). Activity
+starts over only when the open items changed since the last wake (#666);
+over the same list it moves the next wake to at least CB_STALL_SEC after it,
+and the gaps go on growing up to the cap, never to silence. The server looks
+at every heartbeat while it holds the crown (one read of the work channel, as
 coordinator("tasks") makes), sooner when a wake is due. stall-<uid>.env in
-the state dir keeps QUIET (epoch ms of the activity it counts from), WAKES,
-NEXT (epoch of the next possible wake) and FROM (taking the crown, or a
-restart with it, allows no wake for CB_STALL_SEC: the previous holder's
+the state dir keeps QUIET (epoch ms of the activity it counts from), of the
+last wake WAKES (its number), NEXT (epoch of the next possible one), LIST
+(_list_key of its items) and SEEN (its QUIET), and FROM (taking the crown, or
+a restart with it, allows no wake for CB_STALL_SEC: the previous holder's
 backoff is not on the bus), so a restart does not wake early. DMs
 between other agents are theirs: the coordinator sees the work channel only.
 """
@@ -47,11 +50,13 @@ from __future__ import annotations
 
 import logging
 import time
+import zlib
 from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, asks, debug, gate, lease, mandate, owners, remind, session_file, stats, tasks
+from . import a2a, asklapse, asks, debug, gate, lease, mandate, owners, remind, session_file, stats, tasks
 from .model import Mark, Post
 
 if TYPE_CHECKING:
@@ -98,15 +103,23 @@ def _hhmm(ms: int) -> str:
     return time.strftime("%H:%M", time.localtime(ms / 1000)) if ms else "–"
 
 
-def quiet_since(posts: Sequence[Post], classes: list[str], uid: str = "") -> tuple[int, int]:
+def _accounts(uid: str, bots: Mapping[str, str]) -> set[str]:
+    """The authors an agent's posts are read under: itself and its bridge bot; none without `uid`."""
+    return {uid, *(bot for bot, agent in bots.items() if agent == uid)} if uid else set()
+
+
+def quiet_since(posts: Sequence[Post], classes: list[str], uid: str = "",
+                bots: Mapping[str, str] = MappingProxyType({})) -> tuple[int, int]:
     """Epoch ms of the newest post by an agent or trusted human other than
     `uid` (the crown holder), and of the newest post by `uid`; reminders and
-    system posts do not count. 0 without one."""
+    system posts do not count. 0 without one. A post by `uid`'s bridge bot
+    (`bots`: tasks.copiers), the copy of one of its own, is its own (#1851)."""
+    mine = _accounts(uid, bots)
     counted = [p for p, c in zip(posts, classes, strict=True)
                if c != gate.OTHER and not p.type and not p.delete_at
                and p.kind not in a2a.SERVER_OWN]
-    return (max((_at(p) for p in counted if p.user_id != uid), default=0),
-            max((_at(p) for p in counted if uid and p.user_id == uid), default=0))
+    return (max((_at(p) for p in counted if p.user_id not in mine), default=0),
+            max((_at(p) for p in counted if p.user_id in mine), default=0))
 
 
 _seen_answers: dict[str, int] = {}  # answer → first look that saw it, for one without create_at
@@ -145,19 +158,98 @@ def _busy(row: Any) -> bool:
     return row.status == "working" or bool(getattr(row, "background", ""))
 
 
-def _reachable(roster: Sequence[Any]) -> set[str]:
-    """Who is on the roster (tasks.reachable, #651)."""
-    return tasks.reachable(roster)
+def _name(row: Any) -> str:
+    """An agent's one name in the check: its NATS name, which its posts carry; the roster may show it by its
+    bridge bot's. A row without one goes by its username."""
+    return str(row.user_id or row.username)
+
+
+def _agents(roster: Sequence[Any]) -> dict[str, str]:
+    """Who is on the roster (tasks.reachable, #651): each name it has an agent by, lower case as
+    tasks.mentions reads them, and the agent's one name (_name)."""
+    return {n.lower(): _name(r) for r in roster for n in (r.username, r.user_id) if n}
+
+
+def _addressed(message: str, agents: Mapping[str, str], author: str) -> list[str]:
+    """The agents of the roster (`agents`: _agents) a post names, by any name of theirs as a TASK's are read
+    (tasks.agent_of: NATS name, bridge bot, readable name), without its author."""
+    named = (agents.get(tasks.agent_of(name).lower(), "") for name in tasks.mentions(message))
+    return [agent for agent in dict.fromkeys(named) if agent not in ("", author)]
+
+
+def _name_originals(found: Sequence[dict[str, Any]], copied: Mapping[str, str]) -> None:
+    """An item that is the bridge's copy goes by its NATS original's id (`copied`: tasks.originals), as before
+    the restart, so the list and its backoff stay the same (#1851)."""
+    for i in found:
+        i["id"] = copied.get(i["id"], i["id"])
+
+
+async def _asks_back(client: ChatPort, uid: str, posts: Sequence[Post], copied: Mapping[str, str],
+                     bots: Mapping[str, str], roster: Sequence[Any], chan: str, now_ms: int) -> dict[str, str]:
+    """The copied asks that may still wait, copy id -> NATS id (RT-6.19 step 2, #1851). The bridge's history shows
+    people's reactions, not the ✅ of an agent that closed an ask, so the asker says it: this session's own asks
+    file, else the fresh ask state record of an agent on the `roster`, which covers its own home's asks alone (none
+    in a guest channel `chan`). Without either an ask counts for its 24 h, not for the days of the read (#730)."""
+    asked = [p for p in posts if p.kind == a2a.ASK and p.id in copied]
+    if not asked:
+        return {}
+    waits = {} if chan else await _waiting_asks(client, {_name(r) for r in roster if not r.crown_of})
+    waits[uid] = _own_waiting(uid)
+    return {p.id: copied[p.id] for p in asked if _may_wait(p, copied[p.id], waits.get(bots[p.user_id]), now_ms)}
+
+
+async def _waiting_asks(client: ChatPort, here: Collection[str]) -> dict[str, set[str]]:
+    """Agent -> its asks that wait by its own record, for the agents in `here`; {} when it cannot be read."""
+    try:
+        got = await client.asks_waiting()
+    except Exception as exc:  # noqa: BLE001 — not known: an ask counts for its 24 h
+        log.debug("ask state records not read: %s", type(exc).__name__)
+        return {}
+    return {agent: set(open_) for agent, open_ in got.items() if agent in here}
+
+
+def _own_waiting(uid: str) -> set[str]:
+    """This session's own open asks: those to a human, and its questions to the 👑 (asks.waiting leaves them out)."""
+    return {a[0] for a in (*asks.waiting(uid), *asks.questions_open(uid))}
+
+
+def _may_wait(p: Post, nats: str, waits: Collection[str] | None, now_ms: int) -> bool:
+    return now_ms - _at(p) < asks.APPROVAL_SEC * 1000 if waits is None else nats in waits
+
+
+def _waits(row: Mapping[str, Any], thread: Sequence[Post], who: Callable[[Post], str], me: str) -> bool:
+    """Whether the task waits on purpose (RT-6.19 step 2): its assignee's last status word is WAITING, or,
+    where the turn is not the assignee's (blocked, review, nobody assigned), the last one since by the
+    task's author or the crown holder `me` is: the coordinator itself waits, say for CI before a merge."""
+    agent = row.get("agent")
+    said = [(who(p), p.kind) for p in sorted(thread, key=_at) if a2a.status(p.kind)]
+    last = _last_by(said, agent)
+    if last >= 0 and said[last][1] == "WAITING":
+        return True
+    if agent and row.get("status") not in ("blocked", "review"):
+        return False
+    return _last_waits(said[last + 1:], (row.get("by"), me))
+
+
+def _last_by(said: Sequence[tuple[str, str | None]], agent: Any) -> int:
+    """The index of the assignee's last status word in `said`, -1 for none (or no assignee)."""
+    return max((n for n, (author, _) in enumerate(said) if agent and author == agent), default=-1)
+
+
+def _last_waits(said: Sequence[tuple[str, str | None]], whose: tuple[Any, str]) -> bool:
+    """Whether the last status word by one of `whose` (the task's author, the crown holder) is WAITING."""
+    since = [word for author, word in said if author and author in whose]
+    return bool(since) and since[-1] == "WAITING"
 
 
 def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
-          rows: Sequence[Mapping[str, Any]], reachable: set[str], now_ms: int,
+          rows: Sequence[Mapping[str, Any]], agents: Mapping[str, str], now_ms: int,
           trusted: Collection[str] = (), me: str = "",
           foreign: Collection[str] = (), unapproved: Collection[tuple[str, ...]] = (),
           over_nats: bool = False, held: Mapping[str, bool] = tasks.NO_HELD) -> list[dict[str, Any]]:
     """The open items, longest quiet first: {what, id, title, next, last, at}; `held`: tasks.open_asks.
     An ask still within its 24 h by `me` (the crown holder) or by an agent in
-    `reachable` is marked reminded: that agent's server reminds the human
+    `agents` (_agents) is marked reminded: that agent's server reminds the human
     (remind.py), so it is listed but wakes nobody (RT-6.19 step 2). So is a
     task whose assignee has such an ask open: it waits on that human."""
     live = [p for p in posts if not p.type and not p.delete_at]
@@ -166,18 +258,19 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
         by_thread.setdefault(p.thread, []).append(p)
 
     def who(p: Post) -> str:
-        return names.get(p.user_id, "")
+        name = names.get(p.user_id, "")
+        return agents.get(name.lower(), name)
 
     out: list[dict[str, Any]] = []
     on_human: dict[str, dict[str, Any]] = {}  # agent → its reminded ask
     by_id = {p.id: p for p in live}
-    for a in tasks.actionable(tasks.open_asks(live, names, trusted, foreign, unapproved, held), by_id, reachable,
+    for a in tasks.actionable(tasks.open_asks(live, names, trusted, foreign, unapproved, held), by_id, agents,
                               me, now_ms, over_nats):
         post = by_id.get(a["ask"])
         asked = _at(post) if post else 0
         at, last = _last(by_thread.get((post.root_id if post else "") or a["ask"], []), names)
         by = a.get("by", "")
-        reminded = bool(by) and (by == me or by in reachable)
+        reminded = bool(by) and (by == me or by in agents)
         if asked and now_ms - asked >= asks.APPROVAL_SEC * 1000:
             what, nxt = "ask expired", f"{by or '–'}: resolve it, open a new ask"
         elif a.get("question"):
@@ -202,10 +295,8 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
             continue
         thread = by_thread.get(r["task"], [])
         agent = r.get("agent")
-        said = [p.kind for p in sorted(thread, key=_at) if agent and who(p) == agent]
-        said = [w for w in said if w and a2a.status(w)]
-        if said and said[-1] == "WAITING":
-            continue  # the assignee waits on purpose
+        if _waits(r, thread, who, me):
+            continue
         nxt = {"open": agent or "nobody: assign it", "active": agent,
                "blocked": r.get("by"), "review": r.get("by")}[status] or "–"
         at, last = _last(thread, names)
@@ -227,9 +318,7 @@ def items(posts: Sequence[Post], names: Mapping[str, str], classes: list[str],
                 or (cls[pid] in gate.AGENTS and p.intent == a2a.FYI)):
             continue
         thread = by_thread.get(p.root_id or pid, [])
-        for agent in dict.fromkeys(tasks.mentions(p.message)):
-            if agent == who(p) or agent not in reachable:
-                continue
+        for agent in _addressed(p.message, agents, who(p)):
             if any(who(q) == agent and _at(q) > _at(p) for q in thread):
                 continue
             out.append({"what": "post", "id": pid, "title": tasks.title(p.message),
@@ -271,7 +360,7 @@ def digest(found: Sequence[Mapping[str, Any]], quiet_ms: int, now: float,
 
 # --- the state ---------------------------------------------------------------------
 
-_KEYS = ("QUIET", "WAKES", "NEXT", "FROM")
+_KEYS = ("QUIET", "WAKES", "NEXT", "LIST", "SEEN", "FROM")
 
 
 def _path(uid: str) -> Path:
@@ -297,12 +386,11 @@ def _read(uid: str, chan: str = "") -> dict[str, float]:
     return {k: float(raw.get(k + sfx, 0.0)) for k in _KEYS}
 
 
-def _save(uid: str, quiet_ms: int, wakes: int, nxt: float, frm: float, chan: str = "") -> None:
-    raw, sfx = _raw(uid), f"@{chan}" if chan else ""
-    raw.update({"QUIET" + sfx: str(quiet_ms), "WAKES" + sfx: str(wakes), "NEXT" + sfx: f"{nxt:.3f}"})
-    if not chan:  # a guest inherits the home's FROM (a fresh crown, RT-6.19 step 4)
-        raw["FROM"] = f"{frm:.3f}"
-    _write(uid, raw)
+def _save(uid: str, chan: str = "", **values: float) -> None:
+    """Write these keys of the home, or of the guest channel `chan`; the others stay. FROM is the
+    home's alone: a guest inherits it (a fresh crown, RT-6.19 step 4)."""
+    sfx = f"@{chan}" if chan else ""
+    _write(uid, _raw(uid) | {k + sfx: str(v) if isinstance(v, int) else f"{v:.3f}" for k, v in values.items()})
 
 
 def _write(uid: str, raw: dict[str, str]) -> None:
@@ -324,8 +412,24 @@ def crowned(uid: str, now: float | None = None) -> None:
     """The server just took the crown (or restarted with it): the previous
     holder's backoff is not on the bus, so the first wake comes not before
     CB_STALL_SEC from now (FROM)."""
-    st = _read(uid)
-    _save(uid, int(st["QUIET"]), int(st["WAKES"]), st["NEXT"], (now or time.time()) + stall_sec())
+    _save(uid, FROM=(now or time.time()) + stall_sec())
+
+
+def _list_key(found: Sequence[Mapping[str, Any]]) -> int:
+    """The open items that need an agent, by what and id, as one number: whether the list is still the
+    last wake's (#666). A reminded item wakes nobody, so it does not change the list."""
+    return zlib.crc32("\n".join(sorted(f"{i['what']} {i['id']}" for i in found if not i.get("reminded"))).encode())
+
+
+def _due(st: Mapping[str, float], key: int, quiet: int) -> tuple[int, float]:
+    """(wakes so far, epoch of the next one) in the backoff (RT-6.19 step 4). Activity since the last wake
+    (SEEN) starts it over only with another list than that wake's (LIST); over the same list it moves the
+    next wake to CB_STALL_SEC after it at least. Judged anew at each look and not saved, so an item that
+    comes and goes between two wakes leaves the backoff as it was."""
+    wakes, soonest = int(st["WAKES"]), quiet / 1000 + stall_sec()
+    if wakes and (key == st["LIST"] or quiet <= st["SEEN"]):
+        return wakes, max(st["NEXT"], soonest)
+    return 0, soonest
 
 
 # --- the check -----------------------------------------------------------------------
@@ -335,23 +439,32 @@ class _Look:
     the quiet period (RT-6.19 steps 2 to 4)."""
 
     def __init__(self, uid: str, chan: str, name: str, found: list[dict[str, Any]],
-                 quiet: int, wakes: int, nxt: float, frm: float) -> None:
+                 quiet: int, wakes: int, nxt: float) -> None:
         self.uid, self.chan, self.name, self.found = uid, chan, name, found
-        self.quiet, self.wakes, self.nxt, self.frm = quiet, wakes, nxt, frm
+        self.quiet, self.wakes, self.nxt = quiet, wakes, nxt
 
     def save(self) -> None:
-        _save(self.uid, self.quiet, self.wakes, self.nxt, self.frm, self.chan)
+        """No wake at this look: what the last one left stays."""
+        _save(self.uid, self.chan, QUIET=self.quiet)
+
+    def woke(self, now: float) -> float:
+        """The agent is woken for this channel: the gap until the next wake."""
+        self.wakes += 1
+        gap = backoff(self.wakes)
+        _save(self.uid, self.chan, QUIET=self.quiet, WAKES=self.wakes, NEXT=now + gap,
+              LIST=_list_key(self.found), SEEN=self.quiet)
+        return gap
 
 
 async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: str = "",
                 frm: float = 0.0) -> _Look | None:
     """One channel: the home (`chan` empty) or a guest where this coordinator's
-    mandate stands (step 6). None for a guest whose home has a live crown of
-    its own: that coordinator looks first, this one only steps in when it is gone."""
-    now_ms = int(now * 1000)
-    roster = await lease.roster_in(client, chan, name) if chan else await lease.roster(client)
-    if chan and lease.crown_in(roster):
+    mandate stands (step 6). None for a guest whose home has a reachable coordinator of
+    its own: that one looks first, this one only steps in when it is gone."""
+    if chan and lease.guest_crown(name):
         return None
+    now_ms = int(now * 1000)
+    roster = lease.guest_roster(name) if chan else await lease.roster(client)
     st = _read(uid, chan)
     posts = await (client.posts_after(tasks.since_ms(now), channel_id=chan) if chan
                    else client.posts_after(tasks.since_ms(now)))
@@ -360,16 +473,20 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     posts = await foreignview.shown(client, posts, uid)  # RT-6.63 step 5: a held stranger's post is no item
     reactors = {r.user_id for p in posts for r in p.reactions}
     names = await client.usernames(({p.user_id for p in posts} | reactors | {uid}) - {""})
+    # After a restart the read holds the bridge's copies in place of the posts the session no longer has: each
+    # counts as its agent's original, once, in the original's thread (#1851).
+    bots = tasks.copiers(posts, names, await lease.bot_agents(client, posts))
+    copied, posts = tasks.originals(posts, bots), tasks.one_thread(posts, bots)
     classes = await gate.author_classes(client, posts)
     # The crown holder's own posts (its nudges) and own `working` (its wake
     # turn) start no quiet period: only someone else's activity does.
-    quiet, own = quiet_since(posts, classes, uid)
+    quiet, own = quiet_since(posts, classes, uid, bots)
     trusted = await client.trusted_humans()
     unapproved = await client.unapproved(posts)  # RT-6.42: a not_approver answer answers nothing
     # RT-6.19 step 2 (0.71.33): a human's answer on an ask is activity like
     # their post: the task it shielded gets CB_STALL_SEC before it is due.
     quiet = max(quiet, answered_since(posts, names, trusted, now_ms, unapproved))
-    if any(_busy(r) and r.username != names.get(uid) for r in roster):
+    if any(_busy(r) and _name(r) not in (uid, names.get(uid)) for r in roster):
         quiet = now_ms
     untrusted: set[str] = set()
     gated = await gate.active(client)  # in doubt on (ADR-016), not "trusted resolved"
@@ -377,27 +494,28 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
         untrusted = {p.id for p, c in zip(posts, classes, strict=True)
                      if c in (gate.OTHER, gate.FOREIGN) and not p.root_id}
     rows = tasks.build(posts, names, now_ms=now_ms, untrusted=untrusted,
-                       coordinators={r.username for r in roster if r.coordinator},
-                       bots=await lease.bot_agents(client, posts))
+                       coordinators=tasks.coordinators(roster),
+                       bots=bots)
+    # From here on a copy's author goes by its agent's NATS name, and a copied ask that may wait is its original.
+    names = {**names, **bots, **dict(zip(bots.values(), bots.values(), strict=True))}
+    posts = tasks.as_originals(posts, await _asks_back(client, uid, posts, copied, bots, roster, chan, now_ms), bots)
     # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001).
     foreign = await owners.foreign(client, tasks.ask_closers(posts)) if gated else {}
-    found = items(posts, names, classes, rows, _reachable(roster), now_ms, trusted,
+    found = items(posts, names, classes, rows, _agents(roster), now_ms, trusted,
                   me=names.get(uid, ""), foreign=set(foreign), unapproved=unapproved,
                   over_nats=await lease.channel_over_nats(client, chan),
                   held={**await client.held_by_askers(posts), **asks.held_asks(uid)})
     if chan:
         for i in found:
             i["channel"] = name
+    _name_originals(found, copied)
     if not quiet:  # nothing that counts in the window: the saved start, else the oldest open item
         quiet = int(st["QUIET"]) or min((i["at"] for i in found if i["at"]), default=now_ms)
-    wakes, nxt = int(st["WAKES"]), st["NEXT"]
-    if quiet > st["QUIET"]:
-        wakes, nxt = 0, quiet / 1000 + stall_sec()  # activity: a new quiet period
-    else:
-        quiet = int(st["QUIET"])
+    quiet = max(quiet, int(st["QUIET"]))
+    wakes, nxt = _due(st, _list_key(found), quiet)
     # Own posts and a fresh crown only push the next wake out; the backoff goes on.
     nxt = max(nxt, own / 1000 + stall_sec() if own else 0.0, frm)
-    return _Look(uid, chan, name, found, quiet, wakes, nxt, frm)
+    return _Look(uid, chan, name, found, quiet, wakes, nxt)
 
 
 async def check(client: ChatPort, uid: str, now: float | None = None) -> float | None:
@@ -443,12 +561,7 @@ async def check(client: ChatPort, uid: str, now: float | None = None) -> float |
                   [lk.name for lk in due if lk.chan])
     if not waiting() and (sink is None or not sink(text)):
         return None  # nobody to wake yet: look again at the next tick
-    for lk in due:
-        lk.wakes += 1
-        gap = backoff(lk.wakes)
-        _save(uid, lk.quiet, lk.wakes, now + gap, lk.frm, lk.chan)
-        waits.append(gap)
-    return min(waits)
+    return min(waits + [lk.woke(now) for lk in due])
 
 
 async def watch(client: ChatPort) -> float | None:
@@ -473,7 +586,7 @@ async def watch(client: ChatPort) -> float | None:
     # RT-6.26 step 1: the home's pinned posts read again for a mandate; RT-6.31
     # step 2: the home's debug record read again; RT-6.9 step 2: a day's STATS part;
     # RT-6.6 step 7: the holder's header once the mode or the mandate changed.
-    for name, step in (("reminders", remind.tick), ("mandate", mandate.tick),
+    for name, step in (("lapsed asks", asklapse.tick), ("reminders", remind.tick), ("mandate", mandate.tick),
                        ("header", lease.header_tick), ("debug", debug.tick),
                        ("stats", stats.tick), ("stall", check)):
         if step is check and not held:

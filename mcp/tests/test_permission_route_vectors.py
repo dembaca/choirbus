@@ -60,7 +60,7 @@ def row_of(case: Obj) -> Obj | None:
         "where": "answer in the DM or the terminal; it may already be answered there", "tool": says["tool"], "allow": says["allow"],
         "salt": says["salt"] if joined["state"] == "whole" else None, "call": joined["call"], "description": joined["description"],
         "answerable": joined["signable"] and agent["reachable"] and new_enough(agent["release"]),
-        "last": joined["last"], "outcome": joined["outcome"]}
+        "doubt": False, "last": joined["last"], "outcome": joined["outcome"]}
 
 
 @pytest.mark.parametrize("case", ROUTE["rows"], ids=ids)

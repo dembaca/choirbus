@@ -22,8 +22,8 @@ from typing import Any
 import pytest
 from fakes import WORK
 from test_nats_port import ME
-from test_natsbus import (FakeLogin, FakeMsg, Rig, _api, _consumer_specs, _presence_reply, _reply, _unit_bus, until,
-                          server_has_subs)
+from test_natsbus import (FakeLogin, FakeMsg, Rig, _api, _consumer_specs, _presence_reply, _reply, _unit_bus, attested,
+                          until, server_has_subs)
 from record_rig import _record
 from ask_world import _att
 from reply_world import Carrier, _world
@@ -516,6 +516,7 @@ def test_the_compose_helper_finds_the_port(world: World) -> None:
 
 REPLY_YES = PersonMessage("post", ANSWER, "dembaca", text="yes abcde", mm_root=PROMPT)
 REPLY_NO = PersonMessage("post", ANSWER, "dembaca", text="no abcde", mm_root=PROMPT)
+ASK_MM = 1_700_000_000_000  # the prompt post's Mattermost time (Cb-Prompt-Written), ms
 EVERY_FORM = [(YES, "allow"), (NO, "deny"), (REPLY_YES, "allow"), (REPLY_NO, "deny"), (UP, "allow"), (DOWN, "deny")]
 FORMS = ["yes", "no", "yes in the thread", "no in the thread", "thumbs up", "thumbs down"]
 
@@ -581,6 +582,31 @@ async def test_without_a_server_time_for_the_prompt_a_yes_does_not_count_and_a_n
     (note,) = world.ops("note")
     assert note["close"] is False and note["text"] == permission.untimed_yes("abcde")
     await _hears(world, NO)
+    assert _verdicts(world) == [{"request_id": "abcde", "behavior": "deny"}]
+
+
+@pytest.mark.parametrize(("answer", "reason", "line"), [
+    (dataclasses.replace(YES, mm_at=ASK_MM + 1, edit_at=ASK_MM + 5), "the answer's post was edited",
+     permission.edited_yes),
+    (dataclasses.replace(REPLY_YES, mm_at=ASK_MM + 1, edit_at=ASK_MM + 5), "the answer's post was edited",
+     permission.edited_yes),
+    (YES, "the answer's Mattermost time is not known", permission.unwritten_yes),
+], ids=["an edited yes", "an edited yes in the thread", "a yes without its time"])
+async def test_a_yes_that_mattermosts_times_refuse_gets_its_line_once_and_a_no_still_denies(
+        world: World, answer: PersonMessage, reason: str, line: Any) -> None:
+    """RT-6.13 step 7: a yes counts only from a post never edited, and, where the bridge named the prompt's
+    Mattermost time, only from one it names its own: the person is told once why, the prompt stays open; a no
+    always counts, edited or not."""
+    await _prompted(world)
+    pending = promptrelay._relay.get("abcde")
+    assert pending is not None
+    pending.mm_at = ASK_MM
+    await _hears(world, answer)
+    await _hears(world, answer)
+    assert _verdicts(world) == [] and ("verdict refused", "abcde", reason) in world.notes
+    (note,) = world.ops("note")
+    assert note["close"] is False and note["text"] == line("abcde")
+    await _hears(world, dataclasses.replace(NO, mm_at=ASK_MM + 1, edit_at=ASK_MM + 5))
     assert _verdicts(world) == [{"request_id": "abcde", "behavior": "deny"}]
 
 
@@ -680,6 +706,7 @@ class _Presences:
 
 def _bus_and_clocks(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, _Clocks, _Presences]:
     clocks, (bus, _) = _Clocks(monkeypatch), _unit_bus()
+    attested(bus, NOW)
     return bus, clocks, _Presences(bus)
 
 
@@ -916,6 +943,7 @@ async def test_unit_a_persons_dm_on_the_dm_consumer_reaches_the_callback_strictl
     """RT-6.13 step 7: `<bus>.hu.dm.<name>.<anchor>` on `<name>_dm`, the person the subject's last
     token; another agent's lane, a malformed body and a repeat are dropped; the cursor passes it."""
     bus, events = _unit_bus()
+    attested(bus)
     got: list[natsbus.PersonEvent] = []
     bus.on_person_dm = got.append
     body = json.dumps({"v": 1, "kind": "post", "text": "yes abcde", "name": "dembaca", "mm": ANSWER,
@@ -936,6 +964,7 @@ async def test_unit_a_persons_dm_carries_the_servers_time_and_moves_the_buss_clo
     in when the callback runs. So a prompt added after a direct message was delivered is never older than
     that message, whatever the host's clock says."""
     bus, _ = _unit_bus()
+    attested(bus)
     seen: list[tuple[float, float]] = []
     bus.on_person_dm = lambda ev: seen.append((ev.time, bus.server_now))
     body = json.dumps({"v": 1, "kind": "post", "text": "yes abcde", "name": "dembaca", "mm": ANSWER,

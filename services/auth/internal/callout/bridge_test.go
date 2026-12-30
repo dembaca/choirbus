@@ -156,7 +156,7 @@ func TestTheBridgePermissionsArePinned(t *testing.T) {
 	}) {
 		t.Errorf("the bridge reads or manages PROMPTS: %v", p.Pub.Allow)
 	}
-	if !slices.Equal(p.Pub.Deny, []string{"bus.ans.>", "bus.remark.>"}) ||
+	if !slices.Equal(p.Pub.Deny, []string{"bus.ans.>", "bus.note.>"}) ||
 		!slices.Equal(p.Sub.Allow, []string{"_INBOX_bridge.>", "deliver.bridge.>", "req.>"}) {
 		t.Errorf("deny %v, subscribe %v", p.Pub.Deny, p.Sub.Allow)
 	}

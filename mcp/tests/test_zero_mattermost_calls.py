@@ -471,6 +471,12 @@ async def _(a: Audit) -> None:
     assert r.status_code == 200
 
 
+@row("hook_context_reset")
+async def _(a: Audit) -> None:
+    # RT-6.68: the Stop hook's check for a long session
+    assert (await a.call("POST", "/v1/context-reset", body={})).status_code == 200
+
+
 @row("hook_handoff")
 async def _(a: Audit) -> None:
     assert (

@@ -239,7 +239,7 @@ func (s *Service) trimAtIssue(ctx context.Context, person, login string, gone []
 // (AgentHomes) and refuses the login with ErrHomeClosed.
 func (s *Service) agentConsumers(ctx context.Context, uc *jwt.UserClaims, agent string, id token.Identity,
 	cid consumers.Identity, channels []string, home string, hello Hello) error {
-	if err := s.reconcile(consumers.AfterLoss(ctx, hello.Lost), uc, agent, id.Owner, cid, channels, home, hello.Since); err != nil {
+	if err := s.reconcile(consumers.ReadsRemarks(consumers.AfterLoss(ctx, hello.Lost), readsRemarks(hello.Remarks)), uc, agent, id.Owner, cid, channels, home, hello.Since); err != nil {
 		return err
 	}
 	member, err := s.memberships(ctx, id, channels)

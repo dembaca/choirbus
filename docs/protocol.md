@@ -68,7 +68,8 @@ which come from the directory's membership, not from a bot's.
 Suggested prefixes in threads: `HELLO` (session announcement), `TASK` (a
 top-level post whose thread is the task), `ACK`, `PROGRESS`, `BLOCKED`,
 `RESULT` (or `PR #n`), `IDLE` (turn ended, unreachable until resumed), `BYE`
-(sign-off), `HANDOVER` / `DELEGATE` (coordinator), `DONE` / `CANCEL`. As the
+(sign-off), `HANDOVER` / `DELEGATE` (coordinator), `DONE` / `CANCEL`, and
+`ANSWER` (an agent's answer to a person; the server sets it). As the
 first word of a post they are machine-readable: the MCP server keeps each
 task's state from them and writes `props.a2a` (an A2A TaskState and an intent)
 on its own posts (`post_message` and `reply_in_thread` take the word as
@@ -294,14 +295,18 @@ The three bodies, format v1:
 | `mm_root` | post | The Mattermost id of the thread's root, only in a thread |
 | `root` | post | The root's stream sequence, when the root is on NATS |
 | `files` | post | The files the post carries: their count, or, where the home's file handler is wired (plan B piece 15, on everywhere from 0.118.0), their Mattermost ids — a list of at most 10, each 26 characters of `[a-z0-9]`, none twice. The files stay on Mattermost; a session fetches one by id over its file request (RT-6.23). Without the file handler the count is what a host before the list reads |
-| `cut` | post | `true` when the text was cut: at 16 000 characters, and further until the body fits the stream's 64 KiB |
+| `cut` | post | `true` when the text was cut: at 16 000 characters, and further until the body fits the stream's 64 KiB less 256 bytes left for the headers |
 | `emoji` | reaction, unreaction | The emoji's name |
 | `ref` | reaction, unreaction | The reacted post's stream sequence, when it is on NATS (an ask on Mattermost has none; one over NATS, plan B piece 6, has, which is every ask from 0.118.0) |
 
 There is no `props`: a decoder refuses a `<bus>.hu` body that carries one, an
 unknown or duplicate key, an unknown kind or a malformed id, and a `files` list over
 10, an entry that is no file id, or one named twice. Edits and deletes are not
-carried. An operator switches piece 15 on in a home only once every host **and the bridge** run the release that reads it: an older host or bridge refuses the record and reads every piece of that channel as off at once (hosts first, then the piece).
+carried. Mattermost's times go as NATS headers, never as fields this decoder would refuse:
+`Cb-Edited` on a post the bridge's catch-up read after it was edited, `Cb-Written` on a
+person's DM (`<bus>.hu.dm`), each in ms; a host reads them only on these subjects
+([arc42 §6.42 steps 1 and 9](arc42/06-runtime-view.md#642-peoples-posts-onto-nats),
+[§8.3](arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights)). An operator switches piece 15 on in a home only once every host **and the bridge** run the release that reads it: an older host or bridge refuses the record and reads every piece of that channel as off at once (hosts first, then the piece).
 post, its text included.
 
 ## Over NATS: a person's answer from the operator console
@@ -465,16 +470,60 @@ answers `{"state": …}`:
 | 403 | `cross_site` | Not the page's own fetch |
 | 403 | `login_stale` | The login is older than 10 minutes, the credential's answer right ended (`answer_until`), or NATS refused the publish (#628); `login` names `/login?fresh=1` |
 | 404 | `unknown` | No open ask over NATS the person may answer |
-| 409 | `ambiguous`, `cut`, `agent_gone`, `agent_release`, `choice`, `card`, `proof`, `class_unknown` | The ask cannot take this answer from the console (`ambiguous`: another agent's record lists the same id; `proof`: a signed approval for an ask that takes none; `class_unknown`: an answer without one, but a go / no-go ask's "no", while the console has not read the ask's full card, which alone states its class, RT-6.43 step 14) |
+| 409 | `ambiguous`, `cut`, `agent_gone`, `agent_release`, `choice`, `card`, `proof`, `class_unknown` | The ask cannot take this answer from the console (`ambiguous`: another agent's record lists the same id; `proof`: a signed approval for an ask that takes none; `class_unknown`: an answer without one, but a go / no-go ask's "no", while the console has not read the ask's full card, which alone states its class, RT-6.43 step 14; `agent_gone`: the agent is not running, and not ended on 0.134.0 or later with an ask that takes a choice, within the login's `answer_grace`) |
 | 410 | `expired` | Older than 24 h |
 | 413, 415 | `body`, `media_type` | Over 512 bytes, not JSON |
 | 429 | `rate` | Over a bound |
 | 503 | `unavailable` | No live connection, or NATS refused something the console cannot tell apart from this publish: nothing counts as sent |
 
 `/v1/asks` hands with each card its `sha256` (this hash, over the record's ask), `cut` and
-`console_answer` (whether the console may answer it, a hint the route checks again). An ask
+`console_answer` (whether the console may answer it, a hint the route checks again); since
+0.134.0 a row of an agent whose session ended carries `sent`, the choice this login sent it, where
+one went out ([RT-6.43 step 6](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator), #1547). An ask
 already answered is not refused: a changed answer reaches the agent as a correction, a repeat
 is dropped there.
+
+## Over NATS: a person's remark from the operator console
+
+[ADR-031](arc42/09-architecture-decisions.md#adr-031-the-consoles-free-text-answer-to-a-question-ask-and-a-remark-in-an-asks-thread),
+[arc42 §6.11 step 14](arc42/06-runtime-view.md#611-asking-a-human) (#770). A free text in an open ask's
+thread, under the person's own NATS credential:
+
+```
+<bus>.note.<home>.<anchor>  anchor: as for an answer; never "-"
+```
+
+The word on the wire is `note` (from 0.134.0), so that remarks only go to hosts that can read them: the login
+service puts the filter on an agent's people consumer only when the hello says `"remarks": true`, states that in
+the agent's attestation (`remarks`), and the console sends only to an agent whose attestation has it.
+
+The person is the subject's last token, never the body. The body, format v1, at most
+8 KiB, exactly these five keys:
+
+```json
+{"v": 1, "kind": "remark", "ask": 4711, "text": "Not before Monday.", "name": "Ann Example"}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `v` | `1` |
+| `kind` | `remark` |
+| `ask` | The ask's stream sequence, the thread's root: `n1:<home>:<ask>` |
+| `text` | 1 to 3000 bytes of UTF-8, not of white space alone, no control character but the line break, no direction or zero-width character |
+| `name` | Display only, 1 to 64 characters on one line, checked; a host drops it, the bridge shows it only on the answer card of a person without a bound account, beside the anchor |
+
+It is never an answer: it carries no choice and no card, and approves nothing. The
+shared cases are `tests/vectors/console-remark.json`. A host that has no fresh attestation of
+itself yet, as shortly after a reconnect, takes nothing people send, a remark included, until it can
+judge the sender ([arc42 §6.42 step 9a](arc42/06-runtime-view.md#642-peoples-posts-onto-nats)). A host before 0.134.0 gets none.
+The operator console publishes it from 0.134.0
+([arc42 §6.43 step 14](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
+
+The bridge (from 0.134.0) copies each into the ask's Mattermost thread under the writer's name,
+as a line quote with mentions, links and images defused, at most 10 a minute per person and home
+by the stream's time; the copy approves nothing and says nothing about delivery
+([arc42 §6.42 step 16](arc42/06-runtime-view.md#642-peoples-posts-onto-nats)). A bridge before
+0.134.0 copies none and logs a warning for each.
 
 ## Over NATS: an agent's reply or reaction to a person's post
 
@@ -554,19 +603,20 @@ sent and what the host shows is [arc42 §6.47 step 13](arc42/06-runtime-view.md#
 With plan B piece 10, on in every home from 0.118.0 (tool permission prompts by DM over the bridge,
 [arc42 §6.13 step 7](arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost)),
 the session asks the bridge on `<req>.permission.<agent>` with the request scaffold's
-envelope (kind `permission`), in one of two payloads, strict JSON:
+envelope (kind `permission`), in one of three payloads, strict JSON:
 
 ```json
 {"op": "prompt", "channel": "home", "id": "abcde", "to": "dembaca", "name": "dembaca",
  "text": "🔒 **Permission for `Bash`?** · id `abcde` …"}
 {"op": "note", "channel": "home", "id": "abcde", "text": "✅ allowed by dembaca …", "close": true}
+{"op": "doubt", "channel": "home", "id": "abcde"}
 ```
 
 | Field | In | Meaning |
 |-------|----|---------|
-| `op` | both | `prompt`: DM the prompt; `note`: a line under it |
-| `channel` | both | The session's home, one the bridge serves with piece 10 on |
-| `id` | both | Claude Code's request id: five letters `a`-`z` without `l` |
+| `op` | all | `prompt`: DM the prompt; `note`: a line under it; `doubt`: the open prompt may already be answered at the terminal, a hint for the console that closes nothing (`op`, `channel` and `id` alone, only to a bridge whose signal names piece 14) |
+| `channel` | all | The session's home, one the bridge serves with piece 10 on |
+| `id` | all | Claude Code's request id: five letters `a`-`z` without `l` |
 | `to` | prompt | The responsible human's anchor; the bridge DMs the one account the login service's record binds to it |
 | `name` | prompt | The anchor's attested name; the record must name the account so |
 | `text` | both | At most 16 000 characters (a note 2 000); every mention is made plain |
@@ -575,7 +625,7 @@ envelope (kind `permission`), in one of two payloads, strict JSON:
 | `call`, `description` | prompt | With them, where the console may show the call: both texts whole, together at most 4096 bytes |
 | `outcome` | note | Since 0.132.0, to such a bridge: `allowed`, `denied`, `lapsed` or `terminal` with `close` true, `refused` with `close` false |
 
-The answers are `{"v": 1, "post": "<Mattermost post id>"}` and `{"v": 1, "posted": true}`. `"posted": false` answers a
+The answers are `{"v": 1, "post": "<Mattermost post id>"}`, `{"v": 1, "posted": true}` and, to a `doubt`, `{"v": 1}`. `"posted": false` answers a
 note that was taken without a line of its own now: the prompt's DM is still being sent and the line follows it, or the
 line on a refused signature stands there already.
 The bridge takes either only from an agent whose fresh attestation states `channel` as
@@ -618,7 +668,7 @@ steps 1 to 4). Both sides are built: the login service's, and the console's serv
 | Name | `<CB_AUTH_PERSON_PREFIX><anchor>`, default `person-`, the anchor the directory holds for the token's `sub` with `.` written as `~` |
 | `<login>` | The login's whole public key, in lower case (56 characters): no other login's token can be ground |
 | Rights | Publish the owner's "Seen" on their own theft notice (RT-6.34) and, from a fresh login only, an answer and a remark (#285, #770) and the person's own trust objects (RT-6.52); subscribe only on `deliver.person.<login>.>`; 15 minutes, or until `auth_time` + 600 s when it carries an answer or trust subject. Every subject, its condition and the limits: [the rights matrix (arc42 §8.3)](arc42/08-crosscutting-concepts.md#rights-matrix) |
-| Own record | `<presence>.person.<login>.v1`, written by the login service at each issue, before the credential is answered, and delivered by the presence consumer like the rest (last per subject): `{"v": 1, "name": "person-ann~k", "anchor": "ann~k", "iat": …, "exp": …, "answer_until": …}`, the anchor in its subject form (as an ask's `human`), `answer_until` the end of the credential's answer right in Unix seconds (its `exp` when it carries one, else 0; #628, absent from a login service before 0.111.0). The console takes the name and anchor from it, never from the token, and refuses an answer from `answer_until` on. The console from 0.133.0 also accepts `answer_grace`, an integer of seconds from 0 to 7 days, and ignores it until 0.134.0 (#1547); any other value drops the record. Only this login's consumer filters on the subject |
+| Own record | `<presence>.person.<login>.v1`, written by the login service at each issue, before the credential is answered, and delivered by the presence consumer like the rest (last per subject): `{"v": 1, "name": "person-ann~k", "anchor": "ann~k", "iat": …, "exp": …, "answer_until": …, "answer_grace": …}`, the anchor in its subject form (as an ask's `human`), `answer_until` the end of the credential's answer right in Unix seconds (its `exp` when it carries one, else 0; #628, absent from a login service before 0.111.0). The console takes the name and anchor from it, never from the token, and refuses an answer from `answer_until` on. `answer_grace` is an integer number of seconds: how long after an agent's credential ended this person may still answer that agent's asks (86400 with an answer right in at least one home, else 0; #1547, absent from a login service before 0.134.0). The console from 0.133.0 accepts an integer from 0 to 7 days, and reads it since 0.134.0 (absent or 0: no answer to an ended agent, [RT-6.43 step 6](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)); any other value drops the record. A console before 0.133.0 refuses a record with a field it does not know, so every console runs at least 0.133.0 before the login service is updated. Only this login's consumer filters on the subject |
 | Consumers | One on `PRESENCE`, delivering to `deliver.person.<login>.presence`, last per subject; one on `STATS`, delivering to `deliver.person.<login>.stats`, from 365 days back; one on the notices bucket `KV_BUS_NOTICES`, delivering to `deliver.person.<login>.notices` the records of the person's own anchor (`$KV.BUS_NOTICES.<anchor in hex>.<key>`), last per notice; one each on `GOALS`, `ASKCARDS` and `PROMPTS`, delivering to `.goals`, `.askcards` and `.prompts` ([the resource directory (arc42 §8.3)](arc42/08-crosscutting-concepts.md#resource-directory)); their names are the service's own business. All ack none, gone 15 minutes after nobody listens |
 | Renewal | Connect again with the same key and a fresh access token, also on every NATS reconnect (it runs the callout again): the consumers keep their position while the visible channels are the same |
 | Refused | Another client's token, one whose `aud` names both clients, an expired one, one without the operators' group, a `sub` without an anchor in the directory, a new login above `CB_AUTH_PERSON_MAX_LOGINS` (default 8) of one person: no credential, the reason in the login service's log |
@@ -759,7 +809,10 @@ bytes, since the stream's limit counts headers too (it sends none). No
 other key, no `props`, no duplicate key; a record that breaks a rule is
 dropped whole. The server publishes it at each change and every 10 minutes,
 an empty list too (its subject states the agent's home, which the console
-reads from it, #367), and an empty list at its bye; a refused publish is
+reads from it, #367), and at its clean bye its open asks under 24 h, or an
+empty list
+([RT-6.43 step 5](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator));
+a refused publish is
 tried again after a minute or the next change. A `STATS` part on NATS
 is the same JSON object the stats channel's line carries after `STATS `
 ([arc42 §6.9](arc42/06-runtime-view.md#69-measuring-the-coordination-overhead)),

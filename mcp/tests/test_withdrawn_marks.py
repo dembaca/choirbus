@@ -14,6 +14,8 @@ from test_console_answer import SEQ, World
 from test_nats_port import ME
 from test_two_people_marks import _answer_body, _reaction_body, _wired
 
+from test_natsbus import attested
+
 from choirbus import asks, backlog, server
 from choirbus.backlog import REACTION, UNREACTION, Item, survivors
 from choirbus.model import Reaction
@@ -36,7 +38,7 @@ async def _comes(w: World, bus: NatsBus, sseq: int, cseq: int, body: bytes, minu
 def _off(monkeypatch: pytest.MonkeyPatch, path: Path) -> tuple[World, NatsBus, backlog.Backlog]:
     """The next process of a session that was off, its ask open: what comes is judged as backlog."""
     w, bus, b = _wired(monkeypatch, path, {"home": [SEQ]}, ask=False)
-    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    attested(bus)
     bus._presence_read = True
     b.cuts_id = "a" * 32
     b.cut = (b.cuts_id, frozenset())
@@ -144,7 +146,7 @@ async def test_a_withdrawal_while_the_agent_was_off_is_told_once_by_the_next_pro
     told: list[list[Any]] = []
     for n in range(3):
         w, bus, b = _wired(monkeypatch, path, {"home": [SEQ]} if n else None, ask=n == 0)
-        bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+        attested(bus)
         bus._presence_read = True
         b.cuts_id = "a" * 32
         b.cut = (b.cuts_id, frozenset())

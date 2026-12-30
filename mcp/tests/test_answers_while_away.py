@@ -18,14 +18,16 @@ import pytest
 from test_console_answer import ASK_ID, SEQ, World, _att, _trust
 from test_lost_posts import PAUSE_SEC, Start, _make_people, _spy_hellos
 from test_nats_port import ME
-from test_natsbus import FakeLogin, Rig, _login_service, until
+from test_natsbus import FakeLogin, Rig, _login_service, attested, until
 
-from choirbus import asks, backlog, foreignentry, foreigngate, foreignopenask, nats_port, natsbus, ownerkeys, server, trust
+from choirbus import asks, backlog, foreignentry, foreigngate, foreignopenask, nats_port, natsbus, ownerkeys, server, session_file, trust
 from choirbus.backlog import ANSWER, POST, REACTION, UNREACTION, Backlog, Item, Marks
-from choirbus.natsbus import NatsBus, NatsSettings, PersonEvent, PersonMessage
+from choirbus.natsbus import (AnswerEvent, ConsoleAnswer, NatsBus, NatsSettings, PersonEvent,
+                              PersonMessage)
 
 YES, NO = "+1", "-1"
 ASK = 40
+ASK_AT = f"n1:home:{ASK}"
 
 
 def _r(seq: int, emoji: str = YES, kind: str = REACTION, anchor: str = "dembaca") -> Item:
@@ -224,6 +226,26 @@ async def test_a_read_back_answer_from_someone_no_longer_trusted_approves_nothin
         await w.inbox.close()
 
 
+async def test_a_read_back_console_answer_from_someone_no_longer_trusted_approves_nothing(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """The same for an answer given on the console, the way an ended agent's ask is answered (#1547)."""
+    w = World(monkeypatch)
+    _trust(w, "alice")  # trusted when she answered
+    w.fake.approvers.add("alice")
+    w.fake.attestations[ME] = _att()  # the settings changed while the agent was away: alice is gone
+    try:
+        await w.inbox.ensure_connected()
+        await w.port._on_console_answer(AnswerEvent(
+            "home", "alice", 501, time.time() - 600,
+            ConsoleAnswer(SEQ, "go", w.card(ASK_ID)), replayed=True))
+        ((e, item),) = await w.items()
+        assert item["replayed"] is True and item["via"] == "console" and item["from_trusted_human"] is False
+        assert not server._ask_answer(e, item)
+        assert ASK_ID in [a[0] for a in asks.waiting(ME)]
+    finally:
+        await w.inbox.close()
+
+
 # --- a held foreign request: an answer read back releases nothing (RT-6.63 step 7, #1707) -----------
 
 def _held_request() -> foreignentry.Held:
@@ -392,7 +414,7 @@ async def _away_bus(rig: Rig, tmp_path: Path, ask: int, people: list[PersonEvent
     bus = NatsBus(NatsSettings(servers=(rig.url,), home="home"), rig.logins["alice"], "alice", lambda e: None,
                   heartbeat_sec=0.2, on_person=people.append)
     bus.backlog = Backlog(tmp_path / "marks.json", {"home": [ask]})
-    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    attested(bus)
     await _login_service(rig.admin, bus.name, ["home"], {})
     await _make_people(rig, bus.name, "home", Start(ask - 1, PAUSE_SEC))
     await bus.start()
@@ -493,7 +515,7 @@ async def test_the_backlog_goes_on_in_stream_order_and_nothing_overtakes_it(tmp_
     bus = NatsBus(NatsSettings(servers=("nats://127.0.0.1:1",), home="home"), FakeLogin(), "alice", lambda e: None,
                   on_person=on_person)
     bus.backlog = b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=time.time())
-    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    attested(bus)
     bus._presence_read = True
     for d in (_pending(_delivery(45, "reaction", anchor="bob"), 2), _pending(_delivery(50, "reaction"), 1),
               _delivery(51, "unreaction")):
@@ -504,6 +526,224 @@ async def test_the_backlog_goes_on_in_stream_order_and_nothing_overtakes_it(tmp_
     assert done == [45, 51, 60] and bus._last_seq["hu.home"] == 60 and backlog.load_marks(b.path).seq == {"home": 60}
     bus._handed("hu.home", 51, 0)  # a late hand-over never moves the cursor back
     assert bus._last_seq["hu.home"] == 60
+
+
+# --- an entry that cannot be read ---------------------------------------------------------------------
+
+UNREADABLE = b"no event"
+
+
+def _reaction(emoji: str = YES, kind: str = "reaction") -> bytes:
+    return json.dumps({"v": 1, "name": "n", "kind": kind, "mm": "a" * 26, "emoji": emoji, "ref": ASK}).encode()
+
+
+def _console(choice: str = "go") -> bytes:
+    return json.dumps({"v": 1, "kind": "answer", "ask": ASK, "choice": choice, "card": "a" * 64, "name": "n"}).encode()
+
+
+async def _reads_back(tmp_path: Path, entries: list[tuple[str, str, bytes]], *, pending: int = 0,
+                      cut: frozenset[str] | None = frozenset(), late: bool = False,
+                      ) -> tuple[NatsBus, Backlog, list[tuple[str, str]]]:
+    """A login that reads these entries back, each (word, person, body), then its verdict; `late`: the one past the time
+    the backlog has to be whole. What of it was handed on: (person, kind and emoji)."""
+    got: list[tuple[str, str]] = []
+    bus = NatsBus(NatsSettings(servers=("nats://127.0.0.1:1",), home="home"), FakeLogin(), "alice", lambda e: None,
+                  on_person=lambda e: got.append((e.anchor, f"{e.message.kind} {e.message.emoji}")))
+    bus.on_answer = lambda e: got.append((e.anchor, f"answer {e.answer.choice}"))
+    now = time.time()
+    bus.backlog = b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=now)
+    attested(bus)
+    bus._presence_read = True
+    b.logged_in(now + 60)  # the server stored all of them before this login: backlog, not live
+    for n, (word, anchor, body) in enumerate(entries, start=1):
+        reply = f"$JS.ACK.BUS.{bus.name}_hu_home.1.{ASK + n}.{n}.{int((now - 60) * 1e9)}.{len(entries) - n + pending}"
+        await bus._on_person_deliver("home", f"bus.{word}.home.{anchor}", reply, body)
+    b.cuts_id = "a" * 32
+    b.cut = None if cut is None else (b.cuts_id, cut)
+    if late:
+        b.login_at = now - backlog.SETTLE_SEC
+    await bus._backlog_tick()
+    return bus, b, got
+
+
+unreadable = pytest.mark.parametrize("word", ["hu", "ans"])
+
+
+@unreadable
+@pytest.mark.parametrize("place", [0, 1, 2], ids=["first", "between", "last"])
+async def test_an_entry_that_cannot_be_read_is_dropped_the_others_hold(tmp_path: Path, word: str, place: int) -> None:
+    """It counts as read: the yes of one person and the no of another are judged as if it had not been there."""
+    entries = [("hu", "bob", _reaction()), ("hu", "carol", _reaction(NO))]
+    entries.insert(place, (word, "dembaca", UNREADABLE))
+    bus, b, got = await _reads_back(tmp_path, entries)
+    assert got == [("bob", "reaction +1"), ("carol", "reaction -1")] and b.whole and b.settled.is_set()
+    assert bus._last_seq["hu.home"] == ASK + 3 and backlog.load_marks(b.path).seq == {"home": ASK + 3}
+
+
+@unreadable
+async def test_alone_it_ends_the_wait_and_nothing_goes_on(tmp_path: Path, word: str) -> None:
+    bus, b, got = await _reads_back(tmp_path, [(word, "dembaca", UNREADABLE)])
+    assert got == [] and b.whole and b.settled.is_set() and bus._last_seq["hu.home"] == ASK + 1
+
+
+@unreadable
+@pytest.mark.parametrize("ends, told", [(_reaction(kind="unreaction"), "unreaction +1"), (_reaction(NO), "reaction -1")],
+                         ids=["withdrawn", "a no after it"])
+@pytest.mark.parametrize("place", [0, 1, 2], ids=["first", "between", "last"])
+async def test_beside_it_an_answer_taken_back_stays_so(
+        tmp_path: Path, word: str, ends: bytes, told: str, place: int) -> None:
+    entries = [("hu", "bob", _reaction()), ("hu", "bob", ends)]
+    entries.insert(place, (word, "dembaca", UNREADABLE))
+    _bus, b, got = await _reads_back(tmp_path, entries)
+    assert got == [("bob", told)] and b.whole
+
+
+# In doubt the yes lapses: an entry that cannot be read may have ended the earlier yes of its person, by either way.
+
+BY_CHAT, BY_CONSOLE = ("hu", _reaction(), "reaction +1"), ("ans", _console(), "answer go")
+said_by = pytest.mark.parametrize("said", [BY_CHAT, BY_CONSOLE], ids=["chat", "console"])
+
+
+@unreadable
+@said_by
+async def test_in_doubt_the_yes_lapses(tmp_path: Path, word: str, said: tuple[str, bytes, str]) -> None:
+    """The person counts, not the way: a yes from the chat lapses by an entry of the console, and the other way round.
+    The yes of another person stands."""
+    entries = [(said[0], "bob", said[1]), (said[0], "dembaca", said[1]), (word, "dembaca", UNREADABLE)]
+    bus, b, got = await _reads_back(tmp_path, entries)
+    assert got == [("bob", said[2])] and b.whole and b.settled.is_set() and bus._last_seq["hu.home"] == ASK + 3
+
+
+@said_by
+async def test_an_unreadable_remark_is_discarded_and_the_others_count(tmp_path: Path, said: tuple[str, bytes, str]) -> None:
+    """RT-6.65 step 4: a remark on `<bus>.note` is never an answer. One that cannot be read is discarded, and the yes of
+    its person counts, from the chat and from the console."""
+    entries = [(said[0], "dembaca", said[1]), (natsbus.REMARK_TOKEN, "dembaca", UNREADABLE)]
+    bus, b, got = await _reads_back(tmp_path, entries)
+    assert got == [("dembaca", said[2])] and b.whole and b.settled.is_set() and bus._last_seq["hu.home"] == ASK + 2
+
+
+def test_a_live_unreadable_remark_is_discarded_too() -> None:
+    """RT-6.65 step 4: an unreadable remark is `OTHER`, an unreadable event of a person `UNREAD`."""
+    ack = natsbus.Ack(stream_seq=7, consumer_seq=1, time=1.0, pending=0)
+    remark = natsbus._Delivery("home", "hu.home", "dembaca", ack, UNREADABLE, False, remark=True)
+    person = remark._replace(remark=False)
+    assert natsbus._backlog_item(remark).kind == backlog.OTHER
+    assert natsbus._backlog_item(person).kind == backlog.UNREAD
+
+
+@unreadable
+@said_by
+async def test_a_yes_after_it_counts(tmp_path: Path, word: str, said: tuple[str, bytes, str]) -> None:
+    _bus, _b, got = await _reads_back(tmp_path, [(word, "dembaca", UNREADABLE), (said[0], "dembaca", said[1])])
+    assert got == [("dembaca", said[2])]
+
+
+@unreadable
+async def test_a_new_yes_counts_alone(tmp_path: Path, word: str) -> None:
+    entries = [("ans", "dembaca", _console()), (word, "dembaca", UNREADABLE), ("hu", "dembaca", _reaction())]
+    _bus, _b, got = await _reads_back(tmp_path, entries)
+    assert got == [("dembaca", "reaction +1")]
+
+
+def test_the_signed_answer_before_it_goes_on_with_no_new_yes(tmp_path: Path) -> None:
+    b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=1000.0)
+    b.cuts_id, b.cut = "a" * 32, ("a" * 32, frozenset())
+    signed = Item(ASK + 1, "dembaca", ANSWER, ASK, YES, signed=True)
+    for n, i in enumerate([signed, Item(ASK + 2, "dembaca", backlog.UNREAD), _r(ASK + 3)], start=1):
+        b.add("home", i, pending=3 - n)
+    [(_ch, keep, dropped)] = b.due(1001.0, ready=True)
+    assert _seqs(keep) == [ASK + 3] and _seqs(dropped) == [ASK + 1, ASK + 2]
+
+
+@unreadable
+@pytest.mark.parametrize("ends, told", [(_reaction(kind="unreaction"), "unreaction +1"), (_reaction(NO), "reaction -1")],
+                         ids=["a withdrawal", "a no"])
+async def test_a_no_and_a_withdrawal_of_the_same_person_stand(tmp_path: Path, word: str, ends: bytes, told: str) -> None:
+    entries = [("hu", "dembaca", _reaction()), ("hu", "dembaca", ends), (word, "dembaca", UNREADABLE)]
+    _bus, _b, got = await _reads_back(tmp_path, entries)
+    assert got == [("dembaca", told)]
+
+
+def _spares(b: Backlog, start: int) -> list[int]:
+    """The asks the entry that cannot be read leaves alone, in a whole backlog after `start`: before it an answer taken back."""
+    b.knows({"home": [ASK]})
+    b.cuts_id, b.cut = "a" * 32, ("a" * 32, frozenset())
+    entries = [_r(start + 2, "white_check_mark"), _r(start + 3, "white_check_mark", UNREACTION),
+               Item(start + 4, "dembaca", backlog.UNREAD)]
+    for n, i in enumerate(entries, start=1):
+        b.add("home", i, pending=3 - n)
+    [(_ch, _keep, dropped)] = b.due(time.time() + 1, ready=True)
+    [entry] = [i for i in dropped if i.kind == backlog.UNREAD]
+    assert b.whole and entry.unsure
+    return sorted(entry.spared)
+
+
+@pytest.mark.parametrize("start, spared", [(ASK - 1, [ASK]), (ASK, [ASK]), (ASK + 1, []), (ASK + 20, [])])
+def test_every_answer_taken_back_counts_only_where_the_backlog_begins_at_the_ask(
+        tmp_path: Path, start: int, spared: list[int]) -> None:
+    """In doubt the yes lapses: a backlog that begins after the ask does not have every answer to it."""
+    path = tmp_path / "m.json"
+    backlog.save_marks(path, Marks({"home": start}, time.time(), True))
+    b = Backlog(path, {})
+    assert b.starts() == {"home": start}
+    assert _spares(b, start) == spared
+
+
+@pytest.mark.parametrize("read", [True, False], ids=["known at the start", "known later"])
+def test_an_ask_known_only_after_the_start_lapses_in_doubt(monkeypatch: pytest.MonkeyPatch, read: bool) -> None:
+    now, key = time.time(), ME
+    path = backlog.marks_path(session_file.state_key(key))
+    backlog.save_marks(path, Marks({"home": ASK + 20}, now, True))
+    asks.add(key, ASK_AT, "dembaca", ASK_AT, at=now - 60)
+    with monkeypatch.context() as m:
+        if not read:
+            m.setattr(asks, "_text", lambda uid: [])
+        b = nats_port._backlog_of(key, {})
+    assert b is not None and b.starts() == {"home": ASK - 1 if read else ASK + 20}
+    assert _spares(b, ASK + 20) == ([ASK] if read else [])
+
+
+async def test_a_verdict_on_a_permission_prompt_is_no_such_entry(tmp_path: Path) -> None:
+    verdict = json.dumps({"v": 1, "kind": "verdict"}).encode()
+    assert natsbus._is_verdict(verdict)
+    _bus, _b, got = await _reads_back(tmp_path, [("hu", "dembaca", _reaction()), ("ans", "dembaca", verdict)])
+    assert got == [("dembaca", "reaction +1")]
+
+
+def test_a_reply_before_it_approves_nothing(tmp_path: Path) -> None:
+    """It goes on marked, so that a no in it is read."""
+    b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=1000.0)
+    b.cuts_id, b.cut = "a" * 32, ("a" * 32, frozenset())
+    b.add("home", Item(ASK + 1, "dembaca", POST, ASK), pending=2)
+    b.add("home", Item(ASK + 2, "bob", POST, ASK), pending=1)
+    b.add("home", Item(ASK + 3, "dembaca", backlog.UNREAD), pending=0)
+    [(_ch, keep, _dropped)] = b.due(1001.0, ready=True)
+    assert _seqs(keep) == [ASK + 1, ASK + 2]
+    assert (b.off("home", ASK + 1), b.off("home", ASK + 2)) == (backlog.REPLY, "")
+
+
+@unreadable
+@pytest.mark.parametrize("kw", [{"pending": 1}, {"cut": frozenset({"home"})}, {"cut": None}],
+                         ids=["more to come", "cut", "an older login service"])
+async def test_it_makes_no_backlog_whole(tmp_path: Path, word: str, kw: dict[str, Any]) -> None:
+    """Where something else may be missing the yes lapses still; before the time is over there is no verdict."""
+    entries = [("hu", "bob", _reaction()), (word, "dembaca", UNREADABLE)]
+    _bus, b, got = await _reads_back(tmp_path, entries, **kw)
+    assert got == [] and not b.settled.is_set()
+    _bus, b, got = await _reads_back(tmp_path, entries, late=True, **kw)
+    assert got == [] and b.settled.is_set() and not b.whole
+
+
+@unreadable
+def test_a_number_missing_before_it_leaves_the_backlog_not_whole(tmp_path: Path, word: str) -> None:
+    bus = NatsBus(NatsSettings(servers=("nats://127.0.0.1:1",), home="home"), FakeLogin(), "alice", lambda e: None)
+    bus.backlog = b = Backlog(tmp_path / "m.json", {"home": [ASK]}, now=time.time())
+    yes = _pending(_delivery(ASK + 1, "reaction", anchor="bob"), 2)
+    last = _delivery(ASK + 3, "reaction")._replace(data=UNREADABLE, answer=word == "ans")
+    b.cuts_id, b.cut = "a" * 32, ("a" * 32, frozenset())
+    assert bus._backlog_holds(yes) and bus._backlog_holds(last._replace(ack=dataclasses.replace(last.ack, consumer_seq=3)))
+    assert b._chans["home"].whole and not b._whole("home")  # it caught up, and yet number 2 is missing
 
 
 def test_a_position_of_before_a_clean_end_is_no_crash_position(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -538,6 +778,7 @@ async def test_a_stream_made_anew_resets_the_people_mark(tmp_path: Path) -> None
     path = tmp_path / "m.json"
     bus = NatsBus(NatsSettings(servers=("nats://127.0.0.1:1",), home="home"), FakeLogin(), "alice", lambda e: None,
                   on_person=lambda e: None)
+    attested(bus)
     bus.backlog = Backlog(path, {}, now=time.time())
     bus._handed("hu.home", 5000, 1000)
     assert backlog.load_marks(path).seq == {"home": 5000}
@@ -599,7 +840,7 @@ async def test_a_new_post_of_a_channel_judged_with_another_follows_its_empty_ver
     b.next_cuts(now - backlog.SETTLE_SEC - 1)
     b.logged_in(now - backlog.SETTLE_SEC - 1)
     b.offset = 0.0  # the server's clock known, as the host's (RT-6.65 step 3)
-    bus.attestation_known = lambda agent: True  # type: ignore[method-assign]
+    attested(bus)
     bus._presence_read = True
     assert bus._backlog_holds(_delivery(45, "reaction", anchor="bob")._replace(ack=natsbus.Ack(45, 1, now - 99, 0)))
     b.cut = (b.cuts_id, frozenset())

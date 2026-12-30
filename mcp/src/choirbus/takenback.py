@@ -11,6 +11,7 @@ from . import asks
 from .model import Reaction
 
 
+@asks._whole_read
 def counted(uid: str, who: tuple[str, str], word: asks.Word, counts: bool) -> None:
     """The answer of `who` (ask, person) to an open ask was handed over (RT-6.11 step 3): kept when it `counts` as judged then, never
     judged again by what holds later. One that does not count ends an older one of theirs that said something else;
@@ -27,6 +28,7 @@ def counted(uid: str, who: tuple[str, str], word: asks.Word, counts: bool) -> No
         _write(uid, who[0], words)
 
 
+@asks._whole_read
 def standing(uid: str, ask: str, taken_by: str) -> tuple[bool, dict[str, asks.Word]]:
     """Whether the answer `taken_by` took back had counted, and the people whose counted answer to that ask stands,
     with it. Whether they may still approve is the caller's to ask."""
@@ -43,6 +45,7 @@ def _write(uid: str, ask: str, words: dict[tuple[str, str], asks.Word]) -> None:
         asks._write(uid, open_, seen, counted=words)
 
 
+@asks._whole_read
 def reopened(uid: str, ask: str, stands: asks.Word | None = None) -> None:
     """The answer to an open ask was taken back (RT-6.11 step 3): it waits again, for the reminders, the queue
     behind it and the record on NATS, and has no chosen answer. Where another person's answer `stands`, the ask
@@ -52,6 +55,18 @@ def reopened(uid: str, ask: str, stands: asks.Word | None = None) -> None:
         done = asks._read_answered(uid)
         chosen = picked(asks.answers_of(uid, ask), stands.answer) if stands else ""
         asks._write(uid, open_, seen, whom, done if stands else done - {ask}, chosen={ask: chosen})
+
+
+def lapse(uid: str, ask: str) -> bool:
+    """RT-6.42 step 9a: whether the answer an open ask has lapses, since a later one there waits unjudged: the ask waits
+    again, whoever's answers had counted. A no stands: it approves nothing."""
+    words = asks.last_words(uid, asks.COUNTED)
+    said = {w.answer for (pid, _), w in words.items() if pid == ask}
+    if not asks.is_open(uid, ask) or ask not in asks._read_answered(uid) or said == {"no"}:
+        return False
+    _write(uid, ask, {who: w for who, w in words.items() if who[0] != ask})
+    reopened(uid, ask)
+    return True
 
 
 def picked(posted: list[str], answer: str) -> str:

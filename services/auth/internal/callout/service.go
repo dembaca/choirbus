@@ -137,6 +137,10 @@ type Hello struct {
 	// key. Raw, so that an id of the wrong type, length or characters counts as none (cutID) and
 	// never refuses the login.
 	Cuts json.RawMessage `json:"cuts,omitempty"`
+	// Remarks says the host reads people's remarks (#770): only then do its people
+	// consumers carry their filter (consumers.ReadsRemarks). Absent is no. Raw as Cuts, so that
+	// a value of the wrong type is a no (readsRemarks) and never refuses the login.
+	Remarks json.RawMessage `json:"remarks,omitempty"`
 	// Session is the session's own part of the agent name (#163): 26 characters
 	// of lower-case base32, sent only while the host key is shared. Absent is
 	// valid; a present one that does not fit refuses the login, since ignoring

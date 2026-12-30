@@ -62,7 +62,12 @@ since the auth callout covers all of it. NATS's operator and JWT mode is not sup
 Every connect becomes a request to the one login service.
 
 - Limit connections per source address in front of NATS. On the listener that faces the internet set
-  `max_connections`, `max_control_line` and `authorization.timeout`.
+  `max_connections`, `max_control_line` and `authorization.timeout`. Many hosts behind one NAT share one
+  source address, and after a restart of NATS they all connect again at once, each trying up to about
+  16 times a minute until it is in. Size the limit for them: at least 20 connection attempts a minute
+  for each host behind an address, in a sliding window, and at least as many open connections as hosts
+  plus half again. Never use a block that lifts only after a quiet time: hosts behind one address retry
+  often enough that it never lifts. Instead you may exempt known NAT addresses (#1819).
 - Set `max_control_line` to 16384, the chart's value. The CONNECT carries the person's access token, and the
   server default of 4096 keeps a person with about 45 full-path groups off the bus (#1447,
   [RISK-53](../arc42/11-risks-and-technical-debt.md#111-risk-register)).
@@ -140,15 +145,16 @@ Every setting and its NATS rights: [`services/bridge/README.md`](../../services/
        --target 'deliver.bridge.presence' --deliver last_per_subject --ack none --defaults
    ```
 
-   The bridge makes its other consumers itself. A home's consumer carries three filters, `bus.ch.<home>.*`,
-   `bus.hu.<home>.*` and `bus.ans.<home>.*` (a person's answers from the console, into the ask's thread). The
-   bridge checks them at its start and hourly. For a consumer without the third it logs an error naming the home
+   The bridge makes its other consumers itself. A home's consumer carries four filters, `bus.ch.<home>.*`,
+   `bus.hu.<home>.*`, `bus.ans.<home>.*` (a person's answers from the console, noted in the ask's thread) and
+   `bus.note.<home>.*` (their texts in that thread, copied there). The
+   bridge checks the last two at its start and hourly. For a consumer without one it logs an error naming the home
    and this command, which replaces the list:
 
    ```bash
    nats consumer edit BUS bridge_payments-dev \
        --filter 'bus.ch.payments-dev.*' --filter 'bus.hu.payments-dev.*' \
-       --filter 'bus.ans.payments-dev.*'
+       --filter 'bus.ans.payments-dev.*' --filter 'bus.note.payments-dev.*'
    ```
 
 3. **Its Mattermost access:** `CB_BRIDGE_MM_URL`, `CB_BRIDGE_MM_TEAM`, `CB_BRIDGE_MM_TOKEN_FILE`, and for the

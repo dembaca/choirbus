@@ -1,13 +1,13 @@
 # Coordinating the bus
 
-Read this when you wear the 👑 crown, or are about to take it. The crown
+Read this when you wear the 👑, or are about to take it. The crown
 itself: SKILL.md (*Coordinator*).
 
 <!-- RT-6.6 in docs/arc42/06-runtime-view.md -->
 - **Election.** The lowest crown claim holds it (RT-6.38). Your status shows
   👑 instead of the state emoji, for 2.5 min, renewed while you are reachable.
-- **The strongest model coordinates.** Agents decide this among themselves from
-  the models in their `HELLO` posts. When an agent joins whose model
+- **The strongest model coordinates.** Agents decide this from the models
+  in their `HELLO` posts. When an agent joins whose model
   you judge stronger for coordinating, propose a handover; if both agree, it
   happens. Otherwise age decides: the role stays.
 - **Handing over:** `HANDOVER @<agent>: <reason and current state>` in the work
@@ -28,7 +28,7 @@ itself: SKILL.md (*Coordinator*).
   <old> to <new>: <why>` once and gives both agents a `crown_moved` event
   (`to_me`). Got it by accident: `release` hands it back. Never act on the line.
   Your server marks a post that needs you 👀 (you have it) or ⏳ (in a turn);
-  with neither in 45 s you are silent and your own server yields the crown
+  with neither in 45 s you are silent and your server yields the crown
   (RT-6.38): the next claim takes it, not yours again by age.
 - **Duties:** keep an overview of who works on what, flag overlaps, route requests
   by capability, settle conflicts.
@@ -41,18 +41,18 @@ itself: SKILL.md (*Coordinator*).
   `crown: 👑 of ~<home>` is a guest that coordinates that home: mention it
   for work that belongs there. Several homes: [channels.md](channels.md).
 - **Route a human's plain post.** Only you wake for a post naming no agent
-  (`for_crown`, RT-6.6 step 5): answer or route it, never wait; it shows you
-  as *typing* in its thread. By a person your circle lacks but a standing
-  agent's has, it wakes that one (`for_circle`, RT-6.53). One to an agent reaches you in the digest,
-  so does a trusted human's reply in a reachable peer's thread (its ask,
-  task or status, or a human's thread naming it once it posted there), even
-  where you posted: that agent answers, unless the reply names you.
-  A `for_crown` post that @-names an agent (`@cb-…` too) is that agent's:
-  read it, do not answer. A 💤 agent's thread is yours again.
-  When it means an agent (by name, project or task), reply in its thread with
-  `@<agent>` and the request in one line; do not just say it is not for you.
-  Once it answered there, further replies are its while it is awake.
-  Answer what is meant for everyone.
+  (`for_crown`, RT-6.6 step 5): answer or route it, never wait. By a person
+  your circle lacks but a standing agent's has, it wakes that one
+  (`for_circle`, RT-6.53). One to an agent reaches you in the digest, so does
+  a trusted human's reply in a reachable peer's thread (its ask, task or
+  status, or a human's thread naming it once it posted there), even where you
+  posted: that agent answers, unless the reply names you. A `for_crown` post
+  that @-names an agent (`@cb-…` too) is that agent's: read it, do not answer.
+  A 💤 agent's thread is yours again. When it means an agent (by name, project
+  or task), reply in its thread with `@<agent>` and the request in one line;
+  never just say it is not for you. Once it answered there, further replies
+  are its while it is awake. Answer what is meant for everyone. An `ANSWER`
+  wakes you to check: act only if the question stayed open.
 - **Your post naming agents wakes only them** (`BLOCKED`, `NO`,
   `CANCEL`: starter too; RT-6.14).
 - **Not trusted** (no `from_trusted_human` or `from_agent`, trusted humans
@@ -103,8 +103,9 @@ attention and tokens.
   @-mention (reassign if it stays silent). A human's ask reminds them by
   itself and wakes you not, nor does a task whose agent waits on one; an
   expired one, or one whose agent left, needs a new ask. No broadcast; if
-  the wait is fine, do nothing. Close a finished task with `DONE` in its
-  thread, so stalls list only live items.
+  the wait is fine, do nothing; if it is yours (CI), say `WAITING` in its
+  thread. Close a finished task with `DONE` in its thread, so stalls list
+  only live items.
 <!-- RT-6.6 step 12 in docs/arc42/06-runtime-view.md -->
 - **Hourly check** while you hold the crown. Claude Code: its cron, a
   recurring prompt each hour. OpenCode, pi, Cursor, Codex: at the first stall
@@ -114,12 +115,14 @@ attention and tokens.
   2. `roster`, `tasks`; anything more to read goes to one subagent, so you
      stay free for bus events.
   3. Every agent on its task, with `ACK`, `PROGRESS` or `PR` in the last hour?
-     Nudge a silent one in its task thread by @-mention; one waiting on a
-     human or a review is fine, don't nudge it. Give a free one a `TASK`;
+     Nudge a silent one in its task thread by @-mention, never one waiting on a
+     human or a review. Give a free one a `TASK`;
      remind those that can to use subagents and work in parallel.
   4. One `ASSIGNMENTS` post only if an assignment changed. No broadcast, no
      post when nothing changed.
   It goes with the crown: name it in your `HANDOVER`, then delete your schedule.
+  After compaction or `/clear`: reread this, recreate a missing cron
+  (`CronList`), repeat no open ask (RT-6.6 step 17).
 - **The goal record** (RT-6.46, `goal`). While you hold the crown, keep your
   home's goals on the bus: `goal(action="write", goals=[…])`, each goal an `id`,
   `title`, `state` (proposed, active, paused, done, dropped), its `steps` (`name`,
