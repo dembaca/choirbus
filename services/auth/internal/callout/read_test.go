@@ -265,9 +265,9 @@ func TestTheLatestReadSearchesForTheAgentsLatestPosts(t *testing.T) {
 			t.Fatalf("the busy latest read's consumer: %+v", ci.Config)
 		}
 	})
-	// a silent agent: its posts lie before the gap, so the search doubles back until the
-	// beginning is reached; an agent with no post at all ends there too
-	t.Run("a silent agent doubles back", func(t *testing.T) {
+	// a silent agent: its posts lie before the gap, so the search widens fourfold until
+	// the beginning is reached; an agent with no post at all ends there too
+	t.Run("a silent agent widens back", func(t *testing.T) {
 		c, _, _ := readLab(t)
 		_, login := c.readLogin(t, readPerson, time.Now().Add(15*time.Minute))
 		c.publishN("bus.ch.dev.agent-a", 3)
@@ -287,6 +287,29 @@ func TestTheLatestReadSearchesForTheAgentsLatestPosts(t *testing.T) {
 			consumers.ReadWant{Kind: consumers.ReadLatest, Home: "dev", Agent: "agent-none"})
 		if err != nil || made.Pending != 0 {
 			t.Fatalf("the agent without a post: %+v %v", made, err)
+		}
+	})
+	// an agent that posted much and fell silent: its posts lie far before the gap, past
+	// thousands of another's — the search widens fourfold, then halves between the widest
+	// gap that was too small and the narrowest that was too large, and the smallest window
+	// that holds at least ten wins: the posts it delivers end at the stream's end, so their
+	// last ten are the agent's true ten latest, the older ones before them cut away
+	t.Run("a once-busy agent wins the smallest window", func(t *testing.T) {
+		c, _, _ := readLab(t)
+		_, login := c.readLogin(t, readPerson, time.Now().Add(15*time.Minute))
+		c.publishN("bus.ch.dev.agent-a", 300)
+		c.publishN("bus.ch.dev.agent-b", 50000)
+		made, err := c.mgr.EnsureRead(ctx5(t), readPerson, login, identity, latest())
+		if err != nil {
+			t.Fatalf("the once-busy latest read: %v", err)
+		}
+		if made.Pending != 187 || made.First != 0 || made.Last != 0 {
+			t.Fatalf("the once-busy latest read's answer: %+v", made)
+		}
+		if ci := c.info("BUS", consumers.PersonReadName(readPerson, login)); ci == nil ||
+			ci.Config.OptStartSeq != 114 || ci.Config.DeliverSubject != made.Deliver ||
+			!strings.EqualFold(strings.Join(ci.Config.FilterSubjects, ","), "bus.ch.dev.agent-a") {
+			t.Fatalf("the once-busy latest read's consumer: %+v", ci.Config)
 		}
 	})
 }

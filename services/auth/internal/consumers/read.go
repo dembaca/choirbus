@@ -53,8 +53,13 @@ const ReadLatestWant = 10
 // busy agent's read delivers hundreds, not thousands.
 const ReadLatestMost = 200
 
-// ReadLatestTries bounds the search: at most this many consumers, one at a time.
-const ReadLatestTries = 12
+// ReadLatestTries bounds the search: at most this many consumers, one at a time (a
+// last remake of the best window may follow).
+const ReadLatestTries = 24
+
+// ReadLatestWiden is how the gap grows while too few posts wait: fourfold, so a silent
+// agent's posts are reached in few attempts.
+const ReadLatestWiden = 4
 
 // ReadMaxIds is how many single posts one read may name (an ask names few).
 const ReadMaxIds = 16
@@ -176,16 +181,21 @@ func (m *Manager) addRead(ctx context.Context, person, login string, id Identity
 }
 
 // searchLatest finds where a read of an agent's latest posts starts: it makes the login's
-// read consumer again and again — a fresh token each time, one consumer at a time — and moves
-// the start until the agent's own posts that wait on it are the ReadLatestWant the console
-// shows, at most ReadLatestMost, or the stream's beginning is reached: the gap ReadLatestGap
-// doubles back until then, halves when too many wait, ReadLatestTries attempts at most, and
-// it is still one read — one consumer, one answer, one of the minute's thirty.
+// read consumer again and again — a fresh token each time, one consumer at a time — and
+// moves the start until the agent's own posts that wait on it are the ReadLatestWant the
+// console shows, at most ReadLatestMost. The gap ReadLatestGap widens fourfold while too
+// few wait; once a window held too many, the search halves between the widest gap that
+// was too small and the narrowest that was too large, ReadLatestTries attempts at most,
+// and at the end the smallest gap that held at least ReadLatestWant wins — an agent that
+// posted much and has been silent for days is the search's normal case, not a corner. It
+// is still one read: one consumer at a time, one answer, one of the minute's thirty.
 func (m *Manager) searchLatest(ctx context.Context, person, login string, id Identity, want ReadWant,
 	state busState) (ReadMade, error) {
 	name := PersonReadName(person, login)
 	filters := []string{m.cfg.Bus + ".ch." + want.Home + "." + want.Agent}
 	gap := uint64(ReadLatestGap)
+	var tooFew, tooMany uint64 // the widest gap with too few waiting, the narrowest with too many
+	var bestGap, bestStart uint64
 	var made ReadMade
 	for try := 0; ; try++ {
 		start := state.First
@@ -200,17 +210,47 @@ func (m *Manager) searchLatest(ctx context.Context, person, login string, id Ide
 			return ReadMade{}, err
 		}
 		made = ReadMade{Read: read, Deliver: deliver, Pending: ci.NumPending}
+		if ci.NumPending >= ReadLatestWant && (bestGap == 0 || gap < bestGap) {
+			bestGap, bestStart = gap, start // the smallest gap with at least ten
+		}
+		switch {
+		case ci.NumPending >= ReadLatestWant && ci.NumPending <= ReadLatestMost:
+			m.dropReadLater(person, name, deliver)
+			return made, nil // the window holds them
+		case ci.NumPending > ReadLatestMost:
+			tooMany = gap
+			if tooFew == 0 {
+				gap = max(gap/2, 1)
+			} else {
+				gap = max((tooFew+gap)/2, 1) // halve between the two bounds
+			}
+		default:
+			if start <= state.First {
+				m.dropReadLater(person, name, deliver)
+				return made, nil // the beginning is reached
+			}
+			tooFew = gap
+			if tooMany == 0 {
+				gap *= ReadLatestWiden
+			} else {
+				gap = max((tooFew+tooMany)/2, 1) // halve between the two bounds
+			}
+		}
 		if try+1 >= ReadLatestTries {
 			break
 		}
-		if ci.NumPending > ReadLatestMost {
-			gap = max(gap/2, 1)
-			continue
+	}
+	// the attempts ran out: the smallest gap that held at least ten wins, and the last
+	// attempt may be a narrow one without them
+	if bestGap != 0 {
+		if err := m.dropPersonConsumer(ctx, BusStream, name, person); err != nil {
+			return ReadMade{}, err
 		}
-		if ci.NumPending >= ReadLatestWant || start <= state.First {
-			break // the ten are waiting, or the beginning is reached
+		ci, deliver, read, err := m.addRead(ctx, person, login, id, want, bestStart, filters, name)
+		if err != nil {
+			return ReadMade{}, err
 		}
-		gap *= 2
+		made = ReadMade{Read: read, Deliver: deliver, Pending: ci.NumPending}
 	}
 	m.dropReadLater(person, name, made.Deliver)
 	return made, nil
