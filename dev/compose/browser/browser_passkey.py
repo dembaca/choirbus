@@ -27,5 +27,3 @@ def test_a_person_adds_a_passkey(page: Page, home: Callable[[str], str], no_pass
 
     assert authenticator.relying_parties() == ["localhost"]
     screenshot(page, "passkey-added")
-    # ON PURPOSE, reverted by the next commit: what does the public log show of a failure?
-    page.get_by_role("button", name="Remove a passkey that is not there", exact=True).wait_for(timeout=5_000)
