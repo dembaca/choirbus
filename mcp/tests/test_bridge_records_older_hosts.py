@@ -351,7 +351,8 @@ PROVEN = {
         # test/edited-catchup on chain/0134-dm: both sides above, recomputed
         # ... and an entry that cannot be read and waits so lets its person's yes lapse; the tags pass again
         # Helpers split out of asks, backlog and `NatsBus`, no behaviour: the tags pass again
-        "13d106c3b696eb140eea2c5bf97a6e69beb6239d3711e26544de3c959994dc0f",
+        # The setting for foreign requests asks first whether the carrier is read (RT-6.63 step 4): the tags pass again
+        "a18b6547c863679c87b6c5c15394d500ed22a3bce033e94b625173315322b23f",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
