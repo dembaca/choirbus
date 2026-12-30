@@ -2917,18 +2917,6 @@ class NatsPort:
         """CB_MM_BRIDGE_BOT, the bridge bot's username; "" when none is set."""
         return self._bridge_bot
 
-    async def _bridge(self) -> str:
-        """The bridge bot's Mattermost id: always "", no session has a token to read it with
-        (#457, ADR-032); the bridge's copies are told by the bots' records."""
-        return ""
-
-    async def _in_home(self, channel_id: str) -> bool:
-        try:
-            return await self.is_nats_channel(channel_id)
-        except Exception as exc:  # noqa: BLE001 — not known: kept
-            log.debug("nats: the homes are not known (%s): a copy is kept", type(exc).__name__)
-            return False
-
     def bot_prefix_of(self, home: str) -> str:
         """The bridge's bot prefix for the home ("" none known), for the mention rule
         (tasks.is_agent_name, RT-6.6 step 5)."""
@@ -3025,8 +3013,9 @@ class NatsPort:
 
     async def _bridge_author(self, home: str, seq: int, user_id: str, mm_post: str = "") -> bool:
         """Whether `user_id` is the author the bridge copies a NATS post of `home` under: the
-        bridge bot, or the bot `<bot prefix><sender>` of that post's own NATS sender (one the
-        session has). The one author check the live path uses (`_copy_of`), shared by history.
+        bot `<bot prefix><sender>` of that post's own NATS sender (one the session has; no session
+        can read the bridge bot's own id, #457, ADR-032). The one author check the live path uses
+        (`_copy_of`), shared by history.
 
         A second proof beside the bots' records (ADR-046, RT-6.42 step 11): the bridge named the
         Mattermost post `mm_post` the copy of exactly this post in a history answer (`_said_copy`),
@@ -3039,9 +3028,6 @@ class NatsPort:
         names no sender and is no copy.
         """
         if mm_post and self._said_copy(home, seq, mm_post):
-            return True
-        bridge = await self._bridge()
-        if bridge and user_id == bridge:
             return True
         sender = self._sender_of(home, seq)
         if sender is not None:
@@ -3174,18 +3160,14 @@ class NatsPort:
             seq <= self._highest.get(home, -1) and not watermark.within(missing, seq))
 
     async def mirrored_reaction(self, reaction: Reaction, channel_id: str) -> bool:
-        """A reaction in this session's NATS home of the bridge bot, or of the bot
+        """A reaction in this session's NATS home of the bot
         `<bot prefix><sender>` of a NATS sender of the home the session has a post or reaction
         of: the copy of a NATS reaction (the bridge reacts on its own copies only, and a
         reaction has no props)."""
-        bridge = await self._bridge()
-        mine = bool(bridge) and reaction.user_id == bridge
-        if not mine and not any(self._bot_prefix(h) for h in self._channels()):
+        if not any(self._bot_prefix(h) for h in self._channels()):
             return False
         if not channel_id:
             return False  # no Mattermost to ask which channel the post is in: not known, kept
-        if mine:
-            return await self._in_home(channel_id)
         try:
             home = await self.nats_name(channel_id)
         except Exception:  # noqa: BLE001 — not known: kept
@@ -3202,11 +3184,10 @@ class NatsPort:
         return {s for s in got if is_nats_user(s)}
 
     async def _copiers(self, home: str) -> bool:
-        """Whether the home can have the bridge's copies: the bridge bot is a bot account, or
+        """Whether the home can have the bridge's copies:
         the bridge's signal named a bot prefix (one read for a batch), or the home's bridge proves
         its copies in its history answers (ADR-046)."""
-        return bool(self._bot_prefix(home)) or home in self._proving \
-            or (bool(self._bridge_bot) and bool(await self._bridge()))
+        return bool(self._bot_prefix(home)) or home in self._proving
 
     async def _unmirrored(self, home: str, posts: list[Post], *, after_mark: bool = False) -> list[Post]:
         """Mattermost's posts of the NATS home without the bridge's copies; `after_mark` (a read of what came
