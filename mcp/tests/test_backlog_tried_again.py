@@ -327,3 +327,19 @@ async def test_an_asks_file_that_cannot_be_read_skips_nothing_on_a_post(monkeypa
         assert not w.port._bears_on_ask("home", backlog.Item(62, "dembaca", backlog.POST))
     finally:
         await w.inbox.close()
+
+
+@pytest.mark.parametrize("kind", [backlog.REACTION, backlog.UNREACTION, backlog.ANSWER, backlog.POST])
+async def test_while_the_asks_file_cannot_be_read_only_who_may_answer_lets_an_ask_lapse(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str) -> None:
+    """RT-6.65 step 4 (#1874): nobody knows then whether the entry is on an open ask; the entry of somebody who may not
+    answer it neither bears on one nor ends an answer the agent holds."""
+    w, bus = await _heard(monkeypatch, tmp_path / "m.json", [])
+    try:
+        asks._path(ME).write_bytes(b"\xff\xfe")
+        stranger, person = (backlog.Item(62, who, kind, SEQ, "-1") for who in ("mallory", "dembaca"))
+        assert not w.port._may_count("mallory") and w.port._may_count("dembaca")
+        assert not w.port._bears_on_ask("home", stranger) and not w.port._agent_has("home", stranger)
+        assert w.port._bears_on_ask("home", person) and w.port._agent_has("home", person)
+    finally:
+        await w.inbox.close()

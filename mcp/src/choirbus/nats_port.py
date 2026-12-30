@@ -4655,11 +4655,11 @@ class NatsPort:
         key, target = identity.key_now(self), post_id(ch, i.target)
         if i.kind == backlog.UNREACTION and i.unsure:
             return self._ended_unheard(key, target, i)
+        if not key or not asks.readable(key):
+            return self._may_count(i.anchor)  # #1874: in doubt only somebody who may answer the ask ends an answer
         ends = self._ends_one(ch, i)
         if not (ends or self._may_count(i.anchor)):
             return False
-        if not key or not asks.readable(key):
-            return True
         if i.kind == backlog.POST:
             return self._holds_any(key, target)
         said = {_answer_key(i.emoji)} if i.kind != backlog.UNREACTION else set()
@@ -4800,11 +4800,14 @@ class NatsPort:
 
     def _bears_on_ask(self, ch: str, i: backlog.Item) -> bool:
         """RT-6.65 step 4: whether the entry `i` of `ch` is on an ask of this session that is open and under 24 h now
-        (a reaction or its withdrawal, a console answer, a reply); in doubt it is."""
+        (a reaction or its withdrawal, a console answer, a reply); in doubt it is, but while the asks file cannot be read
+        only the entry of somebody who may answer the ask (`_may_count`, #1874)."""
         if not i.target:
             return False
         key = identity.key_now(self)
-        return not key or asks.open_on(key, post_id(ch, i.target), time.time())
+        if not key or not asks.readable(key):
+            return self._may_count(i.anchor) and (not key or asks.open_on(key, post_id(ch, i.target), time.time()))
+        return asks.open_on(key, post_id(ch, i.target), time.time())
 
     def _lapse_ask(self, ch: str, i: backlog.Item, at: float) -> bool:
         """RT-6.65 step 4: the entry `i` of `ch` was given up `at`, so the asks open then that it bears on lapse
