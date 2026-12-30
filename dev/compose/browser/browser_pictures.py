@@ -73,9 +73,8 @@ def _temporary_looks(page: Page, need: str, screenshot: Callable[[Page, str], Pa
 
     for width in WIDTHS:
         page.set_viewport_size({"width": width, "height": 900})
-        page.goto(f"{CONSOLE}/?view=asks")
-        show_asks(page, "Open")     # the page remembers the filter
-        unfold_ask(page, need).get_by_role("button", name="Chat with agent").click()
+        row = next(row for row in page.context.request.get(f"{CONSOLE}/v1/asks").json() if row.get("need") == need)
+        page.goto(f"{CONSOLE}/?view=agents&agent={row['by']}&ask={row['id']}")
         drawer = page.get_by_role("complementary", name="Detail")
         drawer.wait_for()
         page.wait_for_timeout(SETTLED_MS)
@@ -86,15 +85,19 @@ def _temporary_looks(page: Page, need: str, screenshot: Callable[[Page, str], Pa
                     drawer.locator(".chip--sent").first.wait_for(timeout=45_000)
                 except Error:
                     print(f"CHECK NOT OK: no sent chip in the drawer at {width}")
-            print(f"drawer, {name}, {width}: {drawer.locator('.chip').all_inner_texts()}")
+            print(f"drawer, {name}, {width}: {drawer.get_by_role('region', name='The ask').locator('.chip').all_inner_texts()}")
             for theme in THEMES:
                 page.emulate_media(color_scheme=theme)
                 page.wait_for_timeout(300)
                 screenshot(page, f"ask-drawer-{name}-{width}-{theme}")
         page.unroute("**/v1/asks*")
-        page.goto(f"{CONSOLE}/?view=stats")
-        show_range(page, "24 h")
-        page.wait_for_timeout(SETTLED_MS)
+        for _ in range(6):      # the agents' first numbers come a few minutes after their start
+            page.goto(f"{CONSOLE}/?view=stats")
+            show_range(page, "24 h")
+            page.wait_for_timeout(SETTLED_MS)
+            if page.locator(".stats-activity__plot").count():
+                break
+            page.wait_for_timeout(20_000)
         print(f"activity chart, {width}: " + str(page.evaluate("""() => {
           const y = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom].map(Math.round) }
           const labels = [...document.querySelectorAll(".stats-activity__label")].filter((e) => e.offsetParent && e.innerText).map(y)

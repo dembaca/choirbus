@@ -87,7 +87,7 @@ rm -rf "$HERE/screenshots"
 
 # TEMPORARY (#1810): the stack of another branch, #201, #1878, #311 and #1623 together. Its console reads records its
 # server and login service write, so these come with it, whole.
-OTHER=1958b63d4dd66f20fbb2e72979d121c303d43bb3
+OTHER=5928cb0e48e7b1a9b7582aaca6cde1b6cd6a87b7
 say "the stack of $OTHER"
 git -C "$REPO" fetch --quiet --depth 1 origin "$OTHER"
 for part in console mcp services; do
