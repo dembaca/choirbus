@@ -117,21 +117,35 @@ export function countOf(row: Counts | undefined): number | string | undefined {
 
 /** The posts of an ask's thread, its first page alone: read once when its row
  * unfolds, and kept afterwards — never again at every read of the asks (#796).
+ * A read that fails is tried again only when the row unfolds anew: the asks
+ * are read again and again, and an unfolded row whose thread will not come
+ * must not spend the login service's thirty reads of a minute on every render.
  * An ask whose thread cannot be read has no count: no number, never a guessed 0. */
-function useUnfoldedCounts(api: ConsoleApi, operator: Operator | null):
-    [Record<string, Counts>, (ask: Ask) => void] {
+export function useUnfoldedCounts(api: ConsoleApi, operator: Operator | null,
+                                  all: readonly Ask[], unfolded: ReadonlySet<string>): Record<string, Counts> {
   const [counts, setCounts] = useState<Record<string, Counts>>({})
-  const asked = useRef(new Set<string>())
-  const read = useCallback((ask: Ask) => {
-    const key = askKey(ask)
-    if (asked.current.has(key)) return
-    asked.current.add(key)
-    threadPart(api, ask.threadId, null, 1).then(({ posts, next }) => {
-      setCounts((was) => ({ ...was, [key]: { total: posts.length, more: next !== null,
-        others: repliesByOthers(posts, ask.threadId, operator) } }))
-    }).catch(() => { asked.current.delete(key) })   // no count; a later unfold tries again
-  }, [api, operator])
-  return [counts, read]
+  const asked = useRef(new Set<string>())   // what a read was made for, so once is once
+  const failed = useRef(new Set<string>())   // reads that came to nothing: a row's next unfold tries again
+  const open = useRef<ReadonlySet<string>>(new Set())
+  useEffect(() => {
+    // a row that unfolds anew may try a failed read again; one that stays open reads nothing further
+    const newly = [...unfolded].filter((key) => !open.current.has(key))
+    open.current = unfolded
+    for (const key of newly) {
+      if (!failed.current.delete(key)) continue
+      asked.current.delete(key)
+    }
+    for (const ask of all) {
+      const key = askKey(ask)
+      if (!unfolded.has(key) || asked.current.has(key)) continue
+      asked.current.add(key)
+      threadPart(api, ask.threadId, null, 1).then(({ posts, next }) => {
+        setCounts((was) => ({ ...was, [key]: { total: posts.length, more: next !== null,
+          others: repliesByOthers(posts, ask.threadId, operator) } }))
+      }).catch(() => { failed.current.add(key) })   // no count; the row's next unfold tries again
+    }
+  }, [api, operator, all, unfolded])
+  return counts
 }
 
 /** Whether the operator's credential can no longer answer an ask from here, and the way to a
@@ -231,7 +245,6 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
 }) {
   const all = [...asks].sort((a, b) =>
     Number(b.forMe) - Number(a.forMe) || a.at - b.at)
-  const [counts, countThread] = useUnfoldedCounts(api, operator)
   const offers = useFollowOffers(api, operator, onFollow)
   const signer = useSigner(api, operator, asks)
   const waived = useWaived(api, asks)
@@ -260,9 +273,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   }, [focusKey])
   const missing = focus !== null && loaded && focused === null
   // a row that unfolds reads its thread's first page once, and keeps its count (#796)
-  useEffect(() => {
-    for (const ask of all) if (unfolded.has(askKey(ask))) countThread(ask)
-  }, [all, unfolded, countThread])
+  const counts = useUnfoldedCounts(api, operator, all, unfolded)
   const row = (ask: Ask) => {
     const key = askKey(ask)
     const fresh = freshOf(counts[key], reads, ask.id)

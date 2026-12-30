@@ -4,16 +4,17 @@
 // keeps the pages that came and never loads a page twice. The hooks are the
 // test rig's (hooksInTest), so the view is drawn again as a page would render
 // it again, with the callbacks the app's stable ones.
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest"
 
 vi.mock("react", async (load) => ({ ...await load<object>(), ...(await import("../hooksInTest")).hooks }))
 
 import type { ReactElement } from "react"
-import type { ConsoleApi, Operator, Post, PostInfo, ThreadPage } from "../api/types"
+import type { Ask, ConsoleApi, Operator, Post, PostInfo, ThreadPage } from "../api/types"
 import { HttpError, Unavailable } from "../api/http"
 import { draw, fresh } from "../hooksInTest"
 import { usePostRefs } from "./postRefs"
 const { ThreadView } = await import("./Detail")
+const { useUnfoldedCounts } = await import("./Asks")
 
 /** Everything the microtasks have queued, flushed. */
 const flushed = (): Promise<void> => new Promise((done) => setTimeout(done, 0))
@@ -211,5 +212,66 @@ describe("the one thread view (#285, #796): read once, failures named, pages kep
     await flushed()
     const now = drawn(quick, "n1:dev:9").again()
     expect(postsOf(now)).toBe(1)   // the other thread's page alone
+  })
+})
+
+describe("the asks' counts of a thread (#796): read once at a row's unfold, a failed one only at the next", () => {
+  const page = (posts: Post[]): ThreadPage => ({ rootId: "n1:dev:3", posts, next: null })
+  const ask = (threadId: string): Ask => ({
+    id: "a1", by: "agent-a", displayName: "a", home: "dev", kind: "approval", human: "dion",
+    need: "Ship it?", at: 1, end: "open", forMe: true, mayAnswer: true, agentGone: false,
+    threadId, answers: [], chosen: null,
+  })
+  const KEY = "agent-a/a1"                      // the count's key: the asking agent and the ask's id
+  beforeEach(() => { fresh() })
+
+  it("reads a row's thread once when it unfolds, never while folded", async () => {
+    const thread = vi.fn(async () => page([post("n1:dev:3")]))
+    const api = { thread } as unknown as ConsoleApi
+    const a = ask("n1:dev:3")
+    // folded: no read of the thread at all
+    draw(() => useUnfoldedCounts(api, null, [a], new Set()))
+    await flushed()
+    expect(thread).not.toHaveBeenCalled()
+    // unfolded: one read, the count kept
+    const open = new Set([KEY])
+    draw(() => useUnfoldedCounts(api, null, [a], open))
+    await flushed()
+    expect(thread).toHaveBeenCalledTimes(1)
+    expect(draw(() => useUnfoldedCounts(api, null, [a], open))).toEqual(
+      { [KEY]: { total: 1, others: 0, more: false } })
+    // the asks are read again and again: no second read of the thread
+    draw(() => useUnfoldedCounts(api, null, [{ ...a }], open))
+    await flushed()
+    expect(thread).toHaveBeenCalledTimes(1)
+  })
+
+  it("spends no read of the minute on a thread that will not come: only the next unfold tries again", async () => {
+    const thread: Mock = vi.fn(async () => { throw new Error("the read did not finish") })
+    const api = { thread } as unknown as ConsoleApi
+    const a = ask("n1:dev:3")
+    draw(() => useUnfoldedCounts(api, null, [a], new Set([KEY])))
+    await flushed()
+    expect(thread).toHaveBeenCalledTimes(1)
+    // the asks are read again and again: the failed read is not repeated
+    draw(() => useUnfoldedCounts(api, null, [{ ...a }], new Set([KEY])))
+    draw(() => useUnfoldedCounts(api, null, [{ ...a }], new Set([KEY])))
+    await flushed()
+    expect(thread).toHaveBeenCalledTimes(1)
+    // the row folds and unfolds anew: one more try
+    draw(() => useUnfoldedCounts(api, null, [a], new Set()))
+    draw(() => useUnfoldedCounts(api, null, [a], new Set([KEY])))
+    await flushed()
+    expect(thread).toHaveBeenCalledTimes(2)
+    // a count that came stays: folding and unfolding reads nothing again
+    thread.mockImplementation(async () => page([post("n1:dev:3")]))
+    draw(() => useUnfoldedCounts(api, null, [a], new Set()))
+    draw(() => useUnfoldedCounts(api, null, [a], new Set([KEY])))
+    await flushed()
+    expect(thread).toHaveBeenCalledTimes(3)
+    draw(() => useUnfoldedCounts(api, null, [a], new Set()))
+    draw(() => useUnfoldedCounts(api, null, [a], new Set([KEY])))
+    await flushed()
+    expect(thread).toHaveBeenCalledTimes(3)
   })
 })
