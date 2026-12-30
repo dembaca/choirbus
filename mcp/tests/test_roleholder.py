@@ -188,6 +188,33 @@ async def test_a_sure_designated_lets_the_holder_assign_within_the_bounds(bus: F
     assert not isinstance(roles.decode_role_record(bus.written[-1], T0 + 2, T0 + 2), roles.Refused)
 
 
+async def test_an_ending_reviewer_turned_on_again_counts_for_the_own_choice_like_a_new_one(bus: FakeBus) -> None:
+    """RT-6.70 step 5: only an entry already `active` passes the bounds at once; an `ending` one turned `on` again by
+    the holder's own choice counts against the three like a new one."""
+    await roleholder.hold(_view(), T0)
+    assert roleholder.assign("rev4", "on", T0) == ""
+    assert roleholder.assign("rev4", "end", T0 + 1) == ""
+    for agent in ("rev1", "rev2", "rev3"):
+        assert roleholder.assign(agent, "on", T0 + 2) == ""
+    assert "own choice" in roleholder.assign("rev4", "on", T0 + 3)
+    assert roleholder.assign("rev1", "on", T0 + 3) == ""  # already active: its place and its count stay
+
+
+async def test_an_ending_reviewer_keeps_its_place_among_the_eight(bus: FakeBus) -> None:
+    """RT-6.70 step 5: with eight entries, an `ending` one the owner wishes `on` again is not refused by the eight:
+    it already holds its place in the list."""
+    names = [f"w{i}" for i in range(8)]
+    bus.owners.update(dict.fromkeys(names, OWNER))
+    roleholder.offer_record("crown0", roles.encode_role_record(
+        [roles.Reviewer(n, T0 - 900, "ending" if n == "w0" else "active", T0 + 900 if n == "w0" else None)
+         for n in names], []), T0 - 800, 1)
+    await roleholder.hold(_view(), T0)
+    assert len(roleholder.reviewers()) == 8
+    _offer("w0", "reviewer", "on")
+    assert roleholder.assign("w0", "on", T0 + 1) == ""
+    assert "already 8" in roleholder.assign("rev1", "on", T0 + 1)
+
+
 async def test_ending_reviewers_free_the_own_choice_but_count_for_the_eight(bus: FakeBus) -> None:
     """RT-6.70 step 5: the three by the holder's own choice count only `active` entries, so three ended reviews do
     not block a new assignment for 8 h; the eight in all count every entry, `ending` ones too."""

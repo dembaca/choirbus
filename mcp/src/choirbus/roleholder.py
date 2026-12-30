@@ -386,19 +386,25 @@ def _assign_refusal(agent: str, state: str, now: float) -> str:
 def _count_refusal(agent: str, now: float) -> str:
     """The bounds of an `on` (step 5): not against the owner's valid `want: end`, at most AUTO_REVIEWERS `active`
     ones by the holder's own choice (an `ending` one, which stays up to 8 h, does not block a new one), MAX_REVIEWERS
-    entries in all, `ending` ones included (that bounds the record)."""
+    entries in all, `ending` ones included (that bounds the record). Only an entry already `active` passes at once;
+    an `ending` one turned `on` again counts against the three like a new one, but keeps its place among the eight."""
     wish = _wish_for(agent, "reviewer", now)
     if wish is not None and wish.wish.want == "end":
         return "the owner wished this agent's review to end"
-    if any(r.agent == agent for r in _reviewers):
+    entry = next((r for r in _reviewers if r.agent == agent), None)
+    if entry is not None and entry.state == "active":
         return ""
-    if len(_reviewers) >= roles.MAX_REVIEWERS:
+    if entry is None and len(_reviewers) >= roles.MAX_REVIEWERS:
         return f"already {roles.MAX_REVIEWERS} reviewers"
-    wished = {h.agent for h in wishes(now) if h.wish.role == "reviewer" and h.wish.want == "on"}
-    own_choice = [r for r in _reviewers if r.agent not in wished and r.state == "active"]  # an ending one counts no more
-    if wish is None and len(own_choice) >= roles.AUTO_REVIEWERS:
+    if wish is None and _own_choice(now) >= roles.AUTO_REVIEWERS:
         return f"already {roles.AUTO_REVIEWERS} reviewers by the coordinator's own choice"
     return ""
+
+
+def _own_choice(now: float) -> int:
+    """The `active` reviewers without a valid `want: on` of the owner for them; an `ending` one counts no more."""
+    wished = {h.agent for h in wishes(now) if h.wish.role == "reviewer" and h.wish.want == "on"}
+    return sum(1 for r in _reviewers if r.agent not in wished and r.state == "active")
 
 
 def assign(agent: str, state: str, now: float | None = None) -> str:

@@ -174,6 +174,45 @@ async def test_without_a_coordinator_the_owners_wish_takes_effect_at_once(bus: R
     assert await _tick(end + 11, holder="") == {"state": "active"}
 
 
+async def test_an_end_in_the_same_second_as_the_on_still_takes_effect(bus: ReviewerBus, home: Home) -> None:
+    """RT-6.70 step 7: a wish is told apart by its `iat` and its `want`, so a double click (an `on`, then an `end` in
+    the same second) ends the role."""
+    home.adhoc = True
+    _offer(ME, "reviewer", iat=T0, at=T0)
+    assert await _tick(T0 + 1, holder="") == {"state": "active"}
+    _offer(ME, "reviewer", "end", iat=T0, at=T0 + 1, seq=2)
+    assert await _tick(T0 + 2, holder="") == {"state": "ending", "until": T0 + 2 + EIGHT_H}
+
+
+async def test_a_state_file_without_the_wanted_word_reads_as_before(bus: ReviewerBus, home: Home) -> None:
+    """RT-6.70 step 7: an older state file names only the wish's `iat`; it still reads, and that wish acts no
+    second time."""
+    path = reviewhost._path()
+    assert path is not None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(f"home=home\nstate=active\nsince={T0}\nby_wish=1\nwish_iat={T0}\n")
+    home.adhoc = True
+    _offer(ME, "reviewer", iat=T0, at=T0)
+    assert await _tick(T0 + 1, holder="") == {"state": "active"}
+    assert reviewhost._kept is not None and reviewhost._kept.since == T0
+
+
+@pytest.mark.parametrize("content", [b"\xff\xfe\x00home=home\n", b"home=home\nstate=active\nsince=soon\n",
+                                     b"home=elsewhere\nstate=active\nsince=5\n"],
+                         ids=["not-utf-8", "garbled", "another-home"])
+async def test_a_broken_or_foreign_state_file_reads_as_empty_and_is_overwritten(bus: ReviewerBus, home: Home,
+                                                                              content: bytes) -> None:
+    """RT-6.70 step 5: a state file that does not read (not UTF-8, a bad number, another home's) counts as empty, so
+    the tick goes on and the next store writes a good one."""
+    path = reviewhost._path()
+    assert path is not None
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    _record(_me())
+    assert await _tick(T0) == {"state": "active"}
+    assert "state=active" in path.read_text()
+
+
 async def test_without_a_coordinator_only_a_sure_designated_and_the_owners_wish_count(bus: ReviewerBus,
                                                                                      home: Home) -> None:
     home.adhoc, home.reviewers = True, None
@@ -320,6 +359,51 @@ async def test_a_role_this_host_ended_comes_back_by_a_new_assignment(bus: Review
     roleholder.offer_record("crown2", holder.written[-1], gone + 70, 2)
     roleholder.bind(bus)
     assert await _tick(gone + 80, holder="crown2") == {"state": "active"}
+
+
+async def test_the_owners_end_without_a_coordinator_outlasts_the_switch_back(bus: ReviewerBus, home: Home) -> None:
+    """RT-6.70 step 7: the owner's `want: end` for a listed role while "No coordinator" counts is the owner's last
+    word: back to a coordinator whose old record still lists the role `active`, it stays `ending`, never active."""
+    _record(_me())
+    assert await _tick(T0) == {"state": "active"}
+    home.adhoc = True
+    _offer(ME, "reviewer", want="end")
+    assert await _tick(T0 + 1, holder="") == {"state": "ending", "until": T0 + 1 + EIGHT_H}
+    home.adhoc = False
+    assert await _tick(T0 + 5) == {"state": "ending", "until": T0 + 1 + EIGHT_H}
+
+
+async def test_a_wished_listed_role_the_switch_ended_does_not_come_back_with_the_record(bus: ReviewerBus,
+                                                                                         home: Home) -> None:
+    """RT-6.70 steps 7 and 8: a listed role the owner wished as well, ended by "Designated Reviewers: No" while
+    "No coordinator" counts and past its 8 h, stays ended when a coordinator returns with the old record."""
+    _record(_me())
+    assert await _tick(T0) == {"state": "active"}
+    home.adhoc = True
+    _offer(ME, "reviewer")
+    assert await _tick(T0 + 1, holder="") == {"state": "active"}
+    home.reviewers = pattern.NO_REVIEWERS
+    assert (await _tick(T0 + 2, holder=""))["state"] == "ending"  # type: ignore[index]
+    assert await _tick(T0 + 3 + EIGHT_H, holder="") is None
+    home.adhoc, home.reviewers = False, pattern.DESIGNATED
+    assert await _tick(T0 + 4 + EIGHT_H) is None
+
+
+async def test_an_owners_on_after_a_cut_ends_softly_when_a_coordinator_returns(bus: ReviewerBus,
+                                                                             home: Home) -> None:
+    """RT-6.70 steps 5 and 7: the hour without a holder ended the entry here; the owner's later `on` without a
+    coordinator is the last word, so back to a coordinator whose old record lists the entry the role is not gone
+    at once: it turns `ending`, 8 h on, as a role taken from a wish."""
+    _record(_me())
+    await _tick(T0, holder="")
+    assert (await _tick(T0 + HOUR, holder=""))["state"] == "ending"  # type: ignore[index]
+    late = T0 + HOUR + EIGHT_H + 10
+    assert await _tick(late, holder="") is None
+    home.adhoc = True
+    _offer(ME, "reviewer", iat=late, at=late, term=EIGHT_H)
+    assert await _tick(late + 1, holder="") == {"state": "active"}
+    home.adhoc = False
+    assert await _tick(late + 5) == {"state": "ending", "until": late + 5 + EIGHT_H}
 
 
 # --- the presence -----------------------------------------------------------------------------------------

@@ -18,13 +18,16 @@ At each crown tick (`tick`, after the holder's part, lease.role_tick):
   record still says, also across ticks that find no record; only a new assignment (a new `since`, which
   `roleholder.assign` sets at each `on`) starts a role again.
 - Without a coordinator (`ad-hoc` counts, `pattern.no_crown`) and on a sure `designated` (step 7): the owner's
-  valid wish for this agent takes effect at once, without any holder, once per wish (by its `iat`): `on` makes
-  the role `active`, `end` turns it `ending`. The wishes are the holder's reader's (`roleholder.wishes`: the
+  valid wish for this agent takes effect at once, without any holder, once per wish (by its `iat` and `want`): `on`
+  makes the role `active`, `end` turns it `ending`. The wishes are the holder's reader's (`roleholder.wishes`: the
   home owner's own, for the owner's own agents, `now < until`). The role outlasts its wish: it ends only by the
   owner's `want: end` or the switch, and the one-hour rule does not apply. When the home gets a coordinator
   again, a role taken from a wish that the role record does not list turns `ending`, ENDING_SEC on: the review
   in hand is finished, and the holder may assign it anew; a listed role the owner wished as well counts as
-  taken from the wish. While the pattern is in doubt, a role taken from a wish stays as it is.
+  taken from the wish. While the pattern is in doubt, a role taken from a wish stays as it is. The owner's last
+  word without a coordinator holds across the switch back: a role ended then (by the wish, the switch or its
+  `until`) cuts the record entry read last (`listed`), so an old record does not bring it back, and an `on` wish
+  clears that cut.
 
 The state is kept in the state folder (`review-<NATS name>.env`), so a restart keeps the hour without a holder,
 an `ending` role's `until`, the role taken from a wish and the wish it was taken from. The wake event `role` and
@@ -73,8 +76,10 @@ class Kept:
     """What this host keeps of its role. `state` "" (none), "active" or "ending"; `since`: the role record
     entry's `since`, or the moment a wish took effect (`by_wish`); `until`: an `ending` role's end; `cut` and
     `cut_until`: the record entry (by its `since`) this host ended itself, and when it ends at the latest;
-    `wish_iat`: the last owner's wish acted on without a coordinator; `no_holder`: since when this host saw no
-    crown holder in a home with a coordinator, 0 while one holds."""
+    `wish_iat` and `wish_want`: the last owner's wish acted on without a coordinator (its `want` too, so an `on` and
+    an `end` in the same second differ; "" in an older file, which compares the `iat` alone); `no_holder`: since when this host saw no
+    crown holder in a home with a coordinator, 0 while one holds; `listed`: the `since` of the record entry this
+    host read last, which a role ended without a coordinator cuts (0 in an older file)."""
     home: str = ""
     state: str = ""
     since: int = 0
@@ -83,7 +88,9 @@ class Kept:
     cut: int = 0
     cut_until: int = 0
     wish_iat: int = 0
+    wish_want: str = ""
     no_holder: int = 0
+    listed: int = 0
 
 
 _bus: Bus | None = None
@@ -122,8 +129,8 @@ def _read(path: Path | None, home: str) -> Kept:
             key, sep, value = line.partition("=")
             if sep:
                 values.setdefault(key, value)
-    except OSError:
-        pass
+    except (OSError, ValueError):  # unreadable or not UTF-8: as empty, the next store writes a good one
+        values = {}
     if values.get("home") != home:
         return Kept(home=home)
     try:
@@ -139,6 +146,8 @@ def _typed(name: str, value: str) -> Any:
         return value if value in roles.STATES else ""
     if name == "by_wish":
         return value == "1"
+    if name == "wish_want":
+        return value if value in roles.WANTS else ""
     return int(value or 0)
 
 
@@ -195,21 +204,32 @@ def _lapse(k: Kept, now: float) -> Kept:
     return replace(k, state="", until=0, by_wish=False, cut=cut[0], cut_until=cut[1])
 
 
+def _ended_here(k: Kept, now: float) -> Kept:
+    """Without a coordinator, by the owner's `want: end` or the switch: the role turns `ending`, and the record
+    entry read last is cut with it, so an old record that still lists it does not bring it back (step 7)."""
+    new = _ending(k, now)
+    if new is k or not k.listed:
+        return new
+    return replace(new, cut=k.listed, cut_until=new.until)
+
+
 def by_wish(k: Kept, reviewers: str | None, now: float) -> Kept:
     """Without a coordinator (step 7): the owner's valid wish for this agent, once per wish, on a sure
-    `designated`; a sure `none` turns the role `ending` (step 8); in doubt nothing changes."""
+    `designated`; a sure `none` turns the role `ending` (step 8); in doubt nothing changes. The owner's last word
+    holds both ways: an end cuts the entry read last, an `on` clears that cut."""
     from . import pattern
 
     if reviewers == pattern.NO_REVIEWERS:
-        return _ending(k, now)
+        return _ended_here(k, now)
     held = roleholder.own_wish(_bus.name, now) if _bus is not None and reviewers == pattern.DESIGNATED else None
-    if held is None or held.wish.iat == k.wish_iat:
+    if held is None or (held.wish.iat == k.wish_iat and k.wish_want in ("", held.wish.want)):
         return k
-    k = replace(k, wish_iat=held.wish.iat)
+    k = replace(k, wish_iat=held.wish.iat, wish_want=held.wish.want)
     if held.wish.want == "end":
-        return _ending(k, now)
+        return _ended_here(k, now)
+    k = replace(k, cut=0, cut_until=0)
     if k.state == "active":
-        return replace(k, by_wish=True)  # a listed role wished as well: a coordinator that lists it not ends it softly
+        return replace(k, by_wish=True)  # a listed role wished as well: a coordinator back ends it softly
     return replace(k, state="active", since=int(now), until=0, by_wish=True)
 
 
@@ -238,6 +258,8 @@ def by_record(k: Kept, view: CrownView, reviewers: str | None, sure: bool, now: 
         k = replace(k, no_holder=written)  # someone held when that record was written: the hour starts no earlier
     if entry is None:  # the cut stays: only an entry with another `since` clears it (_listed)
         return _ending(k, now) if k.by_wish else replace(k, state="", until=0)
+    if k.by_wish:  # a role taken from a wish, listed or not, ends softly when a coordinator is back (step 7)
+        k = replace(k, cut=entry.since, cut_until=int(now) + ENDING_SEC)
     return _listed(k, entry, reviewers == pattern.NO_REVIEWERS, sure, now)
 
 
@@ -245,7 +267,7 @@ def _listed(k: Kept, entry: roles.Reviewer, none: bool, sure: bool, now: float) 
     """The record's entry for this agent, cut by this host: by the switch's sure `none` (step 8), by the hour
     without a holder (step 5; it runs out only while `coordinator` surely counts), or by an earlier cut of the
     same entry, which stays."""
-    k = replace(k, by_wish=False, since=entry.since, state=entry.state, until=entry.until or 0)
+    k = replace(k, by_wish=False, since=entry.since, listed=entry.since, state=entry.state, until=entry.until or 0)
     if k.cut != entry.since:
         k = replace(k, cut=0, cut_until=0)
     if not k.cut and none and entry.state == "active":
