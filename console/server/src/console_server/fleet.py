@@ -852,17 +852,19 @@ class Fleet:
         return next(({"unsigned_reaction": {"emoji": h.emoji, "at": h.at * 1000}}
                      for h in row[3] if h.ask == ask_id), {})
 
-    def _refusal(self, agent: str, ask_id: str, may_answer: bool) -> dict[str, Any]:
-        """`{"refused": "<rule>", "refused_at": <seconds>}` for the note that the asking host refused
-        this person's signed answer to this ask (#1881), else `{}`: only where a note names the ask
-        and the person reading the row may answer it, and the two keys go together. A rule the console
-        does not know is passed on as the host stated it: the app shows nothing for it."""
-        if not may_answer:
+    def _refusal(self, agent: str, ask_id: str, anchor: str | None, may_answer: bool) -> dict[str, Any]:
+        """`{"refused": "<rule>", "refused_at": <seconds>}` for the note that the asking host refused this
+        person's signed answer to this ask (#1881), else `{}`: only where a note names that ask and that person —
+        their own anchor, as the login's record of their credential gives it, never a login name — and that person
+        may answer the ask; the two keys go together. A rule the console does not know is passed on as the host
+        stated it: the app shows nothing for it."""
+        if not may_answer or not anchor:
             return {}
         row = self._refused.get(agent)
         if row is None or row[2] <= self.server_now:
             return {}
-        return next(({"refused": n.rule, "refused_at": n.at} for n in row[3] if n.ask == ask_id), {})
+        return next(({"refused": n.rule, "refused_at": n.at}
+                     for n in row[3] if n.ask == ask_id and n.who == anchor), {})
 
     @staticmethod
     def _live_exp(row: tuple[int, float, str, AskRecord]) -> float:
@@ -1212,7 +1214,7 @@ class Fleet:
                     self._foreign(agent, ask, rows[-1], me)
                 # #1881: after `_foreign`, which may take the answer right away (ADR-045): the note
                 # goes only where the row's person may answer the ask
-                rows[-1].update(self._refusal(agent, ask.mm, rows[-1]["may_answer"] is True))
+                rows[-1].update(self._refusal(agent, ask.mm, me, rows[-1]["may_answer"] is True))
         return self._ranked(rows)
 
     def _ranked(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:

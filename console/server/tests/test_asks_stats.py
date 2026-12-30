@@ -19,6 +19,7 @@ from console_server.stats_view import StatsBook
 NOW = 1764061800.0
 NKEY = "UDXU4RCSJNZOIQHZNWXHXORDPRTGNJAHAHFRGZNEEJCPQTT2M7NFCNF4"
 A = agent_name("dion", NKEY)
+WHO = "dion"  # the anchor the login's own record gives the answerer (#1881)
 B = agent_name("carol", NKEY)
 C = agent_name("dave", NKEY)
 # The login service's STATS consumer of one login (`consumers.PersonConsumerNames`:
@@ -1204,7 +1205,7 @@ def _refused_fleet(rule: str = "card", at: float = NOW) -> Fleet:
     rec = encode_ask_record([OpenAsk(mm(1), "approval", "dion", "Merge?", int(NOW) - 60),
                              OpenAsk(mm(2), "approval", "dion", "Deploy?", int(NOW) - 50)], int(NOW))
     f = fleet_with((A, "dev", rec, NOW))
-    body = askrefused.encode([askrefused.Refused(mm(1), rule, int(NOW) - 5)], int(NOW))
+    body = askrefused.encode([askrefused.Refused(mm(1), rule, int(NOW) - 5, WHO)], int(NOW))
     f.on_delivery(f"presence.askrefused.dev.{A}", body, ack("PRESENCE", "console", 90, at), "PRESENCE", "console")
     return f
 
@@ -1227,12 +1228,13 @@ def test_a_refusal_is_a_note_and_changes_nothing_of_the_ask() -> None:
     assert strip == without[mm(1)]
 
 
-def test_a_refusal_shows_only_to_a_person_who_may_answer_the_ask() -> None:
-    """The note is the answering person's: the owner and those the agent trusts read it, a reader the
-    attestation does not name — and one before the login's anchor is known — reads nothing of it."""
+def test_a_refusal_shows_only_to_the_person_whose_answer_it_was() -> None:
+    """#1881: the note names the person whose answer was refused, so a trusted reader the attestation
+    also names reads nothing of it: it says "your passkey", and it would be another's. A reader the
+    attestation does not name, and one before the login's anchor is known, read nothing either."""
     f = _refused_fleet(rule="signer")
-    assert {r["id"]: r for r in f.asks("dion")}[mm(1)]["refused"] == "signer"
-    assert {r["id"]: r for r in f.asks("carol~x")}[mm(1)]["refused"] == "signer"   # trusted of A
+    assert {r["id"]: r for r in f.asks(WHO)}[mm(1)]["refused"] == "signer"
+    assert not any("refused_at" in r for r in f.asks("carol~x"))      # trusted of A, not the answerer
     assert not any("refused_at" in r for r in f.asks("mallory"))
     assert not any("refused_at" in r for r in f.asks(None))
 
@@ -1242,8 +1244,8 @@ def test_a_refused_record_off_the_form_is_dropped_whole_and_counted_and_an_empty
     f = _refused_fleet()
     counted: list[int] = []
     f.count = lambda: counted.append(1)
-    off = json.dumps({"v": 1, "refused": [{"ask": mm(1), "rule": "mood", "at": int(NOW)}],
-                      "iat": int(NOW), "exp": int(NOW) + 900}).encode()   # a rule off askrefused.RULES
+    off = json.dumps({"v": 1, "refused": [{"ask": mm(1), "rule": "mood!", "at": int(NOW), "who": WHO}],
+                      "iat": int(NOW), "exp": int(NOW) + 900}).encode()   # a rule off the form (a newer rule is read)
     f.on_delivery(f"presence.askrefused.dev.{A}", off,
                   ack("PRESENCE", "console", 91, NOW + 1), "PRESENCE", "console")
     assert counted == [1]
@@ -1259,7 +1261,7 @@ def test_a_refusal_marks_only_the_asks_of_the_agent_that_sent_it() -> None:
     from choirbus import askrefused
     rec = encode_ask_record([OpenAsk(mm(1), "approval", "dion", "Merge?", int(NOW) - 60)], int(NOW))
     f = fleet_with((A, "dev", rec, NOW))
-    body = askrefused.encode([askrefused.Refused(mm(1), "card", int(NOW) - 5)], int(NOW))
+    body = askrefused.encode([askrefused.Refused(mm(1), "card", int(NOW) - 5, WHO)], int(NOW))
     f.on_delivery(f"presence.askrefused.dev.{B}", body, ack("PRESENCE", "console", 95, NOW), "PRESENCE", "console")
     assert not any("refused" in r for r in f.asks("dion"))
 
@@ -1269,7 +1271,7 @@ def test_the_newest_refused_record_stands_and_an_older_one_changes_nothing() -> 
     rule the host has replaced."""
     from choirbus import askrefused
     f = _refused_fleet(rule="card")
-    older = askrefused.encode([askrefused.Refused(mm(1), "signer", int(NOW) - 9)], int(NOW) - 60)
+    older = askrefused.encode([askrefused.Refused(mm(1), "signer", int(NOW) - 9, WHO)], int(NOW) - 60)
     assert f.on_delivery(f"presence.askrefused.dev.{A}", older,
                          ack("PRESENCE", "console", 89, NOW - 1), "PRESENCE", "console") is False
     assert {r["id"]: r for r in f.asks("dion")}[mm(1)]["refused"] == "card"

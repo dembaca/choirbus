@@ -2,8 +2,9 @@
 as one record on `<presence>.askrefused.<home>.<name>`.
 
 A note for people and never an answer: nothing reads it to decide whether an ask is answered, and it carries
-no signature, no name and nothing that looks like a go. It names the ask and the rule of `approvals.verify`
-that refused the answer, so the console says on the ask's card what to do next. A record of its own and not a
+no signature and nothing that looks like a go. It names the ask, the rule of `approvals.verify` that refused the
+answer, and the person whose answer it was, so the console says on that person's ask's card — and to them alone —
+what to do next. A record of its own and not a
 key of the ask record or of the hint record (`askhint`), whose decoders are strict: an older console would
 drop every ask of a host that sent one more key.
 
@@ -22,14 +23,18 @@ from typing import Any, cast
 # The rules of approvals.verify whose refusal is told to the person, the same set NatsPort tells the agent
 # (`nats_port.NOTICED`): every other rule is a garbled, forged or another ask's approval, which stays a log
 # line (RT-6.56 step 6).
+# The rules this release tells (nats_port.NOTICED); a record may name another one, from a newer host: it is read
+# and passed on, and the app shows nothing for a rule it does not know, so one more rule hides no note.
 RULES = ("card", "iat-future", "not-pinned", "signer", "certificate")
+RULE_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 REFUSED_MAX = 20  # notes in one record; the newest per ask, the oldest give way
 REFUSED_KEEP_SEC = 86400  # a note older than the ask's 24 h (RT-6.11) is dropped
 REFUSED_VALID_SEC = 1800  # `exp` - `iat`, as the ask record's
 REFUSED_RECORD_MAX = 4096
 ASK_RE = re.compile(r"^(?:[a-z0-9]{26}|n1:[a-z0-9_-]{1,64}:[0-9]{1,18})$")
+WHO_RE = re.compile(r"^[A-Za-z0-9_-]{1,128}$")  # a person's anchor, as an answer's subject carries it
 _KEYS = {"v", "refused", "iat", "exp"}
-_ONE = {"ask", "rule", "at"}
+_ONE = {"ask", "rule", "at", "who"}
 
 
 class RefusedError(ValueError):
@@ -39,12 +44,14 @@ class RefusedError(ValueError):
 @dataclass(frozen=True)
 class Refused:
     ask: str  # the ask's post id (a Mattermost id or n1:<home>:<n>)
-    rule: str  # the rule that refused the answer, one of RULES
+    rule: str  # the rule that refused the answer: one of RULES, or one a newer host tells
     at: int  # Unix seconds the answer came
+    who: str  # the person whose answer it was, their anchor: the note is theirs, shown to them alone
 
 
 def encode(notes: list[Refused], iat: int) -> bytes:
-    body = {"v": 1, "refused": [{"ask": n.ask, "rule": n.rule, "at": n.at} for n in notes[-REFUSED_MAX:]],
+    body = {"v": 1, "refused": [{"ask": n.ask, "rule": n.rule, "at": n.at, "who": n.who}
+                                for n in notes[-REFUSED_MAX:]],
             "iat": iat, "exp": iat + REFUSED_VALID_SEC}
     return json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
 
@@ -63,12 +70,14 @@ def _int(v: object, what: str) -> int:
     return cast(int, v)
 
 
-def _one(n: Any, seen: set[str]) -> Refused:
-    """One note of the list: exactly its three keys, an ask id not named before, a rule of RULES."""
+def _one(n: Any, seen: set[tuple[str, str]]) -> Refused:
+    """One note of the list: exactly its four keys, an ask and a person not named before, a rule of the form
+    (not necessarily of this release's list)."""
     _check(isinstance(n, dict) and set(n) == _ONE, "refused keys")
-    _check(_text(n["ask"], ASK_RE) and n["ask"] not in seen, "refused ask")
-    _check(n["rule"] in RULES, "refused rule")
-    return Refused(n["ask"], n["rule"], _int(n["at"], "at"))
+    _check(_text(n["ask"], ASK_RE) and _text(n["who"], WHO_RE), "refused ask or who")
+    _check((n["ask"], n["who"]) not in seen, "refused ask twice for one person")
+    _check(_text(n["rule"], RULE_RE), "refused rule")
+    return Refused(n["ask"], n["rule"], _int(n["at"], "at"), n["who"])
 
 
 def _parse(data: bytes) -> dict[str, Any]:
@@ -84,8 +93,9 @@ def _parse(data: bytes) -> dict[str, Any]:
 
 
 def decode(data: bytes) -> tuple[list[Refused], int, int]:
-    """Strict, as the other records: unknown, missing or repeated keys, a malformed ask id or a rule off the
-    list, more than REFUSED_MAX notes or a validity over REFUSED_VALID_SEC raise RefusedError.
+    """Strict, as the other records: unknown, missing or repeated keys, a malformed ask id or anchor, a rule off
+    the form, more than REFUSED_MAX notes or a validity over REFUSED_VALID_SEC raise RefusedError.
+    A rule this release does not know is passed on: a newer host's note is no reason to drop the record.
     Returns (notes, iat, exp)."""
     obj = _parse(data)
     raw = obj["refused"]
@@ -94,7 +104,7 @@ def decode(data: bytes) -> tuple[list[Refused], int, int]:
     _check(iat < exp <= iat + REFUSED_VALID_SEC, "refused validity")
     out: list[Refused] = []
     for n in raw:
-        out.append(_one(n, {x.ask for x in out}))
+        out.append(_one(n, {(x.ask, x.who) for x in out}))
     return out, iat, exp
 
 
@@ -105,34 +115,38 @@ class RefusedBook:
     def __init__(self, clock: Callable[[], float] = time.time) -> None:
         self._clock = clock
         self._lock = threading.Lock()
-        self._by_ask: dict[str, Refused] = {}
+        self._by_ask: dict[tuple[str, str], Refused] = {}
         self.on_change: Callable[[], None] | None = None
 
-    def add(self, ask: str, rule: str, at: float | None = None) -> None:
-        """Note that `ask`'s answer was refused by `rule`; an ask id off the form and a rule off the list are not noted."""
-        if not (_text(ask, ASK_RE) and rule in RULES):
+    def add(self, ask: str, rule: str, who: str, at: float | None = None) -> None:
+        """Note that `who`'s answer to `ask` was refused by `rule`; an ask id, anchor or rule off the form is not
+        noted, and a rule this release does not tell is not noted either (it is no notice of nats_port's)."""
+        if not (_text(ask, ASK_RE) and _text(who, WHO_RE) and rule in RULES):
             return
-        note = Refused(ask, rule, int(self._clock() if at is None else at))
+        note = Refused(ask, rule, int(self._clock() if at is None else at), who)
+        key = (ask, who)
         with self._lock:
-            self._by_ask.pop(ask, None)
-            self._by_ask[ask] = note
+            self._by_ask.pop(key, None)
+            self._by_ask[key] = note
             while len(self._by_ask) > REFUSED_MAX:
                 self._by_ask.pop(next(iter(self._by_ask)))
         if self.on_change is not None:
             self.on_change()
 
     def drop(self, ask: str) -> None:
-        """An answer of the ask counts at last, or the ask was resolved or lapsed: nothing is left to say."""
+        """An answer of theirs counts at last, or the ask was resolved or lapsed: nothing is left to say about it."""
         with self._lock:
-            gone = self._by_ask.pop(ask, None)
-        if gone is not None and self.on_change is not None:
+            gone = [k for k in self._by_ask if k[0] == ask]
+            for k in gone:
+                self._by_ask.pop(k)
+        if gone and self.on_change is not None:
             self.on_change()
 
     def items(self) -> list[Refused]:
         """The notes not older than REFUSED_KEEP_SEC, oldest first."""
         floor = self._clock() - REFUSED_KEEP_SEC
         with self._lock:
-            self._by_ask = {a: n for a, n in self._by_ask.items() if n.at >= floor}
+            self._by_ask = {k: n for k, n in self._by_ask.items() if n.at >= floor}
             return list(self._by_ask.values())
 
     def clear(self) -> None:

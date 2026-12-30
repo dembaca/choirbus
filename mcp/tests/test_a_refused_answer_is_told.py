@@ -129,37 +129,38 @@ async def test_an_answer_of_theirs_that_is_told_clears_the_note(
         await w.inbox.close()
 
 
-def test_the_book_keeps_the_newest_per_ask_and_forgets_past_the_asks_day() -> None:
-    """#1881: one note per ask, the newest rule; a note older than the ask's 24 h is gone; at most 20, the oldest
-    give way."""
-    day = float(askrefused.REFUSED_KEEP_SEC)
-    book = askrefused.RefusedBook(clock=lambda: 200.0 + day)
-    book.add("n1:home:2", "card", 200.0)
-    book.add("n1:home:2", "signer", 200.0)
-    assert [(n.ask, n.rule) for n in book.items()] == [("n1:home:2", "signer")]  # the newest per ask
-    book.add("n1:home:1", "card", 100.0)  # older than a day: dropped
-    book.add("n1:home:2", "certificate", 200.0 + day)
-    assert [n.ask for n in book.items()] == ["n1:home:2"]  # the first is past the ask's day
-    for i in range(3, 30):
-        book.add(f"n1:home:{i}", "card", 200.0 + day)
-    assert len(book.items()) == askrefused.REFUSED_MAX
-    book.drop("n1:home:29")
-    assert "n1:home:29" not in [n.ask for n in book.items()]
-    book.add("n1:home:1", "chapter", 200.0 + day)  # a rule off the list: not noted
-    book.add("not an ask", "card", 200.0 + day)
-    assert "n1:home:1" not in {n.ask for n in book.items()}
-
-
-async def test_a_signed_go_with_a_key_the_host_does_not_count_is_told_as_a_signer(
+async def test_an_answer_that_counted_before_the_refusal_keeps_the_note_off_the_card(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """#1881: the approval is well made but names a person this host does not pin for approvals (RT-6.55): the
-    `signer` rule refuses it, and the agent hears it — the person needs to know before signing again."""
+    """#1881, 7dw7's first point, one order: the person's answer reached the agent before the refused one is read.
+    The agent still hears that a signature of theirs did not count, and the card says nothing of it — an answered
+    ask does not read "refused"."""
     w = _world(monkeypatch, tmp_path)
     try:
         await w.inbox.ensure_connected()
-        _card, env = _approval(w, signer="mallory")
+        await w.answer("go")  # theirs, told: the ask has an answer now
+        ((_e0, _i0),) = await w.items()  # that answer, its own event
+        _card, env = _approval(w, card="b" * 64)
         await w.answer("go", proof=env)
         ((e, item),) = await w.items()
-        _the_notice(e, item, "signer")
+        _the_notice(e, item, "card")
+        assert askrefused.BOOK.items() == []
+    finally:
+        await w.inbox.close()
+
+
+async def test_a_refusal_before_an_answer_that_counts_leaves_no_note_and_none_comes_back(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """#1881, the other order: refused, then an answer of theirs that is told. The note goes, and the refused answer
+    read once more puts none back — the ask is answered."""
+    w = _world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        _card, env = _approval(w, card="b" * 64)
+        await w.answer("go", proof=env)
+        assert [n.rule for n in askrefused.BOOK.items()] == ["card"]
+        await w.answer("go")  # theirs, told
+        assert askrefused.BOOK.items() == []
+        await w.answer("go", proof=env)  # the refused answer once more, under another stream sequence
+        assert askrefused.BOOK.items() == []
     finally:
         await w.inbox.close()

@@ -5477,8 +5477,12 @@ class NatsPort:
         say that nothing is approved and to ask again, which is wrong. A refusal (step 5b) is noted for the ask's card
         too (`askrefused.BOOK`): the person reads there what to do next, and the console shows it once this host
         published the record."""
-        if notice != EXPIRED:  # a note for the person also where the agent heard this one before (a repeat, a restart)
-            askrefused.BOOK.add(ask.mm, notice, ev.time)
+        # #1656: the agent already has that person's signed answer, the same one — the notice would be wrong
+        answered = self._held_answer(ask, ev.anchor) is not None
+        # #1881: a note for the person also where the agent heard this one before (a repeat, a restart), but never
+        # on an ask one of their answers reached: the card would say "refused" on an ask that is answered
+        if notice != EXPIRED and not answered:
+            askrefused.BOOK.add(ask.mm, notice, ev.anchor, ev.time)
         if self._has_signed(ask, ev.anchor, emoji) or not self._new_notice(ask, ev.anchor, emoji, notice):
             return REPEAT
         ch = ev.where
