@@ -10,10 +10,12 @@ MCP server is their agent on the bus.
 | `browser_coordinator.py` | "No coordinator" signed with the passkey: the agent's host checks the signature and has no crown, the switch stands after a reload and also without the browser's own memory of it; then back | how the switch looks; the 180 days' end |
 | `browser_closing_a_home.py` | one home closed on the open page: the next ask in the other home can be answered within 45 s, with no new credential, login or page load (#1803) | other people's open consoles |
 | `browser_full_card.py` | "go" is held back while the ask's class is not known and "no-go" is not (#1771); then a signed "go" reaches the agent | why a card would be late: the test puts `class_pending` into the server's answer itself, so that half checks the page alone |
+| `browser_sign_settings.py` | alice, who never had a passkey, saves "Accept foreign requests from" and "Accept tasks from" unsigned; her first passkey signs both through "Sign 2 settings", one signature each; her agent's host first counts the unsigned records, then the signed ones; nothing is "not signed" after a reload (RT-6.64) | another browser, a gesture cancelled on the way, a login older than ten minutes, what a followed task or a held request then does |
 | `browser_pictures.py` | every view opens with its content, for bob, an operator; a picture of each at 1280 and 390 px, light and dark | that a picture looks right: a person looks at them |
 
 The tests share one stack and depend on no order: each makes its own homes and agents, and those that need a passkey
-begin with an empty key list and leave one (`no_passkeys`). Two things of the services show in them:
+begin with an empty key list and leave one (`no_passkeys`). The exception is `browser_sign_settings.py`:
+only a person who never had a passkey can leave a setting unsigned, so alice belongs to it and it runs once per stack. Two things of the services show in them:
 
 - **A home made right after the bridge's start** may get no asks until another home comes (`first_home` in
   `conftest.py` says why, #1882): the run makes one home that nobody uses first. That steps round the gap, no test covers it.
