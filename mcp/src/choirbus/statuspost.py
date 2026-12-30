@@ -102,11 +102,13 @@ async def _own_handover(client: ChatPort, post: Post, uid: str, mine: bool) -> b
     the thread concerns `uid`."""
     from . import threadread  # late: it reaches the modules that import this one
 
+    posts: Sequence[Post] = ()
     try:
         async with asyncio.timeout(READ_SEC):
             posts = (await threadread.read(client, post.root_id)).posts
     except Exception as exc:  # noqa: BLE001 — unsure: it wakes whom it may be for
         log.info("the thread of an ACK was not read: %s", type(exc).__name__)
+    if not posts:  # nats_port._history_thread: a failed read is a thread without posts, not an exception
         return mine or _in_own_root(post, uid) or await _concerns(client, [post], uid)
     return await _handed(client, posts, post, uid)
 

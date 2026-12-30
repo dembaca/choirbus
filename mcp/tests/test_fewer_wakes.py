@@ -30,7 +30,7 @@ from choirbus import (a2a, backlog, channel, foreignview, gate, hookapi, identit
                       slim, statuspost, tasks, threadread, turnend, watermark)
 from choirbus.events import PostEvent
 from choirbus.mmjson import post_of
-from choirbus.model import Post
+from choirbus.model import Post, Thread
 from choirbus.nats_port import _backlog_of, _since_from_read_mark
 from choirbus.natsbus import Message, encode
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
@@ -138,13 +138,20 @@ async def _broken(*_a: Any) -> Any:
     raise TimeoutError
 
 
+async def _empty(_client: Any, root_id: str) -> Thread:
+    """nats_port._history_thread where the bridge's read failed."""
+    return Thread(root_id)
+
+
+@pytest.mark.parametrize("read", [_broken, _empty])
 @pytest.mark.parametrize(("text", "mine", "own", "got"), [
     ("ACK · I take it", None, "", "ACK"), ("ACK · @agent-peer x", None, "", "ACK"),
     ("ACK · @agent-me x", None, "", statuspost.TAKES), ("ACK · I take it", True, "", statuspost.TAKES),
     ("ACK · I take it", None, "HANDOVER · @agent-peer", statuspost.TAKES),
     ("ACK · I take it", None, "HELLO · here", statuspost.TAKES)])
 async def test_an_ack_whose_thread_cannot_be_read_wakes_whom_it_may_be_for(
-        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, text: str, mine: bool | None, own: str, got: str) -> None:
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, text: str, mine: bool | None, own: str, got: str,
+        read: Callable[..., Any]) -> None:
     """RT-6.14 step 8: it names this agent, or its thread is known to be this agent's: seen since the start, or by
     the kept record of its latest own post and its HELLO, after a restart too."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
@@ -152,7 +159,7 @@ async def test_an_ack_whose_thread_cannot_be_read_wakes_whom_it_may_be_for(
         ownpost.record(ME, WORK, _post(own, ME, ROOT, ""))
         if own.startswith("HELLO"):
             ownpost.record(ME, WORK, _post("ASK · x", ME, "y" * 26, ""))
-    monkeypatch.setattr(threadread, "read", _broken)
+    monkeypatch.setattr(threadread, "read", read)
     ack = _post(text)
     assert await statuspost.of(Chat(ack), ack, ME, mine=mine) == got
 
@@ -500,6 +507,20 @@ async def _again(run: Run) -> list[str]:
     run.conn = _Conn()
     run.pusher.connection = run.conn  # type: ignore[assignment]
     return await run.go()
+
+
+async def test_a_batch_read_while_the_confirmation_ended_goes_back() -> None:
+    """RT-6.12 step 3: a push beside the run failed while it waited: the batch is not dealt with."""
+    run = Run()
+    run.pusher._give_back, run.pusher._delivered = run._give_back, run._delivered
+    run.pusher.confirmed.set()
+
+    async def lost() -> list[dict[str, Any]]:
+        run.pusher._lost()
+        return [_done(1), _done(2)]
+
+    assert await run.pusher._round(lost, None, run._addressed)
+    assert run.back == ["d1", "d2"] and run.done == [] and run.pusher.held == [] and run.conn.sent == []
 
 
 async def test_a_bundle_that_does_not_go_out_goes_back_to_the_inbox(monkeypatch: pytest.MonkeyPatch) -> None:
