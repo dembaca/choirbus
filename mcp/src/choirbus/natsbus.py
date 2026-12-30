@@ -273,8 +273,9 @@ _HOME_FEEDS = {"goals": "goal record", "trust": "trust object"}
 
 def _take_trust_object(data: bytes, sender: str) -> bool:
     """A record of the trust carrier to the module of its kind; False when neither takes it."""
-    from . import approvallevel, follow, foreignrecord, pattern, unsigned  # as in NatsBus._on_trust_msg
+    from . import approvallevel, follow, foreignrecord, pattern, removedkeys, unsigned  # as in NatsBus._on_trust_msg
 
+    removedkeys.saw(data, sender=sender)  # for bus_info alone; every kind goes on to its module
     return (follow.offer(data, sender=sender) or pattern.offer(data, sender=sender)
             or approvallevel.offer(data, sender=sender)
             or foreignrecord.offer(data, sender=sender) or unsigned.offer(data, sender=sender))

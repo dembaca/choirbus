@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 from test_pinning import ANN, ANN_PC, BOB_PC, NOW, ORIGIN, OWN, OWN_PHONE, OWNER, RP, Dev, _chat_approvals_obj, _key_added, _signed
 
-from choirbus import config, keystore, natsbus, ownerkeys, ownerpin, pinning, signedobj, trust
+from choirbus import config, keystore, natsbus, ownerkeys, ownerpin, pinning, removedkeys, signedobj, trust
 from choirbus.signedobj import SignedObjectError as Refused
 from choirbus.signedobj import b64u
 
@@ -504,6 +505,60 @@ def test_bus_info_names_the_source_and_the_keys_that_count_without_a_byte_of_the
     assert keys["source"] == "memory" and sorted(keys["keys"]) == ["owner-phone", "owner-yubikey"]
     shown = json.dumps(trust.info(NOW + 120))
     assert OWN.key["pub"] not in shown and OWN.cred not in shown
+
+
+def _setting(kind: str, by: Dev, iat: int = NOW, **kw: Any) -> bytes:
+    """A signed record of the owner's, as their trust subject brings it."""
+    more: dict[str, Any] = {"chat-approvals": {"default": "host", "homes": []}, "foreign-requests": {"default": "nobody", "homes": []},
+                            "follow": {"home": "alpha", "persons": [ANN], "owner": "named", "sandboxed": "yes", "repo": "", "hosts": []},
+                            "pattern": {"home": "alpha", "pattern": "ad-hoc", "partners": "none"}}[kind]
+    c = _signed({"v": 1, "kind": kind, "signer": OWNER, "signer_key": by.cred, "until": iat + 30 * DAY, "iat": iat,
+                 "exp": iat + DAY, "nonce": b64u(bytes(16)), **more, **kw}, by)
+    return pinning.make_envelope(dict(c.obj), dict(c.proofs))
+
+
+def _removed(*settings: bytes, sender: str = OWNER) -> list[dict[str, Any]]:
+    """RT-6.55 step 11: what bus_info says once the key list names OWN_PHONE as removed."""
+    removedkeys.reset()
+    for raw in settings:
+        removedkeys.saw(raw, sender=sender, now=NOW + 120)
+    return trust.info(NOW + 120)["keys"]["removed"]
+
+
+def test_bus_info_names_a_removed_key_its_day_and_what_stopped_counting_with_it(host: Path) -> None:
+    """#1768, RT-6.55 step 11: by the start of the id, never a label; a setting that another key signed since counts."""
+    _see(_rec(_entry(OWN), _entry(OWN_PHONE)))
+    _state_now()
+    assert "removed" not in trust.info(NOW + 120)["keys"]
+    _see(_rec(_entry(OWN), iat=NOW + 30, removed={OWN_PHONE.cred: NOW + 20}))
+    _state_now()
+    day = time.strftime("%Y-%m-%d", time.gmtime(NOW + 20))
+    kinds = ("chat-approvals", "foreign-requests", "follow", "pattern")
+    every = [_setting(k, OWN_PHONE) for k in kinds]
+
+    def said(*names: str) -> list[dict[str, Any]]:
+        return [{"id": OWN_PHONE.cred[:8], "removed": day, "stopped_counting": list(names)}]
+    assert _removed() == said()
+    assert _removed(*every) == said("signed approvals", "foreign requests", "follow", "pattern")
+    assert _removed(*every, _setting("follow", OWN, NOW + 5), _setting("chat-approvals", OWN, NOW - 5)) == said(
+        "signed approvals", "foreign requests", "pattern")
+    # ended before the removal, or an end itself; of the future; no setting; on another person's subject
+    assert _removed(_setting("follow", OWN_PHONE, persons=[]), _setting("pattern", OWN_PHONE, until=NOW + 10),
+                    _setting("chat-approvals", OWN_PHONE, NOW + 500), b"{}", _rec(_entry(OWN))) == said()
+    assert _removed(*every, sender=ANN) == said()
+    assert OWN_PHONE.name not in json.dumps(_removed(*every)) and OWN_PHONE.cred not in json.dumps(_removed(*every))
+
+
+def test_the_trust_carrier_notes_each_record_for_bus_info_and_the_removed_keys_shown_are_bounded(host: Path) -> None:
+    _see(_rec(_entry(OWN), removed={f"{i:04d}AAAA": NOW - i for i in range(20)}))
+    _state_now()
+    assert [r["id"] for r in trust.info(NOW + 120)["keys"]["removed"]] == [f"{i:04d}AAAA" for i in range(8)]
+    at = int(time.time())  # the carrier's own clock
+    natsbus._take_trust_object(_setting("follow", OWN, at), OWNER)
+    assert removedkeys.shown(OWNER, {OWN.cred: at})[0]["stopped_counting"] == ["follow"]
+    for i in range(removedkeys.SEEN_MAX + 9):
+        removedkeys.saw(_setting("pattern", OWN, NOW - i, home=f"h{i}"), sender=OWNER, now=NOW)
+    assert len(removedkeys._newest) == removedkeys.SEEN_MAX
 
 
 def test_an_agent_with_no_right_over_the_record_cannot_make_a_key_count_for_approvals(host: Path,
