@@ -3833,10 +3833,19 @@ async def test_a_connect_over_the_servers_control_line_live(tmp_path: Path) -> N
         await nc.connect(url, token=token, allow_reconnect=False, connect_timeout=2)
         return nc
 
+    async def refused(url: str, token: str) -> None:
+        """nats-py writes a PING after the CONNECT and reads only then: where the server has closed by that time, the
+        write fails and its text is never read. Such a try says nothing, the next one may."""
+        for _ in range(50):
+            with contextlib.suppress(ConnectionResetError, BrokenPipeError):
+                await connect(url, token)
+                return
+        pytest.fail("the server's refusal was never read")
+
     token = "t" * 12_000
     try:
         with pytest.raises(nats.errors.Error) as err:
-            await connect(server(4096), token)
+            await refused(server(4096), token)
         assert natsbus.control_line_exceeded(err.value), err.value
         assert natsbus.connect_reason(err.value).startswith(natsbus.CONTROL_LINE_WHY)
         assert token not in natsbus.connect_reason(err.value)
