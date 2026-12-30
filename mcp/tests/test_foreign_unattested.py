@@ -240,8 +240,7 @@ async def test_a_new_process_holds_a_direct_message_that_overtakes_its_attestati
     await _settled()
     assert p.reached() == [] and not asked
     await p.replayed(now + 2, raw)
-    await until(lambda: bool(asked), what="the ask")
-    await _settled()
+    await _there(lambda: asked and p.kept(post).ask == asked[0], "the ask")
     assert len(asked) == 1 and p.reached() == [] and p.kept(post).ask == asked[0]
 
 

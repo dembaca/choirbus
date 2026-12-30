@@ -1604,8 +1604,10 @@ async def test_after_a_restart_held_dms_read_again_are_released_asked_and_counte
     await until(lambda: len(asked) >= 1, what="the server's ask")
     await p.comes(2)
     foreignhold.update(p.kept(out).key, answer=foreignentry.ONCE, pending=True)  # the owner's "Once"
-    assert await p.inbox._foreign.release(p.kept(out))
-    await _there(lambda: [e for e in p.events() if e.post.id == out and e.request_ok], "the released DM", p.shown)
+    await p.inbox._foreign.release(p.kept(out))  # or the sweep's own turn: one of them hands it over
+    released = lambda: [e for e in p.events() if e.post.id == out and e.request_ok]  # noqa: E731
+    await _there(released, "the released DM", p.shown)
+    assert len(released()) == 1
     while p.events():
         await p.inbox.ack(await p.inbox.take(timeout_sec=1))
     await p.end()
