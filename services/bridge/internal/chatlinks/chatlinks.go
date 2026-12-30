@@ -8,9 +8,11 @@ import (
 	"log/slog"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/postlinks"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 )
@@ -45,28 +47,62 @@ type link struct {
 // Handler answers the chat link request. Site is the Mattermost site's own address — the
 // one people open, not the API's — already validated (netloc.ConsoleOrigin: https, or http
 // to a loopback host); Team the team of the channels; Copies the bridge's id map.
+// People is the login service's list of a home's owner and members as anchors, groups
+// included (homes.NATSLogin implements it): the bridge checks the asking person against
+// it, for the anchor names the home only as the person's credential fixed it.
+type People interface {
+	People(ctx context.Context, home string) (homes.PeopleAnswer, error)
+}
+
 type Handler struct {
 	Log    *slog.Logger
 	Site   string
 	Team   string
 	Copies postlinks.Copies
+	People People
 }
 
 // Piece is the requests handler's entry: it answers the links of the ids it is handed,
 // every one found in one part, and an error answer for a request that is not valid. A
 // post without a copy is simply left out: the console shows no link for it, no error.
+// A post of a home the asking person is no member of — or whose people the login service
+// would not say — is left out alike: no link, no error, never another home's posts.
 func (h *Handler) Piece(ctx context.Context, _ string, req requests.Request) ([]requests.Reply, error) {
+	if h.People == nil {
+		return nil, errors.New("the bridge reads no home's people, so no link can be checked")
+	}
+	anchor := strings.ReplaceAll(req.Who, "~", ".") // the subject's form of it
+	if anchor == "" {
+		return nil, errors.New("the request names no asking person")
+	}
 	var p payload
 	dec := json.NewDecoder(strings.NewReader(string(req.Payload)))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&p); err != nil || p.V != 1 || len(p.Ids) == 0 || len(p.Ids) > MaxIds {
 		return nil, errors.New("the payload is not {\"v\":1,\"ids\":[post ids]}, at most " + strconv.Itoa(MaxIds) + " ids")
 	}
+	may := map[string]bool{} // the homes the anchor may read, asked once each
+	member := func(home string) bool {
+		if allowed, known := may[home]; known {
+			return allowed
+		}
+		people, err := h.People.People(ctx, home)
+		allowed := err == nil && slices.Contains(people.Anchors, anchor)
+		if err != nil {
+			h.log().Warn("chatlinks: the home's people were not read; its posts get no link",
+				"home", home, "err", err.Error())
+		}
+		may[home] = allowed
+		return allowed
+	}
 	links := []link{}
 	for _, id := range p.Ids {
 		home, seq, err := parsePostId(id)
 		if err != nil {
 			return nil, err
+		}
+		if !member(home) {
+			continue
 		}
 		mm, ok, err := h.Copies.Copy(ctx, home, seq)
 		if err != nil {
@@ -82,6 +118,14 @@ func (h *Handler) Piece(ctx context.Context, _ string, req requests.Request) ([]
 		return nil, err
 	}
 	return []requests.Reply{{Result: body}}, nil
+}
+
+// log is the handler's, or the default.
+func (h *Handler) log() *slog.Logger {
+	if h.Log != nil {
+		return h.Log
+	}
+	return slog.Default()
 }
 
 // parsePostId splits a bus post's id into its home and its sequence.

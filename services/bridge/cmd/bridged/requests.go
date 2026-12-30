@@ -130,13 +130,15 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 	handlers["history"] = hist.Piece
 	// The console's chat links (#796): the bridge alone knows which Mattermost post is
 	// the copy of which bus message, so it answers the ids the console's read shows with
-	// the site's absolute links. Without a site address, or without the id map, there is
-	// no piece: the request gets the scaffold's "not built" answer and the console shows
-	// its posts without a link. No signal piece: hosts read the numbers, and this
+	// the site's absolute links — but only for a home whose owner and members hold the
+	// asking person (the anchor the credential fixed in the subject, checked against the
+	// login service's list). Without a site address, the id map or the people list, there
+	// is no piece: the request gets the scaffold's "not built" answer and the console
+	// shows its posts without a link. No signal piece: hosts read the numbers, and this
 	// serves the console alone.
 	if cfg.MMSite != "" && kv != nil {
 		links := &chatlinks.Handler{Log: log, Site: cfg.MMSite, Team: cfg.MMTeam,
-			Copies: postlinks.StoreCopies{Store: kv}}
+			Copies: postlinks.StoreCopies{Store: kv}, People: homes.NATSLogin{NC: nc}}
 		handlers["chatlinks"] = links.Piece
 	}
 	fh := &files.Handler{Log: log, Team: cfg.MMTeam, Presence: snapshot,

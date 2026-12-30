@@ -315,6 +315,9 @@ bridge:
   mattermost:
     url: ""
     team: ""
+    # CB_BRIDGE_MM_SITE (optional): the site's own address for the console's chat links
+    # (#796), https or loopback http; empty: the console shows no chat link.
+    site: ""
     # Dedicated admin account for the agents' own bots (optional) and the bots' prefix.
     botPrefix: ""
     botKeep: ""

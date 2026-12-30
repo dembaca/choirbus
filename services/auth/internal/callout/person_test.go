@@ -251,7 +251,7 @@ func TestAnOperatorsCredentialReadsOnlyAndLivesFifteenMinutes(t *testing.T) {
 		t.Fatalf("name %q, iat %d, exp %d (check %d), subject %s, audience %s",
 			uc.Name, uc.IssuedAt, uc.Expires, now.Unix(), uc.Subject, uc.Audience)
 	}
-	if !slices.Equal(p.Pub.Allow, natsjwt.StringList{"notice.confirm.ann~k." + login, "req.chatlinks." + login}) ||
+	if !slices.Equal(p.Pub.Allow, natsjwt.StringList{"notice.confirm.ann~k." + login, "req.chatlinks.ann~k." + login}) ||
 		len(p.Pub.Deny) != 0 ||
 		!slices.Equal(p.Sub.Allow, natsjwt.StringList{"deliver.person." + login + ".>"}) || len(p.Sub.Deny) != 0 || p.Resp != nil {
 		t.Fatalf("permissions %+v", p)

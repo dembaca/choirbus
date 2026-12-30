@@ -392,9 +392,11 @@ func personPermissions(bus, tok, login string, r personRights) jwt.Permissions {
 	}
 	if r.req != "" {
 		// the console's read of a home's posts asks the bridge for the chat links of the
-		// ids it shows (#796): one request subject of this login's own, answered on
-		// deliver.person.<login>.req.<request id>, which the login already subscribes.
-		p.Pub.Allow.Add(r.req + ".chatlinks." + login)
+		// ids it shows (#796): one request subject of this login's own, under the person's
+		// anchor — the credential fixes it, and the bridge checks it against the home's
+		// owner and members — answered on deliver.person.<login>.req.<request id>,
+		// which the login already subscribes.
+		p.Pub.Allow.Add(r.req + ".chatlinks." + tok + "." + login)
 	}
 	p.Sub.Allow.Add(DeliverPrefix + "." + consumers.PersonDeliverToken + "." + login + ".>")
 	return p
@@ -929,7 +931,7 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
 	uc.Expires = ans.exp
-	uc.Permissions = memberPermissions(s.cfg.Subjects.Prefix, tok, login, ans)
+	uc.Permissions = memberPermissions(s.cfg.Subjects.Prefix, tok, login, ans, s.cfg.Subjects.Req)
 	uc.Limits.Subs = maxPersonSubs
 	uc.Limits.Payload = MaxPersonPayload
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
