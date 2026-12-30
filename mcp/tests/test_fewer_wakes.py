@@ -183,7 +183,10 @@ async def test_an_ack_to_a_handover_of_an_unknown_author_wakes_whom_the_thread_c
     copy, ack = _post("HANDOVER · @agent-peer", "z" * 26, "b" * 26), _post(text)
     if last:
         ownpost.record(ME, WORK, _post("HANDOVER · @agent-peer", ME, last))
-    monkeypatch.setattr(foreignview, "mirrored", lambda _c, p: "n1:home:7" if p.id == copy.id else "")
+    monkeypatch.setattr(foreignview, "claimed", lambda _c, p: "n1:home:7" if p.id == copy.id else "")
+    monkeypatch.setattr(foreignview, "_proven", lambda _c, _p, _n: False)
+    assert await statuspost.of(Chat(_root(starter), copy, ack), ack, ME) == "ACK"  # a copy counts only when proven
+    monkeypatch.setattr(foreignview, "_proven", lambda _c, _p, _n: True)
     assert await statuspost.of(Chat(_root(starter), copy, ack), ack, ME) == got
 
 
