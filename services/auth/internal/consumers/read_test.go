@@ -145,7 +145,6 @@ func waitForGone(t *testing.T, m *Manager, name, reason string) {
 	}
 }
 
-
 // TestSweepChannelEndsAReadOfTheAgentLatestPosts: a halted or retired home ends a read of
 // its posts also when the search made the read's consumer — its filter names the home
 // alone (`ch.<home>.<agent>`), which no whole-token match finds, so the sweep takes it by
