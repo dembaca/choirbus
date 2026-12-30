@@ -3248,7 +3248,7 @@ def _person_of(d: _Delivery) -> PersonMessage:
 
 def _backlog_item(d: _Delivery) -> backlog.Item:
     """The backlog's view of a delivery (RT-6.65): kind, the ask it bears on, the emoji or choice; `UNREAD` for
-    one that does not decode."""
+    one that does not decode, `OTHER` for a remark that does not: it is discarded, the others count (step 4)."""
     seq = d.ack.stream_seq
     try:
         if d.answer:
@@ -3258,6 +3258,8 @@ def _backlog_item(d: _Delivery) -> backlog.Item:
                                 at=d.ack.time, remark=True)
         m = _person_of(d)
     except MessageError:
+        if d.remark:  # a remark that does not decode approves nothing: it is read, and dropped when it is handed on
+            return backlog.Item(seq, d.anchor, backlog.OTHER, payload=d, at=d.ack.time)
         # it may have ended an answer of its person, never anybody else's: the others need not wait for it
         return backlog.Item(seq, d.anchor, backlog.UNREAD, payload=d, at=d.ack.time)
     target = m.root if m.kind == "post" else m.ref
@@ -4076,7 +4078,11 @@ class NatsBus:
     async def _hand_held(self, d: _Delivery) -> None:
         """A person's event dropped for a try that did not bring it. Its person may have said more since that is missing:
         an answer to an open ask counts not and its ask lapses, a reply on one goes on marked REPLY, as in a backlog that
-        is not whole (RT-6.65 step 4). A no and a withdrawal only end an answer: they go on, as everything else does."""
+        is not whole (RT-6.65 step 4). A console remark goes on marked CUT, as there, and no ask lapses by it: it is never
+        an answer. A no and a withdrawal only end an answer: they go on, as everything else does."""
+        if d.remark:
+            await self._hand_live(d, off=backlog.CUT)
+            return
         await self._live_known(d)
         i = _backlog_item(d)
         if not self._answers_ask(d.channel, i):
