@@ -7,12 +7,13 @@ import { termHolds } from "./agentSearch"
 import { DEFAULT_PREFS, isFolded, type Prefs } from "../prefs"
 import {
   NO_LAST_POST, agentName, harnessAndModel, harnessLabel, isOpen, readableName, rowTokensToday,
-  stateClass, stateText, todayText, tokenCount, tokensToday,
+  stateClass, stateLabel, stateText, todayText, tokenCount, tokensToday,
   type ShownName,
 } from "./agents"
 import { CrownIcon, GuestIcon, SearchIcon } from "./icons"
 import { LiveContext, stopped, useReading } from "./BusReading"
 import { Led } from "./Led"
+import { PrChip } from "./PrChip"
 import { PostCount, agentPosts, homePosts, type Posts } from "./PostCount"
 import { agentLight, homeLights, type Light, type Lit } from "../live"
 import "./AgentList.css"
@@ -47,8 +48,8 @@ export const REPO_NOTE = "A repo group is the exact string an agent states: bus 
 function StatusCell({ card, state, pill, waits }: { card: AgentCard; state: string; pill: boolean; waits: boolean }) {
   const bg = backgroundText(card)
   return (
-    <div className="agents__status" title={[card.state, bg, waits ? "waits on you" : ""].filter(Boolean).join(" · ")}>
-      {pill && <span className={`pill pill--${state}`}>{stateText(card.state)}</span>}
+    <div className="agents__status" title={[stateText(card.state), bg, waits ? "waits on you" : ""].filter(Boolean).join(" · ")}>
+      {(pill || state === "silent") && <span className={`pill pill--${state}`}>{stateLabel(card)}</span>}
       {bg && <span className="muted small">{bg}</span>}
       <span className="muted small">
         {card.lastPostAt ? <>Last post {since(card.lastPostAt)}</>
@@ -326,12 +327,12 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
 }
 
 /** The status groups in the server's order (groups.STATUS_ORDER): waiting on a human first. */
-export const STATE_ORDER = ["waiting", "working", "listening", "idle", "offline", "other"] as const
+export const STATE_ORDER = ["waiting", "silent", "working", "listening", "idle", "offline", "other"] as const
 
 /** The small stacked bar of a group's states, with its numbers in the title. */
 export function StateBar({ states, total }: { states: Record<string, number>; total: number }) {
   if (total === 0) return null
-  const title = STATE_ORDER.filter((k) => (states[k] ?? 0) > 0).map((k) => `${states[k]} ${k}`).join(", ")
+  const title = STATE_ORDER.filter((k) => (states[k] ?? 0) > 0).map((k) => `${states[k]} ${stateText(k)}`).join(", ")
   return (
     <span className="statebar" role="img" aria-label={title} title={title}>
       {STATE_ORDER.map((k) => (states[k] ?? 0) > 0
@@ -511,7 +512,7 @@ function AgentRow({ card, by, stats, light, waits, panelFolded, selected, onOpen
             title={[repo, card.branch, card.pr ? `#${card.pr.number}` : ""].filter(Boolean).join(" · ")}>
             {repo && <span className="agents__clip">{repo}</span>}
             {card.branch && <span className="agents__clip">{card.branch}</span>}
-            {card.pr && <span className="chip chip--pr">#{card.pr.number}</span>}
+            {card.pr && <PrChip pr={card.pr} />}
           </span>
         )}
         {card.task

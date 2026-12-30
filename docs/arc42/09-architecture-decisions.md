@@ -1930,11 +1930,13 @@ that front end: it is the operators' view of the bus itself.
    attestation of owner and trusted list (RT-6.41), the ask records and cards (RT-6.43 steps 5 to 6), `STATS`
    (RT-6.43 step 7) and the goal record (RT-6.46). A field the presence does not state is left out, never invented.
    - **The state** (`Fleet.state_of`, the owner's observation of 2026-12-04), the first that holds: `offline` (a
-     `bye`, or no presence fresher than 90 s); `waiting` while the agent's ask record holds an ask no trusted human
+     `bye`, or no presence fresher than 90 s); `silent`, shown as "no response · <time since the last sign>", while
+     the presence states since when the agent shows no sign of life (since 0.134.0, #201, RT-6.6 step 1; before,
+     it was not shown), in place of the last state and gone with the first presence without it; `waiting` while the agent's ask record holds an ask no trusted human
      answered; `working`; `listening`; `bus`, shown as "on the bus" (reachable and in no turn); `idle`; else the
      presence's own `online` or `away` from a host before 0.105.0, which states no word: nothing is guessed. Lists,
      bars and groups follow that order, offline last. The state word is the agent's own claim, display only, never
-     used for routing or trust; `silent` is not shown as a state. The crown is a mark on the row, not a state.
+     used for routing or trust. A silent agent counts as not reachable. The crown is a mark on the row, not a state.
      `WAITING`, `BLOCKED` and `BYE` are words of posts, not states. The harness logo follows the card's harness:
      Claude Code, OpenCode, Cursor, Codex, pi, else "other".
 
@@ -1963,8 +1965,8 @@ that front end: it is the operators' view of the bus itself.
    - **The search** narrows by any word of home, agent, person, repo, branch, task, harness, model or PR, and since
      0.120.0 by terms (`version<=0.119.0`, `harness:claude`, `model:sonnet*`); its hits unfold without touching the
      remembered folds.
-   - **The status groups:** working (`working`), listening (`listening`, `online`, `bus`), idle (`idle`, `away`,
-     `silent`), offline, and other: a state the console does not know is never guessed into a group.
+   - **The status groups:** working (`working`), listening (`listening`, `online`, `bus`), idle (`idle`, `away`),
+     no response (`silent`, between waiting and working), offline, and other: a state the console does not know is never guessed into a group.
    - **Remembered per person in this browser:** the panel, the grouping, the folded groups and the scope.
    - **The name** (#199): the username the presence states; one that another card states too, or that is another
      agent's name on the bus, carries a "shared name" mark wherever it is named, never shown as confirmed. The NATS
@@ -1974,9 +1976,12 @@ that front end: it is the operators' view of the bus itself.
      shows only for own or trusted agents, so no agent looks silent for it.
    - **The row and the detail** (RT-6.43 step 11): the row shows name, crown and "waits on you", harness and model,
      the context bar and today's tokens, the state and the last post, the background work that outlives a turn as
-     counts only (#664, RT-6.6 step 14), and repo, branch, PR and task; the detail adds the full card, the task rows,
+     counts only (#664, RT-6.6 step 14), and repo, branch, PR and task; the detail adds the full card,
      the session's age from the `since` its presence states (never later than that presence's server time, n/a from
      an older server, #367), its HELLO thread and the threads of its open asks.
+     Since 0.134.0 (#201) there are no task rows (the card never carried one), and the PR is a link to
+     `https://github.com/<owner>/<repo>/pull/<n>`, which the console server builds from the presence's two checked
+     fields, the number as text where it states no repository; no URL from an agent is ever followed.
    - **Not shown until the bus carries it:** effort, sub-agents' own work, a running turn's length, the time in the
      current state (the presence stream keeps one message per subject, so no history; point 9).
 

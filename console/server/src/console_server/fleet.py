@@ -97,6 +97,21 @@ def last_post_at(stated: int | None, presence_at: float) -> int | None:
     return int(min(float(stated), presence_at) * 1000)
 
 
+def _silent_since(stated: natsbus.PresenceCard, state: str, presence_at: float) -> int | None:
+    """The last sign of an agent whose card says `silent`, ms, bounded as `lastPostAt`; None for
+    every other state."""
+    return last_post_at(stated.silent, presence_at) if state == "silent" else None
+
+
+def _pull_request(stated: natsbus.PresenceCard) -> dict[str, Any] | None:
+    """The pull request the presence names (#201): its number, and the one link built here from
+    the GitHub repository it states (both checked by ``natsbus.clean_card``), None without one."""
+    if stated.pr is None:
+        return None
+    url = f"https://github.com/{stated.pr_repo}/pull/{stated.pr}" if stated.pr_repo else None
+    return {"number": stated.pr, "url": url}
+
+
 def _light_marks(stated: natsbus.PresenceCard, mine: bool) -> dict[str, Any]:
     """What the agent's light on the page goes by (#1644, RT-6.43 step 16): whether the agent is
     the operator's own or trusts them, and for such an agent the presence's ``last_post`` as
@@ -451,6 +466,8 @@ class Fleet:
     def state_of(self, agent: str) -> str:
         """The state word for the card (ADR-015 point 5), the first that holds:
         `offline` at a bye or no fresh presence (PRESENCE_FRESH_SEC, 90 s);
+        `silent` while its presence states since when it shows no sign of life (#201,
+        RT-6.6 step 1: the page's "no response"), gone with the first presence without;
         `waiting` while its fresh ask record holds an ask no trusted human answered
         yet (RT-6.43 step 6); else the state word its presence states (RT-6.37
         step 6), `bus` as its own word; else, from an MCP server before 0.105.0
@@ -461,10 +478,12 @@ class Fleet:
         seen = self._presence.get(agent)
         if seen is None or self._offline(agent):
             return "offline"
+        card = self._cards.get(agent, PresenceCard())
+        if card.silent:
+            return "silent"
         if self._waits_on_a_human(agent):
             return "waiting"
-        stated = self._cards.get(agent, PresenceCard()).state
-        return SHOWN_STATE.get(stated or "", seen[1])
+        return SHOWN_STATE.get(card.state or "", seen[1])
 
     def _offline(self, agent: str) -> bool:
         """No sign that it runs: no presence, a `bye`, one older than PRESENCE_FRESH_SEC, or
@@ -696,7 +715,8 @@ class Fleet:
             "home": self.home_of(agent),
             # the channels beside the home (RT-6.16): the graph draws them apart
             "guests": self.guests_of(agent),
-            "state": self.state_of(agent),
+            "state": (state := self.state_of(agent)),
+            "silentSince": _silent_since(stated, state, presence[0]),
             "crown": agent in crowns,
             # which machine the agent runs on (#1623, `_machine_of`): no key at all where
             # the viewer may not see it
@@ -717,7 +737,7 @@ class Fleet:
             # `task` and `branch` are, and read the same way for a session without a bot
             "project": stated.project or "",
             "branch": stated.branch,
-            "pr": None,
+            "pr": _pull_request(stated),
             # per-agent numbers: own or trusted agents only, as `lastPostAt` (#201);
             # a session without a Mattermost bot states them in its presence (RT-6.37
             # step 6), so the same text fills both kinds (#473)
@@ -738,12 +758,11 @@ class Fleet:
             "lastPostAt": (last_post_at(stated.last_post, presence[0])
                            if agent in mine else None),
             **_light_marks(stated, agent in mine),
-            **_posts(stated, agent in mine, self.state_of(agent)),
+            **_posts(stated, agent in mine, state),
             # background work that outlives a turn, as the presence states it (#664): counts
             # only, null when none runs or an older MCP server states none
             "background": ({"subagents": stated.background[0], "jobs": stated.background[1]}
                            if stated.background else None),
-            "tasks": [],
         }
 
     def card(self, agent: str, anchor: str | None = None) -> dict[str, Any] | None:

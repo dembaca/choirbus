@@ -103,6 +103,8 @@ changed by the agent
 Without the MCP tool, post it by hand in the same form
 ([arc42 §6.14](arc42/06-runtime-view.md#614-agent-cards-and-task-states-a2a-shapes) step 1;
 the task in one line, customers as placeholders, capabilities by name only), for example:
+A pull request goes by its number (`announce(pr=48)`), never by a URL
+([RT-6.14](arc42/06-runtime-view.md#614-bus-conventions-discovery-status-and-tasks)).
 
 ```
 `HELLO` · **review the importer for customer A**

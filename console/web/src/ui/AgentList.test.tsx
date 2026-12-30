@@ -322,7 +322,7 @@ describe("the agents list (#283)", () => {
     expect(html).toContain("ctx__track")
     expect(html).toContain("14.7k today")
     expect(html).toContain('title="14.7k input-token equivalents in the last 24 hours (raw: 92.1k tokens)"')
-    expect(html).toContain('<span class="chip chip--pr">#84</span>')
+    expect(html).toContain('<a class="chip chip--pr" href="https://github.com/dion/shop-api/pull/84"')
   })
 
   it("carries no explaining text block under the list", async () => {
@@ -410,7 +410,7 @@ describe("the detail", () => {
 
 describe("the state bar and the waiting pill (ADR-015 point 5)", () => {
   it("draws waiting first, in the server's order of the status groups", () => {
-    expect(STATE_ORDER).toEqual(["waiting", "working", "listening", "idle", "offline", "other"])
+    expect(STATE_ORDER).toEqual(["waiting", "silent", "working", "listening", "idle", "offline", "other"])
     const html = renderToStaticMarkup(
       <StateBar states={{ offline: 1, working: 2, waiting: 1, idle: 1 }} total={5} />)
     const at = (k: string) => html.indexOf(`statebar__seg--${k}`)

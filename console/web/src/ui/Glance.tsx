@@ -10,7 +10,7 @@ import { running } from "./gaps"
 import "./Glance.css"
 
 const STATUS_NAMES: ReadonlyArray<[string, string]> = [
-  ["waiting", "Waiting"], ["working", "Working"], ["listening", "Listening"], ["idle", "Idle"],
+  ["waiting", "Waiting"], ["silent", "No response"], ["working", "Working"], ["listening", "Listening"], ["idle", "Idle"],
   ["offline", "Offline"], ["other", "Other"],
 ]
 
@@ -108,7 +108,7 @@ export function Glance({ answer, asks, asksLoaded = true, cards, folded, onFold,
             <>
               <StateBar states={flock.states} total={flock.total} />
               <ul className="glance__legend">
-                {STATUS_NAMES.filter(([k]) => k !== "other" || (flock.states.other ?? 0) > 0).map(([k, name]) => (
+                {STATUS_NAMES.filter(([k]) => (k !== "other" && k !== "silent") || (flock.states[k] ?? 0) > 0).map(([k, name]) => (
                   <li key={k}><i className={`statebar__seg statebar__seg--${k}`} aria-hidden="true" />
                     {name} <span>{flock.states[k] ?? 0}</span></li>
                 ))}

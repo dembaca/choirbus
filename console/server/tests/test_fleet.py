@@ -1287,3 +1287,43 @@ def test_the_card_states_why_an_offline_agent_is_gone() -> None:
     feed(f2, (*presence("closer", "dion", "bye"),
               ack("PRESENCE", "console", 1, 1, 1000.0, pending=1)))  # the read is not through
     assert f2.card("closer")["left"] == "unknown"
+
+
+def test_a_silent_card_says_no_response_and_is_not_reachable() -> None:
+    """#201: `silent` of the presence card (RT-6.6 step 1) replaces the state until a presence
+    without it; an offline agent stays offline."""
+    from console_server import groups
+
+    f = Fleet()
+    f.last_sync_at = 1763980000.0
+
+    def shown(seq: int, card: PresenceCard, status: str = "online") -> dict[str, Any]:
+        _, data = presence_with(AGENT_A, card)
+        if status == "bye":
+            data = encode_presence("bye", "", "", card)
+        feed(f, (f"presence.dion.{AGENT_A}", data, ack("PRESENCE", "console", seq, seq, 1763980000.0 + seq)))
+        [got] = f.cards()
+        return got
+
+    quiet = shown(2, PresenceCard(state="working", silent=1763979300))
+    assert (quiet["state"], quiet["silentSince"]) == ("silent", 1763979300000)
+    answer = groups.groups([quiet], [], [], by="status", scope="everyone", own=set(), own_or_trusted=set())
+    [group] = answer["groups"]
+    assert (group["key"], group["label"], group["reachable"]) == ("silent", "No response", 0)
+    back = shown(3, PresenceCard(state="working"))
+    assert (back["state"], back["silentSince"]) == ("working", None)
+    gone = shown(4, PresenceCard(silent=1763979300), status="bye")
+    assert (gone["state"], gone["silentSince"]) == ("offline", None)
+
+
+@pytest.mark.parametrize(("card", "shown"), [
+    (PresenceCard(), None),
+    (PresenceCard(pr=48), {"number": 48, "url": None}),
+    (PresenceCard(pr=48, pr_repo="acme/atlas"), {"number": 48, "url": "https://github.com/acme/atlas/pull/48"}),
+    (PresenceCard(pr=48, pr_repo="https://evil.example"), {"number": 48, "url": None}),
+])
+def test_the_pull_requests_link_is_built_from_checked_parts(card: PresenceCard, shown: object) -> None:
+    f = Fleet()
+    feed(f, (*presence_with(AGENT_A, card), ack("PRESENCE", "console", 1, 1, 1000.0)))
+    [got] = f.cards()
+    assert got["pr"] == shown and "tasks" not in got

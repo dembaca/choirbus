@@ -129,7 +129,8 @@ def _carried(prev: dict[str, str], post: Post, message: str, channel_id: str) ->
 
 # What the last announce stated, kept in the last-<key>.env record (RT-6.37 step 6).
 HELLO_KEYS = {"model": "HELLO_MODEL", "task": "HELLO_TASK", "branch": "HELLO_BRANCH",
-              "project": "HELLO_PROJECT", "capabilities": "HELLO_CAPABILITIES"}
+              "project": "HELLO_PROJECT", "capabilities": "HELLO_CAPABILITIES",
+              "pr": "HELLO_PR", "pr_repo": "HELLO_PR_REPO"}
 _HELLO_CHARS = 200
 
 

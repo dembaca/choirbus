@@ -1,4 +1,5 @@
 import { AGENT_STATES, HARNESS_LABEL, type AgentCard, type AgentStatsRow, type Ask } from "../api/types"
+import { since } from "../clock"
 
 // The shared words of the agents list and the detail (the groups themselves are
 // the server's, #283: `GET /v1/groups`).
@@ -9,9 +10,16 @@ export function stateClass(state: string): string {
 }
 
 /** The state's words for people: `bus` is "on the bus" (reachable, in no turn), every
- * other word as the server sends it. */
+ * `silent` is "no response", every other word as the server sends it. */
 export function stateText(state: string): string {
+  if (state === "silent") return "no response"
   return state === "bus" ? "on the bus" : state
+}
+
+/** The pill's words for one card: a silent agent's say for how long (#201). */
+export function stateLabel(card: Pick<AgentCard, "state" | "silentSince">): string {
+  const word = stateText(card.state)
+  return card.state === "silent" && card.silentSince ? `${word} · ${since(card.silentSince)}` : word
 }
 
 /** How a name shows: `text`, marked `shared` when not confirmed (#199); `id` the
