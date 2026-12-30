@@ -79,6 +79,16 @@ trap 'exit 143' TERM
 
 rm -rf "$HERE/screenshots"
 
+# TEMPORARY (#1810): the stack of another branch, for its pictures. Its console reads records its server and login
+# service write, so these come with it, whole.
+OTHER=bc525f4de1cc27c7ad51763ffc4bc0e96aa2fe12
+say "the stack of $OTHER"
+git -C "$REPO" fetch --quiet --depth 1 origin "$OTHER"
+for part in console mcp services; do
+    rm -rf "${REPO:?}/$part"
+    git -C "$REPO" checkout --quiet "$OTHER" -- "$part"
+done
+
 # Before the stack there is no secret: this log is shown as it is.
 phase "browser install" 3 install "${TOOLS[@]}" playwright install --with-deps --only-shell chromium ||
     { rc=$?; tail -n 40 "$LOGS/install"; exit "$rc"; }
@@ -91,6 +101,6 @@ free -m
 docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' || true
 
 rc=0
-phase "tests" 12 tests "${TOOLS[@]}" pytest -c "$HERE/pytest.ini" --rootdir "$HERE" "$HERE" || rc=$?
+phase "tests" 12 tests "${TOOLS[@]}" pytest -c "$HERE/pytest.ini" --rootdir "$HERE" "$HERE/browser_graph.py" || rc=$?
 show "pytest" "$LOGS/tests"
 exit "$rc"
