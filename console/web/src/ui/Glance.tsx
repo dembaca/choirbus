@@ -37,7 +37,6 @@ export function Glance({ answer, asks, asksLoaded = true, cards, folded, onFold,
   joins?: number
   onShowJoins?: () => void
 }) {
-  const reading = useReading()
   const mine = answer?.glance.mine
   const flock = answer?.glance.flock
   const asksNow = answer?.glance.asks
@@ -101,23 +100,31 @@ export function Glance({ answer, asks, asksLoaded = true, cards, folded, onFold,
           )}
       </section>
 
-      <section className="glance__block glance__block--status" aria-label="Flock by status">
-        <h3>Flock by status</h3>
-        {flock
-          ? (
-            <>
-              <StateBar states={flock.states} total={flock.total} />
-              <ul className="glance__legend">
-                {STATUS_NAMES.filter(([k]) => (k !== "other" && k !== "silent") || (flock.states[k] ?? 0) > 0).map(([k, name]) => (
-                  <li key={k}><i className={`statebar__seg statebar__seg--${k}`} aria-hidden="true" />
-                    {name} <span>{flock.states[k] ?? 0}</span></li>
-                ))}
-              </ul>
-            </>
-          )
-          : <p className="muted small">{unknownYet(reading, "reading the flock…")}</p>}
-      </section>
+      <FlockStatus flock={flock} />
     </aside>
+  )
+}
+
+/** "Flock by status": the bar and its legend; "No response" and "Other" only when some agent is in them. */
+function FlockStatus({ flock }: { flock: GroupsAnswer["glance"]["flock"] | undefined }) {
+  const reading = useReading()
+  return (
+    <section className="glance__block glance__block--status" aria-label="Flock by status">
+      <h3>Flock by status</h3>
+      {flock
+        ? (
+          <>
+            <StateBar states={flock.states} total={flock.total} />
+            <ul className="glance__legend">
+              {STATUS_NAMES.filter(([k]) => (k !== "other" && k !== "silent") || (flock.states[k] ?? 0) > 0).map(([k, name]) => (
+                <li key={k}><i className={`statebar__seg statebar__seg--${k}`} aria-hidden="true" />
+                  {name} <span>{flock.states[k] ?? 0}</span></li>
+              ))}
+            </ul>
+          </>
+        )
+        : <p className="muted small">{unknownYet(reading, "reading the flock…")}</p>}
+    </section>
   )
 }
 

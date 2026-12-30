@@ -285,16 +285,52 @@ export function barLabel(start: number, bucket: Activity["bucket"]): string {
   return bucket === "week" ? `week of ${day}` : day
 }
 
-/** The activity chart (#284): stacked bars, one per bucket, the agents' own posts in four
- * groups; the exact bus words show on hovering (or focusing) a bar. */
-export function ActivityChart({ activity }: { activity: Activity }) {
+type Bar = Activity["bars"][number]
+
+function barTotal(groups: Activity["groups"], bar: Bar): number {
+  return groups.reduce((n, g) => n + (bar.groups[g.id] ?? 0), 0)
+}
+
+/** The activity chart's bars, under the highest bar's count. */
+function ActivityPlot({ activity, peak }: { activity: Activity; peak: number }) {
   const { bars, groups, bucket } = activity
-  const total = (b: Activity["bars"][number]) => groups.reduce((n, g) => n + (b.groups[g.id] ?? 0), 0)
-  const peak = Math.max(0, ...bars.map(total))
   // at most ten labels, and half of those on a narrow window, where 390 px leave no
   // room for a label every three hours (#311)
   const step = Math.ceil(bars.length / 10) || 1
   const coarse = step * 2
+  return (
+    <div className="stats-activity__plot">
+      <span className="stats-activity__max">{peak}</span>
+      <div className="stats-activity__bars">
+        {bars.map((bar, i) => {
+          const words = Object.entries(bar.words).filter(([, n]) => n > 0)
+            .map(([w, n]) => `${w} ${n}`).join(", ")
+          const total = barTotal(groups, bar)
+          const text = `${barLabel(bar.start, bucket)}: ${total} posts${words ? ` (${words})` : ""}`
+          return (
+            <div key={bar.start} className="stats-activity__col" tabIndex={0} title={text} aria-label={text}>
+              <span className="stats-activity__stack" style={{ height: `${(total / peak) * 100}%` }}>
+                {groups.map((g) => (bar.groups[g.id] ?? 0) > 0 && (
+                  <span key={g.id} className={`stats-activity__seg stats-activity__seg--${g.id}`}
+                    style={{ flexGrow: bar.groups[g.id] }} />
+                ))}
+              </span>
+              <span className={"stats-activity__label" + (i % coarse === 0 ? "" : " stats-activity__label--fine")}>
+                {i % step === 0 ? barLabel(bar.start, bucket) : ""}
+              </span>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/** The activity chart (#284): stacked bars, one per bucket, the agents' own posts in four
+ * groups; the exact bus words show on hovering (or focusing) a bar. */
+export function ActivityChart({ activity }: { activity: Activity }) {
+  const { bars, groups } = activity
+  const peak = Math.max(0, ...bars.map((b) => barTotal(groups, b)))
   return (
     <div className="stats-activity">
       <span className="stats-activity__legend">
@@ -312,29 +348,7 @@ export function ActivityChart({ activity }: { activity: Activity }) {
       ) : peak === 0 ? (
         <p className="stats-activity__empty" role="status">no posts counted in this range</p>
       ) : (
-        <div className="stats-activity__plot">
-          <span className="stats-activity__max">{peak}</span>
-          <div className="stats-activity__bars">
-            {bars.map((bar, i) => {
-              const words = Object.entries(bar.words).filter(([, n]) => n > 0)
-                .map(([w, n]) => `${w} ${n}`).join(", ")
-              const text = `${barLabel(bar.start, bucket)}: ${total(bar)} posts${words ? ` (${words})` : ""}`
-              return (
-                <div key={bar.start} className="stats-activity__col" tabIndex={0} title={text} aria-label={text}>
-                  <span className="stats-activity__stack" style={{ height: `${(total(bar) / peak) * 100}%` }}>
-                    {groups.map((g) => (bar.groups[g.id] ?? 0) > 0 && (
-                      <span key={g.id} className={`stats-activity__seg stats-activity__seg--${g.id}`}
-                        style={{ flexGrow: bar.groups[g.id] }} />
-                    ))}
-                  </span>
-                  <span className={"stats-activity__label" + (i % coarse === 0 ? "" : " stats-activity__label--fine")}>
-                    {i % step === 0 ? barLabel(bar.start, bucket) : ""}
-                  </span>
-                </div>
-              )
-            })}
-          </div>
-        </div>
+        <ActivityPlot activity={activity} peak={peak} />
       )}
       {activity.hours && (
         <p className="stats-card__note stats-activity__hours" role="status">

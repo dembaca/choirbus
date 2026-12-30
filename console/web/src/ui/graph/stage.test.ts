@@ -38,7 +38,9 @@ function graphOf(who: Who[]): GraphData {
 const home = (name: string, owner: string, count: number): Who[] =>
   Array.from({ length: count }, (_, i) => ({ name: `${name}-${String(i).padStart(2, "0")}`, home: name, owner }))
 
-const stage = (who: Who[], screen = WIDE, state: AgentState = "working", lit?: Set<string>, selected?: string) => {
+type Options = { screen?: typeof WIDE; state?: AgentState; lit?: Set<string>; selected?: string }
+
+const stage = (who: Who[], { screen = WIDE, state = "working", lit, selected }: Options = {}) => {
   const cards = who.map((w) => card(w, state))
   return stageFlow(toFlow({ graph: graphOf(who), cards, lit, selected }), screen)
 }
@@ -114,7 +116,7 @@ describe("the fullscreen layout (#1878)", () => {
   it("puts a home a guest comes from beside the home it visits", () => {
     const who = [...home("a", "ada", 2), ...home("b", "ben", 2), ...home("c", "cy", 2)]
     who[0].guests = ["c"]
-    const s = stage(who, { width: 3000, height: 500 })
+    const s = stage(who, { screen: { width: 3000, height: 500 } })
     const x = ["a", "c", "b"].map((h) => node(s, `zone:channel:${h}`).position.x)
     expect(x).toEqual([...x].sort((m, n) => m - n))
     expect(s.edges.find((e) => e.className!.includes("guest"))).toMatchObject(
@@ -127,7 +129,7 @@ describe("the fullscreen layout (#1878)", () => {
     const dark = stage(who)
     expect(new Set(dark.nodes.filter((n) => n.type === "agent").map((n) => n.position.x)).size).toBeGreaterThan(4)
     expect(dark.edges.filter((e) => e.source === "channel:big")).toEqual([])
-    const lit = stage(who, WIDE, "working", new Set(["big-07"]))
+    const lit = stage(who, { lit: new Set(["big-07"]) })
     expect(lit.edges.filter((e) => e.source === "channel:big")).toMatchObject([{ target: "agent:big-07", type: "lit" }])
     apart(dark)
   })
@@ -135,14 +137,14 @@ describe("the fullscreen layout (#1878)", () => {
   it("lays out anew for another screen size", () => {
     const who = Array.from({ length: 6 }, (_, i) => home(`h${i}`, `p${i}`, 4)).flat()
     const columns = (s: Staged) => new Set(zones(s).map((z) => z.position.x)).size
-    expect(columns(stage(who, WIDE))).toBeGreaterThan(columns(stage(who, TALL)))
+    expect(columns(stage(who, { screen: WIDE }))).toBeGreaterThan(columns(stage(who, { screen: TALL })))
   })
 
   it("moves nothing when only a status or a light changes", () => {
     const who = [...home("a", "ada", 5), ...home("b", "ben", 3)]
     const before = stage(who)
-    expect(places(stage(who, WIDE, "offline"))).toEqual(places(before))
-    expect(places(stage(who, WIDE, "idle", new Set(["a-00"])))).toEqual(places(before))
+    expect(places(stage(who, { state: "offline" }))).toEqual(places(before))
+    expect(places(stage(who, { state: "idle", lit: new Set(["a-00"]) }))).toEqual(places(before))
   })
 })
 
@@ -155,7 +157,7 @@ describe("guest lines and areas (#1878)", () => {
 
   it("draws a line to a channel without agents of its own only for the selected agent", () => {
     expect(guests(stage(who))).toEqual(["agent:a-00 channel:b"])
-    const picked = stage(who, WIDE, "working", undefined, "b-00")
+    const picked = stage(who, { selected: "b-00" })
     expect(guests(picked)).toEqual(["agent:a-00 channel:b", "agent:b-00 channel:lobby"])
     expect(places(picked)).toEqual(places(stage(who)))
   })
@@ -173,7 +175,7 @@ describe("homes stacked above each other (#1878)", () => {
     const who = [...home("a", "ada", 2), ...home("b", "ben", 2)]
     who[0]!.guests = ["b"]
     who[1]!.guests = ["b"]
-    const s = stage(who, { width: 400, height: 2000 })
+    const s = stage(who, { screen: { width: 400, height: 2000 } })
     expect(node(s, "zone:channel:a").position.x).toBe(node(s, "zone:channel:b").position.x)
     const handles = s.edges.filter((e) => e.className!.includes("graph__edge--guest"))
       .map((e) => [e.source, e.sourceHandle, e.targetHandle])
@@ -201,7 +203,7 @@ describe("a long name (#1878)", () => {
 
 describe("a new window size (#1878)", () => {
   it("leaves no node with the size measured before: the fit goes by the new one", () => {
-    const next = stage(home("meadow", "ada", 9), TALL).nodes
+    const next = stage(home("meadow", "ada", 9), { screen: TALL }).nodes
     // every node as it was measured in another window, bigger than it is now
     const shown = next.map((n) => ({ ...n, measured: { width: n.width! + 50, height: n.height! + 140 }, selected: true }))
     const after = restage(shown, next)
@@ -217,7 +219,7 @@ describe("an area that changes its size (#1878)", () => {
   // rules out: the area states its own, where its owners' lines end
   it("states the ends of the lines at its own edges, at every size", () => {
     const ends = (count: number) => {
-      const zone = stage(home("meadow", "ada", count), WIDE).nodes.find((n) => n.type === "zone")!
+      const zone = stage(home("meadow", "ada", count), { screen: WIDE }).nodes.find((n) => n.type === "zone")!
       const [top, bottom] = ["t", "b"].map((id) => zone.handles!.find((h) => h.id === id)!)
       // as React Flow places them: the middle of the box's top or bottom side
       expect({ x: top!.x + top!.width! / 2, y: top!.y }).toEqual({ x: zone.width! / 2, y: 0 })

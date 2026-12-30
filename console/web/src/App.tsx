@@ -425,27 +425,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   const threadRow = threadAsk ? asks.find((a) => a.id === threadAsk) ?? null : null
   const detail = agent !== null || askRow !== null || threadRow !== null
   const graphFull = useGraphFull(view, prefs.graph, detail)
-  // Esc closes the drawer; arrow up and down move to the next agent of the list
-  // — never while the keys belong to a field.
-  useEffect(() => {
-    if (!detail) return
-    const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        closeDetail()
-      } else if ((event.key === "ArrowDown" || event.key === "ArrowUp")
-                 && !event.metaKey && !event.ctrlKey && !event.altKey && view === "agents") {
-        const el = event.target instanceof Element ? event.target : null
-        if (el?.closest("input, textarea, select, [contenteditable]")) return
-        const next = neighbour(order.current, agent?.name ?? null, event.key === "ArrowDown" ? 1 : -1)
-        if (next) {
-          event.preventDefault()
-          go({ view, agent: next })
-        }
-      }
-    }
-    window.addEventListener("keydown", key)
-    return () => { window.removeEventListener("keydown", key) }
-  }, [detail, agent, view, closeDetail, go])
+  useDrawerKeys({ detail, agent, view, order, closeDetail, go })
 
   // the permission prompts count beside the asks: they wait on the operator too
   const waitingPrompts = openPrompts(prompts).length
@@ -523,6 +503,37 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
       <Footer build={me?.build ?? null} />
     </div></LiveContext.Provider></ReadingContext.Provider>
   )
+}
+
+/** Esc closes the drawer; arrow up and down move to the next agent of the list
+ * — never while the keys belong to a field. */
+function useDrawerKeys({ detail, agent, view, order, closeDetail, go }: {
+  detail: boolean
+  agent: AgentCard | null
+  view: View
+  order: { readonly current: string[] }
+  closeDetail: () => void
+  go: (next: Place) => void
+}): void {
+  useEffect(() => {
+    if (!detail) return
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        closeDetail()
+      } else if ((event.key === "ArrowDown" || event.key === "ArrowUp")
+                 && !event.metaKey && !event.ctrlKey && !event.altKey && view === "agents") {
+        const el = event.target instanceof Element ? event.target : null
+        if (el?.closest("input, textarea, select, [contenteditable]")) return
+        const next = neighbour(order.current, agent?.name ?? null, event.key === "ArrowDown" ? 1 : -1)
+        if (next) {
+          event.preventDefault()
+          go({ view, agent: next })
+        }
+      }
+    }
+    window.addEventListener("keydown", key)
+    return () => { window.removeEventListener("keydown", key) }
+  }, [detail, agent, view, order, closeDetail, go])
 }
 
 /** `unread`: no agent came and the bus is not read, so the server's counts are zeros that say nothing: no

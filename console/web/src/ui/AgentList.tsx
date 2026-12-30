@@ -120,12 +120,17 @@ function cardsOf(names: string[] | undefined, byName: ReadonlyMap<string, AgentC
   return (names ?? []).flatMap((n) => byName.get(n) ?? []).filter((c) => matches(c, query))
 }
 
-/** A group that folds into the quiet row: in Everyone, nobody reachable, nobody in "no
- * response", no open ask, no guest visiting (a channel only visited has none of its own, but not a quiet home), and no
+/** Nobody reachable, nobody in "no response", no open ask and no guest visiting (a channel
+ * only visited has none of its own, but not a quiet home). */
+function nothingGoingOn(group: Group): boolean {
+  return group.reachable === 0 && !group.states.silent && group.asksOpen === 0
+    && (group.guests ?? []).length === 0
+}
+
+/** A group that folds into the quiet row: in Everyone, nothing going on in it, and no
  * fold the operator set. */
 function isAsleep(group: Group, prefs: Prefs, searching: boolean): boolean {
-  return prefs.scope === "everyone" && !searching && group.reachable === 0
-    && !group.states.silent && group.asksOpen === 0 && (group.guests ?? []).length === 0
+  return prefs.scope === "everyone" && !searching && nothingGoingOn(group)
     && (prefs.by === "home" || prefs.by === "repo" || prefs.by === "owner")
     && prefs.folded[`${prefs.by}:${group.key}`] === undefined
 }

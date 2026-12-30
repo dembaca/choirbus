@@ -128,8 +128,10 @@ function largest(homes: Home[], owned: Map<string, string[]>, screen: Screen): G
   return best
 }
 
-const staged = (n: Node, size: { width: number; height: number }, x: number, y: number, parentId?: string): Node => ({
-  ...n, ...size, position: { x: Math.round(x), y: Math.round(y) }, draggable: false,
+type Point = { x: number; y: number }
+
+const staged = (n: Node, size: { width: number; height: number }, at: Point, parentId?: string): Node => ({
+  ...n, ...size, position: { x: Math.round(at.x), y: Math.round(at.y) }, draggable: false,
   data: { ...n.data, staged: true }, ...(parentId ? { parentId } : {}),
 })
 
@@ -148,7 +150,7 @@ function homeNodes(spot: Spot): { nodes: Node[]; sides: Map<string, Side> } {
   const id = `zone:${home.id}`
   // A channel without agents of its own (the lobby) is only its node: no area (#1878).
   if (home.hub && home.agents.length === 0) {
-    return { nodes: [staged(home.hub, HUB, spot.x + (width - HUB.width) / 2, spot.y + PAD.top)], sides: new Map() }
+    return { nodes: [staged(home.hub, HUB, { x: spot.x + (width - HUB.width) / 2, y: spot.y + PAD.top })], sides: new Map() }
   }
   const nodes: Node[] = [{
     id, type: "zone", position: { x: spot.x, y: spot.y }, width, height: spot.height, data: {},
@@ -156,7 +158,7 @@ function homeNodes(spot: Spot): { nodes: Node[]; sides: Map<string, Side> } {
     handles: zoneEnds(width, spot.height),
   }]
   const sides = new Map<string, Side>()
-  if (home.hub) nodes.push(staged(home.hub, HUB, (width - HUB.width) / 2, PAD.top, id))
+  if (home.hub) nodes.push(staged(home.hub, HUB, { x: (width - HUB.width) / 2, y: PAD.top }, id))
   const { columns, agents } = home
   agents.forEach((agent, i) => {
     const row = Math.floor(i / columns)
@@ -168,7 +170,7 @@ function homeNodes(spot: Spot): { nodes: Node[]; sides: Map<string, Side> } {
     const x = (width - span) / 2 + column * (AGENT.width + GAP.x)
     const y = PAD.top + HUB.height + GAP.hub + row * (AGENT.height + GAP.y)
     sides.set(agent.id, single || columns > 2 ? "t" : column === 0 ? "r" : "l")
-    nodes.push(staged(agent, AGENT, x, y, id))
+    nodes.push(staged(agent, AGENT, { x, y }, id))
   })
   return { nodes, sides }
 }
@@ -188,11 +190,14 @@ function peopleNodes(grid: Grid, people: Map<string, Node>, owned: Map<string, s
     const x = w.lane === lane ? Math.max(w.x, free) : w.x
     lane = w.lane
     free = x + PERSON.width + GAP.person
-    return staged(people.get(w.person)!, PERSON, x, grid.laneTop.get(w.lane)! + (GAP.lane - PERSON.height) / 2)
+    return staged(people.get(w.person)!, PERSON, { x, y: grid.laneTop.get(w.lane)! + (GAP.lane - PERSON.height) / 2 })
   })
 }
 
-const line = (id: string, kind: string, source: string, target: string, from: Side, to: Side, lit = false): Edge => ({
+/** A line's two nodes and the side of each it ends on. */
+type Ends = { source: string; target: string; from: Side; to: Side }
+
+const line = (id: string, kind: string, { source, target, from, to }: Ends, lit = false): Edge => ({
   id, source, target, sourceHandle: from, targetHandle: to, type: lit ? "lit" : "default",
   className: `graph__edge graph__edge--${kind}${lit ? " graph__edge--lit" : ""}`,
 })
@@ -208,31 +213,47 @@ function guestEnds(own: Spot | undefined, there: Spot, agentSide: Side | undefin
   return own !== undefined && there.x > own.x ? ["r", "l"] : ["l", "r"]
 }
 
-/** The lines: a hub to its agents, a guest to the other home's hub, a person to each home of theirs. A guest
- * line to a channel without agents of its own is drawn only for the selected agent (#1878). */
-function lines(flow: Flow, grid: Grid, t: Ties, sides: Map<string, Side>, owned: Map<string, string[]>): Edge[] {
-  const spotOf = new Map(grid.spots.map((s) => [s.home.id, s]))
-  const picked = new Set(flow.nodes.filter((n) => dataOf(n).selected === true).map((n) => n.id))
-  const out: Edge[] = []
-  for (const e of flow.edges) {
-    const { kind, from, to } = e.data as { kind: string; from: string; to: string }
-    const own = spotOf.get(t.home.get(from) ?? "none")
-    if (kind === "coordinates" && own?.home.id === to) {
-      const lit = e.className?.includes("graph__edge--lit") === true
-      if (lit || own.home.columns === 2) out.push(line(e.id, kind, to, from, "b", sides.get(from)!, lit))
-    } else if (kind !== "trusts") {
-      const there = spotOf.get(to)
-      if (!there || (there.home.agents.length === 0 && !picked.has(from))) continue
-      out.push(line(e.id, "guest", from, to, ...guestEnds(own, there, sides.get(from))))
-    }
-  }
-  return [...out, ...ownerLines(grid, owned, spotOf)]
+/** What the lines are drawn from: where the homes, the people and the agents' ends stand. */
+type Staging = { grid: Grid; t: Ties; sides: Map<string, Side>; owned: Map<string, string[]> }
+type Lines = Staging & { spotOf: Map<string, Spot>; picked: Set<string> }
+
+/** A home's hub to one of its agents; in a home of many columns only a lit one. */
+function hubLine(e: Edge, own: Spot, s: Lines): Edge | null {
+  const { kind, from, to } = e.data as { kind: string; from: string; to: string }
+  const lit = e.className?.includes("graph__edge--lit") === true
+  if (!lit && own.home.columns !== 2) return null
+  return line(e.id, kind, { source: to, target: from, from: "b", to: s.sides.get(from)! }, lit)
 }
 
-function ownerLines(grid: Grid, owned: Map<string, string[]>, spotOf: Map<string, Spot>): Edge[] {
+/** A guest to the other home's hub; to a channel without agents of its own only for the selected agent (#1878). */
+function guestLine(e: Edge, own: Spot | undefined, s: Lines): Edge | null {
+  const { from, to } = e.data as { from: string; to: string }
+  const there = s.spotOf.get(to)
+  if (!there || (there.home.agents.length === 0 && !s.picked.has(from))) return null
+  const [out, into] = guestEnds(own, there, s.sides.get(from))
+  return line(e.id, "guest", { source: from, target: to, from: out, to: into })
+}
+
+function flowLine(e: Edge, s: Lines): Edge | null {
+  const { kind, from, to } = e.data as { kind: string; from: string; to: string }
+  const own = s.spotOf.get(s.t.home.get(from) ?? "none")
+  if (kind === "coordinates" && own?.home.id === to) return hubLine(e, own, s)
+  return kind === "trusts" ? null : guestLine(e, own, s)
+}
+
+/** The lines: a hub to its agents, a guest to the other home's hub, a person to each home of theirs. */
+function lines(flow: Flow, staging: Staging): Edge[] {
+  const spotOf = new Map(staging.grid.spots.map((s) => [s.home.id, s]))
+  const picked = new Set(flow.nodes.filter((n) => dataOf(n).selected === true).map((n) => n.id))
+  const s = { ...staging, spotOf, picked }
+  return [...flow.edges.flatMap((e) => flowLine(e, s) ?? []), ...ownerLines(s)]
+}
+
+function ownerLines({ grid, owned, spotOf }: Lines): Edge[] {
   return [...grid.lanes].flatMap(([person, lane]) => owned.get(person)!.map((id) => {
     const above = spotOf.get(id)!.row <= lane
-    return line(`own:${person}->${id}`, "trusts", person, `zone:${id}`, above ? "t" : "b", above ? "b" : "t")
+    return line(`own:${person}->${id}`, "trusts",
+      { source: person, target: `zone:${id}`, from: above ? "t" : "b", to: above ? "b" : "t" })
   }))
 }
 
@@ -265,6 +286,6 @@ export function stageFlow(flow: Flow, screen: Screen): Flow {
   const sides = new Map(parts.flatMap((p) => [...p.sides]))
   return {
     nodes: [...parts.flatMap((p) => p.nodes), ...peopleNodes(grid, people, owned)],
-    edges: lines(flow, grid, t, sides, owned),
+    edges: lines(flow, { grid, t, sides, owned }),
   }
 }

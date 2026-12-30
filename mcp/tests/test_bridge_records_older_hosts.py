@@ -55,9 +55,10 @@ PROVEN = {
     # gained `edit_at` and `mm_at`, filled from the bridge's headers outside `decode_person`; the body is unchanged
     # and the tags pass again. RT-6.65 step 4: `decode_console_answer` joined them, likewise (both sides, recomputed)
     # merged with chain/0134-ad-hoc (#807, #1867): both sides, recomputed
+    # card_pr split its condition for CodeScene, the same values pass: the tags pass, only the digest moves
     ("natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card"
      "+decode_console_answer"):
-        "bfdef141a460da548830d68bc04621451f5672da67c3a97956a330b5ee759076",
+        "b35a53fcdbd3f00d4f20a73d2ce49927a0146974ac39f5b3fba2eca2b1de9eea",
     # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
     # which this walk reaches; no reader of a bridge record changed: the tags pass again
     "requests.py _decode_answer":
@@ -406,7 +407,7 @@ PROVEN = {
         # reader of a bridge record changed: the tags pass again
         # merged dev 17e94f200 (#1595, #1877) into #1623: both sides above, recomputed: the tags pass
         # #201 merged with dev 28ee6ab3c: both sides above, recomputed: the tags pass
-        "25358076226f5e4d08907919610674e4ea8faaded0cbcfd8bf1ac1b5da04ccb3",
+        "9e70741e2c1c79a5e1176da7c300f8bfaf0de80ea9efec02792a33dfa86966b6",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

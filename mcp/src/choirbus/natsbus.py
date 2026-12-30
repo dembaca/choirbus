@@ -845,9 +845,9 @@ def card_posts(v: object) -> int | None:
 
 def card_pr(v: object) -> int | None:
     """An int from 1 to CARD_PR_MAX; None for anything else (dropped, never repaired)."""
-    if isinstance(v, bool) or not isinstance(v, int) or not 1 <= v <= CARD_PR_MAX:
+    if isinstance(v, bool) or not isinstance(v, int):
         return None
-    return v
+    return v if 1 <= v <= CARD_PR_MAX else None
 
 
 def card_pr_repo(v: object) -> str | None:
