@@ -151,34 +151,34 @@ describe("the lock of a post the reader may not open (#796)", () => {
 
 describe("the author's name of a post or a reference (#796)", () => {
   const at = 1765000800000                     // 12:58 on the day the clock formats it
-  const cards: AgentCard[] = [card({ name: "kestrelg5mil2h32zqhbbgo6qzqu", displayName: "kestrel",
-    alias: "kestrel-7" })]
+  const cards: AgentCard[] = [card({ name: "avocetg3kil2h32zqhbbgo6qzqu", displayName: "avocet",
+    alias: "avocet-7" })]
   const cardsOf = (extra: Partial<AgentCard>[]): AgentCard[] => extra.map((e) => card(e))
 
   it("shows the card's readable name, a person without the hu:, an unknown agent as the bus names it", () => {
-    expect(authorShown("kestrelg5mil2h32zqhbbgo6qzqu", cards)).toMatchObject({ text: "kestrel-7" })
+    expect(authorShown("avocetg3kil2h32zqhbbgo6qzqu", cards)).toMatchObject({ text: "avocet-7" })
     expect(authorShown("hu:robin", cards)).toMatchObject({ text: "robin", id: "hu:robin" })
-    expect(authorShown("tdmdg5mil2h32zqhbbgo6qzqu", cards)).toMatchObject(
-      { text: "tdmdg5mil2h32zqhbbgo6qzqu", id: "tdmdg5mil2h32zqhbbgo6qzqu" })
+    expect(authorShown("dottrelg3kil2h32zqhbbgo6qzqu", cards)).toMatchObject(
+      { text: "dottrelg3kil2h32zqhbbgo6qzqu", id: "dottrelg3kil2h32zqhbbgo6qzqu" })
     // a shared stated name is marked, and the tooltip carries the full name
     const shared = authorShown("stated", cardsOf([{ name: "stated", statedName: "impostor", nameShared: true }]))
     expect(shared).toMatchObject({ text: "impostor", shared: true, id: "stated" })
-    expect(authorTitle("kestrelg5mil2h32zqhbbgo6qzqu", cards)).toBe("kestrelg5mil2h32zqhbbgo6qzqu")
+    expect(authorTitle("avocetg3kil2h32zqhbbgo6qzqu", cards)).toBe("avocetg3kil2h32zqhbbgo6qzqu")
     expect(authorTitle("stated", cardsOf([{ name: "stated", statedName: "impostor", nameShared: true }])))
       .toBe("stated · another agent states this name too: not confirmed")
     expect(authorTitle("hu:robin", cards)).toBe("hu:robin")
   })
 
   it("names the reference by its card, in the drawer's post row alike", () => {
-    const refs = refsOf([{ id: "n1:dev:3", rootId: null, author: "kestrelg5mil2h32zqhbbgo6qzqu", at }], [], cards)
+    const refs = refsOf([{ id: "n1:dev:3", rootId: null, author: "avocetg3kil2h32zqhbbgo6qzqu", at }], [], cards)
     const link = renderToStaticMarkup(<MarkdownInline text="see n1:dev:3" refs={refs} />)
-    expect(link).toContain("kestrel-7,")
-    expect(link).toContain('title="n1:dev:3 · kestrelg5mil2h32zqhbbgo6qzqu"')   // the full id and the full name
+    expect(link).toContain("avocet-7,")
+    expect(link).toContain('title="n1:dev:3 · avocetg3kil2h32zqhbbgo6qzqu"')   // the full id and the full name
     const row = renderToStaticMarkup(<PostRow post={{
-      id: "n1:dev:3", rootId: null, author: "kestrelg5mil2h32zqhbbgo6qzqu", at, message: "a post",
+      id: "n1:dev:3", rootId: null, author: "avocetg3kil2h32zqhbbgo6qzqu", at, message: "a post",
     }} cards={cards} />)
-    expect(row).toContain("kestrel-7")
-    expect(row).toContain('title="kestrelg5mil2h32zqhbbgo6qzqu"')
+    expect(row).toContain("avocet-7")
+    expect(row).toContain('title="avocetg3kil2h32zqhbbgo6qzqu"')
   })
 })
 

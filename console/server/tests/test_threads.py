@@ -618,6 +618,10 @@ async def test_the_latest_list_and_the_ask_ids_serve_their_reads(secure) -> None
     assert status == 400
     status, _h, body = await get(secure, "/v1/latest/dev/not%20a%20name", cookie=cookie)
     assert status == 400
+    # the home's form is checked too: a name the bus never names reaches no read
+    status, _h, body = await get(secure, "/v1/latest/not%20a%20home/agent-a", cookie=cookie)
+    assert status == 400
+    assert json.loads(body) == {"error": "the home is not a name"}
 
 
 async def test_the_ids_answer_names_a_replys_root(secure) -> None:

@@ -13,7 +13,7 @@ import type { Ask, ConsoleApi, Operator, Post, PostInfo, ThreadPage } from "../a
 import { HttpError, Unavailable } from "../api/http"
 import { draw, fresh } from "../hooksInTest"
 import { usePostRefs } from "./postRefs"
-const { ThreadView } = await import("./Detail")
+const { Detail, ThreadView } = await import("./Detail")
 const { useUnfoldedCounts } = await import("./Asks")
 const { MarkdownInline } = await import("./markdown")
 
@@ -313,6 +313,46 @@ describe("the one thread view (#285, #796): read once, failures named, pages kep
     await flushed()
     const now = drawn(quick, "n1:dev:9").again()
     expect(postsOf(now)).toBe(1)   // the other thread's page alone
+  })
+})
+
+/** The one element in the tree whose function is named `name`, or null. */
+function elementOf(tree: unknown, name: string): ReactElement<Props> | null {
+  const found: ReactElement<Props>[] = allNamed(tree, name)
+  return found[0] ?? null
+}
+function allNamed(tree: unknown, name: string): ReactElement<Props>[] {
+  if (Array.isArray(tree)) return tree.flatMap((one) => allNamed(one, name))
+  if (tree === null || typeof tree !== "object" || !("props" in tree)) return []
+  const el = tree as ReactElement<Props>
+  const own = typeof el.type === "function" && (el.type as { name?: string }).name === name
+    ? [el] : []
+  return [...own, ...allNamed(el.props.children, name)]
+}
+
+describe("the drawer's ask block (#796 review)", () => {
+  it("looks the post numbers of its ask's need up while the ask's row stays folded on the Asks page", async () => {
+    const postInfos = vi.fn(async (_ids: string[]) =>
+      ({ posts: [{ id: "n1:dev:3", rootId: null, author: "hu:robin", at: 1 }], locked: [] }))
+    const api = { postInfos } as unknown as ConsoleApi
+    const ask: Ask = {
+      id: "a1", by: "agent-a", displayName: "agent-a", home: "dev", kind: "approval", human: null,
+      need: "Approve n1:dev:3 now", at: 1, end: "open", forMe: true, mayAnswer: true, agentGone: false,
+      threadId: "a1", answers: [], chosen: null,
+    }
+    const view = () => draw(() => Detail(
+      { api, card: null, ask, asks: [ask], cards: [], onClose: () => {}, onFail: () => {} }))
+    const block = elementOf(view(), "AskBlock")
+    expect(block).toBeTruthy()                 // the drawer shows the ask on its own
+    fresh()                                    // the block's hooks start on cells of their own
+    const drawn = () => draw(() => (block!.type as (p: Props) => unknown)(block!.props as Props))
+    drawn()                                    // opened from the Asks page: no unfold of anything
+    expect(postInfos).toHaveBeenCalledTimes(1) // the drawer asks the ids' posts anyway
+    expect(postInfos.mock.calls[0][0]).toEqual(["n1:dev:3"])
+    await flushed()
+    const need = elementOf(drawn(), "MarkdownInline")   // and the need's id carries what came
+    expect((need!.props.refs as { posts: Map<string, PostInfo> }).posts.get("n1:dev:3")?.author)
+      .toBe("hu:robin")
   })
 })
 

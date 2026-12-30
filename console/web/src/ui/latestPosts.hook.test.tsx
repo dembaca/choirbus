@@ -52,8 +52,8 @@ const flushed = (): Promise<void> => new Promise((done) => setTimeout(done, 0))
 
 describe("the drawer's opened thread (#796)", () => {
   it("stands the back arrow under the kicker's line, above the thread's box (#796 review)", () => {
-    // a real agent's id on the bus, as latestPosts.test.tsx names it
-    const a = card("kestrelg5mil2h32zqhbbgo6qzqu")
+    // an agent's id in the bus's form, none of the bus's own
+    const a = card("avocetg3kil2h32zqhbbgo6qzqu")
     const words = (tree: unknown): string =>
       (Array.isArray(tree) ? tree : [tree]).map((c) =>
         typeof c === "string" ? c : c === null || typeof c !== "object" ? ""
@@ -124,12 +124,12 @@ describe("the latest posts of an agent's drawer (#796 review)", () => {
   })
 
   it("says \"This home is closed\" without a Try again, and a 503 stays the box's own word (#796 review)", async () => {
-    // a real agent's id on the bus, as latestPosts.test.tsx names it
-    const kestrel = card("kestrelg5mil2h32zqhbbgo6qzqu")
+    // an agent's id in the bus's form, none of the bus's own
+    const avocet = card("avocetg3kil2h32zqhbbgo6qzqu")
     const closed = vi.fn(async () => { throw new HttpError(403, "the home is closed") })
     const api = { latest: closed } as unknown as ConsoleApi
     const onOpen = vi.fn(), onFail = vi.fn()
-    const view = () => draw(() => LatestPosts({ api, card: kestrel, onOpen, onFail }))
+    const view = () => draw(() => LatestPosts({ api, card: avocet, onOpen, onFail }))
     view()
     await flushed()
     const shut = view()
@@ -139,7 +139,7 @@ describe("the latest posts of an agent's drawer (#796 review)", () => {
     expect(onFail).not.toHaveBeenCalled()
     // a 503 keeps the box's own word: the page does not go to "syncing" for it
     const down = { latest: vi.fn(async () => { throw new Unavailable("/v1/latest/~bus-dev/x") }) } as unknown as ConsoleApi
-    const seen = () => draw(() => LatestPosts({ api: down, card: kestrel, onOpen, onFail }))
+    const seen = () => draw(() => LatestPosts({ api: down, card: avocet, onOpen, onFail }))
     seen()
     await flushed()
     const failed = seen()
