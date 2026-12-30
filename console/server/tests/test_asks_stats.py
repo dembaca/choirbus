@@ -1198,6 +1198,93 @@ def test_a_hint_marks_only_the_asks_of_the_agent_that_sent_it() -> None:
     assert not any("unsigned_reaction" in r for r in f.asks("dion"))
 
 
+def _refused_fleet(rule: str = "card", at: float = NOW) -> Fleet:
+    """A fleet with two open asks of A (dion's), and the refused record of A on the first (#1881)."""
+    from choirbus import askrefused
+    rec = encode_ask_record([OpenAsk(mm(1), "approval", "dion", "Merge?", int(NOW) - 60),
+                             OpenAsk(mm(2), "approval", "dion", "Deploy?", int(NOW) - 50)], int(NOW))
+    f = fleet_with((A, "dev", rec, NOW))
+    body = askrefused.encode([askrefused.Refused(mm(1), rule, int(NOW) - 5)], int(NOW))
+    f.on_delivery(f"presence.askrefused.dev.{A}", body, ack("PRESENCE", "console", 90, at), "PRESENCE", "console")
+    return f
+
+
+def test_an_ask_row_carries_the_refusal_its_host_stated() -> None:
+    """#1881, RT-6.56 step 5b: the refused record of an agent marks its ask's row with `refused` (the
+    rule) and `refused_at` (Unix seconds), and only that ask's row."""
+    rows = {r["id"]: r for r in _refused_fleet().asks("dion")}
+    assert rows[mm(1)]["refused"] == "card" and rows[mm(1)]["refused_at"] == int(NOW) - 5
+    assert "refused" not in rows[mm(2)] and "refused_at" not in rows[mm(2)]
+
+
+def test_a_refusal_is_a_note_and_changes_nothing_of_the_ask() -> None:
+    """The row's `end`, `for_me` and `may_answer` stay as the ask record states them."""
+    with_note = {r["id"]: r for r in _refused_fleet().asks("dion")}
+    rec = encode_ask_record([OpenAsk(mm(1), "approval", "dion", "Merge?", int(NOW) - 60),
+                             OpenAsk(mm(2), "approval", "dion", "Deploy?", int(NOW) - 50)], int(NOW))
+    without = {r["id"]: r for r in fleet_with((A, "dev", rec, NOW)).asks("dion")}
+    strip = {k: v for k, v in with_note[mm(1)].items() if k not in ("refused", "refused_at")}
+    assert strip == without[mm(1)]
+
+
+def test_a_refusal_shows_only_to_a_person_who_may_answer_the_ask() -> None:
+    """The note is the answering person's: the owner and those the agent trusts read it, a reader the
+    attestation does not name — and one before the login's anchor is known — reads nothing of it."""
+    f = _refused_fleet(rule="signer")
+    assert {r["id"]: r for r in f.asks("dion")}[mm(1)]["refused"] == "signer"
+    assert {r["id"]: r for r in f.asks("carol~x")}[mm(1)]["refused"] == "signer"   # trusted of A
+    assert not any("refused_at" in r for r in f.asks("mallory"))
+    assert not any("refused_at" in r for r in f.asks(None))
+
+
+def test_a_refused_record_off_the_form_is_dropped_whole_and_counted_and_an_empty_one_replaces() -> None:
+    from choirbus import askrefused
+    f = _refused_fleet()
+    counted: list[int] = []
+    f.count = lambda: counted.append(1)
+    off = json.dumps({"v": 1, "refused": [{"ask": mm(1), "rule": "mood", "at": int(NOW)}],
+                      "iat": int(NOW), "exp": int(NOW) + 900}).encode()   # a rule off askrefused.RULES
+    f.on_delivery(f"presence.askrefused.dev.{A}", off,
+                  ack("PRESENCE", "console", 91, NOW + 1), "PRESENCE", "console")
+    assert counted == [1]
+    assert any("refused" in r for r in f.asks("dion"))   # the old one stands
+    f.on_delivery(f"presence.askrefused.dev.{A}", askrefused.encode([], int(NOW)),
+                  ack("PRESENCE", "console", 92, NOW + 2), "PRESENCE", "console")
+    assert not any("refused" in r for r in f.asks("dion"))
+
+
+def test_a_refusal_marks_only_the_asks_of_the_agent_that_sent_it() -> None:
+    """B's record naming A's ask marks no row of A: the note counts for the asks of the agent whose
+    subject carries it."""
+    from choirbus import askrefused
+    rec = encode_ask_record([OpenAsk(mm(1), "approval", "dion", "Merge?", int(NOW) - 60)], int(NOW))
+    f = fleet_with((A, "dev", rec, NOW))
+    body = askrefused.encode([askrefused.Refused(mm(1), "card", int(NOW) - 5)], int(NOW))
+    f.on_delivery(f"presence.askrefused.dev.{B}", body, ack("PRESENCE", "console", 95, NOW), "PRESENCE", "console")
+    assert not any("refused" in r for r in f.asks("dion"))
+
+
+def test_the_newest_refused_record_stands_and_an_older_one_changes_nothing() -> None:
+    """The stream sequence and the server's time, as the hint record: a replay does not bring back a
+    rule the host has replaced."""
+    from choirbus import askrefused
+    f = _refused_fleet(rule="card")
+    older = askrefused.encode([askrefused.Refused(mm(1), "signer", int(NOW) - 9)], int(NOW) - 60)
+    assert f.on_delivery(f"presence.askrefused.dev.{A}", older,
+                         ack("PRESENCE", "console", 89, NOW - 1), "PRESENCE", "console") is False
+    assert {r["id"]: r for r in f.asks("dion")}[mm(1)]["refused"] == "card"
+
+
+def test_a_refused_record_is_kept_until_its_exp_at_most_30_min_after_the_server_stored_it() -> None:
+    """As the hint record: the console's own cap on the validity, pruned by `exp` like the hints."""
+    from choirbus import askrefused
+    f = _refused_fleet()
+    assert f._refused[A][2] <= NOW + askrefused.REFUSED_VALID_SEC
+    f._see(NOW + askrefused.REFUSED_VALID_SEC + 1)
+    assert A not in f._refused
+    assert not any("refused" in r for r in f.asks("dion"))
+
+
 def test_an_older_hosts_record_at_its_bye_shows_its_asks_as_gone_for_30_minutes_at_most() -> None:
     """#1547: a host's record at a clean bye keeps its open asks, in the live record's format and
     exp. Of a release before 0.134.0 (one that reads no answer back after its end) the console

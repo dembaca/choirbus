@@ -47,6 +47,10 @@ export interface WireAsk {
   thread_id: string
   /** #1265: the emoji (shortcode, "" for a reply) and the time in ms of an unsigned answer. */
   unsigned_reaction?: { emoji: string; at: number }
+  /** #1881: the rule that refused this person's signed answer and when (Unix seconds); both go
+   * together, only where the note names the ask and this reader may answer it. */
+  refused?: string
+  refused_at?: number
   /** #1547: the choice this login sent to an ended agent's ask; absent for none. */
   sent?: string
   /** Only for the asked human and those the asking agent trusts; absent for
@@ -260,12 +264,14 @@ const json = async <T>(base: string, path: string): Promise<T> => {
 
 /** Wire → app: the ask rows and pages keep the shapes the server sends;
  * the marked fields get their app names here, so no cast goes unchecked. */
-/** What a row names only sometimes: the unsigned answer a pinned host dropped (#1265) and the foreign block
- * (ADR-045). */
-function sometimesOf(row: WireAsk): Pick<Ask, "unsignedReaction" | "foreign"> {
+/** What a row names only sometimes: the unsigned answer a pinned host dropped (#1265), the foreign block
+ * (ADR-045) and the refusal of a signed answer (#1881). */
+function sometimesOf(row: WireAsk): Pick<Ask, "unsignedReaction" | "foreign" | "refused" | "refusedAt"> {
   return {
     ...(row.unsigned_reaction === undefined ? {} : { unsignedReaction: row.unsigned_reaction }),
     ...(row.foreign === undefined ? {} : { foreign: row.foreign }),
+    ...(row.refused === undefined ? {} : { refused: row.refused }),
+    ...(row.refused_at === undefined ? {} : { refusedAt: row.refused_at }),
   }
 }
 
