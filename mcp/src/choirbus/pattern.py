@@ -17,8 +17,8 @@ signer and to the attestation's `owner_anchor`; never the crown holder's record 
 empty once nobody holds. Anything in doubt is `coordinator`, today's behaviour.
 
 Its one effect so far (RT-6.62 step 6): while `ad-hoc` counts (`no_crown`), the crown's tick claims nothing,
-withdraws this agent's claim and a holder hands the crown to nobody (lease._adhoc_tick), and ask mode `coordinator`
-falls back to `direct` (askroute.mode); `bus_info.pattern.effect` says so. The open call and the counted `ACK` read
+withdraws this agent's claim and a holder hands the crown to nobody (lease._adhoc_tick), and an agent's
+question goes to the human at once, not to a 👑 (askroute.coordinator); `bus_info.pattern.effect` says so. The open call and the counted `ACK` read
 it too (opencall.py, steps 7 and 8); the watch is not built yet. `ready` (the bounded wait from a connection's trust subscribe, anew only after an
 interrupted reading or an opening whose connection never stood) gates the crown's first claim (`waits`, step 5a).
 """

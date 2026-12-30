@@ -42,8 +42,9 @@ const (
 	// replyDoneMax bounds that memory; past it the oldest settled entry goes.
 	replyDoneMax = 4096
 	// AttemptsPerMinute bounds an agent's reply attempts in a sliding minute,
-	// resends included (the host tries a request 3 times); beyond them a reply
-	// answers `retry` with no request.
+	// resends included (the host sends a request up to 8 times in 50 s, so
+	// three resent at once reach it); beyond them a reply answers `retry` with no
+	// request (errAttempts).
 	AttemptsPerMinute = 3 * RepliesPerMinute
 	// MaxPostsInFlight bounds the replies' posts running at once over all agents;
 	// beyond them a reply answers `retry` and posts nothing.
@@ -86,6 +87,13 @@ var (
 	// errMMText: Mattermost refused the post (400), whose only content is the text
 	errMMText = refusal{"Mattermost refused the text: change it and send again", "text"}
 )
+
+// errAttempts is the refusal past AttemptsPerMinute, wait before the next attempt
+// is taken. It says nothing of an earlier try, whose post may be stored.
+func errAttempts(wait time.Duration) refusal {
+	return refusal{fmt.Sprintf("the bridge's limit of %d reply attempts a minute for this agent is reached "+
+		"(resends count): ask again in %d s", AttemptsPerMinute, (wait+time.Second-1)/time.Second), "retry"}
+}
 
 // anchorRE is the login service's anchor (presence attestAnchorRE).
 var anchorRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
@@ -218,21 +226,22 @@ func replyResult(post string) ([]requests.Reply, error) {
 	return []requests.Reply{{Result: out}}, nil
 }
 
-// reply checks the rules and posts. Until the reader has read the presences, the
-// attestations and Mattermost's clock after a start it answers `retry`. A request
-// id stays with the DM of its first try (the key's account and DM then): a later
-// try names that DM, whatever its `to` and text. Unless this process already looked
-// and found none, it first looks in that DM for a post of this request id, and one
-// found is the answer before any other check. Every attempt counts first against
-// AttemptsPerMinute per agent (beyond them `retry` with no request). An id whose post began
-// gets no final refusal before that lookup ran: only `retry`. Then: the minute's
-// limit (a request id counts once, whatever its resends, refused ones too: counted
-// at the start, refused only here), the key still naming that DM and account, no
-// open prompt's id in the text, the 24 h on Mattermost's clock, the account still
-// binding the anchor and still allowed to write to the agent (owner or home member,
-// read as for a carry), the root in that DM. It waits at most ReplyWait for the
-// request bound (a request worker serves every agent's requests) and never through
-// a 429's pause.
+// reply checks the rules and posts. Until the reader has read the presences,
+// the attestations and Mattermost's clock after a start it answers `retry`. An
+// attempt counts, before any request, against AttemptsPerMinute per agent
+// (beyond them `retry` with no request); one refused as not ready counts none.
+// A request id stays with the DM of its first try (the key's account and DM
+// then): a later try names that DM, whatever its `to` and text. Unless this
+// process already looked and found none, it first looks in that DM for a post
+// of this request id, and one found is the answer before any other check. An id
+// whose post began gets no final refusal before that lookup ran: only `retry`.
+// Then: the minute's limit (a request id counts once, whatever its resends,
+// refused ones too: counted at the start, refused only here), the key still
+// naming that DM and account, no open prompt's id in the text, the 24 h on
+// Mattermost's clock, the account still binding the anchor and still allowed to
+// write to the agent (owner or home member, read as for a carry), the root in
+// that DM. It waits at most ReplyWait for the request bound (a request worker
+// serves every agent's requests) and never through a 429's pause.
 func (h *Handler) reply(ctx context.Context, agent, request string, p replyRequest, body, key string,
 	d *replyDone) (post string, err error) {
 	posting := false
@@ -241,11 +250,11 @@ func (h *Handler) reply(ctx context.Context, agent, request string, p replyReque
 			h.settleReply(key, d, post, err) // a post running settles itself
 		}
 	}()
-	if !h.allowAttempt(agent) {
-		return "", errRetry // the attempts' bound: no request to Mattermost
-	}
 	if !h.Presence.PresencesRead() || !h.Attest.Read() || !h.clockMeasured() {
-		return "", errRetry
+		return "", errRetry // not ready: no request to Mattermost, so no attempt counted
+	}
+	if wait := h.allowAttempt(agent); wait > 0 {
+		return "", errAttempts(wait) // no request to Mattermost
 	}
 	allowed := h.allowReply(agent, request) // counted here, refused only after the lookup
 	ctx, cancel := context.WithTimeout(ctx, h.deadline())
@@ -740,8 +749,10 @@ func (h *Handler) settleReply(key string, d *replyDone, post string, err error) 
 	}
 }
 
-// allowAttempt takes one attempt of the agent's minute (AttemptsPerMinute).
-func (h *Handler) allowAttempt(agent string) bool {
+// allowAttempt takes one attempt of the agent's minute (AttemptsPerMinute) and
+// gives 0; with none left it takes none and gives the time until the oldest leaves
+// the minute.
+func (h *Handler) allowAttempt(agent string) time.Duration {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := h.now()
@@ -756,8 +767,8 @@ func (h *Handler) allowAttempt(agent string) bool {
 	}
 	if len(kept) >= AttemptsPerMinute {
 		h.attempts[agent] = kept
-		return false
+		return kept[0].Add(time.Minute).Sub(now)
 	}
 	h.attempts[agent] = append(kept, now)
-	return true
+	return 0
 }

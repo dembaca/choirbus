@@ -262,8 +262,7 @@ class FakeChat:
         # RT-6.33: the files uploaded, and the ids the next uploads get.
         self.uploads: list[dict[str, Any]] = []
         self.upload_ids: list[str] = []
-        # RT-6.25 step 8: the registrar's ask-mode record per home, and each read.
-        self.mode_records: dict[str, str | BaseException] = {}
+        # Each read of a home's record (RT-6.26 step 8, RT-6.31 step 2).
         self.fetched: list[str] = []
         self.mandate_records: dict[str, str | BaseException] = {}
         self.guests: set[str] = set()   # guest_channel_ids (RT-6.22)
@@ -408,6 +407,9 @@ class FakeChat:
     async def held_by_askers(self, posts: Sequence[Post]) -> dict[str, bool]:
         return dict(getattr(self, "held_records", {}))
 
+    async def asks_waiting(self) -> dict[str, set[str]]:
+        return {}
+
     async def bot_accounts(self, user_ids: set[str]) -> set[str]:
         return set(user_ids) & (self._agents | {u.id for u in self.bots.values()})
 
@@ -487,15 +489,6 @@ class FakeChat:
             raise got
         return got
 
-    async def ask_mode_record(self, channel_id: str) -> str | None:
-        """`mode_records[channel_id]` (RT-6.25 step 8): a JWS, or an exception
-        it raises; None (404) for a home without one. Counted in `fetched`."""
-        self.fetched.append(channel_id)
-        got = self.mode_records.get(channel_id)
-        if isinstance(got, BaseException):
-            raise got
-        return got
-
     async def post(self, message: str, *, channel_id: str | None = None,
                    root_id: str | None = None, props: dict[str, Any] | None = None,
                    file_ids: Sequence[str] = ()) -> Post:
@@ -525,6 +518,9 @@ class FakeChat:
         fid = self.upload_ids.pop(0) if self.upload_ids else f"{len(self.uploads):0>26}"
         self.uploads.append({"channel_id": channel_id, "name": name, "size": len(data), "id": fid})
         return FileInfo(id=fid, name=name, extension=name.rpartition(".")[2], size=len(data))
+
+    def remarks_of(self, root: str) -> list[Post]:
+        return []
 
     async def thread(self, post_id: str) -> Thread:
         return Thread(post_id, posts=tuple(p for p in self._posts() if post_id in (p.id, p.root_id)))

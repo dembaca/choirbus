@@ -655,8 +655,18 @@ func nativeMsgIdsAreStreamWide(t *testing.T, over listener) {
 	long := strings.Replace(busStreamCfg, `"duplicate_window":100000000`, `"duplicate_window":120000000000`, 1)
 	for _, c := range [][2]string{{"window 2m (default)", long}, {"window 100ms (minimum)", busStreamCfg}} {
 		n := newNative(t, over, c[1])
-		pub := func(ag *agent, id string) int {
-			m := nats.NewMsg("bus.ch.home." + ag.name)
+		// pub publishes one post and says how many the stream took. A flush says only that
+		// the server has the post, JetStream stores it from a queue of its own: where one is
+		// wanted, pub waits (up to 3 s) until the stream holds this very post (its own body
+		// last on its subject), so an earlier post stored late counts here too; where none
+		// is, a stored post shows in the next pub's count.
+		seq := 0
+		pub := func(ag *agent, id string, want int) int {
+			seq++
+			subj := "bus.ch.home." + ag.name
+			body := fmt.Sprintf("post-%d", seq)
+			m := nats.NewMsg(subj)
+			m.Data = []byte(body)
 			if id != "" {
 				m.Header.Set("Nats-Msg-Id", id)
 			}
@@ -664,13 +674,18 @@ func nativeMsgIdsAreStreamWide(t *testing.T, over listener) {
 			_ = ag.nc.PublishMsg(m)
 			_ = ag.nc.Flush()
 			time.Sleep(30 * time.Millisecond)
+			for end := time.Now().Add(3 * time.Second); want > 0 && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+				if got, err := n.js.GetLastMsg("BUS", subj); err == nil && string(got.Data) == body {
+					break
+				}
+			}
 			return int(n.last("BUS") - b0)
 		}
-		a1 := pub(n.a, "guess-1")
-		b1 := pub(n.b, "guess-1")
-		b2 := pub(n.b, "")
+		a1 := pub(n.a, "guess-1", 1)
+		b1 := pub(n.b, "guess-1", 0)
+		b2 := pub(n.b, "", 1)
 		time.Sleep(400 * time.Millisecond)
-		b3 := pub(n.b, "guess-1")
+		b3 := pub(n.b, "guess-1", 0) // logged only: it depends on the window
 		t.Logf("%s: alice claims id: stored %d; bob same id at once: stored %d; bob without id: stored %d; bob same id 450 ms later: stored %d", c[0], a1, b1, b2, b3)
 		if a1 != 1 || b1 != 0 || b2 != 1 {
 			t.Errorf("%s: unexpected: %d %d %d", c[0], a1, b1, b2)
@@ -804,8 +819,12 @@ func nativeControlsWhatTheSettingsClose(t *testing.T, over listener) {
 		m.Header.Set("Nats-Rollup", "all")
 		_ = n.a.nc.PublishMsg(m)
 		_ = n.a.nc.Flush()
-		time.Sleep(200 * time.Millisecond)
-		_, err := n.js.GetLastMsg("BUS", "bus.ch.secret."+n.b.name)
+		// The stream stores the rollup from a queue of its own after the flush: wait (up to
+		// 3 s) until bob's post is gone.
+		var err error
+		for end := time.Now().Add(3 * time.Second); err == nil && time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+			_, err = n.js.GetLastMsg("BUS", "bus.ch.secret."+n.b.name)
+		}
 		t.Logf("with allow_rollup_hdrs bob's post after alice's rollup: %v", err)
 		if err == nil {
 			t.Error("the rollup did not remove bob's post: the control did not reproduce")

@@ -24,7 +24,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from typing import TYPE_CHECKING, Any
 
-from . import files, asks, a2a
+from . import files, asks, a2a, ids
 
 if TYPE_CHECKING:
     from .foreign_answers import ForeignAnswer
@@ -194,7 +194,15 @@ async def _names(client: ChatPort, posts: Sequence[Post]) -> tuple[dict[str, str
 FOREIGN_MAX = 4
 # What of a post's facts stands beside its card, under its own name.
 _FOREIGN_KEYS = ("foreign_console_answers", "foreign_console_answers_total")
-_NOT_CARD = ("reactions", "reactions_total", "not_approver", *_FOREIGN_KEYS)
+# A trusted human's post that approves nothing, beside its card (`_approver_fields`).
+_APPROVER_KEYS = ("not_approver", "edited_hint")
+_NOT_CARD = ("reactions", "reactions_total", *_APPROVER_KEYS, *_FOREIGN_KEYS)
+
+# RT-6.42 step 1: what an agent does with a trusted human's edited post (`edited_hint`), on the event
+# (server._edited_marks) and on the reads alike.
+EDITED_HINT = ("this post was edited, and a yes counts only from a post never edited, a no always: a yes in it "
+               "approves nothing; where it says yes to your ask, close that ask with resolve_ask and ask again in "
+               "a new one (RT-6.42 step 1)")
 
 
 async def _answerers(client: ChatPort, ids: set[str]) -> tuple[Mapping[str, str], Mapping[str, str]]:
@@ -278,8 +286,9 @@ async def _facts(client: ChatPort, posts: Sequence[Post], users: dict[str, str],
     for p in posts:
         if p.reactions:
             out[p.id] = _reactions(p, users, trusted, unapproved)
-        if p.user_id in trusted and ("post", p.id) in unapproved:
-            out.setdefault(p.id, {})["not_approver"] = True
+        if marks := _approver_marks(p, trusted, unapproved):
+            out.setdefault(p.id, {}).update(marks)
+    await _mark_reset_replies(client, posts, out)
     asks_only = [p for p in posts if p.kind == a2a.ASK]
     if not asks_only:
         return out
@@ -303,6 +312,61 @@ async def _facts(client: ChatPort, posts: Sequence[Post], users: dict[str, str],
             facts["answers"] = answers
         await _judged_answer(p, answers, trusted, unapproved, facts, judge)
     return {pid: facts for pid, facts in out.items() if facts}
+
+
+def _approver_marks(p: Post, trusted: Mapping[str, str],
+                    unapproved: AbstractSet[tuple[str, ...]]) -> dict[str, Any]:
+    """A trusted human's post that approves nothing, shown `not_approver`: one judged so as it came (RT-6.42 step
+    9), or one edited, with `edited_hint` (step 1: a yes counts only from a post never edited, a no always; as the
+    event marks it, server._edited_marks). Someone else's approves nothing anyway: no mark."""
+    if p.user_id not in trusted:
+        return {}
+    if p.edit_at:
+        return {"not_approver": True, "edited_hint": EDITED_HINT}
+    return {"not_approver": True} if ("post", p.id) in unapproved else {}
+
+
+def _approver_fields(got: Mapping[str, Any]) -> dict[str, Any]:
+    return {k: got[k] for k in _APPROVER_KEYS if got.get(k)}
+
+
+async def _mark_reset_replies(client: ChatPort, posts: Sequence[Post], out: dict[str, Any]) -> None:
+    """RT-6.68: no answer to the server's ask approves anything, so a reply under it is `not_approver`
+    here as in wait_for_events and on the card. The ask is known by this session's card of it, or by
+    the server's mark on a root that is read along."""
+    if not (replies := [p for p in posts if p.root_id]):
+        return
+    uid = await _own_id(client)
+    marked = await _reset_roots(client, posts)
+    for p in replies:
+        if p.user_id != uid and (p.root_id in marked or uid and asks.is_reset(uid, p.root_id)):
+            out.setdefault(p.id, {})["not_approver"] = True
+
+
+async def _reset_roots(client: ChatPort, posts: Sequence[Post]) -> set[str]:
+    """RT-6.68: the thread roots among `posts` that carry the server's mark of its ask for `/clear`. Only an
+    agent's post counts, and the mark only ever takes an approval away."""
+    from . import gate
+
+    if not (roots := [p for p in posts if not p.root_id and a2a.is_context_reset(p.props)]):
+        return set()
+    try:
+        classes = await gate.author_classes(client, roots)
+    except Exception:  # noqa: BLE001 — unsure whether agent or person: the mark says nothing
+        return set()
+    return {p.id for p, cls in zip(roots, classes, strict=True) if cls in gate.AGENTS}
+
+
+async def reset_thread(client: ChatPort, root: str) -> bool:
+    """Whether the thread `root`, read now, is the server's ask for `/clear` (_reset_roots). Only a NATS root is
+    read: the server posts that ask over NATS alone, and any other root's thread would be asked of the bridge."""
+    if not ids.NATS_POST.fullmatch(root):
+        return False
+    try:
+        posts = (await client.thread(root)).posts
+    except Exception:  # noqa: BLE001 — the root is not known here: the reply counts like any in a thread
+        return False
+    return root in await _reset_roots(client, [p for p in posts if p.id == root])
 
 
 async def _judged_answer(p: Post, answers: list[str], trusted: Mapping[str, str],
@@ -367,19 +431,24 @@ def _said(emoji: str, answers: list[str]) -> dict[str, str] | None:
     return {"answer": answer, **pair}
 
 
+def _over(p: Post) -> bool:
+    """Whether that ask lapsed, for all this session knows: also while its own asks file cannot be read."""
+    return asks.lapsed(p.user_id, p.id) or not asks.readable(p.user_id)
+
+
 def _card_caveats(p: Post, r: Reaction, unapproved: AbstractSet[tuple[str, ...]],
                   facts: dict[str, Any]) -> None:
     """Mark in `facts` why the answer `r` gave approves nothing, where the card can tell."""
-    if ("reaction", p.id, r.emoji_name, r.user_id) in unapproved:
-        facts["answer_not_approver"] = True  # RT-6.42 step 9: no approver: approves nothing
+    if ("reaction", p.id, r.emoji_name, r.user_id) in unapproved or a2a.is_context_reset(p.props):
+        facts["answer_not_approver"] = True  # RT-6.68: nothing answers the ask for /clear  # RT-6.42 step 9: no approver: approves nothing
     if p.edit_at and r.create_at < p.edit_at:
         # The card was edited after this reaction: what it approved is not what
         # the human saw. Keep the fact that an answer exists, drop the verdict.
         for k in ("answer", "chosen"):
             facts.pop(k, None)
         facts["card_edited_after"] = True
-    elif r.create_at - p.create_at >= asks.APPROVAL_SEC * 1000:
-        facts["expired"] = True  # RT-6.11: a late answer approves nothing
+    elif r.create_at - p.create_at >= asks.APPROVAL_SEC * 1000 or _over(p):
+        facts["expired"] = True  # RT-6.11: a late answer approves nothing, nor any to an own ask that lapsed
 
 
 # How many reactions one slim post carries: enough to see who answered, small
@@ -428,8 +497,8 @@ def _one(p: Post, users: dict[str, str], channels: dict[str, str],
         if got.get("reactions"):
             out["reactions"] = got["reactions"]  # RT-6.11: who answered, on any post
             out["reactions_total"] = got["reactions_total"]
-        if got.get("not_approver"):
-            out["not_approver"] = True  # RT-6.42: a person over NATS without the approvers' group
+        # RT-6.42: a person over NATS without the approvers' group, or an edited post (step 1, `edited_hint`)
+        out.update(_approver_fields(got))
         out.update(_foreign_fields(got))
         card = {k: v for k, v in got.items() if k not in _NOT_CARD}
         if card.pop("answer_not_approver", False):

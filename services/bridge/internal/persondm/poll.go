@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
+	"github.com/dembaca/choirbus/services/bridge/internal/permission"
 )
 
 func asStatus(err error, st **mm.StatusError) bool { return errors.As(err, st) }
@@ -239,10 +240,37 @@ func (h *Handler) poll(ctx context.Context, b *botState) {
 }
 
 // dmRest is a DM that rests (step 1): its own mark, before its first waiting
-// post, and the time its rest ends.
+// post, and the time its rest ends; what its last read found waiting, in memory
+// only: the first post (its id and author), whether step 5 said yes for it, and
+// how many (0: no read yet).
 type dmRest struct {
 	mark  int64
 	until time.Time
+	first mm.Post
+	said  bool
+	posts int
+}
+
+// saidYes says whether step 5 said yes for the post as the first waiting one of
+// this rest; none of no rest.
+func (r *dmRest) saidYes(post string) bool {
+	return r != nil && r.said && r.first.ID == post
+}
+
+// readFrom is where the DM is read from now: a resting one from its own mark, any
+// other from since. False for no request at all: its rest is not over, or it holds
+// nothing newer.
+func (h *Handler) readFrom(b *botState, ch mm.Channel, since int64) (int64, bool) {
+	if r := b.rests[ch.ID]; r != nil {
+		return r.mark + 1, !h.now().Before(r.until)
+	}
+	if ch.LastPostAt < since {
+		return 0, false
+	}
+	if floor, ok := b.floors.get(ch.ID); ok && floor >= since {
+		return floor + 1, true // a DM given up: not read again below where it was
+	}
+	return since, true
 }
 
 // pollDM reads one DM: a resting one from its own mark once its rest is over, no
@@ -251,32 +279,26 @@ type dmRest struct {
 // more. It answers the newest post judged (all before it in the DM are, so the
 // bot's mark may pass it), whether the DM's rest changed, and whether it was read.
 func (h *Handler) pollDM(ctx context.Context, b *botState, ch mm.Channel, since, wm int64) (int64, bool, bool) {
-	r := b.rests[ch.ID]
-	if r != nil && h.now().Before(r.until) {
-		return 0, false, false // resting: no request at all
-	}
-	from := since
-	if r != nil {
-		from = r.mark + 1
-	} else if ch.LastPostAt < since {
+	from, due := h.readFrom(b, ch, since)
+	if !due {
 		return 0, false, false
-	} else if floor, ok := b.floors.get(ch.ID); ok && floor >= from {
-		from = floor + 1 // a DM given up: not read again below where it was
 	}
-	top, waitAt, readErr := h.pollChannel(ctx, b, ch, from)
+	r := b.rests[ch.ID]
+	top, wait, readErr := h.pollChannel(ctx, b, ch, from)
 	switch {
 	case readErr:
 		// not readable: it rests at its mark, which does not move; a first rest at the
 		// bot's mark (wm), never before it (the overlap's posts are judged already)
-		mark := max(from-1, wm)
 		if r != nil {
-			mark = r.mark
+			r.until = h.now().Add(RestFor)
+			return 0, false, false
 		}
-		b.rests[ch.ID] = &dmRest{mark: mark, until: h.now().Add(RestFor)}
-		return 0, r == nil || r.mark != mark, false
-	case waitAt > 0:
-		b.rests[ch.ID] = &dmRest{mark: waitAt - 1, until: h.now().Add(RestFor)}
-		return top, r == nil || r.mark != waitAt-1, true
+		b.rests[ch.ID] = &dmRest{mark: max(from-1, wm), until: h.now().Add(RestFor)}
+		return 0, true, false
+	case wait != nil:
+		wait.said = wait.said || r.saidYes(wait.first.ID)
+		b.rests[ch.ID] = wait
+		return top, r == nil || r.mark != wait.mark, true
 	case r != nil:
 		delete(b.rests, ch.ID) // caught up: read from the bot's mark again
 		return top, true, true
@@ -296,34 +318,56 @@ func (h *Handler) dropUnlisted(b *botState, listed map[string]bool) bool {
 	return changed
 }
 
-// boundRests gives up the oldest resting DMs past MaxRests, each with a log line.
+// boundRests gives up resting DMs past MaxRests (nextGivenUp), each with a log line
+// and, as a give-up by age, the notice `full` to who may write. None at the
+// bridge's end: the record keeps them for the next start.
 func (h *Handler) boundRests(ctx context.Context, b *botState) bool {
 	changed := false
-	for len(b.rests) > MaxRests {
-		oldest := ""
-		for ch, r := range b.rests {
-			if oldest == "" || r.mark < b.rests[oldest].mark || r.mark == b.rests[oldest].mark && ch < oldest {
-				oldest = ch
-			}
+	for len(b.rests) > MaxRests && ctx.Err() == nil {
+		ch := h.nextGivenUp(b)
+		r := b.rests[ch]
+		var posts any = r.posts
+		if r.posts == 0 {
+			posts = "unknown" // never read
+		} else {
+			h.leave(ctx, b, ch, r.first, reasonFull, r.said)
 		}
-		h.Log.Warn("persondm: too many DMs rest; the oldest is given up", "agent", b.agent, "channel", oldest)
-		b.floors.set(oldest, b.rests[oldest].mark+1) // its first waiting post is given up
-		delete(b.rests, oldest)
+		h.Log.Warn("persondm: too many DMs rest; one is given up", "agent", b.agent, "channel", ch,
+			"posts", posts)
+		b.floors.set(ch, r.mark+1) // its first waiting post is given up
+		delete(b.rests, ch)
 		changed = true
 	}
 	return changed
 }
 
+// nextGivenUp is the resting DM to give up next: the oldest whose first waiting
+// post has no yes of writer (none read yet counts so), else the oldest. A restart
+// loses the yeses, but the first poll reads every DM again before boundRests.
+func (h *Handler) nextGivenUp(b *botState) string {
+	oldest := map[bool]string{} // by writer's yes
+	for ch, r := range b.rests {
+		o := b.rests[oldest[r.said]]
+		if o == nil || r.mark < o.mark || r.mark == o.mark && ch < oldest[r.said] {
+			oldest[r.said] = ch
+		}
+	}
+	if ch, ok := oldest[false]; ok {
+		return ch
+	}
+	return oldest[true]
+}
+
 // pollChannel reads one DM's posts from since and judges each in order. It
-// answers the newest post judged, the time of the post whose judging failed (0
-// if none; the posts after it wait, their order kept), and whether the DM could
-// not be read.
-func (h *Handler) pollChannel(ctx context.Context, b *botState, ch mm.Channel, since int64) (int64, int64, bool) {
+// answers the newest post judged, the DM's rest from the post whose judging failed
+// (nil if none; the posts after it wait, their order kept), and whether the DM
+// could not be read.
+func (h *Handler) pollChannel(ctx context.Context, b *botState, ch mm.Channel, since int64) (int64, *dmRest, bool) {
 	h.take(ctx)
 	posts, err := b.bot.PostsSince(ctx, ch.ID, since-1) // Mattermost's since is strictly after
 	if err != nil {
 		h.failed(b, "persondm: a DM's posts were not read", ofBot(err))
-		return 0, 0, true
+		return 0, nil, true
 	}
 	top := since
 	for i, p := range posts {
@@ -337,21 +381,31 @@ func (h *Handler) pollChannel(ctx context.Context, b *botState, ch mm.Channel, s
 			}
 			h.failed(b, "persondm: a DM was not judged; it rests, then is tried again", err)
 			h.claimBehind(ctx, ch.ID, posts[i+1:])
-			return top, p.CreateAt, false
+			return top, &dmRest{mark: p.CreateAt - 1, until: h.now().Add(RestFor),
+				first: mm.Post{ID: p.ID, UserID: p.UserID}, said: h.mayWriteSaid(p.ID), posts: 1 + h.waiting(b, posts[i+1:])}, false
 		}
 		top = max(top, p.CreateAt)
 	}
-	return top, 0, false
+	return top, nil, false
+}
+
+// waiting is how many of the posts behind a resting one are still to judge.
+func (h *Handler) waiting(b *botState, behind []mm.Post) int {
+	n := 0
+	for _, p := range behind {
+		if !dropped(p, b.me) && !h.isDone(p.ID) {
+			n++
+		}
+	}
+	return n
 }
 
 // claimBehind notes the prompt answers among the posts waiting behind a resting
-// one as judged now: the prompt's claim on them may have lapsed by their turn.
+// one as judged now: the prompt's claim on them may have lapsed by their turn. A
+// yes from an edited post waits for its turn, which tells the person.
 func (h *Handler) claimBehind(ctx context.Context, channel string, waiting []mm.Post) {
-	if h.Claims == nil {
-		return
-	}
 	for _, p := range waiting {
-		if h.Claims.Claims(channel, p) {
+		if !permission.EditedYes(p) && h.claimed(channel, p) {
 			h.noteDone(ctx, p.ID, "n")
 		}
 	}
@@ -369,18 +423,25 @@ func (h *Handler) giveUp(ctx context.Context, b *botState, channel string, p mm.
 	if h.busyAgain(p.ID, err) {
 		return false // a 429: tried again after the pause, so `aged` can still go
 	}
-	// a notice that names a reason goes only to who may write: `aged` only once
-	// writer said yes for this post, else nothing but the log line; the give-up
-	// never waits on the notice
-	if h.mayWriteSaid(p.ID) {
-		if nerr := h.notify(ctx, b, channel, p.UserID, reasonAged); nerr != nil {
-			h.pauseOn(nerr)
-		}
-	}
-	h.noteDone(ctx, p.ID, "n")
+	h.leave(ctx, b, channel, p, reasonAged, h.mayWriteSaid(p.ID))
 	h.Log.Warn("persondm: a DM older than 24 h could not be judged; given up", "agent", b.agent,
 		"post", p.ID, "error", err)
 	return true
+}
+
+// leave notes a post given up as judged and tells its author why. A notice that
+// names a reason goes only to who may write: only once writer said yes for this
+// post (said), else nothing but the caller's log line; the give-up never waits on
+// it, so one that fails is logged and not tried again.
+func (h *Handler) leave(ctx context.Context, b *botState, channel string, p mm.Post, reason string, said bool) {
+	if said {
+		if err := h.notify(ctx, b, channel, p.UserID, reason); err != nil {
+			h.pauseOn(err)
+			h.Log.Warn("persondm: the notice of a DM given up was not posted", "agent", b.agent,
+				"channel", channel, "reason", reason, "error", err)
+		}
+	}
+	h.noteDone(ctx, p.ID, "n")
 }
 
 // busyAgain says whether a 429 on the post is tried again (BusyTries in all).

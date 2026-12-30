@@ -49,8 +49,8 @@ permissions:
 
 # A superseded push to a pull request branch stops its older run at once; a
 # push to a branch tip keeps its own group (run_id), so nothing queues behind
-# it. The full run, which only a dispatch starts (by hand or by nightly-dev.yml),
-# shares nothing to cancel and is never cancelled.
+# it. A dispatched run (by hand or by nightly-dev.yml), the small harness and the
+# full run, shares nothing to cancel and is never cancelled.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' && (github.base_ref != 'dev' || contains(github.event.pull_request.labels.*.name, 'ci')) }}
@@ -61,9 +61,9 @@ jobs:
   # Every step of the one job stays, same commands; the rigs no longer wait for
   # the suite (or the suite for the take-over's deliberate staleness waits).
   harness-suite:
-    # A PR or push runs the small harness; a dispatch (by hand or by nightly-dev.yml
-    # on main) runs the full job below instead.
-    if: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && (github.event_name != 'pull_request' || github.base_ref != 'dev' || contains(github.event.pull_request.labels.*.name, 'ci')) }}
+    # A PR, a push and a dispatch (by hand or by nightly-dev.yml on main) run the
+    # small harness; a dispatch runs the full job below beside it.
+    if: ${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (github.event_name != 'pull_request' || github.base_ref != 'dev' || contains(github.event.pull_request.labels.*.name, 'ci')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -106,7 +106,7 @@ jobs:
 
   harness-rigs:
     # The same gate as the suite's job: the rigs are part of the small harness.
-    if: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && (github.event_name != 'pull_request' || github.base_ref != 'dev' || contains(github.event.pull_request.labels.*.name, 'ci')) }}
+    if: ${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (github.event_name != 'pull_request' || github.base_ref != 'dev' || contains(github.event.pull_request.labels.*.name, 'ci')) }}
     runs-on: ubuntu-latest
     # The NATS rigs take a few minutes (the take-over's staleness waits are the
     # finding, ~90-150 s each); 20 keeps room for a slow runner.

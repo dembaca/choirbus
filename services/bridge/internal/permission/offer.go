@@ -233,6 +233,12 @@ func readRequest(raw []byte) (request, error) {
 	if r.hasClose && r.Close == nil { // a JSON null, which encoding/json reads as no key
 		return r, errors.New("close is true or false")
 	}
+	if r.Op == "doubt" { // op, channel and id, nothing else
+		if len(f) != 3 {
+			return r, errors.New("a doubt has op, channel and id alone")
+		}
+		return r, nil
+	}
 	if r.Op == "note" {
 		r.outcome, err = readNoteKeys(f, r.Close)
 		return r, err

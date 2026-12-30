@@ -72,7 +72,7 @@ def asked_since(uid: str, ms: int) -> bool:
     """Whether this session opened an ask after `ms` (epoch ms): an open ask or one queued
     behind another, each with the time asks.add / asks.enqueue recorded. The asks file keeps
     whole seconds, so one in the refusal's own second counts as after it: no nag, never a
-    second block."""
+    second block. An ask the server posted on its own (RT-6.63, RT-6.68) is not the session's."""
     when = ms // 1000
-    return (any(at >= when for at in asks._read(uid)[0].values())
+    return (any(at >= when for pid, at in asks._read(uid)[0].items() if not asks.is_server(uid, pid))
             or any(float(q.get("at", 0)) >= when for q in asks.queued(uid)))

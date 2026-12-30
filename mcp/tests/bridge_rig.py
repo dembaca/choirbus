@@ -4,7 +4,6 @@ import asyncio
 import inspect
 import json
 import os
-import subprocess
 import time
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
@@ -20,7 +19,6 @@ from test_natsbus import (
     FakeLogin,
     Rig,
     _api,
-    _free_port,
     _server_binary,
     live_nats,
     _login_service,
@@ -54,23 +52,13 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
         users.append(f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: [{", ".join(pub)}, '
                      f'"presence.crown.home.{n}", "bus.dm.*.{n}", "req.*.{n}", "presence.{w}.{n}"]}}, '
                      f'subscribe: {{allow: ["deliver.{n}.>"]}}}}}}')
-    port = _free_port()
-    conf = tmp_path / "nats.conf"
-    conf.write_text(f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
-                    f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n')
-    proc = natsproc.popen([binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    proc, (port,) = natsproc.start(binary, tmp_path / "nats.conf", lambda port: (
+                    f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
+                    f'accounts {{ BUS {{ jetstream: enabled\n users: [{", ".join(users)}] }} }}\n'))
     admin = NatsClient()
     try:
         url = f"nats://127.0.0.1:{port}"
-        for _ in range(100):
-            try:
-                await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False,
-                                    reconnect_time_wait=0.1)
-                break
-            except Exception:
-                await asyncio.sleep(0.1)
-        else:
-            pytest.fail("nats-server did not start")
+        await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False)
         for name, cfg in (("BUS", BUS_STREAM), ("PRESENCE", PRESENCE_STREAM)):
             await _api(admin, f"$JS.API.STREAM.CREATE.{name}", cfg)
         r = Rig(url, admin, names, logins)

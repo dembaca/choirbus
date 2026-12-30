@@ -57,7 +57,8 @@ PROTECTIVE = [("MM_RELEASE_SIGNERS", "CB_RELEASE_SIGNERS"), ("MM_TRUSTED_HUMANS"
 # New names nothing on a host reads (CB_ENV_UNREAD, config.UNREAD): "remove it" instead.
 UNREAD = {"CB_RELEASE_SIGNERS", "CB_RELEASE_URL", "CB_MM_TEAM_ID", "CB_MM_BOT_TOKEN_FD",
           "CB_MM_CHANNEL_ID", "CB_MM_PROJECT_CHANNEL_ID",  # since 0.131.0 (#1130)
-          "CB_NATS_HOMES"}  # since 0.132.0 (#1326)
+          "CB_NATS_HOMES",  # since 0.132.0 (#1326)
+          "CB_ASK_ROUTE"}  # since 0.134.0 (#1867): no ask mode
 
 
 @pytest.mark.parametrize("value", ["v-secret", ""])

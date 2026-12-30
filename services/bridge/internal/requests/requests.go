@@ -94,12 +94,55 @@ const answerErrorRunes = 256
 
 // Request is the body an agent publishes on <req>.<kind>.<agent>. The answer
 // carries Part and Last, the request not: a piece answers in parts and the
-// bridge numbers them.
+// bridge numbers them. The envelope is read leniently (a field it does not know
+// is ignored), the payloads strictly by each piece.
 type Request struct {
 	V       int             `json:"v"`
 	Request string          `json:"request"`
 	Kind    string          `json:"kind"`
 	Payload json.RawMessage `json:"payload"`
+	// WaitMs is how long the host waits for this request's answer, in ms, for any
+	// kind; a permission prompt states it (RT-6.13 step 7), so its piece posts
+	// nothing once the host stopped waiting (Late). 0 or less, or left out (an
+	// older host): no bound, as before.
+	WaitMs int64 `json:"wait_ms,omitempty"`
+	// Received is when the bridge took the request off its subscription (accept);
+	// never on the wire.
+	Received time.Time `json:"-"`
+}
+
+// MaxWait caps a request's WaitMs: a host cannot make the bridge hold a post
+// back for longer than this.
+const MaxWait = 60 * time.Second
+
+// ErrLate is a piece's answer when the host's wait for a request passed before
+// anything was posted (Request.Late): nothing was posted, code "late".
+var ErrLate error = lateError{}
+
+type lateError struct{}
+
+func (lateError) Error() string {
+	return "late: the agent had stopped waiting before this was posted; nothing was posted"
+}
+
+func (lateError) Code() string { return "late" }
+
+// Late is ErrLate once the host's wait for r (WaitMs from Received, at most
+// MaxWait) has passed at now, else nil; nil too for a request with no WaitMs.
+// A piece asks it before each Mattermost call that would post (RT-6.13 step 7);
+// it cancels no call already under way.
+func (r Request) Late(now time.Time) error {
+	if r.WaitMs <= 0 || r.Received.IsZero() {
+		return nil
+	}
+	wait := MaxWait
+	if r.WaitMs < MaxWait.Milliseconds() {
+		wait = time.Duration(r.WaitMs) * time.Millisecond
+	}
+	if now.After(r.Received.Add(wait)) {
+		return ErrLate
+	}
+	return nil
 }
 
 // Answer is the body the bridge publishes on deliver.<agent>.req.<request id>.
@@ -116,6 +159,8 @@ type Answer struct {
 	Result  json.RawMessage `json:"result,omitempty"`
 	Error   string          `json:"error,omitempty"`
 	Code    string          `json:"code,omitempty"`
+	// Header is the part's NATS headers (Reply.Header), never in the body.
+	Header nats.Header `json:"-"`
 }
 
 // Coder is an error that names its case in machine-readable form: a caller
@@ -135,6 +180,9 @@ const notBuilt = "not built"
 // parts until `last` gets every one (the MCP client does).
 type Reply struct {
 	Result json.RawMessage
+	// Header is the NATS headers the part goes out with (nil: none), such as the
+	// prompt post's time on a permission answer (RT-6.13 step 7).
+	Header nats.Header
 }
 
 // Piece answers one validated request of one kind. It returns the answer's
@@ -353,6 +401,7 @@ func (r *runner) accept(ctx context.Context, m *nats.Msg) {
 		r.sendBusy(m, agent, kind)
 		return
 	}
+	received := time.Now() // before the queue: a wait in it counts against the host's (Request.Late)
 	req, err := r.h.body(m, kind, agent)
 	if err != nil {
 		if r.throttle("refused:" + lastToken(m.Subject)) {
@@ -361,6 +410,7 @@ func (r *runner) accept(ctx context.Context, m *nats.Msg) {
 		}
 		return
 	}
+	req.Received = received
 	r.enqueue(ctx, job{agent: agent, req: req})
 }
 
@@ -405,7 +455,7 @@ func (r *runner) answer(ctx context.Context, j job) {
 	}
 	a := Answer{V: 1, Request: j.req.Request, Kind: j.req.Kind}
 	for i, part := range parts {
-		a.Result, a.Part, a.Last = part.Result, i+1, i == len(parts)-1
+		a.Result, a.Header, a.Part, a.Last = part.Result, part.Header, i+1, i == len(parts)-1
 		if ctx.Err() != nil || !r.sendAnswer(ctx, j.agent, a) {
 			r.log.Debug("requests: the rest of an answer is given up", "agent", clip(j.agent),
 				"part", a.Part, "of", len(parts))
@@ -478,7 +528,7 @@ func (r *runner) publish(ctx context.Context, subject string, a Answer) error {
 	if err != nil {
 		return err
 	}
-	if err := r.nc.Publish(subject, body); err != nil {
+	if err := r.nc.PublishMsg(&nats.Msg{Subject: subject, Data: body, Header: a.Header}); err != nil {
 		return err
 	}
 	if _, ok := ctx.Deadline(); !ok {

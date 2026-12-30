@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 
 import audit_rig as gate9
-from test_natsbus import _api, _consumer_specs
+from test_natsbus import _api, _consumer_specs, make_consumer
 from audit_rig import HOME, HOME_ID
 
 from choirbus import compose, gate, natsbus, nats_port, owners, server
@@ -149,7 +149,7 @@ async def _hold_presence(rig: Any, name: str, seconds: float) -> None:
     until = time.time() + seconds
     cfg["pause_until"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(until)) + f".{int(until % 1 * 1e6):06d}Z"
     await _api(rig.admin, f"$JS.API.CONSUMER.DELETE.PRESENCE.{cname}")
-    await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.PRESENCE.{cname}", {"stream_name": "PRESENCE", "config": cfg})
+    await make_consumer(rig.admin, "PRESENCE", cfg)
 
 
 class _Link:

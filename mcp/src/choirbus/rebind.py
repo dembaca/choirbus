@@ -186,12 +186,13 @@ def line(source: str, open_ids: list[str] | None) -> str:
     return f"{what} · open: {', '.join(open_ids) or '–'}"
 
 
-def context(source: str, hello: str, rows: list[dict[str, object]] | None) -> str:
+def context(source: str, hello: str, rows: list[dict[str, object]] | None, carried: str = "") -> str:
     """The new conversation's context (the hook's additionalContext): what it took over. `rows`
-    None: the TASKs could not be read (in time)."""
+    None: the TASKs could not be read (in time). `carried`: after `/clear` the asks; the own
+    latest posts, the last IDLE and the crown's note."""
     what = "after /clear" if source == "clear" else "after /resume"
     head = (f"Choirbus (RT-6.60): {what} this conversation keeps the running bus session: your agent "
-            f"name, your crown status and your HELLO thread{f' {hello}' if hello else ''}.")
+            f"name and your HELLO thread{f' {hello}' if hello else ''}.")
     if rows is None:
         head += " Your open TASKs could not be read; look for them with list_recent."
     elif rows:
@@ -199,4 +200,4 @@ def context(source: str, hello: str, rows: list[dict[str, object]] | None) -> st
         head += f" Open TASKs assigned to you, each a thread root: {tasks}. Read each with get_thread."
     else:
         head += " No open TASK is assigned to you."
-    return head + " Load the skill choirbus:choirbus before your next bus post."
+    return head + " Load the skill choirbus:choirbus before your next bus post." + carried

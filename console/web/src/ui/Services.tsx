@@ -8,18 +8,24 @@ import "./Services.css"
 import { wait } from "./text"
 
 export const SERVICES_EVERY_MS = 30_000
+export const SERVICES_LOADING_MS = 3_000
 
-/** `GET /v1/services` every 30 s while `on`; null until it answered, and after a read that
- * failed: an old OK would say nothing about now. */
+/** When to ask again: soon while a tile is still loading. */
+export function servicesEvery(answer: ServicesAnswer | null): number {
+  return answer?.services.some((s) => s.state === "loading") ? SERVICES_LOADING_MS : SERVICES_EVERY_MS
+}
+
+/** `GET /v1/services` every 30 s while `on`, every 3 s while a tile is loading; null until it
+ * answered, and after a read that failed: an old OK would say nothing about now. */
 export function useServices(api: ConsoleApi, on: boolean): ServicesAnswer | null {
   const [answer, setAnswer] = useState<ServicesAnswer | null>(null)
   const load = useCallback(() => api.services().then(setAnswer, () => { setAnswer(null) }), [api])
-  usePolled(on, load, SERVICES_EVERY_MS)
+  usePolled(on, load, servicesEvery(answer))
   return on ? answer : null
 }
 
 const NAME: Record<ServiceTile["id"], string> = { auth: "Login service", nats: "NATS", bridge: "Bridge", console: "Console" }
-const STATE: Record<ServiceTile["state"], string> = { ok: "OK", fault: "Fault", none: "No report" }
+const STATE: Record<ServiceTile["state"], string> = { ok: "OK", fault: "Fault", none: "No report", loading: "Loading…" }
 
 type Figure = readonly [key: string, label: string, text: (n: number) => string]
 const whole = (n: number) => n.toLocaleString("en-US")
@@ -75,6 +81,7 @@ function StateIcon({ state }: { state: ServiceTile["state"] }) {
       strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
       {state === "ok" && <><circle cx="12" cy="12" r="10" /><path d="M7.5 12.5l3 3 6-6.5" /></>}
       {state === "fault" && <><path d="M12 3 22 20H2z" /><path d="M12 10v4.5M12 17.4v.1" /></>}
+      {state === "loading" && <><circle cx="12" cy="12" r="10" /><path d="M7.5 12h.1M12 12h.1M16.5 12h.1" /></>}
       {state === "none" && <><circle cx="12" cy="12" r="10" strokeDasharray="3.5 3" />
         <path d="M9.4 9.2a2.7 2.7 0 1 1 3.9 2.4c-.9.5-1.3 1-1.3 2M12 17v.1" /></>}
     </svg>
@@ -92,12 +99,12 @@ function Tile({ tile }: { tile: ServiceTile }) {
         <span className="service__state"><StateIcon state={tile.state} />{STATE[tile.state]}</span>
         {time && <span className="service__time">{time}</span>}
       </div>
-      <dl className="service__figures">
+      {tile.state !== "loading" && <dl className="service__figures">
         {FIGURES[tile.id].map(([key, label, text]) => {
           const n = tile.numbers[key] ?? null
           return <div key={key}><dt>{label}</dt><dd>{n === null ? "n/a" : text(n)}</dd></div>
         })}
-      </dl>
+      </dl>}
       {why && <p className="service__why">{why}</p>}
     </article>
   )

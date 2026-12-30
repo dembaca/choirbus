@@ -63,7 +63,7 @@ def test_a_held_back_event_the_digest_drops_as_stale_lets_the_durable_position_p
         env: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """RT-6.65 step 7, #1638: the channel pusher took the held_back event and held it for the digest (dealt with:
     acknowledged, as server._push_delivered does); the owner's "Once" releases the post; the digest leaves the old
-    item out as stale and sends nothing. The durable position is past the post."""
+    item out as stale and sends nothing. The durable position is past the post once the agent has the request_ok."""
     post = _post()
     i = _setup(env, monkeypatch, post)
     b = Backlog(tmp_path / "m.json", {})
@@ -85,6 +85,8 @@ def test_a_held_back_event_the_digest_drops_as_stale_lets_the_durable_position_p
         await i.ack(taken, typing=False)                 # held for the digest: dealt with
         assert await i._foreign.for_model(held.ask, OWNER_ID, "two") is False   # "Once": released
         await pusher._send_digest()
+        assert backlog.load_marks(b.path).seq.get("home", 0) < SEQ   # released, and not with the agent yet
+        assert [e.request_ok for e in await _read_all(i)] == [True]
     asyncio.run(run())
     assert sent == [] and pusher.held == []
     assert backlog.load_marks(b.path).seq == {"home": SEQ}, "a held_back item the digest dropped kept the position"

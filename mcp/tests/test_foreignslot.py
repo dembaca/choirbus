@@ -21,6 +21,7 @@ from test_foreignrequests_judge import host  # noqa: F401
 
 from choirbus import (asks, foreignanswer, foreignarrival, foreignentry, foreigngate, foreignhold, foreignopenask,
                       foreignpost, foreignslot, foreignsweep, websocket_inbox)
+from choirbus.events import ReactionEvent
 from choirbus.foreignslot import Sent, Slots
 from choirbus.model import Reaction
 from choirbus.websocket_inbox import WebSocketInbox
@@ -246,7 +247,7 @@ def test_a_reaction_read_live_and_by_the_backfill_counts_only_for_its_own_card(c
         return []
     case.client.reactions = reactions  # type: ignore[attr-defined]
     case.monkeypatch.setattr(websocket_inbox.unread, "after", nothing)
-    asyncio.run(_twice(case, lambda: inbox._queue_reaction(once, "c"), inbox._backfill))
+    asyncio.run(_twice(case, lambda: inbox._queue_reaction(ReactionEvent(once, "c")), inbox._backfill))
     assert case.delivered() == [] and case.held().ask == SECOND and inbox._queue.empty()
 
 

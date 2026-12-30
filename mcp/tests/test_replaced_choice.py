@@ -1,176 +1,157 @@
-"""RT-6.65 step 4 with RT-6.11 step 3: a choice that replaces one the agent holds by its asks file reaches it whatever
-became of the backlog, and so does its withdrawal."""
+"""RT-6.65 step 4: what becomes of an answer that is not sure, by what its ask offers: a keycap that is the ask's no
+goes on as every no, any other lapses, with the ask where the agent holds an earlier answer of that person."""
 
 from __future__ import annotations
 
-import asyncio
+import re
 import time
-from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import Any
 
 import pytest
-from test_console_answer import ASK_ID, SEQ, World
+from test_answer_unsure import CHOICES, ONE, THREE, TWO, Begin, _position, begin  # noqa: F401
+from test_backlog_tried_again import _tick
+from test_console_answer import ASK_ID, SEQ
 from test_nats_port import ME
-from test_two_people_marks import _reaction_body, _wired
-from test_withdrawn_marks import _back_body, _off
+from test_two_people_marks import _wired
 
-from choirbus import asks, backlog, server
-from choirbus.natsbus import NatsBus
+from choirbus import asks, backlog
 
-ANSWERS = ["wait", "stop", "delete it"]
+GO, PICK, LAPSED = ["go", "no-go"], ["keep it", "delete it"], ["ask_lapsed"]
 
 
-class Next:
-    """The agent has the third answer (60) from the process before; this one has its login and its connection was
-    lost once. The backlog never becomes whole."""
-
-    def __init__(self, w: World, bus: NatsBus, b: backlog.Backlog, now: float) -> None:
-        self.w, self.bus, self.b, self.now = w, bus, b, now
-
-    async def comes(self, seq: int, body: bytes, pending: int = 0) -> None:
-        await _comes(self.bus, seq, body, self.now - 30, pending)
-
-    async def lost(self) -> None:
-        self.b.lost()
-        self.b.logged_in(time.time() - backlog.SETTLE_SEC - 5)
-
-    async def told(self) -> list[Any]:
-        await self.bus._backlog_tick()
-        await asyncio.sleep(0.05)
-        events = await self.w.inbox.take(timeout_sec=0.3)
-        items = await server._event_items(events)
-        await self.w.inbox.ack(events)
-        return ["taken back" if i.get("withdrawn") else i.get("chosen") for i in items]
-
-
-async def _comes(bus: NatsBus, seq: int, body: bytes, at: float, pending: int = 0) -> None:
-    reply = f"$JS.ACK.BUS.{bus.name}_hu_home.1.{seq}.{seq - 59}.{int(at * 1e9)}.{pending}"
-    await bus._on_person_deliver("home", "bus.hu.home.dembaca", reply, body)
-    await asyncio.sleep(0.05)
-
-
-@pytest.fixture
-async def after(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> AsyncIterator[Next]:
-    path, now = tmp_path / "m.json", time.time()
-    w, bus, _ = _wired(monkeypatch, path)
-    asks.add(ME, ASK_ID, "dembaca", ASK_ID, title="Which?", answers=ANSWERS, kind="question", at=now - 900)
-    await w.inbox.ensure_connected()
-    await _comes(bus, 60, _reaction_body(SEQ, "three"), now - 600)
-    events = await w.inbox.take(timeout_sec=1)
-    assert [i["chosen"] for i in await server._event_items(events)] == ["delete it"]
-    await w.inbox.ack(events)
-    await w.inbox.close()
-    w, bus, b = _off(monkeypatch, path)
-    b.offset, b.heard = 0.0, w.port._heard
-    await w.inbox.ensure_connected()
-    b.logged_in(now - 100)
-    yield Next(w, bus, b, now)
-    await w.inbox.close()
-
-
-@pytest.mark.parametrize("lost", ["before it", "after it"])
-async def test_a_choice_that_replaces_one_the_agent_holds_reaches_it(after: Next, lost: str) -> None:
-    if lost == "after it":
-        await after.comes(61, _reaction_body(SEQ, "one"))
-    await after.lost()
-    await after.comes(61, _reaction_body(SEQ, "one"), pending=1)
-    assert await after.told() == ["wait"]
-    assert asks.chosen_answers(ME)[ASK_ID] == "wait"
-
-
-@pytest.mark.parametrize("heard", [True, False], ids=["heard", "still in the inbox"])
-async def test_the_withdrawal_of_that_choice_leaves_none(after: Next, heard: bool) -> None:
-    await after.lost()
-    await after.comes(61, _reaction_body(SEQ, "one"), pending=1)
-    first = await after.told() if heard else await after.bus._backlog_tick() or []
-    await after.comes(62, _back_body(SEQ, "one"))
-    assert (first + await after.told())[-1:] == ["taken back"]
-    assert ASK_ID not in asks.chosen_answers(ME) and ASK_ID not in asks._read_answered(ME)
-
-
-async def test_the_choice_goes_on_nowhere_where_the_file_cannot_be_read(after: Next,
-                                                                         monkeypatch: pytest.MonkeyPatch) -> None:
-    await after.lost()
-    await after.comes(61, _reaction_body(SEQ, "one"), pending=1)
-    with monkeypatch.context() as m:
-        m.setattr(asks, "_path", lambda _uid: Path("/dev/null/none"))
-        assert asks.heard_answer(ME, ASK_ID, "hu:dembaca") == ""
-        assert await after.told() == []
-
-
-GO = ["go", "no-go"]
-YES_THEN_NO = ["+1", "-1"]
-MERGE = ["merge now", "wait", "close"]  # an approval: its file names no kind
-
-
-@pytest.mark.parametrize("last", [True, False], ids=["last word", "seen before 0.133.0"])
-@pytest.mark.parametrize(("answers", "before", "emoji", "told"), [
-    *((GO, before, emoji, []) for before in ([], ["-1"], ["+1"], ["two"], YES_THEN_NO)
-      for emoji in ("one", "+1", "white_check_mark")),
-    (GO, ["+1"], "two", ["no-go"]), (GO, [], "two", ["no-go"]), (GO, ["+1"], "-1", ["no-go"]),
-    ([], ["+1"], "one", []), ([], ["two"], "one", []), ([], ["+1"], "two", [None]),
-    (ANSWERS, [], "one", []), (ANSWERS, [], "two", []), (ANSWERS, ["three"], "+1", []),
-    (ANSWERS, ["three"], "two", ["stop"]), (ANSWERS, ["three"], "one", ["wait"]),
-    *((MERGE, before, "one", []) for before in ([], ["two"], ["three"], ["+1"])),
-    (MERGE, ["one"], "three", ["close"]), (MERGE, ["one"], "two", ["wait"]), (MERGE, [], "two", []),
+@pytest.mark.parametrize(("answers", "given", "emoji", "told"), [
+    *((GO, [], e, []) for e in (ONE, "+1", "white_check_mark")),
+    *((GO, ["+1"], e, []) for e in ("+1", "white_check_mark")),
+    (GO, ["+1"], TWO, ["choice 2"]), (GO, [], TWO, ["choice 2"]), (GO, ["+1"], "-1", ["no"]),
+    (["go"], [], TWO, []), (["go"], ["+1"], TWO, LAPSED), ([], [], ONE, []), ([], ["+1"], TWO, ["choice 2"]),
+    *((PICK, [], e, []) for e in (TWO, "-1", "+1")), *((PICK, ["+1"], e, LAPSED) for e in (TWO, "-1")),
+    (PICK, ["-1"], "-1", []), (PICK, ["reply"], "-1", LAPSED),
+    (CHOICES, [], TWO, []), (CHOICES, [THREE], TWO, LAPSED), (CHOICES, [THREE], ONE, LAPSED),
+    (CHOICES, [THREE], "+1", LAPSED), (CHOICES, [THREE], "-1", ["no"]),
 ])
-async def test_what_goes_on_of_an_answer_that_is_not_sure(  # noqa: PLR0913
-        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, last: bool, answers: list[str], before: list[str],
-        emoji: str, told: list[str | None]) -> None:
-    """By the ask: go / no-go (a keycap is the thumb of its place), an approval and a question with three answers."""
-    now, person = time.time(), "hu:dembaca"
-    w, bus, _ = _wired(monkeypatch, tmp_path / "m.json")
-    asks.add(ME, ASK_ID, "dembaca", ASK_ID, title="Merge?", answers=answers, at=now - 900,
-             kind="question" if answers is ANSWERS else "approval")
-    for n, was in enumerate(before):
-        asks.handed(ME, asks.seen_key(ASK_ID, person, was), ASK_ID, person,
-                    asks.word_of(was, int(now - 600 + n) * 1000) if last else None)
-    await w.inbox.close()
-    w, bus, b = _off(monkeypatch, tmp_path / "m.json")
-    b.offset, b.heard = 0.0, w.port._heard
-    await w.inbox.ensure_connected()
+async def test_what_goes_on_of_an_answer_that_is_not_sure(begin: Begin, answers: list[str],  # noqa: F811
+                                                          given: list[str], emoji: str, told: list[str]) -> None:
+    s = await begin(given, answers)
+    await s.comes(60 + len(given), emoji, pending=1)
+    assert await _tick(s.bus)
+    assert await s.told() == told and asks.lapsed(ME, ASK_ID) is (told == LAPSED)
+
+
+@pytest.mark.parametrize(("answers", "emoji", "told"), [
+    (GO, "-1", ["no"]), (GO, TWO, ["choice 2"]), (PICK, "-1", LAPSED), (PICK, TWO, LAPSED),
+])
+async def test_so_does_one_read_back_after_a_yes(begin: Begin, answers: list[str], emoji: str,  # noqa: F811
+                                                 told: list[str]) -> None:
+    s = await begin(["+1"], answers)
+    await s.comes(61, emoji, 9.0)
+    assert await _tick(s.bus)
+    assert await s.told() == told and asks.lapsed(ME, ASK_ID) is (told == LAPSED)
+
+
+@pytest.mark.parametrize(("answers", "comes", "told"), [
+    (GO, ["-1"], ["no"]), (GO, [TWO], ["choice 2"]), ([], ["-1"], ["no"]), (CHOICES, ["-1"], ["no"]),
+    (GO, ["+1", "-1"], ["no"]), (GO, ["-1", "+1"], []), (GO, ["-1", "back -1"], []),
+    (GO, ["+1", "-1", "back +1"], ["no"]), (GO, ["-1", "+1", "back +1"], ["no"]), (GO, ["-1", ONE, "back one"], ["no"]),
+    (GO, [ONE, TWO, "back one"], ["choice 2"]), (GO, ["-1", "back +1"], ["no"]),
+    (GO, ["+1"], []), (PICK, ["-1"], []), (PICK, [TWO], []), (["go"], [TWO], []),
+])
+async def test_a_no_read_back_goes_on_where_the_agent_holds_no_answer(begin: Begin, answers: list[str],  # noqa: F811
+                                                                      comes: list[str], told: list[str]) -> None:
+    """As the last word of its person that stands; no ask lapses."""
+    s = await begin([], answers)
+    for n, what in enumerate(comes):
+        await s.comes(60 + n, what, 9.0, pending=1)
+    assert await _tick(s.bus)
+    assert await s.told() == told and not asks.lapsed(ME, ASK_ID)
+
+
+@pytest.mark.parametrize(("who", "may", "told"), [("bob", True, ["no"]), ("bob", False, [])])
+async def test_so_does_anothers_who_may_approve(begin: Begin, monkeypatch: pytest.MonkeyPatch, who: str,  # noqa: F811
+                                                may: bool, told: list[str]) -> None:
+    s = await begin([], GO)
+    s.bus.may_count = lambda anchor: anchor == "dembaca" or may
+    await s.comes(60, "-1", 9.0, pending=1, who=who)
+    assert await _tick(s.bus)
+    assert await s.told() == told
+
+
+async def test_and_not_again_once_it_was_handed_on(begin: Begin) -> None:  # noqa: F811
+    s = await begin([], GO)
+    await s.comes(60, "-1", 9.0, pending=1)
+    assert await _tick(s.bus) and await s.told() == ["no"]
+    await s.restarts()
+    await s.comes(60, "-1", 9.0, pending=1)
+    assert await _tick(s.bus)
+    assert await s.told() == []
+
+
+@pytest.mark.parametrize("minutes", [0.0, 9.0], ids=["live", "read back"])
+async def test_a_second_answer_of_somebody_who_may_not_approve_leaves_the_ask(begin: Begin,  # noqa: F811
+                                                                              minutes: float) -> None:
+    s = await begin(["+1"], PICK)
+    await s.comes(61, "-1", minutes, pending=1, who="bob")
+    assert await _tick(s.bus)
+    assert await s.told() == [] and not asks.lapsed(ME, ASK_ID)
+
+
+@pytest.mark.parametrize("minutes", [0.0, 9.0], ids=["live", "read back"])
+@pytest.mark.parametrize(("answers", "given", "emoji", "told"), [
+    (PICK, [], "-1", []), (PICK, [], TWO, []), (PICK, ["+1"], TWO, LAPSED), (CHOICES, [], TWO, []),
+    (GO, [], TWO, ["choice 2"]), (GO, ["+1"], "-1", ["no"]), (CHOICES, [], "-1", ["no"]),
+])
+async def test_what_the_file_says_at_the_hand_over_counts(  # noqa: PLR0913
+        begin: Begin, minutes: float, answers: list[str], given: list[str], emoji: str,  # noqa: F811
+        told: list[str]) -> None:
+    """The asks file cannot be read at the verdict, and can be again at the hand-over."""
+    s = await begin(given, answers)
+    await s.comes(60 + len(given), emoji, minutes, pending=1)
+    path = asks._path(ME)
+    path.chmod(0)
     try:
-        b.logged_in(now - 100)
-        n = Next(w, bus, b, now)
-        await n.lost()
-        await n.comes(61, _reaction_body(SEQ, emoji), pending=1)
-        assert await n.told() == told
-        assert (ASK_ID in asks.chosen_answers(ME)) is any(told)
+        assert not await _tick(s.bus)
     finally:
-        await w.inbox.close()
+        path.chmod(0o600)
+    assert await _tick(s.bus)
+    assert await s.told() == told and asks.lapsed(ME, ASK_ID) is (told == LAPSED)
 
 
-@pytest.mark.parametrize("heard", ["", "one", "three"])
-@pytest.mark.parametrize(("emoji", "goes"), [("one", False), ("two", False), ("three", True), ("+1", False)])
+@pytest.mark.parametrize("word", ["", "choice 0", "choice 5", "maybe"])
+async def test_a_word_the_file_should_not_hold_is_no_earlier_answer(begin: Begin, word: str) -> None:  # noqa: F811
+    """#1793: a damaged line, or a later version's, and the backlog gets its verdict. That an answer was given is still
+    known by its SEEN key, so the choice that is not sure lapses the ask, and a no goes on."""
+    s = await begin(["+1"], CHOICES)
+    path = asks._path(ME)
+    path.write_text(re.sub(r"(?m)^((?:LAST|COUNTED)=.* \d+ )yes$", rf"\g<1>{word}", path.read_text()))
+    assert asks.last_words(ME) == asks.last_words(ME, asks.COUNTED) == {}
+    await s.comes(61, TWO, pending=1)
+    assert await _tick(s.bus)
+    assert await s.told() == LAPSED and asks.lapsed(ME, ASK_ID)
+    await s.comes(62, "-1", pending=1)
+    assert await _tick(s.bus)
+    assert await s.told() == ["no expired"] and _position(s) == {"home": 62}
+
+
+async def test_so_does_one_while_nobody_can_tell_who_may_approve(begin: Begin,  # noqa: F811
+                                                                 monkeypatch: pytest.MonkeyPatch) -> None:
+    """The session's own attestation cannot be read."""
+    s = await begin([], GO)
+    monkeypatch.setattr(s.w.port, "_piece4", lambda: True)
+    monkeypatch.setattr(s.w.port, "_own_attestation", lambda: None)
+    assert s.w.port._may_count("bob")
+    await s.comes(60, "-1", 9.0, pending=1, who="bob")
+    assert await _tick(s.bus)
+    assert await s.told() == ["no"]
+
+
+@pytest.mark.parametrize(("emoji", "goes"), [(ONE, False), (TWO, False), (THREE, True), ("+1", False)])
 def test_only_the_no_to_a_held_request_goes_on(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, emoji: str,
-                                               goes: bool, heard: str) -> None:
+                                               goes: bool) -> None:
     """The server's ask, whose answers its file does not name."""
     w, _, b = _wired(monkeypatch, tmp_path / "m.json", {"home": [SEQ]}, ask=False)
     asks.add(ME, ASK_ID, "dembaca", ASK_ID, kind="question",
              typed={"class": "approach", "object": "n1:home:1", "scope": asks.FOREIGN_SCOPE})
-    if heard:
-        asks.handed(ME, "", ASK_ID, "hu:dembaca", asks.word_of(heard, 1000))
-    b.offset, b.heard = 0.0, w.port._heard
+    b.offset, b.is_no = 0.0, w.port._is_no
     b.logged_in(time.time() - backlog.SETTLE_SEC - 5)
     b.add("home", backlog.Item(61, "dembaca", backlog.REACTION, SEQ, emoji, at=time.time()), pending=1)
     ((_, keep, _),) = b.due(time.time(), ready=False)
     assert [i.seq for i in keep] == ([61] if goes else [])
-
-
-@pytest.mark.parametrize(("said", "heard"), [
-    (["three"], "three"), (["+1"], "+1"), (["white_check_mark"], "+1"), (["-1"], ""), (["three", "-1"], ""),
-    (["eyes"], ""), ([], ""),
-])
-@pytest.mark.parametrize("last", [True, False], ids=["last word", "seen before 0.133.0"])
-def test_what_the_agent_has_of_a_person(said: list[str], heard: str, last: bool) -> None:
-    asks.add(ME, ASK_ID, "dembaca", ASK_ID, title="Which?", answers=ANSWERS)
-    for n, emoji in enumerate(said):
-        asks.handed(ME, asks.seen_key(ASK_ID, "hu:dembaca", emoji), ASK_ID, "hu:dembaca",
-                    asks.word_of(emoji, 1000 + n) if last else None)
-    got = asks.heard_answer(ME, ASK_ID, "hu:dembaca")
-    if last:
-        assert got == heard
-    else:  # the keys tell no order: an answer that was seen may stand
-        assert got == next((e for e in said if e not in ("-1", "eyes")), "")
-    assert asks.heard_answer(ME, ASK_ID, "hu:mallory") == ""

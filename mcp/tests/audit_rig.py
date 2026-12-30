@@ -18,7 +18,7 @@ from typing import Any
 import httpx
 import pytest
 from bus_testrig import natsproc
-from test_natsbus import _api, _consumer_specs, _free_port, _server_binary, live_nats, until, server_has_subs
+from test_natsbus import _api, _consumer_specs, _server_binary, live_nats, until, server_has_subs
 from test_natsbus import Rig
 
 from choirbus import attach, compose, files, hookapi, lease, server, stats
@@ -78,28 +78,14 @@ async def rig(tmp_path: Path, request: pytest.FixtureRequest) -> Any:
             f'"presence.{owners[w]}.{n}"]}}, '
             f'subscribe: {{allow: ["deliver.{n}.>"]}}}}}}'
         )
-    port = _free_port()
-    conf = tmp_path / "nats.conf"
-    conf.write_text(
+    proc, (port,) = natsproc.start(binary, tmp_path / "nats.conf", lambda port: (
         f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
         f"accounts {{ BUS {{ jetstream: enabled\n users: [{', '.join(users)}] }} }}\n"
-    )
-    proc = natsproc.popen(
-        [binary, "-c", str(conf)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-    )
+    ))
     admin = NatsClient()
     try:
         url = f"nats://127.0.0.1:{port}"
-        for _ in range(100):
-            try:
-                await admin.connect(
-                    url, user="admin", password=admin_pw, allow_reconnect=False, reconnect_time_wait=0.1
-                )
-                break
-            except Exception:
-                await asyncio.sleep(0.1)
-        else:
-            pytest.fail("nats-server did not start")
+        await admin.connect(url, user="admin", password=admin_pw, allow_reconnect=False)
         for name, cfg in (("BUS", BUS_STREAM), ("PRESENCE", PRESENCE_STREAM)):
             await _api(admin, f"$JS.API.STREAM.CREATE.{name}", cfg)
         r = Rig(url, admin, names, logins)

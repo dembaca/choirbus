@@ -699,7 +699,7 @@ def test_static_budget():
     # + 110: a foreign writer's record is left, not republished (RT-6.46 step 7)
     # + 420: release(to=) and its rule, a move told by crown_moved (ADR-007 amendment 2 points 2 and 3)
     # + 220: a paused goal and its why, named in the hourly check (#785)
-    assert len((skill / "coordinator.md").read_text()) <= 11_843  # + 100: no crown in `ad-hoc`, the HANDOVER to nobody (RT-6.62, #807); + 48: the holder's own wait is a WAITING in the task's thread (RT-6.19, #666); + 103: the holder's post that names agents wakes only them (RT-6.14 step 8, #1698); + 42: crown_ctx names the candidate to hand over to (RT-6.6 step 16); + 35: several homes point to channels.md (RT-6.22 step 8, 0.130.0); + 210: a new agent without a task wakes the holder, a TASK in that turn (RT-6.6 step 15); + 70: after a forward the thread is the agent's (RT-6.6 step 5, 0.130.0); + 140: a for_crown post naming an agent (`@cb-…` too) is its, a 💤 agent's thread the holder's (RT-6.6 step 5); + 123: a follower's roster row (RT-6.54 step 8); + 100: to agents of other owners the holder is foreign, its TASKs requests (RT-6.53); + 307: the election, the 👑 status and for_crown moved from SKILL.md (#806, text only), + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + the console's mandate (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
+    assert len((skill / "coordinator.md").read_text()) <= 11_889  # both chains merged (dev 8bb0626e3 into chain/0134-ad-hoc), measured; + 100: no crown in `ad-hoc`, the HANDOVER to nobody (RT-6.62, #807); + 118: after a compaction or /clear the holder rereads, checks its cron (RT-6.6 step 17, #208); + 48: the holder's own wait is a WAITING in the task's thread (RT-6.19, #666); + 103: the holder's post that names agents wakes only them (RT-6.14 step 8, #1698); + 42: crown_ctx names the candidate to hand over to (RT-6.6 step 16); + 35: several homes point to channels.md (RT-6.22 step 8, 0.130.0); + 210: a new agent without a task wakes the holder, a TASK in that turn (RT-6.6 step 15); + 70: after a forward the thread is the agent's (RT-6.6 step 5, 0.130.0); + 140: a for_crown post naming an agent (`@cb-…` too) is its, a 💤 agent's thread the holder's (RT-6.6 step 5); + 123: a follower's roster row (RT-6.54 step 8); + 100: to agents of other owners the holder is foreign, its TASKs requests (RT-6.53); + 307: the election, the 👑 status and for_crown moved from SKILL.md (#806, text only), + 155: a waits-human step names its ask (#694), + stay until the taker shows the crown (RT-6.38 step 12), + the NATS home line (RT-6.38), + the console's mandate (RT-6.26 step 8), + a task waiting on an ask (RT-6.19), + for_crown (RT-6.6 step 5)
     coord = (skill / "coordinator.md").read_text()
     assert "`written_by_foreign`" in coord and "ask your human" in coord  # RT-6.46 step 7: the crown-change rule
     # cleandoc: Python 3.13 strips a docstring's indentation, older ones don't.
@@ -738,7 +738,8 @@ _INSTRUCTION_BUDGET = {
     # + 100 each, RT-6.67 (#1756): a person's dm is task_only: a task at most, never an approval, answered with reply_in_thread.
     # + 130 each, RT-6.62 steps 7 and 8 (#807): an ad-hoc home has no crown, an open_call is taken with ACK.
     # + 110 each, RT-6.62 step 7 (#807 review): answers_ask_of, a gone agent's ask: approves nothing, ask anew.
-    "self-registering": (4030, 4380, 4520),   # (1860, 2128, 2267)
+    # + 10 each (no-push), the merge of dev 8bb0626e3 into chain/0134-ad-hoc: both chains' sentences in one text, measured 4034.
+    "self-registering": (4040, 4380, 4520),   # (1860, 2128, 2267)
     # + 60 (sandbox), RT-6.53 step 6: for_circle, a person of your circle posted in your home: yours.
     # + 50 each, RT-6.6 step 5 (0.130.0): a for_crown or for_circle post naming an agent is its: read, don't answer.
     # + 70 each, RT-6.6 step 5 (0.131.0): @crown-<home> in a post names whoever wears the crown when it is sent.
@@ -747,7 +748,8 @@ _INSTRUCTION_BUDGET = {
     # + 100 each, RT-6.67 (#1756): a person's dm is task_only.
     # + 130 each, RT-6.62 steps 7 and 8 (#807): an ad-hoc home has no crown, an open_call is taken with ACK.
     # + 110 each, RT-6.62 step 7 (#807 review): answers_ask_of approves nothing.
-    "sandbox": (4030, 4380, 4520),            # session_start refuses inside, RT-6.18
+    # + 10 (no-push), the merge of dev 8bb0626e3 into chain/0134-ad-hoc, measured 4034.
+    "sandbox": (4040, 4380, 4520),            # session_start refuses inside, RT-6.18
 }
 
 
@@ -996,10 +998,31 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # an `ANSWER` wakes it to check. A few phrases shortened for it, no budget raised. turnend.py: the listener's rule (code lines).
 # chain/0134-host (#1687, #1690, #1819, #1806, #666, #1787, #1644, #311): both sides above, and coordinator.md
 # point 3 of the hourly check cut to "never one waiting on a human or a review" (the budget); recomputed.
+# #208: the crown's holder is told so after a compaction and after /clear (turnend.crown_note, coordinator.md, SKILL.md,
+# hooks.json, rebind.context without "your crown status"); on top of the lines above.
+# #208 part 1 merged with chain/0134-rig (d7d567446): both sides' texts, recomputed.
+# RT-6.68 (#208): the handoff request of a long session (turnend.py, hooks.json, the Stop hook) and SKILL.md's id;
+# the context after /clear names the asks and the last IDLE.
+# fix/plugin-own-server (RT-6.17, RT-6.48) in chain/0134-console: the OpenCode plugin's and the pi extension's refusal
+# sentences (another installation's server, another session's), and the neutral title "Choirbus: warning"; recomputed.
+# RT-6.42 step 1, RT-6.11: a pushed tag of an edited answer carries `edited`, `not_approver` and `edited_hint`
+# (EDITED_HINT); SKILL.md and the instructions stay as they were ("not_approver ... approves nothing"); on top of the
+# line above.
+# test/edited-catchup on chain/0134-dm: both sides above, recomputed.
+# #770: the instructions and SKILL.md say a console remark approves nothing (RT-6.11 step 14), other words
+# shortened for room; a pushed tag of a remark carries `remark_by_trusted`.
+# merged with dev (#1838): both sides above, recomputed.
+# RT-6.17: a note shows a console address only when it is a valid, short URL (both plugins' sentences); recomputed.
+# #208 merged with dev 4eadacc08: both sides' texts, recomputed.
+# the answers chain on dev d34b1528e: both sides above; SKILL.md "keep bus name" (the budget); recomputed.
+# #208 RT-6.68: the notes after a compaction and `/clear` name the asks no answer counts for any more (turnend.py).
 # #807 (RT-6.62 steps 7 and 8): SKILL.md, coordinator.md and the instructions say an `ad-hoc` home has no crown and an
 # `open_call` is taken with `ACK`. #807 review: the instructions and wait_for_events name `answers_ask_of`, a person's
 # answer under a gone agent's ask, which approves nothing. #807 round 4: gone or asleep (or unknown), its asker
 # may act too.
+# #1867 (0.134.0): no ask mode: ask_human's and bus_info's docstrings, the peer holder's line, SKILL.md
+# (with a 👑 a question goes to it first, without one to the human), coordinator.md, choirbus-info.sh.
+# merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed.
 _MODEL_TEXT_SHA256 = "4336572e4454615b02453b9f5af787c95a1faf23ada75494cbc7c11103edcc31"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
@@ -1050,7 +1073,8 @@ def _model_text(monkeypatch) -> bytes:
               {"debug": "d"}, {"kind": "reaction"}, {"via": "console"},
               {"not_approver": True, "unsigned": True, "unsigned_hint": server.UNSIGNED_HINT},
               {"expired": True, "via": "console", "expired_hint": server.EXPIRED_SIGNED_HINT},
-              {"withdrawn": True, "withdrawn_hint": server.WITHDRAWN_HINT}]
+              {"withdrawn": True, "withdrawn_hint": server.WITHDRAWN_HINT},
+              {"edited": True, "not_approver": True, "edited_hint": server.EDITED_HINT}]
     parts += [json.dumps(channel.notification(base | x), sort_keys=True) for x in extras]
     held = [base, base | {"intent": "fyi"}, base | {"gated": "untrusted"}, {"kind": "stall", "post": {"message": "s"}}]
     parts.append(re.sub(r"\d\d:\d\d", "<t>", json.dumps(channel.digest(held * 6, 0.0), sort_keys=True)))

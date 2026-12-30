@@ -20,7 +20,7 @@ from test_leave_rejoin_live import HOME, World, world  # noqa: F401 — the live
 from test_lost_posts import _person
 from test_natsbus import until
 
-from choirbus import asks, backlog, compose, identity, nats_port, natsbus, server, stats
+from choirbus import asks, backlog, identity, nats_port, natsbus, server, stats
 from choirbus.nats_port import NatsPort
 
 TICKS = 4 * natsbus.BACKLOG_TICK_SEC  # in which a verdict that waits for nothing has been given
@@ -142,8 +142,7 @@ async def test_without_a_name_the_durable_position_stays_before_the_answer(off: 
     seq = await off.says("chat")
     marks = backlog.marks_path(off.w.me)
     await off.logged_in()
-    await server._stop_nats_start()
-    await compose.stop_nats(server._client)
+    await off.w.end()
     left = backlog.load_marks(marks)
     assert left.seq.get(HOME, 0) < seq and seq not in left.done.get(HOME, [])
     server._start_nats()

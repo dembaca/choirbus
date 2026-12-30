@@ -81,6 +81,22 @@ def test_no_record_and_a_record_older_than_three_intervals_are_no_report() -> No
     assert stale["numbers"] == {"oldest_undelivered_sec": None, "homes_stuck": None}
 
 
+def test_a_session_still_reading_is_loading_until_the_bound() -> None:
+    """RT-6.66: a missing record says nothing before the first replay is complete, and no
+    longer than the writers' interval."""
+    book = ServiceBook()
+    assert book.tile("auth", NOW, reading=True) == {
+        "id": "auth", "state": "loading", "since": None, "last": None, "reason": None,
+        "numbers": {"logins_1h": None, "refused_1h": None}}
+    assert book.tile("auth", NOW)["state"] == "none"          # read to the end: none is there
+    book.opened -= service_health.LOADING_SEC + 1
+    assert book.tile("auth", NOW, reading=True)["state"] == "none"
+    # a record that came is shown at once, and an old one stays no report
+    deliver(book, status(every=10))
+    assert book.tile("bridge", NOW, reading=True)["state"] == "ok"
+    assert book.tile("bridge", NOW + 31, reading=True)["state"] == "none"
+
+
 def test_an_older_delivery_never_replaces_a_newer_record() -> None:
     book = ServiceBook()
     deliver(book, status(state="fault", reason="failed"), seq=2, ts=NOW)
@@ -154,7 +170,7 @@ async def test_the_route_answers_four_tiles_and_the_grafana_link() -> None:
         doc = json.loads(body)
         assert doc["grafana"] == "https://grafana.example.org/d/choirbus"
         assert [(t["id"], t["state"]) for t in doc["services"]] == [
-            ("auth", "ok"), ("nats", "none"), ("bridge", "none"), ("console", "ok")]
+            ("auth", "ok"), ("nats", "none"), ("bridge", "loading"), ("console", "ok")]
     finally:
         await console.stop()
 
@@ -184,11 +200,20 @@ async def test_the_readers_presence_consumer_delivers_the_status_records() -> No
     try:
         await until(lambda: dialer.conns and r.deliver_presence in dialer.conns[0].subs)
         cb = dialer.conns[0].subs[r.deliver_presence]
+        def bridge() -> str:
+            tile = view.services.tile("bridge", view.fleet.server_now, reading=not view.fleet.synced)
+            return str(tile["state"])
+
+        assert bridge() == "loading"                  # a new session, nothing read
         own = record(r, 1)
-        await cb(own)
+        await cb(SimpleNamespace(subject=own.subject, data=own.data,
+                                 reply=own.reply.rsplit(".", 1)[0] + ".1"))   # one more to come
+        assert bridge() == "loading"
         await cb(SimpleNamespace(subject="presence.service.bridge.v1", data=status(),
                                  reply=own.reply.replace(".1.1.1.", ".1.2.2.")))
-        assert view.services.tile("bridge", view.fleet.server_now)["state"] == "ok"
+        assert bridge() == "ok"
+        assert view.services.tile("auth", view.fleet.server_now,     # the replay is over: none came
+                                  reading=not view.fleet.synced)["state"] == "none"
         assert view.fleet.agents() == []          # a status record is no agent
     finally:
         await r.aclose()

@@ -59,7 +59,7 @@ func TestTheTrustPrefixMustDiffer(t *testing.T) {
 func TestAnAgentsTrustConsumerNamesItsHomeOnly(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats", Trust: "trust"}}
 	find := func(home string, channels []string) *spec {
-		for _, w := range m.desired("agent-a", "alice", home, channels, true) {
+		for _, w := range m.desired("agent-a", "alice", home, channels, true, true) {
 			if w.trust {
 				return &w
 			}

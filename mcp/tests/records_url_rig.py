@@ -81,7 +81,6 @@ def bridge(monkeypatch):
 class _Reader(records.Reader):
     """The bridge's record readers, with the URL builders beside them as the tests ask for them."""
 
-    modes_url = staticmethod(records.modes_url)
     mandates_url = staticmethod(records.mandates_url)
     debug_url = staticmethod(records.debug_url)
 

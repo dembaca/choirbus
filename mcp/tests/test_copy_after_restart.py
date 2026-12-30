@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 import test_foreign_unattested as unattested
 from fakes import WORK
-from test_foreign_unattested import BOB, LIFE, ME, SIBLING, STRANGER, Process, _set, _settled
+from test_foreign_unattested import BOB, LIFE, ME, SIBLING, STRANGER, Process, _set, _settled, _there
 from test_mandate import HOLDER_NAME, _event, _items, _nats_post, chat  # noqa: F401 — the fixture `chat`
 from test_natsbus import FakeMsg, _reply
 from test_people_over_nats import _hu_reply
@@ -136,11 +136,17 @@ class Host:
                                             json.dumps(body).encode())
 
 
+async def _came(h: Host, *posts: str) -> None:
+    """Until all of `posts` wait for the agent, then `_settled`, in which one too many would show."""
+    await _there(lambda: set(posts) <= {e.post.id for e in h.events()}, f"{posts} waiting for the agent")
+
+
 @pytest.fixture
 def restarted(start: Callable[[], Process], asked: list[str],  # noqa: F811
               monkeypatch: pytest.MonkeyPatch) -> Callable[..., Any]:
     """A new process of a host with trusted humans and the history the bridge answers: `record` the levels' people,
-    None for no record; `alias` False: this process has not read the agent's readable name."""
+    None for no record; `alias` False: this process has not read the agent's readable name; `opens` False: nobody took
+    anything or checked for a wake yet, so no inbox listens."""
     monkeypatch.setenv("CB_OWNER", ME)
     monkeypatch.setenv("CB_TRUSTED_HUMANS", ME)
 
@@ -152,7 +158,7 @@ def restarted(start: Callable[[], Process], asked: list[str],  # noqa: F811
     monkeypatch.setattr(session_file, "_alias", [])  # the readable name latched here stays out of other tests
 
     async def begin(*history: dict[str, Any], record: tuple[str, ...] | None = None, alias: bool = True,
-                    entry: int = 0, left: bool = False) -> Host:
+                    entry: int = 0, left: bool = False, opens: bool = True) -> Host:
         p, now, records = start(), time.time(), ()
         # RT-6.65 step 8: the HELLO an earlier process kept; without a trace of one this were a new agent, which
         # gets no person's post from before its start (a copy whose author's look-up failed reads as one)
@@ -173,7 +179,8 @@ def restarted(start: Callable[[], Process], asked: list[str],  # noqa: F811
         if entry:
             foreignhold.hold(Held(post=f"n1:home:{entry}", root="", channel=WORK, kind="mention", source="agent",
                                   who=STRANGER, anchor=BOB, home="home", agent=p.me, at=int(now)))
-        await p.inbox.ensure_connected()
+        if opens:
+            await p.inbox.ensure_connected()
         await _settled()
         return h
     return begin
@@ -333,7 +340,7 @@ async def test_without_a_record_a_copy_is_a_routed_request_as_its_original_is(re
     h = await restarted()
     await h.person_says(3, "who can help?")
     original = await h.remembers(STRANGER, 7, ROUTED, mm_root=mm(3))
-    await _settled()
+    await _came(h, original)
     h.history[:] = [copy(3, **OWNERS_ROOT), copy(7, root_id=mm(3))]
     await h.p.inbox._backfill()
     await _settled()
@@ -348,7 +355,7 @@ async def test_a_copy_is_marked_routed_where_its_original_s_root_was_not_seen(re
     history = [copy(3, **OWNERS_ROOT), copy(7, root_id=mm(3))]
     h = await restarted(history[0])
     original = await h.remembers(STRANGER, 7, ROUTED, mm_root=mm(3))
-    await _settled()
+    await _came(h, original)
     assert await _routed(h) == [(original, True, False)]
     assert await _routed(await restarted(*history)) == [(mm(7), True, True)]
 
@@ -404,7 +411,7 @@ async def test_a_copied_reply_reads_as_its_known_original(restarted: Any, rootbo
     if root_known:
         await h.remembers(h.p.me, 5, ASK)
     nats = await h.remembers(STRANGER, 9, SECRET, root=5)
-    await _settled()
+    await _there(lambda: h.p.kept(nats), "the held post's entry")
     foreignhold._change(lambda st: st.held.clear())
     held = f"held back, from {STRANGER}"
     assert [await h.recent(nats), *await _reads(h)] == [held] * 3
@@ -534,7 +541,7 @@ async def test_the_original_wakes_once_beside_its_copy(
     its_copy = copy(7, BOTS[sender])
     h = await restarted(*([its_copy] if first == "the copy" else []), record=record)
     original = await h.remembers(sender, 7, ROUTED)
-    await _settled()
+    await _came(h, original)
     h.history[:] = [its_copy]
     await h.p.inbox._backfill()
     await _settled()
@@ -548,7 +555,7 @@ async def test_the_original_wakes_once_after_a_restart_that_followed_its_copy(
     process's NATS login reads on from."""
     h = await restarted(record=record)
     before = await h.remembers(SIBLING, 3, "hello")
-    await _settled()
+    await _came(h, before)
     h.history[:] = [copy(7, BOTS[sender])]
     await h.p.inbox._backfill()
     await _settled()
@@ -558,7 +565,7 @@ async def test_the_original_wakes_once_after_a_restart_that_followed_its_copy(
     await h.p.end()
     after = await restarted(*h.history)
     original = await after.remembers(sender, 7, ROUTED)
-    await _settled()
+    await _came(after, original)
     assert await _wakes(after) == [original]
     assert original in await _collected(after) and await _collected(after) == []
 
@@ -608,7 +615,7 @@ async def test_the_original_of_a_broadcast_wakes_once_beside_its_old_copy(
     """RT-6.2 step 4: the NATS post's `@channel`, as written, wakes; the bridge's copy of it does not."""
     h = await restarted(copy(7, BOTS[sender], text=BROADCAST), record=record)
     original = await h.remembers(sender, 7, BROADCAST.replace("\u200b", ""))
-    await _settled()
+    await _came(h, original)
     await h.p.inbox._backfill()
     await _settled()
     woke = await _wakes(h)
@@ -661,7 +668,7 @@ async def test_the_crown_is_woken_once_for_an_original_and_its_copy(
     written = text.replace("\u200b", "")
     h = await restarted(copy(7, BOTS[sender], text=text))
     original = await h.remembers(sender, 7, written)
-    await _settled()
+    await _came(h, original)
     woke = await _wakes(h)
     # a stranger's `@channel` is gated (RT-6.16): it wakes nobody, as before
     assert woke == ([] if sender == STRANGER and text == BROADCAST else [original]), woke
@@ -670,7 +677,7 @@ async def test_the_crown_is_woken_once_for_an_original_and_its_copy(
 async def test_a_person_s_post_without_a_mention_still_wakes_the_crown(restarted: Any, holder: None) -> None:
     h = await restarted()
     await h.person_says(3, PLAIN)
-    await _settled()
+    await _came(h, mm(3))
     item = await h.only()
     [event] = h.events()
     assert await h.pushed() and server._human_task(event, item)
@@ -751,7 +758,7 @@ async def _had_before(restarted: Any) -> str:
     for seq, sender in ((3, h.p.me), (4, SIBLING), (5, SIBLING), (6, SIBLING)):
         await h.remembers(sender, seq, f"post {seq}")
         await asyncio.sleep(0.005)  # each its own millisecond: the mark moves by the time
-    await _settled()
+    await _came(h, "n1:home:4", "n1:home:5", "n1:home:6")
     got = await _collected(h)
     assert watermark.handed(h.p.me, WORK, "home") == (3, 6), (got, watermark.read(h.p.me))
     await h.p.end()

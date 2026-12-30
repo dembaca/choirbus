@@ -468,6 +468,12 @@ func (c *Claims) first(ch map[string]claim, channel string, body Claim) string {
 
 // Now is the server's time: the newest seen, run on by the local clock since.
 // Zero before anything was seen.
+//
+// It runs on, as Snapshot.ServerNow and the console's server_now do, because the bridge sends no
+// presence of its own (a connected host's, every 30 s, moves its newest stamp on): with nothing
+// more delivered, as when the only agent ended without a bye, its presence, its claim and the 👑
+// would never go stale here (RT-6.38). Only the time elapsed comes from the local clock
+// (monotonic), never the time of day.
 func (c *Claims) Now() time.Time {
 	c.mu.RLock()
 	defer c.mu.RUnlock()

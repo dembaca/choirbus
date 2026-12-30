@@ -169,6 +169,11 @@ def as_read(post: Post) -> dict[str, Any]:
     return {"digest": digest(post), "edit_at": int(post.edit_at or 0)}
 
 
+def older(kept: Held, post: Any) -> bool:
+    """`post` is the text before the edit that the entry keeps."""
+    return int(post.edit_at or 0) < kept.edit_at
+
+
 def changed(h: Held, post: Post) -> bool:
     """The post is no longer the one held or asked about last: its digest differs, or a person's post was edited
     since (an edit past TEXT_MAX changes no digest), by the chat's own times alone, never against the host's clock.

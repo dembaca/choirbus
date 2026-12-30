@@ -16,6 +16,7 @@
 #                7200): the agent starts cli/choirbus-listen.sh in the
 #                background and ends its turn; the runtime wakes it when a
 #                message arrives. Waiting costs no model calls.
+# A long session is asked for its handoff before the sign-off check (RT-6.68).
 # Only when all three let go does the status flip to 💤 idle.
 # Spec: RT-6.2, RT-6.3, RT-6.4 in docs/arc42/06-runtime-view.md.
 #
@@ -411,6 +412,20 @@ if [[ -n "$UNANSWERED" && "$UNANSWERED_N" -gt 0 ]]; then
   answer_reason+=" with reply_in_thread (root_id as given); the bus does not see your terminal. If it needs"
   answer_reason+=" no answer, just finish: this check will not block you again for it."
   answer_banner="$CB_ANSWER Answering on the bus: ${UNANSWERED_N} post(s) without a reply in their thread"
+fi
+# A session that has run long (RT-6.68): asked for its handoff, also on a turn the bus started; the
+# server decides (once per context) and posts the ask for /clear itself at a later turn end.
+if cb_bus POST /v1/context-reset '{}' && [[ "$CB_BUS_STATUS" == 200 ]] &&
+  [[ "$(jq -r '.action // ""' <<<"$CB_BUS_BODY" 2>/dev/null)" == prepare ]]; then
+  SIGNOFF_ASKED=1  # the handoff is this turn's IDLE
+  reason="$(jq -r '.reason' <<<"$CB_BUS_BODY")"
+  banner="$(jq -r '.banner' <<<"$CB_BUS_BODY")"
+  if [[ -n "$answer_reason" ]]; then
+    reminded || true
+    reason="$answer_reason"$'\n\n'"Then: $reason"
+    banner="$answer_banner"$'\n'"$banner"
+  fi
+  block "$reason" "$banner" signoff
 fi
 if [[ "$SIGNOFF_ASKED" -eq 0 && "$LISTEN_UNTIL" -eq 0 && "$have_post" -eq 1 && -n "$LAST_MSG" ]] &&
   ! [[ "$BY_BUS" -eq 1 && "$CHANNEL" -eq 1 ]] &&

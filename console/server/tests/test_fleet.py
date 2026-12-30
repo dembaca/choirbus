@@ -1161,4 +1161,5 @@ def test_ad_hoc_and_an_older_hosts_crown(states: bool, owner: str) -> None:
     shows = states and owner == "dion"
     assert [cards[a]["pattern"] for a in "ab"] == ["ad-hoc" if shows else None, None]
     assert [cards[a]["crownDespiteAdHoc"] for a in "ab"] == [False, shows]
+    assert [cards[a]["patternCounts"] for a in "ab"] == [owner == "dion", True]   # silence counts too
     assert cards["b"]["crown"] is True

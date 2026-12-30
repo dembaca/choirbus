@@ -1,14 +1,15 @@
-"""Ask routing modes (RT-6.25, ADR-005 phase 1): the server's class floor, a
-mode per home that only a trusted human's post in the home switches, a
-question to the home's 👑, the fallback to the human, and what never changes:
-nothing an agent posts approves, and an approval never goes to an agent."""
+"""Whom an ask goes to (RT-6.25, ADR-005 as amended by #1867): the server's class floor,
+a question to the home's 👑 wherever one is reachable (no ask mode: the old setting
+routes nothing, and the 👑 answers an `ask-mode …` post that it is gone), to the human at
+once in a home without a coordinator (pattern ad-hoc, RT-6.62 step 6), the fallback to
+the human, and what never changes: nothing an agent posts approves, and an approval
+never goes to an agent."""
 
 import json
-import stat
 
 import pytest
 
-from choirbus import askroute, asks, channel, compose, lease, remind, server, session_file, stall, tasks
+from choirbus import askroute, asks, channel, compose, lease, pattern, remind, server, stall, tasks
 from choirbus.mmjson import post_of
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
@@ -48,7 +49,6 @@ class _Client(FakeChat):
 def clean(monkeypatch):
     for v in ("CB_RESPONSIBLE_HUMAN", "CB_AGENT_KIND", "CB_ASK_ROUTE", "CB_ASK_ROUTE_WAIT_MIN"):
         monkeypatch.delenv(v, raising=False)
-    askroute._warned.clear()
     monkeypatch.setattr(lease, "crown_held", lambda uid: False)
 
 
@@ -64,9 +64,9 @@ def _crown(name="agent-coord"):
     return holder
 
 
-def _coordinator_mode(monkeypatch, c, holder="agent-coord"):
+def _with_crown(monkeypatch, c, holder="agent-coord"):
+    """The home's 👑 is `holder` (no ask mode to set since #1867)."""
     monkeypatch.setattr(server, "_get_client", lambda: c)
-    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
     monkeypatch.setattr(lease, "coordinator_of", _crown(holder))
 
 
@@ -129,16 +129,9 @@ def test_the_floor_overrides_a_question_and_unclear_is_an_approval():
     assert askroute.classify("", "Approach A or B?") == ("approval", None)
 
 
-# --- step 2: the mode -------------------------------------------------------------------
+# --- step 2: no mode, the pattern decides (#1867) ------------------------------------------
 
-def test_the_default_mode_comes_from_the_environment(monkeypatch, caplog):
-    assert askroute.env_mode() == "direct"
-    monkeypatch.setenv("CB_ASK_ROUTE", "Coordinator")
-    assert askroute.env_mode() == "coordinator"
-    monkeypatch.setenv("CB_ASK_ROUTE", "delegated")
-    with caplog.at_level("WARNING"):
-        assert askroute.env_mode() == "direct"
-    assert "delegated" in caplog.text
+def test_the_wait_comes_from_the_environment(monkeypatch):
     assert askroute.wait_sec() == WAIT
     monkeypatch.setenv("CB_ASK_ROUTE_WAIT_MIN", "5")
     assert askroute.wait_sec() == 300
@@ -154,114 +147,93 @@ def test_the_command_form(text, mode):
     assert askroute.command(text) == mode
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("post", [
-    _switch(user=AGENT), _switch(user=COORD), _switch(user=OTHER), _switch(root="r" * 26),
-    _switch(channel_id="x" * 26), _switch(props={"from_webhook": "true"}),
-], ids=["agent", "the crown", "not trusted", "a reply", "another channel", "a webhook"])
-async def test_only_a_trusted_humans_top_level_post_in_the_home_switches(post):
-    """RT-6.25 step 2, security: nobody else's post switches anything."""
-    c = _Client()
-    assert await askroute.observe(c, post, BOT) is False
-    assert await askroute.mode(c, BOT) == ("direct", "env")
-
-
-@pytest.mark.asyncio
-async def test_an_agent_listed_as_trusted_still_switches_nothing():
-    c = _Client()
-    c.trusted[AGENT] = "agent-x"
-    assert await askroute.observe(c, _switch(user=AGENT), BOT) is False
-
-
-@pytest.mark.asyncio
-async def test_a_trusted_switch_is_kept_and_the_crown_acknowledges_it_once(monkeypatch):
-    c = _Client()
-    monkeypatch.setattr(lease, "crown_held", lambda uid: True)
-    post = _switch()
-    assert await askroute.observe(c, post, BOT) is True
-    assert await askroute.mode(c, BOT) == ("coordinator", SWITCH)
-    kept = session_file.state_dir() / f"askmode-{BOT}.env"
-    assert stat.S_IMODE(kept.stat().st_mode) == 0o600
-    assert f"POST={SWITCH}" in kept.read_text()
-    ack = c.posted[0]
-    assert len(c.posted) == 1 and ack["root_id"] == SWITCH
-    assert ack["message"].startswith("\U0001F451 ask-mode coordinator, set by dembaca:")
-    assert "@" not in ack["message"] and ack["props"]["a2a"]["kind"] == "ask_mode"
-    assert ack["props"]["a2a"]["intent"] == "fyi"
-    # The backfill and the live stream overlap: no second acknowledgement.
-    assert await askroute.observe(c, post, BOT) is True and len(c.posted) == 1
-
-
-@pytest.mark.asyncio
-async def test_other_agents_stay_quiet_and_a_thread_with_an_acknowledgement_gets_none(monkeypatch):
-    c = _Client()
-    assert await askroute.observe(c, _switch(), BOT) is True
-    assert c.posted == []  # no crown, no word
-    monkeypatch.setattr(lease, "crown_held", lambda uid: True)
-    done = post_of({"id": "d" * 26, "root_id": SWITCH, "user_id": COORD, "message": "ask-mode …",
-                    "props": {"a2a": {"kind": "ask_mode"}}})
-    c.posts = [_switch(), done]
-    assert await askroute.observe(c, _switch("ask-mode direct", at=2000, pid="n" * 26), BOT) is True
-    assert len(c.posted) == 1  # its own thread had none
-    assert await askroute.observe(c, _switch("ask-mode coordinator", at=3000), BOT) is True
-    assert len(c.posted) == 1  # this thread has one already
-
-
-@pytest.mark.asyncio
-async def test_the_newest_switch_wins():
-    c = _Client()
-    await askroute.observe(c, _switch(at=2000, pid="n" * 26), BOT)
-    await askroute.observe(c, _switch("ask-mode direct", at=1000), BOT)  # older, seen later
-    assert await askroute.mode(c, BOT) == ("coordinator", "n" * 26)
-    await askroute.observe(c, _switch("ask-mode direct", at=3000, pid="m" * 26), BOT)
-    assert await askroute.mode(c, BOT) == ("direct", "m" * 26)
-
-
-@pytest.mark.asyncio
-async def test_without_a_kept_switch_no_post_is_read_and_the_default_stands():
-    """RT-6.25 step 2 (ADR-032, #831): no history read for a switch, so the crown's tick never
-    waits for one; a switch that arrives as an event is kept (observe) and then counts."""
-    c = _Client(posts=[_switch(at=2000)])
-    assert await askroute.mode(c, BOT) == ("direct", "env")
-    assert c.calls == []
-    assert await askroute.observe(c, c.posts[0], BOT) is True
-    assert await askroute.mode(c, BOT) == ("coordinator", SWITCH)
-    assert all(call[0] != "posts" for call in c.calls)
-
-
-@pytest.mark.asyncio
-async def test_an_unreadable_home_leaves_the_default(monkeypatch):
-    c = _Client()
-
-    async def down(*args, **kwargs):
-        raise RuntimeError("down")
-    monkeypatch.setattr(c, "channel_posts", down)
-    monkeypatch.setenv("CB_ASK_ROUTE", "coordinator")
-    assert await askroute.mode(c, BOT) == ("coordinator", "env")
-
-
-def _posted(pid, user, text="ask-mode coordinator"):
+def _posted(pid, user, text="ask-mode direct"):
     return {"event": "posted", "data": {"channel_type": "O", "post": json.dumps({
         "id": pid, "message": text, "user_id": user, "channel_id": WORK, "create_at": 1000})}}
 
 
 @pytest.mark.asyncio
-async def test_the_inbox_hands_a_switch_to_no_agent():
-    """RT-6.25 step 2: the switch is the server's; anyone else's post with the
-    same words goes on as any post."""
+async def test_the_old_setting_routes_nothing(monkeypatch):
+    """RT-6.25 step 2 (#1867): neither `CB_ASK_ROUTE=direct` nor a trusted human's `ask-mode
+    direct` post keeps a question from the 👑. The post is still the server's (no agent's model
+    gets it, step 8), anyone else's goes on as any post; nothing is kept."""
     c = _Client()
+    _with_crown(monkeypatch, c)
+    monkeypatch.setenv("CB_ASK_ROUTE", "direct")
     inbox = WebSocketInbox(client=c, watched_channel_ids={WORK})
     inbox._bot_user_id, inbox._bot_username = BOT, "agent-worker"
     await read_frames(inbox, _posted(SWITCH, HUMAN))
-    assert inbox._queue.empty()
-    assert (await askroute.mode(c, BOT))[0] == "coordinator"
-    await read_frames(inbox, _posted("o" * 26, OTHER, "ask-mode direct"))
+    assert inbox._queue.empty() and c.posted == []  # not the 👑: no answer either
+    await read_frames(inbox, _posted("o" * 26, OTHER))
     assert inbox._queue.qsize() == 1
-    assert (await askroute.mode(c, BOT))[0] == "coordinator"
+    out = json.loads(await server.ask_human(need="Approach A or B for the cache?", kind="question"))
+    assert out["route"] == "coordinator" and "ask_mode" not in out
+    assert c.posted[0]["message"] == "\u2753 @agent-coord"
 
 
 @pytest.mark.asyncio
-async def test_bus_info_shows_the_mode_and_its_source(monkeypatch):
+async def test_the_crown_answers_an_ask_mode_post_that_there_is_none(monkeypatch):
+    """RT-6.25 step 8 (#1867): the 👑's server answers a trusted human's `ask-mode …` post once
+    in its thread, as fyi without @: no ask mode any more, with a coordinator its questions
+    first. A thread with that answer gets none again; nobody else's post is answered."""
+    c = _Client()
+    monkeypatch.setattr(lease, "crown_held", lambda uid: True)
+    switch = post_of({"id": SWITCH, "message": "ask-mode coordinator", "user_id": HUMAN,
+                      "channel_id": WORK, "create_at": 1000})
+    assert await askroute.observe(c, switch, BOT) is True
+    ack = c.posted[0]
+    assert len(c.posted) == 1 and ack["root_id"] == SWITCH
+    assert "There is no ask mode any more" in ack["message"]
+    assert "with a coordinator the agents here ask the \U0001F451 their questions first" in ack["message"]
+    assert "@" not in ack["message"] and ack["props"]["a2a"]["kind"] == "ask_mode"
+    assert ack["props"]["a2a"]["intent"] == "fyi"
+    c.posts = [switch, post_of({"id": "d" * 26, "root_id": SWITCH, "user_id": COORD, "message": ack["message"],
+                                "props": {"a2a": {"kind": "ask_mode"}}})]
+    assert await askroute.observe(c, switch, BOT) is True and len(c.posted) == 1
+    for who in (AGENT, OTHER):
+        other = post_of({"id": "x" * 26, "message": "ask-mode direct", "user_id": who,
+                         "channel_id": WORK, "create_at": 2000})
+        assert await askroute.observe(c, other, BOT) is False
+    assert len(c.posted) == 1
+
+
+@pytest.mark.asyncio
+async def test_in_an_ad_hoc_home_an_ask_mode_post_is_a_post_like_any_other(monkeypatch):
+    """RT-6.25 step 8 (#1867): while `ad-hoc` counts there is no 👑 to answer it, so a trusted human's
+    `ask-mode …` post is not the server's: it reaches the agents as a person's post, unanswered by the
+    server; back in `coordinator` it is the server's again."""
+    c = _Client()
+    monkeypatch.setattr(lease, "crown_held", lambda uid: True)
+    monkeypatch.setattr(pattern, "no_crown", lambda now=None: True)
+    inbox = WebSocketInbox(client=c, watched_channel_ids={WORK})
+    inbox._bot_user_id, inbox._bot_username = BOT, "agent-worker"
+    await read_frames(inbox, _posted(SWITCH, HUMAN))
+    assert inbox._queue.qsize() == 1 and c.posted == []
+    monkeypatch.setattr(pattern, "no_crown", lambda now=None: False)
+    switch = post_of({"id": "t" * 26, "message": "ask-mode direct", "user_id": HUMAN,
+                      "channel_id": WORK, "create_at": 2000})
+    assert await askroute.observe(c, switch, BOT) is True and len(c.posted) == 1
+
+
+@pytest.mark.asyncio
+async def test_without_a_coordinator_every_question_goes_to_the_human_at_once(monkeypatch):
+    """RT-6.25 step 2, RT-6.62 step 6: while `ad-hoc` counts, a question goes to the human with
+    the route note that says why, even where a roster still names a holder; back in `coordinator`
+    it goes to the 👑 again."""
+    c = _Client()
+    _with_crown(monkeypatch, c)
+    monkeypatch.setattr(pattern, "no_crown", lambda now=None: True)
+    out = json.loads(await server.ask_human(need="A or B?", kind="question"))
+    assert c.posted[0]["message"] == "\U0001F64B @dembaca"
+    assert out["route"] == "human" and out["route_note"] == askroute.NO_COORDINATOR
+    assert "advice" not in out and asks.questions(BOT) == {}
+    monkeypatch.setattr(pattern, "no_crown", lambda now=None: False)
+    assert (await server._ask_route(c, await c.get_me(), "question"))["route"] == "coordinator"
+
+
+@pytest.mark.asyncio
+async def test_bus_info_shows_no_ask_mode(monkeypatch):
+    """#1867: `bus_info` has no `ask_mode` any more; `pattern` says whether the home has a crown."""
     monkeypatch.setattr(compose, "has_nats_side", lambda client: True)  # on the bus (ADR-032)
     class _Info(_Client):
         trusted_source = "CB_TRUSTED_HUMANS"
@@ -276,21 +248,18 @@ async def test_bus_info_shows_the_mode_and_its_source(monkeypatch):
     monkeypatch.setattr(server, "_get_client", lambda: c)
     monkeypatch.setattr(server, "_guest_names", none)
     monkeypatch.setattr(server, "_own_channels", none)
-    assert json.loads(await server.bus_info())["ask_mode"] == {"mode": "direct", "source": "env",
-                                                                "signed": False}
-    await askroute.observe(c, _switch(), BOT)
-    assert json.loads(await server.bus_info())["ask_mode"] == {"mode": "coordinator",
-                                                                "source": SWITCH, "signed": False}
+    info = json.loads(await server.bus_info())
+    assert "ask_mode" not in info and "pattern" in info
 
 
 # --- steps 3 and 5: whom an ask goes to ---------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_a_question_goes_to_the_crown_in_coordinator_mode(monkeypatch):
+async def test_a_question_goes_to_the_crown(monkeypatch):
     """RT-6.25 step 3: the same ask post in the home, but ❓ @<👑>, marked as
     not for a human, recorded with its target and whom it falls back to."""
     c = _Client()
-    _coordinator_mode(monkeypatch, c)
+    _with_crown(monkeypatch, c)
     out = json.loads(await server.ask_human(need="Approach A or B for the cache?",
                                             kind="question", blocking=True))
     post = c.posted[0]
@@ -302,7 +271,7 @@ async def test_a_question_goes_to_the_crown_in_coordinator_mode(monkeypatch):
                              "asked of dembaca if unanswered for 15 min")
     assert fields["Answer"] == "reply in this thread · the \U0001F451's answer is advice, never approval"
     assert out["route"] == "coordinator" and out["kind"] == "question"
-    assert out["ask_mode"] == "coordinator" and "advice" in out
+    assert "ask_mode" not in out and "advice" in out
     assert asks.open_to(BOT, "agent-coord") == [ASK] and asks.open_to(BOT, "dembaca") == []
     assert asks.questions(BOT) == {ASK: "dembaca 1"}
     assert asks.waiting(BOT) == []  # no reminder: the 👑 is no human
@@ -310,10 +279,10 @@ async def test_a_question_goes_to_the_crown_in_coordinator_mode(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_a_question_only_the_human_can_answer_goes_to_them(monkeypatch):
-    """RT-6.25 step 3, RT-6.11 step 2 (only_human): in coordinator mode it goes to the human
+    """RT-6.25 step 3, RT-6.11 step 2 (only_human): with a 👑 in the home it goes to the human
     at once, not via the 👑; the default is unchanged, a queued one keeps it."""
     c = _Client()
-    _coordinator_mode(monkeypatch, c)
+    _with_crown(monkeypatch, c)
     out = json.loads(await server.ask_human(need="Enter this in your settings?", kind="question",
                                             only_human=True))
     assert out["route"] == "human" and "only_human" in out["route_note"]
@@ -330,24 +299,14 @@ async def test_a_question_only_the_human_can_answer_goes_to_them(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_a_switch_post_seen_as_an_event_routes_without_the_environment(monkeypatch):
-    c = _Client(posts=[_switch()])
-    monkeypatch.setattr(server, "_get_client", lambda: c)
-    monkeypatch.setattr(lease, "coordinator_of", _crown())
-    assert await askroute.observe(c, c.posts[0], BOT) is True
-    out = json.loads(await server.ask_human(need="A or B?", kind="question"))
-    assert out["route"] == "coordinator" and c.posted[0]["message"].startswith("\u2753 @agent-coord")
-
-
-@pytest.mark.asyncio
 async def test_an_approval_never_goes_to_an_agent(monkeypatch):
-    """RT-6.25, security: approvals go to the human in every mode."""
+    """RT-6.25, security: approvals go to the human, with a 👑 in the home too."""
     c = _Client()
-    _coordinator_mode(monkeypatch, c)
+    _with_crown(monkeypatch, c)
     out = json.loads(await server.ask_human(need="Ship 02dadca to hogan?"))
     assert c.posted[0]["message"] == "\U0001F64B @dembaca"
     assert title_of(c.posted[0]) == "Ship 02dadca to hogan?"
-    assert out["kind"] == "approval" and out["route"] == "human" and "advice" not in out
+    assert out["kind"] == "approval" and "route" not in out and "advice" not in out
     assert asks.questions(BOT) == {}
 
 
@@ -359,11 +318,11 @@ async def test_an_approval_never_goes_to_an_agent(monkeypatch):
 async def test_an_approval_declared_as_a_question_is_lifted_by_the_floor(monkeypatch, need, decision, named):
     """RT-6.25 step 1, security: the floor overrides the worker."""
     c = _Client()
-    _coordinator_mode(monkeypatch, c)
+    _with_crown(monkeypatch, c)
     out = json.loads(await server.ask_human(need=need, decision=decision, kind="question"))
     assert c.posted[0]["message"].startswith("\U0001F64B @dembaca")
     assert (out["kind"], out["kind_declared"], out["floor"]) == ("approval", "question", named)
-    assert out["route"] == "human"
+    assert "route" not in out
 
 
 @pytest.mark.asyncio
@@ -371,7 +330,7 @@ async def test_an_approval_declared_as_a_question_is_lifted_by_the_floor(monkeyp
 async def test_without_a_reachable_crown_the_human_is_asked_at_once(monkeypatch, holder):
     """RT-6.25 step 5."""
     c = _Client()
-    _coordinator_mode(monkeypatch, c, holder)
+    _with_crown(monkeypatch, c, holder)
     out = json.loads(await server.ask_human(need="A or B?", kind="question"))
     assert c.posted[0]["message"] == "\U0001F64B @dembaca"
     assert title_of(c.posted[0]) == "A or B?"
@@ -381,7 +340,7 @@ async def test_without_a_reachable_crown_the_human_is_asked_at_once(monkeypatch,
 @pytest.mark.asyncio
 async def test_the_crowns_own_question_goes_to_the_human(monkeypatch):
     c = _Client()
-    _coordinator_mode(monkeypatch, c, "agent-worker")
+    _with_crown(monkeypatch, c, "agent-worker")
     monkeypatch.setattr(lease, "crown_held", lambda uid: True)
     out = json.loads(await server.ask_human(need="A or B?", kind="question"))
     assert c.posted[0]["message"] == "\U0001F451 \U0001F64B @dembaca"
@@ -390,19 +349,9 @@ async def test_the_crowns_own_question_goes_to_the_human(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_direct_mode_asks_the_human_as_before(monkeypatch):
-    c = _Client()
-    monkeypatch.setattr(server, "_get_client", lambda: c)
-    out = json.loads(await server.ask_human(need="A or B?", kind="question"))
-    assert c.posted[0]["message"] == "\U0001F64B @dembaca"
-    assert title_of(c.posted[0]) == "A or B?"
-    assert out["kind"] == "question" and "route" not in out and "ask_mode" not in out
-
-
-@pytest.mark.asyncio
 async def test_one_open_question_to_the_crown_at_a_time(monkeypatch):
     c = _Client()
-    _coordinator_mode(monkeypatch, c)
+    _with_crown(monkeypatch, c)
     asks.add(BOT, "q" * 26, "agent-coord", "q" * 26, question="dembaca")
     out = json.loads(await server.ask_human(need="A or B?", kind="question"))
     # RT-6.11 step 2: it waits behind the open one.
@@ -605,7 +554,7 @@ async def test_a_question_never_goes_to_a_crown_that_is_no_peer(monkeypatch, des
         del c.descriptions[COORD]
     else:
         c.descriptions[COORD] = description
-    _coordinator_mode(monkeypatch, c)
+    _with_crown(monkeypatch, c)
     out = json.loads(await server.ask_human(need="A or B?", kind="question"))
     assert c.posted[0]["message"] == "\U0001F64B @dembaca"
     assert title_of(c.posted[0]) == "A or B?"
@@ -620,7 +569,7 @@ async def test_a_crown_that_is_not_a_bot_found_is_no_peer(monkeypatch):
     """RT-6.25 step 3: the holder's account cannot be found: the human."""
     c = _Client()
     c.bots.clear()
-    _coordinator_mode(monkeypatch, c)
+    _with_crown(monkeypatch, c)
     out = json.loads(await server.ask_human(need="A or B?", kind="question"))
     assert out["route"] == "human" and "not a peer" in out["route_note"]
 
@@ -631,7 +580,7 @@ async def test_without_the_owner_split_no_crown_is_a_peer(monkeypatch):
     to be a peer."""
     c = _Client()
     c.descriptions[BOT] = UNBOUND
-    _coordinator_mode(monkeypatch, c)
+    _with_crown(monkeypatch, c)
     out = json.loads(await server.ask_human(need="A or B?", kind="question"))
     assert out["route"] == "human" and "not a peer" in out["route_note"]
 
@@ -639,7 +588,7 @@ async def test_without_the_owner_split_no_crown_is_a_peer(monkeypatch):
 @pytest.mark.asyncio
 async def test_a_peer_crown_is_asked_as_before(monkeypatch):
     c = _Client()
-    _coordinator_mode(monkeypatch, c)
+    _with_crown(monkeypatch, c)
     out = json.loads(await server.ask_human(need="A or B?", kind="question"))
     assert out["route"] == "coordinator"
     assert c.posted[0]["message"].startswith("\u2753 @agent-coord")
@@ -675,7 +624,7 @@ async def test_a_foreign_crowns_answer_closes_nothing(monkeypatch, kind):
 async def test_a_question_that_only_mentions_tags_stays_a_question(monkeypatch, need, context):
     """RT-6.11, RT-6.25 step 1: nouns and the context name no action; three answers pass."""
     c = _Client()
-    _coordinator_mode(monkeypatch, c)
+    _with_crown(monkeypatch, c)
     out = json.loads(await server.ask_human(need=need, context=context, kind="question",
                                             answers=["me", "you", "a CI key"]))
     assert out.get("posted") is not False and out["kind"] == "question" and "floor" not in out
@@ -696,7 +645,7 @@ async def test_an_action_declared_a_question_is_still_an_approval(monkeypatch, n
     """RT-6.11, RT-6.25 step 1, security: calling an action a question dodges nothing;
     only the plural nouns tags and pushes are exempt."""
     c = _Client()
-    _coordinator_mode(monkeypatch, c)
+    _with_crown(monkeypatch, c)
     out = json.loads(await server.ask_human(need=need, decision=decision, answers=answers,
                                             kind="question"))
     assert (out["kind"], out["floor"]) == ("approval", named)
@@ -706,7 +655,7 @@ async def test_an_action_declared_a_question_is_still_an_approval(monkeypatch, n
 async def test_a_plural_push_noun_in_an_answer_stays_a_question(monkeypatch):
     """RT-6.11, RT-6.25 step 1."""
     c = _Client()
-    _coordinator_mode(monkeypatch, c)
+    _with_crown(monkeypatch, c)
     out = json.loads(await server.ask_human(need="Which keys?", kind="question",
                                             answers=["only for channel pushes", "all", "none"]))
     assert out.get("posted") is not False and out["kind"] == "question" and "floor" not in out
@@ -743,7 +692,7 @@ async def test_beside_a_decision_the_need_is_context_for_the_floor(monkeypatch, 
     answers; the need beside a decision is the situation and may name merged, deployed,
     released things."""
     c = _Client()
-    _coordinator_mode(monkeypatch, c)
+    _with_crown(monkeypatch, c)
     out = json.loads(await server.ask_human(need=need, decision=decision, answers=answers,
                                             kind="question"))
     assert out.get("posted") is not False and out["kind"] == "question" and "floor" not in out
@@ -778,7 +727,7 @@ async def test_the_needs_question_is_read_beside_a_decision(monkeypatch, need, n
     """RT-6.11, RT-6.25 step 1, security: the need is the card's title and what the human
     reacts to; its questions are read beside a decision too, its other sentences not."""
     c = _Client()
-    _coordinator_mode(monkeypatch, c)
+    _with_crown(monkeypatch, c)
     out = json.loads(await server.ask_human(need=need, decision="Go ahead as recommended?",
                                             answers=["go", "wait"], kind="question"))
     assert (out["kind"], out["floor"]) == ("approval", named)

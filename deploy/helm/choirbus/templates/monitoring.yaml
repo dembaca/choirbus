@@ -171,7 +171,7 @@ kind: ConfigMap
 metadata:
   name: {{ include "choirbus.name" $c }}
   labels:
-    {{- include "choirbus.labels" $c | nindent 4 }}
+    {{- include "choirbus.podLabels" (dict "c" $c "extra" $m.dashboard.labels "path" "monitoring.dashboard" "key" "labels" "own" (list "grafana_dashboard")) | nindent 4 }}
     # Grafana's sidecar picks it up by this label.
     grafana_dashboard: "1"
 data:
@@ -187,7 +187,7 @@ kind: ConfigMap
 metadata:
   name: {{ include "choirbus.name" $c }}
   labels:
-    {{- include "choirbus.labels" $c | nindent 4 }}
+    {{- include "choirbus.podLabels" (dict "c" $c "extra" $m.dashboard.labels "path" "monitoring.dashboard" "key" "labels" "own" (list "grafana_dashboard")) | nindent 4 }}
     grafana_dashboard: "1"
 data:
   nats.json: |-

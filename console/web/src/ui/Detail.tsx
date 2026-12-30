@@ -13,7 +13,7 @@ import { Led } from "./Led"
 import { PostCount, agentPosts } from "./PostCount"
 import type { Light } from "../live"
 import { running } from "./gaps"
-import { MarkdownInline } from "./markdown"
+import { Markdown, MarkdownInline } from "./markdown"
 import "./Detail.css"
 
 type Fail = (what: string, error: unknown) => void
@@ -51,6 +51,11 @@ function Threads({ api, card, ask, itsAsks, onFail }: {
   )
 }
 
+/** The agent's asks nobody answered: the threads of an expired one stay too, until its agent ends it. */
+function unansweredOf(card: AgentCard | null, asks: Ask[]): Ask[] {
+  return card ? asks.filter((a) => a.by === card.name && a.end !== "answered") : []
+}
+
 /** The light before the title; no gap for an agent without one. */
 function TitleLed({ light }: { light?: Light }) {
   return light === undefined || light === "none" ? null : <Led light={light} />
@@ -58,8 +63,8 @@ function TitleLed({ light }: { light?: Light }) {
 
 /** An agent's detail, the content of the drawer from the right (#283; ADR-015
  * points 3 and 6): the full card, the task rows it holds, the session's age,
- * the time since its last post, its HELLO thread and the threads of its open
- * asks. An ask opened from a list shows on top of its agent's detail, or alone
+ * the time since its last post, its HELLO thread and the threads of its
+ * unanswered asks. An ask opened from a list shows on top of its agent's detail, or alone
  * when its agent is gone. Read-only: no answer button (stage 1). The cross
  * closes it; the drawer around it handles Esc and the arrow keys (App). */
 export function Detail({ api, card, ask, asks, stats = null, light, onClose, onFail, onShowAsk, threads = true }: {
@@ -83,9 +88,9 @@ export function Detail({ api, card, ask, asks, stats = null, light, onClose, onF
   // #199: the agent's name; its id on the bus in the title and the facts
   const named = card ? agentName(card) : ask ? askerName(ask, []) : null
   const title = named?.text ?? ""
-  const itsAsks = card ? asks.filter((a) => a.by === card.name && isOpen(a)) : []
+  const itsAsks = unansweredOf(card, asks)
   // its other open asks, beside the one opened; tinted when one is yours
-  const others = itsAsks.filter((a) => a.id !== ask?.id)
+  const others = itsAsks.filter((a) => isOpen(a) && a.id !== ask?.id)
   const othersForYou = others.some((a) => a.forMe === true)
   return (
     <div className="detail">
@@ -108,7 +113,7 @@ export function Detail({ api, card, ask, asks, stats = null, light, onClose, onF
               <CrownIcon size={12} /> coordinator of {card.home}
             </span>
           )}
-          {!card && ask?.agentGone && <span className="pill pill--offline">agent gone</span>}
+          {!card && ask?.agentGone && <span className="pill pill--offline">away</span>}
           <PostCount of={agentPosts(card)} />
         </div>
         {card && (
@@ -282,6 +287,12 @@ function Facts({ card }: { card: AgentCard }) {
   )
 }
 
+/** Whose an ask that has not expired is to answer: yours, or one you may answer. */
+function WhoseChip({ ask }: { ask: Ask }) {
+  if (ask.forMe) return <span className="chip chip--for-me">for you</span>
+  return ask.mayAnswer ? <span className="chip chip--may-answer">may answer</span> : null
+}
+
 /** One ask on the page: its title, kind, who asked whom. Read-only: it is
  * answered on the Asks page, where its link leads (#669), or in its thread in
  * the chat. */
@@ -290,10 +301,11 @@ function AskBlock({ ask, by, onShow }: {
   by: { text: string; shared: boolean; id: string }
   onShow?: (ask: Pick<Ask, "id" | "by">) => void
 }) {
+  const expired = ask.end === "expired"
   return (
     <section className="detail__ask" aria-label="The ask">
       <h2 className="section-title detail__ask-title">
-        {ask.forMe ? "Waiting on you" : "Open ask"}
+        {expired ? "Expired ask" : ask.forMe && !ask.sent ? "Waiting on you" : "Open ask"}
       </h2>
       <strong className="detail__ask-need"><MarkdownInline text={ask.need} /></strong>
       <span className="muted">
@@ -301,18 +313,17 @@ function AskBlock({ ask, by, onShow }: {
         {ask.human && <> to {ask.human}</>} · asked {since(ask.at)} ago
       </span>
       <span className="detail__ask-marks">
-        {ask.forMe && <span className="chip chip--for-me">for you</span>}
-        {!ask.forMe && ask.mayAnswer && <span className="chip chip--may-answer">may answer</span>}
-        {ask.end === "expired" && <span className="chip chip--expired">expired</span>}
-        {ask.agentGone && <span className="chip chip--expired">agent gone</span>}
+        {!expired && <WhoseChip ask={ask} />}
+        {ask.sent && <span className="chip chip--sent">sent</span>}
+        {ask.agentGone && <span className="chip chip--away">away</span>}
       </span>
-      <span className="detail__ask-note">
+      {!expired && !ask.agentGone && <span className="detail__ask-note">
         {ask.forMe === null
           ? "Read-only; whether it is yours is n/a until your own credential gives your anchor."
           : ask.forMe
           ? "Answer it in its thread in the chat; the console shows it until the agent ends it."
           : "Another human's ask, shown read-only."}
-      </span>
+      </span>}
       <AskLink ask={ask} onShow={onShow} className="detail__ask-open">Open on the Asks page</AskLink>
     </section>
   )
@@ -335,61 +346,23 @@ export function busWord(message: string): { word: string | null; rest: string } 
     : { word: null, rest: message }
 }
 
-// Where emphasis may open and close: after the start, a space or an opening
-// bracket or quote; before a space, punctuation or the end. Inside a word
-// (`f(*args, **kwargs)`, `*.py`) nothing is emphasis. Underscores never are:
-// `__init__.py` and `__main__` are names, far more often than bold.
-const OPEN = String.raw`(^|[\s(\[{"'])`
-const CLOSE = String.raw`(?=$|[\s.,;:!?)\]}"'])`
-const BOLD = new RegExp(String.raw`${OPEN}\*\*(?=[^\s*])((?:(?!\*\*)[^\n])+?)(?<=[^\s*])\*\*${CLOSE}`, "gm")
-const ITALIC = new RegExp(String.raw`${OPEN}\*(?=[^\s*])([^*\n]+?)(?<=[^\s*])\*${CLOSE}`, "gm")
-const STRIKE = new RegExp(String.raw`${OPEN}~~(?=\S)((?:(?!~~)[^\n])+?)(?<=\S)~~${CLOSE}`, "gm")
-// A link's text is bounded, so a run of brackets costs little; one glued to a
-// word (`arr[0](x)`) is code, not a link.
-const LINK = /(^|[^\w\]!])!?\[([^\]\n]{0,300})\]\(([^()\s]{1,2000})\)/g
-// Code: a fence's content and an inline span's stay verbatim.
-const CODE = /```[^\n]*\n([\s\S]*?)```|`([^`\n]+)`/g
-
-function plainProse(text: string): string {
-  return text
-    .replace(LINK, (_all, before: string, label: string, url: string) =>
-      `${before}${label ? `${label} (${url})` : url}`)
-    .replace(BOLD, "$1$2")
-    .replace(ITALIC, "$1$2")
-    .replace(STRIKE, "$1$2")
-    .replace(/^#{2,6} +/gm, "")   // a heading; a lone "# of agents" stays
-    .replace(/^> /gm, "")          // a quote; ">= 3" stays
-}
-
-/** A post's markdown as plain text: code spans and fences keep their
- * content verbatim, bold, italics and strikethrough become their text, a
- * link `text (url)`, heading and quote marks go — and every other character
- * stays. The result is rendered as text by React, never as HTML. */
-export function plainText(markdown: string): string {
-  let out = ""
-  let last = 0
-  for (const m of markdown.matchAll(CODE)) {
-    out += plainProse(markdown.slice(last, m.index)) + (m[1] ?? m[2] ?? "")
-    last = (m.index ?? 0) + m[0].length
-  }
-  return out + plainProse(markdown.slice(last))
-}
-
-/** One post: time, its bus word as a chip, author and plain text —
- * worked out once per message. */
+/** One post: time, its bus word as a chip, author and its text as inert Markdown
+ * (markdown.tsx, the asks' renderer), parsed once per message. A cut post's marker
+ * stands after the Markdown, so outside a code block or table the cut left open. */
 export function PostRow({ post }: { post: Post }) {
-  const { word, text } = useMemo(() => {
+  const { word, body } = useMemo(() => {
     const { word, rest } = busWord(post.message)
-    return { word, text: plainText(rest) }
+    return { word, body: <Markdown text={rest} className="thread__message" /> }
   }, [post.message])
   return (
     <li className="thread__post">
       <span className="thread__time">{clock(post.at)}</span>
       <span className={"thread__word" + (word ? ` thread__word--${wordTone(word)}` : "")}>{word ?? ""}</span>
-      <span className="thread__text">
+      <div className="thread__text">
         <span className="thread__author mono">{post.author}</span>
-        <span className="thread__message">{text}</span>
-      </span>
+        {body}
+        {post.truncated && <span className="thread__cut">truncated</span>}
+      </div>
     </li>
   )
 }

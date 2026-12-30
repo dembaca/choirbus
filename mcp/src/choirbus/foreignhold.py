@@ -233,24 +233,27 @@ def _full(s: _State, person: str) -> bool:
     return sum(1 for o in s.held.values() if not o.answer and not o.later and o.person() == person) >= PER_PERSON
 
 
-def hold(h: Held, now: float | None = None) -> bool:
+def hold(h: Held, now: float | None = None, *, handed_on: bool = False) -> bool:
     """Keep `h`, unless that post is held already (a post that waited to be judged, `later`, is replaced); True when
-    the store keeps it (an ask may go out). False also for a person with PER_PERSON unanswered entries: the post is
-    held all the same, with no entry and no ask."""
+    the store keeps it (an ask may go out). One handed on (`out`) is replaced only by its own hand-on, held again
+    (`handed_on`). False also for a person with PER_PERSON unanswered entries: the post is held all the same, with
+    no entry and no ask."""
     took: list[bool] = []
+    done = _change(lambda s: took.append(_take(s, h, handed_on)), now, strict=True)
+    return done and any(took) and h.key in load(now).held  # _fit may drop it at once
 
-    def put(s: _State) -> None:
-        kept = s.held.get(h.key)
-        if kept is not None and not kept.later and not kept.out:  # one handed on and held again: replaced
-            took.append(True)
-            return
-        if _full(s, h.person()):
-            if kept is not None and kept.later:
-                del s.held[h.key]  # judged: held with no entry, never left waiting to be judged
-            return
+
+def _take(s: _State, h: Held, handed_on: bool) -> bool:
+    """`hold`'s write in the state: True when that post is held in it, by `h` or by the entry it had."""
+    kept = s.held.get(h.key)
+    if kept is not None and not kept.later and not (kept.out and handed_on):
+        return not kept.out
+    if not _full(s, h.person()):
         s.held[h.key] = h
-        took.append(True)
-    return _change(put, now, strict=True) and bool(took) and h.key in load(now).held  # _fit may drop it at once
+        return True
+    if kept is not None and kept.later:
+        del s.held[h.key]  # judged: held with no entry, never left waiting to be judged
+    return False
 
 
 def wait(h: Held, now: float | None = None, *, handed_on: bool = False) -> bool:
@@ -287,6 +290,12 @@ def drop(entry: str) -> None:
 def update(entry: str, **fields: Any) -> None:
     """Set `fields` on the entry of `post`, if there is one, this session's own too. Busy where it was not written."""
     _change(lambda s: _set(s, entry, **fields), local=True, strict=True)
+
+
+def only_here(entry: str) -> bool:
+    """The entry is kept for this session alone, since no store took it: no later process reads it."""
+    with _lock:
+        return entry in _local.held
 
 
 def held_for(agent: str, now: float | None = None) -> dict[str, Held]:

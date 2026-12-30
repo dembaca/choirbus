@@ -319,9 +319,7 @@ def _carrier_not_read() -> None:
 async def test_each_fallback_keeps_today_s_crown(w: World, case: str, alices_host: _Clock,
                                                  monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.62 steps 5 and 6, the error table (#807): whenever `ad-hoc` does not count, the host is `coordinator`:
-    it claims, holds, wears the 👑 and withdraws nothing; ask mode stays as set."""
-    monkeypatch.setenv(askroute.ENV, "coordinator")
-    monkeypatch.setattr(askroute, "signed", lambda: False)
+    it claims, holds, wears the 👑 and withdraws nothing; a question goes to the 👑 (RT-6.25)."""
     _member(w)
     if case != "no-record":
         assert pattern.offer(signed(rec()), T0, sender=ALICE)
@@ -337,7 +335,7 @@ async def test_each_fallback_keeps_today_s_crown(w: World, case: str, alices_hos
     await w.tick()
     assert w.fake.claimed_homes == [HOME] and w.fake.withdrawn == []  # type: ignore[attr-defined]
     assert w.view().holder == NAME_ME and lease.crown_held(NAME_ME)  # type: ignore[union-attr]
-    assert (await askroute.info(_ask_client(), NAME_ME))["mode"] == askroute.COORDINATOR
+    assert not await askroute.no_crown()
 
 
 def _ask_client() -> Any:
@@ -347,21 +345,17 @@ def _ask_client() -> Any:
     return SimpleNamespace(work_channel_id=work_channel_id)
 
 
-async def test_ask_mode_coordinator_falls_back_to_direct_and_bus_info_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.62 step 6 (#807): while `ad-hoc` counts, ask mode `coordinator` is `direct` (no 👑 to ask), and
-    bus_info's `ask_mode` and `pattern` say so; `direct` stays `direct`."""
-    monkeypatch.setenv(askroute.ENV, "coordinator")
-    monkeypatch.setattr(askroute, "signed", lambda: False)
+async def test_without_a_coordinator_a_question_goes_to_the_person_and_bus_info_says_so() -> None:
+    """RT-6.62 step 6, RT-6.25 step 2 (#807, #1867): while `ad-hoc` counts there is no 👑 to ask, whatever
+    the roster says, and `bus_info.pattern` says so; back in `coordinator` the 👑 is asked again."""
     client = _ask_client()
-    assert await askroute.mode(client, NAME_ME) == (askroute.COORDINATOR, askroute.ENV_SOURCE)
+    assert not await askroute.no_crown()
     ad_hoc()
-    assert await askroute.mode(client, NAME_ME) == (askroute.DIRECT, askroute.ENV_SOURCE)
-    got = await askroute.info(client, NAME_ME)
-    assert got["mode"] == askroute.DIRECT and got["set"] == askroute.COORDINATOR
-    assert got["pattern"] == askroute.NO_CROWN_FALLBACK
+    assert await askroute.no_crown()
+    assert await askroute.coordinator(client, NAME_ME) == ("", askroute.NO_COORDINATOR)  # type: ignore[arg-type]
     assert (await pattern.info())["effect"] == "no crown"
-    monkeypatch.setenv(askroute.ENV, "direct")
-    assert "set" not in await askroute.info(client, NAME_ME)
+    coordinator(60)
+    assert not await askroute.no_crown()
 
 
 # --- the switch with several agents of the owner (the second reader's probes, #807) -----------------------------

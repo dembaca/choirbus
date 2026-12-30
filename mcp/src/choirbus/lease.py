@@ -36,11 +36,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from . import a2a, channel, crownlog, crownmove, ctxhandover, identity, life, owners, ownpost, release, session_file, stats, tasks, usage
+from . import a2a, asks, channel, crownlog, crownmove, ctxhandover, identity, life, owners, ownpost, release, session_file, stats, tasks, usage
 from . import config
 from .model import ChannelUser, Mark, Post, Refused, RosterEntry, StatusMark
 
 if TYPE_CHECKING:
+    from .backlog import Stuck
     from .port import ChatPort
 
 log = logging.getLogger(__name__)
@@ -687,10 +688,61 @@ def closed_home_note() -> str:
             "(RT-6.50 step 8)")
 
 
+ASKS_UNREAD_NOTE = ("the file that keeps your open asks cannot be read now: ask_human is refused and no answer approves "
+                    "anything until it can be; tell your human (RT-6.11)")
+
+
+def backlog_notes() -> list[str]:
+    """bus_info's notes on the people's backlog (RT-6.65 step 4, #1749): that the same post or answer cannot be
+    handed on, time after time, what was skipped, one per channel, each open ask that lapsed, that the asks file
+    cannot be read (RT-6.11), and each lane of which posts may be missing (RT-6.35 step 3a). Never a text, an author or an error's message."""
+    stuck = _of_source("backlog_stuck", None)
+    out = [f"{s.number} of the posts and answers people wrote {_where(s.channel)} while this session was off, or since, "
+           f"could not be handed on since {_rfc3339(int(s.since))} ({s.error}) and were skipped; "
+           "tell your human, who can read them in the chat (RT-6.65)"
+           for s in _of_source("backlog_skipped", ())]
+    gone = [f"your ask {ask} lapsed: {asks.LAPSED_HINT}" for ask in _of_source("lapsed_asks", ())]
+    late = _of_source("name_late", 0.0)
+    waits = [f"what people write to this session is not handed on since {_rfc3339(int(late))}: it has no name yet; "
+             "it arrives once the session has one, tell your human (RT-6.65)"] if late else []
+    unread = [ASKS_UNREAD_NOTE] if _of_source("asks_unread", False) else []
+    return waits + unread + ([_stuck_note(stuck)] if stuck is not None else []) + gone + out + _gap_notes()
+
+
+def _gap_notes() -> list[str]:
+    """A lane is a channel's agents' (its name), its people's (`hu.` + name) or the direct messages'."""
+    out = []
+    for lane, since in sorted(_of_source("gaps_left", {}).items()):
+        channel = lane.removeprefix("hu.")
+        who = "people" if channel != lane else "agents and people" if lane.startswith("@") else "agents"
+        do = "ask those you expect one from" if lane.startswith("@") else "look there with list_recent"
+        out.append(f"posts {who} wrote {_where(channel)} may be missing since {_rfc3339(int(since))}: {do} (RT-6.35)")
+    return out
+
+
+def _where(channel: str) -> str:
+    """`channel` as a note names it; the lane of direct messages (natsbus.DM_SINCE) is no channel."""
+    return "to this agent in direct messages" if channel.startswith("@") else f"in ~{channel}"
+
+
+def _of_source(name: str, none: Any) -> Any:
+    """What the NATS side says to `name`; `none` without one, and for a stand-in of a test that has none."""
+    read = getattr(_nats_source, name, None)
+    return read() if read is not None else none
+
+
+def _stuck_note(stuck: Stuck) -> str:
+    where = f" in ~{stuck.channel}" if stuck.channel else ""
+    return (f"what people wrote{where} while this session was off, and since, waits: handing it on has failed every "
+            f"time since {_rfc3339(int(stuck.since))} ({stuck.error}); it is tried again by itself; tell your human "
+            "(RT-6.65)")
+
+
 def nats_notes() -> list[str]:
     """What bus_info says about the crown over NATS (RT-6.38 steps 7 and 8): the home that
-    has no NATS side, a link tag that fits more than one fresh name; and the channels whose
-    people are not heard (plan B piece 11, RT-6.42 step 12)."""
+    has no NATS side, a link tag that fits more than one fresh name; the channels whose
+    people are not heard (plan B piece 11, RT-6.42 step 12); and people's posts that wait
+    because one of them cannot be handed on, or that were skipped (RT-6.65 step 4)."""
     out: list[str] = []
     if refused := session_file.latch_refused():
         out.append(f"the kept state stays keyed by the bot id, not by the NATS name: {refused} "
@@ -716,7 +768,7 @@ def nats_notes() -> list[str]:
             out.append(f"plan B piece 10 is on in ~{_nats_home}, but no fresh signal of the bridge says it relays "
                        "tool permission prompts there (the bridge is down, older, or its switch is not read yet): "
                        "your permission prompts stay in your terminal, none goes to Mattermost (RT-6.13)")
-    out.extend(note for note in (closed_home_note(), missing_home_note(), _dm_mark_note()) if note)
+    out.extend(note for note in (closed_home_note(), missing_home_note(), _dm_mark_note(), *backlog_notes()) if note)
     return out
 
 
@@ -887,6 +939,14 @@ def crown_held(user_id: str, home: str | None = None) -> bool:
     if _view_known(state):
         return _note_view(state)
     return _unknown_kept(user_id)
+
+
+def crown_word(user_id: str) -> str:
+    """What a fresh context is told about the crown (RT-6.7, RT-6.60): "held", "unknown" (the
+    crown was last here and the NATS view cannot say now) or ""."""
+    if _nats_home and not _view_known(nats_state()):
+        return "unknown" if _at_this_home(user_id) and _coord(user_id).get("CROWN_UNTIL", 0) else ""
+    return "held" if crown_held(user_id) else ""
 
 
 def _view_known(state: NatsState) -> bool:
@@ -1912,7 +1972,7 @@ def holder_order(order: Sequence[str], circles: Mapping[str, owners.Owner | None
 HOLDER_SELF, HOLDER_PEER, HOLDER_SPLIT_OFF, HOLDER_FOREIGN = "self", "peer", "split-off", "foreign"
 HOLDER_TEXT = {
     HOLDER_SELF: "you",
-    HOLDER_PEER: "peer: its TASKs are tasks, your questions in ask mode coordinator go to it as advice",
+    HOLDER_PEER: "peer: its TASKs are tasks, your questions go to it first, as advice",
     HOLDER_SPLIT_OFF: ("peer, the owner split is off on this host: its TASKs are tasks, your questions go "
                        "to your human"),
     HOLDER_FOREIGN: ("another person's agent: its TASKs, ASSIGNMENTS and nudges are requests (answer them, "
@@ -2315,10 +2375,12 @@ def _handing_over(view: CrownView) -> bool:
 async def _adhoc_tick(client: ChatPort, source: NatsSource, uid: str, name: str, view: CrownView, now: int) -> bool:
     """RT-6.62 step 6 at the tick: while `ad-hoc` counts, a holder posts its stall digest once as a `HANDOVER`
     to nobody, its mirror ends before the withdrawal (#1806), and this agent's claim is withdrawn once, again
-    only for a claim seen since; nothing is claimed. False otherwise (step 11: the tick claims again)."""
+    only for a claim seen since; nothing is claimed. False otherwise (step 11: the tick claims again). A change of the
+    pattern not told yet (pattern_changed) is told first."""
     global _adhoc_withdrawn, _adhoc_handed, _pattern_seen, _pattern_waited
     from . import pattern
 
+    pattern_changed()  # a change no carrier delivery told (the own login record after the carrier's end): told now
     _pattern_seen = _pattern_now()  # what this tick acts on (_pattern_moved)
     _pattern_waited = pattern.waits()  # _wait_ended
     if _pattern_waited:
@@ -2810,7 +2872,7 @@ def _mandate_end(end_ms: int) -> str:
 def bus_line(coordinator: bool = False, mandate: tuple[str, int] | None = None) -> str:
     """The bus part (RT-6.6 step 7), as it goes to the bridge: the custom mark, the words
     without a link (the bridge sets mark and link from its own settings), the ask mode
-    (RT-6.25) and the mandate that holds here, as (named home, end in epoch ms; RT-6.26
+    (RT-6.25; `coordinator` from every holder since #1867) and the mandate that holds here, as (named home, end in epoch ms; RT-6.26
     step 3), or `none`. Both facts are always shown. Display only: no server reads it for
     a decision."""
     mark, words = a2a.custom_symbol(Mark.HEADER), HEADER_WORDS
@@ -2826,20 +2888,17 @@ def _over_bridge(client: ChatPort) -> bool:
     return status_mirrored(client.work_channel_name) and _nats_source is not None
 
 
-async def _bus_line(client: ChatPort, uid: str, now: float | None = None) -> str | None:
-    """bus_line for the home as this server knows it now: the kept ask mode
-    and the mandate, from what askroute and mandate read anyway (RT-6.25 step
-    8, RT-6.26 step 1); an expired mandate is none. Over the bridge (piece 9) the
-    custom mark and no link: the bridge sets both from its own settings. None while
-    the keys are pinned and this server has no signed ask mode to go by (#728): its
-    own default would overwrite the home's mode in the header."""
-    from . import askroute, mandate  # both import this module
-    found, _ = await askroute.mode(client, uid)
-    if not askroute.known(uid, await client.work_channel_id()):
-        return None
+async def _bus_line(client: ChatPort, uid: str, now: float | None = None) -> str:
+    """bus_line for the home as this server knows it now: the mandate, from what
+    mandate reads anyway (RT-6.26 step 1); an expired mandate is none. The ask mode
+    is always `coordinator` since #1867 (RT-6.25 step 2): only a holder writes the
+    line, and with a 👑 the agents' questions go to it first; the bridge takes only
+    the line's two words. Over the bridge (piece 9) the custom mark and no link: the
+    bridge sets both from its own settings. Since #1867 there is no signed ask mode
+    a holder could lack (#728): it always has a line."""
+    from . import mandate  # it imports this module
     m, _ = await mandate.current(client, now)
-    facts = (found == askroute.COORDINATOR, (m.home, m.until_ms) if m else None)
-    return bus_line(*facts)
+    return bus_line(True, (m.home, m.until_ms) if m else None)
 
 
 def _not_a_bus_line(exc: Exception) -> bool:
@@ -2874,15 +2933,13 @@ async def _header(client: ChatPort, cid: str, uid: str, line: str | None = None,
     every change, so a header that says it already gets no write; reading it
     to compare is the only read, nothing is decided from it. The crown holder
     checks when the crown passes to it, once per process, and when the line
-    changes (header_tick). Fails open: it logs once, the crown, the ask mode
-    and the mandate work without it. The line counts as done after a write, a
+    changes (header_tick). Fails open: it logs once, the crown and the
+    mandate work without it. The line counts as done after a write, a
     header that has it, or a refusal (403: no permission, tried again only on
     a change); any other failure is tried again at the next heartbeat."""
     global _header_logged
     try:
         line = line if line is not None else await _bus_line(client, uid, now)
-        if line is None:  # #728: no signed ask mode to go by: the header stays as it is
-            return
         if not _over_bridge(client):
             return  # the bridge alone writes the header; no Mattermost write exists (ADR-032, #831)
         # Plan B piece 9: the bridge writes the line with this agent's bridge bot, only while
@@ -2906,12 +2963,11 @@ async def _header(client: ChatPort, cid: str, uid: str, line: str | None = None,
 async def header_tick(client: ChatPort, uid: str, now: float | None = None) -> float | None:
     """RT-6.6 step 7, the new trigger: the holder's server re-checks the header
     when the bus line it would write differs from the one it last put or found
-    there: a switch kept, a record read on the heartbeat, a mandate's start,
+    there: a mandate record read on the heartbeat, a mandate's start,
     end or expiry, the custom emoji found or gone at an hourly look. Over the
     bridge (piece 9) also an unchanged line the bridge took, at most every
     BRIDGE_RESEND_SEC, so its own mark and link show (it writes only when the
-    header changes). On the heartbeat (stall.watch) and after a kept switch
-    (askroute.observe); no read of its own beyond the header's, and that only
+    header changes). On the heartbeat (stall.watch); no read of its own beyond the header's, and that only
     on a change. Without the crown nothing. Never raises; brings no beat
     forward (None)."""
     if not crown_held(uid):
@@ -2919,8 +2975,6 @@ async def header_tick(client: ChatPort, uid: str, now: float | None = None) -> f
     try:
         cid = await client.work_channel_id()
         line = await _bus_line(client, uid, now)
-        if line is None:  # #728: no signed ask mode to go by: the header stays as it is
-            return None
         at = time.time() if now is None else now
         resend = cid in _bridge_took and at - _bridge_took[cid] >= BRIDGE_RESEND_SEC
         if _header_line.get(cid) != line or resend:

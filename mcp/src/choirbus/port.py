@@ -222,6 +222,12 @@ class ChatPort(Protocol):
         Mattermost adapter always)."""
         ...
 
+    async def asks_waiting(self) -> dict[str, set[str]]:
+        """Agent -> the post ids of its open asks nobody answered, by its fresh ask state record (#1295),
+        which covers the asks of the agent's own home; an agent whose record is full, and may leave some
+        out, is not there. Empty where nothing comes over NATS."""
+        ...
+
     async def may_approve(self, user_id: str) -> bool | None:
         """Whether a trusted human's event may approve an ask (RT-6.42 step 9): for a person
         over NATS, a fresh record of the login service that says `approver`; None where the
@@ -267,13 +273,6 @@ class ChatPort(Protocol):
 
     async def presences(self, user_ids: list[str]) -> dict[str, str]: ...
 
-    async def ask_mode_record(self, channel_id: str) -> str | None:
-        """The registrar's signed ask-mode record of a home (RT-6.25 step 8),
-        unverified (attest.verify_mode checks it): the compact JWS, None when
-        no mode is set there. Raises on any other failure. The one registrar
-        read on the port: it is about a chat channel, and the tests fake it."""
-        ...
-
     async def debug_record(self, channel_id: str) -> str | None:
         """The registrar's signed debug record of a home (RT-6.31 step 2),
         unverified (attest.verify_debug checks it): the compact JWS, None when
@@ -286,7 +285,7 @@ class ChatPort(Protocol):
         unverified (attest.verify_mandate checks it): the compact JWS, None when
         no mandate is set there (the registrar's 404 `no mandate set`, also after
         the mandate is ended). Raises on any other failure, a 404 without that
-        answer too (a registrar without the endpoint), like ask_mode_record."""
+        answer too (a registrar without the endpoint)."""
         ...
 
     async def crown_record(self, channel_id: str) -> str | None:
@@ -319,6 +318,8 @@ class ChatPort(Protocol):
 
     # --- reading -------------------------------------------------------------
     async def thread(self, post_id: str) -> Thread: ...
+
+    def remarks_of(self, root: str) -> list[Post]: ...
 
     async def post_channel_id(self, post_id: str) -> str:
         """The channel a post is in."""

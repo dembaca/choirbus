@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from test_follow import NOW, _keep, _now, _obj, _raw, _times, world  # noqa: F401 — the pinned host, for every test
-from test_natsbus import Rig, _api, rig, until  # noqa: F401 — the live fixture
+from test_natsbus import Rig, _api, make_consumer, rig, until  # noqa: F401 — the live fixture
 
 from choirbus import follow
 
@@ -79,8 +79,7 @@ class Home:
         config = {"durable_name": f"{self.name}_trust", "deliver_subject": f"deliver.{self.name}.trust",
                   "ack_policy": "none", "deliver_policy": "all", "filter_subject": "trust.home.*",
                   "pause_until": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + self.pause))}
-        await _api(self.rig.admin, f"$JS.API.CONSUMER.CREATE.TRUST.{self.name}_trust",
-                   {"stream_name": "TRUST", "config": config})
+        await make_consumer(self.rig.admin, "TRUST", config)
 
     async def renew(self, granted: bool, pause: float = 0.0) -> None:
         self.granted, self.pause = granted, pause

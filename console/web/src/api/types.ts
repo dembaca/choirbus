@@ -117,8 +117,6 @@ export interface AgentsBy { by: string; by_anchor?: string; at: string }
 
 /** A home's agent settings as `GET /v1/homes` lists them; each field is absent when unset. */
 export interface HomeAgents {
-  ask_mode?: "direct" | "coordinator"
-  ask_mode_by?: AgentsBy
   mandate?: { home: string; until?: string; note?: string } & AgentsBy
   debug?: { categories: string[]; until: string } & AgentsBy
 }
@@ -267,7 +265,7 @@ export type HomeAct =
   | { act: "halt"; home: string; why?: string }
   | { act: "lift" | "retire" | "withdraw" | "accept" | "decline"; home: string }
   | { act: "handover"; home: string; to: string }
-  | { act: "agents"; home: string; ask_mode?: "direct" | "coordinator" | ""
+  | { act: "agents"; home: string
       mandate?: { home: string; until?: string; note?: string } | null
       debug?: { categories: string[]; for_sec?: number } | null }
   | { act: "members"; home: string; add_names?: string[]; remove_names?: string[]; remove?: string[] }
@@ -307,6 +305,8 @@ export interface AgentCard {
   crown: boolean
   /** RT-6.62 step 10: "ad-hoc" while the agent's host counts its home's pattern. */
   pattern?: "ad-hoc" | null
+  /** A pattern its host states would count: the home's owner is its owner. Absent from an older console. */
+  patternCounts?: boolean
   /** It wears the crown of an `ad-hoc` home of its owner and states no pattern (an older host). */
   crownDespiteAdHoc?: boolean
   /** null: not on the wire (an older MCP server states no card's data in its
@@ -442,6 +442,9 @@ export interface PermissionPrompt {
   description: string | null
   /** A hint for the buttons; the server's route and the host check again. */
   answerable: boolean
+  /** The prompt may already be answered at the terminal (#1696): a hint, never a state or a verdict.
+   * A server without it sends none, read as false. */
+  doubt: boolean
   last: "refused" | null
   outcome: PromptOutcome | null
 }
@@ -508,7 +511,7 @@ export interface Ask {
   /** The ask's title line, plain text (at most 200 characters). */
   need: string
   at: number
-  /** `expired` after 24 h is a hint: the asking server decides. */
+  /** `expired` after 24 h without an answer is a hint: the asking server decides. */
   end: "open" | "answered" | "expired"
   /** The strongest mark: its asked human is the operator's anchor (ADR-015
    * point 4); null (n/a) until the login's own record, which gives the anchor,
@@ -549,6 +552,12 @@ export interface Ask {
   /** The console may answer it (RT-6.43 step 14): an ask over NATS, whole, open, of a
    * reachable agent whose release reads console answers. A hint; the server checks again. */
   consoleAnswer?: boolean
+  /** A free text to the asking agent can reach it (RT-6.43 step 14, ADR-031): the card shows
+   * the field. A hint; the server checks again. */
+  consoleRemark?: boolean
+  /** The answer this login sent to the ask of an agent whose session ended (#1547), held by the
+   * console server until the card ends; absent for none. */
+  sent?: AnswerChoice
   /** Asked outside the asking agent's attested home (the lobby, a guest channel): a person's
    * answer right covers only that home, so the console does not answer it (RT-6.43 step 14). */
   outsideHome?: boolean
@@ -596,6 +605,8 @@ export interface Post {
   at: number
   /** The bus word first when the post carries one. */
   message: string
+  /** The text was cut: `message` is its beginning. */
+  truncated?: boolean
 }
 
 export interface ThreadPage {
@@ -900,10 +911,11 @@ export interface GoalsAnswer {
 
 /** The whole API the app needs (ADR-015 point 10). */
 /** One service tile of `GET /v1/services` (ADR-044). `since` and `last` are Unix seconds;
- * `reason` is one word with a fault; a number the server does not have is null. */
+ * `reason` is one word with a fault; a number the server does not have is null. `loading`: the
+ * session has not read the service's record yet. */
 export type ServiceTile = {
   id: "auth" | "nats" | "bridge" | "console"
-  state: "ok" | "fault" | "none"
+  state: "ok" | "fault" | "none" | "loading"
   since: number | null
   last: number | null
   reason: string | null
@@ -938,6 +950,9 @@ export interface ConsoleApi {
    * their own name (RT-6.43 step 14); throws AnswerRefused when nothing was sent. */
   /** `proof`: base64url of a signed approval's envelope (RT-6.56), only for a classed ask. */
   answerAsk(ask: Ask, choice: AnswerChoice, proof?: string | null): Promise<AnswerSent>
+  /** `POST /v1/asks/remark` (RT-6.43 step 14): a free text on an open ask, which approves
+   * nothing. Resolves only once the server answered `sent`; throws AnswerRefused otherwise. */
+  sendRemark(askId: string, text: string): Promise<void>
   /** `GET /v1/groups`: the groups of the list and the panel's numbers (#283). */
   groups(by: GroupBy, scope: Scope): Promise<GroupsAnswer>
   /** `GET /v1/graph`: the graph beside the list, over the same scope (#353). */
