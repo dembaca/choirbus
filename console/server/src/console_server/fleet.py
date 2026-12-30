@@ -364,9 +364,9 @@ class Fleet:
         got = once.records.get((home, owner))
         if got is None:
             holder = self.holder_of(home) or ""
-            owners = {a for a, row in self._attests.items() if owner_token(row[2].owner_anchor) == owner}
+            writers = {a: owner_token(row[2].owner_anchor) for a, row in self._attests.items()}
             record = None if home in once.ad_hoc else self._roles.record(
-                home, holder, self.claim_times(home).get(holder, 0.0), owners, self.server_now)
+                home, holder, self.claim_times(home).get(holder, 0.0), owner, writers, self.server_now)
             got = once.records[(home, owner)] = (bool(holder), record)
         return got
 

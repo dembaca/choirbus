@@ -237,13 +237,22 @@ def test_a_record_from_before_the_claim_gives_way_and_a_gone_agent_loses_its_ech
     feed(*record(A, (ACTIVE,)), at=NOW - 500)                          # the owner's newest, not the holder's
     feed(*record(B), at=NOW - 900)
     feed("presence.crown.dev." + B, encode_claim())
-    held = f._roles.record("dev", B, f.claim_times("dev")[B], {A, B}, NOW)
+    held = f._roles.record("dev", B, f.claim_times("dev")[B], "dion", {A: "dion", B: "dion"}, NOW)
     assert held is not None and [r.agent for r in held.reviewers] == [A]
     subject, data = presence(A)
     feed(subject, json.dumps({**json.loads(data), "review": {"state": "active"}}).encode())
     assert f._roles.review(A, NOW) is not None
     feed(*presence(A, state="offline"))                                # it left: no echo any more
     assert f._roles.review(A, NOW) is None
+
+
+def test_an_unreadable_record_counts_as_absent_the_holders_too() -> None:
+    f, feed = fleet()
+    feed(*record(A, (ACTIVE,)), at=NOW - 500)
+    feed("presence.role.dev." + B, b"{broken", at=NOW)                  # the holder's own
+    held = f._roles.record("dev", B, f.claim_times("dev")[B], "dion", {A: "dion", B: "dion"}, NOW)
+    assert held is not None and [r.agent for r in held.reviewers] == [A]
+    assert f._roles.record("dev", B, NOW, "dion", {A: "erin", B: "dion"}, NOW) is None
 
 
 async def test_another_persons_agent_in_the_own_home_is_no_wish_of_mine(console: Any, monkeypatch: Any) -> None:

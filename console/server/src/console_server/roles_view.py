@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -125,18 +126,14 @@ class RoleBook:
         got = roles.decode_review(held[1], int(now), int(held[0]))
         return None if isinstance(got, roles.Refused) else got
 
-    def record(self, home: str, holder: str, since: float, owners: set[str],
+    def record(self, home: str, holder: str, since: float, owner: str, writers: Mapping[str, str],
                now: float) -> roles.RoleRecord | None:
-        """The record that counts: the holder's own, written since its claim; else the newest
-        one by an agent in ``owners`` (the home owner's own). The server's times decide."""
-        rows = {w: r for w, r in self._records.get(home, {}).items() if now - r[0][0] < KEPT_SEC}
-        mine = rows.get(holder)
-        if mine is not None and mine[0][0] >= since:
-            return _decoded(mine, now)
-        for row in sorted((r for w, r in rows.items() if w in owners), reverse=True):
-            if (got := _decoded(row, now)) is not None:
-                return got
-        return None
+        """The record that counts, by the host's own rule (`roles.pick_record`); `writers` states each
+        agent's attested owner in token form."""
+        rows = [roles.RoleCandidate(w, data, int(at[0]), writers.get(w))
+                for w, (at, data) in self._records.get(home, {}).items() if now - at[0] < KEPT_SEC]
+        picked = roles.pick_record(rows, holder or None, int(since) if holder else None, owner, int(now))
+        return None if picked is None else picked.record
 
 
 def _decoded(row: tuple[tuple[float, int], bytes], now: float) -> roles.RoleRecord | None:
