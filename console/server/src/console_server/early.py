@@ -107,6 +107,17 @@ def renewal_pending(reader: Any, home: str) -> bool:
     return trigger is not None and trigger.pending(home)
 
 
+async def renew_for_right(reader: Any, home: str) -> bool:
+    """The session's credential names no trust right in `home` (#1812), a home of the person's
+    own agents: renew early, once per home. True when a newer credential stands — the login
+    service read the trust index at its issue, so it carries the right; whether it does the
+    caller reads from the login service's word of the person's agents against its issue time."""
+    trigger: Trigger | None = getattr(reader, "early", None)
+    if trigger is None:
+        return False
+    return await trigger.renew_right(home)
+
+
 class Limit:
     """Early renewals of all sessions, spread in time: BURST at once, then one every
     GAP_SEC: a quarter of the login service's refill and a sixth of its burst at most."""
@@ -249,6 +260,31 @@ class Trigger:
             return False
         if self.standing > since:
             return True
+        deadline = time.monotonic() + ANSWER_WAIT_SEC
+        dial = self._tried.get(home)
+        if dial is None:
+            wait = self.limits.answer.reserve(ANSWER_WAIT_SEC)
+            if wait is None:
+                return False
+            dial = self._tried[home] = self.dials + 1
+            # not awaited: a caller that goes away leaves the renewal asked for
+            asyncio.get_running_loop().call_later(wait, self._fire, dial)
+        elif self.standing >= dial:
+            return False         # its renewal came and did not bring the right
+        return await self._until_standing(dial, deadline)
+
+    @property
+    def credential_iat(self) -> int | None:
+        """When the login's own record that stands was issued (#1812): the caller compares it
+        with the login service's word of the person's agents, both its own clock."""
+        return self._credential[0] if self._credential is not None else None
+
+    async def renew_right(self, home: str) -> bool:
+        """The trust right in `home` (#1812), a home of the person's own agents the caller
+        names: as ``renew_for``, but no attested answer home is asked for. True once a newer
+        credential stands; False when `home` had its renewal already, finds no slot or is not
+        there within ANSWER_WAIT_SEC. One renewal per home until the next scheduled one,
+        whatever came of it: no loop, also not when the right stays away."""
         deadline = time.monotonic() + ANSWER_WAIT_SEC
         dial = self._tried.get(home)
         if dial is None:

@@ -7,11 +7,13 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from choirbus.natsbus import PresenceCard, encode_presence
 
-from console_server import auth, config, early
+from console_server import app, auth, config, early
 from console_server.app import Console
 from console_server.fleet import Fleet
 from console_server.nats_read import PersonReader, View
@@ -540,3 +542,70 @@ async def test_the_ask_is_checked_again_after_the_wait(console, monkeypatch) -> 
     reader.early = Trigger()  # type: ignore[attr-defined]
     assert (await post(console, body_of()))[0] == 404
     assert reader.sent == []
+
+
+# --- the trust right of a home of the person's own agents (#1812) ----------------------------
+
+def trust_view_of(t: early.Trigger, member: bool = False) -> Any:
+    """A view whose reader is an operator's, with `t` as its early-renewal trigger (#1812)."""
+    return SimpleNamespace(reader=SimpleNamespace(member=member, early=t))
+
+
+async def test_a_home_of_their_agents_gets_one_renewal_of_the_trust_right() -> None:
+    """#1812: ``renew_right`` renews for a home the caller names, no attested answer home
+    needed; one per home until the next scheduled one, whatever came of it: no loop."""
+    t = trigger_of(Fleet(), "dion")
+    assert t.credential_iat is None
+    renewed(t, 100)
+    assert t.credential_iat == 100
+    done = asyncio.ensure_future(t.renew_right("dev"))
+    await settle()
+    renewed(t, 200)
+    assert await done is True
+    assert await t.renew_right("dev") is False          # its renewal came, whatever it brought
+    t.scheduled()
+    done = asyncio.ensure_future(t.renew_right("dev"))
+    await settle()
+    renewed(t, 300)
+    assert await done is True
+    assert await early.renew_for_right(SimpleNamespace(), "dev") is False   # no trigger: nothing asked
+
+
+async def test_the_trust_state_covers_by_the_login_service_s_own_clock() -> None:
+    """#1812 (``app._trust_state``): a home is covered where an agent of the person's held a
+    credential already when the session's credential was issued (`last_login`, the login
+    service's own clock, which read the trust index at the issue); a home that appeared after
+    it is covered once the renewal lands."""
+    person = auth.Operator(username="pat", display="Pat", groups=("staff",), sub="sub-pat",
+                           auth_time=time.time())
+    rows = [{"home": "dev", "last_login": 100}, {"home": "ops", "last_login": 300}]
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    got = await app._trust_state(trust_view_of(t), rows, person)
+    assert got["covered"] == ["dev"] and 0 < got["left"] <= 600
+    # the home that appeared after the issue: the renewal the state asks for covers it
+    asyncio.get_running_loop().call_later(0.0, lambda: renewed(t, 400))
+    got = await app._trust_state(trust_view_of(t), rows, person)
+    assert got["covered"] == ["dev", "ops"]
+
+
+async def test_the_trust_state_without_a_renewal_or_a_window(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1812: a home whose renewal does not come stays uncovered, and none is asked for once
+    the login's window is over (a renewal cannot bring the trust right); a session that sends
+    per signature, a member's or a send-only one, covers every agent home."""
+    monkeypatch.setattr(early, "ANSWER_WAIT_SEC", 0.05)
+    person = auth.Operator(username="pat", display="Pat", groups=("staff",), sub="sub-pat",
+                           auth_time=time.time())
+    rows = [{"home": "dev", "last_login": 100}, {"home": "ops", "last_login": 300}]
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    got = await app._trust_state(trust_view_of(t), rows, person)
+    assert got["covered"] == ["dev"]        # ops was asked for and no renewal came within the wait
+    stale = auth.Operator(username="pat", display="Pat", groups=("staff",), sub="sub-pat",
+                          auth_time=time.time() - 10_000)
+    got = await app._trust_state(trust_view_of(t), rows, stale)
+    assert got["left"] == 0 and got["covered"] == ["dev"]   # the window is over: none asked
+    got = await app._trust_state(trust_view_of(t, member=True), rows, stale)
+    assert got["covered"] == ["dev", "ops"]                  # a member sends per signature
+    got = await app._trust_state(SimpleNamespace(reader=None), rows, person)
+    assert got["covered"] == ["dev", "ops"]                 # so does a session without a reader
