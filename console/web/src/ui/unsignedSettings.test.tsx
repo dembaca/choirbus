@@ -293,7 +293,7 @@ describe("RT-6.64 step 1: Save with a login older than 10 minutes (RT-6.52 step 
 })
 
 describe("RT-6.64 step 8: the box after the first passkey", () => {
-  const settings = () => render(() => useHomeSettings({ api, me, data, mine: null, open: null }))
+  const settings = () => render(() => useHomeSettings({ api, me, data, mine: { agents: null }, open: null }))
   const box = () => {
     const { approvals, foreign, settings: s, signAll } = settings()
     const all = { ...signAll, run: null }
@@ -321,7 +321,7 @@ describe("RT-6.64 step 8: the box after the first passkey", () => {
 
 describe("RT-6.64 step 1: the pair below a home's settings (#1594)", () => {
   it("says Save while the foreign requests go out without a signature, else Sign", () => {
-    const at = () => render(() => useHomeSettings({ api, me, data, mine: null, open: "garden" }))
+    const at = () => render(() => useHomeSettings({ api, me, data, mine: { agents: null }, open: "garden" }))
     const pair = (view: KeysView) => {
       at().approvals.setView(view)
       return renderToStaticMarkup(<>{at().pair("garden")}</>)

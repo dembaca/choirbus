@@ -14,7 +14,7 @@ import { onMandates } from "../trust/mandateStore"
 import { keyState } from "../trust/unsigned"
 import { failureText, loadKey, nowSec, useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
-import { useMyAgents } from "./useMyAgents"
+import { useMyAgents, agentIn, maySave } from "./useMyAgents"
 import { BotIcon, CrossIcon, Crown, HourglassIcon, PencilIcon, TrashIcon, ClockIcon } from "./icons"
 import { endsSoon, shortDay } from "./term"
 import "./Homes.css"
@@ -237,12 +237,14 @@ function MandateAsk({ h, coordinator, day, note, busy, onSign, onCancel }: {
  * counting, with the page's notice saying so — another click tries both again. A cancelled gesture changes
  * nothing (#1383): neither step goes on. A login too old to send is named before the passkey is asked for,
  * with the link of a fresh one. */
-function MandatePasskey({ h, by, choice, mandate, quiet, onAct }: {
+function MandatePasskey({ h, by, choice, mandate, quiet, onAct, noRight }: {
   h: string; by: MandateBy; choice: MandateChoice
   mandate: { home: string; until?: string; note?: string } | null | undefined
   /** Whether the fields were never touched: the record's own rules are not said yet (#1383). */
   quiet: boolean
   onAct: Act
+  /** The home's settings may not be saved now (#1812): the passkey's button stays off until they may. */
+  noRight?: boolean
 }) {
   const [ask, setAsk] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -286,7 +288,7 @@ function MandatePasskey({ h, by, choice, mandate, quiet, onAct }: {
   }
   return (
     <>
-      <button type="button" className="homes-primary" disabled={mandate === undefined || problem !== null || busy}
+      <button type="button" className="homes-primary" disabled={mandate === undefined || problem !== null || busy || noRight === true}
         aria-label={`Save the mandate of ${h} with the passkey`}
         onClick={() => { setLine(null); setAsk(true) }}>Save with passkey</button>
       {!quiet && problem !== null && <p className="homes-note homes-follow__line" role="alert">{problem}</p>}
@@ -305,7 +307,7 @@ function MandatePasskey({ h, by, choice, mandate, quiet, onAct }: {
  * passkey" signs the record first (MandatePasskey), and with a key list that is not read (keyState) no button
  * works until it is: only where no key ever was do the buttons without a signature show. No hooks: the drafts
  * live in the page. */
-function MandateSetting({ h, a, d, set, onAct, now, homes, by }: SettingProps & { now: number; homes: TaskHomes; by?: MandateBy }) {
+function MandateSetting({ h, a, d, set, onAct, now, homes, by, noRight }: SettingProps & { now: number; homes: TaskHomes; by?: MandateBy; noRight?: boolean }) {
   const { mHome, until, note } = mandateTyped(a, d)
   const signer = by !== undefined ? followSignerOf(by.view, loadKey(by.anchor)?.cred ?? null, location.hostname) : null
   const ready = (by?.anchor ?? "") !== "" && signer !== null && signer.key !== null && !signer.unsigned
@@ -339,7 +341,7 @@ function MandateSetting({ h, a, d, set, onAct, now, homes, by }: SettingProps & 
         value={note} onChange={(e) => { set({ note: e.target.value }) }} />
       {ready && by !== undefined ? (
         <MandatePasskey h={h} by={by} choice={choice} mandate={mandate}
-          quiet={d.mHome === undefined && d.until === undefined} onAct={onAct} />
+          quiet={d.mHome === undefined && d.until === undefined} onAct={onAct} noRight={noRight} />
       ) : unsigned ? (
         <>
           <button type="button" disabled={mandate === undefined} aria-label={`Save the mandate of ${h}`}
@@ -403,15 +405,16 @@ const settingProps = ({ home, draft, setDraft, onAct }: SectionProps): SettingPr
   ({ h: home.name, a: home.agents, d: draft ?? AGENTS_EMPTY, set: setDraft ?? (() => {}), onAct })
 
 /** One home's coordinator switch with "Accept tasks from" on its line, and below them the signed settings' "Sign" and "Discard"
- * (`pair`, #1594). No hooks: the drafts live in the page. */
-export function CoordinationSettings(p: SectionProps & { signing?: ReactNode; pair?: ReactNode; homes?: TaskHomes; by?: PatternBy }) {
+ * (`pair`, #1594). No hooks: the drafts live in the page. `noRight` (#1812): the home's settings may not be saved now,
+ * so the switch's and the mandate's passkey buttons stay off until they may. */
+export function CoordinationSettings(p: SectionProps & { signing?: ReactNode; pair?: ReactNode; homes?: TaskHomes; by?: PatternBy; noRight?: boolean }) {
   const s = settingProps(p)
-  const tasks = <MandateSetting {...s} now={p.now ?? Date.now()} homes={p.homes ?? NO_TASK_HOMES} by={p.by} />
+  const tasks = <MandateSetting {...s} now={p.now ?? Date.now()} homes={p.homes ?? NO_TASK_HOMES} by={p.by} noRight={p.noRight} />
   return (
     <section className="homes-section" aria-label={`Coordination Settings of ${s.h}`}>
       <h3 className="homes-add__title">Coordination Settings</h3>
       <div className="homes-coord">
-        {p.by ? <PatternSwitch key={s.h} home={s.h} by={p.by} tasks={tasks} /> : tasks}
+        {p.by ? <PatternSwitch key={s.h} home={s.h} by={p.by} tasks={tasks} noRight={p.noRight} /> : tasks}
         {p.signing}
       </div>
       {p.pair}
@@ -1019,8 +1022,24 @@ function draftsAfter(was: Record<string, Draft>, body: HomeAct): Record<string, 
   return { ...was, [body.home]: EMPTY }
 }
 
-/** The forms of one open home, in their order. No hooks: the drafts live in the page. */
-function HomeForms({ home, by, names, draft = EMPTY, agentsDraft, setDraft, setAgentsDraft, onAct, now, signing, pair, homes }: {
+/** What an open home of hers says where no agent of her own runs in it (#1812): nothing that needs the
+ * trust right can be saved there until one does, and "Add agent" next to it opens the drawer. Not for a
+ * halted home: nothing runs there, as its state says. */
+export function NoAgentHere({ home, onAddAgent }: { home: string; onAddAgent?: (home: string) => void }) {
+  return (
+    <div className="homes-noagent" role="note" aria-label={`No agent of yours in ${home}`}>
+      <span>No agent of yours here</span>
+      {onAddAgent && (
+        <button type="button" className="homes-primary" aria-label={`Add agent to ${home}`}
+          onClick={() => { onAddAgent(home) }}>Add agent</button>
+      )}
+    </div>
+  )
+}
+
+/** The forms of one open home, in their order. No hooks: the drafts live in the page. `noAgent` and
+ * `noRight` (#1812): no agent of hers runs in the home, and its settings may not be saved now. */
+export function HomeForms({ home, by, names, draft = EMPTY, agentsDraft, setDraft, setAgentsDraft, onAct, now, signing, pair, homes, noAgent, noRight, onAddAgent }: {
   home: HomeRecord
   names: Record<string, string>
   draft?: Draft
@@ -1033,14 +1052,21 @@ function HomeForms({ home, by, names, draft = EMPTY, agentsDraft, setDraft, setA
   pair?: ReactNode
   homes: TaskHomes
   by: PatternBy
+  /** No agent of hers runs in the home (#1812): the note above the fields. */
+  noAgent?: boolean
+  /** The home's settings may not be saved now (#1812): the Save buttons that need the trust right stay off. */
+  noRight?: boolean
+  /** Opens the "Add an agent" drawer with this home. */
+  onAddAgent?: (home: string) => void
 }) {
   const typed = { home, draft, setDraft, onAct }
   const agents = { home, draft: agentsDraft, setDraft: setAgentsDraft, onAct, now }
   return (
     <>
+      {noAgent === true && !home.halt && <NoAgentHere home={home.name} onAddAgent={onAddAgent} />}
       <PurposeSetting {...typed} />
       <MembersSetting {...typed} names={names} />
-      <CoordinationSettings {...agents} signing={signing} pair={pair} homes={homes} by={by} />
+      <CoordinationSettings {...agents} signing={signing} pair={pair} homes={homes} by={by} noRight={noRight} />
       <HomeActions {...typed} />
       <DebugSection {...agents} />
     </>
@@ -1167,12 +1193,14 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
                 <HomeForms home={home} by={{ api, anchor: me.anchor ?? "", view: approvals.view, cards,
                   ...(me.loginFreshUntil !== undefined ? { fresh: { until: me.loginFreshUntil, login: me.freshLogin } } : {}) }} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
                   signing={selects(home.name, home.public)} pair={pair(home.name)}
+                  noAgent={agentIn(mine, home.name) === false} noRight={maySave(mine, home.name) === false} onAddAgent={onAddAgent}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }}
                   setAgentsDraft={(patch) => { setAgentsDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? AGENTS_EMPTY), ...patch } })) }} />
               </HomeRow>
             )} />
           </YourHomes>
-          {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine} open={follow} onAddAgent={onAddAgent}
+          {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine.agents} open={follow} onAddAgent={onAddAgent}
+            noRight={(h) => maySave(mine, h) === false}
             approvals={memberParts} keys={keys} reads={reads} onKeys={approvals.setView} />}
         </div>
       )}

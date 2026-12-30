@@ -29,9 +29,9 @@ const text = (node: ReactNode): string => Array.isArray(node) ? node.map(text).j
   : typeof node === "string" ? node : isValidElement(node) ? all(node).slice(0, 1).map((e) =>
     text(typeof e.type === "function" ? (e.type as (p: unknown) => ReactNode)(e.props) : e.props.children)).join("") : ""
 
-function page(cards: AgentCard[] = [], sent: TrustSend[] = [], view: KeysView | null = VIEW) {
+function page(cards: AgentCard[] = [], sent: TrustSend[] = [], view: KeysView | null = VIEW, noRight?: boolean) {
   const by: PatternBy = { api: { trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi, anchor: "hu-dion", view, cards }
-  const tree = () => all(render(() => PatternSwitch({ home: "alpha", by, tasks: <span id="tasks">Accept tasks from</span> })))
+  const tree = () => all(render(() => PatternSwitch({ home: "alpha", by, tasks: <span id="tasks">Accept tasks from</span>, noRight })))
   const button = (label: string) => tree().find((e) => e.type === "button" && text(e.props.children).includes(label))
   return {
     button,
@@ -139,6 +139,16 @@ describe("the switch Coordinator / No coordinator of a home (ADR-026 point 3, #8
     // switched and not yet saved: the save button's turn, no second way
     p.click("👑")
     expect(p.renew()).toBeUndefined()
+  })
+
+  it("keeps its passkey's button and the Renew off while the home may not be saved (#1812)", () => {
+    const standing = page([card({ pattern: "ad-hoc", patternCounts: true })], [], VIEW, true)
+    expect(standing.renew()?.props.disabled).toBe(true)
+    standing.click("Coordinator")
+    expect(standing.button("Save with passkey")?.props.disabled).toBe(true)
+    // and on again where the right is there: the gate is the page's word, not the switch's
+    const free = page([card({ pattern: "ad-hoc", patternCounts: true })], [], VIEW)
+    expect(free.renew()?.props.disabled).toBeUndefined()
   })
 
   it("tells the page when a pattern was kept", () => {

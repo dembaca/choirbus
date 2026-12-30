@@ -105,7 +105,7 @@ const kept = async (iat: number, over: Partial<SavedForeign> = {}): Promise<Save
   default: "nobody", homes: [], own: [], iat, until: iat + 30 * DAY, envelope: text(await requests(iat, { default: "nobody", homes: [] })), exp: iat + 7 * DAY, took: ["garden"], old: {}, failed: [], ...over })
 const agent = (iat: number): MyAgent => ({ name: "a", home: "garden", last_login: 0, approvals: { level: "host", iat }, foreign_requests: { iat } })
 
-const page = () => render(() => useHomeSettings({ api, me: who, data, mine, open: null }))
+const page = () => render(() => useHomeSettings({ api, me: who, data, mine: { agents: mine }, open: null }))
 const html = () => { const p = page(); return renderToStaticMarkup(<SignedApprovals a={p.approvals} f={p.foreign} s={p.settings} api={api} me={me} data={data} />) }
 /** One setting's row, from its label to the next. */
 const row = (label: string): string => {

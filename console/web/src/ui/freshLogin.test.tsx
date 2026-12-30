@@ -161,7 +161,7 @@ function Page({ me, api, pick, seen, open = "shop" }: {
   me: Operator; api: ConsoleApi; pick: (a: Approvals, f: Foreign) => void
   seen: (h: ReturnType<typeof useHomeSettings>) => void; open?: string | null
 }) {
-  const h = useHomeSettings({ api, me, data, mine: null, open, onMe: () => {} })
+  const h = useHomeSettings({ api, me, data, mine: { agents: null }, open, onMe: () => {} })
   if (!picked) { picked = true; pick(h.approvals, h.foreign) }
   seen(h)
   return <>{h.selects("shop", false)}{h.pair("shop")}

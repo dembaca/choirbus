@@ -37,7 +37,7 @@ const textOf = (node: ReactNode): string => {
 }
 
 /** The setting on its page, with a passkey of the person's listed; `net.refuse` makes the send fail. */
-function page(agents?: HomeAgents, net: { refuse: boolean } = { refuse: false }) {
+function page(agents?: HomeAgents, net: { refuse: boolean } = { refuse: false }, noRight?: boolean) {
   const sent: TrustSend[] = []
   const acts: HomeAct[] = []
   const api = { trustSend: async (b: TrustSend) => { if (net.refuse) throw new Error("the login service refused"); sent.push(b) } } as unknown as ConsoleApi
@@ -46,7 +46,7 @@ function page(agents?: HomeAgents, net: { refuse: boolean } = { refuse: false })
   const setDraft = (patch: Partial<AgentsDraft>): void => { draft = { ...draft, ...patch } }
   const tree = () => all(render(() => CoordinationSettings({
     home, draft, setDraft, onAct: (b) => { acts.push(b) },
-    by: { api, anchor: "hu-dion", view: VIEW }, homes: { own: ["web"], member: [] },
+    by: { api, anchor: "hu-dion", view: VIEW }, homes: { own: ["web"], member: [] }, noRight,
   })))
   return {
     sent, acts,
@@ -316,5 +316,23 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
       && e.props["aria-label"] === label)?.props as { title?: string }).title
     expect(title("Save the mandate of alpha")).toContain("All your passkeys were removed")
     expect(title("End the mandate of alpha")).not.toContain("not read yet")
+  })
+
+  it("keeps the passkey's Save off while the home may not be saved; the login service's own way stays on (#1812)", () => {
+    const gated = page({ mandate: STANDING }, { refuse: false }, true)
+    expect(gated.button("Save with passkey")?.props.disabled).toBe(true)
+    // without a passkey the setting goes over the login service as today: the owner's right, never gated
+    const acts: HomeAct[] = []
+    const bare = { rp_id: "", keys: [], removed: [] } as unknown as KeysView
+    const api = { trustSend: async () => {} } as unknown as ConsoleApi
+    const tree = () => all(render(() => CoordinationSettings({
+      home: { name: "alpha", owner: "dion", public: true, agents: { mandate: STANDING } },
+      draft: {}, setDraft: () => {}, onAct: (b) => { acts.push(b) },
+      by: { api, anchor: "hu-dion", view: bare }, homes: { own: ["web"], member: [] }, noRight: true,
+    })))
+    const save = tree().find((e) => e.type === "button" && e.props["aria-label"] === "Save the mandate of alpha")
+    ;(save?.props as { onClick: () => void }).onClick()
+    expect(save?.props.disabled).toBe(false)
+    expect(acts).toEqual([{ act: "agents", home: "alpha", mandate: { home: "web", until: "2027-01-15", note: "release" } }])
   })
 })
