@@ -7,6 +7,7 @@ Only the tool reads that way (`shown_thread`): the checks that decide by a threa
 Against a fake bridge on a real nats-server (the rig of test_natsbus.py, CB_TEST_NATS=1).
 """
 
+import dataclasses
 from typing import Any
 
 import pytest
@@ -317,6 +318,13 @@ async def test_a_copy_shown_under_its_bus_id_keeps_the_bridges_word(
         assert foreignview._said_sender(port, by_id["n1:home:6"]) == me
         assert port.bridge_word("n1:home:6") == port.bridge_word(REPLY_MM) is not None
         assert port.bridge_word("n1:home:5") is None and port.bridge_word(ROOT_MM) is None
+        # a copy is never older than its original: once the host holds the post, the word's time must be its time
+        word = port.bridge_word(REPLY_MM)
+        assert word is not None
+        _hold(port, 6, me, "the reply")
+        assert port.bridge_word("n1:home:6") is None and port.bridge_word(REPLY_MM) == word
+        port._posts[HOME][6] = dataclasses.replace(port._posts[HOME][6], create_at=word.at_ms)  # type: ignore[index]
+        assert port.bridge_word("n1:home:6") == word
     finally:
         await port.stop()
 

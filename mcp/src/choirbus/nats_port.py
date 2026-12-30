@@ -6019,12 +6019,17 @@ class NatsPort:
         """What the bridge said of the Mattermost post `mm_post` in a history answer this port read (ADR-046):
         the post it copies with its NATS sender, or the post its note line is about; None where it said
         nothing. A copy a read showed under its bus id (`_shown_post`) is found by that id too, where the word
-        names that very post. For reading and attribution alone: it sets no trust, wakes nobody and makes no task."""
+        names that very post and, where the host holds that post, its time (a copy is never older than its original).
+        For reading and attribution alone: it sets no trust, wakes nobody and makes no task."""
         shown = self._shown_words.get(mm_post)
         if shown is None:
             return self._bridge_words.get(mm_post)
         word = self._bridge_words.get(shown)
-        return word if word is not None and word.of == mm_post else None
+        if word is None or word.of != mm_post:
+            return None
+        if word.seq not in self._posts.get(word.home, {}):
+            return word
+        return word if word.at_ms == self._posts[word.home][word.seq].create_at else None
 
     def _shown_under(self, bus_id: str, mm_post: str) -> None:
         """Notes that a read shows the copy `mm_post` under `bus_id`, for `bridge_word`; bounded as the words are."""
