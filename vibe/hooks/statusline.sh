@@ -40,10 +40,9 @@ pid="${CB_VIBE_PID:-}"
 case "$pid" in ''|*[!0-9]*) exit 0 ;; esac
 [ "$pid" -gt 1 ] || exit 0  # 0 and 1 belong to no Vibe process
 # The folder too, as the server keys it (#532): the installer's CB_WORKSPACE, else the session's.
-dir=""
-if [ -f "${PLUGIN_ROOT}/mcp.json" ]; then
-  dir="$(sed -n 's/.*"CB_WORKSPACE"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "${PLUGIN_ROOT}/mcp.json")"
-fi
+# Read as JSON, never as text: json.dumps wrote mcp.json, so a folder that is not ASCII stands
+# there escaped, and a text pattern would cut the key from the escape (#532 review).
+dir="$(hook_json env CB_WORKSPACE)"
 [ -n "$dir" ] || dir="$(json_field "$payload" cwd)"
 [ -n "$dir" ] || exit 0
 key="$(printf '%s' "$dir" | { shasum 2>/dev/null || sha1sum; } | cut -c1-16)"

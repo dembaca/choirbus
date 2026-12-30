@@ -52,12 +52,7 @@ def workspace(payload: dict[str, Any]) -> str:
     It is what the hook and the server cut the folder key of this session's files from
     (state_file, #532): two Vibe sessions in one folder are told apart by their pids, and a
     process number that comes round again after a reboot by their folders."""
-    try:
-        servers = json.loads((Path(os.environ["PLUGIN_ROOT"]) / "mcp.json").read_text())["mcpServers"]
-        named = servers["choirbus-vibe"]["env"].get("CB_WORKSPACE")
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        named = None
-    return os.path.realpath(str(named or payload["cwd"]))
+    return os.path.realpath(hook_json.plugin_env("CB_WORKSPACE") or payload["cwd"])
 
 
 def vibe_pid() -> str:

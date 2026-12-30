@@ -4,6 +4,8 @@
                                        never one nested in a tool's arguments; nothing when it
                                        is missing, null or no string
     hook_json.py log <event>          the payload on stdin: adds its KEPT fields to the log
+    hook_json.py env <name>           the plugin's own mcp.json (PLUGIN_ROOT): the string <name>
+                                       of its server's env, nothing without one
     hook_json.py say <name> <value>…  prints one JSON object of these strings
 """
 
@@ -13,6 +15,7 @@ import json
 import os
 import sys
 import time
+from pathlib import Path
 from typing import Any
 
 #: What the log keeps of a payload: never a prompt, a reply or a tool's arguments.
@@ -37,6 +40,25 @@ def log(event: str) -> None:
     write_log(event, read())
 
 
+def plugin_env(name: str) -> str:
+    """The plugin's own mcp.json (PLUGIN_ROOT), the directory a hook runs in: the string `name`
+    of its server's env, "" without the file or the name. json.dumps wrote the file, so a path
+    that is not ASCII stands there as an escape: a reader that takes the text as it stands gets
+    the escape and misses the folder it names (tests/vibe/test_vibe_statusline.py)."""
+    try:
+        servers = json.loads((Path(os.environ["PLUGIN_ROOT"]) / "mcp.json").read_text())["mcpServers"]
+        value = servers["choirbus-vibe"]["env"].get(name)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return ""
+    return value if isinstance(value, str) else ""
+
+
+def env(name: str) -> None:
+    value = plugin_env(name)
+    if value:
+        print(value)
+
+
 def write_log(event: str, payload: dict[str, Any]) -> None:
     folder = os.path.join(os.environ["PLUGIN_DATA"], "probe")
     os.makedirs(folder, exist_ok=True)
@@ -50,7 +72,7 @@ def main(args: list[str]) -> None:
     if args[0] == "say":
         print(json.dumps({args[i]: args[i + 1] for i in range(1, len(args), 2)}))
     else:
-        {"field": field, "log": log}[args[0]](args[1])
+        {"field": field, "log": log, "env": env}[args[0]](args[1])
 
 
 if __name__ == "__main__":
