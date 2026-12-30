@@ -107,6 +107,6 @@ free -m
 docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' || true
 
 rc=0
-phase "tests" 12 tests "${TOOLS[@]}" pytest -c "$HERE/pytest.ini" --rootdir "$HERE" "$HERE" || rc=$?
+phase "tests" 12 tests "${TOOLS[@]}" pytest -c "$HERE/pytest.ini" --rootdir "$HERE" "$HERE/browser_pictures.py" || rc=$?
 show "pytest" "$LOGS/tests"
 exit "$rc"

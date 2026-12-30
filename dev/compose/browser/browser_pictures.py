@@ -74,6 +74,7 @@ def _temporary_looks(page: Page, need: str, screenshot: Callable[[Page, str], Pa
     for width in WIDTHS:
         page.set_viewport_size({"width": width, "height": 900})
         page.goto(f"{CONSOLE}/?view=asks")
+        show_asks(page, "Open")     # the page remembers the filter
         unfold_ask(page, need).get_by_role("button", name="Chat with agent").click()
         drawer = page.get_by_role("complementary", name="Detail")
         drawer.wait_for()
