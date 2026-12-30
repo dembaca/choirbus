@@ -248,10 +248,17 @@ export function toFlow(input: GraphInput): { nodes: Node[]; edges: Edge[] } {
 
   const order = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   const out = lightUp([...nodes.values()].sort(order), [...edges.values()].sort(order), cards, input.lit)
-  if (input.runsOn !== true) return out
-  // #1623: one labelled frame per machine an owner's shown agents name, and a
-  // hidden chain per frame that keeps its agents together in the column, so
-  // the frame wraps a block and not the whole column.
+  // #1623: the frames are the switch's, never the graph's own shape.
+  return withFrames(out, cards, input.runsOn === true)
+}
+
+/** #1623: one labelled frame per machine an owner's shown agents name, and a
+ * hidden chain per frame that keeps its agents together in the column, so
+ * the frame wraps a block and not the whole column; `on` false leaves the
+ * strip as it was. */
+function withFrames(out: { nodes: Node[]; edges: Edge[] }, cards: readonly AgentCard[], on: boolean):
+    { nodes: Node[]; edges: Edge[] } {
+  if (!on) return out
   const shown = new Set(out.nodes.filter((n) => kindOf(n) === "agent").map((n) => nameOf(n.id)))
   const frames = [...framesOf(cards, shown)].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
   for (const [id, frame] of frames) {
