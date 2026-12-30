@@ -59,8 +59,37 @@ function ChannelNode(props: NodeProps) {
   )
 }
 
+/** A machine's frame (#1623): the label and a border around the agents that
+ * run on it, drawn behind them. Marked when every agent of it is gone: red
+ * when one vanished without signing off, grey when all signed off or nothing
+ * states a reason; unmarked while one of them runs. */
+function MachineNode(props: NodeProps) {
+  const d = dataOf(props)
+  return (
+    <div className={`gframe${d.gone ? ` gframe--${d.gone}` : ""}`} role="presentation">
+      <span className="gframe__label">
+        <MachineIcon />
+        {d.label}
+      </span>
+    </div>
+  )
+}
+
+/** One neutral screen glyph for every kind of machine (the owner's word,
+ * n1:ai-agent-bus-dev:58895): no laptop, no rack, nothing that claims more
+ * than "a machine". */
+function MachineIcon() {
+  return (
+    <svg className="gframe__icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+      <rect x="1.5" y="2.5" width="13" height="9" rx="1.5" fill="none" stroke="currentColor" />
+      <path d="M5.5 13.5h5M8 11.5v2" stroke="currentColor" fill="none" />
+    </svg>
+  )
+}
+
 export const nodeTypes: NodeTypes = {
   person: PersonNode,
   agent: AgentNode,
   channel: ChannelNode,
+  machine: MachineNode,
 }

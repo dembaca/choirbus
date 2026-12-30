@@ -265,6 +265,12 @@ func (c *cl) personClaims(t *testing.T, key nkeys.KeyPair) *natsjwt.UserClaims {
 // at the check time now.
 func (c *cl) personClaimsAt(t *testing.T, key nkeys.KeyPair, tok string, now time.Time) *natsjwt.UserClaims {
 	t.Helper()
+	return c.claimsOfKind(t, key, tok, "", now)
+}
+
+// claimsOfKind is personClaimsAt with a connect name, the kind a member's reader asks for.
+func (c *cl) claimsOfKind(t *testing.T, key nkeys.KeyPair, tok, kind string, now time.Time) *natsjwt.UserClaims {
+	t.Helper()
 	srv, _ := nkeys.CreateServer()
 	pub, _ := key.PublicKey()
 	nonce := "nonce-answer"
@@ -274,6 +280,7 @@ func (c *cl) personClaimsAt(t *testing.T, key nkeys.KeyPair, tok string, now tim
 		q.ConnectOptions.Nkey = pub
 		q.ConnectOptions.SignedNonce = base64.RawURLEncoding.EncodeToString(sig)
 		q.ConnectOptions.Token = tok
+		q.ConnectOptions.Name = kind
 	}), now)
 	if err != nil {
 		t.Fatal(err)

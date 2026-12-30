@@ -391,10 +391,22 @@ PROVEN = {
         # the digest is drawn on chain/0134-ad-hoc, the tree that merges feat/807-display (the presence's
         # `pattern`, RT-6.62 step 10) with the open call's review fixes: the tags pass
         # #807 round 5: `pattern.offer` tells no change, the carrier's end does on the loop: the tags pass again
+        # #1843 (0.134.0): backlog's marks file names agents' posts in a list of their own (`Marks`, `load_marks`,
+        # `save_marks`, `AHEAD_CAP`), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1867 (0.134.0): no ask mode on the host (askroute, config's `UNREAD`, the records' readers), as far
         # as this walk reaches them; no reader of a bridge record changed: the tags pass again
         # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed: the tags pass
-        "d3f6a87aab8445ac0eaadfce91a7b6c423ff2fcfdc41666f1dd31f2011d0b0f0",
+        # #1623 (0.134.0): natsbus states the machine record (`decode_machine`'s bound is
+        # machine.whole now, and the module gained MACHINE_RENEW_SEC), which this walk reaches;
+        # no reader of a bridge record changed: the tags pass again; its review (MAX 80, the invisible
+        # characters, the removal record) moved the digest once more: the tags pass
+        # merged dev 1c2b88f27 (#807's chain) into #1623: both sides above, recomputed: the tags pass
+        # #1843 (0.134.0) merged with chain/0134-ad-hoc: both sides above, recomputed: the tags pass
+        # #1843 (0.134.0): the marks file's ids with their hand-over time (`told_ids`), which this walk reaches; no
+        # reader of a bridge record changed: the tags pass again
+        # merged dev 17e94f200 (#1595, #1877) into #1623: both sides above, recomputed: the tags pass
+        # merged PR #1884's head 05f6921c9 (dev 17e94f200) into #1400: both sides above, recomputed: the tags pass
+        "5f7368a7bd913c9d712e7dd0f42e15dc4973baf3c20f133ef7c150e861eeec65",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

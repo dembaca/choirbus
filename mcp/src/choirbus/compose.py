@@ -107,6 +107,7 @@ async def _remember(port: ChatPort, bot_id: str, channel_id: str, post: Post) ->
         if not bot_id:
             return
         unanswered.answered(bot_id, channel_id, post)
+        ownpost.keep_own(bot_id, post)  # before the record: a new HELLO would hide the one before it (#1858)
         if channel_id == await port.work_channel_id():
             ownpost.record(bot_id, channel_id, post)
             nats = nats_port_of(port)
@@ -236,12 +237,14 @@ def nats_settings_from_env(home: str, lobby: str = "",
         g for g in (n.strip().lstrip("~").lower() for n in guests)
         if g and g not in (home, lobby) and CHANNEL_RE.fullmatch(g)))[:MAX_GUESTS]
     external = _external_urls()
+    from . import machine
     return NatsSettings(servers=urls, home=home, guests=asked, external=external,
                         lobby=bool(lobby) and lobby != home,
                         lobby_channel=lobby or "lobby",
                         props_prefix=a2a.user_prefix(environ), tls_ca_file=get("CB_NATS_CA_FILE") or None,
                         ws_proxies=nats_proxies((*urls, *external), environ),
-                        trusted=tuple((get("CB_TRUSTED_HUMANS") or get("CB_OWNER")).split(",")))
+                        trusted=tuple((get("CB_TRUSTED_HUMANS") or get("CB_OWNER")).split(",")),
+                        machine=machine.name_of(environ))
 
 
 def _external_urls() -> tuple[str, ...]:

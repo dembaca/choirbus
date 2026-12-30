@@ -418,7 +418,7 @@ directory in the first two tables are in `mcp/src/choirbus/`.
 A name read by several components appears in each component's table, since
 each component's pull request renames its own reads.
 
-### The MCP server and the plugin (66)
+### The MCP server and the plugin (67)
 
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
@@ -446,7 +446,7 @@ each component's pull request renames its own reads.
 | `MM_CROWN_BEAT_SEC` | `CB_CROWN_BEAT_SEC` | no | `lease.py` | the bridge reads it too ([its table](#the-bridge-40), #597) |
 | `MM_CROWN_LEASE_SEC` | `CB_CROWN_LEASE_SEC` | no | `lease.py`, `life.py` | |
 | `MM_HEARTBEAT_SEC` | `CB_HEARTBEAT_SEC` | no | `lease.py` | |
-| `CB_IDLE_ASK_SEC` | `CB_IDLE_ASK_SEC` | no | `ownpost.py`; `hooks/hooks.json` | new with 0.119.0 (#869): no old spelling; at most one IDLE request per session in this many seconds, default 1800, `0` = at every turn end with news |
+| `CB_IDLE_ASK_SEC` | `CB_IDLE_ASK_SEC` | no | `ownpost.py`; `hooks/hooks.json` | new with 0.119.0 (#869): no old spelling; at most one IDLE request per session in this many seconds, default 1800 (four times that, 2 h, once 4 addressed events reached the agent since the last request), `0` = at every turn end with news |
 | `MM_LEASE_SEC` | `CB_LEASE_SEC` | no | `departed.py`, `lease.py`, `life.py`; `cli/choirbus-lib.sh`, `cli/choirbus-status.sh` | |
 | `MM_LISTEN_COORD_SEC` | `CB_LISTEN_COORD_SEC` | no | `turnend.py`; `hooks/hooks.json`, `hooks/stop-inbox-check.sh` | |
 | `MM_LISTEN_DIGEST_SEC` | `CB_LISTEN_DIGEST_SEC` | no | `channel.py`, `server.py` | the server applies it to the listener's wake too (#1084) |
@@ -476,6 +476,7 @@ each component's pull request renames its own reads.
 | `MM_TRUSTED_HUMANS` | `CB_TRUSTED_HUMANS` | no | `attest.py`, `compose.py`, `login.py`, `natsbus.py`, `owners.py`, `permission.py`, `server.py`; `cli/choirbus-lib.sh`, `services/auth/internal/callout/service.go`, `services/auth/internal/directory/directory.go` | human names; the NATS side reads them too |
 | `MM_TYPING_SEC` | `CB_MM_TYPING_SEC` | yes | `server.py` | Mattermost's typing indicator |
 | `MM_WORKSPACE` | `CB_WORKSPACE` | no | `hookapi.py`, `session_file.py`; `cli/choirbus-lib.sh` | |
+| `CB_AGENT_MACHINE` | `CB_AGENT_MACHINE` | no | `machine.py`, `compose.py` | new with 0.134.0 (#1623): no old spelling; the machine's own name for the record that states where its agent runs, display only — else "Kubernetes" and the pod's namespace in Kubernetes, else "Cloud" in a Claude Code cloud session, else the short host name, nothing when it is an IP address or looks like a container id; at most 80 printable characters, none that shows as nothing, at most 3 combining marks on a letter, else nothing |
 | `CB_AGENT_PROJECT` | `CB_AGENT_PROJECT` | no | `natsbus.py` | #413 (ADR-018): the hello's project word of the readable name — another word than the workspace's directory name, or empty for none; host-stated, unverified (the agent may write its own session's settings where the sandbox allows), and readable by every reader of the records |
 | `MM_RELEASE_SIGNERS` | `CB_RELEASE_SIGNERS` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | also in the hooks table |
 | `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | also in the hooks table |

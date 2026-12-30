@@ -14,9 +14,9 @@ import pytest
 
 from choirbus.natsbus import (
     MAX_AGE_SEC, NAME_HASH_LEN, PRESENCE_FRESH_SEC, PresenceCard, crown_candidates, encode_claim,
-    encode_presence,
+    encode_machine, encode_presence,
 )
-from console_server.fleet import LAST_POST_SKEW_SEC, Fleet, last_post_at, short_name
+from console_server.fleet import LAST_POST_SKEW_SEC, Fleet, last_post_at, person_id, short_name
 
 
 @pytest.fixture(autouse=True)
@@ -1143,6 +1143,150 @@ def test_a_claim_leaves_the_view_at_24h_without_a_delivery(monkeypatch: pytest.M
     assert f.holder_of("home") == "a"
     clock[0] += 40.0
     assert f.holder_of("home") is None
+
+
+def machine_of(agent: str, owner: str, name: str | None) -> tuple[str, bytes]:
+    """The machine record an MCP server of 0.134.0 publishes (#1623)."""
+    return f"presence.machine.{owner}.{agent}", encode_machine(name)
+
+
+def test_a_machine_record_states_the_card_and_an_older_one_stays() -> None:
+    """#1623: the machine an agent runs on, from its own record; an agent without one (an
+    older MCP server) shows unknown, never a guess, and an older record never overrides a
+    newer one, as no record does."""
+    f = Fleet()
+    feed(f, (*presence("agent-a"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*machine_of("agent-a", "dion", "Kubernetes · agents"), ack("PRESENCE", "console", 2, 2, 1001.0)),
+         (*presence("agent-b"), ack("PRESENCE", "console", 3, 3, 1002.0)))
+    cards = {c["name"]: c for c in f.cards("dion")}
+    assert cards["agent-a"]["machine"] == "Kubernetes · agents"
+    assert cards["agent-b"]["machine"] is None
+    # an older record changes nothing; a newer one wins
+    assert not f.on_delivery(*machine_of("agent-a", "dion", "old-box"),
+                             ack("PRESENCE", "console", 1, 1, 900.0), "PRESENCE", "console")
+    assert f.card("agent-a")["machine"] == "Kubernetes · agents"
+    assert f.on_delivery(*machine_of("agent-a", "dion", "demo-box"),
+                         ack("PRESENCE", "console", 4, 4, 1003.0), "PRESENCE", "console")
+    assert f.card("agent-a")["machine"] == "demo-box"
+
+
+def test_a_machine_record_outside_the_rules_is_dropped_whole() -> None:
+    """#1623: a body no host makes — the wrong version, no name, a name over the bound —
+    states nothing and counts as a refused record; the record before it stands."""
+    errors = []
+    f = Fleet(count=lambda: errors.append(1))
+    feed(f, (*presence("agent-a"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*machine_of("agent-a", "dion", "demo-box"), ack("PRESENCE", "console", 2, 2, 1001.0)))
+    for i, bad in enumerate((b"junk", b'{"v":2,"machine":"m"}', b'{"v":1}', b'{"v":1,"machine":""}',
+                             json.dumps({"v": 1, "machine": "x" * 81}).encode())):
+        assert not f.on_delivery("presence.machine.dion.agent-a", bad,
+                                 ack("PRESENCE", "console", 3 + i, 3 + i, 1002.0 + i),
+                                 "PRESENCE", "console")
+    assert errors == [1, 1, 1, 1, 1]
+    assert f.card("agent-a")["machine"] == "demo-box"
+
+
+def test_a_members_view_shows_the_machines_of_her_own_agents_alone() -> None:
+    """#1623: an operator's view shows every machine record, one whose owner cannot be
+    proven included; a member's view shows the machines of her own agents alone, strictly:
+    the record's owner token and the attestation both name her — a record that only the
+    subject names shows nothing, an attestation alone shows nothing either."""
+    f = Fleet(presence_only=True, member_anchor=lambda: "ann")
+    feed(f, (*presence("mine", "ann~k"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*machine_of("mine", "ann", "Kubernetes · agents"), ack("PRESENCE", "console", 2, 2, 1001.0)),
+         (*attestation_of("mine", "ann", "ann"), ack("PRESENCE", "console", 3, 3, 1002.0)),
+         (*presence("other", "bob~k"), ack("PRESENCE", "console", 4, 4, 1003.0)),
+         (*machine_of("other", "bob~k", "demo-box"), ack("PRESENCE", "console", 5, 5, 1004.0)),
+         (*attestation_of("other", "bob", "bob"), ack("PRESENCE", "console", 6, 6, 1005.0)),
+         # an agent whose record names her, whose attestation does not
+         (*presence("third", "ann~k"), ack("PRESENCE", "console", 7, 7, 1006.0)),
+         (*machine_of("third", "ann", "demo-box"), ack("PRESENCE", "console", 8, 8, 1007.0)),
+         (*attestation_of("third", "bob", "bob"), ack("PRESENCE", "console", 9, 9, 1008.0)))
+    cards = {c["name"]: c for c in f.cards("ann")}
+    assert cards["mine"]["machine"] == "Kubernetes · agents"
+    assert "machine" not in cards["other"]  # not hers: the subject names bob
+    assert "machine" not in cards["third"]  # the subject names her, the attestation does not
+    # an operator sees every record, an unproven owner's included
+    op = Fleet()
+    feed(op, (*presence("plain", "-"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*machine_of("plain", "-", "demo-box"), ack("PRESENCE", "console", 2, 2, 1001.0)))
+    assert op.card("plain")["machine"] == "demo-box"
+    # and a member never sees an unproven owner's, whatever the attestation says
+    member = Fleet(presence_only=True, member_anchor=lambda: "ann")
+    feed(member, (*presence("plain", "-"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*machine_of("plain", "-", "demo-box"), ack("PRESENCE", "console", 2, 2, 1001.0)),
+         (*attestation_of("plain", "ann", "ann"), ack("PRESENCE", "console", 3, 3, 1002.0)))
+    assert "machine" not in member.card("plain")
+
+
+def test_an_expired_attestation_still_names_the_owner_of_a_machine() -> None:
+    """#1623: a group that failed stays: after the attestation's `exp` the owner still sees the
+    machine, another person never does, neither before nor after; `own` (the "Mine" of the
+    list) asks for a fresh one, as before."""
+    for viewer, sees in (("ann", True), ("bob", False)):
+        f = Fleet(presence_only=True, member_anchor=lambda v=viewer: v)
+        feed(f, (*presence("mine", "ann"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+             (*machine_of("mine", "ann", "demo-box"), ack("PRESENCE", "console", 2, 2, 1001.0)),
+             (*attestation_of("mine", "ann", "ann", exp=1100), ack("PRESENCE", "console", 3, 3, 1002.0)))
+        assert ("machine" in f.cards(viewer)[0]) is sees
+        feed(f, (*presence("other", "bob"), ack("PRESENCE", "console", 4, 4, 1200.0)))  # past its exp
+        assert f.own("ann") == set()
+        card = {c["name"]: c for c in f.cards(viewer)}["mine"]
+        if sees:
+            assert (card["machine"], card["machineOwner"]) == ("demo-box", person_id("ann"))
+        else:
+            assert "machine" not in card and "machineOwner" not in card
+
+
+def test_a_record_without_a_name_removes_the_machine() -> None:
+    """#1623: an agent that states no machine any more sends `null`, which removes the name; the
+    person is proven only where an attestation names the record's owner."""
+    f = Fleet()
+    feed(f, (*presence("agent-a"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*machine_of("agent-a", "dion", "demo-box"), ack("PRESENCE", "console", 2, 2, 1001.0)))
+    assert f.card("agent-a")["machineOwner"] is None  # no attestation: nothing proves a person
+    feed(f, (*machine_of("agent-a", "dion", None), ack("PRESENCE", "console", 3, 3, 1002.0)),
+         (*machine_of("agent-a", "dion", "demo-box"), ack("PRESENCE", "console", 2, 2, 1001.0)))
+    assert f.card("agent-a")["machine"] is None
+
+
+def test_a_machine_record_survives_a_consumer_made_anew_and_the_streams_day() -> None:
+    """#1623: the consumer made anew re-delivers every record, so the machines stand (an
+    agent that left no home behind still runs somewhere); the stream's day ends them as it
+    ends a presence — the console keeps the machine's frame with its offline mark."""
+    f = Fleet()
+    feed(f, (*presence("agent-a"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*machine_of("agent-a", "dion", "demo-box"), ack("PRESENCE", "console", 2, 2, 1001.0)))
+    assert f.on_delivery("presence", b"", ack("PRESENCE", "console", 3, 3, 1002.0),
+                         "PRESENCE", "console", anew=True) is False  # a record the replay brings
+    assert f.card("agent-a")["machine"] == "demo-box"
+    # a day later, with a delivery that sees the clock: gone, unknown again
+    feed(f, (*presence("agent-b"), ack("PRESENCE", "console", 4, 4, 1000.0 + MAX_AGE_SEC + 10)))
+    assert "agent-a" not in {c["name"]: c for c in f.cards("dion")}  # its day ended, machine and all
+
+
+def test_the_card_states_why_an_offline_agent_is_gone() -> None:
+    """#1623: `left` says why an offline agent is gone — signed off (its presence said bye),
+    vanished (one that never did went stale), unknown (nothing states a reason, and before
+    the first complete read even a bye's is not trusted) — and nothing while it runs."""
+    f = Fleet()
+    feed(f, (*presence("runner", "dion", "online"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*presence("closer", "dion", "bye"), ack("PRESENCE", "console", 2, 2, 1001.0)),
+         (*presence("lost", "dion", "online"), ack("PRESENCE", "console", 3, 3, 1002.0)))
+    f.last_sync_at = 1.0  # the first complete read is through
+    cards = {c["name"]: c for c in f.cards("dion")}
+    assert cards["runner"]["left"] is None and cards["runner"]["state"] == "online"
+    assert cards["closer"]["state"] == "offline" and cards["closer"]["left"] == "signed_off"
+    # a presence that never said bye goes stale: vanished, not signed off
+    feed(f, (*presence("tick", "dion", "online"),
+             ack("PRESENCE", "console", 4, 4, 1000.0 + PRESENCE_FRESH_SEC + 5)))
+    cards = {c["name"]: c for c in f.cards("dion")}
+    assert cards["lost"]["state"] == "offline" and cards["lost"]["left"] == "vanished"
+    # before the first complete read nothing is known, not even a bye's reason
+    f2 = Fleet()
+    feed(f2, (*presence("closer", "dion", "bye"),
+              ack("PRESENCE", "console", 1, 1, 1000.0, pending=1)))  # the read is not through
+    assert f2.card("closer")["left"] == "unknown"
 
 
 @pytest.mark.parametrize(("states", "owner"), [(True, "dion"), (False, "dion"), (True, "ann")])

@@ -399,7 +399,9 @@ and a *group mapper* that writes the user's groups into the configured claim.
   with the invitation of other persons), only from the fresh login of the answer right (RT-6.43 step 2), and
   only while the stream is there. The stream's total is the one bound of a sender's flood (RT-6.52 step 10a: watch it, `nats stream info TRUST`). No agent and not the bridge publishes there; an
   agent reads its home's subject (`<trust>.<home>.*`) through its own consumer
-  (`<agent>_trust`, from the start of the stream). Its four rights, its start, its
+  (`<agent>_trust`, from the start of the stream), and from 0.134.0 a console login reads
+  its own person's records alone (`<name>_<login>_trust`, filtered to `<trust>.*.<own anchor>`,
+  RT-6.52 step 10a), on `deliver.person.<login>.trust`. Its four rights, its start, its
   lines (`the trust objects are off: …`) and its failures are the ask cards'.
   The STATS history (RT-6.45): an existing `STATS`
   made with other limits gets the age, the cap per subject and a smaller
