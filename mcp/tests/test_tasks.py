@@ -1001,7 +1001,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #770: the instructions and SKILL.md say a console remark approves nothing (RT-6.11 step 14), other words
 # shortened for room; a pushed tag of a remark carries `remark_by_trusted`.
 # merged with dev (#1838): both sides above, recomputed.
-_MODEL_TEXT_SHA256 = "5cd0d5c3772aa8871931f0064ffcee7f8311cf19bcd31cfda512f0f82fbdd712"
+# RT-6.17: a note shows a console address only when it is a valid, short URL (both plugins' sentences); recomputed.
+_MODEL_TEXT_SHA256 = "a98e198541b93e775bf4109e8024980a22c4a4802256f8b52bfb0d7ab5378905"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

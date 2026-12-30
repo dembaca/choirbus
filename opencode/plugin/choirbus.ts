@@ -348,6 +348,7 @@ export async function loginCommand(bus: ((method: "GET" | "POST", path: string, 
 const CONSOLE_URL = /^([Hh][Tt][Tt][Pp][Ss]?):\/\/([^/?#]*@)?(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:[0-9]{0,5})?([/?#][\s\S]*)?$/
 const BLANKS = /^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g
 const CLASH_PROBE_MS = 1000
+const CONSOLE_SHOWN_MAX = 260
 
 // `scheme://host:port` in lower case, the scheme's default port where none is given; "" for
 // anything that is no http(s) URL with a host.
@@ -431,6 +432,12 @@ async function clashConsole(text: string): Promise<string | null> {
   return null
 }
 
+// A console as a note shows it: only a normalised URL of at most CONSOLE_SHOWN_MAX characters.
+function consoleShown(value: string): string {
+  if (!value) return "set by hand"
+  return value.length <= CONSOLE_SHOWN_MAX && consoleId(value) === value ? value : "unreadable"
+}
+
 // Why the endpoint file `file` (its text) is not this environment's to use, else null. Refused:
 // the environment names another console than the file's; or the two cannot be matched while
 // another installation's server runs beside the file. The text is for the person.
@@ -440,13 +447,13 @@ export async function consoleRefusal(env: Env, file: string, text: string): Prom
   let why: string
   if (mine && theirs) {
     if (mine === theirs) return null
-    why = `this shell names the console ${mine}`
+    why = `this shell names the console ${consoleShown(mine)}`
   } else {
     const other = await consoleClash(file)
     if (other === null) return null
-    why = `a server of another installation (console ${other || "set by hand"}) runs in this folder too, and this shell cannot be matched to either`
+    why = `a server of another installation (console ${consoleShown(other)}) runs in this folder too, and this shell cannot be matched to either`
   }
-  return `the MCP server this folder's endpoint file names follows the console ${theirs || "set by hand"}, but ${why}. Tell your human: run each installation's harness in its own folder or git worktree, or set CB_JOIN_URL in this shell's environment to the console meant (your human sets it, do not set it yourself)`
+  return `the MCP server this folder's endpoint file names follows the console ${consoleShown(theirs)}, but ${why}. Tell your human: run each installation's harness in its own folder or git worktree, or set CB_JOIN_URL in this shell's environment to the console meant (your human sets it, do not set it yourself)`
 }
 
 function readText(file: string): string | null {
