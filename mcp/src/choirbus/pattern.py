@@ -440,11 +440,13 @@ def reviewers_state(now: float | None = None) -> str | None:
     ground: DESIGNATED while the record that counts designates them; NO_REVIEWERS when surely none (the record
     that counts has no key `reviewers`, the kept record ran out, or none is kept); None in doubt (the carrier
     not read to its end, a lost connection until the replay is through, no own login record, a kept record
-    that no longer verifies or does not count for another reason). The holder and the reviewer's host end roles
-    only on NO_REVIEWERS and assign new reviewers only on DESIGNATED."""
+    that no longer verifies or does not count for another reason), and always None on a host whose owner is not
+    the home's owner: it pins only its own owner, so it never holds the home owner's record and a "none" from it
+    would not be sure. The holder and the reviewer's host end roles only on NO_REVIEWERS and assign new reviewers
+    only on DESIGNATED."""
     now = time.time() if now is None else now
     sure = _sure_ground()
-    if sure is None:
+    if sure is None or sure[1].home_owner != sure[1].owner_anchor:
         return None
     rec, _why = _judged(*sure, now)
     if rec is not None:

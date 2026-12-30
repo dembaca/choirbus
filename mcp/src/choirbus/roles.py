@@ -412,7 +412,9 @@ def _fits(reviewers: Sequence[Reviewer], wishes: Sequence[HeldOutcome], dropped:
 @dataclass(frozen=True)
 class RoleCandidate:
     """One agent's last message on `<presence>.role.<home>.<agent>`: its raw body, the server's time of
-    the message, and that agent's attestation `owner.anchor` in token form, None when unknown."""
+    the message, and that agent's attestation `owner.anchor` in token form, None when unknown. It carries no
+    home: the caller passes only the records of one home, as its consumer filter `<presence>.role.<home>.*`
+    (and, on the host, natsbus's check of the subject's home) guarantees."""
     agent: str
     raw: bytes
     written: int
@@ -437,7 +439,8 @@ def pick_record(records: Sequence[RoleCandidate], holder: str | None, since: int
 
     1. The current crown holder's record (`holder`, None without a holder or a coordinator) when the
        server wrote it at or after the holder's takeover (`since`, the server's time of the crown claim
-       it took the crown with) and it decodes.
+       it took the crown with: its place in the claim order, carried through the 23 h renewals, never the
+       renewal message's time; None skips this rule) and it decodes.
     2. Otherwise, of the records whose writer's attestation `owner.anchor` equals `owner` (the
        `home_owner`; an unknown one never matches), the newest by server time that decodes. In a tie of
        `written`, the agent name that sorts first (by code point) counts.

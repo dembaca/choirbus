@@ -4366,6 +4366,352 @@
      "wishes": []
     }
    }
+  },
+  {
+   "why": "a renewed claim: since is the place its plain claim took, carried through the renewal, so the holder's record written after that place but before the last renewal counts",
+   "now": 1800000000,
+   "holder": "alice-mac-k3x7q2ab",
+   "since": 1799900000,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "alice-mac-k3x7q2ab",
+     "written": 1799950000,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "dave-vm-h2j3k4l5",
+        "since": 1799890000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "bob-nuc-m4n5p6qr",
+     "written": 1799999990,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "frank-pc-a1b2c3d4",
+        "since": 1799890000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    }
+   ],
+   "out": {
+    "agent": "alice-mac-k3x7q2ab",
+    "record": {
+     "v": 1,
+     "reviewers": [
+      {
+       "agent": "dave-vm-h2j3k4l5",
+       "since": 1799890000,
+       "state": "active"
+      }
+     ],
+     "wishes": []
+    }
+   }
+  },
+  {
+   "why": "a record older than the takeover the renewed claim carries is ignored: the newest owner record counts",
+   "now": 1800000000,
+   "holder": "alice-mac-k3x7q2ab",
+   "since": 1799900000,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "alice-mac-k3x7q2ab",
+     "written": 1799899999,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "dave-vm-h2j3k4l5",
+        "since": 1799890000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "carol-pc-z9y8x7wv",
+     "written": 1799899000,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "hank-pc-i9j0k1l2",
+        "since": 1799890000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "bob-nuc-m4n5p6qr",
+     "written": 1799999000,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "frank-pc-a1b2c3d4",
+        "since": 1799890000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    }
+   ],
+   "out": {
+    "agent": "bob-nuc-m4n5p6qr",
+    "record": {
+     "v": 1,
+     "reviewers": [
+      {
+       "agent": "frank-pc-a1b2c3d4",
+       "since": 1799890000,
+       "state": "active"
+      }
+     ],
+     "wishes": []
+    }
+   }
+  },
+  {
+   "why": "a holder without a since: the holder rule does not apply, the newest owner record counts",
+   "now": 1800000000,
+   "holder": "alice-mac-k3x7q2ab",
+   "since": null,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "alice-mac-k3x7q2ab",
+     "written": 1799999900,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "dave-vm-h2j3k4l5",
+        "since": 1799890000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "bob-nuc-m4n5p6qr",
+     "written": 1799999950,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "frank-pc-a1b2c3d4",
+        "since": 1799890000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    }
+   ],
+   "out": {
+    "agent": "bob-nuc-m4n5p6qr",
+    "record": {
+     "v": 1,
+     "reviewers": [
+      {
+       "agent": "frank-pc-a1b2c3d4",
+       "since": 1799890000,
+       "state": "active"
+      }
+     ],
+     "wishes": []
+    }
+   }
+  },
+  {
+   "why": "a holder of another person with an older record: the holder rule still wins",
+   "now": 1800000000,
+   "holder": "eve-box-s7t8u9vw",
+   "since": 1799999800,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "eve-box-s7t8u9vw",
+     "written": 1799999850,
+     "owner": "z9y8x7wvu6t5s4r3",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "gina-pc-e5f6g7h8",
+        "since": 1799890000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "bob-nuc-m4n5p6qr",
+     "written": 1799999990,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "frank-pc-a1b2c3d4",
+        "since": 1799890000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    }
+   ],
+   "out": {
+    "agent": "eve-box-s7t8u9vw",
+    "record": {
+     "v": 1,
+     "reviewers": [
+      {
+       "agent": "gina-pc-e5f6g7h8",
+       "since": 1799890000,
+       "state": "active"
+      }
+     ],
+     "wishes": []
+    }
+   }
+  },
+  {
+   "why": "A to B to A with B another person: A has not written since it came back, B's record is not an owner's, so A's older record counts again (a known limit)",
+   "now": 1800000000,
+   "holder": "alice-mac-k3x7q2ab",
+   "since": 1799999900,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "alice-mac-k3x7q2ab",
+     "written": 1799999000,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "dave-vm-h2j3k4l5",
+        "since": 1799890000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "eve-box-s7t8u9vw",
+     "written": 1799999800,
+     "owner": "z9y8x7wvu6t5s4r3",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "gina-pc-e5f6g7h8",
+        "since": 1799890000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    }
+   ],
+   "out": {
+    "agent": "alice-mac-k3x7q2ab",
+    "record": {
+     "v": 1,
+     "reviewers": [
+      {
+       "agent": "dave-vm-h2j3k4l5",
+       "since": 1799890000,
+       "state": "active"
+      }
+     ],
+     "wishes": []
+    }
+   }
+  },
+  {
+   "why": "no holder, two records of the same second, one of another person whose name sorts first: the owner's counts",
+   "now": 1800000000,
+   "holder": null,
+   "since": null,
+   "owner": "k7q2abx3m4n5p6qr",
+   "records": [
+    {
+     "agent": "abe-box-s7t8u9vw",
+     "written": 1799999950,
+     "owner": "z9y8x7wvu6t5s4r3",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "ivan-pc-m3n4o5p6",
+        "since": 1799890000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    },
+    {
+     "agent": "bob-nuc-m4n5p6qr",
+     "written": 1799999950,
+     "owner": "k7q2abx3m4n5p6qr",
+     "body": {
+      "v": 1,
+      "reviewers": [
+       {
+        "agent": "frank-pc-a1b2c3d4",
+        "since": 1799890000,
+        "state": "active"
+       }
+      ],
+      "wishes": []
+     }
+    }
+   ],
+   "out": {
+    "agent": "bob-nuc-m4n5p6qr",
+    "record": {
+     "v": 1,
+     "reviewers": [
+      {
+       "agent": "frank-pc-a1b2c3d4",
+       "since": 1799890000,
+       "state": "active"
+      }
+     ],
+     "wishes": []
+    }
+   }
   }
  ]
 }

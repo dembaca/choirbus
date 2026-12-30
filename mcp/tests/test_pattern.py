@@ -186,6 +186,17 @@ def test_the_record_that_counts_says_whether_it_designates_reviewers() -> None:
     assert pattern.reviewers_state(AT) is None
 
 
+def test_reviewers_on_a_host_of_another_owner_are_not_known(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.70 step 8 (#1643): Bob's host in Alice's home pins only Bob, so it never holds Alice's record; its
+    "none" would not be sure, so reviewers_state is None there, also with a record of its own owner kept."""
+    monkeypatch.setattr(trust, "load", lambda: _state(_pin(BOB, BOB_PC)))
+    pattern.bind(lambda: replace(OWN_ATT, owner_anchor=BOB, owner_name=BOB))
+    assert pattern.reviewers_state(AT) is None  # no record kept: no sure "none" there
+    assert offer(signed(rec("coordinator", signer=BOB, reviewers="designated"), BOB_PC), sender=BOB) is True
+    assert set(pattern._kept) == {HOME}
+    assert pattern.reviewers_state(AT) is None  # its own owner's record, not the home owner's
+
+
 def test_reviewers_right_after_the_start_are_not_known() -> None:
     """RT-6.70 step 8 (#1643): before the trust carrier is read to its end the host does not know; not "none"."""
     follow.reset()
