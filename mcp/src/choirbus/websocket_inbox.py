@@ -76,7 +76,7 @@ class ClassifiedEvent:
     # RT-6.21: the departed agents it mentions, for the agent that answers.
     departed: str = ""
     # RT-6.21: the live agents it mentions that are not in its channel,
-    # `<agent> (~<home>)`, for the agent that answers; its task (RT-6.5).
+    # `<agent> (~<home>)`, for the agent that answers; its task.
     not_here: str = ""
     # RT-6.22: the post is in a guest channel (not the home, not the lobby).
     guest: bool = False
@@ -318,12 +318,6 @@ class WebSocketInbox:
     _getter: asyncio.Future[ClassifiedEvent] | None = field(
         default=None, repr=False, init=False
     )
-    # Typing indicator (RT-6.5): after a mention or DM is delivered, show the bot
-    # as typing in that thread until it answers, waits again, or typing_sec ends.
-    # Mattermost drops the indicator after a few seconds, so it is re-sent.
-    typing_sec: float = 60.0
-    typing_interval: float = 4.0
-    _typing: asyncio.Task[None] | None = field(default=None, repr=False, init=False)
     # The wake gate (RT-6.16) asks the server whether a reply is in a thread
     # this bot posted in, so pusher and gate share one cache; None: never.
     in_my_thread: Callable[..., Awaitable[bool | None]] | None = None  # (item, uid, *, copies_unsure=False)
@@ -698,41 +692,9 @@ class WebSocketInbox:
         if snapshot is not None and snapshot.pop(post.id, None) is not None:
             self._settle(key)
 
-    def start_typing(self, channel_id: str, parent_id: str = "") -> None:
-        """Show the bot as typing in channel_id (thread parent_id) for a while."""
-        self.stop_typing()
-        if self.typing_sec <= 0 or not channel_id or not self._live():
-            return
-        self._typing = asyncio.create_task(self._typing_loop(channel_id, parent_id))
-
-    def stop_typing(self) -> None:
-        if self._typing is not None and not self._typing.done():
-            self._typing.cancel()
-        self._typing = None
-
-    async def _typing_loop(self, channel_id: str, parent_id: str) -> None:
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + self.typing_sec
-        # The webapp keys the indicator by channel + thread: the channel view
-        # shows only parent "" and the thread view only its own root. Send both,
-        # so the sender sees it wherever they are looking.
-        parents = [parent_id, ""] if parent_id else [""]
-        while loop.time() < deadline:
-            if not self._live():
-                return
-            try:
-                for parent in parents:
-                    await self._events().typing(channel_id, parent)
-            except Exception as exc:  # noqa: BLE001
-                # Cosmetic: never let the indicator disturb delivery.
-                log.debug("typing indicator stopped: %s", exc)
-                return
-            await asyncio.sleep(self.typing_interval)
-
     async def close(self) -> None:
         self._closes += 1
         self._foreign.ended()  # RT-6.63 step 7: the next session hands over again what this one did not collect
-        self.stop_typing()
         if self._connect_task is not None and not self._connect_task.done():
             self._connect_task.cancel()
         # The read under way, the pusher's or a wait_for_events, returns [], as one a newer call supersedes:
@@ -1720,25 +1682,21 @@ class WebSocketInbox:
         *,
         timeout_sec: float = 60.0,
         max_events: int = 10,
-        agent: bool = True,
     ) -> list[ClassifiedEvent]:
         """Block until at least one classified event or timeout, and hand what
         comes to the agent (`deliver`).
 
-        A newer call supersedes one still waiting: the older returns [].
-        A delivered mention or DM starts the typing indicator in its thread.
-        agent=False is the channel pusher's way of reading (RT-6.12): its next
-        read says nothing about whether the agent has answered yet; the pusher
-        itself uses `take`, `ack` and `nack`.
+        A newer call supersedes one still waiting: the older returns []. The
+        channel pusher reads with `take`, `ack` and `nack` instead (RT-6.12).
         """
-        events = await self._take(timeout_sec, max_events, agent)
+        events = await self._take(timeout_sec, max_events)
         await self.deliver(events)
         return events
 
     async def claim(self, *, timeout_sec: float = 60.0, max_events: int = 10) -> list[ClassifiedEvent]:
         """wait_for_events' read without the hand-over (RT-6.2, #1582): taken out of the queue and
         counted as waiting until the caller has its result and says `ack`, or `nack` on a cancel."""
-        events = await self._take(timeout_sec, max_events, True)
+        events = await self._take(timeout_sec, max_events)
         self._out.extend(events)
         return events
 
@@ -1748,15 +1706,15 @@ class WebSocketInbox:
         in `_out`, unhandled and counted as waiting, until the pusher says
         what became of them: `ack` (pushed or dealt with: handed over now) or
         `nack` (not pushed: back into the queue, in front)."""
-        events = await self._take(timeout_sec, max_events, False)
+        events = await self._take(timeout_sec, max_events)
         self._out.extend(events)
         return events
 
-    async def ack(self, events: list[ClassifiedEvent], *, typing: bool = True) -> None:
+    async def ack(self, events: list[ClassifiedEvent]) -> None:
         """Taken events that were dealt with: handed over now."""
         self._release(events)
         try:
-            await self.deliver(events, typing=typing)
+            await self.deliver(events)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 — out of `_out`: a failure here is bookkeeping, never a loss
@@ -1804,10 +1762,7 @@ class WebSocketInbox:
             return None
         return max(0.0, timeout_sec - (time.monotonic() - started))
 
-    async def _take(self, timeout_sec: float, max_events: int, agent: bool) -> list[ClassifiedEvent]:
-        # Waiting again means the agent is done with what it was given.
-        if agent:
-            self.stop_typing()
+    async def _take(self, timeout_sec: float, max_events: int) -> list[ClassifiedEvent]:
         # A connect that another caller has under way is joined, not skipped (the source reads as
         # connected early). It runs in a task of its own: after `timeout_sec` the call ends with
         # `catching_up` and the connect goes on (RT-6.2 step 1).
@@ -1917,20 +1872,14 @@ class WebSocketInbox:
         if e.lines:
             refusals.reports.handed(e.lines)
 
-    async def deliver(self, events: list[ClassifiedEvent], *, typing: bool = True) -> None:
+    async def deliver(self, events: list[ClassifiedEvent]) -> None:
         """The events reached the agent (or what stands for it): the listener
-        must not wake it for them again, the read watermark passes their posts
+        must not wake it for them again, and the read watermark passes their posts
         (up to the oldest post still queued in that channel, which keeps counting
-        as pending), and a mention or DM shows it typing."""
+        as pending)."""
         for e in events:
             self._note_reached(e)
         await self._hand_over(events)
-        # Posts from watched channels often need no answer, so only a mention or
-        # DM, which does, promises one; a gated one promises nothing (RT-6.16).
-        addressed = next((e for e in events if e.kind in ("mention", "dm") and not e.gated), None)
-        if typing and addressed is not None:
-            post = addressed.post
-            self.start_typing(post.channel_id, post.thread)
 
     async def _hand_over(self, events: list[ClassifiedEvent]) -> None:
         """Handing an event to the agent is what "handled" means (RT-6.2): the

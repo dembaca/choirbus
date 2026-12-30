@@ -213,7 +213,7 @@ class One:
         got = []
         while events := await self.p.inbox.claim(timeout_sec=0.05):
             got += [_state(e) for e in events if e.post.id == self.post]
-            await self.p.inbox.ack(events, typing=False)
+            await self.p.inbox.ack(events)
         await until(lambda: not any(not t.done() for t in self.g._tasks), 10, "the collection is written")
         return got
 
@@ -769,7 +769,7 @@ async def test_the_position_waits_for_the_release_whenever_the_held_back_is_read
     if read == "put back":
         one.p.inbox.nack(taken)
     elif taken:
-        await one.p.inbox.ack(taken, typing=False)
+        await one.p.inbox.ack(taken)
     assert position.passed == []
     assert await one.gets() == ["request ok"] and position.passed == [mark] and one.g._pins == {}
 

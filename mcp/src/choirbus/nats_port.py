@@ -8131,7 +8131,7 @@ class NatsEvents:
     while the bus is not started yet, so the first post after its start is
     delivered; it raises only when the homes are down. The bus reconnects
     itself, so a stream stays open through that; it ends on close() or the
-    port's stop and raises when the homes are down. Typing over NATS is nothing."""
+    port's stop and raises when the homes are down."""
 
     def __init__(self, port: NatsPort) -> None:
         self._port = port
@@ -8149,9 +8149,6 @@ class NatsEvents:
 
     def events(self) -> EventStream:
         return _NatsStream(self)
-
-    async def typing(self, channel_id: str, parent_id: str) -> None:
-        return None
 
     async def close(self, queue: asyncio.Queue[ChatEvent | NatsPortError | None] | None = None) -> None:
         """End the subscription; with `queue`, only while it is still that one: a stream

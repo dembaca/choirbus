@@ -220,12 +220,9 @@ arrived before the inbox connected are not replayed by the event source: the inb
 backfill reads them once from the port's memory, from the read watermark
 ([arc42 §6.2](arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)).
 
-A delivered mention or DM, a trusted human's 👍/👎 on an open ask (and, for the
-👑 holder, a human's plain post) is still decided as one that would show
-a typing indicator, but over NATS no indicator goes out: `NatsEvents.typing` does nothing
-([arc42 §6.5](arc42/06-runtime-view.md#65-typing-indicator-while-a-mention-is-answered)).
-`CB_MM_BOT_USER_ID` and `CB_MM_BOT_USERNAME` set with a value refuse the start since 0.118.0
-(`config.REMOVED_IF_SET`); `CB_MM_TYPING_SEC` is still read for the (silent) indicator's length.
+No typing indicator goes out. `CB_MM_BOT_USER_ID` and `CB_MM_BOT_USERNAME` set with a value
+refuse the start since 0.118.0 (`config.REMOVED_IF_SET`); `CB_MM_TYPING_SEC` is read by nothing
+since 0.134.0 (`config.UNREAD`).
 
 A post meant for every agent is posted with `to="all"` (`props.a2a.to`); the
 server writes any `@channel`, `@here` or `@all` of an agent plain, so no agent

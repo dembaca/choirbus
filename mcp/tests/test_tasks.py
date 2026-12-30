@@ -376,8 +376,8 @@ def test_roster_merges_lease_and_card():
 def test_table_names_agents_without_mentions():
     """RT-6.14 step 5: a table is no request — no @, so nobody is woken by it."""
     text = tasks.table([{"agent": "agent-a", "title": "a | b", "status": "review",
-                         "spec": "RT-6.5", "pr": "#24"}])
-    assert "| agent-a | a / b | review | RT-6.5 | #24 |" in text and "@" not in text
+                         "spec": "RT-6.6", "pr": "#24"}])
+    assert "| agent-a | a / b | review | RT-6.6 | #24 |" in text and "@" not in text
     assert "no open tasks" in tasks.table([])
 
 
@@ -1023,7 +1023,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1867 (0.134.0): no ask mode: ask_human's and bus_info's docstrings, the peer holder's line, SKILL.md
 # (with a 👑 a question goes to it first, without one to the human), coordinator.md, choirbus-info.sh.
 # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed.
-_MODEL_TEXT_SHA256 = "5519fef5dcd3575f0602f54ecd4abe4b92fa4d09fec91cb50ce9498061631155"
+_MODEL_TEXT_SHA256 = "4203eb3bd78776aaf8f7c835fd6080774caf1e9583f9abef4c2229ac1098e5f2"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

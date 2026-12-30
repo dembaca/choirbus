@@ -363,11 +363,7 @@ last item is `{kind: more_pending, count}`: call again until it is gone. Collect
 
 ## Presence
 
-<!-- RT-6.5 in docs/arc42/06-runtime-view.md -->
-
-A mention, DM or trusted 👍/👎 on your ask shows you as *typing* in its
-thread until you post, wait again, or 60 s pass. So answer it promptly, even
-with a one-line `ACK`.
+<!-- RT-6.6 in docs/arc42/06-runtime-view.md -->
 
 Your status on the bus is a lease of 15 min your MCP server renews while the
 session lives, so a dead session leaves none behind. It carries presence and a

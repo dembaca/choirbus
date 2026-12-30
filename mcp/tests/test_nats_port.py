@@ -947,7 +947,6 @@ async def test_nats_events_turn_posts_and_reactions_into_chat_events() -> None:
     assert isinstance(e1, PostEvent) and (e1.post.id, e1.post.user_id, e1.edited) == ("n1:home:10", BOB, False)
     assert isinstance(e2, ReactionEvent) and e2.reaction.user_id == BOB
     assert isinstance(e3, PostEvent) and e3.post.message == "bye"
-    await src.typing(WORK, "")  # nothing, and no error
     await src.close()
     assert not src.connected
     with pytest.raises(StopAsyncIteration):
@@ -1021,8 +1020,6 @@ class _SlowChat:
 
     def events(self) -> Any:
         return _SlowStream(self, self.conn)
-
-    async def typing(self, channel_id: str, parent_id: str) -> None: ...
 
     async def close(self) -> None:
         self.connected = False

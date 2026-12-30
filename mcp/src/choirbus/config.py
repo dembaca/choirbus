@@ -317,8 +317,10 @@ HOOK_WRITTEN = frozenset({
 # its home, the lobby and the guests by name and the login service's channel record, never by a
 # Mattermost id. CB_NATS_HOMES joined them in 0.132.0 (#1326): every channel runs over NATS.
 # CB_ASK_ROUTE joined them in 0.134.0 (#1867): no ask mode, the home's pattern decides (RT-6.25).
+# CB_MM_TYPING_SEC joined them in 0.134.0 (#1746): no typing indicator goes out over NATS.
 UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL", "CB_MM_TEAM_ID", "CB_MM_BOT_TOKEN_FD",
-                    "CB_MM_CHANNEL_ID", "CB_MM_PROJECT_CHANNEL_ID", "CB_NATS_HOMES", "CB_ASK_ROUTE"})
+                    "CB_MM_CHANNEL_ID", "CB_MM_PROJECT_CHANNEL_ID", "CB_NATS_HOMES", "CB_ASK_ROUTE",
+                    "CB_MM_TYPING_SEC"})
 
 
 def refusal(old: str, new: str, environ: Mapping[str, str] | None = None) -> str:
