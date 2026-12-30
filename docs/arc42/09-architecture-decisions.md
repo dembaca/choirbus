@@ -6360,21 +6360,29 @@ Point 2 holds: a pattern only routes and wakes. So does a role.
    is valid, the coordinator does not give the same role to the same agent again by itself.
 2. **The active role.** The crown holder publishes the home's reviewers on
    `<presence>.role.<home>.<agent>` (its own name, its home only, as its crown claim):
-   `{"v":1,"iat":…,"reviewers":[{"agent","since","state":"active"|"ending","until"}],
+   `{"v":1,"reviewers":[{"agent","since","state":"active"|"ending","until"}],
    "wishes":[{"agent","role","iat","outcome":"done"|"declined"|"used","why"}]}`, at most eight reviewers
-   and sixteen outcomes, at most 4096 bytes; `why` (at most 120 characters) only on `declined`, `used` only for a
+   and sixteen outcomes (more, and the holder drops the expired ones first, wishes past their `until`, then the
+   oldest), at most 4096 bytes; `why` (at most 120 characters) only on `declined`, `used` only for a
    crown wish;
-   `until` only on an `ending` entry, at most 8 h ahead: an active role does not expire, only a wish
-   and the `ending` state do. It counts while its writer is the holder in the reader's crown
-   view and its `iat` is after that holder's crown claim time of this tenure, so a holder's old record
-   (up to 24 h in `PRESENCE`) does not count again when the crown comes back to it. Otherwise the last
-   holder's record counts, the same for every reader: of the home's role records whose writer held the
-   crown at the record's `iat`, the one with the newest `iat`. A crown change ends no role, since the
+   `until` only on an `ending` entry, at most 8 h and 60 s after the message's server time: an active
+   role does not expire, only a wish and the `ending` state do. The record carries no time of its own;
+   the server's message time (the JetStream message time, the same for every reader) decides, never a
+   time inside a record, so a holder whose clock runs behind does not have its first record ignored.
+   The current holder's record counts when the server wrote it after the holder took the crown this
+   time (the server's time of the crown claim it took it with), so a holder's old record (up to 24 h in
+   `PRESENCE`) does not count again when the crown comes back to it. Without such a record, of the
+   home's role records whose writer is an agent of the home's owner (its attestation's `owner.anchor`,
+   in token form, is the `home_owner`), the one the server wrote last counts. Who held the crown at an
+   earlier time is not known alike to every reader: `PRESENCE` keeps only the last message per subject,
+   so an earlier tenure is gone after a withdrawal and a reader started later would decide otherwise; a
+   role grants nothing (point 6), so the owner's own agents suffice. A crown change ends no role, since the
    crown moves often, for example before a compaction: the last holder's record keeps counting, as it
    stands, until the new holder writes its own, adopting its entries. Only when nobody has held the crown for one hour does the role
    end: each reviewer's host moves to `ending`, with `until` 8 h after that moment, the usual hard
    end. The reviewer's host echoes its role in its presence as one key,
-   `review: {"state":"active"|"ending","until":…}` (`until` only while `ending`; `role` already
+   `review: {"state":"active"|"ending","until":…}` (`until` only while `ending`, held to the same term
+   by its presence message's server time; `role` already
    names coordinator or member in the console): the card shows it lit only when both agree. No
    lease of its own: the record lives on the crown, from one holder to the next. A new holder adopts the live entries
    as they are and extends no `until`. An older login service that refuses the record's publish
@@ -6383,7 +6391,7 @@ Point 2 holds: a pattern only routes and wakes. So does a role.
    absent means none, today's behaviour, and is what every record without it says. "Designated
    Coordinator: Yes|No" is the `pattern` value as before. Setting either to No acts as `want: end`
    on every holder of that role: the current review is finished, no new one starts, and the role
-   ends at the latest 8 h after the record's `iat`. On "Designated Coordinator: No" the crown
+   ends at the latest 8 h after the holder writes the record that marks it `ending`. On "Designated Coordinator: No" the crown
    symbol shows "ending" until the holder's handover or withdrawal is posted; otherwise the crown
    keeps today's `ad-hoc` behaviour and `lease._adhoc_tick` acts at once (RT-6.62 step 6). A
    same-second tie orders `none` before `designated`.

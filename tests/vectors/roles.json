@@ -1,5 +1,5 @@
 {
- "about": "RT-6.70, #1643, ADR-026's amendment of 2026-12-30: the two unsigned records of steering roles and the reviewer's presence key, as every reader takes them (mcp/src/choirbus/roles.py; the console's page reads them too, later). `wish`: the owner's wish on <presence>.wish.<home>.<agent>.<role>.<anchor>; `subject_role` is that subject's role token, `body` the JSON the console writes (sent as compact JSON) or `raw` the exact bytes. `role_record`: the crown holder's record on <presence>.role.<home>.<holder>, `body` or `raw` alike. `review`: the presence key `review`, `value` as parsed from the presence JSON. `now` is the reader's clock in seconds since the epoch. `out` is the value kept, in its wire form (an `ending` reviewer whose until is not after now is left out of a role record's `reviewers`); `refused` the reason every reader drops the whole value with: size (wish over 256 bytes, role record over 4096), json, shape (not an object), key (a key missing or unknown), v, type (a wrong type, a negative or boolean number), subject (the subject's role token is not crown or reviewer, or the body's role differs), role, want, state, outcome (unknown, or used on a reviewer wish), term (a wish's until not after iat or past 3600 s for crown, 28800 s for reviewer; an ending until more than 28800 s after now), future (iat more than 60 s after now), lapsed (now at or past until), until (until on active, or missing on ending), count (more than 8 reviewers or 16 outcomes), duplicate (an agent twice in reviewers, or an agent and role twice in wishes), agent (not an agent name: natsbus.AGENT_RE), why (missing on declined, present on another outcome, empty, over 120 characters, or with a control, direction or invisible character or more than 3 combining marks in a row). Checks run in this order: size, json, shape, key, v, the rest.",
+ "about": "RT-6.70, #1643, ADR-026's amendment of 2026-12-30: the two unsigned records of steering roles and the reviewer's presence key, as every reader takes them (mcp/src/choirbus/roles.py; the console's page reads them too, later). `wish`: the owner's wish on <presence>.wish.<home>.<agent>.<role>.<anchor>; `subject_role` is that subject's role token, `body` the JSON the console writes (sent as compact JSON) or `raw` the exact bytes. `role_record`: the crown holder's record on <presence>.role.<home>.<holder>, `body` or `raw` alike; it carries no `iat`, so one that does is refused (`key`). `review`: the presence key `review`, `value` as parsed from the presence JSON. `now` is the reader's clock in seconds since the epoch; `written` (role records and `review`) the server's time of the message, the JetStream message time, in seconds: an `ending` until is measured from it, and an `ending` entry is left out against `now`. `out` is the value kept, in its wire form (an `ending` reviewer whose until is not after now is left out of a role record's `reviewers`); `refused` the reason every reader drops the whole value with: size (wish over 256 bytes, role record over 4096), json, shape (not an object), key (a key missing or unknown), v (anything but the integer 1: 1.0 and true too), type (a wrong type, a negative, float or boolean number), subject (the subject's role token is not crown or reviewer, or the body's role differs), role, want, state, outcome (unknown, or used on a reviewer wish), term (a wish's until not after iat or past 3600 s for crown, 28800 s for reviewer; an ending until more than 28860 s, 8 h and the 60 s skew, after `written`), future (a wish's iat more than 60 s after now), lapsed (now at or past until), until (until on active, or missing on ending), count (more than 8 reviewers or 16 outcomes), duplicate (an agent twice in reviewers, or an agent and role twice in wishes), agent (not an agent name: natsbus.AGENT_RE), why (missing on declined, present on another outcome, empty, over 120 characters, or with a control, direction or invisible character or more than 3 combining marks in a row). Checks run in this order: size, json, shape, key, v, the rest.",
  "wish": [
   {
    "why": "a crown wish, one hour",
@@ -540,15 +540,54 @@
     "iat": 1799999940,
     "until": 1800003540
    }
+  },
+  {
+   "why": "v 1.0",
+   "subject_role": "crown",
+   "now": 1800000000,
+   "body": {
+    "v": 1.0,
+    "role": "crown",
+    "want": "on",
+    "iat": 1799999940,
+    "until": 1800003540
+   },
+   "refused": "v"
+  },
+  {
+   "why": "iat as a float",
+   "subject_role": "crown",
+   "now": 1800000000,
+   "body": {
+    "v": 1,
+    "role": "crown",
+    "want": "on",
+    "iat": 1799999940.0,
+    "until": 1800003540
+   },
+   "refused": "type"
+  },
+  {
+   "why": "until as true",
+   "subject_role": "crown",
+   "now": 1800000000,
+   "body": {
+    "v": 1,
+    "role": "crown",
+    "want": "on",
+    "iat": 1799999940,
+    "until": true
+   },
+   "refused": "type"
   }
  ],
  "role_record": [
   {
    "why": "one active reviewer and a used crown wish",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -567,7 +606,6 @@
    },
    "out": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -588,15 +626,14 @@
   {
    "why": "an empty record",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [],
     "wishes": []
    },
    "out": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [],
     "wishes": []
    }
@@ -604,9 +641,9 @@
   {
    "why": "eight reviewers: the bound",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "agent0-k3x7q2ab",
@@ -660,7 +697,6 @@
    },
    "out": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "agent0-k3x7q2ab",
@@ -716,9 +752,9 @@
   {
    "why": "nine reviewers",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "agent0-k3x7q2ab",
@@ -780,9 +816,9 @@
   {
    "why": "ending, until exactly 8 h ahead",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "agent1-k3x7q2ab",
@@ -802,7 +838,6 @@
    },
    "out": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "agent1-k3x7q2ab",
@@ -822,17 +857,60 @@
    }
   },
   {
-   "why": "ending, until 8 h and 1 s ahead",
+   "why": "ending, until 8 h and 60 s after the server's time: the allowed skew",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "agent1-k3x7q2ab",
       "since": 1799999900,
       "state": "ending",
-      "until": 1800028801
+      "until": 1800028860
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "bob-nuc-m4n5p6qr",
+      "role": "crown",
+      "iat": 1799999100,
+      "outcome": "used"
+     }
+    ]
+   },
+   "out": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "agent1-k3x7q2ab",
+      "since": 1799999900,
+      "state": "ending",
+      "until": 1800028860
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "bob-nuc-m4n5p6qr",
+      "role": "crown",
+      "iat": 1799999100,
+      "outcome": "used"
+     }
+    ]
+   }
+  },
+  {
+   "why": "ending, until 8 h and 61 s after the server's time",
+   "now": 1800000000,
+   "written": 1800000000,
+   "body": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "agent1-k3x7q2ab",
+      "since": 1799999900,
+      "state": "ending",
+      "until": 1800028861
      }
     ],
     "wishes": [
@@ -847,11 +925,169 @@
    "refused": "term"
   },
   {
-   "why": "until on an active entry",
-   "now": 1800000000,
+   "why": "ending, a full 8 h after the server's time, the reader's clock 1 s behind",
+   "now": 1799999999,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
+    "reviewers": [
+     {
+      "agent": "agent1-k3x7q2ab",
+      "since": 1799999900,
+      "state": "ending",
+      "until": 1800028800
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "bob-nuc-m4n5p6qr",
+      "role": "crown",
+      "iat": 1799999100,
+      "outcome": "used"
+     }
+    ]
+   },
+   "out": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "agent1-k3x7q2ab",
+      "since": 1799999900,
+      "state": "ending",
+      "until": 1800028800
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "bob-nuc-m4n5p6qr",
+      "role": "crown",
+      "iat": 1799999100,
+      "outcome": "used"
+     }
+    ]
+   }
+  },
+  {
+   "why": "ending, the reader's clock an hour behind: the server's time measures the term",
+   "now": 1799996400,
+   "written": 1800000000,
+   "body": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "agent1-k3x7q2ab",
+      "since": 1799999900,
+      "state": "ending",
+      "until": 1800028860
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "bob-nuc-m4n5p6qr",
+      "role": "crown",
+      "iat": 1799999100,
+      "outcome": "used"
+     }
+    ]
+   },
+   "out": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "agent1-k3x7q2ab",
+      "since": 1799999900,
+      "state": "ending",
+      "until": 1800028860
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "bob-nuc-m4n5p6qr",
+      "role": "crown",
+      "iat": 1799999100,
+      "outcome": "used"
+     }
+    ]
+   }
+  },
+  {
+   "why": "ending, read an hour later: still measured from the server's time",
+   "now": 1800003600,
+   "written": 1800000000,
+   "body": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "agent1-k3x7q2ab",
+      "since": 1799999900,
+      "state": "ending",
+      "until": 1800028861
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "bob-nuc-m4n5p6qr",
+      "role": "crown",
+      "iat": 1799999100,
+      "outcome": "used"
+     }
+    ]
+   },
+   "refused": "term"
+  },
+  {
+   "why": "ending, until after the server's time but not after now: left out",
+   "now": 1800000000,
+   "written": 1799999400,
+   "body": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "alice-mac-k3x7q2ab",
+      "since": 1799997000,
+      "state": "active"
+     },
+     {
+      "agent": "agent1-k3x7q2ab",
+      "since": 1799999900,
+      "state": "ending",
+      "until": 1800000000
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "bob-nuc-m4n5p6qr",
+      "role": "crown",
+      "iat": 1799999100,
+      "outcome": "used"
+     }
+    ]
+   },
+   "out": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "alice-mac-k3x7q2ab",
+      "since": 1799997000,
+      "state": "active"
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "bob-nuc-m4n5p6qr",
+      "role": "crown",
+      "iat": 1799999100,
+      "outcome": "used"
+     }
+    ]
+   }
+  },
+  {
+   "why": "until on an active entry",
+   "now": 1800000000,
+   "written": 1800000000,
+   "body": {
+    "v": 1,
     "reviewers": [
      {
       "agent": "agent1-k3x7q2ab",
@@ -874,9 +1110,9 @@
   {
    "why": "until missing on an ending entry",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "agent1-k3x7q2ab",
@@ -898,9 +1134,9 @@
   {
    "why": "an ending entry whose until passed is left out",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "agent1-k3x7q2ab",
@@ -925,7 +1161,6 @@
    },
    "out": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "agent1-k3x7q2ab",
@@ -946,9 +1181,9 @@
   {
    "why": "an unknown state",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "agent1-k3x7q2ab",
@@ -970,9 +1205,9 @@
   {
    "why": "an unknown key in a reviewer",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "agent1-k3x7q2ab",
@@ -995,9 +1230,9 @@
   {
    "why": "a reviewer without since",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1018,9 +1253,9 @@
   {
    "why": "a reviewer named twice",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "agent1-k3x7q2ab",
@@ -1047,9 +1282,9 @@
   {
    "why": "an agent name with a dot",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice.mac",
@@ -1071,9 +1306,9 @@
   {
    "why": "an agent name with a space",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice mac",
@@ -1095,9 +1330,9 @@
   {
    "why": "an agent name of 129 characters",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -1119,9 +1354,9 @@
   {
    "why": "an agent name of 128 characters",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -1140,7 +1375,6 @@
    },
    "out": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -1161,9 +1395,9 @@
   {
    "why": "an agent name starting with a hyphen",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "-alice",
@@ -1185,9 +1419,9 @@
   {
    "why": "an empty agent name",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "",
@@ -1209,9 +1443,9 @@
   {
    "why": "an agent name with a control character",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice\u0007",
@@ -1233,9 +1467,9 @@
   {
    "why": "since as a string",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "agent1-k3x7q2ab",
@@ -1257,9 +1491,9 @@
   {
    "why": "reviewers not a list",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": {},
     "wishes": [
      {
@@ -1275,9 +1509,9 @@
   {
    "why": "each outcome",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1309,7 +1543,6 @@
    },
    "out": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1343,9 +1576,9 @@
   {
    "why": "used on a reviewer wish",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1367,9 +1600,9 @@
   {
    "why": "an unknown outcome",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1391,9 +1624,9 @@
   {
    "why": "an unknown role in an outcome",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1415,9 +1648,9 @@
   {
    "why": "declined without why",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1439,9 +1672,9 @@
   {
    "why": "why on a done outcome",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1464,9 +1697,9 @@
   {
    "why": "why of 120 characters",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1486,7 +1719,6 @@
    },
    "out": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1508,9 +1740,9 @@
   {
    "why": "why of 120 non-ASCII characters",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1530,7 +1762,6 @@
    },
    "out": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1552,9 +1783,9 @@
   {
    "why": "why of 121 characters",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1577,9 +1808,9 @@
   {
    "why": "an empty why",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1602,9 +1833,9 @@
   {
    "why": "a blank why",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1627,9 +1858,9 @@
   {
    "why": "why with a newline",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1652,9 +1883,9 @@
   {
    "why": "why with a right-to-left override",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1677,9 +1908,9 @@
   {
    "why": "why with a zero-width space",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1702,9 +1933,9 @@
   {
    "why": "why with a variation selector",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1727,9 +1958,9 @@
   {
    "why": "why with a Hangul filler",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1752,9 +1983,9 @@
   {
    "why": "why with four combining marks in a row",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1777,9 +2008,9 @@
   {
    "why": "why with three combining marks",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1799,7 +2030,6 @@
    },
    "out": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1821,9 +2051,9 @@
   {
    "why": "why as a number",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1846,9 +2076,9 @@
   {
    "why": "the same agent and role twice in wishes",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1876,9 +2106,9 @@
   {
    "why": "the same agent with both roles",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1903,7 +2133,6 @@
    },
    "out": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -1930,9 +2159,9 @@
   {
    "why": "sixteen outcomes: the bound",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -2041,7 +2270,6 @@
    },
    "out": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -2152,9 +2380,9 @@
   {
    "why": "seventeen outcomes",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -2272,9 +2500,9 @@
   {
    "why": "an unknown key in an outcome",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -2297,9 +2525,9 @@
   {
    "why": "an unknown key in the record",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -2320,10 +2548,12 @@
    "refused": "key"
   },
   {
-   "why": "a record without iat",
+   "why": "a record that still carries iat: an unknown key",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
+    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -2345,9 +2575,9 @@
   {
    "why": "v 2",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 2,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "alice-mac-k3x7q2ab",
@@ -2367,89 +2597,25 @@
    "refused": "v"
   },
   {
-   "why": "iat 61 s ahead",
-   "now": 1800000000,
-   "body": {
-    "v": 1,
-    "iat": 1800000061,
-    "reviewers": [
-     {
-      "agent": "alice-mac-k3x7q2ab",
-      "since": 1799997000,
-      "state": "active"
-     }
-    ],
-    "wishes": [
-     {
-      "agent": "bob-nuc-m4n5p6qr",
-      "role": "crown",
-      "iat": 1799999100,
-      "outcome": "used"
-     }
-    ]
-   },
-   "refused": "future"
-  },
-  {
-   "why": "iat exactly 60 s ahead",
-   "now": 1800000000,
-   "body": {
-    "v": 1,
-    "iat": 1800000060,
-    "reviewers": [
-     {
-      "agent": "alice-mac-k3x7q2ab",
-      "since": 1799997000,
-      "state": "active"
-     }
-    ],
-    "wishes": [
-     {
-      "agent": "bob-nuc-m4n5p6qr",
-      "role": "crown",
-      "iat": 1799999100,
-      "outcome": "used"
-     }
-    ]
-   },
-   "out": {
-    "v": 1,
-    "iat": 1800000060,
-    "reviewers": [
-     {
-      "agent": "alice-mac-k3x7q2ab",
-      "since": 1799997000,
-      "state": "active"
-     }
-    ],
-    "wishes": [
-     {
-      "agent": "bob-nuc-m4n5p6qr",
-      "role": "crown",
-      "iat": 1799999100,
-      "outcome": "used"
-     }
-    ]
-   }
-  },
-  {
    "why": "a JSON array",
    "now": 1800000000,
+   "written": 1800000000,
    "raw": "[]",
    "refused": "shape"
   },
   {
    "why": "not JSON",
    "now": 1800000000,
+   "written": 1800000000,
    "raw": "{",
    "refused": "json"
   },
   {
    "why": "a reviewer entry that is not an object",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      "alice"
     ],
@@ -2467,9 +2633,9 @@
   {
    "why": "bounds kept but over 4096 bytes",
    "now": 1800000000,
+   "written": 1800000000,
    "body": {
     "v": 1,
-    "iat": 1799999970,
     "reviewers": [
      {
       "agent": "r0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -2628,12 +2794,273 @@
     ]
    },
    "refused": "size"
+  },
+  {
+   "why": "v 1.0",
+   "now": 1800000000,
+   "written": 1800000000,
+   "body": {
+    "v": 1.0,
+    "reviewers": [
+     {
+      "agent": "alice-mac-k3x7q2ab",
+      "since": 1799997000,
+      "state": "active"
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "bob-nuc-m4n5p6qr",
+      "role": "crown",
+      "iat": 1799999100,
+      "outcome": "used"
+     }
+    ]
+   },
+   "refused": "v"
+  },
+  {
+   "why": "v as true",
+   "now": 1800000000,
+   "written": 1800000000,
+   "body": {
+    "v": true,
+    "reviewers": [
+     {
+      "agent": "alice-mac-k3x7q2ab",
+      "since": 1799997000,
+      "state": "active"
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "bob-nuc-m4n5p6qr",
+      "role": "crown",
+      "iat": 1799999100,
+      "outcome": "used"
+     }
+    ]
+   },
+   "refused": "v"
+  },
+  {
+   "why": "since as a float",
+   "now": 1800000000,
+   "written": 1800000000,
+   "body": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "alice-mac-k3x7q2ab",
+      "since": 1799997000.0,
+      "state": "active"
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "bob-nuc-m4n5p6qr",
+      "role": "crown",
+      "iat": 1799999100,
+      "outcome": "used"
+     }
+    ]
+   },
+   "refused": "type"
+  },
+  {
+   "why": "since as true",
+   "now": 1800000000,
+   "written": 1800000000,
+   "body": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "alice-mac-k3x7q2ab",
+      "since": true,
+      "state": "active"
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "bob-nuc-m4n5p6qr",
+      "role": "crown",
+      "iat": 1799999100,
+      "outcome": "used"
+     }
+    ]
+   },
+   "refused": "type"
+  },
+  {
+   "why": "an ending until as a float",
+   "now": 1800000000,
+   "written": 1800000000,
+   "body": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "agent1-k3x7q2ab",
+      "since": 1799999900,
+      "state": "ending",
+      "until": 1800003600.0
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "bob-nuc-m4n5p6qr",
+      "role": "crown",
+      "iat": 1799999100,
+      "outcome": "used"
+     }
+    ]
+   },
+   "refused": "type"
+  },
+  {
+   "why": "an ending until as true",
+   "now": 1800000000,
+   "written": 1800000000,
+   "body": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "agent1-k3x7q2ab",
+      "since": 1799999900,
+      "state": "ending",
+      "until": true
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "bob-nuc-m4n5p6qr",
+      "role": "crown",
+      "iat": 1799999100,
+      "outcome": "used"
+     }
+    ]
+   },
+   "refused": "type"
+  },
+  {
+   "why": "an outcome's iat as a float",
+   "now": 1800000000,
+   "written": 1800000000,
+   "body": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "alice-mac-k3x7q2ab",
+      "since": 1799997000,
+      "state": "active"
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "bob-nuc-m4n5p6qr",
+      "role": "crown",
+      "iat": 1799999100.0,
+      "outcome": "used"
+     }
+    ]
+   },
+   "refused": "type"
+  },
+  {
+   "why": "an outcome's iat as true",
+   "now": 1800000000,
+   "written": 1800000000,
+   "body": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "alice-mac-k3x7q2ab",
+      "since": 1799997000,
+      "state": "active"
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "bob-nuc-m4n5p6qr",
+      "role": "crown",
+      "iat": true,
+      "outcome": "used"
+     }
+    ]
+   },
+   "refused": "type"
+  },
+  {
+   "why": "exactly 4096 bytes: compact JSON padded with spaces",
+   "now": 1800000000,
+   "written": 1800000000,
+   "raw": "{\"v\":1,\"reviewers\":[{\"agent\":\"agent0-k3x7q2ab\",\"since\":1800000000,\"state\":\"active\"},{\"agent\":\"agent1-k3x7q2ab\",\"since\":1799999900,\"state\":\"active\"},{\"agent\":\"agent2-k3x7q2ab\",\"since\":1799999800,\"state\":\"active\"},{\"agent\":\"agent3-k3x7q2ab\",\"since\":1799999700,\"state\":\"active\"},{\"agent\":\"agent4-k3x7q2ab\",\"since\":1799999600,\"state\":\"active\"},{\"agent\":\"agent5-k3x7q2ab\",\"since\":1799999500,\"state\":\"active\"},{\"agent\":\"agent6-k3x7q2ab\",\"since\":1799999400,\"state\":\"active\"},{\"agent\":\"agent7-k3x7q2ab\",\"since\":1799999300,\"state\":\"active\"}],\"wishes\":[{\"agent\":\"bob-nuc-m4n5p6qr\",\"role\":\"crown\",\"iat\":1799999100,\"outcome\":\"used\"}]}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  ",
+   "out": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "agent0-k3x7q2ab",
+      "since": 1800000000,
+      "state": "active"
+     },
+     {
+      "agent": "agent1-k3x7q2ab",
+      "since": 1799999900,
+      "state": "active"
+     },
+     {
+      "agent": "agent2-k3x7q2ab",
+      "since": 1799999800,
+      "state": "active"
+     },
+     {
+      "agent": "agent3-k3x7q2ab",
+      "since": 1799999700,
+      "state": "active"
+     },
+     {
+      "agent": "agent4-k3x7q2ab",
+      "since": 1799999600,
+      "state": "active"
+     },
+     {
+      "agent": "agent5-k3x7q2ab",
+      "since": 1799999500,
+      "state": "active"
+     },
+     {
+      "agent": "agent6-k3x7q2ab",
+      "since": 1799999400,
+      "state": "active"
+     },
+     {
+      "agent": "agent7-k3x7q2ab",
+      "since": 1799999300,
+      "state": "active"
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "bob-nuc-m4n5p6qr",
+      "role": "crown",
+      "iat": 1799999100,
+      "outcome": "used"
+     }
+    ]
+   }
+  },
+  {
+   "why": "4097 bytes: the same padded one space more",
+   "now": 1800000000,
+   "written": 1800000000,
+   "raw": "{\"v\":1,\"reviewers\":[{\"agent\":\"agent0-k3x7q2ab\",\"since\":1800000000,\"state\":\"active\"},{\"agent\":\"agent1-k3x7q2ab\",\"since\":1799999900,\"state\":\"active\"},{\"agent\":\"agent2-k3x7q2ab\",\"since\":1799999800,\"state\":\"active\"},{\"agent\":\"agent3-k3x7q2ab\",\"since\":1799999700,\"state\":\"active\"},{\"agent\":\"agent4-k3x7q2ab\",\"since\":1799999600,\"state\":\"active\"},{\"agent\":\"agent5-k3x7q2ab\",\"since\":1799999500,\"state\":\"active\"},{\"agent\":\"agent6-k3x7q2ab\",\"since\":1799999400,\"state\":\"active\"},{\"agent\":\"agent7-k3x7q2ab\",\"since\":1799999300,\"state\":\"active\"}],\"wishes\":[{\"agent\":\"bob-nuc-m4n5p6qr\",\"role\":\"crown\",\"iat\":1799999100,\"outcome\":\"used\"}]}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   ",
+   "refused": "size"
   }
  ],
  "review": [
   {
    "why": "active",
    "now": 1800000000,
+   "written": 1800000000,
    "value": {
     "state": "active"
    },
@@ -2644,6 +3071,7 @@
   {
    "why": "ending",
    "now": 1800000000,
+   "written": 1800000000,
    "value": {
     "state": "ending",
     "until": 1800000600
@@ -2656,6 +3084,7 @@
   {
    "why": "ending, until exactly 8 h ahead",
    "now": 1800000000,
+   "written": 1800000000,
    "value": {
     "state": "ending",
     "until": 1800028800
@@ -2666,17 +3095,55 @@
    }
   },
   {
-   "why": "ending, until 8 h and 1 s ahead",
+   "why": "ending, until 8 h and 60 s after the server's time: the allowed skew",
    "now": 1800000000,
+   "written": 1800000000,
    "value": {
     "state": "ending",
-    "until": 1800028801
+    "until": 1800028860
+   },
+   "out": {
+    "state": "ending",
+    "until": 1800028860
+   }
+  },
+  {
+   "why": "ending, until 8 h and 61 s after the server's time",
+   "now": 1800000000,
+   "written": 1800000000,
+   "value": {
+    "state": "ending",
+    "until": 1800028861
+   },
+   "refused": "term"
+  },
+  {
+   "why": "ending, a full 8 h after the server's time, the reader's clock 1 s behind",
+   "now": 1799999999,
+   "written": 1800000000,
+   "value": {
+    "state": "ending",
+    "until": 1800028800
+   },
+   "out": {
+    "state": "ending",
+    "until": 1800028800
+   }
+  },
+  {
+   "why": "ending, read an hour later: still measured from the server's time",
+   "now": 1800003600,
+   "written": 1800000000,
+   "value": {
+    "state": "ending",
+    "until": 1800028861
    },
    "refused": "term"
   },
   {
    "why": "ending, exactly at until",
    "now": 1800000000,
+   "written": 1800000000,
    "value": {
     "state": "ending",
     "until": 1800000000
@@ -2686,6 +3153,7 @@
   {
    "why": "until on active",
    "now": 1800000000,
+   "written": 1800000000,
    "value": {
     "state": "active",
     "until": 1800000060
@@ -2695,6 +3163,7 @@
   {
    "why": "ending without until",
    "now": 1800000000,
+   "written": 1800000000,
    "value": {
     "state": "ending"
    },
@@ -2703,6 +3172,7 @@
   {
    "why": "an unknown state",
    "now": 1800000000,
+   "written": 1800000000,
    "value": {
     "state": "ended"
    },
@@ -2711,6 +3181,7 @@
   {
    "why": "an unknown key",
    "now": 1800000000,
+   "written": 1800000000,
    "value": {
     "state": "active",
     "since": 1800000000
@@ -2720,24 +3191,28 @@
   {
    "why": "no state",
    "now": 1800000000,
+   "written": 1800000000,
    "value": {},
    "refused": "key"
   },
   {
    "why": "a string",
    "now": 1800000000,
+   "written": 1800000000,
    "value": "active",
    "refused": "shape"
   },
   {
    "why": "null",
    "now": 1800000000,
+   "written": 1800000000,
    "value": null,
    "refused": "shape"
   },
   {
    "why": "state as a number",
    "now": 1800000000,
+   "written": 1800000000,
    "value": {
     "state": 1
    },
@@ -2746,9 +3221,30 @@
   {
    "why": "until as a string",
    "now": 1800000000,
+   "written": 1800000000,
    "value": {
     "state": "ending",
     "until": "1800000060"
+   },
+   "refused": "type"
+  },
+  {
+   "why": "until as a float",
+   "now": 1800000000,
+   "written": 1800000000,
+   "value": {
+    "state": "ending",
+    "until": 1800003600.0
+   },
+   "refused": "type"
+  },
+  {
+   "why": "until as true",
+   "now": 1800000000,
+   "written": 1800000000,
+   "value": {
+    "state": "ending",
+    "until": true
    },
    "refused": "type"
   }
