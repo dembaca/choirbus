@@ -121,6 +121,11 @@ func TestAReadTakesTheConsolesTokenAndAMembersRight(t *testing.T) {
 			t.Fatalf("a token outside the member's right: %s", out)
 		}
 	}
+	// the bus client's token of a member is the route's refusal all the same: only the
+	// console's client may ask for a read, no agent of the person reads as them
+	if out := e.send(t, "POST", "/v1/post-read", e.realm.Token("bob", nil), body, 403); !strings.Contains(out, "console's token") {
+		t.Fatalf("a member's bus client token: %s", out)
+	}
 	if out := e.send(t, "POST", "/v1/post-read", e.console("dave", true), body, 403); !strings.Contains(out, "member") {
 		t.Fatalf("an operator outside the home: %s", out)
 	}

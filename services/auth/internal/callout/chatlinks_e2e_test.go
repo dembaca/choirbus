@@ -141,3 +141,36 @@ func TestTheChatLinkRequestRunsOnBothCredentialsRealRights(t *testing.T) {
 		}
 	}
 }
+
+// TestAMembersLoginAsksForItsChatLinks: a member's reading credential carries the chat
+// link request right like an operator's: the ask under the anchor the credential fixed
+// and this login goes out, a wrong kind's or another anchor's does not.
+func TestAMembersLoginAsksForItsChatLinks(t *testing.T) {
+	c, _ := memberLab(t)
+	key := newHost()
+	a, err := c.reader(c.memberTok(nil), MemberReadKind, key)
+	if err != nil {
+		t.Fatalf("a member cannot log in: %v", err)
+	}
+	login := loginToken(key)
+	// the ask under the anchor the credential fixed
+	if err := a.nc.Publish("req.chatlinks.ann~k."+login, []byte(`{"v":1,"ids":["n1:dev:3"]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if a.denied(t) {
+		t.Fatal("a member's login may not ask for its chat links")
+	}
+	// a wrong kind under the same prefix, and another anchor, are not the person's right
+	if err := a.nc.Publish("req.chatlink.ann~k."+login, []byte(`{"v":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !a.denied(t) {
+		t.Fatal("a member's login asked under a wrong kind")
+	}
+	if err := a.nc.Publish("req.chatlinks.bob~k."+login, []byte(`{"v":1}`)); err != nil {
+		t.Fatal(err)
+	}
+	if !a.denied(t) {
+		t.Fatal("a member's login asked under another anchor")
+	}
+}

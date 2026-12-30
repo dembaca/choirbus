@@ -412,6 +412,143 @@ func TestParsePostIdTakesOnlyTheBusForm(t *testing.T) {
 	}
 }
 
+// TestAnIdsReadReadsTheHomesTwoSubjectsAlone: an ids read makes the consumer of the
+// home's two subjects only — never a direct message's — starting at the smallest id's
+// sequence, and ends by its inactivity after 30 s should its deletion go missing.
+func TestAnIdsReadReadsTheHomesTwoSubjectsAlone(t *testing.T) {
+	c, _, _ := readLab(t)
+	_, login := c.readLogin(t, readPerson, time.Now().Add(15*time.Minute))
+	dev := c.publish("bus.ch.dev.agent-a", `{"v":1}`)
+	c.publish("bus.dm.agent-a.hu~y~k", `{"v":1}`) // a direct message: no filter names it
+	c.publish("bus.ch.other.agent-b", `{"v":1}`)  // another home's post
+	made, err := c.mgr.EnsureRead(ctx5(t), readPerson, login, consumers.Identity{Sub: "sub-ann"},
+		consumers.ReadWant{Kind: consumers.ReadIds, Home: "dev", Ids: []uint64{dev}})
+	if err != nil {
+		t.Fatalf("the ids read: %v", err)
+	}
+	if made.Pending != 1 {
+		t.Fatalf("the ids read's answer: %+v", made)
+	}
+	ci := c.info("BUS", consumers.PersonReadName(readPerson, login))
+	if ci == nil || !strings.EqualFold(strings.Join(ci.Config.FilterSubjects, ","), "bus.ch.dev.*,bus.hu.dev.*") ||
+		ci.Config.OptStartSeq != dev || ci.Config.DeliverSubject != made.Deliver ||
+		ci.Config.InactiveThreshold != 30*time.Second {
+		t.Fatalf("the ids read's consumer: %+v", ci.Config)
+	}
+	// a direct message and another home's post reach no subscription of the login
+	got := c.listenAdmin(t, made.Deliver)
+	c.publish("bus.dm.agent-a.hu~y~k", `{"v":1,"more":true}`)
+	c.publish("bus.ch.other.agent-b", `{"v":1,"more":true}`)
+	for quiet := time.After(2 * time.Second); ; {
+		select {
+		case m := <-got:
+			if m.Subject != "bus.ch.dev.agent-a" {
+				t.Errorf("%s delivered", m.Subject)
+			}
+			continue
+		case <-quiet:
+		}
+		break
+	}
+}
+
+// TestAnIdsReadTakesAtMostSixteenIds: sixteen ids are one read, seventeen are refused.
+func TestAnIdsReadTakesAtMostSixteenIds(t *testing.T) {
+	c, _, _ := readLab(t)
+	_, login := c.readLogin(t, readPerson, time.Now().Add(15*time.Minute))
+	root := c.publish("bus.ch.dev.agent-a", `{"v":1}`)
+	sixteen := make([]uint64, 16)
+	for i := range sixteen {
+		sixteen[i] = root
+	}
+	if _, err := c.mgr.EnsureRead(ctx5(t), readPerson, login, consumers.Identity{Sub: "sub-ann"},
+		consumers.ReadWant{Kind: consumers.ReadIds, Home: "dev", Ids: sixteen}); err != nil {
+		t.Fatalf("sixteen ids: %v", err)
+	}
+	if _, err := c.mgr.EnsureRead(ctx5(t), readPerson, login, consumers.Identity{Sub: "sub-ann"},
+		consumers.ReadWant{Kind: consumers.ReadIds, Home: "dev", Ids: append(sixteen, root)}); !errors.Is(err, consumers.ErrBadRead) {
+		t.Fatalf("seventeen ids: %v", err)
+	}
+}
+
+// TestTheLatestReadsConsumerIsDeletedAfterReadLife: the search ends like the thread read
+// does — its consumer is deleted after ten seconds, the length of a page's read.
+func TestTheLatestReadsConsumerIsDeletedAfterReadLife(t *testing.T) {
+	c, later, run := readLab(t)
+	_, login := c.readLogin(t, readPerson, time.Now().Add(15*time.Minute))
+	c.publishN("bus.ch.dev.agent-a", 12)
+	if _, err := c.mgr.EnsureRead(ctx5(t), readPerson, login, consumers.Identity{Sub: "sub-ann"},
+		consumers.ReadWant{Kind: consumers.ReadLatest, Home: "dev", Agent: "agent-a"}); err != nil {
+		t.Fatalf("the latest read: %v", err)
+	}
+	select {
+	case d := <-later:
+		if d != 10*time.Second {
+			t.Fatalf("the deletion's delay: %v", d)
+		}
+	default:
+		t.Fatal("no deletion scheduled")
+	}
+	(<-run)()
+	waitFor(t, "the read consumer gone", func() bool {
+		return c.info("BUS", consumers.PersonReadName(readPerson, login)) == nil
+	})
+}
+
+// TestAPersonsNinthSubscriptionIsRefused: the credential's subscription bound is the
+// eight of a login at its worst — the six consumers' deliver subjects, a read's own and
+// the request answers' — so a ninth is the server's to refuse: the login reads what the
+// console shows and nothing wider.
+func TestAPersonsNinthSubscriptionIsRefused(t *testing.T) {
+	c, _ := personLab(t)
+	key := newHost()
+	pub, _ := key.PublicKey()
+	login := loginToken(key)
+	errs := make(chan error, 16)
+	nc, err := nats.Connect(c.url, nats.Nkey(pub, key.Sign), nats.Token(c.consoleToken("ann", nil)),
+		nats.Timeout(operatorWait), nats.MaxReconnects(0),
+		nats.ErrorHandler(func(_ *nats.Conn, _ *nats.Subscription, e error) { errs <- e }))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(nc.Close)
+	root := c.publish("bus.ch.home.agent-x", `{"v":1}`)
+	made, err := c.mgr.EnsureRead(ctx5(t), "person-ann~k", login,
+		consumers.Identity{Anchor: "ann.k", Sub: "sub-ann"},
+		consumers.ReadWant{Kind: consumers.ReadThread, Home: "home", Root: root})
+	if err != nil {
+		t.Fatalf("the read: %v", err)
+	}
+	got := make(chan *nats.Msg, 256)
+	for _, s := range []string{
+		"deliver.person." + login + ".presence",
+		"deliver.person." + login + ".stats",
+		"deliver.person." + login + ".notices",
+		"deliver.person." + login + ".goals",
+		"deliver.person." + login + ".askcards",
+		"deliver.person." + login + ".prompts",
+		made.Deliver,
+		"deliver.person." + login + ".req.>",
+	} {
+		if _, err := nc.ChanSubscribe(s, got); err != nil {
+			t.Fatalf("subscribe %s: %v", s, err)
+		}
+	}
+	// the ninth goes past the credential's bound of eight
+	if _, err := nc.ChanSubscribe("deliver.person."+login+".thread."+made.Read, got); err != nil {
+		t.Fatal(err)
+	}
+	_ = nc.Flush()
+	select {
+	case e := <-errs:
+		if !strings.Contains(strings.ToLower(e.Error()), "subscription") {
+			t.Fatalf("the ninth subscription: %v", e)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the ninth subscription was taken")
+	}
+}
+
 // readTokenOK: sixteen of [a-z0-9].
 func readTokenOK(read string) bool {
 	if len(read) != 16 {
