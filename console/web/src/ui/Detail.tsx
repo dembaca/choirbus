@@ -1,6 +1,7 @@
 import { X } from "lucide-react"
-import { useEffect, useMemo, useState, type ReactNode } from "react"
-import type { AgentCard, AgentStatsRow, Ask, ConsoleApi, Post, ThreadPage } from "../api/types"
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react"
+import type { AgentCard, AgentStatsRow, Ask, ConsoleApi, Post, PostInfo, ThreadPage } from "../api/types"
+import { NATS_POST_ID } from "../api/types"
 import { clock, since } from "../clock"
 import {
   NO_LAST_POST, STATS_ROWS_NOTE, agentName, askerName, equivalentsFact, harnessAndModel, type Fact, isOpen,
@@ -8,7 +9,7 @@ import {
 } from "./agents"
 import { AgentLabel, Context, NameSub, SharedMark, nameTitle } from "./AgentList"
 import { AskLink } from "./AskLink"
-import { CrownIcon } from "./icons"
+import { CrownIcon, LockIcon } from "./icons"
 import { Led } from "./Led"
 import { PostCount, agentPosts } from "./PostCount"
 import type { Light } from "../live"
@@ -89,6 +90,8 @@ export function Detail({ api, card, ask, asks, stats = null, light, onClose, onF
   const named = card ? agentName(card) : ask ? askerName(ask, []) : null
   const title = named?.text ?? ""
   const itsAsks = unansweredOf(card, asks)
+  // #796: the thread a latest post or an ask's named post opened
+  const [openedThread, setOpenedThread] = useState<string | null>(null)
   // its other open asks, beside the one opened; tinted when one is yours
   const others = itsAsks.filter((a) => isOpen(a) && a.id !== ask?.id)
   const othersForYou = others.some((a) => a.forMe === true)
@@ -167,12 +170,15 @@ export function Detail({ api, card, ask, asks, stats = null, light, onClose, onF
             </section>
           )}
 
+          {card && <LatestPosts api={api} card={card} onOpen={setOpenedThread} onFail={onFail} />}
+          {openedThread && <Thread key={openedThread} title="Thread" api={api}
+            onFail={onFail} threadId={openedThread} />}
           {threads && <Threads api={api} card={card} ask={ask} itsAsks={itsAsks} onFail={onFail} />}
         </div>
 
         <aside className="detail__side">
-          {ask && <AskBlock ask={ask} by={card && card.name === ask.by ? agentName(card) : askerName(ask, [])}
-            onShow={onShowAsk} />}
+          {ask && <AskBlock api={api} ask={ask} by={card && card.name === ask.by ? agentName(card) : askerName(ask, [])}
+            onShow={onShowAsk} onOpenThread={setOpenedThread} />}
           {card && others.length > 0 && (
             <section className={"panel detail__asks" + (othersForYou ? " detail__asks--for-you" : "")}
               aria-label={othersForYou ? "Waiting on you" : "Its open asks"}>
@@ -293,21 +299,82 @@ function WhoseChip({ ask }: { ask: Ask }) {
   return ask.mayAnswer ? <span className="chip chip--may-answer">may answer</span> : null
 }
 
+/** The pieces of an ask's need: text between the post ids it names, and
+ * those ids themselves, in order (#796); every id becomes a link to its
+ * thread, wherever in the need it stands. */
+export type NeedPart = { text: string } | { id: string }
+
+export function needParts(need: string): NeedPart[] {
+  // the id pattern without its ^ and $ anchors: an id may stand anywhere in the need
+  const ids = new RegExp(NATS_POST_ID.source.slice(1, -1), "g")
+  const parts: NeedPart[] = []
+  let last = 0
+  let m: RegExpExecArray | null
+  while ((m = ids.exec(need)) !== null) {
+    if (m.index > last) parts.push({ text: need.slice(last, m.index) })
+    parts.push({ id: m[0] })
+    last = m.index + m[0].length
+  }
+  if (last < need.length) parts.push({ text: need.slice(last) })
+  return parts
+}
+
 /** One ask on the page: its title, kind, who asked whom. Read-only: it is
  * answered on the Asks page, where its link leads (#669), or in its thread in
- * the chat. */
-function AskBlock({ ask, by, onShow }: {
+ * the chat. The post ids the need names link to their threads (#796): the
+ * author and time the server names of them, the bare id until then, a lock
+ * when the reader may not read the post. */
+function AskBlock({ api, ask, by, onShow, onOpenThread }: {
+  api: ConsoleApi
   ask: Ask
   by: { text: string; shared: boolean; id: string }
   onShow?: (ask: Pick<Ask, "id" | "by">) => void
+  onOpenThread: (threadId: string) => void
 }) {
   const expired = ask.end === "expired"
+  const parts = useMemo(() => needParts(ask.need), [ask.need])
+  const ids = parts.flatMap((part) => ("id" in part ? [part.id] : []))
+  const [infos, setInfos] = useState<Record<string, PostInfo | "locked">>({})
+  useEffect(() => {
+    if (ids.length === 0) return
+    let gone = false
+    setInfos({})
+    api.postInfos(ids)
+      .then((found) => {
+        if (gone) return
+        setInfos(Object.fromEntries(ids.map((id) => [id, found.find((info) => info.id === id) ?? "locked" as const])))
+      })
+      .catch(() => { if (!gone) setInfos(Object.fromEntries(ids.map((id) => [id, "locked" as const]))) })
+    return () => { gone = true }
+  }, [api, ask.need])
+  const idPart = (id: string): ReactNode => {
+    const info = infos[id]
+    if (info === undefined) return (
+      <button type="button" className="detail__id-link mono" onClick={() => onOpenThread(id)}>{id}</button>
+    )
+    if (info === "locked") return (
+      <button type="button" className="detail__id-link mono" title="You may not read this post"
+        onClick={() => onOpenThread(id)}>
+        <LockIcon /> {id}
+      </button>
+    )
+    return (
+      <button type="button" className="detail__id-link" title={id} onClick={() => onOpenThread(id)}>
+        {info.author} · {clock(info.at)}
+      </button>
+    )
+  }
   return (
     <section className="detail__ask" aria-label="The ask">
       <h2 className="section-title detail__ask-title">
         {expired ? "Expired ask" : ask.forMe && !ask.sent ? "Waiting on you" : "Open ask"}
       </h2>
-      <strong className="detail__ask-need"><MarkdownInline text={ask.need} /></strong>
+      <strong className="detail__ask-need">
+        {parts.map((part, i) =>
+          "id" in part
+            ? <Fragment key={i}>{idPart(part.id)}</Fragment>
+            : <MarkdownInline key={i} text={part.text} />)}
+      </strong>
       <span className="muted">
         {ask.kind} by <AgentLabel name={by} />
         {ask.human && <> to {ask.human}</>} · asked {since(ask.at)} ago
@@ -376,10 +443,12 @@ function Thread({ title, api, onFail, threadId }: {
   threadId: string
 }) {
   const [pages, setPages] = useState<ThreadPage[]>([])
+  const [chatLink, setChatLink] = useState<string | null>(null)
   useEffect(() => {
     // Another thread than the one shown resets what was read: opening a
     // second agent must not pile the first's posts under it.
     setPages([])
+    setChatLink(null)
     let gone = false
     const load = async (cursor: string | null) => {
       try {
@@ -392,13 +461,22 @@ function Thread({ title, api, onFail, threadId }: {
       }
     }
     void load(null)
+    // The chat's link to the thread (#796): a permalink when the bridge holds
+    // one, none without — the thread stays here either way.
+    api.chatLink(threadId)
+      .then((link) => { if (!gone) setChatLink(link) })
+      .catch(() => { if (!gone) setChatLink(null) })
     return () => { gone = true }
   }, [api, onFail, threadId])
   const posts: Post[] = pages.flatMap((page) => page.posts)
   if (posts.length === 0) return null
   return (
     <section className="panel thread" aria-label={title}>
-      <div className="panel__head"><h2>{title}</h2><span className="muted">{posts.length} posts</span></div>
+      <div className="panel__head">
+        <h2>{title}</h2>
+        {chatLink && <a className="thread__chat" href={chatLink} target="_blank" rel="noreferrer">Open in chat</a>}
+        <span className="muted">{posts.length} posts</span>
+      </div>
       <ol className="thread__posts">
         {posts.map((post) => <PostRow key={post.id} post={post} />)}
       </ol>
@@ -412,4 +490,54 @@ function wordTone(word: string): string {
   if (["TASK", "PROGRESS", "ACK", "DELEGATE", "HANDOVER", "ASSIGNMENTS"].includes(word)) return "task"
   if (["DONE", "RESULT"].includes(word)) return "done"
   return "plain"
+}
+
+/** The thread a latest post opens (#796): its root's when it is a reply, its
+ * own when it stands at the head of one. */
+export function threadRootOf(post: Post): string {
+  return post.rootId ?? post.id
+}
+
+/** One post's headline in the latest list (#796): its bus word off, its first
+ * line with text, cut at 120 characters so a row stays a row. */
+export function headlineOf(message: string): string {
+  const rest = busWord(message).rest
+  const line = rest.split(/\r?\n/).find((l) => l.trim() !== "") ?? ""
+  return line.length > 120 ? `${line.slice(0, 120).trimEnd()} […]` : line
+}
+
+/** The agent's latest posts in its home (GET /v1/latest, #796): one row each,
+ * a click opens the post's thread; none until the server named them, nothing
+ * at all when it posted nothing the stream holds. */
+function LatestPosts({ api, card, onOpen, onFail }: {
+  api: ConsoleApi
+  card: AgentCard
+  onOpen: (threadId: string) => void
+  onFail: Fail
+}) {
+  const [posts, setPosts] = useState<Post[] | null>(null)
+  useEffect(() => {
+    let gone = false
+    api.latest(card.home, card.name)
+      .then((latest) => { if (!gone) setPosts(latest) })
+      .catch((error: unknown) => { if (!gone) onFail("latest posts", error) })
+    return () => { gone = true }
+  }, [api, card.home, card.name, onFail])
+  if (posts === null || posts.length === 0) return null
+  return (
+    <section className="panel latest" aria-label="Latest posts">
+      <div className="panel__head"><h2>Latest posts</h2><span className="muted">{posts.length}</span></div>
+      <ul className="latest__posts">
+        {posts.map((post) => (
+          <li key={post.id}>
+            <button type="button" className="latest__row" onClick={() => onOpen(threadRootOf(post))}>
+              <span className="latest__time">{clock(post.at)}</span>
+              <span className="latest__word">{busWord(post.message).word ?? "·"}</span>
+              <span className="latest__line">{headlineOf(post.message)}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
 }

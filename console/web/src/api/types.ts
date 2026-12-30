@@ -616,6 +616,14 @@ export interface ThreadPage {
   next: string | null
 }
 
+/** The author and time behind one post id an ask names (#796): all the page
+ * shows of a post it may not read; a lock stands for the rest. */
+export interface PostInfo {
+  id: string
+  author: string
+  at: number
+}
+
 /** How the agents list groups its rows (#283): the server groups and counts. */
 export type GroupBy = "home" | "repo" | "owner" | "status" | "version" | "none"
 
@@ -964,6 +972,15 @@ export interface ConsoleApi {
   /** `GET /v1/services`: the four service tiles of the Stats page (ADR-044), operators only. */
   services(): Promise<ServicesAnswer>
   thread(rootId: string, next?: string | null): Promise<ThreadPage>
+  /** `GET /v1/latest/<home>/<agent>` (#796): the agent's ten latest posts in its home,
+   * newest last; an empty list when it posted nothing the stream holds. */
+  latest(home: string, agent: string): Promise<Post[]>
+  /** `GET /v1/chat-link/<id>` (#796): the chat's absolute https link of one post, the
+   * bridge's alone to give; null without one — no chat, no copy, no bridge. */
+  chatLink(postId: string): Promise<string | null>
+  /** `GET /v1/posts?ids=…` (#796): the author and time behind the post ids an ask names
+   * (at most sixteen); a 403 is the lock, and ids the answer leaves out show as ids. */
+  postInfos(ids: string[]): Promise<PostInfo[]>
   /** `GET /v1/homes`: the person's homes, the offers to them and the join texts. */
   homes(): Promise<HomesAnswer>
   /** `GET /v1/my-agents` (#927): her own agents that hold a credential now; null when the login

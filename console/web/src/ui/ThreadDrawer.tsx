@@ -38,14 +38,21 @@ export function ThreadDrawer({ api, ask, operator = null, onClose, onRead, onFai
   onFail: (what: string, error: unknown) => void
 }) {
   const [posts, setPosts] = useState<Post[] | null>(null)
+  const [chatLink, setChatLink] = useState<string | null>(null)
   useEffect(() => {
     setPosts(null)
+    setChatLink(null)
     let gone = false
     loadThread(api, ask.threadId).then((all) => {
       if (gone) return
       setPosts(all)
       onRead(ask.id, repliesByOthers(all, ask.threadId, operator))
     }).catch((error: unknown) => { if (!gone) onFail("thread", error) })
+    // The chat's link to the thread (#796): a permalink when the bridge holds
+    // one, none without — the thread stays here either way.
+    api.chatLink(ask.threadId)
+      .then((link) => { if (!gone) setChatLink(link) })
+      .catch(() => { if (!gone) setChatLink(null) })
     return () => { gone = true }
   }, [api, ask.id, ask.threadId, operator, onRead, onFail])
   return (
@@ -60,6 +67,7 @@ export function ThreadDrawer({ api, ask, operator = null, onClose, onRead, onFai
       <section className="panel thread" aria-label="Thread">
         <div className="panel__head">
           <h2>Thread</h2>
+          {chatLink && <a className="thread__chat" href={chatLink} target="_blank" rel="noreferrer">Open in chat</a>}
           <span className="muted">{posts === null ? "loading…" : `${posts.length} posts`}</span>
         </div>
         {posts !== null && posts.length === 0 &&

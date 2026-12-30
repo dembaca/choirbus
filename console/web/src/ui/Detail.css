@@ -163,3 +163,59 @@
   .thread__word:empty { display: none; }
   .thread__text { grid-column: 2; }
 }
+
+/* the chat's permalink in a thread's head (#796): the panel head's space-between
+ * puts it after the title; the muted post count keeps its place on the right */
+.thread__chat { margin-right: auto; font-size: 12px; color: var(--accent); text-decoration: none; white-space: nowrap; }
+.thread__chat:hover { text-decoration: underline; }
+
+/* the latest posts' rows (#796): a full-width button, so a click anywhere opens
+ * the post's thread; time and bus word stay narrow, the line takes the rest */
+.latest__posts { list-style: none; margin: 0; padding: 0; }
+.latest__row {
+  display: grid;
+  grid-template-columns: 44px 80px minmax(0, 1fr);
+  gap: 10px;
+  align-items: baseline;
+  width: 100%;
+  padding: 7px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.latest__row:first-child { border-top: 0; }
+.latest__time { color: var(--muted); font-size: 12px; }
+.latest__word {
+  justify-self: start;
+  padding: 0 6px;
+  border-radius: var(--radius);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: var(--muted);
+  background: var(--idle-bg);
+}
+.latest__line { min-width: 0; overflow-wrap: anywhere; }
+
+/* a post id the ask's need names, as a link to its thread (#796): the author
+ * and time once named, the id until then, a lock when the reader may not read
+ * the post */
+.detail__id-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.detail__id-link:hover { text-decoration: underline; }
+.detail__id-link .mono { overflow-wrap: anywhere; }
