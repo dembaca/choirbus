@@ -188,8 +188,6 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 	return out
 }
 
-// wireSeen gives the prompts' handler the seen bucket, when there is one: never a nil
-// *store.Seen in the Judged interface.
 // wireNoteLines gives the history handler the bridge bot's id, by which it tells
 // the bridge's own note lines in the answer (ADR-046).
 func wireNoteLines(ctx context.Context, d requestDeps, hist *history.Handler) {
@@ -200,6 +198,8 @@ func wireNoteLines(ctx context.Context, d requestDeps, hist *history.Handler) {
 	}
 }
 
+// wireSeen gives the prompts' handler the seen bucket, when there is one: never a nil
+// *store.Seen in the Judged interface.
 func wireSeen(perm *permission.Handler, seen *store.Seen, log *slog.Logger) {
 	if seen == nil {
 		return
