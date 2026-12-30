@@ -54,8 +54,14 @@
 .stats-bars__label--mono { font-family: var(--mono); font-size: 12px; }
 .stats-bars__track { display: block; height: 8px; background: var(--line); }
 .stats-bars__fill { display: block; height: 8px; }
-.stats-bars__fill--share { background: var(--accent); }
-.stats-bars__fill--traffic { background: var(--task); }
+/* One colour, one thing, on every card of the page (#311): the bus's own overhead is
+   the grey of its organising posts, what agents take up between themselves and with
+   people is the asks' orange, their own work the work blue, what they finished the
+   done green. A category's bar and its segment in the tokens' legend share the name. */
+.stats-bars__fill--overhead { background: var(--idle); }
+.stats-bars__fill--coordination { background: var(--ask-fill); }
+/* a count of asks: how long people took to answer, and those still open */
+.stats-bars__fill--asks { background: var(--ask-fill); }
 /* The wait histogram: the range's bar above the muted bar of the range before. */
 .stats-bars__track--double { height: 14px; background: transparent; display: grid; gap: 2px; align-content: center; }
 .stats-bars__track--double .stats-bars__fill { height: 6px; }
@@ -95,8 +101,8 @@
 .stats-stacks { display: grid; grid-template-columns: minmax(64px, auto) minmax(0, 1fr); gap: 8px; align-items: center; }
 .stats-stack { display: flex; height: 12px; gap: 1px; background: var(--line); }
 .stats-stack__seg { display: block; }
-.stats-stack__seg--task { --seg: var(--done); background: var(--seg); }
-.stats-stack__seg--overhead { --seg: var(--task); background: var(--seg); }
+.stats-stack__seg--task { --seg: var(--task); background: var(--seg); }
+.stats-stack__seg--overhead { --seg: var(--idle); background: var(--seg); }
 .stats-stack__seg--coordination { --seg: var(--ask-fill); background: var(--seg); }
 .stats-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--muted); font-size: 12px; }
 .stats-legend__key { background: none; display: inline-flex; align-items: center; gap: 5px; }

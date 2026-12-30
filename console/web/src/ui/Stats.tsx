@@ -146,7 +146,7 @@ export function ShareCard({ report }: { report: Report }) {
               <span className="stats-bars__label stats-bars__label--mono">{label}</span>
               <span className="stats-bars__track" role="img"
                 aria-label={v === null ? `${label}: n/a, no token counts` : `${label}: ${v} percent of all tokens`}>
-                {v !== null && <span className="stats-bars__fill stats-bars__fill--share"
+                {v !== null && <span className="stats-bars__fill stats-bars__fill--overhead"
                   style={{ width: `${Math.min(100, (v / 20) * 100)}%` }} />}
               </span>
               <span className="stats-bars__value">{percent(v)}</span>
@@ -207,7 +207,7 @@ export function AsksCard({ now, before }: { now: Report; before?: Report }) {
 
 /** The bus traffic by category (RT-6.9 step 3): bars relative to the largest of their group. */
 export function TrafficCard({ report }: { report: Report }) {
-  const group = (title: string, rows: { label: string; v: number | null }[]) => {
+  const group = (title: string, rows: { label: string; v: number | null; seg: string }[]) => {
     const max = Math.max(0, ...rows.map((r) => r.v ?? 0))
     return (
       <div className="stats-bars stats-bars--traffic" role="group" aria-label={title}>
@@ -216,7 +216,7 @@ export function TrafficCard({ report }: { report: Report }) {
             <span className="stats-bars__label">{r.label}</span>
             <span className="stats-bars__track" role="img"
               aria-label={r.v === null ? `${title}, ${r.label}: n/a` : `${title}, ${r.label}: ${count(r.v)}`}>
-              {r.v !== null && max > 0 && <span className="stats-bars__fill stats-bars__fill--traffic"
+              {r.v !== null && max > 0 && <span className={`stats-bars__fill stats-bars__fill--${r.seg}`}
                 style={{ width: `${(r.v / max) * 100}%` }} />}
             </span>
             <span className="stats-bars__value">{count(r.v)}</span>
@@ -231,13 +231,13 @@ export function TrafficCard({ report }: { report: Report }) {
       <Unavailable report={report} />
       <h3 className="stats-card__sub">Items</h3>
       {group("Items", [
-        { label: "Bus overhead", v: value(report, "bus overhead, items") },
-        { label: "Coordination", v: value(report, "coordination, items") },
+        { label: "Bus overhead", v: value(report, "bus overhead, items"), seg: "overhead" },
+        { label: "Coordination", v: value(report, "coordination, items"), seg: "coordination" },
       ])}
       <h3 className="stats-card__sub">Characters</h3>
       {group("Characters", [
-        { label: "Bus overhead", v: value(report, "bus overhead, characters") },
-        { label: "Coordination", v: value(report, "coordination, characters") },
+        { label: "Bus overhead", v: value(report, "bus overhead, characters"), seg: "overhead" },
+        { label: "Coordination", v: value(report, "coordination, characters"), seg: "coordination" },
       ])}
       <Facts items={[
         { label: "Overhead share of characters", text: percent(value(report, "bus overhead share of characters")) },
