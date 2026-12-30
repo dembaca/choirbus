@@ -44,6 +44,23 @@ class RoleBook:
     # agent -> what its presence states of "Designated Reviewers" (RT-6.70 step 8); none stated: no entry
     _designated: dict[str, bool] = field(default_factory=dict)
 
+    # (agent, role, wish iat) a record stated as carried out, kept after the record drops it
+    _answered: set[tuple[str, str, int]] = field(default_factory=set)
+    # (agent, role) -> the last server time the console saw the role held
+    _held: dict[tuple[str, str], float] = field(default_factory=dict)
+
+    def held(self, agent: str, role: str, at: float) -> None:
+        self._held[(agent, role)] = max(at, self._held.get((agent, role), 0.0))
+
+    def history(self, agent: str) -> tuple[dict[str, float], set[tuple[str, int]]]:
+        """When `agent` was last seen with each role, and its wishes carried out (role, iat)."""
+        return ({r: at for (a, r), at in self._held.items() if a == agent},
+                {(r, iat) for a, r, iat in self._answered if a == agent})
+
+    def forget(self, agent: str) -> None:
+        self._designated.pop(agent, None)
+        self._reviews.pop(agent, None)
+
     def designated(self, agent: str) -> bool | None:
         return self._designated.get(agent)
 
@@ -51,6 +68,8 @@ class RoleBook:
         """The consumer was made anew: what it no longer covers must not linger."""
         self._wishes.clear()
         self._records.clear()
+        self._answered.clear()
+        self._held.clear()
 
     def on_wish(self, home: str, agent: str, role: str, anchor: str, data: bytes,
                 at: tuple[float, int]) -> bool:
@@ -70,6 +89,11 @@ class RoleBook:
         if held is not None and at <= held[0]:
             return False
         self._records.setdefault(home, {})[writer] = (at, data)
+        record = _decoded((at, data), at[0])
+        if record is not None:
+            for entry in record.reviewers:
+                self.held(entry.agent, "reviewer", at[0])
+            self._answered.update((o.agent, o.role, o.iat) for o in record.wishes if o.outcome != "declined")
         return True
 
     def on_presence(self, agent: str, data: bytes, written: float) -> None:
@@ -87,6 +111,7 @@ class RoleBook:
             self._reviews.pop(agent, None)
         else:
             self._reviews[agent] = (written, value)
+            self.held(agent, "reviewer", written)
 
     def wish(self, home: str, agent: str, role: str, anchor: str, now: float) -> roles.Wish | None:
         held = self._wishes.get((home, agent, role, anchor))
@@ -129,6 +154,9 @@ class Facts:
     ad_hoc: bool                     # the home has no coordinator
     held: bool                       # somebody wears the home's crown
     record: roles.RoleRecord | None  # the role record that counts
+    reviewers_off: bool = False      # the home's hosts state "Designated Reviewers: No"
+    held_at: dict[str, float] = field(default_factory=dict)        # RoleBook.history
+    answered: set[tuple[str, int]] = field(default_factory=set)
 
 
 def _outcome(f: Facts, role: str, wish: roles.Wish) -> roles.Outcome | None:
@@ -156,6 +184,8 @@ def _closed(f: Facts, role: str, wish: roles.Wish | None) -> Mark | None:
     out = _outcome(f, role, wish)
     if out is not None:
         return _mark("off", why="declined", note=out.why or "") if out.outcome == "declined" else None
+    if (role, wish.iat) in f.answered or f.held_at.get(role, 0.0) >= wish.iat:
+        return None                                  # it was held: ending it is no missed wish
     return _mark("off", why="expired") if f.now >= wish.until else None
 
 
@@ -163,15 +193,20 @@ def _pending(f: Facts, role: str, wish: roles.Wish | None) -> str:
     """"on" or "end" while the wish waits for the holder, else ""."""
     if wish is None or f.now >= wish.until or _outcome(f, role, wish) is not None:
         return ""
+    if role == "reviewer" and f.reviewers_off and wish.want == "on":
+        return ""                                    # "Designated Reviewers: No" takes no new one
     return wish.want
 
 
 def _declined_end(f: Facts, role: str, wish: roles.Wish | None) -> Mark:
-    """An active role, with the holder's reason where it declined the owner's end."""
-    out = None if wish is None or wish.want != "end" else _outcome(f, role, wish)
-    if out is not None and out.outcome == "declined":
-        return _mark("active", why="declined", note=out.why or "")
-    return _mark("active")
+    """An active role, with why an owner's end did not end it: the holder declined, or nobody answered."""
+    if wish is None or wish.want != "end":
+        return _mark("active")
+    out = _outcome(f, role, wish)
+    if out is not None:
+        return _mark("active", why="declined", note=out.why or "") if out.outcome == "declined" else _mark("active")
+    lapsed = f.now >= wish.until and (role, wish.iat) not in f.answered
+    return _mark("active", why="expired" if lapsed else "")
 
 
 def crown_mark(f: Facts, wears: bool, wish: roles.Wish | None) -> Mark | None:
@@ -219,14 +254,20 @@ def reviewer_mark(f: Facts, review: roles.Review | None, wish: roles.Wish | None
     if f.state == "offline":
         review = None
     until = _ending_until(f, review, entry, wish)
-    if until is not None:
-        return _mark("ending", until)
-    said = entry is not None or review is not None
     pending = _pending(f, "reviewer", wish)
-    if review is not None and (f.ad_hoc or entry is not None):
+    if until is not None and pending != "on":
+        return _mark("ending", until)
+    if until is None and review is not None and (f.ad_hoc or entry is not None):
         return _declined_end(f, "reviewer", wish)
-    if pending == "on" and wish is not None:
+    if pending == "on" and wish is not None:     # also over an ending role: the new wish shows
         return _mark("wanted", wish.until, why=_waits(f))
+    return _unheld(f, entry is not None or review is not None, wish)
+
+
+def _unheld(f: Facts, said: bool, wish: roles.Wish | None) -> Mark | None:
+    """A reviewer symbol with nothing lit or waiting; without "Designated Reviewers" it is plainly off."""
+    if f.reviewers_off:
+        return None
     if said:    # only one of the two says so
         return _mark("wanted", why=_waits(f))
     return _closed(f, "reviewer", wish)

@@ -3,6 +3,7 @@ owner's wishes, the holder's role record and the reviewer's `review`, and `POST 
 its checks and its one retry on a fresh credential."""
 from __future__ import annotations
 
+import asyncio
 import json
 from types import SimpleNamespace
 from typing import Any
@@ -15,7 +16,9 @@ from choirbus.natsbus import PresenceCard, encode_claim, encode_presence
 import test_answers
 from test_answers import A, B, NOW, Feed, view_of
 from console_server import auth, early, homes, roles_view, wishes
+from console_server import trustsend
 from console_server.fleet import Fleet
+from console_server.nats_read import PersonReader
 
 console = test_answers.console
 PATH = "/v1/fleet/wish"
@@ -166,6 +169,96 @@ def test_reviewers_is_what_a_counting_host_states_and_unknown_is_not_no() -> Non
     assert of(A) is None                                   # another owner's agent does not count
 
 
+def says_reviewers(feed: Feed, value: bool, **a: Any) -> None:
+    subject, data = presence(A, **a)
+    feed(subject, json.dumps({**json.loads(data), "reviewers": value}).encode())
+
+
+def test_without_a_coordinator_a_former_holders_record_does_not_count() -> None:
+    ended = roles.Reviewer(A, int(NOW) - 100, "ending", int(NOW) + 900)
+    f, feed = fleet(record(reviewers=(ended,)), crown=None)
+    assert marks(f)["reviewer"]["state"] == "ending"
+    subject, data = presence(A)
+    feed(subject, json.dumps({**json.loads(data), "pattern": "ad-hoc"}).encode())
+    assert marks(f)["reviewer"] is None
+
+
+def test_a_new_wish_shows_over_an_ending_role_and_another_click_takes_it_back() -> None:
+    ended = roles.Reviewer(A, int(NOW) - 100, "ending", int(NOW) + 900)
+    f, feed = fleet(record(reviewers=(ended,)))
+    feed(*wish(want="on", iat=int(NOW) - 30), at=NOW - 30)
+    assert marks(f)["reviewer"]["state"] == "wanted"
+    feed(*wish(want="end", iat=int(NOW) - 10), at=NOW - 10)
+    assert marks(f)["reviewer"]["state"] == "ending"
+    feed(*wish(want="on", iat=int(NOW) - 30), at=NOW - 30)               # an older wish after a newer one
+    assert marks(f)["reviewer"]["state"] == "ending"
+
+
+def test_the_crown_stays_as_ending_while_worn_without_a_coordinator() -> None:
+    f, feed = fleet(crown=A)
+    subject, data = presence(A)
+    feed(subject, json.dumps({**json.loads(data), "pattern": "ad-hoc"}).encode())
+    assert marks(f)["crown"] == {"state": "ending"}
+
+
+def test_designated_reviewers_no_leaves_no_wanted_or_declined_symbol() -> None:
+    declined = roles.Outcome(A, "reviewer", int(NOW) - 60, "declined", "busy")
+    for rows in ((wish(),), (wish(), record(outcomes=(declined,)))):
+        f, feed = fleet(*rows)
+        assert marks(f)["reviewer"] is not None
+        says_reviewers(feed, False)
+        assert marks(f)["reviewer"] is None
+        says_reviewers(feed, True)
+        assert marks(f)["reviewer"] is not None
+
+
+def test_a_role_that_was_held_does_not_end_as_expired_and_a_lapsed_end_says_so() -> None:
+    lapsed = wish(iat=int(NOW) - 4000, term=3600)
+    done = record(outcomes=(roles.Outcome(A, "reviewer", int(NOW) - 4000, "done"),))
+    f, feed = fleet()
+    feed(*lapsed, at=NOW - 4000)
+    assert marks(f)["reviewer"] == {"state": "off", "why": "expired"}
+    feed(*done, at=NOW - 3000)
+    feed(*record(), at=NOW - 2000)                                     # the outcome has dropped out
+    assert marks(f)["reviewer"] is None
+
+    active = {"review": {"state": "active"}}
+    f, feed = fleet(record(reviewers=(ACTIVE,)))
+    subject, data = presence(A)
+    feed(subject, json.dumps({**json.loads(data), **active}).encode())
+    feed(*wish(want="end", iat=int(NOW) - 4000, term=3600), at=NOW - 4000)
+    assert marks(f)["reviewer"] == {"state": "active", "why": "expired"}
+
+
+def test_a_record_from_before_the_claim_gives_way_and_a_gone_agent_loses_its_echo() -> None:
+    f, feed = fleet()
+    feed(*record(A, (ACTIVE,)), at=NOW - 500)                          # the owner's newest, not the holder's
+    feed(*record(B), at=NOW - 900)
+    feed("presence.crown.dev." + B, encode_claim())
+    held = f._roles.record("dev", B, f.claim_times("dev")[B], {A, B}, NOW)
+    assert held is not None and [r.agent for r in held.reviewers] == [A]
+    subject, data = presence(A)
+    feed(subject, json.dumps({**json.loads(data), "review": {"state": "active"}}).encode())
+    assert f._roles.review(A, NOW) is not None
+    feed(*presence(A, state="offline"))                                # it left: no echo any more
+    assert f._roles.review(A, NOW) is None
+
+
+async def test_another_persons_agent_in_the_own_home_is_no_wish_of_mine(console: Any, monkeypatch: Any) -> None:
+    f, feed = fleet()
+    feed(*att(A, owner="erin"))
+    view, _ = view_of(f)
+    wired(monkeypatch, console, Reader())
+    monkeypatch.setattr(console, "_view", lambda token: view)
+    assert (await post(console, body()))[0] == 403
+
+
+async def test_the_wishes_of_a_minute_are_bounded(console: Any, monkeypatch: Any) -> None:
+    wired(monkeypatch, console, Reader())
+    got = [(await post(console, body()))[0] for _ in range(trustsend.PER_MINUTE + 1)]
+    assert got == [200] * trustsend.PER_MINUTE + [429]
+
+
 # --- the route ------------------------------------------------------------------------------
 
 def body(**over: str) -> dict[str, str]:
@@ -173,21 +266,23 @@ def body(**over: str) -> dict[str, str]:
 
 
 class Reader:
-    """A login's reader that records what it publishes; `outcomes` first, then `sent`."""
+    """A login's reader that records what it publishes; `outcomes` first, then `sent`. The retry is the
+    real reader's (`PersonReader.send_wish`)."""
 
     member = False
+    send_wish = PersonReader.send_wish
 
     def __init__(self, *outcomes: str, fresh: bool = True) -> None:
         self.anchor = "dion"
         self.settings = SimpleNamespace(presence_subject="presence")
         self.outcomes = list(outcomes)
         self.sent: list[tuple[str, dict[str, Any]]] = []
-        self.renewed: list[tuple[str, bool]] = []
-        self.early = SimpleNamespace(standing=1, renew_for=self.renew_for)
+        self.renewed: list[tuple[str, str]] = []
+        self.early = SimpleNamespace(standing=1, renew_for_wish=self.renew_for_wish)
         self.fresh = fresh
 
-    async def renew_for(self, home: str, since: int, again: bool = False) -> bool:
-        self.renewed.append((home, again))
+    async def renew_for_wish(self, home: str, agent: str, since: int) -> bool:
+        self.renewed.append((home, agent))
         return self.fresh
 
     async def _send(self, subject: str, make: Any, what: str) -> str:
@@ -257,7 +352,7 @@ async def test_a_refused_wish_goes_out_once_more_on_a_fresh_credential(
     wired(monkeypatch, console, reader)
     assert (await post(console, body()))[0] == status
     assert len(reader.sent) == sends
-    assert reader.renewed == ([("dev", True)] if outcomes[0] == "refused" else [])
+    assert reader.renewed == ([("dev", A)] if outcomes[0] == "refused" else [])
 
 
 async def test_a_login_without_a_reader_wishes_nothing(console: Any, monkeypatch: Any) -> None:
@@ -268,20 +363,39 @@ async def test_a_login_without_a_reader_wishes_nothing(console: Any, monkeypatch
                              roles.Wish("crown", "on", 1, 2)) == "unavailable"
 
 
-async def test_a_renewal_that_stood_is_asked_for_again_only_for_a_wish() -> None:
-    trigger = early.Trigger(early.Limits(), lambda: {"dev"})
+async def test_a_wish_renews_once_per_agent_and_takes_no_answers_slot() -> None:
+    limits = early.Limits()
+    trigger = early.Trigger(limits, lambda: {"dev"})
     trigger.standing = trigger.dials = 2
-    trigger._tried["dev"] = 2
-    assert await trigger.renew_for("dev", 2) is False
-    asked = trigger.renew_for("dev", 2, again=True)
 
     async def reconnect() -> None:
         await trigger.due.wait()
         trigger.ready(trigger.dialing())
 
-    import asyncio
-    got, _ = await asyncio.gather(asked, reconnect())
+    got, _ = await asyncio.gather(trigger.renew_for_wish("dev", A, 2), reconnect())
     assert got is True
+    assert await trigger.renew_for_wish("dev", A, trigger.standing) is False     # that agent had its one
+    for agent in (B, C):                                                        # the wishes' burst of 3
+        got, _ = await asyncio.gather(trigger.renew_for_wish("dev", agent, trigger.standing), reconnect())
+        assert got is True
+    assert await trigger.renew_for_wish("dev", "d" * 25, trigger.standing) is False
+    assert limits.answer.reserve(0) == 0                                        # the answers' is untouched
+    assert not trigger._tried                                                   # an answer's renewal stays due
+    trigger.scheduled()
+    assert not trigger._wished
+
+
+async def test_the_rate_bound_comes_before_the_login_service_is_asked(console: Any, monkeypatch: Any) -> None:
+    wired(monkeypatch, console, Reader())
+    asked: list[str] = []
+
+    async def home_refused(headers: dict[str, str], home: str) -> None:
+        asked.append(home)
+
+    monkeypatch.setattr(console, "_home_refused", home_refused)
+    monkeypatch.setattr(console.wish_bounds, "take", lambda who: False)
+    assert (await post(console, body())) == (429, {"state": "rate"})
+    assert asked == []
 
 
 def test_an_old_release_is_told_apart() -> None:

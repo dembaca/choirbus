@@ -908,12 +908,12 @@ class Console:
             return self._trust_refused("unknown", 404)
         if not view.fleet.owns(req.agent, req.home, view.anchor()):
             return self._trust_refused("owner", 403)
+        if not self.wish_bounds.take(person.sub or person.username):    # before the login service is asked
+            return self._trust_refused("rate", 429)
         if no := await self._home_refused(headers, req.home):
             return no
         if req.role == "crown" and req.home in view.fleet.ad_hoc_homes():
             return self._trust_refused("no_coordinator", 409)
-        if not self.wish_bounds.take(person.sub or person.username):
-            return self._trust_refused("rate", 429)
         return await self._send_wish(view, req)
 
     async def _send_wish(self, view: View, req: wishes.Request) -> httpd.Response:

@@ -107,6 +107,10 @@ def renewal_pending(reader: Any, home: str) -> bool:
     return trigger is not None and trigger.pending(home)
 
 
+WISH_GAP_SEC = 8.0          # the refused wishes' own limit (RT-6.70), half of each other one
+WISH_BURST = 3
+
+
 class Limit:
     """Early renewals of all sessions, spread in time: BURST at once, then one every
     GAP_SEC: a quarter of the login service's refill and a sixth of its burst at most."""
@@ -133,9 +137,11 @@ class Limits:
     login service's refill and a third of its burst, the rest for logins and scheduled
     renewals."""
 
-    def __init__(self, home: Limit | None = None, answer: Limit | None = None) -> None:
+    def __init__(self, home: Limit | None = None, answer: Limit | None = None,
+                 wish: Limit | None = None) -> None:
         self.home = home or Limit()
         self.answer = answer or Limit()
+        self.wish = wish or Limit(WISH_GAP_SEC, WISH_BURST)   # apart, so wishes take no answer's slot
 
 
 class Trigger:
@@ -154,6 +160,7 @@ class Trigger:
         self._credential: tuple[int, int] | None = None   # (iat, exp) of the record last taken
         self._covered: set[str] | None = None              # None: no record yet
         self._tried: dict[str, int] = {}                   # home: the connect its renewal is
+        self._wished: set[tuple[str, str]] = set()         # (home, agent) a wish renewed for
         self._last = -math.inf
         self._task: asyncio.Task[None] | None = None
 
@@ -179,6 +186,7 @@ class Trigger:
     def scheduled(self) -> None:
         """A renewal in its time: every home may trigger again."""
         self._tried.clear()
+        self._wished.clear()
 
     async def hold(self, closed: "asyncio.Future[None]", rest: float) -> bool:
         """Wait at most `rest` seconds, the time to the scheduled renewal, for the connection's
@@ -240,20 +248,17 @@ class Trigger:
         self._tried.update(dict.fromkeys(homes, self.dials + 1))
         self.due.set()
 
-    async def renew_for(self, home: str, since: int, again: bool = False) -> bool:
+    async def renew_for(self, home: str, since: int) -> bool:
         """An answer in `home` found no right on the connect `since`: True once a newer
         credential stands, so the answer may go out again; False when `home` is no attested
         home of theirs, had its renewal already, finds no slot or is not there within
-        ANSWER_WAIT_SEC. `again`: a renewal that already stood does not count (a wish for an agent
-        started since, RT-6.70)."""
+        ANSWER_WAIT_SEC."""
         if home not in self._homes():
             return False
         if self.standing > since:
             return True
         deadline = time.monotonic() + ANSWER_WAIT_SEC
         dial = self._tried.get(home)
-        if again and dial is not None and self.standing >= dial:
-            dial = None          # asked for again: what it lacks may be newer than it (RT-6.70)
         if dial is None:
             wait = self.limits.answer.reserve(ANSWER_WAIT_SEC)
             if wait is None:
@@ -263,6 +268,25 @@ class Trigger:
             asyncio.get_running_loop().call_later(wait, self._fire, dial)
         elif self.standing >= dial:
             return False         # its renewal came and did not bring the right
+        return await self._until_standing(dial, deadline)
+
+    async def renew_for_wish(self, home: str, agent: str, since: int) -> bool:
+        """A wish for `agent` found no right on the connect `since` (the agent may have started after
+        it, RT-6.70): True once a newer credential stands. At most one renewal per (home, agent) until
+        the next scheduled one, under the wishes' own limit."""
+        if home not in self._homes():
+            return False
+        if self.standing > since:
+            return True
+        if (home, agent) in self._wished:
+            return False
+        wait = self.limits.wish.reserve(ANSWER_WAIT_SEC)
+        if wait is None:
+            return False
+        deadline = time.monotonic() + ANSWER_WAIT_SEC
+        dial = self.dials + 1
+        self._wished.add((home, agent))
+        asyncio.get_running_loop().call_later(wait, self._fire, dial)
         return await self._until_standing(dial, deadline)
 
     def _fire(self, dial: int) -> None:

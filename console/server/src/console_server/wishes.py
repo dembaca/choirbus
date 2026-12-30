@@ -7,18 +7,16 @@ Pure but for ``send``: the app holds the checks of who may wish."""
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass
 
 from choirbus import roles
-from choirbus.natsbus import AGENT_RE, NO_OWNER
+from choirbus.natsbus import AGENT_RE, CHANNEL_RE, NO_OWNER
 
 from . import notices
 from .nats_read import View
 
 PATH = "/v1/fleet/wish"
 REQUEST_MAX = 512
-_HOME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _KEYS = {"home", "agent", "role", "want"}
 
 
@@ -46,7 +44,7 @@ def decode_request(raw: bytes) -> Request:
         raise BadRequest("the body is no JSON object") from None
     if not isinstance(doc, dict) or set(doc) != _KEYS or not all(isinstance(v, str) for v in doc.values()):
         raise BadRequest("the body takes exactly home, agent, role and want")
-    if not _HOME.fullmatch(doc["home"]) or not AGENT_RE.fullmatch(doc["agent"]):
+    if not CHANNEL_RE.fullmatch(doc["home"]) or not AGENT_RE.fullmatch(doc["agent"]):
         raise BadRequest("home and agent: plain names")
     if doc["role"] not in roles.ROLES or doc["want"] not in roles.WANTS:
         raise BadRequest("role: crown or reviewer; want: on or end")
@@ -63,8 +61,4 @@ async def send(view: View, req: Request, wish: roles.Wish) -> str:
         return "unavailable"
     subject = f"{reader.settings.presence_subject}.wish.{req.home}.{req.agent}.{req.role}.{anchor}"
     body = json.dumps(wish.to_json(), separators=(",", ":")).encode()
-    since = reader.early.standing
-    out = await reader._send(subject, lambda: body, "the wish")
-    if out == "refused" and await reader.early.renew_for(req.home, since, again=True):
-        out = await reader._send(subject, lambda: body, "the wish")
-    return out
+    return await reader.send_wish(req.home, req.agent, subject, lambda: body)
