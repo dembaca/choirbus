@@ -300,6 +300,7 @@
 .removal__less { color: var(--ask-text); font-weight: 600; }
 .removal__lost { color: var(--gone); font-weight: 600; }
 .removal__note { margin: 0; padding: 0 20px 12px; }
+.removal__scroll + .removal__note { padding-top: 12px; }
 .removal .sign__foot { padding: 16px 20px 20px; border-top: 0; }
 .removal__outcomes { margin: 12px 20px 0; padding: 10px 0 0; border-top: 1px solid var(--line); list-style: none; }
 .removal__outcomes li[data-state="cancelled"], .removal__outcomes li[data-state="refused"] { color: var(--ask-text); }

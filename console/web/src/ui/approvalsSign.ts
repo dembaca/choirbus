@@ -1,3 +1,4 @@
+import { alone } from "../trust/alone"
 import { TrustRefused, type ConsoleApi, type HomesAnswer, type MyAgent } from "../api/types"
 import { APPROVALS_TERM, lacking, loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { chatApprovalsEnvelope } from "../trust/build"
@@ -204,15 +205,17 @@ export async function signApprovals(i: {
   const raw = await chatApprovalsEnvelope({
     signer: i.anchor, signerKey: i.signerKey, default: i.level, homes: i.homes, now: iat, until, rp: i.rp,
   })
-  i.check?.()
-  const record: SavedApprovals = {
-    default: i.level, homes: i.homes, until, iat, envelope: new TextDecoder().decode(raw),
-    exp: iat + LIFE["chat-approvals"], took: [], old: held(i.last, i.now), failed: [],
-  }
-  const homes = homesFor(i.targets, record.old)
-  return sendRecord({
-    api: i.api, record, homes, required: i.targets.required, keep: keepApprovals(i.anchor),
-    patient: patientApprovals(i.anchor, i.waiting),
+  return alone(i.anchor, async () => {
+    i.check?.()
+    const record: SavedApprovals = {
+      default: i.level, homes: i.homes, until, iat, envelope: new TextDecoder().decode(raw),
+      exp: iat + LIFE["chat-approvals"], took: [], old: held(i.last, i.now), failed: [],
+    }
+    const homes = homesFor(i.targets, record.old)
+    return sendRecord({
+      api: i.api, record, homes, required: i.targets.required, keep: keepApprovals(i.anchor),
+      patient: patientApprovals(i.anchor, i.waiting),
+    })
   })
 }
 

@@ -5,6 +5,7 @@ import { NotSigned } from "./NotSigned"
 import type { ConsoleApi, KeysView, MemberHome, MyAgent, Operator } from "../api/types"
 import { followEnvelope } from "../trust/build"
 import { followNumber, loadFollows, nextFollowIat, onFollows, saveFollow, type FollowChoice, type SavedFollow } from "../trust/followStore"
+import { alone } from "../trust/alone"
 import { approvalKeys } from "../trust/approvalKeys"
 import { KeysChanged, keyState, stillNever, UNSIGNED, unsignedMark, type KeyState, type SignerKey, type Unsigned } from "../trust/unsigned"
 import { FOLLOW_MAX, FOLLOW_REPO_MAX, TERM_MAX } from "../trust/signedobj"
@@ -106,11 +107,12 @@ export function followSignerOf(view: Pick<KeysView, "rp_id" | "keys"> & Partial<
   return { key, rp: view.rp_id || here, why: key === null ? NO_PASSKEY : null, ...unsigned }
 }
 
-/** The signer of the approvals' settings, "Require Signed Approvals" and "Accept foreign requests from": only a key that
- * counts for approvals, else as `followSignerOf`, since a host that never saw another list may count any. */
+/** The signer of the approvals' settings, "Require Signed Approvals" and "Accept foreign requests from": a key that
+ * counts for approvals, the surest first, else as `followSignerOf`. */
 export function approvalsSignerOf(view: KeysView | null, stored: string | null, here: string): FollowSigner {
-  const able = view === null ? [] : approvalKeys(view)
-  return followSignerOf(view === null || able.length === 0 ? view : { ...view, keys: able }, stored, here)
+  if (view === null) return followSignerOf(null, stored, here)
+  const { sure, maybe } = approvalKeys(view)
+  return followSignerOf({ ...view, keys: [sure, maybe, view.keys].find((of) => of.length > 0) ?? [] }, stored, here)
 }
 
 /** What a follow or a `foreign-requests` record goes out with, null where nothing can send one. */
@@ -173,12 +175,14 @@ export async function signFollow(i: {
   const raw = await followEnvelope({
     signer: i.anchor, signerKey: i.signerKey, home: i.home.name, now: iat, until, rp: i.rp, ...conditionsOf(c, owner),
   })
-  i.check?.()
-  await sender(i.api)(i.home.name, raw)
-  const { on, whose, sandboxed, repo, hosts } = c // no mark of an earlier record
-  const s: SavedFollow = { on, whose, sandboxed, repo, hosts, until, owner, ...(i.signerKey === UNSIGNED ? { unsigned: true } : {}) }
-  saveFollow(i.anchor, i.home.name, s)
-  return s
+  return alone(i.anchor, async () => {
+    i.check?.()
+    await sender(i.api)(i.home.name, raw)
+    const { on, whose, sandboxed, repo, hosts } = c // no mark of an earlier record
+    const s: SavedFollow = { on, whose, sandboxed, repo, hosts, until, owner, ...(i.signerKey === UNSIGNED ? { unsigned: true } : {}) }
+    saveFollow(i.anchor, i.home.name, s)
+    return s
+  })
 }
 
 /** What a follow form needs of its row. */

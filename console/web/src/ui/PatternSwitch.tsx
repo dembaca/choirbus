@@ -1,3 +1,4 @@
+import { alone } from "../trust/alone"
 import { useState, type ReactNode } from "react"
 import { TrustRefused, type AgentCard, type ConsoleApi, type KeysView } from "../api/types"
 import { patternEnvelope } from "../trust/build"
@@ -67,10 +68,12 @@ export async function signPattern(by: PatternBy, home: string, pattern: Pattern,
   const iat = Math.max(now, (loadPattern(by.anchor, home)?.iat ?? 0) + 1, (by.lost?.get(home) ?? 0) + 1), until = iat + TERM_MAX
   // nothing is awaited before the gesture: the browser asks for the passkey only right after a click
   const raw = await patternEnvelope({ signer: by.anchor, signerKey: signer.key, home, pattern, now: iat, until, rp: signer.rp })
-  await sender(by.api)(home, raw)
-  const saved = { pattern, iat, until }
-  savePattern(by.anchor, home, saved)
-  return saved
+  return alone(by.anchor, async () => {
+    await sender(by.api)(home, raw)
+    const saved = { pattern, iat, until }
+    savePattern(by.anchor, home, saved)
+    return saved
+  })
 }
 
 function OlderHosts({ hosts }: { hosts: AgentCard[] }) {

@@ -11,9 +11,9 @@ import { approvalKeys } from "../trust/approvalKeys"
 import { loadApprovals } from "../trust/approvalsStore"
 import { followNumber, loadFollows } from "../trust/followStore"
 import { loadForeign } from "../trust/foreignStore"
-import { approvalsAt, ownSettings, requestsAt, type Delivered, type Found, type OwnSettings } from "../trust/ownSettings"
+import { approvalsAt, ownSettings, requestsAt, type ApprovalsRecord, type Delivered, type Found, type OwnSettings, type RequestsRecord } from "../trust/ownSettings"
 import { loadPattern } from "../trust/patternStore"
-import { APPROVAL_LEVELS, loads, unb64u, type ApprovalLevel, type Json, type Kind } from "../trust/signedobj"
+import { APPROVAL_LEVELS, chatApprovalLevel, foreignRequestLevel, loads, unb64u, type ApprovalLevel, type Json, type Kind } from "../trust/signedobj"
 import { approvalHomes, goneHomes } from "./approvalsSign"
 import { approvalNumbers, DEFAULT_LABEL, LEVEL_NAMES } from "./approvalsState"
 import { FOREIGN_LABEL, FOREIGN_NAMES, foreignNumbers, publicHome, readLevel, WITHOUT_RECORD } from "./foreignState"
@@ -30,13 +30,17 @@ const AD_HOC = "No coordinator", UNKNOWN = "—"
 export interface HomeChange { home: string; now: string; without: string; lost?: true }
 /** A record to be signed once more by another key; `homes`: where it stands. */
 export interface Again { id: string; kind: Kind; label: string; homes: string[]; record: Record<string, Json> & { iat: number; until: number } }
-/** What one kind of setting loses. `ended`: what still holds of a record past its end, which is not signed again.
+/** What one kind of setting loses. `sets`: the homes where signing it again brings another value (`without`) than
+ * holds there now. `ended`: what still holds of a record past its end, which is not signed again.
  * `unsure`: a newer record exists, or cannot be ruled out, that the page cannot judge. `noKey`: no other key could sign it. */
-export interface Part { label: string; rows: HomeChange[]; signs: Again[]; ended?: true; unsure?: true; noKey?: true }
+export interface Part { label: string; rows: HomeChange[]; signs: Again[]; sets?: HomeChange[]; ended?: true; unsure?: true; noKey?: true }
 
 export interface RemovalFacts {
   anchor: string; key: PersonKey; keys: KeysView; records: Delivered[]; data: HomesAnswer; mine: MyAgent[] | null; now: number
+  /** By an `Again`'s id the number this dialog sent: its copy kept here says nothing new, though it may not have come back. */
+  sent?: Sent
 }
+export type Sent = ReadonlyMap<string, number>
 /** `last`: no other key is listed. `lost`: none is left that counts for approvals. `top`: by an `Again`'s id the highest
  * number known of that setting, infinite where that cannot be told. */
 export interface RemovalPlan { parts: Part[]; signs: Again[]; last: boolean; lost: boolean; top: ReadonlyMap<string, number> }
@@ -92,13 +96,16 @@ const topOf = (own: OwnSettings, kind: Kinds, found: Found<RecordOf>, others: re
 const newest = (own: OwnSettings, kind: Kinds, found: Found<RecordOf>, others: readonly number[]): boolean =>
   topOf(own, kind, found, others) <= ("record" in found ? found.record.iat : highest(endedByRemoval(own, kind)))
 
+/** A kept copy's number, 0 where this dialog sent it. */
+const unsent = (j: Judged, id: string, iat: number): number => j.sent?.get(id) === iat ? 0 : iat
+
 /** What else says how new a whole setting is: the agents, and the copy kept here. `home`: only what is about that home. */
 function others(j: Judged, kind: Whole, home?: string): number[] {
   const approvals = kind === "chat-approvals"
   const mine = home === undefined ? j.mine : (j.mine ?? []).filter((a) => a.home === home)
   const copy = approvals ? loadApprovals(j.anchor) : loadForeign(j.anchor)
   const here = home === undefined || copy?.took.includes(home)
-  return [statedTop(approvals ? approvalNumbers(mine) : foreignNumbers(mine), NONE_FOUND, j.now), here ? copyNumber(copy, j.keys) : 0]
+  return [statedTop(approvals ? approvalNumbers(mine) : foreignNumbers(mine), NONE_FOUND, j.now), here ? unsent(j, kind, copyNumber(copy, j.keys)) : 0]
 }
 
 const byKey = <R extends RecordOf>(found: Found<R>, j: Judged): { record: R; runs: boolean } | null =>
@@ -111,9 +118,24 @@ const again = (kind: Kind, label: string, homes: string[], record: RecordOf): Ag
 
 const changes = (rows: HomeChange[]): boolean => rows.some((r) => r.now !== r.without)
 
+/** A setting's value in a home: what is shown of it, and with whom it stands for. */
+interface Value { name: string; people?: string[] }
+interface Values { now: (home: string) => Value; by: (home: string, record: RecordOf) => Value }
+
+/** The homes with a host of the person's, or with a record, where `record` brings another value than holds now. */
+function setsOf(j: Judged, kind: Whole, record: RecordOf, { now, by }: Values): HomeChange[] {
+  return j.live.flatMap((home): HomeChange[] => {
+    const own = j.at(home), found: Found<RecordOf> = kind === "chat-approvals" ? own.approvals : own.requests
+    if (found.state === "none" && j.mine !== null && !j.mine.some((a) => a.home === home)) return []
+    const was = now(home), next = by(home, record), known = newest(own, kind, found, others(j, kind, home))
+    if (known && was.name === next.name && was.people?.join() === next.people?.join()) return []
+    return [{ home, now: known ? was.name : UNKNOWN, without: was.name === next.name && known ? `${next.name} (other people)` : next.name }]
+  })
+}
+
 /** The part of a whole setting whose `rows` end. Signed again is the person's newest record, whoever of their keys signed
- * it, and it goes to every home: one that lagged behind gets it too. */
-function whole(j: Judged, kind: Whole, label: string, rows: HomeChange[], unsure: boolean): Part {
+ * it, and it goes to every home: one that lagged behind gets it too, which `sets` says. */
+function whole(j: Judged, kind: Whole, label: string, rows: HomeChange[], unsure: boolean, values: Values): Part {
   const found: Found<RecordOf> = kind === "chat-approvals" ? j.own.approvals : j.own.requests, more = others(j, kind)
   j.top.set(kind, topOf(j.own, kind, found, more))
   const sure = newest(j.own, kind, found, more)
@@ -122,7 +144,8 @@ function whole(j: Judged, kind: Whole, label: string, rows: HomeChange[], unsure
   if (j.lost) return { ...part, noKey: true }
   if (!sure || !("record" in found)) return part
   if (found.state === "ended") return { ...part, ended: true }
-  return { ...part, signs: [again(kind, label, rows.map((r) => r.home), found.record)] }
+  const sets = setsOf(j, kind, found.record, values)
+  return { ...part, signs: [again(kind, label, rows.map((r) => r.home), found.record)], ...(sets.length > 0 ? { sets } : {}) }
 }
 
 /** What approvals need without the key: "All", or what a remaining key's record says less strictly. */
@@ -142,23 +165,29 @@ function approvals(j: Judged): Part {
       narrows ||= mine.record.default !== "all"
     }
   }
-  return whole(j, kind, DEFAULT_LABEL, j.lost || changes(rows) || narrows ? rows : [], unsure)
+  return whole(j, kind, DEFAULT_LABEL, j.lost || changes(rows) || narrows ? rows : [], unsure, {
+    now: (home) => ({ name: LEVEL_NAMES[approvalsAt(j.at(home), home)] }),
+    by: (home, r) => ({ name: LEVEL_NAMES[chatApprovalLevel(r as ApprovalsRecord, home)] }),
+  })
 }
 
 /** Past its end a record still holds its "Nobody" (ADR-045 point 1), and that goes with the key. */
 function requests(j: Judged): Part {
   const kind = "foreign-requests", rows: HomeChange[] = []
   const left = { every: FOREIGN_NAMES.nobody, some: `${FOREIGN_NAMES.nobody} or ${FALLBACK.requests}`, none: FALLBACK.requests }
+  const value = (home: string, [level, people]: ReturnType<typeof requestsAt>): Value =>
+    level === "as-today" ? { name: FALLBACK.requests } : { name: FOREIGN_NAMES[readLevel(level, publicHome(j.data, home))], people: [...people].sort() }
   let unsure = false
   for (const home of j.live) {
     const own = j.at(home), sure = newest(own, kind, own.requests, others(j, kind, home)), mine = byKey(own.requests, j)
-    const [level] = requestsAt(own, home)
     unsure ||= !sure
-    if (!sure || mine === null || !(mine.runs || level === "nobody")) continue
-    const now = level === "as-today" ? FALLBACK.requests : FOREIGN_NAMES[readLevel(level, publicHome(j.data, home))]
-    rows.push({ home, now, without: left[j.nobody(home)] })
+    if (!sure || mine === null || !(mine.runs || requestsAt(own, home)[0] === "nobody")) continue
+    rows.push({ home, now: value(home, requestsAt(own, home)).name, without: left[j.nobody(home)] })
   }
-  return whole(j, kind, FOREIGN_LABEL, changes(rows) ? rows : [], unsure)
+  return whole(j, kind, FOREIGN_LABEL, changes(rows) ? rows : [], unsure, {
+    now: (home) => value(home, requestsAt(j.at(home), home)),
+    by: (home, r) => value(home, foreignRequestLevel(r as RequestsRecord, home) as ReturnType<typeof requestsAt>),
+  })
 }
 
 interface PerHome<R> {
@@ -175,7 +204,7 @@ interface PerHome<R> {
 function perHome<R extends RecordOf>(j: Judged, { kind, label, now, without, found, holds, counts, kept }: PerHome<R>): Part {
   const part: Part = { label, rows: [], signs: [] }
   for (const home of j.live.filter(holds)) {
-    const f: Found<R> = found.get(home) ?? { state: "none" }, copy = keptNumber(j.anchor, kind, home, j.keys), id = idOf(kind, home)
+    const f: Found<R> = found.get(home) ?? { state: "none" }, id = idOf(kind, home), copy = unsent(j, id, keptNumber(j.anchor, kind, home, j.keys))
     j.top.set(id, topOf(j.at(home), kind, f, [copy]))
     if (!("record" in f)) {
       if (f.state === "unknown" || (kept(home) && copy > (f.state === "doubt" ? f.iat : 0))) part.unsure = true
@@ -224,28 +253,40 @@ async function byHome({ keys, records, anchor, now }: RemovalFacts, homes: strin
 const loosestOf = (each: ByHome[]) => (home: string): ApprovalLevel =>
   APPROVAL_LEVELS[Math.max(0, ...each.map((at) => APPROVAL_LEVELS.indexOf(approvalsAt(at(home), home))))]
 
-const nobodyOf = (each: ByHome[]) => (home: string): "every" | "some" | "none" => {
+/** `every` only where each host counts one of the keys for sure. */
+const nobodyOf = (each: ByHome[], sure: boolean) => (home: string): "every" | "some" | "none" => {
   const n = each.filter((at) => requestsAt(at(home), home)[0] === "nobody").length
   if (n === 0) return "none"
-  return n === each.length ? "every" : "some"
+  return sure && n === each.length ? "every" : "some"
 }
 
-/** The keys that are left without `key`, and those of them that count for approvals. */
-export function leftWithout(keys: KeysView, key: Pick<PersonKey, "credential_id">): { left: PersonKey[]; able: PersonKey[] } {
-  const others = (of: PersonKey[]): PersonKey[] => of.filter((k) => k.credential_id !== key.credential_id)
-  return { left: others(keys.keys), able: others(approvalKeys(keys)) }
+/** The keys that are left without `key`, and those of them that count for approvals: `sure` on every host that knows
+ * the person's keys, `able` maybe not on all. */
+export function leftWithout(keys: KeysView, key: Pick<PersonKey, "credential_id">): { left: PersonKey[]; sure: PersonKey[]; able: PersonKey[] } {
+  const { sure, maybe } = approvalKeys(keys, key.credential_id)
+  return { left: keys.keys.filter((k) => k.credential_id !== key.credential_id), sure, able: [...sure, ...maybe] }
+}
+
+/** Whether `now` ends or changes something that `shown` did not say. */
+export function endsMore(now: RemovalPlan, shown: RemovalPlan): boolean {
+  const missing = (rows: HomeChange[] = [], of: HomeChange[] = []): boolean =>
+    rows.some((r) => !of.some((o) => o.home === r.home && o.now === r.now && o.without === r.without))
+  return now.parts.some((p) => {
+    const was = shown.parts.find((o) => o.label === p.label)
+    return (p.unsure && !was?.unsure) || missing(p.rows, was?.rows) || missing(p.sets, was?.sets)
+  })
 }
 
 /** Everything that removing `key` ends, and what another key can sign once more. Throws where a record cannot be
  * judged. */
 export async function planRemoval(f: RemovalFacts): Promise<RemovalPlan> {
-  const { left, able } = leftWithout(f.keys, f.key), gone = goneHomes(f.data, f.anchor)
+  const { left, sure, able } = leftWithout(f.keys, f.key), gone = goneHomes(f.data, f.anchor)
   const live = approvalHomes(f.data).filter((h) => !gone(h)).sort()
   const [own, at, ...each] = await Promise.all([
     ownSettings(f.records, f.anchor, f.keys, f.now), byHome(f, live, f.keys.keys), ...left.map((k) => byHome(f, live, [k]))])
   const j: Judged = {
     ...f, own, at, live, last: left.length === 0, lost: able.length === 0, top: new Map(),
-    loosest: loosestOf(each), nobody: nobodyOf(each.filter((_, i) => able.includes(left[i]))),
+    loosest: loosestOf(each), nobody: nobodyOf(each.filter((_, i) => able.includes(left[i])), sure.length > 0),
   }
   const parts = SECTIONS.map((section) => section(j)).filter((p) => p.rows.length > 0 || p.unsure)
   return { parts, last: j.last, lost: j.lost, signs: parts.flatMap((p) => p.signs), top: j.top }

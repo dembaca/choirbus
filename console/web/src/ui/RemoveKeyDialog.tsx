@@ -2,11 +2,12 @@
 // sign those settings with another passkey first. Removal is final, so it comes last and only once all are signed.
 import { Fragment, useEffect, useRef, useState } from "react"
 import type { ConsoleApi, PersonKey } from "../api/types"
-import { grouped, type Part } from "./removal"
-import { itemsOf, mayRemove, otherKey, readRemoval, targetsOfReading, type Reading } from "./removalSign"
+import { alone } from "../trust/alone"
+import { grouped, NO_APPROVALS, type Part } from "./removal"
+import { itemsOf, mayRemove, otherKey, readRemoval, targetsOfReading, warnedOf, type Reading, type Warned } from "./removalSign"
 import { signRows, startOf, type SignRow, type SignRun } from "./signRun"
 import { CHANGED_TEXT } from "./standing"
-import { NoteLine } from "./TrustParts"
+import { failureText, NoteLine } from "./TrustParts"
 import type { Note } from "./useApprovals"
 import { useLeft } from "./useLeft"
 
@@ -28,9 +29,11 @@ export interface RemoveKeyProps {
   onAdd: () => void
 }
 
+const START: Reading = { state: "reading", keys: null }
+
 /** What the key signed, read anew while nothing runs (`held`): `again` starts over with a new reading. */
 function useReading({ api, anchor, k }: RemoveKeyProps, held: () => boolean, onGone: () => void): [Reading, () => void] {
-  const [reading, setReading] = useState<Reading>({ state: "reading" })
+  const [reading, setReading] = useState<Reading>(START)
   const [turn, setTurn] = useState(0)
   useEffect(() => {
     let gone = false
@@ -41,12 +44,12 @@ function useReading({ api, anchor, k }: RemoveKeyProps, held: () => boolean, onG
       const shown = got !== null && !held()
       if (shown) setReading(got)
       if (shown && got.state === "gone") onGone() // removed in another tab
-      else timer = setTimeout(() => { void look() }, got?.state === "reading" ? READING_MS : EVERY_MS)
+      else timer = setTimeout(() => { void look() }, shown && got.state !== "reading" ? EVERY_MS : READING_MS)
     }
     void look()
     return () => { gone = true; clearTimeout(timer) }
   }, [api, anchor, k.credential_id, turn])
-  return [reading, () => { setReading({ state: "reading" }); setTurn((n) => n + 1) }]
+  return [reading, () => { setReading(START); setTurn((n) => n + 1) }]
 }
 
 /** "Try again" goes on with every row that is not signed, the dismissed ones too. */
@@ -76,8 +79,8 @@ function useLock() {
   }
 }
 
-const KEYS_CHANGED = "Not removed: your passkeys changed meanwhile."
-const NOT_REMOVED = "Not removed: your passkeys could not be read."
+const NOT_AS_SHOWN = "Not removed: your settings or passkeys changed meanwhile."
+const NOT_REMOVED = "Not removed: your settings could not be read."
 
 /** The dialog's state and its three ways out. `last`: as the page's own list says it. */
 export function useRemoveKey(props: RemoveKeyProps & { last: boolean }) {
@@ -91,9 +94,8 @@ export function useRemoveKey(props: RemoveKeyProps & { last: boolean }) {
   const lock = useLock()
   const onGone = (): void => { void reload(); onClose() }
   const [reading, readAgain] = useReading(props, () => lock.taken() || now.current !== null, onGone)
-  const plan = reading.state === "read" ? reading.plan : null
-  // what was read is newer than the page's own list
-  const only = plan?.last ?? props.last
+  const warned = warnedOf(reading, k, anchor, props.last)
+  const sent = useRef(new Map<string, number>())
   const by = reading.state === "read" ? otherKey(reading.keys, anchor, k, reading.plan.signs, location.hostname) : null
   const still = (): boolean => !left() && latest.current === anchor
   const show = (next: SignRun): boolean => {
@@ -101,30 +103,32 @@ export function useRemoveKey(props: RemoveKeyProps & { last: boolean }) {
     if (still()) setRun(next)
     return still()
   }
-  const startOver = (): void => { now.current = null; setRun(null); readAgain() }
-  /** `signer`: the key that signed the settings first, null for "Remove only". */
-  const removeNow = async (signer: PersonKey | null): Promise<After> => {
+  const startOver = (): void => { now.current = null; sent.current = new Map(); setRun(null); readAgain() }
+  const judgeAndRemove = async (signer: PersonKey | null): Promise<After> => {
     if (!still()) return undefined
-    // settings that could not be read say nothing about which keys count: only the last key is told then
-    const may = await mayRemove(api, k, { last: only, lost: plan?.lost ?? true, ...(signer ? { signer } : {}) })
+    const may = await mayRemove(api, anchor, k, { reading, last: props.last, sent: sent.current, signer })
     if (!still()) return undefined
     if (may === "gone") return onGone
-    if (may === "changed") { setWhy(KEYS_CHANGED); void reload(); return startOver }
-    if (may === "unread" && signer !== null) { setWhy(NOT_REMOVED); return undefined }
+    if (may === "changed") { setWhy(NOT_AS_SHOWN); void reload(); return startOver }
+    if (may === "unread") { setWhy(NOT_REMOVED); return undefined }
     return await remove(k) ? onClose : undefined
+  }
+  /** `signer`: the key that signed the settings first, null for "Remove only". No other tab signs or removes meanwhile. */
+  const removeNow = async (signer: PersonKey | null): Promise<After> => {
+    try { return await alone(anchor, () => judgeAndRemove(signer)) } catch (e: unknown) { setWhy(failureText(e)); return undefined }
   }
   const signAndRemove = async (byClick: boolean): Promise<After> => {
     if (reading.state !== "read" || by === null || !still()) return undefined
     const count = reading.plan.signs.length
     const from = now.current ?? startOf(itemsOf({
-      api, anchor, key: k, reading, signer: by.key, rp: by.rp, targets: targetsOfReading(reading, anchor), still,
+      api, anchor, key: k, reading, signer: by.key, rp: by.rp, targets: targetsOfReading(reading, anchor), sent: sent.current, still,
     }))
     if (!signedAll(from, count)) await signRows(withoutFailures(from), show, { byClick })
     // the one way to the removal here: every setting is signed and sent
     return now.current !== null && signedAll(now.current, count) ? removeNow(by.key) : undefined
   }
   return {
-    reading, run, why, busy: lock.busy, cancel: lock.cancel, only, lost: only || (plan?.lost ?? false), other: by?.key ?? null,
+    reading, run, why, busy: lock.busy, cancel: lock.cancel, warned, other: by?.key ?? null,
     removeOnly: () => { setWhy(null); lock.act(gate, () => removeNow(null)) },
     /** "Sign with … & remove", and "Try again". */
     sign: () => {
@@ -151,6 +155,9 @@ function Section({ part }: { part: Part }) {
           <td className={r.lost ? "removal__lost" : r.now === r.without ? undefined : "removal__less"}>{r.without}</td>
         </tr>
       ))}
+      {grouped(part.sets ?? []).map((r) => (
+        <tr key={`sets ${r.homes.join()}`}><td colSpan={3} className="approvals-ends">Signing sets {r.homes.join(", ")} to “{r.without}”, now “{r.now}”.</td></tr>
+      ))}
       {part.ended && <tr><td colSpan={3} className="homes-note">Ended: not signed again.</td></tr>}
       {part.noKey && <tr><td colSpan={3} className="homes-note">No other passkey counts for approvals.</td></tr>}
       {part.unsure && <tr><td colSpan={3} className="approvals-ends">Changed elsewhere: not signed again.</td></tr>}
@@ -170,6 +177,16 @@ function Ends({ reading, name }: { reading: Reading; name: string }) {
         <tbody>{reading.plan.parts.map((p) => <Fragment key={p.label}><Section part={p} /></Fragment>)}</tbody>
       </table>
     </div>
+  )
+}
+
+/** What the key list alone says of the passkeys that are left; the table has the first of it already. */
+function Left({ warned, read }: { warned: Warned; read: boolean }) {
+  return (
+    <>
+      {warned.lost && !read && <p className="removal__note removal__lost">{NO_APPROVALS}.</p>}
+      {warned.weak !== null && <p className="removal__note approvals-ends">Some of your hosts may not count “{warned.weak.label}” for approvals.</p>}
+    </>
   )
 }
 
@@ -205,15 +222,16 @@ function goOn(run: SignRun | null, start: string): string {
 
 function Foot({ s, onClose, onAdd }: { s: Removing; onClose: () => void; onAdd: () => void }) {
   const count = s.reading.state === "read" ? s.reading.plan.signs.length : 0
-  const signs = !s.only && s.other !== null && count > 0
-  const plain = s.lost ? "Remove anyway" : signs ? "Remove only" : "Remove"
+  const signs = !s.warned.last && s.other !== null && count > 0
+  const plain = s.warned.lost ? "Remove anyway" : signs ? "Remove only" : "Remove"
   return (
     <div className="sign__foot">
-      {signs && <Count run={s.run} count={count} />}
+      {/* four buttons leave the count no room before the first signature */}
+      {signs && (s.run !== null || !s.warned.lost) && <Count run={s.run} count={count} />}
       <button type="button" autoFocus ref={s.cancel} onClick={onClose}>Cancel</button>
       <button type="button" className="homes-danger" title="A removed passkey never comes back" disabled={s.busy} onClick={s.removeOnly}>{plain}</button>
-      {signs && <button type="button" className={s.lost ? undefined : "homes-primary"} disabled={s.busy} onClick={s.sign}>{goOn(s.run, `Sign with “${s.other?.label ?? ""}” & remove`)}</button>}
-      {s.lost && <button type="button" className="homes-primary" disabled={s.busy} onClick={onAdd}>Add a passkey first</button>}
+      {signs && <button type="button" className={s.warned.lost ? undefined : "homes-primary"} disabled={s.busy} onClick={s.sign}>{goOn(s.run, `Sign with “${s.other?.label ?? ""}” & remove`)}</button>}
+      {s.warned.lost && <button type="button" className="homes-primary" disabled={s.busy} onClick={onAdd}>Add a passkey first</button>}
     </div>
   )
 }
@@ -225,8 +243,9 @@ export function RemoveKeyDialog(props: RemoveKeyProps & { last: boolean }) {
   return (
     <div className="approvals-scrim" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onClose() } }}>
       <section className="approvals-ask sign removal" role="alertdialog" aria-modal="true" aria-labelledby="remove-key">
-        <h3 id="remove-key">Remove “{k.label}”?{s.only && <span className="chip chip--danger removal__last">Last passkey</span>}</h3>
+        <h3 id="remove-key">Remove “{k.label}”?{s.warned.last && <span className="chip chip--danger removal__last">Last passkey</span>}</h3>
         <Ends reading={s.reading} name={k.label} />
+        <Left warned={s.warned} read={s.reading.state === "read"} />
         <Outcomes run={s.run} />
         <NoteLine note={s.why === null ? note : { text: s.why, login: null }} />
         <Foot s={s} onClose={onClose} onAdd={onAdd} />

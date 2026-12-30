@@ -1,3 +1,4 @@
+import { alone } from "../trust/alone"
 import { useEffect, useRef, useState } from "react"
 import type { ConsoleApi, HomesAnswer, KeysView, MyAgent, Operator } from "../api/types"
 import { APPROVALS_TERM } from "../trust/approvalsStore"
@@ -69,6 +70,13 @@ export async function signForeign(i: {
   const raw = await foreignRequestsEnvelope({
     signer: i.anchor, signerKey: i.signerKey, default: i.setting.def, homes, now: iat, until, rp: i.rp,
   })
+  return alone(i.anchor, () => sendForeign(i, { raw, iat, until, homes }))
+}
+
+type Signed = { raw: Uint8Array; iat: number; until: number; homes: SavedForeign["homes"] }
+
+/** Sends what the gesture gave, where the setting is still the one shown. */
+async function sendForeign(i: Parameters<typeof signForeign>[0], { raw, iat, until, homes }: Signed): Promise<Sent<SavedForeign>> {
   i.asked?.person()
   i.asked?.check()
   const record: SavedForeign = {

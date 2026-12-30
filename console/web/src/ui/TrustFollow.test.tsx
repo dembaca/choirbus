@@ -168,8 +168,11 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     const key = (id: string, by?: string) => ({ credential_id: id, added: 1, ...(by ? { key_added: by } : {}) })
     const view = { rp_id: "console.example", keys: [key("Zmlyc3Q"), key("aGVyZQ"), key("aW4", "x")], removed: [] as object[] }
     const by = (stored: string | null) => approvalsSignerOf(view as never, stored, "page.example").key
-    expect([by("aGVyZQ"), by("aW4"), by(null)]).toEqual(["Zmlyc3Q", "aW4", "Zmlyc3Q"])
-    view.removed = [{ credential_id: "b2xk", at: 1 }]
+    expect([by("aGVyZQ"), by("aW4"), by(null)]).toEqual(["Zmlyc3Q", "Zmlyc3Q", "Zmlyc3Q"]) // "aW4" may count: its signer cannot be read
+    view.keys.shift()
+    view.removed = [{ credential_id: "b2xk", at: 1 }] // begun anew: the one that was signed in goes before the one that was not
+    expect(by("aGVyZQ")).toBe("aW4")
+    view.keys.pop()
     expect(by("aGVyZQ")).toBe("aGVyZQ")
     expect(approvalsSignerOf(null, "aGVyZQ", "page.example")).toEqual({ key: "aGVyZQ", rp: "page.example", why: null })
   })

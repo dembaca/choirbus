@@ -1,6 +1,7 @@
 // Reading what a passkey signed, and signing it once more with another one before the first is removed (#1768,
 // RT-6.55 step 5): every gesture first, the removal last, since a removed key never comes back.
 import { TrustRefused, type ConsoleApi, type HomesAnswer, type KeysView, type MyAgent, type PersonKey } from "../api/types"
+import { alone } from "../trust/alone"
 import { loadApprovals, saveApprovals } from "../trust/approvalsStore"
 import { signedAgain } from "../trust/build"
 import { saveFollow } from "../trust/followStore"
@@ -10,8 +11,8 @@ import { savePattern } from "../trust/patternStore"
 import { LIFE, unb64u, type Bytes } from "../trust/signedobj"
 import { held, homesFor, sendRecord, targetsFor, type Delivery, type Targets } from "./approvalsSign"
 import { approvalsCopy, followCopy, requestsCopy } from "./ownRead"
-import { keptNumber, leftWithout, planRemoval, type Again, type RemovalPlan } from "./removal"
-import { StaleLogin, type SignItem } from "./signRun"
+import { endsMore, keptNumber, leftWithout, planRemoval, type Again, type RemovalPlan, type Sent } from "./removal"
+import { RunStopped, StaleLogin, type SignItem } from "./signRun"
 import { CHANGED_TEXT } from "./standing"
 import { followSignerOf } from "./TrustFollow"
 import { loadKey, nowSec, sender } from "./TrustParts"
@@ -19,56 +20,116 @@ import { loadKey, nowSec, sender } from "./TrustParts"
 /** Beside a row whose setting could not be read again after its gesture. */
 const UNREAD_TEXT = "Your settings could not be read"
 
-/** What the dialog knows. `gone`: the key is off the list already. */
+/** How long one reading may take: `fetch` has no limit of its own, and a reading holds the other tabs up. */
+export const READ_MS = 15_000
+
+/** What the dialog knows. `gone`: the key is off the list already. `keys`: the key list, where that much was read. */
 export type Reading =
-  | { state: "reading" | "unread" | "gone" }
+  | { state: "gone" }
+  | { state: "reading" | "unread"; keys: KeysView | null }
   | { state: "read"; plan: RemovalPlan; keys: KeysView; data: HomesAnswer; mine: MyAgent[] | null }
 
 type Judged = Extract<Reading, { state: "read" }>
-type Around = Pick<Judged, "data" | "mine">
+/** `around`: the homes and the agents as read before. `sent`: what this dialog sent itself. */
+interface Known { around?: Pick<Judged, "data" | "mine"> | undefined; sent?: Sent }
 
-/** Reads the person's own records, keys, homes and agents (`around`: the last two as read before). Whatever fails,
- * "could not be read", never "nothing ends". */
-export async function readRemoval(api: ConsoleApi, anchor: string, key: PersonKey, around?: Around): Promise<Reading> {
+/** `job`, or a refusal once it takes too long. */
+function limited<T>(job: Promise<T>): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, no) => { timer = setTimeout(() => { no(new Error("no answer")) }, READ_MS) })
+  return Promise.race([job, late]).finally(() => { clearTimeout(timer) })
+}
+
+/** Reads the person's own records, keys, homes and agents. Whatever fails, "could not be read", never "nothing ends". */
+export async function readRemoval(api: ConsoleApi, anchor: string, key: PersonKey, { around, sent }: Known = {}): Promise<Reading> {
+  const listed = limited(api.keysList()).catch(() => null)
   try {
     const [own, keys, data, mine] = await Promise.all([
-      api.trustOwn(), api.keysList(), around ? around.data : api.homes(), around ? around.mine : api.myAgents()])
+      limited(api.trustOwn()), listed, around ? around.data : limited(api.homes()), around ? around.mine : limited(api.myAgents())])
+    if (keys === null) return { state: "unread", keys }
     if (!isListed(keys, key)) return { state: "gone" }
-    if (own?.state === "reading") return { state: "reading" }
-    if (own?.state !== "complete") return { state: "unread" }
+    if (own?.state !== "complete") return { state: own?.state === "reading" ? "reading" : "unread", keys }
     const records = own.records.map((r) => ({ home: r.home, raw: unb64u(r.envelope) }))
-    return { state: "read", plan: await planRemoval({ anchor, key, keys, records, data, mine, now: nowSec() }), keys, data, mine }
-  } catch { return { state: "unread" } }
+    const plan = await planRemoval({ anchor, key, keys, records, data, mine, now: nowSec(), ...(sent ? { sent } : {}) })
+    return { state: "read", plan, keys, data, mine }
+  } catch {
+    const keys = await listed
+    return keys !== null && !isListed(keys, key) ? { state: "gone" } : { state: "unread", keys }
+  }
 }
 
 const isListed = (keys: KeysView, key: PersonKey): boolean => keys.keys.some((k) => k.credential_id === key.credential_id)
 const isWhole = (kind: Again["kind"]): boolean => kind === "chat-approvals" || kind === "foreign-requests"
 
-/** The one other key that signs all of `signs`: with an approvals' setting among them one that counts for approvals,
- * else any. Of these the one this browser made, else the first. */
-export function otherKey(keys: KeysView, anchor: string, removed: PersonKey, signs: readonly Again[], here: string): { key: PersonKey; rp: string } | null {
-  const { left, able } = leftWithout(keys, removed), from = signs.some((a) => isWhole(a.kind)) ? able : left
+/** Of `from` the key this browser made, else the first. */
+function choice(keys: KeysView, from: PersonKey[], anchor: string, here: string): { key: PersonKey; rp: string } | null {
   const { key, rp } = followSignerOf({ ...keys, keys: from }, loadKey(anchor)?.cred ?? null, here)
   const by = from.find((k) => k.credential_id === key)
   return by === undefined ? null : { key: by, rp }
 }
 
-/** Whether the key may go now, by the key list read right before: "go", it is "gone" already, or the list is not what
- * the dialog showed: `last` and `lost` as shown, `signer` the key that signed. "unread": the list cannot be read. */
-export async function mayRemove(api: ConsoleApi, key: PersonKey, shown: { last: boolean; lost: boolean; signer?: PersonKey }): Promise<"go" | "gone" | "changed" | "unread"> {
-  let keys: KeysView
-  try { keys = await api.keysList() } catch { return "unread" }
-  if (!isListed(keys, key)) return "gone"
-  const { left, able } = leftWithout(keys, key)
-  const less = (left.length === 0 && !shown.last) || (able.length === 0 && !shown.lost)
-  return less || (shown.signer !== undefined && !isListed(keys, shown.signer)) ? "changed" : "go"
+/** The one other key that signs all of `signs`: with an approvals' setting among them one that counts for approvals,
+ * the surest first, else any. */
+export function otherKey(keys: KeysView, anchor: string, removed: PersonKey, signs: readonly Again[], here: string): { key: PersonKey; rp: string } | null {
+  const { left, sure, able } = leftWithout(keys, removed)
+  if (!signs.some((a) => isWhole(a.kind))) return choice(keys, left, anchor, here)
+  return choice(keys, sure.length > 0 ? sure : able, anchor, here)
 }
 
-/** `key`: the one that goes. */
-interface By { api: ConsoleApi; anchor: string; key: PersonKey; reading: Judged; signer: PersonKey; rp: string; targets: Targets; still: () => boolean }
+/** What the key list says of the time after the removal. `last`: no key is left. `lost`: none that counts for
+ * approvals. `weak`: only such as some hosts may not count, and the one of them that would sign. */
+export interface Warned { last: boolean; lost: boolean; weak: PersonKey | null }
+
+/** `last`: as the page's own list says it, where this reading has none. */
+export function warnedOf(reading: Reading, key: PersonKey, anchor: string, last: boolean): Warned {
+  if (reading.state === "gone" || reading.keys === null) return { last, lost: last, weak: null }
+  const { left, sure, able } = leftWithout(reading.keys, key)
+  const weak = sure.length > 0 ? null : choice(reading.keys, able, anchor, "")?.key ?? null
+  return { last: left.length === 0, lost: able.length === 0, weak }
+}
+
+const isWorse = (now: Warned, shown: Warned): boolean => (now.last && !shown.last) || (now.lost && !shown.lost)
+  || (now.weak !== null && !shown.lost && now.weak.credential_id !== shown.weak?.credential_id)
+
+/** `key`: the one that goes. `sent`: the numbers of what a send was tried of, by the `Again`'s id. */
+interface By {
+  api: ConsoleApi; anchor: string; key: PersonKey; reading: Judged; signer: PersonKey; rp: string; targets: Targets
+  sent: Map<string, number>; still: () => boolean
+}
+
+/** Whether a setting's highest number is the shown record's, or that of its successor from here. */
+const isKnown = ({ sent }: Pick<By, "sent">, a: Again, iat: number): boolean => iat <= a.record.iat || iat === sent.get(a.id)
+
+/** Whether the signatures no longer hold what the dialog showed: something else ends, a setting is newer, or the key
+ * that signs does not count any more. */
+function isOther({ anchor, key, reading, signer, sent }: Pick<By, "anchor" | "key" | "reading" | "signer" | "sent">, now: Judged): boolean {
+  const { left, able } = leftWithout(now.keys, key), { signs } = reading.plan
+  const counts = signs.some((a) => isWhole(a.kind)) ? able : left
+  return !counts.some((k) => k.credential_id === signer.credential_id) || endsMore(now.plan, reading.plan)
+    || isWorse(warnedOf(now, key, anchor, false), warnedOf(reading, key, anchor, false))
+    || signs.some((a) => !isKnown({ sent }, a, now.plan.top.get(a.id) ?? 0))
+}
+
+/** What the dialog showed: its reading, and `last` of the page's own list. `signer`: the key that signed all of it. */
+export interface Shown { reading: Reading; last: boolean; sent: Map<string, number>; signer: PersonKey | null }
+
+/** Whether the key may go now, by the settings and the key list read right before: "go", it is "gone" already, or more
+ * would end than the dialog said ("changed"). "unread": what was signed cannot be checked. */
+export async function mayRemove(api: ConsoleApi, anchor: string, key: PersonKey, { reading, last, sent, signer }: Shown): Promise<"go" | "gone" | "changed" | "unread"> {
+  const around = reading.state === "read" && sent.size > 0 ? reading : undefined
+  const now = await readRemoval(api, anchor, key, { around, sent })
+  if (now.state === "gone") return "gone"
+  if (signer !== null && now.state !== "read") return "unread"
+  if (isWorse(warnedOf(now, key, anchor, last), warnedOf(reading, key, anchor, last))) return "changed"
+  // what cannot be read is no news only where the dialog says that already
+  if (now.state !== "read") return reading.state === "unread" || reading.state === now.state ? "go" : "changed"
+  if (reading.state !== "read") return now.plan.parts.length > 0 ? "changed" : "go"
+  const other = signer === null ? endsMore(now.plan, reading.plan) : isOther({ anchor, key, reading, signer, sent }, now)
+  return other ? "changed" : "go"
+}
 
 /** A signed envelope on its way: what one gesture gave, sent again without another one where a home lacks it. */
-interface Signed { raw: Bytes; iat: number; tried?: true; sent?: Delivery }
+interface Signed { raw: Bytes; iat: number; sent?: Delivery }
 
 /** Keeps the whole setting in this browser as sent, where it could show it. */
 function keepWhole({ anchor }: By, { kind, record }: Again, d: Delivery): void {
@@ -118,20 +179,12 @@ async function sendHome(by: By, a: Again, s: Signed): Promise<void> {
   if (copy !== null) saveFollow(anchor, home, copy)
 }
 
-/** One tab of this browser at a time judges and sends; without the browser's locks the check alone stands. */
-function alone<T>(anchor: string, job: () => Promise<T>): Promise<T> {
-  const locks = (navigator as { locks?: LockManager }).locks
-  return locks === undefined ? job() : locks.request(`cb.removal.${anchor}`, job) as Promise<T>
-}
-
-/** Reads the settings and the keys anew, between the gesture and the sending. Throws where the setting is newer than
- * the one shown (`known`), where the signer does not count any more, or where a further setting would end too. */
-async function mustStillHold({ api, anchor, key, reading, signer }: By, a: Again, known: (iat: number) => boolean): Promise<void> {
-  const got = await readRemoval(api, anchor, key, reading)
-  if (got.state !== "read") throw new Error(got.state === "gone" ? CHANGED_TEXT : UNREAD_TEXT)
-  const { left, able } = leftWithout(got.keys, key), counts = isWhole(a.kind) ? able : left
-  const further = got.plan.signs.some((n) => !reading.plan.signs.some((o) => o.id === n.id))
-  if (further || !counts.some((k) => k.credential_id === signer.credential_id) || !known(got.plan.top.get(a.id) ?? 0)) throw new Error(CHANGED_TEXT)
+/** Reads the settings and the keys anew, between the gesture and the sending; throws where they are not what the dialog
+ * showed, which ends the run. */
+async function mustStillHold(by: By): Promise<void> {
+  const now = await readRemoval(by.api, by.anchor, by.key, { around: by.reading, sent: by.sent })
+  if (now.state === "gone" || (now.state === "read" && isOther(by, now))) throw new RunStopped(CHANGED_TEXT)
+  if (now.state !== "read") throw new Error(UNREAD_TEXT)
 }
 
 /** The rows of the run: one gesture each, over the record as it is but for its number and the key. */
@@ -139,11 +192,9 @@ export function itemsOf(by: By): SignItem[] {
   const { plan, keys } = by.reading
   return plan.signs.map((a): SignItem => {
     let signed: Signed | null = null
-    // nothing newer than the record shown, but for its own successor where a send of that was tried
-    const known = (iat: number): boolean => iat <= a.record.iat || (signed?.tried === true && iat === signed.iat)
     // this browser's own copies: another tab keeps what it sent there at once
     const mustHold = (): void => {
-      if (!by.still() || !known(keptNumber(by.anchor, a.kind, a.homes[0] ?? "", keys))) throw new Error(CHANGED_TEXT)
+      if (!by.still() || !isKnown(by, a, keptNumber(by.anchor, a.kind, a.homes[0] ?? "", keys))) throw new RunStopped(CHANGED_TEXT)
     }
     return {
       id: a.id, what: isWhole(a.kind) ? a.label : `${a.label}: ${a.homes[0]}`, lines: [], on: true, until: a.record.until, seen: a.id,
@@ -156,10 +207,10 @@ export function itemsOf(by: By): SignItem[] {
         }
         const ready = signed
         await alone(by.anchor, async () => {
+          mustHold() // a dialog that was closed while it waited reads nothing
+          await mustStillHold(by)
           mustHold()
-          await mustStillHold(by, a, known)
-          mustHold()
-          ready.tried = true
+          by.sent.set(a.id, ready.iat)
           await (isWhole(a.kind) ? sendWhole : sendHome)(by, a, ready)
         })
         return a.record.until
