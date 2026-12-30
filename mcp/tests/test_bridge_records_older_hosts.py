@@ -58,6 +58,8 @@ PROVEN = {
         "112d3d46ceedd5929624c46d1199821aa1adc0daa21577c55bc357c082a66883",
     # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
     # which this walk reaches; no reader of a bridge record changed: the tags pass again
+    # #1400 (0.134.0): `ownerkeys.info`, which the walk reaches from here, names the other consoles
+    # (`knownconsoles`); no reader of a bridge record changed: the tags pass again
     "requests.py _decode_answer":
         # #352: natsbus's presence card gained `hello` and `capabilities`, which the walk reaches
         # from here; the older readers pass with the tags, so only the digest moves. #831: planb.py
@@ -392,7 +394,7 @@ PROVEN = {
         # #1867 (0.134.0): no ask mode on the host (askroute, config's `UNREAD`, the records' readers), as far
         # as this walk reaches them; no reader of a bridge record changed: the tags pass again
         # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed: the tags pass
-        "4ff28ba824ae8b58222b2f8fc4928341fb2b18f42f5777a577146efbfb296840",
+        "d3f6a87aab8445ac0eaadfce91a7b6c423ff2fcfdc41666f1dd31f2011d0b0f0",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
