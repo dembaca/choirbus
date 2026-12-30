@@ -388,10 +388,13 @@ async def test_a_reply_under_a_mattermost_root_reads_no_thread(bus, monkeypatch)
 
 
 @pytest.mark.parametrize("held", [False, True], ids=["no card", "own ask"])
-async def test_a_failed_read_of_the_thread_counts_only_where_no_card_says_what_it_is(bus, monkeypatch, held):
-    """RT-6.68 step 4: without a card of the ask the doubt approves nothing; an ask whose card shows
-    another scope is not the server's, so its answer counts though the thread cannot be read."""
+async def test_a_thread_that_cannot_be_read_leaves_the_reply_as_it_is(bus, monkeypatch, held):
+    """RT-6.68 step 4: a root this session does not know (a thread from before a restart) marks nothing;
+    with a card showing another scope the thread is not read at all."""
+    read = []
+
     async def thread(root):
+        read.append(root)
         raise RuntimeError("the bridge does not answer")
 
     monkeypatch.setattr(bus, "thread", thread)
@@ -399,7 +402,8 @@ async def test_a_failed_read_of_the_thread_counts_only_where_no_card_says_what_i
     if held:
         asks.add(BOT, root, "dembaca", root, title="Merge #61?", card={"context": "c"})
     (item,) = await server._event_items([_event("watched_channel", root, "yes, go")])
-    assert item.get("not_approver", False) is not held
+    assert "not_approver" not in item
+    assert bool(read) is not held
 
 
 def test_asks_no_answer_counts_for_are_named_apart():
