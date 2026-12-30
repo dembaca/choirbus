@@ -195,7 +195,7 @@ containers: the smoke test starts real MCP servers on the host, as a session doe
 - `dir.sh <authd dir command>` runs `authd dir` from this checkout against the
   admin API, its login answered as alice: `./dir.sh ls`, `./dir.sh show agents`.
 - `seed.sh --stack` is the second phase alone, on a running stack.
-- [`browser/`](browser/README.md) signs a person in at the console in a real browser and adds a passkey, on a
+- [`browser/`](browser/README.md) tests the console in a real browser with a passkey and an agent, on a
   GitHub runner only (#1810).
 
 ## The smoke test
@@ -337,7 +337,7 @@ Still open:
    reads the bridge's signed record in a session.
 3. **The console's unattended metrics page**: the scrape token is not seeded. The stats
    channel is gone from the stack with ADR-032: stats go on NATS alone.
-4. **CI.** Only the browser test's trial run ([`browser/`](browser/README.md)) starts this stack on a GitHub
+4. **CI.** Only the browser test ([`browser/`](browser/README.md)) starts this stack on a GitHub
    runner; the smoke rows run in no workflow. One (`testrig.yml` or its own) needs the image builds, an amd64
    runner for Mattermost and a timeout that fits a cold `seed.sh --up`: 39 s
    here with the images pulled and built, several minutes more for the first
