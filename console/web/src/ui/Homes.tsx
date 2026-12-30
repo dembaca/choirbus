@@ -15,7 +15,7 @@ import { onMandates } from "../trust/mandateStore"
 import { keyState } from "../trust/unsigned"
 import { failureText, loadKey, nowSec, useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
-import { useMyAgents, agentIn, maySave, NO_RIGHT_TIP } from "./useMyAgents"
+import { useMyAgents, agentIn, maySave, NO_RIGHT_TIP, type Mine } from "./useMyAgents"
 import { freshFirst } from "./freshLogin"
 import { BotIcon, CrossIcon, Crown, HourglassIcon, PencilIcon, TrashIcon, ClockIcon } from "./icons"
 import { endsSoon, shortDay } from "./term"
@@ -733,7 +733,7 @@ function liveName(home: HomeRecord): string | undefined {
 /** One own home as the canvas's compact row: name, state, agents and member count, the four summary
  * cells, "Add agent", "Edit" and "Remove"; its forms open below on Edit or on a
  * click on the row (`useHomeClose`). No hooks. */
-export function HomeRow({ home, names, agents, adHoc, noCoordinator, chat, open, onEdit, onAct, confirm, onAddAgent, noAgent, retiredTermSec, now = Date.now(), approvals, children }: {
+export function HomeRow({ home, names, agents, adHoc, noCoordinator, chat, open, onEdit, onAct, confirm, onAddAgent, retiredTermSec, now = Date.now(), approvals, children }: {
   home: HomeRecord
   /** The page's clock for the mandate's mark (#1264); now when left out. */
   now?: number
@@ -751,10 +751,8 @@ export function HomeRow({ home, names, agents, adHoc, noCoordinator, chat, open,
   onEdit: () => void
   onAct: Act
   confirm: (text: string) => boolean
-  /** Opens the "Add an agent" drawer with this home. */
+  /** Opens the "Add an agent" drawer with this home; none where the open home's note holds "Add agent" (#1812). */
   onAddAgent?: (home: string) => void
-  /** No agent of hers runs here (#1812): the open home's note holds "Add agent", so the row's own is left out. */
-  noAgent?: boolean
   /** The row's "Signed approvals" cell. */
   approvals?: ReactNode
   children?: ReactNode
@@ -781,7 +779,7 @@ export function HomeRow({ home, names, agents, adHoc, noCoordinator, chat, open,
         {retired ? <RetiredCell home={home} termSec={retiredTermSec} /> : <SummaryCells home={home} noCoordinator={noCoordinator} open={open} now={now} onEdit={onEdit} onAct={onAct} approvals={approvals} />}
         {!retired && (
           <div className="home-row__acts">
-            {onAddAgent && !(open && noAgent === true && !home.halt) && <RowButton tip="Add agent" label={`Add agent to ${h}`} onClick={() => { onAddAgent(h) }}><BotIcon /></RowButton>}
+            {onAddAgent && <RowButton tip="Add agent" label={`Add agent to ${h}`} onClick={() => { onAddAgent(h) }}><BotIcon /></RowButton>}
             <RowButton tip="Edit" label={`Edit ${h}`} aria-expanded={open} data-edit="" onClick={onEdit}><PencilIcon /></RowButton>
             <RowButton tip="Remove" label={`Remove ${h}`} className="homes-danger"
               onClick={() => { if (confirm(RETIRE_TEXT)) onAct({ act: "retire", home: h }) }}><TrashIcon /></RowButton>
@@ -1029,6 +1027,10 @@ function draftsAfter(was: Record<string, Draft>, body: HomeAct): Record<string, 
 
 export { NoAgentHere }
 
+/** Whether the open home's note holds "Add agent" (#1812): then its row leaves its own out. */
+const noteAdds = (mine: Mine, home: HomeRecord, open: string | null): boolean =>
+  open === home.name && !home.halt && agentIn(mine, home.name) === false
+
 /** The forms of one open home, in their order. No hooks: the drafts live in the page. `noAgent` and
  * `noRight` (#1812): no agent of hers runs in the home, and its settings may not be saved now. */
 export function HomeForms({ home, by, names, draft = EMPTY, agentsDraft, setDraft, setAgentsDraft, onAct, now, signing, pair, homes, noAgent, noRight, onAddAgent }: {
@@ -1180,7 +1182,7 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
               <HomeRow key={home.name} home={home} names={d.names} agents={count?.(home.name)} adHoc={adHocOf(cards, home.name)}
                 noCoordinator={patternNow(loadPattern(me.anchor ?? "", home.name), cards, home.name, nowSec()) === "ad-hoc"} chat={d.chat_people?.[home.name]}
                 open={openHome.open === home.name} onEdit={() => { openHome.toggle(home.name) }}
-                onAct={act} confirm={confirm} onAddAgent={onAddAgent} noAgent={agentIn(mine, home.name) === false} retiredTermSec={d.retired_term_sec} now={now}
+                onAct={act} confirm={confirm} onAddAgent={noteAdds(mine, home, openHome.open) ? undefined : onAddAgent} retiredTermSec={d.retired_term_sec} now={now}
                 approvals={cells(home.name, home.public)}>
                 <HomeForms home={home} by={{ api, anchor: me.anchor ?? "", view: approvals.view, cards, fresh: { me, onMe } }} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
                   signing={selects(home.name, home.public)} pair={pair(home.name)}

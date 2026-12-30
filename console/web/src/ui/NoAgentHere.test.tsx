@@ -5,7 +5,7 @@ import type { HomeRecord, MyAgent } from "../api/types"
 import { mockApi } from "../api/mock"
 import { HomeForms, NoAgentHere } from "./Homes"
 import { SignPair, NO_RIGHT_TIP } from "./ApprovalsHome"
-import { agentIn, maySave, type Mine } from "./useMyAgents"
+import { agentIn, gated, maySave, signGate, NO_AGENT_TIP, type Mine } from "./useMyAgents"
 
 // the page's components read the browser's location; static markup does not run their effects
 beforeEach(() => { vi.stubGlobal("location", { hostname: "console.example" }) })
@@ -66,6 +66,24 @@ describe("the window of an answer that stays standing (#1812)", () => {
     expect(maySave(mine, "ops", at + 500_000)).toBe(false)       // no agent there, whatever the window
     // a window the server itself called over keeps Save on: the pop-up fetches the right at the click
     expect(maySave({ ...mine, trust: { left: 0, covered: [] } }, "dev", at + 1)).toBe(true)
+  })
+})
+
+describe("what a gated button carries (#1812)", () => {
+  it("is off with the reason as its tooltip, and keeps its own tooltip otherwise", () => {
+    expect(gated(true, false, "Renew")).toEqual({ disabled: true, title: NO_RIGHT_TIP })
+    expect(gated(false, false, "Renew")).toEqual({ disabled: false, title: "Renew" })
+    expect(gated(false, true)).toEqual({ disabled: true, title: undefined })
+  })
+
+  it("names the picked homes that may not be written, else that none of her agents' homes may", () => {
+    const mine = mineOf([agent({ home: "dev" })], { left: 300, covered: ["dev"] })
+    expect(signGate(mine, ["dev"])).toBeNull()
+    expect(signGate(mine, ["dev", "ops", "lab"])).toContain("in ops, lab,")
+    expect(signGate(mineOf([agent({ home: "dev" })], { left: 300, covered: [] }), [])).toBe(NO_AGENT_TIP)
+    expect(signGate(mineOf([], { left: 300, covered: [] }), [])).toBe(NO_AGENT_TIP)
+    expect(signGate(mineOf(undefined, { left: 300, covered: [] }), ["ops"])).toBeNull()   // the list is not read
+    expect(signGate(mineOf([]), ["ops"])).toBeNull()                                       // no trust state
   })
 })
 

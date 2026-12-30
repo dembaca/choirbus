@@ -44,6 +44,10 @@ const noRightIn = (homes: readonly string[]): string =>
   `No agent of yours runs in ${homes.join(", ")}, or your login's write there has not renewed yet.`
 export const NO_AGENT_TIP = "No agent of yours runs in any home, or your login's write of them has not renewed yet."
 
+/** What a button the trust right gates carries (#1812): off, with the reason as its tooltip; else `tip`. */
+export const gated = (off: boolean, busy: boolean, tip?: string): { disabled: boolean; title: string | undefined } =>
+  ({ disabled: busy || off, title: off ? NO_RIGHT_TIP : tip })
+
 /** Why the "Sign" of the signed settings stays off (#1812), as its tooltip; null: it may go. `changed`: the
  * homes whose own setting is picked anew, wherever the button stands — in the home's row or, once that is
  * closed, in the box: one of them that may not be saved would be passed over silently. And the record

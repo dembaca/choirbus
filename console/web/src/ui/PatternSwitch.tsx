@@ -4,7 +4,7 @@ import { patternEnvelope } from "../trust/build"
 import { loadPattern, savePattern, type SavedPattern } from "../trust/patternStore"
 import { TERM_MAX, type Pattern } from "../trust/signedobj"
 import { followSignerOf } from "./TrustFollow"
-import { NO_RIGHT_TIP } from "./ApprovalsHome"
+import { gated } from "./useMyAgents"
 import { failureText, loadKey, NoteLine, nowSec, sender } from "./TrustParts"
 import { Crown, RenewIcon, WarnIcon } from "./icons"
 import type { Note } from "./useApprovals"
@@ -93,6 +93,7 @@ export function PatternSwitch({ home, by, tasks, noRight }: { home: string; by: 
   const stands = patternNow(saved, by.cards, home, nowSec())
   const shown = picked ?? stands
   const none = shown === "ad-hoc"
+  const off = noRight === true // "No coordinator" is not set or renewed; the way back stays open (#1812)
   const ends = saved?.pattern === "ad-hoc" && nowSec() < saved.until ? saved.until : null
   const save = async (): Promise<void> => {
     if (busy) return
@@ -119,8 +120,7 @@ export function PatternSwitch({ home, by, tasks, noRight }: { home: string; by: 
         </fieldset>
         {none && shown === stands && (
           <button type="button" className="homes-icon" aria-label="Renew"
-            title={noRight === true ? NO_RIGHT_TIP : ends === null ? "Renew" : `until ${dayText(ends)}`}
-            disabled={busy || noRight === true} onClick={() => { void save() }}><RenewIcon /></button>
+            {...gated(off, busy, ends === null ? "Renew" : `until ${dayText(ends)}`)} onClick={() => { void save() }}><RenewIcon /></button>
         )}
         {!none && tasks}
       </div>
@@ -128,8 +128,7 @@ export function PatternSwitch({ home, by, tasks, noRight }: { home: string; by: 
       {shown !== stands && (
         <div className="homes-pattern__save">
           {none && <span className="homes-note">until {dayText(nowSec() + TERM_MAX)}</span>}
-          <button type="button" className="homes-primary" disabled={busy || (none && noRight === true)}
-            title={none && noRight === true ? NO_RIGHT_TIP : undefined}
+          <button type="button" className="homes-primary" {...gated(none && off, busy)}
             onClick={() => { void save() }}>Save with passkey</button>
         </div>
       )}

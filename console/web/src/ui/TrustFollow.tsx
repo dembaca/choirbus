@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
-import { NO_RIGHT_TIP, type MemberParts } from "./ApprovalsHome"
+import type { MemberParts } from "./ApprovalsHome"
+import { gated } from "./useMyAgents"
 import { BotIcon, PencilIcon } from "./icons"
 import { NotSigned } from "./NotSigned"
 import { NoAgentHere } from "./NoAgentHere"
@@ -289,6 +290,7 @@ function FollowForm({ to, ownerName, saved, now, followed, noRight }: {
   const off = noRight === true && c.on // an end is never kept off (#1812)
   const problem = followProblem(c, home.owner_anchor)
   const h = home.name
+  const held = !ready || problem !== null || busy
   const save = async (): Promise<void> => {
     if (problem === null && !await send(c)) setC(loadFollows(to.anchor)[home.name] ?? FOLLOW_DEFAULT)
   }
@@ -305,16 +307,25 @@ function FollowForm({ to, ownerName, saved, now, followed, noRight }: {
           </select>
           {c.on && <LongestTerm unsigned={unsigned} now={now} />}
           {offers && (
-            <button type="button" className="homes-primary" disabled={!ready || problem !== null || busy || off}
-              title={off ? NO_RIGHT_TIP : undefined}
+            <button type="button" className="homes-primary" {...gated(off, held)}
               aria-label={`${label} for ${h}`}
               onClick={() => { void save() }}>{label}</button>
           )}
         </div>
       </div>
       {c.on && <Conditions h={h} c={c} set={set} ownerName={ownerName} />}
+      <FollowLines problem={problem} why={offers ? why : null} state={state} note={note} />
+    </>
+  )
+}
+
+/** What stands below the follow's form: what keeps it from being saved, what the sending said, and why no
+ * fresh login came (with the plain one where the pop-up was blocked). */
+function FollowLines({ problem, why, state, note }: { problem: string | null; why?: string | null; state: string | null; note: Note | null }) {
+  return (
+    <>
       {problem !== null && <p className="homes-note homes-follow__line" role="alert">{problem}</p>}
-      {offers && why && <p className="homes-note homes-follow__line" role="alert">{why}</p>}
+      {why && <p className="homes-note homes-follow__line" role="alert">{why}</p>}
       {state && <p className="homes-note homes-follow__line" role="status">{state}</p>}
       {note && <p className="homes-note homes-follow__line" role="status">{note.text}{note.login !== null && <> <a href={note.login}>Sign in again</a></>}</p>}
     </>
