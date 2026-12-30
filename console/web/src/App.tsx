@@ -427,7 +427,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   const order = useRef<string[]>([])
   const onVisible = useCallback((names: string[]) => { order.current = names }, [])
   const threadRow = threadAsk ? asks.find((a) => a.id === threadAsk) ?? null : null
-  const detail = agent !== null || askRow !== null || threadRow !== null || postThread !== null
+  const detail = drawerOpen(agent, askRow, threadRow, postThread)
   // Esc closes the drawer; arrow up and down move to the next agent of the list
   // — never while the keys belong to a field.
   useEffect(() => {
@@ -533,6 +533,12 @@ export function readSoFar(reading: Reading, cards: readonly AgentCard[], groups:
   const unread = reading !== "yes" && cards.length === 0
   const some = (groups.answer?.glance.flock.total ?? 0) > 0
   return { unread, answer: unread ? null : answerShown(groups, some, reading), counts: on && !unread }
+}
+
+/** Whether the drawer is open at all: an agent, an ask's row, its thread or a post's. */
+function drawerOpen(agent: AgentCard | null, askRow: Ask | null, threadRow: Ask | null,
+                    postThread: string | null): boolean {
+  return agent !== null || askRow !== null || threadRow !== null || postThread !== null
 }
 
 /** A drawer the place names that nothing can fill. A link to a permission prompt names an agent and no drawer. */

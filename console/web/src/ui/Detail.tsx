@@ -1,7 +1,7 @@
 import { ExternalLink, X } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import type { AgentCard, AgentStatsRow, Ask, ConsoleApi, Operator, Post, ThreadPage } from "../api/types"
-import { HttpError, Unavailable, notMemberLock } from "../api/http"
+import { HttpError, Unavailable, homeClosed, notMemberLock } from "../api/http"
 import { clock, since } from "../clock"
 import {
   NO_LAST_POST, STATS_ROWS_NOTE, agentName, askerName, authorShown, authorTitle, equivalentsFact,
@@ -64,7 +64,7 @@ export function Detail({ api, card, ask, asks, cards = [], stats = null, light, 
   onShowAsk?: (ask: Pick<Ask, "id" | "by">) => void
 }) {
   // #199: the agent's name; its id on the bus in the title and the facts
-  const named = card ? agentName(card) : ask ? askerName(ask, cards) : null
+  const named = namedOf(card, ask, cards)
   const title = named?.text ?? ""
   const itsAsks = unansweredOf(card, asks)
   // #796: the thread a latest post or an ask's named post opened, in place of the list
@@ -73,22 +73,23 @@ export function Detail({ api, card, ask, asks, cards = [], stats = null, light, 
   // its other open asks, beside the one opened; tinted when one is yours
   const others = itsAsks.filter((a) => isOpen(a) && a.id !== ask?.id)
   const othersForYou = others.some((a) => a.forMe === true)
-  // the thread a click opened replaces the whole drawer (#796): the back arrow
-  // above the box, no title, no task — and with no card too, for an ask whose
-  // agent is gone opens its named posts' threads the same way
+  // the thread a click opened replaces the whole drawer (#796): no title, no task —
+  // the back arrow stands under the header's line, above the box, as the approved
+  // picture draws it, and with no card too, for an ask whose agent is gone opens its
+  // named posts' threads the same way
   if (opened !== null) return (
     <div className="detail">
       <div className="detail__kicker">
-        <button type="button" className="thread__back" title={named?.id}
-          onClick={() => { setOpen(null) }}>
-          ← {title || "back"}
-        </button>
         <span>{kicker(card)}</span>
         <button type="button" className="detail__close" aria-label="Close the detail"
           title="Close (Esc)" onClick={onClose}>
           <X size={16} aria-hidden="true" />
         </button>
       </div>
+      <button type="button" className="thread__back" title={named?.id}
+        onClick={() => { setOpen(null) }}>
+        ← {title || "back"}
+      </button>
       <ThreadView key={opened} api={api} threadId={opened} cards={cards} onFail={onFail} />
     </div>
   )
@@ -200,6 +201,13 @@ export function Detail({ api, card, ask, asks, cards = [], stats = null, light, 
 /** The header row's words: what the drawer shows. */
 function kicker(card: AgentCard | null | undefined): string {
   return card ? `Agent · for ${card.for}` : "Ask"
+}
+
+/** The drawer's own name: the agent's, or the ask's asker's when no card stands behind
+ * it; null for neither. */
+function namedOf(card: AgentCard | null | undefined, ask: Ask | null | undefined,
+                 cards: readonly AgentCard[]) {
+  return card ? agentName(card) : ask ? askerName(ask, cards) : null
 }
 
 /** The Today section's facts of one row. */
@@ -378,25 +386,31 @@ export function PostRow({ post, cards = [] }: { post: Post; cards?: readonly Age
 
 /** What a failed read of a thread says (#796): only a 404 is a thread that is
  * no longer available; the member lock (the login service's 403 "you are not a
- * member of this home") is the lock, and anything else — a 429, a 503, a lost
- * connection — is a read that may work again, never a thread that looks gone. */
-export function threadFailureOf(error: unknown): "gone" | "locked" | "failed" {
+ * member of this home") is the lock; a closed home ("the home is closed") is
+ * closed, and anything else — a 429, a 503, a lost connection — is a read that
+ * may work again, never a thread that looks gone. */
+export function threadFailureOf(error: unknown): "gone" | "locked" | "closed" | "failed" {
   if (notMemberLock(error)) return "locked"
+  if (homeClosed(error)) return "closed"
   return error instanceof HttpError && error.status === 404 ? "gone" : "failed"
 }
 
 /** The thread a click or an ask's drawer opened (#285, #796): the panel with
  * the head "Thread" and the home right, then "loading…" while the first page
- * comes, "No longer available" for a root the stream no longer holds, the
- * lock for a home the reader is no member of, "Could not read the thread
- * now." with a Retry for the rest — five pages of itself, then a More button
- * that waits while a page is being read, and what a later page of an earlier
- * thread or reader shows lands nowhere; the pages that came stay when one
- * behind them fails. A 503 of the thread is the thread's own failure: the page
- * does not go to "syncing" for it, or a re-read of the operator would ask for
- * the thread again and again. The ask's drawer passes its ask: the replies by
- * others its first pages hold are marked read, and only when the reader's name
- * changes is the thread read anew — never at every read of `/v1/me`. */
+ * comes, "No posts" once a page came empty, "No longer available" for a root
+ * the stream no longer holds, the lock for a home the reader is no member of,
+ * "This home is closed" for a closed one — without a retry, for no read will
+ * work — and "Could not read the thread now." with a Retry for the rest —
+ * five pages of itself, then a More button that waits while a page is being
+ * read, and what a later page of an earlier thread or reader shows lands
+ * nowhere; the pages that came stay when one behind them fails. A 503 of the
+ * thread is the thread's own failure: the page does not go to "syncing" for
+ * it, or a re-read of the operator would ask for the thread again and again.
+ * The chat's link is asked once the first page came — no page, no ask. The
+ * ask's drawer passes its ask: the replies by others its pages hold are
+ * marked read over every page, also from a Try again behind pages that came,
+ * and only when the reader's name changes is the thread read anew — never at
+ * every read of `/v1/me`. */
 export function ThreadView({ api, threadId, cards = [], askId = null, operator = null, onRead, onFail }: {
   api: ConsoleApi
   threadId: string
@@ -412,31 +426,44 @@ export function ThreadView({ api, threadId, cards = [], askId = null, operator =
   onFail: Fail
 }) {
   const [pages, setPages] = useState<ThreadPage[]>([])
-  const [failed, setFailed] = useState<"gone" | "locked" | "failed" | null>(null)
+  const [failed, setFailed] = useState<"gone" | "locked" | "closed" | "failed" | null>(null)
   const [chatLink, setChatLink] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)          // a page is being read: the More button waits for it
   const now = useRef(0)                            // the thread this page shows: a page of another lands nowhere
   const reader = useRef<Operator | null>(operator)
   reader.current = operator                        // repliesByOthers reads the latest; the read itself hangs on the name alone
   const who = operator?.username ?? null
+  const shown = useRef<Post[]>([])                 // every post this thread showed: the ask's read mark counts them all
+  const marked = useRef(false)                     // the ask's replies were marked read for this thread
+  const linked = useRef(false)                     // the chat's link was asked for this thread
   /** Reads up to `count` pages from the cursor `from`, keeping what came: a
-   * page of a superseded read lands nowhere, and its ask's replies by others
-   * are marked read only from the thread's own start. */
+   * page of a superseded read lands nowhere; the chat's link is asked once the
+   * thread's first page came — no page, no ask — and the ask's replies by
+   * others are marked read over every page the thread holds, from the start or
+   * from a Try again behind pages that came. */
   const readPages = useCallback(async (from: string | null, count: number) => {
     const mine = now.current
     setBusy(true)
-    const got: Post[] = []
     let at = from
     try {
       for (let i = 0; i < count; i++) {
         const page = await api.thread(threadId, at)     // `at` null: the thread's own start
         if (mine !== now.current) return
         setPages((all) => [...all, page])
-        got.push(...page.posts)
+        shown.current.push(...page.posts)
+        if (!linked.current) {
+          linked.current = true
+          api.chatLink(threadId)
+            .then((link) => { if (mine === now.current) setChatLink(link) })
+            .catch(() => { if (mine === now.current) setChatLink(null) })
+        }
         at = page.next
         if (at === null) break
       }
-      if (from === null && askId !== null && onRead) onRead(askId, repliesByOthers(got, threadId, reader.current))
+      if (!marked.current && askId !== null && onRead) {
+        marked.current = true
+        onRead(askId, repliesByOthers(shown.current, threadId, reader.current))
+      }
     } catch (error: unknown) {
       if (mine !== now.current) return
       // a 503 is the thread's own failure: the whole page does not go to "syncing" for it
@@ -448,21 +475,21 @@ export function ThreadView({ api, threadId, cards = [], askId = null, operator =
   }, [api, threadId, who, askId, onRead, onFail])
   useEffect(() => {
     now.current++                        // whatever an earlier thread or reader still reads lands nowhere
-    const mine = now.current
     setPages([])
     setFailed(null)
     setChatLink(null)
+    shown.current = []
+    marked.current = false
+    linked.current = false
     if (threadId === "") return
-    void readPages(null, THREAD_PAGES)
-    api.chatLink(threadId)
-      .then((link) => { if (mine === now.current) setChatLink(link) })
-      .catch(() => { if (mine === now.current) setChatLink(null) })
+    void readPages(null, THREAD_PAGES)   // the chat's link is asked once its first page came
     return () => { now.current++ }
   }, [api, threadId, who, readPages])
   const posts: Post[] = pages.flatMap((page) => page.posts)
   const next = pages.length > 0 ? pages[pages.length - 1].next : null
   const home = homeOf(threadId)
   const note = failed === "gone" ? "No longer available"
+    : failed === "closed" ? "This home is closed"
     : failed === "locked" && home !== null ? null          // the lock's own line
     : failed !== null ? "Could not read the thread now." : null
   const more = () => { if (!busy && next !== null) { setFailed(null); void readPages(next, THREAD_PAGES) } }
@@ -478,7 +505,9 @@ export function ThreadView({ api, threadId, cards = [], askId = null, operator =
           <h2>Thread</h2>
           {home !== null && <span className="muted mono">~{home}</span>}
         </div>
-        {posts.length === 0 && failed === null && <p className="muted thread__note">loading…</p>}
+        {pages.length === 0 && failed === null && <p className="muted thread__note">loading…</p>}
+        {pages.length > 0 && posts.length === 0 && failed === null
+          && <p className="muted thread__note">No posts</p>}
         {note !== null && <p className="muted thread__note">{note}</p>}
         {failed === "locked" && home !== null
           && <p className="muted thread__note"><LockIcon /> Members of ~{home}</p>}
@@ -523,8 +552,11 @@ export function headlineOf(message: string): string {
  * word in its colour, the first line and a `›`; a click replaces the list with
  * the post's thread. \"No posts\" when it posted nothing the stream holds; the
  * lock and \"Members of ~home\" for a home the reader is no member of — never
- * an error line; anything else that failed names its reason as the page's
- * notice and a short word with a Try again in the box, never an empty one. */
+ * an error line; \"This home is closed\" for a closed one, without a Try again,
+ * for no read will work; anything else that failed names its reason as the
+ * page's notice and a short word with a Try again in the box, never an empty
+ * one — a 503 among them, which stays the box's own word: the page does not
+ * go to \"syncing\" for it. */
 export function LatestPosts({ api, card, onOpen, onFail }: {
   api: ConsoleApi
   card: AgentCard
@@ -533,21 +565,25 @@ export function LatestPosts({ api, card, onOpen, onFail }: {
 }) {
   const [posts, setPosts] = useState<Post[] | null>(null)
   const [locked, setLocked] = useState(false)
+  const [closed, setClosed] = useState(false)
   const [failed, setFailed] = useState(false)
   const [again, setAgain] = useState(0)            // the Try again button: read the list anew
   useEffect(() => {
     let gone = false
     setPosts(null)
     setLocked(false)
+    setClosed(false)
     setFailed(false)
     api.latest(card.home, card.name)
       .then((latest) => { if (!gone) setPosts(latest) })
       .catch((error: unknown) => {
         if (gone) return
         if (notMemberLock(error)) setLocked(true)
+        else if (homeClosed(error)) setClosed(true)
         else {
           setFailed(true)
-          onFail("latest posts", error)
+          // a 503 stays the box's own word: the page does not go to "syncing" for it
+          if (!(error instanceof Unavailable)) onFail("latest posts", error)
         }
       })
     return () => { gone = true }
@@ -560,6 +596,7 @@ export function LatestPosts({ api, card, onOpen, onFail }: {
         {(posts?.length ?? 0) > 0 && <span className="muted mono">{home}</span>}
       </div>
       {locked && <p className="muted latest__note"><LockIcon /> Members of {home}</p>}
+      {closed && <p className="muted latest__note">This home is closed</p>}
       {posts !== null && posts.length === 0 && !locked && <p className="muted latest__note">No posts</p>}
       {failed && (
         <p className="muted latest__note">

@@ -286,4 +286,15 @@ describe("#796: a refused read carries its status and the server's own word", ()
     expect(http.notMemberLock(gone)).toBe(false)
     expect(http.notMemberLock(new Error("not a member of this home"))).toBe(false)  // no status, no lock
   })
+
+  it("names a closed home's 403, so no retry is offered for it (#796 review)", async () => {
+    const http = await fresh()
+    refuseWith(403, "the home is closed")
+    const closed = await http.httpApi("").latest("dev", "agent-a").catch((e: unknown) => e)
+    expect(http.homeClosed(closed)).toBe(true)
+    expect(http.notMemberLock(closed)).toBe(false)   // the lock is the member's 403 alone
+    refuseWith(403, "you are not a member of this home")
+    const refused = await http.httpApi("").latest("dev", "agent-a").catch((e: unknown) => e)
+    expect(http.homeClosed(refused)).toBe(false)
+  })
 })

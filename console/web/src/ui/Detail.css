@@ -169,9 +169,11 @@
 .thread__chat { margin-right: auto; font-size: 12px; color: var(--accent); text-decoration: none; white-space: nowrap; }
 .thread__chat:hover { text-decoration: underline; }
 
-/* the thread a click opened (#796): the back arrow above, the posts, a More
- * button for the pages behind the first five, the chat's button below */
+/* the thread a click opened (#796): the back arrow under the header row, above
+ * the box, as the approved picture draws it; the posts, a More button for the
+ * pages behind the first five, the chat's button below */
 .thread__top { padding: 0 0 8px; }
+.detail > .thread__back { align-self: flex-start; }
 .thread__back {
   padding: 0;
   border: 0;

@@ -4,6 +4,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ReactElement } from "react"
 import { mockApi } from "../api/mock"
+import { HttpError, Unavailable } from "../api/http"
 import type { AgentCard, ConsoleApi, Post } from "../api/types"
 import { draw, fresh } from "../hooksInTest"
 
@@ -50,20 +51,22 @@ function allOf(tree: unknown, cls: string): Props[] {
 const flushed = (): Promise<void> => new Promise((done) => setTimeout(done, 0))
 
 describe("the drawer's opened thread (#796)", () => {
-  it("keeps the kicker's line above the thread a click opened (#796 review)", () => {
-    const a = card("agent-a")
-    const texts = (tree: unknown): string[] => {
-      if (Array.isArray(tree)) return tree.flatMap(texts)
-      if (tree === null || typeof tree !== "object" || !("props" in tree)) return []
-      const el = tree as { props: Props }
-      return [...(typeof el.props.children === "string" ? [el.props.children] : []), ...texts(el.props.children)]
-    }
+  it("stands the back arrow under the kicker's line, above the thread's box (#796 review)", () => {
+    // a real agent's id on the bus, as latestPosts.test.tsx names it
+    const a = card("kestrelg5mil2h32zqhbbgo6qzqu")
+    const words = (tree: unknown): string =>
+      (Array.isArray(tree) ? tree : [tree]).map((c) =>
+        typeof c === "string" ? c : c === null || typeof c !== "object" ? ""
+          : words((c as { props?: Props }).props?.children)).join("")
     const list = propsOf(drawer(a), "LatestPosts")
     ;(list?.onOpen as (threadId: string) => void)("n1:dev:3")
-    const opened = drawer(a)
-    expect(texts(opened)).toContain("Agent · for dion")   // the line stays, not the back arrow alone
-    const back = allOf(opened, "thread__back")[0]        // and the arrow names the agent in full
-    expect(back.title).toBe("agent-a")
+    const opened = drawer(a) as { props: { children: { props: Props; type: unknown }[] } }
+    const row = opened.props.children
+    expect(words(row[0].props.children)).toContain(`Agent · for ${a.for}`)   // the line above
+    expect(String(row[0].props.className)).toContain("detail__kicker")
+    expect(String(row[1].props.className)).toContain("thread__back")      // the arrow under it
+    expect(row[1].props.title).toBe(a.name)                               // the full name
+    expect((row[2].type as { name?: string }).name).toBe("ThreadView")   // the box below
   })
 
   it("keeps the opened thread while the agent stays, and resets it on a switch", () => {
@@ -118,5 +121,31 @@ describe("the latest posts of an agent's drawer (#796 review)", () => {
     view()                                                  // the page renders: the read is made anew
     await flushed()
     expect(failing).toHaveBeenCalledTimes(2)               // the button reads the list anew
+  })
+
+  it("says \"This home is closed\" without a Try again, and a 503 stays the box's own word (#796 review)", async () => {
+    // a real agent's id on the bus, as latestPosts.test.tsx names it
+    const kestrel = card("kestrelg5mil2h32zqhbbgo6qzqu")
+    const closed = vi.fn(async () => { throw new HttpError(403, "the home is closed") })
+    const api = { latest: closed } as unknown as ConsoleApi
+    const onOpen = vi.fn(), onFail = vi.fn()
+    const view = () => draw(() => LatestPosts({ api, card: kestrel, onOpen, onFail }))
+    view()
+    await flushed()
+    const shut = view()
+    expect(allOf(shut, "latest__note").map((n) => String(n.children)).join(" "))
+      .toContain("This home is closed")
+    expect(allOf(shut, "linkish")).toEqual([])          // no Try again: no read will work
+    expect(onFail).not.toHaveBeenCalled()
+    // a 503 keeps the box's own word: the page does not go to "syncing" for it
+    const down = { latest: vi.fn(async () => { throw new Unavailable("/v1/latest/~bus-dev/x") }) } as unknown as ConsoleApi
+    const seen = () => draw(() => LatestPosts({ api: down, card: kestrel, onOpen, onFail }))
+    seen()
+    await flushed()
+    const failed = seen()
+    expect(allOf(failed, "latest__note").map((n) => String(n.children)).join(" "))
+      .toContain("did not come")
+    expect(allOf(failed, "linkish").find((b) => b.children === "Try again")).toBeTruthy()
+    expect(onFail).not.toHaveBeenCalled()
   })
 })

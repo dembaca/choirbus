@@ -181,6 +181,57 @@ describe("the one thread view (#285, #796): read once, failures named, pages kep
     expect(typeof words[1]).toBe("object")                  // and the symbol after them
   })
 
+  it("says \"No posts\" once the thread's first page came empty, never an endless \"loading…\"", async () => {
+    const api = { thread: vi.fn(async () => page([])),
+                   chatLink: vi.fn(async () => null) } as unknown as ConsoleApi
+    const view = drawn(api)
+    await flushed()
+    expect(notes(view.again())).toEqual(["No posts"])
+  })
+
+  it("asks the chat's link only once the thread's first page came (#796 review)", async () => {
+    const chatLink = vi.fn(async () => "https://chat.example/x")
+    const shut = { thread: vi.fn(async () => { throw new HttpError(403, "the home is closed") }),
+                   chatLink } as unknown as ConsoleApi
+    drawn(shut)
+    await flushed()
+    expect(chatLink).not.toHaveBeenCalled()      // no page came: no link asked
+    const open = { thread: vi.fn(async () => page([post("n1:dev:3")])), chatLink } as unknown as ConsoleApi
+    drawn(open)
+    await flushed()
+    expect(chatLink).toHaveBeenCalledTimes(1)
+    expect(chatLink).toHaveBeenCalledWith("n1:dev:3")
+  })
+
+  it("marks the ask's replies read over all its pages when a retry behind them ends (#796 review)", async () => {
+    let fail = true
+    const thread = vi.fn(async (_root: string, next?: string | null) => {
+      const n = next === undefined || next === null ? 1 : Number(next)
+      if (n === 3 && fail) throw new Error("the read did not finish")
+      return page([post(`n1:dev:${n}`, n === 1 ? null : "n1:dev:1")], n === 5 ? null : String(n + 1))
+    })
+    const api = { thread, chatLink: async () => null } as unknown as ConsoleApi
+    const view = drawn(api, "n1:dev:1", "a1", me)
+    await flushed()
+    const failed = view.again()
+    expect(postsOf(failed)).toBe(2)                       // the first two pages came
+    expect(onRead).not.toHaveBeenCalled()                 // the batch broke before the mark
+    fail = false
+    const retry = allOf(failed, "thread__more").find((b) => b.children === "Try again")
+    ;((retry?.onClick ?? (() => {})) as () => void)()
+    await flushed()
+    expect(onRead).toHaveBeenCalledWith("a1", 4)          // every reply by others, over all pages
+  })
+
+  it("says \"This home is closed\" for a closed home, and offers no Try again (#796 review)", async () => {
+    const shut = { thread: vi.fn(async () => { throw new HttpError(403, "the home is closed") }),
+                   chatLink: vi.fn(async () => null) } as unknown as ConsoleApi
+    const view = drawn(shut, "n1:dev:3")
+    await flushed()
+    expect(notes(view.again())).toEqual(["This home is closed"])
+    expect(buttons(view.again())).toEqual([])      // no read will work until the home opens
+  })
+
   it("names the lock and the gone thread as the page knows them", async () => {
     const lock = { thread: vi.fn(async () => { throw new HttpError(403, "you are not a member of this home") }),
                    chatLink: async () => null } as unknown as ConsoleApi

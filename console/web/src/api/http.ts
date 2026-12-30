@@ -277,6 +277,14 @@ export function notMemberLock(error: unknown): boolean {
     && error.message.includes("not a member of this home")
 }
 
+/** Whether a refused read is a closed home (#796 review): the login service's
+ * 403 "the home is closed", a halted or retired home. No read will work until
+ * the home is opened, so the page offers no "Try again" for it. */
+export function homeClosed(error: unknown): boolean {
+  return error instanceof HttpError && error.status === 403
+    && error.message.includes("the home is closed")
+}
+
 /** Wire → app: the ask rows and pages keep the shapes the server sends;
  * the marked fields get their app names here, so no cast goes unchecked. */
 /** What a row names only sometimes: the unsigned answer a pinned host dropped (#1265) and the foreign block
