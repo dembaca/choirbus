@@ -6,6 +6,7 @@ of the person's can be read; and the read of the home's own name only."""
 from __future__ import annotations
 
 import time
+from types import MappingProxyType
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -213,20 +214,36 @@ async def test_the_end_read_is_a_mandate_of_none(pinned: None) -> None:
     assert m is None and "ended the mandate" in why
 
 
-async def test_a_record_that_cannot_be_judged_suspends_the_home(pinned: None) -> None:
-    """A newer record of the owner's own subject that this host cannot judge: no mandate counts
-    until one at least as new verifies — in doubt, no mandate."""
-    mandate.offer(w.signed(mandate_obj(at=0)), w.AT, sender=w.ALICE, home=w.HOME)
-    mandate.offer(w.signed(mandate_obj(at=1), _PHONE),  # a valid gesture of a key that is not pinned
-                  w.AT, sender=w.ALICE, home=w.HOME)
-    assert mandate._person_suspended[w.HOME][1] == "signer-key"
-    await _refresh()
-    m, why = await mandate.current(_Home(), float(w.AT))
-    assert m is None and "could not be judged" in why
-    mandate.offer(w.signed(mandate_obj(at=2)), w.AT, sender=w.ALICE, home=w.HOME)  # at least as new: it goes again
-    await _refresh()
-    m, why = await mandate.current(_Home(), float(w.AT))
-    assert (m is not None, why) == (True, "")
+async def test_a_record_that_comes_before_the_key_list_is_kept_and_judged_once_it_is_read(
+        pinned: None) -> None:
+    """n1:67568: a mandate record that arrives before the key list is kept, not dropped, and
+    no final "none signed" is said meanwhile: no verdict until the key list is read, then the
+    kept record counts at once. A record of a key that is not pinned is kept unjudged too, and
+    a verifiable one at least as new goes again."""
+    good = trust.load()
+    unread = trust.State(False, (), good.rp, good.origin, MappingProxyType({}),
+                         "the owner's key list is not read yet: nothing counts", True)
+    real_pinned = trust.pinned
+    trust.pinned = lambda: True  # the host's owner has a key list, only its record is not read
+    try:
+        trust.load = lambda: unread
+        mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE, home=w.HOME)  # before the key list
+        assert w.HOME in mandate._person_kept
+        m, why = await mandate.current(_Home(), float(w.AT))
+        assert m is None and "key list is not read yet" in why
+        trust.load = lambda: good  # the key list record came
+        m, why = await mandate.current(_Home(), float(w.AT))
+        assert (m is not None, why) == (True, "")
+        # a valid gesture of a key that is not pinned: kept unjudged, no verdict, and one at
+        # least as new that verifies goes again
+        mandate.offer(w.signed(mandate_obj(at=1), _PHONE), w.AT, sender=w.ALICE, home=w.HOME)
+        m, why = await mandate.current(_Home(), float(w.AT))
+        assert m is None and "cannot be judged yet" in why
+        mandate.offer(w.signed(mandate_obj(at=2)), w.AT, sender=w.ALICE, home=w.HOME)  # at least as new
+        m, why = await mandate.current(_Home(), float(w.AT))
+        assert (m is not None, why) == (True, "")
+    finally:
+        trust.pinned = real_pinned
 
 
 async def test_the_end_counts_at_the_next_use_not_at_the_next_refresh(pinned: None) -> None:

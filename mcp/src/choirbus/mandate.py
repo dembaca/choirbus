@@ -52,7 +52,7 @@ in doubt, no mandate. Without a pin and without a key ever, as before. A host of
 refuses the unknown kind and keeps the bridge's record: nothing changes for it. As a follow's,
 the record is judged at every use (an end, a key removed since, a newer one — each counts at
 once); what cannot be said now (the carrier not read through after a lost connection,
-`follow.carrier_unread`, the pins unusable, a suspended home) is no verdict: a task is judged
+`follow.carrier_unread`, the pins unusable, the key list not read yet) is no verdict: a task is judged
 again, never kept as none. The named home's channel id comes from the channel directory, as
 `work_channel_id` reads it; where that knows the home not, only the id is taken from the
 bridge's own record of this home, and only where the home it names is the signed coordinator.
@@ -134,8 +134,8 @@ _judged: dict[str, str] = {}      # TASK root id -> mandate post id, '' none
 _noted: set[tuple[str, ...]] = set()
 # The owner's own signed record (#1383), as a follow record is kept: in memory only, replayed
 # by the carrier at every login, judged again at every use; the one with the oldest `iat` goes.
-_person_kept: dict[str, pinning.Checked] = {}        # home name -> the newest record that verified when it came
-_person_suspended: dict[str, tuple[int, str]] = {}  # home name -> (iat, why) a newer one could not be judged
+# A record the key list cannot judge yet is kept too (n1:67568) and judged once the keys are read.
+_person_kept: dict[str, pinning.Checked] = {}        # home name -> the newest record, verified when it came or not
 _PERSON_HOMES = 64
 _HOST_SIDE = frozenset({"not-pinned", "signer-key"})  # as follow.HOST_SIDE: this host's own refusals
 
@@ -266,11 +266,13 @@ def offer(raw: bytes, now: float | None = None, *, sender: str = "", home: str =
     """An envelope from the trust carrier (#1383): True when it is a mandate record of the
     person's own key, kept or not; False for anything else, which the carrier drops. It is
     kept when it verifies against the pins now and is newer by `iat` than the one held for its
-    home, `coordinator` '' ending the mandate and, of the same second, winning. `sender` is
-    the anchor the carrier's subject names, `home` its home (`<trust>.<home>.<anchor>`): a
-    record counts only where it is its signer's, and only on its own home's subject — another
-    signer's, another home's, or a subject that names no home (n1:67568), is dropped without
-    a word."""
+    home, `coordinator` '' ending the mandate and, of the same second, winning. A record the
+    key list cannot judge yet is kept too and judged at every use (n1:67568): one that comes
+    before the key list counts once the keys are read; a suspension would wait for a newer
+    record, and none may come. `sender` is the anchor the carrier's subject names, `home` its
+    home (`<trust>.<home>.<anchor>`): a record counts only where it is its signer's, and only
+    on its own home's subject — another signer's, another home's, or a subject that names no
+    home (n1:67568), is dropped without a word."""
     try:
         c = pinning.parse_envelope(raw)
     except SignedObjectError:
@@ -291,6 +293,13 @@ def offer(raw: bytes, now: float | None = None, *, sender: str = "", home: str =
     try:
         pinning.mandate(c, pinning.Host(state, int(time.time() if now is None else now)))
     except SignedObjectError as exc:
+        if exc.rule in _HOST_SIDE:
+            # the key list is not read yet: keep it and judge it at every use; once the keys
+            # are there it verifies (n1:67568)
+            _note(("unjudged", c.digest), "mandate: a record for ~%s kept unjudged (%s): "
+                  "the key list is not read yet", c.obj["home"], exc.rule)
+            _keep_person(c)
+            return True
         _refused_person(c, exc, sender, state)
         return True
     _keep_person(c)
@@ -298,30 +307,14 @@ def offer(raw: bytes, now: float | None = None, *, sender: str = "", home: str =
 
 
 def _refused_person(c: pinning.Checked, exc: SignedObjectError, sender: str, state: trust.State) -> None:
-    """Another signer's record is dropped without a word; the owner's own gets one line and may
-    suspend its home."""
+    """Another signer's record is dropped without a word; the owner's own gets one line. A record
+    refused for a reason of this host's own is kept instead (offer, n1:67568), so no suspension
+    remains: what cannot be judged is judged again at every use."""
     signer, held = c.obj["signer"], _person_kept.get(c.obj["home"])
     if not (any(p.anchor == signer for p in state.pins) or (held is not None and held.obj["signer"] == signer)):
         return
     _note(("person refused", c.digest), "mandate: a record of this host's owner for ~%s refused: %s",
           c.obj["home"], exc.rule)
-    _suspend_person(c, exc, sender)
-
-
-def _suspend_person(c: pinning.Checked, exc: SignedObjectError, sender: str) -> None:
-    """As follow._suspend: a record refused for a reason of this host's own, at least as new as
-    the one held, on its signer's own subject, suspends the home: no record counts for it until
-    one at least as new verifies."""
-    home, iat = c.obj["home"], c.obj["iat"]
-    held = _person_kept.get(home)
-    if exc.rule not in _HOST_SIDE or (held is not None and held.obj["iat"] > iat):
-        return
-    owner = c.obj["signer"] if exc.rule == "signer-key" else held.obj["signer"] if held is not None else ""
-    if not owner or sender != owner or c.obj["signer"] != owner:
-        return
-    if home in _person_suspended or len(_person_suspended) < _PERSON_HOMES:
-        _person_suspended[home] = (max(iat, _person_suspended.get(home, (0, ""))[0]), exc.rule)
-        log.warning("mandate: ~%s suspended, a newer record could not be judged here: %s", home, exc.rule)
 
 
 def _keep_person(c: pinning.Checked) -> None:
@@ -331,8 +324,6 @@ def _keep_person(c: pinning.Checked) -> None:
     if held is not None and not _newer_person(c, held):
         return
     _person_kept[home] = c
-    if home in _person_suspended and _person_suspended[home][0] <= c.obj["iat"]:
-        del _person_suspended[home]
     while len(_person_kept) > _PERSON_HOMES:
         _person_kept.pop(min(_person_kept, key=lambda h: _person_kept[h].obj["iat"]))
     log.info("mandate: the owner's record for ~%s kept (%s, until %d)", home,
@@ -507,7 +498,7 @@ async def _person(client: ChatPort, now: float) -> _Read:
     judged at every use: an end, a key removed since, a newer record — each counts at once. What
     cannot be said now raises follow._Unsure, as a follow's does (the carrier not read through
     after a lost connection — follow.carrier_unread, stricter than a follow's gap, for a mandate
-    spares an ask — the pins unusable, a suspended home, the bridge's record not readable): no
+    spares an ask — the pins unusable, the key list not read yet, the bridge's record not readable): no
     verdict then, a task is judged again. The bridge's record counts nothing beside it: not even
     one that cannot be read stands in for it, in doubt no mandate. An end is a read of its own:
     the mandate is none, and an older record, replayed whenever, revives it not. The named home's
@@ -519,6 +510,10 @@ async def _person(client: ChatPort, now: float) -> _Read:
         raise follow._Unsure("the home's name was not read: no mandate")
     state = trust.load()
     if not state.pinned:
+        if state.unread:
+            # the key list is not read yet (n1:67568): a record that came before it is kept, and
+            # none of this says a pin ever fell — no verdict until the keys are read
+            raise follow._Unsure("the owner's key list is not read yet: no verdict until it is")
         # the pins fell: the bridge's record does not stand in either, only the owner's own
         # record can, and a key once pinned never comes back to "never" — as a follow's ground.
         # The carrier check stays out as in _person_side (#1383).
@@ -531,15 +526,17 @@ async def _person(client: ChatPort, now: float) -> _Read:
         raise follow._Unsure(f"the pins cannot be used ({state.problem}): no mandate counts")
     if why := follow.carrier_unread():
         raise follow._Unsure(why)
-    if home in _person_suspended:
-        raise follow._Unsure(f"a newer mandate record could not be judged here "
-                             f"({_person_suspended[home][1]}): none holds")
     c = _person_kept.get(home)
     if c is None:
         return _Read(None, "none signed by this host's owner: no mandate", at=now)
     try:
         obj = pinning.mandate(c, pinning.Host(state, int(now)))
     except SignedObjectError as exc:
+        if exc.rule in _HOST_SIDE:
+            # the key list is not read yet (n1:67568): the record came before it and is kept —
+            # judged again at every use, no verdict meanwhile
+            raise follow._Unsure(f"the owner's mandate record cannot be judged yet ({exc.rule}): "
+                                 f"no verdict until the key list is read")
         return _Read(None, f"the signed mandate record no longer verifies ({exc}): none holds", at=now)
     if not obj["coordinator"]:
         return _Read(None, f"the owner ended the mandate (this home's coordinator) "

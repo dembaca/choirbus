@@ -396,8 +396,9 @@ PROVEN = {
         # (`_trust_home`, mandate.offer's `home`), which this walk reaches; no reader of a
         # bridge record changed: the tags pass again; merged dev 1c2b88f27, recomputed;
         # #1383's second round: everpinned's `standing` gained the mandate's checks, and
-        # `_trust_home` takes the second-last token, recomputed
-        "d681201a36284f547aeded5b31018c2987f91a2f07b952fa4a41203db3fc31b2",
+        # `_trust_home` takes the second-last token, recomputed; a record before the key
+        # list is kept and judged once the keys are read, recomputed
+        "1da2ce6c0e5c0949de3f409ac868f12f46d7b007f3f319a99000de5e6465f84f",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
