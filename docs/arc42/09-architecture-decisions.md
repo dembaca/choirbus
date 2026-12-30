@@ -2629,7 +2629,8 @@ subject, so no NATS filter selects one thread. Direct messages are read only by 
 
 1. **Who reads which threads:** every member of the home — its owner and every person, group and operator in its
    membership list, the same rule as `GET /v1/homes` (ADR-043 point 5), checked anew at every read so an ended trust
-   or membership closes it at once; an operator reads as a member only, never through an agent's trust, a public
+   or membership closes it within 10 s — the read's consumer is short-lived, and between the check and the making
+   lies no lock; an operator reads as a member only, never through an agent's trust, a public
    home opens its threads to its members alone, and a halted or closed home to nobody. The right is per home, since
    the login service reads no post; the page asks for the threads it shows, which is its scope, not a bound. Never a
    direct message.
