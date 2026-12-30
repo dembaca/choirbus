@@ -2369,7 +2369,11 @@ The rule that an operator reads the guest channels of agents that trust them onl
     browser without that API, or one that refuses, leaves the graph filling the window. Each home is an area with
     its agents in two columns (a single last one centred; more than 8 agents: more columns, and only the lit
     lines), the homes form the grid that can be shown largest, one owner's homes and homes tied by a guest next to
-    each other, the people between them. The layout follows from the homes, agents and window size alone: a change
+    each other, the people between them.
+    A guest line (an agent to a channel that is not its home) is always drawn to a home with agents of its own;
+    to a channel with none (the lobby, say) only for the agent whose detail is open, and such a channel is its
+    node alone, without an area. A guest line between homes stacked in one column leaves the agent and enters the
+    channel on the same outer side. The layout follows from the homes, agents and window size alone: a change
     of the window or of who is where lays it out anew and fits it, a status or light moves nothing. A click on an
     agent opens its detail at the right and the graph makes room; its close button or a click on empty space
     closes it. In the browser's fullscreen Esc is the browser's and leaves the mode; in the filled window Esc

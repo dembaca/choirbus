@@ -7,6 +7,7 @@ import type { AgentCard, AgentState, GraphData } from "../../api/types"
 import { toFlow } from "./model"
 import { nodeTypes } from "./nodes"
 import { agentColumns, restage, stageFlow } from "./stage"
+import css from "../GraphView.css?raw"
 
 const WIDE = { width: 1920, height: 1080 }
 const TALL = { width: 800, height: 1400 }
@@ -37,9 +38,9 @@ function graphOf(who: Who[]): GraphData {
 const home = (name: string, owner: string, count: number): Who[] =>
   Array.from({ length: count }, (_, i) => ({ name: `${name}-${String(i).padStart(2, "0")}`, home: name, owner }))
 
-const stage = (who: Who[], screen = WIDE, state: AgentState = "working", lit?: Set<string>) => {
+const stage = (who: Who[], screen = WIDE, state: AgentState = "working", lit?: Set<string>, selected?: string) => {
   const cards = who.map((w) => card(w, state))
-  return stageFlow(toFlow({ graph: graphOf(who), cards, lit }), screen)
+  return stageFlow(toFlow({ graph: graphOf(who), cards, lit, selected }), screen)
 }
 type Staged = ReturnType<typeof stage>
 const node = (s: Staged, id: string) => s.nodes.find((n) => n.id === id)!
@@ -142,6 +143,59 @@ describe("the fullscreen layout (#1878)", () => {
     const before = stage(who)
     expect(places(stage(who, WIDE, "offline"))).toEqual(places(before))
     expect(places(stage(who, WIDE, "idle", new Set(["a-00"])))).toEqual(places(before))
+  })
+})
+
+describe("guest lines and areas (#1878)", () => {
+  const who = [...home("a", "ada", 2), ...home("b", "ben", 2)]
+  who[0]!.guests = ["lobby", "b"]
+  who[2]!.guests = ["lobby"]
+  const guests = (s: Staged) => s.edges.filter((e) => e.className!.includes("graph__edge--guest"))
+    .map((e) => `${e.source} ${e.target}`).sort()
+
+  it("draws a line to a channel without agents of its own only for the selected agent", () => {
+    expect(guests(stage(who))).toEqual(["agent:a-00 channel:b"])
+    const picked = stage(who, WIDE, "working", undefined, "b-00")
+    expect(guests(picked)).toEqual(["agent:a-00 channel:b", "agent:b-00 channel:lobby"])
+    expect(places(picked)).toEqual(places(stage(who)))
+  })
+
+  it("gives such a channel no area, but keeps its node", () => {
+    const s = stage(who)
+    expect(zones(s).map((z) => z.id).sort()).toEqual(["zone:channel:a", "zone:channel:b"])
+    expect(node(s, "channel:lobby").parentId).toBeUndefined()
+    apart(s)
+  })
+})
+
+describe("homes stacked above each other (#1878)", () => {
+  it("runs a guest line on the same outer side at both ends", () => {
+    const who = [...home("a", "ada", 2), ...home("b", "ben", 2)]
+    who[0]!.guests = ["b"]
+    who[1]!.guests = ["b"]
+    const s = stage(who, { width: 400, height: 2000 })
+    expect(node(s, "zone:channel:a").position.x).toBe(node(s, "zone:channel:b").position.x)
+    const handles = s.edges.filter((e) => e.className!.includes("graph__edge--guest"))
+      .map((e) => [e.source, e.sourceHandle, e.targetHandle])
+    // the left column's agent goes out to the left, the right column's to the right
+    expect(handles).toEqual([["agent:a-00", "l", "l"], ["agent:a-01", "r", "r"]])
+  })
+})
+
+describe("a long name (#1878)", () => {
+  const long = "a-home-with-a-very-long-name-that-does-not-fit"
+  const drawn = (type: "agent" | "channel" | "person") => renderToStaticMarkup(createElement(ReactFlowProvider, null,
+    createElement(nodeTypes[type] as ComponentType<NodeProps>,
+      { id: type, data: { kind: type, label: long, light: "lit" } } as unknown as NodeProps)))
+  const rule = (selector: string) => css.match(new RegExp(`^\\${selector} \\{([^}]*)\\}`, "m"))![1]
+
+  it("is cut off in a span of its own, so the lamp stays in the node", () => {
+    for (const type of ["agent", "channel", "person"] as const) {
+      expect(drawn(type)).toContain(`<span class="gnode__text">${long}</span>`)
+    }
+    expect(rule(".gnode__text")).toMatch(/min-width: 0;[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;/)
+    expect(rule(".gnode__label")).not.toContain("overflow")
+    expect(rule(".gnode__label")).toContain("min-width: 0;")
   })
 })
 

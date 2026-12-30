@@ -139,6 +139,10 @@ type Side = "l" | "r" | "t" | "b"
 function homeNodes(spot: Spot): { nodes: Node[]; sides: Map<string, Side> } {
   const { home, width } = spot
   const id = `zone:${home.id}`
+  // A channel without agents of its own (the lobby) is only its node: no area (#1878).
+  if (home.hub && home.agents.length === 0) {
+    return { nodes: [staged(home.hub, HUB, spot.x + (width - HUB.width) / 2, spot.y + PAD.top)], sides: new Map() }
+  }
   const nodes: Node[] = [{
     id, type: "zone", position: { x: spot.x, y: spot.y }, width, height: spot.height, data: {},
     draggable: false, focusable: false, selectable: false, connectable: false, style: { pointerEvents: "none" },
@@ -185,21 +189,33 @@ const line = (id: string, kind: string, source: string, target: string, from: Si
   className: `graph__edge graph__edge--${kind}${lit ? " graph__edge--lit" : ""}`,
 })
 
-/** The lines: a hub to its agents, a guest to the other home's hub, a person to each home of theirs. */
+/** The sides of a guest line's two ends: facing each other between columns; between homes stacked in one column
+ * both on the agent's outer side, so the line makes no loop (#1878). */
+function guestEnds(own: Spot | undefined, there: Spot, agentSide: Side | undefined): [Side, Side] {
+  if (own?.x === there.x) {
+    // an agent its home's line enters from the left stands in the right column
+    const outer = agentSide === "l" ? "r" : "l"
+    return [outer, outer]
+  }
+  return own !== undefined && there.x > own.x ? ["r", "l"] : ["l", "r"]
+}
+
+/** The lines: a hub to its agents, a guest to the other home's hub, a person to each home of theirs. A guest
+ * line to a channel without agents of its own is drawn only for the selected agent (#1878). */
 function lines(flow: Flow, grid: Grid, t: Ties, sides: Map<string, Side>, owned: Map<string, string[]>): Edge[] {
   const spotOf = new Map(grid.spots.map((s) => [s.home.id, s]))
+  const picked = new Set(flow.nodes.filter((n) => dataOf(n).selected === true).map((n) => n.id))
   const out: Edge[] = []
   for (const e of flow.edges) {
     const { kind, from, to } = e.data as { kind: string; from: string; to: string }
-    const own = spotOf.get(t.home.get(from) ?? "")
+    const own = spotOf.get(t.home.get(from) ?? "none")
     if (kind === "coordinates" && own?.home.id === to) {
       const lit = e.className?.includes("graph__edge--lit") === true
       if (lit || own.home.columns === 2) out.push(line(e.id, kind, to, from, "b", sides.get(from)!, lit))
     } else if (kind !== "trusts") {
       const there = spotOf.get(to)
-      if (!there) continue
-      const right = own !== undefined && there.x > own.x
-      out.push(line(e.id, "guest", from, to, right ? "r" : "l", right ? "l" : "r"))
+      if (!there || (there.home.agents.length === 0 && !picked.has(from))) continue
+      out.push(line(e.id, "guest", from, to, ...guestEnds(own, there, sides.get(from))))
     }
   }
   return [...out, ...ownerLines(grid, owned, spotOf)]

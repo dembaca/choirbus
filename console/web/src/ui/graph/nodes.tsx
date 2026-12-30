@@ -40,7 +40,7 @@ function PersonNode(props: NodeProps) {
     <div className={`gnode gnode--person${d.you ? " gnode--you" : ""}`}
          title={d.you ? `${d.label} (you)` : d.label}>
       <Ends staged={d.staged} />
-      <span className="gnode__label">{d.label}</span>
+      <span className="gnode__label"><span className="gnode__text">{d.label}</span></span>
       {d.you && <span className="gnode__you">you</span>}
     </div>
   )
@@ -55,7 +55,7 @@ function AgentNode(props: NodeProps) {
       <span className="gnode__label">
         {d.light && <Led light={d.light} />}
         {d.crown && <span className="gnode__crown"><CrownIcon size={11} label="coordinator" /></span>}
-        {d.label}
+        <span className="gnode__text">{d.label}</span>
       </span>
       <span className="gnode__meta">
         <span className="gnode__state">{d.state ? stateText(d.state) : "n/a"}</span>
@@ -70,7 +70,10 @@ function ChannelNode(props: NodeProps) {
   return (
     <div className={`gnode gnode--channel gnode--${d.role ?? "home"}`} title={`${d.label} (${d.role ?? "home"})`}>
       <Ends staged={d.staged} />
-      <span className="gnode__label">{d.label}{d.light && <Led light={d.light} />}</span>
+      <span className="gnode__label">
+        <span className="gnode__text">{d.label}</span>
+        {d.light && <Led light={d.light} />}
+      </span>
     </div>
   )
 }

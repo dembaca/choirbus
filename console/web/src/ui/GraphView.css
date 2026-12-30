@@ -80,6 +80,12 @@
   gap: 5px;
   font-weight: 600;
   white-space: nowrap;
+  min-width: 0;
+}
+
+/* only the name is cut off, so neither the lamp is pushed out nor its glow clipped (#1878) */
+.gnode__text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -203,7 +209,7 @@
   width: 100%;
   height: 100%;
   border-radius: 10px;
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
-  box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 9%, transparent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 14%, transparent);
 }
 .graph__dot { fill: #fff; filter: drop-shadow(0 0 4px var(--blip)); stroke: var(--blip); stroke-width: 1; }
