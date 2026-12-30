@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import type { ConsoleApi, MyAgent, MyAgents } from "../api/types"
 
 /** Her own agents and the trust state of her login (#1812), read again with every heartbeat of theirs
@@ -17,12 +17,19 @@ export interface Mine {
 
 export function useMyAgents(api: ConsoleApi, on: boolean): Mine {
   const [mine, setMine] = useState<Mine>({ agents: undefined })
+  // each read has its number: an answer that took longer than the next read never replaces a newer one
+  const asked = useRef(0), shown = useRef(0)
   useEffect(() => {
     if (!on) return
     const read = (): void => {
-      api.myAgents().then((got) => setMine(got === null ? { agents: null } : {
-        agents: got.agents, ...(got.trust ? { trust: got.trust } : {}), at: Date.now(),
-      })).catch(() => {}) // the last answer stands, its window counted down from `at`
+      const n = ++asked.current
+      api.myAgents().then((got) => {
+        if (n < shown.current) return
+        shown.current = n
+        setMine(got === null ? { agents: null } : {
+          agents: got.agents, ...(got.trust ? { trust: got.trust } : {}), at: Date.now(),
+        })
+      }).catch(() => {}) // the last answer stands, its window counted down from `at`
     }
     read()
     const timer = setInterval(read, 30_000)

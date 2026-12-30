@@ -35,4 +35,27 @@ describe("her agents and the trust state, read every 30 s (#1812)", () => {
     expect(got.trust).toBeUndefined()
     expect(maySave(got, "dev")).toBeUndefined()
   })
+
+  it("an older answer that comes late never replaces a newer one", async () => {
+    const answer = (home: string): MyAgents => ({ agents: [{ name: "agent-a", home, last_login: 0 }], trust: { left: 300, covered: [home] } })
+    const waits: ((got: MyAgents) => void)[] = []
+    const api = { myAgents: () => new Promise<MyAgents>((go) => { waits.push(go) }) } as unknown as ConsoleApi
+    const page = () => render(() => useMyAgents(api, true))
+    page()
+    await vi.advanceTimersByTimeAsync(30_000) // the first read still runs when the second starts
+    expect(waits.length).toBe(2)
+    waits[1]?.(answer("new"))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(page().agents?.[0]?.home).toBe("new")
+    const at = page().at
+    await vi.advanceTimersByTimeAsync(5_000)
+    waits[0]?.(answer("old")) // 35 s on its way
+    await vi.advanceTimersByTimeAsync(0)
+    expect(page().agents?.[0]?.home).toBe("new")
+    expect(page().at).toBe(at) // nor a fresh time for the old word
+    await vi.advanceTimersByTimeAsync(25_000)
+    waits[2]?.(answer("newest"))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(page().agents?.[0]?.home).toBe("newest")
+  })
 })
