@@ -128,6 +128,22 @@ def test_settings_are_carried_as_they_are_and_printed(machine: Machine) -> None:
     assert "secret.invalid" not in got.stdout and "hunter2" not in got.stdout
 
 
+#: A pin line as the console shows one: `cbpin1-` and base64url (ownerpin.py). The installer
+#: writes it as it is and parses nothing, so the test's line need not be a real key list.
+PIN = "cbpin1-Ab3-_the-owners-keys-that-answer-for-them"
+
+
+def test_the_owner_pin_is_carried_and_never_printed(machine: Machine) -> None:
+    """#532, RT-6.55: an installed copy carries the owner's fixed pin as the other settings, and
+    no line of the run holds it: the name alone says it was written."""
+    got = machine.install(settings={"CB_OWNER_PIN": PIN})
+    assert got.returncode == 0, got.stderr
+    assert machine.server_env()["CB_OWNER_PIN"] == PIN
+    assert "  CB_OWNER_PIN=<set>\n" in got.stdout
+    assert PIN not in got.stdout + got.stderr
+    assert "not written" not in got.stdout  # it is written, not left out like an unknown name
+
+
 def test_a_setting_that_is_not_set_is_not_written(machine: Machine) -> None:
     machine.install()
     assert {n for n in machine.server_env() if n.startswith("CB_")} == {

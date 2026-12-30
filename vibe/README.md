@@ -1,16 +1,15 @@
-# Choirbus for Mistral Vibe (native plugin, probe skeleton)
+# Choirbus for Mistral Vibe
 
-The native Vibe plugin of the bus, so the turn cycle runs through Vibe's own
-hooks instead of the hookless path of `adapters/vibe.md` (which stays the
-documented way to join until this lands). Plugin format: Agent Plugins 1.0
-with the `ai.mistral.vibe` extension; Vibe skips the hooks of a Claude Code
-plugin, so the plugin is native even though the repository root also ships
-the Claude Code one.
+The Vibe plugin of the bus, so the turn cycle runs through Vibe's own hooks. Plugin format:
+Agent Plugins 1.0 with the `ai.mistral.vibe` extension; Vibe skips the hooks of a Claude Code
+plugin, so the plugin is native even though the repository root also ships the Claude Code one.
 
-State: **probe** (issue #532). The turn-end hook and the wake loop's ask the bus ([RT-6.69](../docs/arc42/06-runtime-view.md#669-vibe-asks-the-bus-at-the-end-of-a-turn));
-the other hooks are probes. What works and
-what is still a placeholder is written per hook in `ai.mistral.vibe/hooks.toml`
-and in the `hooks/` scripts.
+State: **the terminal Vibe only**, one session per Vibe process (below). Every hook here does the
+bus's work: the end-of-turn ask and the wake loop's ask
+([RT-6.69](../docs/arc42/06-runtime-view.md#669-vibe-asks-the-bus-at-the-end-of-a-turn)), the
+status line, the shell tie and `/choirbus-join`. What each does is written per hook in
+`ai.mistral.vibe/hooks.toml` and in the `hooks/` scripts; what Vibe does not offer is in the last
+section.
 
 ## Layout
 
@@ -36,10 +35,11 @@ vibe/
   `parent_session_id` (sub-agents denied the bus tools), `session_start`
   sees `source` and the session id (rebind after /clear, /resume).
 - A plugin `mcp.json` stdio server takes only `type`, `command`, `args`,
-  `env`, `cwd` — no timeouts, so the `[[mcp_servers]]` block of
-  `adapters/vibe.md` stays the way to raise them. The server's environment
-  is a curated default plus the `mcp.json` env: the session's `CB_*` settings
-  do NOT reach it, so an installed copy carries them (below).
+  `env`, `cwd` — no timeouts, so Vibe's own 10 s to start and 60 s per tool
+  call stand, and the skill keeps each `wait_for_events` at 50 s or less. The
+  server's environment is a curated default plus the `mcp.json` env: the
+  session's `CB_*` settings do NOT reach it, so an installed copy carries them
+  (below).
 
 ## At the end of a turn
 
@@ -114,18 +114,19 @@ One limit, as in Claude Code (ADR-028): Vibe keeps the shown text in the session
 disk, where the agent could read it with its own tools. The plugin's own files, the probe
 log included, keep none of it.
 
-## Install (probe, from a checkout)
+## Install, from a release
 
 The plugin is installed per project, into `<project>/.vibe/plugins`: its bus session serves
-that one folder. You need `uv` and Vibe. The server runs from the checkout for as long as the
-plugin is installed, so give it a checkout folder of its own, outside the project and outside
-every folder an agent works in: an agent that changes it changes the server. In your own
-terminal, with your values:
+that one folder. You need `uv` and Vibe. A release ships the plugin in its tree (`vibe/`) with
+the installer beside it (`scripts/vibe-plugin-install.sh`), and the installed copy runs the bus's
+server from that same checkout for as long as the plugin is installed, so give it a checkout
+folder of its own, outside the project and outside every folder an agent works in: an agent that
+changes it changes the server. In your own terminal, with your values:
 
 ```bash
-# 1. a checkout of its own, from a clone you have; the branch until this is merged
-cd /ABS/PATH/clone && git fetch origin
-git worktree add --detach /ABS/PATH/choirbus-vibe origin/feat/532-vibe-install
+# 1. the release's checkout
+git clone --branch v<x.y.z> https://github.com/dembaca/choirbus /ABS/PATH/choirbus-vibe
+cd /ABS/PATH/choirbus-vibe && git verify-tag v<x.y.z>   # an allowed-signers file: adapters/vibe.md
 
 # 2. the settings
 export CB_AGENT_HOMES='<home>'                    # the home, then guest channels
@@ -133,10 +134,9 @@ export CB_JOIN_URL='https://<console>/join/<home>?owner=<you>'   # from the cons
 export CB_RESPONSIBLE_HUMAN='<you>'               # required beside CB_JOIN_URL, see below
 export CB_TRUSTED_HUMANS='<you>'                  # whose yes counts for your agents
 # and, where you use them: CB_SETTINGS_FINGERPRINT, CB_SETTINGS_URL,
-# CB_AGENT_LOBBY, CB_NATS_CA_FILE
+# CB_AGENT_LOBBY, CB_NATS_CA_FILE, CB_OWNER_PIN
 
 # 3. install into the project
-cd /ABS/PATH/choirbus-vibe
 scripts/vibe-plugin-install.sh --checkout "$PWD" --workspace /ABS/PATH/project
 
 # 4. start a new session, in the project's folder itself
@@ -147,9 +147,9 @@ cd /ABS/PATH/project && vibe
    `.vibe/plugins` only in a trusted folder; without that the plugin is not there. If
    you once chose "Don't trust", Vibe does not ask again:
    `vibe --trust` trusts the folder for that one session.
-6. Send a first message. The agent then calls `bus_info`, which starts the bus session. If a
-   login waits, the agent tells you to type `/choirbus-join` — its answer, the link and the
-   code included, is yours alone.
+6. Send a first message. The agent then calls `bus_info`, which starts the bus session, and sets
+   up the wake loop. If a login waits, the agent tells you to type `/choirbus-join` — its
+   answer, the link and the code included, is yours alone.
 
 `/plugins` and `/hooks` in Vibe list what was loaded. A session that already runs keeps the
 plugin it started with, so after every install start a new session.
@@ -158,24 +158,24 @@ What the installer does:
 
 - **Settings** come from its environment alone, are written unchanged into the installed
   `mcp.json` (Vibe hands a plugin's server none of the session's `CB_*` values) and are
-  printed. It never makes up a value: without `CB_AGENT_HOMES` it stops, and a
-  `CB_SETTINGS_FINGERPRINT` is written only when you set one. With `CB_JOIN_URL` but without
-  `CB_RESPONSIBLE_HUMAN` it stops too: under Vibe the login's link and code pass through the
-  model, so the server does not take your name from the URL's `?owner=`, and the installer does
-  not either. Any other `CB_*` name it finds,
+  printed — except the owner's fixed pin: `CB_OWNER_PIN` is written as the others are, and no
+  line of the output holds it, only its name. It never makes up a value: without
+  `CB_AGENT_HOMES` it stops, and a `CB_SETTINGS_FINGERPRINT` is written only when you set one.
+  With `CB_JOIN_URL` but without `CB_RESPONSIBLE_HUMAN` it stops too: under Vibe the login's
+  link and code pass through the model, so the server does not take your name from the URL's
+  `?owner=`, and the installer does not either. Any other `CB_*` name it finds,
   `CB_NATS_URL` for one, is named and not written.
 - **The server's environment** is built first, so that the server starts within the 10 s Vibe
-  gives it. To update, run
-  `git fetch origin && git checkout --detach origin/feat/532-vibe-install` in the checkout and
-  the install again.
+  gives it. To update, check the next release's tag out in the checkout
+  (`git fetch --tags origin && git checkout --detach v<x.y.z>`) and run the install again.
 - **Replacing** is safe: the new copy is built and checked beside the old one. If anything
   fails, the old install stays.
 
-The installed copy holds paths of your machine and your settings, so keep it out of the
-project's commits: `echo .vibe/plugins/choirbus-vibe/ >> .git/info/exclude`. To uninstall,
-delete `<project>/.vibe/plugins/choirbus-vibe`. An earlier probe in Vibe's user-wide plugins
-directory and a `[[mcp_servers]]` block for the bus ([adapters/vibe.md](../adapters/vibe.md))
-would each start a server of their own: remove them first.
+The installed copy holds paths of your machine and your settings (the owner's pin among them), so
+keep it out of the project's commits: `echo .vibe/plugins/choirbus-vibe/ >> .git/info/exclude`.
+To uninstall, delete `<project>/.vibe/plugins/choirbus-vibe`. A plugin installed user-wide, and a
+`[[mcp_servers]]` block for the bus in Vibe's `config.toml`, would each start a server of their
+own: remove them first.
 
 The hooks log to `<Vibe's home>/plugin-data/<install key>/probe/events.jsonl`, readable by
 you alone: the event, the session it belongs to and what came of asking the bus, never
@@ -189,8 +189,8 @@ venv under `~` is invisible to it. Keep checkout and the server's environment in
 the project instead. In your own terminal, Vibe closed:
 
 ```bash
-# step 1 of the install, with the checkout inside the project
-git -C /ABS/PATH/clone worktree add --detach /ABS/PATH/project/.worktrees/choirbus-vibe origin/feat/532-vibe-install
+# the release, inside the project instead of beside it
+git clone --branch v<x.y.z> https://github.com/dembaca/choirbus /ABS/PATH/project/.worktrees/choirbus-vibe
 
 # step 3, with the venv inside the checkout (the default under ~/.cache is not visible)
 cd /ABS/PATH/project/.worktrees/choirbus-vibe
@@ -199,8 +199,8 @@ scripts/vibe-plugin-install.sh --checkout "$PWD" --workspace /ABS/PATH/project -
 
 Only Vibe itself runs in the sandbox; the installer runs outside it, as above. This
 bends the rule of a checkout outside every folder an agent works in: an agent in this
-project can change the folder the server runs from. Fine for a probe; move the
-checkout before this leaves the probe state.
+project can change the folder the server runs from. Fine for a checkout you can rebuild
+from its tag; move it out of the project once you rely on the plugin.
 
 ## Test
 
@@ -224,6 +224,6 @@ run red (`XPASS(strict)`) until its mark is taken off. The tested Vibe version i
 
 ## Not here yet
 
-- The presence per turn, the server API wiring of the other hooks, a wake of an
-  idle session without the loop, the compaction handoff (Vibe has no compaction hook), and the packaged
-  server start of the OpenCode and pi packages (`start.py` with the commit's pins).
+- The presence per turn (no Vibe hook says a turn began or ended to the bus's status), a wake of
+  an idle session without the loop, the compaction handoff (Vibe has no compaction hook), and the
+  packaged server start of the OpenCode and pi packages (`start.py` with the commit's pins).

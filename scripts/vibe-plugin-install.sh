@@ -1,5 +1,5 @@
 #!/bin/bash
-# Installs the choirbus-vibe probe plugin (issue #532) into one project, from a checkout.
+# Installs the choirbus-vibe plugin (issue #532) into one project, from a release's checkout.
 #
 # It builds the server's environment, copies vibe/ beside the target (dereferencing the
 # skill symlink), writes the settings into the copy's mcp.json, checks the copy and only
@@ -7,7 +7,8 @@
 #
 # Vibe starts a plugin's MCP server with a default environment plus the env of mcp.json,
 # so the session's CB_* settings must stand there. They come from this script's
-# environment alone, each written as it is and only when set; what was written is printed.
+# environment alone, each written as it is and only when set; what was written is printed,
+# except the owner's pin: it is written like the others and no line of the output holds it.
 # No token and no key is among them. How to use it: vibe/README.md.
 set -euo pipefail
 
@@ -22,7 +23,8 @@ Usage: vibe-plugin-install.sh --checkout DIR --workspace DIR [--source DIR] [--v
 
 The settings are read from the environment: CB_AGENT_HOMES (required: the home first, then
 the guest channels), CB_JOIN_URL, CB_RESPONSIBLE_HUMAN (required beside CB_JOIN_URL),
-CB_SETTINGS_URL, CB_SETTINGS_FINGERPRINT, CB_TRUSTED_HUMANS, CB_AGENT_LOBBY, CB_NATS_CA_FILE.
+CB_SETTINGS_URL, CB_SETTINGS_FINGERPRINT, CB_TRUSTED_HUMANS, CB_AGENT_LOBBY, CB_NATS_CA_FILE,
+CB_OWNER_PIN (the owner's fixed pin: written as the others are, never printed).
 EOF
 }
 
@@ -130,7 +132,14 @@ import tomllib
 from pathlib import Path
 
 SETTINGS = ("CB_AGENT_HOMES", "CB_JOIN_URL", "CB_SETTINGS_URL", "CB_SETTINGS_FINGERPRINT",
-            "CB_RESPONSIBLE_HUMAN", "CB_TRUSTED_HUMANS", "CB_AGENT_LOBBY", "CB_NATS_CA_FILE")
+            "CB_RESPONSIBLE_HUMAN", "CB_TRUSTED_HUMANS", "CB_AGENT_LOBBY", "CB_NATS_CA_FILE",
+            # The owner's fixed pin (ADR-024, RT-6.55): carried as the others are, since Vibe
+            # hands the server none of the person's environment (ownerpin.py: what a pin such
+            # a file can hold protects, and what it does not).
+            "CB_OWNER_PIN")
+# Written, but no line of the output holds it (ownerpin.py: the line names the keys that
+# answer for the person; the installer prints the name alone).
+QUIET = ("CB_OWNER_PIN",)
 
 plugin = Path(sys.argv[1])
 checkout, workspace, venv = sys.argv[2:]
@@ -159,7 +168,7 @@ env |= {name: os.environ[name] for name in SETTINGS if os.environ.get(name)}
 (plugin / "mcp.json").write_text(json.dumps(config, indent=2) + "\n")
 
 for name, value in env.items():
-    print(f"  {name}={value}")
+    print(f"  {name}={'<set>' if name in QUIET else value}")
 left_out = sorted(n for n in os.environ if n.startswith("CB_") and n not in env and os.environ[n])
 if left_out:
     print(f"set here, but not written: {', '.join(left_out)}")
@@ -172,7 +181,7 @@ done
 if [ -e "$target" ] || [ -L "$target" ]; then mv "$target" "$stage/old"; fi
 mv "$new" "$target"
 
-echo "installed choirbus-vibe (probe) in $target"
+echo "installed choirbus-vibe in $target"
 echo "written to its mcp.json, read by the bus's server:"
 printf '%s\n' "$written"
 if [ -n "${CORRAL_SANDBOX:-}" ]; then

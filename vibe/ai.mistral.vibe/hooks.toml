@@ -1,4 +1,6 @@
-# choirbus-vibe plugin hooks (issue #532): turn-end.sh and wake.sh are the bus's, the others are probes.
+# choirbus-vibe plugin hooks (issue #532): the turn cycle is Vibe's own — the session's first text
+# (bus_info, then the wake loop), /choirbus-join, a pass of the wake loop, the status line, the ask
+# at a turn's end and the sub-agent guard.
 #
 # Each hook is a POSIX sh script in hooks/, sharing hooks/hook-lib.sh; the
 # scripts log to $PLUGIN_DATA/probe/events.jsonl (never a prompt, a reply or a

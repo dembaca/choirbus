@@ -1038,8 +1038,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # (with a 👑 a question goes to it first, without one to the human), coordinator.md, choirbus-info.sh.
 # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed.
 # #1843, #1858, #1860 (0.134.0) merged with chain/0134-ad-hoc, and the texts shortened to the instruction budget of 4030;
-# merged dev 17e94f200 into feat/532-vibe-sessions: both sides' texts, recomputed (the Vibe plugin's part and the /v1/reminded fix).
-_MODEL_TEXT_SHA256 = "ac47e1782a359e579cef38d4e3b1e6513202dce3273396522720b91bb64250fd"
+# merged dev 17e94f200 into feat/532-vibe-sessions: both sides' texts, recomputed (the Vibe plugin's part and the /v1/reminded fix);
+# the plugin's hooks lose the probe names and the log-only ones (the skill's install line names the installer).
+_MODEL_TEXT_SHA256 = "0d41ac6c287df9bab7b85d27054fa1b21be54b94f724dc2366ee2006d37c77ea"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

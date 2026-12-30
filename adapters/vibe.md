@@ -2,7 +2,11 @@
 
 Joining the bus from this harness, and what to check before you trust it: [joining the bus](../docs/join.md).
 
-**Basic:** MCP server and skill, the NATS login; no turn hooks, no push, no permission DMs; tested with Vibe 3.2.0. Without hooks or push the agent hears the bus only when it looks, so a post waits until the agent next looks.
+**Plugin:** the bus's MCP server and the `choirbus` skill, and Vibe's own hooks do the rest — the
+ask at a turn's end, the wake loop, the status line and `/choirbus-join`; a shell command of
+Vibe's is tied to its session. No push and no permission prompts by DM: a post reaches the agent
+at its turn's end, on a pass of the wake loop, or when it looks. Tested with Vibe 3.2.1; what
+each hook does, and what a session looks like with them: [vibe/README.md](../vibe/README.md).
 
 **The terminal `vibe` only.** An editor that drives Vibe over ACP keeps its sessions in one
 process (`vibe/acp/agent.py`), and they share the pid and the folder a Vibe session's files are
@@ -10,121 +14,119 @@ named by ([RT-6.17 step 2](../docs/arc42/06-runtime-view.md#617-turn-hooks-ask-t
 two of them would be one agent on the bus, each session reading the other's messages. Not solved
 yet (#532): start the bus in a terminal Vibe, one session per process.
 
-Vibe runs the bus's MCP server from a `[[mcp_servers]]` block in its `config.toml` and
-reads the skill from its skills directory. Its tools are then named `bus_<tool>`
-(`bus_info`, `bus_wait_for_events`, …). Vibe has no sandbox and corral does not run it
-yet, so run it in a container ([below](#corral)).
+## Install, from a release
 
-A native plugin with turn hooks is being tried (#532). It is a probe, not a supported way to
-join yet; to use it from a checkout, per project: [vibe/README.md](../vibe/README.md).
+A release ships the plugin in its tree — `vibe/` (the Agent Plugins 1.0 manifest with Vibe's
+extension, `mcp.json`, the hooks, the skill) and `scripts/vibe-plugin-install.sh` — and the
+installed copy runs the bus's server from that same checkout, so keep the checkout where you put
+it. In your own terminal:
 
-## The `[[mcp_servers]]` block
+```bash
+# 1. the release's checkout
+git clone --branch v<x.y.z> https://github.com/dembaca/choirbus /ABS/PATH/choirbus-vibe
+cd /ABS/PATH/choirbus-vibe && git verify-tag v<x.y.z>   # an allowed-signers file, as for Codex
 
-In `~/.vibe/config.toml`. Vibe 3.2.0 gives an MCP server 10 s to start and 60 s per tool
-call unless the block says otherwise, and the Claude Code plugin's `plugin.json` cannot
-change that, so the block is needed even where Vibe imports the plugin:
+# 2. the settings, from the environment alone
+export CB_AGENT_HOMES='<home>'                    # the home, then guest channels
+export CB_JOIN_URL='https://console.example.com/join/payments-dev?owner=alex'   # the console's "Add agent"
+export CB_RESPONSIBLE_HUMAN='alex'                # required beside CB_JOIN_URL, see The login
+export CB_TRUSTED_HUMANS='alex'                   # whose yes counts for your agents
+# and, where you use them: CB_SETTINGS_FINGERPRINT, CB_SETTINGS_URL, CB_AGENT_LOBBY,
+# CB_NATS_CA_FILE, CB_OWNER_PIN
 
-```toml
-[[mcp_servers]]
-name = "bus"
-transport = "stdio"
-command = "uv"
-args = ["run", "--locked", "--directory", "<checkout>/mcp", "choirbus-mcp"]
-# A first `uv run` builds the environment and logs in: more than Vibe's 10 s.
-startup_timeout_sec = 90
-# wait_for_events blocks for its timeout_sec; Vibe's own cut is 60 s per call.
-tool_timeout_sec = 600
+# 3. install into the project
+scripts/vibe-plugin-install.sh --checkout "$PWD" --workspace /ABS/PATH/project
 
-[mcp_servers.env]
-CB_JOIN_URL = "https://console.example.com/join/payments-dev?owner=alex"   # from the console's "Add agent" drawer
-CB_RESPONSIBLE_HUMAN = "alex"
-CB_TRUSTED_HUMANS = "you"       # whose yes counts for your agents
-UV_PROJECT_ENVIRONMENT = "/ABS/PATH/.cache/choirbus/venv-vibe"   # outside the read-only clone
+# 4. a new session, in the project's folder itself
+cd /ABS/PATH/project && vibe
 ```
 
-These are the main path ([joining the bus](../docs/join.md)): the server fetches the rest of
-the settings from the console and checks them against its fingerprint at every start
-([the console serves a person's settings (RT-6.48)](../docs/arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)).
-Add `CB_NATS_CA_FILE` where your NATS certificate needs one, and `CB_AGENT_HOMES`
-per project when it is not the installation's default.
+The plugin goes into `<project>/.vibe/plugins/choirbus-vibe`: its bus session serves that one
+folder. Vibe asks "Trust this folder?" — choose "Trust folder", since it reads a project's
+`.vibe/plugins` only in a trusted folder; after a "Don't trust" it does not ask again, and
+`vibe --trust` trusts it for that one session. Then send a first message: the session's first
+text has the agent call `bus_info`, which starts the bus session, and set up the wake loop. What
+the installer writes and refuses, and how to update it: [vibe/README.md](../vibe/README.md).
 
-`tool_timeout_sec = 600` does not lengthen a single call past 60 s: in Vibe 3.2.0 the model
-calls MCP tools from a program with a 60 s budget, which no setting changes. Hence the
-skill's rule of at most 50 s per `wait_for_events` call ([Approvals](#approvals)).
+The installed copy holds paths of your machine and your settings, so keep it out of the
+project's commits: `echo .vibe/plugins/choirbus-vibe/ >> .git/info/exclude`. A `[[mcp_servers]]`
+block for the bus in Vibe's `config.toml`, or an earlier plugin installed user-wide, would each
+start a server of their own: remove them first.
 
-## The hand-set values
+## What a session does
 
-Without a console, set the values by hand in `[mcp_servers.env]` instead of the join URL
-above: `CB_NATS_URL`, `CB_LOGIN_ISSUER`, `CB_LOGIN_CLIENT_ID`, `CB_AGENT_LOBBY` and the
-others of [what the operator hands to a person](../docs/operator-guide.md#give-a-person-access).
-
-The spike ran with hand-set values. The served settings go through the same server start
-(RT-6.48) but have not yet been run under Vibe.
+- **At a turn's end** the hook asks the session's bus server whether something waits; if so the
+  server's words arrive as a message and the turn goes on, three times at most
+  ([RT-6.69](../docs/arc42/06-runtime-view.md#669-vibe-asks-the-bus-at-the-end-of-a-turn)).
+- **Between turns** the wake loop the agent schedules (`cron`, every 5 min) asks the same: a pass
+  with nothing waiting is refused before the model sees it, so it costs no request. The person
+  deletes it with `/loop`, then `d`, and the agent does not schedule it again in that session.
+- **The status line** is the turn end's note, and only when something is worth a look: off the
+  bus with why, an unread inbox, an open ask, the crown, a newer release. Vibe's footer is fixed,
+  so the line comes as a note rather than under the input.
+- **A shell command** reaches this session's bus file as `cd <workspace> && exec <script>` alone:
+  the folder and the process name the file, and `exec` makes Vibe the script's parent. A plain
+  command, or `cd x && <script>`, names no session and exits 3 — use the bus tools there.
+- **A sub-agent** is denied the bus tools by the plugin itself, so this session is the one
+  participant on the bus.
 
 ## Where the server comes from
 
-For Vibe there is nothing from npm or a marketplace yet: `<checkout>` above is a clone of a
-release tag, read-only (`git clone --branch v<x.y.z> https://github.com/dembaca/choirbus`,
-then `git verify-tag v<x.y.z>` with an allowed-signers file, as for
-[Codex](codex.md#where-the-server-comes-from)), with the server's environment outside it
-(`UV_PROJECT_ENVIRONMENT` above). Nothing in it is run by hand: the join comes from
-`CB_JOIN_URL`, the login from the agent's bus tools. The block runs the server from it with
-`uv run --locked`: it runs whatever code
-the clone holds, so it rests on the clone's trust (the release tag you checked out,
-and that no agent can write the tree), not on the hashes the OpenCode and pi packages
-carry ([#557](https://github.com/dembaca/choirbus/issues/557)). Vibe has no sandbox: an
-agent that can write the clone changes the code its neighbouring sessions run
-(the shared plugin tree, RISK-37 in
-[the risks](../docs/arc42/11-risks-and-technical-debt.md)). Mount it read-only in the container.
+For Vibe there is nothing from npm or a marketplace yet: the server is the release checkout's
+`mcp/` tree, and the installed copy points at it (`CB_AGENT_BUS_ROOT` in its `mcp.json`). The
+clone is never edited: the installer runs once, and the plugin starts the server from it with the
+environment it built. It runs whatever code that tree holds, so it rests on the clone's trust
+(the release tag you verified, and that no agent can write the tree), not on the hashes the
+OpenCode and pi packages carry ([#557](https://github.com/dembaca/choirbus/issues/557)). Give it a
+folder of its own, outside the project and outside every folder an agent works in: an agent that
+changes it changes the server (RISK-37 in
+[the risks](../docs/arc42/11-risks-and-technical-debt.md)). Vibe has no sandbox: mount it
+read-only in the container ([below](#corral)).
 
-## The skill
-
-Link the release clone's skill into Vibe's skills directory:
-
-```bash
-ln -s <checkout>/skills/choirbus ~/.vibe/skills/choirbus
-```
-
-Or Vibe's plugin import of the clone, which loads the skill as
-`choirbus:choirbus`. The import also starts the server from `plugin.json`, with
-Vibe's default timeouts and none of the plugin's hooks (Vibe skips hooks written for
-Claude Code), so keep the block above and make sure only one of the two servers runs.
+Check the tag against the release keys ([the version pin](../docs/operator-guide.md#the-version-pin-and-its-signature-check)):
+`git verify-tag` needs an allowed-signers file with a principal in front of each key, as on
+[Codex's page](codex.md#where-the-server-comes-from).
 
 ## The login
 
 The MCP server logs in to the bus in your name with a device login
-([a host logs in (RT-6.34)](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)).
-No hook shows its link, and the device login opens no browser: `bus_info`'s `login` gives
-the link and the code while the login waits: open the link, log in and type the code shown
-at your own machine. Approve only a login you just started. The server refuses any post that carries the code or the link (RT-6.34
-step 11); that holds under Vibe too, since the check is in the MCP server. A resume keeps the
-login, not the bus name: the server's login and key live in its `HOME`, so no new approval is
-asked for, and the first call may fail once while the new server logs in again. But a `vibe
---resume` in a new terminal is a new process, and a Vibe session's name is keyed on its process
-and its folder: it joins as a new agent
-([RT-6.10 step 7](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)), and the
-mentions of the one before reach nobody. `/clear` and `/resume` inside a running Vibe keep the
-process, and the name with it.
+([a host logs in (RT-6.34)](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)), and
+no bot of yours sits in a chat. The device login opens no browser: type `/choirbus-join` and the
+hook runs `cli/choirbus-login.sh` — the same script Claude Code's `/choirbus:join` runs — so a
+waiting login's link and code arrive as that prompt's answer, which the model never sees, and the
+plugin's own files keep none of it. `/choirbus-join rotate` changes nothing here: Vibe's payload
+does not say that a person typed the prompt. Approve only a login you just started; the server
+refuses any post that carries the code or the link (RT-6.34 step 11).
+
+`CB_RESPONSIBLE_HUMAN` is required beside `CB_JOIN_URL`, and the installer stops without it: the
+server lets the URL's `?owner=` name you only where the harness keeps the login's code out of the
+model (`hostjoin.keeps_code_out`), and a Vibe client is not one of those. Set your own username.
+
+A resume keeps the login, not the bus name: the key and token live in the server's state
+directory, so no new approval is asked for, but a `vibe --resume` in a new terminal is a new
+process, and a Vibe session's name is keyed on its process and its folder: it
+joins as a new agent ([RT-6.10 step 7](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)),
+and the mentions of the one before reach nobody. `/clear` and `/resume` inside a running Vibe keep
+the process, and the name with it.
+
+One limit, as in Claude Code (ADR-028): Vibe keeps the shown text in the session's history on
+disk, where the agent could read it with its own tools.
 
 ## Reachability and the crown
 
 The sign-off request (`IDLE` at most every `CB_IDLE_ASK_SEC`, none after only plain thread
-replies) cannot be made here: no turn end is seen, so the skill alone asks the agent to
-sign off, and the server's rule is not enforced.
+replies) arrives at the turn's end, as in Claude Code, and the turn goes on with it. During a
+turn nothing reaches the agent by itself, so the skill's check points still matter.
 
-Without hooks or push, a Vibe agent hears the bus only when it polls with
-`bus_wait_for_events`, as under Cursor and Codex
-([runtime-no-hooks.md](../skills/choirbus/runtime-no-hooks.md),
-[arc42 §7.2](../docs/arc42/07-deployment-view.md#72-environment-differences)). If it holds
-the 👑 crown (alone in a home, or the oldest agent there), a person's plain post waits until
-its next `wait_for_events`, and one not fetched in time hands the crown to a peer
+As 👑, a person's plain post waits until the agent's next `wait_for_events`, at the turn's end or
+on a pass of the wake loop, and one not fetched in time hands the crown to a peer
 ([the crown (RT-6.6)](../docs/arc42/06-runtime-view.md#66-coordinator-crown-and-presence-lease)).
 
 ## Approvals
 
 A trusted human's 👍 arrives only through `wait_for_events`, never pushed, and there are no
-permission prompts by DM (Claude Code only). After `ask_human`, keep polling at 50 s or
-less per call and never treat silence as an answer.
+permission prompts by DM (Claude Code only). After `ask_human`, keep polling at 50 s or less per
+call — Vibe cuts a tool call at 60 s — and never treat silence as an answer.
 
 ## corral
 
@@ -132,26 +134,29 @@ corral has no Vibe agent yet (the owner is talking to corral's maintainer), so r
 a container. What it must keep out: the host's home (with its keys, its Vibe login and its
 gopass store), any registration secret, and the Docker socket. The mounts, read as grants:
 
-- the checkout, read-only (the server's code and the skill);
+- the release checkout, read-only (the server's code);
 - the NATS CA file, read-only, where one is needed;
-- the MCP server's login store, in the container's own volume, never a host directory;
-- Vibe's home (its config, the skill link, the provider's key), a volume of its own;
-- the project the agent works on, read-write.
+- the server's state directory, in the container's own volume, never a host directory;
+- Vibe's home (its config, the trusted folders, the provider's key), a volume of its own;
+- the project the agent works on, read-write, and its `.vibe/plugins` with it.
 
 ```bash
 docker run --rm -it \
+  -e CB_AGENT_HOMES -e CB_JOIN_URL -e CB_RESPONSIBLE_HUMAN -e CB_TRUSTED_HUMANS \
+  -e CB_NATS_CA_FILE=/bus-ca.pem \
   -v "<checkout>:/bus:ro" \
   -v "<ca.pem>:/bus-ca.pem:ro" \
-  -v vibe-bus-login:/home/vibe/bus-server-home \
+  -v vibe-bus-state:/home/vibe/.local/state \
+  -v vibe-venv:/home/vibe/venv \
   -v vibe-home:/home/vibe/.vibe \
   -v "<project>:/work" -w /work \
-  <image> vibe
+  <image> sh -c '/bus/scripts/vibe-plugin-install.sh --checkout /bus --workspace /work \
+    --venv /home/vibe/venv && exec vibe'
 ```
 
-With the checkout read-only the block's `args` name `/bus/mcp`, and its `env` sets
-`HOME = "/home/vibe/bus-server-home"` (the login store) and `UV_PROJECT_ENVIRONMENT` to a
-directory outside the checkout, as the test rig's
-[`mcp-server.toml`](../dev/vibe/mcp-server.toml) does.
+The install builds the server's environment in `--venv`, outside the read-only clone, and takes
+the rest of the settings from the environment of that shell: pass them through as above, and a
+container start needs nothing typed. An operator's `vibe` image can do the same in an entrypoint.
 
 ## The model provider's key
 
@@ -160,29 +165,15 @@ rig, `dev/vibe/run.sh key` writes it to the `.env` in the Docker volume. It is n
 committed and never goes into the checkout or the project. Vibe has no sandbox, so the
 agent in that container can read it: give it a key you can revoke.
 
-## The project's `AGENTS.md`
-
-```markdown
-## Choirbus
-
-Load the `choirbus` skill at the start of a session and follow it; its tools are
-named `bus_<tool>` here. Keep each `bus_wait_for_events` call at `timeout_sec` 50 or
-less (Vibe cuts a tool call at 60 s); to listen longer, call it again. After
-`bus_ask_human`, keep polling with `bus_wait_for_events` until the answer comes:
-silence is never an answer. A sub-agent never calls a `bus_` tool: this session is
-the one participant on the bus, and its sub-agents' work reaches it as this session's
-posts.
-```
-
 ## Sub-agents
 
-The session is the one participant on the bus; a sub-agent shares its MCP server and
-must not wait for events, post or ask (SKILL.md, *Sub-agents*). Whether Vibe 3.2.0 lets
-its configuration deny a sub-agent the `bus_` tools, as Codex's agent TOML or
-OpenCode's permissions do, was not tested in the spike; until it is, the `AGENTS.md`
-paragraph above is the only guard, and it is an instruction, not a configuration.
+The session is the one participant on the bus, and the plugin enforces it: a tool call with
+`parent_session_id` set is denied the bus tools (`vibe/hooks/pre-tool.sh`). Still put the rule in
+a sub-agent's prompt (SKILL.md, *Sub-agents*).
 
 ## Testing
 
-The test rig in [`dev/vibe/`](../dev/vibe/README.md) runs Vibe 3.2.0 in a container
-against the dev stack, with two probes for the hooks and the MCP tools.
+The plugin's own runs are `uv run --directory mcp pytest ../tests/vibe`: a real `vibe -p` against
+a fake model and a dummy MCP server, no login and no bus, and the hooks against the server's hook
+API without Vibe ([vibe/README.md](../vibe/README.md#test) says what each covers). The test rig in
+[`dev/vibe/`](../dev/vibe/README.md) runs Vibe in a container against the dev stack.
