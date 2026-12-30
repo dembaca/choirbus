@@ -291,7 +291,10 @@ export function ActivityChart({ activity }: { activity: Activity }) {
   const { bars, groups, bucket } = activity
   const total = (b: Activity["bars"][number]) => groups.reduce((n, g) => n + (b.groups[g.id] ?? 0), 0)
   const peak = Math.max(0, ...bars.map(total))
+  // at most ten labels, and half of those on a narrow window, where 390 px leave no
+  // room for a label every three hours (#311)
   const step = Math.ceil(bars.length / 10) || 1
+  const coarse = step * 2
   return (
     <div className="stats-activity">
       <span className="stats-activity__legend">
@@ -324,7 +327,9 @@ export function ActivityChart({ activity }: { activity: Activity }) {
                         style={{ flexGrow: bar.groups[g.id] }} />
                     ))}
                   </span>
-                  <span className="stats-activity__label">{i % step === 0 ? barLabel(bar.start, bucket) : ""}</span>
+                  <span className={"stats-activity__label" + (i % coarse === 0 ? "" : " stats-activity__label--fine")}>
+                    {i % step === 0 ? barLabel(bar.start, bucket) : ""}
+                  </span>
                 </div>
               )
             })}
