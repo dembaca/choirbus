@@ -41,8 +41,10 @@ look at. It lives next to the other per-bot state, asks-<uid>.env:
                                        kept like TITLE; never the text of a held foreign
                                        request (RT-6.63 step 6): that stays in the process
     TITLE=<post_id> <headline>         the ask's bold title: its links show it
-                                       (RT-6.15 step 2); kept after resolve for
-                                       the newest TITLES asks, open or not
+                                       (RT-6.15 step 2); the TITLE, ANSWERS, KIND,
+                                       CHOSEN, QUESTION and CARD lines of an open
+                                       ask are kept, of the others those among the
+                                       newest TITLES of their kind
     ANSWERS=<post_id> <base64 of json>  the answers as posted, by position: a
                                        reaction's choice or yes/no names one
                                        (RT-6.11); kept like TITLE
@@ -107,8 +109,8 @@ APPROVAL_SEC = 86400
 # person's last other answer. The two times may come from two clocks (the NATS server's, and
 # Mattermost's for a reaction read from the bridge's history), and a withdrawal must not be lost.
 NO_SLACK_MS = 5000
-# Headlines kept, open asks or resolved: an IDLE right after resolve_ask still
-# links `ask <id>` by its headline (RT-6.15 step 2). Not an open ask.
+# Lines of asks no longer open kept per kind (_kept_lines): an IDLE right after resolve_ask still
+# links `ask <id>` by its headline (RT-6.15 step 2). Not a bound on the open asks.
 TITLES = 50
 # A person's last word once they took their answer back (RT-6.11 step 3): equal to no answer.
 WITHDRAWN = "withdrawn"
@@ -372,6 +374,14 @@ def _pinned_lines(uid: str, new: str, asks: dict[str, float]) -> list[str]:
     return [f"PINNED={p}" for p in sorted(_read_pinned(uid) | {new}) if p in asks]
 
 
+def _kept_lines(key: str, values: dict[str, str], asks: dict[str, float]) -> list[str]:
+    """The `key` lines of `values`, in order: that of every open ask of `asks`, however many newer ones there are,
+    and of the others those among the newest TITLES. An ask stays open MAX_AGE_SEC at most, which bounds the open
+    ones."""
+    newest = set(list(values)[-TITLES:])
+    return [f"{key}={p} {v}" for p, v in values.items() if p in asks or p in newest]
+
+
 def unsigned_enough(uid: str) -> dict[str, str]:
     """The asks that went out needing no signature (RT-6.11 step 12): post id -> what waiver.kept wrote. A file
     of a host before 0.132.0, and one it wrote since, names none."""
@@ -385,8 +395,8 @@ def _unsigned_lines(uid: str, new: dict[str, str] | None, asks: dict[str, float]
 
 
 def titles(uid: str) -> dict[str, str]:
-    """The headline of each of the newest TITLES asks, open or resolved, that
-    has one (RT-6.11 step 1, RT-6.15 step 2), oldest first."""
+    """The headline of each open ask that has one, and of the others among the
+    newest TITLES (RT-6.11 step 1, RT-6.15 step 2), oldest first."""
     out = {}
     for v in _lines(uid, "TITLE"):
         pid, _, title = v.partition(" ")
@@ -554,8 +564,8 @@ def signed_decision(uid: str, post_id: str) -> str:
 
 
 def questions(uid: str) -> dict[str, str]:
-    """The questions to the 👑 (RT-6.25), open or not: "<human> <0|1>" each,
-    oldest first."""
+    """The questions to the 👑 (RT-6.25) the file keeps, open or not: "<human> <0|1>"
+    each, oldest first."""
     out = {}
     for v in _lines(uid, "QUESTION"):
         pid, _, rest = v.partition(" ")
@@ -610,12 +620,9 @@ def _write(uid: str, asks: dict[str, float], seen: set[str],
     lines += [f"ANSWERED={p}" for p in sorted(done) if p in asks]
     lines += _pinned_lines(uid, pinned, asks) + _unsigned_lines(uid, unsigned, asks)
     lines += _word_lines(uid, "LAST", last, asks) + _word_lines(uid, COUNTED, counted, asks)
-    lines += [f"TITLE={p} {t}" for p, t in list(heads.items())[-TITLES:]]
-    lines += [f"ANSWERS={p} {b}" for p, b in list(ans.items())[-TITLES:]]
-    lines += [f"QUESTION={p} {v}" for p, v in list(qs.items())[-TITLES:]]
-    lines += [f"KIND={p} {v}" for p, v in list(ks.items())[-TITLES:]]
-    lines += [f"CHOSEN={p} {v}" for p, v in list(picks.items())[-TITLES:]]
-    lines += [f"CARD={p} {b}" for p, b in list(cards.items())[-TITLES:]]
+    for name, values in (("TITLE", heads), ("ANSWERS", ans), ("QUESTION", qs), ("KIND", ks), ("CHOSEN", picks),
+                         ("CARD", cards)):
+        lines += _kept_lines(name, values, asks)
     lines += [f"QUEUED={e['target']} " + base64.b64encode(json.dumps(e).encode()).decode()
               for e in (queued(uid) if queue is None else queue)]
     path = _path(uid)
