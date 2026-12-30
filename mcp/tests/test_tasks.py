@@ -738,8 +738,7 @@ _INSTRUCTION_BUDGET = {
     # + 100 each, RT-6.67 (#1756): a person's dm is task_only: a task at most, never an approval, answered with reply_in_thread.
     # + 130 each, RT-6.62 steps 7 and 8 (#807): an ad-hoc home has no crown, an open_call is taken with ACK.
     # + 110 each, RT-6.62 step 7 (#807 review): answers_ask_of, a gone agent's ask: approves nothing, ask anew.
-    # + 10 each (no-push), the merge of dev 8bb0626e3 into chain/0134-ad-hoc: both chains' sentences in one text, measured 4034.
-    "self-registering": (4040, 4380, 4520),   # (1860, 2128, 2267)
+    "self-registering": (4030, 4380, 4520),   # (1860, 2128, 2267)
     # + 60 (sandbox), RT-6.53 step 6: for_circle, a person of your circle posted in your home: yours.
     # + 50 each, RT-6.6 step 5 (0.130.0): a for_crown or for_circle post naming an agent is its: read, don't answer.
     # + 70 each, RT-6.6 step 5 (0.131.0): @crown-<home> in a post names whoever wears the crown when it is sent.
@@ -748,8 +747,7 @@ _INSTRUCTION_BUDGET = {
     # + 100 each, RT-6.67 (#1756): a person's dm is task_only.
     # + 130 each, RT-6.62 steps 7 and 8 (#807): an ad-hoc home has no crown, an open_call is taken with ACK.
     # + 110 each, RT-6.62 step 7 (#807 review): answers_ask_of approves nothing.
-    # + 10 (no-push), the merge of dev 8bb0626e3 into chain/0134-ad-hoc, measured 4034.
-    "sandbox": (4040, 4380, 4520),            # session_start refuses inside, RT-6.18
+    "sandbox": (4030, 4380, 4520),            # session_start refuses inside, RT-6.18
 }
 
 
@@ -1025,7 +1023,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # (with a 👑 a question goes to it first, without one to the human), coordinator.md, choirbus-info.sh.
 # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed.
 # #201 merged with fix/1623-runs-on (d51f7d574): both sides above, recomputed.
-_MODEL_TEXT_SHA256 = "ec15477bcc72e2f85917d8b627b23e53607c958a29e90a49351f21b03de60c55"
+# #1843, #1858, #1860 (0.134.0) merged with chain/0134-ad-hoc, and the texts shortened to the instruction budget of 4030.
+# #201 merged with dev 28ee6ab3c: both sides above, recomputed.
+_MODEL_TEXT_SHA256 = "b495234e403a14e2fb704c1143b68c872c852445b5ecf6491fe1a0cf14b03bc6"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

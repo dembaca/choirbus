@@ -228,14 +228,18 @@ function Today({ card, row }: { card: AgentCard; row: AgentStatsRow | null | und
   )
 }
 
+/** #1623: the machine its record states, n/a when it states none; no line where
+ * the viewer may not see it. */
+function runsOnFacts(card: AgentCard): Array<[string, ReactNode]> {
+  return card.machine === undefined ? [] : [["Runs on", card.machine ?? "n/a"]]
+}
+
 /** The full card, as the detail alone shows it (ADR-015 point 6). */
 function Facts({ card }: { card: AgentCard }) {
   const facts: Array<[string, ReactNode, boolean?]> = [
     ["Id on the bus", card.name, true],
     ["Home", card.home, true],
-    // #1623: the machine its record states, n/a when it states none; no line where
-    // the viewer may not see it
-    ...(card.machine === undefined ? [] : [["Runs on", card.machine ?? "n/a"] as [string, ReactNode]]),
+    ...runsOnFacts(card),
     ["Guest in", card.guests.join(", ") || "–", true],
     ["Role", card.role],
     ["For", `${card.for}${card.autonomous ? " · autonomous" : ""}`],

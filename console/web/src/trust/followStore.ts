@@ -1,3 +1,4 @@
+import { readKept, writeKept } from "./kept"
 import { TERM_MAX } from "./signedobj"
 
 /** What a person chose for one home of another person (ADR-030 point 3, RT-6.54): whether their agents
@@ -11,8 +12,8 @@ export interface FollowChoice {
   hosts: string
 }
 
-/** What this browser last sent for a home, kept per anchor: the page cannot read a host, so the row says
- * what was set here and until when, never what a host holds. `owner` is the anchor the record named. */
+/** The newest follow this browser knows for a home, kept per anchor: sent here, or from 0.134.0 read back from the
+ * bus and verified (ui/ownRead.ts, RT-6.52 step 1f). The page reads no host, so the row never says what one holds. `owner` is the anchor the record named. */
 export interface SavedFollow extends FollowChoice {
   until: number; owner: string
   /** The owner anchor for which the person said "Leave it" to the notice that the follow ended. */
@@ -34,7 +35,7 @@ const isSaved = (v: unknown): v is SavedFollow => {
 
 export function loadFollows(anchor: string): Record<string, SavedFollow> {
   try {
-    const v = JSON.parse(localStorage.getItem(KEY(anchor)) ?? "{}") as unknown
+    const v = JSON.parse(readKept(KEY(anchor)) ?? "{}") as unknown
     if (v === null || typeof v !== "object" || Array.isArray(v)) return {}
     return Object.fromEntries(Object.entries(v).filter((e): e is [string, SavedFollow] => isSaved(e[1])))
   } catch { return {} }
@@ -46,7 +47,7 @@ const readers = new Set<() => void>()
  * same time after its number. */
 export function saveFollow(anchor: string, home: string, s: SavedFollow): void {
   if ((loadFollows(anchor)[home]?.until ?? 0) > s.until) return
-  try { localStorage.setItem(KEY(anchor), JSON.stringify({ ...loadFollows(anchor), [home]: s })) } catch { /* private mode */ }
+  writeKept(KEY(anchor), JSON.stringify({ ...loadFollows(anchor), [home]: s }))
   for (const read of readers) read()
 }
 

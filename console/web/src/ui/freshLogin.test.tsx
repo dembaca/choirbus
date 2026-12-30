@@ -4,6 +4,11 @@ import { mockApi } from "../api/mock"
 import type { ConsoleApi, HomesAnswer, Operator } from "../api/types"
 import { loads, parse, unb64u } from "../trust/signedobj"
 
+vi.mock("./ownRead", async (orig) => {
+  const { NONE_FOUND } = await import("./standing")
+  const read = { approvals: NONE_FOUND, requests: NONE_FOUND } // everything came, and nothing was ever signed
+  return { ...(await orig<typeof import("./ownRead")>()), useOwnRead: () => ({ read, turn: 0, later: false, again: () => {} }) }
+})
 vi.mock("../trust/passkey", async (orig) => ({
   ...(await orig<typeof import("../trust/passkey")>()),
   sign: vi.fn(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" })),

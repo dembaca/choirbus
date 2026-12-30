@@ -10,7 +10,7 @@ import time
 import pytest
 from fakes import BOT, WORK, FakeChat, FakeEvents
 
-from choirbus import a2a, channel, compose, gate, lease, server
+from choirbus import a2a, channel, compose, gate, lease, ownpost, server
 from choirbus.mmjson import post_of
 from choirbus.model import ChannelUser, StatusMark, UnreadChannel
 from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
@@ -237,6 +237,17 @@ def _peer(home: Home) -> None:
     home.agent(AGENT, "agent-other", 3000)
 
 
+def _forget_threads() -> None:
+    """Each case gives the same root id another thread: nothing read or remembered of the last one counts."""
+    server._my_threads.clear()
+    server._my_roots.clear()
+    ownpost.mine_path(BOT).unlink(missing_ok=True)
+    ownpost._mine.clear()
+    gate._roots.clear()
+    gate._failed.clear()
+    gate._reach = None
+
+
 async def _judge_reply(home: Home, root_user: str, root_text: str, *, posted: bool = False,
                        author: str = HUMAN, webhook: bool = False,
                        answered: str = "") -> tuple[bool, bool]:
@@ -244,11 +255,7 @@ async def _judge_reply(home: Home, root_user: str, root_text: str, *, posted: bo
     (wait_for_events marks it for_crown, the push wakes the agent). posted:
     this agent replied in the thread before; webhook: the reply came by one;
     answered: the id of another agent that replied in the thread before."""
-    server._my_threads.clear()
-    server._my_roots.clear()
-    gate._roots.clear()
-    gate._failed.clear()
-    gate._reach = None
+    _forget_threads()
     root = {"id": ROOT, "user_id": root_user, "channel_id": WORK, "message": root_text, "create_at": 1}
     mine = [{"id": "m" * 26, "user_id": BOT, "channel_id": WORK, "root_id": ROOT,
              "message": "see the ADR", "create_at": 2}] if posted else []
@@ -487,12 +494,10 @@ async def test_the_awaited_taker_marks_and_counts_what_only_the_crown_wakes(home
     """#618 (a3k7's points): the taker a release named, its take not landed, holds no crown yet but
     is woken as it (lease.wakes_as_crown): wait_for_events marks a human's plain post for_crown and
     the delivery counts (ownpost.delivered), as for a holder."""
-    from choirbus import ownpost
-
     monkeypatch.setattr(lease, "crown_held", lambda *a, **k: False)
     monkeypatch.setattr(lease, "wakes_as_crown", lambda uid: True)
     delivered: list[str] = []
-    monkeypatch.setattr(ownpost, "delivered", lambda uid: delivered.append(uid))
+    monkeypatch.setattr(ownpost, "delivered", lambda uid, _events: delivered.append(uid))
     plain = post_of({"id": P1, "user_id": HUMAN, "channel_id": WORK, "message": "deploy now?"})
     events = [ClassifiedEvent(kind="watched_channel", post=plain)]
     items = await server._event_items(events)
@@ -506,11 +511,7 @@ async def _judge_forward(home: Home, thread: list[tuple[str, str]]) -> tuple[boo
     """A trusted human's plain reply under a human's root that names no agent, after the
     replies `thread` ((author, text), oldest first): (wait_for_events marks it for_crown, the
     push wakes the agent)."""
-    server._my_threads.clear()
-    server._my_roots.clear()
-    gate._roots.clear()
-    gate._failed.clear()
-    gate._reach = None
+    _forget_threads()
     posts = [{"id": ROOT, "user_id": HUMAN, "channel_id": WORK, "message": "what is open?", "create_at": 1}]
     posts += [{"id": chr(ord("b") + n) * 26, "user_id": who, "channel_id": WORK, "root_id": ROOT,
                "message": text, "create_at": 2 + n} for n, (who, text) in enumerate(thread)]

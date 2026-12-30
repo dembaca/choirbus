@@ -103,6 +103,22 @@ function framesOf(cards: readonly AgentCard[], shown: ReadonlySet<string>):
   return out
 }
 
+/** A node's size: as measured, else as styled, else its kind's. */
+function sizeOf(n: Node): { w: number; h: number } {
+  const kind = (n.data as FlowData).kind as Exclude<FlowKind, "machine">
+  return { w: Number(n.measured?.width ?? n.style?.width ?? NODE_SIZE[kind].width),
+           h: Number(n.measured?.height ?? n.style?.height ?? NODE_SIZE[kind].height) }
+}
+
+/** The frame that holds all of these nodes, with the frame's room around them. */
+function boxAround(members: Node[]): { x: number; y: number; width: number; height: number } {
+  const x = Math.min(...members.map((m) => m.position.x)) - FRAME_PAD.x
+  const y = Math.min(...members.map((m) => m.position.y)) - FRAME_PAD.top
+  const width = Math.max(...members.map((m) => m.position.x - x + sizeOf(m).w)) + FRAME_PAD.x
+  const height = Math.max(...members.map((m) => m.position.y - y + sizeOf(m).h)) + FRAME_PAD.bottom
+  return { x, y, width, height }
+}
+
 /** Places the machine frames around their agents, from the agents' places:
  * the box that holds them all, with the label's room above. Nothing for a
  * frame without members (its agents are all hidden by the search). */
@@ -113,17 +129,7 @@ export function frameUp(nodes: Node[]): Node[] {
     if (d.kind !== "machine") return n
     const members = (d.members ?? []).map((id) => byId.get(id)).filter((m): m is Node => m !== undefined)
     if (members.length === 0) return n
-    const xs = members.map((m) => m.position.x)
-    const ys = members.map((m) => m.position.y)
-    const sizes = members.map((m) => {
-      const kind = (m.data as FlowData).kind as Exclude<FlowKind, "machine">
-      return { w: m.measured?.width ?? m.style?.width ?? NODE_SIZE[kind].width,
-               h: m.measured?.height ?? m.style?.height ?? NODE_SIZE[kind].height }
-    })
-    const x = Math.min(...xs) - FRAME_PAD.x
-    const y = Math.min(...ys) - FRAME_PAD.top
-    const width = Math.max(...members.map((m, i) => m.position.x - x + Number(sizes[i].w))) + FRAME_PAD.x
-    const height = Math.max(...members.map((m, i) => m.position.y - y + Number(sizes[i].h))) + FRAME_PAD.bottom
+    const { x, y, width, height } = boxAround(members)
     // Unchanged: the same node, so a pass over the nodes starts no new render.
     if (n.position.x === x && n.position.y === y && n.style?.width === width && n.style?.height === height) return n
     return { ...n, position: { x, y }, style: { ...n.style, width, height } }

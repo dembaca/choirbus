@@ -18,6 +18,8 @@ import type { Foreign } from "./useForeign"
 export interface SignAllIn {
   api: ConsoleApi; me: Operator; data: HomesAnswer | null; view: KeysView | null; keys: KeyState
   follows: Record<string, SavedFollow>; foreign: Foreign
+  /** The person's own records are being read: a newer follow than the kept one may still come. */
+  reads?: boolean
   /** Told the person as `/v1/me` answered after a fresh login in the pop-up (freshLogin.ts). */
   onMe: ((me: Operator) => void) | undefined
 }
@@ -59,7 +61,7 @@ function followLine(home: MemberHome, s: SavedFollow, names: Record<string, stri
 }
 
 function followItems(i: SignAllIn, now: number, read: Read): SignItem[] {
-  return (i.data?.member ?? []).flatMap((home) => {
+  return (i.reads ? [] : i.data?.member ?? []).flatMap((home) => {
     const s = i.follows[home.name]
     if (!s?.unsigned || !wouldHold(home, s, now)) return []
     return [{

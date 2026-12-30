@@ -12,7 +12,8 @@ image.
   `GET /v1/fleet` as a stream (snapshot, then changes), `/v1/me`, `/v1/asks`,
   `/v1/groups`, `/v1/goals` (`src/api/mockGoals.ts`), `/v1/stats`, `/v1/threads/<id>`. Its data is shaped like
   today's bus and it changes on its own, so the agents list visibly lives
-  without a backend. It is development only: the production bundle carries
+  without a backend. `?own=set` (`ended`, `elsewhere`, `reading`, `unread`; `src/api/mockOwn.ts`) shows the
+  Manage page's signed settings in each state they can be read back in. It is development only: the production bundle carries
   neither the mock nor its sample data.
 - **Two writes: "Seen" and an answer** (ADR-015 stage 1, additions of 2026-11-28 and
   2026-12-05, #285): nothing posts but the owner's "Seen" on their own theft notice
