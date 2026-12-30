@@ -85,7 +85,9 @@ def test_every_view_has_its_picture(page: Page, home: Callable[[str], str], agen
     def coordinator() -> None:
         open_home(page, here)
         coordinator_option(page, here, coordinator=False).click()   # picked, not signed: "Save with passkey" shows
-        coordinator_switch(page, here).scroll_into_view_if_needed()
+        coordinator_switch(page, here).wait_for()
+        # the picture holds the whole page: scrolled, the header that stays on top would stand in its middle
+        page.evaluate("window.scrollTo(0, 0)")
 
     # the picture's name: the view, the rest of its address, and what must be there
     pictures: dict[str, tuple[str, str, Callable[[], None]]] = {
