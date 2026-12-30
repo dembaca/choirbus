@@ -3925,8 +3925,9 @@ async def _post_queued(client: ChatPort, me: Any, key: str,
     (RT-6.25), unless its target has an ask open that is not answered; the
     heartbeat passes the open asks it found answered. The entry is taken out
     of the queue before anything is awaited (another server of the bot cannot
-    take it too) and put back when nothing was posted; once the ask itself is
-    out it is spent, whatever fails after. The new ask's id; the agent is told
+    take it too) and put back when nothing was posted, or the post could not
+    be noted (_NotNoted); otherwise, once the ask itself is out it is spent,
+    whatever fails after. The new ask's id; the agent is told
     by an ask_posted event (fyi)."""
     async with _queue_post:
         queue = asks.queued(me.id, key)
@@ -3955,8 +3956,8 @@ async def _post_queued(client: ChatPort, me: Any, key: str,
                 human=e["who"] if coord else "", kind=str(e.get("kind") or ""),
                 typed=_typed_of(e), approval=e.get("approval", ""), on_sent=sent.append)
         except Exception as exc:
-            if not sent:
-                asks.unclaim(me.id, e)  # nothing went out: it waits for the next try
+            if not sent or isinstance(exc, _NotNoted):
+                asks.unclaim(me.id, e)  # nothing went out, or only a post marked done: it waits for the next try
                 raise
             # The ask is out, a later step failed (its link): spent, not posted twice.
             log.info("queued ask %s: posted as %s, then: %s", e.get("id"), sent[0], exc)
@@ -3991,6 +3992,10 @@ def _asks_known(uid: str) -> None:
                               "your human") from None
 
 
+class _NotNoted(BusRuntimeError):
+    """An ask that was posted and could not be noted in the asks file: it is marked done, so it counts as not out."""
+
+
 @contextlib.asynccontextmanager
 async def _recording(client: ChatPort, ask: str) -> AsyncIterator[None]:
     """The ask is out and noted in the asks file; where that fails it gets the done mark, so nobody answers it in vain."""
@@ -4000,7 +4005,7 @@ async def _recording(client: ChatPort, ask: str) -> AsyncIterator[None]:
         with contextlib.suppress(Exception):
             await client.add_reaction(ask, a2a.done_reaction())
         log.warning("the ask %s was posted but not noted (%s)", ask, type(exc).__name__)
-        raise BusRuntimeError("the ask was posted but could not be noted in your asks file: no answer to it reaches you, "
+        raise _NotNoted("the ask was posted but could not be noted in your asks file: no answer to it reaches you, "
                               "it is marked done; ask again") from None
 
 

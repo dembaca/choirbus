@@ -5,6 +5,7 @@ of then (RT-6.25), told to the agent, shown to the human and in `tasks`."""
 import asyncio
 import json
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -449,10 +450,30 @@ async def test_a_queued_ask_is_not_spent_by_another_ask_going_out_meanwhile(bus,
 
 
 @pytest.mark.asyncio
-async def test_a_queued_ask_that_is_sent_and_not_recorded_does_not_go_out_again(bus, monkeypatch):
-    """RT-6.11 step 2 (#1848): _post_ask raises after the send, before the ask is in the open asks."""
+async def test_a_queued_ask_that_is_sent_and_then_fails_does_not_go_out_again(bus, monkeypatch):
+    """RT-6.11 step 2 (#1848): _post_ask raises after the send, once the ask is noted in the open asks."""
     first = await _ask(need="Merge #61?")
     await _ask(need="Archive #60?")
+
+    async def broken(*_a, **_kw):
+        raise OSError("link lost")
+
+    with monkeypatch.context() as m:
+        m.setattr(server.slim, "post", broken)
+        await server.resolve_ask(first["ask"])
+    assert asks.queued(BOT) == [] and len(bus.posted) == 2
+    await remind.tick(bus, BOT)
+    assert len(bus.posted) == 2
+
+
+@pytest.mark.asyncio
+async def test_a_queued_ask_that_could_not_be_noted_stays_first_in_the_queue(bus, monkeypatch):
+    """RT-6.11 step 1: its post gets the done mark, so the entry is not used up and nothing says it is posted."""
+    first = await _ask(need="Merge #61?")
+    await _ask(need="Archive #60?")
+    await _ask(need="Drop #59?")
+    told = []
+    monkeypatch.setattr(server, "_get_inbox", lambda: SimpleNamespace(notify=lambda *a, **_kw: told.append(a)))
 
     def unwritable(*_a, **_kw):
         raise OSError("disk full")
@@ -460,10 +481,12 @@ async def test_a_queued_ask_that_is_sent_and_not_recorded_does_not_go_out_again(
     with monkeypatch.context() as m:
         m.setattr(asks, "add", unwritable)
         await server.resolve_ask(first["ask"])
-    assert asks.queued(BOT) == [] and len(bus.posted) == 2
+    assert [e["need"] for e in asks.queued(BOT)] == ["Archive #60?", "Drop #59?"]
+    assert len(bus.posted) == 2 and (bus.ids()[1], a2a.done_reaction()) in bus.reacted
+    assert not [t for t in told if "is posted" in str(t)]
     await remind.tick(bus, BOT)
-    assert len(bus.posted) == 2
-
+    assert len(bus.posted) == 3 and [e["need"] for e in asks.queued(BOT)] == ["Drop #59?"]
+    assert [t for t in told if "is posted" in str(t)]
 
 @pytest.mark.asyncio
 async def test_a_queued_ask_has_an_id_and_is_withdrawn_by_it(bus):
