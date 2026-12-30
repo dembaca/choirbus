@@ -25,10 +25,11 @@ import (
 // kindOK says whether kind is one of the scaffold's: the history read, file
 // parts, the header line, a tool permission prompt's DM (ADR-014 phase 5,
 // plan B piece 10, RT-6.13), the goal record (RT-6.46), the DM relay
-// (#460, RT-6.47) and the agent's reply to a person's DM (RT-6.67 step 11).
+// (#460, RT-6.47), the agent's reply to a person's DM (RT-6.67 step 11) and
+// the console's chat links (#796).
 func kindOK(kind string) bool {
 	return kind == "history" || kind == "file" || kind == "header" || kind == "permission" ||
-		kind == "goal" || kind == "dm" || kind == "persondm"
+		kind == "goal" || kind == "dm" || kind == "persondm" || kind == "chatlinks"
 }
 
 // agentRE is an agent name as the bus writes it: the subject's last token, the
@@ -42,6 +43,24 @@ var agentRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 // requestRE is a request id: 16 characters of [a-z0-9].
 var requestRE = regexp.MustCompile(`^[a-z0-9]{16}$`)
+
+// personLoginRE is a person's login as the login service writes it: the whole
+// public key lower-cased (a user key: "u" and 55 of base32). The console's
+// session connects with one, and its chat link request (#796) is answered on
+// the person's own deliver subject, which its credential subscribes; an agent
+// named in that form loses its answers to a subject it cannot read, which is
+// its own choice of a name, and poisons nobody: a person's console matches an
+// answer by its own request id.
+var personLoginRE = regexp.MustCompile(`^u[a-z2-7]{55}$`)
+
+// answerSubject is where the asker's answers go: an agent's on deliver.<agent>,
+// a person login's on deliver.person.<login> (chatlinks, #796).
+func answerSubject(agent string) string {
+	if personLoginRE.MatchString(agent) {
+		return "deliver.person." + agent
+	}
+	return "deliver." + agent
+}
 
 // The request envelope's own limits, checked before the body is decoded. A
 // history read and a header line carry an anchor, never the messages
@@ -496,7 +515,7 @@ func (r *runner) ask(ctx context.Context, j job) ([]Reply, error) {
 // with it. Any other async error is only debug, since the connection's last
 // error may be another subject's.
 func (r *runner) sendAnswer(ctx context.Context, agent string, a Answer) bool {
-	subject := "deliver." + agent + ".req." + a.Request
+	subject := answerSubject(agent) + ".req." + a.Request
 	if err := r.publish(ctx, subject, a); err != nil {
 		if r.throttle("answer:" + subject) {
 			r.log.Warn("requests: answer", "subject", clip(subject), "error", clip(err.Error()))
@@ -607,7 +626,7 @@ func (h *Handler) subject(subject string) (agent, kind string, err error) {
 	}
 	kind, agent = tokens[1], tokens[2]
 	if !kindOK(kind) {
-		return "", "", fmt.Errorf("kind %q is not history, file, header, permission, goal, dm or persondm", kind)
+		return "", "", fmt.Errorf("kind %q is not history, file, header, permission, goal, dm, persondm or chatlinks", kind)
 	}
 	if !agentRE.MatchString(agent) {
 		return "", "", fmt.Errorf("agent %q is no agent name", agent)

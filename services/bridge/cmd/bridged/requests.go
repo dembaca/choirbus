@@ -9,6 +9,7 @@ import (
 	"github.com/nats-io/nats.go"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/agentbots"
+	"github.com/dembaca/choirbus/services/bridge/internal/chatlinks"
 	"github.com/dembaca/choirbus/services/bridge/internal/config"
 	"github.com/dembaca/choirbus/services/bridge/internal/dmrelay"
 	"github.com/dembaca/choirbus/services/bridge/internal/files"
@@ -20,6 +21,7 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/mm"
 	"github.com/dembaca/choirbus/services/bridge/internal/permission"
 	"github.com/dembaca/choirbus/services/bridge/internal/persondm"
+	"github.com/dembaca/choirbus/services/bridge/internal/postlinks"
 	"github.com/dembaca/choirbus/services/bridge/internal/presence"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
 	"github.com/dembaca/choirbus/services/bridge/internal/store"
@@ -126,6 +128,17 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 		out.threadByBusID = true
 	}
 	handlers["history"] = hist.Piece
+	// The console's chat links (#796): the bridge alone knows which Mattermost post is
+	// the copy of which bus message, so it answers the ids the console's read shows with
+	// the site's absolute links. Without a site address, or without the id map, there is
+	// no piece: the request gets the scaffold's "not built" answer and the console shows
+	// its posts without a link. No signal piece: hosts read the numbers, and this
+	// serves the console alone.
+	if cfg.MMSite != "" && kv != nil {
+		links := &chatlinks.Handler{Log: log, Site: cfg.MMSite, Team: cfg.MMTeam,
+			Copies: postlinks.StoreCopies{Store: kv}}
+		handlers["chatlinks"] = links.Piece
+	}
 	fh := &files.Handler{Log: log, Team: cfg.MMTeam, Presence: snapshot,
 		People: accounts, Copies: copies, Positions: kv, Homes: set}
 	if bots != nil {

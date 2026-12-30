@@ -578,3 +578,34 @@ func TestRT667PersonDMIsAScaffoldKind(t *testing.T) {
 		t.Fatal("kindOK")
 	}
 }
+
+// #796: a person login's chat link request is answered on the person's own deliver subject
+// (deliver.person.<login>.req.<id>), which its credential subscribes; an agent's answers
+// keep going where they always went.
+func TestAPersonLoginsAnswerGoesToThePersonsDeliverSubject(t *testing.T) {
+	srv, nc := start(t)
+	handler(t, srv, nc, "req")
+	login := "uabcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvw"
+	ch := make(chan *nats.Msg, 8)
+	sub, err := nc.ChanSubscribe("deliver.person."+login+".req.>", ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sub.Unsubscribe() })
+	publish(t, nc, "req.chatlinks."+login,
+		`{"v":1,"request":"`+goodID+`","kind":"chatlinks","payload":{"ids":["n1:dev:3"]}}`)
+	m := want(t, ch, time.Second)
+	if m.Subject != "deliver.person."+login+".req."+goodID {
+		t.Fatalf("answer on %s", m.Subject)
+	}
+	var a answer
+	if err := json.Unmarshal(m.Data, &a); err != nil {
+		t.Fatal(err)
+	}
+	if a.Kind != "chatlinks" || a.Error != "not built" { // no piece wired in this handler
+		t.Fatalf("answer %+v", a)
+	}
+}

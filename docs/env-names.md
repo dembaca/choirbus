@@ -684,7 +684,7 @@ server's setting, listed with it above, which the login service no longer reads
 `services/auth/nats-server.example.conf` names several of them in comments;
 it changes with the service.
 
-### The bridge (40)
+### The bridge (41)
 
 All in `services/bridge/`, read in `internal/config/config.go`. The last
 three renames come with the bridge's agent bots
@@ -709,6 +709,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 | `CB_BRIDGE_METRICS_LISTEN_ADDR` | `CB_BRIDGE_METRICS_LISTEN_ADDR` | no | `internal/config/config.go`, `cmd/bridged/metrics.go` | new with 0.133.0: no old spelling; the metrics page's listener (ADR-044), empty = off |
 | `BRIDGE_MM_ALLOW_HTTP` | `CB_BRIDGE_MM_ALLOW_HTTP` | yes | `internal/config/config.go`, `cmd/bridged/main.go`, `internal/mmws/mmws.go`, `internal/registrar/mattermost/adapter.go` | |
 | `BRIDGE_MM_TEAM` | `CB_BRIDGE_MM_TEAM` | yes | `internal/config/config.go` | |
+| `CB_BRIDGE_MM_SITE` | `CB_BRIDGE_MM_SITE` | yes | `internal/config/config.go`, `cmd/bridged/requests.go` | new with 0.134.0: no old spelling; the Mattermost site's own address, the one people open, for the console's chat links (#796), https or http to a loopback host; empty = the bridge answers no chat link request |
 | `BRIDGE_MM_TOKEN_FILE` | `CB_BRIDGE_MM_TOKEN_FILE` | yes | `internal/config/config.go` | |
 | `BRIDGE_MM_URL` | `CB_BRIDGE_MM_URL` | yes | `internal/config/config.go`, `cmd/bridged/main.go` | |
 | `BRIDGE_NATS_SEED_FILE` | `CB_BRIDGE_NATS_SEED_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | |

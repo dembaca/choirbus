@@ -121,11 +121,11 @@ func TestAPersonAnswersOnlyUnderTheirOwnAnchorInATrustingHome(t *testing.T) {
 		}
 	}
 	// The credential itself: the confirmation, the one answer subject and the one
-	// remark subject (#770), exact, no wildcard; the payload limit a remark needs.
+	// remark subject (#770), the chat link request (#796), exact, no wildcard; the payload limit a remark needs.
 	uc := c.personClaims(t, key)
 	login := loginToken(key)
 	if !slices.Equal(uc.Permissions.Pub.Allow, natsjwt.StringList{"notice.confirm.ann~k." + login, "bus.ans.bobhome.ann~k",
-		"bus.note.bobhome.ann~k"}) ||
+		"bus.note.bobhome.ann~k", "req.chatlinks." + login}) ||
 		len(uc.Permissions.Pub.Deny) != 0 || uc.Limits.Payload != MaxPersonPayload || MaxAnswer != 1024 || MaxPersonPayload != 8192 {
 		t.Fatalf("permissions %+v, payload %d", uc.Permissions.Pub, uc.Limits.Payload)
 	}
@@ -213,7 +213,8 @@ func TestTheAnswerRightFollowsTheTrustIndexAtRenewal(t *testing.T) {
 	if c.published(t, a, "bus.ans.cathome.ann~k", answerBody(0)) {
 		t.Fatal("a record a day past its expiry still opens its home")
 	}
-	if uc := c.personClaims(t, key); !slices.Equal(uc.Permissions.Pub.Allow, natsjwt.StringList{notices.ConfirmSubject("ann~k", loginToken(key))}) {
+	if uc := c.personClaims(t, key); !slices.Equal(uc.Permissions.Pub.Allow, natsjwt.StringList{notices.ConfirmSubject("ann~k", loginToken(key)),
+		"req.chatlinks." + loginToken(key)}) {
 		t.Fatalf("permissions %+v", uc.Permissions.Pub)
 	}
 	// The person's own agent's home opens too (owner, not only trusted).
