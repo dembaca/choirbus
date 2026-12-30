@@ -381,7 +381,7 @@ class Reads:
                 found[post.id] = post
             log_read("ids", home, 0, len(collect.posts), self.person, collect.refused)
         return homes.Answer(200, {"posts": [
-            {"id": post_id, "author": post.author, "at": int(post.at)}
+            {"id": post_id, "author": post.author, "at": int(post.at * 1000)}
             for post_id, post in sorted(found.items())]})
 
     async def chat_link(self, post_id: str) -> dict[str, str] | None:
@@ -396,8 +396,9 @@ def row(post: Post) -> dict[str, Any]:
     """One post as the page's wire shows it: id, the root's id on a reply, the author,
     the time, the text with the bus word. Never truncated (ADR-015 point 4: texts shown
     whole), never props, a file id or a Mattermost id."""
+    # the page's clock takes milliseconds
     return {"id": post.id, "rootId": f"n1:{post.home}:{post.root}" if post.root else None,
-            "author": post.author, "at": int(post.at), "message": post.text}
+            "author": post.author, "at": int(post.at * 1000), "message": post.text}
 
 
 def log_read(kind: str, home: str, root: int, posts: int, person: str, refused: int) -> None:

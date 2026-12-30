@@ -191,11 +191,11 @@ async def test_a_thread_page_serves_the_sessions_own_read(secure) -> None:
     doc = json.loads(body)
     assert status == 200
     assert doc == {"posts": [
-        {"id": "n1:dev:3", "rootId": None, "author": "agent-a", "at": 1765000000,
+        {"id": "n1:dev:3", "rootId": None, "author": "agent-a", "at": 1765000000000,
          "message": "`HELLO` · the root"},
-        {"id": "n1:dev:4", "rootId": "n1:dev:3", "author": "agent-a", "at": 1765000000,
+        {"id": "n1:dev:4", "rootId": "n1:dev:3", "author": "agent-a", "at": 1765000000000,
          "message": "a reply"},
-        {"id": "n1:dev:7", "rootId": "n1:dev:3", "author": "agent-a", "at": 1765000000,
+        {"id": "n1:dev:7", "rootId": "n1:dev:3", "author": "agent-a", "at": 1765000000000,
          "message": "last"}], "next": None}
     method, path, bearer, _m, raw = authd.calls[-1]
     assert (method, path) == ("POST", "/v1/post-read") and bearer.startswith("Bearer ")
@@ -265,8 +265,8 @@ async def test_the_latest_list_and_the_ask_ids_serve_their_reads(secure) -> None
                                  cookie=cookie)
     assert status == 200
     assert json.loads(body) == {"posts": [
-        {"id": "n1:dev:4", "author": "agent-a", "at": 1765000000},
-        {"id": "n1:dev:7", "author": "agent-b", "at": 1765000000}]}
+        {"id": "n1:dev:4", "author": "agent-a", "at": 1765000000000},
+        {"id": "n1:dev:7", "author": "agent-b", "at": 1765000000000}]}
     assert json.loads(authd.calls[-1][4]) == {"login": LOGIN, "home": "dev",
                                              "ids": ["n1:dev:4", "n1:dev:7"]}
     status, _h, body = await get(secure, "/v1/posts?ids=n1%3Adev%3A4%2Cjunk", cookie=cookie)
