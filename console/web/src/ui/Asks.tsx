@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from "react"
+import { ChevronRight } from "lucide-react"
 import { AnswerRefused, isNatsPostId, type AgentCard, type AnswerChoice, type Ask, type ConsoleApi, type GoalBy,
   type MemberAnswers, type Operator } from "../api/types"
 import { loginHref, SignedOutError } from "../api/http"
@@ -429,7 +430,7 @@ function AskGroups({ groups, prefs, onPrefs, focusKey, empty, expired, prompts =
                 title={held(group) ? "Stays open: an ask in it waits on you, or a link points at it"
                   : prefs.asksBy === "repo" ? "The repository each agent states itself" : undefined}
                 onClick={() => onPrefs({ asksFolded: { ...prefs.asksFolded, [fold]: !folded } })}>
-                <span className={"asks__chev" + (folded ? "" : " asks__chev--open")} aria-hidden="true">›</span>
+                <ChevronRight size={14} className={"asks__chev" + (folded ? "" : " asks__chev--open")} aria-hidden="true" />
                 <span className="asks__group-name">{group.label}</span>
                 <span className="muted small">{group.asks.length} {group.asks.length === 1 ? "ask" : "asks"}
                   {yours > 0 && <> · <span className="chip chip--for-me">{yours} for you</span></>}</span>
@@ -468,7 +469,7 @@ function ExpiredAsks({ asks, focusKey, row }: {
     <section className="panel asks asks--expired" aria-label="Expired asks">
       <button type="button" className="asks__group-head" aria-expanded={open}
         onClick={() => setFold({ open: !open, link })}>
-        <span className={"asks__chev" + (open ? " asks__chev--open" : "")} aria-hidden="true">›</span>
+        <ChevronRight size={14} className={"asks__chev" + (open ? " asks__chev--open" : "")} aria-hidden="true" />
         <span className="asks__group-name">Expired</span>
         <span className="num muted small">{asks.length}</span>
       </button>

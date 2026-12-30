@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react"
+import { ChevronRight } from "lucide-react"
 import type { ConsoleApi, Goal, GoalBy, GoalGroup, GoalPoint, GoalsAnswer, GoalState, GoalStep, Scope, StepState } from "../api/types"
 import { NATS_POST_ID, STEP_STATES } from "../api/types"
 import { since } from "../clock"
@@ -309,7 +310,7 @@ function GoalGroups({ answer, prefs, now, fold, foldSection }: {
             {answer.by !== "none" && (
               <button type="button" className="goal-group__head" aria-expanded={!folded}
                 onClick={() => foldSection(foldKey(answer.by, group.key), !folded)}>
-                <span className={"goal-chev" + (folded ? "" : " goal-chev--open")} aria-hidden="true">›</span>
+                <ChevronRight size={14} className={"goal-chev" + (folded ? "" : " goal-chev--open")} aria-hidden="true" />
                 <span className="goal-group__name">{group.label}</span>
                 <span className="goal-group__count">{countText(group.goals)}</span>
               </button>
@@ -321,7 +322,7 @@ function GoalGroups({ answer, prefs, now, fold, foldSection }: {
                   <button type="button" className="goal-section__head" aria-expanded={!shut}
                     aria-label={`${SECTION_LABEL[section]} in ${group.label}`}
                     onClick={() => foldSection(foldKey(answer.by, group.key, section), !shut)}>
-                    <span className={"goal-chev" + (shut ? "" : " goal-chev--open")} aria-hidden="true">›</span>
+                    <ChevronRight size={14} className={"goal-chev" + (shut ? "" : " goal-chev--open")} aria-hidden="true" />
                     {SECTION_LABEL[section]} <span className="goal-group__count">{goals.length}</span>
                   </button>
                   {!shut && goals.map((goal) => (
@@ -395,7 +396,7 @@ function GoalHead({ goal, by, now, folded, onFold }: {
       title={folded ? "Unfold this goal" : "Fold this goal"} onClick={() => onFold(!folded)}>
       <span className="goal__line">
         <span className="goal__name">
-          <span className={"goal-chev" + (folded ? "" : " goal-chev--open")} aria-hidden="true">›</span>
+          <ChevronRight size={14} className={"goal-chev" + (folded ? "" : " goal-chev--open")} aria-hidden="true" />
           <span className="goal__title">{goal.title}</span>
         </span>
         {where && <span className="goal__where">{where}</span>}

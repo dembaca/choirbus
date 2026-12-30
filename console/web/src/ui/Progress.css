@@ -48,7 +48,8 @@
 }
 .goal__line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; }
 .goal__name { display: inline-flex; align-items: baseline; gap: 12px; min-width: 0; }
-.goal-chev { flex: none; display: inline-block; width: 10px; color: var(--muted); font-weight: 600; transition: transform .12s; }
+/* the fold arrow: the Agents page's 14 px chevron, centred beside the name its head aligns on the baseline */
+.goal-chev { flex: none; align-self: center; color: var(--muted); transition: transform .12s; }
 .goal-chev--open { transform: rotate(90deg); }
 .goal__title { font-size: 16px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
 .goal__where { color: var(--muted); }
