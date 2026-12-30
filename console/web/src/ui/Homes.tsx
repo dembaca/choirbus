@@ -180,10 +180,10 @@ function HomeOptions({ label, homes }: { label: string; homes: string[] }) {
 
 /** "Accept tasks from": empty is the home's own coordinator, saving it ends the mandate. A home the record
  * names that neither list holds keeps an option of its own, so the selector shows what stands. */
-function TasksSelect({ h, value, homes, onPick }: { h: string; value: string; homes: TaskHomes; onPick: (home: string) => void }) {
+function TasksSelect({ h, value, homes, onPick, locked }: { h: string; value: string; homes: TaskHomes; onPick: (home: string) => void; locked?: boolean }) {
   const unlisted = value !== "" && !homes.own.includes(value) && !homes.member.includes(value)
   return (
-    <select aria-label={`Whose coordinator gives tasks in ${h}`} value={value} onChange={(e) => { onPick(e.target.value) }}>
+    <select aria-label={`Whose coordinator gives tasks in ${h}`} disabled={locked} value={value} onChange={(e) => { onPick(e.target.value) }}>
       <option value="">{"This home's coordinator"}</option>
       {unlisted && <option value={value}>Coordinator of {value}</option>}
       <HomeOptions label="Your homes" homes={homes.own} />
@@ -244,8 +244,11 @@ function MandateAsk({ h, coordinator, day, note, busy, onSign, onCancel }: {
  * sends nothing. `noRight` keeps a mandate from being set; its end is not disabled — without an agent of hers
  * in the home the bus refuses the signed record, the line names that, and the entry is ended over the login
  * service all the same. */
-function MandatePasskey({ h, by, choice, mandate, quiet, onAct, noRight }: {
+function MandatePasskey({ h, by, choice, mandate, quiet, onAct, noRight, fields }: {
   h: string; by: MandateBy; choice: MandateChoice
+  /** The mandate's fields, before the button: locked while the save runs, the fresh login's pop-up included
+   * (#1812) — the choice was taken at the click, and what is signed is what stands there. */
+  fields: (locked: boolean) => ReactNode
   mandate: { home: string; until?: string; note?: string } | null | undefined
   /** Whether the fields were never touched: the record's own rules are not said yet (#1383). */
   quiet: boolean
@@ -297,6 +300,7 @@ function MandatePasskey({ h, by, choice, mandate, quiet, onAct, noRight }: {
   }
   return (
     <>
+      {fields(busy)}
       <button type="button" className="homes-primary" disabled={mandate === undefined || problem !== null || busy || off}
         title={off ? NO_RIGHT_TIP : undefined}
         aria-label={`Save the mandate of ${h} with the passkey`}
@@ -323,23 +327,35 @@ function MandateSetting({ h, a, d, set, onAct, now, homes, by, noRight }: Settin
   const { saved, savedLive, mark } = mandateStands(a, by, h, ready, now)
   const mandate = mandateToSave(a, d, ready, savedLive)
   const choice: MandateChoice = { coordinator: mHome.trim(), untilDay: until, note }
+  const fields = (locked: boolean) => <MandateFields h={h} typed={{ mHome, until, note }} homes={homes} set={set} locked={locked} />
   return (
     <div className="homes-field homes-mandate-setting">
       <MandateLabel a={a} now={now} mark={mark} saved={savedLive ? saved : null} />
-      <TasksSelect h={h} value={mHome.trim()} homes={homes} onPick={(v) => { set({ mHome: v }) }} />
-      <input type="date" aria-label={`Mandate of ${h} until (optional)`} value={until}
-        onChange={(e) => { set({ until: e.target.value }) }} />
-      <input type="text" maxLength={200} aria-label={`Note of the mandate of ${h} (optional)`} placeholder="note (optional)"
-        value={note} onChange={(e) => { set({ note: e.target.value }) }} />
       {ready && by !== undefined ? (
-        <MandatePasskey h={h} by={by} choice={choice} mandate={mandate}
+        <MandatePasskey h={h} by={by} choice={choice} mandate={mandate} fields={fields}
           quiet={d.mHome === undefined && d.until === undefined} onAct={onAct} noRight={noRight} />
-      ) : unsigned ? (
+      ) : <>{fields(false)}{unsigned ? (
         <MandateUnsigned h={h} a={a} mandate={mandate} onAct={onAct} />
       ) : (
         <MandateLocked h={h} a={a} keys={keys} />
-      )}
+      )}</>}
     </div>
+  )
+}
+
+/** The mandate's three fields: whose coordinator, until when, the note. `locked` while its save with the
+ * passkey runs (#1812): nothing is changed under a gesture. */
+function MandateFields({ h, typed, homes, set, locked }: {
+  h: string; typed: ReturnType<typeof mandateTyped>; homes: TaskHomes; set: (patch: Partial<AgentsDraft>) => void; locked: boolean
+}) {
+  return (
+    <>
+      <TasksSelect h={h} value={typed.mHome.trim()} homes={homes} onPick={(v) => { set({ mHome: v }) }} locked={locked} />
+      <input type="date" aria-label={`Mandate of ${h} until (optional)`} disabled={locked} value={typed.until}
+        onChange={(e) => { set({ until: e.target.value }) }} />
+      <input type="text" maxLength={200} aria-label={`Note of the mandate of ${h} (optional)`} placeholder="note (optional)"
+        disabled={locked} value={typed.note} onChange={(e) => { set({ note: e.target.value }) }} />
+    </>
   )
 }
 

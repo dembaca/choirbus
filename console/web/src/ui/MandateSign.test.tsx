@@ -242,6 +242,45 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     expect(tree().some((e) => (e.props as { href?: string }).href === "/login?fresh=1")).toBe(true)
   })
 
+  it("locks its fields while the fresh login's pop-up is open: what is signed is what stands there (#1812)", async () => {
+    const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
+    const pop = { closed: false }
+    vi.stubGlobal("window", { open: () => pop, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    const sent: TrustSend[] = []
+    let who = stale
+    const api = { trustSend: async (b: TrustSend) => { sent.push(b) }, me: async () => who } as unknown as ConsoleApi
+    let draft: AgentsDraft = {}
+    const tree = () => all(render(() => CoordinationSettings({
+      home: { name: "alpha", owner: "dion", public: true }, draft,
+      setDraft: (patch: Partial<AgentsDraft>) => { draft = { ...draft, ...patch } }, onAct: () => {},
+      by: { api, anchor: "hu-dion", view: VIEW, fresh: { me: stale } }, homes: { own: ["web"], member: [] },
+    })))
+    const button = (word: string) => tree().find((e) => e.type === "button" && textOf(e.props.children).includes(word))
+    const fields = () => ["Whose coordinator gives tasks in alpha", "Mandate of alpha until (optional)", "Note of the mandate of alpha (optional)"]
+      .map((label) => tree().find((e) => e.props["aria-label"] === label)?.props as { disabled?: boolean; value: string })
+    const start = (): void => {
+      ;(button("Save with passkey")?.props as { onClick: () => void }).onClick()
+      ;(button("Sign")?.props as { onClick: () => void }).onClick()
+    }
+    ;(fields()[0] as unknown as { onChange: (e: { target: { value: string } }) => void }).onChange({ target: { value: "web" } })
+    expect(fields().map((f) => f.disabled ?? false)).toEqual([false, false, false])
+    start()
+    expect(fields().map((f) => f.disabled)).toEqual([true, true, true]) // while the pop-up is open nothing is typed
+    pop.closed = true // the person closes the window without signing in
+    await vi.waitFor(() => { expect(textOf(tree())).toContain("Sign-in closed.") }, 3000)
+    expect(fields().map((f) => f.disabled)).toEqual([false, false, false]) // open again, with what stands there
+    expect(fields()[0]?.value).toBe("web")
+    expect(sent).toEqual([])
+    pop.closed = false
+    start()
+    expect(fields().map((f) => f.disabled)).toEqual([true, true, true])
+    who = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator
+    pop.closed = true
+    await vi.waitFor(() => { expect(sent.length).toBe(1) }, 3000)
+    const env = loads(new TextEncoder().encode(sent[0]?.envelope)) as { object: string }
+    expect(parse(unb64u(env.object))[1]).toMatchObject({ coordinator: "web" }) // exactly what was seen
+  })
+
   it("after the pop-up: a page left sends nothing, and a browser that wants a new click is told from a cancel (#1812)", async () => {
     const { sign } = await import("../trust/passkey")
     vi.mocked(sign).mockClear()
@@ -364,7 +403,8 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
   it("keeps the passkey's Save off while the home may not be saved; the login service's own way stays on (#1812)", () => {
     const gated = page({ mandate: STANDING }, { refuse: false }, true)
     expect(gated.button("Save with passkey")?.props).toMatchObject({ disabled: true, title: NO_RIGHT_TIP })
-    // the end of a mandate is always possible, also without an agent of hers in the home
+    // the button that ends a mandate is never disabled, also without an agent of hers in the home; the bus
+    // can still refuse the signed end
     gated.pick("")
     expect(gated.button("Save with passkey")?.props.disabled).toBe(false)
     expect(gated.button("Save with passkey")?.props.title).toBeUndefined()
