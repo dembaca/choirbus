@@ -403,7 +403,9 @@ PROVEN = {
         # walk reaches both, no reader of a bridge record changed: the tags pass again
         # RT-6.70 (#1643, the reviewer's host): the presence states the key `review` (reviewhost.stated), and natsbus
         # binds the reviewer's host; the walk reaches both, no reader of a bridge record changed: the tags pass again
-        "1105926b546e9a082afdcb6b8e384080d78c0d383d699219426f921387e9298b",
+        # RT-6.70 (#1643, review): reviewhost's hour, cut and wish edges and roleholder.written_of, which the walk
+        # reaches; no reader of a bridge record changed: the tags pass again
+        "b0b0f30a5bfca0cfdc80961a11078c06cd111c38965f982fa14a731dbdd4891a",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

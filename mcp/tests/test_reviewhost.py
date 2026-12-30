@@ -204,6 +204,124 @@ async def test_a_role_from_a_wish_survives_a_restart_and_ends_when_a_coordinator
     assert await _tick(T0 + 3) == {"state": "ending", "until": T0 + 3 + EIGHT_H}
 
 
+# --- the hour, the cut and the wish at their edges ---------------------------------------------------------
+
+HOUR = reviewhost.HOUR_SEC
+
+
+async def test_no_coordinator_in_between_starts_the_hour_anew(bus: ReviewerBus, home: Home) -> None:
+    """RT-6.70 steps 5 and 7: while "No coordinator" counts nobody wears the crown, so an hour counted before it
+    is dropped; back to a coordinator, the hour starts at the first tick without a holder."""
+    _record(_me())
+    await _tick(T0, holder="")
+    home.adhoc = True
+    await _tick(T0 + 60, holder="")
+    home.adhoc = False
+    assert await _tick(T0 + 3 * HOUR, holder="") == {"state": "active"}
+    assert (await _tick(T0 + 4 * HOUR, holder=""))["state"] == "ending"  # type: ignore[index]
+
+
+async def test_wearing_the_crown_starts_the_hour_anew(bus: ReviewerBus, home: Home) -> None:
+    """RT-6.70 steps 5 and 9: while this agent wears the crown someone holds it, so the hour starts anew after."""
+    _record(_me())
+    await _tick(T0, holder="")
+    assert await _tick(T0 + 60, holder=ME) is None
+    assert await _tick(T0 + 2 * HOUR, holder="") == {"state": "active"}
+
+
+async def test_in_doubt_the_hour_does_not_run_out(bus: ReviewerBus, home: Home) -> None:
+    """RT-6.70 step 5: in doubt the hour neither starts nor ends; it runs out once `coordinator` surely counts."""
+    _record(_me())
+    await _tick(T0, holder="")
+    home.sure = False
+    assert await _tick(T0 + HOUR + 5, holder="") == {"state": "active"}
+    home.sure = True
+    assert (await _tick(T0 + HOUR + 6, holder=""))["state"] == "ending"  # type: ignore[index]
+
+
+async def test_after_a_restart_the_hour_counts_from_no_earlier_than_the_record_that_counts(bus: ReviewerBus,
+                                                                                         home: Home) -> None:
+    """RT-6.70 step 5: a host down for hours, while the holder held and rewrote its record hourly, does not end
+    the role at once: the record's server time shows someone held then, so the hour starts no earlier."""
+    _record(_me())
+    await _tick(T0, holder="")
+    reviewhost.reset()
+    reviewhost.bind(bus)
+    _record(_me(), at=T0 + 3 * HOUR, seq=2)
+    assert await _tick(T0 + 3 * HOUR + 10, holder="") == {"state": "active"}
+    assert await _tick(T0 + 4 * HOUR - 1, holder="") == {"state": "active"}
+    assert await _tick(T0 + 4 * HOUR, holder="") == {"state": "ending", "until": T0 + 4 * HOUR + EIGHT_H}
+
+
+async def test_a_role_from_a_wish_stays_as_it_is_while_the_pattern_is_in_doubt(bus: ReviewerBus,
+                                                                              home: Home) -> None:
+    """RT-6.70 step 7: after a restart, before the pattern is read, a role taken from a wish neither ends nor
+    uses up its wish; once "No coordinator" is read again it is still active."""
+    home.adhoc = True
+    _offer(ME, "reviewer")
+    assert await _tick(T0 + 1, holder="") == {"state": "active"}
+    reviewhost.reset()
+    reviewhost.bind(bus)
+    home.adhoc, home.sure, home.reviewers = False, False, None  # the pattern not read yet
+    assert await _tick(T0 + 2, holder="") == {"state": "active"}
+    home.adhoc, home.reviewers = True, pattern.DESIGNATED
+    assert await _tick(T0 + 3, holder="") == {"state": "active"}
+
+
+async def test_an_entry_this_host_ended_stays_ended_while_the_record_is_missing(bus: ReviewerBus,
+                                                                                home: Home) -> None:
+    """RT-6.70 step 5: the cut of an entry is kept while no record is found (not read yet); the same entry read
+    back later stays `ending`."""
+    _record(_me())
+    await _tick(T0, holder="")
+    assert (await _tick(T0 + HOUR, holder=""))["state"] == "ending"  # type: ignore[index]
+    kept = dict(roleholder._records)
+    roleholder._records.clear()
+    await _tick(T0 + HOUR + 10)
+    roleholder._records.update(kept)
+    assert (await _tick(T0 + HOUR + 20))["state"] == "ending"  # type: ignore[index]
+
+
+async def test_a_wish_on_a_listed_role_ends_it_softly_when_a_coordinator_does_not_list_it(bus: ReviewerBus,
+                                                                                        home: Home) -> None:
+    """RT-6.70 step 7: a role the record listed and the owner then wished in "No coordinator" counts as taken
+    from the wish: back to a coordinator whose record does not list it, it turns `ending`, not gone at once."""
+    _record(_me())
+    await _tick(T0)
+    home.adhoc = True
+    _offer(ME, "reviewer")
+    assert await _tick(T0 + 1, holder="") == {"state": "active"}
+    home.adhoc = False
+    _record(at=T0 + 5, seq=2)
+    assert await _tick(T0 + 6) == {"state": "ending", "until": T0 + 6 + EIGHT_H}
+
+
+async def test_a_role_this_host_ended_comes_back_by_a_new_assignment(bus: ReviewerBus, home: Home) -> None:
+    """RT-6.70 steps 4 and 5, both sides: the hour without a holder ends the role on the reviewer's host; a new
+    holder adopts the record as it stands (the same `since`: still ended there), and its `on` sets a new `since`,
+    so the reviewer's host is `active` again."""
+    from test_roleholder import FakeBus
+
+    _record(_me())
+    await _tick(T0, holder="")
+    gone = T0 + HOUR
+    assert (await _tick(gone, holder=""))["state"] == "ending"  # type: ignore[index]
+    holder = FakeBus(me="crown2", owners={ME: OWNER, "crown1": OWNER})
+    roleholder.bind(holder)
+    await roleholder.hold(_view(me="crown2", holder="crown2", candidates=("crown2",)), gone + 60)
+    assert roleholder.reviewers() == (_me(),)
+    roleholder.offer_record("crown2", holder.written[-1], gone + 60, 1)
+    roleholder.bind(bus)
+    assert (await _tick(gone + 65, holder="crown2"))["state"] == "ending"  # type: ignore[index]
+    roleholder.bind(holder)
+    assert roleholder.assign(ME, "on", gone + 70) == ""
+    await roleholder.flush(gone + 70)
+    assert roleholder.reviewers() == (roles.Reviewer(ME, gone + 70, "active"),)
+    roleholder.offer_record("crown2", holder.written[-1], gone + 70, 2)
+    roleholder.bind(bus)
+    assert await _tick(gone + 80, holder="crown2") == {"state": "active"}
+
+
 # --- the presence -----------------------------------------------------------------------------------------
 
 def test_the_presence_states_review_as_every_reader_takes_it(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -6391,7 +6391,9 @@ Point 2 holds: a pattern only routes and wakes. So does a role.
    crown moves often, for example before a compaction: the last holder's record keeps counting, as it
    stands, until the new holder writes its own, adopting its entries. Only when nobody has held the crown for one hour does the role
    end: each reviewer's host moves to `ending`, with `until` 8 h after that moment, the usual hard
-   end. The reviewer's host echoes its role in its presence as one key,
+   end. It counts that hour only while a coordinator surely counts, and never from before the server time
+   of the record that counts; an entry it ended itself stays ended until the holder assigns it anew, with a
+   new `since`. The reviewer's host echoes its role in its presence as one key,
    `review: {"state":"active"|"ending","until":…}` (`until` only while `ending`, held to the same term
    by its presence message's server time; `role` already
    names coordinator or member in the console): the card shows it lit only when both agree. No

@@ -11,16 +11,20 @@ At each crown tick (`tick`, after the holder's part, lease.role_tick):
   entry removed or lapsed ends the echo. On a sure "no designated reviewers" (`pattern.reviewers_state`) an
   `active` role turns `ending`, ENDING_SEC on (step 8); in doubt nothing turns. When nobody has held the crown
   for HOUR_SEC while `coordinator` surely counts (`pattern.coordinator_sure`), the role turns `ending` with
-  `until` ENDING_SEC after that moment (step 5). An entry this host ended itself (by that hour, the switch or
-  its `until`) stays ended for the same `since`, whatever an older record still says; only a new assignment (a
-  new `since`) starts a role again.
+  `until` ENDING_SEC after that moment (step 5). In doubt the hour neither starts nor runs out; "No
+  coordinator" or this agent's own crown drop it; it never counts from before the server time of the record
+  that counts (someone held then: a restart after hours does not end the role at once). An entry this host
+  ended itself (by that hour, the switch or its `until`) stays ended for the same `since`, whatever an older
+  record still says, also across ticks that find no record; only a new assignment (a new `since`, which
+  `roleholder.assign` sets at each `on`) starts a role again.
 - Without a coordinator (`ad-hoc` counts, `pattern.no_crown`) and on a sure `designated` (step 7): the owner's
   valid wish for this agent takes effect at once, without any holder, once per wish (by its `iat`): `on` makes
   the role `active`, `end` turns it `ending`. The wishes are the holder's reader's (`roleholder.wishes`: the
   home owner's own, for the owner's own agents, `now < until`). The role outlasts its wish: it ends only by the
   owner's `want: end` or the switch, and the one-hour rule does not apply. When the home gets a coordinator
   again, a role taken from a wish that the role record does not list turns `ending`, ENDING_SEC on: the review
-  in hand is finished, and the holder may assign it anew.
+  in hand is finished, and the holder may assign it anew; a listed role the owner wished as well counts as
+  taken from the wish. While the pattern is in doubt, a role taken from a wish stays as it is.
 
 The state is kept in the state folder (`review-<NATS name>.env`), so a restart keeps the hour without a holder,
 an `ending` role's `until`, the role taken from a wish and the wish it was taken from. The wake event `role` and
@@ -205,17 +209,20 @@ def by_wish(k: Kept, reviewers: str | None, now: float) -> Kept:
     if held.wish.want == "end":
         return _ending(k, now)
     if k.state == "active":
-        return k
+        return replace(k, by_wish=True)  # a listed role wished as well: a coordinator that lists it not ends it softly
     return replace(k, state="active", since=int(now), until=0, by_wish=True)
 
 
-def _entry(view: CrownView, now: float) -> roles.Reviewer | None:
-    """This agent's entry in the role record that counts (step 5), None when it lists none."""
+def _entry(view: CrownView, now: float) -> tuple[roles.Reviewer | None, int]:
+    """This agent's entry in the role record that counts (step 5), None when it lists none, and the server's time
+    of that record, 0 without one."""
     holder = view.holder or None
     place = _bus.claim_place(holder) if _bus is not None and holder else None
     got = roleholder.picked(holder, int(place) if place is not None else None, now)
+    if got is None:
+        return None, 0
     me = _bus.name if _bus is not None else ""
-    return next((r for r in got.record.reviewers if r.agent == me), None) if got is not None else None
+    return next((r for r in got.record.reviewers if r.agent == me), None), roleholder.written_of(got.agent)
 
 
 def by_record(k: Kept, view: CrownView, reviewers: str | None, sure: bool, now: float) -> Kept:
@@ -226,21 +233,24 @@ def by_record(k: Kept, view: CrownView, reviewers: str | None, sure: bool, now: 
         k = replace(k, no_holder=0)
     elif sure and not k.no_holder:
         k = replace(k, no_holder=int(now))
-    entry = _entry(view, now)
-    if entry is None:
-        return _ending(k, now) if k.by_wish else replace(k, state="", until=0, cut=0, cut_until=0)
-    return _listed(k, entry, reviewers == pattern.NO_REVIEWERS, now)
+    entry, written = _entry(view, now)
+    if k.no_holder and written > k.no_holder:
+        k = replace(k, no_holder=written)  # someone held when that record was written: the hour starts no earlier
+    if entry is None:  # the cut stays: only an entry with another `since` clears it (_listed)
+        return _ending(k, now) if k.by_wish else replace(k, state="", until=0)
+    return _listed(k, entry, reviewers == pattern.NO_REVIEWERS, sure, now)
 
 
-def _listed(k: Kept, entry: roles.Reviewer, none: bool, now: float) -> Kept:
+def _listed(k: Kept, entry: roles.Reviewer, none: bool, sure: bool, now: float) -> Kept:
     """The record's entry for this agent, cut by this host: by the switch's sure `none` (step 8), by the hour
-    without a holder (step 5), or by an earlier cut of the same entry, which stays."""
+    without a holder (step 5; it runs out only while `coordinator` surely counts), or by an earlier cut of the
+    same entry, which stays."""
     k = replace(k, by_wish=False, since=entry.since, state=entry.state, until=entry.until or 0)
     if k.cut != entry.since:
         k = replace(k, cut=0, cut_until=0)
     if not k.cut and none and entry.state == "active":
         k = replace(k, cut=entry.since, cut_until=int(now) + ENDING_SEC)
-    if not k.cut and k.no_holder and now - k.no_holder >= HOUR_SEC:
+    if not k.cut and sure and k.no_holder and now - k.no_holder >= HOUR_SEC:
         k = replace(k, cut=entry.since, cut_until=k.no_holder + HOUR_SEC + ENDING_SEC)
     if k.cut:
         k = replace(k, state="ending", until=min(k.until or k.cut_until, k.cut_until))
@@ -273,8 +283,9 @@ async def tick(view: CrownView | None, crownless: bool, now: float | None = None
             return
         home, owner = ground
         k = _load(home)
-        if not owner or _own_owner() != owner or (view is not None and view.held):
-            new = replace(k, state="", until=0, by_wish=False)  # step 9: not the owner's own, or wears the crown
+        wears = view is not None and view.held  # step 9; while it wears the crown, someone holds (step 5)
+        if not owner or _own_owner() != owner or wears:
+            new = replace(k, state="", until=0, by_wish=False, no_holder=0 if wears else k.no_holder)
         else:
             new = await _role(k, view, crownless, now)
         _store(_lapse(new, now))
@@ -287,9 +298,9 @@ async def tick(view: CrownView | None, crownless: bool, now: float | None = None
 async def _role(k: Kept, view: CrownView | None, crownless: bool, now: float) -> Kept:
     mode, reviewers = await _mode()
     if mode == ADHOC:
-        return by_wish(k, reviewers, now)
-    if view is None or crownless:
-        return k  # the bounded wait, or the crown not read: in doubt
+        return by_wish(replace(k, no_holder=0), reviewers, now)  # no crown: no hour without a holder (step 7)
+    if view is None or crownless or (mode == DOUBT and k.by_wish):
+        return k  # the bounded wait, the crown not read, or a role from a wish while the pattern is in doubt
     return by_record(k, view, reviewers, mode == COORDINATOR, now)
 
 

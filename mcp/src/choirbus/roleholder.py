@@ -223,6 +223,12 @@ def _candidates() -> list[RoleCandidate]:
             for agent, (raw, written, _seq) in _records.items()]
 
 
+def written_of(agent: str) -> int:
+    """The server's time of `agent`'s last role record, 0 without one (the reviewer's host, RT-6.70 step 5)."""
+    kept = _records.get(agent)
+    return kept[1] if kept is not None else 0
+
+
 def picked(holder: str | None, since: int | None, now: float | None = None) -> roles.PickedRecord | None:
     """The role record that counts (roles.pick_record) for `holder` since `since`, None without one."""
     now = time.time() if now is None else now
@@ -406,7 +412,8 @@ def assign(agent: str, state: str, now: float | None = None) -> str:
     rest = [r for r in _reviewers if r.agent != agent]
     old = next((r for r in _reviewers if r.agent == agent), None)
     if state == "on":
-        entry = Reviewer(agent, old.since if old is not None and old.state == "active" else int(now), "active")
+        # always a new since, so a reviewer's host that ended the old entry itself takes it up again (step 5)
+        entry = Reviewer(agent, int(now) if old is None else max(int(now), old.since + 1), "active")
     elif old is None:
         return ""
     else:
