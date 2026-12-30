@@ -122,7 +122,8 @@ READERS = ("open_asks", "waiting", "titles", "is_open")
 # RT-6.65 step 1: `waiting` takes the asks from `open_to_people`; the file is the same, the tags pass again; RT-6.11:
 # a lapsed ask waits for no one, its mark is a SEEN line, which every tag reads and keeps: they pass again
 # RT-6.11 (0.134.0): a change to the file reads it once and never writes what it could not read; no line of it changed
-PROVEN = {"asks.py open_asks+waiting+titles+is_open": "18d7d090f222e40c773b1abc1f316ec5bf87d91d6d3c56f11d12a1acd5477f7d"}
+# RT-6.68 (#208) merged with the answers chain, `waiting` leaves the server's ask for `/clear` out: the tags pass
+PROVEN = {"asks.py open_asks+waiting+titles+is_open": "3ecbe0aa04853f592121c1d1872f7683586a736df69fd85edca33dc9d24fd9fa"}
 
 
 def _digests() -> dict[str, str]:

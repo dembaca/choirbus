@@ -1008,7 +1008,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # merged with dev (#1838): both sides above, recomputed.
 # RT-6.17: a note shows a console address only when it is a valid, short URL (both plugins' sentences); recomputed.
 # #208 merged with dev 4eadacc08: both sides' texts, recomputed.
-_MODEL_TEXT_SHA256 = "eed1ba9088a37170e15454e26dde5dcda649f8d42ba4c03c32b70ccaca8b1c83"
+# the answers chain on dev d34b1528e: both sides above; SKILL.md "keep bus name" (the budget); recomputed.
+_MODEL_TEXT_SHA256 = "21066b7151b52be4a8fe5c74e48db823d9bc21d8932f1f27523ef7f725b4690b"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
