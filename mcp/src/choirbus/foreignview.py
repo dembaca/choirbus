@@ -92,11 +92,13 @@ def _own_copies(client: Any, posts: Sequence[Post], got: Mapping[str, str], me: 
 
 def _proven_own(client: Any, p: Post, me: str) -> bool:
     """An unedited copy by the bot the bridge's record, fresh or stale, names for `me` or for an agent whose
-    presence names this host's owner. Its props and text prove nothing; a webhook is no bot; unknown is no."""
+    presence names this host's owner; or one whose NATS sender the bridge named so in its history answer
+    (`_said_sender`, #1642), under whichever bot. Its props and text prove nothing; a webhook is no bot; unknown,
+    and a word without a sender, is no."""
     if p.edit_at or p.from_webhook:
         return False
     named = getattr(client, "agent_of_bot", None)
-    agent = str(named(p.user_id)) if callable(named) and p.user_id else ""
+    agent = (str(named(p.user_id)) if callable(named) and p.user_id else "") or _said_sender(client, p)
     if not agent:
         return False
     return agent == me or _of(_circle(client), foreignarrival.author_of(client, replace(p, user_id=agent)))
@@ -115,7 +117,27 @@ async def hidden(client: Any, posts: Sequence[Post], me: str, *, whole: bool = F
         log.info("foreign requests: a read not judged, its strangers' posts held back: %s", _where(exc))
         got = _in_doubt(client, posts, me)
     _hold_files_of(posts, got, _own_copies(client, posts, got, me))
-    return got
+    return _notes_named(client, got)
+
+
+def _said(client: Any, post_id: str) -> Any:
+    """What the bridge said of the Mattermost post in a history answer the session read (NatsPort.bridge_word,
+    ADR-046): its copy of a NATS post with that post's sender, or a note line of its own; None for nothing."""
+    read = getattr(client, "bridge_word", None)
+    return read(post_id) if callable(read) and post_id else None
+
+
+def _said_sender(client: Any, p: Post) -> str:
+    """The NATS sender the bridge named for the copy `p` (RT-6.42 step 11); "" for none and for a note line."""
+    word = _said(client, p.id)
+    return str(word.sender) if word is not None and not word.note else ""
+
+
+def _notes_named(client: Any, got: Mapping[str, str]) -> dict[str, str]:
+    """A held post the host cannot name that the bridge called its own note line reads as the bridge's (NOTE_WHO).
+    It stays held, and is never a copy proven anyone's own."""
+    return {i: NOTE_WHO if who == COPY_WHO and getattr(_said(client, i), "note", False) else who
+            for i, who in got.items()}
 
 
 def _where(exc: BaseException) -> str:
@@ -341,9 +363,10 @@ async def _read_there(r: _Read, root: str) -> bool:
 
 
 def _writer(r: _Read, p: Post) -> str:
-    """The author on the bus; a copy's by the bridge's record of its bot, else by its NATS post, "" with neither known."""
+    """The author on the bus; a copy's by the bridge's record of its bot, else by the sender the bridge named for it
+    (`_said_sender`), else by its NATS post, "" with none known."""
     got = original(r.client, p, r.page)
-    return _agent_of(r, p.user_id) or (got.user_id if got is not None else "")
+    return _agent_of(r, p.user_id) or _said_sender(r.client, p) or (got.user_id if got is not None else "")
 
 
 def _agent_of(r: _Read, uid: str) -> str:
@@ -388,6 +411,7 @@ async def _system_hidden(client: Any, posts: list[Post]) -> dict[str, str]:
 
 
 COPY_WHO = "an author this host cannot name"  # a bridge's copy of a post not released (mirrored)
+NOTE_WHO = "the bridge, as a note line"  # such a post the bridge named a note line of its own (ADR-046)
 
 
 async def _judged(j: foreignjudge.Judging, items: list[foreignjudge.Item]) -> dict[str, str]:

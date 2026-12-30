@@ -78,6 +78,7 @@ class Host:
     off_page: set[str] = field(default_factory=set)  # of it, what only a thread's read shows
     posted: list[str] = field(default_factory=list)  # what the server answered in the channel by itself
     said: dict[str, Any] | None = None  # the answer's `copies` (ADR-046); None: a bridge that sends none
+    notes: dict[str, str] = field(default_factory=dict)  # ... and its `notes`
 
     def events(self) -> list[Any]:
         return list(self.p.inbox._waiting())
@@ -160,7 +161,7 @@ def restarted(start: Callable[[], Process], asked: list[str],  # noqa: F811
 
     async def begin(*history: dict[str, Any], record: tuple[str, ...] | None = None, alias: bool = True,
                     entry: int = 0, left: bool = False, opens: bool = True,
-                    said: Any = None) -> Host:
+                    said: Any = None, notes: dict[str, str] | None = None) -> Host:
         p, now, records = start(), time.time(), ()
         # RT-6.65 step 8: the HELLO an earlier process kept; without a trace of one this were a new agent, which
         # gets no person's post from before its start (a copy whose author's look-up failed reads as one)
@@ -176,7 +177,7 @@ def restarted(start: Callable[[], Process], asked: list[str],  # noqa: F811
             await p.presence(f"bot.{LEFT_AGENT}.v1", {"v": 1, "agent": LEFT_AGENT, "bot": LEFTS_BOT, "username": PREFIX + LEFT_AGENT,
                                                 "owner_account": OWNER_ACCOUNT, "iat": int(now) - 7200,
                                                 "exp": int(now) - 3600}, now)
-        h = Host(p, list(history), said=said(p) if callable(said) else said)
+        h = Host(p, list(history), said=said(p) if callable(said) else said, notes=notes or {})
         _serve(h, monkeypatch)
         if entry:
             foreignhold.hold(Held(post=f"n1:home:{entry}", root="", channel=WORK, kind="mention", source="agent",
@@ -214,7 +215,7 @@ def _serve(h: Host, monkeypatch: pytest.MonkeyPatch) -> None:
     async def answer(channel: str, *, thread: str = "", **_kw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         root = next((r["root_id"] or r["id"] for r in h.history if r["id"] == thread), thread)
         if h.said is not None:  # as NatsPort._history takes the bridge's word from each part
-            p.port._take_words(channel, {"copies": h.said})
+            p.port._take_words(channel, {"copies": h.said, "notes": h.notes})
         return ({"v": 1, "channel": channel, "channel_id": WORK, "thread": root},
                 [r for r in h.history if (root in (r["id"], r["root_id"]) if root else r["id"] not in h.off_page)])
 
