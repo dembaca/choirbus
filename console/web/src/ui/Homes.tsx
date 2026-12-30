@@ -3,10 +3,12 @@ import type { AgentCard, AgentsBy, ChatGapWhy, ChatPeopleRow, ConsoleApi, HomeAc
 import { SignedOutError } from "../api/http"
 import { TrustSection } from "./Trust"
 import { useHomeSettings } from "./homeSettings"
-import { OtherHomes } from "./TrustFollow"
+import { OtherHomes, followSignerOf } from "./TrustFollow"
+import { NotSigned } from "./NotSigned"
+import { MandateChoice, MandateBy, mandateProblem, mandateSaved, mandateSay, mandateSentText, mandateUnsignedMark, signMandate } from "./MandateSign"
 import { patternNow, PatternSwitch, type PatternBy } from "./PatternSwitch"
 import { loadPattern, onPatterns } from "../trust/patternStore"
-import { nowSec, useNow } from "./TrustParts"
+import { failureText, loadKey, nowSec, useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
 import { useMyAgents } from "./useMyAgents"
 import { BotIcon, CrossIcon, Crown, HourglassIcon, PencilIcon, TrashIcon, ClockIcon } from "./icons"
@@ -193,26 +195,102 @@ function mandateToSave(a: HomeAgents | undefined, d: AgentsDraft) {
   return { home, ...(typed.until ? { until: typed.until } : {}), ...(note ? { note } : {}) }
 }
 
+/** The confirm dialog before the passkey (#1383): everything the record says, the end named as the selector
+ * names it. */
+function MandateAsk({ h, coordinator, day, note, busy, onSign, onCancel }: {
+  h: string; coordinator: string; day: string; note: string; busy: boolean; onSign: () => void; onCancel: () => void
+}) {
+  return (
+    <div className="approvals-scrim" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onCancel() } }}>
+      <section className="approvals-ask" role="dialog" aria-modal="true" aria-label="After signing">
+        <h3>After signing</h3>
+        <p>
+          <span className="foreign-after__home">{h}:</span>{" "}
+          {coordinator === "" ? "This home's coordinator" : <><Crown /> of {coordinator} until {day}{note !== "" ? `, ${note}` : ""}</>}
+        </p>
+        <div className="approvals-buttons">
+          <button type="button" autoFocus onClick={onCancel}>Cancel</button>
+          <button type="button" className="homes-primary" disabled={busy} onClick={onSign}>Sign</button>
+        </div>
+      </section>
+    </div>
+  )
+}
+
+/** "Save with passkey" and what follows it (#1383): the confirm dialog, then the two steps — the signed
+ * record to the home's trust subject first, then the same choice over the login service, as hosts without the
+ * key, older hosts and the mandate holder's side read that entry. A first step that fails sends nothing on;
+ * a second that fails leaves the signature counting, with the page's notice saying so — another click tries
+ * both again. */
+function MandatePasskey({ h, by, choice, mandate, onAct }: {
+  h: string; by: MandateBy; choice: MandateChoice
+  mandate: { home: string; until?: string; note?: string } | null | undefined
+  onAct: Act
+}) {
+  const [ask, setAsk] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [line, setLine] = useState<string | null>(null)
+  const end = choice.coordinator === ""
+  const problem = mandateProblem(choice, nowSec())
+  const save = async (): Promise<void> => {
+    if (busy || mandate === undefined) return
+    setBusy(true) // one gesture at a time: a second click starts no second passkey request
+    setAsk(false)
+    setLine("Waiting for your passkey…")
+    try {
+      await signMandate(by, h, choice, nowSec())
+      onAct({ act: "agents", home: h, mandate }) // the login service, as today: the hosts that pin the person's key count the signed record alone
+      setLine(mandateSentText(end))
+    } catch (e: unknown) {
+      setLine(failureText(e)) // nothing was sent on; another click tries both again
+    }
+    setBusy(false)
+  }
+  return (
+    <>
+      <button type="button" className="homes-primary" disabled={mandate === undefined || problem !== null || busy}
+        aria-label={`Save the mandate of ${h} with the passkey`}
+        onClick={() => { setLine(null); setAsk(true) }}>Save with passkey</button>
+      {problem !== null && <p className="homes-note homes-follow__line" role="alert">{problem}</p>}
+      {line !== null && <p className="homes-note homes-follow__line" role="status">{line}</p>}
+      {ask && <MandateAsk h={h} {...mandateSay(choice, nowSec())} busy={busy} onSign={() => { void save() }} onCancel={() => { setAsk(false) }} />}
+    </>
+  )
+}
+
 /** "Accept tasks from", on the line of the home's coordinator switch: its label with the mandate's mark, the
- * fields and Save. Who set the mandate is the label's tooltip. */
-function MandateSetting({ h, a, d, set, onAct, now, homes }: SettingProps & { now: number; homes: TaskHomes }) {
+ * fields and Save. Who set the mandate is the label's tooltip. With the person's passkey (#1383) "Save with
+ * passkey" signs the record first (MandatePasskey), without one the setting goes over the login service as
+ * today. No hooks: the drafts live in the page. */
+function MandateSetting({ h, a, d, set, onAct, now, homes, by }: SettingProps & { now: number; homes: TaskHomes; by?: MandateBy }) {
   const { mHome, until, note } = mandateTyped(a, d)
   const mandate = mandateToSave(a, d)
+  const signer = by !== undefined ? followSignerOf(by.view, loadKey(by.anchor)?.cred ?? null, location.hostname) : null
+  const ready = (by?.anchor ?? "") !== "" && signer !== null && signer.key !== null && !signer.unsigned
+  const choice: MandateChoice = { coordinator: mHome.trim(), untilDay: until, note }
+  const mark = mandateUnsignedMark(mandateSaved(by, h), a?.mandate, ready, nowSec())
   return (
     <div className="homes-field homes-mandate-setting">
       <span className="homes-setting__now" title={a?.mandate ? setBy(a.mandate) : undefined}>
         Accept tasks from{a?.mandate && <> <MandateMark m={a.mandate} now={now} /></>}
       </span>
+      <NotSigned mark={mark} />
       <TasksSelect h={h} value={mHome.trim()} homes={homes} onPick={(v) => { set({ mHome: v }) }} />
       <input type="date" aria-label={`Mandate of ${h} until (optional)`} value={until}
         onChange={(e) => { set({ until: e.target.value }) }} />
       <input type="text" maxLength={200} aria-label={`Note of the mandate of ${h} (optional)`} placeholder="note (optional)"
         value={note} onChange={(e) => { set({ note: e.target.value }) }} />
-      <button type="button" disabled={mandate === undefined} aria-label={`Save the mandate of ${h}`}
-        onClick={() => { if (mandate !== undefined) onAct({ act: "agents", home: h, mandate }) }}>Save</button>
-      {a?.mandate && (
-        <button type="button" aria-label={`End the mandate of ${h}`}
-          onClick={() => { onAct({ act: "agents", home: h, mandate: null }) }}>End mandate</button>
+      {ready && by !== undefined ? (
+        <MandatePasskey h={h} by={by} choice={choice} mandate={mandate} onAct={onAct} />
+      ) : (
+        <>
+          <button type="button" disabled={mandate === undefined} aria-label={`Save the mandate of ${h}`}
+            onClick={() => { if (mandate !== undefined) onAct({ act: "agents", home: h, mandate }) }}>Save</button>
+          {a?.mandate && (
+            <button type="button" aria-label={`End the mandate of ${h}`}
+              onClick={() => { onAct({ act: "agents", home: h, mandate: null }) }}>End mandate</button>
+          )}
+        </>
       )}
     </div>
   )
@@ -259,7 +337,7 @@ const settingProps = ({ home, draft, setDraft, onAct }: SectionProps): SettingPr
  * (`pair`, #1594). No hooks: the drafts live in the page. */
 export function CoordinationSettings(p: SectionProps & { signing?: ReactNode; pair?: ReactNode; homes?: TaskHomes; by?: PatternBy }) {
   const s = settingProps(p)
-  const tasks = <MandateSetting {...s} now={p.now ?? Date.now()} homes={p.homes ?? NO_TASK_HOMES} />
+  const tasks = <MandateSetting {...s} now={p.now ?? Date.now()} homes={p.homes ?? NO_TASK_HOMES} by={p.by} />
   return (
     <section className="homes-section" aria-label={`Coordination Settings of ${s.h}`}>
       <h3 className="homes-add__title">Coordination Settings</h3>
