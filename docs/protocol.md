@@ -876,7 +876,8 @@ Built in the login service (`services/auth/internal/admin/read.go`,
 `services/auth/internal/consumers/read.go`), the console server
 (`console_server/threads.py`, `nats_read.py`, the routes `GET /v1/threads/<id>`,
 `GET /v1/latest/<home>/<agent>`, `GET /v1/posts?ids=`, `GET /v1/chat-link/<id>`)
-and the bridge (`internal/chatlinks.go`, `internal/requests.go`;
+and the bridge (`services/bridge/internal/chatlinks/chatlinks.go`,
+`services/bridge/internal/requests/requests.go`;
 [ADR-015's amendment of 2026-12-11](arc42/09-architecture-decisions.md#adr-015-the-bus-for-coding-agents),
 [arc42 §6.43 step 18](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
 
@@ -904,14 +905,17 @@ read — `AckNone`, `1 MiB/s`, inactive after 30 s, filtered on the home's
 deletes it 10 s later under the person's lock, so nothing outlives the read. A
 latest read is the service's own search: it makes and drops consumers to bisect
 the stream for the agent's ten newest posts, so the page costs one read. 403
-`you are not a member of this home` is the page's lock, 404 a root the stream no
-longer holds, 429 the 31st read of a minute, 400 a read that is none of the three.
+`you are not a member of this home` is the page's lock, 404 a home that is not
+(the console's own 404 names a root the stream no longer holds), 429 the 31st
+read of a minute, 400 a read that is none of the three.
 
 The console server answers the page. `GET /v1/threads/<id>?next=<cursor>`: one
 page of the root and its replies, `{"posts":[…],"next":"<cursor>"}`, at most 50
 posts, 2000 messages scanned or 4 MiB, the cursor the next page's or none.
 `GET /v1/latest/<home>/<agent>`: `{"posts":[…]}`. `GET /v1/posts?ids=`: the
-author and time alone, `{"posts":[{"id":…,"author":…,"at":…}],"locked":["<home>"]}`,
+author and time alone, and a reply's root's id — the page opens the root's
+thread, not the post's own —
+`{"posts":[{"id":…,"rootId":…,"author":…,"at":…}],"locked":["<home>"]}`,
 re-read at most four times per request for ids that stayed missing, a home that
 refuses named in `locked`. A post's row: `id`, `rootId` (the root's id on a
 reply), `author` (the subject's last token, a person's `hu:<anchor>`), `at` in
@@ -925,7 +929,11 @@ request scaffold's envelope
 answered on `deliver.person.<login>.req.<id>` in one last part,
 `{"result":{"v":1,"links":[{"id":…,"link":"https://…"}]}}` — the site's absolute
 https links, at most sixteen. A post the bridge never copied gets no link: the
-console shows the post without one, no error.
+console shows the post without one, no error. A closed home — halted or
+retired — gets no link either, and a link is shown only when it names the
+console's configured chat site (`CB_CONSOLE_CHAT_SITE`; unset, none is): a
+wrong link is never shown. A session asks at most five links in five seconds;
+past that the route answers 429.
 
 ## Polling vs push
 

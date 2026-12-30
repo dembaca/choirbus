@@ -2656,12 +2656,16 @@ subject, so no NATS filter selects one thread. Direct messages are read only by 
    read that runs out of time never looks complete: the thread answers its partial page with the cursor, latest and
    ids 503. A root outside the stream answers 404, a Mattermost id the empty list. **The chat's link** beside a
    thread is the bridge's answer to the console's own request (`req.chatlinks.<anchor>.<login>`): a permalink when
-   the bridge holds one, none without — no bridge, no copy, no answer: no link and no error.
+   the bridge holds one, none without — no bridge, no copy, no answer, a closed home, a link that names a site other
+   than the console's configured chat's (`CB_CONSOLE_CHAT_SITE`; unset, none is): no link and no error, and a
+   session asks at most five in five seconds (past that 429).
 3. **What a thread shows:** each post's id, `rootId` (the root's id on a reply), author (the subject's last token,
    an agent's name or `hu:<anchor>`, never a body field; the page shows the cards' readable names), `at` in
    milliseconds and text with the bus word, decoded strictly; never raw props, file ids or the `mm` id. Answers on
-   `<bus>.ans` are not read. An ids read answers author and time alone; ids of a home that refused the read are
-   collected under `locked` and the page shows its lock with the home's name, and ids that stayed missing stay text.
+   `<bus>.ans` are not read. An ids read answers author and time alone, and a reply's root's id — the page opens
+   the root's thread; ids of a home the login is not a member of (the service's 403) or that is not (404) are
+   collected under `locked` and the page shows its lock with the home's name, any other refusal — a closed home, a
+   login gone — leaves its ids missing without the lock, and ids that stayed missing stay text.
 4. **Bounds:** a thread page at most 50 posts, 2000 messages scanned or 4 MiB, ending early with a cursor, never an
    error, and a latest read reads past them to the stream's end for its one agent, or its ten would be older ones;
    an ids read re-reads at most four times for posts that stayed missing, one budget for the whole request, and
@@ -2733,7 +2737,7 @@ deletion); the console's server (`console/server/src/console_server/app.py`'s `/
 `helloPostId`) and pages (`Detail.tsx`'s latest list and the thread that takes the drawer's place, `ThreadDrawer.tsx`,
 `threadPosts.ts`, `postRefs.ts`, `markdown.tsx`'s id links, `Decision.tsx`, `Asks.tsx`'s counts from the unfold of a
 row, `api/http.ts`'s refused read with its status and the server's word, `App.tsx`); the bridge
-(`services/bridge/internal/chatlinks.go`, `internal/requests.go`, `cmd/bridged/requests.go`:
+(`services/bridge/internal/chatlinks/chatlinks.go`, `services/bridge/internal/requests/requests.go`, `services/bridge/cmd/bridged/requests.go`:
 `req.chatlinks.<anchor>.<login>` and its answer). Nothing in the MCP server. Docs: RT-6.43 steps 3 and 6 and a step for the
 read, point 10's row, RISK-12 to RISK-14, Section 8.2's console row, `docs/protocol.md`, the site's console feature
 and Security Q&A.
