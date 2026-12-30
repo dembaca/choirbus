@@ -184,8 +184,8 @@ export function answeredText(ask: Ask): string {
   return list.length > 2 ? `answered: ${KEYS[at]}` : `answered: ${list[at]}`
 }
 
-/** The asks (#285): one row each with "for you" (the strongest mark, in every
- * view) or "may answer" (weaker), the need with agent, home, asked human and kind
+/** The asks (#285): one row each with "for you" while the ask waits on you (the strongest
+ * mark, in every view) or "may answer" (weaker), the need with agent, home, asked human and kind
  * below it, the age, the state ("answered: go" replaces it once answered), and the
  * thread button with its post count and the red count of replies by others since
  * the operator last opened the thread. A click on the
@@ -490,7 +490,8 @@ function toggling(open: boolean, onToggle: () => void) {
   }
 }
 
-/** Whose the ask is to answer, nobody's once it expired, and whether it is a foreign request's (ADR-045). */
+/** Whose the ask is to answer — nobody's once it is answered or expired — and whether it is a
+ * foreign request's (ADR-045). */
 function RowChips({ ask }: { ask: Ask }) {
   const request = ask.foreign && <span className="chip">request</span>
   if (ask.end === "expired") return <span className="asks__chip">{request}</span>
@@ -498,7 +499,7 @@ function RowChips({ ask }: { ask: Ask }) {
     <span className="asks__chip">
       {request}
       {ask.forMe === null && <span className="muted" title="no operator anchor until the login's own record has arrived">n/a</span>}
-      {ask.forMe && <span className="chip chip--for-me" title="asked human: you">for you</span>}
+      {ask.forMe && isOpen(ask) && <span className="chip chip--for-me" title="asked human: you">for you</span>}
       {!ask.forMe && ask.mayAnswer &&
         <span className="chip chip--may-answer" title="an agent whose owner or trusts name you">may answer</span>}
     </span>
