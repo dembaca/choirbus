@@ -478,7 +478,7 @@ async def test_after_a_signed_go_the_agent_has_the_same_approval_again_expired_i
         _later(monkeypatch)
         assert await _deliver(w, card, env, at + 1, seq=ANSWER_SEQ + 1) == REPEAT
         assert await w.items(timeout=0.3) == []
-        assert w.port._ran_out == {}  # no notice remembered either
+        assert w.port._notices == {}  # no notice remembered either
     finally:
         await w.inbox.close()
     assert asks.chosen_answers(ME)[ASK_ID] == "go"

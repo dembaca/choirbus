@@ -54,7 +54,7 @@ from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 from nats.errors import Error as NatsError, SlowConsumerError
 
-from . import (a2a, askhint, askstate, backlog, foreignmark, handover, ids, machine as machine_mod, outage,
+from . import (a2a, askhint, askrefused, askstate, backlog, foreignmark, handover, ids, machine as machine_mod, outage,
                reconnect, refusals, secret_scan)
 from .backlog import Backlog, Item as BacklogItem, Pin, Skipped, Stuck
 from .login import LoginError, NKey
@@ -179,7 +179,8 @@ NAME_HASH_LEN = 25
 # The subject tokens that stand where an agent's name stands in some subject, or beside it;
 # a name equal to one (in any case) is no agent's (#274). Go callout.reservedNames.
 RESERVED_NAMES = frozenset((
-    "account", "accounts", "anchor", "ask", "askhint", "askstate", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
+    "account", "accounts", "anchor", "ask", "askhint", "askrefused", "askstate", "attest", "bot", "bridge", "bus", "ch",
+    "console-metrics",
     "copied", "crown", "deliver", "directory", "dm", "hu", "identity", "import", "machine", "mattermost", "member",
     "metrics", "moved", "notice", "person", "planb", "presence", "req", "stats", "v1", "x",
 ))
@@ -3593,6 +3594,10 @@ class NatsBus:
         self.hint_source: Callable[[], list[askhint.AskHint]] | None = None
         self._hint_sent: tuple[askhint.AskHint, ...] | None = None  # the hints of the last record
         self._hint_sent_at = 0.0  # monotonic
+        # #1881: the answers this host refused, for the refused record of its own; None: no record.
+        self.refused_source: Callable[[], list[askrefused.Refused]] | None = None
+        self._refused_sent: tuple[askrefused.Refused, ...] | None = None  # the notes of the last record
+        self._refused_sent_at = 0.0  # monotonic
         self._ask_now = asyncio.Event()
         self._ask_sent: tuple[OpenAsk, ...] | None = None  # the asks of the last record published
         self._ask_sent_at = 0.0  # monotonic
@@ -5650,6 +5655,12 @@ class NatsBus:
                 raise
             except Exception as exc:  # noqa: BLE001 — a note for people, never a reason to stop
                 log.info("nats bus: the ask hint record was not published: %s", type(exc).__name__)
+            try:  # #1881: and the record of the answers that were refused, only when there is one to say
+                await self.publish_refused()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 — a note for people, never a reason to stop
+                log.info("nats bus: the ask refused record was not published: %s", type(exc).__name__)
             try:  # #667 part 2: after the record, the full cards it may cut
                 await self.publish_cards()
             except asyncio.CancelledError:
@@ -5741,6 +5752,32 @@ class NatsBus:
             return False
         await self._publish(self._hint_subject, askhint.encode(list(hints), self._iat()))
         self._hint_sent, self._hint_sent_at = hints, now
+        return True
+
+    @property
+    def _refused_subject(self) -> str:
+        """`<presence>.askrefused.<home>.<name>`: the one subject the login service grants this agent for the
+        answers it refused (#1881), in its home alone."""
+        return f"{self._s.presence}.askrefused.{self._channel(self._s.home)}.{self.name}"
+
+    async def publish_refused(self) -> bool:
+        """The record of the answers this host refused, when they changed or it is due for renewal while there is
+        one (an empty list publishes only to replace one that was sent: an old record runs out by its exp anyway);
+        True when one went out. A host that refused none sends none at all, so an older console never sees the
+        subject (#1881, RT-6.56 step 5b)."""
+        source = self.refused_source
+        if source is None:
+            return False
+        notes = tuple(source())
+        now = time.monotonic()
+        sent = self._refused_sent
+        due = sent is not None and bool(notes) and now - self._refused_sent_at >= ASK_RENEW_SEC
+        silent = sent is None and not notes  # never sent one and has none: say nothing
+        unchanged = notes == sent and not due
+        if silent or unchanged:
+            return False
+        await self._publish(self._refused_subject, askrefused.encode(list(notes), self._iat()))
+        self._refused_sent, self._refused_sent_at = notes, now
         return True
 
     def card_cut(self, ask: str) -> bool:

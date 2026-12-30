@@ -112,6 +112,13 @@ UNPINNED_WARNING = ("this host pins nobody: who is trusted still comes from name
                     "ADR-024 point 3); never you")
 
 
+NO_APPROVING_KEY_WARNING = (
+    "this host pins your keys, but none of them counts for approvals: no signed answer can be taken here, so an ask "
+    "of class effect or host stays open however often it is signed, and the console offers no passkey for it "
+    "(RT-6.56). A key that a key which counted signed in counts (RT-6.55): the console's page \"Manage\", under "
+    "\"Your Passkeys\", says which one does")
+
+
 def info(now: float | None = None) -> dict[str, Any]:
     """What `bus_info` shows of the pins (ADR-024 point 9): never a key's bytes, only the
     credential label and when it was confirmed. On a host without a pin, the warning."""
@@ -126,6 +133,8 @@ def info(now: float | None = None) -> dict[str, Any]:
         out["problem"] = f"{st.problem}: nobody is trusted on this host until the owner's keys are read from the console (RT-6.55)"
     if not st.pinned:
         out["warning"] = UNPINNED_WARNING
+    elif _no_approving_key(st, at):  # #1881, RT-6.56 step 5b: pinned, yet no signature can count
+        out["warning"] = NO_APPROVING_KEY_WARNING
     from . import everpinned, ownerkeys  # they import this module
 
     # #1494: whether a key of the owner was ever pinned here
@@ -133,6 +142,13 @@ def info(now: float | None = None) -> dict[str, Any]:
     if keys := ownerkeys.info(at):
         out["keys"] = keys  # where the owner's keys come from and which count (RT-6.55), never a key's bytes
     return out
+
+
+def _no_approving_key(st: State, at: float) -> bool:
+    """#1881 (RT-6.56 step 5b): pinned and no problem, yet no key of the owner's that counts for approvals (RT-6.55):
+    every signed answer is refused there, and the console offers no gesture for it (approvals.can_sign)."""
+    return st.pinned and not st.problem and not any(
+        p.live(at) and any(p.approves is None or k["cred"] in p.approves for k in p.keys) for p in st.pins)
 
 
 def _old_files_there() -> bool:

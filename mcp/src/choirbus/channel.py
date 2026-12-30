@@ -639,6 +639,7 @@ def notification(item: Mapping[str, Any]) -> dict[str, Any]:
                 "stale_hint",  # RT-6.65 step 8: why a post read back is not trusted, and to ask again
                 "asks_unread_hint",  # RT-6.11: the asks file could not judge the answer: it approves nothing
                 "expired_hint",  # RT-6.56 step 5a (#1656): a signed approval that ran out before it was read
+                "refused", "refused_hint",  # RT-6.56 step 5b (#1881): the rule that refused a signed answer, and what helps
                 "edited_hint",  # RT-6.42 step 1: an edited post's yes approves nothing: close the ask, ask anew
                 "answers_ask_of",  # RT-6.62 step 7: an open call answering a gone agent's ask: approves nothing
                 "signature_waived",  # RT-6.11 step 12: the answer needs no signature, by which level and setting; its words may say no

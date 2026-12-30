@@ -187,7 +187,9 @@ def key_id(spki: bytes) -> str:
 def _check_ask(obj: Mapping[str, Any], ask: AskFacts) -> None:
     if not ask.open or not ask.own:
         raise _refuse("ask", "the ask is not open or not this session's own")
-    same = (obj["ask"] == ask.id and obj["agent"] == ask.agent and obj["class"] == ask.cls
+    if obj["ask"] != ask.id or obj["agent"] != ask.agent:
+        raise _refuse("other-ask", "the approval is for another ask")  # #1881: told to nobody, as before
+    same = (obj["class"] == ask.cls
             and obj["action"] == ask.action and obj["object"] == ask.object and obj["scope"] == ask.scope
             and hmac.compare_digest(obj["card"], ask.card))
     if not same:

@@ -87,8 +87,11 @@ def test_a_host_approval_signed_by_a_fresh_passkey_gesture_passes_and_names_its_
 def test_the_approval_binds_the_ask_the_card_and_the_typed_action() -> None:
     raw = _effect()
     for other in (_facts(card=hashlib.sha256(b"other").hexdigest()), _facts(action="push"), _facts(object="o/r#13"),
-                  _facts(scope="PR 13"), _facts(id="n1:projekt-x:4712"), _facts(agent="agent-b")):
+                  _facts(scope="PR 13")):
         assert _rule(raw, other) == "card"
+    # #1881: another ask or another agent is a rule of its own, so a host tells people only of a card that moved
+    for elsewhere in (_facts(id="n1:projekt-x:4712"), _facts(agent="agent-b")):
+        assert _rule(raw, elsewhere) == "other-ask"
     assert _rule(raw, _facts(open=False)) == "ask" and _rule(raw, _facts(own=False)) == "ask"
     assert _rule(raw, _facts(answers=("yes", "no"))) == "answer"
     assert _rule(raw, _facts(cls="host", action="install")) == "card"                # a class cannot be changed
