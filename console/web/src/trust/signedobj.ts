@@ -313,14 +313,22 @@ const isEnum = (...values: string[]): Check => (v) => {
 
 type Schema = Record<string, Check>
 
+// The keys a record may leave out.
+const MAY_LACK = new WeakSet<Check>()
+const optional = (check: Check): Check => {
+  MAY_LACK.add(check)
+  return check
+}
+
 function fit(v: unknown, schema: Schema): void {
   if (typeof v !== "object" || v === null || Array.isArray(v)) throw bad("an object is needed")
   const have = Object.keys(v)
   const extra = have.filter((k) => !Object.hasOwn(schema, k)).sort()
   if (extra.length > 0) throw bad(`a key the kind does not have: ${extra[0]}`)
-  const missing = Object.keys(schema).filter((k) => !have.includes(k)).sort()
+  const missing = Object.entries(schema).filter(([k, check]) => !have.includes(k) && !MAY_LACK.has(check))
+    .map(([k]) => k).sort()
   if (missing.length > 0) throw bad(`a key is missing: ${missing[0]}`)
-  for (const [k, check] of Object.entries(schema)) check((v as Record<string, unknown>)[k])
+  for (const [k, check] of Object.entries(schema).filter(([k]) => have.includes(k))) check((v as Record<string, unknown>)[k])
 }
 
 const isObj = (schema: Schema): Check => (v) => fit(v, schema)
@@ -405,7 +413,7 @@ export const SCHEMAS: Record<Kind, Schema> = {
   // ADR-026 point 3 (#807): the organisation pattern the home's owner sets for `home`, and whether it allows the
   // owner's conversation partner; `until` at most 90 days after `iat`. Any other key refuses it whole.
   pattern: { signer: ANCHOR, signer_key: SIGNER_KEY, home: HOME, pattern: isEnum(...PATTERNS),
-    partners: isEnum(...PARTNERS), until: isInt(), ...TIMES },
+    partners: isEnum(...PARTNERS), until: isInt(), reviewers: optional(isEnum("designated")), ...TIMES },
 }
 
 /** The longest life of each kind's `exp` after its `iat` (points 3 and 5). */

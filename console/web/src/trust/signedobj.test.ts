@@ -217,6 +217,6 @@ describe("the pattern record (ADR-026 point 3, #807)", () => {
     expect(new Set(good.map((o) => o.partners))).toEqual(new Set(PARTNERS))
     expect(Math.max(...good.map((o) => o.until - o.iat))).toBe(TERM_MAX)
     expect(Object.keys(SCHEMAS.pattern).sort()).toEqual(
-      ["exp", "home", "iat", "nonce", "partners", "pattern", "signer", "signer_key", "until"])
+      ["exp", "home", "iat", "nonce", "partners", "pattern", "reviewers", "signer", "signer_key", "until"])
   })
 })

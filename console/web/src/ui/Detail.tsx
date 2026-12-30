@@ -9,6 +9,7 @@ import {
 import { AgentLabel, Context, NameSub, SharedMark, nameTitle } from "./AgentList"
 import { AskLink } from "./AskLink"
 import { CrownIcon } from "./icons"
+import { RoleButtons, RowRoles } from "./RoleMarks"
 import { Led } from "./Led"
 import { PostCount, agentPosts } from "./PostCount"
 import type { Light } from "../live"
@@ -67,7 +68,7 @@ function TitleLed({ light }: { light?: Light }) {
  * unanswered asks. An ask opened from a list shows on top of its agent's detail, or alone
  * when its agent is gone. Read-only: no answer button (stage 1). The cross
  * closes it; the drawer around it handles Esc and the arrow keys (App). */
-export function Detail({ api, card, ask, asks, stats = null, light, onClose, onFail, onShowAsk, threads = true }: {
+export function Detail({ api, card, ask, asks, stats = null, light, onClose, onFail, onShowAsk, threads = true, cards = [], anchor = "" }: {
   api: ConsoleApi
   card: AgentCard | null
   ask: Ask | null
@@ -77,6 +78,9 @@ export function Detail({ api, card, ask, asks, stats = null, light, onClose, onF
   stats?: ReadonlyMap<string, AgentStatsRow> | null
   /** The agent's light (#1644). */
   light?: Light
+  /** The whole fleet and the login's anchor: which role buttons act on this card (RT-6.70). */
+  cards?: AgentCard[]
+  anchor?: string
   onClose: () => void
   onFail: Fail
   /** A click on an ask here: the Asks page with that ask unfolded (#669); without
@@ -108,7 +112,9 @@ export function Detail({ api, card, ask, asks, stats = null, light, onClose, onF
           <NameSub name={named} />
           {named?.shared && <SharedMark />}
           {card && <span className={`pill pill--${stateClass(card.state)}`}>{stateText(card.state)}</span>}
-          {card?.crown && (
+          {card?.roles?.mine && <RoleButtons api={api} card={card} cards={cards} anchor={anchor} />}
+          {card && !card.roles?.mine && card.roles?.reviewer && <RowRoles card={{ ...card, roles: { ...card.roles, crown: null } }} />}
+          {card?.crown && !card.roles?.mine && (
             <span className="pill pill--bus pill--plain detail__crown">
               <CrownIcon size={12} /> coordinator of {card.home}
             </span>

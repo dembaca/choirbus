@@ -5,7 +5,7 @@ import { loadPattern, savePattern, type SavedPattern } from "../trust/patternSto
 import { TERM_MAX, type Pattern } from "../trust/signedobj"
 import { followSignerOf } from "./TrustFollow"
 import { failureText, loadKey, NoteLine, nowSec, sender } from "./TrustParts"
-import { Crown, RenewIcon, WarnIcon } from "./icons"
+import { RenewIcon, WarnIcon } from "./icons"
 import type { Note } from "./useApprovals"
 
 /** The first release whose hosts count a home's pattern. */
@@ -40,6 +40,20 @@ export function patternNow(saved: SavedPattern | null, cards: AgentCard[] | unde
   return telling.some((c) => c.pattern === "ad-hoc") ? "ad-hoc" : "coordinator"
 }
 
+/** Whether "Designated Reviewers" stands on Yes: this browser's own record for SETTLE_SEC; then a home where an
+ * agent wants, holds or ends the role says so; else the record while its term runs. The hosts state no such
+ * thing, so another browser learns it only from a role in use. */
+export function reviewersNow(saved: SavedPattern | null, cards: AgentCard[] | undefined, home: string, now: number): boolean {
+  const kept = saved && now < saved.until ? saved : null
+  if (kept && now - kept.iat < SETTLE_SEC) return kept.reviewers === true
+  return reviewersOf(cards, home).length > 0 || kept?.reviewers === true
+}
+
+/** The home's agents that hold the reviewer role, one that ends it too. */
+export const reviewersOf = (cards: AgentCard[] | undefined, home: string): AgentCard[] =>
+  (cards ?? []).filter((c) => bare(c.home) === bare(home)
+    && (c.roles?.reviewer?.state === "active" || c.roles?.reviewer?.state === "ending"))
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 const dayText = (sec: number): string => {
   const d = new Date(sec * 1000)
@@ -50,15 +64,16 @@ const dayText = (sec: number): string => {
 export interface PatternBy { api: ConsoleApi; anchor: string; view: KeysView | null; cards?: AgentCard[] }
 
 /** Has the passkey sign the record, sends it and only then keeps it in this browser. */
-export async function signPattern(by: PatternBy, home: string, pattern: Pattern, now: number): Promise<SavedPattern> {
+export async function signPattern(by: PatternBy, home: string, pattern: Pattern, now: number,
+  reviewers = false): Promise<SavedPattern> {
   const signer = followSignerOf(by.view, loadKey(by.anchor)?.cred ?? null, location.hostname)
   // a pattern has no form without a signature
   if (signer.key === null || signer.unsigned || by.anchor === "") throw new Error(signer.why ?? "This needs your passkey.")
   const iat = Math.max(now, (loadPattern(by.anchor, home)?.iat ?? 0) + 1), until = iat + TERM_MAX
   // nothing is awaited before the gesture: the browser asks for the passkey only right after a click
-  const raw = await patternEnvelope({ signer: by.anchor, signerKey: signer.key, home, pattern, now: iat, until, rp: signer.rp })
+  const raw = await patternEnvelope({ signer: by.anchor, signerKey: signer.key, home, pattern, now: iat, until, rp: signer.rp, reviewers })
   await sender(by.api)(home, raw)
-  const saved = { pattern, iat, until }
+  const saved = { pattern, iat, until, ...(reviewers ? { reviewers } : {}) }
   savePattern(by.anchor, home, saved)
   return saved
 }
@@ -75,49 +90,76 @@ function OlderHosts({ hosts }: { hosts: AgentCard[] }) {
   )
 }
 
-/** "👑 Coordinator / No coordinator" of an own home; `tasks` ("Accept tasks from") stands on its line only with a
- * coordinator. "Save with passkey" appears once the switch differs from what stands. */
+/** A line "label  Yes | No" of the two switches. */
+function YesNo({ label, group, yes, onPick }: { label: string; group: string; yes: boolean; onPick: (yes: boolean) => void }) {
+  return (
+    <>
+      <span className="homes-pattern__label">{label}</span>
+      <fieldset className="approvals-levels" aria-label={group}>
+        <button type="button" aria-pressed={yes} onClick={() => { onPick(true) }}>Yes</button>
+        <button type="button" aria-pressed={!yes} onClick={() => { onPick(false) }}>No</button>
+      </fieldset>
+    </>
+  )
+}
+
+function ReviewerNames({ cards, home }: { cards: AgentCard[] | undefined; home: string }) {
+  return (
+    <ul className="homes-people" aria-label={`Reviewers in ${home}`}>
+      {reviewersOf(cards, home).map((c) => <li key={c.name} className="homes-person"><span>{c.displayName}</span></li>)}
+    </ul>
+  )
+}
+
+/** "Designated Coordinator" and "Designated Reviewers" of an own home, one signed record (RT-6.70 step 8);
+ * `tasks` ("Accept tasks from") stands on the first line only with a coordinator. "Save with passkey" appears
+ * once a switch differs from what stands. */
 export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy; tasks: ReactNode }) {
   const [picked, setPicked] = useState<Pattern | null>(null)
+  const [pickedReviewers, setPickedReviewers] = useState<boolean | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
   const saved = loadPattern(by.anchor, home)
   const stands = patternNow(saved, by.cards, home, nowSec())
+  const reviewersStand = reviewersNow(saved, by.cards, home, nowSec())
   const shown = picked ?? stands
+  const reviewers = pickedReviewers ?? reviewersStand
   const none = shown === "ad-hoc"
-  const ends = saved?.pattern === "ad-hoc" && nowSec() < saved.until ? saved.until : null
+  const switched = shown !== stands || reviewers !== reviewersStand
+  const ends = (saved?.pattern === "ad-hoc" || saved?.reviewers) && nowSec() < saved.until ? saved.until : null
   const save = async (): Promise<void> => {
     if (busy) return
     setBusy(true)
     setNote(null)
     try {
-      await signPattern(by, home, shown, nowSec())
+      await signPattern(by, home, shown, nowSec(), reviewers)
       setPicked(null)
+      setPickedReviewers(null)
     } catch (e: unknown) {
       setNote({ text: failureText(e), login: e instanceof TrustRefused ? e.login : null })
     }
     setBusy(false)
   }
-  const option = (value: Pattern, label: ReactNode) => (
-    <button type="button" aria-pressed={shown === value} onClick={() => { setPicked(value); setNote(null) }}>{label}</button>
-  )
   return (
     <div className="homes-setting homes-pattern">
       <div className="homes-pattern__line">
-        <fieldset className="approvals-levels" aria-label={`Coordinator of ${home}`}>
-          {option("coordinator", <><Crown /> Coordinator</>)}
-          {option("ad-hoc", "No coordinator")}
-        </fieldset>
-        {none && shown === stands && (
+        <YesNo label="Designated Coordinator" group={`Coordinator of ${home}`} yes={!none}
+          onPick={(yes) => { setPicked(yes ? "coordinator" : "ad-hoc"); setNote(null) }} />
+        {!switched && (none || reviewers) && (
           <button type="button" className="homes-icon" aria-label="Renew" title={ends === null ? "Renew" : `until ${dayText(ends)}`}
             disabled={busy} onClick={() => { void save() }}><RenewIcon /></button>
         )}
         {!none && tasks}
       </div>
+      <div className="homes-pattern__line">
+        <YesNo label="Designated Reviewers" group={`Reviewers of ${home}`} yes={reviewers}
+          onPick={(yes) => { setPickedReviewers(yes); setNote(null) }} />
+        {reviewers && <ReviewerNames cards={by.cards} home={home} />}
+      </div>
       {none && <OlderHosts hosts={olderHosts(by.cards, home)} />}
-      {shown !== stands && (
+      {switched && (
         <div className="homes-pattern__save">
-          {none && <span className="homes-note">until {dayText(nowSec() + TERM_MAX)}</span>}
+          {(none || reviewers) && <span className="homes-note">until {dayText(nowSec() + TERM_MAX)}</span>}
           <button type="button" className="homes-primary" disabled={busy} onClick={() => { void save() }}>Save with passkey</button>
         </div>
       )}

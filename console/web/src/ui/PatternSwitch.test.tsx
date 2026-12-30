@@ -11,7 +11,7 @@ import type { AgentCard, ConsoleApi, KeysView, TrustSend } from "../api/types"
 import { loads, parse, TERM_MAX, unb64u } from "../trust/signedobj"
 import { loadPattern, onPatterns, savePattern } from "../trust/patternStore"
 import { forget, pageGlobals, render } from "./hookTestHelper"
-import { olderHosts, patternNow, PatternSwitch, tooOld, type PatternBy } from "./PatternSwitch"
+import { olderHosts, patternNow, PatternSwitch, reviewersNow, tooOld, type PatternBy } from "./PatternSwitch"
 
 const card = (over: Partial<AgentCard>): AgentCard =>
   ({ name: "a", displayName: "agent-a", home: "alpha", state: "idle", version: "0.134.0", pattern: null, ...over }) as AgentCard
@@ -37,6 +37,11 @@ function page(cards: AgentCard[] = [], sent: TrustSend[] = [], view: KeysView | 
     button,
     renew: () => tree().find((e) => e.props["aria-label"] === "Renew"),
     click: (label: string) => { (button(label)?.props.onClick as () => void)() },
+    pick: (group: "Coordinator" | "Reviewers", word: "Yes" | "No") => {
+      const set = tree().find((e) => e.props["aria-label"] === `${group} of alpha`)
+      const found = all(set?.props.children).find((e) => e.type === "button" && text(e.props.children) === word)
+      ;(found?.props.onClick as () => void)()
+    },
     tasks: () => tree().some((e) => e.props.id === "tasks"),
     shown: () => tree().map((e) => typeof e.props.children === "string" ? e.props.children : text(e.props.children)).join("|"),
   }
@@ -47,7 +52,7 @@ beforeEach(() => {
   for (const [k, v] of Object.entries(pageGlobals())) vi.stubGlobal(k, v)
 })
 
-describe("the switch Coordinator / No coordinator of a home (ADR-026 point 3, #807)", () => {
+describe("the switches Designated Coordinator and Designated Reviewers of a home (ADR-026 point 3, #807)", () => {
   it("counts a host before 0.134.0, or one that states no release, as too old", () => {
     expect(["0.133.9", "0.99.0", ""].map(tooOld)).toEqual([true, true, true])
     expect(["0.134.0", "0.134.1", "1.0.0", "v0.135.0"].map(tooOld)).toEqual([false, false, false, false])
@@ -86,13 +91,13 @@ describe("the switch Coordinator / No coordinator of a home (ADR-026 point 3, #8
     expect(p.tasks()).toBe(true)
     expect(p.button("Save with passkey")).toBeUndefined()
     expect(p.shown()).not.toContain("0.133.0")
-    p.click("No coordinator")
+    p.pick("Coordinator", "No")
     expect(p.tasks()).toBe(false)
     expect(p.button("Save with passkey")).toBeDefined()
     expect(p.shown()).toContain("until ")
     expect(p.shown()).toContain("agent-a")
     expect(p.shown()).toContain("0.133.0")
-    p.click("👑")
+    p.pick("Coordinator", "Yes")
     expect(p.tasks()).toBe(true)
     expect(p.button("Save with passkey")).toBeUndefined()
   })
@@ -100,7 +105,7 @@ describe("the switch Coordinator / No coordinator of a home (ADR-026 point 3, #8
   it("signs an ad-hoc record of 90 days with the passkey, sends it to the home and keeps it", async () => {
     const sent: TrustSend[] = []
     const p = page([], sent)
-    p.click("No coordinator")
+    p.pick("Coordinator", "No")
     p.click("Save with passkey")
     await vi.waitFor(() => { expect(loadPattern("hu-dion", "alpha")).not.toBeNull() })
     expect(sent.map((s) => s.home)).toEqual(["alpha"])
@@ -116,7 +121,7 @@ describe("the switch Coordinator / No coordinator of a home (ADR-026 point 3, #8
   it("sends nothing for a person without a passkey", async () => {
     const sent: TrustSend[] = []
     const p = page([], sent, { rp_id: "", keys: [], removed: [] } as unknown as KeysView)
-    p.click("No coordinator")
+    p.pick("Coordinator", "No")
     p.click("Save with passkey")
     await vi.waitFor(() => { expect(p.button("Save with passkey")?.props.disabled).toBe(false) })
     expect(sent).toEqual([])
@@ -137,8 +142,35 @@ describe("the switch Coordinator / No coordinator of a home (ADR-026 point 3, #8
     await vi.waitFor(() => { expect(p.renew()?.props.disabled).toBe(false) })
     expect(String(p.renew()?.props.title)).toMatch(/^until \d{1,2} [A-Z][a-z]{2} \d{4}$/)
     // switched and not yet saved: the save button's turn, no second way
-    p.click("👑")
+    p.pick("Coordinator", "Yes")
     expect(p.renew()).toBeUndefined()
+  })
+
+  it("signs \"Designated Reviewers: Yes\" into the record and leaves the key out for No (RT-6.70)", async () => {
+    const sent: TrustSend[] = []
+    const p = page([], sent)
+    const record = (at: number): object => {
+      const env = loads(new TextEncoder().encode(sent[at]?.envelope)) as { object: string }
+      return parse(unb64u(env.object))[1]
+    }
+    p.pick("Reviewers", "Yes")
+    p.click("Save with passkey")
+    await vi.waitFor(() => { expect(loadPattern("hu-dion", "alpha")?.reviewers).toBe(true) })
+    expect(record(0)).toMatchObject({ pattern: "coordinator", reviewers: "designated" })
+    await vi.waitFor(() => { expect(p.button("Save with passkey")).toBeUndefined() })
+    p.pick("Reviewers", "No")
+    p.click("Save with passkey")
+    await vi.waitFor(() => { expect(sent).toHaveLength(2) })
+    expect(record(1)).not.toHaveProperty("reviewers")
+  })
+
+  it("takes a role in use for Yes, but what this browser just signed first", () => {
+    const held = card({ roles: { mine: true, crown: null, reviewer: { state: "active" } } })
+    const saved = { pattern: "coordinator" as const, iat: 1000, until: 1000 + TERM_MAX }
+    expect(reviewersNow(null, [], "alpha", 1600)).toBe(false)
+    expect(reviewersNow(null, [held], "alpha", 1600)).toBe(true)
+    expect(reviewersNow(saved, [held], "alpha", 1100)).toBe(false)
+    expect(reviewersNow({ ...saved, reviewers: true }, [], "alpha", 1600)).toBe(true)
   })
 
   it("tells the page when a pattern was kept", () => {

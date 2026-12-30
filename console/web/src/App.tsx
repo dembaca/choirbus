@@ -509,7 +509,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
           {threadRow
             ? <ThreadDrawer api={api} ask={threadRow} operator={me} onClose={closeDetail} onRead={onRead} onFail={fail} />
             : <Detail api={api} card={agent} ask={askRow} asks={asks} stats={agentStats} light={agentLight(agent, lit)}
-                onClose={closeDetail} onFail={fail} onShowAsk={showAsk} threads={!member} />}
+                onClose={closeDetail} onFail={fail} onShowAsk={showAsk} threads={!member} cards={cards} anchor={me?.anchor ?? ""} />}
         </aside>
       )}
       <AddAgentDrawer state={addAgent} me={me} cards={cards} reads={counts} />
