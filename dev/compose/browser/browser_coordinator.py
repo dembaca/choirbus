@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from playwright.sync_api import Page, expect
 from smoke_common import CONSOLE
 from steps import (
-    Authenticator, add_passkey, coordinator_option, forget_signed_patterns, open_home, passkey_listed, save_button,
+    REFILL_MS, Authenticator, add_passkey, coordinator_option, forget_signed_patterns, open_home, passkey_listed, save_button,
     save_with_passkey, sign_in,
 )
 
@@ -18,7 +18,6 @@ if TYPE_CHECKING:
 
 PERSON = "carol"
 DEVICE = "coordinator test"
-REFILL_MS = 6_000
 STATED_MS = 90_000  # an agent states its home's pattern with its presence, about once a minute
 
 
@@ -65,8 +64,8 @@ def test_a_home_without_a_coordinator_and_back(page: Page, home: Callable[[str],
     # For five minutes the page trusts its own memory of what it signed. Without it the switch can only show what
     # the home's agent states over the bus.
     forget_signed_patterns(page)
-    # The login service takes ten requests of a person at once and then two a second. A second load right after the
-    # first gets a 429 for the key list, which the page does not read again: nothing on it can be signed then.
+    # A second load right after the first gets a 429 for the key list, which the page does not read again: nothing on
+    # it can be signed then.
     page.wait_for_timeout(REFILL_MS)
     page.reload()
     open_home(page, here)

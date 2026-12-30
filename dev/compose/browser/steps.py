@@ -49,6 +49,9 @@ def wait_for_console(timeout: float = 120) -> None:
         time.sleep(2)
 
 
+# The login service takes ten requests of a person at once and then two a second, whoever sends them: the page, the
+# test's own session, reads and acts alike. After this pause a click on the page is not refused with a 429.
+REFILL_MS = 6_000
 SESSION_SEC = 300   # young enough to make and remove keys (10 minutes) and never renewed within a test
 _sessions: dict[str, tuple[float, Any]] = {}
 
@@ -238,7 +241,7 @@ def open_home(page: Page, home: str) -> Locator:
 
 def remove_home(page: Page, home: str) -> None:
     """"Remove" on the home's row, and yes to the browser's own question (`window.confirm`), which Playwright
-    would answer with no."""
+    would answer with no. Opening the page has used up most of what the login service takes at once."""
     asked: list[str] = []
 
     def yes(dialog: Any) -> None:
@@ -246,8 +249,14 @@ def remove_home(page: Page, home: str) -> None:
         dialog.accept()
 
     page.once("dialog", yes)
-    home_row(page, home).get_by_role("button", name=f"Remove {home}", exact=True).click()
-    home_row(page, home).wait_for(state="hidden")
+    page.wait_for_timeout(REFILL_MS)
+    row = home_row(page, home)
+    row.get_by_role("button", name=f"Remove {home}", exact=True).click()
+    try:
+        row.wait_for(state="hidden")
+    except Error:
+        said = [*row.get_by_role("status").all_inner_texts(), *page.get_by_role("alert").all_inner_texts()]
+        raise StepFailed(f"{home} is still listed after Remove; the page says {scrub(str(said))[:300]}") from None
     if asked != ["confirm"]:
         raise StepFailed(f"removing a home asked {asked}, not one question")
 
