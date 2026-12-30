@@ -17,9 +17,11 @@ import (
 // posts behind the ids an ask names. Who may read is a member of the home and nothing wider —
 // directly or through the token's groups, as the person's own list of homes grants (ADR-043
 // point 5); an operator only as a member, a public home nobody's, a halted or retired home
-// nobody's; the check runs at every read, so a membership that ended closes the read at once.
-// Never a direct message: no filter of the read names one. The route never sees a post: the
-// login service makes the consumer, the person's own credential reads the deliveries.
+// nobody's; the check runs at every read, so a membership that ended closes the read
+// within 10 s: the consumer it made is deleted that soon, and between the check and the
+// making lies no lock. Never a direct message: no filter of the read names one. The route
+// never sees a post: the login service makes the consumer, the person's own credential
+// reads the deliveries.
 
 // readBody is what the console's server sends: its own login, the home and one of the three
 // reads. Anything else is refused; unknown fields too (decode).
