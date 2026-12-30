@@ -8,14 +8,15 @@ import { useHomeSettings } from "./homeSettings"
 import { OtherHomes, followSignerOf } from "./TrustFollow"
 import { NotSigned } from "./NotSigned"
 import { NoAgentHere } from "./NoAgentHere"
-import { gestureCancelled, LOGIN_STALE_TEXT, MandateChoice, MandateBy, mandateBothFailedText, mandateEndFailedText, mandateHalfText, mandateProblem, mandateSaved, mandateSay, mandateSentText, mandateUnsignedMark, loginStale, signMandate } from "./MandateSign"
+import { gestureCancelled, MandateChoice, MandateBy, mandateBothFailedText, mandateEndFailedText, mandateHalfText, mandateProblem, mandateSaved, mandateSay, mandateSentText, mandateUnsignedMark, signMandate } from "./MandateSign"
 import { patternNow, PatternSwitch, type PatternBy } from "./PatternSwitch"
 import { loadPattern, onPatterns } from "../trust/patternStore"
 import { onMandates } from "../trust/mandateStore"
 import { keyState } from "../trust/unsigned"
 import { failureText, loadKey, nowSec, useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
-import { useMyAgents, agentIn, maySave } from "./useMyAgents"
+import { useMyAgents, agentIn, maySave, NO_RIGHT_TIP } from "./useMyAgents"
+import { freshFirst } from "./freshLogin"
 import { BotIcon, CrossIcon, Crown, HourglassIcon, PencilIcon, TrashIcon, ClockIcon } from "./icons"
 import { endsSoon, shortDay } from "./term"
 import "./Homes.css"
@@ -236,34 +237,34 @@ function MandateAsk({ h, coordinator, day, note, busy, onSign, onCancel }: {
  * service, with the failure named (the hosts that pin the key end it only once the record reaches them) — but
  * where both steps fail the entry was not ended either (#1383); a second that fails leaves the signature
  * counting, with the page's notice saying so — another click tries both again. A cancelled gesture changes
- * nothing (#1383): neither step goes on. A login too old to send is named before the passkey is asked for,
- * with the link of a fresh one. */
+ * nothing (#1383): neither step goes on. A login too old to send gets its fresh one in the pop-up before the
+ * passkey is asked for (#1812, `freshFirst`); where none comes, the line says why. `noRight` keeps a mandate
+ * from being set, never from being ended. */
 function MandatePasskey({ h, by, choice, mandate, quiet, onAct, noRight }: {
   h: string; by: MandateBy; choice: MandateChoice
   mandate: { home: string; until?: string; note?: string } | null | undefined
   /** Whether the fields were never touched: the record's own rules are not said yet (#1383). */
   quiet: boolean
   onAct: Act
-  /** The home's settings may not be saved now (#1812): the passkey's button stays off until they may. */
+  /** The home's settings may not be saved now (#1812): the passkey's button stays off until they may —
+   * for a mandate that is set; its end is always possible. */
   noRight?: boolean
 }) {
   const [ask, setAsk] = useState(false)
   const [busy, setBusy] = useState(false)
   const [line, setLine] = useState<{ text: string; login: string | null } | null>(null)
   const end = choice.coordinator === ""
+  const off = noRight === true && !end // an end is always possible (#1812)
   const problem = mandateProblem(choice, nowSec())
   const say = (text: string, e?: unknown): void => {
     setLine({ text, login: e instanceof TrustRefused ? e.login : null })
   }
   const save = async (): Promise<void> => {
     if (busy || mandate === undefined) return
-    setBusy(true) // one gesture at a time: a second click starts no second passkey request
     setAsk(false)
-    if (loginStale(by, nowSec())) { // before the passkey: the login would refuse the send anyway
-      setLine({ text: LOGIN_STALE_TEXT, login: by.fresh?.login ?? null })
-      setBusy(false)
-      return
-    }
+    // before the passkey: the login would refuse the send anyway
+    if (!await freshFirst(by.api, by.fresh, { setBusy, setNote: setLine })) return
+    setBusy(true) // one gesture at a time: a second click starts no second passkey request
     setLine({ text: "Waiting for your passkey…", login: null })
     let signed: string | null = null
     let refused: unknown = null
@@ -289,7 +290,8 @@ function MandatePasskey({ h, by, choice, mandate, quiet, onAct, noRight }: {
   }
   return (
     <>
-      <button type="button" className="homes-primary" disabled={mandate === undefined || problem !== null || busy || noRight === true}
+      <button type="button" className="homes-primary" disabled={mandate === undefined || problem !== null || busy || off}
+        title={off ? NO_RIGHT_TIP : undefined}
         aria-label={`Save the mandate of ${h} with the passkey`}
         onClick={() => { setLine(null); setAsk(true) }}>Save with passkey</button>
       {!quiet && problem !== null && <p className="homes-note homes-follow__line" role="alert">{problem}</p>}
@@ -1180,8 +1182,7 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
                 open={openHome.open === home.name} onEdit={() => { openHome.toggle(home.name) }}
                 onAct={act} confirm={confirm} onAddAgent={onAddAgent} noAgent={agentIn(mine, home.name) === false} retiredTermSec={d.retired_term_sec} now={now}
                 approvals={cells(home.name, home.public)}>
-                <HomeForms home={home} by={{ api, anchor: me.anchor ?? "", view: approvals.view, cards,
-                  ...(me.loginFreshUntil !== undefined ? { fresh: { until: me.loginFreshUntil, login: me.freshLogin } } : {}) }} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
+                <HomeForms home={home} by={{ api, anchor: me.anchor ?? "", view: approvals.view, cards, fresh: { me, onMe } }} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
                   signing={selects(home.name, home.public)} pair={pair(home.name)}
                   noAgent={agentIn(mine, home.name) === false} noRight={maySave(mine, home.name) === false} onAddAgent={onAddAgent}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }}
@@ -1190,7 +1191,7 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
             )} />
           </YourHomes>
           {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine.agents} open={follow} onAddAgent={onAddAgent}
-            noRight={(h) => maySave(mine, h) === false}
+            noRight={(h) => maySave(mine, h) === false} onMe={onMe}
             approvals={memberParts} keys={keys} reads={reads} onKeys={approvals.setView} />}
         </div>
       )}

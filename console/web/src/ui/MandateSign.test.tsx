@@ -7,9 +7,10 @@ vi.mock("../trust/passkey", async (orig) => ({
   sign: vi.fn(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" })),
 }))
 
+import { NO_RIGHT_TIP } from "./useMyAgents"
 import type { AgentsDraft } from "./Homes"
 import { CoordinationSettings } from "./Homes"
-import type { ConsoleApi, HomeAct, HomeAgents, HomeRecord, KeysView, TrustSend } from "../api/types"
+import type { ConsoleApi, HomeAct, HomeAgents, HomeRecord, KeysView, Operator, TrustSend } from "../api/types"
 import { loads, MANDATE_TERM, parse, unb64u } from "../trust/signedobj"
 import { loadMandate, onMandates, saveMandate, type SavedMandate } from "../trust/mandateStore"
 import { forget, pageGlobals, render } from "./hookTestHelper"
@@ -212,14 +213,18 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     expect((end(tree(never))?.props as { disabled?: boolean }).disabled ?? false).toBe(false)
   })
 
-  it("names a login too old before the passkey is asked for, with the link of a fresh one (#1383)", async () => {
+  it("gets a login too old its fresh one before the passkey is asked for, and says where none came (#1383, #1812)", async () => {
+    const { sign } = await import("../trust/passkey")
+    vi.mocked(sign).mockClear()
+    const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
+    vi.stubGlobal("window", { open: () => null, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
     const sent: TrustSend[] = []
     const api = { trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi
     const home: HomeRecord = { name: "alpha", owner: "dion", public: true }
     let draft: AgentsDraft = {}
     const tree = () => all(render(() => CoordinationSettings({
       home, draft, setDraft: (patch: Partial<AgentsDraft>) => { draft = { ...draft, ...patch } }, onAct: () => {},
-      by: { api, anchor: "hu-dion", view: VIEW, fresh: { until: Date.now() - 1000, login: "/login?fresh=1" } },
+      by: { api, anchor: "hu-dion", view: VIEW, fresh: { me: stale } },
       homes: { own: ["web"], member: [] },
     })))
     const button = (word: string) => tree().find((e) => e.type === "button" && textOf(e.props.children).includes(word))
@@ -230,8 +235,9 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     pick("web")
     ;(button("Save with passkey")?.props as { onClick: () => void }).onClick()
     ;(button("Sign")?.props as { onClick: () => void }).onClick()
-    await vi.waitFor(() => { expect(textOf(tree())).toContain("Your login is older than 10 minutes") })
-    expect(sent).toEqual([]) // no gesture was asked for, nothing sent
+    await vi.waitFor(() => { expect(textOf(tree())).toContain("Sign-in pop-up blocked.") })
+    expect(vi.mocked(sign)).not.toHaveBeenCalled() // no gesture was asked for
+    expect(sent).toEqual([]) // nothing sent
     expect(tree().some((e) => (e.props as { href?: string }).href === "/login?fresh=1")).toBe(true)
   })
 
@@ -320,7 +326,11 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
 
   it("keeps the passkey's Save off while the home may not be saved; the login service's own way stays on (#1812)", () => {
     const gated = page({ mandate: STANDING }, { refuse: false }, true)
-    expect(gated.button("Save with passkey")?.props.disabled).toBe(true)
+    expect(gated.button("Save with passkey")?.props).toMatchObject({ disabled: true, title: NO_RIGHT_TIP })
+    // the end of a mandate is always possible, also without an agent of hers in the home
+    gated.pick("")
+    expect(gated.button("Save with passkey")?.props.disabled).toBe(false)
+    expect(gated.button("Save with passkey")?.props.title).toBeUndefined()
     // without a passkey the setting goes over the login service as today: the owner's right, never gated
     const acts: HomeAct[] = []
     const bare = { rp_id: "", keys: [], removed: [] } as unknown as KeysView

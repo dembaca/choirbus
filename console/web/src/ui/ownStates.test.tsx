@@ -733,6 +733,26 @@ describe("RT-6.52 step 1b a gesture signs what the page showed at the click, or 
     expect(trustSend).toHaveBeenCalledTimes(1)
   })
 
+  it("a follow form gets a login older than 10 minutes its fresh one before the passkey is asked for (#1812)", async () => {
+    const home = data.member?.[0]
+    if (home === undefined) throw new Error("no member home")
+    const stale = { ...me, loginFreshUntil: Date.now() - 1, freshLogin: "/login?fresh=1" } as Operator
+    const onMe = vi.fn()
+    const form = () => render(() => useFollowSave({ api, anchor: "ann", home, keys: "key", onSaved: () => {}, fresh: { me: stale, onMe } }))
+    await vi.waitFor(() => { expect(form().ready).toBe(true) })
+    const get = signs()
+    vi.stubGlobal("window", { open: () => null, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    expect(await form().save({ ...FOLLOW_DEFAULT, on: true })).toBe(true) // nothing to draw anew
+    expect(form().note).toEqual({ text: "Sign-in pop-up blocked.", login: "/login?fresh=1" })
+    expect([get, trustSend].map((f) => f.mock.calls.length)).toEqual([0, 0]) // no gesture, nothing sent
+    vi.stubGlobal("window", { open: () => ({ closed: true }), addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    vi.spyOn(api, "me").mockResolvedValue({ ...stale, loginFreshUntil: Date.now() + 600_000 })
+    await form().save({ ...FOLLOW_DEFAULT, on: true })
+    expect(form().note).toBeNull()
+    expect(onMe).toHaveBeenCalled()
+    expect(trustSend).toHaveBeenCalledTimes(1)
+  })
+
   it("a follow form saves nothing over a newer follow than it was drawn from", async () => {
     const home = data.member?.[0]
     if (home === undefined) throw new Error("no member home")

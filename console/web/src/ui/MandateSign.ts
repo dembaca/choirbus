@@ -7,6 +7,7 @@ import { mandateEnvelope } from "../trust/build"
 import { loadMandate, saveMandate, type SavedMandate } from "../trust/mandateStore"
 import { MANDATE_NOTE_MAX, MANDATE_TERM } from "../trust/signedobj"
 import { followSignerOf } from "./TrustFollow"
+import type { Fresh } from "./freshLogin"
 import { loadKey, sender } from "./TrustParts"
 
 /** The days a mandate runs with no date picked, as the hosts' mandate posts do (mandate.DEFAULT_DAYS). */
@@ -57,17 +58,8 @@ export function mandateUnsignedMark(saved: SavedMandate | null, standing: { home
 }
 
 /** What a mandate is signed with: the console's API, the person's anchor, the login service's key list and
- * when this login stops being fresh enough to send (`/v1/me`'s `loginFreshUntil` and `freshLogin`), for the
- * check before the passkey is asked for (#1383). */
-export interface MandateBy { api: ConsoleApi; anchor: string; view: KeysView | null; fresh?: { until: number; login?: string } }
-
-/** The word when the login is too old to send anything, as the server says it too (TrustParts' login_stale). */
-export const LOGIN_STALE_TEXT = "Your login is older than 10 minutes: sign in again, then send."
-
-/** Whether the login is known to be too old for the send, before any gesture is asked for (#1383). */
-export function loginStale(by: MandateBy, now: number): boolean {
-  return by.fresh !== undefined && by.fresh.until <= now * 1000
-}
+ * the login it goes under (`fresh`), for the fresh login before the passkey is asked for (#1383, #1812). */
+export interface MandateBy { api: ConsoleApi; anchor: string; view: KeysView | null; fresh?: Fresh }
 
 /** Has the passkey sign the record, sends it to the home's trust subject and only then keeps what was sent
  * in this browser; a cancelled gesture or a refused send keeps nothing. The login service's entry is the

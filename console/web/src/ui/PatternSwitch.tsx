@@ -8,6 +8,7 @@ import { NO_RIGHT_TIP } from "./ApprovalsHome"
 import { failureText, loadKey, NoteLine, nowSec, sender } from "./TrustParts"
 import { Crown, RenewIcon, WarnIcon } from "./icons"
 import type { Note } from "./useApprovals"
+import { freshFirst, type Fresh } from "./freshLogin"
 
 /** The first release whose hosts count a home's pattern. */
 const PATTERN_SINCE = [0, 134, 0] as const
@@ -49,9 +50,9 @@ const dayText = (sec: number): string => {
 
 /** What the switch signs with. */
 export interface PatternBy { api: ConsoleApi; anchor: string; view: KeysView | null; cards?: AgentCard[]
-  /** When this login stops being fresh enough to send, and where a fresh one is: the mandate's stale
-   * check before its passkey (#1383), absent where the server does not say. */
-  fresh?: { until: number; login?: string } }
+  /** The login the records go under: where it is older than the 10 minutes, the fresh login's pop-up comes
+   * before the passkey is asked for (#1383, #1812). */
+  fresh?: Fresh }
 
 /** Has the passkey sign the record, sends it and only then keeps it in this browser. */
 export async function signPattern(by: PatternBy, home: string, pattern: Pattern, now: number): Promise<SavedPattern> {
@@ -81,7 +82,9 @@ function OlderHosts({ hosts }: { hosts: AgentCard[] }) {
 
 /** "👑 Coordinator / No coordinator" of an own home; `tasks` ("Accept tasks from") stands on its line only with a
  * coordinator. "Save with passkey" appears once the switch differs from what stands. `noRight` (#1812): the home's
- * settings may not be saved now, so the passkey's button and "Renew" stay off until they may. */
+ * settings may not be saved now, so "No coordinator" cannot be set or renewed until they may; the way back to
+ * a coordinator, which ends that record, always stays open. A login older than 10 minutes gets its fresh one
+ * in the pop-up before the passkey is asked for. */
 export function PatternSwitch({ home, by, tasks, noRight }: { home: string; by: PatternBy; tasks: ReactNode; noRight?: boolean }) {
   const [picked, setPicked] = useState<Pattern | null>(null)
   const [busy, setBusy] = useState(false)
@@ -93,8 +96,9 @@ export function PatternSwitch({ home, by, tasks, noRight }: { home: string; by: 
   const ends = saved?.pattern === "ad-hoc" && nowSec() < saved.until ? saved.until : null
   const save = async (): Promise<void> => {
     if (busy) return
-    setBusy(true)
     setNote(null)
+    if (!await freshFirst(by.api, by.fresh, { setBusy, setNote })) return
+    setBusy(true)
     try {
       await signPattern(by, home, shown, nowSec())
       setPicked(null)
@@ -114,7 +118,8 @@ export function PatternSwitch({ home, by, tasks, noRight }: { home: string; by: 
           {option("ad-hoc", "No coordinator")}
         </fieldset>
         {none && shown === stands && (
-          <button type="button" className="homes-icon" aria-label="Renew" title={ends === null ? "Renew" : `until ${dayText(ends)}`}
+          <button type="button" className="homes-icon" aria-label="Renew"
+            title={noRight === true ? NO_RIGHT_TIP : ends === null ? "Renew" : `until ${dayText(ends)}`}
             disabled={busy || noRight === true} onClick={() => { void save() }}><RenewIcon /></button>
         )}
         {!none && tasks}
@@ -123,8 +128,8 @@ export function PatternSwitch({ home, by, tasks, noRight }: { home: string; by: 
       {shown !== stands && (
         <div className="homes-pattern__save">
           {none && <span className="homes-note">until {dayText(nowSec() + TERM_MAX)}</span>}
-          <button type="button" className="homes-primary" disabled={busy || noRight === true}
-            title={noRight === true ? NO_RIGHT_TIP : undefined}
+          <button type="button" className="homes-primary" disabled={busy || (none && noRight === true)}
+            title={none && noRight === true ? NO_RIGHT_TIP : undefined}
             onClick={() => { void save() }}>Save with passkey</button>
         </div>
       )}

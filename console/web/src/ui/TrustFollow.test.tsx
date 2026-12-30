@@ -134,7 +134,15 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
         agents={agents} open={HOME.name} noRight={noRight} />)
     expect(page()).toContain('aria-label="Stop with passkey for projekt-x"')
     expect(page()).not.toContain(NO_RIGHT_TIP)
-    expect(page(() => true)).toContain(NO_RIGHT_TIP.replace(/'/g, "&#x27;"))
+    // the end of a follow is never kept off: only setting one is
+    const end = /<button[^>]*aria-label="Stop with passkey for projekt-x"[^>]*>/.exec(page(() => true))?.[0] ?? ""
+    expect(end).not.toBe("")
+    expect(end).not.toContain("title=") // (static markup reads no key list, so the button is off for that alone)
+    expect(page(() => true)).not.toContain(NO_RIGHT_TIP.replace(/'/g, "&#x27;"))
+    saveFollow("ann", "projekt-x", { ...FOLLOW_DEFAULT, on: true, until: NOW * 10, owner: "alice" })
+    const set = /<button[^>]*aria-label="[^"]* for projekt-x"[^>]*>/.exec(page(() => true))?.[0] ?? ""
+    expect(set).toContain('disabled=""')
+    expect(set).toContain(NO_RIGHT_TIP.replace(/'/g, "&#x27;"))
   })
 
   /** What `signFollow` sent: the home and the record inside the envelope. */

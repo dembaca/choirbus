@@ -119,6 +119,20 @@ async function reread(api: Pick<ConsoleApi, "me">, me: Operator, onMe?: (me: Ope
 
 export const isNote = (x: Operator | Note): x is Note => "text" in x
 
+/** Whose login a send outside the signing hooks goes under (#1812): the follow, the mandate and the coordinator
+ * switch. */
+export interface Fresh { me: Operator; onMe?: (me: Operator) => void }
+
+/** The fresh login before a passkey is asked for (#1812), for those sends: where the page knows its login is
+ * older than the 10 minutes, the pop-up comes first (`thenFresh`, as for the approvals) — else the passkey was
+ * asked for and the send refused only then. True: go on. False: none came, and `setNote` says why. Without
+ * `fresh` the page does not know how old the login is: go on, the server says it. */
+export async function freshFirst(api: Pick<ConsoleApi, "me">, fresh: Fresh | undefined,
+                                 signing: { setBusy: (b: boolean) => void; setNote: (n: Note | null) => void }): Promise<boolean> {
+  if (fresh === undefined || !loginOld(fresh.me)) return true
+  return thenFresh({ api, me: fresh.me, onMe: fresh.onMe }, signing, () => Promise.resolve(true))
+}
+
 /** For the signing hooks: busy while the pop-up is open, the note where none came, else `again` with the fresh
  * login. `force` as in `freshLogin`. */
 export async function thenFresh(
