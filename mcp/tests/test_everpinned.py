@@ -113,7 +113,7 @@ def test_never_only_with_every_input_certain_and_the_question_leaves_no_trace(ho
 
 
 def test_the_mandate_s_ground_needs_no_carrier(host: Path) -> None:
-    """#1383 (n1:67567's blocker): the carrier check waits for a trust stream that an empty one
+    """#1383's blocker: the carrier check waits for a trust stream that an empty one
     never delivers — a host without any passkey would stay unsure forever and lose its mandate.
     The mandate's ground leaves that check out; the attestation alone says whether the owner
     ever had a key list."""

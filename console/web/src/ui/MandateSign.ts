@@ -109,12 +109,12 @@ export const mandateHalfText = (end: boolean, why: string): string => end
 export const mandateEndFailedText = (why: string): string =>
   `The record could not be signed: ${why} The entry without a signature was ended anyway; sign again.`
 
-/** The word of the line when both steps of an end failed (n1:67568): the entry was not ended either, so
+/** The word of the line when both steps of an end failed (#1383): the entry was not ended either, so
  * the line must not say it was; another click tries both again. */
 export const mandateBothFailedText = (why: string, second: string): string =>
   `The record could not be signed: ${why} The entry without a signature failed too: ${second} Nothing was ended; try both again.`
 
 /** Whether the passkey's gesture was cancelled (the browser's NotAllowed or Abort, what failureText names
- * "The gesture was cancelled."): nothing was sent, so nothing may change (n1:67567) — neither step goes on. */
+ * "The gesture was cancelled."): nothing was sent, so nothing may change (#1383) — neither step goes on. */
 export const gestureCancelled = (e: unknown): boolean =>
   e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "AbortError")

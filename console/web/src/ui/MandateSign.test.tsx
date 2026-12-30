@@ -248,7 +248,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     expect(read).toHaveBeenCalledTimes(1)
   })
 
-  it("ends a mandate this browser signed from a fresh page too, and the row shows it (n1:67567)", async () => {
+  it("ends a mandate this browser signed from a fresh page too, and the row shows it (#1383)", async () => {
     saveMandate("hu-dion", "alpha", { coordinator: "web", until: Date.now() / 1000 + 86400, note: "", iat: 2 })
     const p = page(undefined) // no entry of the bridge stands, nothing picked: the select says the end already
     expect(p.text()).toContain("signed:") // the saved mandate stands in the row
@@ -268,7 +268,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     expect(p.text()).not.toContain("signed:") // what ran out is not shown as standing
   })
 
-  it("a cancelled gesture changes nothing: neither step goes on (n1:67567)", async () => {
+  it("a cancelled gesture changes nothing: neither step goes on (#1383)", async () => {
     const { sign } = await import("../trust/passkey")
     vi.mocked(sign).mockImplementationOnce(
       () => Promise.reject(new DOMException("cancelled by the person", "NotAllowedError")))
@@ -281,7 +281,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     expect(p.sent).toEqual([]) // nothing reached the trust subject
   })
 
-  it("says the entry was not ended either where both steps of an end fail (n1:67568)", async () => {
+  it("says the entry was not ended either where both steps of an end fail (#1383)", async () => {
     const api = { trustSend: async () => { throw new Error("the login service refused") } } as unknown as ConsoleApi
     const home: HomeRecord = { name: "alpha", owner: "dion", public: true, agents: { mandate: STANDING } }
     let draft: AgentsDraft = {}
@@ -305,7 +305,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     expect(textOf(tree())).not.toContain("was ended anyway")
   })
 
-  it("says of removed passkeys what keeps the buttons off, not that the list is unread (n1:67568)", () => {
+  it("says of removed passkeys what keeps the buttons off, not that the list is unread (#1383)", () => {
     const gone = { rp_id: "console.example", keys: [], removed: ["b2xk"] } as unknown as KeysView
     const home: HomeRecord = { name: "alpha", owner: "dion", public: true, agents: { mandate: STANDING } }
     const tree = all(render(() => CoordinationSettings({

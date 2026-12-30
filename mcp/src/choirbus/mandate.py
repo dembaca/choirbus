@@ -134,8 +134,10 @@ _judged: dict[str, str] = {}      # TASK root id -> mandate post id, '' none
 _noted: set[tuple[str, ...]] = set()
 # The owner's own signed record (#1383), as a follow record is kept: in memory only, replayed
 # by the carrier at every login, judged again at every use; the one with the oldest `iat` goes.
-# A record the key list cannot judge yet is kept too (n1:67568) and judged once the keys are read.
-_person_kept: dict[str, pinning.Checked] = {}        # home name -> the newest record, verified when it came or not
+# A record the key list cannot judge yet is kept too and judged once the keys are read — per
+# home and signer, so that another member's never displaces the owner's own while the list is
+# unread; at the use only the owner's is read.
+_person_kept: dict[tuple[str, str], pinning.Checked] = {}  # (home name, signer) -> the newest record
 _PERSON_HOMES = 64
 _HOST_SIDE = frozenset({"not-pinned", "signer-key"})  # as follow.HOST_SIDE: this host's own refusals
 
@@ -267,12 +269,12 @@ def offer(raw: bytes, now: float | None = None, *, sender: str = "", home: str =
     person's own key, kept or not; False for anything else, which the carrier drops. It is
     kept when it verifies against the pins now and is newer by `iat` than the one held for its
     home, `coordinator` '' ending the mandate and, of the same second, winning. A record the
-    key list cannot judge yet is kept too and judged at every use (n1:67568): one that comes
+    key list cannot judge yet is kept too and judged at every use (#1383): one that comes
     before the key list counts once the keys are read; a suspension would wait for a newer
     record, and none may come. `sender` is the anchor the carrier's subject names, `home` its
     home (`<trust>.<home>.<anchor>`): a record counts only where it is its signer's, and only
     on its own home's subject — another signer's, another home's, or a subject that names no
-    home (n1:67568), is dropped without a word."""
+    home (#1383), is dropped without a word."""
     try:
         c = pinning.parse_envelope(raw)
     except SignedObjectError:
@@ -295,7 +297,7 @@ def offer(raw: bytes, now: float | None = None, *, sender: str = "", home: str =
     except SignedObjectError as exc:
         if exc.rule in _HOST_SIDE:
             # the key list is not read yet: keep it and judge it at every use; once the keys
-            # are there it verifies (n1:67568)
+            # are there it verifies (#1383)
             _note(("unjudged", c.digest), "mandate: a record for ~%s kept unjudged (%s): "
                   "the key list is not read yet", c.obj["home"], exc.rule)
             _keep_person(c)
@@ -308,25 +310,27 @@ def offer(raw: bytes, now: float | None = None, *, sender: str = "", home: str =
 
 def _refused_person(c: pinning.Checked, exc: SignedObjectError, sender: str, state: trust.State) -> None:
     """Another signer's record is dropped without a word; the owner's own gets one line. A record
-    refused for a reason of this host's own is kept instead (offer, n1:67568), so no suspension
+    refused for a reason of this host's own is kept instead (offer, #1383), so no suspension
     remains: what cannot be judged is judged again at every use."""
-    signer, held = c.obj["signer"], _person_kept.get(c.obj["home"])
-    if not (any(p.anchor == signer for p in state.pins) or (held is not None and held.obj["signer"] == signer)):
+    signer, held = c.obj["signer"], _person_kept.get((c.obj["home"], c.obj["signer"]))
+    if not (any(p.anchor == signer for p in state.pins) or held is not None):
         return
     _note(("person refused", c.digest), "mandate: a record of this host's owner for ~%s refused: %s",
           c.obj["home"], exc.rule)
 
 
 def _keep_person(c: pinning.Checked) -> None:
-    """The newest by `iat` stays; of the same second the end wins, as a follow's does."""
-    home = c.obj["home"]
-    held = _person_kept.get(home)
+    """The newest by `iat` stays, per home and signer; of the same second the end wins, as a
+    follow's does. Each signer's own is kept, so that nobody else's record displaces the
+    owner's while the key list cannot tell whose counts."""
+    key = (c.obj["home"], c.obj["signer"])
+    held = _person_kept.get(key)
     if held is not None and not _newer_person(c, held):
         return
-    _person_kept[home] = c
+    _person_kept[key] = c
     while len(_person_kept) > _PERSON_HOMES:
-        _person_kept.pop(min(_person_kept, key=lambda h: _person_kept[h].obj["iat"]))
-    log.info("mandate: the owner's record for ~%s kept (%s, until %d)", home,
+        _person_kept.pop(min(_person_kept, key=lambda k: _person_kept[k].obj["iat"]))
+    log.info("mandate: a record of %s for ~%s kept (%s, until %d)", c.obj["signer"], c.obj["home"],
              "ends the mandate" if not c.obj["coordinator"] else f"~{c.obj['coordinator']}", c.obj["until"])
 
 
@@ -472,7 +476,7 @@ async def _coordinator_id(client: ChatPort, name: str, now: float) -> tuple[str,
     home is no channel of this session), and where that knows the home not, the bridge's own
     record of this home (#1383): only the id is taken, and only where the home it names is exactly
     the signed coordinator — value, end and note stay from the signature. An id that is this home's
-    own (n1:67567) counts none: a mandate never points at the home that reads it."""
+    own (#1383) counts none: a mandate never points at the home that reads it."""
     try:
         home_id = await client.get_channel_id(name)
     except Exception as exc:  # noqa: BLE001 — the bridge's record names the home
@@ -511,7 +515,7 @@ async def _person(client: ChatPort, now: float) -> _Read:
     state = trust.load()
     if not state.pinned:
         if state.unread:
-            # the key list is not read yet (n1:67568): a record that came before it is kept, and
+            # the key list is not read yet (#1383): a record that came before it is kept, and
             # none of this says a pin ever fell — no verdict until the keys are read
             raise follow._Unsure("the owner's key list is not read yet: no verdict until it is")
         # the pins fell: the bridge's record does not stand in either, only the owner's own
@@ -526,17 +530,22 @@ async def _person(client: ChatPort, now: float) -> _Read:
         raise follow._Unsure(f"the pins cannot be used ({state.problem}): no mandate counts")
     if why := follow.carrier_unread():
         raise follow._Unsure(why)
-    c = _person_kept.get(home)
+    # only the owner's own record counts: what another member of the home signed never
+    # displaces it, whatever arrived while the key list could not tell whose counts
+    c = next((_person_kept[(home, p.anchor)] for p in state.pins if (home, p.anchor) in _person_kept), None)
     if c is None:
         return _Read(None, "none signed by this host's owner: no mandate", at=now)
     try:
         obj = pinning.mandate(c, pinning.Host(state, int(now)))
     except SignedObjectError as exc:
         if exc.rule in _HOST_SIDE:
-            # the key list is not read yet (n1:67568): the record came before it and is kept —
-            # judged again at every use, no verdict meanwhile
-            raise follow._Unsure(f"the owner's mandate record cannot be judged yet ({exc.rule}): "
-                                 f"no verdict until the key list is read")
+            if state.unread:
+                # the key list is not read yet: the record came before it and is kept — judged
+                # again at every use, no verdict meanwhile
+                raise follow._Unsure("the owner's key list is not read yet: no verdict until it is")
+            # the list is read: the key the record was signed with does not count here
+            return _Read(None, f"the key the owner's record was signed with does not count here "
+                               f"({exc.rule}): none holds", at=now)
         return _Read(None, f"the signed mandate record no longer verifies ({exc}): none holds", at=now)
     if not obj["coordinator"]:
         return _Read(None, f"the owner ended the mandate (this home's coordinator) "

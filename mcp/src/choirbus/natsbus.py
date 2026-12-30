@@ -275,7 +275,7 @@ def _trust_home(subject: str) -> str:
     """The home a trust carrier subject names (`<trust>.<home>.<anchor>`, a member's
     `<trust>.in.<home>.<anchor>`): the second-last token — the prefix is a setting, the last
     token is the publisher's anchor — '' where the subject names no home: a mandate record is
-    refused then (mandate.offer, #1383, n1:67568)."""
+    refused then (mandate.offer, #1383)."""
     t = subject.split(".")
     return t[-2] if len(t) > 2 else ""
 

@@ -53,7 +53,7 @@ def _today_takes_them() -> None:
     """A row would prove nothing if today's reader refused the record too: each row asks it first."""
     assert pinning.parse_envelope(w.signed(mandate_obj())).kind == "mandate"
     assert mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE, home=w.HOME) is True
-    assert mandate._person_kept[w.HOME].obj["coordinator"] == "harbor"
+    assert mandate._person_kept[(w.HOME, w.ALICE)].obj["coordinator"] == "harbor"
 
 
 @pytest.mark.parametrize("tag", HOSTS)

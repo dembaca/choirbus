@@ -196,7 +196,7 @@ function mandateTyped(a: HomeAgents | undefined, d: AgentsDraft) {
 /** What "Save" sends: the mandate of the home picked; null, which ends the one that stands, for the home's own
  * coordinator; undefined where there is nothing to save. With a passkey the end is always something to save
  * once it is picked (#1383): a signed mandate ends without the bridge's record too; the buttons without a
- * signature keep waiting for a mandate that stands. `signedEnd` (n1:67567): this browser keeps an unexpired
+ * signature keep waiting for a mandate that stands. `signedEnd` (#1383): this browser keeps an unexpired
  * signed mandate for the home — on a fresh page without a bridge record the select already shows "This home's
  * coordinator", so picking it again fires no change; the saved record is what says there is something to end. */
 function mandateToSave(a: HomeAgents | undefined, d: AgentsDraft, ready = false, signedEnd = false) {
@@ -233,9 +233,9 @@ function MandateAsk({ h, coordinator, day, note, busy, onSign, onCancel }: {
  * key, older hosts and the mandate holder's side read that entry. Both steps are awaited and the line says
  * what each did: a first step that fails sends nothing on for a setting; an end is still sent over the login
  * service, with the failure named (the hosts that pin the key end it only once the record reaches them) — but
- * where both steps fail the entry was not ended either (n1:67568); a second that fails leaves the signature
+ * where both steps fail the entry was not ended either (#1383); a second that fails leaves the signature
  * counting, with the page's notice saying so — another click tries both again. A cancelled gesture changes
- * nothing (n1:67567): neither step goes on. A login too old to send is named before the passkey is asked for,
+ * nothing (#1383): neither step goes on. A login too old to send is named before the passkey is asked for,
  * with the link of a fresh one. */
 function MandatePasskey({ h, by, choice, mandate, quiet, onAct }: {
   h: string; by: MandateBy; choice: MandateChoice
@@ -269,14 +269,14 @@ function MandatePasskey({ h, by, choice, mandate, quiet, onAct }: {
     } catch (e: unknown) {
       signed = failureText(e) // the record did not reach the trust subject
       refused = e
-      if (gestureCancelled(e)) { // a cancelled gesture changes nothing (n1:67567): neither step goes on
+      if (gestureCancelled(e)) { // a cancelled gesture changes nothing (#1383): neither step goes on
         say(signed, refused); setBusy(false); return
       }
       if (!end) { say(signed, refused); setBusy(false); return } // nothing was sent on
     }
     const second = await onAct({ act: "agents", home: h, mandate }) // the login service, as today
     if (signed !== null && typeof second === "string") {
-      // both steps failed (n1:67568): the entry was not ended either, whatever its step alone would say
+      // both steps failed (#1383): the entry was not ended either, whatever its step alone would say
       setLine({ text: mandateBothFailedText(signed, second), login: refused instanceof TrustRefused ? refused.login : null })
     } else if (signed !== null) {
       setLine({ text: mandateEndFailedText(signed), login: refused instanceof TrustRefused ? refused.login : null })
@@ -325,7 +325,7 @@ function MandateSetting({ h, a, d, set, onAct, now, homes, by }: SettingProps & 
         Accept tasks from{a?.mandate && <> <MandateMark m={a.mandate} now={now} /></>}
       </span>
       <NotSigned mark={mark} />
-      {/* the saved mandate this browser signed, shown where no entry of the bridge stands (n1:67567):
+      {/* the saved mandate this browser signed, shown where no entry of the bridge stands (#1383):
           it is what the hosts that pin the key count, and what a fresh page can end */}
       {a?.mandate === undefined && savedLive && saved !== null && (
         <span className="home-row__note" title={`signed here at ${new Date(saved.iat * 1000).toISOString().slice(0, 10)}`}>
@@ -1124,7 +1124,7 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
       why = e instanceof SignedOutError ? null : e instanceof Error ? e.message : String(e)
       if (why !== null) setError(why)
     }
-    await load() // the page's data after a failed act too (n1:67568): what stands may have changed
+    await load() // the page's data after a failed act too (#1383): what stands may have changed
     return why // the mandate's second step names it in its line (#1383); nothing else looks
   }, [api, load])
   const confirm = useCallback((text: string) => {
