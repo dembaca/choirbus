@@ -53,3 +53,4 @@ def test_every_reason_has_a_case() -> None:
 def test_constants() -> None:
     assert (roles.CROWN_WISH_SEC, roles.REVIEWER_WISH_SEC, roles.ENDING_MAX_SEC) == (3600, 28800, 28800)
     assert (roles.MAX_REVIEWERS, roles.AUTO_REVIEWERS) == (8, 3)
+    assert (roles.MAX_ROLE_RECORD_BYTES, roles.MAX_WHY, roles.MAX_WHY_BYTES) == (3840, 120, 240)

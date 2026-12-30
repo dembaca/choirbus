@@ -1,5 +1,5 @@
 {
- "about": "RT-6.70, #1643, ADR-026's amendment of 2026-12-30: the two unsigned records of steering roles and the reviewer's presence key, as every reader takes them (mcp/src/choirbus/roles.py; the console's page reads them too, later). `wish`: the owner's wish on <presence>.wish.<home>.<agent>.<role>.<anchor>; `subject_role` is that subject's role token, `body` the JSON the console writes (sent as compact JSON) or `raw` the exact bytes. `role_record`: the crown holder's record on <presence>.role.<home>.<holder>, `body` or `raw` alike; it carries no `iat`, so one that does is refused (`key`). `review`: the presence key `review`, `value` as parsed from the presence JSON. `now` is the reader's clock in seconds since the epoch; `written` (role records and `review`) the server's time of the message, the JetStream message time, in seconds: an `ending` until is measured from it, and an `ending` entry is left out against `now`. `out` is the value kept, in its wire form (an `ending` reviewer whose until is not after now is left out of a role record's `reviewers`); `refused` the reason every reader drops the whole value with: size (wish over 256 bytes, role record over 4096), json, shape (not an object), key (a key missing or unknown), v (anything but the integer 1: 1.0 and true too), type (a wrong type, a negative, float or boolean number), subject (the subject's role token is not crown or reviewer, or the body's role differs), role, want, state, outcome (unknown, or used on a reviewer wish), term (a wish's until not after iat or past 3600 s for crown, 28800 s for reviewer; an ending until more than 28860 s, 8 h and the 60 s skew, after `written`), future (a wish's iat more than 60 s after now), lapsed (now at or past until), until (until on active, or missing on ending), count (more than 8 reviewers or 16 outcomes), duplicate (an agent twice in reviewers, or an agent and role twice in wishes), agent (not an agent name: natsbus.AGENT_RE), why (missing on declined, present on another outcome, empty, over 120 characters, or with a control, direction or invisible character or more than 3 combining marks in a row). Checks run in this order: size, json, shape, key, v, the rest.",
+ "about": "RT-6.70, #1643, ADR-026's amendment of 2026-12-30: the two unsigned records of steering roles and the reviewer's presence key, as every reader takes them (mcp/src/choirbus/roles.py; the console's page reads them too, later). `wish`: the owner's wish on <presence>.wish.<home>.<agent>.<role>.<anchor>; `subject_role` is that subject's role token, `body` the JSON the console writes (sent as compact JSON) or `raw` the exact bytes. `role_record`: the crown holder's record on <presence>.role.<home>.<holder>, `body` or `raw` alike; it carries no `iat`, so one that does is refused (`key`). `review`: the presence key `review`, `value` as parsed from the presence JSON. `now` is the reader's clock in seconds since the epoch; `written` (role records and `review`) the server's time of the message, the JetStream message time, in seconds: an `ending` until is measured from it, and an `ending` entry is left out against `now`. `out` is the value kept, in its wire form (an `ending` reviewer whose until is not after now is left out of a role record's `reviewers`); `refused` the reason every reader drops the whole value with: size (wish over 256 bytes, role record over 3840: the body, below PRESENCE's 4096-byte message limit, with room for headers), json, shape (not an object), key (a key missing or unknown), v (anything but the integer 1: 1.0 and true too), type (a wrong type, a negative, float or boolean number), subject (the subject's role token is not crown or reviewer, or the body's role differs), role, want, state, outcome (unknown, or used on a reviewer wish), term (a wish's until not after iat or past 3600 s for crown, 28800 s for reviewer; an ending until more than 28860 s, 8 h and the 60 s skew, after `written`), future (a wish's iat more than 60 s after now), lapsed (now at or past until), until (until on active, or missing on ending), count (more than 8 reviewers or 16 outcomes), duplicate (an agent twice in reviewers, or an agent and role twice in wishes), agent (not an agent name: natsbus.AGENT_RE), why (missing on declined, present on another outcome, empty, over 120 characters or over 240 bytes of UTF-8, or with a control, direction or invisible character or more than 3 combining marks in a row). Checks run in this order: size, json, shape, key, v, the rest.",
  "wish": [
   {
    "why": "a crown wish, one hour",
@@ -1738,7 +1738,7 @@
    }
   },
   {
-   "why": "why of 120 non-ASCII characters",
+   "why": "why of 120 umlauts: 240 bytes, both bounds exactly",
    "now": 1800000000,
    "written": 1800000000,
    "body": {
@@ -1779,6 +1779,124 @@
      }
     ]
    }
+  },
+  {
+   "why": "why of 60 four-byte characters: 240 bytes",
+   "now": 1800000000,
+   "written": 1800000000,
+   "body": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "alice-mac-k3x7q2ab",
+      "since": 1799997000,
+      "state": "active"
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "alice-mac-k3x7q2ab",
+      "role": "crown",
+      "iat": 1800000000,
+      "outcome": "declined",
+      "why": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+     }
+    ]
+   },
+   "out": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "alice-mac-k3x7q2ab",
+      "since": 1799997000,
+      "state": "active"
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "alice-mac-k3x7q2ab",
+      "role": "crown",
+      "iat": 1800000000,
+      "outcome": "declined",
+      "why": "😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀😀"
+     }
+    ]
+   }
+  },
+  {
+   "why": "why of 81 characters, 241 bytes: 80 three-byte characters and one ASCII byte",
+   "now": 1800000000,
+   "written": 1800000000,
+   "body": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "alice-mac-k3x7q2ab",
+      "since": 1799997000,
+      "state": "active"
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "alice-mac-k3x7q2ab",
+      "role": "crown",
+      "iat": 1800000000,
+      "outcome": "declined",
+      "why": "€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€x"
+     }
+    ]
+   },
+   "refused": "why"
+  },
+  {
+   "why": "why of 120 three-byte characters: within the characters, over the bytes",
+   "now": 1800000000,
+   "written": 1800000000,
+   "body": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "alice-mac-k3x7q2ab",
+      "since": 1799997000,
+      "state": "active"
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "alice-mac-k3x7q2ab",
+      "role": "crown",
+      "iat": 1800000000,
+      "outcome": "declined",
+      "why": "€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€€"
+     }
+    ]
+   },
+   "refused": "why"
+  },
+  {
+   "why": "why of 121 umlauts: over both",
+   "now": 1800000000,
+   "written": 1800000000,
+   "body": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "alice-mac-k3x7q2ab",
+      "since": 1799997000,
+      "state": "active"
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "alice-mac-k3x7q2ab",
+      "role": "crown",
+      "iat": 1800000000,
+      "outcome": "declined",
+      "why": "üüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüüü"
+     }
+    ]
+   },
+   "refused": "why"
   },
   {
    "why": "why of 121 characters",
@@ -2631,7 +2749,7 @@
    "refused": "shape"
   },
   {
-   "why": "bounds kept but over 4096 bytes",
+   "why": "bounds kept but over 3840 bytes",
    "now": 1800000000,
    "written": 1800000000,
    "body": {
@@ -2990,10 +3108,10 @@
    "refused": "type"
   },
   {
-   "why": "exactly 4096 bytes: compact JSON padded with spaces",
+   "why": "exactly 3840 bytes: compact JSON padded with spaces",
    "now": 1800000000,
    "written": 1800000000,
-   "raw": "{\"v\":1,\"reviewers\":[{\"agent\":\"agent0-k3x7q2ab\",\"since\":1800000000,\"state\":\"active\"},{\"agent\":\"agent1-k3x7q2ab\",\"since\":1799999900,\"state\":\"active\"},{\"agent\":\"agent2-k3x7q2ab\",\"since\":1799999800,\"state\":\"active\"},{\"agent\":\"agent3-k3x7q2ab\",\"since\":1799999700,\"state\":\"active\"},{\"agent\":\"agent4-k3x7q2ab\",\"since\":1799999600,\"state\":\"active\"},{\"agent\":\"agent5-k3x7q2ab\",\"since\":1799999500,\"state\":\"active\"},{\"agent\":\"agent6-k3x7q2ab\",\"since\":1799999400,\"state\":\"active\"},{\"agent\":\"agent7-k3x7q2ab\",\"since\":1799999300,\"state\":\"active\"}],\"wishes\":[{\"agent\":\"bob-nuc-m4n5p6qr\",\"role\":\"crown\",\"iat\":1799999100,\"outcome\":\"used\"}]}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  ",
+   "raw": "{\"v\":1,\"reviewers\":[{\"agent\":\"agent0-k3x7q2ab\",\"since\":1800000000,\"state\":\"active\"},{\"agent\":\"agent1-k3x7q2ab\",\"since\":1799999900,\"state\":\"active\"},{\"agent\":\"agent2-k3x7q2ab\",\"since\":1799999800,\"state\":\"active\"},{\"agent\":\"agent3-k3x7q2ab\",\"since\":1799999700,\"state\":\"active\"},{\"agent\":\"agent4-k3x7q2ab\",\"since\":1799999600,\"state\":\"active\"},{\"agent\":\"agent5-k3x7q2ab\",\"since\":1799999500,\"state\":\"active\"},{\"agent\":\"agent6-k3x7q2ab\",\"since\":1799999400,\"state\":\"active\"},{\"agent\":\"agent7-k3x7q2ab\",\"since\":1799999300,\"state\":\"active\"}],\"wishes\":[{\"agent\":\"bob-nuc-m4n5p6qr\",\"role\":\"crown\",\"iat\":1799999100,\"outcome\":\"used\"}]}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  ",
    "out": {
     "v": 1,
     "reviewers": [
@@ -3049,11 +3167,221 @@
    }
   },
   {
-   "why": "4097 bytes: the same padded one space more",
+   "why": "3841 bytes: the same padded one space more",
    "now": 1800000000,
    "written": 1800000000,
-   "raw": "{\"v\":1,\"reviewers\":[{\"agent\":\"agent0-k3x7q2ab\",\"since\":1800000000,\"state\":\"active\"},{\"agent\":\"agent1-k3x7q2ab\",\"since\":1799999900,\"state\":\"active\"},{\"agent\":\"agent2-k3x7q2ab\",\"since\":1799999800,\"state\":\"active\"},{\"agent\":\"agent3-k3x7q2ab\",\"since\":1799999700,\"state\":\"active\"},{\"agent\":\"agent4-k3x7q2ab\",\"since\":1799999600,\"state\":\"active\"},{\"agent\":\"agent5-k3x7q2ab\",\"since\":1799999500,\"state\":\"active\"},{\"agent\":\"agent6-k3x7q2ab\",\"since\":1799999400,\"state\":\"active\"},{\"agent\":\"agent7-k3x7q2ab\",\"since\":1799999300,\"state\":\"active\"}],\"wishes\":[{\"agent\":\"bob-nuc-m4n5p6qr\",\"role\":\"crown\",\"iat\":1799999100,\"outcome\":\"used\"}]}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   ",
+   "raw": "{\"v\":1,\"reviewers\":[{\"agent\":\"agent0-k3x7q2ab\",\"since\":1800000000,\"state\":\"active\"},{\"agent\":\"agent1-k3x7q2ab\",\"since\":1799999900,\"state\":\"active\"},{\"agent\":\"agent2-k3x7q2ab\",\"since\":1799999800,\"state\":\"active\"},{\"agent\":\"agent3-k3x7q2ab\",\"since\":1799999700,\"state\":\"active\"},{\"agent\":\"agent4-k3x7q2ab\",\"since\":1799999600,\"state\":\"active\"},{\"agent\":\"agent5-k3x7q2ab\",\"since\":1799999500,\"state\":\"active\"},{\"agent\":\"agent6-k3x7q2ab\",\"since\":1799999400,\"state\":\"active\"},{\"agent\":\"agent7-k3x7q2ab\",\"since\":1799999300,\"state\":\"active\"}],\"wishes\":[{\"agent\":\"bob-nuc-m4n5p6qr\",\"role\":\"crown\",\"iat\":1799999100,\"outcome\":\"used\"}]}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   ",
    "refused": "size"
+  },
+  {
+   "why": "4096 bytes: within the stream's message limit, over the body's",
+   "now": 1800000000,
+   "written": 1800000000,
+   "raw": "{\"v\":1,\"reviewers\":[{\"agent\":\"agent0-k3x7q2ab\",\"since\":1800000000,\"state\":\"active\"},{\"agent\":\"agent1-k3x7q2ab\",\"since\":1799999900,\"state\":\"active\"},{\"agent\":\"agent2-k3x7q2ab\",\"since\":1799999800,\"state\":\"active\"},{\"agent\":\"agent3-k3x7q2ab\",\"since\":1799999700,\"state\":\"active\"},{\"agent\":\"agent4-k3x7q2ab\",\"since\":1799999600,\"state\":\"active\"},{\"agent\":\"agent5-k3x7q2ab\",\"since\":1799999500,\"state\":\"active\"},{\"agent\":\"agent6-k3x7q2ab\",\"since\":1799999400,\"state\":\"active\"},{\"agent\":\"agent7-k3x7q2ab\",\"since\":1799999300,\"state\":\"active\"}],\"wishes\":[{\"agent\":\"bob-nuc-m4n5p6qr\",\"role\":\"crown\",\"iat\":1799999100,\"outcome\":\"used\"}]}                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  ",
+   "refused": "size"
+  },
+  {
+   "why": "the largest realistic record: eight ending reviewers and 7 outcomes, 128-character names, 240-byte whys",
+   "now": 1800000000,
+   "written": 1800000000,
+   "body": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "rev0-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "since": 1800000000,
+      "state": "ending",
+      "until": 1800028800
+     },
+     {
+      "agent": "rev1-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "since": 1799999900,
+      "state": "ending",
+      "until": 1800028800
+     },
+     {
+      "agent": "rev2-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "since": 1799999800,
+      "state": "ending",
+      "until": 1800028800
+     },
+     {
+      "agent": "rev3-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "since": 1799999700,
+      "state": "ending",
+      "until": 1800028800
+     },
+     {
+      "agent": "rev4-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "since": 1799999600,
+      "state": "ending",
+      "until": 1800028800
+     },
+     {
+      "agent": "rev5-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "since": 1799999500,
+      "state": "ending",
+      "until": 1800028800
+     },
+     {
+      "agent": "rev6-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "since": 1799999400,
+      "state": "ending",
+      "until": 1800028800
+     },
+     {
+      "agent": "rev7-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "since": 1799999300,
+      "state": "ending",
+      "until": 1800028800
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "own0-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "role": "crown",
+      "iat": 1800000000,
+      "outcome": "used"
+     },
+     {
+      "agent": "own1-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "role": "reviewer",
+      "iat": 1799999940,
+      "outcome": "declined",
+      "why": "ääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääää"
+     },
+     {
+      "agent": "own2-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "role": "reviewer",
+      "iat": 1799999880,
+      "outcome": "done"
+     },
+     {
+      "agent": "own3-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "role": "crown",
+      "iat": 1799999820,
+      "outcome": "used"
+     },
+     {
+      "agent": "own4-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "role": "reviewer",
+      "iat": 1799999760,
+      "outcome": "declined",
+      "why": "ääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääää"
+     },
+     {
+      "agent": "own5-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "role": "reviewer",
+      "iat": 1799999700,
+      "outcome": "done"
+     },
+     {
+      "agent": "own6-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "role": "crown",
+      "iat": 1799999640,
+      "outcome": "used"
+     }
+    ]
+   },
+   "out": {
+    "v": 1,
+    "reviewers": [
+     {
+      "agent": "rev0-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "since": 1800000000,
+      "state": "ending",
+      "until": 1800028800
+     },
+     {
+      "agent": "rev1-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "since": 1799999900,
+      "state": "ending",
+      "until": 1800028800
+     },
+     {
+      "agent": "rev2-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "since": 1799999800,
+      "state": "ending",
+      "until": 1800028800
+     },
+     {
+      "agent": "rev3-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "since": 1799999700,
+      "state": "ending",
+      "until": 1800028800
+     },
+     {
+      "agent": "rev4-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "since": 1799999600,
+      "state": "ending",
+      "until": 1800028800
+     },
+     {
+      "agent": "rev5-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "since": 1799999500,
+      "state": "ending",
+      "until": 1800028800
+     },
+     {
+      "agent": "rev6-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "since": 1799999400,
+      "state": "ending",
+      "until": 1800028800
+     },
+     {
+      "agent": "rev7-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "since": 1799999300,
+      "state": "ending",
+      "until": 1800028800
+     }
+    ],
+    "wishes": [
+     {
+      "agent": "own0-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "role": "crown",
+      "iat": 1800000000,
+      "outcome": "used"
+     },
+     {
+      "agent": "own1-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "role": "reviewer",
+      "iat": 1799999940,
+      "outcome": "declined",
+      "why": "ääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääää"
+     },
+     {
+      "agent": "own2-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "role": "reviewer",
+      "iat": 1799999880,
+      "outcome": "done"
+     },
+     {
+      "agent": "own3-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "role": "crown",
+      "iat": 1799999820,
+      "outcome": "used"
+     },
+     {
+      "agent": "own4-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "role": "reviewer",
+      "iat": 1799999760,
+      "outcome": "declined",
+      "why": "ääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääääää"
+     },
+     {
+      "agent": "own5-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "role": "reviewer",
+      "iat": 1799999700,
+      "outcome": "done"
+     },
+     {
+      "agent": "own6-qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq",
+      "role": "crown",
+      "iat": 1799999640,
+      "outcome": "used"
+     }
+    ]
+   }
   }
  ],
  "review": [

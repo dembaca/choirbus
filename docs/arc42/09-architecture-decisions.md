@@ -6362,9 +6362,13 @@ Point 2 holds: a pattern only routes and wakes. So does a role.
    `<presence>.role.<home>.<agent>` (its own name, its home only, as its crown claim):
    `{"v":1,"reviewers":[{"agent","since","state":"active"|"ending","until"}],
    "wishes":[{"agent","role","iat","outcome":"done"|"declined"|"used","why"}]}`, at most eight reviewers
-   and sixteen outcomes (more, and the holder drops the expired ones first, wishes past their `until`, then the
-   oldest), at most 4096 bytes; `why` (at most 120 characters) only on `declined`, `used` only for a
-   crown wish;
+   and sixteen outcomes, a body of at most 3840 bytes (below `PRESENCE`'s 4096-byte message limit, with
+   room for headers). The holder measures before it writes: past either bound it drops outcomes, the
+   expired ones first (wishes past their `until`), then the oldest in the order it recorded them; never a
+   reviewer, and never a `used` outcome whose wish is still valid (a holder that restarts would take that
+   crown wish for a new one and hand the crown over again); if those alone do not fit, it writes nothing.
+   An outcome's `iat` is its wish's identifier, compared for equality only, never as a time. `why` (at
+   most 120 characters and 240 bytes of UTF-8) only on `declined`, `used` only for a crown wish;
    `until` only on an `ending` entry, at most 8 h and 60 s after the message's server time: an active
    role does not expire, only a wish and the `ending` state do. The record carries no time of its own;
    the server's message time (the JetStream message time, the same for every reader) decides, never a
@@ -6398,9 +6402,11 @@ Point 2 holds: a pattern only routes and wakes. So does a role.
 4. **The crown wish uses the handover.** A crown wish never moves the crown from a holder without
    that holder's decision: it hands over with `HANDOVER` and `release(to=…)` (RT-6.38 step 12), or
    declines with a reason. When the holder is gone, the claims ahead of a standing, awake wished
-   agent step aside once per wish `iat`, by the rule of step 12(d); the holder is still computed
+   agent step aside once per wish, by the rule of step 12(d); the holder is still computed
    from claims alone, so two crowns cannot appear. A crown wish is used up as soon as the wished
-   agent has worn the crown after the wish's `iat`, also across restarts: then it moves nothing,
+   agent has worn the crown after the wish; both go by the wish message's server time, never by the
+   body's `iat`, so a console clock that is off moves no crown event (the wish still expires at its
+   own `until`). Used up, also across restarts, it moves nothing,
    even within `until`, so the crown does not swing back and forth, and the role record lists the
    outcome `used`, so a new holder knows it and a host that restarts within the wish's hour reads it
    back. A wish that expires moves nothing back. In `ad-hoc` a crown
