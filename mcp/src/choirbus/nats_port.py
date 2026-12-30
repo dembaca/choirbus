@@ -146,7 +146,6 @@ from . import (
     comeback,
     files,
     foreign_answers,
-    foreignmark,
     handover,
     hostsettings,
     outage,
@@ -696,8 +695,8 @@ def parse_dm_id(value: str) -> int | None:
 
 def _host_ask(ask: natsbus.OpenAsk) -> bool:
     """An ask the server posted itself, which takes no remark (RT-6.11 step 14): for a held foreign
-    request (ADR-045), or a login approval."""
-    return ask.scope == foreignmark.MARK_SCOPE or ask.title == login_notice.ASK_TITLE
+    request (ADR-045), for `/clear` (RT-6.68), or a login approval."""
+    return ask.scope in asks.SERVER_SCOPES or ask.title == login_notice.ASK_TITLE
 
 
 def person_id(anchor: str) -> str:

@@ -765,6 +765,7 @@ def question_settled(uid: str, post_id: str) -> None:
 
 FOREIGN_SCOPE = "foreign_request/1"  # foreignmark.MARK_SCOPE: the server's ask for a held foreign request
 RESET_SCOPE = "context_reset/1"  # the server's ask for `/clear` (RT-6.68)
+RESET_TITLE = 'Please type /clear in my terminal, then "continue".'  # its title, all a record says of it
 SERVER_SCOPES = (FOREIGN_SCOPE, RESET_SCOPE)  # asks the server posts on its own: in no queue of the agent's
 
 

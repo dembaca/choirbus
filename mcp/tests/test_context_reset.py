@@ -111,6 +111,7 @@ async def test_the_ask_is_the_servers_own(bus):
     assert [a[0] for a in asks.waiting(BOT)] == [first["ask"]]
     assert asks.agent_asks(BOT) == [first["ask"]]
     assert [pid for pid, *_ in hookapi.own_asks(BOT)] == [first["ask"]]
+    assert asks.titles(BOT)[ask] == asks.RESET_TITLE  # the console knows it by this where it has no full card
     card = post_of({"id": ask, "user_id": BOT, "message": posted["message"], "create_at": 1,
                     "props": posted["props"]})
     assert a2a.is_context_reset(card.props)

@@ -4144,7 +4144,7 @@ async def _post_reset_ask(why: str) -> str:
     responsible, _ = await _responsible_and_trusted(client)
     if not responsible:
         return ""
-    need = 'Please type /clear in my terminal, then "continue".'
+    need = asks.RESET_TITLE
     context = (f"This session has run long ({why}) and the handoff is posted. After /clear my name, HELLO "
                f"thread, crown and open asks stay with me. A {a2a.answer_symbol(Answer.NO)} means not again in "
                "this context; no answer here approves anything.")
