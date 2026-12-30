@@ -493,7 +493,7 @@ class Gate:
 
     async def _to_judge(self, pid: str, event: Any, channel_type: str | None) -> Held | None:
         """The entry of `pid` to judge now: recalled where the store has none, and None where there is nothing to judge
-        (no entry, or one that may not be judged yet: its ask too fresh, the hold lapsed)."""
+        (no entry, or one whose hold lapsed)."""
         held = _open_entry(self.me, pid) or await foreignsweep.recall(self, pid, event, channel_type)
         return held if held is not None and foreignsweep.due(self, held) else None
 
