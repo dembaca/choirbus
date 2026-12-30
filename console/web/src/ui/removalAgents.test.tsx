@@ -1,5 +1,5 @@
 // RT-6.55 step 5: the homes that take no record from the person now, in the dialog before a passkey is removed (#1768,
-// #1812): no agent of theirs runs there, their login does not have the right yet, or the home is halted.
+// #1812): no agent of theirs runs there, or the home is halted; and those where only the login's right is still to come.
 import { describe, expect, it, vi } from "vitest"
 
 vi.mock("react", async (orig) => (await import("./hookTestHelper")).hooksOver(await orig<object>()))
@@ -51,6 +51,12 @@ const kinds = {
 const each = Object.entries(kinds).map(([kind, k]) => [kind, k] as const)
 
 describe("RT-6.55 step 5 a home that takes no record now (#1768, #1812)", () => {
+  /** Changes something while the first passkey is asked for. */
+  const during = (then: () => void): void => {
+    const real = navigator.credentials
+    vi.stubGlobal("navigator", { credentials: { get: async (o: CredentialRequestOptions) => { const got = await real.get(o); if (given.prompts === 1) then(); return got } } })
+  }
+
   it.each(each)("no agent of the person's in the home: the row stays, the dialog says so before a click and signs nothing: %s", async (_kind, { home, raw }) => {
     given.answer = came([home, await raw(NOW - 9)])
     agentsIn(["meadow"])
@@ -65,12 +71,12 @@ describe("RT-6.55 step 5 a home that takes no record now (#1768, #1812)", () => 
     expect([given.prompts, given.order]).toEqual([0, ["remove"]])
   })
 
-  it("names several homes of one kind in one line, by reason", async () => {
+  it("names several homes of one kind in one line", async () => {
     given.answer = came(["garden", await mandate(NOW - 9)], ["meadow", await mandate(NOW - 9, { home: "meadow" })], ["shop", await mandate(NOW - 9, { home: "shop" })])
-    agentsIn(["shop"], { covered: [] })
+    agentsIn(["shop"])
     await read()
     expect(html()).toContain("No agent of yours runs in garden, meadow: not signed again.")
-    expect(html()).toContain("Your login cannot write shop yet: not signed again.")
+    expect((await plan()).signs.map((a) => a.id)).toEqual(["mandate shop"])
   })
 
   it.each([["Require Signed Approvals", approvals], ["Accept foreign requests from", requests]] as const)("no agent in any home: a whole setting is not signed: %s", async (label, raw) => {
@@ -106,15 +112,36 @@ describe("RT-6.55 step 5 a home that takes no record now (#1768, #1812)", () => 
     expect((await plan()).parts[0]?.sets).toBeUndefined()
   })
 
-  it("the login's right is not there yet: not signed, in its own words; past the login's window it is", async () => {
+  it.each([
+    ...each.map(([kind, { home, raw }]) => [kind, home, async () => came([home, await raw(NOW - 9)])] as const),
+    ["a whole setting", "garden", async () => came(...all(await approvals(NOW - 9)))] as const,
+  ])("an agent runs and only the login's right is still to come: signed, and a refusal keeps the passkey: %s", async (_kind, home, answer) => {
+    given.answer = await answer()
+    agentsIn([home], { covered: [] })
+    await read()
+    expect(html()).toContain("1 signature")
+    expect(html()).not.toContain("not signed again")
+    person()
+    given.refuse = refused
+    await run(SIGN)
+    expect(html()).toContain("0 of 1 signed")
+    expect(given.order).toEqual(["gesture 1"])
+    given.refuse = (h) => h === home ? null : refused() // the right came
+    click("Try again")
+    await closed()
+    expect([given.prompts, given.order]).toEqual([1, ["gesture 1", `send ${home}`, "remove"]])
+  })
+
+  it("a right that is there by the sending lets everything through", async () => {
     given.answer = came(["garden", await pattern(NOW - 9)], ...all(await approvals(NOW - 9)))
     agentsIn(["garden"], { covered: [] })
     await read()
-    expect(html()).toContain("Your login cannot write garden yet: not signed again.")
-    expect(html()).toContain("Your login cannot write any home yet: not signed again.")
-    expect(words()).toEqual(["Cancel", "Remove only"])
-    agentsIn(["garden"], { covered: [], left: 0 })
-    expect((await plan()).signs.map((a) => a.id)).toEqual(["chat-approvals", "pattern garden"])
+    person()
+    during(() => { agentsIn(["garden"]) })
+    given.refuse = (home) => home === "garden" ? null : refused()
+    click(SIGN)
+    await closed()
+    expect(given.order).toEqual(["gesture 1", "send garden", "gesture 2", "send garden", "remove"])
   })
 
   it("a right still to come in one of the agents' homes stops the removal of a whole setting", async () => {
@@ -122,7 +149,6 @@ describe("RT-6.55 step 5 a home that takes no record now (#1768, #1812)", () => 
     agentsIn(["garden", "shop"], { covered: ["garden"] })
     await read()
     expect(html()).toContain("No agent of yours runs in meadow: not sent there.")
-    expect(html()).not.toContain("cannot write") // it is sent there, and nothing is removed until it arrives
     person()
     given.refuse = (home) => home === "garden" ? null : refused()
     await run(SIGN)
@@ -215,11 +241,6 @@ describe("RT-6.55 step 5 a home that takes no record now (#1768, #1812)", () => 
     expect([given.prompts, given.order]).toEqual([3, ["send garden", "remove"]])
   })
 
-  /** Changes something while the first passkey is asked for. */
-  const during = (then: () => void): void => {
-    const real = navigator.credentials
-    vi.stubGlobal("navigator", { credentials: { get: async (o: CredentialRequestOptions) => { const got = await real.get(o); if (given.prompts === 1) then(); return got } } })
-  }
   it.each(each)("an agent that ends between the reading and the sending: nothing is sent or removed, then the dialog reads anew: %s", async (_kind, { home, raw, kept }) => {
     given.answer = came([home, await raw(NOW - 9)])
     agentsIn([home])

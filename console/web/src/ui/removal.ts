@@ -32,9 +32,8 @@ const AD_HOC = "No coordinator", UNKNOWN = "—"
 export interface HomeChange { home: string; now: string; without: string; lost?: true }
 /** A record to be signed once more by another key; `homes`: where it stands. */
 export interface Again { id: string; kind: Kind; label: string; homes: string[]; record: Record<string, Json> & { iat: number; until: number } }
-/** Why the bus takes no record for a home from this person now: the home is halted, no agent of theirs runs there, or
- * their login does not have the right yet. */
-export type Bar = "halted" | "agent" | "right"
+/** Why the bus takes no record for a home from this person: the home is halted, or no agent of theirs runs there. */
+export type Bar = "halted" | "agent"
 /** What one kind of setting loses; `label` may be another kind's too. `sets`: the homes where signing it again brings another value (`without`) than
  * holds there now, the same one with other people included. `ended`: what still holds of a record past its end, which is not signed again.
  * `unsure`: a newer record exists, or cannot be ruled out, that the page cannot judge. `noKey`: no other key could sign it.
@@ -93,11 +92,12 @@ export function keptNumber(anchor: string, kind: Kind, home: string, keys: KeysV
 export const isHalted = (data: HomesAnswer, home: string): boolean =>
   data.owned.some((h) => h.name === home && h.halt !== undefined) || (data.member ?? []).some((m) => m.name === home && m.state === "halted")
 
-/** By the rule of the page's Save buttons (`maySave`); null where a record may go, and where that cannot be told. */
+/** By the rule of the page's Save buttons (`maySave`); null where a record may go, and where that cannot be told. Where
+ * only the login's right is still to come an agent of the person's runs, whose host would lose the setting: it is signed,
+ * and a refusal stops the removal. */
 function barOf({ data, mine, now }: Pick<RemovalFacts, "data" | "mine" | "now">, home: string): Bar | null {
   if (isHalted(data, home)) return "halted"
-  if (maySave(mine, home, now * 1000) !== false) return null
-  return agentIn(mine, home, now * 1000) === false ? "agent" : "right"
+  return maySave(mine, home, now * 1000) === false && agentIn(mine, home, now * 1000) === false ? "agent" : null
 }
 
 type Whole = "chat-approvals" | "foreign-requests"
@@ -145,21 +145,17 @@ interface Values { now: (home: string) => Value; by: (home: string, record: Reco
 function setsOf(j: Judged, kind: Whole, record: RecordOf, { now, by }: Values): HomeChange[] {
   return j.live.flatMap((home): HomeChange[] => {
     const own = j.at(home), found: Found<RecordOf> = kind === "chat-approvals" ? own.approvals : own.requests
-    if (unreached(barOf(j, home)) || (found.state === "none" && agentIn(j.mine, home, j.now * 1000) === false)) return []
+    if (barOf(j, home) !== null || (found.state === "none" && agentIn(j.mine, home, j.now * 1000) === false)) return []
     const was = now(home), next = by(home, record), known = newest(own, kind, found, others(j, kind, home))
     if (known && was.name === next.name && was.people?.join() === next.people?.join()) return []
     return [{ home, now: known ? was.name : UNKNOWN, without: next.name }]
   })
 }
 
-/** A home that a whole setting is not sent to for good. One whose right is still to come stops the removal instead. */
-const unreached = (why: Bar | null): why is "halted" | "agent" => why === "halted" || why === "agent"
-
 /** Why no home takes a whole setting, undefined where one may. */
 function nowhereOf(j: Judged): Bar | undefined {
   const bars = j.live.map((home) => barOf(j, home))
   if (bars.includes(null)) return undefined
-  if (bars.includes("right")) return "right"
   return j.live.some((home) => isHalted(j.data, home) && agentIn(j.mine, home, j.now * 1000) !== false) ? "halted" : "agent"
 }
 
@@ -176,7 +172,7 @@ function whole(j: Judged, kind: Whole, label: string, rows: HomeChange[], unsure
   if (found.state === "ended") return { ...part, ended: true }
   const nowhere = nowhereOf(j)
   if (nowhere !== undefined) return { ...part, nowhere }
-  const held = rows.flatMap(({ home }) => { const why = barOf(j, home); return unreached(why) ? [{ home, why }] : [] })
+  const held = rows.flatMap(({ home }) => { const why = barOf(j, home); return why === null ? [] : [{ home, why }] })
   if (held.length > 0) part.held = held
   const sets = setsOf(j, kind, found.record, values)
   return { ...part, signs: [again(kind, label, rows.map((r) => r.home), found.record)], ...(sets.length > 0 ? { sets } : {}) }
@@ -234,8 +230,8 @@ interface PerHome<R> {
 }
 
 /** A setting with one record a home. One that only this browser knows, or that a full subject may have pushed out, is
- * said to be unsure. A home that takes no record now is not signed and does not stop the removal, also where only the
- * right is still to come (`right`) and an agent of the person's runs: the dialog says so before the click. */
+ * said to be unsure. A home that takes no record is not signed and does not stop the removal: the dialog says so before
+ * the click. */
 function perHome<R extends RecordOf>(j: Judged, { kind, label, now, without, found, holds, counts, kept }: PerHome<R>): Part {
   const part: Part = { kind, label, rows: [], signs: [] }
   for (const home of j.live.filter(holds)) {
@@ -372,12 +368,12 @@ export function setLines(sets: HomeChange[] = []): { homes: string[]; to: string
 
 /** What the dialog says of the homes that a new signature would not reach, a line per reason. */
 export function heldLines({ held = [], nowhere, kind }: Part): string[] {
-  if (nowhere !== undefined) return [`${{ agent: "No agent of yours runs in any home", halted: "The homes of your agents are halted", right: "Your login cannot write any home yet" }[nowhere]}: not signed again.`]
+  if (nowhere !== undefined) return [`${{ agent: "No agent of yours runs in any home", halted: "The homes of your agents are halted" }[nowhere]}: not signed again.`]
   const whole = kind === "chat-approvals" || kind === "foreign-requests"
-  return (["agent", "right", "halted"] as const).flatMap((why) => {
+  return (["agent", "halted"] as const).flatMap((why) => {
     const homes = held.filter((h) => h.why === why).map((h) => h.home), names = homes.join(", ")
     if (homes.length === 0) return []
-    const says = { agent: `No agent of yours runs in ${names}`, right: `Your login cannot write ${names} yet`, halted: `${names} ${homes.length === 1 ? "is" : "are"} halted` }[why]
+    const says = { agent: `No agent of yours runs in ${names}`, halted: `${names} ${homes.length === 1 ? "is" : "are"} halted` }[why]
     return [`${says}: not ${whole ? "sent there" : "signed again"}.`]
   })
 }
