@@ -6,6 +6,7 @@ a person at once."""
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -40,7 +41,8 @@ READ = """() => {
       size: [e.offsetWidth, e.offsetHeight] })),
     lines: all(".graph__edge").map((g) => { const path = g.querySelector("path.react-flow__edge-path")
       return { kind: ["trusts", "coordinates", "guest"].find((k) => g.classList.contains(`graph__edge--${k}`)),
-        id: g.dataset.id, from: end(path, 0), to: end(path, path.getTotalLength()) } }),
+        id: g.dataset.id, from: end(path, 0), to: end(path, path.getTotalLength()),
+        points: [...Array(61).keys()].map((i) => end(path, path.getTotalLength() * i / 60)) } }),
   }
 }"""
 
@@ -114,9 +116,36 @@ def _owner_lines(got: dict[str, Any], when: str) -> None:
              f"{zone['id'][-20:]}: end {ends}, area {zone['box']}, off the edge {off} px, off its middle {middle} px")
 
 
+def _inside(point: list[float], box: list[float]) -> bool:
+    return box[0] + 1 < point[0] < box[2] - 1 and box[1] + 1 < point[1] < box[3] - 1
+
+
+def _to_home(got: dict[str, Any], line: dict[str, Any]) -> bool:
+    return any(n["channel"] and "browser-" in n["title"] and _off_edge(line["to"], n["box"]) <= 6 for n in got["nodes"])
+
+
+def _between_homes(got: dict[str, Any], when: str) -> None:
+    """The guest line of an agent in one of bob's homes to the other: its sides, its reach, and what it crosses."""
+    lines = [e for e in got["lines"] if e["kind"] == "guest" and _to_home(got, e)]
+    _say(f"one guest line between bob's homes, {when}", len(lines) == 1, f"{len(lines)} lines")
+    for line in lines:
+        ends = []
+        for point in (line["from"], line["to"]):
+            box = min((n["box"] for n in got["nodes"]), key=lambda b: _off_edge(point, b))
+            ends.append("left" if abs(point[0] - box[0]) < abs(point[0] - box[2]) else "right")
+        crossed = sorted({n["name"] for n in got["nodes"] for p in line["points"] if _inside(p, n["box"])})
+        xs, ys = [p[0] for p in line["points"]], [p[1] for p in line["points"]]
+        turns = sum((b - a) * (c - b) < 0 for a, b, c in zip(ys, ys[1:], ys[2:], strict=False))
+        _say(f"the guest line leaves and arrives on the same side, {when}", ends[0] == ends[1], ends)
+        _say(f"the guest line has no loop (it goes down only), {when}", turns == 0, f"{turns} turns up or down")
+        _say(f"the guest line crosses no card, {when}", not crossed,
+             f"crosses {crossed}, from {line['from']} to {line['to']}, x {min(xs)}..{max(xs)}, canvas {got['canvas']}")
+
+
 def _lobby(got: dict[str, Any], when: str) -> None:
     """No agent of bob's is at home in ~agents: no area for it, and a line to it only for the selected agent."""
-    guests = [e for e in got["lines"] if e["kind"] == "guest"]
+    between = [e for e in got["lines"] if e["kind"] == "guest" and _to_home(got, e)]     # to a home with agents: always
+    guests = [e for e in got["lines"] if e["kind"] == "guest" and e not in between]
     picked = [n for n in got["nodes"] if n["picked"]]
     lobby = [n for n in got["nodes"] if n["channel"] and "agents" in n["title"] and "browser-" not in n["title"]]
     in_area = [z["id"] for z in got["zones"] for n in lobby if _off_edge(n["box"][:2], z["box"]) == 0
@@ -198,20 +227,25 @@ def _lit(page: Page, agent: BusAgent, number: int, name: str) -> None:
 def _resized(page: Page, when: str) -> None:
     for width, height in SIZES:
         page.set_viewport_size({"width": width, "height": height})
-        _all(page, f"{when}, {width}x{height}")
-        if (width, height) == (900, 1000):
-            _both_themes(page, f"graph-900x1000-{when.replace(' ', '-')}")
+        got = _all(page, f"{when}, {width}x{height}")
+        if "third" in when:
+            _between_homes(got, f"{width}x{height}")
+        if (width, height) in ((900, 1000), (700, 800)):
+            _both_themes(page, f"graph-{width}x{height}-{when.replace(' ', '-')}")
 
 
 def _joined(page: Page, start: Callable[[], BusAgent], before: dict[str, Any], home: str) -> None:
-    """A third agent joins one of bob's homes while the graph is open."""
+    """A third agent joins one of bob's homes while the graph is open; it is a guest in his other home."""
+    began = time.monotonic()
     start()
-    try:
-        page.wait_for_function(f"document.querySelectorAll('{STAGE} .gnode--agent').length === 5", timeout=60_000)
+    try:    # no wait_for_function: the page's Content-Security-Policy refuses what that evaluates in the page
+        page.locator(f"{STAGE} .gnode--agent").nth(4).wait_for(timeout=60_000)
     except Error:
         _say("the third agent shows in the open graph", False)
         return
+    print(f"the third agent shows {time.monotonic() - began:.0f} s after its start")
     after = _all(page, "after a third agent joined, 1280x800")
+    _between_homes(after, "after a third agent joined, 1280x800")
     sizes = [{z["id"]: z["size"] for z in got["zones"]} for got in (before, after)]
     grown = [z for z in sizes[1] if z.endswith(home) and z in sizes[0] and sizes[1][z][1] > sizes[0][z][1]]
     _say("the area of the joined home grew", len(grown) == 1, f"own size {sizes[0]} -> {sizes[1]}")
@@ -247,7 +281,7 @@ def test_the_graph_in_fullscreen(new_context: Callable[..., BrowserContext], hom
         _lit(page, agents[2], 31, "graph-lit-1280x800-dark")
         page.emulate_media(color_scheme="light")
         _resized(page, "with four agents")
-        _joined(page, lambda: agent(PERSON, first), before, first)
+        _joined(page, lambda: agent(PERSON, f"{first},{second}"), before, first)
         _resized(page, "with a third agent")
         page.get_by_role("button", name="Leave fullscreen", exact=True).click()
         page.get_by_text("Everyone", exact=True).first.click()
