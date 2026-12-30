@@ -152,7 +152,7 @@ def holds_crown(fresh: Fresh, monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(fresh.client, "agents", agents)
     monkeypatch.setattr(server.gate, "active", active)
     monkeypatch.setattr(server.owners, "foreign", foreign)
-    monkeypatch.setattr(server.lease, "plain_wake", lambda _uid, _author: lease.WAKE_CROWN)
+    monkeypatch.setattr(server.lease, "plain_wake", lambda _uid, _author, _post=None: lease.WAKE_CROWN)
     joined.forget()
     yield
     joined.forget()

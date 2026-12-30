@@ -87,6 +87,17 @@ describe("an ask of an agent whose session ended (#1547)", () => {
     expect(state).toEqual(ANSWER_START)
   })
 
+  it("applies a sent that ends while a send runs after it", () => {
+    let state = answerStep(ANSWER_START, { type: "server", sent: true, answer: "go" })
+    state = answerStep(state, { type: "pick", at: 1, again: true })
+    state = answerStep(state, { type: "sending" })
+    state = answerStep(state, { type: "server", sent: false })
+    expect(state.busy).toBe(true)
+    state = answerStep(state, { type: "done", outcome: { kind: "unsure", text: "may not" }, choice: "no" })
+    expect(state.serverSent ?? false).toBe(false)
+    expect(boxWith(state)).not.toContain('disabled=""')
+  })
+
   const noAfterYes = (outcome: "sent" | "refused" | "unsure") => {
     let state = answerStep(ANSWER_START, { type: "done", outcome: { kind: "sent" }, choice: "go" })
     state = answerStep(state, { type: "server", sent: true, answer: "go" })

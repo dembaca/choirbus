@@ -364,7 +364,7 @@ async def reset_thread(client: ChatPort, root: str) -> bool:
         return False
     try:
         posts = (await client.thread(root)).posts
-    except Exception:  # noqa: BLE001 — unreadable: this session's own card decided already
+    except Exception:  # noqa: BLE001 — the root is not known here: the reply counts like any in a thread
         return False
     return root in await _reset_roots(client, [p for p in posts if p.id == root])
 

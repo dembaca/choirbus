@@ -1287,3 +1287,23 @@ def test_the_card_states_why_an_offline_agent_is_gone() -> None:
     feed(f2, (*presence("closer", "dion", "bye"),
               ack("PRESENCE", "console", 1, 1, 1000.0, pending=1)))  # the read is not through
     assert f2.card("closer")["left"] == "unknown"
+
+
+@pytest.mark.parametrize(("states", "owner"), [(True, "dion"), (False, "dion"), (True, "ann")])
+def test_ad_hoc_and_an_older_hosts_crown(states: bool, owner: str) -> None:
+    """RT-6.62 step 10: a card shows `pattern` for an agent of the home's owner that states `ad-hoc`, and
+    marks that owner's crown holder that states none while another does."""
+    f = Fleet()
+    rows = [(f"presence.dion.{agent}", encode_presence("online", adhoc=agent == "a" and states)) for agent in "ab"]
+    for agent in "ab":
+        subject, data = atestation(agent, "dion" if agent == "b" else owner, [], 9000)
+        rows.append((subject, json.dumps({**json.loads(data), "home": "dev", "home_owner": "dion"}).encode()))
+        rows.append((f"presence.member.dev.{agent}", encode_claim()))
+    rows.append(("presence.crown.dev.b", encode_claim()))
+    feed(f, *[(s, d, ack("PRESENCE", "console", i, i, 1000.0 + i)) for i, (s, d) in enumerate(rows, 1)])
+    cards = {c["name"]: c for c in f.cards()}
+    shows = states and owner == "dion"
+    assert [cards[a]["pattern"] for a in "ab"] == ["ad-hoc" if shows else None, None]
+    assert [cards[a]["crownDespiteAdHoc"] for a in "ab"] == [False, shows]
+    assert [cards[a]["patternCounts"] for a in "ab"] == [owner == "dion", True]   # silence counts too
+    assert cards["b"]["crown"] is True

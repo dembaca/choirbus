@@ -337,7 +337,26 @@ def skill_body(text: str) -> str:
 NOTE_ASKS, NOTE_TITLE = 5, 60
 
 
-def crown_note(word: str, asks_: Collection[tuple[str, str, bool]], *, runtime: str = "") -> str:
+def _ask_lines(asks_: Collection[tuple[str, str, bool | None]]) -> tuple[list[str], str]:
+    """The notes' lines for own asks as (id, title, answered), oldest first, the newest NOTE_ASKS: those an
+    answer still counts for, and the block for those it does not (answered None), "" for none."""
+    valid: list[str] = []
+    over: list[str] = []
+    for pid, title, done in asks_:
+        line = f"- {pid} {' '.join(title.split())[:NOTE_TITLE]}".rstrip()
+        if done is None:
+            over.append(line)
+        else:
+            valid.append(line + (" (answered; resolve_ask once settled)" if done else ""))
+    for lines in (valid, over):
+        if more := max(len(lines) - NOTE_ASKS, 0):
+            lines[:] = [*lines[more:], f"- and {more} older"]
+    block = ("\nNo answer to these counts any more: close each with resolve_ask and, if still needed, "
+             "ask again:\n" + "\n".join(over)) if over else ""
+    return valid, block
+
+
+def crown_note(word: str, asks_: Collection[tuple[str, str, bool | None]], *, runtime: str = "") -> str:
     """For the crown's holder after a compaction or `/clear` (RT-6.6 step 17, RT-6.7, RT-6.60):
     that it holds the crown (`word` "held"; "unknown": ask who does), its own open asks as
     (id, title, answered) oldest first, coordinator.md and the hourly check. "" without the crown."""
@@ -350,24 +369,17 @@ def crown_note(word: str, asks_: Collection[tuple[str, str, bool]], *, runtime: 
     head = (f"You hold the crown (coordinator): {duty}" if word == "held" else
             "Your server cannot tell whether you still hold the crown: call "
             f'coordinator("who"). Only if it names you: {duty}')
-    newest = list(asks_)[-NOTE_ASKS:]
-    lines = [f"- {pid} {' '.join(title.split())[:NOTE_TITLE]}".rstrip()
-             + (" (answered; resolve_ask once settled)" if done else "")
-             for pid, title, done in newest]
-    if more := len(asks_) - len(newest):
-        lines.append(f"- and {more} older")
+    lines, over = _ask_lines(asks_)
     open_ = ("\nYour open asks, do not ask them again:\n" + "\n".join(lines)) if lines \
-        else "\nYou have no open ask."
-    return "\n\n" + head + open_
+        else "" if over else "\nYou have no open ask."
+    return "\n\n" + head + open_ + over
 
 
-def asks_back(open_: Collection[tuple[str, str, bool]], queued: Collection[tuple[str, str]]) -> str:
+def asks_back(open_: Collection[tuple[str, str, bool | None]], queued: Collection[tuple[str, str]]) -> str:
     """The open and queued asks for the context after `/clear` (RT-6.68), "" for none."""
-    lines = [f"- {pid} {' '.join(title.split())[:NOTE_TITLE]}".rstrip()
-             + (" (answered; resolve_ask once settled)" if done else "")
-             for pid, title, done in list(open_)[-NOTE_ASKS:]]
+    lines, over = _ask_lines(open_)
     lines += [f"- {qid} {' '.join(need.split())[:NOTE_TITLE]} (queued, not posted yet)" for qid, need in queued]
-    return "\nYour asks, do not ask them again:\n" + "\n".join(lines) if lines else ""
+    return ("\nYour asks, do not ask them again:\n" + "\n".join(lines) if lines else "") + over
 
 
 def kept_handoff(kept: Mapping[str, Any], shown: str) -> str:

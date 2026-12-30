@@ -32,8 +32,9 @@ from choirbus.natsbus import NatsBus, NatsSettings
 from choirbus.requests import RequestError
 
 WORKING = a2a.status_emoji(StatusMark.WORKING)
-# the bus line over the bridge (#541): the custom emoji's mark, no link, direct, no delegation
-NEW = lease.bus_line()
+# the bus line over the bridge (#541): the custom emoji's mark, no link, `coordinator` (every holder
+# since #1867, RT-6.25), no delegation
+NEW = lease.bus_line(True)
 IDLE = a2a.status_emoji(StatusMark.IDLE)
 BUS = a2a.status_emoji(StatusMark.BUS)
 
@@ -141,7 +142,7 @@ async def test_the_crown_is_stated_apart_and_the_bridge_decides_it(
     await lease.set_status(world.port, "renew")  # type: ignore[arg-type]
     assert (lease.presence_shown() or {}).get("crown") is True
     assert header.sent and header.sent[0][0] == HOME
-    assert header.sent[0][1] == lease.bus_line()
+    assert header.sent[0][1] == lease.bus_line(True)
     claimant(world.fake, NAME_A, 1)  # another claim is lower: the view says not mine
     await lease.set_status(world.port, "renew")  # type: ignore[arg-type]
     assert (lease.presence_shown() or {}).get("crown") is False

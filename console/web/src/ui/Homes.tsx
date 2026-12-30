@@ -4,7 +4,9 @@ import { SignedOutError } from "../api/http"
 import { TrustSection } from "./Trust"
 import { useHomeSettings } from "./homeSettings"
 import { OtherHomes } from "./TrustFollow"
-import { useNow } from "./TrustParts"
+import { patternNow, PatternSwitch, type PatternBy } from "./PatternSwitch"
+import { loadPattern, onPatterns } from "../trust/patternStore"
+import { nowSec, useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
 import { useMyAgents } from "./useMyAgents"
 import { BotIcon, CrossIcon, Crown, HourglassIcon, PencilIcon, TrashIcon, ClockIcon } from "./icons"
@@ -44,7 +46,6 @@ export const DEBUG_DURATIONS: readonly { sec: number; label: string }[] = [
 ]
 /** What the owner has typed in the Coordination Settings and Debug; a field left out shows the current setting. */
 export interface AgentsDraft {
-  mode?: "direct" | "coordinator"
   mHome?: string
   until?: string
   note?: string
@@ -52,6 +53,12 @@ export interface AgentsDraft {
   forSec?: number
 }
 const AGENTS_EMPTY: AgentsDraft = {}
+
+/** "set by <name>" for a setting's record, as a tooltip's text. */
+function setBy(who: AgentsBy): string {
+  // `by` is the setter's username as the login service wrote it, no sub to look up
+  return `set by ${who.by}`
+}
 
 /** " (set by <name>)" with the record's full time as its tooltip; nothing while nobody has set it (#1800). */
 function SetBy({ who }: { who: AgentsBy | undefined }) {
@@ -77,7 +84,7 @@ function agentsDirty(a: HomeAgents | undefined, d: AgentsDraft, now: number): bo
   const m: Partial<NonNullable<HomeAgents["mandate"]>> = a?.mandate ?? {}
   const list = (cats: string[]) => [...cats].sort().join()
   const pairs: [string | number | undefined, string | number][] = [
-    [d.mode, a?.ask_mode ?? "direct"], [d.mHome?.trim(), m.home ?? ""], [d.until, m.until ?? ""],
+    [d.mHome?.trim(), m.home ?? ""], [d.until, m.until ?? ""],
     [d.note?.trim(), m.note ?? ""], [d.forSec, 3600], [d.cats && list(d.cats), list(debugNow(a, now))],
   ]
   return pairs.some(([picked, stands]) => picked !== undefined && picked !== stands)
@@ -144,40 +151,6 @@ function MandateUntil({ m, now = Date.now() }: { m: NonNullable<HomeAgents["mand
   return <span className="term-soon"><ClockIcon />until {shortDay(Date.parse(`${m.until}T00:00:00Z`) / 1000, "UTC")}</span>
 }
 
-/** How the page names the ask modes; the values and the chat command stay. */
-const ASK_MODE_NAMES = { direct: "Owner first", coordinator: "Coordinator first" } as const
-export const askModeName = (mode: keyof typeof ASK_MODE_NAMES | undefined): string => mode ? ASK_MODE_NAMES[mode] : "not set"
-
-function AskModeSetting({ h, a, d, set, onAct }: SettingProps) {
-  const mode = d.mode ?? a?.ask_mode ?? "direct"
-  return (
-    <div className="homes-setting">
-      <span className="homes-setting__now">Ask mode: {askModeName(a?.ask_mode)}<SetBy who={a?.ask_mode_by} /></span>
-      <div className="homes-field">
-        <select aria-label={`Ask mode of ${h}`} value={mode}
-          onChange={(e) => { set({ mode: e.target.value === "coordinator" ? "coordinator" : "direct" }) }}>
-          <option value="direct">{ASK_MODE_NAMES.direct}</option>
-          <option value="coordinator">{ASK_MODE_NAMES.coordinator}</option>
-        </select>
-        <button type="button" aria-label={`Save the ask mode of ${h}`}
-          onClick={() => { onAct({ act: "agents", home: h, ask_mode: mode }) }}>Save</button>
-      </div>
-    </div>
-  )
-}
-
-/** The mandate as it stands, with its mark (#1264). */
-function MandateNow({ m, now }: { m?: HomeAgents["mandate"]; now: number }) {
-  return (
-    <>
-      <span className="homes-setting__now">
-        Accept tasks from: {m ? <><Crown /> of {mandateText(m)}<SetBy who={m} /></> : "Coordinator"}
-        {m && <> <MandateMark m={m} now={now} /></>}
-      </span>
-    </>
-  )
-}
-
 /** The homes whose coordinator the selector offers beside the home's own: the person's and those they belong to. */
 export interface TaskHomes { own: string[]; member: string[] }
 const NO_TASK_HOMES: TaskHomes = { own: [], member: [] }
@@ -221,25 +194,27 @@ function mandateToSave(a: HomeAgents | undefined, d: AgentsDraft) {
   return { home, ...(typed.until ? { until: typed.until } : {}), ...(note ? { note } : {}) }
 }
 
+/** "Accept tasks from", on the line of the home's coordinator switch: its label with the mandate's mark, the
+ * fields and Save. Who set the mandate is the label's tooltip. */
 function MandateSetting({ h, a, d, set, onAct, now, homes }: SettingProps & { now: number; homes: TaskHomes }) {
   const { mHome, until, note } = mandateTyped(a, d)
   const mandate = mandateToSave(a, d)
   return (
-    <div className="homes-setting homes-mandate-setting">
-      <MandateNow m={a?.mandate} now={now} />
-      <div className="homes-field">
-        <TasksSelect h={h} value={mHome.trim()} homes={homes} onPick={(v) => { set({ mHome: v }) }} />
-        <input type="date" aria-label={`Mandate of ${h} until (optional)`} value={until}
-          onChange={(e) => { set({ until: e.target.value }) }} />
-        <input type="text" maxLength={200} aria-label={`Note of the mandate of ${h} (optional)`} placeholder="note (optional)"
-          value={note} onChange={(e) => { set({ note: e.target.value }) }} />
-        <button type="button" disabled={mandate === undefined} aria-label={`Save the mandate of ${h}`}
-          onClick={() => { if (mandate !== undefined) onAct({ act: "agents", home: h, mandate }) }}>Save</button>
-        {a?.mandate && (
-          <button type="button" aria-label={`End the mandate of ${h}`}
-            onClick={() => { onAct({ act: "agents", home: h, mandate: null }) }}>End mandate</button>
-        )}
-      </div>
+    <div className="homes-field homes-mandate-setting">
+      <span className="homes-setting__now" title={a?.mandate ? setBy(a.mandate) : undefined}>
+        Accept tasks from{a?.mandate && <> <MandateMark m={a.mandate} now={now} /></>}
+      </span>
+      <TasksSelect h={h} value={mHome.trim()} homes={homes} onPick={(v) => { set({ mHome: v }) }} />
+      <input type="date" aria-label={`Mandate of ${h} until (optional)`} value={until}
+        onChange={(e) => { set({ until: e.target.value }) }} />
+      <input type="text" maxLength={200} aria-label={`Note of the mandate of ${h} (optional)`} placeholder="note (optional)"
+        value={note} onChange={(e) => { set({ note: e.target.value }) }} />
+      <button type="button" disabled={mandate === undefined} aria-label={`Save the mandate of ${h}`}
+        onClick={() => { if (mandate !== undefined) onAct({ act: "agents", home: h, mandate }) }}>Save</button>
+      {a?.mandate && (
+        <button type="button" aria-label={`End the mandate of ${h}`}
+          onClick={() => { onAct({ act: "agents", home: h, mandate: null }) }}>End mandate</button>
+      )}
     </div>
   )
 }
@@ -281,17 +256,17 @@ interface SectionProps {
 const settingProps = ({ home, draft, setDraft, onAct }: SectionProps): SettingProps =>
   ({ h: home.name, a: home.agents, d: draft ?? AGENTS_EMPTY, set: setDraft ?? (() => {}), onAct })
 
-/** One home's ask mode and mandate, side by side, and below them the signed settings' "Sign" and "Discard"
+/** One home's coordinator switch with "Accept tasks from" on its line, and below them the signed settings' "Sign" and "Discard"
  * (`pair`, #1594). No hooks: the drafts live in the page. */
-export function CoordinationSettings(p: SectionProps & { signing?: ReactNode; pair?: ReactNode; homes?: TaskHomes }) {
+export function CoordinationSettings(p: SectionProps & { signing?: ReactNode; pair?: ReactNode; homes?: TaskHomes; by?: PatternBy }) {
   const s = settingProps(p)
+  const tasks = <MandateSetting {...s} now={p.now ?? Date.now()} homes={p.homes ?? NO_TASK_HOMES} />
   return (
     <section className="homes-section" aria-label={`Coordination Settings of ${s.h}`}>
       <h3 className="homes-add__title">Coordination Settings</h3>
       <div className="homes-coord">
-        <AskModeSetting {...s} />
+        {p.by ? <PatternSwitch key={s.h} home={s.h} by={p.by} tasks={tasks} /> : tasks}
         {p.signing}
-        <MandateSetting {...s} now={p.now ?? Date.now()} homes={p.homes ?? NO_TASK_HOMES} />
       </div>
       {p.pair}
     </section>
@@ -506,7 +481,7 @@ function ChatNote({ chat, names, hide }: { chat?: ChatPeopleRow; names: Record<s
   return <span className={`home-row__note${line.warn ? " home-row__note--warn" : ""}`} role="status">{line.text}</span>
 }
 
-type CellProps = { home: HomeRecord; open: boolean; now: number; onEdit: () => void; onAct: Act }
+type CellProps = { home: HomeRecord; open: boolean; now: number; onEdit: () => void; onAct: Act; noCoordinator?: boolean }
 
 /** The chat mirror cell: the bound chat with a dot, or "no chat channel"; who is in it stands below the row. */
 function MirrorCell({ home }: { home: HomeRecord }) {
@@ -537,33 +512,30 @@ function MandateActs({ home, open, now, onEdit, onAct }: CellProps) {
 }
 
 /** "Tasks from": the home's own coordinator, or under a mandate the coordinator of the home it names, its end
- * date and mark on the same line where they fit. */
+ * date and mark on the same line where they fit. With no coordinator a mandate does not apply (it is only kept
+ * for switching back): the cell says just that. */
 function TasksCell(p: CellProps) {
-  const m = p.home.agents?.mandate
+  const m = p.noCoordinator ? undefined : p.home.agents?.mandate
   const dated = m?.until && mandateLook(m, p.now)?.tone !== "expired"
   return (
     <div className="home-row__cell home-row__tasks">
       <span className="home-row__label">Tasks from</span>
       <span className="home-row__value">
-        {m ? <span><Crown /> of {m.home}</span> : "Coordinator"}
+        {m ? <span><Crown /> of {m.home}</span> : p.noCoordinator ? "No coordinator" : "Coordinator"}
         {dated && <MandateUntil m={m} now={p.now} />}
         <MandateMark m={m} now={p.now} />
       </span>
-      <MandateActs {...p} />
+      {!p.noCoordinator && <MandateActs {...p} />}
     </div>
   )
 }
 
-/** The summary cells of a home that is not retired, in the grid's order: chat mirror, ask mode, signed
+/** The summary cells of a home that is not retired, in the grid's order: chat mirror, signed
  * approvals, foreign requests, tasks from (an ended mandate marked, with Renew and Remove, #1264). */
 function SummaryCells({ approvals, ...p }: CellProps & { approvals?: ReactNode }) {
   return (
     <>
       <MirrorCell home={p.home} />
-      <div className="home-row__cell">
-        <span className="home-row__label">Ask mode</span>
-        <span className="home-row__value">{askModeName(p.home.agents?.ask_mode)}</span>
-      </div>
       {approvals ?? <div className="home-row__cell" />}
       <TasksCell {...p} />
     </>
@@ -583,7 +555,7 @@ export function RowButton({ tip, label, className, onClick, children, ...rest }:
 
 /** A retired home's one cell instead of the summary (#1264): until when it counts against the limit
  * (`retired.at` plus the login service's term, `retired_term_sec`), else since when it is retired;
- * it has no chat mirror, ask mode or mandate to show. */
+ * it has no chat mirror or mandate to show. */
 export function retiredText(home: HomeRecord, termSec?: number): string {
   const at = home.retired?.at
   const ms = typeof at === "number" ? at * 1000 : typeof at === "string" ? Date.parse(at) : Number.NaN
@@ -609,7 +581,7 @@ function liveName(home: HomeRecord): string | undefined {
 /** One own home as the canvas's compact row: name, state, agents and member count, the four summary
  * cells, "Add agent", "Edit" and "Remove"; its forms open below on Edit or on a
  * click on the row (`useHomeClose`). No hooks. */
-export function HomeRow({ home, names, agents, chat, open, onEdit, onAct, confirm, onAddAgent, retiredTermSec, now = Date.now(), approvals, children }: {
+export function HomeRow({ home, names, agents, adHoc, noCoordinator, chat, open, onEdit, onAct, confirm, onAddAgent, retiredTermSec, now = Date.now(), approvals, children }: {
   home: HomeRecord
   /** The page's clock for the mandate's mark (#1264); now when left out. */
   now?: number
@@ -617,6 +589,10 @@ export function HomeRow({ home, names, agents, chat, open, onEdit, onAct, confir
   retiredTermSec?: number
   names: Record<string, string>
   agents?: number
+  /** The home's `ad-hoc` (adHocOf). */
+  adHoc?: { crowned?: string } | null
+  /** The home's switch stands on "No coordinator" (patternNow). */
+  noCoordinator?: boolean
   /** Whether people are in the home's Mattermost channel (`chat_people`, #1192). */
   chat?: ChatPeopleRow
   open: boolean
@@ -641,13 +617,14 @@ export function HomeRow({ home, names, agents, chat, open, onEdit, onAct, confir
           {home.purpose && <span className="home-row__purpose">{home.purpose}</span>}
           <span className="home-row__sub">
             <StateChip home={home} />
+            {!retired && <AdHocMarks adHoc={adHoc} />}
             {noAgents && <Chip kind="wait">{noAgents}</Chip>}
             {count && <span>{count}</span>}
             <span>{membersText((home.members ?? []).length)}</span>
             {home.offer && <span>offered to {personName(names, home.offer.to)}</span>}
           </span>
         </div>
-        {retired ? <RetiredCell home={home} termSec={retiredTermSec} /> : <SummaryCells home={home} open={open} now={now} onEdit={onEdit} onAct={onAct} approvals={approvals} />}
+        {retired ? <RetiredCell home={home} termSec={retiredTermSec} /> : <SummaryCells home={home} noCoordinator={noCoordinator} open={open} now={now} onEdit={onEdit} onAct={onAct} approvals={approvals} />}
         {!retired && (
           <div className="home-row__acts">
             {onAddAgent && <RowButton tip="Add agent" label={`Add agent to ${h}`} onClick={() => { onAddAgent(h) }}><BotIcon /></RowButton>}
@@ -796,6 +773,25 @@ export function agentCounts(cards: AgentCard[] | undefined): ((home: string) => 
   return (home) => by.get(bare(home)) ?? 0
 }
 
+/** A home's `ad-hoc` as its agents' cards show it (RT-6.62 step 10): null without one; `crowned` the
+ * owner's agent that still wears the crown there (an older host). */
+export function adHocOf(cards: AgentCard[] | undefined, home: string): { crowned?: string } | null {
+  const here = (cards ?? []).filter((c) => bare(c.home) === bare(home) && c.state !== "offline")
+  if (!here.some((c) => c.pattern === "ad-hoc")) return null
+  const older = here.find((c) => c.crownDespiteAdHoc)
+  return older ? { crowned: older.displayName } : {}
+}
+
+function AdHocMarks({ adHoc }: { adHoc?: { crowned?: string } | null }) {
+  if (!adHoc) return null
+  return (
+    <>
+      <Chip kind="idle">No coordinator</Chip>
+      {adHoc.crowned && <Chip kind="wait"><Crown /> still {adHoc.crowned}</Chip>}
+    </>
+  )
+}
+
 /** "3 min ago" for a span in milliseconds; seconds below a minute. */
 export function ago(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000))
@@ -878,7 +874,7 @@ function draftsAfter(was: Record<string, Draft>, body: HomeAct): Record<string, 
 }
 
 /** The forms of one open home, in their order. No hooks: the drafts live in the page. */
-function HomeForms({ home, names, draft = EMPTY, agentsDraft, setDraft, setAgentsDraft, onAct, now, signing, pair, homes }: {
+function HomeForms({ home, by, names, draft = EMPTY, agentsDraft, setDraft, setAgentsDraft, onAct, now, signing, pair, homes }: {
   home: HomeRecord
   names: Record<string, string>
   draft?: Draft
@@ -890,6 +886,7 @@ function HomeForms({ home, names, draft = EMPTY, agentsDraft, setDraft, setAgent
   signing?: ReactNode
   pair?: ReactNode
   homes: TaskHomes
+  by: PatternBy
 }) {
   const typed = { home, draft, setDraft, onAct }
   const agents = { home, draft: agentsDraft, setDraft: setAgentsDraft, onAct, now }
@@ -897,11 +894,17 @@ function HomeForms({ home, names, draft = EMPTY, agentsDraft, setDraft, setAgent
     <>
       <PurposeSetting {...typed} />
       <MembersSetting {...typed} names={names} />
-      <CoordinationSettings {...agents} signing={signing} pair={pair} homes={homes} />
+      <CoordinationSettings {...agents} signing={signing} pair={pair} homes={homes} by={by} />
       <HomeActions {...typed} />
       <DebugSection {...agents} />
     </>
   )
+}
+
+/** Draws the page anew after a home's pattern was signed, so its row says what its switch does. */
+function usePatternsKept(): void {
+  const [, setKept] = useState(0)
+  useEffect(() => onPatterns(() => { setKept((n) => n + 1) }), [])
 }
 
 /** The Manage page once `/v1/me` answered; nothing before. `cards`: the operator's live agents,
@@ -961,6 +964,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow, onMe }: {
     try { return window.confirm(text) } catch { return false }
   }, [])
 
+  usePatternsKept()
   const openHome = useOpenHome(data, drafts, agentsDrafts, now)
   const { approvals, foreign, settings, signAll, keys, inRow, notesInRow, cells, selects, pair, memberParts } =
     useHomeSettings({ api, me, data, mine, open: openHome.open, onMe })
@@ -987,11 +991,12 @@ function HomesPage({ api, me, cards, onAddAgent, follow, onMe }: {
             form={<CreateForm name={name} purpose={purpose} mattermost={mattermost} onName={setName} onPurpose={setPurpose}
               onMattermost={setMattermost} onAct={act} />}>
             <OwnedRows data={data} row={(home, d) => (
-              <HomeRow key={home.name} home={home} names={d.names} agents={count?.(home.name)} chat={d.chat_people?.[home.name]}
+              <HomeRow key={home.name} home={home} names={d.names} agents={count?.(home.name)} adHoc={adHocOf(cards, home.name)}
+                noCoordinator={patternNow(loadPattern(me.anchor ?? "", home.name), cards, home.name, nowSec()) === "ad-hoc"} chat={d.chat_people?.[home.name]}
                 open={openHome.open === home.name} onEdit={() => { openHome.toggle(home.name) }}
                 onAct={act} confirm={confirm} onAddAgent={onAddAgent} retiredTermSec={d.retired_term_sec} now={now}
                 approvals={cells(home.name, home.public)}>
-                <HomeForms home={home} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
+                <HomeForms home={home} by={{ api, anchor: me.anchor ?? "", view: approvals.view, cards }} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
                   signing={selects(home.name, home.public)} pair={pair(home.name)}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }}
                   setAgentsDraft={(patch) => { setAgentsDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? AGENTS_EMPTY), ...patch } })) }} />

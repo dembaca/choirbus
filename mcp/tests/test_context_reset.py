@@ -13,7 +13,7 @@ import pytest
 from test_ask_queue import BOT, HUMAN, WORK, _ask, bus  # noqa: F401
 
 from choirbus import (a2a, asks, background, compose, contextreset, denials, foreigngate, gate, homeaccess, hookapi, lease,
-                      nats_port, ownpost, server, session_file, slim, tasks, usage, websocket_inbox)
+                      nats_port, ownpost, server, session_file, slim, tasks, turnend, usage, websocket_inbox)
 from choirbus.mmjson import post_of
 from choirbus.symbols import Answer
 from choirbus.websocket_inbox import ClassifiedEvent
@@ -111,6 +111,7 @@ async def test_the_ask_is_the_servers_own(bus):
     assert [a[0] for a in asks.waiting(BOT)] == [first["ask"]]
     assert asks.agent_asks(BOT) == [first["ask"]]
     assert [pid for pid, *_ in hookapi.own_asks(BOT)] == [first["ask"]]
+    assert asks.titles(BOT)[ask] == asks.RESET_TITLE  # the console knows it by this where it has no full card
     card = post_of({"id": ask, "user_id": BOT, "message": posted["message"], "create_at": 1,
                     "props": posted["props"]})
     assert a2a.is_context_reset(card.props)
@@ -384,6 +385,41 @@ async def test_a_reply_under_a_mattermost_root_reads_no_thread(bus, monkeypatch)
     monkeypatch.setattr(bus, "thread", thread)
     (item,) = await server._event_items([_event("mention", "q" * 26, "stop")])
     assert read == [] and "not_approver" not in item
+
+
+@pytest.mark.parametrize("held", [False, True], ids=["no card", "own ask"])
+async def test_a_thread_that_cannot_be_read_leaves_the_reply_as_it_is(bus, monkeypatch, held):
+    """RT-6.68 step 4: a root this session does not know (a thread from before a restart) marks nothing;
+    with a card showing another scope the thread is not read at all."""
+    read = []
+
+    async def thread(root):
+        read.append(root)
+        raise RuntimeError("the bridge does not answer")
+
+    monkeypatch.setattr(bus, "thread", thread)
+    root = "n1:proj:900"
+    if held:
+        asks.add(BOT, root, "dembaca", root, title="Merge #61?", card={"context": "c"})
+    (item,) = await server._event_items([_event("watched_channel", root, "yes, go")])
+    assert "not_approver" not in item
+    assert bool(read) is not held
+
+
+def test_asks_no_answer_counts_for_are_named_apart():
+    """RT-6.68: after `/clear` and in the crown's note only an ask an answer still counts for is not
+    to be asked again; a lapsed one and one older than 24 h are to be asked again."""
+    now = time.time()
+    for n, (title, at) in enumerate([("valid ask", now - 600), ("old ask", now - asks.APPROVAL_SEC - 5),
+                                     ("lapsed ask", now - 500), ("replied ask", now - asks.APPROVAL_SEC - 5)], 1):
+        asks.add(BOT, f"n1:proj:{n}", "dembaca", f"n1:proj:{n}", title=title, at=at)
+    assert asks.lapse(BOT, "n1:proj:3", now)
+    assert asks.answered(BOT, "n1:proj:4", now - asks.APPROVAL_SEC)
+    for note in (hookapi.asks_back(BOT, listed=False), turnend.crown_note("held", hookapi.own_asks(BOT))):
+        valid, _, over = note.partition("No answer to these counts")
+        assert "valid ask" in valid and "old ask" not in valid and "lapsed ask" not in valid
+        assert "old ask" in over and "lapsed ask" in over and "ask again" in over and "valid ask" not in over
+        assert "replied ask" in valid and "replied ask" not in over
 
 
 async def test_another_agent_reading_the_thread_sees_the_reply_approves_nothing(bus, monkeypatch):

@@ -202,7 +202,8 @@ async def test_a_sender_the_session_does_not_trust_is_dropped_once_a_minute_with
 @pytest.mark.parametrize("ask", [
     {"cls": "approach", "scope": foreignmark.MARK_SCOPE, "kind": "question"},  # a held foreign request
     {"title": login_notice.ASK_TITLE},  # a login approval
-], ids=["held foreign request", "login approval"])
+    {"cls": "approach", "scope": asks.RESET_SCOPE, "kind": "question"},  # the server's ask for `/clear`
+], ids=["held foreign request", "login approval", "clear"])
 async def test_an_ask_the_host_itself_made_takes_no_remark(monkeypatch: pytest.MonkeyPatch,
                                                            ask: dict[str, str]) -> None:
     async with _open(monkeypatch, **ask) as w:

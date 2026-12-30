@@ -183,10 +183,10 @@ async def test_bus_info_names_the_home_whose_crown_it_is(monkeypatch):
     assert (await _bus_info(monkeypatch, c))["crown"] is False
 
 
-# --- the duties: ask-mode switch and mandate post ---------------------------------------------
+# --- the duties: the answer to an ask-mode post (#1867) and the mandate post -------------------
 
 async def test_a_switch_in_another_channel_gets_no_acknowledgement():
-    """RT-6.25 step 2, RT-6.6, ADR-002: a trusted human's switch in B is not the
+    """RT-6.25 step 8, RT-6.6, ADR-002: a trusted human's `ask-mode …` post in B is not the
     home's; the holder of A's crown says nothing there."""
     c = _Client()
     _claim()
@@ -195,16 +195,17 @@ async def test_a_switch_in_another_channel_gets_no_acknowledgement():
 
 
 async def test_a_switch_in_the_home_is_acknowledged_by_its_crown():
-    """RT-6.25 step 2, regular case: the 👑 of the home acknowledges, with the prefix."""
+    """RT-6.25 step 8, regular case: the 👑 of the home answers that there is no ask mode any
+    more (#1867), with the prefix."""
     c = _Client()
     _claim()
     assert await askroute.observe(c, _switch(), BOT) is True
     [ack] = c.posted
-    assert ack["message"].startswith(CROWN + " ask-mode coordinator")
+    assert ack["message"].startswith(CROWN + " There is no ask mode any more")
 
 
 async def test_a_crown_of_another_channel_does_not_acknowledge_in_the_home():
-    """RT-6.25 step 2, ADR-002 (#258): kept, but no acknowledgement."""
+    """RT-6.25 step 8, ADR-002 (#258): the server's, but no answer."""
     c = _Client()
     _claim(B)
     assert await askroute.observe(c, _switch(), BOT) is True

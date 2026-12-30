@@ -765,6 +765,7 @@ def question_settled(uid: str, post_id: str) -> None:
 
 FOREIGN_SCOPE = "foreign_request/1"  # foreignmark.MARK_SCOPE: the server's ask for a held foreign request
 RESET_SCOPE = "context_reset/1"  # the server's ask for `/clear` (RT-6.68)
+RESET_TITLE = 'Please type /clear in my terminal, then "continue".'  # its title, all a record says of it
 SERVER_SCOPES = (FOREIGN_SCOPE, RESET_SCOPE)  # asks the server posts on its own: in no queue of the agent's
 
 
@@ -777,6 +778,11 @@ def is_foreign(uid: str, post_id: str) -> bool:
 def is_reset(uid: str, post_id: str) -> bool:
     """Whether `post_id` is the server's ask for `/clear` (RT-6.68): no answer to it approves anything."""
     return typed_of(_all_cards(uid).get(post_id, "")).get("scope") == RESET_SCOPE
+
+
+def has_card(uid: str, post_id: str) -> bool:
+    """Whether this session holds the card of the ask `post_id`, so knows what it asks."""
+    return post_id in _all_cards(uid)
 
 
 def is_server(uid: str, post_id: str) -> bool:

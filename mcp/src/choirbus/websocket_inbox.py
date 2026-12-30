@@ -17,7 +17,7 @@ from dataclasses import InitVar, dataclass, field, replace
 from types import MappingProxyType
 from typing import Any
 
-from . import (a2a, asklapse, askroute, asks, backlog, comeback, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost, persondm,
+from . import (a2a, asklapse, askroute, asks, backlog, comeback, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, opencall, ownpost, persondm,
                latepost, receipt, remind, stats, takenback, unread, watermark, refusals)
 from .buserror import BusRuntimeError
 from .channel import RemarkWakes, answers_person, broadcast, names_others
@@ -421,9 +421,9 @@ class WebSocketInbox:
         return True
 
     async def _ask_mode(self, post: Post, stale: str = "") -> bool:
-        """RT-6.25 step 2: a trusted human's `ask-mode …` post in the home is
-        the server's (kept, and acknowledged by the 👑's), for no agent's
-        model: handled here. Anyone else's is a post like any other, and so is
+        """RT-6.25 step 8: a trusted human's `ask-mode …` post in the home is
+        the server's (the 👑's says there is no ask mode any more, #1867), for no
+        agent's model: handled here; so is a mandate post (RT-6.26 step 8). Anyone else's is a post like any other, and so is
         one read back `stale` (RT-6.65 step 8): it switches and mandates nothing. Nor does a person's direct
         message (RT-6.67 step 10), which is never handed to those readers."""
         if stale or persondm.task_only(post):
@@ -854,6 +854,8 @@ class WebSocketInbox:
             judged = True
             event.for_named = await self._for_named(event)
             event.unaddressed = event.unaddressed or await self._for_crown(event)
+            if not (event.stale or event.edited):
+                await self._open_call(event)  # RT-6.62 step 7: live, backfilled or read back alike
             if not event.stale:
                 await self._departed(event)
             if kind:
@@ -872,6 +874,25 @@ class WebSocketInbox:
         finally:
             self._foreign.done(event)
             backlog.let_go(event.mark)
+
+    async def _open_call(self, event: ClassifiedEvent) -> None:
+        """RT-6.62 step 7 while `ad-hoc` counts: a question an agent routes to this one as its 👑 is answered and
+        gated (decision b of #807); a post of the home is noted as an open call before it is queued, so its wake is
+        judged by it, and followed (opencall.judge)."""
+        post = event.post
+        if event.kind == "mention" and not event.gated and opencall.coordinator_question(post) \
+                and lease._no_crown_now():
+            event.gated = "a question for a coordinator: this home has none (ad-hoc), the server answered (RT-6.62)"
+            gate.mark_gated(self._bot_user_id, post.id)
+            self._spawn(opencall.no_coordinator(self.client, post))
+            return
+        if event.kind == "watched_channel" and self._home_channel(post.channel_id):
+            await opencall.judge(self.client, post, self.watched_channel_ids)
+
+    def _spawn(self, coro: Any) -> None:
+        task = asyncio.create_task(coro)
+        self._gate_tasks.add(task)
+        task.add_done_callback(self._gate_tasks.discard)
 
     def _broken_off(self, event: ClassifiedEvent, channel_type: str | None, judged: bool, *, error: bool) -> None:
         """An `error` or a cancel ended the event's way to the queue: one the gate has judged waits there all the same, so
@@ -1435,6 +1456,11 @@ class WebSocketInbox:
             log.info("departed agents in post %s not checked: %s", post.id or None, type(exc).__name__)
             return
         if not found:
+            return
+        if lease._no_crown_now():
+            # RT-6.62 step 7: in `ad-hoc` the open call wakes one agent for it; the answering server only tells
+            if tell:
+                self._spawn(departed.tell(self.client, post, me, tell))
             return
         event.departed = ", ".join(d.username for d in found if isinstance(d, departed.Departure))
         event.not_here = departed.not_here(found)
