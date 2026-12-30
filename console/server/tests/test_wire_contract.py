@@ -14,7 +14,7 @@ import pytest
 from console_server import config
 from console_server.app import Console
 from choirbus.natsbus import (
-    PresenceCard, agent_name, encode_claim, encode_presence, owner_token,
+    PresenceCard, agent_name, encode_claim, encode_machine, encode_presence, owner_token,
 )
 
 FIXTURE = json.loads((Path(__file__).parents[2] / "fixtures" / "console-api.json").read_text())
@@ -55,6 +55,11 @@ def fleet_scenario():
              # the bus's start (#367): the card's helloAt, never the presence's time
              since=FIXTURE["card"]["helloAt"] // 1000)),
          ack(1, 1, 1763980760.0)),
+        # the machine record (#1623): which machine the agent runs on, as its host states
+        # it with each heartbeat, read by the console alone
+        (f"presence.machine.{owner_token('dion')}.{agent}",
+         encode_machine(FIXTURE["card"]["machine"]),
+         ack(9, 9, 1763980762.0)),
         # membership of the channel dev
         (f"presence.member.dev.{agent}", encode_claim(),
          ack(2, 2, 1763980770.0)),

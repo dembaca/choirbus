@@ -180,6 +180,11 @@ class Fleet:
     _hints: dict[str, tuple[int, float, float, list[askhint.AskHint]]] = field(default_factory=dict)
     # agent -> Attestation (the login service's record, RT-6.41)
     _attests: dict[str, tuple[int, float, Attestation]] = field(default_factory=dict)
+    # agent -> (stream sequence, server time, the machine's name, the owner token of the
+    # record's subject) (#1623): which machine an agent runs on, as it states it. Kept when
+    # the consumer is made anew — the replay re-delivers every record — and pruned with the
+    # stream's day like a presence.
+    _machines: dict[str, tuple[int, float, str, str]] = field(default_factory=dict)
     # notice key -> (the owner's anchor key of its subject, the open record) (RT-6.34)
     _notices: dict[str, tuple[str, notices.NoticeRecord]] = field(default_factory=dict)
     count: Callable[[], None] | None = None   # the process-wide counter (#158, telemetry)
@@ -243,6 +248,8 @@ class Fleet:
             self._claim_seen.clear()
             self._asks.clear()
             self._hints.clear()
+            # the machine records stand (#1623): the replay re-delivers every one, and an
+            # agent that left no home behind still runs somewhere
             self.synced = False
         if ack.pending == 0:
             self.synced = True
@@ -251,30 +258,7 @@ class Fleet:
         p = self.presence_subject
         try:
             if len(t) == 3 and t[0] == p and agent_ok(t[2]):
-                agent, status = t[2], decode_presence(data)
-                seq, at = self._presence_seq.get(agent, (0, 0.0))
-                if (ack.time, ack.stream_seq) <= (at, seq):
-                    # An older message never overrides a newer one.
-                    return False
-                self._presence_seq[agent] = (ack.stream_seq, ack.time)
-                self._presence[agent] = (ack.time, status)
-                bot = decode_presence_bot(data)
-                if bot:
-                    self._bots[agent] = bot
-                else:
-                    self._bots.pop(agent, None)
-                self._take_card(agent, data)
-                label = decode_presence_name(data)
-                if label:
-                    self._names[agent] = label
-                else:
-                    self._names.pop(agent, None)
-                owner = owner_of_token(t[1])
-                if owner:
-                    self._owners[agent] = owner
-                else:
-                    self._owners.pop(agent, None)
-                return True
+                return self._take_presence(t[1], t[2], data, ack)
             if (len(t) == 4 and t[0] == p and t[1] == "crown"
                     and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
                 return self._on_claim(t[2], t[3], data, ack)
@@ -290,6 +274,8 @@ class Fleet:
             if (len(t) == 4 and t[0] == p and t[1] in ("ask", "askhint")
                     and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
                 return self._on_ask_record(t[1], t[2], t[3], data, ack)
+            if (len(t) == 4 and t[0] == p and t[1] == "machine" and agent_ok(t[3])):
+                return self._on_machine(t[2], t[3], data, ack)
             if (len(t) == 4 and t[0] == p and t[1] == "attest"
                     and t[3] == "v1" and agent_ok(t[2])):
                 att = decode_attestation(data, t[2])
@@ -304,6 +290,50 @@ class Fleet:
             if self.count is not None:
                 self.count()
             return False
+        return False
+
+    def _take_presence(self, token: str, agent: str, data: bytes, ack: Any) -> bool:
+        """One agent's presence (RT-6.37): its status, its bot, the card's data and its
+        stated name, and the owner as the login service pinned it. False when an older
+        message never overrides a newer one — ordered by the server's time, then the
+        sequence (a PRESENCE stream made anew starts at 1)."""
+        seq, at = self._presence_seq.get(agent, (0, 0.0))
+        if (ack.time, ack.stream_seq) <= (at, seq):
+            return False
+        self._presence_seq[agent] = (ack.stream_seq, ack.time)
+        self._presence[agent] = (ack.time, decode_presence(data))
+        bot = decode_presence_bot(data)
+        if bot:
+            self._bots[agent] = bot
+        else:
+            self._bots.pop(agent, None)
+        self._take_card(agent, data)
+        label = decode_presence_name(data)
+        if label:
+            self._names[agent] = label
+        else:
+            self._names.pop(agent, None)
+        owner = owner_of_token(token)
+        if owner:
+            self._owners[agent] = owner
+        else:
+            self._owners.pop(agent, None)
+        return True
+
+    def _on_machine(self, token: str, agent: str, data: bytes, ack: Any) -> bool:
+        """The machine record of an agent (#1623): which machine it runs on, as it states it.
+        Display only — no right, filter or decision ever follows from the value. A body
+        outside the rules is dropped whole and counted, as every record is; the record stands
+        until a newer one, the stream's day or the agent's absence from the presence."""
+        machine = natsbus.decode_machine(data)
+        if machine is None:
+            if self.count is not None:
+                self.count()
+            return False
+        seq0, at0, _old, _tok = self._machines.get(agent, (0, 0.0, "", ""))
+        if (ack.time, ack.stream_seq) > (at0, seq0):
+            self._machines[agent] = (ack.stream_seq, ack.time, machine, token)
+            return True
         return False
 
     def _on_claim(self, channel: str, agent: str, data: bytes, ack: Any) -> bool:
@@ -367,6 +397,14 @@ class Fleet:
         self._claim_at.pop(key, None)
         self._claim_seen.pop(key, None)
 
+    def _prune_day(self, edge: float) -> None:
+        """The records kept for the stream's day alone, pruned past `edge`: the login
+        service's attestations and, since #1623, the machine records — the console keeps a
+        machine's frame with its offline mark, but never a record older than the stream
+        holds."""
+        self._attests = {a: row for a, row in self._attests.items() if row[1] >= edge}
+        self._machines = {a: row for a, row in self._machines.items() if row[1] >= edge}
+
     def _prune_claims(self, edge: float) -> None:
         """Drop the claims whose newest claim or renewal is older than `edge`, as NatsBus._see,
         and the withdrawals older than it."""
@@ -397,8 +435,7 @@ class Fleet:
                 self._names.pop(agent, None)
                 self._cards.pop(agent, None)
                 self._foreign_iat.pop(agent, None)
-        self._attests = {a: row for a, row in self._attests.items()
-                         if row[1] >= edge}
+        self._prune_day(edge)
         self._prune_claims(edge)
         self._asks = {a: row for a, row in self._asks.items() if self._ask_exp(a, row) > self.server_now}
         self._prune_hints()
@@ -597,6 +634,7 @@ class Fleet:
         null without the anchor."""
         out = []
         mine = self.own_or_trusted(anchor)
+        own = self.own(anchor)
         for_operator = self._asks_for_operator(anchor)
         crowns: dict[str, str] = {}
         for channel in self._claims:
@@ -604,7 +642,8 @@ class Fleet:
             if holder:
                 crowns[holder] = channel
         for agent in self.agents():
-            out.append(self._card_row(agent, mine=mine, crowns=crowns, for_operator=for_operator))
+            out.append(self._card_row(agent, mine=mine, own=own, anchor=anchor,
+                                      crowns=crowns, for_operator=for_operator))
         return out
 
     def _asks_for_operator(self, anchor: str | None) -> dict[str, int] | None:
@@ -618,8 +657,8 @@ class Fleet:
                 counts[row["by"]] = counts.get(row["by"], 0) + 1
         return counts
 
-    def _card_row(self, agent: str, *, mine: set[str], crowns: dict[str, str],
-                  for_operator: dict[str, int] | None = None) -> dict[str, Any]:
+    def _card_row(self, agent: str, *, mine: set[str], own: set[str], anchor: str | None,
+                  crowns: dict[str, str], for_operator: dict[str, int] | None = None) -> dict[str, Any]:
         """One agent's wire card (#473 split it out of `cards`, which the complexity
         ratchet keeps at 15): the card's data the presence states, unknown as null."""
         att = self._attests.get(agent)
@@ -645,6 +684,11 @@ class Fleet:
             "guests": self.guests_of(agent),
             "state": self.state_of(agent),
             "crown": agent in crowns,
+            # which machine the agent runs on, as its record states it (#1623): null when
+            # an older MCP server sent none (unknown, never guessed); a member sees it on
+            # their own agents alone, strictly (the record's owner token and the
+            # attestation both name them), an operator on every agent
+            "machine": self._machine_of(agent, anchor, own),
             # the HELLO card's data the presence states (RT-6.37); n/a when an
             # older MCP server states none
             "harness": stated.harness,
@@ -833,6 +877,20 @@ class Fleet:
             if att and anchor == owner_token(att.owner_anchor):
                 out.add(agent)
         return out
+
+    def _machine_of(self, agent: str, anchor: str | None, own: set[str]) -> str | None:
+        """The machine an agent runs on, as its record states it (#1623), None without one
+        (an older MCP server: unknown, never guessed). Display only. An operator's view
+        shows every record, one whose owner cannot be proven included; a member's view
+        (``presence_only``) shows the machines of their own agents alone, strictly: the
+        record's owner token and the attestation both name them — a record that only the
+        subject names shows nothing, and an attestation alone shows nothing either."""
+        row = self._machines.get(agent)
+        if row is None:
+            return None
+        if self.presence_only and (agent not in own or row[3] != anchor):
+            return None
+        return row[2]
 
     def answer_homes(self, anchor: str | None) -> set[str]:
         """The homes the fresh attestations name of the agents that are ``anchor``'s or trust

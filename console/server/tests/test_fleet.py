@@ -14,7 +14,7 @@ import pytest
 
 from choirbus.natsbus import (
     MAX_AGE_SEC, NAME_HASH_LEN, PRESENCE_FRESH_SEC, PresenceCard, crown_candidates, encode_claim,
-    encode_presence,
+    encode_machine, encode_presence,
 )
 from console_server.fleet import LAST_POST_SKEW_SEC, Fleet, last_post_at, short_name
 
@@ -1143,3 +1143,92 @@ def test_a_claim_leaves_the_view_at_24h_without_a_delivery(monkeypatch: pytest.M
     assert f.holder_of("home") == "a"
     clock[0] += 40.0
     assert f.holder_of("home") is None
+
+
+def machine_of(agent: str, owner: str, name: str) -> tuple[str, bytes]:
+    """The machine record an MCP server of 0.134.0 publishes (#1623)."""
+    return f"presence.machine.{owner}.{agent}", encode_machine(name)
+
+
+def test_a_machine_record_states_the_card_and_an_older_one_stays() -> None:
+    """#1623: the machine an agent runs on, from its own record; an agent without one (an
+    older MCP server) shows unknown, never a guess, and an older record never overrides a
+    newer one, as no record does."""
+    f = Fleet()
+    feed(f, (*presence("agent-a"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*machine_of("agent-a", "dion", "Kubernetes · agents"), ack("PRESENCE", "console", 2, 2, 1001.0)),
+         (*presence("agent-b"), ack("PRESENCE", "console", 3, 3, 1002.0)))
+    cards = {c["name"]: c for c in f.cards("dion")}
+    assert cards["agent-a"]["machine"] == "Kubernetes · agents"
+    assert cards["agent-b"]["machine"] is None
+    # an older record changes nothing; a newer one wins
+    assert not f.on_delivery(*machine_of("agent-a", "dion", "old-box"),
+                             ack("PRESENCE", "console", 1, 1, 900.0), "PRESENCE", "console")
+    assert f.card("agent-a")["machine"] == "Kubernetes · agents"
+    assert f.on_delivery(*machine_of("agent-a", "dion", "demo-box"),
+                         ack("PRESENCE", "console", 4, 4, 1003.0), "PRESENCE", "console")
+    assert f.card("agent-a")["machine"] == "demo-box"
+
+
+def test_a_machine_record_outside_the_rules_is_dropped_whole() -> None:
+    """#1623: a body no host makes — the wrong version, no name, a name over the bound —
+    states nothing and counts as a refused record; the record before it stands."""
+    errors = []
+    f = Fleet(count=lambda: errors.append(1))
+    feed(f, (*presence("agent-a"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*machine_of("agent-a", "dion", "demo-box"), ack("PRESENCE", "console", 2, 2, 1001.0)))
+    for i, bad in enumerate((b"junk", b'{"v":2,"machine":"m"}', b'{"v":1}', b'{"v":1,"machine":""}',
+                             json.dumps({"v": 1, "machine": "x" * 65}).encode())):
+        assert not f.on_delivery("presence.machine.dion.agent-a", bad,
+                                 ack("PRESENCE", "console", 3 + i, 3 + i, 1002.0 + i),
+                                 "PRESENCE", "console")
+    assert errors == [1, 1, 1, 1, 1]
+    assert f.card("agent-a")["machine"] == "demo-box"
+
+
+def test_a_members_view_shows_the_machines_of_her_own_agents_alone() -> None:
+    """#1623: an operator's view shows every machine record, one whose owner cannot be
+    proven included; a member's view shows the machines of her own agents alone, strictly:
+    the record's owner token and the attestation both name her — a record that only the
+    subject names shows nothing, an attestation alone shows nothing either."""
+    f = Fleet(presence_only=True, member_anchor=lambda: "ann")
+    feed(f, (*presence("mine", "ann~k"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*machine_of("mine", "ann", "Kubernetes · agents"), ack("PRESENCE", "console", 2, 2, 1001.0)),
+         (*attestation_of("mine", "ann", "ann"), ack("PRESENCE", "console", 3, 3, 1002.0)),
+         (*presence("other", "bob~k"), ack("PRESENCE", "console", 4, 4, 1003.0)),
+         (*machine_of("other", "bob~k", "demo-box"), ack("PRESENCE", "console", 5, 5, 1004.0)),
+         (*attestation_of("other", "bob", "bob"), ack("PRESENCE", "console", 6, 6, 1005.0)),
+         # an agent whose record names her, whose attestation does not
+         (*presence("third", "ann~k"), ack("PRESENCE", "console", 7, 7, 1006.0)),
+         (*machine_of("third", "ann", "demo-box"), ack("PRESENCE", "console", 8, 8, 1007.0)),
+         (*attestation_of("third", "bob", "bob"), ack("PRESENCE", "console", 9, 9, 1008.0)))
+    cards = {c["name"]: c for c in f.cards("ann")}
+    assert cards["mine"]["machine"] == "Kubernetes · agents"
+    assert cards["other"]["machine"] is None  # not hers: the subject names bob
+    assert cards["third"]["machine"] is None  # the subject names her, the attestation does not
+    # an operator sees every record, an unproven owner's included
+    op = Fleet()
+    feed(op, (*presence("plain", "-"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*machine_of("plain", "-", "demo-box"), ack("PRESENCE", "console", 2, 2, 1001.0)))
+    assert op.card("plain")["machine"] == "demo-box"
+    # and a member never sees an unproven owner's, whatever the attestation says
+    member = Fleet(presence_only=True, member_anchor=lambda: "ann")
+    feed(member, (*presence("plain", "-"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*machine_of("plain", "-", "demo-box"), ack("PRESENCE", "console", 2, 2, 1001.0)),
+         (*attestation_of("plain", "ann", "ann"), ack("PRESENCE", "console", 3, 3, 1002.0)))
+    assert member.card("plain")["machine"] is None
+
+
+def test_a_machine_record_survives_a_consumer_made_anew_and_the_streams_day() -> None:
+    """#1623: the consumer made anew re-delivers every record, so the machines stand (an
+    agent that left no home behind still runs somewhere); the stream's day ends them as it
+    ends a presence — the console keeps the machine's frame with its offline mark."""
+    f = Fleet()
+    feed(f, (*presence("agent-a"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*machine_of("agent-a", "dion", "demo-box"), ack("PRESENCE", "console", 2, 2, 1001.0)))
+    assert f.on_delivery("presence", b"", ack("PRESENCE", "console", 3, 3, 1002.0),
+                         "PRESENCE", "console", anew=True) is False  # a record the replay brings
+    assert f.card("agent-a")["machine"] == "demo-box"
+    # a day later, with a delivery that sees the clock: gone, unknown again
+    feed(f, (*presence("agent-b"), ack("PRESENCE", "console", 4, 4, 1000.0 + MAX_AGE_SEC + 10)))
+    assert "agent-a" not in {c["name"]: c for c in f.cards("dion")}  # its day ended, machine and all
