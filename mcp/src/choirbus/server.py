@@ -3919,6 +3919,11 @@ def _link_word(out: Mapping[str, Any]) -> str:
 _queue_post = asyncio.Lock()
 
 
+def _spent(sent: Sequence[str], exc: Exception) -> bool:
+    """Whether a queued entry whose posting raised `exc` is used up: its ask went out and is not one marked done."""
+    return bool(sent) and not isinstance(exc, _NotNoted)
+
+
 async def _post_queued(client: ChatPort, me: Any, key: str,
                        answered: frozenset[str] | set[str] = frozenset()) -> str | None:
     """RT-6.11 step 2: post the oldest ask queued for `key`, routed as of now
@@ -3956,7 +3961,7 @@ async def _post_queued(client: ChatPort, me: Any, key: str,
                 human=e["who"] if coord else "", kind=str(e.get("kind") or ""),
                 typed=_typed_of(e), approval=e.get("approval", ""), on_sent=sent.append)
         except Exception as exc:
-            if not sent or isinstance(exc, _NotNoted):
+            if not _spent(sent, exc):
                 asks.unclaim(me.id, e)  # nothing went out, or only a post marked done: it waits for the next try
                 raise
             # The ask is out, a later step failed (its link): spent, not posted twice.
