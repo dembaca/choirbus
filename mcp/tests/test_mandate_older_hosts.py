@@ -52,7 +52,7 @@ def _host(tag: str, names: tuple[str, ...], monkeypatch: pytest.MonkeyPatch) -> 
 def _today_takes_them() -> None:
     """A row would prove nothing if today's reader refused the record too: each row asks it first."""
     assert pinning.parse_envelope(w.signed(mandate_obj())).kind == "mandate"
-    assert mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE) is True
+    assert mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE, home=w.HOME) is True
     assert mandate._person_kept[w.HOME].obj["coordinator"] == "harbor"
 
 

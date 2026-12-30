@@ -269,14 +269,19 @@ def offer(raw: bytes, now: float | None = None, *, sender: str = "", home: str =
     home, `coordinator` '' ending the mandate and, of the same second, winning. `sender` is
     the anchor the carrier's subject names, `home` its home (`<trust>.<home>.<anchor>`): a
     record counts only where it is its signer's, and only on its own home's subject — another
-    signer's, or another home's, is dropped without a word."""
+    signer's, another home's, or a subject that names no home (n1:67568), is dropped without
+    a word."""
     try:
         c = pinning.parse_envelope(raw)
     except SignedObjectError:
         return False
     if c.kind != "mandate":
         return False
-    if home and c.obj["home"] != home:
+    if not home:
+        _note(("no home", c.digest), "mandate: a record for ~%s not kept: it came on a "
+              "subject that names no home", c.obj["home"])
+        return True
+    if c.obj["home"] != home:
         _note(("wrong home", c.digest), "mandate: a record for ~%s not kept: it did not come on "
               "its home's own carrier subject (but ~%s's)", c.obj["home"], home)
         return True

@@ -14,7 +14,7 @@ import unsigned_world as w
 from test_pinning import OWN_PHONE as _PHONE
 from test_pinning import _pin, _state, _times
 
-from choirbus import attest, mandate, pinning, trust
+from choirbus import attest, mandate, natsbus, pinning, trust
 from choirbus.model import NotFound
 from choirbus.signedobj import SignedObjectError
 
@@ -82,45 +82,46 @@ async def _refresh(pins: bool = True) -> tuple[bool, Any]:
 # --- the carrier takes the record ----------------------------------------------------------
 
 def test_the_owner_s_record_is_kept_from_their_own_subject(pinned: None) -> None:
-    assert mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE) is True
+    assert mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE, home=w.HOME) is True
     kept = mandate._person_kept[w.HOME]
     assert kept.obj["coordinator"] == OTHER_HOME
     # a follow record stays a follow record: the carrier hands each kind to its own reader
-    assert mandate.offer(w.signed(w.follow_obj()), w.AT, sender=w.ALICE) is False
+    assert mandate.offer(w.signed(w.follow_obj()), w.AT, sender=w.ALICE, home=w.HOME) is False
 
 
 def test_another_signers_record_is_dropped_without_a_word(pinned: None) -> None:
     assert mandate.offer(w.signed(mandate_obj(signer=w.FRIEND, signer_key=_PHONE.cred)),
-                        w.AT, sender=w.FRIEND) is True
+                        w.AT, sender=w.FRIEND, home=w.HOME) is True
     assert mandate._person_kept == {}
 
 
 def test_the_newest_by_iat_wins_and_an_older_replay_changes_nothing(pinned: None) -> None:
-    mandate.offer(w.signed(mandate_obj(at=1)), w.AT, sender=w.ALICE)
-    mandate.offer(w.signed(mandate_obj(coordinator="proj-b", at=0)), w.AT, sender=w.ALICE)
+    mandate.offer(w.signed(mandate_obj(at=1)), w.AT, sender=w.ALICE, home=w.HOME)
+    mandate.offer(w.signed(mandate_obj(coordinator="proj-b", at=0)), w.AT, sender=w.ALICE, home=w.HOME)
     assert mandate._person_kept[w.HOME].obj["coordinator"] == OTHER_HOME
 
 
 def test_an_end_is_remembered_and_an_older_mandate_revives_it_not(pinned: None) -> None:
-    mandate.offer(w.signed(mandate_obj(at=0)), w.AT, sender=w.ALICE)
-    mandate.offer(w.signed(an_end(at=1)), w.AT, sender=w.ALICE)
+    mandate.offer(w.signed(mandate_obj(at=0)), w.AT, sender=w.ALICE, home=w.HOME)
+    mandate.offer(w.signed(an_end(at=1)), w.AT, sender=w.ALICE, home=w.HOME)
     assert mandate._person_kept[w.HOME].obj["coordinator"] == ""
-    mandate.offer(w.signed(mandate_obj(at=0)), w.AT, sender=w.ALICE)  # a replay of the older one
+    mandate.offer(w.signed(mandate_obj(at=0)), w.AT, sender=w.ALICE, home=w.HOME)  # a replay of the older one
     assert mandate._person_kept[w.HOME].obj["coordinator"] == ""
-    mandate.offer(w.signed(mandate_obj(coordinator="proj-b", at=2)), w.AT, sender=w.ALICE)
+    mandate.offer(w.signed(mandate_obj(coordinator="proj-b", at=2)), w.AT, sender=w.ALICE, home=w.HOME)
     assert mandate._person_kept[w.HOME].obj["coordinator"] == "proj-b"  # a newer one goes again
 
 
 def test_of_two_records_of_one_second_the_end_wins(pinned: None) -> None:
-    mandate.offer(w.signed(mandate_obj(at=3)), w.AT, sender=w.ALICE)
-    mandate.offer(w.signed(an_end(at=3)), w.AT, sender=w.ALICE)
+    mandate.offer(w.signed(mandate_obj(at=3)), w.AT, sender=w.ALICE, home=w.HOME)
+    mandate.offer(w.signed(an_end(at=3)), w.AT, sender=w.ALICE, home=w.HOME)
     assert mandate._person_kept[w.HOME].obj["coordinator"] == ""
 
 
 def test_a_record_counts_only_on_its_own_home_s_subject(pinned: None) -> None:
     """The carrier's subject names the home (`<trust>.<home>.<anchor>`, 7ihd's fourth finding):
     a record that names another is taken but not kept — whatever its signer, it suspends nothing.
-    On its own subject it is kept, and with none named (the reader's word) as today."""
+    On its own subject it is kept, and one that names no home (the reader's word, n1:67568) is
+    refused too."""
     assert mandate.offer(w.signed(mandate_obj(home="elsewhere")), w.AT, sender=w.ALICE,
                          home=w.HOME) is True
     assert mandate._person_kept == {}
@@ -128,8 +129,39 @@ def test_a_record_counts_only_on_its_own_home_s_subject(pinned: None) -> None:
                         home="elsewhere") is True
     assert set(mandate._person_kept) == {"elsewhere"}
     assert mandate.offer(w.signed(mandate_obj(home="elsewhere")), w.AT, sender=w.ALICE) is True
-    assert mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE) is True  # no home named: as today
+    assert mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE, home=w.HOME) is True
     assert set(mandate._person_kept) == {"elsewhere", w.HOME}
+    mandate._person_kept.clear()
+    assert mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE) is True  # no home named
+    assert mandate._person_kept == {}
+
+
+def test_the_home_is_the_subject_s_second_last_token_whatever_the_prefix() -> None:
+    """n1:67568: the trust subject's prefix is a setting, so the home is the second-last token
+    of the subject — the owner's and the member's form alike — and '' where the subject names
+    no home."""
+    assert natsbus._trust_home("trust.projekt-x.hu~owner") == "projekt-x"
+    assert natsbus._trust_home("trust.in.projekt-x.hu~owner") == "projekt-x"
+    assert natsbus._trust_home("bus.trust.projekt-x.hu~owner") == "projekt-x"  # another prefix
+    assert natsbus._trust_home("trust.hu~owner") == ""
+    assert natsbus._trust_home("hu~owner") == ""
+
+
+def test_the_carrier_s_handler_hands_the_record_its_subject_s_home(
+        pinned: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """n1:67568, through `NatsBus._on_trust_msg`: the home the subject names — the second-last
+    token, whatever prefix the login service was told — is handed to the reader, whose word it
+    is on whose record this is; a subject that names none hands it to no one."""
+    from test_follow import _deliver
+
+    seen: list[str] = []
+    monkeypatch.setattr(mandate, "offer", lambda raw, now=None, *, sender="", home="":
+                        seen.append(home) or True)
+    _deliver(w.signed(mandate_obj()), 1, subject=f"trust.{w.HOME}.hu~owner")
+    _deliver(w.signed(mandate_obj()), 2, subject=f"trust.in.{w.HOME}.hu~owner")
+    _deliver(w.signed(mandate_obj()), 3, subject=f"bus.trust.{w.HOME}.hu~owner")
+    _deliver(w.signed(mandate_obj()), 4, subject="trust.hu~owner")
+    assert seen == [w.HOME, w.HOME, w.HOME, ""]
 
 
 async def test_a_member_s_host_does_not_take_the_home_owner_s_mandate(pinned: None) -> None:
@@ -137,7 +169,7 @@ async def test_a_member_s_host_does_not_take_the_home_owner_s_mandate(pinned: No
     a record the member signed; the home owner's mandate, signed with a key this host never
     pinned, mandates nothing there — the owner cannot change that by signing."""
     owner = mandate_obj(signer=w.FRIEND, signer_key=_PHONE.cred, note="by the owner")
-    assert mandate.offer(w.signed(owner), w.AT, sender=w.FRIEND) is True  # dropped without a word
+    assert mandate.offer(w.signed(owner), w.AT, sender=w.FRIEND, home=w.HOME) is True  # dropped without a word
     assert mandate._person_kept == {}
     ok, home = await _refresh()
     m, why = await mandate.current(_Home(), float(w.AT))
@@ -147,7 +179,7 @@ async def test_a_member_s_host_does_not_take_the_home_owner_s_mandate(pinned: No
 async def test_a_record_that_no_longer_verifies_is_none_not_the_bridge_s(pinned: None) -> None:
     """A key removed since: the kept record fails at the read, and no mandate holds — never the
     bridge's record beside it."""
-    mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE)
+    mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE, home=w.HOME)
     trust.load = lambda: _state(_pin(w.ALICE, w.OWN), removed={w.ALICE: w.NOW + 1})
     ok, home = await _refresh()
     assert (ok, home.reads) == (True, 0)  # the bridge's record was not even asked for
@@ -158,7 +190,7 @@ async def test_a_record_that_no_longer_verifies_is_none_not_the_bridge_s(pinned:
 # --- the choice by the person's pin ---------------------------------------------------------
 
 async def test_with_the_person_s_key_pinned_their_record_alone_counts(pinned: None) -> None:
-    mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE)
+    mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE, home=w.HOME)
     ok, home = await _refresh()
     assert (ok, home.reads) == (True, 0)  # the bridge's record counts nothing, not even a look
     m, why = await mandate.current(_Home(), float(w.AT))
@@ -175,7 +207,7 @@ async def test_without_any_of_the_person_s_records_none_holds(pinned: None) -> N
 
 
 async def test_the_end_read_is_a_mandate_of_none(pinned: None) -> None:
-    mandate.offer(w.signed(an_end()), w.AT, sender=w.ALICE)
+    mandate.offer(w.signed(an_end()), w.AT, sender=w.ALICE, home=w.HOME)
     await _refresh()
     m, why = await mandate.current(_Home(), float(w.AT))
     assert m is None and "ended the mandate" in why
@@ -184,14 +216,14 @@ async def test_the_end_read_is_a_mandate_of_none(pinned: None) -> None:
 async def test_a_record_that_cannot_be_judged_suspends_the_home(pinned: None) -> None:
     """A newer record of the owner's own subject that this host cannot judge: no mandate counts
     until one at least as new verifies — in doubt, no mandate."""
-    mandate.offer(w.signed(mandate_obj(at=0)), w.AT, sender=w.ALICE)
+    mandate.offer(w.signed(mandate_obj(at=0)), w.AT, sender=w.ALICE, home=w.HOME)
     mandate.offer(w.signed(mandate_obj(at=1), _PHONE),  # a valid gesture of a key that is not pinned
-                  w.AT, sender=w.ALICE)
+                  w.AT, sender=w.ALICE, home=w.HOME)
     assert mandate._person_suspended[w.HOME][1] == "signer-key"
     await _refresh()
     m, why = await mandate.current(_Home(), float(w.AT))
     assert m is None and "could not be judged" in why
-    mandate.offer(w.signed(mandate_obj(at=2)), w.AT, sender=w.ALICE)  # at least as new: it goes again
+    mandate.offer(w.signed(mandate_obj(at=2)), w.AT, sender=w.ALICE, home=w.HOME)  # at least as new: it goes again
     await _refresh()
     m, why = await mandate.current(_Home(), float(w.AT))
     assert (m is not None, why) == (True, "")
@@ -200,11 +232,11 @@ async def test_a_record_that_cannot_be_judged_suspends_the_home(pinned: None) ->
 async def test_the_end_counts_at_the_next_use_not_at_the_next_refresh(pinned: None) -> None:
     """The owner's own record is judged at every use, not as last kept: an end counts at the
     next look, without a refresh in between (the choice of _chosen holds)."""
-    mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE)
+    mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE, home=w.HOME)
     await _refresh()
     m, _ = await mandate.current(_Home(), float(w.AT))
     assert m is not None
-    mandate.offer(w.signed(an_end(at=1)), w.AT, sender=w.ALICE)
+    mandate.offer(w.signed(an_end(at=1)), w.AT, sender=w.ALICE, home=w.HOME)
     m, why = await mandate.current(_Home(), float(w.AT))
     assert m is None and "ended the mandate" in why
 
@@ -214,7 +246,7 @@ async def test_after_a_lost_connection_nothing_counts_until_all_is_newly_read(pi
     spares an ask, so after a start or a lost connection the carrier is read anew from its first
     message to its end, and until then no record counts — an old mandate whose end may still be
     in flight counts not."""
-    mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE)
+    mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE, home=w.HOME)
     w.follow.reset()  # as after a start: nothing read through yet
     await _refresh()
     m, why = await mandate.current(_Home(), float(w.AT))
@@ -232,7 +264,7 @@ async def test_a_home_the_directory_does_not_know_and_the_bridge_names_none_is_n
     """The named home's id comes from the channel directory, as work_channel_id reads it; where
     that knows the home not, only the id is taken from the bridge's own record of this home
     (7dw7's first point) — and where that names none, the mandate is none and names why."""
-    mandate.offer(w.signed(mandate_obj(coordinator="nowhere")), w.AT, sender=w.ALICE)
+    mandate.offer(w.signed(mandate_obj(coordinator="nowhere")), w.AT, sender=w.ALICE, home=w.HOME)
     mandate._bridge.clear()  # another test's read of this home counts no longer here
     await _refresh()
     m, why = await mandate.current(_Home(), float(w.AT))
@@ -273,7 +305,7 @@ async def test_where_the_directory_knows_the_home_not_only_the_id_comes_from_the
 
     cid = "h" * 26
     bridge = _Bridge(token("nowhere", cid))
-    mandate.offer(w.signed(mandate_obj(coordinator="nowhere")), w.AT, sender=w.ALICE)
+    mandate.offer(w.signed(mandate_obj(coordinator="nowhere")), w.AT, sender=w.ALICE, home=w.HOME)
     await mandate.refresh(bridge, float(w.AT))
     m, why = await mandate.current(bridge, float(w.AT))
     assert (m.role, m.home, m.home_id, m.by, m.note, why) == \
@@ -304,7 +336,7 @@ async def test_a_named_home_that_is_this_home_itself_is_no_mandate(
             super().__init__()
             self.channel_ids = {"twin": "c" * 26}
 
-    mandate.offer(w.signed(mandate_obj(coordinator="twin")), w.AT, sender=w.ALICE)
+    mandate.offer(w.signed(mandate_obj(coordinator="twin")), w.AT, sender=w.ALICE, home=w.HOME)
     twin = _Twin()
     await mandate.refresh(twin, float(w.AT))
     m, why = await mandate.current(twin, float(w.AT))
@@ -313,7 +345,7 @@ async def test_a_named_home_that_is_this_home_itself_is_no_mandate(
     mandate._bridge.clear()
     bridge = _Bridge(record(channel="c" * 26, home="c" * 26, home_name="twin",
                             iat=int(w.AT), exp=int(w.AT) + 3600))
-    mandate.offer(w.signed(mandate_obj(coordinator="twin", at=1)), w.AT, sender=w.ALICE)
+    mandate.offer(w.signed(mandate_obj(coordinator="twin", at=1)), w.AT, sender=w.ALICE, home=w.HOME)
     await mandate.refresh(bridge, float(w.AT))
     m, why = await mandate.current(bridge, float(w.AT))
     assert m is None and "~twin is this home itself" in why
@@ -326,7 +358,7 @@ async def test_without_pins_the_bridge_s_record_counts_as_today(
     from test_ask_mode_signed import _key, _x
 
     monkeypatch.setenv(attest.KEYS_ENV, _x(_key()))  # the registrar's keys, as a record-reading host has
-    mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE)  # kept, but without pins: unreadable
+    mandate.offer(w.signed(mandate_obj()), w.AT, sender=w.ALICE, home=w.HOME)  # kept, but without pins: unreadable
     ok, home = await _refresh(pins=False)
     assert (ok, home.reads) == (True, 1)  # the bridge's record was asked for
     trust.load = lambda: _state()  # nobody pinned: the kept record verifies against nothing
@@ -387,14 +419,14 @@ async def test_the_foreign_crown_s_task_carries_the_mark_and_the_end_takes_it(wh
     foreign crown's TASK — through the channel directory and the bridge's crown record of the
     named home — and the end record takes it at the next use, without a refresh between."""
     iat = int(time.time()) - 60
-    mandate.offer(w.signed(_real(at=-60)), float(time.time()), sender=w.ALICE)
+    mandate.offer(w.signed(_real(at=-60)), float(time.time()), sender=w.ALICE, home="agents")
     task = _nats_post(HUB_NAME, seq=7, at=int(time.time() * 1000))
     [item] = await _items(_event(task, "mention"))
     assert item["mandated"] == f"mandate-{iat * 1000}"
     assert item["mandated_by"] == "dembaca"  # the pin's name, not the anchor
     assert item["from_agent"] is True and item["from_trusted_human"] is False
     assert whole.mandate_records.keys() == set()  # the bridge's record was never asked for
-    mandate.offer(w.signed(_real("", at=-30)), float(time.time()), sender=w.ALICE)
+    mandate.offer(w.signed(_real("", at=-30)), float(time.time()), sender=w.ALICE, home="agents")
     [next_one] = await _items(_event(_nats_post(HUB_NAME, seq=8, at=int(time.time() * 1000)),
                                      "mention"))
     assert "mandated" not in next_one

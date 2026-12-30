@@ -273,14 +273,11 @@ _HOME_FEEDS = {"goals": "goal record", "trust": "trust object"}
 
 def _trust_home(subject: str) -> str:
     """The home a trust carrier subject names (`<trust>.<home>.<anchor>`, a member's
-    `<trust>.in.<home>.<anchor>`), '' for any other form: a mandate record counts only on its
-    own home's subject (mandate.offer, #1383)."""
+    `<trust>.in.<home>.<anchor>`): the second-last token — the prefix is a setting, the last
+    token is the publisher's anchor — '' where the subject names no home: a mandate record is
+    refused then (mandate.offer, #1383, n1:67568)."""
     t = subject.split(".")
-    if t[0] == "trust" and len(t) == 3:
-        return t[1]
-    if t[0] == "trust" and t[1:2] == ["in"] and len(t) == 4:
-        return t[2]
-    return ""
+    return t[-2] if len(t) > 2 else ""
 
 
 def _take_trust_object(data: bytes, sender: str, home: str = "") -> bool:
