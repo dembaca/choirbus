@@ -20,6 +20,13 @@ FRAMES = """() => [...document.querySelectorAll(".graph-strip .gframe")].map((f)
     border: getComputedStyle(f).borderTopColor } })"""
 
 
+def _own_frames(page: Page) -> list[dict]:
+    """The frames of this test's own two machines: the stack is shared, and bob's agents of earlier tests stand in one more."""
+    frames = page.evaluate(FRAMES)
+    print(f"frames of other tests' machines: {len([f for f in frames if f['label'] not in ('laptop', 'studio')])}")
+    return [f for f in frames if f["label"] in ("laptop", "studio")]
+
+
 def _say(what: str, good: bool, more: object = "") -> None:
     print(f"CHECK {'ok' if good else 'NOT OK'}: {what} {more}".rstrip())
 
@@ -92,7 +99,7 @@ def _owner(page: Page, studio: BusAgent, laptops: list[BusAgent], screenshot: Ca
     _both_themes(page, "runs-on-graph-off", screenshot)
     switch.check()
     page.wait_for_timeout(1500)
-    frames = page.evaluate(FRAMES)
+    frames = _own_frames(page)
     _say("one frame for each machine, unmarked", sorted(f["label"] for f in frames) == ["laptop", "studio"]
          and not any(f["mark"] for f in frames), frames)
     _say("each frame holds its own agents alone", sorted(len(f["agents"]) for f in frames) == [1, 2], frames)
@@ -100,11 +107,11 @@ def _owner(page: Page, studio: BusAgent, laptops: list[BusAgent], screenshot: Ca
     for one in laptops:
         one.stop()
     try:
-        page.locator(".graph-strip .gframe--grey, .graph-strip .gframe--red").first.wait_for(timeout=120_000)
+        page.locator(".graph-strip .gframe--grey, .graph-strip .gframe--red").filter(has_text="laptop").first.wait_for(timeout=120_000)
     except Error:
         pass
     page.wait_for_timeout(1500)
-    frames = page.evaluate(FRAMES)
+    frames = _own_frames(page)
     _say("the frame whose agents all signed off is marked grey, the other is not",
          {f["label"]: f["mark"] for f in frames} == {"laptop": ["gframe--grey"], "studio": []}, frames)
     _both_themes(page, "runs-on-graph-laptop-gone", screenshot)
