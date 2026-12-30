@@ -1798,10 +1798,11 @@ async def test_a_failed_machine_record_is_tried_again_at_the_next_heartbeat(
         raise natsbus.NatsBusError("the connection stopped answering; the post may have arrived")
 
     monkeypatch.setattr(alice, "_publish", failing)
-    alice._machine_sent_at = 0.0  # the hour is over, so each heartbeat wants to send one
-    await asyncio.sleep(0.45)  # two heartbeats
+    # the hour is over, so each heartbeat wants to send one; 0.0 would not say so on a host up
+    # for less than that hour (the monotonic clock counts from the boot, as on a CI runner)
+    alice._machine_sent_at = time.monotonic() - natsbus.MACHINE_RENEW_SEC - 1
+    await until(lambda: "the machine record was not published" in caplog.text, what="the failure's line")
     assert alice._machine_refused_until == 0.0  # a failure is no refusal: no ten minutes
-    assert "the machine record was not published" in caplog.text
     assert "an older login service" not in caplog.text  # and never that wording
     monkeypatch.undo()
     await until(lambda: len(seen) == 2, what="the machine record after the failure")
@@ -3955,10 +3956,19 @@ async def test_a_connect_over_the_servers_control_line_live(tmp_path: Path) -> N
         await nc.connect(url, token=token, allow_reconnect=False, connect_timeout=2)
         return nc
 
+    async def refused(url: str, token: str) -> None:
+        """nats-py writes a PING after the CONNECT and reads only then: where the server has closed by that time, the
+        write fails and its text is never read. Such a try says nothing, the next one may."""
+        for _ in range(50):
+            with contextlib.suppress(ConnectionResetError, BrokenPipeError):
+                await connect(url, token)
+                return
+        pytest.fail("the server's refusal was never read")
+
     token = "t" * 12_000
     try:
         with pytest.raises(nats.errors.Error) as err:
-            await connect(server(4096), token)
+            await refused(server(4096), token)
         assert natsbus.control_line_exceeded(err.value), err.value
         assert natsbus.connect_reason(err.value).startswith(natsbus.CONTROL_LINE_WHY)
         assert token not in natsbus.connect_reason(err.value)

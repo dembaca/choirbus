@@ -25,6 +25,8 @@ it in ``last-<uid>.env`` in the state directory (``cb_bot_state_file last``):
                            a trusted human's answer on an ask) reached the
                            agent after this post: a sign-off no longer covers
                            it (RT-6.2 step 2); the next own post clears it
+    NEWS=<n>               how many such events reached it since the last request for an
+                           IDLE, counted up to IDLE_BUSY: then the next one waits longer
 
 A reminder the server sends on its own (remind.py, RT-6.19), or its context
 line (lease.ctx_line, RT-6.6 step 9), is not the agent's post: it is not
@@ -123,7 +125,7 @@ def _carried(prev: dict[str, str], post: Post, message: str, channel_id: str) ->
     dirty = "0" if _SIGNED_OFF.match(message) else (prev.get("DIRTY", "1") if reply and same else "1")
     lines = [f"DIRTY={dirty}"]
     if same:
-        lines += [f"{k}={prev[k]}" for k in (*HELLO_KEYS.values(), "IDLE_ASKED", "TOOK") if prev.get(k)]
+        lines += [f"{k}={prev[k]}" for k in (*HELLO_KEYS.values(), "IDLE_ASKED", "NEWS", "TOOK") if prev.get(k)]
     return lines
 
 
@@ -191,14 +193,20 @@ def hello_card(uid: str, home: str = "") -> dict[str, str]:
     return {name: rec[key] for name, key in HELLO_KEYS.items() if rec.get(key)}
 
 
-def delivered(uid: str) -> None:
-    """An addressed event reached the agent: its last sign-off no longer covers
+def _news(rec: dict[str, str]) -> int:
+    got = rec.get("NEWS", "")
+    return int(got) if got.isdigit() else 0
+
+
+def delivered(uid: str, events: int = 1) -> None:
+    """Addressed events reached the agent: its last sign-off no longer covers
     what happened on the bus (RT-6.2 step 2). Only for an agent that posted
     in the work channel; never raises."""
     rec = read(uid)
-    if not rec.get("ID") or rec.get("DELIVERED") == "1":
+    news = str(min(_news(rec) + events, IDLE_BUSY))
+    if not rec.get("ID") or (rec.get("DELIVERED"), rec.get("NEWS")) == ("1", news):
         return
-    rec["DELIVERED"] = "1"
+    rec.update(DELIVERED="1", NEWS=news)
     try:
         session_file.write_private(path(uid), "".join(f"{k}={v}\n" for k, v in rec.items()))
     except OSError as exc:
@@ -210,6 +218,8 @@ _SIGNED_OFF = re.compile(r"^`?(IDLE|BYE)([^A-Za-z]|$)")
 
 
 IDLE_ASK_SEC = 1800
+# An agent the bus woke this often since its last request for an IDLE (NEWS) is asked this many times rarer.
+IDLE_BUSY, IDLE_BUSY_FACTOR = 4, 4
 
 
 def idle_ask_sec() -> int:
@@ -221,13 +231,15 @@ def idle_ask_sec() -> int:
 
 def signed_off(message: str, rec: dict[str, str] | None = None, now: float | None = None) -> bool:
     """No IDLE is due (RT-6.2 step 2): the agent was asked for one less than
-    idle_ask_sec() ago; or its latest own post in the work channel is an IDLE or
+    idle_ask_sec() ago, or IDLE_BUSY_FACTOR times that where the bus brought it IDLE_BUSY
+    addressed events since; or its latest own post in the work channel is an IDLE or
     BYE (the 👑 before it aside) or, since its last IDLE/BYE, it posted only
     plain replies in threads (DIRTY 0), and in both no addressed event reached
     it after that post."""
     rec = rec or {}
     asked = rec.get("IDLE_ASKED", "")
-    if asked.isdigit() and (now if now is not None else time.time()) - int(asked) < idle_ask_sec():
+    gap = idle_ask_sec() * (IDLE_BUSY_FACTOR if _news(rec) >= IDLE_BUSY else 1)
+    if asked.isdigit() and (now if now is not None else time.time()) - int(asked) < gap:
         return True
     if rec.get("DELIVERED") == "1":
         return False
@@ -241,6 +253,7 @@ def idle_asked(uid: str, now: float | None = None) -> None:
     if not rec.get("ID"):
         return
     rec["IDLE_ASKED"] = str(int(time.time() if now is None else now))
+    rec["NEWS"] = "0"
     try:
         session_file.write_private(path(uid), "".join(f"{k}={v}\n" for k, v in rec.items()))
     except OSError as exc:
@@ -256,8 +269,76 @@ def remove(uid: str) -> None:
         (session_file.state_dir() / f"last-{uid}.env").unlink(missing_ok=True)
         threads_path(uid).unlink(missing_ok=True)
         (session_file.state_dir() / f"threads-{uid}.env").unlink(missing_ok=True)
+        _mine.pop(mine_path(uid), None)
+        mine_path(uid).unlink(missing_ok=True)
+        (session_file.state_dir() / f"mine-{uid}.env").unlink(missing_ok=True)
         postcount.path(uid).unlink(missing_ok=True)
         contextreset.path(uid).unlink(missing_ok=True)
+
+
+# RT-6.2 step 4, RT-6.14 step 8 (#1858): the threads the agent posted in, kept over a restart in mine-<key>.env,
+# one line `<root id> started|wrote`, the most recently used last. It decides only about waking, never what is
+# let through: that still asks the thread itself.
+MINE_MAX = 200
+STARTED, WROTE = "started", "wrote"
+_mine: dict[Path, dict[str, str]] = {}  # by file: read once, then this process's own
+
+
+def mine_path(uid: str) -> Path:
+    return session_file.state_dir() / f"mine-{session_file.state_key(uid)}.env"
+
+
+def _mine_rows(uid: str) -> dict[str, str]:
+    """root id -> STARTED or WROTE, the least recently used first. The first use reads the file and the HELLO
+    thread of last-<key>.env."""
+    p = mine_path(uid)
+    if p not in _mine:
+        try:
+            lines = p.read_text().splitlines()
+        except (OSError, ValueError):
+            lines = []
+        rows = {root: kind for root, _, kind in (line.partition(" ") for line in lines)
+                if root and kind in (STARTED, WROTE)}
+        if hello := read(uid).get("HELLO"):
+            rows[hello] = STARTED
+        _mine[p] = rows
+    return _mine[p]
+
+
+def remembered(uid: str, root_id: str) -> str:
+    """STARTED or WROTE where the agent is remembered to have posted in the thread `root_id`, else ""."""
+    if not (uid and root_id):
+        return ""
+    rows = _mine_rows(uid)
+    kind = rows.pop(root_id, "")
+    if kind:
+        rows[root_id] = kind
+    return kind
+
+
+def keep_thread(uid: str, root_id: str, started: bool) -> None:
+    """The agent posted in the thread `root_id`, or started it (`started`, which no later reply takes back).
+    Writes only where that says something new; never raises."""
+    if not _keepable(uid, root_id):
+        return
+    rows = _mine_rows(uid)
+    had = rows.pop(root_id, "")
+    kind = STARTED if started or had == STARTED else WROTE
+    rows[root_id] = kind
+    if kind == had:
+        return
+    while len(rows) > MINE_MAX:
+        del rows[next(iter(rows))]
+    try:
+        session_file.write_private(mine_path(uid), "".join(f"{r} {k}\n" for r, k in rows.items()))
+    except OSError as exc:
+        log.info("own thread not remembered: %s", exc)
+
+
+def keep_own(uid: str, post: Post) -> None:
+    """keep_thread for an own post as it was sent; a post of the watch makes no thread the agent's (RT-6.62)."""
+    if post.id and not a2a.of_watch(post):
+        keep_thread(uid, post.root_id or post.id, not post.root_id)
 
 
 # Guest threads (RT-6.22): at most this many are kept; a thread whose latest

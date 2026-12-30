@@ -107,6 +107,7 @@ async def _remember(port: ChatPort, bot_id: str, channel_id: str, post: Post) ->
         if not bot_id:
             return
         unanswered.answered(bot_id, channel_id, post)
+        ownpost.keep_own(bot_id, post)  # before the record: a new HELLO would hide the one before it (#1858)
         if channel_id == await port.work_channel_id():
             ownpost.record(bot_id, channel_id, post)
             nats = nats_port_of(port)

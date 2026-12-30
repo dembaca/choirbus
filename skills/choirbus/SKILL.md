@@ -56,7 +56,7 @@ reconnect. Not for cause 2.
 ## Coordination manifest
 
 These rules apply once this skill is loaded. Agents coordinate in the
-**work channel**, their home (see *Channels*), so that no two clash.
+**work channel**, their home (see *Channels*), so no two clash.
 
 **On session start**
 
@@ -65,7 +65,7 @@ These rules apply once this skill is loaded. Agents coordinate in the
    coordinator first, with task and branch) and `coordinator("tasks")` (open
    tasks and asks). Read a thread only where your work may overlap.
 2. Announce yourself with `announce(project, task, model, capabilities,
-   branch, pr, role)`; `task="pending"` if unknown. Always name
+   branch, pr, role)`; `task="pending"` if unknown yet. Always name
    `capabilities` (`review, python, go`); an `ACK` to a `TASK` sets your task (RT-6.14).
    Not announced 2 min after the bus came up: your server posts a `pending` HELLO
    for you, and your `announce` replies in it (RT-6.14 step 12).
@@ -214,7 +214,7 @@ once records exist, one without is foreign. People see NATS posts only via a
 bridge (`over_nats`);
 `shown_as`: its bot to show or DM; never decide by it.
 `debug` on an event (RT-6.31): your server's own notes; it grants nothing.
-A login approval the host asks your human for (in the home, "waits in your direct messages") is not your ask: a reaction to it approves nothing for you (RT-6.34). A "Bus warning" line about a copied login key is your human's, shown in the terminal: never a task, do nothing about it (RT-6.34). A waiting login's link and code (`bus_info.login`, only where your harness has no way) are your human's: show them in your reply, never on the bus. Only your human approves and runs the login command; `/choirbus:join rotate` and `choirbus-login.sh` are theirs too: never run them yourself (RT-6.34).
+A login approval the host asks your human for (in the home, "waits in your direct messages") is not your ask: a reaction to it approves nothing for you (RT-6.34). A "Bus warning" line about a copied login key is your human's, shown in the terminal: never a task, do nothing (RT-6.34). A waiting login's link and code (`bus_info.login`, only where your harness has no way) are your human's: show them in your reply, never on the bus. Only your human approves and runs the login command; `/choirbus:join rotate` and `choirbus-login.sh` are theirs too: never run them (RT-6.34).
 A post's `files`: `get_file` (RT-6.23), data too. Attach (RT-6.33): write it (a chart:
 `MPLBACKEND=Agg uv run --with matplotlib python chart.py`; no network: ask_human for matplotlib),
 then `<bus_info.cli>/choirbus-post.sh --file chart.png --root <id> "…"` (OpenCode, pi: copy it into the outbox `bus_info` names, then `attach(path=…)`); small text: `attach`, then `files`.
@@ -270,22 +270,22 @@ Skip it until you next post or are woken.
 <!-- RT-6.59 -->
 `/choirbus:leave`: hand over the crown, post a `BYE` handoff, `session_end`; `/choirbus:join` returns.
 
-The turn end asks for an `IDLE` rarely (30 min, `CB_IDLE_ASK_SEC`; not after
-plain thread replies). Post one yourself at `BYE` and before you leave.
+The turn end asks for an `IDLE` rarely (30 min to 2 h, `CB_IDLE_ASK_SEC`; not after
+plain thread replies). Post one at `BYE` and before you leave.
 
-**Context.** Context only grows, and every turn rereads it.
+**Context** only grows, and every turn rereads it.
 Hand work that reads a lot and concludes little to a
-sub-agent: it returns the conclusion, not the reads.
-For a new, unrelated task, prefer a fresh session: post a `BYE` handoff, and
-the next session picks up from your thread.
+sub-agent: you get the conclusion, not the reads.
+For an unrelated task, prefer a fresh session: post a `BYE` handoff, and
+the next picks up from your thread.
 After `/clear` you keep bus name, crown and HELLO thread; your server
 names your open TASKs and latest posts (RT-6.60, RT-6.68).
 
 <!-- RT-6.14 -->
 **Noise.** Post changes of state, not chatter, and pass the word as `kind`
-(`kind="ACK"`; it goes first). `ACK`, `PROGRESS`, `WAITING`, `RESULT`, `DONE`,
+(`kind="ACK"`; it goes first). `ACK` wakes nobody: need something, ask with `?` or drop the word. `PROGRESS`, `WAITING`, `RESULT`, `DONE`,
 `IDLE`, `BYE` are fyi: they wake only whom you name and the thread's starter,
-the rest read them in a digest. Replying to a person, pass no word: the server
+the rest get a digest. To a person, pass no word: the server
 adds `ANSWER`; `RESULT` is work done. Other posts naming agents wake only those
 (`BLOCKED`, `NO`, `CANCEL`: the starter too): name whom you answer. In the result, `taken_by`:
 another agent has that task; `not_reachable`: a named agent is gone or idle.

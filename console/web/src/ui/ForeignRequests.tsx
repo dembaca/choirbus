@@ -6,12 +6,12 @@ import {
   anchorNames, approvalLines, cellOf, type ApprovalLine, type Mark, foreignLevelIn, FOREIGN_NAMES, offeredLevels, publicHome, readLevel, type ForeignSetting,
 } from "./foreignState"
 import { CheckIcon, CrossIcon } from "./icons"
+import { SettingState } from "./SettingState"
 import type { Foreign } from "./useForeign"
 import type { Flow } from "./useSettingsSigning"
 
 const COLUMN = "Foreign requests"
 export const FOREIGN_LABEL = "Accept foreign requests from"
-export const ELSEWHERE_TEXT = "Foreign requests were set in another browser."
 export const DROPPED_TEXT = "Approvals set in the other browser are dropped."
 export const UNKNOWN_EARLIER = "Approvals set in another browser are not kept."
 export const OTHERS_LABEL = "What others get"
@@ -29,9 +29,10 @@ export const ONLY_YOU = "only from you"
 export const day = (sec: number): string => new Date(sec * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short" })
 
 /** A home row's "Foreign requests": the level in force, grey where it is the default and bold where the home has
- * its own, "—" where this browser does not know it; the old value above the new one while a pick is unsigned. */
+ * its own, "—" where the page does not know it, "…" while it is read; the old value above the new one while a pick is unsigned. */
 export function ForeignCell({ f, home, open = false }: { f: Foreign; home: string; open?: boolean }) {
-  const { was, look, to, known } = cellOf(f, home, open)
+  const { was: level, look, to, known } = cellOf(f, home, open)
+  const was = f.standing === "reading" ? "…" : level
   return (
     <div className="home-row__cell">
       <span className="home-row__label">{COLUMN}</span>
@@ -80,7 +81,7 @@ export function ForeignSelect({ f, home, open = false, data }: {
       <span className="homes-setting__now">{FOREIGN_LABEL}</span>
       <div className="approvals-buttons">
         <select aria-label={`${FOREIGN_LABEL} in ${home}`} value={own === undefined ? "" : readLevel(own, open)}
-          disabled={f.busy || f.newer}
+          disabled={f.busy || f.locked}
           onChange={(e) => { f.pickHome(home, offeredLevels(open).find((l) => l === e.target.value) ?? "") }}>
           <option value="">Default</option>
           {offeredLevels(open).map((l) => <option key={l} value={l}>{FOREIGN_NAMES[l]}</option>)}
@@ -91,31 +92,23 @@ export function ForeignSelect({ f, home, open = false, data }: {
   )
 }
 
-/** The line where someone signed elsewhere, and the way on for a browser that cannot have that record. */
-function Elsewhere({ f }: { f: Foreign }) {
-  return (
-    <div className="approvals-buttons">
-      <span className="approvals-ends" role="status">{ELSEWHERE_TEXT}</span>
-      <button type="button" disabled={f.busy} onClick={f.startOver}>Start over</button>
-    </div>
-  )
-}
-
-/** The default for all homes, in "Default Settings". */
-export function ForeignDefault({ f }: { f: Foreign }) {
+/** The default for all homes, in "Default Settings". Where nothing was ever set, the level the next record would have
+ * is outlined, not pressed. `told`: the box says already that neither setting could be read. */
+export function ForeignDefault({ f, told = false }: { f: Foreign; told?: boolean }) {
+  const unset = f.standing === "unset" && !f.pending
   return (
     <div className="approvals-body">
       <div className="approvals-row">
         <span className="home-row__label home-row__label--mark">{FOREIGN_LABEL}<NotSigned mark={f.mark} /></span>
-        <fieldset className="approvals-levels" aria-label={FOREIGN_LABEL} disabled={f.busy || f.newer}>
+        <fieldset className="approvals-levels" aria-label={FOREIGN_LABEL} disabled={f.busy || f.locked}>
           {offeredLevels(false).map((l) => (
-            <button key={l} type="button" aria-pressed={!f.newer && f.draft.def === l} onClick={() => { f.pick(l) }}>{FOREIGN_NAMES[l]}</button>
+            <button key={l} type="button" aria-pressed={f.pressed === l} className={unset && f.draft.def === l ? "approvals-level--unset" : undefined} onClick={() => { f.pick(l) }}>{FOREIGN_NAMES[l]}</button>
           ))}
         </fieldset>
-        {f.pending && f.draft.def !== f.base.def && <span className="approvals-moves">{FOREIGN_NAMES[f.base.def]} → {FOREIGN_NAMES[f.draft.def]}</span>}
-        {f.newer && <Elsewhere f={f} />}
+        {f.pending && f.draft.def !== f.base.def && <span className="approvals-moves">{f.saved === null ? "—" : FOREIGN_NAMES[f.base.def]} → {FOREIGN_NAMES[f.draft.def]}</span>}
+        <SettingState s={f} label={FOREIGN_LABEL} unset told={told} />
       </div>
-      {!f.newer && <OthersGet level={f.draft.def} />}
+      {(unset || f.pressed !== null) && <OthersGet level={f.draft.def} />}
     </div>
   )
 }
@@ -159,10 +152,10 @@ export function MarkedPeople({ line, name }: { line: Pick<ApprovalLine, "members
 /** A line's home as the question names it: the default's line is "Other homes". */
 export const homeOf = (line: Pick<ApprovalLine, "home">, prefix = ""): string => (line.home === null ? "Other homes" : `${prefix}${line.home}`)
 
-/** What the next record drops or cannot keep, for the question before its gesture. */
-export function lostText({ dropped, saved }: Foreign): string | null {
+/** What the next record drops or cannot keep, for the question before its gesture; nothing where none was ever set. */
+export function lostText({ dropped, saved, standing }: Foreign): string | null {
   if (dropped) return DROPPED_TEXT
-  return saved === null ? UNKNOWN_EARLIER : null
+  return saved === null && standing !== "unset" ? UNKNOWN_EARLIER : null
 }
 
 /** What the record signed now holds: the draft, or for "Renew" what was signed. */

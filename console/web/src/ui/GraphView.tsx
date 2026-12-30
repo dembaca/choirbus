@@ -110,6 +110,17 @@ export function NoNodes({ searching, read = true }: { searching: boolean; read?:
   return <p className="hint">{searching ? "No agent matches this search." : "No agent in this scope."}</p>
 }
 
+/** #1623: a dragged agent takes its machine's frame with it. */
+function useFramesFollow(
+  onNodesChange: (changes: NodeChange<Node>[]) => void,
+  setNodes: (update: (nodes: Node[]) => Node[]) => void,
+) {
+  return useCallback((changes: NodeChange<Node>[]) => {
+    onNodesChange(changes)
+    if (changes.some((c) => c.type === "position" || c.type === "dimensions")) setNodes(frameUp)
+  }, [onNodesChange, setNodes])
+}
+
 function LiveGraph({ graph, cards, fleetSeen, query, selected, lit, runsOn, theme, onNodeClick, hidden }: {
   graph: GraphData | null
   cards: AgentCard[]
@@ -140,11 +151,7 @@ function LiveGraph({ graph, cards, fleetSeen, query, selected, lit, runsOn, them
     if (r.relayout) fitted.current = false  // a new set of nodes is fitted again
   }, [graph, cards, fleetSeen, query, selected, lit, runsOn, setNodes, setEdges])
 
-  // #1623: a dragged agent takes its machine's frame with it.
-  const onChanges = useCallback((changes: NodeChange<Node>[]) => {
-    onNodesChange(changes)
-    if (changes.some((c) => c.type === "position" || c.type === "dimensions")) setNodes(frameUp)
-  }, [onNodesChange, setNodes])
+  const onChanges = useFramesFollow(onNodesChange, setNodes)
 
   const { fitView } = useReactFlow()
   const ready = useNodesInitialized()

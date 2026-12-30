@@ -38,7 +38,7 @@ from choirbus import approvallevel, ids, pinning, signedobj
 from choirbus.natsbus import NO_OWNER, OpenAsk
 from choirbus.served import Refused
 
-from . import (answers, askcards, auth, early, keys, prompts, remark_send, remarks, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, pin,
+from . import (answers, askcards, auth, early, keys, prompts, remark_send, remarks, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, owntrust, pin,
                served, service_health, stats_view, telemetry, trustsend, verdicts)
 from .metrics_service import MetricsService
 from .auth import Endpoints
@@ -82,7 +82,7 @@ HOMES_ACT_PATH = "/v1/homes/act"
 KEYS_PATH = "/v1/keys"                # a person's own passkeys (RT-6.55 step 4)
 KEYS_ACT_PATH = "/v1/keys/act"
 POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/notices/confirm-all", "/v1/asks/answer", HOMES_ACT_PATH,
-              KEYS_ACT_PATH, trustsend.PATH, joinpending.PATH, verdicts.PATH,
+              KEYS_ACT_PATH, trustsend.PATH, owntrust.RETRY_PATH, joinpending.PATH, verdicts.PATH,
               remarks.PATH)
 T = TypeVar("T")
 # a refusal's status before the publish, else 409
@@ -251,7 +251,8 @@ class Console:
                                       Awaitable[httpd.Response]]] = {
             "/v1/notices/confirm": self._confirm_notice,
             "/v1/notices/confirm-all": self._confirm_all_notices, ANSWER_PATH: self._answer,
-            trustsend.PATH: self._trust_send, verdicts.PATH: self._verdict,
+            trustsend.PATH: self._trust_send, owntrust.PATH: self._own_trust,
+            owntrust.RETRY_PATH: self._own_trust_retry, verdicts.PATH: self._verdict,
             remarks.PATH: self._remark,
             served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace,
             HOMES_PATH: self._homes_list, HOMES_ACT_PATH: self._homes_act,
@@ -903,6 +904,24 @@ class Console:
         if sent == "sent":
             log.info("console trust: home %s by %s: sent", req.home, view.anchor())
         return self._trust_answer(sent, person)
+
+    async def _own_trust(self, query: dict[str, str], headers: dict[str, str]) -> httpd.Response:
+        """`GET /v1/trust/own` (RT-6.52 step 10d, #1595): the signed settings of the session's own person as this
+        session's reader got them from the trust stream, `{"state","records":[{"home","envelope"}]}`, the envelope as
+        base64url. Nothing of the request says whose; the server judges and logs none."""
+        if self._operator(headers) is None:
+            return _unauthorized()
+        return httpd.Response.json(self._view(self._session_token(headers)).own_trust(), headers=API_HEADERS)
+
+    async def _own_trust_retry(self, query: dict[str, str], headers: dict[str, str]) -> httpd.Response:
+        """`POST /v1/trust/own/retry`: "Try again" where the settings could not be read (`View.own_trust_retry`).
+        The page's own fetch only (403), a session (401)."""
+        if not self._same_origin(headers):
+            return httpd.Response.json({"error": "cross-site request"}, 403, API_HEADERS)
+        if self._operator(headers) is None:
+            return _unauthorized()
+        did = await self._view(self._session_token(headers)).own_trust_retry()
+        return httpd.Response.json({"did": did}, headers=API_HEADERS)
 
     def _trust_asked(self, headers: dict[str, str]
                      ) -> tuple[auth.Operator, trustsend.Request, pinning.Checked | None] | httpd.Response:

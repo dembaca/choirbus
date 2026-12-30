@@ -15,6 +15,7 @@ import type {
   GroupsAnswer, NoticeSeen, NoticesSeenAll, Operator, Post, RangeKey, Report, ReportStack, Scope, ThreadPage,
   AnswerChoice, AnswerSent, PromptsAnswer, ServicesAnswer,
 } from "./types"
+import { mockOwn, ownState } from "./mockOwn"
 import { mockGoals } from "./mockGoals"
 
 const now = () => Date.now()
@@ -634,6 +635,8 @@ export function mockApi(): ConsoleApi {
   let cardsNow: AgentCard[] = withWireNames(cards())
   let askEnd: Ask["end"] | null = null
   let keys: KeysView = { rp_id: "", origin: "", keys: [], removed: [] }
+  const own = mockOwn(ownState(typeof location === "undefined" ? "" : location.search ?? ""), { anchor: "dion", home: "main", person: "ann" })
+  const first = own.keys().then((k) => { keys = k ?? keys })
   const seenNotices = new Set<string>()
   const endedHere = new Map<string, "allowed" | "denied">()
   const answeredHere = new Map<string, string | null>()   // ask id → the answer chosen here
@@ -768,7 +771,8 @@ export function mockApi(): ConsoleApi {
       return { rootId, posts: threads[rootId] ?? [], next: null }
     },
     myAgents(): Promise<MyAgent[] | null> {
-      return Promise.resolve([{ name: "agent-dion-web", alias: "dion-web-ab12", home: "main", last_login: Math.floor(Date.now() / 1000) - 120 }])
+      return Promise.resolve([{ name: "agent-dion-web", alias: "dion-web-ab12", home: "main", last_login: Math.floor(Date.now() / 1000) - 120,
+        ...(own.stated === null ? {} : { approvals: { level: "host" as const, iat: own.stated }, foreign_requests: { iat: own.stated } }) }])
     },
     joinPending(): Promise<JoinPending | null> {
       return Promise.resolve({ entries: [], sign_in: null })
@@ -797,8 +801,11 @@ export function mockApi(): ConsoleApi {
     trustSend(_body: TrustSend): Promise<void> {
       return Promise.resolve()
     },
-    keysList(): Promise<KeysView> {
-      return Promise.resolve(keys)
+    trustOwn: () => own.own(),
+    trustOwnRetry: () => own.retry(),
+    async keysList(): Promise<KeysView> {
+      await first
+      return keys
     },
     keysPut(envelope: string): Promise<KeysView> {
       // the stand-in takes any envelope as one more key, named by its length
