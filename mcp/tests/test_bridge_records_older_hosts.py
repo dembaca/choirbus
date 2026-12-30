@@ -366,7 +366,10 @@ PROVEN = {
         # a console remark is tried again as a person's event (RT-6.65 step 4), no reader of a record: the tags pass again
         # RT-6.13 step 7: requests.py gained LATE_MARGIN_SEC, which this walk reaches: the tags pass again
         # the answers chain merged on dev d34b1528e: recomputed, the tags pass
-        "624a8cbb30ad700ce4d9b47c2a3c364545ae91a2da38fd1ba04f759c7800e8ae",
+        # #1623 (0.134.0): natsbus states the machine record (`decode_machine`'s bound is
+        # machine.whole now, and the module gained MACHINE_RENEW_SEC), which this walk reaches;
+        # no reader of a bridge record changed: the tags pass again
+        "3ff9f24ff0b790c2a09baa6d83e14123c3b0f59b11fc1efcf647eac1df8c55d2",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
