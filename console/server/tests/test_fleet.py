@@ -1253,5 +1253,6 @@ def test_the_card_states_why_an_offline_agent_is_gone() -> None:
     assert cards["lost"]["state"] == "offline" and cards["lost"]["left"] == "vanished"
     # before the first complete read nothing is known, not even a bye's reason
     f2 = Fleet()
-    feed(f2, (*presence("closer", "dion", "bye"), ack("PRESENCE", "console", 1, 1, 1000.0)))
+    feed(f2, (*presence("closer", "dion", "bye"),
+              ack("PRESENCE", "console", 1, 1, 1000.0, pending=1)))  # the read is not through
     assert f2.card("closer")["left"] == "unknown"
