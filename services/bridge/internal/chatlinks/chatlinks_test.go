@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dembaca/choirbus/services/bridge/internal/homes"
 	"github.com/dembaca/choirbus/services/bridge/internal/requests"
@@ -165,6 +166,63 @@ func TestThePieceRefusesWhatItDoesNotTake(t *testing.T) {
 	noList := &Handler{Site: "https://chat.example", Team: "ops", Copies: fakeCopies{"dev": {3: "mmabc"}}}
 	if replies, err := noList.Piece(context.Background(), "ulogin", ask(`{"v":1,"ids":["n1:dev:3"]}`)); err == nil {
 		t.Fatalf("a bridge without the people list answered: %v", replies)
+	}
+}
+
+// failingCopies answers from a map but fails for the sequences it names: a store that
+// will not say one copy, as the real one does not for a moment.
+type failingCopies struct {
+	copies fakeCopies
+	fail   map[uint64]bool
+}
+
+func (f failingCopies) Copy(_ context.Context, home string, seq uint64) (string, bool, error) {
+	if f.fail[seq] {
+		return "", false, errors.New("the store did not answer")
+	}
+	id, ok := f.copies[home][seq]
+	return id, ok, nil
+}
+
+// TestOneMissedCopyIsOnePostWithoutALink: a copy the store would not say is one post's
+// link lost, not the page's — the other links still come, logged, never answered as an
+// error: the console shows the one post without a link, as one the bridge never copied.
+func TestOneMissedCopyIsOnePostWithoutALink(t *testing.T) {
+	h := &Handler{Site: "https://chat.example", Team: "ops",
+		Copies: failingCopies{copies: fakeCopies{"dev": {3: "mmabc", 7: "mmdef"}}, fail: map[uint64]bool{5: true}},
+		People: fakePeople{"dev": {"ann.k"}}}
+	replies, err := h.Piece(context.Background(), "ulogin",
+		ask(`{"v":1,"ids":["n1:dev:3","n1:dev:5","n1:dev:7"]}`))
+	if err != nil {
+		t.Fatalf("one missed copy is an error: %v", err)
+	}
+	if len(replies) != 1 {
+		t.Fatalf("the piece answered %d replies", len(replies))
+	}
+	var got struct {
+		V     int `json:"v"`
+		Links []struct {
+			Id   string `json:"id"`
+			Link string `json:"link"`
+		} `json:"links"`
+	}
+	if err := json.Unmarshal(replies[0].Result, &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Links) != 2 || got.Links[0].Id != "n1:dev:3" || got.Links[1].Id != "n1:dev:7" {
+		t.Fatalf("the links: %+v", got.Links)
+	}
+	if strings.Contains(string(replies[0].Result), "n1:dev:5") {
+		t.Fatalf("the missed copy shows: %s", replies[0].Result)
+	}
+}
+
+// TestTheWholeAnswerIsBoundedBeforeTheConsoleGivesUp: the whole request is bounded at
+// four seconds — the console's own request ends at five, and the bridge's answer must
+// be there before the console gives up on it.
+func TestTheWholeAnswerIsBoundedBeforeTheConsoleGivesUp(t *testing.T) {
+	if WholeTimeout != 4*time.Second {
+		t.Fatalf("the whole request is bounded at %v, not four seconds", WholeTimeout)
 	}
 }
 

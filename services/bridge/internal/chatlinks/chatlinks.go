@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/url"
 	"regexp"
@@ -30,9 +29,11 @@ import (
 const MaxIds = 16
 
 // WholeTimeout bounds one chat link request as a whole: the login service's one
-// answer and the copies' lookups share it, so a request holds one of the
-// request workers for no longer, however many ids it names.
-const WholeTimeout = 5 * time.Second
+// answer and the copies' lookups share it, so a request holds one of the request
+// workers for no longer, however many ids it names. Four seconds, not the
+// console's five: the bridge's answer is there before the console's own request
+// runs out.
+const WholeTimeout = 4 * time.Second
 
 // idRE is a bus post's id (`n1:<home>:<seq>`), as the rest of the bus writes it; a
 // Mattermost id is none and is refused before anything is asked of the store.
@@ -70,7 +71,9 @@ type Handler struct {
 
 // Piece is the requests handler's entry: it answers the links of the ids it is handed,
 // every one found in one part, and an error answer for a request that is not valid. A
-// post without a copy is simply left out: the console shows no link for it, no error.
+// post without a copy — never copied, or a copy the store would not say — is simply
+// left out, logged, no error: the console shows that post without a link, and one
+// missed copy does not cost the page its other links.
 // A post of a home the asking person is no member of — or whose people the login service
 // would not say — is left out alike: no link, no error, never another home's posts.
 // The ids name one home — a page's posts stand in one — so the login service is asked
@@ -123,7 +126,11 @@ func (h *Handler) Piece(ctx context.Context, _ string, req requests.Request) ([]
 		}
 		mm, ok, err := h.Copies.Copy(ctx, home, seq)
 		if err != nil {
-			return nil, fmt.Errorf("the copy of %s: %w", id, err)
+			// one copy the store would not say is one post without a link, not the
+			// page's: the miss is logged and the other links still come
+			h.log().Warn("chatlinks: the copy of a post was not read; the post gets no link",
+				"home", home, "id", id, "err", err.Error())
+			continue
 		}
 		if !ok {
 			continue
