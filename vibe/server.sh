@@ -36,4 +36,11 @@ if [ -z "${UV_PROJECT_ENVIRONMENT:-}" ]; then
   export UV_PROJECT_ENVIRONMENT
 fi
 
+# One Vibe process is one session (#532). Vibe starts this script as the process's own child,
+# so $PPID is that process; handed on because `uv` below may sit between it and the server.
+# The hooks get the same number as $PPID (hooks/probe-lib.sh), so each session finds its own
+# endpoint file and never another's.
+CB_VIBE_PID="${CB_VIBE_PID:-$PPID}"
+export CB_VIBE_PID
+
 exec uv run --locked --directory "$root/mcp" choirbus-mcp

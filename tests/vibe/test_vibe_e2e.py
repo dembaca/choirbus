@@ -24,7 +24,6 @@ API, without Vibe: mcp/tests/test_vibe_turn_end.py.
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import http.server
 import json
 import os
@@ -196,11 +195,11 @@ class FakeBus(http.server.ThreadingHTTPServer):
         return self.plan[min(asked, len(self.plan)) - 1]
 
     def endpoint_file(self, world: World) -> None:
-        """Where the plugin's hook looks for the server of this project, as the server writes it."""
-        name = hashlib.sha1(str(world.project).encode()).hexdigest()[:16]
+        """Where the plugin's hook looks for the server of this project: the file the server
+        writes, keyed on the Vibe process (#532)."""
         state = world.top / "home/.local/state/choirbus"
         state.mkdir(parents=True, exist_ok=True)
-        (state / f"endpoint-{name}.env").write_text(
+        (state / f"endpoint-vibe-{world.vibe_pid}.env").write_text(
             f"CB_BUS_ENDPOINT=http://127.0.0.1:{self.server_address[1]}\nCB_BUS_KEY={self.key}\n")
 
 
@@ -307,6 +306,10 @@ class World:
 
     top: Path
     with_dummy: bool = True
+    #: The pid the plugin's hooks and server are told names their Vibe process (#532), so a test
+    #: can write the files they read; the real $PPID derivation is proved in
+    #: test_vibe_parent_pid.py and by the real server of the gated run.
+    vibe_pid: str = "4242"
     project: Path = field(init=False)
 
     def __post_init__(self) -> None:
@@ -319,7 +322,14 @@ class World:
     def _copy_plugin(self) -> None:
         plugin = self.project / ".vibe/plugins/choirbus-vibe"
         shutil.copytree(ROOT / "vibe", plugin)  # follows the skill's symlink, as the installer does
-        # mcp.json stays the plugin's; only the server behind it is the dummy
+        # mcp.json stays the plugin's; only the server behind it is the dummy. The state files a
+        # hook reads are keyed on the Vibe process (#532); Vibe gives a hook the environment it
+        # was started with and the server only its mcp.json env, so both get this number here —
+        # a test knows it and can write the files, while the real derivation from $PPID is
+        # checked in test_vibe_parent_pid.py and by the real server of the gated run.
+        config = json.loads((plugin / "mcp.json").read_text())
+        config["mcpServers"]["choirbus-vibe"]["env"]["CB_VIBE_PID"] = self.vibe_pid
+        (plugin / "mcp.json").write_text(json.dumps(config))
         server = plugin / "server.sh"
         server.write_text(f'#!/bin/sh\nexec "{sys.executable}" -I "{DUMMY}" "{self.top}/mcp.jsonl"\n')
         server.chmod(0o755)
@@ -337,11 +347,11 @@ class World:
         return got.stdout
 
     def show_status(self) -> None:
-        """The status file a bus server without a login would write for this project."""
-        key = hashlib.sha1(str(self.project).encode()).hexdigest()[:16]
+        """The status file a bus server without a login would write, keyed on the Vibe process
+        (#532), as the server writes it."""
         state = self.top / "home/.local/state/choirbus"
-        state.mkdir(parents=True)
-        (state / f"status-{key}.json").write_text(json.dumps(
+        state.mkdir(parents=True, exist_ok=True)
+        (state / f"status-vibe-{self.vibe_pid}.json").write_text(json.dumps(
             {"written_at": int(time.time()), "name": "nova", "conn": "off", "why": "login"}))
 
     def env(self, proxy: str) -> dict[str, str]:
@@ -350,6 +360,7 @@ class World:
             "HOME": f"{self.top}/home", "VIBE_HOME": f"{self.top}/vibe-home", "TMPDIR": f"{self.top}/tmp",
             "VIBE_TEST_DISABLE_KEYRING": "1", "VIBE_TEST_DISABLE_AUTO_TITLE": "1",
             "HTTPS_PROXY": proxy, "HTTP_PROXY": proxy, "ALL_PROXY": proxy, "NO_PROXY": "127.0.0.1,localhost",
+            **({"CB_VIBE_PID": self.vibe_pid} if self.with_dummy else {}),
         }
 
     def run_on_bus(self, plan: list[dict[str, Any] | None]) -> Run:

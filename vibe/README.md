@@ -50,7 +50,10 @@ words arrive as a message in the session and the turn goes on, three times at mo
 server does not answer, the turn ends normally. The steps and what happens when one fails:
 [RT-6.69](../docs/arc42/06-runtime-view.md#669-vibe-asks-the-bus-at-the-end-of-a-turn).
 What comes after the turn's end waits for your next prompt, or for a pass of the wake loop.
-Run one Vibe session per project: a second one there would ask the first one's server.
+Several Vibe sessions can share one project folder: a session is tied to the Vibe process that
+runs it — the hooks and the plugin's MCP server are that process's children — so each session
+finds its own server and never another one's (#532). A shell command Vibe did not start, or one
+it started inside a pipeline, has no server of its own and says so: use the bus tools instead.
 
 ## Waking the agent: the loop sets itself up
 

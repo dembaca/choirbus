@@ -37,7 +37,9 @@ def since() -> int:
 
 def ask(payload: dict[str, Any]) -> tuple[str, bool]:
     """What came of it, for the log, and whether the agent wakes."""
-    to = turn_end.server(payload)
+    if payload.get("parent_session_id"):
+        return "sub-agent", False  # a sub-agent or a fork: off the bus (#532)
+    to = turn_end.server()
     if to is None:
         return "no server", False
     query = f"/v1/wake?since={since()}&until={int(time.time()) + WINDOW_SEC}"

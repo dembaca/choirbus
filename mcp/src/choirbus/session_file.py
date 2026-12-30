@@ -216,7 +216,7 @@ def unkeyed() -> str:
     """The directory the endpoint file is not keyed on, or '': without a
     session id the working directory or the client's root, when it is / or
     the home directory (or above it). A variable that names it is taken."""
-    if session_id():
+    if session_id() or vibe_pid():
         return ""
     path, source = workspace()
     return path if source in ("cwd", "roots") and too_broad(path) else ""
@@ -327,13 +327,29 @@ def session_id() -> str:
     return os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
 
 
+# The Vibe app server's pid, handed on by vibe/server.sh (#532): Vibe starts a plugin's MCP
+# server and its hooks as children of one process and gives none of them a session id. One app
+# server is one session; the id stays across /clear and /resume, which change only the session.
+VIBE_PID_VAR = "CB_VIBE_PID"
+
+
+def vibe_pid() -> str:
+    """The pid of the Vibe process this server serves, or '' when the variable names none
+    (#532). A plain pid, checked: it goes into a file name and, hashed, into CB_TIE (RT-6.10)."""
+    value = os.environ.get(VIBE_PID_VAR, "").strip()
+    return value if value.isdigit() and int(value) > 1 else ""
+
+
 def keyed_path(prefix: str, sid: str | None = None) -> Path:
     """A file of this session in the state dir: <prefix>-sid-<key>.env keyed on
-    the session id (`sid`, else the environment's), else <prefix>-<key>.env keyed on the
-    workspace. Must match cb_bus_file in cli/choirbus-lib.sh."""
+    the session id (`sid`, else the environment's), <prefix>-vibe-<pid>.env on a Vibe process
+    (CB_VIBE_PID, #532), else <prefix>-<key>.env keyed on the workspace. Must match cb_bus_file
+    in cli/choirbus-lib.sh."""
     sid = session_id() if sid is None else sid.strip()
     if sid:
         return state_dir() / f"{prefix}-sid-{hashlib.sha1(sid.encode()).hexdigest()[:16]}.env"
+    if pid := vibe_pid():
+        return state_dir() / f"{prefix}-vibe-{pid}.env"
     key = hashlib.sha1(project_dir().encode()).hexdigest()[:16]
     return state_dir() / f"{prefix}-{key}.env"
 
@@ -848,13 +864,16 @@ def session_tie() -> tuple[str, str]:
     """Which session this process serves, across its restarts (RT-6.2 step 9, the takeover):
     ("claude", CLAUDE_CODE_SESSION_ID), ("opencode", OPENCODE_SESSION_ID, the OpenCode
     session the plugin bound, RT-6.20), ("pi", PI_SESSION_ID, the pi session's id the
-    extension passes, RT-6.27), else ("workspace", the workspace keyed_path keys on). Only
-    read: keyed_path and session_id are unchanged, so no endpoint, session or nonce file
-    moves."""
+    extension passes, RT-6.27), ("vibe", CB_VIBE_PID, the Vibe app server this process serves,
+    #532; it holds while /clear or /resume changes the session), else ("workspace", the
+    workspace keyed_path keys on). Only read: keyed_path and session_id are unchanged, so no
+    endpoint, session or nonce file moves."""
     for harness, var in (("claude", "CLAUDE_CODE_SESSION_ID"), ("opencode", "OPENCODE_SESSION_ID"),
                          ("pi", "PI_SESSION_ID")):
         if value := os.environ.get(var, "").strip():
             return harness, value
+    if pid := vibe_pid():
+        return "vibe", pid
     return "workspace", project_dir()
 
 

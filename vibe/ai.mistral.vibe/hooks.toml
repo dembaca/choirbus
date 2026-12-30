@@ -5,25 +5,29 @@
 # tool's arguments) and hold no token. Commands run with PLUGIN_ROOT and
 # PLUGIN_DATA in the environment (Vibe sets both for plugin hooks) and cwd in
 # the session's pinned copy of the plugin.
+#
+# Every command starts with `exec `, so the shell Vibe starts is replaced by the
+# hook and no wrapper shell sits between the two: the hook's $PPID is the Vibe
+# process itself, which names this session and its files (hooks/probe-lib.sh, #532).
 
 [[hooks]]
 name = "choirbus-vibe-probe-session-start"
 type = "session_start"
-command = 'sh "$PLUGIN_ROOT/hooks/probe-session-start.sh"'
+command = 'exec sh "$PLUGIN_ROOT/hooks/probe-session-start.sh"'
 timeout = 10.0
 description = "Have the agent call bus_info first, which starts the bus session; once on the bus, set up the wake loop itself; log source and session id"
 
 [[hooks]]
 name = "choirbus-vibe-probe-session-end"
 type = "session_end"
-command = 'sh "$PLUGIN_ROOT/hooks/probe-session-end.sh"'
+command = 'exec sh "$PLUGIN_ROOT/hooks/probe-session-end.sh"'
 timeout = 10.0
 description = "Log the session_end payload (reason)"
 
 [[hooks]]
 name = "choirbus-vibe-probe-pre-agent"
 type = "pre_agent"
-command = 'sh "$PLUGIN_ROOT/hooks/probe-pre-agent.sh"'
+command = 'exec sh "$PLUGIN_ROOT/hooks/probe-pre-agent.sh"'
 timeout = 10.0
 description = "Log the turn; answer the person's /choirbus-join with the lines of cli/choirbus-login.sh — a waiting login's link and code first, the bus line, the NATS login state — and refuse its rotate, in the terminal alone (never the model)"
 
@@ -31,7 +35,7 @@ description = "Log the turn; answer the person's /choirbus-join with the lines o
 name = "choirbus-vibe-wake"
 type = "pre_agent"
 match = "main"
-command = 'sh "$PLUGIN_ROOT/hooks/wake.sh"'
+command = 'exec sh "$PLUGIN_ROOT/hooks/wake.sh"'
 timeout = 15.0
 description = "Refuse a pass of the wake loop you set up, and no other prompt, while nothing waits on the bus (RT-6.69)"
 
@@ -39,7 +43,7 @@ description = "Refuse a pass of the wake loop you set up, and no other prompt, w
 name = "choirbus-vibe-probe-statusline"
 type = "post_agent"
 match = "main"
-command = 'sh "$PLUGIN_ROOT/hooks/probe-statusline.sh"'
+command = 'exec sh "$PLUGIN_ROOT/hooks/probe-statusline.sh"'
 timeout = 10.0
 description = "The bus's status line as a turn-end note: off/connecting with why, unread inbox, open asks, crown, newer release (online and quiet stays silent)"
 
@@ -47,7 +51,7 @@ description = "The bus's status line as a turn-end note: off/connecting with why
 name = "choirbus-vibe-turn-end"
 type = "post_agent"
 match = "main"
-command = 'sh "$PLUGIN_ROOT/hooks/turn-end.sh"'
+command = 'exec sh "$PLUGIN_ROOT/hooks/turn-end.sh"'
 timeout = 10.0
 description = "Ask the bus server whether something waits for the agent; if so the turn goes on with the server's message (RT-6.69)"
 
@@ -55,20 +59,20 @@ description = "Ask the bus server whether something waits for the agent; if so t
 name = "choirbus-vibe-probe-pre-tool"
 type = "pre_tool"
 match = "mcp_*"
-command = 'sh "$PLUGIN_ROOT/hooks/probe-pre-tool.sh"'
+command = 'exec sh "$PLUGIN_ROOT/hooks/probe-pre-tool.sh"'
 timeout = 10.0
 description = "Log MCP tool calls; deny the bus tools from sub-agents (parent_session_id set)"
 
 [[hooks]]
 name = "choirbus-vibe-probe-post-llm"
 type = "post_llm"
-command = 'sh "$PLUGIN_ROOT/hooks/probe-post-llm.sh"'
+command = 'exec sh "$PLUGIN_ROOT/hooks/probe-post-llm.sh"'
 timeout = 10.0
 description = "Log each model response's usage (token usage split)"
 
 [[hooks]]
 name = "choirbus-vibe-probe-notification"
 type = "notification"
-command = 'sh "$PLUGIN_ROOT/hooks/probe-notification.sh"'
+command = 'exec sh "$PLUGIN_ROOT/hooks/probe-notification.sh"'
 timeout = 10.0
 description = "Log approval_requested, question_asked, turn_completed, turn_failed"

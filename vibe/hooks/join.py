@@ -13,13 +13,14 @@ causes with the last start's failure and its next step (#825). The script finds 
 session's server as under Claude Code (RT-6.17); its path stands in probe-env.sh, written by
 the installer (scripts/vibe-probe-install.sh), and this adds the workspace of the plugin's
 mcp.json as CB_WORKSPACE, and CB_JOIN_URL and CB_SETTINGS_URL from it, whose values the
-script never prints. Nothing is marked shown (no POST /v1/login/shown): a call that hangs
-before the lines are printed would lose them to this process's alarm, and Claude Code's
-command makes none either. Whatever `vibe` was started with, the script sees this session's
-server only: the variables of another harness's shell (a Claude Code session id, another
-project, an endpoint, another state folder) are SCRUBbed out, and without a server our own
-first line answers, not the script's Claude-Code advice. Stdlib only; run by
-probe-pre-agent.sh.
+script never prints; and it hands the Vibe process's pid on as CB_VIBE_PID, the number the
+script and the hooks key this session's files on (#532). Nothing is marked shown (no POST
+/v1/login/shown): a call that hangs before the lines are printed would lose them to this
+process's alarm, and Claude Code's command makes none either. Whatever `vibe` was started
+with, the script sees this session's server only: the variables of another harness's shell
+(a Claude Code session id, another project, an endpoint, another state folder) are SCRUBbed
+out, and without a server our own first line answers, not the script's Claude-Code advice.
+Stdlib only; run by probe-pre-agent.sh.
 """
 
 from __future__ import annotations
@@ -101,6 +102,14 @@ def main() -> None:
     for name in SCRUB:  # another session's or another harness's leftovers never name ours
         env.pop(name, None)
     env["CB_WORKSPACE"] = turn_end.workspace(payload)
+    # #532: the script keys this session's files on the Vibe process, as the hooks do. SCRUB
+    # never names it, so it is inherited; set here anyway, so a rebuilt env keeps it. An empty
+    # one names no process, and goes.
+    pid = os.environ.get("CB_VIBE_PID", "").strip()
+    if pid:
+        env["CB_VIBE_PID"] = pid
+    else:
+        env.pop("CB_VIBE_PID", None)
     env |= mcp_env()
     arg = ["again"] if str(payload.get("prompt", "")) == f"{COMMAND} again" else []
     try:

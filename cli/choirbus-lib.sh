@@ -475,7 +475,7 @@ cb_load_session_file() {
 # would then speak as (RT-6.10). --any-tie finds it (cb_bus_moved_server, by CB_WORKSPACE_KEY),
 # so the reason names a server under another session and its fix (ADR-038 point 8, RT-6.57).
 cb_bus_file() {
-  local any="" sid key f ties=""
+  local any="" sid key f ties="" pid
   [[ "${1:-}" == --any-tie ]] && any=1
   # In every state folder, the newest file where several hold it (cb_state_pick, #356).
   for sid in "${CLAUDE_CODE_SESSION_ID:-}" "${CB_HOOK_SESSION_ID:-}"; do
@@ -492,6 +492,13 @@ cb_bus_file() {
   if [[ -n "$ties" ]]; then
     cb_bus_claude_workspace "$ties" "$any"
     return
+  fi
+  # A Vibe session's file is keyed on its process (#532): the folder's file may be another Vibe
+  # session's in the same checkout, so it is never taken — not even for --any-tie (RT-6.10).
+  if pid="$(cb_vibe_pid)"; then
+    f="$(cb_state_pick "endpoint-vibe-${pid}.env")" || return 1
+    printf '%s' "$f"
+    return 0
   fi
   cb_bus_workspace_file "$any"
 }
@@ -766,12 +773,30 @@ cb_start_file() {
   done
 }
 
+# The pid of the Vibe process this shell belongs to (#532), empty for a shell Vibe did not
+# start. CB_VIBE_PID is set by the plugin's own hooks (hooks/probe-lib.sh) for the shell they
+# start; in the shell tool, Vibe sets VIBE_SESSION=1 and the command's parent is the process.
+cb_vibe_pid() {
+  local v="${CB_VIBE_PID:-}"
+  if [[ -z "$v" && -n "${VIBE_SESSION:-}" ]]; then
+    v="$PPID"
+  fi
+  [[ "$v" =~ ^[0-9]+$ ]] || return 1
+  (( v > 1 ))
+  printf '%s' "$v"
+}
+
 # This shell's harness session as the server writes it (CB_TIE,
 # session_file.session_tie and tie): `opencode:` or `pi:` and the first 16 hex
-# of sha1 of OPENCODE_SESSION_ID or PI_SESSION_ID, the first one set; empty
-# without one. CLAUDE_CODE_SESSION_ID needs none: it keys its own file.
+# of sha1 of OPENCODE_SESSION_ID or PI_SESSION_ID, the first one set; `vibe:` and the
+# hash of the Vibe process (#532); empty without one. CLAUDE_CODE_SESSION_ID needs none:
+# it keys its own file.
 cb_shell_tie() {
   local pair var v
+  if v="$(cb_vibe_pid)"; then
+    printf 'vibe:%s' "$(cb_key16 "$v")"
+    return 0
+  fi
   for pair in opencode:OPENCODE_SESSION_ID pi:PI_SESSION_ID; do
     var="${pair#*:}"
     v="${!var:-}"
@@ -785,13 +810,20 @@ cb_shell_tie() {
 # Whether the workspace-keyed endpoint file $1 is this shell's (#469, RT-6.17
 # step 2): its server serves the workspace (`workspace:`), or names no session
 # (a server before 0.108.0), or the session it serves is this shell's own. A
-# server of a harness session (`claude:`, `opencode:`, `pi:`) another shell in
-# the same checkout found refuses it: that shell would speak as another agent.
+# server of a harness session (`claude:`, `opencode:`, `pi:`, `vibe:`) another
+# shell in the same checkout found refuses it: that shell would speak as another
+# agent. A Vibe shell has its own file (#532): the folder's is another session's.
 cb_bus_tie_ok() {
   local tie
   tie="$(cb_kv "$1" CB_TIE)"
   case "$tie" in
-    "" | workspace:*) return 0 ;;
+    "") return 0 ;;
+    workspace:*)
+      if cb_vibe_pid >/dev/null; then
+        return 1
+      fi
+      return 0
+      ;;
   esac
   [[ "$tie" == "$(cb_shell_tie)" ]]
 }
@@ -960,6 +992,14 @@ cb_bus_explain() {
   local other refused
   if [[ -n "${cb_bus_session_refused:-}" ]]; then
     echo "choirbus: this MCP server serves an OpenCode session this shell does not name (OPENCODE_SESSION_ID unset here, or another); use the bus tools of your session (RT-6.17)" >&2
+  elif [[ -z "${CB_BUS_FROM:-}" ]] && cb_vibe_pid >/dev/null; then
+    # #532: a Vibe session has its own file, keyed on its process; this shell has no server of
+    # its own, and the folder's is another session's (or this shell is not Vibe's child).
+    if other="$(cb_bus_workspace_file --any-tie 2>/dev/null)"; then
+      echo "choirbus: this project's MCP server belongs to another Vibe session; use the bus tools of your session, or run this command alone in the shell tool (RT-6.10, RT-6.17)" >&2
+    else
+      echo "choirbus: no MCP server of this session found — a Vibe session's server is found by its process, so run this command on its own in the shell tool; use the bus tools of your session (RT-6.10)" >&2
+    fi
   elif [[ -z "${CB_BUS_FROM:-}" ]] && other="$(cb_bus_file --any-tie 2>/dev/null)" \
       && refused="$(cb_console_refusal "$other")"; then
     echo "choirbus: refused: ${refused} (RT-6.17)" >&2

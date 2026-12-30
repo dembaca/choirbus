@@ -17,6 +17,13 @@ if [ -f "${PLUGIN_ROOT}/hooks/probe-env.sh" ]; then
   . "${PLUGIN_ROOT}/hooks/probe-env.sh"
 fi
 
+# One Vibe app server is one session (#532): it starts the plugin's MCP server and runs each
+# hook as its own child, and it outlives /clear and /resume. A hook is such a child, so $PPID
+# is that process; the pid is exported because the Python hooks cannot read a parent's
+# environment, and it is what keeps two sessions in one folder off each other's files.
+CB_VIBE_PID="${CB_VIBE_PID:-$PPID}"
+export CB_VIBE_PID
+
 probe_python() {
   # $1: a script of this folder, then its arguments
   py="${CB_PROBE_PYTHON:-python3}"

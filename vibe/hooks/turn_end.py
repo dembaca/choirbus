@@ -6,6 +6,11 @@ takes its `deny` as a retry and gives the `reason` to the model as a user messag
 other way out prints nothing, and the turn ends: no server, no bus session, no answer, a file
 that cannot be written. Stdlib only; run by turn-end.sh.
 
+Which server is this session's, the Vibe process's pid says (CB_VIBE_PID, #532): that process
+starts the plugin's MCP server and runs the hooks as its own children, and it outlives /clear
+and /resume, so its pid names one session and its files — never the folder, which two sessions
+of one project share (RT-6.10: never another session's file).
+
 Vibe allows a turn three retries, for all hooks together, and drops a fourth `deny` unseen.
 So the turn's state is kept in $PLUGIN_DATA/turn-end, one file per session while a turn is
 held: after three retries the server is not asked again, and the posts a reason names are
@@ -41,7 +46,10 @@ _ENDPOINT = re.compile(r"http://127\.0\.0\.1:(\d{1,5})/?")
 
 def workspace(payload: dict[str, Any]) -> str:
     """The folder this plugin's server serves: CB_WORKSPACE of its own mcp.json, where the
-    installer wrote it, else the session's folder."""
+    installer wrote it, else the session's folder.
+
+    Kept for join.py, which hands it to cli/choirbus-login.sh; no file is keyed on it any more
+    (#532): two Vibe sessions in one folder cannot be told apart by it (RT-6.10)."""
     try:
         servers = json.loads((Path(os.environ["PLUGIN_ROOT"]) / "mcp.json").read_text())["mcpServers"]
         named = servers["choirbus-vibe"]["env"].get("CB_WORKSPACE")
@@ -50,17 +58,23 @@ def workspace(payload: dict[str, Any]) -> str:
     return os.path.realpath(str(named or payload["cwd"]))
 
 
-def server(payload: dict[str, Any]) -> tuple[int, str] | None:
-    """Port and key from the endpoint file of the workspace's server (RT-6.17 step 2), None
-    without one. The state folder is the one under HOME: Vibe hands the server no
-    XDG_STATE_HOME. It must be this user's own directory; the key goes to 127.0.0.1 only."""
+def server() -> tuple[int, str] | None:
+    """Port and key from the endpoint file of this session's server (RT-6.17 step 2), None
+    without one. The file is keyed on the Vibe process the hook runs under (CB_VIBE_PID, #532),
+    never on the workspace: two sessions in one folder share the workspace, and their pids keep
+    each from reading the other's files (RT-6.10). Without the pid the hook finds no server and
+    stays inert rather than fall back to a folder-keyed file that may belong to another session.
+    The state folder is the one under HOME: Vibe hands the server no XDG_STATE_HOME. It must be
+    this user's own directory; the key goes to 127.0.0.1 only."""
+    pid = os.environ.get("CB_VIBE_PID", "").strip()
+    if not pid.isdigit() or int(pid) <= 1:
+        return None
     folder = os.environ.get("CB_PROBE_STATE_DIR") or os.path.join(os.environ["HOME"], ".local/state/choirbus")
-    key = hashlib.sha1(workspace(payload).encode()).hexdigest()[:16]
     try:
         own = os.lstat(folder)
         if not stat.S_ISDIR(own.st_mode) or own.st_uid != os.geteuid():
             return None
-        lines = (Path(folder) / f"endpoint-{key}.env").read_text().splitlines()
+        lines = (Path(folder) / f"endpoint-vibe-{pid}.env").read_text().splitlines()
     except OSError:
         return None
     values = dict(line.split("=", 1) for line in lines if "=" in line)
@@ -151,9 +165,13 @@ class Turn:
 
 def ask(payload: dict[str, Any]) -> tuple[str, dict[str, str] | None]:
     """What came of it, for the log, and the hook's answer when the turn is held."""
+    if payload.get("parent_session_id"):
+        # A sub-agent or a forked session (#532): it runs in its parent's process, so the pid
+        # tie would hand it the parent's bus. It stays off it, as the tools' guard has it.
+        return "sub-agent", None
     until = time.monotonic() + DEADLINE_SEC
     turn = Turn(payload)
-    to = server(payload)
+    to = server()
     if to is None:
         turn.over()
         return "no server", None

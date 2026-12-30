@@ -56,10 +56,13 @@ class Vibe:
         self.root = top / "plugin"
         shutil.copytree(ROOT / "vibe", self.root, ignore=shutil.ignore_patterns("skills"))
         self.python = sys.executable
+        #: The Vibe process this hook runs under (#532): its files are keyed on this number.
+        self.pid = "4321"
 
-    async def turn_ends(self, turn="t1", session="s1"):
+    async def turn_ends(self, turn="t1", session="s1", parent=None):
         """The hook's answer, {} for none."""
         return await self.hook("turn-end.sh", {"hook_event_name": "post_agent", "session_id": session,
+                                               "parent_session_id": parent,
                                                "turn_id": turn, "response_text": "SECRET-REPLY"})
 
     async def lets_through(self, prompt="\n".join(LOOP)):
@@ -74,7 +77,7 @@ class Vibe:
         hook = await asyncio.create_subprocess_exec(
             "/bin/sh", str(self.root / "hooks" / script), cwd=self.root,
             env={"PATH": os.environ["PATH"], "HOME": str(self.home), "PLUGIN_ROOT": str(self.root),
-                 "PLUGIN_DATA": str(self.data), "CB_PROBE_PYTHON": self.python,
+                 "PLUGIN_DATA": str(self.data), "CB_PROBE_PYTHON": self.python, "CB_VIBE_PID": self.pid,
                  # neither may lead the hook away from its own server
                  "HTTP_PROXY": "http://127.0.0.1:9", "XDG_STATE_HOME": "/nowhere"},
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
@@ -88,11 +91,31 @@ class Vibe:
         assert "SECRET-REPLY" not in lines
         return [e["payload"]["bus"] for e in map(json.loads, lines.splitlines()) if e["event"] == event]
 
+    async def without_the_shell(self):
+        """turn_end.py on its own, as no shell wraps it: it has no pid at all (#532)."""
+        payload = {"hook_event_name": "post_agent", "session_id": "s1", "turn_id": "t1",
+                   "response_text": "SECRET-REPLY", "cwd": str(self.project)}
+        hook = await asyncio.create_subprocess_exec(
+            sys.executable, "-IS", str(self.root / "hooks/turn_end.py"), cwd=self.root,
+            env={"PATH": os.environ["PATH"], "HOME": str(self.home), "PLUGIN_ROOT": str(self.root),
+                 "PLUGIN_DATA": str(self.data)},
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        out, err = await asyncio.wait_for(hook.communicate(json.dumps(payload).encode()), 20)
+        assert (hook.returncode, err) == (0, b""), err
+        return json.loads(out) if out else {}
+
     def kept(self):
         return list((self.data / "turn-end").glob("*"))
 
-    def point_at(self, port, key="k"):
-        """An endpoint file as the server writes it, for a stand-in."""
+    def point_at(self, port, key="k", pid=None):
+        """An endpoint file as the server writes it, for a stand-in: keyed on the Vibe process
+        (#532), never on the folder."""
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / f"endpoint-vibe-{pid or self.pid}.env").write_text(
+            f"CB_BUS_ENDPOINT=http://127.0.0.1:{port}\nCB_BUS_KEY={key}\n")
+
+    def folder_file(self, port, key="k"):
+        """The file a server of an older release wrote: keyed on the folder, never this hook's."""
         self.state.mkdir(parents=True, exist_ok=True)
         name = hashlib.sha1(str(self.project.resolve()).encode()).hexdigest()[:16]
         (self.state / f"endpoint-{name}.env").write_text(
@@ -109,6 +132,9 @@ async def serve(vibe, monkeypatch):
     """The server's hook API for a chat client, its endpoint file written by itself."""
     monkeypatch.setenv("XDG_STATE_HOME", str(vibe.home / ".local/state"))
     monkeypatch.setenv("CB_WORKSPACE", str(vibe.project))
+    # The server this fixture starts writes the file the hook reads (#532): keyed on the same
+    # Vibe process the hook is told it runs under.
+    monkeypatch.setenv("CB_VIBE_PID", vibe.pid)
     hookapi._own_cache.clear()
     made = []
 
@@ -197,8 +223,9 @@ async def test_sessions_keep_their_own_count(vibe, serve, waits):
     assert await vibe.turn_ends(session="s1") == {}
 
 
-async def test_the_server_is_found_by_the_workspace_the_installer_wrote(vibe, serve, waits):
-    """RT-6.69: a session in a folder below the project still asks the project's server."""
+async def test_the_server_is_found_by_the_vibe_process(vibe, serve, waits):
+    """#532: the file is keyed on the Vibe process, so a session in a folder below still asks
+    the project's server (the folder no longer names any file)."""
     await serve(chat())
     waits["dm"] = 1
     config = json.loads((vibe.root / "mcp.json").read_text())
@@ -207,6 +234,34 @@ async def test_the_server_is_found_by_the_workspace_the_installer_wrote(vibe, se
     vibe.project = vibe.project / "below"
     vibe.project.mkdir()
     assert await vibe.turn_ends()
+
+
+async def test_another_sessions_file_is_never_used(vibe, waits):
+    """#532, RT-6.10: another Vibe session's file, and the folder-keyed one an older server
+    wrote, are never this hook's: without its own file the hook is inert."""
+    vibe.point_at(9, pid="9999")  # another Vibe session of the same project
+    vibe.folder_file(9)  # a server of an older release
+    waits["dm"] = 1
+    assert await vibe.turn_ends() == {}
+    assert vibe.came() == ["no server"]
+
+
+async def test_without_a_pid_the_hook_stays_inert(vibe, waits):
+    """#532: the Python hook reads the pid from CB_VIBE_PID alone — never the folder."""
+    vibe.folder_file(9)
+    waits["dm"] = 1
+    got = await vibe.without_the_shell()
+    assert got == {}
+    assert vibe.came() == ["no server"]
+
+
+async def test_a_forked_session_stays_off_the_bus(vibe, serve, waits):
+    """#532: a fork runs in its parent's process, so the pid tie would hand it the parent's bus.
+    It carries `parent_session_id` and stays off it, as a sub-agent does."""
+    await serve(chat())
+    waits["dm"] = 1
+    assert await vibe.turn_ends(parent="p0") == {}
+    assert vibe.came() == ["sub-agent"]
 
 
 async def test_off_the_bus_the_turn_ends(vibe, serve, waits):
