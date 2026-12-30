@@ -120,14 +120,17 @@ class BusAgent:
         """Its host has taken its person's passkey from the login service's list."""
         self.info_until("trust", lambda t: t.get("pinned") is True and not t.get("problem"))
 
-    def ask(self, timeout: float = 90, **ask: Any) -> str:
-        """ask_human to its person; the ask's id, or that of its place in the queue while an answered one of this
-        agent's is not resolved. In a home made a moment ago the bridge has not yet said that it posts there: the
-        tool then sends nothing and says to ask again."""
-        end = time.monotonic() + timeout
-        while NO_WORD_YET in str(got := self.call("ask_human", human=self.person, **ask)) and time.monotonic() < end:
+    def ask(self, timeout: float = 240, **ask: Any) -> str:
+        """ask_human to its person; the ask's id. In a home made a moment ago the bridge has not yet said that it
+        posts there (it says so once a minute): the tool then sends nothing and says to ask again."""
+        began = time.monotonic()
+        while NO_WORD_YET in str(got := self.call("ask_human", human=self.person, **ask)):
+            if time.monotonic() - began > timeout:
+                break
             time.sleep(2)
-        ident = str(got.get("ask") or (got.get("queued") and got.get("id")) or "") if isinstance(got, dict) else ""
+        if (waited := time.monotonic() - began) > 10:
+            print(f"the agent could ask in its new home after {waited:.0f} s")
+        ident = str(got.get("ask") or "") if isinstance(got, dict) else ""
         if not ident:
             raise StepFailed(f"ask_human gave no ask: {scrub(str(got))[:300]}")
         return ident

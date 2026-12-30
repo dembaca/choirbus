@@ -33,7 +33,7 @@ show() { python3 "$HERE/logcheck.py" "$COMPOSE" "$@" || true; }
 # the MCP package's environment, which smoke_common needs, with Playwright
 TOOLS=(uv run --quiet --directory "$REPO/mcp" --locked --with "$PLAYWRIGHT")
 
-# The limits (3 + 10 + 10 + 2 minutes, and the logs of a failure) stay below the job's 30, so that the script and not
+# The limits (3 + 8 + 12 + 2 minutes, and the logs of a failure) stay below the job's 30, so that the script and not
 # GitHub ends a run that hangs: only then its logs are shown.
 # phase <name> <minutes> <log> <command…>: the command within its time, its output in the log file, the time it took
 phase() {
@@ -84,13 +84,13 @@ phase "browser install" 3 install "${TOOLS[@]}" playwright install --with-deps -
     { rc=$?; tail -n 40 "$LOGS/install"; exit "$rc"; }
 
 STACK=1
-phase "stack up" 10 seed "$COMPOSE/seed.sh" --up || { rc=$?; show "seed.sh" "$LOGS/seed" --tail 80; exit "$rc"; }
+phase "stack up" 8 seed "$COMPOSE/seed.sh" --up || { rc=$?; show "seed.sh" "$LOGS/seed" --tail 80; exit "$rc"; }
 
 say "memory with the stack up"
 free -m
 docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' || true
 
 rc=0
-phase "tests" 10 tests "${TOOLS[@]}" pytest -c "$HERE/pytest.ini" --rootdir "$HERE" "$HERE" || rc=$?
+phase "tests" 12 tests "${TOOLS[@]}" pytest -c "$HERE/pytest.ini" --rootdir "$HERE" "$HERE" || rc=$?
 show "pytest" "$LOGS/tests"
 exit "$rc"

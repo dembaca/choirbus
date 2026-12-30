@@ -1,8 +1,8 @@
 """Pictures of the console's views, wide and narrow, light and dark, with something in them (#1810, #311). They are for
 a person to look at: the test proves only that every view opens with its content, not that it looks right.
 
-bob and not carol: only an operator has the Stats page. He owns two homes, and in one of them two agents: the
-coordinator and another, each with an open ask."""
+bob and not carol: only an operator has the Stats page. He owns two homes, and in one of them three agents:
+the coordinator and another, each with an open ask, and one whose question was answered."""
 
 from __future__ import annotations
 
@@ -45,24 +45,25 @@ def _writes_a_goal(agents: list[BusAgent], timeout: float = 120) -> BusAgent:
 
 
 def _fill(page: Page, agents: list[BusAgent]) -> tuple[BusAgent, str]:
-    """A goal, an answered ask and one open ask per agent; the coordinator, and the question of its open ask."""
+    """A goal, an answered ask, and an open one each of the coordinator and of another agent; the coordinator, and
+    the question of its ask. The third agent asks what is answered: its next ask would wait in its queue."""
     crown = _writes_a_goal(agents)
-    asked = crown.ask(need=QUESTION, kind="question", ask_class="approach", only_human=True,
+    other, third = (one for one in agents if one is not crown)
+    asked = third.ask(need=QUESTION, kind="question", ask_class="approach", only_human=True,
                       answers=["Compact at turn end", "Ask before each step"], context="Both ways lead there.")
     show_view(page, "asks")
     send_answer(unfold_ask(page, QUESTION), "Compact at turn end")
-    assert crown.answer_to(asked).get("chosen") == "Compact at turn end"
-    # the coordinator's next ask waits in its queue until its heartbeat finds the question answered
-    questions = [one.ask_to_merge(number)[1] for number, one in enumerate(agents, start=10)]
-    for need in questions:
-        ask_item(page, need).wait_for(timeout=120_000)
-    return crown, questions[agents.index(crown)]
+    assert third.answer_to(asked).get("chosen") == "Compact at turn end"
+    needs = [one.ask_to_merge(number)[1] for number, one in enumerate((crown, other), start=10)]
+    for need in needs:
+        ask_item(page, need).wait_for(timeout=45_000)
+    return crown, needs[0]
 
 
 def test_every_view_has_its_picture(page: Page, home: Callable[[str], str], agent: Callable[[str, str], BusAgent],
                                     screenshot: Callable[[Page, str], Path]) -> None:
     here, other = home(PERSON), home(PERSON)
-    agents = [agent(PERSON, here), agent(PERSON, here)]
+    agents = [agent(PERSON, here) for _ in range(3)]
     sign_in(page, PERSON)
     crown, need = _fill(page, agents)
 
