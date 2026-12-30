@@ -671,6 +671,11 @@ class BridgeWord(NamedTuple):
     at: int = 0
     note: bool = False
 
+    @property
+    def at_ms(self) -> int:
+        """`at` as the milliseconds this host holds for the original (`stream_ms`); 0 for no time."""
+        return stream_ms(self.at) if self.at else 0
+
 
 def stream_ms(ns: int) -> int:
     """The milliseconds this host holds for a post whose stream timestamp is `ns` nanoseconds: the

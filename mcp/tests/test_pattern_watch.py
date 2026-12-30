@@ -13,6 +13,7 @@ import time
 from typing import Any
 
 import pytest
+from test_foreigngate import proven
 from test_crown_nats import HOME, NAME_A, NAME_B, NAME_ME, World
 from test_pattern_crown import ad_hoc, alices_host, coordinator, w  # noqa: F401 — the fixtures
 from test_pattern import rec
@@ -331,21 +332,22 @@ async def test_one_notice_per_until_across_two_hosts_and_a_restart(three: World,
     assert len(notices(chat)) == 1
 
 
-@pytest.mark.parametrize("by", [NAME_F, "hu:stranger", "copy"])
+@pytest.mark.parametrize("by", [NAME_F, "hu:stranger", "copy", "unproven"])
 async def test_only_an_owners_agents_term_mark_or_an_unplaced_copy_stops_the_notice(
         three: World, alices_host: Any, by: str) -> None:  # noqa: F811
     """RT-6.62 step 11: anyone can write props, so a `term` mark by another owner's agent (agent-f, bob's) or by a
     person suppresses no notice; a bridge's copy whose original this session does not know (it started later)
-    counts, else the notice would come again after every restart."""
+    counts, else the notice would come again after every restart. A copy counts only when its origin is proven:
+    a post that names a NATS post in its `nats_id`, with no word of the bridge and no bot's record, is no mark."""
     alices_host.now = UNTIL - 6 * DAY
     props = {term_key(): str(UNTIL)}
-    if by == "copy":
+    if by in ("copy", "unproven"):
         mark = Post(id="mmcopy", channel_id="work", user_id="m" * 26, create_at=at_min(60), message="🔔",
                     props={**props, f"{a2a.user_prefix()}nats_id": f"n1:{HOME}:960"})
     else:
         mark = Post(id=f"n1:{HOME}:960", channel_id="work", user_id=by, create_at=at_min(60), message="🔔",
                     props=props)
-    chat = Chat(mark)
+    chat = proven(Chat(mark), mark) if by == "copy" else Chat(mark)
     await stall.term_notice(chat)  # type: ignore[arg-type]
     assert len(notices(chat)) == (0 if by == "copy" else 1)
 
@@ -543,14 +545,17 @@ async def test_a_tasks_author_ends_it_by_a_check_mark_not_by_a_follow_up(three: 
     assert [s["root_id"] for s in sent] == ([t.id] if end == "follow-up" else [])
 
 
-@pytest.mark.parametrize("answer", ["copy", "unknown-agent"])
+@pytest.mark.parametrize("answer", ["copy", "unknown-agent", "unproven"])
 async def test_an_answer_the_watch_cannot_place_counts_as_taken(three: World, monkeypatch: pytest.MonkeyPatch,
                                                                 answer: str) -> None:
     """RT-6.62 step 9: an answer known only as the bridge's copy (the session started later, its original not
-    known) or by an agent whose login record is not usable (expired) takes the post in doubt: no reminder."""
+    known) or by an agent whose login record is not usable (expired) takes the post in doubt: no reminder. A copy
+    counts only when its origin is proven: a post that names a NATS post in its `nats_id`, with no word of the
+    bridge and no bot's record (so every copy under the shared bot of a bridge before 0.134.0), is no answer, and
+    the post is reminded."""
     post = person(90)
     gone, bridge = "g" * 25, "m" * 26  # an agent without a usable login record; the bridge's Mattermost account
-    if answer == "copy":
+    if answer in ("copy", "unproven"):
         reply = Post(id="mmcopy", channel_id="work", root_id=post.id, user_id=bridge, create_at=at_min(20),
                      message="RESULT · fixed", props={f"{a2a.user_prefix()}nats_id": f"n1:{HOME}:91"})
     else:
@@ -558,7 +563,8 @@ async def test_an_answer_the_watch_cannot_place_counts_as_taken(three: World, mo
                      message="RESULT · fixed")
     real = lease.agent_circle
     monkeypatch.setattr(lease, "agent_circle", lambda a: None if a in (gone, bridge) else real(a))
-    assert await reminded(Chat(post, reply)) == []
+    chat = proven(Chat(post, reply), reply) if answer == "copy" else Chat(post, reply)
+    assert len(await reminded(chat)) == (1 if answer == "unproven" else 0)
 
 
 @pytest.mark.parametrize("case", ["eyes", "agent-line"])

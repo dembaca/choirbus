@@ -158,7 +158,7 @@ def _in_doubt(client: Any, posts: Sequence[Post], me: str) -> dict[str, str]:
         out = _by_store(client, posts, me)[0]
     except Exception:  # noqa: BLE001 — the store in doubt too: what follows holds the rest
         out = {}
-    copies = {p.id: n for p in posts if (n := mirrored(client, p))}
+    copies = {p.id: n for p in posts if (n := claimed(client, p))}
     own, names = _circle(client), _names(client)
     for p in (p for p in posts if _judged_here(client, p, me, copies) and _may_address(client, p, me, names)):
         author = foreignarrival.author_of(client, p)
@@ -229,7 +229,47 @@ def mirrored(client: Any, post: Any) -> str:
     """The NATS post (`n1:<home>:<seq>`) a bridge's copy names in `<prefix>nats_id`, for a copy by an account the
     setting cannot map to an agent or a person (foreignarrival.author_of None); "" for any other post. Such a copy is
     judged as its NATS post: readable where that was released, else held back while a record is in force (the
-    review of #1521, row 24's finding 3)."""
+    review of #1521, row 24's finding 3). A copy counts only when its origin is proven (`_proven`, RT-6.63 step 5):
+    a post that carries the prop without the proof stands for no NATS post, and stays held as one that does
+    (`claimed`)."""
+    nats = claimed(client, post)
+    return nats if nats and _proven(client, post, nats) else ""
+
+
+def unproven(client: Any, post: Any) -> bool:
+    """A post that carries the copy's prop (`claimed`) and whose origin is not proven: it counts as no copy."""
+    nats = claimed(client, post)
+    return bool(nats) and not _proven(client, post, nats)
+
+
+def _proven(client: Any, post: Any, nats: str) -> bool:
+    """The origin of a post that names `nats` as the post it copies: the bridge said in its history answer that
+    this post is its copy of exactly that post, with its sender and its time (NatsPort.bridge_word, ADR-046: a
+    word without them proves nothing), or the bridge's record names the bot the post stands under
+    (`agent_of_bot`). From a bridge that names no copies the record is the only proof."""
+    if _word_for(client, post, nats) is not None:
+        return True
+    named = getattr(client, "agent_of_bot", None)
+    return callable(named) and bool(post.user_id) and bool(named(post.user_id))
+
+
+def _word_for(client: Any, post: Any, nats: str) -> Any:
+    """The bridge's word that `post` is its copy of `nats`, with a sender and a time; None for any other."""
+    word = _said(client, str(post.id or ""))
+    return word if word is not None and not word.note and word.of == nats and word.sender and word.at else None
+
+
+def _of_that_time(client: Any, post: Any, got: Any) -> bool:
+    """Whether the NATS post `got` the session holds is the one `post` copies, by the time the bridge named for
+    the original (a stream that was reset uses a sequence again); yes for a copy the bot's record alone proves."""
+    word = _word_for(client, post, str(got.id))
+    return word is None or word.at_ms == got.create_at
+
+
+def claimed(client: Any, post: Any) -> str:
+    """The NATS post a post names in `<prefix>nats_id`, by an account the setting cannot map to an agent or a
+    person; "" for any other post. The prop alone, which proves no copy: read only where it makes a post count for
+    less (it is judged, held and skipped as a copy is)."""
     if foreignarrival.author_of(client, post) is not None:
         return ""
     try:
@@ -243,7 +283,7 @@ def mirrored(client: Any, post: Any) -> str:
 def _by_store(client: Any, posts: Sequence[Post], me: str) -> tuple[dict[str, str], list[Post], set[str]]:
     """What the store decides (a held post, or the copy of one, by who; a released one shown), the posts left to
     judge (by an author the setting judges, or a copy) and which of them are copies."""
-    copies = {p.id: n for p in posts if (n := mirrored(client, p))}
+    copies = {p.id: n for p in posts if (n := claimed(client, p))}
     entry = _entries(posts, copies, foreignhold.held_for(me))
     out = {p.id: h.who for p in posts if (h := entry[p.id]) is not None and not _shows(client, h, p, posts)}
     rest = [p for p in posts if entry[p.id] is None and _judged_here(client, p, me, copies)]
@@ -256,8 +296,10 @@ def _shows(client: Any, h: Any, p: Post, page: Sequence[Post]) -> bool:
     else only while the bridge never edited it: the chat's times alone, never against the host's clock."""
     if not h.released:
         return False
-    if p.id == h.post and not mirrored(client, p):
+    if p.id == h.post and not claimed(client, p):
         return not foreignentry.changed(h, p)
+    if unproven(client, p):
+        return False  # it stands for no released post
     if (got := original(client, p, page)) is not None:
         return not foreignentry.changed(h, got)
     return not p.edit_at
@@ -330,7 +372,7 @@ async def _own_threads_hidden(r: _Read, j: foreignjudge.Judging, copies: list[Po
 
 def _under_copies(r: _Read, own: list[Post]) -> list[Post]:
     """Of the posts that are no copies, the replies in a thread a bridge's copy on the page is part of."""
-    threads = {p.root_id or p.id for p in r.page if mirrored(r.client, p)}
+    threads = {p.root_id or p.id for p in r.page if claimed(r.client, p)}
     return [p for p in own if p.root_id in threads and not a2a.system(p)]
 
 
@@ -385,14 +427,20 @@ def original(client: Any, post: Post, page: Sequence[Post] = ()) -> Post | None:
     """The post as its author wrote it: for a bridge's copy (`mirrored`) its NATS post where the session knows it
     (on `page` or in its memory), None where it does not; any other post itself. A copy is never an
     original, also not where a read shows it under its bus id (NatsPort.shown_thread). The one mapping the read paths
-    and the inbox's thread check (server._in_my_thread) share."""
+    and the inbox's thread check (server._in_my_thread) share. A copy counts only when its origin is proven
+    (`mirrored`): a post that carries the prop without the proof has no original, None, and neither has a copy the
+    bridge made of another post of that number (`_of_that_time`)."""
+    if not claimed(client, post):
+        return post
     nats = mirrored(client, post)
     if not nats:
-        return post
+        return None
     known = getattr(client, "known_post", None)
-    found = (q for q in page if q.id == nats and not mirrored(client, q))
+    found = (q for q in page if q.id == nats and not claimed(client, q))
     got: Any = next(found, None) or (known(nats) if callable(known) else None)
-    return got if isinstance(getattr(got, "message", None), str) and isinstance(got.user_id, str) else None
+    if not isinstance(getattr(got, "message", None), str) or not isinstance(got.user_id, str):
+        return None
+    return got if _of_that_time(client, post, got) else None
 
 
 def _words_kept(got: dict[str, str], unsure: set[str]) -> dict[str, str]:

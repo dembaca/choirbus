@@ -678,8 +678,8 @@ def _answers(q: Post, author: str, client: ChatPort | None, thread: Sequence[Pos
     also as a bridge's copy whose original is not known."""
     from . import foreignview, natsbus, opencall  # late: foreignview reads the inbox; opencall imports lease
 
-    if a2a.of_watch(q):
-        return False
+    if a2a.of_watch(q) or (client is not None and foreignview.unproven(client, q)):
+        return False  # a copy counts only when its origin is proven
     got = foreignview.original(client, q, thread) if client is not None else q
     if got is None:
         return True
@@ -767,6 +767,8 @@ def _marker(client: ChatPort, p: Post, posts: Sequence[Post], unplaced: bool = F
     by another owner's agent. A copy whose original is not known counts as `unplaced` says."""
     from . import foreignview, opencall  # late: foreignview reads the inbox's judgement; opencall imports lease
 
+    if foreignview.unproven(client, p):
+        return False  # a copy counts only when its origin is proven
     got = foreignview.original(client, p, posts)
     if got is None:
         return unplaced

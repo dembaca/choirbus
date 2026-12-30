@@ -131,6 +131,12 @@ class Host:
                                                   encode(Message("post", text, **under))))
         return f"n1:home:{seq}"
 
+    def says(self, n: int, sender: str) -> None:
+        """From now on the bridge's history answer names `mm(n)` as its copy of the post `n1:home:<n>` this process
+        remembers, by `sender` and with that post's time (ADR-046)."""
+        at = self.p.port.known_post(f"n1:home:{n}").create_at * 1_000_000 + 500_000
+        self.said = (self.said or {}) | {mm(n): {"of": f"n1:home:{n}", "sender": sender, "at": at}}
+
     async def person_says(self, n: int, text: str) -> None:
         """The owner's Mattermost post, live over NATS."""
         body = {"v": 1, "kind": "post", "mm": mm(n), "name": ME, "text": text}
@@ -441,7 +447,9 @@ async def test_a_copied_reply_reads_as_its_known_original(restarted: Any, rootbo
     await _there(lambda: h.p.kept(nats), "the held post's entry")
     foreignhold._change(lambda st: st.held.clear())
     held = f"held back, from {STRANGER}"
-    assert [await h.recent(nats), *await _reads(h)] == [held] * 3
+    assert [await h.recent(nats), *await _reads(h)] == [held, HELD_COPY, HELD_COPY]  # only when its origin is proven
+    h.says(9, STRANGER)  # proven: read as its original, and left out of the channel's read beside it
+    assert [await h.recent(nats), *await _reads(h)] == [held, held, ""]
     if root_known:
         assert await h.thread(nats) == held
 
@@ -499,6 +507,7 @@ async def test_a_copied_answer_to_the_own_question_reads_as_its_original(restart
     await _settled()
     nats = await h.remembers(STRANGER, 9, SECRET, root=5)
     await _settled()
+    h.says(9, STRANGER)
     assert await h.thread(nats) == SECRET == await h.thread(mm(9))
 
 
@@ -520,7 +529,9 @@ async def test_the_bridge_s_copy_of_an_own_agent_s_known_reply_is_shown(restarte
     h = await _thread_of(restarted, {"user": MY_BOT}, {"user": BRIDGE_BOT})
     await h.remembers(SIBLING, 9, SECRET, root=5)
     await _settled()
-    assert await _reads(h) == [SECRET, SECRET]
+    assert await _reads(h) == [HELD_COPY, HELD_COPY]  # a copy counts only when its origin is proven
+    h.says(9, SIBLING)  # proven: read as its original, and left out of the channel's read beside it
+    assert await _reads(h) == [SECRET, ""]
 
 
 @pytest.mark.parametrize("root", [{"user": STRANGERS_BOT}, {"user": SIBLINGS_BOT}, OWNERS_ROOT],
