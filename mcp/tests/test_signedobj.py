@@ -112,6 +112,19 @@ def test_a_pattern_never_comes_unsigned() -> None:
     assert e.value.rule == "kind"
 
 
+def test_a_mandate_names_the_home_the_coordinator_the_end_and_the_note() -> None:
+    """ADR-025's amendment of 2026-12-30 (#1383): `home` is the home itself (as the carrier's
+    subject names it), `coordinator` the name of the home whose crown gives the tasks — never a
+    person — or '' for the end ("this home's coordinator", as a follow that names nobody ends
+    the follow), never the home's own coordinator, and an end with no note."""
+    assert set(so.SCHEMAS["mandate"]) == {"signer", "signer_key", "home", "coordinator", "until", "note",
+                                          "iat", "exp", "nonce"}
+    good = [json.loads(c["bytes"]) for c in VECTORS["objects"] if c["kind"] == "mandate"]
+    assert {not o["coordinator"] for o in good} == {True, False}  # a mandate and its end
+    assert max(o["until"] - o["iat"] for o in good) == so.MANDATE_TERM
+    assert not next(o for o in good if not o["coordinator"])["note"]
+
+
 def test_every_kind_has_a_vector_and_every_vector_a_kind() -> None:
     assert {c["kind"] for c in VECTORS["objects"]} == set(so.KINDS) == set(so.SCHEMAS) == set(so.LIFE)
 
@@ -228,9 +241,9 @@ def test_the_five_kinds_that_left_with_0_123_0_are_refused_as_unknown() -> None:
         assert e.value.rule == "kind", c["why"]
     # the person's own key (ADR-024), the follow record (ADR-030, RT-6.54) and which approvals need a
     # signature (#1379), whose foreign requests the agents answer (ADR-045, #1495), a home owner's organisation
-    # pattern (ADR-026, #807): nothing that invites
+    # pattern (ADR-026, #807), whose crown's tasks a home accepts (ADR-025's amendment, #1383): nothing that invites
     assert set(so.KINDS) == {"owner-key", "key-added", "key-removed", "follow", "chat-approvals", "foreign-requests",
-                             "pattern"}
+                             "pattern", "mandate"}
 
 
 def test_a_raw_number_is_not_read_as_a_boolean() -> None:

@@ -23,6 +23,16 @@ from test_mandate import HUMAN, NOW, NOW_MS, OTHER, _Homes
 from test_mandate_signed import record as mandate_record
 from records_url_rig import _adapter
 import records_url_rig
+
+
+@pytest.fixture(autouse=True)
+def _no_key_ever(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The host of these tests pins no key of the owner's, and none ever was: the bridge's
+    record counts as before (the standing's own tests live in test_mandate_person.py)."""
+    async def never(now: float) -> bool:
+        return False
+
+    monkeypatch.setattr(mandate, "_person_side", never)
 bridge = records_url_rig.bridge  # the fixtures, moved to records_url_rig
 
 OTHER_CHANNEL = "d" * 26

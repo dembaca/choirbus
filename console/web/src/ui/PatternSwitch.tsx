@@ -52,6 +52,9 @@ const dayText = (sec: number): string => {
 export interface PatternBy { api: ConsoleApi; anchor: string; view: KeysView | null; cards?: AgentCard[]
   /** The homes whose newest pattern is by a passkey removed since (#1768). */
   lost?: LostHomes
+  /** When this login stops being fresh enough to send, and where a fresh one is: the mandate's stale
+   * check before its passkey (#1383), absent where the server does not say. */
+  fresh?: { until: number; login?: string }
 }
 
 /** What this browser signed for a home, null where the passkey that signed it was removed: that counts nowhere. */

@@ -392,7 +392,17 @@ PROVEN = {
         # #1867 (0.134.0): no ask mode on the host (askroute, config's `UNREAD`, the records' readers), as far
         # as this walk reaches them; no reader of a bridge record changed: the tags pass again
         # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed: the tags pass
-        "4ff28ba824ae8b58222b2f8fc4928341fb2b18f42f5777a577146efbfb296840",
+        # #1383 (0.134.0): the trust handler names the subject's home to the mandate's reader
+        # (`_trust_home`, mandate.offer's `home`), which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again; merged dev 1c2b88f27, recomputed;
+        # #1383's second round: everpinned's `standing` gained the mandate's checks, and
+        # `_trust_home` takes the second-last token, recomputed; a record before the key
+        # list is kept and judged once the keys are read, recomputed; the third round keeps
+        # them per home and signer, recomputed; the fourth drops another member's records
+        # once the list is read, recomputed
+        # #1768 (0.134.0): the trust handler hands every record to removedkeys.py too, for bus_info alone; merged with
+        # #1383: both sides, recomputed: the tags pass
+        "4510c1e63d837cfc8c68fe97785e08fa0c47e742760964073eb550420c82afd6",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

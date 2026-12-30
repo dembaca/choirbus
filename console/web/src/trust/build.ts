@@ -108,6 +108,20 @@ export function patternEnvelope(i: PatternIn): Promise<Bytes> {
   return signed("pattern", { ...owner(i), home: i.home, pattern: i.pattern, partners: "none", until: i.until }, i.rp, i.signerKey)
 }
 
+export type MandateIn = {
+  signer: string; signerKey: string; home: string; coordinator: string; note: string
+  now: number; until: number; rp: string
+}
+
+/** A `mandate` (ADR-025's amendment of 2026-12-30, #1383): whose crown's tasks the home's agents accept —
+ * `coordinator`, the name of that home, '' ending the mandate ("this home's coordinator"). Signed by the
+ * home owner's own passkey alone: a person without one keeps setting it over the login service, unsigned. */
+export function mandateEnvelope(i: MandateIn): Promise<Bytes> {
+  return signed("mandate", {
+    ...owner(i), home: i.home, coordinator: i.coordinator, note: i.note, until: i.until,
+  }, i.rp, i.signerKey)
+}
+
 export type ChatApprovalsIn = {
   signer: string; signerKey: string; default: string; homes: { home: string; level: string }[]
   now: number; until: number; rp: string

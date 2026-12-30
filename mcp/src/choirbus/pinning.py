@@ -41,6 +41,7 @@ PROOFS: dict[str, frozenset[str]] = {
     "chat-approvals": frozenset({"assertion"}),  # ADR-025's amendment of 2026-12-23 (#1379)
     "foreign-requests": frozenset({"assertion"}),  # ADR-045 point 2 (#1495), as a chat-approvals
     "pattern": frozenset({"assertion"}),  # ADR-026 point 3 (#807), as a follow
+    "mandate": frozenset({"assertion"}),  # ADR-025's amendment of 2026-12-30 (#1383), as a follow
 }
 
 
@@ -201,6 +202,17 @@ def pattern(c: Checked, host: Host) -> Mapping[str, Any]:
     """A `pattern` (ADR-026 point 3): judged as a `follow` is, in the same order. Returns the object; the
     server keeps it in memory and judges it again at every use (pattern.py)."""
     _kind(c, "pattern")
+    check_signed_times(c.obj, host.now)
+    pin = _signer(host, c)
+    _not_removed(host.state, pin.anchor, c.obj["iat"])
+    return c.obj
+
+
+def mandate(c: Checked, host: Host) -> Mapping[str, Any]:
+    """A `mandate` (ADR-025's amendment of 2026-12-30, #1383): judged as a `follow` is, in the same
+    order. Returns the object; the server keeps it in memory and judges it again at every use
+    (mandate.py, the person's record beside the bridge's)."""
+    _kind(c, "mandate")
     check_signed_times(c.obj, host.now)
     pin = _signer(host, c)
     _not_removed(host.state, pin.anchor, c.obj["iat"])
