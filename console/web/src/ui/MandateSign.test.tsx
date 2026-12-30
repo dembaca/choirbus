@@ -247,4 +247,74 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     saveMandate("hu-dion", "alpha", { coordinator: "", until: 40, note: "", iat: 3 })
     expect(read).toHaveBeenCalledTimes(1)
   })
+
+  it("ends a mandate this browser signed from a fresh page too, and the row shows it (n1:67567)", async () => {
+    saveMandate("hu-dion", "alpha", { coordinator: "web", until: Date.now() / 1000 + 86400, note: "", iat: 2 })
+    const p = page(undefined) // no entry of the bridge stands, nothing picked: the select says the end already
+    expect(p.text()).toContain("signed:") // the saved mandate stands in the row
+    expect(p.text()).toContain("web")
+    expect((p.button("Save with passkey")?.props as { disabled: boolean }).disabled).toBe(false)
+    ;(p.button("Save with passkey")?.props as { onClick: () => void }).onClick()
+    ;(p.button("Sign")?.props as { onClick: () => void }).onClick()
+    await vi.waitFor(() => { expect(p.acts).toEqual([{ act: "agents", home: "alpha", mandate: null }]) })
+    const stale = page(undefined) // an expired saved mandate is no end to pick from a fresh page
+    expect((stale.button("Save with passkey")?.props as { disabled: boolean }).disabled).toBe(true)
+  })
+
+  it("an expired saved mandate alone does not enable the end", () => {
+    saveMandate("hu-dion", "alpha", { coordinator: "web", until: Date.now() / 1000 - 10, note: "", iat: 2 })
+    const p = page(undefined)
+    expect((p.button("Save with passkey")?.props as { disabled: boolean }).disabled).toBe(true)
+    expect(p.text()).not.toContain("signed:") // what ran out is not shown as standing
+  })
+
+  it("a cancelled gesture changes nothing: neither step goes on (n1:67567)", async () => {
+    const { sign } = await import("../trust/passkey")
+    vi.mocked(sign).mockImplementationOnce(
+      () => Promise.reject(new DOMException("cancelled by the person", "NotAllowedError")))
+    const p = page({ mandate: STANDING })
+    p.pick("")
+    ;(p.button("Save with passkey")?.props as { onClick: () => void }).onClick()
+    ;(p.button("Sign")?.props as { onClick: () => void }).onClick()
+    await vi.waitFor(() => { expect(p.text()).toContain("The gesture was cancelled.") })
+    expect(p.acts).toEqual([]) // the entry without a signature was not ended either
+    expect(p.sent).toEqual([]) // nothing reached the trust subject
+  })
+
+  it("says the entry was not ended either where both steps of an end fail (n1:67568)", async () => {
+    const api = { trustSend: async () => { throw new Error("the login service refused") } } as unknown as ConsoleApi
+    const home: HomeRecord = { name: "alpha", owner: "dion", public: true, agents: { mandate: STANDING } }
+    let draft: AgentsDraft = {}
+    const tree = () => all(render(() => CoordinationSettings({
+      home, draft, setDraft: (patch: Partial<AgentsDraft>) => { draft = { ...draft, ...patch } },
+      onAct: async () => "the console is down",
+      by: { api, anchor: "hu-dion", view: VIEW }, homes: { own: ["web"], member: [] },
+    })))
+    const button = (word: string) => tree().find((e) => e.type === "button" && textOf(e.props.children).includes(word))
+    const pick = (value: string) => {
+      const el = tree().find((e) => e.type === "select" && e.props["aria-label"] === "Whose coordinator gives tasks in alpha")
+      ;((el as unknown as { props: { onChange: (e: { target: { value: string } }) => void } })?.props.onChange)({ target: { value } })
+    }
+    pick("")
+    ;(button("Save with passkey")?.props as { onClick: () => void }).onClick()
+    ;(button("Sign")?.props as { onClick: () => void }).onClick()
+    await vi.waitFor(() => {
+      expect(textOf(tree())).toContain("The entry without a signature failed too")
+      expect(textOf(tree())).toContain("Nothing was ended")
+    })
+    expect(textOf(tree())).not.toContain("was ended anyway")
+  })
+
+  it("says of removed passkeys what keeps the buttons off, not that the list is unread (n1:67568)", () => {
+    const gone = { rp_id: "console.example", keys: [], removed: ["b2xk"] } as unknown as KeysView
+    const home: HomeRecord = { name: "alpha", owner: "dion", public: true, agents: { mandate: STANDING } }
+    const tree = all(render(() => CoordinationSettings({
+      home, draft: {}, setDraft: () => {}, onAct: () => {},
+      by: { api: {} as unknown as ConsoleApi, anchor: "hu-dion", view: gone }, homes: { own: ["web"], member: [] },
+    })))
+    const title = (label: string) => (tree.find((e) => e.type === "button"
+      && e.props["aria-label"] === label)?.props as { title?: string }).title
+    expect(title("Save the mandate of alpha")).toContain("All your passkeys were removed")
+    expect(title("End the mandate of alpha")).not.toContain("not read yet")
+  })
 })
