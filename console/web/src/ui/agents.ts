@@ -58,6 +58,31 @@ export function agentName(card: Pick<AgentCard, "name" | "displayName" | "stated
   return withAlias(card.alias, plain, card.displayName || card.name)
 }
 
+/** The title of an agent's name: the technical id on the bus, and why a
+ * shared name is not confirmed. */
+export function nameTitle(card: Pick<AgentCard, "name" | "displayName" | "statedName" | "nameShared" | "alias">): string {
+  const n = agentName(card)
+  return n.shared
+    ? `${n.id} · another agent states this name too: not confirmed`
+    : n.id
+}
+
+/** The name a post's author shows (#796): its card's readable name when the
+ * console holds one, else the bus's own short name for it; a person's without
+ * the `hu:` the bus names her by. `id` is the full author token, for a tooltip. */
+export function authorShown(author: string, cards: readonly AgentCard[]): ShownName {
+  if (author.startsWith("hu:")) return { text: author.slice(3), shared: false, id: author }
+  const card = cards.find((c) => c.name === author)
+  return card ? agentName(card) : { text: author, shared: false, id: author }
+}
+
+/** The tooltip of a post author's shown name (#796): the bus's full name for
+ * it, with the shared-name note as nameTitle has it. */
+export function authorTitle(author: string, cards: readonly AgentCard[]): string {
+  const card = cards.find((c) => c.name === author)
+  return card ? nameTitle(card) : author
+}
+
 /** The name an ask's agent shows: its card's when the console holds it,
  * else the ask row's own. */
 export function askerName(ask: Pick<Ask, "by" | "displayName" | "alias">, cards: readonly AgentCard[]):

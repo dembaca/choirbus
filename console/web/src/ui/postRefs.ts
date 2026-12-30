@@ -1,13 +1,15 @@
-import { useEffect, useMemo, useState } from "react"
-import type { ConsoleApi, PostInfo } from "../api/types"
+import { useEffect, useMemo, useRef, useState } from "react"
+import type { AgentCard, ConsoleApi, PostInfo } from "../api/types"
 import { NATS_POST_ID } from "../api/types"
 
 /** What the Markdown renderer needs to turn a post id into a link (#796, #1624):
  * the author and time the server named of the posts it may read, the homes it
- * named locked, and where a click opens the thread. */
+ * named locked, where a click opens the thread, and the cards the authors'
+ * names come from. */
 export interface PostRefs {
   posts: Map<string, PostInfo>
   locked: Set<string>
+  cards: readonly AgentCard[]
   onOpen: (id: string) => void
 }
 
@@ -41,26 +43,31 @@ export function authorName(author: string): string {
 
 /** The posts behind the ids an ask's texts name (#1624): one fetch for the first
  * sixteen ids, the homes the server names locked with them; null while the texts
- * name no id or nothing has come back, and the ids stay plain text then. */
-export function usePostRefs(api: ConsoleApi, texts: string[],
-                            onOpen: (id: string) => void): PostRefs | null {
+ * name no id or nothing has come back, and the ids stay plain text then. The
+ * fetch waits for `when` (#796, one read per ask): a folded row resolves
+ * nothing, an unfolded one once — and what came stays when the row folds again,
+ * so both read from the same result. */
+export function usePostRefs(api: ConsoleApi, texts: string[], onOpen: (id: string) => void,
+                            cards: readonly AgentCard[] = [], when = true): PostRefs | null {
   const key = texts.join("\u0000")
   const ids = useMemo(() => postIdsOf(key.split("\u0000")), [key])
   const wanted = ids.join(",")
   const [found, setFound] = useState<{ posts: PostInfo[]; locked: string[] } | null>(null)
+  const asked = useRef("")            // what a fetch was made for, so once is once
   useEffect(() => {
-    setFound(null)
-    if (!wanted) return
+    if (!when || !wanted || asked.current === wanted) return
+    asked.current = wanted
     let gone = false
     api.postInfos(wanted.split(","))
       .then((answer) => { if (!gone) setFound({ posts: answer.posts, locked: answer.locked }) })
       .catch(() => { /* no answer: the ids stay plain text */ })
     return () => { gone = true }
-  }, [api, wanted])
+  }, [api, wanted, when])
   if (found === null) return null
   return {
     posts: new Map(found.posts.map((p) => [p.id, p])),
     locked: new Set(found.locked),
+    cards,
     onOpen,
   }
 }

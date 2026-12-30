@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react"
-import { isNatsPostId, type Ask, type ConsoleApi, type Operator, type Post } from "../api/types"
-import { repliesByOthers } from "../reads"
+import { useCallback } from "react"
+import { isNatsPostId, type AgentCard, type Ask, type ConsoleApi, type Operator, type Post } from "../api/types"
 import { PostRow } from "./Detail"
-import { threadPart } from "./threadPosts"
+import { threadPart, useThreadPart } from "./threadPosts"
 import { since } from "../clock"
 import { running } from "./gaps"
 
@@ -27,7 +26,7 @@ export function answerDisabled(ask: Pick<Ask, "id">): string {
  * only. The reply field is disabled and says why: no write path to the bus is
  * built before the human security review (ADR-015, RT-6.43). Opening it marks
  * the posts shown as read (`onRead`). */
-export function ThreadDrawer({ api, ask = null, postId = null, operator = null, onClose, onRead, onFail }: {
+export function ThreadDrawer({ api, ask = null, postId = null, operator = null, cards = [], onClose, onRead, onFail }: {
   api: ConsoleApi
   /** The ask whose thread this is; null for a thread a post id opened (#1624). */
   ask?: Ask | null
@@ -35,32 +34,21 @@ export function ThreadDrawer({ api, ask = null, postId = null, operator = null, 
   postId?: string | null
   /** Who is reading: their own posts never count as new. */
   operator?: Operator | null
+  /** The flock: the posts' authors show their cards' names (#796). */
+  cards?: readonly AgentCard[]
   onClose: () => void
   /** The replies by others now in the thread, which the operator has seen. */
   onRead: (ask: string, others: number) => void
   onFail: (what: string, error: unknown) => void
 }) {
   const threadId = postId ?? ask?.threadId ?? ""
-  const [part, setPart] = useState<{ posts: Post[]; next: string | null } | null>(null)
-  const [chatLink, setChatLink] = useState<string | null>(null)
-  useEffect(() => {
-    setPart(null)
-    setChatLink(null)
-    if (threadId === "") return
-    let gone = false
-    threadPart(api, threadId).then((got) => {
-      if (gone) return
-      setPart(got)
-      if (ask) onRead(ask.id, repliesByOthers(got.posts, threadId, operator))
-    }).catch((error: unknown) => { if (!gone) onFail("thread", error) })
-    // The chat's link to the thread (#796): a permalink when the bridge holds
-    // one, none without — the thread stays here either way.
-    api.chatLink(threadId)
-      .then((link) => { if (!gone) setChatLink(link) })
-      .catch(() => { if (!gone) setChatLink(null) })
-    return () => { gone = true }
-  }, [api, ask, threadId, operator, onRead, onFail])
+  const failed = useCallback((error: unknown) => onFail("thread", error), [onFail])
+  // The thread and the chat's link to it (#796): read once per thread id — a
+  // new ask object with the same id re-reads nothing; a failed read ends in an
+  // empty part, never in an endless "loading…".
+  const { part, chatLink, more } = useThreadPart(api, threadId, ask?.id ?? null, operator, onRead, failed)
   const posts = part?.posts ?? []
+  const next = part?.next ?? null
   return (
     <div className="threadd">
       <div className="threadd__head">
@@ -81,26 +69,25 @@ export function ThreadDrawer({ api, ask = null, postId = null, operator = null, 
         {part !== null && posts.length === 0 &&
           <p className="muted threadd__empty">The console has no posts of this thread to show yet.</p>}
         <ol className="thread__posts">
-          {posts.map((post) => <PostRow key={post.id} post={post} />)}
+          {posts.map((post) => <PostRow key={post.id} post={post} cards={cards} />)}
         </ol>
-        {part?.next && <button type="button" className="thread__more" onClick={() => {
-          void threadPart(api, threadId, part.next).then((got) => {
-            setPart({ posts: [...part.posts, ...got.posts], next: got.next })
-          }).catch((error: unknown) => onFail("thread", error))
-        }}>More</button>}
+        {next !== null && <button type="button" className="thread__more" onClick={() => { more(next) }}>More</button>}
       </section>
-      <form className="threadd__reply" onSubmit={(e) => { e.preventDefault() }}>
-        <textarea disabled rows={3} aria-label="Reply"
-          placeholder={ask ? answerDisabled(ask) : ANSWER_DISABLED} />
-        <div className="threadd__reply-row">
-          <span className="muted">
-            Later, what is written here reaches the agent as a remark of yours and approves nothing.
-            To restrict an approval, say so here: the agent asks again with the restriction in its words.
-            Disabled: {ask ? answerDisabled(ask) : ANSWER_DISABLED}.
-          </span>
-          <button type="submit" disabled title={ask ? answerDisabled(ask) : ANSWER_DISABLED}>Send</button>
-        </div>
-      </form>
+      {/* The ask's answer stays half done (ADR-031): the disabled field says where
+          to answer. A thread a post id opened belongs to no ask (#1624): no field. */}
+      {ask && (
+        <form className="threadd__reply" onSubmit={(e) => { e.preventDefault() }}>
+          <textarea disabled rows={3} aria-label="Reply" placeholder={answerDisabled(ask)} />
+          <div className="threadd__reply-row">
+            <span className="muted">
+              Later, what is written here reaches the agent as a remark of yours and approves nothing.
+              To restrict an approval, say so here: the agent asks again with the restriction in its words.
+              Disabled: {answerDisabled(ask)}.
+            </span>
+            <button type="submit" disabled title={answerDisabled(ask)}>Send</button>
+          </div>
+        </form>
+      )}
     </div>
   )
 }

@@ -2,7 +2,8 @@ import { Fragment, type ReactNode } from "react"
 import { NATS_POST_ID } from "../api/types"
 import { clock } from "../clock"
 import { codeLines, codeText, running, unseen } from "./gaps"
-import { authorName, homeOf, type PostRefs } from "./postRefs"
+import { homeOf, type PostRefs } from "./postRefs"
+import { authorShown, authorTitle } from "./agents"
 import { LockIcon, SpeechBubbleIcon } from "./icons"
 import "./markdown.css"
 
@@ -615,12 +616,16 @@ function emitText(sc: Scan, text: string): void {
  * no longer holds, a disturbance or a page past its bound stays the plain id. */
 function postLink(id: string, refs: PostRefs, key: number): ReactNode {
   const info = refs.posts.get(id)
-  if (info) return (
-    <button type="button" key={key} className="md__post" title={id} onClick={() => refs.onOpen(id)}>
-      <SpeechBubbleIcon size={11} label={`Thread, ${authorName(info.author)}`} />
-      {authorName(info.author)}, {clock(info.at)}
-    </button>
-  )
+  if (info) {
+    const name = authorShown(info.author, refs.cards)
+    return (
+      <button type="button" key={key} className="md__post" title={authorTitle(info.author, refs.cards)}
+        onClick={(e) => { e.stopPropagation(); refs.onOpen(id) }}>
+        <SpeechBubbleIcon size={11} label={`Thread, ${name.text}`} />
+        {name.text}, {clock(info.at)}
+      </button>
+    )
+  }
   const home = homeOf(id)
   if (home !== null && refs.locked.has(home)) return (
     <span key={key} className="md__post md__post--locked" title={`Members of ~${home} may read this post`}>
@@ -628,6 +633,33 @@ function postLink(id: string, refs: PostRefs, key: number): ReactNode {
     </span>
   )
   return <Fragment key={key}>{id}</Fragment>
+}
+
+/** One post id as the reader may open it (#796, #1624): the link with the
+ * author's name and the time, the lock of a home the reader may not read, or
+ * the plain id. A click opens the thread and nothing around it: the ask's row
+ * stays as it was. */
+export function PostRef({ id, refs }: { id: string; refs: PostRefs }) {
+  return <>{postLink(id, refs, 0)}</>
+}
+
+/** A text that is no Markdown — an ask's row (#796): its words as written,
+ * only the post ids it names become links (#1624), never emphasis, code or a
+ * link of their own. */
+export function TextWithRefs({ text, refs = null }: { text: string; refs?: PostRefs | null }) {
+  if (refs === null) return <>{text}</>
+  const out: ReactNode[] = []
+  const ids = new RegExp(NATS_POST_ID.source.slice(1, -1), "g")
+  let at = 0
+  let m: RegExpExecArray | null
+  while ((m = ids.exec(text)) !== null) {
+    if (m.index > at) out.push(<Fragment key={out.length}>{text.slice(at, m.index)}</Fragment>)
+    out.push(postLink(m[0], refs, out.length))
+    at = m.index + m[0].length
+  }
+  if (out.length === 0) return <>{text}</>      // no id named: the row stays text
+  if (at < text.length) out.push(<Fragment key={out.length}>{text.slice(at)}</Fragment>)
+  return <>{out}</>
 }
 
 function emit(sc: Scan, node: ReactNode) {

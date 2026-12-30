@@ -251,11 +251,30 @@ const call = async (url: string, init: RequestInit): Promise<Response> => {
   return res
 }
 
+/** A refused call, with its HTTP status (#796): the page can tell the member
+ * lock (403, "you are not a member of this home") from a halted home's 403 and
+ * a gone thread's 404. The message is the server's own `{"error": "..."}` text
+ * when it names one, else the status line. */
+export class HttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message)
+    this.name = "HttpError"
+  }
+}
+
 const json = async <T>(base: string, path: string): Promise<T> => {
   const res = await call(`${base}${path}`, { credentials: "same-origin" })
   if (res.status === 503) throw new Unavailable(path)
-  if (!res.ok) throw new Error(`${path}: ${res.status} ${res.statusText}`)
+  if (!res.ok) throw new HttpError(res.status, await errorText(res, path))
   return await res.json() as Promise<T>
+}
+
+/** Whether a refused read is the member lock (#796): the login service's 403
+ * "you are not a member of this home". Its other 403 is a halted home, which
+ * is no lock but a refusal the page reports. */
+export function notMemberLock(error: unknown): boolean {
+  return error instanceof HttpError && error.status === 403
+    && error.message.includes("not a member of this home")
 }
 
 /** Wire → app: the ask rows and pages keep the shapes the server sends;

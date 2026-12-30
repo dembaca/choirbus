@@ -331,12 +331,14 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     const now = placeNow.current
     // a second click on the same agent closes the drawer
     setThreadAsk(null)
+    setPostThread(null)              // another agent: no post's thread stays open (#796)
     go(now.agent === card.name && !now.ask ? { view: now.view } : { view: now.view, agent: card.name })
   }, [go])
   // a click on an ask (the panel's "Needs you", the drawer): the Asks page with
   // that ask unfolded and scrolled to (#669); the drawer closes with the view
   const showAsk = useCallback((row: Pick<Ask, "id" | "by">) => {
     setThreadAsk(null)
+    setPostThread(null)              // another ask: no post's thread stays open (#796)
     go(askPlace(row))
   }, [go])
   // The thread drawer of an ask (#285, read only): the ask's id, not in the
@@ -511,10 +513,10 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
       {detail && (
         <aside className="drawer drawer--detail" aria-label="Detail">
           {postThread
-            ? <ThreadDrawer api={api} postId={postThread} operator={me} onClose={closeDetail} onRead={onRead} onFail={fail} />
+            ? <ThreadDrawer api={api} postId={postThread} operator={me} cards={cards} onClose={closeDetail} onRead={onRead} onFail={fail} />
             : threadRow
-            ? <ThreadDrawer api={api} ask={threadRow} operator={me} onClose={closeDetail} onRead={onRead} onFail={fail} />
-            : <Detail api={api} card={agent} ask={askRow} asks={asks} stats={agentStats} light={agentLight(agent, lit)}
+            ? <ThreadDrawer api={api} ask={threadRow} operator={me} cards={cards} onClose={closeDetail} onRead={onRead} onFail={fail} />
+            : <Detail api={api} card={agent} ask={askRow} asks={asks} cards={cards} stats={agentStats} light={agentLight(agent, lit)}
                 onClose={closeDetail} onFail={fail} onShowAsk={showAsk} />}
         </aside>
       )}

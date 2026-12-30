@@ -181,7 +181,10 @@
   cursor: pointer;
 }
 .thread__back:hover { text-decoration: underline; }
-.thread__note { margin: 0; padding: 8px 0; }
+/* the note's icon (the lock of a home the reader is no member of) sits beside its words */
+.thread__note { display: flex; align-items: baseline; gap: 6px; margin: 0; padding: 8px 0; }
+/* the chat's button carries its symbol before its words */
+.thread__chat-btn svg { margin-right: 6px; vertical-align: -2px; }
 .thread__more {
   margin-top: 8px;
   padding: 6px 14px;

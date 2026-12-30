@@ -2,7 +2,9 @@ import { Fragment, type ReactNode } from "react"
 import { BLANK_MAX, gapped, gaps } from "./gaps"
 import { marksIn, WRITTEN, WRITTEN_RAW, written } from "./Drawn"
 import { Fold } from "./Fold"
-import { closesFence, fenceOf } from "./markdown"
+import { closesFence, fenceOf, PostRef } from "./markdown"
+import type { PostRefs } from "./postRefs"
+import { NATS_POST_ID } from "../api/types"
 import { shellTokens } from "./shell"
 import { boxLines, cutter, words } from "./wrap"
 
@@ -98,14 +100,33 @@ function Count({ n, what }: { n: number; what: string }) {
 /** Whether a part is a block whose fence lines are tidied away. */
 const tidiedAt = (p: string | CommandBlock | undefined): boolean => typeof p === "object" && languageOf(p.open) !== null
 
-export function Decision({ text }: { text: string }) {
+/** A plain stretch of the decision, with the ids it names as links (#1624)
+ * when the refs name them: the decision itself stays plain, never Markdown. */
+function plainPart(text: string, before: boolean, refs: PostRefs | null): ReactNode {
+  const plain = (t: string, last: boolean): ReactNode => (last && before ? beforeBox(t) : code(t, null))
+  if (refs === null) return plain(text, true)
+  const out: ReactNode[] = []
+  const ids = new RegExp(NATS_POST_ID.source.slice(1, -1), "g")
+  let at = 0
+  let m: RegExpExecArray | null
+  while ((m = ids.exec(text)) !== null) {
+    if (m.index > at) out.push(<Fragment key={out.length}>{plain(text.slice(at, m.index), false)}</Fragment>)
+    out.push(<Fragment key={out.length}><PostRef id={m[0]} refs={refs} /></Fragment>)
+    at = m.index + m[0].length
+  }
+  if (out.length === 0) return plain(text, true)      // no id named: the decision stays as it was
+  if (at < text.length) out.push(<Fragment key={out.length}>{plain(text.slice(at), true)}</Fragment>)
+  return <>{out}</>
+}
+
+export function Decision({ text, refs = null }: { text: string; refs?: PostRefs | null }) {
   const parts = decisionParts(text)
   // "Raw" stands where the view above is not the text itself
   const tidied = parts.some(tidiedAt)
   return (<>
     <div className="asks__text asks__decision">
       {parts.map((part, i) => typeof part === "string"
-        ? <Fragment key={i}>{tidiedAt(parts[i + 1]) ? beforeBox(part) : code(part, null)}</Fragment>
+        ? <Fragment key={i}>{plainPart(part, tidiedAt(parts[i + 1]), refs)}</Fragment>
         : <Block key={i} block={part} />)}
     </div>
     <Count n={marksIn([text], WRITTEN).far} what="from another character set" />

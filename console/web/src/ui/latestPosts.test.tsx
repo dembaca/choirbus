@@ -2,9 +2,13 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import { mockApi } from "../api/mock"
 import type { AgentCard, Ask, Post, PostInfo } from "../api/types"
-import { Detail, headlineOf, threadRootOf } from "./Detail"
+import { HttpError } from "../api/http"
+import { authorShown, authorTitle } from "./agents"
+import { countOf } from "./Asks"
+import { Decision } from "./Decision"
+import { Detail, headlineOf, PostRow, threadFailureOf, threadRootOf } from "./Detail"
 import { LockIcon } from "./icons"
-import { Markdown, MarkdownInline } from "./markdown"
+import { Markdown, MarkdownInline, TextWithRefs } from "./markdown"
 import { authorName, homeOf, postIdsOf, type PostRefs } from "./postRefs"
 
 function card(extra: Partial<AgentCard> = {}): AgentCard {
@@ -29,10 +33,12 @@ function askWith(need: string): Ask {
 const drawer = (need: string) => renderToStaticMarkup(
   <Detail api={mockApi()} card={null} ask={askWith(need)} asks={[]} onClose={() => {}} onFail={() => {}} />)
 
-/** The refs of an answer the server gave: the posts found, the homes locked, where a click goes. */
-const refsOf = (posts: PostInfo[], locked: string[] = []): PostRefs => ({
+/** The refs of an answer the server gave: the posts found, the homes locked, where a
+ * click goes, and the cards the authors' names come from. */
+const refsOf = (posts: PostInfo[], locked: string[] = [], cards: AgentCard[] = []): PostRefs => ({
   posts: new Map(posts.map((p) => [p.id, p])),
   locked: new Set(locked),
+  cards,
   onOpen: () => {},
 })
 
@@ -140,5 +146,96 @@ describe("the lock of a post the reader may not open (#796)", () => {
     const html = renderToStaticMarkup(<LockIcon />)
     expect(html).toContain("<svg")
     expect(html).not.toContain("aria-label")
+  })
+})
+
+describe("the author's name of a post or a reference (#796)", () => {
+  const at = 1765000800000                     // 12:58 on the day the clock formats it
+  const cards: AgentCard[] = [card({ name: "kestrelg5mil2h32zqhbbgo6qzqu", displayName: "kestrel",
+    alias: "kestrel-7" })]
+  const cardsOf = (extra: Partial<AgentCard>[]): AgentCard[] => extra.map((e) => card(e))
+
+  it("shows the card's readable name, a person without the hu:, an unknown agent as the bus names it", () => {
+    expect(authorShown("kestrelg5mil2h32zqhbbgo6qzqu", cards)).toMatchObject({ text: "kestrel-7" })
+    expect(authorShown("hu:robin", cards)).toMatchObject({ text: "robin", id: "hu:robin" })
+    expect(authorShown("tdmdg5mil2h32zqhbbgo6qzqu", cards)).toMatchObject(
+      { text: "tdmdg5mil2h32zqhbbgo6qzqu", id: "tdmdg5mil2h32zqhbbgo6qzqu" })
+    // a shared stated name is marked, and the tooltip carries the full name
+    const shared = authorShown("stated", cardsOf([{ name: "stated", statedName: "impostor", nameShared: true }]))
+    expect(shared).toMatchObject({ text: "impostor", shared: true, id: "stated" })
+    expect(authorTitle("kestrelg5mil2h32zqhbbgo6qzqu", cards)).toBe("kestrelg5mil2h32zqhbbgo6qzqu")
+    expect(authorTitle("stated", cardsOf([{ name: "stated", statedName: "impostor", nameShared: true }])))
+      .toBe("stated · another agent states this name too: not confirmed")
+    expect(authorTitle("hu:robin", cards)).toBe("hu:robin")
+  })
+
+  it("names the reference by its card, in the drawer's post row alike", () => {
+    const refs = refsOf([{ id: "n1:dev:3", author: "kestrelg5mil2h32zqhbbgo6qzqu", at }], [], cards)
+    const link = renderToStaticMarkup(<MarkdownInline text="see n1:dev:3" refs={refs} />)
+    expect(link).toContain("kestrel-7,")
+    expect(link).toContain('title="kestrelg5mil2h32zqhbbgo6qzqu"')
+    const row = renderToStaticMarkup(<PostRow post={{
+      id: "n1:dev:3", rootId: null, author: "kestrelg5mil2h32zqhbbgo6qzqu", at, message: "a post",
+    }} cards={cards} />)
+    expect(row).toContain("kestrel-7")
+    expect(row).toContain('title="kestrelg5mil2h32zqhbbgo6qzqu"')
+  })
+})
+
+describe("what a failed read of a thread says (#796)", () => {
+  it("is gone only for a 404, the lock for the member's 403, a retry's word for the rest", () => {
+    expect(threadFailureOf(new HttpError(404, "the thread's root is not in the stream"))).toBe("gone")
+    expect(threadFailureOf(new HttpError(403, "you are not a member of this home"))).toBe("locked")
+    expect(threadFailureOf(new HttpError(403, "this home is halted"))).toBe("failed")
+    expect(threadFailureOf(new HttpError(429, "too many reads"))).toBe("failed")
+    expect(threadFailureOf(new HttpError(503, "the read did not finish"))).toBe("failed")
+    expect(threadFailureOf(new Error("network gone"))).toBe("failed")
+  })
+})
+
+describe("an ask's row keeps its text, only the ids become links (#1624, #796)", () => {
+  const at = 1765000800000                     // 12:58 on the day the clock formats it
+  const refs = refsOf([{ id: "n1:dev:3", author: "hu:robin", at }], ["harbor"])
+
+  it("renders no markup of its own, and links the ids the refs hold", () => {
+    const html = renderToStaticMarkup(
+      <TextWithRefs text={"see *n1:dev:3* and n1:harbor:5 in `code`"} refs={refs} />)
+    expect(html).toContain("*")                     // no Markdown: the row stays text
+    expect(html).toContain("`code`")
+    expect(html).toContain('class="md__post"')      // the id the refs hold is its link
+    expect(html).toContain("robin,")
+    expect(html).toContain("md__post--locked")      // the locked home's lock
+  })
+
+  it("stays plain ids without refs: nothing resolved yet, nothing guessed", () => {
+    const html = renderToStaticMarkup(<TextWithRefs text={"see n1:dev:3, **as written**"} />)
+    expect(html).toContain("see n1:dev:3, **as written**")
+    expect(html).not.toContain("md__post")
+  })
+})
+
+describe("the decision's wording links the ids it names, and stays plain text (#1624, #796)", () => {
+  const at = 1765000800000                     // 12:58 on the day the clock formats it
+  const refs = refsOf([{ id: "n1:dev:3", author: "hu:robin", at }])
+
+  it("links the ids the refs hold, as the card's texts do", () => {
+    const html = renderToStaticMarkup(<Decision text={"Approve n1:dev:3 now"} refs={refs} />)
+    expect(html).toContain('class="md__post"')
+    expect(html).toContain("robin,")
+    expect(html).not.toContain("asks__rawtext")      // no fence: no "Raw" beside it
+  })
+
+  it("stays plain without refs, and a fenced block stays a box", () => {
+    expect(renderToStaticMarkup(<Decision text={"Approve n1:dev:3 now"} />)).toContain("n1:dev:3")
+    const boxed = renderToStaticMarkup(<Decision text={"Run:\n```sh\ngit log n1:dev:3\n```"} refs={refs} />)
+    expect(boxed).not.toContain("md__post")           // never inside a code block
+  })
+})
+
+describe("the thread button's count (#796)", () => {
+  it("is no number before the unfold read one, the page's count, or 50+ while a page follows", () => {
+    expect(countOf(undefined)).toBeUndefined()
+    expect(countOf({ total: 12, others: 0, more: false })).toBe(12)
+    expect(countOf({ total: 50, others: 0, more: true })).toBe("50+")
   })
 })
