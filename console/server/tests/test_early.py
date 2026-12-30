@@ -609,3 +609,61 @@ async def test_the_trust_state_without_a_renewal_or_a_window(monkeypatch: pytest
     assert got["covered"] == ["dev", "ops"]                  # a member sends per signature
     got = await app._trust_state(SimpleNamespace(reader=None), rows, person)
     assert got["covered"] == ["dev", "ops"]                 # so does a session without a reader
+
+
+def _fresh_person() -> auth.Operator:
+    """A person whose login's trust window just began (#1812)."""
+    return auth.Operator(username="pat", display="Pat", groups=("staff",), sub="sub-pat",
+                         auth_time=time.time())
+
+
+async def test_a_home_once_covered_stays_it_while_the_agent_renews() -> None:
+    """#1812: `last_login` names the issue of the agent's *current* credential, renewed at
+    least every 15 minutes — a home the session once saw covered stays it while the login
+    service lists it, and the console renews for it no more, however often the agent does."""
+    person = _fresh_person()
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    # the agent renewed after the console's credential: one renewal brings the right
+    asyncio.get_running_loop().call_later(0.0, lambda: renewed(t, 400))
+    got = await app._trust_state(trust_view_of(t), [{"home": "dev", "last_login": 250}], person)
+    assert got["covered"] == ["dev"]
+    assert t._tried == {"dev": 2}                  # that one renewal, nothing more since
+    # the agent renews twice more: still covered, and no renewal of the console's is asked for
+    got = await app._trust_state(trust_view_of(t), [{"home": "dev", "last_login": 260}], person)
+    assert got["covered"] == ["dev"]
+    got = await app._trust_state(trust_view_of(t), [{"home": "dev", "last_login": 270}], person)
+    assert got["covered"] == ["dev"] and t._tried == {"dev": 2}
+
+
+async def test_one_renewal_covers_two_homes_that_came_at_once() -> None:
+    """#1812: two homes new in the list at once share the one renewal: the newer credential
+    read the trust index after both agents held theirs."""
+    person = _fresh_person()
+    rows = [{"home": "dev", "last_login": 100},
+            {"home": "ops", "last_login": 300}, {"home": "lab", "last_login": 350}]
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    asyncio.get_running_loop().call_later(0.0, lambda: renewed(t, 400))
+    got = await app._trust_state(trust_view_of(t), rows, person)
+    assert got["covered"] == ["dev", "lab", "ops"]
+    assert list(t._tried) == ["lab"]              # one renewal for both of them
+
+
+async def test_a_home_that_left_and_returns_is_checked_anew(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1812: a home that leaves the list drops from the session's memory; when it returns,
+    with a new agent, its right is checked anew — a renewal asked for."""
+    monkeypatch.setattr(early, "ANSWER_WAIT_SEC", 0.05)
+    person = _fresh_person()
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    got = await app._trust_state(trust_view_of(t), [{"home": "dev", "last_login": 100}], person)
+    assert got["covered"] == ["dev"]
+    got = await app._trust_state(trust_view_of(t), [{"home": "ops", "last_login": 500}], person)
+    assert got["covered"] == []                   # dev left: the memory forgets it
+    got = await app._trust_state(trust_view_of(t),
+                                 [{"home": "ops", "last_login": 500},
+                                  {"home": "dev", "last_login": 600}], person)
+    assert got["covered"] == []                   # dev is back with a new agent: checked anew
+    assert "dev" in t._tried                      # its renewal was asked for
