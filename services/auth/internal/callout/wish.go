@@ -42,6 +42,10 @@ type PersonWishTargets interface {
 	WishTargets(ctx context.Context, sub string) ([]directory.WishTarget, error)
 }
 
+// The service's directory gives the wish right: without the method every login would lose it
+// quietly (fail closed), so the build says so.
+var _ PersonWishTargets = directory.Persons{}
+
 // wishRight is what a person's credential may publish a role wish for: the targets' wish subjects
 // under prefix, the presence subject prefix.
 type wishRight struct {
