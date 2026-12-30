@@ -85,10 +85,11 @@ def whole(name: str) -> str | None:
 
 
 def _stacked(name: str) -> bool:
-    """Whether more than MARKS_MAX combining marks stand in a row."""
+    """Whether more than MARKS_MAX combining marks stand in a row: the ones that stack
+    (categories Mn and Me); a spacing mark (Mc) takes its own room."""
     run = 0
     for ch in name:
-        run = run + 1 if unicodedata.category(ch).startswith("M") else 0
+        run = run + 1 if unicodedata.category(ch) in ("Mn", "Me") else 0
         if run > MARKS_MAX:
             return True
     return False

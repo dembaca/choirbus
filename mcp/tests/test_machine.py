@@ -35,6 +35,9 @@ def test_kubernetes_names_the_cluster_and_the_namespace(tmp_path, monkeypatch):
     assert machine.name_of(env, hostname="node-3", read_namespace_file=read_file_throwing) == "Kubernetes"
     assert machine.name_of({**env, "POD_NAMESPACE": "agents"}, hostname="node-3",
                            read_namespace_file=read_file_throwing) == "Kubernetes · agents"
+    # both there: the mounted file wins over the setting
+    assert machine.name_of({**env, "POD_NAMESPACE": "agents"}, hostname="node-3",
+                           read_namespace_file=lambda p: "choirbus\n") == "Kubernetes · choirbus"
 
 
 def test_a_cloud_session_names_the_cloud():
@@ -75,6 +78,9 @@ def test_nothing_over_the_bound_or_not_printable():
     assert machine.name_of({"CB_AGENT_MACHINE": "a" + "\u0301" * 3 + "b"}) is not None
     assert machine.name_of({"CB_AGENT_MACHINE": "a" + "\u0301" * 4}) is None
     assert machine.name_of({"CB_AGENT_MACHINE": "a" + "\u0301" * 30}) is None
+    assert machine.name_of({"CB_AGENT_MACHINE": "a\u0301" * 4}) == "a\u0301" * 4  # each letter counts anew
+    # spacing marks (Mc) stack over nothing: a Burmese name stands
+    assert machine.name_of({"CB_AGENT_MACHINE": "မြို့"}) == "မြို့"
     # a hand-set namespace that cannot be shown leaves the cluster's name
     for bad in ("n" * 68, "a\u3164b"):
         assert machine.name_of({"KUBERNETES_SERVICE_HOST": "x", "POD_NAMESPACE": bad},
