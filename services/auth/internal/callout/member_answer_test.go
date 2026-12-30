@@ -44,7 +44,7 @@ func TestAMemberAnswersInTheirSphereOnlyUnderTheirOwnAnchor(t *testing.T) {
 		}
 	}
 	deniedEach(t, a, []string{
-		"bus.remark.annown.ann~k", "bus.remark.memberhome.ann~k", // no remark for members
+		"bus.note.annown.ann~k", "bus.note.memberhome.ann~k", // no remark for members
 		"bus.ans.bobhome.ann~k",     // agent-bob1 trusts her, but bobhome is not her sphere's
 		"bus.ans.foreignhome.ann~k", // her own agent's home, which she does not belong to
 		"bus.ans.halted.ann~k",      // a halted home

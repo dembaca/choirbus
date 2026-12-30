@@ -104,15 +104,16 @@ func TestAPersonAnswersOnlyUnderTheirOwnAnchorInATrustingHome(t *testing.T) {
 		t.Fatal("the answer in the trusting agent's home was refused")
 	}
 	for _, s := range []string{
-		"bus.ans.bobhome.bob~k",   // another anchor
-		"bus.ans.bobhome.ann",     // a prefix of the own anchor
-		"bus.ans.cathome.ann~k",   // a home whose agent does not trust ann
-		"bus.ans.open.ann~k",      // a public channel nobody's agent asks ann in
-		"bus.ans.guestx.ann~k",    // a guest channel of the trusting agent, not its home
-		"bus.ans.lobby.ann~k",     // no record names it
-		"bus.ans.bobhome.ann~k.x", // a token more
-		"bus.hu.bobhome.ann~k",    // the bridge's people subject
-		"bus.ch.bobhome.ann~k",    // an agent's post subject
+		"bus.ans.bobhome.bob~k",    // another anchor
+		"bus.ans.bobhome.ann",      // a prefix of the own anchor
+		"bus.ans.cathome.ann~k",    // a home whose agent does not trust ann
+		"bus.ans.open.ann~k",       // a public channel nobody's agent asks ann in
+		"bus.ans.guestx.ann~k",     // a guest channel of the trusting agent, not its home
+		"bus.ans.lobby.ann~k",      // no record names it
+		"bus.ans.bobhome.ann~k.x",  // a token more
+		"bus.hu.bobhome.ann~k",     // the bridge's people subject
+		"bus.ch.bobhome.ann~k",     // an agent's post subject
+		"bus.remark.bobhome.ann~k", // nobody has a right there (ADR-031)
 		"bus.hu.dm.agent-bob1.ann~k",
 	} {
 		if c.published(t, a, s, answerBody(0)) {
@@ -124,7 +125,7 @@ func TestAPersonAnswersOnlyUnderTheirOwnAnchorInATrustingHome(t *testing.T) {
 	uc := c.personClaims(t, key)
 	login := loginToken(key)
 	if !slices.Equal(uc.Permissions.Pub.Allow, natsjwt.StringList{"notice.confirm.ann~k." + login, "bus.ans.bobhome.ann~k",
-		"bus.remark.bobhome.ann~k"}) ||
+		"bus.note.bobhome.ann~k"}) ||
 		len(uc.Permissions.Pub.Deny) != 0 || uc.Limits.Payload != MaxPersonPayload || MaxAnswer != 1024 || MaxPersonPayload != 8192 {
 		t.Fatalf("permissions %+v, payload %d", uc.Permissions.Pub, uc.Limits.Payload)
 	}
@@ -147,7 +148,7 @@ func TestAnAnswerOverTheLimitClosesTheLogin(t *testing.T) {
 	t.Cleanup(nc.Close)
 	a := &agent{name: "person-ann~k", nc: nc, errs: make(chan error, 16)}
 	waitFor(t, "the server's payload limit told to the login", func() bool { return nc.MaxPayload() == MaxPersonPayload })
-	const subject = "bus.remark.bobhome.ann~k"
+	const subject = "bus.note.bobhome.ann~k"
 	full := answerBody(MaxPersonPayload - len(answerBody(0)))
 	if len(full) != MaxPersonPayload || !c.published(t, a, subject, full) {
 		t.Fatalf("a body of %d bytes was refused", len(full))
@@ -410,7 +411,7 @@ func TestTheAnswerRightNeedsNoFreshLogin(t *testing.T) {
 			if !c.published(t, a, "bus.ans.bobhome.ann~k", answerBody(0)) {
 				t.Fatal("the answer was refused")
 			}
-			if !c.published(t, a, "bus.remark.bobhome.ann~k", answerBody(0)) {
+			if !c.published(t, a, "bus.note.bobhome.ann~k", answerBody(0)) {
 				t.Fatal("the remark was refused")
 			}
 			rec := c.ownRecord(t, key)
@@ -436,7 +437,7 @@ func TestARenewalOfAnOldLoginKeepsTheAnswerRight(t *testing.T) {
 	if !c.published(t, renewed, "bus.ans.bobhome.ann~k", answerBody(0)) {
 		t.Fatal("the renewal of an old login does not answer")
 	}
-	if !c.published(t, renewed, "bus.remark.bobhome.ann~k", answerBody(0)) {
+	if !c.published(t, renewed, "bus.note.bobhome.ann~k", answerBody(0)) {
 		t.Fatal("the renewal of an old login does not remark")
 	}
 	if r := c.ownRecord(t, key); r.AnswerUntil != r.Exp || r.Exp-r.IAT != int64(Lifetime.Seconds()) {
@@ -478,6 +479,131 @@ func TestAnOlderPeopleConsumerGetsTheFilterInPlace(t *testing.T) {
 	if len(got) != 1 || string(got[0].Data) != "while nobody listened" {
 		t.Fatalf("delivered %v", got)
 	}
+}
+
+// #770, ADR-031: remarks only go to hosts that can read them. The filter comes and goes with
+// the hello in place.
+func TestOnlyAHostThatReadsRemarksGetsThem(t *testing.T) {
+	c := newConsumerLab(t, nil)
+	c.setup()
+	host := newHost()
+	filters := func(words ...string) []string {
+		var out []string
+		for _, w := range words {
+			out = append(out, "bus."+w+".home.*")
+		}
+		return out
+	}
+	login := func(reads bool, want []string) *agent {
+		t.Helper()
+		bob, err := c.login("bob", host, Hello{Home: "home", Remarks: remarksField(reads)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ci := c.info("BUS", bob.name+"_hu_home"); ci == nil || !slices.Equal(ci.Config.FilterSubjects, want) {
+			t.Fatalf("reads %v: %+v", reads, ci)
+		}
+		return bob
+	}
+	plain, all := filters("hu", "ans"), filters("hu", "ans", RemarkToken)
+	bob := login(true, all)
+	durable := bob.name + "_hu_home"
+	made := c.info("BUS", durable).Created
+	c.publish("bus.note.home.alice", "remark one")
+	c.publish("bus.ans.home.alice", "answer one")
+	c.publish("bus.note.home.alice", "remark two")
+
+	bob = login(false, plain)
+	updates := strings.Count(c.logs.String(), "filters updated")
+	bob = login(false, plain) // a renewal changes nothing
+	if n := strings.Count(c.logs.String(), "filters updated"); updates != 1 || n != updates {
+		t.Errorf("%d filter updates, after a renewal %d", updates, n)
+	}
+	sub := c.listen(bob, "deliver."+bob.name+".hu.home")
+	got := take(sub, time.Second)
+	if len(got) != 1 || string(got[0].Data) != "answer one" {
+		t.Fatalf("delivered %v", got)
+	}
+	if md, err := got[0].Metadata(); err != nil || md.Sequence.Consumer != 1 || md.NumPending != 0 {
+		t.Errorf("metadata %+v (%v)", md, err)
+	}
+
+	// The hello says it again: remarks from here on, nothing twice.
+	bob = login(true, all)
+	c.publish("bus.note.home.alice", "remark three")
+	c.publish("bus.hu.home.alice", "post")
+	if got = take(sub, time.Second); len(got) != 2 || string(got[0].Data) != "remark three" || string(got[1].Data) != "post" {
+		t.Fatalf("delivered %v", got)
+	}
+
+	// A consumer with another filter gets the right one in place.
+	old := c.info("BUS", durable).Config
+	old.FilterSubjects = filters("hu", "ans", "remark")
+	if _, err := c.js.UpdateConsumer("BUS", &old); err != nil {
+		t.Fatal(err)
+	}
+	c.publish("bus.ans.home.alice", "answer two")
+	bob = login(true, all)
+	c.publish("bus.note.home.alice", "remark four")
+	if got = take(sub, time.Second); len(got) != 2 || string(got[0].Data) != "answer two" || string(got[1].Data) != "remark four" {
+		t.Fatalf("delivered %v", got)
+	}
+	if ci := c.info("BUS", durable); !ci.Created.Equal(made) {
+		t.Errorf("the consumer was made anew: %v, before %v", ci.Created, made)
+	}
+}
+
+// A host that reads remarks, logged in while the login service gave no filter for them: at its next
+// credential a remark behind its cursor stays unread. So the console sends none until the attestation
+// of a login with the filter says so (Attestation.Remarks).
+func TestAFilterThatComesLaterBringsNoRemarkBehindTheCursor(t *testing.T) {
+	for name, later := range map[string]bool{"nothing after it": false, "a post handed over after it": true} {
+		t.Run(name, func(t *testing.T) {
+			c := newConsumerLab(t, nil)
+			c.setup()
+			host := newHost()
+			bob, err := c.login("bob", host, Hello{Home: "home"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sub := c.listen(bob, "deliver."+bob.name+".hu.home")
+			c.publish("bus.hu.home.alice", "first")
+			c.publish("bus.note.home.alice", "remark")
+			if later {
+				c.publish("bus.hu.home.alice", "second")
+			}
+			var cursor uint64
+			for _, m := range take(sub, time.Second) {
+				md, err := m.Metadata()
+				if err != nil {
+					t.Fatal(err)
+				}
+				cursor = md.Sequence.Stream
+			}
+			durable := bob.name + "_hu_home"
+			bob.nc.Close() // as a host does before a renewal's login
+			waitFor(t, "the old connection's end", func() bool { return !c.info("BUS", durable).PushBound })
+			if bob, err = c.login("bob", host, Hello{Home: "home", Remarks: remarksField(true),
+				Since: map[string]uint64{consumers.SinceHu + "home": cursor}}); err != nil {
+				t.Fatal(err)
+			}
+			got := take(c.listen(bob, "deliver."+bob.name+".hu.home"), time.Second)
+			if arrived := len(got) == 1 && string(got[0].Data) == "remark"; arrived == later {
+				t.Fatalf("delivered %d", len(got))
+			}
+		})
+	}
+}
+
+// No credential carries a right on <bus>.remark (ADR-031).
+func TestNobodyMayPublishOnRemark(t *testing.T) {
+	c := newConsumerLab(t, nil)
+	c.setup()
+	bob, err := c.login("bob", newHost(), Hello{Home: "home", Remarks: remarksField(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	deniedEach(t, bob, []string{"bus.remark.home.bob", "bus.note.home.bob"})
 }
 
 // #628: one window on both sides. The console asks for a fresh login before it

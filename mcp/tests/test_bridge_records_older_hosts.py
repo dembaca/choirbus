@@ -34,7 +34,7 @@ from choirbus import attest, backlog, natsbus, permission
 from choirbus import requests as bus_requests
 
 RECORDS = TESTDATA / "bridge_records"
-HOSTS = ("today", *OLDER_HOSTS)
+HOSTS = ("today", *OLDER_HOSTS, "v0.133.0")
 TODAY = {"natsbus": natsbus, "requests": bus_requests, "attest": attest}
 # The readers a host runs on the records; each one's digest covers it and every
 # module-level name it reaches (older_hosts.reader_digest).
@@ -358,7 +358,11 @@ PROVEN = {
         # with #1872's fix in backlog.py, which this walk reaches: recomputed, the tags pass
         # The setting for foreign requests asks first whether the carrier is read (RT-6.63 step 4): the tags pass again
         # merged with dev (#1873) into the permission-prompt chain, recomputed: the tags pass
-        "e502441baab345d6132bf65b6351abe8ba13a2947159671651cce9757ce7dc0c",
+        # #770: natsbus reads a console remark beside the answer (`_on_remark_deliver`), which no older
+        # reader reaches: the tags pass, only the digest moves
+        # merged with dev (#1838) into the remarks chain, recomputed: the tags pass
+        # a console remark is tried again as a person's event (RT-6.65 step 4), no reader of a record: the tags pass again
+        "4a3a058dbc947260a899c91391cb9d493ba61a4f2e72fd770bea113301413bf8",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -651,10 +655,10 @@ def test_every_host_reads_the_relayed_dm(host: str, monkeypatch: pytest.MonkeyPa
 async def test_an_older_host_drops_the_refusal_report_and_moves_past_it(
         host: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The report shares the forwarded DM's subject with `v` 2. An older host drops it as
-    malformed and its DM cursor passes it, so no reconnect brings it again; today's reads it."""
+    malformed and its DM cursor passes it, so no reconnect brings it again; one from 0.133.0 on reads it."""
     mods, from_tag = _readers(host, monkeypatch)
     nb = mods["natsbus"]
-    if host == "today":
+    if host in ("today", "v0.133.0"):
         got = nb.decode_relay_or_refusal(_raw("mirror_refused.json"), BOT, "@dm", 7, float(NOW))
         assert (got.post_id, got.why) == ("n1:home:9", "too_large")
     elif from_tag:
@@ -726,7 +730,7 @@ def test_the_signed_settings_are_read_since_0_115_and_the_crown_by_every_host(
     mode = at.verify_mode(_jws("bridge-mode.jws"), keys, channel_id=CHANNEL, now=NOW)
     mandate = at.verify_mandate(_jws("bridge-mandate.jws"), keys, channel_id=CHANNEL, now=NOW)
     debug = at.verify_debug(_jws("bridge-debug.jws"), keys, channel_id=CHANNEL, now=NOW)
-    if host == "today":
+    if host in ("today", "v0.133.0"):
         rec, why = mode
         assert why == "" and rec is not None and (rec.mode, rec.set_by_id) == ("coordinator", "hu:dembaca")
         rec, why = mandate

@@ -15,11 +15,30 @@ From before 0.123.0 the bridge goes before the login service.
    [`nats-server.example.conf`](../../services/auth/nats-server.example.conf); every right is listed in
    [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights).
 3. Update in this order: **the login service, then the bridge (and the console), then the hosts.** This order holds
-   unless the release's section names another; 0.132.0 and 0.133.0 do.
+   unless the release's section names another; 0.132.0, 0.133.0 and 0.134.0 do.
 4. Do the chart upgrade as in [update to a new release](../operator-guide.md#update-to-a-new-release), which also
    shows how to hold one service back.
 5. Check: `bus_info` of a restarted session names the new release. An agent that logged in before the update keeps
    its old rights until its next login or reconnect, at most 15 minutes.
+
+## Upgrading to 0.134.0: a home's consumer gets a fourth filter
+
+**Order: the bridge and the console, then the login service, then the hosts**, as for 0.133.0. Rolling back: the
+hosts, then the login service, then the bridge and the console. **Update the bridge before any host:** an older
+bridge drops the attestation of an agent on 0.134.0, and with it what it knows of the agent's owner and home.
+
+Remarks only go to hosts that can read them: an ask's card has the field once its agent has logged in on 0.134.0 with
+a login service on 0.134.0, else none.
+
+The bridge copies a person's free text from the console into the ask's Mattermost thread (#770). A `bridge_<home>`
+consumer the login service made gets the filter `bus.note.<home>.*` from the service. One you made yourself needs it: the bridge logs an error with
+the `nats consumer edit` command and `/healthz` says `texts not copied: ~<home>`
+([installing without the chart, the bridge](install-guide.md#the-bridge)). Until the login service is updated too, the
+new bridge reports the missing filter this way for the homes whose consumer that service made: that is expected and
+needs no `edit`; the line goes at the bridge's next hourly check or its restart. The console publishes such
+texts from 0.134.0, so update the bridge before it: a bridge before 0.134.0 copies none and warns for each, and a
+text it moved past is not copied after its update. A filter `bus.remark.<home>.*` from before may stay: nobody can publish there.
+After a bridge rollback, a waiting fold note of texts looks like an odd "answers" note.
 
 ## Upgrading to 0.133.0: the console and the bridge first
 

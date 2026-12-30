@@ -91,7 +91,7 @@ def test_ids_and_times_the_stand_in_writes():
 def test_the_people_consumer_starts_after_the_hellos_position():
     cfg = scripted.people_consumer("a", "agents", 41)
     assert cfg["deliver_policy"] == "by_start_sequence" and cfg["opt_start_seq"] == 42
-    assert cfg["filter_subjects"] == ["bus.hu.agents.*", "bus.ans.agents.*", "bus.remark.agents.*"]
+    assert cfg["filter_subjects"] == ["bus.hu.agents.*", "bus.ans.agents.*", "bus.note.agents.*"]
     assert scripted.people_consumer("a", "agents")["deliver_policy"] == "new"
 
 

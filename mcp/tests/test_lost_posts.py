@@ -57,7 +57,7 @@ def _people(agent: str, ch: str, start: Start = NEW) -> dict[str, Any]:
     answers and remarks; where `start` says (the hello's `@hu.<ch>` + 1, its pause)."""
     cfg: dict[str, Any] = {"durable_name": f"{agent}_hu_{ch}", "deliver_subject": f"deliver.{agent}.hu.{ch}",
                            "ack_policy": "none", "deliver_policy": "new", "inactive_threshold": HOUR_NS,
-                           "filter_subjects": [f"bus.hu.{ch}.*", f"bus.ans.{ch}.*", f"bus.remark.{ch}.*"],
+                           "filter_subjects": [f"bus.hu.{ch}.*", f"bus.ans.{ch}.*", f"bus.note.{ch}.*"],
                            "metadata": {"agent": agent}}
     if start.seq:
         cfg["deliver_policy"], cfg["opt_start_seq"] = "by_start_sequence", start.seq + 1

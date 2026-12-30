@@ -593,6 +593,24 @@ async def test_in_doubt_the_yes_lapses(tmp_path: Path, word: str, said: tuple[st
     assert got == [("bob", said[2])] and b.whole and b.settled.is_set() and bus._last_seq["hu.home"] == ASK + 3
 
 
+@said_by
+async def test_an_unreadable_remark_is_discarded_and_the_others_count(tmp_path: Path, said: tuple[str, bytes, str]) -> None:
+    """RT-6.65 step 4: a remark on `<bus>.note` is never an answer. One that cannot be read is discarded, and the yes of
+    its person counts, from the chat and from the console."""
+    entries = [(said[0], "dembaca", said[1]), (natsbus.REMARK_TOKEN, "dembaca", UNREADABLE)]
+    bus, b, got = await _reads_back(tmp_path, entries)
+    assert got == [("dembaca", said[2])] and b.whole and b.settled.is_set() and bus._last_seq["hu.home"] == ASK + 2
+
+
+def test_a_live_unreadable_remark_is_discarded_too() -> None:
+    """RT-6.65 step 4: an unreadable remark is `OTHER`, an unreadable event of a person `UNREAD`."""
+    ack = natsbus.Ack(stream_seq=7, consumer_seq=1, time=1.0, pending=0)
+    remark = natsbus._Delivery("home", "hu.home", "dembaca", ack, UNREADABLE, False, remark=True)
+    person = remark._replace(remark=False)
+    assert natsbus._backlog_item(remark).kind == backlog.OTHER
+    assert natsbus._backlog_item(person).kind == backlog.UNREAD
+
+
 @unreadable
 @said_by
 async def test_a_yes_after_it_counts(tmp_path: Path, word: str, said: tuple[str, bytes, str]) -> None:

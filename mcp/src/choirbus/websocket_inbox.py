@@ -20,15 +20,18 @@ from typing import Any
 from . import (a2a, asklapse, askroute, asks, backlog, comeback, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, ownpost, persondm,
                latepost, receipt, remind, stats, takenback, unread, watermark, refusals)
 from .buserror import BusRuntimeError
-from .channel import answers_person, broadcast, names_others
+from .channel import RemarkWakes, answers_person, broadcast, names_others
 from .compose import BusClient
-from .events import ChatEvent, EventSource, MembershipEvent, PostEvent, ReactionEvent
+from .events import ChatEvent, EventSource, MembershipEvent, PostEvent, ReactionEvent, RemarkEvent
 from .homes import guest_ids, lobby_ids, watched_channel_ids
 from .model import Channel, Post, Reaction, UnreadChannel
 
 log = logging.getLogger(__name__)
 
 
+# RT-6.11 step 14: a console remark. Like a reaction no post of the channel: it moves no read mark.
+REMARK = "remark"
+NOT_POSTS = ("reaction", REMARK)
 # Events the server raises itself, with no post behind them: a stall (RT-6.19),
 # a question passed on to the human (RT-6.25 step 6), a queued ask posted (RT-6.11), the
 # crown moved to or from this agent by its server's own view (ADR-007 amendment 2 point 2,
@@ -52,7 +55,7 @@ def _answer_marks(signed: bool, expired: bool) -> dict[str, bool]:
 
 @dataclass
 class ClassifiedEvent:
-    kind: str  # mention | dm | watched_channel | reaction (to an open ask) | OWN_EVENTS
+    kind: str  # mention | dm | watched_channel | reaction (to an open ask) | remark (REMARK) | OWN_EVENTS
     post: Post
     channel: Channel | None = None
     # A reaction's emoji and ask (RT-6.11); None for a post.
@@ -153,7 +156,7 @@ def _forgets(exc: Exception) -> bool:
 # A call joins a connect under way for at least this long (RT-6.2 step 1): a one-second check on a
 # reconnect gets through a short backfill instead of always answering "catching up".
 CONNECT_JOIN_MIN_SEC = 5.0
-TRIES, TRY_AGAIN_SEC = 5, 0.5  # an answer or a withdrawal whose hand-over fails (RT-6.65 step 4), as natsbus.BACKLOG_STUCK_AFTER and _TICK_SEC
+TRIES, TRY_AGAIN_SEC = 5, 0.5  # an answer, a withdrawal or a console remark whose hand-over fails (RT-6.65 step 4), as natsbus.BACKLOG_STUCK_AFTER and _TICK_SEC
 PEOPLE_POLL_SEC = 0.1  # how often a read looks whether what people sent can be judged now (RT-6.42 step 9a)
 
 # An older ask's question, `🙋 @<human> — **<need>**`, as client.ask_title
@@ -300,6 +303,8 @@ class WebSocketInbox:
     _words: dict[tuple[str, str], asks.Word] = field(default_factory=dict, repr=False, init=False)
     # RT-6.11 step 3: a reaction's key -> when its person took it back (ms): an older copy of it is not told.
     _taken_back: dict[str, int] = field(default_factory=dict, repr=False, init=False)
+    # RT-6.11 step 14: (person, channel) -> when their remarks woke (REMARK_WAKES).
+    _remark_wakes: RemarkWakes = field(default_factory=RemarkWakes, repr=False, init=False)
     # Epoch s of the newest post seen in the home, for the status line (RT-6.10 step 3); None: none.
     last_home_at: int | None = field(default=None, repr=False, init=False)
     # Post ids queued as a mention or DM (RT-6.12 step 3): an edit of one wakes
@@ -778,6 +783,8 @@ class WebSocketInbox:
     async def _on_event(self, event: ChatEvent) -> None:
         if isinstance(event, ReactionEvent):
             await self._on_reaction(event)
+        elif isinstance(event, RemarkEvent):
+            await self._on_remark(event)
         elif isinstance(event, MembershipEvent):
             await self._on_membership(event)
         else:
@@ -924,19 +931,63 @@ class WebSocketInbox:
         return bool(post.id and post.edit_at and post.id not in self._addressed
                     and post.create_at > time.time() * 1000 - unread.DAY_MS)
 
+    async def _on_remark(self, event: RemarkEvent) -> None:
+        """Queue a console remark (RT-6.11 step 14): none of a post's rules apply to it (no command,
+        gate, receipt or departed check). Its sender the port checked. One that fails on its way to the queue
+        is tried again, and what comes later waits; after TRIES in a row it is given up and its ask lapses, since the
+        agent does not get to read it."""
+        post = event.post
+        if post.id in self._seen_ids:
+            return
+        backlog.judging(event.mark)
+        held = {"held": not self._remark_wakes.take((post.user_id, post.channel_id))}
+        remark = ClassifiedEvent(kind=REMARK, post=post, raw=held, replayed=event.replayed, stale=event.stale,
+                                 mark=event.mark)
+        if error := await self._tried(lambda: self._put_once(remark), TRIES):
+            log.warning("a console remark was not handed on, tried %d times (%s): its ask lapses", TRIES, error)
+            self._lapse(post.root_id, event.mark)
+
+    async def _put_once(self, event: ClassifiedEvent) -> None:
+        """Queue `event` unless its post is seen. Seen from the start, so the same post coming meanwhile is no second
+        one; where it does not get into the queue it is not, and a cancel keeps its place for the next connection or
+        process."""
+        pid = event.post.id
+        if pid in self._seen_ids:
+            return
+        self._seen_ids.add(pid)
+        try:
+            await self._put(event)
+        except BaseException as exc:
+            self._seen_ids.discard(pid)
+            if not isinstance(exc, Exception):
+                backlog.keep(event.mark)
+            raise
+
+    @staticmethod
+    async def _tried(call: Callable[[], Awaitable[None]], times: int) -> str:
+        """`call`, tried again when it fails, `times` in all: "" once it went through, else the last error's type (the
+        type only: a message may carry a post's text)."""
+        error = ""
+        for n in range(times):
+            if n:
+                await asyncio.sleep(TRY_AGAIN_SEC)
+            try:
+                await call()
+                return ""
+            except Exception as exc:  # noqa: BLE001
+                error = type(exc).__name__
+        return error
+
     async def _on_reaction(self, event: ReactionEvent) -> None:
         """A person's reaction, or its withdrawal, whose hand-over fails is tried again, and what comes later waits;
         after TRIES in a row it is given up and its ask lapses (RT-6.11), since an answer the agent holds may have
         ended with it. A remark ends none: one that fails is dropped."""
-        r, error = event.reaction, ""
+        r = event.reaction
         answer = asks.is_answer(r.emoji_name)
-        for n in range(TRIES if answer else 1):
-            if n:
-                await asyncio.sleep(TRY_AGAIN_SEC)
-            try:
-                return await (self._on_withdrawal(event) if event.withdrawn else self._queue_reaction(event))
-            except Exception as exc:  # noqa: BLE001 — the type only: a message may carry a post's text
-                error = type(exc).__name__
+        error = await self._tried(lambda: self._on_withdrawal(event) if event.withdrawn else self._queue_reaction(event),
+                                  TRIES if answer else 1)
+        if not error:
+            return
         if answer:
             log.warning("%s was not handed on, tried %d times (%s): its ask lapses",
                         "a withdrawal" if event.withdrawn else "an answer", TRIES, error)
@@ -1331,7 +1382,7 @@ class WebSocketInbox:
                 if _forgets(exc):
                     with contextlib.suppress(OSError):
                         gate.forget_reply(self._bot_user_id, _reply_key(event.post, root))
-        if event.kind != "reaction":  # a reaction is no post: it moves no mark
+        if event.kind not in NOT_POSTS:  # a reaction or remark is no post: it moves no mark
             self.handled(event.post)
 
     async def _receipted_here(self, event: ClassifiedEvent) -> bool:
@@ -1481,7 +1532,7 @@ class WebSocketInbox:
         for e in self._waiting():
             if e.gated or gate.digest_only(me, e) or _named_only(e):
                 continue
-            if e.kind not in OWN_EVENTS:
+            if unread.counts_waiting(e, OWN_EVENTS):
                 found.setdefault(e.post.channel_id, []).append(e)
         return [unread.Pending(UnreadChannel(cid, channel_type(events[0])), len(events),
                                [e.post for e in events]) for cid, events in found.items()]
@@ -1824,7 +1875,7 @@ class WebSocketInbox:
         # only, come last (RT-6.16). The note that the session is back goes before all: the
         # agent answers nothing until it has read that note (RT-6.59 step 4).
         queued.sort(key=lambda e: (e.kind != a2a.SESSION_BACK, bool(e.gated),
-                                   e.kind not in ("mention", "dm", "reaction", "stall")))
+                                   e.kind not in ("mention", "dm", "reaction", "stall", REMARK)))
         events, rest = queued[:max(1, max_events)], queued[max(1, max_events):]
         for e in [*held, *rest]:
             self._queue.put_nowait(e)
@@ -1863,16 +1914,16 @@ class WebSocketInbox:
             if not event.held_back:  # a held_back event hands nothing over: its release's request_ok is owed (#1613)
                 self._foreign.collected(event.post)  # RT-6.63 step 7: a post the gate handed over collected, no longer owed
             backlog.handed(event.mark)  # RT-6.65: a post the gate still holds stays pinned
-            if event.kind != "reaction" and event.kind not in OWN_EVENTS:
+            if event.kind not in (*NOT_POSTS, *OWN_EVENTS):
                 comeback.told(self.client, event.post)  # RT-6.65 step 8: named in the port's marks file
                 if not latepost.under_mark(event):
                     self.handled(event.post)
 
 
 def _holds_mark(e: ClassifiedEvent) -> bool:
-    """Whether the lane's mark waits for the post: not gated, no reaction, not one the mark is past (latepost), nor one the
-    foreign gate's entry brings back (`owed`)."""
-    return not (e.gated or e.owed or e.kind == "reaction" or latepost.under_mark(e))
+    """Whether the lane's mark waits for the post: not gated, no reaction or remark, not one the mark is past (latepost),
+    nor one the foreign gate's entry brings back (`owed`)."""
+    return not (e.gated or e.owed or e.kind in NOT_POSTS or latepost.under_mark(e))
 
 
 def _later(a: asks.Word | None, b: asks.Word | None) -> asks.Word | None:

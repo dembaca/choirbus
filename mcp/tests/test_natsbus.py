@@ -667,6 +667,7 @@ def test_hello_json() -> None:
     assert json.loads(build_hello("T", "home", (), False, {})) == {"token": "T", "home": "home"}
     # #428: the lobby's channel crosses too, so the login service can name a mismatch with its
     # CB_AUTH_LOBBY instead of granting nothing in silence.
+    assert json.loads(build_hello("T", "home", (), False, {}, remarks=True))["remarks"] is True  # RT-6.11 step 14
     h = json.loads(build_hello("T", "home", (), True, {}, lobby_name="agents"))
     assert h["lobby"] is True and h["lobby_name"] == "agents"
     assert "lobby_name" not in json.loads(build_hello("T", "home", (), False, {}, lobby_name="agents"))
@@ -1705,7 +1706,7 @@ async def test_connect_json_and_reconnect_with_fresh_token_and_since(
     alice, a_ev = await rig.agent("alice")
     # bob was first: no since, but a new session says it has not read the presence stream yet
     assert natsbus.CUTS_ID_RE.fullmatch(hellos[0].pop("cuts"))  # every login's own id, for its channel record
-    assert hellos[0] == {"token": "tok-1", "home": "home", "since": {"@presence": 1}}
+    assert hellos[0] == {"token": "tok-1", "home": "home", "since": {"@presence": 1}, "remarks": True}
     await alice.post("home", "one")
     await until(lambda: any(e.message.text == "one" for e in b_ev))
     seen = b_ev[-1].stream_seq

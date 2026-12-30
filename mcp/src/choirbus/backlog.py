@@ -230,6 +230,7 @@ class Item:
     at: float = 0.0
     signed: bool = False
     done: bool = False
+    remark: bool = False  # a console remark (RT-6.11 step 14), a POST that no other path brings
     no: bool = False  # the no of its ask (`Backlog.is_no`), set at the verdict of a backlog that is not whole
     # Dropped, though it may be its person's last word (`_unsure`), or a reply that goes on (`_reply_in_doubt`), or a
     # withdrawal of an answer that is missing (`_takes_nothing`): where the agent holds an earlier answer, the ask lapses.
@@ -488,7 +489,7 @@ def _replies_in_doubt(c: _Channel, processed: int) -> list[Item]:
 
 def _cut(c: _Channel, keep: list[Item], processed: int) -> list[Item]:
     """The posts of a backlog that is not whole that go on marked CUT beside `keep`."""
-    return [i for i in _others(c.items, keep) if _while_off(i, processed) and i.target not in c.asks]
+    return [i for i in _others(c.items, keep) if _while_off(i, processed) and (i.remark or i.target not in c.asks)]
 
 
 def _doubtful(c: _Channel, i: Item) -> bool:
@@ -499,8 +500,10 @@ def _doubtful(c: _Channel, i: Item) -> bool:
 
 def _reply_in_doubt(c: _Channel, i: Item, processed: int) -> bool:
     """A reply on an open ask of a backlog that is not whole after which its person may have written more: read back, or
-    as an answer that is `_doubtful`. Never one the process before handed on."""
-    if i.kind != POST or i.target not in c.asks:
+    as an answer that is `_doubtful`. Never one the process before handed on, nor a console remark, which goes on
+    `stale` as every one from while no process ran. A remark is never an answer. An ask lapses through it only when the
+    agent does not get to read it: while it waits over 30 s, or when its handover is given up (RT-6.11 step 14)."""
+    if i.kind != POST or i.remark or i.target not in c.asks:
         return False
     if i.live:
         return not i.done and not (c.whole and i.seq not in c.broke)
@@ -532,8 +535,8 @@ def _spared(u: Item, items: list[Item], keep: list[Item], after: int) -> frozens
 
 
 def _says(i: Item) -> bool:
-    """An answer, its withdrawal or a reply; no remark."""
-    return i.answer or i.kind == POST
+    """An answer, its withdrawal or a reply; no remark (RT-6.11 step 14): it is no word of its person on the ask."""
+    return (i.answer or i.kind == POST) and not i.remark
 
 
 def _anew(seq: int, group: list[Item], on: set[int]) -> bool:
@@ -1001,7 +1004,8 @@ class Backlog:
 
     def _lapsed(self, ch: str, processed: int, today: int) -> list[Item]:
         """`lapsed`, and in stream order with it the posts on no open ask from while no process ran (`_while_off`):
-        marked CUT, of which the port keeps a mention alone (#1645). A live
+        marked CUT, of which the port keeps a mention alone (#1645), and so is a console remark on an open ask, which
+        approves nothing and is in no history (it goes on `stale`). A live
         answer that is not sure lapses too (`_doubtful`), with its ask where the agent holds an earlier one of that
         person (`_unsure`), and so does the ask of a withdrawal that finds nothing to take back (`_takes_nothing`). A reply on an open ask of which that holds, or read back, goes on marked REPLY, and its
         ask lapses where the agent holds an answer (`_reply_in_doubt`). What ends an answer

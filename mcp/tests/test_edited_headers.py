@@ -80,7 +80,7 @@ async def test_a_persons_post_on_hu_takes_the_bridges_times_a_reaction_none() ->
 
 async def test_the_headers_on_an_answer_a_remark_or_an_agents_message_change_nothing() -> None:
     """RT-6.42 step 1, RT-6.11 step 8: the bridge's headers count on `<bus>.hu` alone. On a console answer
-    (`<bus>.ans`, the same consumer), a `<bus>.remark`, an agent's DM (`<bus>.dm`, the DM consumer) or an agent's
+    (`<bus>.ans`, the same consumer), a remark (`<bus>.note`, the same), an agent's DM (`<bus>.dm`, the DM consumer) or an agent's
     post (`<bus>.ch`) they are never read: what is handed on is what is handed on without them."""
     bus, events = _unit_bus()
     attested(bus, T0)  # what people send waits for the session's own attestation (RT-6.42 step 9a)
@@ -92,12 +92,13 @@ async def test_the_headers_on_an_answer_a_remark_or_an_agents_message_change_not
     bus._hand_person = hand  # type: ignore[method-assign]
     answer = json.dumps({"v": 1, "kind": "answer", "ask": 7, "choice": "go", "card": "a" * 64,
                          "name": "Ann"}).encode()
-    for seq, (subject, data) in enumerate([("bus.ans.home.dembaca", answer), ("bus.remark.home.dembaca", _post()),
+    for seq, (subject, data) in enumerate([("bus.ans.home.dembaca", answer), ("bus.note.home.dembaca", _post()),
                                            ("bus.hu.home.dembaca", _post())], start=20):
         msg = FakeMsg(subject, _hu_reply(n, "home", seq, seq - 19), data)
         msg.headers = TIMES  # type: ignore[attr-defined]
         await bus._person_handler("home")(msg)
-    assert [(d.answer, d.times) for d in handed] == [(True, (0, 0)), (False, (1700000001500, 1700000001000))]
+    assert [(d.answer, d.remark, d.times) for d in handed] == [
+        (True, False, (0, 0)), (False, True, (0, 0)), (False, False, (1700000001500, 1700000001000))]
 
     dm = encode(natsbus.Message("post", "yes, go ahead"))
     plain = FakeMsg(f"bus.dm.{n}.agent-x", _reply(bus, DM_SINCE, 30, 1), dm)

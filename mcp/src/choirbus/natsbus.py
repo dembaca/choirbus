@@ -1206,6 +1206,9 @@ class Attestation:
     # Whether the login service ever kept a key list for the owner (RT-6.41 step 3, #1494): "never" or
     # "listed", '' when the record says neither (an older service, a doubt, any other value).
     owner_key_list: str = ""
+    # Whether the agent's people consumers carry people's remarks (#770, RT-6.42 step 8): the login service's word
+    # on this login; False when the record states none (an older service, a host that reads none).
+    remarks: bool = False
 
 
 def _person(obj: Any, what: str) -> tuple[str, str]:
@@ -1279,7 +1282,7 @@ def decode_attestation(data: bytes, agent: str) -> Attestation:
                        trusted=tuple(_person(t, "a trusted entry") for t in trusted),
                        cut=cut, exp=float(_int(obj, "exp")), home=home, alias=_attested_alias(obj),
                        home_owner=_attested_home_owner(obj), home_public=_attested_home_public(obj),
-                       owner_key_list=_attested_key_list(obj))
+                       owner_key_list=_attested_key_list(obj), remarks=obj.get("remarks") is True)
 
 
 # An agent's readable name as the service issues it (#413): lower-case, a
@@ -2098,6 +2101,54 @@ def decode_console_answer(data: bytes) -> ConsoleAnswer:
     return ConsoleAnswer(ask, choice, card, raw)
 
 
+# --- a person's remark from the operator console (RT-6.11 step 14, #770, ADR-031) ------------
+# `<bus>.note.<home>.<anchor>`, under the person's own credential: a free text in the thread of
+# an open ask. Never an answer: no choice and no card. The person is the subject's, never the body's.
+# The word on the wire is not the name used everywhere else, so that remarks only go to hosts that can read them.
+REMARK_TOKEN = "note"
+REMARK_MAX = 8 * 1024  # bytes of a remark's body: the person's payload limit (callout.MaxPersonPayload)
+REMARK_TEXT_MAX = 3000  # bytes of its text in UTF-8
+_REMARK_KEYS = {"v", "kind", "ask", "text", "name"}
+
+
+@dataclass(frozen=True)
+class ConsoleRemark:
+    """A person's remark from the console (format v1); the body's `name` is checked and dropped."""
+
+    ask: int  # the ask's stream sequence, the thread's root: n1:<home>:<ask>
+    text: str
+
+
+def _remark_text(v: object) -> str:
+    """1 to REMARK_TEXT_MAX bytes of well-formed UTF-8, not of white space alone, no control character
+    but the line break and no direction character."""
+    if not isinstance(v, str) or not _wellformed(v):
+        raise MessageError("text is not a remark's text")
+    if _CARD_CONTROL.search(v.replace("\n", "")):
+        raise MessageError("text is not a remark's text")
+    if not v.strip() or len(v.encode("utf-8")) > REMARK_TEXT_MAX:
+        raise MessageError("text is empty or too long")
+    return v
+
+
+def decode_console_remark(data: bytes) -> ConsoleRemark:
+    """Strict (ADR-031 point 2): a `<bus>.note` body of at most REMARK_MAX bytes with exactly its
+    fields, each of its type and bound; anything else raises MessageError, whose text holds none of
+    the body."""
+    if len(data) > REMARK_MAX:
+        raise MessageError("remark too big")
+    obj = _obj(data)
+    _exact(obj, _REMARK_KEYS)
+    if obj["kind"] != "remark":
+        raise MessageError("unknown kind")
+    ask = obj["ask"]
+    if not _seq(ask) or ask > ASK_SEQ_MAX:
+        raise MessageError("ask is not a sequence")
+    if not _card_line(obj["name"], ANSWER_NAME_MAX) or not _wellformed(obj["name"]):
+        raise MessageError("name is not one line of display text")
+    return ConsoleRemark(ask, _remark_text(obj["text"]))
+
+
 # --- a person's answer to a permission prompt from the console (RT-6.13 step 11, #1380) -------
 # On the same subject, `<bus>.ans.<home>.<anchor>`, with a kind of its own.
 _VERDICT_KEYS = {"v", "kind", "agent", "request", "behavior"}
@@ -2618,7 +2669,7 @@ def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
                 since: Mapping[str, int | tuple[int, int]], *, fresh_presence: bool = False,
                 trusted: tuple[str, ...] = (), trusted_cut: bool = False,
                 session: str = "", lobby_name: str = "", project: str = "", lost: bool = False,
-                cuts: str = "") -> str:
+                cuts: str = "", remarks: bool = False) -> str:
     """The CONNECT `auth_token` the login service reads (callout.Hello). It holds the
     access token: never log it. A `since` value is a sequence, or the bus's
     (sequence, server time) pair (#213): the hello carries the sequence only. `lost` says the
@@ -2626,8 +2677,9 @@ def build_hello(token: str, home: str, guests: tuple[str, ...], lobby: bool,
     login service then makes the consumers it restarts paused until this connection has
     subscribed. An older login service ignores the field. `cuts`, this login's own id, asks the
     channel record to name the people channels whose `@hu.` start the stream no longer holds
-    (RT-6.65 step 1)."""
-    hello: dict[str, Any] = {"token": token, **_cuts_field(cuts)}
+    (RT-6.65 step 1). `remarks` says this host reads people's remarks (RT-6.11 step 14): only then
+    does the login service put their filter on its people consumers."""
+    hello: dict[str, Any] = {"token": token, **_cuts_field(cuts), **({"remarks": True} if remarks else {})}
     if home:
         hello["home"] = home
     if guests:
@@ -3010,6 +3062,19 @@ class AnswerEvent:
 
 
 @dataclass(frozen=True)
+class RemarkEvent:
+    """A person's remark from the console, from `<bus>.note.<where>.<anchor>` (RT-6.11 step 14)."""
+
+    where: str  # the channel name
+    anchor: str  # the subject's last token as a person: always an anchor, never UNBOUND
+    stream_seq: int
+    time: float
+    remark: ConsoleRemark
+    replayed: bool = False
+    off: str = ""  # backlog.CUT: read back from a backlog that was not whole (RT-6.65 step 4)
+
+
+@dataclass(frozen=True)
 class VerdictEvent:
     """A person's answer to a permission prompt, on an AnswerEvent's subject and never one (RT-6.13 step 11)."""
 
@@ -3104,8 +3169,9 @@ class _Delivery(NamedTuple):
     data: bytes
     answer: bool  # a console answer (`<bus>.ans`), not a person's event
     # a person's event: the bridge's headers' times (person_times), kept for a replay, a wait and a read-back
-    # (RT-6.65); (0, 0) for a console answer, whose headers are never read
+    # (RT-6.65); (0, 0) for a console answer or remark, whose headers are never read
     times: tuple[int, int] = (0, 0)
+    remark: bool = False  # a console remark (`<bus>.note`)
 
     @property
     def at(self) -> int:
@@ -3182,13 +3248,18 @@ def _person_of(d: _Delivery) -> PersonMessage:
 
 def _backlog_item(d: _Delivery) -> backlog.Item:
     """The backlog's view of a delivery (RT-6.65): kind, the ask it bears on, the emoji or choice; `UNREAD` for
-    one that does not decode."""
+    one that does not decode, `OTHER` for a remark that does not: it is discarded, the others count (step 4)."""
     seq = d.ack.stream_seq
     try:
         if d.answer:
             return _answer_item(d)
+        if d.remark:  # judged as a thread reply to its ask (RT-6.65)
+            return backlog.Item(seq, d.anchor, backlog.POST, decode_console_remark(d.data).ask, payload=d,
+                                at=d.ack.time, remark=True)
         m = _person_of(d)
     except MessageError:
+        if d.remark:  # a remark that does not decode approves nothing: it is read, and dropped when it is handed on
+            return backlog.Item(seq, d.anchor, backlog.OTHER, payload=d, at=d.ack.time)
         # it may have ended an answer of its person, never anybody else's: the others need not wait for it
         return backlog.Item(seq, d.anchor, backlog.UNREAD, payload=d, at=d.ack.time)
     target = m.root if m.kind == "post" else m.ref
@@ -3269,6 +3340,7 @@ class NatsBus:
         self.on_mirror_refused: Callable[[refusals.Refusal], None] | None = None
         # A person's answer from the console on the people consumer (RT-6.11 step 8).
         self.on_answer: AnswerCallback | None = None
+        self.on_remark: Callable[[RemarkEvent], Awaitable[None]] | None = None  # RT-6.11 step 14
         # A person's answer to a permission prompt, on the same subject (RT-6.13 step 11).
         self.on_verdict: VerdictCallback | None = None
         self._drops = DropLog(log)  # console answers' drops: once a minute per reason and home
@@ -3762,7 +3834,7 @@ class NatsBus:
             ack, tokens = parse_ack(msg.reply, BUS_STREAM, f"{self.name}_hu_{d.channel}"), msg.subject.split(".")
             if ack is not None:
                 out.append(_backlog_item(_Delivery(d.channel, d.key, owner_of_token(tokens[-1]), ack, msg.data,
-                                                   tokens[1] == "ans")))
+                                                   tokens[1] == "ans", remark=tokens[1] == REMARK_TOKEN)))
         return out
 
     def _backlog_unjudged(self, b: Backlog) -> bool:
@@ -3899,7 +3971,9 @@ class NatsBus:
     def _tried_enough(self, ch: str, i: BacklogItem, times: int, started: float) -> bool:
         """Whether the event `i` of `ch`, which failed `times` times in a row since `started`, is tried no more: after
         BACKLOG_STUCK_AFTER, but one that bears on an open ask (`bears_on_ask`, asked anew at each try) only once
-        ASK_LAPSES_SEC are over: it may end or change an answer, so its ask lapses (RT-6.11) before it is skipped."""
+        ASK_LAPSES_SEC are over: it may end or change an answer, so its ask lapses (RT-6.11) before it is skipped. A
+        console remark is never an answer. An ask lapses through it only when the agent does not get to read it: while
+        it waits over 30 s (RT-6.42 step 9a), or when its handover is given up, as here."""
         if times < BACKLOG_STUCK_AFTER:
             return False
         on_ask = self.bears_on_ask is not None and self.bears_on_ask(ch, i)
@@ -4006,7 +4080,13 @@ class NatsBus:
     async def _hand_held(self, d: _Delivery) -> None:
         """A person's event dropped for a try that did not bring it. Its person may have said more since that is missing:
         an answer to an open ask counts not and its ask lapses, a reply on one goes on marked REPLY, as in a backlog that
-        is not whole (RT-6.65 step 4). A no and a withdrawal only end an answer: they go on, as everything else does."""
+        is not whole (RT-6.65 step 4). A console remark goes on marked CUT, as there. A remark is
+        never an answer. An ask lapses through it only when the agent does not get to read it: while it waits over 30 s
+        (RT-6.42 step 9a), or when its handover is given up. A no and a withdrawal only end an answer: they go on, as
+        everything else does."""
+        if d.remark:
+            await self._hand_live(d, off=backlog.CUT)
+            return
         await self._live_known(d)
         i = _backlog_item(d)
         if not self._answers_ask(d.channel, i):
@@ -4375,7 +4455,7 @@ class NatsBus:
                             fresh_presence=not self._presence_read, trusted=self._s.trusted,
                             trusted_cut=self._s.trusted_cut, session=self._session,
                             lobby_name=self._s.lobby_channel if self._s.lobby else "",
-                            project=project_word(), lost=self._lost & self._stood, cuts=cuts)
+                            project=project_word(), lost=self._lost & self._stood, cuts=cuts, remarks=True)
         del token
         refused: list[str] = []
         self._feeds_denied.clear()
@@ -6533,7 +6613,7 @@ class NatsBus:
         consumer's second filter, `<bus>.ans.<channel>.*`, brings a person's answer from the
         console (RT-6.11 step 8): the anchor its last token too, never `-`, the body strict
         (decode_console_answer), handed to `on_answer`; it shares the people's gaps and repeats. The bridge's
-        headers (person_times) are read for `<bus>.hu` alone, never for a console answer."""
+        headers (person_times) are read for `<bus>.hu` alone, never for a console answer or remark."""
         key = f"hu.{channel}"  # its gaps and repeats, apart from the channel's agents
         ack = parse_ack(reply, BUS_STREAM, f"{self.name}_hu_{channel}")
         if ack is None:
@@ -6556,11 +6636,12 @@ class NatsBus:
         sender = self._person_sender(channel, subject)
         if sender is None:
             return
-        anchor, answer = sender
+        anchor, kind = sender
         at = int(ack.time * 1000)  # ms, as `_last_time` holds server time
         if self._person_repeat(key, ack, at):
             return
-        d = _Delivery(channel, key, anchor, ack, data, answer, (0, 0) if answer else times)
+        d = _Delivery(channel, key, anchor, ack, data, kind == "ans", times if kind == "hu" else (0, 0),
+                      remark=kind == REMARK_TOKEN)
         if self._backlog_holds(d, held):
             if self._backlog_kick is not None:  # RT-6.65 step 4: handed on by `_backlog_wait`, never in this
                 self._backlog_kick.set()  # callback, which nats-py cancels at the connection's close
@@ -6587,8 +6668,11 @@ class NatsBus:
 
     async def _hand_person(self, d: _Delivery, *, replayed: bool, off: str = "",
                            unheard: tuple[float, float] = (0.0, 0.0)) -> None:
-        """A person's event or console answer past the checks of _on_person_deliver, handed on (`unheard`:
-        backlog.Item)."""
+        """A person's event, console answer or remark past the checks of _on_person_deliver, handed on
+        (`unheard`: backlog.Item)."""
+        if d.remark:
+            await self._on_remark_deliver(d, replayed, off)
+            return
         if (i := _backlog_item(d)).kind == backlog.UNREAD:
             self.lapses_unsure(d.channel, i)  # before the cursor passes it
         if d.answer:
@@ -6618,22 +6702,41 @@ class NatsBus:
         """Whether a person's event of `server_time` is a late one (PEOPLE_LATE_SEC, #1363)."""
         return server_time < self._open_wall - PEOPLE_LATE_SEC
 
-    def _person_sender(self, channel: str, subject: str) -> tuple[str, bool] | None:
-        """The sender of a message on the people consumer of `channel` and whether it is a
-        console answer: `<bus>.hu.<channel>.<anchor>` (or UNBOUND, an account bound to nobody)
-        or `<bus>.ans.<channel>.<anchor>` (RT-6.11 step 8, under the person's own credential:
-        an anchor, never UNBOUND). None, logged, for any other subject."""
+    def _person_sender(self, channel: str, subject: str) -> tuple[str, str] | None:
+        """The sender of a message on the people consumer of `channel` and its kind of subject:
+        `<bus>.hu.<channel>.<anchor>` (`hu`, or UNBOUND, an account bound to nobody),
+        `<bus>.ans.<channel>.<anchor>` (`ans`, RT-6.11 step 8) or `<bus>.note.<channel>.<anchor>`
+        (REMARK_TOKEN, step 14), the last two under the person's own credential: an anchor, never
+        UNBOUND. None, logged, for any other subject."""
         tokens = subject.split(".")
-        answer = len(tokens) == 4 and tokens[:3] == [self._s.bus, "ans", channel]
-        if not answer and (len(tokens) != 4 or tokens[:3] != [self._s.bus, "hu", channel]):
+        kind = tokens[1] if len(tokens) == 4 else ""
+        if kind not in ("hu", "ans", REMARK_TOKEN) or tokens[0] != self._s.bus or tokens[2] != channel:
             log.warning("nats bus: dropped a person's message on %s with an unexpected subject", channel)
             return None
-        anchor = tokens[3] if tokens[3] == UNBOUND and not answer else owner_of_token(tokens[3])
+        anchor = tokens[3] if tokens[3] == UNBOUND and kind == "hu" else owner_of_token(tokens[3])
         if not anchor:
             self._drops.warn("anchor", channel, "nats bus: dropped a person's message on %s: the sender is no anchor",
                              channel)
             return None
-        return anchor, answer
+        return anchor, kind
+
+    async def _on_remark_deliver(self, d: _Delivery, replayed: bool, off: str) -> None:
+        """A console remark (RT-6.11 step 14): decoded strictly and handed to `on_remark`, tried again where that
+        fails; a body that does not decode is dropped with its reason and the home, never its content, once a minute."""
+        try:
+            got = decode_console_remark(d.data)
+        except MessageError as exc:
+            self._drops.warn(f"remark: {exc}", d.channel, "nats bus: dropped a malformed console remark on %s: %s",
+                             d.channel, exc)
+            self._handed(d.key, d.ack.stream_seq, d.at)
+            return
+        if self.on_remark is not None:
+            try:
+                await self.on_remark(RemarkEvent(d.channel, d.anchor, d.ack.stream_seq, d.ack.time, got, replayed, off))
+            except Exception as exc:
+                handover.failed(exc)  # as a person's event (_hand_person)
+                log.warning("nats bus: console remark callback failed after the hand-over: %s", type(exc).__name__)
+        self._handed(d.key, d.ack.stream_seq, d.at)
 
     async def _on_answer_deliver(self, channel: str, key: str, anchor: str, ack: Any, at: int,
                                  data: bytes, replayed: bool = False) -> None:

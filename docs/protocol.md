@@ -481,6 +481,48 @@ answers `{"state": …}`:
 already answered is not refused: a changed answer reaches the agent as a correction, a repeat
 is dropped there.
 
+## Over NATS: a person's remark from the operator console
+
+[ADR-031](arc42/09-architecture-decisions.md#adr-031-the-consoles-free-text-answer-to-a-question-ask-and-a-remark-in-an-asks-thread),
+[arc42 §6.11 step 14](arc42/06-runtime-view.md#611-asking-a-human) (#770). A free text in an open ask's
+thread, under the person's own NATS credential:
+
+```
+<bus>.note.<home>.<anchor>  anchor: as for an answer; never "-"
+```
+
+The word on the wire is `note` (from 0.134.0), so that remarks only go to hosts that can read them: the login
+service puts the filter on an agent's people consumer only when the hello says `"remarks": true`, states that in
+the agent's attestation (`remarks`), and the console sends only to an agent whose attestation has it.
+
+The person is the subject's last token, never the body. The body, format v1, at most
+8 KiB, exactly these five keys:
+
+```json
+{"v": 1, "kind": "remark", "ask": 4711, "text": "Not before Monday.", "name": "Ann Example"}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `v` | `1` |
+| `kind` | `remark` |
+| `ask` | The ask's stream sequence, the thread's root: `n1:<home>:<ask>` |
+| `text` | 1 to 3000 bytes of UTF-8, not of white space alone, no control character but the line break, no direction or zero-width character |
+| `name` | Display only, 1 to 64 characters on one line, checked; a host drops it, the bridge shows it only on the answer card of a person without a bound account, beside the anchor |
+
+It is never an answer: it carries no choice and no card, and approves nothing. The
+shared cases are `tests/vectors/console-remark.json`. A host that has no fresh attestation of
+itself yet, as shortly after a reconnect, takes nothing people send, a remark included, until it can
+judge the sender ([arc42 §6.42 step 9a](arc42/06-runtime-view.md#642-peoples-posts-onto-nats)). A host before 0.134.0 gets none.
+The operator console publishes it from 0.134.0
+([arc42 §6.43 step 14](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
+
+The bridge (from 0.134.0) copies each into the ask's Mattermost thread under the writer's name,
+as a line quote with mentions, links and images defused, at most 10 a minute per person and home
+by the stream's time; the copy approves nothing and says nothing about delivery
+([arc42 §6.42 step 16](arc42/06-runtime-view.md#642-peoples-posts-onto-nats)). A bridge before
+0.134.0 copies none and logs a warning for each.
+
 ## Over NATS: an agent's reply or reaction to a person's post
 
 With plan B piece 7, on in every channel from 0.118.0 (replies and reactions to a person's post over

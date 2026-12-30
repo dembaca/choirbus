@@ -94,6 +94,9 @@ class Lane:
         if how.startswith("console "):
             (ask,) = server._open_asks()
             await self.answers(how.split()[1], natsbus.ask_card_sha256(ask), b"", who)
+        elif how == "remark":
+            await self.w.rig.admin.publish(f"bus.note.{HOME}.{who}", json.dumps(
+                {"v": 1, "kind": "remark", "ask": self.ask, "text": text, "name": who}).encode())
         elif how == "dm":
             body = {"v": 1, "kind": "post", "text": text, "name": who, "mm": mm, "files": 0}
             await self.w.rig.admin.publish(f"bus.hu.dm.{self.w.me}.{who}", json.dumps(body).encode())
@@ -180,7 +183,7 @@ async def pinned(world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 
 
 def _woken(item: dict[str, Any]) -> bool:
-    return not item.get("gated") and item["from_trusted_human"]
+    return not item.get("gated") and (item["from_trusted_human"] or item.get("remark_by_trusted", False))
 
 
 # --- each way to say something, the event first and the attestation first ----------------------------------------------
@@ -189,7 +192,7 @@ def _woken(item: dict[str, Any]) -> bool:
 @pytest.mark.parametrize(("how", "is_"), [
     ("no", {"kind": "reaction", "answer": "no"}), ("console no", {"kind": "reaction", "answer": "no", "via": "console"}),
     ("yes", {"kind": "reaction", "answer": "yes"}), ("console go", {"kind": "reaction", "answer": "yes", "via": "console"}),
-    ("reply", {"kind": "mention"}), ("mention", {"kind": "mention"}), ("post", {"kind": "watched_channel"})])
+    ("reply", {"kind": "mention"}), ("remark", {"kind": "remark"}), ("mention", {"kind": "mention"}), ("post", {"kind": "watched_channel"})])
 async def test_what_a_person_says_comes_once_the_own_attestation_is_there(lane: Lane, how: str, is_: dict[str, Any],
                                                                          first: str) -> None:
     await lane.gone()
@@ -212,12 +215,12 @@ async def test_what_a_person_says_comes_once_the_own_attestation_is_there(lane: 
 
 async def test_what_waits_comes_in_its_order(lane: Lane) -> None:
     await lane.gone()
-    for how, text in (("mention", "one"), ("yes", ""), ("no", ""), ("mention", "two")):
+    for how, text in (("mention", "one"), ("yes", ""), ("remark", "wait"), ("no", ""), ("mention", "two")):
         await lane.says(how, text=text)
     await lane.waits()
     await lane.back()
-    got = await lane.read(count=4)
-    assert [i.get("answer") or i["post"]["message"].split()[-1] for i in got] == ["one", "yes", "no", "two"]
+    got = await lane.read(count=5)
+    assert [i.get("answer") or i["post"]["message"].split()[-1] for i in got] == ["one", "yes", "wait", "no", "two"]
     assert all(map(_woken, got)) and lane.counted() == "no"
     await lane.nothing_more()
 
@@ -326,7 +329,7 @@ async def _pushed(seconds: float) -> list[dict[str, Any]]:
 
 
 @pytest.mark.parametrize("push", [False, True])
-@pytest.mark.parametrize("how", ["no", "console no", "signed no", "reply", "mention"])
+@pytest.mark.parametrize("how", ["no", "console no", "signed no", "reply", "remark", "mention"])
 async def test_what_is_queued_waits_there_and_others_go_on(pinned: Lane, how: str, push: bool) -> None:
     async def read(seconds: float) -> list[dict[str, Any]]:
         return await (_pushed(seconds) if push else pinned.read(seconds, count=1))
@@ -392,6 +395,18 @@ async def test_an_attestation_that_runs_out_while_it_is_read_puts_it_back(lane: 
     await lane.back()
     got = await (_pushed(3.0) if push else lane.read(count=1))
     assert [(i["answer"], _woken(i)) for i in got] == [("no", True)]
+
+
+async def test_past_the_bound_a_queued_remark_ends_a_yes(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.11 step 14: wherever it waits, here in the inbox: it may say "wait"."""
+    await lane.says("yes")
+    assert [i["answer"] for i in await lane.read(count=1)] == ["yes"] and lane.answered()
+    await _queued(lane, "remark", TRUSTED)
+    monkeypatch.setattr(backlog, "SETTLE_SEC", SOON)
+    told = [i for i in await lane.read(3.0, count=1) if i["kind"] != "hint"]
+    assert [i["kind"] for i in told] == [stall.KIND] and not lane.answered() and not lane.counted()
+    await lane.back()
+    assert [i["kind"] for i in await lane.read(count=1)] == ["remark"] and not lane.answered()
 
 
 async def test_past_the_bound_what_is_queued_ends_a_yes_and_a_direct_message_goes_on(
@@ -572,7 +587,7 @@ async def test_more_than_the_client_holds_is_read_again(lane: Lane) -> None:
 
 @pytest.mark.parametrize("behind", [False, True])
 @pytest.mark.parametrize(("how", "who"), [("no", TRUSTED), ("no", OWNER), ("back", TRUSTED), ("reply", TRUSTED),
-                                          ("console no", TRUSTED)])
+                                          ("console no", TRUSTED), ("remark", TRUSTED)])
 async def test_a_yes_lapses_while_a_later_word_waits(lane: Lane, monkeypatch: pytest.MonkeyPatch, how: str, who: str,
                                                      behind: bool) -> None:
     """The agent has the yes: it is told by an event that wakes it, and what waited comes once it can be judged."""
@@ -591,11 +606,12 @@ async def test_a_yes_lapses_while_a_later_word_waits(lane: Lane, monkeypatch: py
     assert server.PEOPLE_WAIT in (await server._no_bot_trust(server._get_client()))["attestation"]
     await lane.back()
     got = await lane.read(count=2 if behind else 1)
-    is_ = {"back": lambda i: i.get("withdrawn"), "reply": lambda i: i["post"].get("root_id") == lane.pid}.get(
+    is_ = {"back": lambda i: i.get("withdrawn"), "reply": lambda i: i["post"].get("root_id") == lane.pid,
+           "remark": lambda i: i["kind"] == "remark"}.get(
         how, lambda i: i.get("answer") == "no")
     assert len([i for i in got if is_(i)]) == 1 and all(map(_woken, got))
     assert server.PEOPLE_WAIT not in (await server._no_bot_trust(server._get_client()))["attestation"]
-    assert not lane.answered() or lane.counted(who) == "no" or how == "reply"
+    assert not lane.answered() or lane.counted(who) == "no" or how == "reply"  # a remark leaves the ask open
 
 
 async def test_a_yes_in_words_lapses_too(lane: Lane, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -608,7 +624,7 @@ async def test_a_yes_in_words_lapses_too(lane: Lane, monkeypatch: pytest.MonkeyP
     assert [i["kind"] for i in await lane.read(count=1)] == [stall.KIND] and not lane.answered()
 
 
-@pytest.mark.parametrize(("how", "who"), [("no", STRANGER), ("reply", STRANGER), ("back", OWNER), ("yes", TRUSTED),
+@pytest.mark.parametrize(("how", "who"), [("no", STRANGER), ("reply", STRANGER), ("remark", STRANGER), ("back", OWNER), ("yes", TRUSTED),
                                           ("post", TRUSTED)])
 async def test_a_yes_stands_whatever_else_waits(lane: Lane, monkeypatch: pytest.MonkeyPatch, how: str, who: str) -> None:
     """A stranger's word, another person's withdrawal of what they never said, the same yes, a post on no ask."""

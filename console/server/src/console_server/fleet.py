@@ -40,7 +40,7 @@ from choirbus.natsbus import (
     parse_ack,
 )
 
-from . import answers, foreign, notices
+from . import answers, foreign, notices, remarks
 
 log = logging.getLogger(__name__)
 # An ask older than this is shown as expired: a hint, a yes approves nothing then (RT-6.11);
@@ -727,6 +727,11 @@ class Fleet:
         att = self._attests.get(agent)
         return att[2] if att and att[2].exp > self.server_now else None
 
+    def gets_remarks(self, agent: str) -> bool:
+        """Whether a remark reaches `agent` now: the login service says its consumers carry them (#770)."""
+        att = self._fresh_attestation(agent)
+        return att is not None and att.remarks
+
     def own(self, anchor: str | None) -> set[str]:
         """The agents whose fresh attestation names `anchor` as owner: the "Mine" of the
         agents list (#283). Without the anchor, none."""
@@ -979,6 +984,10 @@ class Fleet:
                     self._foreign(agent, ask, rows[-1], me)
         return sorted(rows, key=lambda r: (not r["for_me"], r["at"]))
 
+    def remark_in_time(self, ask: natsbus.OpenAsk) -> bool:
+        """Whether the age of `ask` lets it take a remark (remarks.EXPIRED_TAKES_REMARK)."""
+        return remarks.EXPIRED_TAKES_REMARK or not self._too_late(ask)
+
     def _too_late(self, ask: natsbus.OpenAsk) -> bool:
         """Whether `ask` is past its 24 h, answered or not: no answer to it approves anything."""
         return self.server_now - ask.asked >= ASK_EXPIRED_SEC
@@ -1033,7 +1042,18 @@ class Fleet:
             and not row["agent_gone"]
             and not self._too_late(ask) and answers.release_answers(self.release_of(agent))
             and self.holders(ask.mm) == [agent])
+        card["console_remark"] = self._takes_remark(agent, home, ask, whole, row["agent_gone"])
         return card
+
+    def _takes_remark(self, agent: str, home: str, ask: natsbus.OpenAsk,
+                      whole: natsbus.OpenAsk | None, gone: bool) -> bool:
+        """Whether a console remark can reach `ask` (RT-6.43 step 14, ADR-031): as
+        `console_answer`, without what only an answer needs (the whole wording, 24 h), and never
+        on an ask the agent's server posted itself."""
+        return (self.answers_in(agent, home) and ask.mm.startswith(f"n1:{home}:") and not gone
+                and self.remark_in_time(ask)
+                and self.gets_remarks(agent) and remarks.release_remarks(self.release_of(agent))
+                and not remarks.host_ask(whole or ask) and self.holders(ask.mm) == [agent])
 
     def full_card(self, agent: str, ask: natsbus.OpenAsk) -> natsbus.OpenAsk | None:
         """The full card of `ask`, an ask of `agent`'s fresh record (#667): the card book's, when

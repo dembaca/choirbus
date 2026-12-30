@@ -998,7 +998,10 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # (EDITED_HINT); SKILL.md and the instructions stay as they were ("not_approver ... approves nothing"); on top of the
 # line above.
 # test/edited-catchup on chain/0134-dm: both sides above, recomputed.
-_MODEL_TEXT_SHA256 = "bf216c806ffcfa93eee5b539a4a7af5981d0b000244ebf10e057d17fd2ff7d96"
+# #770: the instructions and SKILL.md say a console remark approves nothing (RT-6.11 step 14), other words
+# shortened for room; a pushed tag of a remark carries `remark_by_trusted`.
+# merged with dev (#1838): both sides above, recomputed.
+_MODEL_TEXT_SHA256 = "5cd0d5c3772aa8871931f0064ffcee7f8311cf19bcd31cfda512f0f82fbdd712"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
