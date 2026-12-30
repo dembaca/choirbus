@@ -6,6 +6,14 @@ before 0.5.0 are described in the git history; entries before 0.100.0 are in
 
 ## 0.134.0
 
+### What's new
+
+- The console can show where each agent runs. An agent states the machine itself; operators see every one, members only their own agents' machines. In the graph, a switch frames the agents by their machine.
+
+### Added
+
+- **Which machine an agent runs on ([#1623](https://github.com/dembaca/choirbus/issues/1623)):** an agent's host publishes one more record beside its presence, `<presence>.machine.<owner>.<agent>`, stating where it runs — `CB_AGENT_MACHINE`, else "Kubernetes" and the pod's namespace in Kubernetes, else "Cloud" in a Claude Code cloud session, else the short host name, nothing when it looks like a container id; at most 64 printable characters, else nothing. The value is the agent's own word: display only, no right, filter or decision ever follows from it. The console's detail says "Runs on" (n/a when an older MCP server sent none), and the graph can frame the agents by their machine behind a "Runs on" switch in its head, off at start and not there at all when no shown card states a machine; a frame is grouped by owner, so two owners' "Kubernetes" never merge, and one whose agents are all gone stays and is marked — red when one vanished without signing off, grey when all signed off or nothing states a reason (the card's `left`). Operators see every machine record, one whose owner cannot be proven included; a member's console sees the machines of their own agents alone, strictly: the record's owner token and the attestation both name them. No NATS server configuration changes: the login service grants the narrow publish right with the credential, an operator's consumer reads every record, a member's reads their own agents' exact subjects; an older login service refuses the publish and the host takes it quietly (one line, tried again after ten minutes), so mixed fleets converge within one renewal cycle of 15 minutes.
+
 ## 0.133.0
 
 Needs: 0.133.0 on the central bridge before the login service.
