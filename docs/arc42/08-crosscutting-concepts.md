@@ -294,7 +294,7 @@ stream, right or limit: [the pattern record
 (ADR-026)](09-architecture-decisions.md#adr-026-organisation-patterns-per-home-and-what-a-pattern-may-not-change),
 [RT-6.62](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record).
 
-**Proposed for 0.134.0 (#1643), not built:** the owner's wish `<presence>.wish.<home>.<agent>.<role>.<anchor>` and the crown
+**From 0.134.0 (#1643):** the owner's wish `<presence>.wish.<home>.<agent>.<role>.<anchor>` and the crown
 holder's role record `<presence>.role.<home>.<agent>` in `PRESENCE`, with the rights in the rows above: the steering
 roles of [ADR-026's amendment of 2026-12-30](09-architecture-decisions.md#adr-026-organisation-patterns-per-home-and-what-a-pattern-may-not-change),
 [RT-6.70](06-runtime-view.md#670-steering-roles-the-owners-wish-the-reviewer-and-the-crown). A person has exactly two wish subjects per own agent,
