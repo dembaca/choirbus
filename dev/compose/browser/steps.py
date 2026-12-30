@@ -327,8 +327,9 @@ def show_range(page: Page, label: str) -> None:
 
 
 def agent_row(page: Page, name: str) -> Locator:
-    """An agent in the list by its name on the bus, which only the tooltip of its button has."""
-    return page.get_by_role("region", name="Agents", exact=True).locator(f"[data-agent='{name}']")
+    """An agent in the list by its name on the bus, which only the tooltip of its button has. The first of its
+    rows: under "All homes" it also stands, as a guest, in each other home it is in."""
+    return page.get_by_role("region", name="Agents", exact=True).locator(f"[data-agent='{name}']").first
 
 
 def agent_title(page: Page) -> Locator:

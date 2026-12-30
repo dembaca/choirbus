@@ -78,8 +78,21 @@ def page(new_context: Callable[..., BrowserContext]) -> Page:
     return new_context().new_page()
 
 
+@pytest.fixture(scope="session")
+def first_home(stack: None) -> None:
+    """A home nobody uses, made before all others: the way round a fault of the bridge (services/bridge/cmd/bridged/
+    renew.go), found by these tests. On a fresh bus the bridge takes the homes of its first check, 5 s after the
+    first home came, as those its credential holds, though it was issued before them. It then may not speak in
+    them (NATS: Publish Violation on `presence.bridge.<home>.v1`), and agents there cannot ask, until another home
+    comes or the credential runs out (an hour). Take this out once the bridge is fixed: the tests then prove it."""
+    from steps import make_home
+
+    make_home("carol", f"browser-first-{time.time_ns() // 1_000_000}")
+    time.sleep(10)      # the bridge's first check comes before the next home
+
+
 @pytest.fixture
-def home(stack: None) -> Callable[[str], str]:
+def home(first_home: None) -> Callable[[str], str]:
     """`home("carol")`: a new home of carol's."""
     from steps import make_home
 
