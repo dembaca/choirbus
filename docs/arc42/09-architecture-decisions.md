@@ -54,6 +54,7 @@ code does today and point here where a decision will change them.
 | ADR-043 | Keycloak groups as members of a home: the home's owner names groups by full path from a list the operator allows, never the bus's own role groups; access only from the token's claim at each credential; the bridge and the owner's view through the realm client's `view-users`, fail closed; the groups in a record of their own; trust untouched; the bridge still removes nobody | Accepted 2026-12-23 (ask n1:ai-agent-bus-dev:33288); the login service built for 0.132.0 (RT-6.61), the console not yet; who enters a group decided by the owner 2026-12-23; the rest postponed by the owner 2026-12-23 | #1328 |
 | ADR-044 | Monitoring of the central components: few metrics per service without a label naming a person, agent or home, nine alert rules, a Grafana dashboard, all off by default in the chart; new metrics pages on a listener of their own behind a NetworkPolicy without a token; a small own text writer in the Go services; NATS through the ready-made exporter; service health for operators on the console's Stats page | Accepted 2026-12-26 by the owner; proposed and updated 2026-12-23, targeted at 0.133.0; built but for the console's tiles | #1406, #190 |
 | ADR-045 | Foreign requests per person: "Accept foreign requests from" Nobody, People I approve or Home members, a default and per home, for the person's own agents; at "People I approve" the server holds a stranger's request back and asks once per person, home and agent, the yes in the signed record; followed tasks, mandates and answers to the agent's own questions pass at every level; answers only, never a task or an approval; without a record today's rule | Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey for 0.132.0, the part without (#1507) for 0.133.0; the host's part (holding back, the ask, its answers) and the console's Manage and Asks pages built; the preselected level and the signature decided by the owner 2026-12-24 | #1495 |
+| ADR-046 | The bridge proves its copies in the history answer: each part's `result` names, from the bridge's own id map, which posts are its copies (`copies`, with the NATS sender and the stream's time of the original) and which are its note lines (`notes`); a host takes a post for a copy by that word or by the bot's record, the word only with the sender and time it holds itself; reading and attribution only; a copy counts only when its origin is proven | Accepted 2026-12-30; built 0.134.0 (RT-6.42 step 11, RT-6.63 step 5) | #1642, #1689 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -11025,3 +11026,104 @@ before a yes. A person with a passkey can open their agents to others only with 
 console login. An answer can still say
 more than the person wanted: the runtime texts and the person's choice of level limit it, the bus does
 not.
+
+---
+
+## ADR-046: The bridge proves its copies in the history answer
+
+**Status:** Accepted 2026-12-30; built 0.134.0 (RT-6.42 step 11, RT-6.63 step 5; #1642, #1689).
+
+**Context** (checked against `dev`):
+
+- **A host reads Mattermost only through the bridge's history answer** (the request kind `history`,
+  RT-6.42 step 11). The bridge writes each NATS post into Mattermost as a copy, under the sender's own
+  bot where it has one, else under the bridge's shared bot.
+- **A host knows a copy only by a bot's record.** It takes a Mattermost post for the copy of a NATS
+  post where the bridge's record names the post's author the bot of that post's sender
+  (`NatsPort._bridge_author`, `_agent_bot`). A copy under the bridge's shared bot, and one under an
+  agent's bot whose record is gone (a swept bot), is not known: a person's reply to it leaves the
+  thread of the post it answers (#1689), and after a restart an agent without a bot reads its own
+  copies as "held back, from an author this host cannot name" (#1642).
+- **The prop proves nothing.** Any bot can set `<prefix>nats_id`, and the bridge's own note lines
+  (an answer's, a fold's, a remark's) carry the ask's `nats_id` under the bridge's bot.
+- **The bridge knows.** Its id map (`p.<home>.<seq>` in `BUS_BRIDGE`) names the Mattermost post it
+  made for each sequence.
+
+**Decision:**
+
+1. **One proof for both issues: the bridge says in the history answer which posts are its copies.**
+   Two keys of each part's `result`, beside `posts`, for that part's posts:
+   `"copies": {"<Mattermost post id>": {"of": "n1:<home>:<seq>", "sender": "<NATS name>", "at": <ns>}}`
+   and `"notes": {"<Mattermost post id>": "n1:<home>:<seq>"}`. Not inside a post and not in its
+   props: a host up to 0.133.0 passes an unknown key of the result by, and would carry a new key of
+   a post into what it shows (`Post.raw`).
+2. **The proof is the map.** For each post of the page that carries `<prefix>nats_id` of this home
+   and is not deleted the bridge reads the map's entry of that sequence; only where it names exactly
+   this Mattermost id and is no reaction's does the post go into `copies`. The prop only picks the
+   entry. At most one map read per post with the prop, bounded by the read's limit; no new subject,
+   no new right (section 8.3 is unchanged).
+3. **The entry keeps the sender and the original's time.** The mirror writes two new fields with a
+   copy: `sender`, the NATS sender's name, and `at`, **the stream's timestamp of the original message
+   in nanoseconds since the epoch**: the number JetStream names in the delivery of that message, which
+   the bridge's reader and a host's consumer both get for the same sequence. A host holds a post's
+   time as that timestamp cut to milliseconds (`create_at`, from the delivery's seconds as a float
+   times 1000) and an open ask's as that cut to seconds (the asks file), so it turns `at` the same way
+   (`nats_port.stream_ms`) and compares whole numbers, with no tolerance; a time in milliseconds from
+   the bridge could differ from the host's by one through the float. An entry from before this
+   release, a reaction's and one of a person's own post have neither: `sender` "" and no `at`.
+4. **Notes.** A post of the bridge's own bot that carries the prop, is not the map's copy and has
+   no `<prefix>shown_as` (which the mirror writes on every copy, so an older copy whose sequence the
+   map gave away is never called a note) is a note line of the bridge about that post, and goes into
+   `notes`. A note is never a copy.
+5. **The host believes the word only with what it holds itself** (`NatsPort._said_copy`). The
+   answer's entries are read strictly and kept by Mattermost id in a bounded memory (4096, the oldest
+   first; a later answer that does not name a post takes nothing back). A post is the copy of a
+   sequence when the bridge named this very post for exactly that sequence and
+   - the memory holds the post: `sender` is its NATS sender and `at` its time;
+   - the memory lacks it: it is an open ask of this session, `sender` the session's own name and
+     `at` the ask's second; any other unknown sequence is no copy, as before.
+   Else the bots' records decide exactly as before. Either proof is enough; nothing that held is
+   loosened.
+6. **A reused sequence.** After a reset `BUS` stream the sequences start again while the map keeps
+   its entries 400 days, so the map can name an old copy for a new post, even one of the same
+   sender. `at` tells them apart: a word whose time is not the one the host holds, and a word
+   without a sender or a time, proves nothing.
+7. **The boundary.** The word serves reading and attribution only: a person's reply stays in the
+   thread and a person's reaction counts for the post, each checked per person as for a copy known by
+   a bot's record; `get_thread` and `list_recent` read back a copy whose named sender is the reading
+   agent or one of its owner's (RT-6.63 step 5), and a note line reads as the bridge's where it is
+   held. It sets neither `from_trusted_human` nor `from_agent`, wakes nobody and makes no task;
+   `tasks.py` does not read it.
+8. **A copy counts only when its origin is proven.** Where the host reads a Mattermost post as the
+   NATS post it copies (the foreign-request reads, the open call, the watch, a task's claim while
+   `ad-hoc` counts), the post must be the bridge's by one of the two proofs: the bridge's word that
+   it is its copy of that sequence, or the bridge's record of the bot it stands under. A post with
+   the prop and neither proof stands for no NATS post; it stays as hidden as a copy is. From a bridge
+   that answers no `copies` the bot's record is the only proof, so the bridge is updated before the
+   hosts.
+
+**Compatibility:**
+
+| Host | Bridge | What happens |
+|------|--------|--------------|
+| up to 0.133.0 | 0.134.0 | the host passes the two keys by; the bots' records as before |
+| 0.134.0 | up to 0.133.0 | no keys; the bots' records as before, a copy under the shared bot is no proven copy |
+| 0.134.0 | 0.134.0 | either proof |
+
+No `Needs:` line. A rollback of the bridge to 0.133.0 reads the map this release wrote: it decodes an
+entry with plain `json.Unmarshal`, which passes `sender` and `at` by (pinned by a test of the store).
+The history answer's result has a fixture and a row in the older hosts' table (section 8.1).
+
+**Alternatives:**
+
+- *The bridge bot's id in the bridge's signal,* so a host knows the shared bot. Rejected: hosts up to
+  0.133.0 read the signal strictly and lose the home's bridge on a new field, and the bridge's note
+  lines carry the ask's `nats_id` under the same bot, so the bot's id alone would make each of them a
+  copy.
+- *The last bot id in the agent's bot record,* so a swept bot's copies stay known. Rejected: older
+  hosts read that record strictly too, and it does not cover the bridge's shared bot.
+
+**Consequences:** a second word of the bridge that hosts believe, beside the bot record (RISK-45). A
+copy made before 0.134.0 has no sender in the map and stays known only by its bot's record. A host
+that reads a channel through a bridge before 0.134.0 takes a copy under the shared bot for no proven
+copy.
