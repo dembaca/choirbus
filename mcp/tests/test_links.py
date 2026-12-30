@@ -366,6 +366,29 @@ def test_the_chosen_answer_of_an_open_ask_is_kept_past_the_newest():
     _kept_of(asks.chosen_answers, bot, first, later)
 
 
+def test_an_old_open_question_is_no_approval():
+    """RT-6.11, RT-6.25: an open question older than the newest asks keeps its kind, so it is not counted as an ask
+    for an approval."""
+    bot, first, _ = _past_the_newest(kind="question")
+    assert not asks.approval_open(bot, first) and not asks.approval_or_gone(bot, first)
+
+
+def test_the_record_of_an_old_open_ask_carries_its_card_unchanged():
+    """RT-6.43 step 5: what `records` sends for an open ask is the same after more than the newest asks."""
+    bot, first = "d" * 26, "f" * 26
+    asks.add(bot, first, "bob", first, title="head", kind="question", answers=["A", "B"],
+             card={"context": "why", "recommendation": "A", "decision": "what", "where": "here"},
+             typed={"class": "approach"})
+
+    def record():
+        return next(r for r in asks.records(bot) if r[0] == first)
+
+    before = record()
+    assert before[3] == "head" and before[6]["context"] == "why" and before[6]["answers"] == ["A", "B"]
+    for i in range(asks.TITLES + 2):
+        asks.add(bot, f"{i:02d}" + "a" * 24, "bob", title="newer", card={"context": "other"})
+    assert record() == before
+
 
 
 # The vectors the MCP server and the bridge share (#627, `tests/vectors/links.json`): `out` is
