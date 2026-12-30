@@ -21,7 +21,7 @@ Obj = dict[str, Any]
 ME, HOME, OTHER = "ann.k", "projekt-x", "projekt-y"
 AT = NOW + 1000  # the reader's clock
 LAPTOP, PHONE, OLD, STRANGER = (FixedDev.make(f"own-settings-{n}") for n in ("laptop", "phone", "old", "stranger"))
-APPROVALS, REQUESTS, FOLLOW = "chat-approvals", "foreign-requests", "follow"
+APPROVALS, REQUESTS, FOLLOW, PATTERN = "chat-approvals", "foreign-requests", "follow", "pattern"
 NONE, UNKNOWN = {"state": "none"}, {"state": "unknown"}
 
 ABOUT = (
@@ -30,8 +30,8 @@ ABOUT = (
     "order, `times` for the same bytes several times; `at` in an answer is a record's place with each counted. `levels` "
     "is what holds per home. A host sees one home's subject and more than a browser: the highest number it saw signed "
     "(its login store), which keys count for approvals there, a fixed pin, its key list's end, at most eight records of "
-    "one setting. These cases leave all of that out: a host whose every listed key counts and that looked for a setting "
-    "long before.")
+    "one setting. It counts a `pattern` only from the home's owner, by its own login record. These cases leave all of "
+    "that out: a host whose every listed key counts, that looked for a setting long before, in a home the person owns.")
 
 
 def times(at: int) -> Obj:
@@ -52,6 +52,11 @@ def requests(level: str = "approved", at: int = 0, by: FixedDev = LAPTOP, **kw: 
 def follow(at: int = 0, by: FixedDev = LAPTOP, **kw: Any) -> Obj:
     return {"v": 1, "kind": FOLLOW, "signer": ME, "signer_key": by.cred, "home": HOME, "persons": ["bob.k"],
             "owner": "named", "sandboxed": "no", "repo": "", "hosts": [], "until": NOW + 30 * DAY, **times(at)} | kw
+
+
+def pattern(at: int = 0, by: FixedDev = LAPTOP, **kw: Any) -> Obj:
+    return {"v": 1, "kind": PATTERN, "signer": ME, "signer_key": by.cred, "home": HOME, "pattern": "ad-hoc",
+            "partners": "none", "until": NOW + 30 * DAY, **times(at)} | kw
 
 
 def envelope(body: bytes, proofs: Obj, **kw: Any) -> bytes:
@@ -91,12 +96,12 @@ def case(why: str, *records: bytes | tuple[str, bytes] | tuple[str, bytes, int],
     rows = [("", r) if isinstance(r, bytes) else r for r in records]
     given = [{"home": r[0] or HOME, "raw": b64u(r[1]), **({"times": r[2]} if len(r) > 2 else {})} for r in rows]
     homes = list(dict.fromkeys(r["home"] for r in given))
-    empty: Obj = {APPROVALS: NONE, REQUESTS: NONE, FOLLOW: {h: NONE for h in homes}, "refused": [], "unsigned": [],
+    empty: Obj = {APPROVALS: NONE, REQUESTS: NONE, "refused": [], "unsigned": [],
                   "full": [], "levels": {h: ["all", "as-today", []] for h in homes}}
-    follows = empty[FOLLOW] | want.pop(FOLLOW, {})
+    per_home = {kind: {h: NONE for h in homes} | want.pop(kind, {}) for kind in (FOLLOW, PATTERN)}
     levels = empty["levels"] | want.pop("levels", {})
     return {"why": why, "now": now, **({"keys": keys} if keys else {}), "records": given,
-            "want": empty | want | {FOLLOW: follows, "levels": levels}}
+            "want": empty | want | per_home | {"levels": levels}}
 
 
 def in_force(at: int = 0) -> Obj:
@@ -153,12 +158,11 @@ def form_cases() -> list[Obj]:
         ("a signed one that names no key", "schema", of(good | {"signer_key": ""})),
     ]
     removal = {"v": 1, "kind": "key-removed", "signer": ME, "signer_key": LAPTOP.cred, "target": PHONE.cred, **times(0)}
-    pattern = {"v": 1, "kind": "pattern", "signer": ME, "signer_key": LAPTOP.cred, "home": HOME, "pattern": "ad-hoc",
-               "partners": "none", "until": NOW + 30 * DAY, **times(0)}
     return [case(f"a follow refused: {why}", raw, refused=[refused(rule)]) for why, rule, raw in broken] + [
         case("a key's object, which no host takes from here", signed(removal), refused=[refused("kind")]),
-        case("a home's pattern, no setting of these (ADR-026 point 3), beside approvals that count", signed(pattern),
-             signed(approvals(at=-100)), refused=[refused("kind")], **{APPROVALS: in_force(1)},
+        case("a home's pattern (ADR-026 point 3) beside approvals and a follow that count", signed(pattern()),
+             signed(approvals(at=-100)), signed(follow()), **{
+                 APPROVALS: in_force(1), FOLLOW: {HOME: in_force(2)}, PATTERN: {HOME: in_force()}},
              levels={HOME: ["host", "as-today", []]})]
 
 
@@ -290,6 +294,49 @@ def follow_cases() -> list[Obj]:
     ]
 
 
+def pattern_cases() -> list[Obj]:
+    one, back = signed(pattern()), signed(pattern(5, pattern="coordinator"))
+    same, open_ = signed(pattern(5)), signed(pattern(5, partners="allowed"))
+    twin = signed(pattern(5, until=NOW + 29 * DAY))
+    gone = signed(pattern(9, OLD), OLD)
+    first = min((0, 1), key=lambda i: signedobj.digest(signedobj.unb64u(json.loads((same, twin)[i])["object"])))
+
+    def got(found: Obj) -> Obj:
+        return {PATTERN: {HOME: found}}
+    return [
+        case("a pattern: each home has its own", one, (OTHER, signed(pattern(3, home=OTHER))),
+             **{PATTERN: {HOME: in_force(), OTHER: in_force(1)}}),
+        case("a pattern: the newest of a home holds, in whatever order it came", back, one, **got(in_force())),
+        case("a pattern: `coordinator` is a setting too, not an end", one, back, **got(in_force(1))),
+        case("a pattern: past its end", signed(pattern(until=AT)), **got(ended())),
+        case("a pattern: an ended one brings no older one back", one, signed(pattern(5, until=AT)), **got(ended(1))),
+        case("a pattern: two of one second, `coordinator` before `ad-hoc`, come last", same, back, **got(in_force(1))),
+        case("a pattern: two of one second, `coordinator` before `ad-hoc`, come first", back, same, **got(in_force())),
+        case("a pattern: two of one second, partners `none` before `allowed`", open_, same, **got(in_force(1))),
+        case("a pattern: two of one second, else the lower digest", same, twin, **got(in_force(first))),
+        case("a pattern: the lower digest, whatever came first", twin, same, **got(in_force(1 - first))),
+        case("a pattern of the future counts for nothing, the older one stays", one, signed(pattern(1061)),
+             refused=[refused("iat-future", 1)], **got(in_force())),
+        case("a pattern on another home's subject counts for nothing", one, signed(pattern(5, home=OTHER)),
+             refused=[refused("home", 1)], **got(in_force())),
+        case("a pattern of another person", one, signed(pattern(5, signer="bob.k")), refused=[refused("signer", 1)],
+             **got(in_force())),
+        case("a newer pattern by a key off the list sets the home's aside", one, gone,
+             refused=[refused("signer-key", 1)], **got(doubt("suspended", 9))),
+        case("a pattern by a key off the list does so alone too", gone, refused=[refused("signer-key")],
+             **got(doubt("suspended", 9))),
+        case("an older pattern by a key off the list does nothing", signed(pattern(10)), gone,
+             refused=[refused("signer-key", 1)], **got(in_force())),
+        case("a newer pattern that verifies ends that", one, gone, signed(pattern(9)), refused=[refused("signer-key", 1)],
+             **got(in_force(2))),
+        case("a forged pattern does not set it aside", one, signed(pattern(9), STRANGER), refused=[refused("signature", 1)],
+             **got(in_force())),
+        case("a pattern this release does not know is dropped", one, signed(pattern(9, pattern="solo")),
+             refused=[refused("schema", 1)], **got(in_force())),
+        case("a pattern never comes without a signature", bare(pattern()), refused=[refused("schema")]),
+    ]
+
+
 def unsigned_cases() -> list[Obj]:
     return [
         case("records without a signature are no setting", bare(follow(9)), bare(requests("nobody", 9)), signed(follow()),
@@ -306,11 +353,11 @@ def full_cases() -> list[Obj]:
     host = signed(approvals())
     return [
         case("a full subject: what is missing is unknown", (HOME, host, 32), (OTHER, host), full=[HOME],
-             **{APPROVALS: in_force(32), REQUESTS: UNKNOWN, FOLLOW: {HOME: UNKNOWN}}, levels={HOME: ["host", "as-today", []]}),
+             **{APPROVALS: in_force(32), REQUESTS: UNKNOWN, FOLLOW: {HOME: UNKNOWN}, PATTERN: {HOME: UNKNOWN}}, levels={HOME: ["host", "as-today", []]}),
         case("one short of it: there is none", (HOME, host, 31), **{APPROVALS: in_force(30)},
              levels={HOME: ["host", "as-today", []]}),
         case("full of what counts for nothing", (HOME, b"{", 32), full=[HOME], refused=[refused("json", i) for i in range(32)],
-             **{APPROVALS: UNKNOWN, REQUESTS: UNKNOWN, FOLLOW: {HOME: UNKNOWN}}),
+             **{APPROVALS: UNKNOWN, REQUESTS: UNKNOWN, FOLLOW: {HOME: UNKNOWN}, PATTERN: {HOME: UNKNOWN}}),
     ]
 
 
@@ -323,5 +370,5 @@ def build() -> Obj:
         # OLD stands in both lists: a key named as removed counts for nothing
         "keys": {"rp_id": RP, "origin": ORIGIN, "keys": keys, "removed": [{"credential_id": OLD.cred, "at": NOW - DAY}]},
         "cases": [*form_cases(), *signature_cases(), *approvals_cases(), *requests_cases(), *follow_cases(),
-                  *unsigned_cases(), *full_cases()],
+                  *pattern_cases(), *unsigned_cases(), *full_cases()],
     }

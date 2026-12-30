@@ -14,11 +14,11 @@ from typing import Any
 
 import own_settings_vectors
 import pytest
-from own_settings_vectors import APPROVALS, FOLLOW, ME, REQUESTS
+from own_settings_vectors import APPROVALS, FOLLOW, ME, PATTERN, REQUESTS
 from test_follow import world  # noqa: F401 — the pinned host, for every test here
 from test_pinning import DAY, NOW
 
-from choirbus import approvallevel, follow, foreignrecord, natsbus, ownerkeys, pinning, signedobj, trust, unsigned
+from choirbus import approvallevel, follow, foreignrecord, natsbus, ownerkeys, pattern, pinning, signedobj, trust, unsigned
 from choirbus.signedobj import SignedObjectError
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -27,6 +27,7 @@ if os.environ.get("CB_WRITE_OWN_SETTINGS_VECTORS") == "1":
     FILE.write_text(json.dumps(own_settings_vectors.build(), indent=1, ensure_ascii=False) + "\n")
 VECTORS = json.loads(FILE.read_text())
 Obj = dict[str, Any]
+PER_HOME = {FOLLOW: pinning.follow, PATTERN: pinning.pattern}  # what holds for the one home it names
 Rows = list[tuple[str, bytes]]  # (the home of the subject, the envelope), in the stream's order
 ELSEWHERE = "elsewhere"  # a home no record names: a `foreign-requests` gives it "members", which hides no reason
 
@@ -36,8 +37,8 @@ REASONS = {"size", "json", "duplicate-key", "number", "envelope", "base64url", "
            "cross-origin", "origin", "auth-data", "rp-id", "presence", "user-verification", "key", "not-pinned",
            "iat-future", "home"}
 # What the host says of a setting (`why`), as the state it stands for.
-WHYS = (("no signed setting", "none"), ("no follow record", "none"), ("cannot be used", "none"),
-        ("suspended", "suspended"), ("ended", "ended"), ("has run out", "ended"), ("of the future", "future"),
+WHYS = (("no signed setting", "none"), ("no follow record", "none"), ("no pattern record", "none"), ("cannot be used", "none"),
+        ("suspended", "suspended"), ("ended", "ended"), ("has run out", "ended"), ("ran out", "ended"), ("of the future", "future"),
         ("cannot read", "unreadable"), ("same second", "same-second"))
 
 
@@ -84,16 +85,16 @@ def _judged(home: str, raw: bytes, at: pinning.Host) -> tuple[str, str]:
             return exc.rule, ""
         c = unsigned.parse(raw)
         return _rule(unsigned._check, c, ME, at.now) or _astray(c, home), c.kind
-    if not natsbus._take_trust_object(raw, ME) or c.kind == "pattern":  # taken too (pattern.py), but none of these settings
+    if not natsbus._take_trust_object(raw, ME):
         return "kind", ""
-    if c.kind == FOLLOW:
-        return _astray(c, home) or _rule(pinning.follow, c, at), ""
+    if c.kind in PER_HOME:
+        return _astray(c, home) or _rule(PER_HOME[c.kind], c, at), ""
     return _rule(pinning.chat_approvals if c.kind == APPROVALS else pinning.foreign_requests, c, at), ""
 
 
 def _astray(c: pinning.Checked, home: str) -> str:
-    """A host asks for its own home's follow alone and reads its own home's subject alone."""
-    return "home" if c.kind == FOLLOW and c.obj["home"] != home else ""
+    """A host asks for its own home's follow and pattern alone and reads its own home's subject alone."""
+    return "home" if c.kind in PER_HOME and c.obj["home"] != home else ""
 
 
 def _found(why: str, digest: str, iat: int) -> Obj:
@@ -118,6 +119,22 @@ def _follow_of(home: str, rows: Rows, now: int) -> Obj:
     follow.delivered(0, first=True)
     _, why = follow.current(home, now)
     held, aside = follow._kept.get(home), follow._suspended.get(home, (0, ""))[0]
+    return _found(why, held.digest if held else "", aside)
+
+
+def _pattern_of(home: str, rows: Rows, now: int) -> Obj:
+    """The same for the home's pattern (pattern.py), in a home the person owns."""
+    follow.reset()
+    pattern.reset()
+    own: Any = SimpleNamespace(home=home, home_owner=ME, owner_anchor=ME)
+    pattern.bind(lambda: own)
+    for at, raw in rows:
+        if at == home:
+            pattern.offer(raw, now, sender=ME)
+    follow.delivered(0, first=True)
+    _, why = pattern.current(now)
+    held, aside = pattern._kept.get(home), pattern._suspended.get(home, (0, ""))[0]
+    pattern.reset()
     return _found(why, held.digest if held else "", aside)
 
 
@@ -169,6 +186,7 @@ def test_the_host_gives_the_vectors_answers(case: Obj, host: SimpleNamespace) ->
     assert [{"at": i, "kind": kind} for i, (rule, kind) in enumerate(judged) if kind and not rule] == want["unsigned"]
     homes = list(dict.fromkeys(home for home, _ in rows))
     assert {h: _follow_of(h, rows, now) for h in homes} == {h: _want(f, rows) for h, f in want[FOLLOW].items()}
+    assert {h: _pattern_of(h, rows, now) for h in homes} == {h: _want(f, rows) for h, f in want[PATTERN].items()}
     levels: dict[str, list[Any]] = {h: [] for h in homes}
     approvallevel.reset()  # what `_judged` handed the modules is gone
     foreignrecord.reset()

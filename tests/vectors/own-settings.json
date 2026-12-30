@@ -1,5 +1,5 @@
 {
- "about": "What a person's own trust subjects <trust>.<home>.<anchor> may hold and which of it is their setting, for the console's page (console/web/src/trust/ownSettings.ts) and a host (mcp/src/choirbus). `records` in the stream's order, `times` for the same bytes several times; `at` in an answer is a record's place with each counted. `levels` is what holds per home. A host sees one home's subject and more than a browser: the highest number it saw signed (its login store), which keys count for approvals there, a fixed pin, its key list's end, at most eight records of one setting. These cases leave all of that out: a host whose every listed key counts and that looked for a setting long before.",
+ "about": "What a person's own trust subjects <trust>.<home>.<anchor> may hold and which of it is their setting, for the console's page (console/web/src/trust/ownSettings.ts) and a host (mcp/src/choirbus). `records` in the stream's order, `times` for the same bytes several times; `at` in an answer is a record's place with each counted. `levels` is what holds per home. A host sees one home's subject and more than a browser: the highest number it saw signed (its login store), which keys count for approvals there, a fixed pin, its key list's end, at most eight records of one setting. It counts a `pattern` only from the home's owner, by its own login record. These cases leave all of that out: a host whose every listed key counts, that looked for a setting long before, in a home the person owns.",
  "me": "ann.k",
  "subject_keeps": 32,
  "keys": {
@@ -52,11 +52,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -71,6 +66,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -90,11 +95,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -109,6 +109,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -128,11 +138,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -147,6 +152,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -166,11 +181,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -185,6 +195,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -204,11 +224,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -223,6 +238,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -242,11 +267,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -261,6 +281,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -280,11 +310,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -299,6 +324,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -318,11 +353,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -337,6 +367,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -356,11 +396,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -375,6 +410,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -394,11 +439,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -413,6 +453,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -432,11 +482,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -451,6 +496,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -470,11 +525,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -489,6 +539,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -508,11 +568,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -527,6 +582,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -546,11 +611,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -565,6 +625,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -584,11 +654,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -603,6 +668,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -622,11 +697,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -641,6 +711,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -660,11 +740,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -679,6 +754,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -698,11 +783,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -717,6 +797,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -736,11 +826,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -755,6 +840,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -774,11 +869,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -793,6 +883,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -812,11 +912,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -831,6 +926,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -850,11 +955,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -869,6 +969,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -888,11 +998,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -907,6 +1012,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -926,11 +1041,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -945,6 +1055,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -964,11 +1084,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -983,11 +1098,21 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
   {
-   "why": "a home's pattern, no setting of these (ADR-026 point 3), beside approvals that count",
+   "why": "a home's pattern (ADR-026 point 3) beside approvals and a follow that count",
    "now": 1800001000,
    "records": [
     {
@@ -997,6 +1122,10 @@
     {
      "home": "projekt-x",
      "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUprWldaaGRXeDBJam9pWVd4c0lpd2laWGh3SWpveE9EQXdNREF6TlRBd0xDSm9iMjFsY3lJNlczc2lhRzl0WlNJNkluQnliMnBsYTNRdGVDSXNJbXhsZG1Wc0lqb2lhRzl6ZENKOVhTd2lhV0YwSWpveE56azVPVGs1T1RBd0xDSnJhVzVrSWpvaVkyaGhkQzFoY0hCeWIzWmhiSE1pTENKdWIyNWpaU0k2SWtGQlFVRkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRWlMQ0p6YVdkdVpYSWlPaUpoYm00dWF5SXNJbk5wWjI1bGNsOXJaWGtpT2lKWk0wcHNXa014ZG1ReU5IUmpNbFl3WkVkc2RWb3pUWFJpUjBaM1pFYzVkeUlzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaWNHcEpSR2xYY0hGdll6azRiRmRXTlVoWmRsWXRYMlZNVTBvNVdtMUlibmxPWlRBeWQxWnBVVE51WXlKOSIsInNpZ25hdHVyZSI6Ik1FUUNJRmNLTkhsYlVsQl9Qc1RBaXdaOFZxbUVJQkw5bVp0X2FWS1hSRWpnTG5pMEFpQXNSbHpORzh0TUVoUWN2aHpWM3kzd0pXaEpJUTFFcl9oazJZVVlzdDRha2cifX0sInYiOjF9"
+    },
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EQXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pvYjNOMGN5STZXMTBzSW1saGRDSTZNVGd3TURBd01EQXdNQ3dpYTJsdVpDSTZJbVp2Ykd4dmR5SXNJbTV2Ym1ObElqb2lRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCUVNJc0ltOTNibVZ5SWpvaWJtRnRaV1FpTENKd1pYSnpiMjV6SWpwYkltSnZZaTVySWwwc0luSmxjRzhpT2lJaUxDSnpZVzVrWW05NFpXUWlPaUp1YnlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVdrZFVURVpZTjJwdlVucFBlazVLVlZGTU9ISXROWGRwWTNWTE0zbzRiQzB3V1ZCUVowSTFPSHB5WnlKOSIsInNpZ25hdHVyZSI6Ik1FVUNJUUNZUzBxbmlQclV5TkFqWVZmRFhtZ0pXRVF4eVV3Qm1QLUFkeDdnZXVnZVhBSWdhQnlKWUl5RVFIOXFVZ0tHeVJGcXVTR081eC1iWXk4bENBUnI4cGNsRmM0In19LCJ2IjoxfQ"
     }
    ],
    "want": {
@@ -1007,17 +1136,7 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
-    "refused": [
-     {
-      "at": 0,
-      "reason": "kind"
-     }
-    ],
+    "refused": [],
     "unsigned": [],
     "full": [],
     "levels": {
@@ -1026,6 +1145,18 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 2
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 0
+     }
     }
    }
   },
@@ -1050,11 +1181,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -1069,6 +1195,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1093,11 +1229,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -1112,6 +1243,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1136,11 +1277,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -1155,6 +1291,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1179,11 +1325,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -1198,6 +1339,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1222,11 +1373,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -1241,6 +1387,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1265,11 +1421,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -1284,6 +1435,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1308,11 +1469,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -1327,6 +1483,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1351,11 +1517,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -1370,6 +1531,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1394,11 +1565,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -1413,6 +1579,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1437,11 +1613,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -1456,6 +1627,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1480,11 +1661,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -1499,6 +1675,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1523,11 +1709,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -1542,6 +1723,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1566,11 +1757,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -1585,6 +1771,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1609,11 +1805,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -1628,6 +1819,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1652,11 +1853,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -1671,6 +1867,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1704,11 +1910,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -1723,6 +1924,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1748,11 +1959,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -1767,6 +1973,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1781,11 +1997,12 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {},
     "refused": [],
     "unsigned": [],
     "full": [],
-    "levels": {}
+    "levels": {},
+    "follow": {},
+    "pattern": {}
    }
   },
   {
@@ -1809,14 +2026,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-y": {
-      "state": "none"
-     },
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -1831,6 +2040,22 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-y": {
+      "state": "none"
+     },
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-y": {
+      "state": "none"
+     },
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1855,14 +2080,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     },
-     "projekt-y": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -1877,6 +2094,22 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     },
+     "projekt-y": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     },
+     "projekt-y": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1906,11 +2139,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -1920,6 +2148,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1940,11 +2178,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -1954,6 +2187,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -1974,11 +2217,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -1988,6 +2226,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2012,11 +2260,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2026,6 +2269,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2051,11 +2304,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2065,6 +2313,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2089,11 +2347,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2103,6 +2356,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2128,11 +2391,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -2147,6 +2405,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2171,11 +2439,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -2190,6 +2453,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2214,11 +2487,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -2233,6 +2501,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2253,11 +2531,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2267,6 +2540,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2287,11 +2570,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2301,6 +2579,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2329,11 +2617,6 @@
      "state": "in-force",
      "at": 2
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2345,6 +2628,16 @@
        "bob.k"
       ]
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2365,11 +2658,6 @@
      "state": "in-force",
      "at": 0
     },
-    "follow": {
-     "projekt-y": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2379,6 +2667,16 @@
       "members",
       []
      ]
+    },
+    "follow": {
+     "projekt-y": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-y": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2399,11 +2697,6 @@
      "state": "ended",
      "at": 0
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2413,6 +2706,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2433,11 +2736,6 @@
      "state": "ended",
      "at": 0
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2447,6 +2745,16 @@
       "nobody",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2472,11 +2780,6 @@
      "why": "same-second",
      "iat": 1800000000
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2486,6 +2789,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2515,14 +2828,6 @@
      "why": "same-second",
      "iat": 1800000005
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     },
-     "projekt-y": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2537,6 +2842,22 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     },
+     "projekt-y": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     },
+     "projekt-y": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2562,11 +2883,6 @@
      "why": "future",
      "iat": 1800001061
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2576,6 +2892,16 @@
       "nobody",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2601,11 +2927,6 @@
      "why": "future",
      "iat": 1800001061
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2615,6 +2936,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2640,11 +2971,6 @@
      "why": "unreadable",
      "iat": 1800000009
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -2659,6 +2985,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2679,11 +3015,6 @@
      "state": "in-force",
      "at": 0
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2695,6 +3026,16 @@
        "bob.k"
       ]
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2720,11 +3061,6 @@
      "state": "in-force",
      "at": 0
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2736,6 +3072,16 @@
        "bob.k"
       ]
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2759,16 +3105,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "in-force",
-      "at": 0
-     },
-     "projekt-y": {
-      "state": "in-force",
-      "at": 1
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2783,6 +3119,24 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 0
+     },
+     "projekt-y": {
+      "state": "in-force",
+      "at": 1
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     },
+     "projekt-y": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2806,12 +3160,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "in-force",
-      "at": 0
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2821,6 +3169,17 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 0
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2844,12 +3203,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "ended",
-      "at": 1
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2859,6 +3212,17 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "ended",
+      "at": 1
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2882,12 +3246,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "in-force",
-      "at": 1
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2897,6 +3255,17 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 1
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2916,12 +3285,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "ended",
-      "at": 0
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2931,6 +3294,17 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "ended",
+      "at": 0
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2954,12 +3328,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "ended",
-      "at": 1
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -2969,6 +3337,17 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "ended",
+      "at": 1
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -2992,12 +3371,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "ended",
-      "at": 0
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -3007,6 +3380,17 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "ended",
+      "at": 0
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -3030,12 +3414,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "in-force",
-      "at": 0
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -3045,6 +3423,17 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 0
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -3068,12 +3457,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "in-force",
-      "at": 0
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -3088,6 +3471,17 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 0
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -3111,12 +3505,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "in-force",
-      "at": 0
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -3131,6 +3519,17 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 0
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -3154,13 +3553,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "doubt",
-      "why": "suspended",
-      "iat": 1800000009
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -3175,6 +3567,18 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "doubt",
+      "why": "suspended",
+      "iat": 1800000009
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -3194,13 +3598,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "doubt",
-      "why": "suspended",
-      "iat": 1800000009
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -3215,6 +3612,18 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "doubt",
+      "why": "suspended",
+      "iat": 1800000009
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -3238,12 +3647,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "in-force",
-      "at": 0
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -3258,6 +3661,17 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 0
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -3285,12 +3699,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "in-force",
-      "at": 2
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -3305,6 +3713,17 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 2
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -3328,12 +3747,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "in-force",
-      "at": 0
-     }
-    },
     "refused": [
      {
       "at": 1,
@@ -3348,6 +3761,17 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 0
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -3371,11 +3795,877 @@
     "foreign-requests": {
      "state": "none"
     },
+    "refused": [
+     {
+      "at": 1,
+      "reason": "schema"
+     }
+    ],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
     "follow": {
      "projekt-x": {
       "state": "in-force",
       "at": 0
      }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
+    }
+   }
+  },
+  {
+   "why": "a pattern: each home has its own",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EQXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EQXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVNHeGZhV1JxZEVsa01rdDVOM1V3VXpOWWIxcHhTME5VUlc5ME55MXJOSEZNWDJVMk1UQmFZekpOTkNKOSIsInNpZ25hdHVyZSI6Ik1FVUNJRDBZYXV1UEt2aVRQRjZsUlBaMkZqR0NySFhWNWJsamtEcWllSjIzN0lOVEFpRUF3Umc1SVpmbHJxT2xqUThRVGxUUEFSMjU0U3h2YXNFc3JZWnJpWEtiSm5jIn19LCJ2IjoxfQ"
+    },
+    {
+     "home": "projekt-y",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1ETXNJbWh2YldVaU9pSndjbTlxWld0MExYa2lMQ0pwWVhRaU9qRTRNREF3TURBd01ETXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVpFUndPSFZyYVZCeFRFMXRNVFIwZG05elpXeG5iVUpLZVZKQk1Hc3pWV2RNZW1SdFRTMDBYMHMxYnlKOSIsInNpZ25hdHVyZSI6Ik1FVUNJQmViMTlaQl9YQ3BPS1NuNDh5MXJDWDFmdDVOR3FrSGdhVnZJM1ZzLXo2VEFpRUE1UkpTclRscS1zV1JQajkxbjZVSHdFV0FIc1U3TEdDODZqbm0tajlBMWZjIn19LCJ2IjoxfQ"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "refused": [],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ],
+     "projekt-y": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     },
+     "projekt-y": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 0
+     },
+     "projekt-y": {
+      "state": "in-force",
+      "at": 1
+     }
+    }
+   }
+  },
+  {
+   "why": "a pattern: the newest of a home holds, in whatever order it came",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EVXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EVXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltTnZiM0prYVc1aGRHOXlJaXdpYzJsbmJtVnlJam9pWVc1dUxtc2lMQ0p6YVdkdVpYSmZhMlY1SWpvaVdUTktiRnBETVhaa01qUjBZekpXTUdSSGJIVmFNMDEwWWtkR2QyUkhPWGNpTENKMWJuUnBiQ0k2TVRnd01qVTVNakF3TUN3aWRpSTZNWDAiLCJwcm9vZnMiOnsiYXNzZXJ0aW9uIjp7ImF1dGhlbnRpY2F0b3JfZGF0YSI6Ilh6aHdOMkN6UEtzaXg4UXpQVnJFRjhCaGFQY1ZtMWt6VnZDTURXai1LbTRGQUFBQUFBIiwiY2xpZW50X2RhdGFfanNvbiI6ImV5SjBlWEJsSWpvaWQyVmlZWFYwYUc0dVoyVjBJaXdpYjNKcFoybHVJam9pYUhSMGNITTZMeTlqYjI1emIyeGxMbVY0WVcxd2JHVXViM0puSWl3aVkyaGhiR3hsYm1kbElqb2lZVjlyVjBRd2FIVnVRVFpzYTIxdWREZ3lNWFJNVmxWQ2RYZzFUR1YyUVVsSE5ISkNaVVF3VDBOS1NTSjkiLCJzaWduYXR1cmUiOiJNRVFDSUMtSWlORmRadlVBOVRSeU1pbl9ZZTA3WHktOXdQV2I0NjFmYjdLTENPOUxBaUJDWlR0YmlWX1NMYV9RaUhVMk9jWFFCUUhwZ1kxbzJncWRHYnJwcU1sRWp3In19LCJ2IjoxfQ"
+    },
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EQXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EQXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVNHeGZhV1JxZEVsa01rdDVOM1V3VXpOWWIxcHhTME5VUlc5ME55MXJOSEZNWDJVMk1UQmFZekpOTkNKOSIsInNpZ25hdHVyZSI6Ik1FVUNJRDBZYXV1UEt2aVRQRjZsUlBaMkZqR0NySFhWNWJsamtEcWllSjIzN0lOVEFpRUF3Umc1SVpmbHJxT2xqUThRVGxUUEFSMjU0U3h2YXNFc3JZWnJpWEtiSm5jIn19LCJ2IjoxfQ"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "refused": [],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 0
+     }
+    }
+   }
+  },
+  {
+   "why": "a pattern: `coordinator` is a setting too, not an end",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EQXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EQXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVNHeGZhV1JxZEVsa01rdDVOM1V3VXpOWWIxcHhTME5VUlc5ME55MXJOSEZNWDJVMk1UQmFZekpOTkNKOSIsInNpZ25hdHVyZSI6Ik1FVUNJRDBZYXV1UEt2aVRQRjZsUlBaMkZqR0NySFhWNWJsamtEcWllSjIzN0lOVEFpRUF3Umc1SVpmbHJxT2xqUThRVGxUUEFSMjU0U3h2YXNFc3JZWnJpWEtiSm5jIn19LCJ2IjoxfQ"
+    },
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EVXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EVXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltTnZiM0prYVc1aGRHOXlJaXdpYzJsbmJtVnlJam9pWVc1dUxtc2lMQ0p6YVdkdVpYSmZhMlY1SWpvaVdUTktiRnBETVhaa01qUjBZekpXTUdSSGJIVmFNMDEwWWtkR2QyUkhPWGNpTENKMWJuUnBiQ0k2TVRnd01qVTVNakF3TUN3aWRpSTZNWDAiLCJwcm9vZnMiOnsiYXNzZXJ0aW9uIjp7ImF1dGhlbnRpY2F0b3JfZGF0YSI6Ilh6aHdOMkN6UEtzaXg4UXpQVnJFRjhCaGFQY1ZtMWt6VnZDTURXai1LbTRGQUFBQUFBIiwiY2xpZW50X2RhdGFfanNvbiI6ImV5SjBlWEJsSWpvaWQyVmlZWFYwYUc0dVoyVjBJaXdpYjNKcFoybHVJam9pYUhSMGNITTZMeTlqYjI1emIyeGxMbVY0WVcxd2JHVXViM0puSWl3aVkyaGhiR3hsYm1kbElqb2lZVjlyVjBRd2FIVnVRVFpzYTIxdWREZ3lNWFJNVmxWQ2RYZzFUR1YyUVVsSE5ISkNaVVF3VDBOS1NTSjkiLCJzaWduYXR1cmUiOiJNRVFDSUMtSWlORmRadlVBOVRSeU1pbl9ZZTA3WHktOXdQV2I0NjFmYjdLTENPOUxBaUJDWlR0YmlWX1NMYV9RaUhVMk9jWFFCUUhwZ1kxbzJncWRHYnJwcU1sRWp3In19LCJ2IjoxfQ"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "refused": [],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 1
+     }
+    }
+   }
+  },
+  {
+   "why": "a pattern: past its end",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EQXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EQXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREF3TURFd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaU5YTlFXV3BrWVRKVmNWUkhXa2w1WVZjMGRWcHVZa2gxUW5CVGVsSXRZVkV6YTJ4MlpIWnBZbVJHV1NKOSIsInNpZ25hdHVyZSI6Ik1FWUNJUUNGTXk3aWhhdTdBcXM4QndEMmhfNHhNd21TZVU1d05YcDQ3c3N4aVBxREFBSWhBT05vejhKQ0JVeG53X3RKWHdHcVd1SjZjeWJkRmtaTWVXSTdibmUxdTRpQSJ9fSwidiI6MX0"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "refused": [],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "ended",
+      "at": 0
+     }
+    }
+   }
+  },
+  {
+   "why": "a pattern: an ended one brings no older one back",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EQXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EQXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVNHeGZhV1JxZEVsa01rdDVOM1V3VXpOWWIxcHhTME5VUlc5ME55MXJOSEZNWDJVMk1UQmFZekpOTkNKOSIsInNpZ25hdHVyZSI6Ik1FVUNJRDBZYXV1UEt2aVRQRjZsUlBaMkZqR0NySFhWNWJsamtEcWllSjIzN0lOVEFpRUF3Umc1SVpmbHJxT2xqUThRVGxUUEFSMjU0U3h2YXNFc3JZWnJpWEtiSm5jIn19LCJ2IjoxfQ"
+    },
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EVXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EVXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREF3TURFd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVltOURUMnhmZFdveVNrNUVhbGxOTjAxUVpsVkJkM2N5UkdGWE5FMVhjRW93VEhkbVJEQTRZMDVRTUNKOSIsInNpZ25hdHVyZSI6Ik1FWUNJUURCcXBlZmVhNFRqZ20wWVgtZ202S0Y0SEIzb09qMk5GUjRJZmc1b3VjUDNBSWhBTFIxQzY0OTBTUWY4SmgxZUhLeUJDZVVhbjJKMnhfbi1ZQm44LXhDNjNBQiJ9fSwidiI6MX0"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "refused": [],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "ended",
+      "at": 1
+     }
+    }
+   }
+  },
+  {
+   "why": "a pattern: two of one second, `coordinator` before `ad-hoc`, come last",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EVXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EVXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVUxUlZaakZQU0ZKcmVqbFFYMDB5YVdvMFNVSmxjVFZZTVdSdlQzVjRkbTFwTmxaNE1taHNUR3hwV1NKOSIsInNpZ25hdHVyZSI6Ik1FVUNJUUNGZTNMMUxRWG9LdHFZV2hKRExnb2tqVDhYOTEwbEdzQ2ZIb3prWmgyMzJ3SWdjaU1FanpkNFZDeXhBTFlIZWZWTnVJY244TWFiQnVIay1UT1VVTFBzQXJvIn19LCJ2IjoxfQ"
+    },
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EVXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EVXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltTnZiM0prYVc1aGRHOXlJaXdpYzJsbmJtVnlJam9pWVc1dUxtc2lMQ0p6YVdkdVpYSmZhMlY1SWpvaVdUTktiRnBETVhaa01qUjBZekpXTUdSSGJIVmFNMDEwWWtkR2QyUkhPWGNpTENKMWJuUnBiQ0k2TVRnd01qVTVNakF3TUN3aWRpSTZNWDAiLCJwcm9vZnMiOnsiYXNzZXJ0aW9uIjp7ImF1dGhlbnRpY2F0b3JfZGF0YSI6Ilh6aHdOMkN6UEtzaXg4UXpQVnJFRjhCaGFQY1ZtMWt6VnZDTURXai1LbTRGQUFBQUFBIiwiY2xpZW50X2RhdGFfanNvbiI6ImV5SjBlWEJsSWpvaWQyVmlZWFYwYUc0dVoyVjBJaXdpYjNKcFoybHVJam9pYUhSMGNITTZMeTlqYjI1emIyeGxMbVY0WVcxd2JHVXViM0puSWl3aVkyaGhiR3hsYm1kbElqb2lZVjlyVjBRd2FIVnVRVFpzYTIxdWREZ3lNWFJNVmxWQ2RYZzFUR1YyUVVsSE5ISkNaVVF3VDBOS1NTSjkiLCJzaWduYXR1cmUiOiJNRVFDSUMtSWlORmRadlVBOVRSeU1pbl9ZZTA3WHktOXdQV2I0NjFmYjdLTENPOUxBaUJDWlR0YmlWX1NMYV9RaUhVMk9jWFFCUUhwZ1kxbzJncWRHYnJwcU1sRWp3In19LCJ2IjoxfQ"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "refused": [],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 1
+     }
+    }
+   }
+  },
+  {
+   "why": "a pattern: two of one second, `coordinator` before `ad-hoc`, come first",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EVXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EVXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltTnZiM0prYVc1aGRHOXlJaXdpYzJsbmJtVnlJam9pWVc1dUxtc2lMQ0p6YVdkdVpYSmZhMlY1SWpvaVdUTktiRnBETVhaa01qUjBZekpXTUdSSGJIVmFNMDEwWWtkR2QyUkhPWGNpTENKMWJuUnBiQ0k2TVRnd01qVTVNakF3TUN3aWRpSTZNWDAiLCJwcm9vZnMiOnsiYXNzZXJ0aW9uIjp7ImF1dGhlbnRpY2F0b3JfZGF0YSI6Ilh6aHdOMkN6UEtzaXg4UXpQVnJFRjhCaGFQY1ZtMWt6VnZDTURXai1LbTRGQUFBQUFBIiwiY2xpZW50X2RhdGFfanNvbiI6ImV5SjBlWEJsSWpvaWQyVmlZWFYwYUc0dVoyVjBJaXdpYjNKcFoybHVJam9pYUhSMGNITTZMeTlqYjI1emIyeGxMbVY0WVcxd2JHVXViM0puSWl3aVkyaGhiR3hsYm1kbElqb2lZVjlyVjBRd2FIVnVRVFpzYTIxdWREZ3lNWFJNVmxWQ2RYZzFUR1YyUVVsSE5ISkNaVVF3VDBOS1NTSjkiLCJzaWduYXR1cmUiOiJNRVFDSUMtSWlORmRadlVBOVRSeU1pbl9ZZTA3WHktOXdQV2I0NjFmYjdLTENPOUxBaUJDWlR0YmlWX1NMYV9RaUhVMk9jWFFCUUhwZ1kxbzJncWRHYnJwcU1sRWp3In19LCJ2IjoxfQ"
+    },
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EVXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EVXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVUxUlZaakZQU0ZKcmVqbFFYMDB5YVdvMFNVSmxjVFZZTVdSdlQzVjRkbTFwTmxaNE1taHNUR3hwV1NKOSIsInNpZ25hdHVyZSI6Ik1FVUNJUUNGZTNMMUxRWG9LdHFZV2hKRExnb2tqVDhYOTEwbEdzQ2ZIb3prWmgyMzJ3SWdjaU1FanpkNFZDeXhBTFlIZWZWTnVJY244TWFiQnVIay1UT1VVTFBzQXJvIn19LCJ2IjoxfQ"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "refused": [],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 0
+     }
+    }
+   }
+  },
+  {
+   "why": "a pattern: two of one second, partners `none` before `allowed`",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EVXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EVXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSmhiR3h2ZDJWa0lpd2ljR0YwZEdWeWJpSTZJbUZrTFdodll5SXNJbk5wWjI1bGNpSTZJbUZ1Ymk1cklpd2ljMmxuYm1WeVgydGxlU0k2SWxrelNteGFRekYyWkRJMGRHTXlWakJrUjJ4MVdqTk5kR0pIUm5ka1J6bDNJaXdpZFc1MGFXd2lPakU0TURJMU9USXdNREFzSW5ZaU9qRjkiLCJwcm9vZnMiOnsiYXNzZXJ0aW9uIjp7ImF1dGhlbnRpY2F0b3JfZGF0YSI6Ilh6aHdOMkN6UEtzaXg4UXpQVnJFRjhCaGFQY1ZtMWt6VnZDTURXai1LbTRGQUFBQUFBIiwiY2xpZW50X2RhdGFfanNvbiI6ImV5SjBlWEJsSWpvaWQyVmlZWFYwYUc0dVoyVjBJaXdpYjNKcFoybHVJam9pYUhSMGNITTZMeTlqYjI1emIyeGxMbVY0WVcxd2JHVXViM0puSWl3aVkyaGhiR3hsYm1kbElqb2lhMmxEWmxCR1UyczNjVFZOVnpWV01tTnViR3MzYmpsb1UyeGhUbk5UUTB0V1ozWnZSUzFuVVdOclVTSjkiLCJzaWduYXR1cmUiOiJNRVVDSVFDTjE5NEhWX2s0RF9NX3h3NC15UmJqeGREY2V4XzVtSnhCa04yZ3AzOUlWQUlnR0pGX3FTd3VuZ1doclBoRGdFWEhmNjFSSmpxa1JsM1o1NW03SmYyQkt5cyJ9fSwidiI6MX0"
+    },
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EVXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EVXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVUxUlZaakZQU0ZKcmVqbFFYMDB5YVdvMFNVSmxjVFZZTVdSdlQzVjRkbTFwTmxaNE1taHNUR3hwV1NKOSIsInNpZ25hdHVyZSI6Ik1FVUNJUUNGZTNMMUxRWG9LdHFZV2hKRExnb2tqVDhYOTEwbEdzQ2ZIb3prWmgyMzJ3SWdjaU1FanpkNFZDeXhBTFlIZWZWTnVJY244TWFiQnVIay1UT1VVTFBzQXJvIn19LCJ2IjoxfQ"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "refused": [],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 1
+     }
+    }
+   }
+  },
+  {
+   "why": "a pattern: two of one second, else the lower digest",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EVXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EVXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVUxUlZaakZQU0ZKcmVqbFFYMDB5YVdvMFNVSmxjVFZZTVdSdlQzVjRkbTFwTmxaNE1taHNUR3hwV1NKOSIsInNpZ25hdHVyZSI6Ik1FVUNJUUNGZTNMMUxRWG9LdHFZV2hKRExnb2tqVDhYOTEwbEdzQ2ZIb3prWmgyMzJ3SWdjaU1FanpkNFZDeXhBTFlIZWZWTnVJY244TWFiQnVIay1UT1VVTFBzQXJvIn19LCJ2IjoxfQ"
+    },
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EVXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EVXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxTURVMk1EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVNIUm5UelU1VEVOaVozQXhWQzE1YjFSMk1sVjNYMVp3Y1hBNVdIRXphRTUxVkZaeVkyZFNUV3B3VFNKOSIsInNpZ25hdHVyZSI6Ik1FVUNJR2t6ZDlxWVlFU0Z0Mk9pWTR6QlI4dVZ3eUE4ZWR5dE9rMmkxYm9NY09GMEFpRUE4cTZYX2tZSzRmOFBmckNUVXlOUjB0aXg3LTk0bGZoWHJSSFVJVWY3SThnIn19LCJ2IjoxfQ"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "refused": [],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 1
+     }
+    }
+   }
+  },
+  {
+   "why": "a pattern: the lower digest, whatever came first",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EVXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EVXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxTURVMk1EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVNIUm5UelU1VEVOaVozQXhWQzE1YjFSMk1sVjNYMVp3Y1hBNVdIRXphRTUxVkZaeVkyZFNUV3B3VFNKOSIsInNpZ25hdHVyZSI6Ik1FVUNJR2t6ZDlxWVlFU0Z0Mk9pWTR6QlI4dVZ3eUE4ZWR5dE9rMmkxYm9NY09GMEFpRUE4cTZYX2tZSzRmOFBmckNUVXlOUjB0aXg3LTk0bGZoWHJSSFVJVWY3SThnIn19LCJ2IjoxfQ"
+    },
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EVXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EVXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVUxUlZaakZQU0ZKcmVqbFFYMDB5YVdvMFNVSmxjVFZZTVdSdlQzVjRkbTFwTmxaNE1taHNUR3hwV1NKOSIsInNpZ25hdHVyZSI6Ik1FVUNJUUNGZTNMMUxRWG9LdHFZV2hKRExnb2tqVDhYOTEwbEdzQ2ZIb3prWmgyMzJ3SWdjaU1FanpkNFZDeXhBTFlIZWZWTnVJY244TWFiQnVIay1UT1VVTFBzQXJvIn19LCJ2IjoxfQ"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "refused": [],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 0
+     }
+    }
+   }
+  },
+  {
+   "why": "a pattern of the future counts for nothing, the older one stays",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EQXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EQXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVNHeGZhV1JxZEVsa01rdDVOM1V3VXpOWWIxcHhTME5VUlc5ME55MXJOSEZNWDJVMk1UQmFZekpOTkNKOSIsInNpZ25hdHVyZSI6Ik1FVUNJRDBZYXV1UEt2aVRQRjZsUlBaMkZqR0NySFhWNWJsamtEcWllSjIzN0lOVEFpRUF3Umc1SVpmbHJxT2xqUThRVGxUUEFSMjU0U3h2YXNFc3JZWnJpWEtiSm5jIn19LCJ2IjoxfQ"
+    },
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURRMk5qRXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURFd05qRXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVJpMTBiSEpyTjA1UlJUTlhORXBEVTAwMk1XSk9kRGhMT1V4SU5WTmFVMUJDT0hoS1NWUlZRM1ZyUVNKOSIsInNpZ25hdHVyZSI6Ik1FVUNJUURDcVhCeWVoNHVpT01wVm83bHRmVVdjd0lfS25WMW9HT0lxWkZHQTc4bW5BSWdCRHp2RDRBWjBUUk56eTNESzdGVlI4RVkybVlZdl9OM3RnN2pWYW5hVTNrIn19LCJ2IjoxfQ"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "refused": [
+     {
+      "at": 1,
+      "reason": "iat-future"
+     }
+    ],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 0
+     }
+    }
+   }
+  },
+  {
+   "why": "a pattern on another home's subject counts for nothing",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EQXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EQXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVNHeGZhV1JxZEVsa01rdDVOM1V3VXpOWWIxcHhTME5VUlc5ME55MXJOSEZNWDJVMk1UQmFZekpOTkNKOSIsInNpZ25hdHVyZSI6Ik1FVUNJRDBZYXV1UEt2aVRQRjZsUlBaMkZqR0NySFhWNWJsamtEcWllSjIzN0lOVEFpRUF3Umc1SVpmbHJxT2xqUThRVGxUUEFSMjU0U3h2YXNFc3JZWnJpWEtiSm5jIn19LCJ2IjoxfQ"
+    },
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EVXNJbWh2YldVaU9pSndjbTlxWld0MExYa2lMQ0pwWVhRaU9qRTRNREF3TURBd01EVXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaWJXRjFTRkpxVTBkelNYTkRaVXBrY0dwMldqWTJXbFV6T1RJMVdqVnpWbFZST0ZkZlNIQmZjbkZZVlNKOSIsInNpZ25hdHVyZSI6Ik1FUUNJQTlQUUlUUGpnak45NFRjSHpEaEU0M3lCRXVTZEQ4a3czTTgybWFRVWxTeEFpQlBRTXJWQldyMF9zOFEyUkVUZ21Jc1owcG9YUE1aRTVFU0pDV2NjRDE1RHcifX0sInYiOjF9"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "refused": [
+     {
+      "at": 1,
+      "reason": "home"
+     }
+    ],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 0
+     }
+    }
+   }
+  },
+  {
+   "why": "a pattern of another person",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EQXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EQXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVNHeGZhV1JxZEVsa01rdDVOM1V3VXpOWWIxcHhTME5VUlc5ME55MXJOSEZNWDJVMk1UQmFZekpOTkNKOSIsInNpZ25hdHVyZSI6Ik1FVUNJRDBZYXV1UEt2aVRQRjZsUlBaMkZqR0NySFhWNWJsamtEcWllSjIzN0lOVEFpRUF3Umc1SVpmbHJxT2xqUThRVGxUUEFSMjU0U3h2YXNFc3JZWnJpWEtiSm5jIn19LCJ2IjoxfQ"
+    },
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EVXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EVXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltSnZZaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVpFbFdjV0ZHWDJKbmNHeDJjRGRRVWpWMk1sVnRSa3RYTXpoRU1sZDZOa0pETkZOS1NscG5ZWEpSU1NKOSIsInNpZ25hdHVyZSI6Ik1FUUNJRjlqdVNoSWRXR2ZDc2tNZGg2MmlHUDJlbkJsMkVIT0d3cEdjVlRqMW1qbEFpQWpISm9CbWo5N0hhMDdsdHlzUlBOWnFhOVl0SHZQU1d4THJGOERMZjZJMEEifX0sInYiOjF9"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "refused": [
+     {
+      "at": 1,
+      "reason": "signer"
+     }
+    ],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 0
+     }
+    }
+   }
+  },
+  {
+   "why": "a newer pattern by a key off the list sets the home's aside",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EQXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EQXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVNHeGZhV1JxZEVsa01rdDVOM1V3VXpOWWIxcHhTME5VUlc5ME55MXJOSEZNWDJVMk1UQmFZekpOTkNKOSIsInNpZ25hdHVyZSI6Ik1FVUNJRDBZYXV1UEt2aVRQRjZsUlBaMkZqR0NySFhWNWJsamtEcWllSjIzN0lOVEFpRUF3Umc1SVpmbHJxT2xqUThRVGxUUEFSMjU0U3h2YXNFc3JZWnJpWEtiSm5jIn19LCJ2IjoxfQ"
+    },
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1Ea3NJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01Ea3NJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSXllR3NpTENKMWJuUnBiQ0k2TVRnd01qVTVNakF3TUN3aWRpSTZNWDAiLCJwcm9vZnMiOnsiYXNzZXJ0aW9uIjp7ImF1dGhlbnRpY2F0b3JfZGF0YSI6Ilh6aHdOMkN6UEtzaXg4UXpQVnJFRjhCaGFQY1ZtMWt6VnZDTURXai1LbTRGQUFBQUFBIiwiY2xpZW50X2RhdGFfanNvbiI6ImV5SjBlWEJsSWpvaWQyVmlZWFYwYUc0dVoyVjBJaXdpYjNKcFoybHVJam9pYUhSMGNITTZMeTlqYjI1emIyeGxMbVY0WVcxd2JHVXViM0puSWl3aVkyaGhiR3hsYm1kbElqb2lVemRKUnpaQ2REQnVVRlJxZFVwcGRuUnFWMHg2U1RsaFpHaHVhMmc0ZGtodGIwMXhUM2hMVlhkVVRTSjkiLCJzaWduYXR1cmUiOiJNRVFDSUdQYkRjQURxR1VGM3g5M2JsWW52VDU1aGl0VUxaaTdQYUdFai1XYUlJTlNBaUFvQ3BVOWZYZEV2ejIzc2V1UnFrYm9rblJKMTFRcGlOYTBQQnQ5aFZOcmZ3In19LCJ2IjoxfQ"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "refused": [
+     {
+      "at": 1,
+      "reason": "signer-key"
+     }
+    ],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "doubt",
+      "why": "suspended",
+      "iat": 1800000009
+     }
+    }
+   }
+  },
+  {
+   "why": "a pattern by a key off the list does so alone too",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1Ea3NJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01Ea3NJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSXllR3NpTENKMWJuUnBiQ0k2TVRnd01qVTVNakF3TUN3aWRpSTZNWDAiLCJwcm9vZnMiOnsiYXNzZXJ0aW9uIjp7ImF1dGhlbnRpY2F0b3JfZGF0YSI6Ilh6aHdOMkN6UEtzaXg4UXpQVnJFRjhCaGFQY1ZtMWt6VnZDTURXai1LbTRGQUFBQUFBIiwiY2xpZW50X2RhdGFfanNvbiI6ImV5SjBlWEJsSWpvaWQyVmlZWFYwYUc0dVoyVjBJaXdpYjNKcFoybHVJam9pYUhSMGNITTZMeTlqYjI1emIyeGxMbVY0WVcxd2JHVXViM0puSWl3aVkyaGhiR3hsYm1kbElqb2lVemRKUnpaQ2REQnVVRlJxZFVwcGRuUnFWMHg2U1RsaFpHaHVhMmc0ZGtodGIwMXhUM2hMVlhkVVRTSjkiLCJzaWduYXR1cmUiOiJNRVFDSUdQYkRjQURxR1VGM3g5M2JsWW52VDU1aGl0VUxaaTdQYUdFai1XYUlJTlNBaUFvQ3BVOWZYZEV2ejIzc2V1UnFrYm9rblJKMTFRcGlOYTBQQnQ5aFZOcmZ3In19LCJ2IjoxfQ"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "refused": [
+     {
+      "at": 0,
+      "reason": "signer-key"
+     }
+    ],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "doubt",
+      "why": "suspended",
+      "iat": 1800000009
+     }
+    }
+   }
+  },
+  {
+   "why": "an older pattern by a key off the list does nothing",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1UQXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01UQXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVl6RnBkRXhUTkMxa1JVcHFWV1ZvWlVkM2VFMU1OMjFqUXkwMFNIZEhaM0ZZTWw4eVgxTnlNM05EYXlKOSIsInNpZ25hdHVyZSI6Ik1FWUNJUUNrWmhKSmhaTXhJQzZkakp1WUgxWFhHdUY1ZTNSZFBIclVETy1MU1BPMXdBSWhBTzJNR3VCVWdaQXVIWkNRWnpBY0ticEJTS3dsd0dKNXVXZlc4RzMxYkJLcCJ9fSwidiI6MX0"
+    },
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1Ea3NJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01Ea3NJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSXllR3NpTENKMWJuUnBiQ0k2TVRnd01qVTVNakF3TUN3aWRpSTZNWDAiLCJwcm9vZnMiOnsiYXNzZXJ0aW9uIjp7ImF1dGhlbnRpY2F0b3JfZGF0YSI6Ilh6aHdOMkN6UEtzaXg4UXpQVnJFRjhCaGFQY1ZtMWt6VnZDTURXai1LbTRGQUFBQUFBIiwiY2xpZW50X2RhdGFfanNvbiI6ImV5SjBlWEJsSWpvaWQyVmlZWFYwYUc0dVoyVjBJaXdpYjNKcFoybHVJam9pYUhSMGNITTZMeTlqYjI1emIyeGxMbVY0WVcxd2JHVXViM0puSWl3aVkyaGhiR3hsYm1kbElqb2lVemRKUnpaQ2REQnVVRlJxZFVwcGRuUnFWMHg2U1RsaFpHaHVhMmc0ZGtodGIwMXhUM2hMVlhkVVRTSjkiLCJzaWduYXR1cmUiOiJNRVFDSUdQYkRjQURxR1VGM3g5M2JsWW52VDU1aGl0VUxaaTdQYUdFai1XYUlJTlNBaUFvQ3BVOWZYZEV2ejIzc2V1UnFrYm9rblJKMTFRcGlOYTBQQnQ5aFZOcmZ3In19LCJ2IjoxfQ"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "refused": [
+     {
+      "at": 1,
+      "reason": "signer-key"
+     }
+    ],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 0
+     }
+    }
+   }
+  },
+  {
+   "why": "a newer pattern that verifies ends that",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EQXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EQXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVNHeGZhV1JxZEVsa01rdDVOM1V3VXpOWWIxcHhTME5VUlc5ME55MXJOSEZNWDJVMk1UQmFZekpOTkNKOSIsInNpZ25hdHVyZSI6Ik1FVUNJRDBZYXV1UEt2aVRQRjZsUlBaMkZqR0NySFhWNWJsamtEcWllSjIzN0lOVEFpRUF3Umc1SVpmbHJxT2xqUThRVGxUUEFSMjU0U3h2YXNFc3JZWnJpWEtiSm5jIn19LCJ2IjoxfQ"
+    },
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1Ea3NJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01Ea3NJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSXllR3NpTENKMWJuUnBiQ0k2TVRnd01qVTVNakF3TUN3aWRpSTZNWDAiLCJwcm9vZnMiOnsiYXNzZXJ0aW9uIjp7ImF1dGhlbnRpY2F0b3JfZGF0YSI6Ilh6aHdOMkN6UEtzaXg4UXpQVnJFRjhCaGFQY1ZtMWt6VnZDTURXai1LbTRGQUFBQUFBIiwiY2xpZW50X2RhdGFfanNvbiI6ImV5SjBlWEJsSWpvaWQyVmlZWFYwYUc0dVoyVjBJaXdpYjNKcFoybHVJam9pYUhSMGNITTZMeTlqYjI1emIyeGxMbVY0WVcxd2JHVXViM0puSWl3aVkyaGhiR3hsYm1kbElqb2lVemRKUnpaQ2REQnVVRlJxZFVwcGRuUnFWMHg2U1RsaFpHaHVhMmc0ZGtodGIwMXhUM2hMVlhkVVRTSjkiLCJzaWduYXR1cmUiOiJNRVFDSUdQYkRjQURxR1VGM3g5M2JsWW52VDU1aGl0VUxaaTdQYUdFai1XYUlJTlNBaUFvQ3BVOWZYZEV2ejIzc2V1UnFrYm9rblJKMTFRcGlOYTBQQnQ5aFZOcmZ3In19LCJ2IjoxfQ"
+    },
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1Ea3NJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01Ea3NJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVdubFVTWEZFYlVSdmNraDNVR0pmVlVvMWJVRklkRkJXZFV0TlZGUnVkM2x0TVVGUldGRndTSEExTkNKOSIsInNpZ25hdHVyZSI6Ik1FVUNJUURZNWQyazU1RERibmtlb1V5NmJPanZHYXY5TjNrUkxJQkdOdDQyZml4aEVnSWdiRkxkQ3NqdUJXd1NtQ2RxRkdac1I5U3FuLUlHUW1naWN0SU9CNWNKd2NFIn19LCJ2IjoxfQ"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "refused": [
+     {
+      "at": 1,
+      "reason": "signer-key"
+     }
+    ],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 2
+     }
+    }
+   }
+  },
+  {
+   "why": "a forged pattern does not set it aside",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EQXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EQXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVNHeGZhV1JxZEVsa01rdDVOM1V3VXpOWWIxcHhTME5VUlc5ME55MXJOSEZNWDJVMk1UQmFZekpOTkNKOSIsInNpZ25hdHVyZSI6Ik1FVUNJRDBZYXV1UEt2aVRQRjZsUlBaMkZqR0NySFhWNWJsamtEcWllSjIzN0lOVEFpRUF3Umc1SVpmbHJxT2xqUThRVGxUUEFSMjU0U3h2YXNFc3JZWnJpWEtiSm5jIn19LCJ2IjoxfQ"
+    },
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1Ea3NJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01Ea3NJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVdubFVTWEZFYlVSdmNraDNVR0pmVlVvMWJVRklkRkJXZFV0TlZGUnVkM2x0TVVGUldGRndTSEExTkNKOSIsInNpZ25hdHVyZSI6Ik1FVUNJUUNsa0dQbTllVWgxSVQ3elR6a2kwSkFuMW1BTl95MU9Uc2hOTFJCQk5HRmtRSWdLVmxldndkMnp5dHlwMmJReDNqQUFuOFJHU2pFRF96eG9ZOHl0c09hN0xZIn19LCJ2IjoxfQ"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "refused": [
+     {
+      "at": 1,
+      "reason": "signature"
+     }
+    ],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 0
+     }
+    }
+   }
+  },
+  {
+   "why": "a pattern this release does not know is dropped",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EQXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EQXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJbGt6U214YVF6RjJaREkwZEdNeVZqQmtSMngxV2pOTmRHSkhSbmRrUnpsM0lpd2lkVzUwYVd3aU9qRTRNREkxT1RJd01EQXNJbllpT2pGOSIsInByb29mcyI6eyJhc3NlcnRpb24iOnsiYXV0aGVudGljYXRvcl9kYXRhIjoiWHpod04yQ3pQS3NpeDhRelBWckVGOEJoYVBjVm0xa3pWdkNNRFdqLUttNEZBQUFBQUEiLCJjbGllbnRfZGF0YV9qc29uIjoiZXlKMGVYQmxJam9pZDJWaVlYVjBhRzR1WjJWMElpd2liM0pwWjJsdUlqb2lhSFIwY0hNNkx5OWpiMjV6YjJ4bExtVjRZVzF3YkdVdWIzSm5JaXdpWTJoaGJHeGxibWRsSWpvaVNHeGZhV1JxZEVsa01rdDVOM1V3VXpOWWIxcHhTME5VUlc5ME55MXJOSEZNWDJVMk1UQmFZekpOTkNKOSIsInNpZ25hdHVyZSI6Ik1FVUNJRDBZYXV1UEt2aVRQRjZsUlBaMkZqR0NySFhWNWJsamtEcWllSjIzN0lOVEFpRUF3Umc1SVpmbHJxT2xqUThRVGxUUEFSMjU0U3h2YXNFc3JZWnJpWEtiSm5jIn19LCJ2IjoxfQ"
+    },
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1Ea3NJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01Ea3NJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkluTnZiRzhpTENKemFXZHVaWElpT2lKaGJtNHVheUlzSW5OcFoyNWxjbDlyWlhraU9pSlpNMHBzV2tNeGRtUXlOSFJqTWxZd1pFZHNkVm96VFhSaVIwWjNaRWM1ZHlJc0luVnVkR2xzSWpveE9EQXlOVGt5TURBd0xDSjJJam94ZlEiLCJwcm9vZnMiOnsiYXNzZXJ0aW9uIjp7ImF1dGhlbnRpY2F0b3JfZGF0YSI6Ilh6aHdOMkN6UEtzaXg4UXpQVnJFRjhCaGFQY1ZtMWt6VnZDTURXai1LbTRGQUFBQUFBIiwiY2xpZW50X2RhdGFfanNvbiI6ImV5SjBlWEJsSWpvaWQyVmlZWFYwYUc0dVoyVjBJaXdpYjNKcFoybHVJam9pYUhSMGNITTZMeTlqYjI1emIyeGxMbVY0WVcxd2JHVXViM0puSWl3aVkyaGhiR3hsYm1kbElqb2lRbGswWm5Oa1dFWmZaSGQxVEVaSFFtbFJURnB2VkhjeWMweDRYMk5qZWtZdGRHY3lkMGczUVRaeWF5SjkiLCJzaWduYXR1cmUiOiJNRVlDSVFEMk1OOGk0WE5QVlB4VWFMWnVBY01sT1J5TjZFbkl6MkliOTkzdDJ6UDdtQUloQVByREh5Q1lqSlN6Ukw5V3BsbEpBOGFlUDdCeE4xWVhlVldLT0NlbDNDV3gifX0sInYiOjF9"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
     },
     "refused": [
      {
@@ -3391,6 +4681,60 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 0
+     }
+    }
+   }
+  },
+  {
+   "why": "a pattern never comes without a signature",
+   "now": 1800001000,
+   "records": [
+    {
+     "home": "projekt-x",
+     "raw": "eyJraW5kIjoiZW52ZWxvcGUiLCJvYmplY3QiOiJleUpsZUhBaU9qRTRNREF3TURNMk1EQXNJbWh2YldVaU9pSndjbTlxWld0MExYZ2lMQ0pwWVhRaU9qRTRNREF3TURBd01EQXNJbXRwYm1RaU9pSndZWFIwWlhKdUlpd2libTl1WTJVaU9pSkJRVUZCUVVGQlFVRkJRVUZCUVVGQlFVRkJRVUZCSWl3aWNHRnlkRzVsY25NaU9pSnViMjVsSWl3aWNHRjBkR1Z5YmlJNkltRmtMV2h2WXlJc0luTnBaMjVsY2lJNkltRnViaTVySWl3aWMybG5ibVZ5WDJ0bGVTSTZJaUlzSW5WdWRHbHNJam94T0RBeU5Ua3lNREF3TENKMklqb3hmUSIsInByb29mcyI6e30sInYiOjF9"
+    }
+   ],
+   "want": {
+    "chat-approvals": {
+     "state": "none"
+    },
+    "foreign-requests": {
+     "state": "none"
+    },
+    "refused": [
+     {
+      "at": 0,
+      "reason": "schema"
+     }
+    ],
+    "unsigned": [],
+    "full": [],
+    "levels": {
+     "projekt-x": [
+      "all",
+      "as-today",
+      []
+     ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -3418,12 +4762,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "in-force",
-      "at": 2
-     }
-    },
     "refused": [],
     "unsigned": [
      {
@@ -3442,6 +4780,17 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "in-force",
+      "at": 2
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -3461,11 +4810,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -3480,6 +4824,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -3499,11 +4853,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -3518,6 +4867,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -3537,11 +4896,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -3556,6 +4910,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -3575,11 +4939,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -3594,6 +4953,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -3613,11 +4982,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [
      {
       "at": 0,
@@ -3632,6 +4996,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -3657,14 +5031,6 @@
     "foreign-requests": {
      "state": "unknown"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "unknown"
-     },
-     "projekt-y": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [
@@ -3681,6 +5047,22 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "unknown"
+     },
+     "projekt-y": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "unknown"
+     },
+     "projekt-y": {
+      "state": "none"
+     }
     }
    }
   },
@@ -3702,11 +5084,6 @@
     "foreign-requests": {
      "state": "none"
     },
-    "follow": {
-     "projekt-x": {
-      "state": "none"
-     }
-    },
     "refused": [],
     "unsigned": [],
     "full": [],
@@ -3716,6 +5093,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "none"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "none"
+     }
     }
    }
   },
@@ -3735,11 +5122,6 @@
     },
     "foreign-requests": {
      "state": "unknown"
-    },
-    "follow": {
-     "projekt-x": {
-      "state": "unknown"
-     }
     },
     "refused": [
      {
@@ -3881,6 +5263,16 @@
       "as-today",
       []
      ]
+    },
+    "follow": {
+     "projekt-x": {
+      "state": "unknown"
+     }
+    },
+    "pattern": {
+     "projekt-x": {
+      "state": "unknown"
+     }
     }
    }
   }

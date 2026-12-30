@@ -6,8 +6,8 @@
 // envelope its reader judges again from its bytes. From 0.130.0 the page builds no `owner-key` and no
 // `key-removed` (ADR-038): no host takes a key from its carrier, and a key leaves the list on "Your Passkeys".
 import {
-  MAX_OBJECT_BYTES, OWNER_KEY_LIFE, V, b64u, canonical, KEY_ADDED_LIFE, checkObject,
-  SignedObjectError, type Bytes, type Json, type Pattern,
+  LIFE, MAX_OBJECT_BYTES, OWNER_KEY_LIFE, V, b64u, canonical, KEY_ADDED_LIFE, checkObject,
+  SignedObjectError, type Bytes, type Json, type Kind, type Pattern,
 } from "./signedobj"
 import { sign, type PinKey } from "./passkey"
 import { checkUnsigned, NO_KEY, UNSIGNED, type SignerKey, type UnsignedKind } from "./unsigned"
@@ -49,6 +49,12 @@ async function signed(kind: string, obj: Record<string, Json>, rp: string, cred:
   const full = { ...obj, kind }
   checkObject(full)
   return envelope(full, { assertion: await sign(rp, cred, canonical(full)) })
+}
+
+/** A record of the person's signed once more by another key of theirs (RT-6.55 step 5, #1768): every field stays as
+ * it is, its `until` too, but the times of the signature itself, the nonce and the key. */
+export function signedAgain(kind: Kind, record: Record<string, Json>, by: { signerKey: string; now: number; rp: string }): Promise<Bytes> {
+  return signed(kind, { ...record, signer_key: by.signerKey, iat: by.now, exp: by.now + LIFE[kind], nonce: nonce() }, by.rp, by.signerKey)
 }
 
 /** An envelope without a signature: the empty `signer_key` and empty proofs together, all else checked as in the

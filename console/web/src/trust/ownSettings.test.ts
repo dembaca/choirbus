@@ -11,7 +11,7 @@ type Answer = { state: string; at?: number; why?: string; iat?: number }
 interface Case {
   why: string; now: number; keys?: KeysView; records: { home: string; raw: string; times?: number }[]
   want: {
-    "chat-approvals": Answer; "foreign-requests": Answer; follow: Record<string, Answer>
+    "chat-approvals": Answer; "foreign-requests": Answer; follow: Record<string, Answer>; pattern: Record<string, Answer>
     refused: { at: number; reason: string }[]; unsigned: { at: number; kind: string }[]; full: string[]
     levels: Record<string, [string, string, string[]]>
   }
@@ -44,7 +44,9 @@ describe("RT-6.52 step 10a the person's own settings, read back and checked in t
     expect([...got.refused, ...got.unsigned].every((r) => r.home === records[r.at].home)).toBe(true)
     expect(answer(got.approvals, records)).toEqual(c.want["chat-approvals"])
     expect(answer(got.requests, records)).toEqual(c.want["foreign-requests"])
-    expect(Object.fromEntries([...got.follow].map(([home, f]) => [home, answer(f, records)]))).toEqual(c.want.follow)
+    for (const kind of ["follow", "pattern"] as const) {
+      expect(Object.fromEntries([...got[kind]].map(([home, f]) => [home, answer(f, records)]))).toEqual(c.want[kind])
+    }
     expect(got.full).toEqual(c.want.full)
     const homes = Object.keys(c.want.levels)
     expect(Object.fromEntries(homes.map((h) => [h, [approvalsAt(got, h), ...requestsAt(got, h)]]))).toEqual(c.want.levels)
