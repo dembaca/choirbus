@@ -731,7 +731,8 @@ class View:
         """A second reader of the same person beside `old`, with a key of its own; it takes `old`'s place only once its
         own record came, so the page always has one that reads. Both feed the session's books meanwhile, which order
         what comes by the stream's own time and sequence. One that does not get there is stopped, and its end never
-        ends the session."""
+        ends the session. No access token, whether refused or because nothing was reached (`OSError`, `TimeoutError`
+        too), is no login tried and uses up none of the limit."""
         try:
             access = await self.keys.access()
         except (AuthError, httpx.HTTPError, OSError, TimeoutError) as exc:   # refused, or not reached: no login was tried
