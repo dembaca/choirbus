@@ -80,9 +80,8 @@ export interface Warned { last: boolean; lost: boolean; weak: PersonKey[] }
 /** `last`: as the page's own list says it, where this reading has none. */
 export function warnedOf(reading: Reading, key: PersonKey, anchor: string, last: boolean): Warned {
   if (reading.state === "gone" || reading.keys === null) return { last, lost: last, weak: [] }
-  const { left, able } = leftWithout(reading.keys, key), mine = reading.state === "read" ? reading.mine : null
-  const weak = doubtedWithout(reading.keys, key.credential_id, mine?.map((a) => a.last_login) ?? null)
-  return { last: left.length === 0, lost: able.length === 0, weak }
+  const { left, able } = leftWithout(reading.keys, key)
+  return { last: left.length === 0, lost: able.length === 0, weak: doubtedWithout(reading.keys, key.credential_id) }
 }
 
 const isWorse = (now: Warned, shown: Warned): boolean => (now.last && !shown.last) || (now.lost && !shown.lost)

@@ -710,12 +710,13 @@ class View:
 
     async def own_trust_retry(self) -> str:
         """"Try again" on the Manage page: `waiting` waits anew for a heartbeat; where some came and name more records
-        than this reader got, only a new login's consumer reads from the start again: `replaced`, or `failed` with the
-        reader kept; `later` once REPLACE_MAX readers were replaced in REPLACE_WINDOW_SEC."""
+        than this reader got, only a new login's consumer reads from the start again, and where all came but the login's
+        own record, only a new login gets one: `replaced`, or `failed` with the reader kept; `later` once REPLACE_MAX readers were replaced in REPLACE_WINDOW_SEC."""
         old = self.reader
-        if old is None or self._replacing or old.own_trust.state() != "unreadable":
+        if old is None or self._replacing or old.own_trust.state_for(old.anchor) != "unreadable":
             return "waiting"                      # nothing failed (yet): what runs goes on
-        if not old.own_trust.gap:
+        nobodys = old.own_trust.state() == "complete"
+        if not (old.own_trust.gap or nobodys):
             old.own_trust.wait_again()
             return "waiting"
         if not self._replaced.allowed():

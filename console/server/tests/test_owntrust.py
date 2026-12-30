@@ -194,6 +194,24 @@ def test_a_lower_heartbeat_is_a_consumer_made_anew_that_has_nothing() -> None:
     assert t.state(106.0) == "complete" and got(t) == []
 
 
+def test_records_without_the_logins_own_record_are_unreadable_after_the_wait() -> None:
+    t = joined()
+    feed(t, rec(1), beat(1), now=5.0)
+    assert [t.state_for(ME, 5.0), t.state_for(None, 5.0)] == ["complete", "reading"]
+    feed(t, beat(1), now=15.0)
+    assert [t.state_for(None, at) for at in (19.9, 20.0)] == ["reading", "unreadable"]
+    t.join(2, 20.0)                         # a renewal gives it no further time
+    feed(t, beat(1), conn=2, now=21.0)
+    assert [t.state_for(None, 21.0), t.state_for(ME, 21.0)] == ["unreadable", "complete"]
+    feed(t, beat(0), conn=2, now=22.0)      # nor does a consumer made anew
+    assert [t.state_for(None, 22.0), t.state_for(ME, 22.0)] == ["unreadable", "complete"]
+
+
+def test_a_reading_that_is_not_complete_says_so_whether_the_own_record_came_or_not() -> None:
+    t = joined()
+    assert [t.state_for(None, at) for at in (14.9, 15.0)] == ["reading", "unreadable"]
+
+
 def test_a_refused_subscription_cannot_be_read_until_a_heartbeat_comes() -> None:
     t = joined()
     t.deny()
@@ -339,6 +357,47 @@ async def test_with_a_gap_a_new_login_reads_from_the_start_at_most_twice(console
     kept = view.reader
     assert await replace(console, cookie, dialer) == "later" and view.reader is kept
     assert console.sessions.view(cookie.split("=", 1)[1]) is view and view.reader._on_end is first._on_end
+    assert len(dialer.tokens) == 3
+
+
+async def anchorless(console: Console, dialer: Dialer) -> tuple[str, Any]:  # noqa: F811
+    """A session whose reader got every record but the login's own, 15 s ago."""
+    cookie = await logged_in(console, dialer, send_record=False)
+    view = console.sessions.view(cookie.split("=", 1)[1])
+    for m in (rec(1), beat(1)):
+        await dialer.conns[-1].subs[view.reader.deliver_trust](m)
+    assert view.own_trust() == {"state": "reading", "records": []} and await view.own_trust_retry() == "waiting"
+    view.reader.own_trust._first_beat -= 20
+    assert view.own_trust() == {"state": "unreadable", "records": []}
+    return cookie, view
+
+
+async def test_the_own_record_that_comes_late_makes_the_reading_complete(console: Console) -> None:  # noqa: F811
+    dialer = Dialer()
+    _cookie, view = await anchorless(console, dialer)
+    await dialer.conns[-1].subs[view.reader.deliver_presence](record(view.reader, 1))
+    assert view.own_trust()["state"] == "complete" and len(view.own_trust()["records"]) == 1
+
+
+async def test_without_the_own_record_try_again_logs_in_anew_within_the_same_limit(console: Console) -> None:  # noqa: F811
+    dialer = Dialer()
+    cookie, view = await anchorless(console, dialer)
+    old = view.reader
+    assert await replace(console, cookie, dialer) == "replaced"
+    assert view.reader is not old and view.anchor() == ME and len(dialer.tokens) == 2
+    for m in (rec(1), beat(1)):
+        await dialer.conns[-1].subs[view.reader.deliver_trust](m)
+    assert view.own_trust()["state"] == "complete" and len(view.own_trust()["records"]) == 1
+    assert view._replaced.allowed() and not view._replaced.allowed()   # one of the two was used
+
+
+async def test_without_the_own_record_a_try_past_the_limit_keeps_the_reader(console: Console) -> None:  # noqa: F811
+    dialer = Dialer()
+    cookie, view = await anchorless(console, dialer)
+    old = view.reader
+    for did in ("failed", "failed", "later"):   # the new login gets no record either
+        assert await replace(console, cookie, dialer, answers=False) == did
+        assert view.reader is old and view.own_trust()["state"] == "unreadable"
     assert len(dialer.tokens) == 3
 
 

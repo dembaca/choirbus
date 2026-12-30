@@ -7,7 +7,7 @@ import { unb64u } from "./signedobj"
 
 /** `sure`: signed in over listed keys only, back to the first one. `maybe`: signed in, but a signer on the way is gone,
  * goes now or cannot be read. A key that is in neither counts for following only, as does one that such a key signed
- * in, also once that one goes. */
+ * in, also in the removal of that one; once it is off the list, the list does not say so any more. */
 export interface ApprovalKeys { sure: PersonKey[]; maybe: PersonKey[] }
 
 /** The credential id of the key that signed `k` in, null where that cannot be read. */
@@ -33,7 +33,7 @@ function tiers({ keys, removed = [] }: View, gone?: string): { k: PersonKey; tie
     const id = signerOf(k), by = keys.find((l) => l.credential_id === id)
     if (by === undefined || seen.includes(by)) return "broken"
     const its = tier(by, [...seen, by])
-    // no key counts more surely because its signer goes
+    // no key counts more surely because its signer goes now
     return id === gone && its !== "none" ? "through" : its
   }
   return keys.filter((k) => k.credential_id !== gone).map((k) => ({ k, tier: tier(k, [k]) }))
@@ -46,11 +46,8 @@ export function approvalKeys(view: View, gone?: string): ApprovalKeys {
 }
 
 /** The keys that some hosts may not count once `gone` is off the list: each one it signed in, over others too, and,
- * where none counts for sure any more, every one that may count. Left out is a key that counts for sure until then and
- * that every agent of the person's logged in after (`logins`, the last login of each; null where they were not read):
- * their hosts saw it while its signers were still listed. */
-export function doubtedWithout(view: View, gone: string, logins: readonly number[] | null): PersonKey[] {
-  const after = tiers(view, gone), none = !after.some((a) => a.tier === "sure"), before = approvalKeys(view).sure
-  const seen = (k: PersonKey): boolean => before.includes(k) && logins !== null && logins.length > 0 && logins.every((at) => at > k.added)
-  return after.filter(({ k, tier }) => (tier === "through" && !seen(k)) || (tier === "broken" && none)).map((a) => a.k)
+ * where none counts for sure any more, every one that may count. */
+export function doubtedWithout(view: View, gone: string): PersonKey[] {
+  const after = tiers(view, gone), none = !after.some((a) => a.tier === "sure")
+  return after.filter(({ tier }) => tier === "through" || (tier === "broken" && none)).map((a) => a.k)
 }

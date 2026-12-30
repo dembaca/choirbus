@@ -278,26 +278,13 @@ describe("RT-6.55 step 5 what ends with a passkey (#1768)", () => {
     expect(html()).toContain("Some of your hosts may not count “Laptop”, “Tablet” for approvals.")
   })
 
-  it("leaves that line out where every agent of the person's logged in after the key came", async () => {
+  it("that line stands also where every agent of the person's logged in after the key came", async () => {
     answer = came(...await everything())
-    const agents = (...at: number[]) => at.map((last_login, i) => ({ name: `a${i}`, home: "garden", last_login }))
     laptop = { ...laptop, added: 100 }
     keys = { ...keys, keys: [phone, laptop] }
-    const shown = async (mine: MyAgent[] | null): Promise<boolean> => {
-      api.myAgents = async () => mine
-      forget()
-      await read()
-      expect(words()).toContain(SIGN)
-      return html().includes("may not count")
-    }
-    expect(await shown(agents(101, 200))).toBe(false)
-    for (const mine of [agents(101, 100), agents(101, 0), [], null]) expect(await shown(mine)).toBe(true)
-    // an agent whose login time is not known came while the dialog stood
-    expect(await shown(agents(101))).toBe(false)
-    api.myAgents = async () => agents(101, 0)
-    click("Remove only")
-    await vi.waitFor(() => { expect(html()).toContain(NOT_AS_SHOWN) })
-    expect(order).toEqual([])
+    api.myAgents = async () => [{ name: "a", home: "garden", last_login: NOW }]
+    await read()
+    expect(html()).toContain(WEAK)
   })
 
   it("a removal's time far in the future is a list that was not read, as on the page (RT-6.52 step 1f)", async () => {

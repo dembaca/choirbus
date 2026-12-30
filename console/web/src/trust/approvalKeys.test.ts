@@ -50,26 +50,19 @@ describe("RT-6.55 the passkeys that count for approvals (#1768)", () => {
     expect(tiers([A], { removed: [["b", 5]] })).toEqual(["a", ""]) // removed after the first key came
   })
 
-  const doubted = (keys: PersonKey[], gone: string, logins: number[] | null = null, removed: [string, number][] = []): string =>
-    doubtedWithout({ keys, removed: removed.map(([name, at]) => ({ credential_id: id(name), at })) }, id(gone), logins).map((k) => k.label).join()
+  const doubted = (keys: PersonKey[], gone: string, removed: [string, number][] = []): string =>
+    doubtedWithout({ keys, removed: removed.map(([name, at]) => ({ credential_id: id(name), at })) }, id(gone)).map((k) => k.label).join()
   it("some hosts may not count each one whose way back leads over the key that goes, also with a sure one left", () => {
     expect(doubted([A, B, C], "b")).toBe("c")
     expect(doubted([A, B, C, key("d", 4, "c")], "b")).toBe("c,d")
+    expect(doubted([A, B, C], "a")).toBe("b,c")
     expect(doubted([A, B, C], "c")).toBe("")
-    expect(doubted([key("n", 9), key("m", 10, "n")], "n", null, [["a", 5]])).toBe("") // counts nowhere for sure
+    // also where another signer went earlier, or cannot be read
+    expect(doubted([A, C, key("d", 4, "c")], "c", [["b", 5]])).toBe("d")
+    expect(doubted([A, { ...B, key_added: "AAAA" }, C], "b")).toBe("c")
+    expect(doubted([key("n", 9), key("m", 10, "n")], "n", [["a", 5]])).toBe("") // counts nowhere for sure
     // broken before: named where no key is sure any more, and not where one is
-    expect(doubted([A, C, key("x", 5, "a")], "a", null, [["b", 5]])).toBe("c,x")
-    expect(doubted([A, C, key("x", 5, "a")], "x", null, [["b", 5]])).toBe("")
-  })
-  it("not where every agent logged in after the key came and all its signers were listed until now", () => {
-    expect(doubted([A, B, C], "b", [4, 9])).toBe("")
-    expect(doubted([A, B, C], "a", [4])).toBe("") // the key that goes is further back: this key's own time counts
-    expect(doubted([A, B, C], "a", [3])).toBe("c") // b came at 2, c at 3
-    for (const logins of [[4, 3], [4, 0], [0], [], null]) expect(doubted([A, B, C], "b", logins)).toBe("c")
-    // another signer went earlier, or cannot be read
-    expect(doubted([B, C], "b", [99], [["a", 5]])).toBe("c")
-    expect(doubted([A, C, key("d", 4, "c")], "c", [99], [["b", 5]])).toBe("d")
-    expect(doubted([A, { ...B, key_added: "AAAA" }, C], "b", [99])).toBe("c")
-    expect(doubted([A, { ...B, key_added: "AAAA" }], "a", [99])).toBe("b")
+    expect(doubted([A, C, key("x", 5, "a")], "a", [["b", 5]])).toBe("c,x")
+    expect(doubted([A, C, key("x", 5, "a")], "x", [["b", 5]])).toBe("")
   })
 })
