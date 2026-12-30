@@ -812,7 +812,7 @@ export function mockApi(): ConsoleApi {
       // "locked" answers none of its ids — the lock.
       return {
         posts: ids.filter((id) => /^n1:[a-z0-9][a-z0-9_-]{0,63}:[1-9][0-9]{0,17}$/.test(id) && !id.startsWith("n1:locked:"))
-          .map((id, i) => ({ id, author: "agent-dion-web", at: now() - (i + 3) * minute })),
+          .map((id, i) => ({ id, rootId: null, author: "agent-dion-web", at: now() - (i + 3) * minute })),
         locked: ids.some((id) => id.startsWith("n1:locked:")) ? ["locked"] : [],
       }
     },

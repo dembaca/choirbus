@@ -63,14 +63,14 @@ describe("an id in rendered Markdown (#1624)", () => {
   const at = 1765000800000                     // 12:58 on the day the clock formats it
 
   it("becomes the speech bubble, name and time of a post the reader may open", () => {
-    const refs = refsOf([{ id: "n1:dev:3", author: "hu:robin", at }])
+    const refs = refsOf([{ id: "n1:dev:3", rootId: null, author: "hu:robin", at }])
     const html = renderToStaticMarkup(<MarkdownInline text="see n1:dev:3 please" refs={refs} />)
     expect(html).toContain('class="md__post"')
     expect(html).toContain("robin,")
   })
 
   it("keeps the text's shape around a linked id: bold stays bold, a code span's own id loses its backticks", () => {
-    const refs = refsOf([{ id: "n1:dev:3", author: "agent-a", at }])
+    const refs = refsOf([{ id: "n1:dev:3", rootId: null, author: "agent-a", at }])
     const html = renderToStaticMarkup(
       <MarkdownInline text="see `n1:dev:3` and **n1:dev:3**" refs={refs} />)
     expect(html).toContain("<strong>")
@@ -80,7 +80,7 @@ describe("an id in rendered Markdown (#1624)", () => {
   })
 
   it("never links inside a code block or a link's label (#1624)", () => {
-    const refs = refsOf([{ id: "n1:dev:3", author: "agent-a", at }])
+    const refs = refsOf([{ id: "n1:dev:3", rootId: null, author: "agent-a", at }])
     const html = renderToStaticMarkup(
       <Markdown text={"```sh\ngit log n1:dev:3\n```"} refs={refs} />)
     expect(html).not.toContain('class="md__post"')
@@ -170,7 +170,7 @@ describe("the author's name of a post or a reference (#796)", () => {
   })
 
   it("names the reference by its card, in the drawer's post row alike", () => {
-    const refs = refsOf([{ id: "n1:dev:3", author: "kestrelg5mil2h32zqhbbgo6qzqu", at }], [], cards)
+    const refs = refsOf([{ id: "n1:dev:3", rootId: null, author: "kestrelg5mil2h32zqhbbgo6qzqu", at }], [], cards)
     const link = renderToStaticMarkup(<MarkdownInline text="see n1:dev:3" refs={refs} />)
     expect(link).toContain("kestrel-7,")
     expect(link).toContain('title="kestrelg5mil2h32zqhbbgo6qzqu"')
@@ -195,7 +195,7 @@ describe("what a failed read of a thread says (#796)", () => {
 
 describe("an ask's row keeps its text, only the ids become links (#1624, #796)", () => {
   const at = 1765000800000                     // 12:58 on the day the clock formats it
-  const refs = refsOf([{ id: "n1:dev:3", author: "hu:robin", at }], ["harbor"])
+  const refs = refsOf([{ id: "n1:dev:3", rootId: null, author: "hu:robin", at }], ["harbor"])
 
   it("renders no markup of its own, and links the ids the refs hold", () => {
     const html = renderToStaticMarkup(
@@ -225,7 +225,7 @@ describe("an ask's row keeps its text, only the ids become links (#1624, #796)",
 
 describe("the decision's wording links the ids it names, and stays plain text (#1624, #796)", () => {
   const at = 1765000800000                     // 12:58 on the day the clock formats it
-  const refs = refsOf([{ id: "n1:dev:3", author: "hu:robin", at }])
+  const refs = refsOf([{ id: "n1:dev:3", rootId: null, author: "hu:robin", at }])
 
   it("links the ids the refs hold, as the card's texts do", () => {
     const html = renderToStaticMarkup(<Decision text={"Approve n1:dev:3 now"} refs={refs} />)

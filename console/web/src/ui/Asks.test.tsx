@@ -127,6 +127,18 @@ describe("Asks (#285)", () => {
     expect(none).toContain("states no decision of its own")
   })
 
+  it("the answer box hands the decision the ask's refs: the ids it names become links (#796 review)", () => {
+    const refs = {
+      posts: new Map([["n1:dev:3", { id: "n1:dev:3", rootId: null, author: "hu:robin", at: 1765000800000 }]]),
+      locked: new Set<string>(), cards: [], onOpen: () => {},
+    }
+    const html = renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...base, ...card, decision: "Approve n1:dev:3 now" }}
+      fresh={0} onOpenThread={() => {}} onThread={() => {}} refs={refs} />)
+    expect(html).toContain('class="md__post"')          // the decision's id is its link
+    expect(html).toContain("robin,")
+    expect(html).toContain("Approve")                   // and the wording around it stays as written
+  })
+
   it("the card is the ask's Markdown, inert: HTML stays text (#519)", () => {
     const html = unfolded({ ...base, context: "<img src=x onerror=alert(1)> **bold**" })
     expect(html).not.toContain("<img")

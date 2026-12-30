@@ -15,6 +15,7 @@ import { draw, fresh } from "../hooksInTest"
 import { usePostRefs } from "./postRefs"
 const { ThreadView } = await import("./Detail")
 const { useUnfoldedCounts } = await import("./Asks")
+const { MarkdownInline } = await import("./markdown")
 
 /** Everything the microtasks have queued, flushed. */
 const flushed = (): Promise<void> => new Promise((done) => setTimeout(done, 0))
@@ -55,7 +56,7 @@ beforeEach(() => { fresh() })
 
 describe("the ids an ask's texts name (#796): one read, made when the row unfolds", () => {
   const texts = ["see n1:dev:3", "and n1:dev:4 once more"]
-  const answer = { posts: [{ id: "n1:dev:3", author: "hu:robin", at: 1 } as PostInfo], locked: [] }
+  const answer = { posts: [{ id: "n1:dev:3", rootId: null, author: "hu:robin", at: 1 } as PostInfo], locked: [] }
 
   it("reads nothing while the row is folded, once when it unfolds, and keeps what came", async () => {
     const postInfos = vi.fn(async (_ids: string[]) => answer)
@@ -307,5 +308,31 @@ describe("the asks' counts of a thread (#796): read once at a row's unfold, a fa
     draw(() => useUnfoldedCounts(api, null, [a], new Set([KEY])))
     await flushed()
     expect(thread).toHaveBeenCalledTimes(3)
+  })
+})
+
+describe("a reference the page resolved (#796 review)", () => {
+  beforeEach(() => { fresh() })
+
+  it("opens the thread of the post's root when it is a reply, and a click stops the row's fold", () => {
+    const onOpen = vi.fn()
+    const stop = vi.fn()
+    const refs = {
+      posts: new Map([["n1:dev:7", { id: "n1:dev:7", rootId: "n1:dev:3", author: "hu:robin", at: 1 }]]),
+      locked: new Set<string>(), cards: [], onOpen,
+    }
+    const tree = draw(() => MarkdownInline({ text: "see n1:dev:7 please", refs }))
+    const link = allOf(tree, "md__post")[0]
+    ;(link.onClick as (event: { stopPropagation: () => void }) => void)({ stopPropagation: stop })
+    expect(onOpen).toHaveBeenCalledWith("n1:dev:3")   // the reply opens its root's thread, not its own
+    expect(stop).toHaveBeenCalled()                  // and the click does not unfold the ask's row
+    // a post that heads a thread opens its own
+    const own = {
+      posts: new Map([["n1:dev:7", { id: "n1:dev:7", rootId: null, author: "hu:robin", at: 1 }]]),
+      locked: new Set<string>(), cards: [], onOpen,
+    }
+    const head = draw(() => MarkdownInline({ text: "see n1:dev:7", refs: own }))
+    ;(allOf(head, "md__post")[0].onClick as (event: { stopPropagation: () => void }) => void)({ stopPropagation: stop })
+    expect(onOpen).toHaveBeenCalledWith("n1:dev:7")
   })
 })

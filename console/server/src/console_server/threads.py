@@ -403,8 +403,8 @@ class Reads:
         return homes.Answer(200, {"posts": [row(p) for p in collect.posts]})
 
     async def ask_ids(self, access: str, post_ids: list[str]) -> homes.Answer:
-        """The posts behind the ids an ask names: their author and time alone, in one
-        read per home, made again for what a read left missing — ids far apart in a
+        """The posts behind the ids an ask names: their root, author and time alone, in
+        one read per home, made again for what a read left missing — ids far apart in a
         busy home — from one budget of IDS_READS_MAX reads for the whole request, its
         homes together; what the budget does not reach is simply missing. After each
         read every id it passed is done, found or no longer in the stream, so the next
@@ -451,7 +451,8 @@ class Reads:
                 if collect.nothing or collect.past:
                     break               # the stream holds nothing more of these ids
         return homes.Answer(200, {"locked": sorted(locked), "posts": [
-            {"id": post_id, "author": post.author, "at": int(post.at * 1000)}
+            {"id": post_id, "rootId": f"n1:{post.home}:{post.root}" if post.root else None,
+             "author": post.author, "at": int(post.at * 1000)}
             for post_id, post in sorted(found.items())]})
 
     async def chat_link(self, post_id: str) -> dict[str, str] | None:

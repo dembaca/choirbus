@@ -617,9 +617,12 @@ export interface ThreadPage {
 }
 
 /** The author and time behind one post id an ask names (#796): all the page
- * shows of a post it may not read; a lock stands for the rest. */
+ * shows of a post it may not read; a lock stands for the rest. `rootId` names
+ * the thread a reference opens: the root's when the post is a reply, its own
+ * id when it stands at the head of one. */
 export interface PostInfo {
   id: string
+  rootId: string | null
   author: string
   at: number
 }

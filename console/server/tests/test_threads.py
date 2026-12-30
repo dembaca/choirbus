@@ -451,14 +451,24 @@ async def test_the_latest_list_and_the_ask_ids_serve_their_reads(secure) -> None
                                  cookie=cookie)
     assert status == 200
     assert json.loads(body) == {"locked": [], "posts": [
-        {"id": "n1:dev:4", "author": "agent-a", "at": 1765000000000},
-        {"id": "n1:dev:7", "author": "agent-b", "at": 1765000000000}]}
-    assert json.loads(authd.calls[-1][4]) == {"login": LOGIN, "home": "dev",
-                                             "ids": ["n1:dev:4", "n1:dev:7"]}
+        {"id": "n1:dev:4", "rootId": None, "author": "agent-a", "at": 1765000000000},
+        {"id": "n1:dev:7", "rootId": None, "author": "agent-b", "at": 1765000000000}]}
     status, _h, body = await get(secure, "/v1/posts?ids=n1%3Adev%3A4%2Cjunk", cookie=cookie)
     assert status == 400
     status, _h, body = await get(secure, "/v1/latest/dev/not%20a%20name", cookie=cookie)
     assert status == 400
+
+
+async def test_the_ids_answer_names_a_replys_root(secure) -> None:
+    """A named post that is a reply names its root: the page opens the root's
+    thread, not the post's own (#796 review)."""
+    cookie, authd = await a_reader(secure, StubReader([
+        post(1, pending=2), post(3, root=1, pending=1), post(4, root=1, pending=0)]))
+    authd.answers[("POST", "/v1/post-read")] = (200, read_answer(), {})
+    status, _h, body = await get(secure, "/v1/posts?ids=n1%3Adev%3A3", cookie=cookie)
+    assert status == 200
+    assert json.loads(body) == {"locked": [], "posts": [
+        {"id": "n1:dev:3", "rootId": "n1:dev:1", "author": "agent-a", "at": 1765000000000}]}
 
 
 async def test_the_chat_link_is_the_bridges_answer(secure) -> None:

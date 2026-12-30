@@ -611,7 +611,8 @@ function emitText(sc: Scan, text: string): void {
 }
 
 /** One post id as the console shows it (#1624): the speech bubble and
- * "robin, 12:58" of a post the reader may open, a click opens its thread; the
+ * "robin, 12:58" of a post the reader may open, a click opens its thread —
+ * the root's when the post is a reply, its own when it heads one; the
  * lock and `~home` of one they may not read, not clickable; a post the stream
  * no longer holds, a disturbance or a page past its bound stays the plain id. */
 function postLink(id: string, refs: PostRefs, key: number): ReactNode {
@@ -620,7 +621,7 @@ function postLink(id: string, refs: PostRefs, key: number): ReactNode {
     const name = authorShown(info.author, refs.cards)
     return (
       <button type="button" key={key} className="md__post" title={authorTitle(info.author, refs.cards)}
-        onClick={(e) => { e.stopPropagation(); refs.onOpen(id) }}>
+        onClick={(e) => { e.stopPropagation(); refs.onOpen(info.rootId ?? id) }}>
         <SpeechBubbleIcon size={11} label={`Thread, ${name.text}`} />
         {name.text}, {clock(info.at)}
       </button>
