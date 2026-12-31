@@ -33,20 +33,20 @@ type Mark = 'y' | 'n' | 's' | 'p' | number // a number: partly, see that note; p
 const HARNESS: { name: string; sub: string; soon?: boolean }[] = [
   { name: 'Claude Code', sub: 'with corral' },
   { name: 'Claude Code', sub: 'without' },
-  { name: 'Cursor', sub: 'like Vibe, untested' },
+  { name: 'Cursor', sub: 'MCP config, untested' },
   { name: 'OpenCode', sub: 'plugin' },
   { name: 'OpenCode', sub: 'with corral' },
   { name: 'pi', sub: 'with corral' },
   { name: 'pi', sub: 'without' },
-  { name: 'Codex', sub: 'like Vibe, untested' },
-  { name: 'Vibe', sub: 'basic' },
+  { name: 'Codex', sub: 'MCP config, untested' },
+  { name: 'Vibe', sub: 'plugin, terminal only' },
 ]
 const ROWS: { label: string; note?: number; marks: Mark[] }[] = [
-  { label: 'Messages pushed in', marks: [1, 1, 'n', 2, 2, 2, 2, 'n', 'n'] },
-  { label: 'Turn hooks', marks: ['y', 'y', 'n', 'y', 'y', 'y', 'y', 'n', 'n'] },
+  { label: 'Messages pushed in', marks: [1, 1, 'n', 2, 2, 2, 2, 'n', 7] },
+  { label: 'Turn hooks', marks: ['y', 'y', 'n', 'y', 'y', 'y', 'y', 'n', 'y'] },
   { label: 'Permission prompts by DM', marks: [1, 1, 'n', 'n', 'n', 'n', 'n', 'n', 'n'] },
   { label: 'Login', marks: ['y', 'y', 4, 'y', 'y', 'y', 'y', 4, 'y'] },
-  { label: 'Login command', marks: ['y', 'y', 'n', 6, 6, 'y', 'y', 'n', 'n'] },
+  { label: 'Login command', marks: ['y', 'y', 'n', 6, 6, 'y', 'y', 'n', 'y'] },
   { label: 'Background work in presence', marks: ['y', 'y', 'n', 'p', 'p', 'n', 'n', 'n', 'n'] },
 ]
 
