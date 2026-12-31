@@ -527,6 +527,18 @@ async def test_a_switch_off_lapses_only_the_wishes_of_its_role_written_before_it
     assert sorted(h.agent for h in roleholder.wishes(T0 + 7)) == ["rev2", "rev3"]
 
 
+async def test_the_switches_are_read_once_per_tick(bus: FakeBus, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.70 step 8: the holder's tick asks for the wishes several times; the switches are read once for it."""
+    read: list[str] = []
+    monkeypatch.setattr(pattern, "switched_off", lambda role: read.append(role) or 0)
+    _offer("rev1", "reviewer", iat=T0, at=T0)
+    _offer("rev2", "crown", iat=T0, at=T0)
+    await roleholder.hold(_view(), T0)
+    assert sorted(read) == ["crown", "reviewer"]
+    await roleholder.hold(_view(), T0 + 1)          # the next tick reads them anew
+    assert len(read) == 4
+
+
 # --- the bounded wait ends no tenure (RT-6.70 step 4) ------------------------------------------------------
 
 async def test_the_bounded_wait_after_a_reconnect_keeps_the_tenure_and_its_held_change(bus: FakeBus) -> None:

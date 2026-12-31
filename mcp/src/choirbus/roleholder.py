@@ -137,6 +137,7 @@ _first_holder: dict[tuple[str, int], str] = {}
 _stepped: set[tuple[str, int]] = set()
 _worn: set[tuple[str, int]] = set()
 _told: set[tuple[str, str, int]] = set()  # the wishes the holder was told of (agent, role, iat): once each
+_switch_read: tuple[float, dict[str, int]] | None = None  # (now, `_switched`'s answer): read once per tick
 
 
 def bind(bus: Bus | None) -> None:
@@ -146,8 +147,8 @@ def bind(bus: Bus | None) -> None:
 
 def reset() -> None:
     """Forget everything (tests; a server that starts anew reads `PRESENCE` again)."""
-    global _bus, _refused, _refused_at
-    _bus = None
+    global _bus, _refused, _refused_at, _switch_read
+    _bus, _switch_read = None, None
     _wishes.clear()
     _records.clear()
     _noted.clear()
@@ -230,15 +231,21 @@ def _counts(held: HeldWish, home_owner: str, now: float) -> bool:
     return _owners(held, home_owner) and now < held.wish.until
 
 
-def _switched() -> dict[str, int]:
-    """Per role, the server's time of the message that last switched it off (pattern.switched_off)."""
+def _switched(now: float) -> dict[str, int]:
+    """Per role, the server's time of the message that last switched it off (pattern.switched_off); read once for
+    the calls of one moment (a tick passes the same `now` to all)."""
+    global _switch_read
     from . import pattern  # here: pattern imports follow, which imports lease
 
+    if _switch_read is not None and _switch_read[0] == now:
+        return _switch_read[1]
     try:
-        return {role: pattern.switched_off(role) for role in ("crown", "reviewer")}
+        got = {role: pattern.switched_off(role) for role in ("crown", "reviewer")}
     except Exception as exc:  # noqa: BLE001 — not read: no wish lapses by it
         log.info("roles: the home's switch record not read (%s)", type(exc).__name__)
-        return {}
+        got = {}
+    _switch_read = (now, got)
+    return got
 
 
 def _lapsed(held: HeldWish, switched: Mapping[str, int]) -> bool:
@@ -260,7 +267,7 @@ def wishes(now: float | None = None) -> list[HeldWish]:
     ground = _ground()
     if ground is None or not ground[1]:
         return []
-    switched = _switched()
+    switched = _switched(now)
     return sorted((h for h in _wishes.values() if _counts(h, ground[1], now) and not _lapsed(h, switched)),
                   key=lambda h: (h.written, h.seq))
 
