@@ -49,6 +49,7 @@ READ_BUDGET_SEC = 40.0  # the time a coordinator answer may take, all of it (#18
 WALK_SHARE = 0.75  # the share of it the walk may spend: the rest builds the answer (names, trust, asks)
 LATE = "late"  # an error's reason: the read was through, the answer built from it was not (#1862)
 FORWARD = "forward"  # an error's reason: an older bridge's oldest-first walk stopped with posts left (#1862)
+OLD_BRIDGE = "old_bridge"  # an error's reason: an older bridge's forward walk failed or ran out of time (#1862)
 WALK_MAX_SEC = 120.0  # the bound of a walk whose caller has no deadline (the stall check, ASSIGNMENTS, #1862)
 RANGE_MAX_SEC = 1800.0  # a range is renewed by older pages only this long after its first read (#1862)
 _clock = time.monotonic  # the walks' clock (a test sets it)
@@ -188,6 +189,8 @@ class Reach:
             return _LATE_TEXT
         if self.reason == FORWARD:
             return _FORWARD_TEXT
+        if self.reason == OLD_BRIDGE:
+            return _OLD_BRIDGE_TEXT
         if self.reason == TIME:
             return _TIME_NEWEST if self.newest_failed else (
                 f"the read ran out of time: people's posts reach back to {when} only; ask again")
@@ -224,6 +227,8 @@ def late() -> Reach:
 
 _FORWARD_TEXT = ("an older bridge reads the window oldest first and stopped at its page cap: the newest "
                  "people's posts may be missing; ask again after the bridge is updated")
+_OLD_BRIDGE_TEXT = ("the bridge is older than 0.107.0 and reads forward: this answer is not complete; "
+                    "update the bridge")
 _LATE_TEXT = ("the answer ran out of time after the read: it is not complete and may be empty for that "
               "alone, never a sign that nothing is open; ask again")
 _TIME_NEWEST = ("the read ran out of time before even the newest posts were read: this answer is not "

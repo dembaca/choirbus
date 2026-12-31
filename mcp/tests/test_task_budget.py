@@ -720,19 +720,23 @@ async def test_the_bridge_request_keeps_since_and_the_floor_stays_local(
 async def test_an_older_bridges_forward_walk_says_when_it_was_cut(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """#1862 review, RT-6.14 step 3: an older bridge reads the window oldest first. Its walk to the
     page cap with posts left, and a failed page, are `partial` through the one note (never a whole
-    or an empty window); a walk to the end is the whole window."""
+    or an empty window); a walk to the end is the whole window. A failed page, or a slow walk past the
+    caller's deadline, says the bridge is too old, never "ask again" (#1862 review: every repeat
+    would fail alike)."""
     from bridge_rig import P2, Refused
 
     port, _inner = await _setup(rig, monkeypatch)
     mode = ["endless"]
 
-    def older(payload: dict[str, Any]) -> Any:
+    async def older(payload: dict[str, Any]) -> Any:
         if "newest" in payload:
             return 'the history read\'s payload: json: unknown field "newest"'
+        if mode[0] == "slow":
+            await asyncio.sleep(0.3)
         if mode[0] == "fails":
             return Refused("the bridge's Mattermost did not answer")
         at = payload["since"] + 1
-        return _result([_post(P2, anchor="", create_at=at)], more=mode[0] == "endless", next_ms=at + 1)
+        return _result([_post(P2, anchor="", create_at=at)], more=mode[0] in ("endless", "slow"), next_ms=at + 1)
 
     try:
         async with Bridge(rig, older):
@@ -742,6 +746,14 @@ async def test_an_older_bridges_forward_walk_says_when_it_was_cut(rig: Rig, monk
             mode[0] = "fails"
             got, reach = await port.posts_after_reach(0, channel_id=WORK, max_pages=3)
             assert got == [] and reach is not None and reach.partial and server._cut_short([reach])
+            too_old = "the bridge is older than 0.107.0 and reads forward: this answer is not complete; update the bridge"
+            assert server._reach_note(reach)["read"]["text"] == too_old
+            mode[0] = "slow"
+            began = time.monotonic()
+            got, reach = await port.posts_after_reach(0, channel_id=WORK, max_pages=25, deadline=_soon(0.5))
+            assert time.monotonic() - began < 1.0
+            assert got == [] and reach is not None and reach.partial
+            assert server._reach_note(reach)["read"]["text"] == too_old
             mode[0] = "whole"
             got, reach = await port.posts_after_reach(0, channel_id=WORK, max_pages=3)
             assert reach is not None and reach.ended == DONE and not server._cut_short([reach])

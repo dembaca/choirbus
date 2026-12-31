@@ -6968,7 +6968,7 @@ class NatsPort:
         (#1861, RT-6.14 step 3): None without a NATS home; an older bridge's forward walk says its
         own (`_forward_reach`).
         `deadline` (monotonic, #1862, the coordinator's): the read answers by then, cut as an error
-        of TIME; an older bridge's forward walk keeps no deadline. `floor_ms` (#1862, ADR-047, the
+        of TIME; an older bridge's forward walk ends there with nothing, saying the bridge is too old. `floor_ms` (#1862, ADR-047, the
         coordinator's reading window): the walk stops below it and the answer is
         `history_cache.floored` (the posts from it on, with what is held of their threads and the
         authors' cards); the bridge request keeps the 14-day `since_ms`."""
@@ -6976,28 +6976,34 @@ class NatsPort:
         name = await self.nats_name(cid)
         if name is None:
             return [], None  # no NATS home: no Mattermost to read
+        own = deadline  # an older bridge's forward walk ends only by a caller's own deadline
         # the whole window, newest first (#457); an older bridge: forward, as before. A walk without a
         # caller's deadline (the stall check, ASSIGNMENTS, the hand-over) is bounded all the same
         # (#1862 review): the busy retries of 25 pages could take many minutes.
         deadline = deadline if deadline is not None else time.monotonic() + history_cache.WALK_MAX_SEC
         got = await self._history_back(name, since_ms=since_ms, pages=max(0, max_pages), deadline=deadline,
                                        floor_ms=floor_ms)
-        mm, reach = got if got is not None else await self._forward_reach(name, since_ms, max(0, max_pages))
+        mm, reach = got if got is not None else await self._forward_reach(name, since_ms, max(0, max_pages), own)
         mm = await self._unmirrored(name, mm)  # the bridge's copies: NATS has them (RT-6.36 step 4)
         posts = self._merged(name, mm, lambda p: p.create_at >= since_ms)  # since, as Mattermost's
         return history_cache.floored(self._rehung(posts, {p.id for p in mm}), floor_ms), reach
 
-    async def _forward_reach(self, channel: str, since_ms: int, pages: int) -> tuple[list[Post], history_cache.Reach]:
+    async def _forward_reach(self, channel: str, since_ms: int, pages: int,
+                             deadline: float | None = None) -> tuple[list[Post], history_cache.Reach]:
         """An older bridge's forward walk with how far it reached (#1862, rugy's review), so the one
-        note says a cut: a failed or malformed page is `partial` with its reason (nothing read, never
-        an empty window), the page cap with posts left `partial` too (`history_cache.FORWARD`: the
-        oldest posts were read, the newest may be missing), a walk to the end the whole window."""
+        note says a cut: a failed or malformed page, or the caller's `deadline` passed, is `partial`
+        saying the bridge is too old (`history_cache.OLD_BRIDGE`: nothing read, never an empty window,
+        and asking again does not help), the page cap with posts left `partial` too
+        (`history_cache.FORWARD`: the oldest posts were read, the newest may be missing), a walk to the
+        end the whole window."""
         now = self._history_now_ms()
         try:
-            posts, more = await self._history_walk(channel, since_ms=since_ms, per_page=None, pages=pages,
-                                                   strict=True)
+            async with asyncio.timeout(None if deadline is None else max(0.0, deadline - time.monotonic())):
+                posts, more = await self._history_walk(channel, since_ms=since_ms, per_page=None, pages=pages,
+                                                       strict=True)
         except Exception as exc:  # noqa: BLE001 — nothing read, said so
-            return [], history_cache.Reach(now, history_cache.ERROR, _why(exc), newest_failed=True)
+            log.info("nats: an older bridge's forward read of ~%s did not end (%s)", channel, _why(exc))
+            return [], history_cache.Reach(now, history_cache.ERROR, history_cache.OLD_BRIDGE, newest_failed=True)
         if more:
             return posts, history_cache.Reach(now, history_cache.ERROR, history_cache.FORWARD, newest_failed=True)
         return posts, history_cache.Reach(self._history_since(since_ms), history_cache.DONE)
