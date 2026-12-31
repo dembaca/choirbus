@@ -170,11 +170,11 @@ counts() {
 
 # secretshape: what stands in secrets/, by name, size and mode - never a byte of a value. A withheld log needs it:
 # logcheck.py withholds everything when one of the stack's own values is shorter than it can look for, and then
-# the name of the file that holds it is the only way to the cause. Two levels, because a run of the smoke test keeps
-# its own home in secrets/run/<label>/.
+# the name of the file that holds it is the only way to the cause. Three levels, because a run of the smoke test
+# keeps its own home in secrets/run/<label>/, and its server.log is what a rows log is then checked against.
 secretshape() {
     say "secrets/: name, size, mode (never a value)"
-    find "$COMPOSE/secrets" -maxdepth 2 -type f -printf '%P %s %m\n' 2>/dev/null | sort |
+    find "$COMPOSE/secrets" -maxdepth 3 -type f -printf '%P %s %m\n' 2>/dev/null | sort |
         while read -r name size mode; do
             say "  $name $size $mode"
         done
