@@ -467,7 +467,9 @@ PROVEN = {
         # #1768 merged with PR #1890's head d7b0756cb (dev, #1894): both sides above, recomputed: the tags pass
         # merged dev 0197136ad into #1643 (#1643's wish routing beside dev's `_anchor_record`): both sides above,
         # recomputed: the tags pass
-        "0b298ad1c89993cb7397681e3dbb25313937856ec40ed1e824d1036e0e8c91f7",
+        # #1892 (the mandate splits A1-A3): `_judge`, `_signed` and `held`, which this walk reaches, moved into
+        # their stage helpers; no reader of a bridge record changed: the tags pass again, only the digest moves
+        "0fcc6751a07901bda6e355a4287b5419603d2e9d4729a87dbdd0a8480c13946a",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
