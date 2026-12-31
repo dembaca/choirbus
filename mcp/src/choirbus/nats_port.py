@@ -6990,7 +6990,7 @@ class NatsPort:
 
     async def _forward_reach(self, channel: str, since_ms: int, pages: int,
                              deadline: float | None = None) -> tuple[list[Post], history_cache.Reach]:
-        """An older bridge's forward walk with how far it reached (#1862, rugy's review), so the one
+        """An older bridge's forward walk with how far it reached (#1862, from its review), so the one
         note says a cut: a failed or malformed page, or the caller's `deadline` passed, is `partial`
         saying the bridge is too old (`history_cache.OLD_BRIDGE`: nothing read, never an empty window,
         and asking again does not help), the page cap with posts left `partial` too

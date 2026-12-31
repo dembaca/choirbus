@@ -425,7 +425,7 @@ asyncio.run(scenario())
 
 
 def test_a_caller_that_comes_as_the_walk_ends_does_not_spin() -> None:
-    """#1861 (kg43's probe): a caller that comes in the very loop pass in which the shared walk
+    """#1861 (a review's probe): a caller that comes in the very loop pass in which the shared walk
     ended, before its done callback ran, starts a walk of its own instead of awaiting the done task
     over and over (that never yields, so the callback never ran and the server froze). Run in a
     process of its own with a time limit, which ends it, so a regression fails here instead of
@@ -438,7 +438,7 @@ def test_a_caller_that_comes_as_the_walk_ends_does_not_spin() -> None:
 
 
 async def test_a_failed_thread_read_keeps_the_range_and_the_mark_and_says_partial() -> None:
-    """#1861 (kg43's probe): a marked post's thread read fails (and the bridge stays slow): the
+    """#1861 (a review's probe): a marked post's thread read fails (and the bridge stays slow): the
     range and the mark stay, the answer is partial (a reaction on that post may be stale), and the
     next call reads the thread again; nothing is read anew and nothing is lost."""
     ch, cache = Chan(9), Cache()
@@ -473,7 +473,7 @@ class _Kept:
 
 
 async def test_a_failed_first_page_keeps_no_empty_range_and_the_next_call_reads_on() -> None:
-    """#1861 (kg43's probe): the first page fails, so the walk read no post; an empty range kept
+    """#1861 (a review's probe): the first page fails, so the walk read no post; an empty range kept
     would meet no page any more, and every later call that failed deeper kept nothing. A range
     with no post is never kept and an empty one is no range: the next call keeps its pages and
     the one after goes on below them."""

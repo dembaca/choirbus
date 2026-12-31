@@ -148,7 +148,7 @@ async def test_a_failed_page_keeps_what_was_read_and_says_partial(
 
 async def test_two_callers_at_once_each_get_their_own_reach(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """#1861 (kg43's probe): A's walk fails at its second page; B came while it ran, so it reads
+    """#1861 (a review's probe): A's walk fails at its second page; B came while it ran, so it reads
     again afterwards and gets the whole window. A's answer still says partial: the reach comes with
     the posts of the same read, never from the channel's last one."""
     port, _inner = await _setup(rig, monkeypatch)
@@ -185,7 +185,7 @@ async def test_two_callers_at_once_each_get_their_own_reach(
 
 
 async def test_a_marked_post_deleted_meanwhile_is_read_anew(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """#1861, RT-6.42 step 11 (kg43's probe): the bridge answers a deleted post's thread with an error
+    """#1861, RT-6.42 step 11 (a review's probe): the bridge answers a deleted post's thread with an error
     ("the thread is not in ~home"), never with an empty thread. The marked post then counts as missing,
     the range is read anew, and the deleted post is gone at the next call, without `partial`."""
     port, _inner = await _setup(rig, monkeypatch)

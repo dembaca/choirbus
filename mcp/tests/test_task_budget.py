@@ -385,7 +385,7 @@ async def test_the_roster_answers_in_time_with_a_cold_cache_and_says_it_was_cut(
 
 
 class _Kept:
-    """A commit that keeps whatever it is given (kg43's probe): no cache rule between."""
+    """A commit that keeps whatever it is given (a review's probe): no cache rule between."""
 
     def __init__(self) -> None:
         self.k: Known | None = None
@@ -395,7 +395,7 @@ class _Kept:
 
 
 async def test_a_read_with_no_post_is_never_kept_so_later_calls_make_progress() -> None:
-    """#1862 review (kg43's probe): a cold walk that got no page kept an empty range, which no page
+    """#1862 review (a probe): a cold walk that got no page kept an empty range, which no page
     can meet: twelve later calls, each with time for five pages, gave the same 15 posts and kept
     none. An empty range is never committed and is no range."""
     ch, kept = SlowChan(60, delay=0.05), _Kept()
@@ -424,7 +424,7 @@ async def test_a_walk_that_starts_anew_keeps_the_old_range_until_its_first_fresh
 
 
 async def test_a_range_cut_one_page_before_the_cap_ends_at_the_cap_after_a_new_post() -> None:
-    """#1862 review (kg43's probe): cap 5 pages, cut by time after 4, one new post: the page that
+    """#1862 review (a probe): cap 5 pages, cut by time after 4, one new post: the page that
     meets the range spends the last page, nothing more is read below, and the range ends at the
     cap (`read_back_to`), never stuck at `error time`."""
     ch, kept = SlowChan(60, delay=0.05), _Kept()
@@ -525,7 +525,7 @@ async def test_busy_is_asked_again_within_the_deadline(rig: Rig, monkeypatch: py
                 await port._history(HOME, thread="z" * 26)
             assert len(fake.asked) == first + 1
             busy[0], first = 1, len(fake.asked)
-            with pytest.raises(RequestError, match="busy"):  # a thread read within a deadline neither (rugy)
+            with pytest.raises(RequestError, match="busy"):  # a thread read within a deadline neither (#1862 review)
                 await port._history(HOME, thread="z" * 26, timeout=2.0)
             assert len(fake.asked) == first + 1
     finally:
@@ -727,7 +727,7 @@ async def test_a_roster_says_why_a_card_is_empty_where_the_read_stopped_at_the_f
 
 @pytest.mark.parametrize("action", ["tasks", "roster"])
 async def test_the_whole_answer_comes_within_the_budget(chat, monkeypatch, action) -> None:
-    """#1862 (rugy's review): the deadline bounds the whole answer, not only its walk: with the
+    """#1862 review: the deadline bounds the whole answer, not only its walk: with the
     lookups after the read slow (the names, the roster), the answer still comes by the budget and
     says it is not complete, never that nothing is open."""
     monkeypatch.setattr(history_cache, "READ_BUDGET_SEC", 0.3)
@@ -768,7 +768,7 @@ async def test_the_bridge_request_keeps_since_and_the_floor_stays_local(
         await port.stop()
 
 
-# --- rugy's review of 070b7998d ------------------------------------------------------------------
+# --- the review of 070b7998d ----------------------------------------------------------------------
 
 
 async def test_an_older_bridges_forward_walk_says_when_it_was_cut(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:

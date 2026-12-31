@@ -4830,7 +4830,7 @@ async def _home_read(action: str, days: int | None) -> str:
         return _refused("coordinator", away)
     client = _get_client()
     read = _Read.now(days)
-    try:  # the whole answer within READ_BUDGET_SEC, not only its walk (#1862, rugy's review)
+    try:  # the whole answer within READ_BUDGET_SEC, not only its walk (#1862, from its review)
         async with asyncio.timeout(read.end - time.monotonic()) as cm:
             return _out("coordinator", await _home_answer(client, action, read))
     except TimeoutError:
