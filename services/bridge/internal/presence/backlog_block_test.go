@@ -2,6 +2,7 @@ package presence
 
 import (
 	"log/slog"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -11,18 +12,23 @@ import (
 // write, until the test lets it go: the reader can be held between two records
 // from outside, without a seam in it.
 type blockWriter struct {
+	t       *testing.T
 	mu      sync.Mutex
 	once    sync.Once
 	n, at   int
+	want    string // the line the test means to hold on
 	blocked chan struct{}
 	release chan struct{}
 }
 
-// newBlockWriter blocks the reader on its at-th write. The test frees it in a
-// cleanup registered after the reader started, so a failed assertion still lets
-// the reader go before its stop waits for it.
-func newBlockWriter(at int) *blockWriter {
-	return &blockWriter{at: at, blocked: make(chan struct{}), release: make(chan struct{})}
+// newBlockWriter blocks the reader on its at-th write, and only on a write that
+// carries want: the reader can log before the first record, and a hold there
+// would leave every assertion after it true for the wrong reason.
+// The test frees it in a cleanup registered after the reader started, so a
+// failed assertion still lets the reader go before its stop waits for it.
+func newBlockWriter(t *testing.T, at int, want string) *blockWriter {
+	t.Helper()
+	return &blockWriter{t: t, at: at, want: want, blocked: make(chan struct{}), release: make(chan struct{})}
 }
 
 // free lets the blocked reader go, once.
@@ -34,6 +40,9 @@ func (w *blockWriter) Write(p []byte) (int, error) {
 	hit := w.n == w.at
 	w.mu.Unlock()
 	if hit {
+		if !strings.Contains(string(p), w.want) {
+			w.t.Errorf("the reader was held on %.120q, not on %.40q: the test proves nothing here", p, w.want)
+		}
 		close(w.blocked)
 		<-w.release
 	}
@@ -57,7 +66,7 @@ func (w *blockWriter) reached(t *testing.T) {
 // so - caught on every record closes it before this point.
 func TestTheMembershipsCountAsReadOnlyAfterTheBacklog(t *testing.T) {
 	l := newMemberLab(t)
-	w := newBlockWriter(1)
+	w := newBlockWriter(t, 1, "does not decode")
 	l.r.Log = slog.New(slog.NewTextHandler(w, nil))
 	mustPublish(t, l.nc, "presence.member.home.agent-a", `{"v":1}`)
 	mustPublish(t, l.nc, "presence.member.home.agent-x", `{"v":9}`) // the break: logged, dropped
@@ -83,7 +92,7 @@ func TestTheMembershipsCountAsReadOnlyAfterTheBacklog(t *testing.T) {
 // false, and true only once the backlog behind it is in.
 func TestTheAttestationsCountAsReadOnlyAfterTheBacklog(t *testing.T) {
 	l := newAttestLab(t)
-	w := newBlockWriter(1)
+	w := newBlockWriter(t, 1, "does not decode")
 	l.r.Log = slog.New(slog.NewTextHandler(w, nil))
 	l.publish(t, "coder", "alice")
 	mustPublish(t, l.nc, "presence.attest.broken.v1", "{not a record") // the break: logged, dropped
