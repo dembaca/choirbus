@@ -565,6 +565,43 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     expect([fieldset("Coordinator")?.props.disabled, fieldset("Reviewers")?.props.disabled]).toEqual([false, false])
   })
 
+  it("opens the window inside the click, then checks the page, then asks the passkey, then sends (#1812)", async () => {
+    const events: string[] = []
+    const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
+    const freshMe = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator
+    const pop = { closed: false }
+    vi.stubGlobal("window", { open: () => { events.push("window"); return pop }, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    const { sign } = await import("../trust/passkey")
+    vi.mocked(sign).mockClear()
+    vi.mocked(sign).mockImplementation(async () => { events.push("passkey"); return { authenticator_data: "AA", client_data_json: "AA", signature: "AA" } })
+    const sent: TrustSend[] = []
+    const push = sent.push.bind(sent)
+    sent.push = (...a: TrustSend[]) => { events.push("send"); return push(...a) }
+    const p = page([], sent, undefined, VIEW, undefined, undefined, { me: stale }, async () => { events.push("me"); return freshMe })
+    p.pick("Coordinator", "No")
+    p.pick("Reviewers", "No")
+    p.click("Save with passkey")
+    expect(events).toEqual(["window"]) // the pop-up opens inside the click: nothing is awaited before it
+    expect(vi.mocked(sign)).not.toHaveBeenCalled()
+    pop.closed = true // the pop-up closes; /v1/me says the login is fresh now
+    await vi.waitFor(() => { expect(sent).toHaveLength(1) }, 3000)
+    expect(events).toEqual(["window", "me", "passkey", "send"])
+    // the page left while the window stood open: the check stops the save before the passkey
+    events.length = 0
+    vi.mocked(sign).mockClear()
+    pop.closed = false
+    leave()
+    p.pick("Coordinator", "Yes") // a change the saved record does not stand for
+    p.pick("Reviewers", "No")
+    p.click("Save with passkey")
+    expect(events).toEqual(["window"])
+    pop.closed = true
+    await vi.waitFor(() => { expect(events).toContain("me") }, 3000)
+    expect(events).toEqual(["window", "me"])
+    expect(vi.mocked(sign)).not.toHaveBeenCalled()
+    expect(sent).toHaveLength(1) // still only the first save's
+  })
+
   it("after the pop-up: a page left sends nothing, and a browser that wants a new click is told from a cancel (#1812)", async () => {
     const { sign } = await import("../trust/passkey")
     vi.mocked(sign).mockClear()

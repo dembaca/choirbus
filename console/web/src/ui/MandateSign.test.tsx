@@ -298,6 +298,55 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     expect(tree().some((e) => (e.props as { href?: string }).href === "/login?fresh=1")).toBe(true)
   })
 
+  it("opens the window inside the click, then checks the page, then asks the passkey, then sends (#1812)", async () => {
+    const events: string[] = []
+    const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
+    const freshMe = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator
+    const pop = { closed: false }
+    vi.stubGlobal("window", { open: () => { events.push("window"); return pop }, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    const sent: TrustSend[] = []
+    const push = sent.push.bind(sent)
+    sent.push = (...a: TrustSend[]) => { events.push("send"); return push(...a) }
+    const api = { ...listing("b2xk"), me: async () => { events.push("me"); return freshMe }, trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi
+    const { sign } = await import("../trust/passkey")
+    vi.mocked(sign).mockClear()
+    vi.mocked(sign).mockImplementation(async () => { events.push("passkey"); return { authenticator_data: "AA", client_data_json: "AA", signature: "AA" } })
+    const home: HomeRecord = { name: "alpha", owner: "dion", public: true }
+    let draft: AgentsDraft = {}
+    const tree = () => all(render(() => CoordinationSettings({
+      home, draft, setDraft: (patch: Partial<AgentsDraft>) => { draft = { ...draft, ...patch } }, onAct: () => {},
+      by: { api, anchor: "hu-dion", view: VIEW, fresh: { me: stale } }, homes: { own: ["web"], member: [] },
+    })))
+    const button = (word: string) => tree().find((e) => e.type === "button" && textOf(e.props.children).includes(word))
+    const pick = (value: string) => {
+      const el = tree().find((e) => e.type === "select" && e.props["aria-label"] === "Whose coordinator gives tasks in alpha")
+      ;((el as unknown as { props: { onChange: (e: { target: { value: string } }) => void } })?.props.onChange)({ target: { value } })
+    }
+    const click = (word: string): void => { (button(word)?.props as { onClick: () => void }).onClick() }
+    pick("web")
+    click("Save with passkey")
+    click("Sign")
+    expect(events).toEqual(["window"]) // the pop-up opens inside the click: nothing is awaited before it
+    expect(vi.mocked(sign)).not.toHaveBeenCalled()
+    pop.closed = true // the pop-up closes; /v1/me says the login is fresh now
+    await vi.waitFor(() => { expect(sent).toHaveLength(1) }, 3000)
+    expect(events).toEqual(["window", "me", "passkey", "send"])
+    // the page left while the window stood open: the check stops the save before the passkey
+    events.length = 0
+    vi.mocked(sign).mockClear()
+    pop.closed = false
+    leave()
+    pick("ops") // a change the saved mandate does not stand for
+    click("Save with passkey")
+    click("Sign")
+    expect(events).toEqual(["window"])
+    pop.closed = true
+    await vi.waitFor(() => { expect(events).toContain("me") }, 3000)
+    expect(events).toEqual(["window", "me"])
+    expect(vi.mocked(sign)).not.toHaveBeenCalled()
+    expect(sent).toHaveLength(1) // still only the first save's
+  })
+
   it("locks its fields while the fresh login's pop-up is open: what is signed is what stands there (#1812)", async () => {
     const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
     const pop = { closed: false }

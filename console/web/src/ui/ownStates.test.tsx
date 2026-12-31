@@ -905,6 +905,39 @@ describe("RT-6.52 step 1b a gesture signs what the page showed at the click, or 
       expect(trustSend).toHaveBeenCalledTimes(1)
     })
 
+    it("opens the window inside the click, then checks the form, then asks the passkey, then sends (#1812)", async () => {
+      const form = await ready()
+      const events: string[] = []
+      const pop = { closed: false }
+      vi.stubGlobal("window", { open: () => { events.push("window"); return pop }, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+      api = { ...api, me: async () => { events.push("me"); return { ...stale, loginFreshUntil: Date.now() + 600_000 } } }
+      const real = soft.credentials.get
+      const get = signs()
+      get.mockImplementation(async (o) => { events.push("passkey"); return real(o) })
+      trustSend.mockImplementation(async () => { events.push("send") })
+      const pending = form().save(on)
+      expect(events).toEqual(["window"]) // the pop-up opens inside the click: nothing is awaited before it
+      expect(get).not.toHaveBeenCalled()
+      pop.closed = true // the pop-up closes; /v1/me says the login is fresh now
+      await pending
+      expect(events).toEqual(["window", "me", "passkey", "send"])
+      // the page left while the window stood open: the check after the window stops the save before the passkey
+      events.length = 0
+      get.mockClear()
+      trustSend.mockClear()
+      pop.closed = false
+      login = stale // old again: the window comes first
+      const pending2 = form().save(on)
+      expect(events).toEqual(["window"])
+      leave() // the page goes while the pop-up stands open
+      pop.closed = true
+      expect(await pending2).toBe(false)
+      expect(events).toEqual(["window", "me"])
+      expect(get).not.toHaveBeenCalled()
+      expect(trustSend).not.toHaveBeenCalled()
+      expect(form().state).toBe(CHANGED_TEXT)
+    })
+
     it("sends nothing, and asks for no passkey, where the follow changed while the pop-up was open", async () => {
       const form = await ready()
       const get = signs()
