@@ -266,13 +266,14 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
   const saved = loadPattern(by.anchor, home)
-  const stated = patternStated(saved, by.cards, home, nowSec(), by.own)
-  const reviewersStand = reviewersNow(saved, by.cards, home, nowSec(), by.own)
-  const stands = readPattern(saved, by.own, home, nowSec())
+  const now = nowSec() // one moment for all of them: at the 5-minute mark they agree
+  const stated = patternStated(saved, by.cards, home, now, by.own)
+  const reviewersStand = reviewersNow(saved, by.cards, home, now, by.own)
+  const stands = readPattern(saved, by.own, home, now)
   const shown = picked ?? stated
   const reviewers = pickedReviewers ?? reviewersStand
   const { pattern: signs, reviewers: signsReviewers, unpicked, hint } = toSign(picked, pickedReviewers, stands,
-    numberAt(saved, by.own, home, nowSec()))
+    numberAt(saved, by.own, home, now))
   const none = shown === "ad-hoc"
   const term = none || reviewers === true // the record ends what it says after its term
   const switched = shown !== stated || reviewers !== reviewersStand

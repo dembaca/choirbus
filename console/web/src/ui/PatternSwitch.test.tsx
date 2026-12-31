@@ -382,6 +382,20 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     }
   })
 
+  it("reads what stands and its number at one moment: at the 5-minute mark no \"Changed meanwhile\" comes (RT-6.70)", async () => {
+    const signed = fresh - 299                    // this browser's record, one second before it stops counting first
+    savePattern("hu-dion", "alpha", { pattern: "coordinator", iat: signed, until: fresh + TERM_MAX })
+    const sent: TrustSend[] = []
+    const p = page([], sent, ownOf({ pattern: "coordinator", iat: fresh - 1000, until: fresh + 5000 }), VIEW,
+      async () => ownOf({ pattern: "coordinator", iat: signed, until: fresh + 5000 }))
+    p.pick("Reviewers", "Yes")
+    let calls = 0
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (++calls <= 3 ? fresh : fresh + 1) * 1000)
+    try { p.click("Save with passkey") } finally { clock.mockRestore() }
+    await vi.waitFor(() => { expect(sent).toHaveLength(1) })
+    expect(p.shown()).not.toContain("Changed meanwhile")
+  })
+
   it("renews nothing while Reviewers is unknown", () => {
     expect(page([card({ pattern: "ad-hoc", patternCounts: true })]).renew()).toBeUndefined()
   })
