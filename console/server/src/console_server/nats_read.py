@@ -1587,7 +1587,20 @@ class PersonReader(_Publisher):
         if nc is None or nc.is_closed:
             raise NoConnection(self.login)
         done = asyncio.Event()
+        sub = await self._read_sub(nc, deliver, collect, done)
+        try:
+            await self._read_wait(nc, collect, done, wait)
+        finally:
+            try:
+                await sub.unsubscribe()
+            except Exception:  # noqa: BLE001 - the connection may already be gone
+                pass
 
+    async def _read_sub(self, nc: Conn, deliver: str, collect: Any,
+                        done: asyncio.Event) -> Any:
+        """The read's subscription: each delivery goes to the collector, and the read's
+        end wakes the wait. No subscription — or a connection gone with it — is
+        ``NoConnection``: the read cannot run."""
         async def delivery(msg: Any) -> None:
             try:
                 collect.take(msg.subject, msg.data, msg.reply)
@@ -1598,24 +1611,36 @@ class PersonReader(_Publisher):
                 done.set()
 
         try:
-            sub = await nc.subscribe(deliver, cb=delivery)
+            return await nc.subscribe(deliver, cb=delivery)
         except Exception:  # noqa: BLE001 - no subscription: the read cannot run
             raise NoConnection(self.login) from None
+
+    async def _read_wait(self, nc: Conn, collect: Any, done: asyncio.Event,
+                         wait: float) -> None:
+        """The read's wait: the subscription made, its first flush says the connection
+        answers — gone is ``NoConnection`` — and the read ends with the collector's own
+        word or when ``wait`` seconds pass, whichever comes first."""
         try:
+            await nc.flush()
+        except Exception:  # noqa: BLE001 - the connection is gone: the read cannot run
+            raise NoConnection(self.login) from None
+        if not collect.done:
             try:
-                await nc.flush()
-            except Exception:  # noqa: BLE001 - the connection is gone: the read cannot run
-                raise NoConnection(self.login) from None
-            if not collect.done:
-                try:
-                    await asyncio.wait_for(done.wait(), wait)
-                except asyncio.TimeoutError:
-                    pass
-        finally:
-            try:
-                await sub.unsubscribe()
-            except Exception:  # noqa: BLE001 - the connection may already be gone
+                await asyncio.wait_for(done.wait(), wait)
+            except asyncio.TimeoutError:
                 pass
+
+    def _link_ready(self, anchor: str, post_ids: list[str]) -> Conn | None:
+        """The connection to ask the bridge on, or None when no link is asked: no ids
+        or too many, an anchor that is not the person's own, no connection in use."""
+        if not post_ids or len(post_ids) > 16:
+            return None
+        if anchor == NO_OWNER or not notices.TOKEN_RE.fullmatch(anchor):
+            return None
+        nc = self._nc
+        if nc is None or nc.is_closed:
+            return None
+        return nc
 
     async def chat_links(self, post_ids: list[str], wait: float = 5.0) -> dict[str, str] | None:
         """The chat's https links of the posts named (#796): one request to the bridge on
@@ -1627,13 +1652,9 @@ class PersonReader(_Publisher):
         outruns the flush is kept; the publish is not checked (a bridge without the site
         answers nothing): a request without an answer in ``wait`` seconds is None, and
         the page shows no link. The payload and the answer are read strictly."""
-        if not post_ids or len(post_ids) > 16:
-            return None
         anchor = self.anchor or ""
-        if anchor == NO_OWNER or not notices.TOKEN_RE.fullmatch(anchor):
-            return None
-        nc = self._nc
-        if nc is None or nc.is_closed:
+        nc = self._link_ready(anchor, post_ids)
+        if nc is None:
             return None
         rid = secrets.token_hex(8)
         reply = f"deliver.{PERSON}.{self.login}.req.{rid}"
