@@ -235,8 +235,9 @@ def test_a_reason_that_holds_an_address_says_only_its_kind() -> None:
 def test_an_answer_is_said_by_its_status_and_one_of_the_console_s_words() -> None:
     """Row 21's red: the HTTP status, a number, and the state as a word the console's own code gives. The document also
     carries the path of a fresh login, and that must not appear."""
-    for word in ("confirmed", "sent", "login_stale", "no_right", "unavailable", "unknown", "expired", "cross_site",
-                 "media_type", "body", "rate"):
+    for word in ("confirmed", "sent", "login_stale", "no_right", "unavailable", "unknown", "expired", "ambiguous",
+                 "cut", "agent_gone", "agent_release", "choice", "card", "proof", "class_unknown", "not_operator",
+                 "cross_site", "media_type", "body", "rate"):
         assert word in smoke_common.ANSWER_STATES
         assert smoke_common._answer_words(403, {"state": word}) == f"answer 403 {word}"
     assert smoke_common._answer_words(503, {"state": "unavailable", "login": "/login?fresh=1"}) == \

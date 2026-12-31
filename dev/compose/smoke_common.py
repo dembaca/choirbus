@@ -334,8 +334,11 @@ def _settings_words(settings: object) -> str:
 # The words `POST /v1/asks/answer` can put in its answer's `state` (console app._answer, _answer_refused,
 # _answer_not_sent): the answer is taken, or why it was not. The document also carries the path of a fresh login,
 # which names an address of the console and so stays out of a public log.
+# `answer_check`'s own refusals come as 409 (`_REFUSAL_STATUS` maps only unknown, expired and unavailable elsewhere):
+# ambiguous, cut, agent_gone, agent_release, choice, card, proof, class_unknown.
 ANSWER_STATES = frozenset({"confirmed", "sent", "login_stale", "no_right", "unavailable", "unknown", "expired",
-                           "cross_site", "media_type", "body", "rate"})
+                           "ambiguous", "cut", "agent_gone", "agent_release", "choice", "card", "proof",
+                           "class_unknown", "not_operator", "cross_site", "media_type", "body", "rate"})
 
 
 def _answer_words(status: object, doc: object) -> str:
