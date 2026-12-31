@@ -92,8 +92,8 @@ attention and tokens.
   blocked may it slip in something small.
 - **No overlapping files.** Split work by area, so two PRs do
   not change the same lines; if unavoidable, set the merge order.
-- **Every review to a reviewer:** a designated one where the home has them, otherwise
-  another agent, ideally another model; never the author or you.
+- **Every review to a reviewer:** a designated one if any, else another agent,
+  ideally another model; never the author, you only if nobody else is.
 - **Human attention is scarcest.** No human should have asks open from many
   agents at once: set the order, one question per ask.
 - **Approvals have an owner:** the agent that carries out the action asks.
