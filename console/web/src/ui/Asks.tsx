@@ -105,14 +105,15 @@ export function toggled(was: ReadonlySet<string>, key: string): ReadonlySet<stri
 }
 
 /** What the console counts of an ask's thread: the posts of its first page (the
- * small button's number, "50+" when a page follows) and the replies by others
- * (the red number's base). */
+ * small button's number, what was read with a "+" when a page follows) and the
+ * replies by others (the red number's base). */
 interface Counts { total: number; others: number; more: boolean }
 
 /** The count of an ask's thread as the thread button shows it: no number before
- * one was read, "50+" while a page follows, else the posts the page holds. */
+ * one was read, what was read with a "+" while a page follows ("50+" once the
+ * page is full), else the posts the page holds. */
 export function countOf(row: Counts | undefined): number | string | undefined {
-  return row === undefined ? undefined : row.more ? "50+" : row.total
+  return row === undefined ? undefined : row.more ? `${row.total}+` : row.total
 }
 
 /** The posts of an ask's thread, its first page alone: read once when its row

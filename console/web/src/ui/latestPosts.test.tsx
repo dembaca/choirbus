@@ -243,9 +243,10 @@ describe("the decision's wording links the ids it names, and stays plain text (#
 })
 
 describe("the thread button's count (#796)", () => {
-  it("is no number before the unfold read one, the page's count, or 50+ while a page follows", () => {
+  it("is no number before the unfold read one, the page's count, or what was read with a + while a page follows", () => {
     expect(countOf(undefined)).toBeUndefined()
     expect(countOf({ total: 12, others: 0, more: false })).toBe(12)
+    expect(countOf({ total: 3, others: 0, more: true })).toBe("3+")     // a short page that a page follows
     expect(countOf({ total: 50, others: 0, more: true })).toBe("50+")
   })
 })
