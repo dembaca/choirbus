@@ -9,6 +9,7 @@ package callout
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -79,6 +80,20 @@ func trustHomesOf(ctx context.Context, th PersonTrustHomes, who directory.Who) (
 	}
 	homes, err = th.TrustHomes(ctx, who.Sub)
 	return homes, false, err
+}
+
+// TrustHomes are the homes a credential of who names for the trust right (trustRightOf), as far as
+// the directory says: trustHomesOf's list without a name that is no subject token. The one place
+// the rule stands, for the credential and for the list the admin API hands out in
+// `GET /v1/my-agents` (`trust_homes`, RT-6.50 step 4). The list is no right: a credential carries
+// the right only from a fresh login and with the TRUST stream on. It reads only; two calls give
+// the same.
+func TrustHomes(ctx context.Context, th PersonTrustHomes, who directory.Who) (homes []string, cut bool, err error) {
+	homes, cut, err = trustHomesOf(ctx, th, who)
+	if err != nil {
+		return nil, false, err
+	}
+	return slices.DeleteFunc(slices.Clone(homes), func(h string) bool { return checkToken(h) != nil }), cut, nil
 }
 
 // SphereOf lets memberScope reach the directory's SphereOf through memberDir.

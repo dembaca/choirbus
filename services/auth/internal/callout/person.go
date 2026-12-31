@@ -355,11 +355,10 @@ func (s *Service) trustRightOf(ctx context.Context, dir Persons, id token.Identi
 	if !ok || !trustOn {
 		return trustRight{}, exp, nil
 	}
-	owned, cut, err := trustHomesOf(ctx, th, whoOf(id))
+	owned, cut, err := TrustHomes(ctx, th, whoOf(id))
 	if err != nil {
 		return trustRight{}, exp, fmt.Errorf("%w: trust homes: %v", token.ErrDirectory, err)
 	}
-	owned = slices.DeleteFunc(slices.Clone(owned), func(h string) bool { return checkToken(h) != nil })
 	if len(owned) == 0 {
 		return trustRight{}, exp, nil
 	}
