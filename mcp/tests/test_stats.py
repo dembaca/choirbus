@@ -309,18 +309,19 @@ def test_without_a_client_name_the_environment_decides(monkeypatch):
 
 def test_a_vibe_process_names_the_harness_vibe(monkeypatch):
     """#1906: Vibe's MCP client introduces itself as "mcp" or, from 3.2.10,
-    "mistral-vibe"; the process this server serves names it (CB_VIBE_PID,
-    #532), before the environment decides. A client that gives its own name
-    keeps it."""
+    "mistral-vibe". "mistral-vibe" answers vibe by its name alone (no other
+    client uses it); "mcp" or no name only when the process this server serves
+    names it (CB_VIBE_PID, #532), before the environment decides. A client
+    that gives its own name keeps it."""
     monkeypatch.delenv("CLAUDECODE", raising=False)
     monkeypatch.delenv("CB_VIBE_PID", raising=False)
     assert stats.harness("mcp") == "mcp"
-    assert stats.harness("mistral-vibe") == "mistral-vibe"
+    assert stats.harness("mistral-vibe") == "vibe"
+    assert stats.harness("Mistral-Vibe") == "vibe"
     assert stats.harness("") == "other"
     monkeypatch.setenv("CB_VIBE_PID", "4242")
     assert stats.harness("mcp") == "vibe"
     assert stats.harness("mistral-vibe") == "vibe"
-    assert stats.harness("Mistral-Vibe") == "vibe"
     assert stats.harness("") == "vibe"
     assert stats.harness("pixel") == "pixel"
     assert stats.harness("  Some Client  ") == "some client"
