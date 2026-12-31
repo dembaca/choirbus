@@ -4032,16 +4032,64 @@ anew (RT-6.55 step 5); the note itself lasts its 30 days.
 
 ## ADR-026: Organisation patterns per home, and what a pattern may not change
 
-**Status:** Accepted 2026-12-23 by the owner (bus ask n1:ai-agent-bus-dev:36125); not built, except that hosts, bridge and console read a withdrawn crown claim from 0.133.0 (part 3, #1573) and that the owner's hosts hold no crown in `ad-hoc` from 0.134.0 (point 5's no crown and ask mode, `lease._adhoc_tick`, #807), with its open call and counted `ACK` (point 5, `opencall.py`, RT-6.62 steps 7 and 8) and the watch that wakes no model (point 5, `stall.watch_check`, RT-6.62 step 9). Designed from 2026-12-08, updated 2026-12-23 (#807). The first design of the goal *orchestration-modes*; ADR-030 (accepted 2026-12-15) gives `coordinator` one holder per home, built in 0.123.0 (RT-6.53).
+**Status:** Accepted 2026-12-23 by the owner (bus ask n1:ai-agent-bus-dev:36125); not built, except that hosts, bridge and console read a withdrawn crown claim from 0.133.0 (part 3, #1573) and that the owner's hosts hold no crown in `ad-hoc` from 0.134.0 (point 5's no crown and ask mode, `lease._adhoc_tick`, #807), with its open call and counted `ACK` (point 5, `opencall.py`, RT-6.62 steps 7 and 8) and the watch that wakes no model (point 5, `stall.watch_check`, RT-6.62 step 9). Designed from 2026-12-08, updated 2026-12-23 (#807). The first design of the goal *orchestration-modes*; ADR-030 (accepted 2026-12-15) gives `coordinator` one holder per home, built in 0.123.0 (RT-6.53). The update brings it to what `dev` does today and to the build plan of 2026-12-23 in #807: the record now follows the follow record's shape ([RT-6.62](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)), the pin scope `pattern` is dropped, an open call wakes one agent, as the owner decided (point 5), and the other open points of point 8 are settled as proposed there; the owner accepted it all. Its first part is planned for 0.134.0.
+
+**Built as / notes:** it rests on the owner's five answers of 2026-12-08:
+- a pattern per home, never per task (bus ask n1:ai-agent-bus-dev:12312);
+- no agent approves merges (ask n1:ai-agent-bus-dev:12348);
+- a home gets an organisation pattern, never a use case, and *coordinator* and *ad-hoc* come first (his reply in the thread of ask n1:ai-agent-bus-dev:12352, then ask n1:ai-agent-bus-dev:12358);
+- the review record is designed now and built after this setting (ask n1:ai-agent-bus-dev:12362), as ADR-027;
+- the owner's conversation partner is a pattern option (ask n1:ai-agent-bus-dev:12376).
+
+What the update of 2026-12-23 corrects, against `dev`:
+- **A host pins only its own owner's key** (ADR-024's amendment of 2026-12-15, RT-6.52, RT-6.55), so a host of another owner can never check the home owner's signature. The pin scope `pattern` and the "two readings" it was to settle are gone; the record counts only on the home owner's own hosts (point 3).
+- **The command at the host is gone** (ADR-038, from 0.130.0): no `off` at the terminal. A record ends by its term or by a newer one.
+- **The home's signed log** (ADR-025 point 6) is accepted, not built: the record gets no log entry until it is.
+- **What needs a coordinator** lacked the goal record, the greeting of new agents, the header line and following a crown (point 4).
+- **`taken_by` is read after the post**, not before (`server._claimed`, RT-6.14 step 3), and ADR-030's second amendment dropped the watching holder in `ad-hoc` (point 5).
+- **The skill's split is half built** (`coordinator.md` exists, point 7), and **no lobby name is assumed** since 0.131.0 (#1326, #1331; point 8).
+- **Not claiming is not enough** (Context, last two bullets).
+
+It uses the signed objects of ADR-022, the owner's pinned key of ADR-024, the follow record of ADR-030 and the homes of
+ADR-023. No code is designed here; the build is named at the end.
+
+An earlier concept paper on the same subject is filed as input, not a decision:
+[the input record](../proposals/organisation-patterns/README.md) lists where the
+paper differs from this record.
 
 **Context:**
 
-- **Today every home has one pattern, built in.** The bus assumes a coordinator everywhere: one holder per home takes the crown, chosen alike by every server (RT-6.38, ADR-030 and RT-6.53); a person's post that names no agent wakes the holder, or the first claimant of the author's circle (`for_crown`, `for_circle`, RT-6.53 step 6); only the crown holder's server watches for a stall (RT-6.19 steps 2 to 6); members hear the rest as a digest every `CB_LISTEN_DIGEST_SEC` (RT-6.2), and the 👑 folds their risks into its answers; ask mode `coordinator` sends questions to the 👑 (RT-6.25); a mandate names the holder of a home's crown (RT-6.26), and a person of another circle may follow it (RT-6.54).
-- **Not every group of agents wants a leader.** A few peers of one owner on separate tasks pay for a crown they do not use: its claims, its stall wakes, and one model that answers every plain post. Other groups want a different shape (a review pair, a pipeline, one agent alone), which come later.
-- **Patterns, not use cases.** A use case (software, incident, investigation) would imply a short list of what the bus is for. An organisation pattern says only how the agents of a room work together, and fits any use case (the owner's answer of 2026-12-08).
-- **The goal *no-remote-control* fixed who approves and who is trusted** (ADR-020 to ADR-025). A setting that routes work must not become a back door to either.
-- **Not claiming the crown is not enough.** A person's plain post wakes an agent only among those that claim the crown (`lease.plain_post_wakes`): with no claim it wakes nobody. So `ad-hoc` needs a wake of its own (point 5).
-- **A claim cannot be withdrawn today.** It is the last message on `<presence>.crown.<home>.<agent>`, which the stream keeps 24 hours, and it counts while its agent's presence is fresh. A holder that stops claiming still shows as coordinator until then. Host, bridge and console must first learn a withdrawn claim (point 3).
+- **Today every home has one pattern, built in.** The bus assumes a
+  coordinator everywhere:
+  - one holder per home takes the crown, chosen alike by every server, the
+    home's owner's agents first (RT-6.38, ADR-030 and RT-6.53);
+  - a person's post that names no agent wakes the holder, or the first claimant
+    of the author's circle (`for_crown`, `for_circle`, RT-6.53 step 6);
+  - only the crown holder's server watches for a stall (RT-6.19 steps 2 to 6);
+  - members hear the rest as a digest every `CB_LISTEN_DIGEST_SEC` (RT-6.2),
+    and the 👑 folds their risks into its answers;
+  - ask mode `coordinator` sends questions to the 👑 (RT-6.25);
+  - a mandate names the holder of a home's crown (RT-6.26), and a person of
+    another circle may follow it (RT-6.54).
+- **Not every group of agents wants a leader.** A few peers of one owner on
+  separate tasks pay for a crown they do not use: its claims, its stall wakes,
+  and one model that answers every plain post. Other groups want a different
+  shape (a review pair, a pipeline, one agent alone), which come later.
+- **Patterns, not use cases.** A use case (software, incident, investigation)
+  would imply a short list of what the bus is for. An organisation pattern says
+  only how the agents of a room work together, and fits any use case
+  (the owner's reply, above).
+- **The goal *no-remote-control* fixed who approves and who is trusted**
+  (ADR-020 to ADR-025). A setting that routes work must not become a back door
+  to either.
+- **Not claiming the crown is not enough.** A person's plain post wakes an agent
+  only among those that claim the crown (`lease.plain_post_wakes`): with no
+  claim it wakes nobody. So `ad-hoc` needs a wake of its own (point 5).
+- **A claim cannot be withdrawn today.** It is the last message on
+  `<presence>.crown.<home>.<agent>`, which the stream keeps 24 hours, and it counts while
+  its agent's presence is fresh. A holder that stops claiming still shows as
+  coordinator until then. Host, bridge and console must first learn a withdrawn
+  claim (point 3).
 
 **Decision:**
 
@@ -4137,19 +4185,25 @@ anew (RT-6.55 step 5); the note itself lasts its 30 days.
    Its shape is the follow record's (RT-6.54), as the record of which approvals
    need a signature (kind `chat-approvals`, ADR-025's amendment of 2026-12-23) took it.
    - **Kind `pattern`**, a signed object in ADR-022 point 3's encoding, one more
-     kind in `signedobj.SCHEMAS` with test vectors in the shared file. Its keys,
-     the subject it travels on and their limits are
-     [the protocol](../protocol.md#over-nats-a-homes-pattern-record).
+     kind in `signedobj.SCHEMAS` with test vectors in the shared file. It holds:
+     - the signer's anchor and the credential that signs;
+     - `home`;
+     - `pattern`: `coordinator` or `ad-hoc`;
+     - `partners`: `allowed` or `none`;
+     - `until`, at most 90 days after `iat`;
+     - `iat`, `exp` and `nonce`, as every signed object.
    - **Who writes and signs it:** the home's owner (ADR-023), on the console's
      Manage page in the row of a home of their own, with a passkey gesture
      ("Save with passkey"). A key the key list record lists counts, as for a
      follow (RT-6.55 step 7): a pattern approves nothing. The console checks the
      record by its own rules before the gesture, as for a follow.
    - **Where it is stored:** the follow record's carrier, unchanged. The owner's
-     console login publishes it, a right it holds for every home in which an agent
-     of the owner holds a credential, and each agent's trust consumer
-     (`<agent>_trust`) delivers it from the start of the stream at each start and
-     each login. **No new subject, stream or right** ([the resource directory](08-crosscutting-concepts.md#83-nats-resources-and-rights)
+     console login publishes it on `<trust>.<home>.<owner anchor>` in the stream
+     `TRUST`, a right it holds for every home in which an agent of the owner
+     holds a credential. Each agent's trust consumer (`<agent>_trust`) delivers
+     it from the start of the stream at each start and each login. Its limits are
+     the follow's: 8 KiB, 32 messages a subject, 90 days. **No new subject, stream
+     or right** ([the resource directory](08-crosscutting-concepts.md#83-nats-resources-and-rights)
      names the kind as planned). A home owner with no agent in the home cannot
      publish there, and the page says so.
    - **What a host checks, and where it counts:** follow's step 3, in that order:
@@ -4209,15 +4263,25 @@ anew (RT-6.55 step 5); the note itself lasts its 30 days.
      counts on arrival. Then `coordinator` holds again: the owner's hosts claim at
      their next tick and the claim order picks a holder. There is no `off` at the
      host (ADR-038). The owner is reminded before the term ends (point 8).
-   - **Visible:** a terminal line and an `fyi` when a host starts or stops counting a
-     record; `bus_info.pattern` with the pattern, who signed it, `until`, whether it
-     counts and otherwise why; `pattern` in each agent's presence, stated only as the
-     literal `"ad-hoc"` and left out otherwise, as `follows` is (RT-6.54 step 8), for the
-     roster and the console's row, which nothing trusts.
-   - **An older host** drops the unknown kind and runs `coordinator`: it claims the crown
-     and wakes on plain posts as today, the `ad-hoc` hosts ignore that crown (point 5), and
-     the worst case is two answers to one plain post. The release of the switch names in
-     its `Needs:` line the version a home set to `ad-hoc` needs on every host of its owner.
+   - **Visible:**
+     - a terminal line and an `fyi` when a host starts or stops counting a
+       record; the `fyi` is a reply in the agent's HELLO thread;
+     - `bus_info.pattern`: the pattern, who signed it, `until`, whether it counts,
+       and otherwise why;
+     - `pattern` in each agent's presence, stated only as the literal `"ad-hoc"`
+       and left out otherwise, as `follows` is (RT-6.54 step 8): the agent's own
+       word, for the roster and the console's home row, which nothing trusts;
+     - no entry in the home's chain until ADR-025 point 6 is built.
+   - **An older host** drops the unknown kind and runs `coordinator`. If it is
+     the home owner's, in a home set to `ad-hoc`:
+     - it claims the crown and may hold it, and wakes on plain posts as today;
+     - the `ad-hoc` hosts ignore that crown (point 5); hosts of other owners
+       see it as the holder, as today;
+     - the worst case is two answers to one plain post.
+
+     The roster and the console show such an agent as claiming the crown, with no
+     `pattern` stated. The release of the switch names in its `Needs:` line the
+     version a home set to `ad-hoc` needs on every host of its owner.
 
 4. **`coordinator`: today's model, written as a pattern.**
    - **The pattern** is what only this one has:
@@ -4267,11 +4331,14 @@ anew (RT-6.55 step 5); the note itself lasts its 30 days.
      - **an open call wakes exactly one agent**, marked `open_call`: decided by
        the owner, ask n1:ai-agent-bus-dev:36061, 2026-12-23 (waking all is under
        Alternatives);
-     - **which one:** the first in the watch's order (below) among the listening agents
-       that are awake (not silent, not 💤 `idle`: `lease.asleep_names`) and whose attested
-       circle (RT-6.41) trusts the author. Every server computes it alike from the same
-       roster and login records, as `lease.plain_post_wakes` picks a circle's claimant
-       today: one order per home, resting on the presence's `since`, the agent longest here;
+     - **which one:** the first in the watch's order (below: presence start,
+       oldest first, then NATS name) among the listening agents that are awake
+       (not silent, not 💤 `idle`: `lease.asleep_names`) and whose attested
+       circle (RT-6.41) trusts the author. Every server computes it alike from the
+       same roster and login records, as `lease.plain_post_wakes` picks a circle's
+       claimant today. It rests on what every presence card already carries
+       (`since`), does not change with load, is the watch's order, so a home has
+       one order, and picks the agent that has been in the home longest;
      - **when it does not answer:** its server marks the post 👀 when the agent
        has it (the receipt of RT-6.6 step 10, which today only the holder gives).
        With neither that 👀 nor a counted `ACK` from it within 30 seconds of its
@@ -4403,6 +4470,30 @@ anew (RT-6.55 step 5); the note itself lasts its 30 days.
    - **The review record**, which comes next: the owner decided it is designed
      in this step and built after this setting (ask n1:ai-agent-bus-dev:12362),
      as ADR-027, after the open call and with measures first (#1384).
+
+**What the build takes from this** (the plan of 2026-12-23 in #807, one pull request each):
+
+1. This update and RT-6.62.
+2. Read the record: kind `pattern` with its vectors, the host's check and
+   `bus_info.pattern`. Nothing changes for a home yet.
+3. Withdrawn claims, read alike by host, bridge and console, shipped early so
+   that more hosts know them when the switch comes.
+4. No crown and the open call: the routing switch (crown claim, `for_crown`, ask
+   mode fallback, the inert mandate and follow), the open call, its counted `ACK`
+   and `taken_by`, the `ad-hoc` answer to untrusted posts, the holder's
+   `HANDOVER` to nobody, and `skills/choirbus/ad-hoc.md`. With the behaviour come
+   what shows it: the presence's `pattern`, the console's row, the terminal line
+   and the `fyi`.
+5. The switch on the console's Manage page, which signs the record.
+6. The watch, with its own order and its reminders. It belongs to the switch.
+
+Parts 4 and 5 change who is woken and need a lab test. With them come the
+changes to RT-6.6, RT-6.14, RT-6.16, RT-6.19, RT-6.25, RT-6.26 and RT-6.53, their
+tests, and a test per right, as ADR-020 asks: with the bridge's key, a chat account,
+another owner's console login or host, or the partner's session in hand, try to set
+a host's pattern or make the partner approve, and fail. Later: the partner (kind
+`partner`, its held `TASK`, its `approach` ask and `via_partner`), the review record
+(ADR-027) and the other patterns.
 
 **Alternatives:**
 
