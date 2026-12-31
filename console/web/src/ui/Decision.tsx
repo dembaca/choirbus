@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from "react"
-import { BLANK_MAX, gapped, gaps } from "./gaps"
+import { BLANK_MAX, gapped, gappedPart, gaps } from "./gaps"
 import { marksIn, WRITTEN, WRITTEN_RAW, written } from "./Drawn"
 import { Fold } from "./Fold"
 import { closesFence, fenceOf, PostRef } from "./markdown"
@@ -13,7 +13,9 @@ import { boxLines, cutter, words } from "./wrap"
  * stands in a monospaced box, the language name small above it instead of the fence lines,
  * bash and sh coloured (shell.ts). "Raw" below holds the whole decision as it is signed.
  * From a fence that is never closed on, the box holds the text as written, fence line and
- * all. A fence line that says more than a language name stays as written. Long white space is named
+ * all. A fence line that says more than a language name stays as written.
+ * Outside fenced blocks, text between two single backticks on one line is drawn as code and
+ * those two backticks are left out (#1899, codeSpans); "Raw" then holds them. Long white space is named
  * instead of shown (gaps.tsx). A character that is not seen
  * keeps its place in the text and is shown by its number (CSS), and no character is ever
  * replaced. */
@@ -69,17 +71,36 @@ function code(body: string, language: string | null, boxed = false, style = WRIT
   return gapped(body, (from, to) => words(body, from, to, lines, part))
 }
 
-/** A plain stretch before a box without the blank lines at its end, which stay in the text at no size: the box
- * stands right under the words. A longer run is named as white space, as everywhere (gaps.tsx). */
-function beforeBox(text: string): ReactNode {
+/** A backtick with none beside it. */
+const TICK = /(?<!`)`(?!`)/g
+const LINE_BREAK = /[\n\r\v\f\u0085\u2028\u2029]/
+const BLANK = /^[\s\u2800]*$/u
+
+/** Where the delimiting backticks of the code spans stand (#1899): two single backticks on one line, paired
+ * from the left, with more than white space between them. A run of two or more never delimits, and a blank pair
+ * stays as written, both its backticks used up. */
+function codeSpans(text: string): [number, number][] {
+  const out: [number, number][] = []
+  let open = -1
+  for (const { index } of text.matchAll(TICK)) {
+    const between = open < 0 ? null : text.slice(open + 1, index)
+    if (between === null || LINE_BREAK.test(between)) { open = index; continue }
+    if (!BLANK.test(between)) out.push([open, index])
+    open = -1
+  }
+  return out
+}
+
+/** The blank lines at the end of a plain stretch before a box, which stay in the text at no size: the box
+ * stands right under the words. "" for none, and for a longer run, which is named as white space, as
+ * everywhere (gaps.tsx). */
+function blankTail(text: string): string {
   // from the end: a pattern anchored there would try every blank line of a long run again
   let end = text.length
   while (end > 0 && " \t\r\n".includes(text[end - 1])) end--
   const at = text.indexOf("\n", end)
   const tail = at < 0 || !text.endsWith("\n") ? "" : text.slice(at + 1)
-  const blank = tail.split("\n").length - 1
-  if (blank === 0 || blank > BLANK_MAX) return code(text, null)
-  return <>{code(text.slice(0, -tail.length), null)}<span className="asks__blank">{tail}</span></>
+  return tail.split("\n").length - 1 > BLANK_MAX ? "" : tail
 }
 
 function Block({ block }: { block: CommandBlock }) {
@@ -100,35 +121,57 @@ function Count({ n, what }: { n: number; what: string }) {
 /** Whether a part is a block whose fence lines are tidied away. */
 const tidiedAt = (p: string | CommandBlock | undefined): boolean => typeof p === "object" && languageOf(p.open) !== null
 
-/** A plain stretch of the decision, with the ids it names as links (#1624)
- * when the refs name them: the decision itself stays plain, never Markdown —
- * and its wording is what is approved (ADR-015), so an id stays word for word
- * and is itself the link, never replaced by a name or a time. */
-function plainPart(text: string, before: boolean, refs: PostRefs | null): ReactNode {
-  const plain = (t: string, last: boolean): ReactNode => (last && before ? beforeBox(t) : code(t, null))
-  if (refs === null) return plain(text, true)
+const POST_IDS = new RegExp(NATS_POST_ID.source.slice(1, -1), "g")
+
+/** `text` from `from` to `to` as written, each of the `ids` in it a link. */
+function linked(text: string, from: number, to: number, ids: RegExpExecArray[], refs: PostRefs | null): ReactNode[] {
   const out: ReactNode[] = []
-  const ids = new RegExp(NATS_POST_ID.source.slice(1, -1), "g")
-  let at = 0
-  let m: RegExpExecArray | null
-  while ((m = ids.exec(text)) !== null) {
-    if (m.index > at) out.push(<Fragment key={out.length}>{plain(text.slice(at, m.index), false)}</Fragment>)
-    out.push(<Fragment key={out.length}><PostRef id={m[0]} refs={refs} asWritten /></Fragment>)
-    at = m.index + m[0].length
+  let at = from
+  const plain = (end: number) => {
+    if (end > at) out.push(<Fragment key={at}>{written(text.slice(at, end))}</Fragment>)
   }
-  if (out.length === 0) return plain(text, true)      // no id named: the decision stays as it was
-  if (at < text.length) out.push(<Fragment key={out.length}>{plain(text.slice(at), true)}</Fragment>)
-  return <>{out}</>
+  for (const { 0: id, index } of ids.filter((m) => m.index >= from && m.index < to)) {
+    plain(index)
+    out.push(<PostRef key={`id${index}`} id={id} refs={refs!} asWritten />)
+    at = index + id.length
+  }
+  plain(to)
+  return out
 }
+
+/** A plain stretch of the decision, with the ids it names as links (#1624)
+ * when the refs name them, and its code spans (#1899): the decision itself stays plain,
+ * never Markdown — and its wording is what is approved (ADR-015), so an id stays word for
+ * word and is itself the link, never replaced by a name or a time. White space, ids and
+ * spans are all found on the whole stretch, so none of them hides another. */
+function Plain({ text, before, refs }: { text: string; before: boolean; refs: PostRefs | null }) {
+  const tail = before ? blankTail(text) : ""
+  const shown = text.slice(0, text.length - tail.length)
+  const found = gaps(shown)
+  const ids = refs === null ? [] : [...shown.matchAll(POST_IDS)]
+  const stretch = (from: number, to: number) =>
+    gappedPart(shown, found, from, to, (a, b) => linked(shown, a, b, ids, refs))
+  const out: ReactNode[] = []
+  let at = 0
+  for (const [open, close] of codeSpans(shown)) {
+    out.push(<Fragment key={at}>{stretch(at, open)}</Fragment>, <code key={open}>{stretch(open + 1, close)}</code>)
+    at = close + 1
+  }
+  out.push(<Fragment key={at}>{stretch(at, shown.length)}</Fragment>)
+  return <>{out}{tail && <span className="asks__blank">{tail}</span>}</>
+}
+
+/** Whether a part is drawn other than written. */
+const tidies = (p: string | CommandBlock): boolean => (typeof p === "string" ? codeSpans(p).length > 0 : tidiedAt(p))
 
 export function Decision({ text, refs = null }: { text: string; refs?: PostRefs | null }) {
   const parts = decisionParts(text)
   // "Raw" stands where the view above is not the text itself
-  const tidied = parts.some(tidiedAt)
+  const tidied = parts.some(tidies)
   return (<>
     <div className="asks__text asks__decision">
       {parts.map((part, i) => typeof part === "string"
-        ? <Fragment key={i}>{plainPart(part, tidiedAt(parts[i + 1]), refs)}</Fragment>
+        ? <Plain key={i} text={part} before={tidiedAt(parts[i + 1])} refs={refs} />
         : <Block key={i} block={part} />)}
     </div>
     <Count n={marksIn([text], WRITTEN).far} what="from another character set" />

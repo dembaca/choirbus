@@ -2280,8 +2280,7 @@ agent.
   hash over the whole wording; else the record's wording, the v1 hash and the `cut` refusal stay.
 - **An ask's Markdown, rendered inert** (#519, the coordinator's design call of 2026-12-03). Context,
   recommendation and where render as Markdown blocks, the need inline in the detail; lists keep it plain. **The
-  decision's wording is never Markdown:** plain text exactly as written, so what is approved is what was written. A fenced block in it is only set in a monospaced box (#1691): the block's characters and line breaks unchanged, the fence lines of a known language tidied into a small name above it, the whole text as signed under "Raw" (RT-6.43 step 6). So backticks around a word
-  (``Set the tag to `0.133.0`.``) show as written. One or two blank lines right before such a block stay in the text and
+  decision's wording is never Markdown:** plain text exactly as written, so what is approved is what was written. A fenced block in it is only set in a monospaced box (#1691): the block's characters and line breaks unchanged, the fence lines of a known language tidied into a small name above it, the whole text as signed under "Raw" (RT-6.43 step 6). Likewise for its look only (#1899), text between two single backticks on one line is drawn as code, those two backticks left out of the view and every character kept under "Raw"; any other backtick shows as written. One or two blank lines right before such a block stay in the text and
   take no room, so the block stands under the words that name it; a longer run is named as white space (#1692).
   The text is the agent's and untrusted, so a small renderer of its own (`console/web/src/ui/markdown.tsx`) makes
   React nodes and never parses HTML. Rendered: paragraphs, fenced code verbatim, lists (each item keeping its
