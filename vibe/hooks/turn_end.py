@@ -17,6 +17,10 @@ So the turn's state is kept in $PLUGIN_DATA/turn-end, one file per session while
 held: after three retries the server is not asked again, and the posts a reason names are
 marked (POST /v1/reminded) only when the turn ends the next time, which shows that the reason
 reached the model. A `deny` Vibe dropped leaves them unmarked, and the next turn asks again.
+
+After the ask, the same run reports the session's context numbers to POST /v1/usage, read
+from Vibe's own session file (context_usage.py, #1906): in the deadline the ask left,
+fail-closed, after the answer is printed, never holding or failing the turn.
 """
 
 from __future__ import annotations
@@ -34,6 +38,7 @@ from typing import Any
 
 sys.dont_write_bytecode = True  # Vibe keeps its copy of the plugin read-only
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import context_usage  # noqa: E402
 import hook_json  # noqa: E402
 
 #: Vibe's budget of retries per turn (_MAX_POST_AGENT_RETRIES, Vibe 3.2.1).
@@ -222,8 +227,39 @@ def ask(payload: dict[str, Any]) -> tuple[str, dict[str, str] | None]:
     return str(got["action"]), said
 
 
+def report(payload: dict[str, Any], deadline: float) -> str:
+    """The session's context numbers to the server's /v1/usage, after the turn's real work
+    (#1906), as a fixed word for the log.
+
+    Never delays, holds or fails the end of a turn: it runs in the time ask() left of this
+    hook's deadline, and every failure sends nothing. A sub-agent's turn reports nothing
+    (parent_session_id): it runs in its parent's process and would report the parent's
+    session with a child's numbers. Only the two numbers leave Vibe's file
+    (context_usage.pair); the word here is fixed, never file content.
+    """
+    if payload.get("parent_session_id"):
+        return "sub-agent"
+    left = deadline - time.monotonic()
+    if left <= 0:
+        return "no time"
+    to = server(payload)
+    if to is None:
+        return "no server"
+    transcript = payload.get("transcript_path")
+    if not isinstance(transcript, str) or not transcript:
+        return "no transcript"
+    got = context_usage.pair(transcript)
+    if got is None:
+        return "no numbers"
+    total, window = got
+    status, _ = call(to, "POST", "/v1/usage", left,
+                     {"ctx": context_usage.percent(total, window), "ctx_size": window})
+    return "reported" if status == 200 else f"status {status}"
+
+
 def main() -> None:
     payload = hook_json.read()
+    deadline = time.monotonic() + DEADLINE_SEC
     try:
         note_end(payload)  # held or not: the end that follows a retry notes a later one
         came, said = ask(payload)
@@ -231,7 +267,11 @@ def main() -> None:
         came, said = f"failed: {type(exc).__name__}", None
     if said:
         print(json.dumps(said), flush=True)
-    hook_json.write_log("turn_end", {**payload, "bus": came})
+    try:
+        ctx = report(payload, deadline)
+    except Exception as exc:  # noqa: BLE001 — whatever fails, the turn ends without the report
+        ctx = f"failed: {type(exc).__name__}"
+    hook_json.write_log("turn_end", {**payload, "bus": came, "ctx": ctx})
 
 
 if __name__ == "__main__":

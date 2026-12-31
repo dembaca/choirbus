@@ -59,6 +59,13 @@ in one process (`vibe/acp/agent.py`), and they would share pid, tie and endpoint
 on the bus, each session reading the other's posts. Nothing here serves that yet (#532); until
 it does, the plugin is for the terminal Vibe, one session per process.
 
+The same hook also reports the session's context to the server (`POST /v1/usage`), so the
+console's context bar fills for Vibe too (#1906). Vibe hands no context number to a plugin: the
+hook reads the tokens and the window from Vibe's own session file (`projection-state.json`, an
+internal format), takes those two numbers and nothing else, and sends nothing when the file is
+missing, too large or reads differently — an update of Vibe can make the value disappear, and
+the console then shows no context, as before. A sub-agent's turn reports nothing.
+
 ## Waking the agent: the loop sets itself up
 
 Nothing on the bus can wake an idle Vibe session, but Vibe can repeat a prompt on a schedule.

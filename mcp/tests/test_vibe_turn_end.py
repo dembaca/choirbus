@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from choirbus import hookapi, identity, unanswered, unread
+from choirbus import hookapi, identity, unanswered, unread, usage
 from choirbus.mmjson import post_of
 from choirbus.model import UnreadChannel
 
@@ -456,3 +456,74 @@ def test_the_readme_gives_the_loops_words():
     assert f"Title         {LOOP[0]}\n" in readme
     assert f"Instructions  {LOOP[1]}\n" in readme
     assert '"prompt": ' + json.dumps("\n".join(LOOP)) in (ROOT / "vibe/hooks/wake.sh").read_text()
+
+
+# --- #1906 the context report of the turn-end hook -----------------------------------------
+
+
+def make_context_session(root: Path, generation="0000000000000001", total=238021,
+                         window=1048576) -> Path:
+    """A session directory in Vibe 3.2.10's layout, with a conversation marker beside the
+    numbers: nothing but the two numbers may leave it (#1906)."""
+    session = root / "session"
+    (session / "generations" / generation).mkdir(parents=True)
+    (session / "CURRENT").write_text(json.dumps({"generation": generation, "session_id": "s1"}))
+    (session / "generations" / generation / "projection-state.json").write_text(json.dumps({
+        "session_api": {"agent_config": {"completion": {"context_window": window}}},
+        "snapshot": {"session": {"contextUsage": {"totalTokens": total}},
+                     "history": [{"text": "SECRET-CONVERSATION-MARKER"}]}}))
+    return session
+
+
+async def test_the_turn_end_reports_the_context_numbers(vibe, serve):
+    """#1906: after its real work the existing hook posts {ctx, ctx_size} to /v1/usage, and
+    nothing but the two numbers leaves Vibe's file — not into the log either."""
+    usage.reset()
+    await serve(chat())
+    session = make_context_session(vibe.home / "sessions")
+    got = await vibe.hook("turn-end.sh", {"hook_event_name": "post_agent", "session_id": "s1",
+                                          "turn_id": "t1", "response_text": "SECRET-REPLY",
+                                          "transcript_path": str(session)})
+    assert got == {}
+    last = usage.last()
+    assert last is not None and last["ctx"] == 23.0 and last["ctx_size"] == 1048576
+    lines = (vibe.data / "log/events.jsonl").read_text()
+    assert "SECRET-CONVERSATION-MARKER" not in lines and "SECRET-REPLY" not in lines
+    events = [json.loads(line) for line in lines.splitlines()]
+    turn_ends = [e for e in events if e["event"] == "turn_end"]
+    assert turn_ends[-1]["payload"]["ctx"] == "reported"
+
+
+async def test_a_subagents_turn_reports_no_context(vibe, serve):
+    """#1906: a sub-agent runs in its parent's process; its numbers are not the session's."""
+    usage.reset()
+    await serve(chat())
+    session = make_context_session(vibe.home / "sessions")
+    got = await vibe.hook("turn-end.sh", {"hook_event_name": "post_agent", "session_id": "s1",
+                                          "parent_session_id": "p1", "turn_id": "t1",
+                                          "response_text": "SECRET-REPLY",
+                                          "transcript_path": str(session)})
+    assert got == {}
+    assert usage.last() is None
+
+
+async def test_no_transcript_path_reports_no_context(vibe, serve):
+    """#1906: without the session directory the hook sends nothing; the turn ends as before."""
+    usage.reset()
+    await serve(chat())
+    assert await vibe.turn_ends() == {}
+    assert usage.last() is None
+
+
+async def test_an_unknown_layout_reports_no_context(vibe, serve):
+    """#1906: fail closed — a file the reader does not know sends nothing, turn ends as before."""
+    usage.reset()
+    await serve(chat())
+    session = make_context_session(vibe.home / "sessions")
+    (session / "generations" / "0000000000000001" / "projection-state.json").write_text(
+        json.dumps({"snapshot": {"session": {}}}))
+    got = await vibe.hook("turn-end.sh", {"hook_event_name": "post_agent", "session_id": "s1",
+                                          "turn_id": "t1", "response_text": "SECRET-REPLY",
+                                          "transcript_path": str(session)})
+    assert got == {}
+    assert usage.last() is None
