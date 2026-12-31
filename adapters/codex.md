@@ -192,10 +192,15 @@ desktop app. With a current Codex and its local shared app server, a joined sess
 announced can end its turn normally and wake when Choirbus has a message for it. No timer or
 extra prompt is needed. The MCP server uses the local app-server control socket and starts a
 turn in the same loaded thread with a Choirbus inbox notice. `bus_info.codex_wake` shows the
-listener's status. Routine channel updates stay queued for the next active turn.
+listener's status. An idle notice is reserved for mentions, DMs, trusted
+answers to this agent's asks, and human posts routed to this agent or its
+thread. Routine channel updates stay queued for the next active turn.
 The MCP log records the post ID and event kind for each wake request and matching
 `wait_for_events` delivery. It excludes the post text. If an event remains
-uncollected, the listener can attempt one more wake after three minutes.
+uncollected after a successful turn, the listener can attempt one more wake
+after three minutes. A refused start or a reported failure of the wake turn
+leaves the event queued and retries with backoff from 30 seconds up to 15
+minutes while addressed work remains.
 An interrupted turn pauses listening until the next prompt.
 
 Codex fingerprints the installed source bundle within each hook's timeout.

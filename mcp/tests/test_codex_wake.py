@@ -4,6 +4,7 @@ import asyncio
 import json
 import time
 from collections import deque
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -110,8 +111,78 @@ async def test_claimed_after_check_does_not_wake() -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("lost_reply", [False, True])
-async def test_an_undelivered_notice_retries_once_after_the_delay(monkeypatch, lost_reply) -> None:
+@pytest.mark.parametrize("failure", ["refused", "timeout", "turn_failed", "early_turn_failed"])
+async def test_failed_start_keeps_the_mention_waiting_until_codex_accepts(monkeypatch, caplog, failure) -> None:
+    delays = [30, 60, 120, 240, 480, 900, 900]
+    broken = [Socket("idle", "idle", "idle", "notLoaded") for _ in delays]
+    recovered = Socket("idle", "idle", "notLoaded")
+    sockets = iter([*broken, recovered])
+    waiting = [FIRST]
+    sleeps = []
+
+    def fail(socket):
+        notices = deque([
+            {"method": "turn/completed", "params": {"threadId": THREAD,
+             "turn": {"id": "another-turn", "status": "completed"}}},
+            {"method": "turn/completed", "params": {"threadId": "another-thread",
+             "turn": {"id": "wake-turn", "status": "completed"}}},
+            {"method": "turn/completed", "params": {"threadId": THREAD,
+             "turn": {"id": "wake-turn", "status": "failed", "error": {"message": "out of credits"}}}},
+        ])
+        sent = False
+
+        async def recv():
+            nonlocal sent
+            request = socket.sent[-1]
+            if request["method"] != "turn/start":
+                return await Socket.recv(socket)
+            if failure == "refused":
+                reply = {"id": request["id"], "error": {"message": "test credit refusal"}}
+            elif failure == "timeout":
+                raise TimeoutError
+            else:
+                reply = {"id": request["id"], "result": {"turn": {"id": "wake-turn"}}}
+                if not sent:
+                    sent = True
+                    if failure == "early_turn_failed":
+                        notices.append(reply)
+                    else:
+                        notices.appendleft(reply)
+                reply = notices.popleft()
+            return json.dumps(reply)
+
+        socket.recv = recv
+
+    for socket in broken:
+        fail(socket)
+
+    @asynccontextmanager
+    async def connect(*args, **kwargs):
+        yield next(sockets)
+
+    async def sleep(delay):
+        sleeps.append(delay)
+        assert listener.due(FIRST)
+        assert waiting == [FIRST]
+
+    listener = codexwake.Listener(available=lambda: waiting)
+    monkeypatch.setattr(codexwake, "unix_connect", connect)
+    monkeypatch.setattr(codexwake, "_socket_path", lambda: Path("unused"))
+    monkeypatch.setattr(codexwake.asyncio, "sleep", sleep)
+    caplog.set_level("INFO", logger=codexwake.__name__)
+    await listener._run(THREAD, AsyncMock(side_effect=[[FIRST]] * (len(delays) + 1)))
+    assert [row["method"] for row in recovered.sent].count("turn/start") == 1
+    assert sleeps == delays
+    assert not listener.due(FIRST)
+    assert sum("Codex wake delayed" in record.message for record in caplog.records) == 1
+    assert sum("after backoff" in record.message for record in caplog.records) == 1
+    assert "out of credits" not in caplog.text
+    listener.delivered(waiting)
+    assert listener.due(FIRST)
+
+
+@pytest.mark.asyncio
+async def test_an_undelivered_notice_retries_once_after_the_delay(monkeypatch) -> None:
     now = 0.0
     monkeypatch.setattr(codexwake, "monotonic", lambda: now)
     listener = codexwake.Listener(available=lambda: [FIRST])
@@ -119,13 +190,10 @@ async def test_an_undelivered_notice_retries_once_after_the_delay(monkeypatch, l
     app.read_thread = AsyncMock(side_effect=[
         {"status": {"type": status}} for status in ("idle", "idle", "idle", "idle", "idle", "idle", "notLoaded")
     ])
-    app.wake = AsyncMock(side_effect=[TimeoutError() if lost_reply else None, None])
+    app.wake = AsyncMock(return_value="")
+    app.wake_failed = AsyncMock(return_value=False)
     check = AsyncMock(return_value=[FIRST])
-    if lost_reply:
-        with pytest.raises(TimeoutError):
-            await listener._listen(app, check)
-    else:
-        assert await listener._listen(app, check)
+    assert await listener._listen(app, check)
     listener.turn("prompt", check)
     now = codexwake.RETRY_SEC - 1
     assert not listener.due(FIRST)
@@ -136,6 +204,27 @@ async def test_an_undelivered_notice_retries_once_after_the_delay(monkeypatch, l
     assert not listener.due(FIRST)
     assert not await listener._listen(app, check)
     assert app.wake.await_count == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("turn_id,failed", [("wake-turn", True), ("other-turn", False)])
+async def test_missing_completion_uses_only_the_matching_latest_turn_status(monkeypatch, turn_id, failed) -> None:
+    socket = Socket()
+
+    async def recv():
+        if not socket.sent:
+            await asyncio.Future()
+        return json.dumps({"id": socket.sent[-1]["id"], "result": {"data": [
+            {"id": turn_id, "status": "failed"},
+        ]}})
+
+    socket.recv = recv
+    monkeypatch.setattr(codexwake, "COMPLETION_SEC", 0)
+    app = codexwake.AppServer(socket, THREAD)
+    assert await app.wake_failed("wake-turn") is failed
+    assert socket.sent == [{"id": 1, "method": "thread/turns/list", "params": {
+        "threadId": THREAD, "limit": 1, "itemsView": "notLoaded",
+    }}]
 
 
 @pytest.mark.asyncio

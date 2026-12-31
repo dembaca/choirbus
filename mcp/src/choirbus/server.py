@@ -1135,21 +1135,51 @@ def _codex_available() -> set[codexwake.WakeEvent]:
     return {_codex_event(event) for event in _inbox.claimable()} if _inbox is not None else set()
 
 
+_CODEX_DIRECT_KINDS = ("mention", "dm", "reaction")
+
+
 async def _codex_waiting() -> list[codexwake.WakeEvent]:
-    """Use the channel's immediate wake rules on events a Codex poll can claim."""
+    """Select events that address this Codex session and that its poll can claim."""
     if _inbox is None:
         return []
     _codex_listener.retain_noticed({_codex_event(event) for event in _inbox.unhanded(include_getter=True)})
     fresh = [event for event in _inbox.claimable() if _codex_listener.due(_codex_event(event))]
-    wakes = {stall.KIND, ctxhandover.KIND, homeaccess.KIND, asklapse.KIND, a2a.SESSION_BACK}
-    ready = [_codex_event(event) for event in fresh if event.kind in wakes]
-    messages = [event for event in fresh if event.kind not in OWN_EVENTS]
-    if messages:
-        with gate.thread_reads(hookapi.MAX_THREAD_READS):
-            for item in await _wake_items(messages):
-                if not channel.skipped(item) and await _push_addressed(item, look=True):
-                    ready.append(_codex_event(item.event))
-    return ready
+    with gate.thread_reads(hookapi.MAX_THREAD_READS):
+        # A direct event can wake the turn while an unrelated thread is still unreadable.
+        for kinds in (_CODEX_DIRECT_KINDS, ("watched_channel",)):
+            messages = [event for event in fresh if event.kind in kinds]
+            if not messages:
+                continue
+            ready = [_codex_event(item.event) for item in await _wake_items(messages)
+                     if not channel.skipped(item) and await _codex_addressed(item)]
+            if ready:
+                return ready
+    return []
+
+
+async def _codex_addressed(item: _PushItem) -> bool:
+    """Reuse channel routing without its wake-on-uncertainty when a model turn is needed."""
+    event = item.event
+    if event.kind == "reaction" and not _codex_answer(item):
+        return False
+    if event.kind in _CODEX_DIRECT_KINDS:
+        # Already addressed by the inbox. They need no thread lookup to wake.
+        return channel.wakes(item, coordinator=False, in_my_thread=False)
+    if a2a.FYI in (event.post.intent, item.get("intent")):
+        return False
+    if not (item.get("from_trusted_human") or event.post.user_id.startswith(lease.PERSON)) or event.post.from_webhook:
+        return False
+    reason = await _push_reason(item, unsure=False, look=True, defer_unknown_thread=True)
+    if reason == channel.ADDRESSED:
+        return slim.root_of(item) in _my_threads
+    return bool(item.get("for_crown") or item.get("for_circle"))
+
+
+def _codex_answer(item: _PushItem) -> bool:
+    """An open ask's reaction is a wake only for an answer from a verified person."""
+    event = item.event
+    who = item.get("from_trusted_human") or gate.refuser(_get_client(), event)
+    return bool(who and asks.is_answer(str((event.raw or {}).get("emoji") or "")))
 
 
 async def _wake_connect(wait: float | None = None) -> None:
@@ -5867,11 +5897,13 @@ async def _push_addressed(item: dict[str, Any], *, unsure: bool = True, look: bo
     return bool(await _push_reason(item, unsure=unsure, look=look))
 
 
-async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool = False) -> str:
+async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool = False,
+                       defer_unknown_thread: bool = False) -> str:
     """Why the pusher wakes the agent with item now (channel.wake_reason), "" where it does not.
     unsure: the answer where the bot or the thread cannot be read; the
     re-check of held posts (`_crown_returned`) keeps them held then. look: asked for
-    /v1/wake, which hands nothing over (joined.mark)."""
+    /v1/wake, which hands nothing over (joined.mark). defer_unknown_thread: a
+    Codex wake must have positive routing evidence even when a thread read fails."""
     in_doubt = channel.ADDRESSED if unsure else ""
     if item.get("gated"):
         return ""  # data for the digest (RT-6.16)
@@ -5888,12 +5920,10 @@ async def _push_reason(item: dict[str, Any], *, unsure: bool = True, look: bool 
     if _new_agent_wakes(item, event, wake, uid, look):
         return channel.ADDRESSED  # RT-6.6 step 15: a new agent without a task wakes the holder; marked before any early return
     mine = await _in_my_thread(item, uid)
-    if mine is None:
-        if unsure:
-            return in_doubt
-        mine = False
+    if mine is None and (unsure or defer_unknown_thread):
+        return in_doubt
     crown = bool(wake)
-    why = channel.wake_reason(item, coordinator=crown, in_my_thread=mine,
+    why = channel.wake_reason(item, coordinator=crown, in_my_thread=bool(mine),
                               my_root=bool(root) and root in _my_roots,
                               routes=await lease.routes(_get_client()) if crown else None,
                               agent_thread=crown and await _agent_thread(item, uid, wake))

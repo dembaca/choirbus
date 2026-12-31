@@ -34,6 +34,10 @@ WakeAvailable = Callable[[], Collection[WakeEvent]]
 Turn = Literal["prompt", "stop", "interrupt"]
 RPC_SEC = 3
 RETRY_SEC = 180
+START_BACKOFF_SEC = 30
+MAX_BACKOFF_SEC = 900
+COMPLETION_SEC = 60
+APP_ERRORS = (OSError, TimeoutError, WebSocketException, AttributeError, KeyError, TypeError, ValueError)
 NOTICE = ("Choirbus has an update for this session. Call wait_for_events(timeout_sec=1) "
           "and handle events under the Choirbus skill's trust and approval rules. "
           "Collect any more_pending batches. If nothing needs a reply, end silently.")
@@ -73,11 +77,16 @@ class Socket(Protocol):
     async def recv(self) -> str | bytes: ...
 
 
+class WakeFailed(Exception):
+    """The app server refused the start, or reported that its wake turn failed."""
+
+
 class AppServer:
     def __init__(self, socket: Socket, thread: str) -> None:
         self.socket = socket
         self.thread = thread
         self.sequence = 0
+        self._early_completion: dict[str, str] = {}
 
     async def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
         self.sequence += 1
@@ -90,6 +99,9 @@ class AppServer:
                     if not isinstance(result, dict):
                         raise OSError(f"Codex declined {method}")
                     return result
+                if method == "turn/start" and (completion := self._completion(reply)):
+                    turn_id, status = completion
+                    self._early_completion[turn_id] = status
 
     async def initialize(self) -> None:
         await self.request("initialize", {"clientInfo": {"name": "choirbus", "version": "1"}})
@@ -103,10 +115,47 @@ class AppServer:
     async def set_name(self, name: str) -> None:
         await self.request("thread/name/set", {"threadId": self.thread, "name": name})
 
-    async def wake(self) -> None:
-        await self.request("turn/start", {"threadId": self.thread, "input": [], "toolOutput": {
+    async def wake(self) -> str:
+        self._early_completion.clear()
+        result = await self.request("turn/start", {"threadId": self.thread, "input": [], "toolOutput": {
             "name": "choirbus_inbox", "output": NOTICE,
         }})
+        turn = result.get("turn", {})
+        return str(turn.get("id", ""))
+
+    async def wake_failed(self, turn_id: str) -> bool:
+        """Watch for the wake turn's terminal error without reading thread history."""
+        if not turn_id:
+            return False
+        if turn_id in self._early_completion:
+            return self._early_completion[turn_id] == "failed"
+        try:
+            async with asyncio.timeout(COMPLETION_SEC):
+                while True:
+                    completion = self._completion(json.loads(await self.socket.recv()))
+                    if completion is not None and completion[0] == turn_id:
+                        return completion[1] == "failed"
+        except TimeoutError:
+            return await self._latest_wake_failed(turn_id)
+
+    async def _latest_wake_failed(self, turn_id: str) -> bool:
+        # A connection that didn't see the live event can read the last turn's status.
+        try:
+            result = await self.request("thread/turns/list", {
+                "threadId": self.thread, "limit": 1, "itemsView": "notLoaded",
+            })
+        except APP_ERRORS:
+            return False
+        return any(turn.get("id") == turn_id and turn.get("status") == "failed" for turn in result.get("data", []))
+
+    def _completion(self, message: Any) -> tuple[str, str] | None:
+        if not isinstance(message, dict) or message.get("method") != "turn/completed":
+            return None
+        params = message.get("params", {})
+        if params.get("threadId") != self.thread:
+            return None
+        turn = params.get("turn", {})
+        return str(turn.get("id", "")), str(turn.get("status", ""))
 
 
 class Listener:
@@ -119,6 +168,7 @@ class Listener:
         self.paused = False
         self.state = "waiting for a trusted Codex Stop hook"
         self.noticed: dict[WakeEvent, float | None] = {}
+        self._retry_delay = 0
 
     def cancel(self) -> asyncio.Task[None] | None:
         task, self.task = self.task, None
@@ -158,11 +208,13 @@ class Listener:
                 self.task = asyncio.create_task(self._run(thread, check))
             return
         self.cancel()
+        self._retry_delay = 0
         self.paused = event == "interrupt"
         self.state = "paused after interrupt" if self.paused else "waiting for the turn to finish"
 
     async def _run(self, thread: str, check: WakeCheck) -> None:
-        for connection in range(2):
+        reconnect = True
+        while True:
             try:
                 async with unix_connect(_socket_path(), open_timeout=RPC_SEC, close_timeout=1) as socket:
                     app = AppServer(socket, thread)
@@ -170,11 +222,21 @@ class Listener:
                     while await self._listen(app, check):
                         pass
                 return
-            except (OSError, TimeoutError, WebSocketException, AttributeError, KeyError, TypeError, ValueError) as exc:
-                self.state = "local Codex app server unavailable; checking by polling"
-                log.debug("Codex wake unavailable: %s", type(exc).__name__)
-                if connection or not any(self.noticed.get(event) is not None for event in self._available()):
+            except WakeFailed as exc:
+                if not self._retry_delay:
+                    log.info("Codex wake delayed: %s", exc)
+            except APP_ERRORS as exc:
+                if not self._retry_delay:
+                    self.state = "local Codex app server unavailable; checking by polling"
+                    log.debug("Codex wake unavailable: %s", type(exc).__name__)
+                    if reconnect and any(self.noticed.get(event) is not None for event in self._available()):
+                        reconnect = False
+                        continue
                     return
+            self._retry_delay = min(MAX_BACKOFF_SEC, (2 * self._retry_delay) or START_BACKOFF_SEC)
+            self.state = "backing off after a failed Codex wake"
+            life.sign()
+            await asyncio.sleep(self._retry_delay)
 
     async def _inspect(self, app: AppServer) -> str:
         thread = await app.read_thread()
@@ -206,19 +268,40 @@ class Listener:
             available = self._available()
             fresh = [event for event in pending if event in available and self.due(event)]
             if status == "idle" and fresh:
-                # Count the attempt before sending: Codex may start even if its reply is lost.
-                retry_at = monotonic() + RETRY_SEC
-                for event in fresh:
-                    self.noticed[event] = None if event in self.noticed else retry_at
-                log.info("Codex turn/start for %s", _summary(fresh))
-                await app.wake()
-                life.pushed()
-                self.state = "inbox notice sent"
+                await self._wake(app, fresh)
                 return True
             if status == "active":
                 await asyncio.sleep(5)
         self.state = "Codex thread is not open for idle wake; checking by polling"
         return False
+
+    async def _wake(self, app: AppServer, events: Sequence[WakeEvent]) -> None:
+        previous = {event: self.noticed[event] for event in events if event in self.noticed}
+        retry_at = monotonic() + RETRY_SEC
+        for event in events:
+            self.noticed[event] = None if event in previous else retry_at
+        try:
+            turn_id = await app.wake()
+        except APP_ERRORS as exc:
+            self._restore_attempt(events, previous)
+            raise WakeFailed(type(exc).__name__) from exc
+        if not self._retry_delay:
+            log.info("Codex turn/start for %s", _summary(events))
+        life.pushed()
+        self.state = "inbox notice sent"
+        if await app.wake_failed(turn_id):
+            self._restore_attempt(events, previous)
+            raise WakeFailed("wake turn failed")
+        if self._retry_delay:
+            log.info("Codex turn/start for %s after backoff", _summary(events))
+            self._retry_delay = 0
+
+    def _restore_attempt(self, events: Sequence[WakeEvent], previous: Mapping[WakeEvent, float | None]) -> None:
+        for event in events:
+            if event in previous and event in self.noticed:
+                self.noticed[event] = previous[event]
+            else:
+                self.noticed.pop(event, None)
 
 
 def _summary(events: Collection[WakeEvent]) -> list[tuple[str, str]]:
