@@ -89,6 +89,7 @@ def test_who_coordinates_a_home(page: Page, home: Callable[[str], str], no_passk
     authenticator = Authenticator(page)
     # signed at once after the login: ten minutes later the page would open a pop-up for a fresh one (freshLogin.ts)
     sign_in(page, PERSON)
+    page.wait_for_timeout(REFILL_MS)    # a list of keys refused here is never read again (#1883)
     page.goto(f"{CONSOLE}/?view=homes")
     page.wait_for_timeout(REFILL_MS)    # two homes made and the key list emptied right before
     add_passkey(page, DEVICE)
