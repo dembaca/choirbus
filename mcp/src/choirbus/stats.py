@@ -227,15 +227,8 @@ def _asks(events: list[dict[str, Any]], now: float) -> dict[str, Any]:
     """Asks posted, answered (waits), still unanswered at session end (RT-6.9),
     and the reminders sent (RT-6.19). A question to the 👑 (`coord`) is no
     wait for a human: it counts in _settled only."""
-    coord = {e["id"] for e in events if e.get("k") == "ask" and e.get("id") and e.get("coord")}
-    posted = {e["id"]: _t(e) for e in events if e.get("k") == "ask" and e.get("id") and e["id"] not in coord}
-    waits: dict[str, int] = {}
-    for e in events:
-        # An answer to a question to the 👑 says so itself: its question may
-        # have closed in an earlier part, with the advice.
-        if (e.get("k") == "answer" and e.get("id") and e["id"] not in waits and e["id"] not in coord
-                and not e.get("coord")):
-            waits[e["id"]] = max(0, int(e.get("wait", 0)))  # a skewed clock never counts below 0
+    coord, posted = _questions(events)
+    waits = _answered_waits(events, coord)
     open_at = [t for pid, t in posted.items() if pid not in waits]
     return {
         "asks": len(set(posted) | set(waits)),
@@ -250,6 +243,26 @@ def _asks(events: list[dict[str, Any]], now: float) -> dict[str, Any]:
         # Reminders the server sent for them (RT-6.19).
         "ask_reminders": sum(1 for e in events if e.get("k") == "remind"),
     }
+
+
+def _questions(events: list[dict[str, Any]]) -> tuple[set[str], dict[str, int]]:
+    """The questions to the 👑 (`coord`) and the asks posted to humans, by id
+    and time."""
+    coord = {e["id"] for e in events if e.get("k") == "ask" and e.get("id") and e.get("coord")}
+    posted = {e["id"]: _t(e) for e in events if e.get("k") == "ask" and e.get("id") and e["id"] not in coord}
+    return coord, posted
+
+
+def _answered_waits(events: list[dict[str, Any]], coord: set[str]) -> dict[str, int]:
+    """The answered asks' waits by id, the first answer only."""
+    waits: dict[str, int] = {}
+    for e in events:
+        # An answer to a question to the 👑 says so itself: its question may
+        # have closed in an earlier part, with the advice.
+        if (e.get("k") == "answer" and e.get("id") and e["id"] not in waits and e["id"] not in coord
+                and not e.get("coord")):
+            waits[e["id"]] = max(0, int(e.get("wait", 0)))  # a skewed clock never counts below 0
+    return waits
 
 
 def _human_turns(events: list[dict[str, Any]]) -> list[int]:
