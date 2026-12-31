@@ -1,10 +1,10 @@
 import { X } from "lucide-react"
-import { useEffect, useMemo, useState, type ReactNode } from "react"
-import type { AgentCard, AgentStatsRow, Ask, ConsoleApi, Operator, Post, ThreadPage } from "../api/types"
+import { useEffect, useState, type ReactNode } from "react"
+import type { AgentCard, AgentStatsRow, Ask, ConsoleApi, Operator } from "../api/types"
 import { clock, since } from "../clock"
 import {
-  NO_LAST_POST, STATS_ROWS_NOTE, agentName, askerName, equivalentsFact, harnessAndModel, type Fact, isOpen,
-  missingNumbers, rowTokensToday, stateClass, stateLabel, tokenCount,
+  NO_LAST_POST, STATS_ROWS_NOTE, agentName, askerName, equivalentsFact,
+  harnessAndModel, type Fact, isOpen, missingNumbers, rowTokensToday, stateClass, stateLabel, tokenCount,
 } from "./agents"
 import { AgentLabel, Context, NameSub, SharedMark, nameTitle } from "./AgentList"
 import { AskLink } from "./AskLink"
@@ -14,8 +14,17 @@ import { PostCount, agentPosts } from "./PostCount"
 import { PrChip } from "./PrChip"
 import type { Light } from "../live"
 import { running } from "./gaps"
-import { Markdown, MarkdownInline } from "./markdown"
+import { MarkdownInline } from "./markdown"
+import { usePostRefs } from "./postRefs"
+import { LatestPosts, ThreadView } from "./ThreadView"
 import "./Detail.css"
+
+// The thread and the latest posts stand in their own file (ThreadView.tsx); their
+// names stay reachable from here, for the drawer and the tests import them from
+// the detail.
+export {
+  BUS_WORDS, PostRow, ThreadView, LatestPosts, busWord, threadFailureOf, threadRootOf, headlineOf,
+} from "./ThreadView"
 
 type Fail = (what: string, error: unknown) => void
 
@@ -25,32 +34,6 @@ const busAge = (at: number | null): string => (at === null ? "n/a" : since(at))
 
 /** The bus-start time as the detail's facts show it: the bus's start (#367), n/a when not stated. */
 const helloFact = (at: number | null): string => (at === null ? "n/a" : `${clock(at)} · ${busAge(at)} ago`)
-
-/** The drawer's threads: the ask's when no card is open, the HELLO thread and the agent's
- * open asks' threads. */
-function Threads({ api, card, ask, itsAsks, onFail }: {
-  api: ConsoleApi
-  card: AgentCard | null
-  ask: Ask | null
-  itsAsks: Ask[]
-  onFail: Fail
-}) {
-  return (
-    <>
-      {!card && ask && (
-        <Thread key={ask.threadId} title="Ask thread" api={api} onFail={onFail} threadId={ask.threadId} />
-      )}
-      {card?.helloPostId && (
-        <Thread key={card.helloPostId} title="HELLO thread" api={api}
-          onFail={onFail} threadId={card.helloPostId} />
-      )}
-      {itsAsks.map((a) => (
-        <Thread key={a.id} title={`Ask thread · ${a.need}`} api={api}
-          onFail={onFail} threadId={a.threadId} />
-      ))}
-    </>
-  )
-}
 
 /** The agent's asks nobody answered: the threads of an expired one stay too, until its agent ends it. */
 function unansweredOf(card: AgentCard | null, asks: Ask[]): Ask[] {
@@ -68,18 +51,20 @@ function TitleLed({ light }: { light?: Light }) {
  * unanswered asks. An ask opened from a list shows on top of its agent's detail, or alone
  * when its agent is gone. Read-only: no answer button (stage 1). The cross
  * closes it; the drawer around it handles Esc and the arrow keys (App). */
-export function Detail({ api, card, ask, asks, stats = null, light, onClose, onFail, onShowAsk, threads = true, cards, me, read }: {
+export function Detail({ api, card, ask, asks, cards = [], stats = null, light, onClose, onFail, onShowAsk, me, read }: {
   api: ConsoleApi
   card: AgentCard | null
   ask: Ask | null
   asks: Ask[]
+  /** The flock: a thread's authors show their cards' names (#796), and which role
+   * buttons act on this card (RT-6.70). */
+  cards?: AgentCard[]
   /** The per-agent rows of `GET /v1/agent-stats` by agent (#201); null
    * while none was read. */
   stats?: ReadonlyMap<string, AgentStatsRow> | null
   /** The agent's light (#1644). */
   light?: Light
-  /** The whole fleet and the login: which role buttons act on this card (RT-6.70). */
-  cards?: AgentCard[]
+  /** The login: which role buttons act on this card (RT-6.70). */
   me?: Operator | null
   /** What the home switches count beside the hosts, for the same buttons (RT-6.70). */
   read?: SwitchRead
@@ -88,16 +73,37 @@ export function Detail({ api, card, ask, asks, stats = null, light, onClose, onF
   /** A click on an ask here: the Asks page with that ask unfolded (#669); without
    * it the ask's link loads that address. */
   onShowAsk?: (ask: Pick<Ask, "id" | "by">) => void
-  /** false: no threads here (a member's own view, ADR-035: GET /v1/threads is the operators'). */
-  threads?: boolean
 }) {
   // #199: the agent's name; its id on the bus in the title and the facts
-  const named = card ? agentName(card) : ask ? askerName(ask, []) : null
+  const named = namedOf(card, ask, cards)
   const title = named?.text ?? ""
   const itsAsks = unansweredOf(card, asks)
+  // #796: the thread a latest post or an ask's named post opened, in place of the list
+  const [opened, setOpen] = useState<string | null>(null)
+  useEffect(() => { setOpen(null) }, [card?.name, ask?.id])   // another agent: another thread
   // its other open asks, beside the one opened; tinted when one is yours
   const others = itsAsks.filter((a) => isOpen(a) && a.id !== ask?.id)
   const othersForYou = others.some((a) => a.forMe === true)
+  // the thread a click opened replaces the whole drawer (#796): no title, no task —
+  // the back arrow stands under the header's line, above the box, as the approved
+  // picture draws it, and with no card too, for an ask whose agent is gone opens its
+  // named posts' threads the same way
+  if (opened !== null) return (
+    <div className="detail">
+      <div className="detail__kicker">
+        <span>{kicker(card)}</span>
+        <button type="button" className="detail__close" aria-label="Close the detail"
+          title="Close (Esc)" onClick={onClose}>
+          <X size={16} aria-hidden="true" />
+        </button>
+      </div>
+      <button type="button" className="thread__back" title={named?.id}
+        onClick={() => { setOpen(null) }}>
+        ← {title || "back"}
+      </button>
+      <ThreadView key={opened} api={api} threadId={opened} cards={cards} onFail={onFail} />
+    </div>
+  )
   return (
     <div className="detail">
       <div className="detail__kicker">
@@ -145,12 +151,13 @@ export function Detail({ api, card, ask, asks, stats = null, light, onClose, onF
             </section>
           )}
 
-          {threads && <Threads api={api} card={card} ask={ask} itsAsks={itsAsks} onFail={onFail} />}
+          {card && <LatestPosts key={`${card.name}/${card.home}`} api={api} card={card}
+            onOpen={setOpen} onFail={onFail} />}
         </div>
 
         <aside className="detail__side">
-          {ask && <AskBlock ask={ask} by={card && card.name === ask.by ? agentName(card) : askerName(ask, [])}
-            onShow={onShowAsk} />}
+          {ask && <AskBlock api={api} ask={ask} cards={cards} by={card && card.name === ask.by ? agentName(card) : askerName(ask, cards)}
+            onShow={onShowAsk} onOpenThread={setOpen} />}
           {card && others.length > 0 && (
             <section className={"panel detail__asks" + (othersForYou ? " detail__asks--for-you" : "")}
               aria-label={othersForYou ? "Waiting on you" : "Its open asks"}>
@@ -178,6 +185,13 @@ export function Detail({ api, card, ask, asks, stats = null, light, onClose, onF
 /** The header row's words: what the drawer shows. */
 function kicker(card: AgentCard | null | undefined): string {
   return card ? `Agent · for ${card.for}` : "Ask"
+}
+
+/** The drawer's own name: the agent's, or the ask's asker's when no card stands behind
+ * it; null for neither. */
+function namedOf(card: AgentCard | null | undefined, ask: Ask | null | undefined,
+                 cards: readonly AgentCard[]) {
+  return card ? agentName(card) : ask ? askerName(ask, cards) : null
 }
 
 /** The Today section's facts of one row. */
@@ -281,19 +295,24 @@ function WhoseChip({ ask }: { ask: Ask }) {
 
 /** One ask on the page: its title, kind, who asked whom. Read-only: it is
  * answered on the Asks page, where its link leads (#669), or in its thread in
- * the chat. */
-function AskBlock({ ask, by, onShow }: {
+ * the chat. The post ids the need names link to their threads (#1624), in the
+ * Markdown renderer: backticks and bold around them stay what they are. */
+function AskBlock({ api, ask, cards, by, onShow, onOpenThread }: {
+  api: ConsoleApi
   ask: Ask
+  cards: readonly AgentCard[]
   by: { text: string; shared: boolean; id: string }
   onShow?: (ask: Pick<Ask, "id" | "by">) => void
+  onOpenThread: (threadId: string) => void
 }) {
   const expired = ask.end === "expired"
+  const refs = usePostRefs(api, [ask.need], onOpenThread, cards)
   return (
     <section className="detail__ask" aria-label="The ask">
       <h2 className="section-title detail__ask-title">
         {expired ? "Expired ask" : ask.forMe && !ask.sent ? "Waiting on you" : "Open ask"}
       </h2>
-      <strong className="detail__ask-need"><MarkdownInline text={ask.need} /></strong>
+      <strong className="detail__ask-need"><MarkdownInline text={ask.need} refs={refs} /></strong>
       <span className="muted">
         {ask.kind} by <AgentLabel name={by} />
         {ask.human && <> to {ask.human}</>} · asked {since(ask.at)} ago
@@ -315,87 +334,3 @@ function AskBlock({ ask, by, onShow }: {
   )
 }
 
-/** The bus's words (protocol.md): only these become a chip. */
-export const BUS_WORDS: ReadonlySet<string> = new Set([
-  "ACK", "NO", "PROGRESS", "RESULT", "ANSWER", "DONE", "WAITING", "IDLE", "BYE", "TASK",
-  "ASSIGNMENTS", "HELLO", "BLOCKED", "DELEGATE", "HANDOVER", "CANCEL",
-])
-
-/** The bus word a post starts with, bare or in backticks as the agents
- * write it (`` `HELLO` · …``), if it is one of the bus's words, and set off
- * by a space, a colon, a middle dot or a dash — never a hyphen: `NO-GO`,
- * `TASK-123` and `RESULT -5` stay text. Any other capital word stays text. */
-export function busWord(message: string): { word: string | null; rest: string } {
-  const m = /^(`?)([A-Z]+)\1(?=$|[\s:·—–])(?![ \t]*-)[\s:·—–]*/.exec(message)
-  return m && BUS_WORDS.has(m[2])
-    ? { word: m[2], rest: message.slice(m[0].length) }
-    : { word: null, rest: message }
-}
-
-/** One post: time, its bus word as a chip, author and its text as inert Markdown
- * (markdown.tsx, the asks' renderer), parsed once per message. A cut post's marker
- * stands after the Markdown, so outside a code block or table the cut left open. */
-export function PostRow({ post }: { post: Post }) {
-  const { word, body } = useMemo(() => {
-    const { word, rest } = busWord(post.message)
-    return { word, body: <Markdown text={rest} className="thread__message" /> }
-  }, [post.message])
-  return (
-    <li className="thread__post">
-      <span className="thread__time">{clock(post.at)}</span>
-      <span className={"thread__word" + (word ? ` thread__word--${wordTone(word)}` : "")}>{word ?? ""}</span>
-      <div className="thread__text">
-        <span className="thread__author mono">{post.author}</span>
-        {body}
-        {post.truncated && <span className="thread__cut">truncated</span>}
-      </div>
-    </li>
-  )
-}
-
-/** A thread as the bus has it (GET /v1/threads/<id>): the page the server
- * sends, then any page its cursor names — the whole thread at last. */
-function Thread({ title, api, onFail, threadId }: {
-  title: string
-  api: ConsoleApi
-  onFail: Fail
-  threadId: string
-}) {
-  const [pages, setPages] = useState<ThreadPage[]>([])
-  useEffect(() => {
-    // Another thread than the one shown resets what was read: opening a
-    // second agent must not pile the first's posts under it.
-    setPages([])
-    let gone = false
-    const load = async (cursor: string | null) => {
-      try {
-        const page = await api.thread(threadId, cursor)
-        if (gone) return
-        setPages((all) => [...all, page])
-        if (page.next) await load(page.next)
-      } catch (error: unknown) {
-        if (!gone) onFail("thread", error)
-      }
-    }
-    void load(null)
-    return () => { gone = true }
-  }, [api, onFail, threadId])
-  const posts: Post[] = pages.flatMap((page) => page.posts)
-  if (posts.length === 0) return null
-  return (
-    <section className="panel thread" aria-label={title}>
-      <div className="panel__head"><h2>{title}</h2><span className="muted">{posts.length} posts</span></div>
-      <ol className="thread__posts">
-        {posts.map((post) => <PostRow key={post.id} post={post} />)}
-      </ol>
-    </section>
-  )
-}
-
-/** The site's word colors: asks orange, tasks blue, done green. */
-function wordTone(word: string): string {
-  if (["WAITING", "BLOCKED"].includes(word)) return "ask"
-  if (["TASK", "PROGRESS", "ACK", "DELEGATE", "HANDOVER", "ASSIGNMENTS"].includes(word)) return "task"
-  if (["DONE", "RESULT"].includes(word)) return "done"
-  return "plain"
-}

@@ -150,14 +150,22 @@ async def test_requests_are_counted_by_bucketed_route(console: Console) -> None:
     thread tail is its one bucket, the page's own requests count too."""
     await get(console, "/healthz")
     await get(console, "/healthz")
-    await get(console, "/v1/threads/agent-demo-x/whatever")
+    await get(console, "/v1/threads/agent-demo-x/whatever")   # a read: 501 without the login service
+    await get(console, "/v1/latest/dev/agent-x")
+    await get(console, "/v1/chat-link/n1:dev:3")
+    await get(console, "/v1/posts?ids=n1:dev:3")
     await get(console, "/logout", method="POST")
     _status, _headers, body = await get(console, "/metrics")
     _families, series = page(body.decode())
     # the readiness path counts under its own bucket, whatever the settings
     # name it; a PR that renames it reuses the same series
     assert series['choirbus_console_http_requests_total{route="health",method="GET",status="200"}'] == 2.0
-    assert series['choirbus_console_http_requests_total{route="/v1/threads",method="GET",status="200"}'] == 1.0
+    # #796: the reads' routes count under their own buckets, 501 without the
+    # login service's address (the Manage page off), never an empty page
+    assert series['choirbus_console_http_requests_total{route="/v1/threads",method="GET",status="501"}'] == 1.0
+    assert series['choirbus_console_http_requests_total{route="/v1/latest",method="GET",status="501"}'] == 1.0
+    assert series['choirbus_console_http_requests_total{route="/v1/chat-link",method="GET",status="501"}'] == 1.0
+    assert series['choirbus_console_http_requests_total{route="/v1/posts",method="GET",status="501"}'] == 1.0
     assert series['choirbus_console_http_requests_total{route="/logout",method="POST",status="303"}'] == 1.0
     # the page renders before its own request is noted (handle routes first,
     # counts after), so one scrape never shows itself — the next shows it

@@ -21,6 +21,7 @@
     "bus.hu.dm.*.*",
     "bus.relay.dm.*.*",
     "deliver.*.req.*",
+    "deliver.person.*.req.*",
     "presence.bot.*.v1",
     "bridge.members.mattermost.*",
     "bridge.chatid.mattermost.*",

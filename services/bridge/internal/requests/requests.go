@@ -26,11 +26,11 @@ import (
 // parts, the header line, a tool permission prompt's DM (ADR-014 phase 5,
 // plan B piece 10, RT-6.13), the goal record (RT-6.46), the DM relay of a host
 // up to 0.133.0 (#460, RT-6.47; no piece answers it since 0.134.0, so such a
-// request gets "not built" at once, never a timeout) and the agent's reply to a
-// person's DM (RT-6.67 step 11).
+// request gets "not built" at once, never a timeout), the agent's reply to a
+// person's DM (RT-6.67 step 11) and the console's chat links (#796).
 func kindOK(kind string) bool {
 	return kind == "history" || kind == "file" || kind == "header" || kind == "permission" ||
-		kind == "goal" || kind == "dm" || kind == "persondm"
+		kind == "goal" || kind == "dm" || kind == "persondm" || kind == "chatlinks"
 }
 
 // agentRE is an agent name as the bus writes it: the subject's last token, the
@@ -44,6 +44,28 @@ var agentRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 // requestRE is a request id: 16 characters of [a-z0-9].
 var requestRE = regexp.MustCompile(`^[a-z0-9]{16}$`)
+
+// personLoginRE is a person's login as the login service writes it: the whole
+// public key lower-cased (a user key: "u" and 55 of base32). The console's
+// session connects with one, and its chat link request (#796) is answered on
+// the person's own deliver subject, which its credential subscribes; an agent
+// named in that form loses its answers to a subject it cannot read, which is
+// its own choice of a name, and poisons nobody: a person's console matches an
+// answer by its own request id.
+var personLoginRE = regexp.MustCompile(`^u[a-z2-7]{55}$`)
+
+// answerSubject is where the asker's answers go: an agent's on deliver.<agent>,
+// a person login's on deliver.person.<login> (chatlinks, #796).
+func answerSubject(agent string) string {
+	if personLoginRE.MatchString(agent) {
+		return "deliver.person." + agent
+	}
+	return "deliver." + agent
+}
+
+// anchorRE is a person's anchor as a subject names it: "." as "~" (the login service's
+// anchorToken), the token the person's credential fixes in the chat link request's subject.
+var anchorRE = regexp.MustCompile(`^[a-z0-9][a-z0-9~_-]{0,63}$`)
 
 // The request envelope's own limits, checked before the body is decoded. A
 // history read and a header line carry an anchor, never the messages
@@ -108,6 +130,10 @@ type Request struct {
 	// nothing once the host stopped waiting (Late). 0 or less, or left out (an
 	// older host): no bound, as before.
 	WaitMs int64 `json:"wait_ms,omitempty"`
+	// Who is the asking person's anchor as the chat link request's subject names it
+	// (#796): "." as "~", fixed by the person's credential. Empty for an agent's
+	// request; never on the wire.
+	Who string `json:"-"`
 	// Received is when the bridge took the request off its subscription (accept);
 	// never on the wire.
 	Received time.Time `json:"-"`
@@ -389,7 +415,7 @@ func attempt(nc *nats.Conn, subject string, ch chan *nats.Msg) (*nats.Subscripti
 // flooding agent costs no decode; the refusal it gets still names its request.
 // A request of the Lane passes the queue and the workers.
 func (r *runner) accept(ctx context.Context, m *nats.Msg) {
-	agent, kind, err := r.h.subject(m.Subject)
+	agent, kind, who, err := r.h.subject(m.Subject)
 	if err != nil {
 		if r.throttle("refused:" + lastToken(m.Subject)) {
 			r.log.Warn("requests: refused", "subject", clip(m.Subject), "error", clip(err.Error()))
@@ -405,6 +431,9 @@ func (r *runner) accept(ctx context.Context, m *nats.Msg) {
 	}
 	received := time.Now() // before the queue: a wait in it counts against the host's (Request.Late)
 	req, err := r.h.body(m, kind, agent)
+	if err == nil {
+		req.Who = who
+	}
 	if err != nil {
 		if r.throttle("refused:" + lastToken(m.Subject)) {
 			r.log.Warn("requests: refused", "subject", clip(m.Subject), "error", clip(err.Error()),
@@ -498,7 +527,7 @@ func (r *runner) ask(ctx context.Context, j job) ([]Reply, error) {
 // with it. Any other async error is only debug, since the connection's last
 // error may be another subject's.
 func (r *runner) sendAnswer(ctx context.Context, agent string, a Answer) bool {
-	subject := "deliver." + agent + ".req." + a.Request
+	subject := answerSubject(agent) + ".req." + a.Request
 	if err := r.publish(ctx, subject, a); err != nil {
 		if r.throttle("answer:" + subject) {
 			r.log.Warn("requests: answer", "subject", clip(subject), "error", clip(err.Error()))
@@ -602,19 +631,42 @@ func (r *runner) throttle(key string) bool {
 // subject checks the subject alone, before any body is read: exactly the
 // prefix, the kind and the agent. The agent is the subject's last token, never
 // a body field.
-func (h *Handler) subject(subject string) (agent, kind string, err error) {
+func (h *Handler) subject(subject string) (agent, kind, who string, err error) {
 	tokens := strings.Split(subject, ".")
-	if len(tokens) != 3 || tokens[0] != h.Prefix {
-		return "", "", fmt.Errorf("subject is no %s.<kind>.<agent>", h.Prefix)
+	if tokens[0] != h.Prefix {
+		return "", "", "", fmt.Errorf("subject is no %s.<kind>.<agent>", h.Prefix)
+	}
+	if len(tokens) == 4 && tokens[1] == "chatlinks" {
+		// the console's chat link request (#796): the asker is the person's login,
+		// under the anchor the credential fixes; the piece checks the anchor against
+		// the home's owner and members
+		who, agent = tokens[2], tokens[3]
+		if !anchorRE.MatchString(who) || !personLoginRE.MatchString(agent) {
+			return "", "", "", fmt.Errorf("chatlinks is asked by a person's anchor and login")
+		}
+		return agent, "chatlinks", who, nil
+	}
+	if len(tokens) != 3 {
+		return "", "", "", fmt.Errorf("subject is no %s.<kind>.<agent>", h.Prefix)
 	}
 	kind, agent = tokens[1], tokens[2]
 	if !kindOK(kind) {
-		return "", "", fmt.Errorf("kind %q is not history, file, header, permission, goal, dm or persondm", kind)
+		return "", "", "", fmt.Errorf("kind %q is not history, file, header, permission, goal, dm, persondm or chatlinks", kind)
+	}
+	if kind == "chatlinks" {
+		// the console's chat link request is a person's alone: its anchor and login
+		return "", "", "", fmt.Errorf("chatlinks is asked by a person's anchor and login")
+	}
+	if personLoginRE.MatchString(agent) {
+		// only the console's chat link request is a person login's; every other kind is
+		// an agent's alone, and an agent named in that form loses its answers to a
+		// subject it cannot read
+		return "", "", "", fmt.Errorf("kind %q is an agent's, not a person login's", kind)
 	}
 	if !agentRE.MatchString(agent) {
-		return "", "", fmt.Errorf("agent %q is no agent name", agent)
+		return "", "", "", fmt.Errorf("agent %q is no agent name", agent)
 	}
-	return agent, kind, nil
+	return agent, kind, "", nil
 }
 
 // body checks the rest of one message, once the rate let it through: a body

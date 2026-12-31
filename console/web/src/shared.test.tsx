@@ -49,7 +49,7 @@ describe("a shared name keeps its mark", () => {
 
   it("in the asks list", async () => {
     const { cards, ask } = await sharedFleet()
-    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} cards={cards} onThread={noop} />)
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} cards={cards} onThread={noop} onOpenThread={() => {}} />)
     expect(html).toContain(">agent-same</span>")
     expect(html).toContain(MARK)
   })

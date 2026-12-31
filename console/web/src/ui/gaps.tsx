@@ -55,23 +55,28 @@ export function gaps(body: string, runs: RegExp = SPACE_RUNS): Gap[] {
   })
 }
 
-function drawn(text: string, found: Gap[], draw: (from: number, to: number) => ReactNode): ReactNode[] {
-  let at = 0
+function drawn(text: string, found: Gap[], draw: (from: number, to: number) => ReactNode,
+  from = 0, to = text.length): ReactNode[] {
+  let at = from
   const out: ReactNode[] = []
-  for (const gap of found) {
+  for (const gap of found.filter((g) => g.start >= from && g.end <= to)) {
     out.push(<Fragment key={`to${gap.start}`}>{draw(at, gap.start)}</Fragment>,
       <span key={gap.start} className={gap.lines ? "asks__gap asks__gap--lines" : "asks__gap"} data-gap={gap.label}>
         <span className="asks__ch">{text.slice(gap.start, gap.end)}</span>
       </span>)
     at = gap.end
   }
-  out.push(<Fragment key="rest">{draw(at, text.length)}</Fragment>)
+  out.push(<Fragment key="rest">{draw(at, to)}</Fragment>)
   return out
 }
 
 /** `text` with its gaps named, the stretches between them drawn by `draw`. */
 export const gapped = (text: string, draw: (from: number, to: number) => ReactNode): ReactNode[] =>
   drawn(text, gaps(text), draw)
+
+/** The stretch of `text` from `from` to `to`, with those of the whole text's gaps `found` that lie in it named. */
+export const gappedPart = (text: string, found: Gap[], from: number, to: number,
+  draw: (from: number, to: number) => ReactNode): ReactNode[] => drawn(text, found, draw, from, to)
 
 /** A code block's info `text` in the Markdown. */
 export const codeText = (text: string): ReactNode[] =>

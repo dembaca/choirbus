@@ -62,15 +62,20 @@ func inSphere(answerable, sphere []string) []string {
 }
 
 // memberPermissions: publish only the login's own confirmation subject (RT-6.34), for each home
-// of the answer right the answer subject with its own anchor (#1341) and, for each own agent in a
-// home the member owns, its two role wishes (RT-6.70 step 2, as an operator's); no remark, which the
-// console offers no member yet; subscribe only on the login's deliver subjects (the denies come with
+// of the answer right the answer subject with its own anchor (#1341), for each own agent in a
+// home the member owns its two role wishes (RT-6.70 step 2, as an operator's), and the chat link
+// request of this login under the person's anchor (#796: members are the console's main readers,
+// the bridge checks the anchor against the home's owner and members); no remark, which the console
+// offers no member yet; subscribe only on the login's deliver subjects (the denies come with
 // memberConsumers). No trust subject, no JetStream API, no wildcard.
-func memberPermissions(bus, tok, login string, ans memberAnswer, wish wishRight) natsjwt.Permissions {
+func memberPermissions(bus, tok, login string, ans memberAnswer, wish wishRight, req string) natsjwt.Permissions {
 	var p natsjwt.Permissions
 	p.Pub.Allow.Add(notices.ConfirmSubject(tok, login))
 	allowEach(&p.Pub.Allow, ans.homes, func(h string) string { return AnswerSubject(bus, h, tok) })
 	allowWishes(&p.Pub.Allow, wish, tok)
+	if req != "" {
+		p.Pub.Allow.Add(req + ".chatlinks." + tok + "." + login)
+	}
 	p.Sub.Allow.Add(DeliverPrefix + "." + consumers.PersonDeliverToken + "." + login + ".>")
 	return p
 }

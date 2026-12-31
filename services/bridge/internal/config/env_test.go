@@ -253,9 +253,9 @@ func TestTheRenamesAreTheDocsTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, section, ok := strings.Cut(string(doc), "\n### The bridge (40)\n")
+	_, section, ok := strings.Cut(string(doc), "\n### The bridge (41)\n")
 	if !ok {
-		t.Fatal("docs/env-names.md has no section \"The bridge (40)\"")
+		t.Fatal("docs/env-names.md has no section \"The bridge (41)\"")
 	}
 	section, _, _ = strings.Cut(section, "\n### ")
 	row := regexp.MustCompile("(?m)^\\| `([A-Z0-9_]+)` \\| `(CB_[A-Z0-9_]+)` \\|")
@@ -263,8 +263,8 @@ func TestTheRenamesAreTheDocsTable(t *testing.T) {
 	for _, m := range row.FindAllStringSubmatch(section, -1) {
 		want[m[1]] = m[2]
 	}
-	if len(want) != 40 {
-		t.Fatalf("the doc's bridge table has %d rows, want 40: %v", len(want), want)
+	if len(want) != 41 {
+		t.Fatalf("the doc's bridge table has %d rows, want 41: %v", len(want), want)
 	}
 	var looked []string
 	if _, err := Load(NewEnv(func(n string) (string, bool) { looked = append(looked, n); return "", false }, nil)); err == nil {

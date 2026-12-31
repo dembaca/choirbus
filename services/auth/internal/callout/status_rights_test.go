@@ -51,8 +51,8 @@ func TestOnlyTheBridgeMayWriteAStatusRecordAndOnlyItsOwn(t *testing.T) {
 	statusWish := wishRight{prefix: "presence", targets: []directory.WishTarget{{Home: "service", Agent: "auth"}, {Home: "service", Agent: "bridge"}}}
 	for what, p := range map[string]jwt.Permissions{
 		"an operator": personPermissions("bus", "service", login, personRights{homes: []string{"service", "auth", "v1"},
-			trust: trustRight{prefix: "trust", owned: []string{"service", "auth"}}, wish: statusWish}),
-		"a member's reader": memberPermissions("bus", "service", login, memberAnswer{homes: []string{"service", "auth", "v1"}}, statusWish),
+			trust: trustRight{prefix: "trust", owned: []string{"service", "auth"}}, wish: statusWish, req: "req"}),
+		"a member's reader": memberPermissions("bus", "service", login, memberAnswer{homes: []string{"service", "auth", "v1"}}, statusWish, "req"),
 		"a send-only login": senderPermissions(trustRight{prefix: "trust", owned: []string{"service", "auth"}}, "service"),
 	} {
 		if pub, sub := statusRights(p); len(pub)+len(sub) != 0 {
