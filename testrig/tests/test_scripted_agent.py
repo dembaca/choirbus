@@ -1373,3 +1373,24 @@ async def test_lab_an_answer_in_the_first_seconds_after_a_start(lab_provider: An
         entry = await _chosen_after(lab, a.name, ask, GO_HOLD[0])
         _step("chosen read")
         assert entry.get("answered") is True and entry.get("chosen") == GO_HOLD[0], entry
+        # The same person answers an ask of the running session: the time it takes says whether the ten
+        # seconds of the first one are the start's first seconds or the bridge's every reaction (7dw7,
+        # n1:ai-agent-bus-dev:77038). The first ask is closed first, as an agent does (`resolve_ask`,
+        # RT-6.11): a second ask waits behind an open one and would never be posted. Only the time is
+        # printed, nothing is asserted about it; a second ask queued even so is a finding, not a wait.
+        await a.call("resolve_ask", post_id=asked["id"])
+        _step("first ask closed")
+        again_asked = await a.call("ask_human", need="lab the first seconds once more?",
+                                   context="lab, first seconds", answers=GO_HOLD)
+        again_id = str(again_asked.get("id") or "")
+        if again_id.startswith("q-"):  # queued behind an ask that is closed already: a finding to report
+            print("STEP second ask still queued after resolve_ask", flush=True)
+        else:
+            is_again = _ask_answer(_seq(again_id), home=lab.home)
+            clicked = time.monotonic()
+            await bridge.react(_seq(again_id), "+1")
+            got = await a.drain(quiet_sec=5, until=lambda g: any(is_again(x) for x in g))
+            came = [x for x in got if is_again(x)]
+            print(f"STEP yes in a running session after {came[0].at - clicked:.0f} s" if came
+                  else "STEP no yes in a running session in 60 s", flush=True)
+        _step("second answer drained")
