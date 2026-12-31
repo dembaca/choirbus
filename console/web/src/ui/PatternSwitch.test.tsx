@@ -492,6 +492,19 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     expect(sent).toEqual([])
   })
 
+  it("sends nothing where only the reviewers were co-signed and the second read cannot tell (#1892)", async () => {
+    // the mirror of the row above, for the other co-signed switch: the coordinator was picked, the
+    // reviewers come from what was read, and a read in doubt is no read to send on either
+    const shown = ownOf({ pattern: "ad-hoc", iat: fresh - 10, until: fresh + 600 })
+    const doubt: OwnPatterns = { found: new Map([["alpha", { state: "doubt", why: "suspended", iat: fresh - 10 }]]), full: [] }
+    const sent: TrustSend[] = []
+    const p = page([], sent, shown, VIEW, async () => doubt)
+    p.pick("Coordinator", "Yes") // switched from the ad-hoc that stands; the reviewers switch is co-signed
+    p.click("Save with passkey")
+    await vi.waitFor(() => { expect(p.shown()).toContain("Not sent: could not read the current setting.") })
+    expect(sent).toEqual([])
+  })
+
   it("sends nothing where the co-signed reviewers flipped in the second read (RT-6.70)", async () => {
     const shown = ownOf({ pattern: "coordinator", iat: fresh - 10, until: fresh + 600, reviewers: "designated" })
     const sent: TrustSend[] = []
