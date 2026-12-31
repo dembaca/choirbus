@@ -478,8 +478,11 @@ async def _take_page(out: _Pages, read: ReadPage, before: str, left: float | Non
 
 def _step(out: _Pages, last: Mapping[str, Any] | None, page: list[Any], before: str,
           stop: set[str], seen: set[str]) -> str | None:
-    """One page taken into `out`: the next page's cursor, None where the walk ends here."""
+    """One page taken into `out`: the next page's cursor, None where the walk ends here. No page
+    at all — None where the page's result should be — is an error with a reason of its own, not a
+    quiet end that would say the window was read; the cursor is the page that was asked for."""
     if last is None:
+        out.ended, out.reason, out.cursor = ERROR, "the bridge said no page", before
         return None
     _take_raws(out, page, seen)
     if _joined(page, stop):

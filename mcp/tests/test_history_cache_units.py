@@ -224,6 +224,38 @@ def test_the_bridge_saying_more_with_no_cursor_is_an_error_not_a_silent_end() ->
     assert (out.ended, out.raws) == (history_cache.DONE, [_raw(1)])   # the window's end, no error
 
 
+def test_no_page_on_the_first_read_is_an_error_not_a_quiet_empty() -> None:
+    """`_step`: a read that answers no page at all — None where the page's result should be —
+    ends the walk as an error with a reason of its own, never as a quiet `done`, which would say
+    the window was read; on the first page there is nothing read yet to keep."""
+
+    async def read(before: str, timeout: float | None = None) -> Any:
+        return None, []
+
+    got = asyncio.run(history_cache._pages(read, "", 25, set(), set()))
+    assert (got.ended, got.reason) == (ERROR, "the bridge said no page")
+    assert got.raws == [] and got.cursor == ""
+
+
+def test_no_page_on_a_later_read_keeps_the_pages_read_and_goes_on_from_the_page_asked_for() -> None:
+    """`_step`: a later read that answers no page ends the walk as an error with a reason of its
+    own; the pages read before it stay, and the cursor is the page that was asked for, so the
+    next call goes on there."""
+    asked: list[str] = []
+
+    async def read(before: str, timeout: float | None = None) -> Any:
+        asked.append(before)
+        if len(asked) > 1:
+            return None, []
+        return {"more": True, "before": _id(7)}, [_raw(9), _raw(8)]
+
+    got = asyncio.run(history_cache._pages(read, "", 25, set(), set()))
+    assert (got.ended, got.reason) == (ERROR, "the bridge said no page")
+    assert [r["id"] for r in got.raws] == [_id(9), _id(8)]     # the pages read before stay
+    assert got.cursor == _id(7)                                # the page that was asked for
+    assert asked == ["", _id(7)]
+
+
 # --- the live marks: `_refresh` -----------------------------------------------------------
 
 def test_a_touched_post_left_unread_by_the_deadline_stays_owed_and_a_gone_one_reads_the_range_anew() -> None:
