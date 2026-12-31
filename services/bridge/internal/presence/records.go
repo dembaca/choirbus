@@ -36,17 +36,17 @@ const (
 var errRecordStale = errors.New("a consumer of an earlier start")
 
 // RecordReader reads the login service's records on one filter through a
-// consumer the bridge makes itself at every start (plan B's switches, a
-// home's record): deliver all, so every record the stream still holds is
-// replayed and a restart loses none; ack none, an idle heartbeat, gone 30 s
-// after nobody listens. The bridge's create right names the consumer and the
-// filter ($JS.API.CONSUMER.CREATE.<stream>.<name>.<filter>), so it can make
-// or change no other consumer; it holds no delete right: a consumer of that
-// name still there (a restart within the threshold) makes the create fail,
-// and the reader waits for it to go.
+// consumer the bridge makes itself at every start (a home's record): deliver
+// all, so every record the stream still holds is replayed and a restart loses
+// none; ack none, an idle heartbeat, gone 30 s after nobody listens. The
+// bridge's create right names the consumer and the filter
+// ($JS.API.CONSUMER.CREATE.<stream>.<name>.<filter>), so it can make or change
+// no other consumer; it holds no delete right: a consumer of that name still
+// there (a restart within the threshold) makes the create fail, and the reader
+// waits for it to go.
 type RecordReader struct {
 	Log      *slog.Logger
-	What     string // "plan B", "homes": the log's prefix
+	What     string // the log's prefix ("homes")
 	Name     string // the consumer's name
 	Filter   string // its filter, as the create right names it
 	Deliver  string // the stem of the delivery subject
