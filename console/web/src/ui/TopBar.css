@@ -179,7 +179,9 @@
 .notice--login button { font-size: inherit; font-weight: 600; text-decoration: underline; padding: 0; }
 
 @media (max-width: 760px) {
-  .topbar__inner { padding: 0 16px; }
+  /* the bar wraps to two or three lines there, and a line is only as tall as a link (40 px):
+     the logo's 28 px would sit 6 px under the bar's top edge, so the bar keeps air above (#311) */
+  .topbar__inner { padding: 8px 16px 0; }
   .topbar__link { min-height: 40px; }
   .topbar__end { margin-left: 0; width: 100%; padding-bottom: 8px; flex-wrap: wrap; }
   .topbar__name { max-width: 10ch; }

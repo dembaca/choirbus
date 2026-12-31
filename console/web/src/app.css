@@ -139,7 +139,7 @@
   --state-listening: var(--done);
   --state-bus: var(--task);
   --state-idle: var(--idle);
-  --state-silent: var(--idle);
+  --state-silent: var(--state-waiting);
   --state-offline: var(--gone);
   --for-me: var(--ask-text);
   --danger: var(--gone);
@@ -375,7 +375,8 @@ button, input, select { font: inherit; color: inherit; }
 .pill--working { color: var(--task); background: var(--task-bg); }
 .pill--listening, .pill--online { color: var(--done); background: var(--done-bg); }
 .pill--bus { color: var(--accent); background: var(--accent-soft); }
-.pill--idle, .pill--away, .pill--silent { color: var(--muted); background: var(--idle-bg); }
+.pill--idle, .pill--away { color: var(--muted); background: var(--idle-bg); }
+.pill--silent { color: var(--state-silent); background: color-mix(in srgb, var(--state-silent) 14%, transparent); }
 .pill--offline { color: var(--gone); background: var(--gone-bg); }
 .pill--ask { color: var(--ask-text); background: var(--ask-bg); }
 .pill--plain::before { display: none; }
@@ -404,6 +405,7 @@ button, input, select { font: inherit; color: inherit; }
 .chip--unsigned { border-style: dashed; color: var(--ask-text); border-color: var(--ask-fill); }
 .asks__unsigned { margin: 0 0 8px; padding: 6px 10px; border: 1px dashed var(--ask-fill); border-radius: 6px; color: var(--ask-text); font-size: 13px; }
 .chip--pr { color: var(--task); border-color: color-mix(in srgb, var(--task) 40%, transparent); }
+a.chip--pr { display: inline-flex; align-items: center; gap: 4px; background: var(--task-bg); text-decoration: none; }
 /* #199: a name another agent states too: shown, never as confirmed */
 .chip--shared { border-style: dashed; color: var(--ask-text); border-color: var(--ask-fill); }
 /* a signed setting or a mandate in its last 7 days (#1493) */

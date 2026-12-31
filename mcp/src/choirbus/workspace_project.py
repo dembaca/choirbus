@@ -26,6 +26,19 @@ def remote_project(url: str) -> str:
     return f"{m[1]}/{m[2]}"
 
 
+# A remote on github.com, in the forms git writes it; a userinfo of an https URL is matched and
+# never kept.
+_GITHUB = re.compile(r"(?:https://(?:[^@/\s]*@)?github\.com/|ssh://git@github\.com(?::[0-9]+)?/|git@github\.com:)"
+                     r"([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?")
+
+
+def github_repo(url: str) -> str:
+    """`owner/repo` when the remote URL is on github.com, else '': the only forge a pull
+    request's number is linked for (#201)."""
+    m = _GITHUB.fullmatch(url.strip())
+    return f"{m[1]}/{m[2]}" if m else ""
+
+
 def _remote(path: str) -> str:
     env = {**os.environ, "GIT_CEILING_DIRECTORIES": os.path.dirname(path), "GIT_TERMINAL_PROMPT": "0"}
     try:

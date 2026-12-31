@@ -27,6 +27,7 @@ from choirbus.natsbus import DM_SINCE, HU_SINCE, UNHANDLED_KEY, Message, NatsBus
 HU, CH, DM = "hu.home", "home", DM_SINCE
 LANES = pytest.mark.parametrize("lane", [HU, CH, DM], ids=["people", "agents", "dms"])
 PAUSE_SEC = 0.6  # the login service's is 10 s
+HOLD_SEC = 60.0  # a pause `Service.holds` keeps lasts until its `release`, at most this long
 LANE_SUBJECTS = ("ch.home", "hu.home", "dm")
 
 
@@ -42,6 +43,8 @@ class Service:
         self.starts: dict[str, int] = {}
         self.kept: set[str] = set()  # the hello's keys of consumers without a start by sequence: the marker leaves them
         self.between: Callable[[], Awaitable[None]] | None = None  # what happens once, while nobody is connected
+        self.holds = False  # a lost login's pauses last until `release`, not PAUSE_SEC: a test looks while they run
+        self.held: set[str] = set()
         real = NatsBus._dial
 
         async def dial(bus: NatsBus, servers: Any, window: Any, hooks: Any) -> Any:
@@ -78,7 +81,7 @@ class Service:
                 self.starts[key] = last if start is None else start
                 cfg |= {"deliver_policy": "by_start_sequence", "opt_start_seq": self.starts[key] + 1}
                 if hello.get("lost") and not self.misses:
-                    at = time.time() + PAUSE_SEC
+                    at = time.time() + (HOLD_SEC if self.holds else PAUSE_SEC)
                     cfg["pause_until"] = time.strftime("%Y-%m-%dT%H:%M:%S", time.gmtime(at)) + f".{int(at % 1 * 1e6):06d}Z"
                 pushes += await self._make("BUS", cfg)
         if subs:
@@ -90,6 +93,12 @@ class Service:
         if self.record:
             await self.records(not self.keeps)
         await self.rig.admin.flush()
+
+    async def release(self) -> None:
+        """Ends the pauses `holds` kept, as the login service lifts one once the connection has subscribed."""
+        for name in sorted(self.held):
+            await _api(self.rig.admin, f"$JS.API.CONSUMER.PAUSE.BUS.{name}")
+        self.held.clear()
 
     async def records(self, echo: bool) -> None:
         await _channel_record(self.rig.admin, self.name, {"for": self.hellos[-1]["cuts"], "channels": []} if echo else None)
@@ -113,7 +122,11 @@ class Service:
         """The consumer made anew; how many events it has to push."""
         name = cfg["durable_name"]
         await self.rig.admin.request(f"$JS.API.CONSUMER.DELETE.{stream}.{name}", b"", timeout=5)
-        made = await make_consumer(self.rig.admin, stream, cfg)
+        if self.holds and "pause_until" in cfg:  # no lift at its end: `release` ends it
+            self.held.add(name)
+            made = await _api(self.rig.admin, f"$JS.API.CONSUMER.CREATE.{stream}.{name}", {"stream_name": stream, "config": cfg})
+        else:
+            made = await make_consumer(self.rig.admin, stream, cfg)
         return int(made["num_pending"] + made["delivered"]["consumer_seq"])
 
 
@@ -261,17 +274,18 @@ async def test_a_renewal_that_comes_before_a_held_back_try_is_the_try(
 
 
 async def test_so_is_one_that_comes_before_the_try_brought_anything(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
-    monkeypatch.setattr("test_first_event_gap.PAUSE_SEC", 2.0)
+    """The try's consumers wait in their pause, held until the test has looked: what the try brings comes only after it."""
     service = Service(rig, monkeypatch)
     alice = await Alice(rig, service).up()
     await alice.says(HU, "a")
     await alice.hears(HU, "a")
-    service.misses, service.between = 1, lambda: alice.says(HU, "b")
+    service.misses, service.between, service.holds = 1, lambda: alice.says(HU, "b"), True
     await alice.next_login()
     await alice.says(HU, "c")
     await until(lambda: alice.logins == 3 and HU not in alice.bus._stale and alice.bus._connected, timeout=10, what="the try")
     await alice.next_login(renewal=True)
-    assert alice.got[HU] == ["a"]
+    assert alice.got[HU] == ["a"] and alice.logins == 4 and service.held
+    await service.release()
     await alice.hears(HU, "a", "b", "c")
     await alice.next_login(renewal=True)
     assert [h.get("lost", False) for h in service.hellos] == [False, True, True, True, False]
@@ -418,9 +432,12 @@ async def test_they_lapse_too_where_nothing_at_all_comes_after_the_new_try(
     await alice.next_login()
     await asyncio.sleep(1.5)
     assert not alice.lapsed  # nobody knows
+    monkeypatch.setattr(backlog, "SETTLE_SEC", HOLD_SEC)  # held open until the test has looked
     await alice.says(HU, "c")
     await until(lambda: alice.logins == 3 and alice.bus._connected, timeout=10, what="the new try")
+    await asyncio.sleep(0.3)  # past a heartbeat: the bus has looked too
     assert not alice.lapsed
+    monkeypatch.setattr(backlog, "SETTLE_SEC", 1.0)
     await until(lambda: alice.lapsed == [7], timeout=5, what="the lapse")
     assert alice.got[HU] == ["a"] and alice.logins == 3 and list(alice.bus.gaps_left()) == [HU]
     service.misses = 2

@@ -182,7 +182,7 @@ def _copy_of(p: Post, names: Mapping[str, str]) -> str:
     """The NATS name of the agent whose NATS post `p` is the bridge's copy of: a `mirrored` post
     whose author's username is that agent's bridge bot by the bridge's signed bot records
     (`_bot_agent`); else "". A bot under the agent's bare readable name, its NATS name, the
-    bridge's prefix without a record, or a name known only from a relayed DM is no copy of it."""
+    bridge's prefix without a record is no copy of it."""
     return _bot_agent.get((names.get(p.user_id) or p.user_id).lower(), "") if mirrored(p) else ""
 
 

@@ -2466,6 +2466,13 @@ def _handover_target(me: str) -> tuple[str, str] | None:
     return got[0], got[1]
 
 
+def handing_to(author: str) -> bool:
+    """RT-6.6 step 4: this holder's HANDOVER of the last HANDOVER_KEEP_SEC named the agent `author` (its NATS
+    name), and no release or withdrawal came since: that agent's `ACK` is what the release waits for."""
+    got = _handover_target("")
+    return got is not None and got[0].lower() == author.lower()
+
+
 async def _step_aside(client: ChatPort, source: NatsSource, uid: str, name: str,
                       handover: tuple[str, str, float], held: bool, now: int) -> None:
     """RT-6.38 step 12: the mirror ends before the claim (#1806). A claim that raises (#1836) leaves
@@ -3050,6 +3057,16 @@ def silent_sign(uid: str) -> int | None:
     NATS presence card states of the silence rule (`silent`, RT-6.6 step 1, #848)."""
     since = _silent(uid) if uid else 0.0
     return int(since) or None
+
+
+UNTAKEN_SHOWN_SEC = 180  # a push waits this long before the card states it: a compaction takes less
+
+
+def untaken_sign() -> int | None:
+    """Since when the oldest push waits untaken (epoch s), once it has waited UNTAKEN_SHOWN_SEC,
+    else None: what the NATS presence card states as `untaken` (#201)."""
+    since = life.untaken_since()
+    return int(since) if since and time.time() - since >= UNTAKEN_SHOWN_SEC else None
 
 
 def state_word(uid: str) -> str | None:

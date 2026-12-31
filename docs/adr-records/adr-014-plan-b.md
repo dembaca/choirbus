@@ -480,7 +480,7 @@
        DM channel carries no switch; the testrig run and the lab check
        follow when the switch lands.
   9. **The bot's status: idle and typing, its Mattermost presence, and
-     the crown's mirror** (RT-6.5, RT-6.6), and the channel header. Needs
+     the crown's mirror** (RT-6.6), and the channel header. Needs
      the roster (piece 2), since the link today lives in the bot's
      status, and people's history (piece 5) for reading the header.
      - Moves: to the bridge. It sets the bridge's bot's custom status and
@@ -528,7 +528,7 @@
        built). Way back: the switch off; the session states no
        `shown` and writes its registrar bot's status again, the bridge
        clears what it set. Typing: in a home over NATS no indicator goes
-       out (RT-6.5), before and after this piece. Decided by the coordinator
+       out, before and after this piece. Decided by the coordinator
        on 2026-11-28: where the bridge's holder and the sessions' differ, no
        👑 shows and the header line is refused; the bridge's holder does not
        yet leave out a claimant that is no member of the home or one that

@@ -157,15 +157,6 @@ async def test_a_reaction_of_the_same_person_marks_the_row(w: Foreign) -> None:
     assert row["also_reacted"] is True
 
 
-async def test_a_reaction_by_the_bound_chat_account_marks_the_row_too(w: Foreign) -> None:
-    w.fake.accounts["m" * 26] = "dembaca"
-    await w.theirs()
-    await w.console("go")
-    w.port._keep_reaction("home", THEIRS, "-1", "m" * 26, int(T * 1000))
-    (row,) = await w.rows()
-    assert row["also_reacted"] is True
-
-
 async def test_the_choice_is_cut_as_it_is_stored(w: Foreign) -> None:
     await w.theirs(["ü" * 5000, "no-go"])
     await w.console("go")

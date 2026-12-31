@@ -59,6 +59,13 @@ paths = ["pi/*"]
 docs = ["docs/arc42/06-runtime-view.md", "adapters/pi.md"]
 
 [[rule]]
+# The plugin's hooks are the turn cycle of a Vibe session (RT-6.69): what RT-6.69's steps do
+# changes with them, and the adapter page is where a person reads what the plugin gives them.
+name = "Vibe plugin: the turn cycle through Vibe's own hooks"
+paths = ["vibe/*"]
+docs = ["docs/arc42/06-runtime-view.md", "adapters/vibe.md"]
+
+[[rule]]
 # #918: a change to the NATS rights the login service needs must reach the operator's upgrade steps.
 name = "login service: the NATS rights the operator grants it"
 paths = ["services/auth/nats-server.example.conf"]

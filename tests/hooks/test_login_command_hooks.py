@@ -379,6 +379,30 @@ def test_it_reads_only_its_own_sessions_start_file(tmp_path):
     assert "Last start" in _run(tmp_path, "http://127.0.0.1:1", sid="other").stdout
 
 
+def test_info_in_a_vibe_shell_hands_its_child_the_sessions_process(tmp_path):
+    """#532 review: in a Vibe shell `cb_vibe_pid` is the session's process, and the info script's
+    child — choirbus-login.sh — would take its own parent for it (VIBE_SESSION is inherited),
+    read a start file no server wrote and lose the last start. The child gets the number as
+    CB_VIBE_PID, without that VIBE_SESSION, and its own session's file answers."""
+    import time
+
+    folder = tmp_path.resolve()
+    d = tmp_path / "state" / "choirbus"
+    d.mkdir(parents=True)
+    key = hashlib.sha1(str(folder).encode()).hexdigest()[:16]
+    #: The hooks' $PPID is this process, so the Vibe session's files are keyed on it.
+    (d / f"start-stage-vibe-{key}-{os.getpid()}.json").write_text(json.dumps(
+        [{"stage": "settings", "why": "the lookup failed", "step": "restart the session",
+          "at": int(time.time()) - 120, "count": 1, "key": ""}]))
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path), "XDG_STATE_HOME": str(tmp_path / "state"),
+           "VIBE_SESSION": "1"}
+    p = subprocess.run(["bash", str(ROOT / "cli" / "choirbus-info.sh"), "status"], env=env,
+                       cwd=folder, capture_output=True, text=True, timeout=30)
+    assert p.returncode == 3, (p.returncode, p.stdout, p.stderr)
+    assert ("Last start (2 min ago): settings: the lookup failed. Next: restart the session."
+            in p.stdout), p.stdout
+
+
 def test_the_state_prints_start_lines(tmp_path):
     """RT-6.34: /choirbus:join prints what failed at the start with its next step (#825)."""
     start = [{"stage": "login", "why": "no login is set up", "step": "join a console", "at": 1, "count": 1}]

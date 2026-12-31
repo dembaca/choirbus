@@ -826,74 +826,6 @@ func (s *Store) SetAccount(ctx context.Context, sub, product, name string) error
 	return ErrConflict
 }
 
-// ClaimAccount makes `name` the chat account of `product` of the identity
-// `sub`, also when another identity holds that name: the index key is moved to
-// `sub` and the old holder's record loses the name; the move says which `sub`
-// it was taken from (From "" when it was free or already sub's). ONLY for a login
-// whose chat account is proven to be the token's (token.Identity.ChatOpenID)
-// or an admin: the import keeps SetAccount, which never takes a name over.
-// The identity must exist (ErrNoIdentity).
-//
-// The safety is ByAccount's: it needs the index key and the identity's
-// record to agree, so a write that stops half way leaves "not found" or the
-// new holder, never the old one once the key moved, in any order of the
-// records. The key moves first (compare and set, after a mark of the move),
-// then the new holder's record, last the old holder's; a move that stops is
-// finished from its mark by the next write of that name (settle).
-func (s *Store) ClaimAccount(ctx context.Context, sub, product, name string) (AccountMove, error) {
-	if err := checkKey(sub); err != nil {
-		return AccountMove{}, err
-	}
-	key, err := accountKey(product, name)
-	if err != nil {
-		return AccountMove{}, err
-	}
-	if _, _, ok, err := s.Identity(ctx, sub); err != nil {
-		return AccountMove{}, err
-	} else if !ok {
-		return AccountMove{}, ErrNoIdentity
-	}
-	released := ""
-	for range 5 {
-		_, err := s.kv.Create(ctx, key, []byte(sub))
-		if err == nil {
-			return s.settle(ctx, sub, product, name, "", released, true)
-		}
-		if !errors.Is(err, jetstream.ErrKeyExists) {
-			return AccountMove{Released: released}, err
-		}
-		e, err := s.kv.Get(ctx, key)
-		if errors.Is(err, jetstream.ErrKeyNotFound) {
-			continue // deleted meanwhile: create it
-		}
-		if err != nil {
-			return AccountMove{Released: released}, err
-		}
-		from := string(e.Value())
-		if from == sub {
-			return s.settle(ctx, sub, product, name, "", released, false)
-		}
-		r, err := s.beginMove(ctx, product, name, from, sub)
-		if r != "" {
-			released = r
-		}
-		if err != nil {
-			return AccountMove{Released: released}, err
-		}
-		if err := accountStep("before key"); err != nil {
-			return AccountMove{Released: released}, err
-		}
-		if _, err := s.kv.Update(ctx, key, []byte(sub), e.Revision()); err != nil {
-			if isWrongSequence(err) {
-				continue
-			}
-			return AccountMove{Released: released}, err
-		}
-		return s.settle(ctx, sub, product, name, from, released, true)
-	}
-	return AccountMove{Released: released}, ErrConflict
-}
-
 // ErrNameHeld: the chat name is carried by another identity. A login never
 // takes it over (ADR-032 point 3): an administrator confirms the move
 // (`authd dir account set`, PutAccount).
@@ -903,7 +835,7 @@ var ErrNameHeld = errors.New("directory: the name is held by another identity")
 // `sub` when the name is free or already sub's, and never otherwise: a name
 // another identity holds is ErrNameHeld, whatever that identity's state (a
 // deleted Keycloak user's name is not the next person's of that name). A move
-// of an old unfinished mark is finished as ClaimAccount finishes it. The
+// of an old unfinished mark is finished as PutAccount finishes it. The
 // identity must exist (ErrNoIdentity).
 func (s *Store) ClaimFreeAccount(ctx context.Context, sub, product, name string) (AccountMove, error) {
 	if err := checkKey(sub); err != nil {
@@ -1054,6 +986,15 @@ func (s *Store) settle(ctx context.Context, sub, product, name, from, released s
 // revision (ErrConflict otherwise, ErrNotFound when there is none). The
 // identity `sub` must exist (ErrNoIdentity). The move says where the name
 // came from, when that was another `sub`.
+//
+// A move to another identity is safe by ByAccount's rule: it needs the index
+// key and the identity's record to agree, so a write that stops half way
+// leaves "not found" or the new holder, never the old one once the key moved,
+// in any order of the records. So the order of the steps is fixed: the key
+// moves first (compare and set over rev, after a mark of the move,
+// beginMove), then the new holder's record, last the old holder's
+// (finishAccount); a move that stops is finished from its mark by the next
+// write of that name (settle).
 func (s *Store) PutAccount(ctx context.Context, sub, product, name string, rev uint64) (AccountMove, error) {
 	if err := checkKey(sub); err != nil {
 		return AccountMove{}, err

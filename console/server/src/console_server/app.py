@@ -2030,7 +2030,7 @@ class Console:
         if self.settings.nats_url:
             await self._nats_reachable()
         seen = view.fleet
-        agents = sum(c["state"] != "offline" for c in seen.cards(view.anchor())) if seen.synced else None
+        agents = sum(c["state"] not in ("offline", "silent") for c in seen.cards(view.anchor())) if seen.synced else None
         age = time.monotonic() - seen.last_delivery_at if seen.last_delivery_at else None
         tiles = [view.services.tile("auth", seen.server_now, reading=not seen.synced),
                  service_health.nats_tile(self.nats_check, agents),

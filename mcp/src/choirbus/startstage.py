@@ -3,8 +3,9 @@
 Each stage of a start (name, settings, login, nats, home) that fails reports here; a
 success of that stage clears it. The reports are shown in bus_info (`for_person`), in the
 start notes of the session-start hook and by `/choirbus:join`; the file
-`start-stage-sid-<key>.json` (or `start-stage-<key>.json` without a session id, keyed as
-the endpoint files are) in the state directory lets the join command say it when no server
+`start-stage-sid-<key>.json` (or `start-stage-vibe-<folder key>-<pid>.json` under a Vibe
+process, `start-stage-<key>.json` without a session id, keyed as the endpoint files are) in
+the state directory lets the join command say it when no server
 answers (RT-6.48, RT-6.34, RT-6.10, RT-6.50). After the same refusal three times in five
 minutes the next start stops instead of trying again (`stopped`), until one of the stage's
 inputs changes (`inputs_key`) or the person asks again (`reset_stops`).
@@ -55,18 +56,38 @@ def _sha1_16(text: str) -> str:
     return hashlib.sha1(text.encode()).hexdigest()[:16]
 
 
+def _vibe_pid() -> str:
+    """The pid of the Vibe process this server serves (CB_VIBE_PID, #532), "" without one: a
+    plain pid of ASCII digits above 1, as session_file.vibe_pid reads it."""
+    value = os.environ.get("CB_VIBE_PID", "").strip()
+    if not (value.isascii() and value.isdigit()) or int(value) <= 1:
+        return ""
+    return str(int(value))
+
+
+def _workspace_key() -> str:
+    """The key of the folder this session is keyed on, as session_file.workspace_key cuts it:
+    the first 16 hex of sha1 of CLAUDE_PROJECT_DIR, else CB_WORKSPACE, else the working
+    directory, resolved."""
+    for var in ("CLAUDE_PROJECT_DIR", "CB_WORKSPACE"):
+        value = os.environ.get(var, "").strip()
+        if value:
+            return _sha1_16(os.path.realpath(value))
+    return _sha1_16(os.path.realpath(os.getcwd()))
+
+
 def _name() -> str:
     """The file's name, keyed as session_file.keyed_path and cb_bus_file key the endpoint file:
-    the session id, else the workspace (not imported from there: this module needs the
+    the session id, else the Vibe process and the folder it serves (#532: after a reboot process
+    numbers repeat, and two sessions of one checkout share the folder, so one start's report is
+    never the other's), else the workspace (not imported from there: this module needs the
     standard library only)."""
     sid = "".join(os.environ.get("CLAUDE_CODE_SESSION_ID", "").split())
     if sid:
         return f"start-stage-sid-{_sha1_16(sid)}.json"
-    for var in ("CLAUDE_PROJECT_DIR", "CB_WORKSPACE"):
-        value = os.environ.get(var, "").strip()
-        if value:
-            return f"start-stage-{_sha1_16(os.path.realpath(value))}.json"
-    return f"start-stage-{_sha1_16(os.path.realpath(os.getcwd()))}.json"
+    if pid := _vibe_pid():
+        return f"start-stage-vibe-{_workspace_key()}-{pid}.json"
+    return f"start-stage-{_workspace_key()}.json"
 
 
 def path() -> Path:

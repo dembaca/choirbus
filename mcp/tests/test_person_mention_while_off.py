@@ -26,7 +26,8 @@ from fakes import WORK
 from test_nats_port import ALICE, ME
 from test_natsbus import FakeLogin, _unit_bus, attested
 from test_replay_after_outage import History
-from test_ask_over_nats import HUMAN, MM_COPY, MM_REPLY, P, _world
+from ask_world import HUMAN
+from test_ask_over_nats import MM_COPY, MM_REPLY, P, _world
 
 from choirbus import asks, backlog, channel, comeback, compose, identity, nats_port, natsbus, server, stats, watermark
 from choirbus.backlog import Backlog
@@ -730,7 +731,7 @@ async def test_a_mention_the_consumer_handed_over_does_not_come_again_from_the_h
     real = p3.inbox._queues
 
     async def queues(post: Any, channel_type: str) -> bool:
-        asked.append([post.id, str(post.id in p3.inbox._seen_ids)])
+        asked.append([post.id, str(p3.inbox._seen(post, post.id))])
         return await real(post, channel_type)
 
     monkeypatch.setattr(p3.inbox, "_queues", queues)
@@ -1329,7 +1330,7 @@ async def test_a_post_the_previous_process_handed_over_past_a_held_one_does_not_
     m.done, m.told = {"home": [42]}, {}
     backlog.save_marks(path, m)
     p2 = await back(monkeypatch, path)
-    assert p2.backlog.told_ids() == frozenset()
+    assert p2.backlog.told_ids() == {}
     await p2.deliver(41, post_body(MM), pending=1)
     await p2.deliver(42, post_body("b" * 26))
     if whole:
@@ -1658,12 +1659,12 @@ async def test_the_inbox_learns_what_was_handed_over_once_the_bus_has_its_marks(
     p2.fake.backlog = None
     assert p2.port.told_ids() is None
     await p2.inbox.ensure_connected()
-    assert "a" * 26 not in p2.inbox._seen_ids
+    assert "a" * 26 not in p2.inbox._told.at
     p2.fake.backlog = marks
     await p2.deliver(40, post_body("a" * 26, "the first one"), age=1200)  # a start by time repeats it
     await p2.deliver(41, post_body())
     await p2.verdict()
-    assert [i["post"]["id"] for i in await p2.items()] == [MM] and "a" * 26 in p2.inbox._seen_ids
+    assert [i["post"]["id"] for i in await p2.items()] == [MM] and "a" * 26 in p2.inbox._told.at
     await p2.end()
 
 
@@ -1681,13 +1682,13 @@ def test_the_marks_file_names_the_posts_handed_over_for_14_days_and_at_most_1024
     b.told("c" * 26, now)
     raw = json.loads(path.read_text())
     assert raw["told"] == {"b" * 26: int(now - 13 * DAY), "c" * 26: int(now)}
-    assert Backlog(path, {}, now + 2 * DAY).told_ids() == {"c" * 26}
+    assert set(Backlog(path, {}, now + 2 * DAY).told_ids()) == {"c" * 26}
     for k in range(backlog.TOLD_CAP + 5):
         b.told(f"{k:026d}", now + k)
     assert len(b.told_ids()) == backlog.TOLD_CAP and f"{4:026d}" not in b.told_ids()
     del raw["told"]
     path.write_text(json.dumps(raw))
-    assert backlog.load_marks(path).told == {} and Backlog(path, {}).told_ids() == frozenset()
+    assert backlog.load_marks(path).told == {} and Backlog(path, {}).told_ids() == {}
     older = {k: v for k, v in json.loads(path.read_text()).items() if k in ("seq", "at", "clean", "carried")}
     assert set(older) == {"seq", "at", "clean", "carried"}  # what a host of 0.133.0's first builds reads
 

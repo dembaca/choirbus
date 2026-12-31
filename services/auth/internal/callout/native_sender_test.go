@@ -427,7 +427,8 @@ func TestNativeReplySubjectOnOwnPosts(t *testing.T) { overListeners(t, nativeRep
 
 func nativeReplySubjectOnOwnPosts(t *testing.T, over listener) {
 	n := newNative(t, over, busStreamCfg)
-	own := []string{"bus.ch.home." + n.a.name, "bus.dm." + n.b.name + "." + n.a.name, n.a.presence(), "presence.crown.home." + n.a.name}
+	own := []string{"bus.ch.home." + n.a.name, "bus.dm." + n.b.name + "." + n.a.name, n.a.presence(), "presence.crown.home." + n.a.name,
+		"presence.machine." + ownerToken(n.a.owner) + "." + n.a.name} // #1623: its own machine record
 	for _, s := range own {
 		for _, v := range n.victims() {
 			denied, stored := n.attack("own "+s+" reply="+v, s, v, nil, "reply-attack")
@@ -467,6 +468,9 @@ func nativeEveryServiceSubjectIsRefused(t *testing.T, over listener) {
 		"bus.ch.secret." + n.a.name, "bus.ch.home." + n.b.name, "bus.ch.home.agent-victim", "bus.ch.home", "bus.ch.home." + n.a.name + ".x",
 		"bus.dm." + n.b.name + "." + n.b.name, "bus.dm." + n.b.name, "bus.dm.a.b." + n.a.name,
 		n.b.presence(), "presence.crown.home." + n.b.name, "presence.crown.secret." + n.a.name, "presence.x." + n.a.name,
+		// the machine records (#1623): another's, another agent's under one's own owner, and the bare kind
+		"presence.machine." + ownerToken(n.b.owner) + "." + n.a.name, "presence.machine." + ownerToken(n.a.owner) + "." + n.b.name,
+		"presence.machine." + n.a.name, "presence.machine." + ownerToken(n.a.owner) + "." + n.a.name + ".x",
 		// the login service's attestations (RT-6.41): another's, and one's own
 		"presence.attest." + n.b.name + ".v1", "presence.attest." + n.a.name + ".v1", "presence.attest.x.v1",
 	}

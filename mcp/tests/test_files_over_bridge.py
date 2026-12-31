@@ -250,17 +250,11 @@ async def test_fetch_trusts_an_author_only_its_classifier_names(
     assert "trust" not in got.meta
 
 
-def test_the_port_s_classifier_trusts_only_a_bound_account(
-        monkeypatch: pytest.MonkeyPatch) -> None:
-    """NatsPort._file_author: a bot's file is an agent's; a person's is trusted
-    only when the login service's record binds the posting person's account to
-    one of the session's attested trusted anchors, by the rule an account
-    approves by (_account_approves, RT-6.41 step 6), never a configured name."""
+def test_the_port_s_classifier_trusts_no_mattermost_account() -> None:
+    """NatsPort._file_author: a bot's file is an agent's; a person's Mattermost
+    account approves nothing (RT-6.41 step 6), so their file is not trusted,
+    never by a configured name."""
     port, _ = _port()
-    monkeypatch.setattr(NatsPort, "_account_approves",
-                        lambda self, uid: uid == "u-carol")
-    got = port._file_author({"author": "u-carol", "author_name": "carol"})
-    assert got == {"author": "carol", "from_trusted_human": True, "from_agent": False}
     got = port._file_author({"author": "u-other", "author_name": "other"})
     assert got == {"author": "other", "from_trusted_human": False, "from_agent": False}
     got = port._file_author({"author": "u-bot", "author_name": "bridge-x", "bot": True})
@@ -269,8 +263,8 @@ def test_the_port_s_classifier_trusts_only_a_bound_account(
 
 def test_a_person_s_file_is_not_trusted_without_an_attestation(
         monkeypatch: pytest.MonkeyPatch) -> None:
-    """NatsPort._file_author with the real rule (`_account_approves` not stubbed) and no
-    own attestation (RT-6.41 step 6): nothing counts, fail closed."""
+    """NatsPort._file_author with no own attestation (RT-6.41 step 6): nothing counts,
+    fail closed."""
     monkeypatch.setattr(NatsPort, "_own_attestation", lambda self: None)
     port, _ = _port()
     got = port._file_author({"author": "u-carol", "author_name": "carol"})
