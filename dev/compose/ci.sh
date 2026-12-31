@@ -236,10 +236,11 @@ if [ "$PART" = scripted ]; then
     }
     # Only the rows that take their lab as an argument run here: the others bring a lab of their own.
     # `--tb=short`: a long traceback prints a frame's arguments, and `approve()` hands the login's link and
-    # code to `subprocess.run` as arguments (jm53, n1:ai-agent-bus-dev:76399).
+    # code to `subprocess.run` as arguments (jm53, n1:ai-agent-bus-dev:76399). `--assert=plain`: a rewritten
+    # assertion prints the values it compared, and this log is public (7dw7, n1:ai-agent-bus-dev:76412).
     phase "rows scripted" "$ROWS_LIMIT" rows \
         env CB_STACK_LAB=1 PYTHONPATH="$COMPOSE:$REPO/testrig/src" \
-        uv run --directory "$REPO/mcp" --no-sync python -m pytest -q --tb=short \
+        uv run --directory "$REPO/mcp" --no-sync python -m pytest -q --tb=short --assert=plain \
         "$REPO/testrig/tests/test_scripted_agent.py" -k first_seconds || rc=$?
     scriptedcounts "$LOGS/rows"
     show "scripted rows, part $PART" "$LOGS/rows" --tail 120
