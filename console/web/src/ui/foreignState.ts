@@ -177,14 +177,15 @@ export function approvalLines(change: Change, { homes, open, same = (p) => p }: 
   return [...lines, { home: null, members: others, people: [] }].filter((l) => l.people.length > 0 || l.members !== null)
 }
 
-/** A home row's cell: what is in force and how it looks, and the level a pick would move it to (null: none). */
+/** A home row's cell: what is in force and how it looks, and the level a pick would move it to (null: none);
+ * `restores`: what an ended setting said is picked, so each home moves to its level. */
 export function cellOf(
-  f: { saved: SavedForeign | null; base: ForeignSetting; draft: ForeignSetting; pending: boolean; now: number },
+  f: { saved: SavedForeign | null; base: ForeignSetting; draft: ForeignSetting; pending: boolean; restores?: boolean; now: number },
   home: string, open: boolean,
 ): { was: string; look: "" | " home-row__value--own" | " home-row__value--default"; to: string | null; known: boolean } {
   const read = (s: ForeignSetting): ForeignLevel => readLevel(foreignLevelIn(s, home), open)
   const level = foreignInForce(f.saved, home, f.now)
-  const to = f.pending && read(f.draft) !== read(f.base) ? FOREIGN_NAMES[read(f.draft)] : null
+  const to = f.pending && (f.restores || read(f.draft) !== read(f.base)) ? FOREIGN_NAMES[read(f.draft)] : null
   if (level === null) return { was: "—", look: "", to, known: false }
   const look = f.base.own[home] === undefined ? " home-row__value--default" : " home-row__value--own"
   return { was: FOREIGN_NAMES[readLevel(level, open)], look, to, known: true }

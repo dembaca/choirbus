@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
 vi.mock("react", async (orig) => (await import("./hookTestHelper")).hooksOver(await orig<object>()))
-import type { KeysView, Operator, PersonKey } from "../api/types"
+import type { HomesAnswer, KeysView, Operator, PersonKey } from "../api/types"
 import { saveApprovals } from "../trust/approvalsStore"
 import { followNumber, loadFollows, saveFollow } from "../trust/followStore"
 import { loadPattern, savePattern } from "../trust/patternStore"
@@ -130,7 +130,21 @@ describe("RT-6.55 step 5 what ends with a passkey (#1768)", () => {
     }],
   ])("says that a setting of one home is unsure: %s", async (_why, label, records) => {
     given.answer = await records()
-    expect((await plan()).parts.find((p) => p.label === label)).toMatchObject({ unsure: true, rows: [], signs: [] })
+    const part = (await plan()).parts.find((p) => p.label === label), home = label === "Coordinator" ? "garden" : "shop"
+    expect(part).toMatchObject({ unsure: true, unsureIn: [home], rows: [], signs: [] })
+    await read()
+    expect(html()).toContain(`Changed elsewhere in ${home}: not signed again.`)
+  })
+
+  it("the last passkey takes every approval with it, also where no home of the person's is active", async () => {
+    given.keys = { ...given.keys, keys: [given.phone] }
+    given.api.homes = async () => ({ owned: [{ name: "old", retired: { by: "s0", admin: false, at: 1 } }], member: [], offered: [], names: {} }) as unknown as HomesAnswer
+    await read(true)
+    expect(html(true)).toContain("No approvals, even with a new passkey.")
+    given.api.homes = async () => ({ owned: [{ name: "garden" }], member: [], offered: [], names: {} }) as unknown as HomesAnswer
+    forget()
+    await read(true)
+    expect(html(true).split("No approvals, even with a new passkey")).toHaveLength(2) // the table's own, once
   })
 
   const WEAK = "Some of your hosts may not count “Laptop” for approvals."

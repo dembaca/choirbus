@@ -1079,6 +1079,7 @@ describe("RT-6.52 step 1f what was known stays known", () => {
     page().approvals.signRemoved()
     page().foreign.signRemoved()
     expect([page().approvals.draft, page().foreign.draft.people]).toEqual([{ def: "host", homes: { garden: "most" } }, { garden: ["erin"] }])
+    expect(renderToStaticMarkup(<ForeignCell f={page().foreign} home="garden" />)).toMatch(/→<\/span>People I approve</)
     page().settings.sign()
     expect(drawn()).not.toContain(UNKNOWN_EARLIER)
     page().settings.gesture()

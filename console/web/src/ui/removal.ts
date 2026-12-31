@@ -38,9 +38,10 @@ export type Bar = "halted" | "agent"
 type Why = Bar | "ended"
 /** What one kind of setting loses; `label` may be another kind's too. `sets`: the homes where signing it again brings another value (`without`) than
  * holds there now, the same one with other people included. `ended`: what still holds of a record past its end, which is not signed again.
- * `unsure`: a newer record exists, or cannot be ruled out, that the page cannot judge. `noKey`: no other key could sign it.
+ * `unsure`: a newer record exists, or cannot be ruled out, that the page cannot judge. `unsureIn`: the homes that is so in, where the setting has one record a home.
+ * `noKey`: no other key could sign it.
  * `held`: the homes that a new signature would not reach, or shall not. `nowhere`: a whole setting that would reach none, so it is not signed. */
-export interface Part { kind: Kind; label: string; rows: HomeChange[]; signs: Again[]; sets?: HomeChange[]; ended?: true; unsure?: true; noKey?: true; held?: { home: string; why: Why }[]; nowhere?: Bar }
+export interface Part { kind: Kind; label: string; rows: HomeChange[]; signs: Again[]; sets?: HomeChange[]; ended?: true; unsure?: true; unsureIn?: string[]; noKey?: true; held?: { home: string; why: Why }[]; nowhere?: Bar }
 
 export interface RemovalFacts {
   anchor: string; key: PersonKey; keys: KeysView; records: Delivered[]; data: HomesAnswer; mine: Mine; now: number
@@ -243,15 +244,16 @@ const mayHold = (f: Exclude<Found<RecordOf>, { record: RecordOf }>, copy: number
 function perHome<R extends RecordOf>(j: Judged, { kind, label, now, without, found, holds, counts, kept, ended = () => false }: PerHome<R>): Part {
   const whyNot = (home: string, r: R): Why | null => ended(home, r) ? "ended" : barOf(j, home)
   const part: Part = { kind, label, rows: [], signs: [] }
+  const unsure = (home: string): void => { part.unsure = true; part.unsureIn = [...part.unsureIn ?? [], home] }
   for (const home of j.live.filter(holds)) {
     const f: Found<R> = found.get(home) ?? { state: "none" }, id = idOf(kind, home), copy = unsent(j, id, keptNumber(j.anchor, kind, home, j.keys))
     j.top.set(id, topOf(j.at(home), kind, f, [copy]))
     if (!("record" in f)) {
-      if (mayHold(f, kept(home) ? copy : 0)) part.unsure = true
+      if (mayHold(f, kept(home) ? copy : 0)) unsure(home)
       continue
     }
     const mine = byKey(f, j)
-    if (copy > f.record.iat) { part.unsure = true; continue }
+    if (copy > f.record.iat) { unsure(home); continue }
     if (mine === null || !mine.runs || !counts(home, mine.record)) continue
     part.rows.push({ home, now: now(mine.record), without })
     if (j.last) continue

@@ -160,7 +160,7 @@ function Section({ part }: { part: Part }) {
       ))}
       {heldLines(part).map((text) => <tr key={text}><td colSpan={3} className="approvals-ends">{text}</td></tr>)}
       {part.ended && <tr><td colSpan={3} className="homes-note">Ended: not signed again.</td></tr>}
-      {part.unsure && <tr><td colSpan={3} className="approvals-ends">Changed elsewhere: not signed again.</td></tr>}
+      {part.unsure && <tr><td colSpan={3} className="approvals-ends">Changed elsewhere{part.unsureIn ? ` in ${part.unsureIn.join(", ")}` : ""}: not signed again.</td></tr>}
     </>
   )
 }
@@ -180,12 +180,13 @@ function Ends({ reading, name }: { reading: Reading; name: string }) {
   )
 }
 
-/** What the key list alone says of the passkeys that are left; the table has "No approvals" already. */
+/** What the key list alone says of the passkeys that are left; "No approvals" only where the table does not say it. */
 function Left({ warned, reading }: { warned: Warned; reading: Reading }) {
   const noKey = reading.state === "read" && reading.plan.parts.some((p) => p.noKey)
+  const said = reading.state === "read" && reading.plan.parts.some((p) => p.rows.some((r) => r.lost))
   return (
     <>
-      {warned.lost && reading.state !== "read" && <p className="removal__note removal__lost">{NO_APPROVALS}.</p>}
+      {warned.lost && !said && <p className="removal__note removal__lost">{NO_APPROVALS}.</p>}
       {noKey && <p className="removal__note homes-note">No other passkey counts for approvals.</p>}
       {warned.weak.length > 0 && <p className="removal__note approvals-ends">Some of your hosts may not count {warned.weak.map((k) => `“${k.label}”`).join(", ")} for approvals.</p>}
     </>

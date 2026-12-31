@@ -174,7 +174,7 @@ describe("RT-6.55 step 5 signing with another passkey, then removing (#1768)", (
     expect(given.order).not.toContain("remove")
     click("Try again") // reads anew
     await read()
-    expect(html()).toContain("Changed elsewhere: not signed again.")
+    expect(html()).toContain("Changed elsewhere in garden: not signed again.")
   })
 
   it("a removal that fails leaves the dialog open, and the next try only removes", async () => {
