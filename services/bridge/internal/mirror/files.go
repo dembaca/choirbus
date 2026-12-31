@@ -173,16 +173,53 @@ func (m *Mirror) copyFiles(ctx context.Context, own Sink, sender, cid, text, roo
 	props map[string]any, files []string) (string, []string, []RefusedFile, error) {
 	fs, ok := own.(FileSink)
 	if !ok {
-		refused := refuseAll(files, WhyNoBot)
-		pid, err := own.Create(ctx, cid, text+notAttached(refused), root, props)
-		m.failed(sender, err)
-		return pid, nil, refused, err
+		return m.postWithoutFiles(ctx, own, sender, cid, text, root, props, files)
 	}
 	me, err := fs.Me(ctx)
 	if err != nil {
 		m.failed(sender, err)
 		return "", nil, nil, err
 	}
+	send, refused, err := m.sortFiles(ctx, fs, sender, cid, me, files)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	pid, got, err := fs.CreateWithFiles(ctx, cid, text+notAttached(refused), root, props, send)
+	m.failed(sender, err)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	attached, dropped := settled(got, send)
+	refused = append(refused, dropped...)
+	if len(dropped) > 0 {
+		// The post stands; its line is put right after, best effort: the
+		// copy result names the drop whatever the edit answers.
+		if err := fs.PatchMessage(ctx, pid, text+notAttached(refused)); err != nil {
+			m.Log.Warn("bridge: the line of files Mattermost dropped was not added",
+				"home", m.Home, "agent", sender, "post", pid, "error", err)
+		}
+	}
+	if len(refused) > 0 {
+		m.Log.Info("bridge: files not attached", "home", m.Home, "agent", sender, "post", pid,
+			"refused", len(refused), "attached", len(attached))
+	}
+	return pid, attached, refused, nil
+}
+
+// postWithoutFiles is what a bot that cannot post files gives: the text with
+// every id refused on its line, through Create.
+func (m *Mirror) postWithoutFiles(ctx context.Context, own Sink, sender, cid, text, root string,
+	props map[string]any, files []string) (string, []string, []RefusedFile, error) {
+	refused := refuseAll(files, WhyNoBot)
+	pid, err := own.Create(ctx, cid, text+notAttached(refused), root, props)
+	m.failed(sender, err)
+	return pid, nil, refused, err
+}
+
+// sortFiles reads each id's facts in the post's order and gives the ids to
+// send beside those refused, each with the reason its check found.
+func (m *Mirror) sortFiles(ctx context.Context, fs FileSink, sender, cid, me string,
+	files []string) ([]string, []RefusedFile, error) {
 	var send []string
 	var refused []RefusedFile
 	for _, id := range files {
@@ -193,7 +230,7 @@ func (m *Mirror) copyFiles(ctx context.Context, own Sink, sender, cid, text, roo
 				// does: the retry posts through the bridge bot, every file
 				// refused with no agent bot, and the home moves on.
 				m.failed(sender, err)
-				return "", nil, nil, err
+				return nil, nil, err
 			}
 			// Mattermost lets only the uploader read a file not yet attached:
 			// 403 and 404 alike say it is none the agent's bot may attach, and
@@ -214,39 +251,25 @@ func (m *Mirror) copyFiles(ctx context.Context, own Sink, sender, cid, text, roo
 			send = append(send, id)
 		}
 	}
-	posted := text + notAttached(refused)
-	pid, got, err := fs.CreateWithFiles(ctx, cid, posted, root, props, send)
-	m.failed(sender, err)
-	if err != nil {
-		return "", nil, nil, err
-	}
+	return send, refused, nil
+}
+
+// settled says which of the ids sent came back attached, and names the rest
+// as dropped, in the order they were sent.
+func settled(got, send []string) (attached []string, dropped []RefusedFile) {
 	in := map[string]bool{}
 	for _, id := range got {
 		in[id] = true
 	}
-	attached := []string{}
-	dropped := false
+	attached = []string{}
 	for _, id := range send {
 		if in[id] {
 			attached = append(attached, id)
-		} else {
-			refused = append(refused, RefusedFile{id, WhyDropped})
-			dropped = true
+			continue
 		}
+		dropped = append(dropped, RefusedFile{id, WhyDropped})
 	}
-	if dropped {
-		// The post stands; its line is put right after, best effort: the
-		// copy result names the drop whatever the edit answers.
-		if err := fs.PatchMessage(ctx, pid, text+notAttached(refused)); err != nil {
-			m.Log.Warn("bridge: the line of files Mattermost dropped was not added",
-				"home", m.Home, "agent", sender, "post", pid, "error", err)
-		}
-	}
-	if len(refused) > 0 {
-		m.Log.Info("bridge: files not attached", "home", m.Home, "agent", sender, "post", pid,
-			"refused", len(refused), "attached", len(attached))
-	}
-	return pid, attached, refused, nil
+	return attached, dropped
 }
 
 // fileGone is a file read's refusal that no retry changes: 400, 403 or 404
