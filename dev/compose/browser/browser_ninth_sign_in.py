@@ -27,6 +27,7 @@ PERSON = "dana"
 HELD = 8            # what the login service holds of one person at once
 STEP_SEC = 3        # it takes two requests of a person a second, and one login is a few of them
 HOLD_SEC = 90       # for the eight to stand
+READ_SEC = 60       # for a login to read the bus: a fresh one may say "wait" at first
 NOTICE_SEC = 60     # the page says so after ten seconds of reading nothing, and it reads the bus every 30 s
 
 
@@ -46,10 +47,17 @@ def _held(person: str) -> list[Any]:
     return held
 
 
-def _reading(session: Any) -> str:
-    """What the console says that login reads: "yes", "wait" or "no" (`GET /v1/prompts`)."""
-    body = console_fetch(session, "GET", "/v1/prompts")[1]
-    return str(body.get("reading", "")) if isinstance(body, dict) else ""
+def _reads(session: Any, want: str = "yes", timeout: float = READ_SEC) -> str:
+    """What the console says that login reads — `reads` in `GET /v1/prompts`, "yes", "wait" or "no" — waited for until
+    it is `want`, since a login made a moment ago may still say "wait"."""
+    said = ""
+    end = time.monotonic() + timeout
+    while said != want and time.monotonic() < end:
+        body = console_fetch(session, "GET", "/v1/prompts")[1]
+        said = str(body.get("reads", "")) if isinstance(body, dict) else ""
+        if said != want:
+            time.sleep(1)
+    return said
 
 
 def test_a_ninth_login_reads_nothing_and_the_page_says_so(page: Page) -> None:
@@ -58,7 +66,7 @@ def test_a_ninth_login_reads_nothing_and_the_page_says_so(page: Page) -> None:
     # the control the ninth needs: the newest of the eight reads the bus now, so what comes next is the count's doing
     # and not a stack that reads nothing for another reason. The console itself keeps four sessions of a person open
     # (`app.py`), so the earlier ones are closed there; the logins stand all the same, which is what the service counts.
-    assert _reading(sessions[-1]) == "yes", "the login the test holds last reads the console"
+    assert _reads(sessions[-1]) == "yes", "the login the test holds last reads the console"
 
     # the ninth: Keycloak signs her in, and the console cannot read the bus with that login
     sign_in(page, PERSON)
