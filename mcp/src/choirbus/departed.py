@@ -150,38 +150,84 @@ async def gone(client: ChatPort, names: list[str],
     cid = await client.work_channel_id()
     if rows is None:
         rows = await _members(client, cid)
+    posts, hellos, authors = await _read(client, cid, rows, names)
+    out = []
+    for name in names:
+        row = rows.get(name)
+        traced = _trace(name, row, posts, hellos, authors)
+        if traced is None:
+            continue  # no agent of this bus that we know of
+        uid, own, last = traced
+        if await _here(client, name, row, uid):
+            continue
+        out.append(_departure(name, row, own, last))
+    return out
+
+
+async def _read(client: ChatPort, cid: str, rows: dict[str, dict[str, Any]],
+                names: list[str]) -> tuple[list[Post], list[Post], dict[str, str]]:
+    """The channel's recent posts (newest first, no typed or deleted one), its HELLOs and —
+    for a name no row names — the HELLO authors."""
     posts = [p for p in await client.channel_posts(cid, per_page=RECENT)
              if not p.type and not p.delete_at]  # newest first
     hellos = [p for p in posts if not p.root_id and a2a.word(p.message) == "HELLO"]
     # A member no longer in the channel has no row: its HELLO's author names it.
     authors = await _authors(client, hellos) if any(n not in rows for n in names) else {}
-    out = []
-    for name in names:
-        row = rows.get(name)
-        uid = str(row["id"]) if row else ""
-        hello = next((p for p in hellos if (p.user_id == uid if uid else _hello_of(p, name, authors))), None)
-        uid = uid or (hello.user_id if hello else "")
-        if not uid:
-            continue  # no agent of this bus that we know of
-        own = [p for p in posts if p.user_id == uid]
-        last = next((p for p in own if hello and hello.id in (p.id, p.root_id)), None)
-        if row is not None and row.get("live"):
-            continue  # a live lease: here, BYE or not ("task finished")
-        if row is None and not _ID.fullmatch(uid):
-            # An agent over NATS (RT-6.36) has no lease on Mattermost: its NATS presence,
-            # fresh by the NATS server's clock, says whether it is here (RT-6.37).
-            try:
-                if (await client.presences([uid])).get(uid, "offline") != "offline":
-                    continue
-            except Exception as exc:  # noqa: BLE001 — unknown: not told as gone
-                log.info("departed: presence of %s not read: %s", name, exc)
-                continue
-        if last and a2a.word(last.message) == "BYE":
-            out.append(Departure(name, last.create_at, True, last.id))
-        else:
-            since = (row or {}).get("until_ms") or (own[0].create_at if own else 0)
-            out.append(Departure(name, int(since), False, own[0].id if own else ""))
-    return out
+    return posts, hellos, authors
+
+
+def _hello_of_uid(uid: str, name: str, hellos: list[Post],
+                  authors: dict[str, str]) -> Post | None:
+    """The HELLO of the agent: by its author id when a row gave one, else by name."""
+    return next((p for p in hellos if (p.user_id == uid if uid else _hello_of(p, name, authors))), None)
+
+
+def _own_last(uid: str, hello: Post | None, posts: list[Post]) -> tuple[list[Post], Post | None]:
+    """The agent's own posts (newest first) and its last post in the newest HELLO thread."""
+    own = [p for p in posts if p.user_id == uid]
+    last = next((p for p in own if hello and hello.id in (p.id, p.root_id)), None)
+    return own, last
+
+
+def _trace(name: str, row: dict[str, Any] | None, posts: list[Post], hellos: list[Post],
+           authors: dict[str, str]) -> tuple[str, list[Post], Post | None] | None:
+    """The agent's user id, its own posts and its last post in the newest HELLO thread;
+    None when no agent of this bus is known by that name."""
+    uid = str(row["id"]) if row else ""
+    hello = _hello_of_uid(uid, name, hellos, authors)
+    uid = uid or (hello.user_id if hello else "")
+    if not uid:
+        return None  # no agent of this bus that we know of
+    own, last = _own_last(uid, hello, posts)
+    return uid, own, last
+
+
+async def _here(client: ChatPort, name: str, row: dict[str, Any] | None, uid: str) -> bool:
+    """Whether the agent is here: a live lease (BYE or not, "task finished"), or — an agent
+    over NATS (RT-6.36) has no lease on Mattermost — its NATS presence, fresh by the NATS
+    server's clock (RT-6.37); a failed read is unknown, not told as gone."""
+    if row is not None and row.get("live"):
+        return True  # a live lease: here, BYE or not ("task finished")
+    if row is None and not _ID.fullmatch(uid):
+        # An agent over NATS (RT-6.36) has no lease on Mattermost: its NATS presence,
+        # fresh by the NATS server's clock, says whether it is here (RT-6.37).
+        try:
+            if (await client.presences([uid])).get(uid, "offline") != "offline":
+                return True
+        except Exception as exc:  # noqa: BLE001 — unknown: not told as gone
+            log.info("departed: presence of %s not read: %s", name, exc)
+            return True
+    return False
+
+
+def _departure(name: str, row: dict[str, Any] | None, own: list[Post],
+               last: Post | None) -> Departure:
+    """The departure of a gone agent: its BYE in the newest HELLO thread (the time and the
+    handoff link), else the lease's end or its newest own post, with that post to link."""
+    if last and a2a.word(last.message) == "BYE":
+        return Departure(name, last.create_at, True, last.id)
+    since = (row or {}).get("until_ms") or (own[0].create_at if own else 0)
+    return Departure(name, int(since), False, own[0].id if own else "")
 
 
 async def elsewhere(client: ChatPort, channel_id: str, names: list[str]) -> list[Elsewhere]:
