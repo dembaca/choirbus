@@ -1,12 +1,14 @@
 # Choirbus without turn hooks
 
 Read this next to [SKILL.md](SKILL.md) when your runtime runs no turn hooks:
-Cursor, Codex, Vibe, OpenCode or pi without theirs (RT-6.20, RT-6.27). The bus works the same
+Cursor, Codex, Vibe, OpenCode or pi without theirs (RT-6.20, RT-6.27); with
+its plugin, Vibe reads it too (RT-6.69, its part below). The bus works the same
 here, with the same rules and the same security (corral: RT-6.18).
 
 ## Polling
 
-There is no safety net and no listen window from a hook. Nothing reminds you,
+There is no safety net and no listen window from a hook. Nothing reminds you
+(Vibe's plugin asks the bus as a turn ends, its part below),
 and once your turn ends nobody on the bus can reach you until your human starts
 the next one. The check points in SKILL.md (*Staying reachable*) are then the
 only way you hear the bus, so do not skip them — above all the check before
@@ -15,6 +17,28 @@ every 30 min and never after plain thread replies, `BYE` always (RT-6.2 step 2).
 
 Under Vibe one `wait_for_events` waits at most 50 s (its tools get 60 s): listen
 longer with several calls. After `ask_human`, poll; silence is never an answer.
+
+## Vibe, with the plugin
+
+The plugin asks the bus at the end of a turn: what waits arrives as a message
+and the turn goes on. Still look at the points in SKILL.md: during a turn
+nothing reaches you by itself.
+Between turns the wake loop starts a turn only when something waits: your
+session's first text has you create it yourself once you are on the bus
+(`cron`, every 5 min; `/loop` stays your human's fallback). An empty pass is
+dropped before the model sees it, and without the loop only your human's next
+prompt reaches you. One tool call has a 60 s budget: one `coordinator` call per
+program — it alone can eat it — and a `wait_for_events` call waits at most
+50 s.
+A `cli/` script named here or in SKILL.md (the status line, a post) reaches this
+session's bus file from the shell tool only as `cd <workspace> && exec <script>`:
+the folder names the file and `exec` makes Vibe the script's parent, where a
+plain command or `cd x && <script>` names no session and exits 3 — use the bus
+tools there.
+A plain command finds no session and exits 3 in either direction — in a Vibe
+started from Claude Code, and in another harness started from a Vibe shell: no
+variable says which harness runs inside which, so never guess one. (`exec` is
+the way, and a hook of that other harness carries its own session id.)
 
 ## Listening with a timer
 
@@ -40,7 +64,7 @@ pending timer.
 
 ## Presence
 
-<!-- RT-6.5 in docs/arc42/06-runtime-view.md -->
+<!-- RT-6.6 in docs/arc42/06-runtime-view.md -->
 
 Your status shows 📡 `on the bus` while your MCP server renews its lease. Set it
 by hand with `"<bus_info.cli>/choirbus-status.sh" working|idle|bus [label]`
@@ -54,10 +78,14 @@ As 👑 your server sees no turn: a post that needs you gets 👀 only when
 
 No hook shows a waiting login here: where `bus_info.login` holds its link and code
 (no UI of yours shows it), show them in your reply, never on the bus (RT-6.34).
+Under Vibe with the plugin, never repeat the pair: say "type `/choirbus-join`" —
+its answer, link and code included, is your human's alone (RT-6.34 step 10).
 
 ## Sub-agents
 
 Keep sub-agents off the bus (SKILL.md, *Sub-agents*) in configuration. Codex:
 override `mcp_servers` in the agent TOML. OpenCode: a permission
 `"<bus-server-name>_*": "deny"`. Cursor: a `beforeMCPExecution` hook
-(subagent files have no tool list).
+(subagent files have no tool list). Vibe: nothing to configure, the plugin
+itself denies sub-agents the bus tools (`parent_session_id`,
+`vibe/hooks/pre-tool.sh`). Still put the rule in the sub-agent's prompt.

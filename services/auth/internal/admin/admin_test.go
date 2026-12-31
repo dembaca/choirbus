@@ -74,6 +74,19 @@ type env struct {
 	carol string // in another group; owns channels
 }
 
+// moveAccount moves the chat name `name` to the identity `sub` as an
+// administrator's confirmed move does (PutAccount over the index entry's
+// current revision).
+func moveAccount(t *testing.T, store *directory.Store, sub, name string) error {
+	t.Helper()
+	_, rev, _, ok, err := store.Account(ctx(t), "mattermost", name)
+	if err != nil || !ok {
+		t.Fatalf("the index entry of %s: ok %v, %v", name, ok, err)
+	}
+	_, err = store.PutAccount(ctx(t), sub, "mattermost", name, rev)
+	return err
+}
+
 func setup(t *testing.T, cfg Config) *env {
 	t.Helper()
 	return setupWith(t, cfg, testrealm.NewChat("alice", "bob", "carol", "mal"))
@@ -593,7 +606,7 @@ func TestAnAdminWriteLogsTheUnfinishedMoveItFinishes(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err := e.store.ClaimAccount(ctx(t), "sub-a", "mattermost", "alice"); err != nil {
+			if _, err := e.store.ClaimFreeAccount(ctx(t), "sub-a", "mattermost", "alice"); err != nil {
 				t.Fatal(err)
 			}
 			restore := directory.SetAccountStepForTest(func(at string) error {
@@ -602,7 +615,7 @@ func TestAnAdminWriteLogsTheUnfinishedMoveItFinishes(t *testing.T) {
 				}
 				return nil
 			})
-			if _, err := e.store.ClaimAccount(ctx(t), "sub-b", "mattermost", "alice"); err == nil {
+			if err := moveAccount(t, e.store, "sub-b", "alice"); err == nil {
 				t.Fatal("the move did not stop")
 			}
 			restore()

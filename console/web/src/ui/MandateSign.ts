@@ -4,11 +4,12 @@
  * MandateSetting's in Homes.tsx: the signed record first, then the same choice over the login service. */
 import type { ConsoleApi, KeysView } from "../api/types"
 import { mandateEnvelope } from "../trust/build"
-import { loadMandate, saveMandate, type SavedMandate } from "../trust/mandateStore"
+import { endNoted, loadMandate, noteEnd, saveMandate, type SavedMandate } from "../trust/mandateStore"
 import { MANDATE_NOTE_MAX, MANDATE_TERM } from "../trust/signedobj"
 import { followSignerOf } from "./TrustFollow"
 import type { Fresh } from "./freshLogin"
 import type { LostHomes } from "./ownRead"
+import { isCancelled } from "./signRun"
 import { loadKey, sender } from "./TrustParts"
 
 /** The days a mandate runs with no date picked, as the hosts' mandate posts do (mandate.DEFAULT_DAYS). */
@@ -66,8 +67,9 @@ export interface MandateBy { api: ConsoleApi; anchor: string; view: KeysView | n
 }
 
 /** Has the passkey sign the record, sends it to the home's trust subject and only then keeps what was sent
- * in this browser; a cancelled gesture or a refused send keeps nothing. The login service's entry is the
- * caller's second step (MandateSetting in Homes.tsx). */
+ * in this browser; a cancelled gesture or a refused send keeps nothing. A record that went takes away the
+ * note of an end still to sign (`noteEnd`). The login service's entry is the caller's second step
+ * (MandateSetting in Homes.tsx). */
 export async function signMandate(by: MandateBy, home: string, c: MandateChoice, now: number): Promise<SavedMandate> {
   const signer = followSignerOf(by.view, loadKey(by.anchor)?.cred ?? null, location.hostname)
   if (by.anchor === "" || signer.key === null || signer.unsigned) throw new Error(signer.why ?? "This needs your passkey.")
@@ -82,6 +84,7 @@ export async function signMandate(by: MandateBy, home: string, c: MandateChoice,
   await sender(by.api)(home, raw)
   const saved = { coordinator, until, note, iat }
   saveMandate(by.anchor, home, saved)
+  noteEnd(by.anchor, home, null)
   return saved
 }
 
@@ -98,6 +101,14 @@ export function mandateRemoved(by: MandateBy | undefined, home: string, now: num
   const saved = loadMandate(by.anchor, home)
   return saved !== null && saved.coordinator !== "" && now < saved.until - saved.until % 86400 ? saved : null
 }
+
+/** Whether this browser noted an end of the home's mandate whose signed record did not arrive (#1383): with a
+ * passkey that can sign (`ready`), the end stays something to save, on a fresh page too. */
+export const mandateEndPending = (by: MandateBy | undefined, home: string, ready: boolean, now: number): boolean =>
+  ready && by !== undefined && by.anchor !== "" && endNoted(by.anchor, home, now)
+
+/** What stands beside the label while such an end is noted. */
+export const MANDATE_END_PENDING = "end not signed yet"
 
 /** The word of the status line once both steps went through. */
 export const mandateSentText = (end: boolean): string => end
@@ -121,6 +132,6 @@ export const mandateBothFailedText = (why: string, second: string): string =>
   `The record could not be signed: ${why} The entry without a signature failed too: ${second} Nothing was ended; try both again.`
 
 /** Whether the passkey's gesture was cancelled (the browser's NotAllowed or Abort, what failureText names
- * "The gesture was cancelled."): nothing was sent, so nothing may change (#1383) — neither step goes on. */
-export const gestureCancelled = (e: unknown): boolean =>
-  e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "AbortError")
+ * "The gesture was cancelled.", or the passkey call's own "cancelled", as `signRun` reads it): nothing was
+ * sent, so nothing may change (#1383) — neither step goes on. */
+export const gestureCancelled = (e: unknown): boolean => isCancelled(e)

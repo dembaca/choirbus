@@ -37,7 +37,7 @@ export function WaitHistogram({ now, before }: { now: Report; before?: Report })
       <span className="stats-bars__track stats-bars__track--double" role="img"
         aria-label={r.v === null ? `${r.label}: n/a`
           : `${r.label}: ${count(r.v)}${beforeBars ? `, the range before: ${count(r.b)}` : ""}`}>
-        {r.v !== null && <span className="stats-bars__fill stats-bars__fill--traffic" style={{ width: `${w(r.v)}%` }} />}
+        {r.v !== null && <span className="stats-bars__fill stats-bars__fill--asks" style={{ width: `${w(r.v)}%` }} />}
         {beforeBars && r.b !== null
           && <span className="stats-bars__fill stats-bars__fill--before" style={{ width: `${w(r.b)}%` }} />}
       </span>

@@ -34,6 +34,12 @@ def _state(tmp_path, monkeypatch):
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))
     monkeypatch.delenv("CLAUDE_CODE_SESSION_ID", raising=False)
     monkeypatch.delenv("CLAUDE_SESSION_ID", raising=False)
+    # The Vibe session this run may be inside (#532): Vibe sets VIBE_SESSION for the commands of
+    # its shell tool and a hook hands CB_VIBE_PID on, and cli/choirbus-lib.sh names a session by
+    # either. Under pytest the shell's $PPID is no Vibe process, so a leaked one names another
+    # session's file, or none.
+    monkeypatch.delenv("VIBE_SESSION", raising=False)
+    monkeypatch.delenv("CB_VIBE_PID", raising=False)
 
 
 

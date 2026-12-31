@@ -39,7 +39,7 @@ var channelRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 var reservedNames = []string{
 	"account", "accounts", "anchor", "ask", "askhint", "askstate", "attest", "bot", "bridge", "bus", "ch",
 	"console-metrics", "copied", "crown", "deliver", "directory", "dm", "hu",
-	"identity", "import", "mattermost", "member", "metrics", "moved", "notice", "person",
+	"identity", "import", "machine", "mattermost", "member", "metrics", "moved", "notice", "person",
 	"planb", "presence", "req", "stats", "v1", "x",
 }
 

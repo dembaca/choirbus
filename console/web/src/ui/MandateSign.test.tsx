@@ -9,13 +9,14 @@ vi.mock("../trust/passkey", async (orig) => ({
 
 import { NO_RIGHT_TIP } from "./useMyAgents"
 import type { AgentsDraft } from "./Homes"
-import { CoordinationSettings } from "./Homes"
+import { actFailure, CoordinationSettings, SIGNED_OUT } from "./Homes"
+import { SignedOutError } from "../api/http"
 import type { ConsoleApi, HomeAct, HomeAgents, HomeRecord, KeysView, Operator, TrustSend } from "../api/types"
 import { loads, MANDATE_TERM, parse, unb64u } from "../trust/signedobj"
-import { loadMandate, onMandates, saveMandate, type SavedMandate } from "../trust/mandateStore"
+import { endNoted, loadMandate, noteEnd, onMandates, saveMandate, type SavedMandate } from "../trust/mandateStore"
 import { forget, leave, pageGlobals, render } from "./hookTestHelper"
 import { CLICK_AGAIN } from "./signRun"
-import { MANDATE_DAYS, mandateProblem, mandateSay, mandateUnsignedMark, mandateUntilSec } from "./MandateSign"
+import { MANDATE_DAYS, MANDATE_END_PENDING, mandateProblem, mandateSay, mandateUnsignedMark, mandateUntilSec } from "./MandateSign"
 
 const VIEW = { rp_id: "console.example", keys: [{ credential_id: "b2xk" }], removed: [] } as unknown as KeysView
 // off the clock: a fixed day ran out on 2026-12-31, 30 days after its fixed `at` (mandateEnd), and the page
@@ -366,6 +367,117 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     await vi.waitFor(() => { expect(p.text()).toContain("The gesture was cancelled.") })
     expect(p.acts).toEqual([]) // the entry without a signature was not ended either
     expect(p.sent).toEqual([]) // nothing reached the trust subject
+  })
+
+  const click = (p: ReturnType<typeof page>, word: string): void => { (p.button(word)?.props as { onClick: () => void }).onClick() }
+  const off = (p: ReturnType<typeof page>): boolean => (p.button("Save with passkey")?.props as { disabled: boolean }).disabled
+
+  it("keeps an end whose record did not arrive to be signed again, after a reload too, until it arrives (#1383)", async () => {
+    const net = { refuse: true }
+    const p = page({ mandate: STANDING }, net) // this browser never signed the mandate: no saved copy
+    p.pick("")
+    click(p, "Save with passkey"); click(p, "Sign")
+    await vi.waitFor(() => { expect(p.text()).toContain("was ended anyway") })
+    expect(p.acts).toEqual([{ act: "agents", home: "alpha", mandate: null }])
+    expect(loadMandate("hu-dion", "alpha")).toBeNull()
+    // the page as its `act` leaves it: the draft cleared, no entry any more
+    const again = page(undefined, net)
+    expect(off(again)).toBe(false)
+    expect(again.text()).toContain(MANDATE_END_PENDING)
+    click(again, "Save with passkey"); click(again, "Sign")
+    await vi.waitFor(() => { expect(again.acts).toEqual([{ act: "agents", home: "alpha", mandate: null }]) })
+    expect(again.sent).toEqual([]) // refused once more
+    // a reload: a fresh page, the storage kept, nothing typed
+    forget()
+    net.refuse = false
+    const fresh = page(undefined, net)
+    expect(off(fresh)).toBe(false)
+    expect(fresh.text()).toContain(MANDATE_END_PENDING)
+    click(fresh, "Save with passkey"); click(fresh, "Sign")
+    await vi.waitFor(() => { expect(fresh.acts).toEqual([{ act: "agents", home: "alpha", mandate: null }]) })
+    const env = loads(new TextEncoder().encode(fresh.sent[0]?.envelope)) as { object: string }
+    expect(parse(unb64u(env.object))[1]).toMatchObject({ home: "alpha", coordinator: "" })
+    // the end arrived: nothing is left to save
+    const after = page(undefined)
+    expect(off(after)).toBe(true)
+    expect(after.text()).not.toContain(MANDATE_END_PENDING)
+  })
+
+  it("drops the end still to sign once a new mandate is signed, and after 30 days (#1383)", async () => {
+    const now = Math.floor(Date.now() / 1000)
+    noteEnd("hu-dion", "alpha", now)
+    const p = page(undefined)
+    expect(off(p)).toBe(false)
+    p.pick("web")
+    click(p, "Save with passkey"); click(p, "Sign")
+    await vi.waitFor(() => { expect(p.sent).toHaveLength(1) })
+    expect(endNoted("hu-dion", "alpha", now)).toBe(false)
+    expect(p.text()).not.toContain(MANDATE_END_PENDING)
+    noteEnd("hu-dion", "beta", now - MANDATE_TERM) // 30 days ago: it no longer counts
+    expect(endNoted("hu-dion", "beta", now)).toBe(false)
+    noteEnd("hu-dion", "alpha", now - MANDATE_TERM)
+    // the mandate signed above is ended here, so only the note could keep the button on
+    saveMandate("hu-dion", "alpha", { coordinator: "", until: now + 60, note: "", iat: now + 5 })
+    const late = page(undefined)
+    expect(off(late)).toBe(true)
+    expect(late.text()).not.toContain(MANDATE_END_PENDING)
+    noteEnd("hu-dion", "beta", now - MANDATE_TERM + 60)
+    expect(endNoted("hu-dion", "beta", now)).toBe(true)
+  })
+
+  it("notes no end where the gesture was cancelled or the storage cannot be used (#1383)", async () => {
+    const { sign } = await import("../trust/passkey")
+    vi.mocked(sign).mockImplementationOnce(
+      () => Promise.reject(new DOMException("cancelled by the person", "NotAllowedError")))
+    const p = page({ mandate: STANDING })
+    p.pick("")
+    click(p, "Save with passkey"); click(p, "Sign")
+    await vi.waitFor(() => { expect(p.text()).toContain("The gesture was cancelled.") })
+    expect(endNoted("hu-dion", "alpha", Math.floor(Date.now() / 1000))).toBe(false)
+    vi.stubGlobal("localStorage", {
+      getItem: () => { throw new Error("no storage") }, setItem: () => { throw new Error("no storage") },
+    })
+    noteEnd("hu-dion", "alpha", Math.floor(Date.now() / 1000)) // throws nothing
+    expect(endNoted("hu-dion", "alpha", Math.floor(Date.now() / 1000))).toBe(false)
+    const bare = page(undefined)
+    expect(off(bare)).toBe(true) // as before: nothing to save
+    expect(bare.text()).not.toContain(MANDATE_END_PENDING)
+  })
+
+  it("takes the passkey call's own cancel as a cancel too: an end changes nothing (#1383)", async () => {
+    const { sign, PasskeyError } = await import("../trust/passkey")
+    vi.mocked(sign).mockImplementationOnce(() => Promise.reject(new PasskeyError("cancelled", "no gesture was made")))
+    const p = page({ mandate: STANDING })
+    p.pick("")
+    click(p, "Save with passkey"); click(p, "Sign")
+    await vi.waitFor(() => { expect(p.text()).toContain("no gesture was made") })
+    expect(p.text()).not.toContain("was ended anyway")
+    expect(p.acts).toEqual([]) // the entry without a signature was not ended
+    expect(p.sent).toEqual([])
+    expect(endNoted("hu-dion", "alpha", Math.floor(Date.now() / 1000))).toBe(false)
+  })
+
+  it("does not say sent where the session ended before the second step (#1383)", async () => {
+    expect(actFailure(new SignedOutError())).toBe(SIGNED_OUT) // what the page's act answers then
+    expect(actFailure(new Error("the console is down"))).toBe("the console is down")
+    for (const [agents, pickHome, word] of [[{ mandate: STANDING }, "", "could not be ended"], [undefined, "web", "failed"]] as const) {
+      forget()
+      const api = { trustSend: async () => {} } as unknown as ConsoleApi
+      const home: HomeRecord = { name: "alpha", owner: "dion", public: true, ...(agents ? { agents } : {}) }
+      let draft: AgentsDraft = {}
+      const tree = () => all(render(() => CoordinationSettings({
+        home, draft, setDraft: (patch: Partial<AgentsDraft>) => { draft = { ...draft, ...patch } },
+        onAct: async () => actFailure(new SignedOutError()),
+        by: { api, anchor: "hu-dion", view: VIEW }, homes: { own: ["web"], member: [] },
+      })))
+      const button = (w: string) => tree().find((e) => e.type === "button" && textOf(e.props.children).includes(w))
+      const el = tree().find((e) => e.type === "select" && e.props["aria-label"] === "Whose coordinator gives tasks in alpha")
+      ;((el as unknown as { props: { onChange: (e: { target: { value: string } }) => void } })?.props.onChange)({ target: { value: pickHome } })
+      ;(button("Save with passkey")?.props as { onClick: () => void }).onClick()
+      ;(button("Sign")?.props as { onClick: () => void }).onClick()
+      await vi.waitFor(() => { expect(textOf(tree())).toContain(`the entry without a signature ${word}: ${SIGNED_OUT}`) })
+      expect(textOf(tree())).not.toContain("Sent.")
+    }
   })
 
   it("says the entry was not ended either where both steps of an end fail (#1383)", async () => {

@@ -20,8 +20,8 @@ console's twin of the encoding (`console/web/src/trust/`; #817). It holds
   judged by `foreignrecord.py`; and `pattern`, a home owner's organisation pattern for that home (ADR-026
   point 3, #807), judged and kept by `pattern.py` and shown in `bus_info.pattern`; in `ad-hoc` the home has no crown;
 - the **checks of a signature** (ADR-022 point 5): a passkey's WebAuthn assertion (ES256,
-  EdDSA, RS256) against a public key the host pinned, the owner-key's MAC, the time window by
-  the host's own clock.
+  EdDSA, RS256) against a public key the host pinned, the time window by the host's own clock.
+  An `owner-key`'s MAC is parsed (`pinning.py`), never checked: from 0.130.0 no host acts on one.
 
 `tests/vectors/signed-approval.json` is the file the Python, Go and TypeScript implementations
 share (ADR-022 point 3); `mcp/tests/test_signedobj.py` runs it.
@@ -67,8 +67,6 @@ APPROVAL_LIFE = 10 * 60  # ADR-022 point 3, for the kinds ADR-022 adds
 PROMPT_SALT_BYTES = 16  # exactly
 PROMPT_MAX_BYTES = 4096  # the call and the description together, in UTF-8
 _PROMPT_REF = b"choirbus.permission.prompt_ref.v1:"
-
-OWNER_CODE_LEN = 16  # characters of base32: 80 bits (ADR-024 point 3)
 
 
 class SignedObjectError(ValueError):
@@ -633,32 +631,6 @@ def check_window(obj: Mapping[str, Any], now: int, *, skew: int = SKEW_SEC) -> N
         raise SignedObjectError("expired", "expired")
     if obj["exp"] > now + LIFE[obj["kind"]] + skew:
         raise SignedObjectError("life", "valid longer than this kind may be")
-
-
-# --- the code and the owner-key's MAC ----------------------------------------------------
-
-_BASE32 = re.compile(r"[A-Z2-7]+\Z")
-
-
-def normalise_code(code: str, length: int) -> str:
-    """A code as the person typed it: spaces and hyphens dropped, upper case. A SignedObjectError
-    for another length or character."""
-    text = re.sub(r"[\s-]", "", code).upper()
-    if len(text) != length or not _BASE32.match(text):
-        raise SignedObjectError("code", f"{length} characters of A-Z and 2-7 are needed")
-    return text
-
-
-def owner_key_mac(code: str, message: bytes) -> bytes:
-    """HMAC-SHA-256 over the canonical bytes of an `owner-key`, keyed by the one-time code
-    (ADR-024 point 3.2): it proves the code was known without carrying it."""
-    return hmac.new(normalise_code(code, OWNER_CODE_LEN).encode("ascii"), message,
-                    hashlib.sha256).digest()
-
-
-def verify_owner_key_mac(code: str, message: bytes, mac: bytes) -> None:
-    if not hmac.compare_digest(owner_key_mac(code, message), mac):
-        raise SignedObjectError("mac", "the MAC does not match the code")
 
 
 # --- a passkey's assertion ---------------------------------------------------------------

@@ -246,7 +246,7 @@ def hold(h: Held, now: float | None = None, *, handed_on: bool = False) -> bool:
 def _take(s: _State, h: Held, handed_on: bool) -> bool:
     """`hold`'s write in the state: True when that post is held in it, by `h` or by the entry it had."""
     kept = s.held.get(h.key)
-    if kept is not None and not kept.later and not (kept.out and handed_on):
+    if kept is not None and _held_decided(kept, handed_on):
         return not kept.out
     if not _full(s, h.person()):
         s.held[h.key] = h
@@ -254,6 +254,12 @@ def _take(s: _State, h: Held, handed_on: bool) -> bool:
     if kept is not None and kept.later:
         del s.held[h.key]  # judged: held with no entry, never left waiting to be judged
     return False
+
+
+def _held_decided(kept: Held, handed_on: bool) -> bool:
+    """Held as decided already, so no path takes it twice: an entry handed on (`out`) is replaced only by its own
+    hand-on (`handed_on`), and held again; one that only waited to be judged (`later`) is replaced all the same."""
+    return not kept.later and not (kept.out and handed_on)
 
 
 def wait(h: Held, now: float | None = None, *, handed_on: bool = False) -> bool:

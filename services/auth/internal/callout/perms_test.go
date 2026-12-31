@@ -10,6 +10,7 @@ import (
 func TestAConfiguredPresencePrefixIsWhatTheCredentialGets(t *testing.T) {
 	p := Subjects{Prefix: "bus", Presence: "here", Stats: "st", Req: "rq", AskCards: "ac"}.permissions("agent-x", "andreas.dembach", "home", []string{"home"})
 	for _, want := range []string{"here.andreas~dembach.agent-x", "here.crown.home.agent-x", "here.member.home.agent-x", "here.ask.home.agent-x", "here.askstate.home.agent-x",
+		"here.machine.andreas~dembach.agent-x", // #1623: which machine it runs on, display only
 		"bus.ch.home.agent-x", "bus.dm.*.agent-x", "st.agent-x", "rq.*.agent-x", "ac.home.agent-x.*"} {
 		if !p.Pub.Allow.Contains(want) {
 			t.Errorf("publish %s missing: %v", want, p.Pub.Allow)
@@ -20,10 +21,10 @@ func TestAConfiguredPresencePrefixIsWhatTheCredentialGets(t *testing.T) {
 			t.Errorf("publish right on the default presence prefix: %s", got)
 		}
 	}
-	if len(p.Pub.Allow) != 11 || len(p.Sub.Allow) != 1 || !p.Sub.Allow.Contains("deliver.agent-x.>") || len(p.Sub.Deny) != 0 ||
+	if len(p.Pub.Allow) != 12 || len(p.Sub.Allow) != 1 || !p.Sub.Allow.Contains("deliver.agent-x.>") || len(p.Sub.Deny) != 0 ||
 		len(p.Pub.Deny) != 3 || !p.Pub.Deny.Contains("bus.ans.>") || // the console's answers (issue 285)
 		!p.Pub.Deny.Contains("bus.note.>") || // the console's remarks (#770)
-		!p.Pub.Deny.Contains("bus.relay.>") { // the DM relay's replies (#460, RT-6.47)
+		!p.Pub.Deny.Contains("bus.relay.>") { // the bridge's report of a refused post (RT-6.47 step 13)
 		t.Errorf("pub %v, sub %v", p.Pub, p.Sub)
 	}
 }
@@ -125,9 +126,9 @@ func TestOwnerToken(t *testing.T) {
 }
 
 // isPlainPresence is a presence subject that is none of the records of a home (crown, member,
-// ask, askhint, askstate).
+// ask, askhint, askstate) nor the machine record (#1623).
 func isPlainPresence(s string) bool {
-	for _, kind := range []string{"crown", "member", "ask", "askhint", "askstate"} {
+	for _, kind := range []string{"crown", "member", "ask", "askhint", "askstate", "machine"} {
 		if strings.HasPrefix(s, "presence."+kind+".") {
 			return false
 		}
@@ -135,7 +136,9 @@ func isPlainPresence(s string) bool {
 	return strings.HasPrefix(s, "presence.")
 }
 
-// The permission set holds exactly the one presence subject, with the owner.
+// The permission set holds exactly the one presence subject, with the owner, and the machine
+// record under the same pinned owner (#1623) — an agent whose owner cannot be proven ("-")
+// states its machine too: only operators ever see it.
 func TestThePermissionHoldsExactlyOnePresenceSubject(t *testing.T) {
 	p := Subjects{Prefix: "bus", Presence: "presence", Req: "req"}.permissions("agent-x", "Alice", "home", []string{"home"})
 	var got []string
@@ -146,6 +149,9 @@ func TestThePermissionHoldsExactlyOnePresenceSubject(t *testing.T) {
 	}
 	if len(got) != 1 || got[0] != "presence.-.agent-x" {
 		t.Errorf("presence rights %v, want only presence.-.agent-x", got)
+	}
+	if !p.Pub.Allow.Contains("presence.machine.-.agent-x") {
+		t.Errorf("no machine record under the unproven owner: %v", p.Pub.Allow)
 	}
 	p = Subjects{Prefix: "bus", Presence: "presence", Req: "req"}.permissions("agent-x", "alice", "home", nil)
 	if !p.Pub.Allow.Contains("presence.alice.agent-x") || p.Pub.Allow.Contains("presence.agent-x") {
@@ -422,8 +428,8 @@ func TestAnAgentMaySendADirectMessageToAnyAgentAndReadOnlyItsOwn(t *testing.T) {
 	}
 }
 
-// #460, RT-6.47: the DM relay's replies come on <bus>.relay.dm.<agent>.<user id>,
-// which only the bridge's credential publishes. No agent right matches one,
+// RT-6.47 step 13: the bridge's report of a refused post comes on
+// <bus>.relay.dm.<agent>.<the bridge bot's id>, which only the bridge's credential publishes. No agent right matches one,
 // under any owner, home, guest or agent name - "relay" and "dm" included - and
 // every credential denies <bus>.relay.> besides, so a later allow cannot open it.
 func TestNoAgentMayPublishARelayedReply(t *testing.T) {

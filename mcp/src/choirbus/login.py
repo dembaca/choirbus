@@ -61,7 +61,7 @@ from urllib.parse import SplitResult, unquote_plus, urlsplit
 import httpx
 import nkeys
 
-from . import keystore, loginwait, owners, session_file, startstage
+from . import keystore, knownconsoles, loginwait, owners, session_file, startstage
 from .config import env
 from .sandbox import corral_sandbox
 
@@ -408,6 +408,7 @@ class DeviceGrant:
     verification_uri_complete: str
     user_code: str
     expires_in: int
+    notice: str = ""  # the other-console notice (`knownconsoles`, #1400): display only
 
     def __repr__(self) -> str:
         return f"DeviceGrant(expires_in={self.expires_in})"
@@ -480,6 +481,7 @@ class LoginState:
     # as" line of /choirbus:join, for the person's terminal through the hook API)
     user: str = ""
     note: str = ""  # #1310: the whole reason, in place of the state's own
+    elsewhere: str = ""  # #1400: `knownconsoles`' notice beside this grant's link and code
 
 
 @dataclass(frozen=True)
@@ -1054,7 +1056,8 @@ class Login:
         grant = DeviceGrant(
             verification_uri=uri, verification_uri_complete=complete,
             user_code=code,
-            expires_in=_int(body.get("expires_in"), 600))
+            expires_in=_int(body.get("expires_in"), 600),
+            notice=await knownconsoles.read())
         self._pending, self._shown, self._pending_by = grant, False, "link"
         self._pending_until = self._now() + grant.expires_in
         interval = max(1, _int(body.get("interval"), DEFAULT_INTERVAL_SEC))
@@ -1094,6 +1097,10 @@ class Login:
         """The approval waiting right now, for the harness to show in its terminal
         (#198): link and code only, and None once it was shown or the wait ended."""
         return None if self._shown else self._pending
+
+    def elsewhere(self) -> str:
+        """The waiting approval's other-console notice (#1400), "" for none."""
+        return self._pending.notice if self._pending is not None else ""
 
     def shown(self) -> None:
         """The line went out (a hook's notice or a plugin's): never a second one. Also the line
@@ -1385,6 +1392,7 @@ class Login:
             body = _json(resp)
             if resp.status_code == 200:
                 await self._accept(body, human, sent)
+                await knownconsoles.approved()
                 return "approved"
             code = body.get("error")
             if code == "slow_down":
@@ -1490,6 +1498,7 @@ class Login:
         assert self._handoff is not None
         (body, sent), self._handoff = self._handoff, None
         await self._accept(body, human, sent)
+        await knownconsoles.approved()
         await self._io(self._clear_cooldown, human)
         return self._tokens.access
 
@@ -1607,7 +1616,8 @@ class Login:
             line = self._checked_grant()
             link, code = (line[0], line[1]) if line else ("", "")
             return LoginState("waiting", by=self._pending_by or "link",
-                              left=int(self._pending_until - now), link=link, code=code)
+                              left=int(self._pending_until - now), link=link, code=code,
+                              elsewhere=self.elsewhere())
         if self._other_until > now:
             return LoginState("waiting", by="other", left=int(self._other_until - now),
                               note=loginwait.waiting_text(self._other_who))
@@ -2149,8 +2159,8 @@ _WAITING = {
 # remote session the person sees only the agent's replies: no browser, no MCP log, and the
 # harness's login line may not show there.
 TELL_HUMAN = ("your human's: if they cannot see this machine (a cloud or remote session) or ask, "
-              "show the link and the code in your own reply; never on the bus. They open the link, "
-              "log in and type the code")
+              "show the link, the code and `notice`, if any, in your own reply; never on the bus. "
+              "They open the link, log in and type the code")
 
 
 def describe(snap: LoginState | None, cause_text: Callable[[BaseException], str] | None = None,
@@ -2165,11 +2175,15 @@ def describe(snap: LoginState | None, cause_text: Callable[[BaseException], str]
     if snap.state == "waiting":
         out["by"] = snap.by
         if snap.link and snap.code:
-            out |= {"link": snap.link, "code": snap.code, "tell_human": TELL_HUMAN}
+            out |= {"link": snap.link, "code": snap.code, "tell_human": TELL_HUMAN, **_notice_field(snap)}
         out["expires_in"] = snap.left
     if snap.again_in:
         out["again_in"] = snap.again_in
     return out
+
+
+def _notice_field(snap: LoginState) -> dict[str, str]:
+    return {"notice": snap.elsewhere} if snap.elsewhere else {}
 
 
 def _noted_reason(snap: LoginState, cause_text: Callable[[BaseException], str] | None) -> str:
@@ -2208,6 +2222,8 @@ class Running(Protocol):
     def pending(self) -> DeviceGrant | None: ...
 
     def pending_line(self) -> tuple[str, str, int] | None: ...
+
+    def elsewhere(self) -> str: ...
 
     def notice(self) -> str: ...
 

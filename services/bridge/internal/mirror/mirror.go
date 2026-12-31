@@ -51,6 +51,22 @@ type Post struct {
 	// (the ask hint) is posted only under an ask its own agent sent. None for any other post
 	// or an entry from before this field.
 	Asker string `json:"asker,omitempty"`
+	// Sender and At say whose post the copy is and when the stream took it (ADR-046, RT-6.42
+	// step 11): the NATS sender's name and the stream's timestamp of the original in
+	// nanoseconds since the epoch, the number a host's delivery names for the same message.
+	// The history answer hands both to a host as the proof of the copy. None for a reaction,
+	// a person's post and an entry from before these fields: such an entry proves no copy.
+	Sender string `json:"sender,omitempty"`
+	At     int64  `json:"at,omitempty"`
+}
+
+// stamp is the stream's timestamp of a message as the id map keeps it (Post.At): its
+// nanoseconds since the epoch, 0 for a message whose time is not known.
+func stamp(at time.Time) int64 {
+	if at.IsZero() {
+		return 0
+	}
+	return at.UnixNano()
 }
 
 // Refused is Mattermost refusing a message for good (4xx, but not 429: a rate
@@ -304,7 +320,8 @@ func (m *Mirror) Handle(ctx context.Context, channelID func(context.Context) (st
 			return err
 		}
 		m.answered(sender, root, msg)
-		p = Post{ID: pid, RootID: root, Answers: m.askAnswers(msg), Asker: m.askerOf(msg, sender)}
+		p = Post{ID: pid, RootID: root, Answers: m.askAnswers(msg), Asker: m.askerOf(msg, sender),
+			Sender: sender, At: stamp(msg.At)}
 		// Recorded before the position moves, so a copy request that sees
 		// the position past it finds its entry (internal/files).
 		m.Copies.Record(m.Home, seq, Copy{Sender: sender, PostID: pid, Attached: attached, Refused: refusedFiles})
@@ -560,9 +577,9 @@ func attribution(shown, text, keep string) string {
 // agent's own bot alike, so no text imitates a sender line.
 func unmark(text string) string { return strings.ReplaceAll(text, SenderMark, "▏") }
 
-// Unmark is unmark for the other texts the bridge posts under an agent's own bot:
-// the DM relay (RT-6.47) and the agent's reply to a person's DM (RT-6.67 step 11),
-// so no such text carries the bridge's sender line.
+// Unmark is unmark for the other text the bridge posts under an agent's own bot,
+// the agent's reply to a person's DM (RT-6.67 step 11), so it carries no sender
+// line of the bridge's.
 func Unmark(text string) string { return unmark(text) }
 
 // DefuseMentions makes @channel, @all and @name in a mirrored text plain text, as the MCP
