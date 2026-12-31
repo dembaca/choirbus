@@ -283,10 +283,26 @@ def _saved(events: list[dict[str, Any]]) -> tuple[dict[str, int], list[int]]:
     turn a human started (`saved`). Also the answers no such turn followed
     yet: the caller carries them on or counts them open."""
     human = _human_turns(events)
+    asked = _asks_by_id(events)
+    idle = _idle_answers(events, asked, human)
+    waiting = idle + [_answered_at(e) for e in events if e.get("k") == "saving"]
+    saved, pending = _saved_against(waiting, human)
+    return {"asks_idle": len(idle), "saved_n": len(saved), "saved_sec": sum(saved),
+            "saved_max_sec": max(saved, default=0)}, pending
+
+
+def _asks_by_id(events: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The first ask event of each id."""
     asked: dict[str, dict[str, Any]] = {}
     for e in events:
         if e.get("k") == "ask" and e.get("id") and e["id"] not in asked:
             asked[e["id"]] = e
+    return asked
+
+
+def _idle_answers(events: list[dict[str, Any]], asked: dict[str, dict[str, Any]],
+                  human: list[int]) -> list[int]:
+    """The answers given while the terminal was idle, each once."""
     seen: set[str] = set()
     idle: list[int] = []
     for e in events:
@@ -294,11 +310,22 @@ def _saved(events: list[dict[str, Any]]) -> tuple[dict[str, int], list[int]]:
             continue
         seen.add(e["id"])
         ask, at = asked.get(e["id"]), _answered_at(e)
-        if (ask is None or ask.get("coord") or ask.get("busy")
-                or any(_t(ask) < h < at for h in human)):
+        if _not_idle(ask, at, human):
             continue
         idle.append(at)
-    waiting = idle + [_answered_at(e) for e in events if e.get("k") == "saving"]
+    return idle
+
+
+def _not_idle(ask: dict[str, Any] | None, at: int, human: list[int]) -> bool:
+    """Why an answer is not idle: its ask is unknown, to the 👑 or already
+    busy, or a turn a human started lies between the ask and the answer."""
+    return (ask is None or ask.get("coord") or ask.get("busy")
+            or any(_t(ask) < h < at for h in human))
+
+
+def _saved_against(waiting: list[int], human: list[int]) -> tuple[list[int], list[int]]:
+    """Each waiting answer's seconds to the next turn a human started, or
+    pending when no such turn came."""
     saved: list[int] = []
     pending: list[int] = []
     for at in waiting:
@@ -307,8 +334,7 @@ def _saved(events: list[dict[str, Any]]) -> tuple[dict[str, int], list[int]]:
             pending.append(at)
         else:
             saved.append(back - at)
-    return {"asks_idle": len(idle), "saved_n": len(saved), "saved_sec": sum(saved),
-            "saved_max_sec": max(saved, default=0)}, pending
+    return saved, pending
 
 
 def _crown_until() -> int:
