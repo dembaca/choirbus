@@ -147,7 +147,6 @@
   "services/bridge/internal/permission/permission.go::prompt": [16],
   "services/bridge/internal/presence/attest.go::DecodeAttestation": [20],
   "services/bridge/internal/presence/attest_consumer.go::consume": [20],
-  "services/bridge/internal/presence/crownview.go::Of": [16],
   "services/bridge/internal/presence/members_consumer.go::consume": [20],
   "services/bridge/internal/status/status.go::Pass": [20]
  }
