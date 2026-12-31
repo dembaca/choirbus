@@ -17,7 +17,7 @@ from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
-from scrub import scrub
+from scrub import no_ids
 from smoke_common import BRIDGE_SILENT, Agent, events_until
 from smoke_rows_signed import MERGE
 from steps import StepFailed
@@ -144,7 +144,7 @@ class BusAgent:
         end = time.monotonic() + timeout
         while not done(got := self.info(part)):
             if time.monotonic() > end:
-                raise StepFailed(f"after {timeout:.0f} s the agent's bus_info.{part} is {scrub(str(got))[:300]}")
+                raise StepFailed(f"after {timeout:.0f} s the agent's bus_info.{part} is {no_ids(str(got))[:300]}")
             time.sleep(1)
         return got
 
@@ -164,7 +164,7 @@ class BusAgent:
             print(f"the agent could ask in its new home after {waited:.0f} s")
         ident = str(got.get("ask") or "") if isinstance(got, dict) else ""
         if not ident:
-            raise StepFailed(f"ask_human gave no ask: {scrub(str(got))[:300]}")
+            raise StepFailed(f"ask_human gave no ask: {no_ids(str(got))[:300]}")
         return ident
 
     def ask_to_merge(self, number: int) -> tuple[str, str]:

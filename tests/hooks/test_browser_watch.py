@@ -700,6 +700,19 @@ def test_an_agent_s_host_gets_the_settings_a_test_names(agents: ModuleType) -> N
     one._loop.close()
 
 
+def test_what_an_agent_s_host_says_is_shown_without_ids(agents: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    person, chat = "a1b2c3d4" * 4, "kq7w" * 6
+    one = agents.BusAgent("a", "carol", "browser-17")
+    told = {"by": person, "post": f"mandate-{1798699018965}", "holder": chat, "role": "coordinator of ~browser-18", "why": "none signed"}
+    monkeypatch.setattr(one, "info", lambda part: told)
+    with pytest.raises(Exception) as failed:
+        one.info_until("mandate", lambda m: False, timeout=0)
+    one._loop.close()
+    text = str(failed.value)
+    assert "coordinator of ~browser-18" in text and "none signed" in text and text.count("(id)") == 3
+    assert not any(ident in text for ident in (person, chat, "1798699018965"))
+
+
 def test_an_agent_that_comes_back_as_another_one_has_not_moved(agents: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_Server, "names", ["one", "another"])
     one = agents.BusAgent("a", "dana", "browser-17").start()
