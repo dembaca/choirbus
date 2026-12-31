@@ -754,7 +754,7 @@ async def _below(read: ReadPage, known: Known, since: int, budget: int,
     """Go on below the range where its walk ended early, within the page budget left and down to
     `floor` (#1862, ADR-047); each page joins the range as soon as it is read (#1862, `keep`, which
     forgets no mark; `commit`, on a cancellation, does)."""
-    if known.ended == DONE or not known.cursor or known.low_ms(since) <= since:
+    if _below_done(known, since):
         return known
     if budget <= 0 or len(known.raws) >= CACHE_POSTS or (floor is not None and known.low_ms(since) < floor):
         # The page cap, the size bound or the reading window's floor: nothing more is read below, so
@@ -775,6 +775,12 @@ async def _below(read: ReadPage, known: Known, since: int, budget: int,
         commit(_older(known, c.got, ERROR, c.got.reason, c.got.cursor))
         raise asyncio.CancelledError from None
     return _older(known, more, more.ended, more.reason, more.cursor)
+
+
+def _below_done(known: Known, since: int) -> bool:
+    """Whether nothing below the range can change it: the walk is done, there is no cursor to
+    go on from, or the range already reaches back to `since`."""
+    return known.ended == DONE or not known.cursor or known.low_ms(since) <= since
 
 
 def _bounded(known: Known) -> Known:
