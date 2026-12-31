@@ -257,7 +257,7 @@ jobs:
       fail-fast: false
       matrix:
         # A dispatched run names one part (`inputs.part`, above) and runs that one alone, about as long as
-        # the part takes; `all` - which a dispatch without a part gets too - runs the six, on a runner each.
+        # the part takes; `all` - which a dispatch without a part gets too - runs the seven, on a runner each.
         part: ${{ github.event_name == 'workflow_dispatch' && inputs.part != 'all' && fromJSON(format('["{0}"]', inputs.part)) || fromJSON('["plain-a", "plain-b", "long", "quickstart", "scripted", "browser-alone", "browser-quickstart"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
