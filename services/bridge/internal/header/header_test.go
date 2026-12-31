@@ -649,3 +649,163 @@ func TestALineWhileTheHolderSourceIsUnreadIsRetried(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// stepLog is the order in which a header request asks its surroundings.
+type stepLog struct{ steps []string }
+
+func (l *stepLog) add(step string) { l.steps = append(l.steps, step) }
+
+// loggedBots names the bot lookup in the log before answering it.
+type loggedBots struct {
+	log *stepLog
+	bot Bot
+}
+
+func (f loggedBots) Bot(context.Context, string, string) Bot {
+	f.log.add("bot")
+	return f.bot
+}
+
+// loggedBot names the header read and write in the log.
+type loggedBot struct {
+	log *stepLog
+	bot *fakeBot
+}
+
+func (b loggedBot) ChannelHeader(ctx context.Context, cid string) (string, error) {
+	b.log.add("read")
+	return b.bot.ChannelHeader(ctx, cid)
+}
+
+func (b loggedBot) SetChannelHeader(ctx context.Context, cid, h string) error {
+	b.log.add("write")
+	return b.bot.SetChannelHeader(ctx, cid, h)
+}
+
+// aBotThatCannotRead and aBotThatCannotWrite are the bot's two failures, each
+// logged where it was asked.
+type aBotThatCannotRead struct{ loggedBot }
+
+func (b aBotThatCannotRead) ChannelHeader(context.Context, string) (string, error) {
+	b.log.add("read")
+	return "", errTable
+}
+
+type aBotThatCannotWrite struct{ loggedBot }
+
+func (b aBotThatCannotWrite) SetChannelHeader(context.Context, string, string) error {
+	b.log.add("write")
+	return errTable
+}
+
+var errTable = errors.New("the table is away")
+
+func newLoggedEnv(t *testing.T, log *stepLog) *env {
+	t.Helper()
+	e := newEnv(t)
+	e.w.ChannelID = func(context.Context, string) (string, error) {
+		log.add("channel")
+		return strings.Repeat("c", 26), nil
+	}
+	e.w.Possible = func(string) bool {
+		log.add("possible")
+		return true
+	}
+	e.w.Bots = loggedBots{log, loggedBot{log, e.bot}}
+	return e
+}
+
+// Piece's calls and their order are the contract: the payload, the home and the
+// line are checked before anything is asked, then what the holder check waits
+// for, then the holder itself; only then the channel, the name's bot rule, the
+// bot, and the header read and, when it changes, written once. A refusal names
+// what it refused and no step past it runs.
+func TestPiecePinsItsCallsAndTheOrderOfItsRefusals(t *testing.T) {
+	cases := []struct {
+		name       string
+		payload    any
+		change     func(e *env, log *stepLog)
+		wantSteps  string
+		wantText   string
+		wantResult string
+	}{
+		{"an unknown field is refused before anything is asked",
+			map[string]any{"channel": "home", "line": OldBusHeader, "extra": 1}, nil,
+			"", "a header request's payload is", ""},
+		{"a home it does not serve",
+			map[string]any{"channel": "elsewhere", "line": OldBusHeader}, nil,
+			"", "serves no home", ""},
+		{"a line the bus would not write", line(OldBusHeader + " · and more"), nil,
+			"", "not a bus line", ""},
+		{"the claims unread", nil, func(e *env, log *stepLog) {
+			e.w.Claims = &presence.Claims{Clock: func() time.Time { return now }}
+		}, "", "not read yet; try again", ""},
+		{"the memberships unread", nil, func(e *env, log *stepLog) {
+			e.w.MembersRead = func() bool { return false }
+		}, "", "not read yet; try again", ""},
+		{"another agent holds the crown", nil, func(e *env, log *stepLog) {
+			e.claims.Observed("home", "agent-b", 1, now.Add(-2*time.Hour))
+			e.w.Presence.(*presence.Snapshot).Observed("agent-b", "o", "", presence.Online, now)
+		}, "", "not the crown holder", ""},
+		{"the channel lookup fails", nil, func(e *env, log *stepLog) {
+			e.w.ChannelID = func(context.Context, string) (string, error) {
+				log.add("channel")
+				return "", errTable
+			}
+		}, "channel", "the home's channel", ""},
+		{"a name that never has a bot", nil, func(e *env, log *stepLog) {
+			e.w.Possible = func(string) bool {
+				log.add("possible")
+				return false
+			}
+		}, "channel,possible", "never has a bot of its own", ""},
+		{"no bot now", nil, func(e *env, log *stepLog) {
+			e.w.Bots = loggedBots{log, nil}
+		}, "channel,possible,bot", "try again", ""},
+		{"the header is not read", nil, func(e *env, log *stepLog) {
+			e.w.Bots = loggedBots{log, aBotThatCannotRead{loggedBot{log, e.bot}}}
+		}, "channel,possible,bot,read", "the header was not read", ""},
+		{"the header is not written", nil, func(e *env, log *stepLog) {
+			e.bot.header = "people wrote this"
+			e.w.Bots = loggedBots{log, aBotThatCannotWrite{loggedBot{log, e.bot}}}
+		}, "channel,possible,bot,read,write", "the header was not written", ""},
+		{"an unchanged header is not written", nil, func(e *env, log *stepLog) {
+			e.bot.header = OldBusHeader
+		}, "channel,possible,bot,read", "", `{"v":1,"changed":false}`},
+		{"a changed header is written once", nil, func(e *env, log *stepLog) {
+			e.bot.header = "people wrote this"
+		}, "channel,possible,bot,read,write", "", `{"v":1,"changed":true}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			log := &stepLog{}
+			e := newLoggedEnv(t, log)
+			if tc.change != nil {
+				tc.change(e, log)
+			}
+			payload := tc.payload
+			if payload == nil {
+				payload = line(OldBusHeader)
+			}
+			reps, err := e.w.Piece(context.Background(), "agent-a", req(t, payload))
+			if got := strings.Join(log.steps, ","); got != tc.wantSteps {
+				t.Fatalf("steps %q, want %q", got, tc.wantSteps)
+			}
+			if tc.wantText != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantText) {
+					t.Fatalf("err %v, want one saying %q", err, tc.wantText)
+				}
+				if len(reps) != 0 {
+					t.Fatalf("a refusal answered %s", reps[0].Result)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("err %v", err)
+			}
+			if len(reps) != 1 || string(reps[0].Result) != tc.wantResult {
+				t.Fatalf("replies %+v, want %s", reps, tc.wantResult)
+			}
+		})
+	}
+}
