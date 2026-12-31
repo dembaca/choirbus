@@ -1,11 +1,14 @@
 """What a failed browser test of the console shows in public beside pytest's own output (#1810):
-dev/compose/browser/logfields.py cuts the services' JSON logs down to time, level and event, and pictures.py says
+dev/compose/browser/logfields.py cuts the services' logs down to time, level and event, and pictures.py says
 which page may be in a picture. No stack, no browser."""
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import re
+import shlex
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -76,15 +79,52 @@ def test_a_line_that_is_no_json_object_with_a_field_to_show_is_dropped(line: str
 
 def test_the_dropped_lines_are_counted_and_not_shown() -> None:
     assert logfields.cut("console", f"{FREE}\n{_line()}\n{FREE}\n") == (
-        f"time={TIME} level=WARN\n(2 of 3 lines dropped: no JSON, or no field to show)\n")
+        f"time={TIME} level=WARN\n(2 of 3 lines dropped: no field to show)\n")
 
 
-def test_the_file_is_written_and_an_unknown_service_is_not(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("service", "line", "shown"), [
+    ("nats", f"[1] 2026/12/30 22:54:28.348982 [INF] {FREE}", "time=2026/12/30 22:54:28.348982 level=INF"),
+    ("mm-db", f"2026-12-30 22:54:28.908 UTC [35] WARNING:  {FREE}", "time=2026-12-30 22:54:28.908 UTC level=WARNING"),
+    ("nats", FREE, None), ("mm-db", f"waiting....2026-12-30 22:54:28.908 UTC [35] LOG:  {FREE}", None),
+    ("gateway", _line(), None), ("loopback", _line(), None), ("one-added-later", _line(event="issued"), None)])
+def test_a_plain_line_shows_its_time_and_level_and_an_unknown_service_nothing(service: str, line: str,
+                                                                              shown: str | None) -> None:
+    assert logfields.fields_of(service, line) == shown
+    assert FREE not in logfields.cut(service, line)
+
+
+def test_the_file_is_written(tmp_path: Path) -> None:
     log, short = tmp_path / "log", tmp_path / "short"
     log.write_text(_line(event="issued"))
-    assert logfields.main(["nats", str(log), str(short)]) == 2 and not short.exists()
+    assert logfields.main([str(log), str(short)]) == 2 and not short.exists()
     assert logfields.main(["authd", str(log), str(short)]) == 0
     assert short.read_text().startswith(f"time={TIME} level=WARN event=issued\n")
+
+
+def test_no_service_s_log_is_ever_shown_as_free_text(tmp_path: Path) -> None:
+    """run.sh's own `service_logs`, for the services it names and one more, each of which says free text alone and
+    behind every begin of a line that is known."""
+    script = (BROWSER / "run.sh").read_text()
+    services = re.search(r"^SERVICES=\((.*)\)$", script, re.MULTILINE)
+    function = re.search(r"^service_logs\(\) \{\n.*?^\}$", script, re.MULTILINE | re.DOTALL)
+    assert services and function
+    names = [*services[1].split(), "one-added-later"]
+    log = tmp_path / "log"
+    log.write_text("\n".join([FREE, _line(event="issued"), f"[1] 2026/12/30 22:54:28.348982 [INF] {FREE}",
+                              f"2026-12-30 22:54:28.908 UTC [35] LOG:  {FREE}"]) + "\n")
+    compose = tmp_path / "compose"
+    compose.mkdir()
+    run = subprocess.run(["bash", "-c", f"""
+        HERE={shlex.quote(str(BROWSER))} COMPOSE={shlex.quote(str(compose))} LOGS={shlex.quote(str(tmp_path))}
+        SERVICES=({" ".join(names)})
+        say() {{ echo "== $*"; }}
+        show() {{ echo "--- $1"; cat "$2"; }}
+        timeout() {{ shift; "$@"; }}
+        docker() {{ [ "$2" = ps ] || cat {shlex.quote(str(log))}; }}
+        {function[0]}
+        service_logs"""], capture_output=True, text=True, timeout=60, check=False)
+    assert run.stdout.count("--- log of ") == len(names), run.stdout + run.stderr
+    assert "lines dropped" in run.stdout and FREE not in run.stdout + run.stderr
 
 
 # --- the picture -------------------------------------------------------------------
@@ -113,13 +153,6 @@ def test_no_picture_of_a_login_link_a_code_or_a_secret(pictures: ModuleType, tex
 
 def test_no_picture_with_another_page_in_it(pictures: ModuleType) -> None:
     assert pictures.why_not(f"{CONSOLE}/", CONSOLE, [], {OWN}, frames=2)
-
-
-def test_the_script_cuts_each_json_log_before_it_shows_it() -> None:
-    run = (BROWSER / "run.sh").read_text()
-    assert f"{' | '.join(('keycloak', 'console', 'authd', 'bridge', 'mattermost'))})" in run
-    assert set(logfields.FIELDS) == {"keycloak", "console", "authd", "bridge", "mattermost"}
-    assert 'show "log of $s, only time, level and event" "$LOGS/fields-$s"' in run
 
 
 scrub = _module("scrub")

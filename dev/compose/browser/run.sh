@@ -55,13 +55,10 @@ service_logs() {
     timeout 10s docker compose ps -a --format '{{.Service}}: {{.State}}, exit code {{.ExitCode}}' 2> /dev/null
     for s in "${SERVICES[@]}"; do
         timeout 10s docker compose logs --no-color --no-log-prefix "$s" > "$LOGS/service-$s" 2>&1 < /dev/null
-        case $s in
-            keycloak | console | authd | bridge | mattermost)   # a few fields of their JSON lines, no free text
-                python3 "$HERE/logfields.py" "$s" "$LOGS/service-$s" "$LOGS/fields-$s" 2> /dev/null &&
-                    show "log of $s, only time, level and event" "$LOGS/fields-$s" --tail 80 ||
-                    say "log of $s: withheld, its fields could not be read" ;;
-            *) show "log of $s" "$LOGS/service-$s" --tail 80 ;;
-        esac
+        # a few fields of its lines and never their free text, whichever service it is
+        python3 "$HERE/logfields.py" "$s" "$LOGS/service-$s" "$LOGS/fields-$s" 2> /dev/null &&
+            show "log of $s, only time, level and event" "$LOGS/fields-$s" --tail 80 ||
+            say "log of $s: withheld, its fields could not be read"
     done
 }
 
