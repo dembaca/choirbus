@@ -300,6 +300,19 @@ def test_an_unreadable_record_counts_as_absent_the_holders_too() -> None:
     assert f._roles.record("dev", B, NOW, "dion", {A: "erin", B: "dion"}, NOW) is None
 
 
+def test_an_unreadable_record_costs_only_the_role_symbols_never_the_card_list(monkeypatch: Any) -> None:
+    """RT-6.70: an unreadable role record counts as none; an error in the role part leaves the cards whole."""
+    def unreadable(*_a: Any) -> roles.RoleRecord:
+        raise RuntimeError("any error")
+
+    monkeypatch.setattr(roles, "decode_role_record", unreadable)
+    f, feed = fleet()
+    feed(*record(B, (ACTIVE,)), at=NOW)
+    cards = f.cards("dion")
+    assert {c["name"] for c in cards} == {A, B}
+    assert marks(f, A) == {"mine": False, "crown": None, "reviewer": None}
+
+
 def test_the_role_history_is_per_agent_and_goes_with_the_agent_or_its_age() -> None:
     f, feed = fleet()
     feed(*record(reviewers=(ACTIVE,), outcomes=(roles.Outcome(A, "reviewer", 1, "done"),)))

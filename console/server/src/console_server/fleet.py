@@ -709,8 +709,17 @@ class Fleet:
         once = _RolePass(anchor, ad_hoc, off)
         for agent in self.agents():
             out.append(self._card_row(agent, mine=mine, crowns=crowns, for_operator=for_operator)
-                       | {"roles": self._role_marks(agent, agent in crowns, once)})
+                       | {"roles": self._guarded_marks(agent, agent in crowns, once)})
         return out
+
+    def _guarded_marks(self, agent: str, wears: bool, once: _RolePass) -> dict[str, Any]:
+        """The card's role symbols; an error in them costs only this card's symbols, never the card list
+        (an unreadable role record counts as none, RT-6.70)."""
+        try:
+            return self._role_marks(agent, wears, once)
+        except Exception as exc:  # noqa: BLE001 — logged; the card goes out without its role symbols
+            log.warning("roles: the role symbols of %s left out (%s)", agent, type(exc).__name__)
+            return {"mine": False, "crown": {"state": "active"} if wears else None, "reviewer": None}
 
     def _asks_for_operator(self, anchor: str | None) -> dict[str, int] | None:
         """Per agent, its open asks the Asks page marks `for_me` for this anchor: the same rows

@@ -499,12 +499,12 @@ async def hold(view: CrownView, now: float | None = None) -> None:
     now = time.time() if now is None else now
     if _tenure is None:
         place = _bus.claim_place(view.me) if _bus is not None else None
-        if place is None:
-            return  # its claim not in view yet: the next tick takes the tenure up
-        _tenure = int(place)
-        got = picked(view.me, _tenure, now)
+        if place is None or _ground() is None:
+            return  # its claim not in view yet, or in doubt which records count: the next tick takes the tenure up
+        got = picked(view.me, int(place), now)  # an error here takes no tenure up: no empty list is written
         _adopt(got.record if got is not None else None)
         _adopted_at = written_of(got.agent) if got is not None else 0
+        _tenure = int(place)
     _reviewers[:] = [_echoed(r, now) for r in _reviewers]
     foreign = _foreign()
     _tidy(view.me, await _reviewers_state(), now, foreign)

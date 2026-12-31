@@ -9,12 +9,15 @@ holder's own reason for a decline. The values are read by ``choirbus.roles``."""
 from __future__ import annotations
 
 import json
+import logging
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
 from choirbus import roles
+
+log = logging.getLogger(__name__)
 
 # The first release whose hosts state ``review`` (RT-6.70 step 6).
 ROLES_RELEASE = (0, 134, 0)
@@ -180,7 +183,11 @@ def _drop_old(by_agent: dict[str, dict[K, float]], now: float) -> None:
 
 def _decoded(row: tuple[tuple[float, int], bytes], now: float) -> roles.RoleRecord | None:
     """A kept record, its terms judged from the server's time of its message."""
-    got = roles.decode_role_record(row[1], int(now), int(row[0][0]))
+    try:
+        got = roles.decode_role_record(row[1], int(now), int(row[0][0]))
+    except Exception as exc:  # noqa: BLE001 — an unreadable role record counts as none
+        log.warning("roles: a role record not read (%s): counts as none", type(exc).__name__)
+        return None
     return None if isinstance(got, roles.Refused) else got
 
 

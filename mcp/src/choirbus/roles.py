@@ -41,7 +41,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from choirbus.natsbus import AGENT_RE
+from choirbus.natsbus import AGENT_RE, _wellformed
 
 CROWN_WISH_SEC = 3600  # the longest term of a crown wish (until - iat)
 REVIEWER_WISH_SEC = 28800  # the longest term of a reviewer wish
@@ -51,6 +51,7 @@ AUTO_REVIEWERS = 3  # reviewers the holder assigns by itself; the owner's wishes
 MAX_OUTCOMES = 16  # wish outcomes in one role record: one per own agent and role at most
 SKEW_SEC = 60  # how far a wish's iat may lie ahead of now, and the slack on an ending until's term
 MAX_WISH_BYTES = 256
+MAX_DEPTH = 8  # containers nested in a body; the role record needs three
 MAX_ROLE_RECORD_BYTES = 3840  # the body; PRESENCE's max_msg_size is 4096 (presenceMaxMsgSize), the rest for headers
 MAX_WHY = 120  # characters of a declined wish's reason
 MAX_WHY_BYTES = 240  # its UTF-8 bytes; whichever bound is hit first refuses
@@ -165,13 +166,34 @@ class Review:
 # -- helpers -----------------------------------------------------------------------------------------
 
 def _load(raw: bytes, limit: int) -> dict[str, Any]:
+    """The body as JSON, or `json` for one that is not readable: not JSON, nested past what the reader parses, or
+    with a text (a key or a string value) that has no UTF-8 form. An unreadable record counts as none."""
     if len(raw) > limit:
         raise _Bad("size")
     try:
         value = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError, RecursionError):
         raise _Bad("json") from None
+    if not _texts_wellformed(value):
+        raise _Bad("json")
     return _obj(value)
+
+
+def _texts_wellformed(value: object) -> bool:
+    """Every key and string in `value` has a UTF-8 form (natsbus._wellformed), and it nests at most MAX_DEPTH
+    containers deep, so every reader judges alike whatever its parser's own bound; walked without recursion."""
+    stack: list[tuple[object, int]] = [(value, 0)]
+    while stack:
+        item, depth = stack.pop()
+        if isinstance(item, str):
+            if not _wellformed(item):
+                return False
+        elif isinstance(item, dict | list):
+            if depth >= MAX_DEPTH:
+                return False
+            inner = [*item.keys(), *item.values()] if isinstance(item, dict) else item
+            stack.extend((x, depth + 1) for x in inner)
+    return True
 
 
 def _obj(value: object) -> dict[str, Any]:

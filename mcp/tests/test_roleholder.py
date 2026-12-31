@@ -320,6 +320,30 @@ async def test_a_new_holder_adopts_the_record_that_counts_as_it_stands(bus: Fake
     assert bus.written
 
 
+async def test_an_unreadable_role_record_counts_as_none_and_never_writes_an_empty_list(
+        bus: FakeBus, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.70 step 5: an error while the holder reads the records takes no tenure up, so the next tick neither skips
+    the adoption nor writes an empty reviewer list over the record that counts."""
+    roleholder.offer_record("crown0", roles.encode_role_record([roles.Reviewer("rev1", T0 - 50, "active")], []),
+                            T0 - 40, 3)
+
+    readable, decode = False, roles.decode_role_record
+
+    def unreadable(*a: Any) -> roles.RoleRecord | roles.Refused:
+        if readable:
+            return decode(*a)
+        raise RuntimeError("any error")
+
+    monkeypatch.setattr(roles, "decode_role_record", unreadable)
+    for t in range(2):
+        with pytest.raises(RuntimeError):
+            await roleholder.hold(_view(), T0 + t)
+    assert not roleholder.holding() and bus.written == []
+    readable = True
+    await roleholder.hold(_view(), T0 + 2)
+    assert [r.agent for r in roleholder.reviewers()] == ["rev1"] and _last(bus)["reviewers"]
+
+
 async def test_a_call_in_doubt_records_nothing_and_keeps_the_tenure(bus: FakeBus,
                                                                      monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.70 step 4: `assign`, `decline` and `flush` ask the crown at the moment of the call; in doubt (unknown or
