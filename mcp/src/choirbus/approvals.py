@@ -317,6 +317,20 @@ def nonce_of(raw: bytes) -> str:
     return str(parse_envelope(raw, "signed-approval").obj["nonce"])
 
 
+def names(raw: bytes, ask: str, card: str, answer: str) -> bool:
+    """Whether `raw` parses as a signed approval for the ask `ask`, the card `card` and the `answer` — its own
+    fields read, no signature checked (#1881). This is as far as a notice for the `card` rule can rest: verify
+    checks the ask and the card before any signature (`_check_ask`), so a proof that does not parse, or that names
+    another ask, card or answer, is no evidence that the person's signature failed on the card, and stays a log
+    line."""
+    try:
+        obj = parse_envelope(raw, "signed-approval").obj
+        return (obj["ask"] == ask and obj["answer"] == answer and isinstance(obj["card"], str)
+                and hmac.compare_digest(obj["card"], card))
+    except (SignedObjectError, ValueError, UnicodeError, KeyError, TypeError):
+        return False
+
+
 # --- one approval approves one ask once --------------------------------------------------------
 
 @dataclass(frozen=True)

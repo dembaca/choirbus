@@ -4774,6 +4774,17 @@ class NatsPort:
         unknown = self._live() is None or (self._piece4() and self._own_attestation() is None)
         return unknown or self._person_approves(anchor)
 
+    def _notice_may_count(self, anchor: str) -> bool:
+        """Whether a notice is told for `anchor` (RT-6.56 step 5b, #1881): `_may_count`, but never in doubt — while
+        this session's own attestation cannot be read, or its live is unknown, the person's rights are unknown, and a
+        notice could call one to sign again whose answer never counts. A notice asks for an act, so it waits for the
+        rights to be known; the answer itself still takes `_may_count`'s benefit of the doubt."""
+        if anchor == natsbus.UNBOUND or self._live() is None:
+            return False
+        if self._piece4() and self._own_attestation() is None:
+            return False
+        return self._person_approves(anchor)
+
     def lapsed_asks(self) -> tuple[str, ...]:
         """This session's open asks that lapsed (RT-6.11), for bus_info; never the server's own (RT-6.63
         step 7, RT-6.68)."""
@@ -5459,8 +5470,10 @@ class NatsPort:
         """The card and the choice a console answer carries: (why it does not count, "", "") or ("", the emoji its
         choice stands for, the ask's full card hash, which a proof must name). #1881: a console that showed an older
         card sends that hash in the answer and in the approval alike, so the `card` rule's real case ends at
-        `_card_mismatch` — told as step 5b's notice where a proof came and the person's answer could count. An answer
-        without a proof, and a cut card, keep the log line."""
+        `_card_mismatch` — told as step 5b's notice where the proof parses as this ask's, this choice's and this
+        card's (approvals.names, as far as verify itself gets before a signature) and the person's answer could count
+        for sure (`_notice_may_count`). An answer without a proof, one whose proof does not parse or names another
+        ask, and a cut card, keep the log line."""
         try:
             shown, card = natsbus.clean_ask(ask), natsbus.ask_card_sha256(ask)
             full = natsbus.ask_card_sha256_v3(ask) if ask.cls else natsbus.ask_card_sha256_v2(ask)
@@ -5468,7 +5481,8 @@ class NatsPort:
             return f"the card cannot be hashed ({type(exc).__name__})", "", ""
         emoji = console_emoji(got.choice, len(shown.answers))
         if why := self._card_mismatch(ask, got.card, shown.cut, card, full):
-            if emoji is not None and got.proof and why == CARD_MISMATCH and self._may_count(ev.anchor):
+            if emoji is not None and why == CARD_MISMATCH and self._notice_may_count(ev.anchor) \
+                    and approvals.names(got.proof, ask.mm, got.card, got.choice):
                 return self._tell_notice(ev, ask, emoji, cid, CARD), "", ""
             return why, "", ""
         return ("", emoji, full) if emoji is not None else ("the choice is none of the ask's answers", "", "")
@@ -5481,9 +5495,9 @@ class NatsPort:
 
     def _refusal(self, ev: natsbus.AnswerEvent, ask: natsbus.OpenAsk, emoji: str, cid: str, rule: str) -> str:
         """RT-6.56 step 5b (#1881): a refusal is told only where the person's answer could count for this ask
-        (`_may_count`): `approvals._check_ask` and the times come before any key is checked, so another member's
-        answer would be no notice of theirs. "" when told, REPEAT for one told before, else the log line."""
-        if not self._may_count(ev.anchor):
+        (`_notice_may_count`): `approvals._check_ask` and the times come before any key is checked, so another
+        member's answer would be no notice of theirs. "" when told, REPEAT for one told before, else the log line."""
+        if not self._notice_may_count(ev.anchor):
             return f"the signed approval was refused ({rule})"
         return self._tell_notice(ev, ask, emoji, cid, rule)
 

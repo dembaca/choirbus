@@ -194,6 +194,62 @@ async def test_an_older_card_without_a_proof_stays_a_log_line(
         await w.inbox.close()
 
 
+async def test_an_older_card_with_a_proof_that_does_not_parse_stays_a_log_line(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """#1881, 7dw7's third point: a notice for the card rule only where the proof really is this ask's, this
+    choice's and this card's signed approval (`approvals.names`, which is as far as verify gets before a signature).
+    A blob that does not parse proves nothing about a signature, so the log line stays as it was."""
+    caplog.set_level(logging.INFO)
+    w = _world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        await w.answer("go", card="b" * 64, proof=b"not an approval at all")
+        assert await w.items(timeout=0.3) == []
+        assert askrefused.BOOK.items() == []
+        assert CARD_MISMATCH_LOG in caplog.text
+    finally:
+        await w.inbox.close()
+
+
+async def test_a_proof_for_another_ask_on_an_older_card_stays_a_log_line(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """#1881: the proof parses, but it is another ask's. Told as the card rule it would say that this person's
+    signature for this ask failed, and it never was for this ask."""
+    caplog.set_level(logging.INFO)
+    w = _world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        older = "b" * 64
+        _card, env = _approval(w, ask="n1:ai-agent-bus-dev:77:other", card=older)
+        await w.answer("go", card=older, proof=env)
+        assert await w.items(timeout=0.3) == []
+        assert askrefused.BOOK.items() == []
+        assert CARD_MISMATCH_LOG in caplog.text
+    finally:
+        await w.inbox.close()
+
+
+async def test_an_unread_own_attestation_tells_no_notice(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """#1881, 7dw7's third point: in doubt no notice. While this session's own attestation cannot be read, nobody
+    knows whether this person's answer could count for the ask, and a notice would call them to sign again for
+    nothing: the refusal stays a log line, and the card gets no note."""
+    caplog.set_level(logging.INFO)
+    w = _world(monkeypatch, tmp_path)
+    monkeypatch.setattr(type(w.port), "_own_attestation", lambda self: None)
+    try:
+        await w.inbox.ensure_connected()
+        assert w.port._may_count(OWNER)  # the answer itself keeps the benefit of the doubt
+        _card, env = _approval(w, card="b" * 64)
+        await w.answer("go", proof=env)
+        assert await w.items(timeout=0.3) == []
+        assert askrefused.BOOK.items() == []
+        assert CARD_LOG in caplog.text
+        _ask_still_open()
+    finally:
+        await w.inbox.close()
+
+
 async def test_the_notice_leaves_the_answer_unseen_so_a_later_read_tells_it(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """#1881, jhaq's F1: the notice writes a SEEN key of its own, never the answer's. So the same answer, read again
