@@ -268,15 +268,67 @@ LOGIN_STATES = frozenset({"token", "waiting", "cooling", "error", "starting", "n
 SETTINGS_SOURCES = frozenset({"hand", "none", "console", "cache"})
 FINGERPRINT_SOURCES = frozenset({"hand", "tls-only", "none"})
 
+# What a reason of `bus_info.settings` or of its `join` is about, in fixed words. The reason itself names an address,
+# a computed or given fingerprint or a person, so it stays out of a public log and only its kind is printed.
+REASON_KINDS = frozenset({"fetch", "tls", "dns", "fingerprint missing", "fingerprint differs", "join url", "owner",
+                          "harness", "none", "other"})
+
+# The words each place in the start gives its reason (hostsettings, hostjoin, served, dnsfp), longest first where one
+# sits inside another: a harness that hands the login's code to the model is refused by name, an owner set by hand
+# beside the join's own, a fingerprint never given, and one that does not match.
+_KIND_WORDS = (
+    ("stay out of the model", "harness"),              # hostjoin.client_named: the code would reach the model
+    ("is set by hand to", "owner"),                    # hostjoin._apply_owner: CB_RESPONSIBLE_HUMAN or CB_OWNER
+    ("is set without an owner", "owner"),              # hostjoin: a join URL whose ?owner= is missing
+    ("no fingerprint is given", "fingerprint missing"),  # hostsettings._mismatch, nothing given at all
+    ("do not match the fingerprint given", "fingerprint differs"),  # hostsettings._mismatch
+    ("the lookup of ", "dns"),                         # dnsfp.Record.why_none
+    ("has no name for a TXT record", "dns"),
+    ("names no host", "dns"),
+    ("cb_join_url: ", "join url"),                     # joinfile: the join URL's own form
+    ("the console's address", "join url"),             # served.settings_url: the address the join names
+    ("takes no user, query or fragment", "join url"),
+    ("did not answer", "fetch"),                       # hostsettings: the console did not answer, nor a cache
+    ("the answer is ", "fetch"),                       # served: the console's answer did not parse
+    ("the answer holds ", "fetch"),
+    ("the answer's ", "fetch"),
+    ("the answer names ", "fetch"),
+    ("http ", "fetch"),                                # served._answer: a status that is not 200
+    ("certificate", "tls"),
+)
+# ... and the exception type the start names where the reason has no words of its own: "not read (SSLCertVerificationError)".
+_KIND_TYPES = (("ssl", "tls"), ("certificate", "tls"), ("gaierror", "dns"), ("urlerror", "fetch"),
+               ("httperror", "fetch"), ("timeout", "fetch"), ("connect", "fetch"), ("reset", "fetch"))
+
+
+def _reason_kind(reason: object) -> str:
+    """One reason as its kind, by the words or the exception type it names and never by the reason itself."""
+    if not isinstance(reason, str) or not reason.strip():
+        return "none"
+    text = reason.lower()
+    for word, kind in _KIND_WORDS:
+        if word in text:
+            return kind
+    named = re.findall(r"\(([a-z_]*error[a-z_]*)\)", text)  # an exception class, wherever the start names it
+    if named:
+        for part, kind in _KIND_TYPES:
+            if part in named[-1]:
+                return kind
+    return "other"
+
 
 def _settings_words(settings: object) -> str:
-    """Where the console's served settings stand, in their own closed words."""
+    """Where the console's served settings stand, in their own closed words, and what each reason is about: the words
+    are the why, and none of them can carry a value."""
     if not isinstance(settings, dict):
         return "settings unknown"
     source, fingerprint = settings.get("source"), settings.get("fingerprint_source")
+    join = settings.get("join") if isinstance(settings.get("join"), dict) else {}
     return ("settings source " + (source if isinstance(source, str) and source in SETTINGS_SOURCES else "other")
             + ", fingerprint " + (fingerprint if isinstance(fingerprint, str) and fingerprint in FINGERPRINT_SOURCES
-                                  else "other"))
+                                  else "other")
+            + ", settings reason " + _reason_kind(settings.get("reason"))
+            + ", join reason " + _reason_kind(join.get("reason")))
 
 
 def _login_words(state: object, took: int) -> str:

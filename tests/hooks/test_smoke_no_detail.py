@@ -177,11 +177,63 @@ def test_the_settings_of_a_gated_login_are_named_in_their_own_words() -> None:
                         "settings": {"source": "cache", "fingerprint_source": "tls-only",
                                      "console": "https://console.example/x", "pin": "abcdef"}})
     said = asyncio.run(server.login_words())
-    assert said.endswith(", settings source cache, fingerprint tls-only")
+    assert said.endswith(", settings source cache, fingerprint tls-only, settings reason none, join reason none")
     assert "console.example" not in said and "abcdef" not in said
     assert smoke_common._settings_words({"source": "surprise"}) == \
-        "settings source other, fingerprint other"
+        "settings source other, fingerprint other, settings reason none, join reason none"
     assert smoke_common._settings_words(None) == "settings unknown"
+
+
+def test_a_reason_is_said_as_its_kind_and_never_as_its_text() -> None:
+    """Each kind the start gives, by its own words or by the exception type it names."""
+    cases = {
+        "HTTP 503": "fetch",
+        "the console at https://console.example/ did not answer (not read (URLError)) and no cache holds its "
+        "settings": "fetch",
+        "the console's settings were not read (URLError)": "fetch",
+        "the answer is not JSON": "fetch",
+        "the console's settings were not read (SSLCertVerificationError)": "tls",
+        "the certificate is for another host": "tls",
+        "the lookup of _choirbus.console.example failed (no answer)": "dns",
+        "the console's settings were not read (gaierror)": "dns",
+        "no fingerprint is given: none is set by hand (CB_SETTINGS_FINGERPRINT) and _choirbus.console.example holds no "
+        "v=cb1 record, so nothing https://console.example/ serves is used: computed ab, given none":
+            "fingerprint missing",
+        "the settings https://console.example/ serves do not match the fingerprint given in "
+        "CB_SETTINGS_FINGERPRINT: computed ab, given cd": "fingerprint differs",
+        "CB_SETTINGS_URL: the console's address must be an https:// URL with a host": "join url",
+        "CB_JOIN_URL: a join URL is https:// with a host": "join url",
+        "CB_JOIN_URL is set without an owner: use the join URL from the console's Homes page, which names you "
+        "(?owner=), or set CB_RESPONSIBLE_HUMAN beside it in this project's environment": "owner",
+        "CB_JOIN_URL's ?owner= is alice, but CB_RESPONSIBLE_HUMAN is set by hand to bob: remove "
+        "CB_RESPONSIBLE_HUMAN or set CB_JOIN_URL with the right owner": "owner",
+        "CB_JOIN_URL's ?owner= names the owner only where the login's link and code stay out of the model, and a "
+        "client that names no harness hands them to the model: set CB_RESPONSIBLE_HUMAN=bob": "harness",
+        "": "none",
+        "something else entirely": "other",
+    }
+    kinds = set()
+    for reason, kind in cases.items():
+        said = smoke_common._reason_kind(reason)
+        assert said == kind, (reason, said)
+        kinds.add(said)
+    assert kinds == set(smoke_common.REASON_KINDS)
+    assert smoke_common._reason_kind(None) == "none" and smoke_common._reason_kind(7) == "none"
+
+
+def test_a_reason_that_holds_an_address_says_only_its_kind() -> None:
+    reason = ("no fingerprint is given: none is set by hand (CB_SETTINGS_FINGERPRINT) and the lookup of "
+              "_choirbus.console.example failed, so nothing https://localhost:8747/me?code=ABCD-1234 serves is used")
+    said = smoke_common._reason_kind(reason)
+    assert said == "fingerprint missing"
+    for word in ("localhost", "8747", "ABCD", "console.example", "CB_SETTINGS_FINGERPRINT", "computed"):
+        assert word not in said
+
+
+def test_both_reasons_are_in_the_settings_words() -> None:
+    said = smoke_common._settings_words({"source": "console", "fingerprint_source": "hand",
+                                         "reason": "HTTP 404", "join": {"reason": ""}})
+    assert said == "settings source console, fingerprint hand, settings reason fetch, join reason none"
 
 
 def test_an_unknown_login_state_is_the_word_other() -> None:
