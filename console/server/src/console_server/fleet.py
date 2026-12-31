@@ -194,6 +194,7 @@ class Fleet:
     # RT-6.70: the owners' wishes, the holders' role records and the reviewers' `review`
     _roles: roles_view.RoleBook = field(default_factory=roles_view.RoleBook)
     count: Callable[[], None] | None = None   # the process-wide counter (#158, telemetry)
+    wishes: bool = True   # the wish route can answer (CB_CONSOLE_DIRECTORY_API set): else no card is `mine`
     # (home, agent, ask seq) -> the full card read from ASKCARDS (#667), None without a book
     card_lookup: Callable[[str, str, int], natsbus.OpenAsk | None] | None = None
     _server_now: float = 0.0
@@ -399,7 +400,7 @@ class Fleet:
         wish = {r: self._roles.wish(home, agent, r, owner, facts.now) if own else None
                 for r in ("crown", "reviewer")}
         review = self._roles.review(agent, facts.now) if own else None
-        return {"mine": self.owns(agent, home, once.anchor),
+        return {"mine": self.wishes and self.owns(agent, home, once.anchor),
                 "crown": roles_view.crown_mark(facts, wears, wish["crown"]),
                 "reviewer": roles_view.reviewer_mark(facts, review, wish["reviewer"])}
 

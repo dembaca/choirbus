@@ -215,6 +215,7 @@ class Console:
         self.telemetry.build = self.build
         self.standin = View(settings.presence_subject, settings.stats_subject,
                             count=self.telemetry.note_event)
+        self.standin.fleet.wishes = bool(settings.directory_api)   # the wish route needs it (RT-6.70 step 1)
         # the unattended metrics page (#158): the console's own reading on
         # the service nkey, and the scrape token that gates it; both or
         # neither, the settings check pairs them
@@ -2022,6 +2023,7 @@ class Console:
         s = self.settings
         view = View(s.presence_subject, s.stats_subject,
                     count=self.telemetry.note_event)
+        view.fleet.wishes = bool(s.directory_api)   # without it the wish route answers 501: no card offers one
         sub, in_group = operator.sub, operator.operator
 
         async def renew(refresh: str) -> auth.Tokens:

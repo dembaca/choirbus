@@ -479,3 +479,15 @@ async def test_the_rate_bound_comes_before_the_login_service_is_asked(console: A
 def test_an_old_release_is_told_apart() -> None:
     assert [roles_view.old_host(v) for v in ("", "v0.133.9", "v0.134.0", "1.0.0")] == [True, True, False, False]
 
+
+
+async def test_without_the_directory_api_no_card_offers_a_wish(console: Any, monkeypatch: Any) -> None:
+    """RT-6.70 step 1: without CB_CONSOLE_DIRECTORY_API the wish route answers 501, so no symbol is `mine`."""
+    wired(monkeypatch, console, Reader())
+    console.directory = None
+    monkeypatch.setattr(console, "_as_person", type(console)._as_person.__get__(console))
+    assert (await post(console, body()))[0] == 501
+    f, _ = fleet()
+    assert marks(f)["mine"] is True
+    f.wishes = False
+    assert marks(f)["mine"] is False
