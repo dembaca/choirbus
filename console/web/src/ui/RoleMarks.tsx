@@ -78,22 +78,33 @@ export function RowRoles({ card }: { card: AgentCard }) {
 }
 
 /** What the home switches count beside the hosts (`PatternSwitch`, the Manage page's row): the homes whose pattern
- * went with its passkey (#1768), and the own records read back from the bus; none while nothing was read. */
-export interface SwitchRead { lost?: LostHomes; patterns?: OwnPatterns }
+ * went with its passkey (#1768), and the own records read back from the bus, read at `at` (s); none while nothing
+ * was read. */
+export interface SwitchRead { lost?: LostHomes; patterns?: OwnPatterns; at?: number }
+
+/** How long a reading of the own records counts before the hosts' statements (s). Only the Manage page and the
+ * foreign-ask view read anew; past this the hosts count again, so a reading no view renews does not outlive a
+ * change made since. `lost` has no such limit: it compares numbers. */
+export const READ_FRESH_SEC = 60
+
+/** The records read back, while the reading is fresh at `now` (READ_FRESH_SEC); none after it, nor without a time. */
+export const freshPatterns = (read: SwitchRead, now: number): OwnPatterns | undefined =>
+  read.at !== undefined && now - read.at < READ_FRESH_SEC ? read.patterns : undefined
 
 /** The same, as the page's readings of the signed-in person gave it so far (`useKnownOwn`). */
 export function useSwitchRead(api: ConsoleApi, me: Operator | null | undefined): SwitchRead {
   const known = useKnownOwn(api, me?.anchor ?? "")
-  return useMemo(() => ({ lost: known?.lost?.pattern, patterns: known?.patterns }), [known])
+  return useMemo(() => ({ lost: known?.lost?.pattern, patterns: known?.patterns, at: known?.patternsAt }), [known])
 }
 
 /** Which roles can be wished in the card's home: the crown only while it has a coordinator, the reviewer only
- * while "Designated Reviewers" is Yes, as the home's switch counts them (`read`). */
+ * while "Designated Reviewers" is Yes, as the home's switch counts them (`read`, while fresh at `now`). */
 function rolesAct(card: AgentCard, cards: AgentCard[], anchor: string, now: number, read: SwitchRead): Record<RoleName, boolean> {
   const saved = patternKept(anchor, card.home.replace(/^~/, ""), read.lost)
+  const patterns = freshPatterns(read, now)
   return {
-    crown: patternNow(saved, cards, card.home, now, read.patterns) === "coordinator",
-    reviewer: reviewersNow(saved, cards, card.home, now, read.patterns) === true,
+    crown: patternNow(saved, cards, card.home, now, patterns) === "coordinator",
+    reviewer: reviewersNow(saved, cards, card.home, now, patterns) === true,
   }
 }
 

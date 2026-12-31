@@ -22,8 +22,8 @@ import { loadKey, nowSec } from "./TrustParts"
 export type LostHomes = ReadonlyMap<string, number>
 
 /** What was read of the two whole settings. The follows are only kept; `lost`: of the follows, the patterns and the mandates;
- * no `patterns`: not read. */
-export interface OwnRead { approvals: Side; requests: Side; lost?: Record<HomeKind, LostHomes>; patterns?: OwnPatterns }
+ * no `patterns`: not read; `patternsAt`: when this browser read them (s, `remember`). */
+export interface OwnRead { approvals: Side; requests: Side; lost?: Record<HomeKind, LostHomes>; patterns?: OwnPatterns; patternsAt?: number }
 export const ALL_READING: OwnRead = { approvals: READING, requests: READING }
 export const ALL_UNREAD: OwnRead = { approvals: UNREAD, requests: UNREAD }
 
@@ -211,6 +211,7 @@ function remember(api: ConsoleApi, anchor: string, got: OwnRead, came: ReadonlyS
     approvals: sideAfter(was.approvals, got.approvals, came), requests: sideAfter(was.requests, got.requests, came),
     lost: got.lost ?? was.lost,
     patterns: got.approvals.state === "reading" ? was.patterns : got.patterns, // kept while it reads anew
+    patternsAt: got.approvals.state === "reading" ? was.patternsAt : nowSec(),
   }
   people.set(anchor, { read: next, turn })
   for (const heard of hearing) heard()
