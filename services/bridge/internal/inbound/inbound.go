@@ -675,16 +675,11 @@ func (b *Bridge) post(ctx context.Context, h *home, p post, caught bool, lower i
 		b.Log.Info("inbound: a post dropped", "home", h.name, "post", p.id, "why", why)
 		return nil
 	}
-	u, err := b.user(ctx, p.user)
-	if gone(err) {
-		b.Log.Info("inbound: a post dropped", "home", h.name, "post", p.id, "why", "no such account")
-		return nil
-	}
+	u, ok, err := b.postAccount(ctx, h, p)
 	if err != nil {
 		return err
 	}
-	if u.IsBot {
-		b.Log.Info("inbound: a post dropped", "home", h.name, "post", p.id, "why", "a bot's")
+	if !ok {
 		return nil
 	}
 	done, err := b.Seen.Post(ctx, p.id)
@@ -694,27 +689,9 @@ func (b *Bridge) post(ctx context.Context, h *home, p post, caught bool, lower i
 	if done {
 		return nil
 	}
-	body := PostBody{Text: p.text, Name: u.Username, MM: p.id, MMRoot: p.root, Files: p.files}
-	if b.carriesFileIDs(h.name) {
-		// the files themselves, only with an id a host can use: all malformed
-		// keeps the count, never an empty list
-		if ids := CarriedFiles(p.fileIDs); len(ids) > 0 {
-			body.Files = ids
-		}
-	}
-	if p.root != "" {
-		seq, ok, err := b.Store.Seq(ctx, h.name, p.root)
-		if err != nil {
-			return fmt.Errorf("BUS_BRIDGE: %w", err)
-		}
-		if ok {
-			body.Root = seq
-		}
-	}
-	raw, err := EncodePost(body)
-	if err != nil {
-		b.Log.Warn("inbound: a post that does not encode, dropped", "home", h.name, "post", p.id, "error", err)
-		return nil
+	raw, carry, err := b.postBody(ctx, h, p, u)
+	if err != nil || !carry {
+		return err
 	}
 	anchor, err := b.anchorOf(ctx, h, u)
 	if err != nil {
@@ -755,6 +732,54 @@ func (b *Bridge) reactionAccount(ctx context.Context, h *home, postID, userID, e
 		return mm.User{}, false, nil
 	}
 	return u, true, nil
+}
+
+// postAccount is the person a post belongs to, ok false when it is no person's:
+// a sender Mattermost does not know is a drop, an error the bridge retries, a
+// bot's post no one's.
+func (b *Bridge) postAccount(ctx context.Context, h *home, p post) (mm.User, bool, error) {
+	u, err := b.user(ctx, p.user)
+	if gone(err) {
+		b.Log.Info("inbound: a post dropped", "home", h.name, "post", p.id, "why", "no such account")
+		return mm.User{}, false, nil
+	}
+	if err != nil {
+		return mm.User{}, false, err
+	}
+	if u.IsBot {
+		b.Log.Info("inbound: a post dropped", "home", h.name, "post", p.id, "why", "a bot's")
+		return mm.User{}, false, nil
+	}
+	return u, true, nil
+}
+
+// postBody is what goes out for the post: the text, the sender's readable name,
+// the files where the home carries them, the root's sequence, encoded; ok false
+// when the body does not encode, which is a drop (logged) and no error.
+func (b *Bridge) postBody(ctx context.Context, h *home, p post, u mm.User) ([]byte, bool, error) {
+	body := PostBody{Text: p.text, Name: u.Username, MM: p.id, MMRoot: p.root, Files: p.files}
+	if b.carriesFileIDs(h.name) {
+		// the files themselves, only with an id a host can use: all malformed
+		// keeps the count, never an empty list
+		if ids := CarriedFiles(p.fileIDs); len(ids) > 0 {
+			body.Files = ids
+		}
+	}
+	if p.root != "" {
+		seq, ok, err := b.Store.Seq(ctx, h.name, p.root)
+		if err != nil {
+			return nil, false, fmt.Errorf("BUS_BRIDGE: %w", err)
+		}
+		if ok {
+			body.Root = seq
+		}
+	}
+	raw, err := EncodePost(body)
+	if err != nil {
+		b.Log.Warn("inbound: a post that does not encode, dropped", "home", h.name, "post", p.id, "error", err)
+		return nil, false, nil
+	}
+	return raw, true, nil
 }
 
 // reaction carries one person's reaction or its removal once per kind: the key
