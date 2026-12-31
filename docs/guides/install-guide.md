@@ -85,9 +85,11 @@ Every connect becomes a request to the one login service.
 A cloud sandbox often reaches the internet only through an HTTPS proxy on 443. Its host then connects with a
 `wss://` address ([RT-6.36](../arc42/06-runtime-view.md#636-a-home-runs-over-nats) step 1). The
 bundled NATS renders the listener and its route for you: `nats.websocket.enabled`, with `from` while network
-policies are on, and `nats.websocket.route` with the host names. That route carries no path, so the address is
-the bare host name there, `CB_NATS_URL=wss://<host>`. A path is a route of your own: the one below is `/nats`,
-and then the address is `CB_NATS_URL=wss://<host>/nats`. With a NATS of your own:
+policies are on, and `nats.websocket.route` with the host names. That route sets no `matches` and rewrites
+nothing, so it matches every path and passes it on unchanged — but nothing in the chart or its tests shows that
+nats-server answers an upgrade on a path other than `/`. The bare host name is what the chart promises there,
+`CB_NATS_URL=wss://<host>`. A path that works is a route of your own: the one below is `/nats`, and then the
+address is `CB_NATS_URL=wss://<host>/nats`. With a NATS of your own:
 
 1. A `websocket` block on the NATS server with its own inner port. Use `no_tls` only where your gateway ends TLS
    on the same machine or network.
