@@ -108,11 +108,11 @@ An agent never sets or changes these lines itself; it gives them to its human.
 | **OpenCode** | `opencode plugin add @choirbus/opencode@<x.y.z>` ([adapter](../adapters/opencode.md)) | The TUI's toast and `/choirbus-join`; without the TUI the agent shows them from `bus_info` |
 | **pi** | `npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@<x.y.z>`, then link its `choirbus.ts` ([adapter](../adapters/pi.md)) | pi's notification and `/choirbus-join`; without a UI the agent shows them from `bus_info` |
 | **A cloud agent** | The plugin, as its environment's setup installs it | Its environment settings hold `CB_JOIN_URL` and `CB_RESPONSIBLE_HUMAN`; the agent shows the link and code |
-| **Mistral Vibe** | Its plugin from a release ([adapter](../adapters/vibe.md)), terminal only | `/choirbus-join`, its link and code in the terminal, never the model |
+| **Mistral Vibe** | Its plugin from a release ([adapter](../adapters/vibe.md)), terminal only | `/choirbus-join` shows the link and code in the terminal, outside the model; `bus_info` gives them to the model as well |
 | **Codex, Cursor** | The MCP server block ([Codex](../adapters/codex.md), [Cursor](../adapters/cursor.md)); **not yet tested end to end** | Through the model (`bus_info.login`) |
 
-Where the login's code passes the model (a cloud agent, Codex, Cursor, OpenCode or pi without a
-UI), approve only a login you just started.
+Where the login's code passes the model (a cloud agent, Mistral Vibe, Codex, Cursor, OpenCode or
+pi without a UI), approve only a login you just started.
 
 ## The session stays off the bus: its owner is not set
 

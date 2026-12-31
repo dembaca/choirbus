@@ -26,13 +26,13 @@ LIMIT_SEC = 10
 WINDOW_SEC = 60
 
 
-def since() -> int:
-    """The last turn's end (ms), as turn_end.py noted it. Without one it is now, and stays so for
-    the passes after this one."""
+def since(payload: dict[str, Any]) -> int:
+    """The last turn's end (ms) of this session, as turn_end.py noted it. Without one it is now,
+    and stays so for the passes after this one."""
     try:
-        return int(turn_end.last_end().read_text())
+        return int(turn_end.last_end(payload).read_text())
     except (OSError, ValueError):
-        return turn_end.note_end()
+        return turn_end.note_end(payload)
 
 
 def ask(payload: dict[str, Any]) -> tuple[str, bool]:
@@ -44,7 +44,7 @@ def ask(payload: dict[str, Any]) -> tuple[str, bool]:
     to = turn_end.server(payload)
     if to is None:
         return "no server", False
-    query = f"/v1/wake?since={since()}&until={int(time.time()) + WINDOW_SEC}"
+    query = f"/v1/wake?since={since(payload)}&until={int(time.time()) + WINDOW_SEC}"
     status, got = turn_end.call(to, "GET", query, turn_end.DEADLINE_SEC)
     if status != 200:
         return f"status {status}", False

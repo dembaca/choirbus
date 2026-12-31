@@ -122,16 +122,22 @@ def call(to: tuple[int, str], method: str, path: str, timeout: float,
         link.close()
 
 
-def last_end() -> Path:
-    """When the main agent's last turn ended (epoch ms): the wake loop asks what came since (wake.py)."""
-    return Path(os.environ["PLUGIN_DATA"]) / "last-end"
+def last_end(payload: dict[str, Any] | None = None) -> Path:
+    """When the main agent's last turn ended (epoch ms), one file per session: the wake loop asks
+    what came since in this session (wake.py). The folder the plugin serves and the Vibe process
+    name it, as the server names this session's files (state_file, #532): two sessions in one
+    folder share $PLUGIN_DATA, and with one file for both, a pass that finds nothing yet would
+    count for the other session too, and its plain post would never wake it."""
+    folder = workspace(payload or {"cwd": os.getcwd()})
+    key = hashlib.sha1(folder.encode()).hexdigest()[:16]
+    return Path(os.environ["PLUGIN_DATA"]) / f"last-end-vibe-{key}-{vibe_pid()}"
 
 
-def note_end() -> int:
+def note_end(payload: dict[str, Any] | None = None) -> int:
     now = int(time.time() * 1000)
-    new = last_end().with_suffix(".tmp")
+    new = last_end(payload).with_suffix(".tmp")
     new.write_text(str(now))
-    os.replace(new, last_end())
+    os.replace(new, last_end(payload))
     return now
 
 
@@ -219,7 +225,7 @@ def ask(payload: dict[str, Any]) -> tuple[str, dict[str, str] | None]:
 def main() -> None:
     payload = hook_json.read()
     try:
-        note_end()  # held or not: the end that follows a retry notes a later one
+        note_end(payload)  # held or not: the end that follows a retry notes a later one
         came, said = ask(payload)
     except Exception as exc:  # noqa: BLE001 — whatever fails, the turn ends as without the bus
         came, said = f"failed: {type(exc).__name__}", None
