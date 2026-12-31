@@ -507,18 +507,9 @@ func validKey(s string) bool {
 func (s *KV) Reaction(ctx context.Context, home, ref, emoji, sender string, add bool) (int, error) {
 	key := "r." + home + "." + ref + "." + hex.EncodeToString([]byte(emoji))
 	for range 5 {
-		e, err := s.kv.Get(ctx, key)
-		senders := map[string]bool{}
-		var rev uint64
-		switch {
-		case errors.Is(err, jetstream.ErrKeyNotFound):
-		case err != nil:
+		senders, rev, err := s.reactionSenders(ctx, key)
+		if err != nil {
 			return 0, err
-		default:
-			if err := json.Unmarshal(e.Value(), &senders); err != nil {
-				return 0, fmt.Errorf("store: %s: %w", key, err)
-			}
-			rev = e.Revision()
 		}
 		if add {
 			senders[sender] = true
@@ -527,35 +518,79 @@ func (s *KV) Reaction(ctx context.Context, home, ref, emoji, sender string, add 
 		}
 		n := len(senders)
 		if n == 0 {
-			if rev != 0 {
-				if err := s.kv.Delete(ctx, key, jetstream.LastRevision(rev)); err != nil &&
-					!errors.Is(err, jetstream.ErrKeyNotFound) && !errors.Is(err, jetstream.ErrKeyDeleted) {
-					if isWrongSequence(err) {
-						continue
-					}
-					return 0, err
-				}
+			if rev == 0 {
+				return 0, nil
 			}
-			return 0, nil
+			done, err := s.reactionClear(ctx, key, rev)
+			if err != nil {
+				return 0, err
+			}
+			if done {
+				return 0, nil
+			}
+			continue
 		}
-		value, err := json.Marshal(senders)
+		done, err := s.reactionWrite(ctx, key, senders, rev)
 		if err != nil {
 			return 0, err
 		}
-		if rev == 0 {
-			_, err = s.kv.Create(ctx, key, value)
-		} else {
-			_, err = s.kv.Update(ctx, key, value, rev)
-		}
-		if err == nil {
+		if done {
 			return n, nil
 		}
-		if isWrongSequence(err) || errors.Is(err, jetstream.ErrKeyExists) {
-			continue
-		}
-		return 0, err
 	}
 	return 0, jetstream.ErrKeyExists
+}
+
+// reactionSenders reads a reaction's senders and the revision the value has,
+// an empty set and 0 when the key is not there yet.
+func (s *KV) reactionSenders(ctx context.Context, key string) (map[string]bool, uint64, error) {
+	senders := map[string]bool{}
+	e, err := s.kv.Get(ctx, key)
+	switch {
+	case errors.Is(err, jetstream.ErrKeyNotFound):
+		return senders, 0, nil
+	case err != nil:
+		return nil, 0, err
+	}
+	if err := json.Unmarshal(e.Value(), &senders); err != nil {
+		return nil, 0, fmt.Errorf("store: %s: %w", key, err)
+	}
+	return senders, e.Revision(), nil
+}
+
+// reactionClear removes a reaction's key at the revision read, false when the
+// key moved on and the set is to be read again.
+func (s *KV) reactionClear(ctx context.Context, key string, rev uint64) (bool, error) {
+	err := s.kv.Delete(ctx, key, jetstream.LastRevision(rev))
+	switch {
+	case err == nil, errors.Is(err, jetstream.ErrKeyNotFound), errors.Is(err, jetstream.ErrKeyDeleted):
+		return true, nil
+	case isWrongSequence(err):
+		return false, nil
+	}
+	return false, err
+}
+
+// reactionWrite keeps the senders under the key, creating it or updating it at
+// the revision read, false when the key moved on and the set is to be read
+// again.
+func (s *KV) reactionWrite(ctx context.Context, key string, senders map[string]bool, rev uint64) (bool, error) {
+	value, err := json.Marshal(senders)
+	if err != nil {
+		return false, err
+	}
+	if rev == 0 {
+		_, err = s.kv.Create(ctx, key, value)
+	} else {
+		_, err = s.kv.Update(ctx, key, value, rev)
+	}
+	switch {
+	case err == nil:
+		return true, nil
+	case isWrongSequence(err), errors.Is(err, jetstream.ErrKeyExists):
+		return false, nil
+	}
+	return false, err
 }
 
 // OwnReaction says whether sender's own bot holds its reaction of a home's
