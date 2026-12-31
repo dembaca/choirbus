@@ -53,7 +53,8 @@ class BusAgent:
     def __init__(self, name: str, person: str, home: str, **env: str) -> None:
         self.person = person
         self.home = home
-        self.name = ""      # its name on the bus
+        self.name = ""      # the name people see: its bot's, or its bus name while the bridge's record of the bot is not read
+        self.ident = ""     # its name on the bus, which stays the same in every home
         self._agent = _Elsewhere(name, person, home, **env)
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._loop.run_forever, name=f"agent {name}", daemon=True)
@@ -106,7 +107,7 @@ class BusAgent:
             info = await self._agent.on_bus()
             if info.get("on_bus") is not True:
                 raise StepFailed(f"{self.person}'s agent is not on the bus in its new home")
-            if (await self._agent.call("get_me")).get("username") != self.name:
+            if (await self._agent.call("get_me")).get("id") != self.ident:
                 raise StepFailed(f"{self.person}'s agent came back as another one: the login service still lists the first")
             moved.set_result(None)
         except Exception as exc:  # noqa: BLE001 - raised where the test waits
@@ -124,7 +125,10 @@ class BusAgent:
                 break
             await asyncio.sleep(1)
             info = await self._agent.on_bus()
-        self.name = str((await self._agent.call("get_me")).get("username") or "")
+        me = await self._agent.call("get_me")
+        self.name, self.ident = str(me.get("username") or ""), str(me.get("id") or "")
+        if not self.ident:
+            raise StepFailed(f"{self.person}'s agent has no name on the bus")
 
     # --- what a test has it do -----------------------------------------------------------------
 

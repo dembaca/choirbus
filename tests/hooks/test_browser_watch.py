@@ -640,9 +640,11 @@ def test_the_browser_s_locks_are_waited_for_and_told_as_numbers(steps: ModuleTyp
 
 
 class _Server:
-    """The smoke test's `Agent`: a server in the home its environment names; `names`: what it is called at each start."""
+    """The smoke test's `Agent`: a server in the home its environment names; `names`: its name on the bus at each start;
+    `shown`: what people see it by."""
 
     names = ["one"]
+    shown = ["bot-one"]
 
     def __init__(self, _name: str, approver: str, **env: str) -> None:
         self.env_extra, self.approver, self.did = env, approver, []
@@ -671,7 +673,7 @@ class _Server:
         return {"on_bus": True}
 
     async def call(self, _tool: str) -> dict[str, str]:
-        return {"username": self.names[min(self.starts, len(self.names)) - 1]}
+        return {part: said[min(self.starts, len(said)) - 1] for part, said in (("id", self.names), ("username", self.shown))}
 
 
 @pytest.fixture
@@ -712,6 +714,17 @@ def test_what_an_agent_s_host_says_is_shown_without_ids(agents: ModuleType, monk
     text = str(failed.value)
     assert "coordinator of ~browser-1798699018965" in text and "none signed" in text and text.count("(id)") == 4
     assert not any(ident in text for ident in (person, chat, "70641", "Zm9v"))
+
+
+def test_an_agent_whose_bot_is_not_known_yet_in_the_new_home_is_the_same(
+        agents: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_Server, "shown", ["bot-one", "one"])
+    one = agents.BusAgent("a", "dana", "browser-17").start()
+    try:
+        one.move("lab")
+        assert (one.home, one.name, one.ident) == ("lab", "bot-one", "one")
+    finally:
+        one.stop()
 
 
 def test_an_agent_that_comes_back_as_another_one_has_not_moved(agents: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
