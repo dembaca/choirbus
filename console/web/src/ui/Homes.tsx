@@ -198,6 +198,12 @@ function mandateTyped(a: HomeAgents | undefined, d: AgentsDraft) {
   return { mHome: d.mHome ?? a?.mandate?.home ?? "", until: d.until ?? a?.mandate?.until ?? "", note: d.note ?? a?.mandate?.note ?? "" }
 }
 
+/** Whether a picked end is something to save (`null`) or there is nothing to save (`undefined`): where a mandate
+ * stands, where one was picked with a passkey ready, or where this browser noted an end still to sign. */
+function mandateEndToSave(a: HomeAgents | undefined, d: AgentsDraft, ready: boolean, signedEnd: boolean): null | undefined {
+  return a?.mandate || (d.mHome !== undefined && ready) || signedEnd ? null : undefined
+}
+
 /** What "Save" sends: the mandate of the home picked; null, which ends the one that stands, for the home's own
  * coordinator; undefined where there is nothing to save. With a passkey the end is always something to save
  * once it is picked (#1383): a signed mandate ends without the bridge's record too; the buttons without a
@@ -207,7 +213,7 @@ function mandateTyped(a: HomeAgents | undefined, d: AgentsDraft) {
  * So does an end this browser noted as still to sign (`mandateEndPending`): its record did not arrive. */
 function mandateToSave(a: HomeAgents | undefined, d: AgentsDraft, ready = false, signedEnd = false) {
   const typed = mandateTyped(a, d), home = typed.mHome.trim(), note = typed.note.trim()
-  if (home === "") return a?.mandate || (d.mHome !== undefined && ready) || signedEnd ? null : undefined
+  if (home === "") return mandateEndToSave(a, d, ready, signedEnd)
   if (!HOME_NAME.test(home) || typed.note.length > 200) return undefined
   return { home, ...(typed.until ? { until: typed.until } : {}), ...(note ? { note } : {}) }
 }
