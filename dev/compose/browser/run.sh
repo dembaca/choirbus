@@ -85,16 +85,6 @@ trap 'exit 143' TERM
 
 rm -rf "$HERE/screenshots"
 
-# TEMPORARY (#1810): the stack of another branch, #201, #1878, #311 and #1623 together. Its console reads records its
-# server and login service write, so these come with it, whole.
-OTHER=5928cb0e48e7b1a9b7582aaca6cde1b6cd6a87b7
-say "the stack of $OTHER"
-git -C "$REPO" fetch --quiet --depth 1 origin "$OTHER"
-for part in console mcp services; do
-    rm -rf "${REPO:?}/$part"
-    git -C "$REPO" checkout --quiet "$OTHER" -- "$part"
-done
-
 # Before the stack there is no secret: this log is shown as it is.
 phase "browser install" 3 install "${TOOLS[@]}" playwright install --with-deps --only-shell chromium ||
     { rc=$?; tail -n 40 "$LOGS/install"; exit "$rc"; }
