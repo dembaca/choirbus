@@ -72,6 +72,19 @@ function readNumber(own: OwnPatterns | undefined, home: string): number {
 export const patternNow = (saved: SavedPattern | null, cards: AgentCard[] | undefined, home: string, now: number,
   own?: OwnPatterns): Pattern => patternStated(saved, cards, home, now, own) ?? "coordinator"
 
+/** The home's live agents on hosts that know patterns, whose statement counts (`patternCounts`): the home
+ * owner's own; another owner's never states `ad-hoc`. */
+function tellingHosts(cards: AgentCard[] | undefined, home: string): AgentCard[] {
+  return (cards ?? []).filter((c) => bare(c.home) === bare(home) && c.state !== "offline" && !tooOld(c.version)
+    && c.patternCounts)
+}
+
+/** What the counting hosts say, with the signed record while its term runs where none of them runs. */
+function hostsWord(telling: AgentCard[], kept: SavedPattern | null): Pattern | null {
+  if (telling.length === 0) return kept?.pattern ?? null
+  return telling.some((c) => c.pattern === "ad-hoc") ? "ad-hoc" : "coordinator"
+}
+
 /** `patternNow` without its default: null where neither this browser nor a counting host says. */
 export function patternStated(saved: SavedPattern | null, cards: AgentCard[] | undefined, home: string,
   now: number, own?: OwnPatterns): Pattern | null {
@@ -79,10 +92,7 @@ export function patternStated(saved: SavedPattern | null, cards: AgentCard[] | u
   if (read !== undefined) return read?.pattern ?? "coordinator"
   const kept = saved && now < saved.until ? saved : null
   if (kept && now - kept.iat < SETTLE_SEC) return kept.pattern
-  const telling = (cards ?? []).filter((c) => bare(c.home) === bare(home) && c.state !== "offline" && !tooOld(c.version)
-    && c.patternCounts)
-  if (telling.length === 0) return kept?.pattern ?? null
-  return telling.some((c) => c.pattern === "ad-hoc") ? "ad-hoc" : "coordinator"
+  return hostsWord(tellingHosts(cards, home), kept)
 }
 
 /** What stands for "Designated Reviewers", by the rule of `patternNow`: this browser's own record for
