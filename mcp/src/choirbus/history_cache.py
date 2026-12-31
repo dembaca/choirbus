@@ -797,24 +797,29 @@ class Flights:
         answer so far of a walk begun before this caller came, keeping nothing (#1862)."""
         came = self._seq
         while True:
-            flight = self._by.get(ch)
-            if flight is None or flight.task.done():
-                # A walk that ended before its done callback ran is never joined: awaiting a done task
-                # does not yield, so the callback would never run and this loop would spin.
-                flight = self._start(ch, start, deadline, floor)
+            flight = self._flight_or_start(ch, start, deadline, floor)
             got, left = await self._join(flight, deadline, _early(floor, flight.seq > came, over))
             if left == WINDOW and got is not None:
-                return got if flight.seq > came or over is None else await over(got)
+                return await _window_answer(got, flight, came, over)
             if left:
                 return flight.last or Known([], ERROR, TIME)
             if got is None or _cut_for_another(got, flight, deadline, floor):
                 continue  # ended for another reason, or by another caller's deadline: read again
-            if flight.seq > came:
-                return got
-            if _out_of_time(deadline):
-                return _unsure(got)
+            older = _older_answer(got, flight, came, deadline)
+            if older is not None:
+                return older
             # A walk begun before this caller came: the newest page is read once more (start or
             # join the next).
+
+    def _flight_or_start(self, ch: str, start: Callable[[], Coroutine[Any, Any, Known]],
+                         deadline: float | None, floor: int | None) -> _Flight:
+        """The running walk of `ch`, or a new one: a walk that ended before its done callback ran
+        is never joined (awaiting a done task does not yield, so the callback would never run and
+        this loop would spin)."""
+        flight = self._by.get(ch)
+        if flight is None or flight.task.done():
+            flight = self._start(ch, start, deadline, floor)
+        return flight
 
     def _start(self, ch: str, start: Callable[[], Coroutine[Any, Any, Known]],
                deadline: float | None = None, floor: int | None = None) -> _Flight:
@@ -850,6 +855,22 @@ class Flights:
             raise
         finally:
             flight.waiters -= 1
+
+
+async def _window_answer(got: Known, flight: _Flight, came: int, over: Over | None) -> Known:
+    """The windowed answer of a waiter that left with WINDOW: the walk's own where it began after
+    this caller came, else the newest page read over it (`over`, keeping nothing)."""
+    return got if flight.seq > came or over is None else await over(got)
+
+
+def _older_answer(got: Known, flight: _Flight, came: int, deadline: float | None) -> Known | None:
+    """The answer of a walk begun before this caller came: the walk's own once it is fresh for
+    this caller, partial (`_unsure`) at the caller's own deadline, else None — read again."""
+    if flight.seq > came:
+        return got
+    if _out_of_time(deadline):
+        return _unsure(got)
+    return None
 
 
 def _early(floor: int | None, fresh: bool, over: Over | None) -> int | None:
