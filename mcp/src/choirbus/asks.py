@@ -105,6 +105,9 @@ MAX_AGE_SEC = 7 * 86400
 # A yes approves only this long after the ask (RT-6.11): a day later the
 # situation it names may have changed. Kept until MAX_AGE_SEC to say so.
 APPROVAL_SEC = 86400
+# An answer counts only for an ask that was put before it (RT-6.11 step 5): one whose time lies more than this
+# before the ask approves nothing. The margin is for two clocks that differ (the NATS server's, Mattermost's).
+BEFORE_ASK_SEC = 600
 # RT-6.11 step 3: a no not told yet is told though its time is up to this many ms before its
 # person's last other answer. The two times may come from two clocks (the NATS server's, and
 # Mattermost's for a reaction read from the bridge's history), and a withdrawal must not be lost.
@@ -808,14 +811,23 @@ def open_to(uid: str, human: str) -> list[str]:
 
 def expired(uid: str, post_id: str, at: float = 0, *, thread: bool = False) -> bool:
     """An answer given at `at` (default now) to that open ask — with thread, to
-    the asks in the thread with that root — comes too late to approve (RT-6.11): 24 h after it, or it lapsed."""
+    the asks in the thread with that root — comes too late to approve (RT-6.11): 24 h after it, or it lapsed.
+    Nor does an answer whose own time `at` lies more than BEFORE_ASK_SEC before the ask: an answer counts only for
+    an ask that was put before it. Without a time (`at` 0) it is judged by now alone."""
     if (_path(uid), post_id) in _lapsing and not readable(uid):
         return True
     asks, seen, whom = _read_all(uid)
     when = at or time.time()
     gone = _lapsed_of(uid, asks, seen, whom)
-    hits = [pid in gone or when - t >= APPROVAL_SEC for pid, t in asks.items() if _meant(whom, pid, post_id, thread)]
+    hits = [pid in gone or when - t >= APPROVAL_SEC or _before(at, t)
+            for pid, t in asks.items() if _meant(whom, pid, post_id, thread)]
     return bool(hits) and all(hits)
+
+
+def _before(at: float, asked: float) -> bool:
+    """Whether an answer of the time `at` was given before the ask of `asked` was put, the clocks' margin left out;
+    no for an answer without a time."""
+    return bool(at) and asked - at > BEFORE_ASK_SEC
 
 
 def _meant(whom: Mapping[str, str], pid: str, post_id: str, thread: bool) -> bool:

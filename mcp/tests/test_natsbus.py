@@ -54,6 +54,7 @@ from choirbus.natsbus import (
     card_harness,
     card_text,
     crown_candidates,
+    decode_machine,
     decode_notice,
     crown_holder,
     decode,
@@ -64,8 +65,10 @@ from choirbus.natsbus import (
     decode_presence_name,
     encode,
     encode_claim,
+    encode_machine,
     encode_presence,
     link_tag,
+    machine_subject,
     owner_of_token,
     owner_token,
     parse_ack,
@@ -297,6 +300,27 @@ def test_presence_names_its_bot() -> None:
         raw = json.dumps({"v": 1, "status": "online", "bot": bad}).encode()
         assert decode_presence(raw) == "online" and decode_presence_bot(raw) == ""
     assert decode_presence_bot(b"junk") == ""
+
+
+def test_the_machine_record_subject_and_body() -> None:
+    """#1623: the record that states on which machine an agent runs, beside the presence, the
+    owner token pinned the same way; a body the console cannot show whole states nothing."""
+    assert machine_subject("presence", "andreas.dembach", "agent-x") == "presence.machine.andreas~dembach.agent-x"
+    assert machine_subject("presence", "", "agent-x") == "presence.machine.-.agent-x"
+    body = encode_machine("Kubernetes · choirbus")
+    assert decode_machine(body) == "Kubernetes · choirbus"
+    assert decode_machine(encode_machine("x" * 80)) == "x" * 80
+    assert decode_machine(encode_machine(None)) == ""  # the record that removes a name
+    assert decode_machine(encode_machine("Küche")) == "Küche"  # any alphabet, as name_of states it
+    for bad in (b"junk", b"[]", b'{"v":2,"machine":"m"}', b'{"v":1}', b'{"v":1,"machine":""}',
+                b'{"v":1,"machine":"a\\tb"}', b'{"v":1,"machine":7}',
+                json.dumps({"v": 1, "machine": "x" * 81}).encode()):
+        assert decode_machine(bad) is None, bad
+
+
+def test_a_machine_name_that_does_not_fit_is_never_sent() -> None:
+    with pytest.raises(MessageError):
+        encode_machine("x" * 3841)
 
 
 def test_presence_states_its_bots_username() -> None:
@@ -554,7 +578,8 @@ async def test_an_early_presence_asked_while_disconnected_goes_out_on_the_reconn
 
     class Nc:
         async def publish(self, subject: str, data: bytes, headers: dict[str, str] | None = None) -> None:
-            sent.append(subject)  # the own presence carries the id of its sending (RT-6.13 step 7)
+            if ".machine." not in subject:  # #1623: the machine record's own task
+                sent.append(subject)  # the own presence carries the id of its sending (RT-6.13 step 7)
 
     bus._nc = Nc()  # type: ignore[assignment]
     bus._connected = False
@@ -607,7 +632,8 @@ async def test_two_posts_in_a_row_send_two_presences_and_the_gap_delays_no_heart
 
     class Nc:
         async def publish(self, subject: str, data: bytes, headers: dict[str, str] | None = None) -> None:
-            sent.append(time.monotonic())
+            if ".machine." not in subject:  # #1623: the machine record is no presence
+                sent.append(time.monotonic())
 
     bus._nc = Nc()  # type: ignore[assignment]
     bus._connected = True
@@ -1431,13 +1457,15 @@ async def rig(tmp_path: Path) -> AsyncIterator[Rig]:
     users = [f'{{user: admin, password: "{admin_pw}"}}']
     for w, lg in logins.items():
         n = names[w]
-        # exactly what callout/perms.go grants for the channel `home`
+        # exactly what callout/perms.go grants for the channel `home`; carol's is an older
+        # login service's (its presence subject is, so its machine right is none, #1623)
         deny = _denied_feeds(w, n)
+        machine = "" if w == "carol" else f'"presence.machine.{w}.{n}", '
         users.append(
             f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: ["bus.ch.home.{n}", '
             f'"presence.crown.home.{n}", "presence.member.home.{n}", "bus.dm.*.{n}", '
             f'"presence.ask.home.{n}", "presence.askhint.home.{n}", "presence.askstate.home.{n}", '
-            f'"req.*.{n}", '
+            f'"req.*.{n}", {machine}'
             f'"{f"presence.{n}" if w == "carol" else f"presence.{w}.{n}"}"]}}, '
             f'subscribe: {{allow: ["deliver.{n}.>"]{deny}}}}}}}')
     proc, (port, ws_port) = natsproc.start(binary, tmp_path / "nats.conf", lambda port, ws_port: (
@@ -1479,7 +1507,8 @@ async def wss_rig(tmp_path: Path) -> AsyncIterator[tuple[Rig, Path]]:
         users.append(
             f'{{nkey: "{lg.nkey().public_key}", permissions: {{publish: {{allow: '
             f'["bus.ch.home.{n}", "presence.crown.home.{n}", "presence.member.home.{n}", '
-            f'"bus.dm.*.{n}", "presence.{w}.{n}"]}}, subscribe: {{allow: ["deliver.{n}.>"]}}}}}}')
+            f'"bus.dm.*.{n}", "presence.{w}.{n}", "presence.machine.{w}.{n}"]}}, '
+            f'subscribe: {{allow: ["deliver.{n}.>"]}}}}}}')
     proc, (port, wss_port) = natsproc.start(binary, tmp_path / "nats-wss.conf", lambda port, wss_port: (
                     f'port: {port}\nhost: 127.0.0.1\njetstream {{ store_dir: "{tmp_path / "js"}" }}\n'
                     f'websocket {{ port: {wss_port}\n host: 127.0.0.1\n tls {{ cert_file: "{cert}", '
@@ -1714,6 +1743,100 @@ async def test_a_refused_presence_subject_is_said_in_words(rig: Rig, caplog: pyt
     caplog.clear()
     await rig.agent("alice")
     assert "update the login service" not in caplog.text
+
+
+async def test_the_machine_record_goes_out_and_stays(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1623: the record that states on which machine an agent runs goes out when the
+    connection stands and then once an hour (here MACHINE_RENEW_SEC, the rig's is short),
+    never with each heartbeat: the name does not change, and a send waits on the server
+    under the send lock. Without a name (machine=None, the default) one record per connection
+    removes an earlier one."""
+    monkeypatch.setattr(natsbus, "MACHINE_RENEW_SEC", 0.5)
+    seen: list[str] = []
+    bodies: dict[str, bytes] = {}
+
+    async def tap(msg: Any) -> None:
+        seen.append(msg.subject)
+        bodies[msg.subject] = msg.data
+
+    await rig.admin.subscribe("presence.machine.>", cb=tap)
+    await rig.admin.flush()
+    quiet, _ = await rig.agent("bob")
+    removal = f"presence.machine.bob.{quiet.name}"
+    await until(lambda: removal in seen, what="the removal record")
+    assert decode_machine(bodies[removal]) == ""
+    await asyncio.sleep(0.7)  # past MACHINE_RENEW_SEC: once per connection, no renewal
+    assert seen == [removal]
+    seen.clear()
+    alice, _ = await rig.agent("alice", machine="Kubernetes · bus")
+    await until(lambda: f"presence.machine.alice.{alice.name}" in seen, what="the machine record")
+    assert seen == [f"presence.machine.alice.{alice.name}"]  # once, when the connection stands
+    n = len(seen)
+    await asyncio.sleep(0.45)  # two heartbeats (heartbeat_sec is 0.2 in the rig)
+    assert len(seen) == n  # none of them sends one: the hour has not passed
+    await until(lambda: len(seen) > n, what="the machine record's renewal")
+    assert decode_machine(b"") is None  # the console's decoder lives beside the encoder
+
+
+async def test_a_failed_machine_record_is_tried_again_at_the_next_heartbeat(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    """#1623: only a refused publish (a login service before 0.134.0) waits CARD_RETRY_SEC.
+    A failed one (a timeout, a lost connection) is something else: logged and tried again at
+    the next heartbeat, never held back by a refusal's ten minutes."""
+    caplog.set_level(logging.INFO)
+    seen: list[str] = []
+
+    async def tap(msg: Any) -> None:
+        seen.append(msg.subject)
+
+    await rig.admin.subscribe("presence.machine.>", cb=tap)
+    await rig.admin.flush()
+    alice, _ = await rig.agent("alice", machine="Kubernetes · bus")
+    await until(lambda: len(seen) == 1, what="the machine record")
+
+    async def failing(subject: str, body: bytes, **kw: Any) -> None:
+        raise natsbus.NatsBusError("the connection stopped answering; the post may have arrived")
+
+    monkeypatch.setattr(alice, "_publish", failing)
+    # the hour is over, so each heartbeat wants to send one; 0.0 would not say so on a host up
+    # for less than that hour (the monotonic clock counts from the boot, as on a CI runner)
+    alice._machine_sent_at = time.monotonic() - natsbus.MACHINE_RENEW_SEC - 1
+    await until(lambda: "the machine record was not published" in caplog.text, what="the failure's line")
+    assert alice._machine_refused_until == 0.0  # a failure is no refusal: no ten minutes
+    assert "an older login service" not in caplog.text  # and never that wording
+    monkeypatch.undo()
+    await until(lambda: len(seen) == 2, what="the machine record after the failure")
+    assert alice._machine_sent_at is not None and alice._machine_sent_at > 0.0  # the hour restarts
+
+
+async def test_a_refused_machine_record_is_taken_quietly(rig: Rig, monkeypatch: pytest.MonkeyPatch,
+                                                          caplog: pytest.LogCaptureFixture) -> None:
+    """#1623: a login service before 0.134.0 grants no machine right. The host takes the
+    refusal quietly: one line, never a warning, no reconnect, and it tries again after
+    CARD_RETRY_SEC; nothing of the agent's own behaviour follows from it."""
+    monkeypatch.setattr(natsbus, "CARD_RETRY_SEC", 1.0)
+    caplog.set_level(logging.INFO)
+    seen: list[str] = []
+
+    async def tap(msg: Any) -> None:
+        seen.append(msg.subject)
+
+    await rig.admin.subscribe("presence.machine.>", cb=tap)
+    await rig.admin.flush()
+    logged: list[str] = []  # the errors the handler puts into a warning (their text is redacted there)
+    reason = natsbus.connect_reason
+    monkeypatch.setattr(natsbus, "connect_reason", lambda exc: logged.append(str(exc)) or reason(exc))
+    carol, _ = await rig.agent("carol", machine="Kubernetes · bus")  # the older credential: no right
+    await asyncio.sleep(0.6)
+    assert seen == []  # nothing arrives, then
+    assert "the machine record was not published" in caplog.text
+    assert caplog.text.count("the machine record was not published") == 1  # said once, tried again quietly
+    assert logged  # the handler does warn of a refusal: carol's presence, 1711
+    assert not [t for t in logged if ".machine." in t.lower()]  # and never of the machine record
+    assert carol._connected and carol.fatal is None  # no reconnect, the agent is untouched
+    caplog.clear()
+    await asyncio.sleep(1.3)  # CARD_RETRY_SEC: one quiet try again, no second line
+    assert "the machine record was not published" not in caplog.text
 
 
 async def test_connect_json_and_reconnect_with_fresh_token_and_since(
@@ -3339,7 +3462,7 @@ async def test_an_answer_over_the_part_or_byte_cap_is_an_error(
 # --- #274: names without a prefix, and the reserved tokens (RT-6.36 step 8) ----------------------
 
 RESERVED = ("account", "accounts", "anchor", "ask", "askhint", "askstate", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
-            "copied", "crown", "deliver", "directory", "dm", "hu", "identity", "import", "mattermost", "member",
+            "copied", "crown", "deliver", "directory", "dm", "hu", "identity", "import", "machine", "mattermost", "member",
             "metrics", "moved", "notice", "person", "planb", "presence", "req", "stats", "v1", "x")
 
 

@@ -139,8 +139,8 @@ class NatsCheck:
 
 
 def nats_tile(check: NatsCheck, agents: int | None) -> dict[str, Any]:
-    """``agents``: those of the viewing session's fleet that are not offline; None before its
-    reading is complete."""
+    """``agents``: those of the viewing session's fleet that are neither offline nor in "no
+    response"; None before its reading is complete."""
     numbers = {"response_ms": check.ms, "agents": agents}
     if check.ok is None:
         return _tile("nats", "none", numbers)

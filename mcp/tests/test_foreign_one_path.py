@@ -2016,7 +2016,7 @@ async def test_a_bridge_s_copy_and_its_post_give_one_event_and_one_ask(one: One,
     post = one.memory[one.post]
     copy = dataclasses.replace(post, id="m" * 26, user_id="b" * 26, files=(),
                                props={f"{a2a.user_prefix()}nats_id": one.post})
-    assert foreignview.mirrored(one.g.client, copy) == one.post
+    assert foreignview.claimed(one.g.client, copy) == one.post
     at = one.steps.stop("verdict" if first == "the post" else "copy_verdict")
     paths = [one.path("timer"), one.p.inbox._classified(ClassifiedEvent(kind="mention", post=copy), None)]
     if first == "the copy":

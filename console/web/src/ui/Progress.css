@@ -1,6 +1,6 @@
 /* The Progress page (#326): the agreed canvas "4 · Progress". The step colours are the
    console's word colours: green done, amber in check, blue in progress, orange waits on a
-   human, a grey tint open. */
+   human, a grey tint open, outlined so that an empty step shows. */
 
 .progress-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
 
@@ -11,7 +11,13 @@
 .goal-dot--in-check, .goal-step__box--in-check { background: var(--step-check); }
 .goal-dot--in-progress, .goal-step__box--in-progress { background: var(--task); }
 .goal-dot--waits-human, .goal-step__box--waits-human { background: var(--ask-fill); }
-.goal-dot--open, .goal-step__box--open { background: var(--step-open); }
+/* an open step is the quiet tint alone, which the surface swallows (7 % of white in dark, near
+   white on it in light): the idle grey's hairline keeps the box and its dot in sight (#311) */
+.goal-dot--open, .goal-step__box--open {
+  background: var(--step-open);
+  outline: 1px solid var(--idle);
+  outline-offset: -1px;
+}
 
 .goal-empty, .goal-note { margin: 0; color: var(--muted); }
 .goal-note { font-size: 12px; }
@@ -48,7 +54,8 @@
 }
 .goal__line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; }
 .goal__name { display: inline-flex; align-items: baseline; gap: 12px; min-width: 0; }
-.goal-chev { flex: none; display: inline-block; width: 10px; color: var(--muted); font-weight: 600; transition: transform .12s; }
+/* the fold arrow: the Agents page's 14 px chevron, centred beside the name its head aligns on the baseline */
+.goal-chev { flex: none; align-self: center; color: var(--muted); transition: transform .12s; }
 .goal-chev--open { transform: rotate(90deg); }
 .goal__title { font-size: 16px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
 .goal__where { color: var(--muted); }

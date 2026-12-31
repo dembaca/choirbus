@@ -46,6 +46,8 @@ READERS = {
 }
 JWS = ("bridge-crown.jws", "bridge-debug.jws", "bridge-mandate.jws", "bridge-mode.jws")
 PROVEN = {
+    # #201 merged with fix/1623-runs-on (d51f7d574): both sides above, recomputed: the tags pass
+    # #201 (0.134.0): the presence card gained `pr`, `pr_repo` and `untaken`, keys an older reader ignores: the tags pass again
     # RT-6.62 step 10 (#807): the card gained `pattern`, a key an older reader ignores: the tags pass again
     # RT-6.67 (#1756): `decode_presence_card` joined the readers (the presence that states `person_dm`); the
     # tags pass with it, v0.131.0 and v0.132.0 too. RT-6.37 step 6 (#1644): the card gained `posts` and
@@ -53,11 +55,14 @@ PROVEN = {
     # gained `edit_at` and `mm_at`, filled from the bridge's headers outside `decode_person`; the body is unchanged
     # and the tags pass again. RT-6.65 step 4: `decode_console_answer` joined them, likewise (both sides, recomputed)
     # merged with chain/0134-ad-hoc (#807, #1867): both sides, recomputed
+    # card_pr split its condition for CodeScene, the same values pass: the tags pass, only the digest moves
     ("natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card"
      "+decode_console_answer"):
-        "112d3d46ceedd5929624c46d1199821aa1adc0daa21577c55bc357c082a66883",
+        "b35a53fcdbd3f00d4f20a73d2ce49927a0146974ac39f5b3fba2eca2b1de9eea",
     # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
     # which this walk reaches; no reader of a bridge record changed: the tags pass again
+    # #1400 (0.134.0): `ownerkeys.info`, which the walk reaches from here, names the other consoles
+    # (`knownconsoles`); no reader of a bridge record changed: the tags pass again
     "requests.py _decode_answer":
         # #352: natsbus's presence card gained `hello` and `capabilities`, which the walk reaches
         # from here; the older readers pass with the tags, so only the digest moves. #831: planb.py
@@ -394,10 +399,21 @@ PROVEN = {
         # #1867 (0.134.0): no ask mode on the host (askroute, config's `UNREAD`, the records' readers), as far
         # as this walk reaches them; no reader of a bridge record changed: the tags pass again
         # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed: the tags pass
+        # #1623 (0.134.0): natsbus states the machine record (`decode_machine`'s bound is
+        # machine.whole now, and the module gained MACHINE_RENEW_SEC), which this walk reaches;
+        # no reader of a bridge record changed: the tags pass again; its review (MAX 80, the invisible
+        # characters, the removal record) moved the digest once more: the tags pass
+        # merged dev 1c2b88f27 (#807's chain) into #1623: both sides above, recomputed: the tags pass
         # #1843 (0.134.0) merged with chain/0134-ad-hoc: both sides above, recomputed: the tags pass
         # #1843 (0.134.0): the marks file's ids with their hand-over time (`told_ids`), which this walk reaches; no
         # reader of a bridge record changed: the tags pass again
-        "98e7060d2b0fec583eee7d8efc29434b33a583679712c71556b3bb2992703780",
+        # merged dev 17e94f200 (#1595, #1877) into #1623: both sides above, recomputed: the tags pass
+        # #201 merged with dev 28ee6ab3c: both sides above, recomputed: the tags pass
+        # merged PR #1884's head 05f6921c9 (dev 17e94f200) into #1400: both sides above, recomputed: the tags pass
+        # #1400 review: `knownconsoles.address` split into helpers, the same outputs, which this walk reaches; no
+        # reader of a bridge record changed: the tags pass again
+        # merged dev 105998124 into feat/1878-graph-fullscreen: both sides above, recomputed: the tags pass
+        "2628ccd7f47e25e7a1f3491159ed9e282cea3eb6cf9bf678802a3ec6a34edff5",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -426,6 +442,9 @@ PROVEN = {
         "b5a0a05931705f281646c49e16def4a1cf33754e4130d756cb119c81cace32b7",
     "bridge_records/goal_record.json":
         "b13bcd08329ad449dbb7589c88bfaeec94a92012b26b7069ca8c66d844fed368",
+    # ADR-046: the history answer's result with `copies` and `notes`; its rows are test_history_answer_older_hosts.py's
+    "bridge_records/history_answer_copies.json":
+        "ee2694668796bd60988a76f97029207f10d220f6ee142fe33e00db0d4fad731a",
     "bridge_records/mirror_refused.json":
         "ff8360c67bd76aec5d7e5eeece5bc964cb81564537e1a4776ae4c43c9192581f",
     "bridge_records/person_post.json":
