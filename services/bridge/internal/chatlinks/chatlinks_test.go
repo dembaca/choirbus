@@ -24,6 +24,12 @@ func (f fakeCopies) Copy(_ context.Context, home string, seq uint64) (string, bo
 // down answers no home at all.
 type fakePeople map[string][]string
 
+// carried is a test's set of the homes its bridge carries: without a set none is
+// carried, the direction stays closed.
+type carried map[string]bool
+
+func (c carried) Has(name string) bool { return c[name] }
+
 func (f fakePeople) People(_ context.Context, home string) (homes.PeopleAnswer, error) {
 	if f == nil {
 		return homes.PeopleAnswer{}, errors.New("no login service")
@@ -47,7 +53,8 @@ func ask(ids string) requests.Request {
 // the console shows that post without a link.
 func TestThePieceAnswersTheLinksOfTheIdsItIsHanded(t *testing.T) {
 	h := &Handler{Site: "https://chat.example", Team: "ops",
-		Copies: fakeCopies{"dev": {3: "mmabc", 7: "mmdef"}}, People: fakePeople{"dev": {"ann.k", "bob.k"}}}
+		Copies: fakeCopies{"dev": {3: "mmabc", 7: "mmdef"}}, People: fakePeople{"dev": {"ann.k", "bob.k"}},
+		Homes: carried{"dev": true}}
 	replies, err := h.Piece(context.Background(), "ulogin",
 		ask(`{"v":1,"ids":["n1:dev:3","n1:dev:9","n1:dev:7"]}`))
 	if err != nil || len(replies) != 1 {
@@ -77,7 +84,8 @@ func TestThePieceAnswersTheLinksOfTheIdsItIsHanded(t *testing.T) {
 // an id of another home finds its own home's copy, never a namesake's.
 func TestThePieceTakesTheCopyOfTheIdOwnHome(t *testing.T) {
 	h := &Handler{Site: "https://chat.example", Team: "ops",
-		Copies: fakeCopies{"dev": {3: "mmdev"}, "eve": {3: "mmeve"}}, People: fakePeople{"eve": {"ann.k"}}}
+		Copies: fakeCopies{"dev": {3: "mmdev"}, "eve": {3: "mmeve"}}, People: fakePeople{"eve": {"ann.k"}},
+		Homes: carried{"dev": true, "eve": true}}
 	replies, err := h.Piece(context.Background(), "ulogin", ask(`{"v":1,"ids":["n1:eve:3"]}`))
 	if err != nil || len(replies) != 1 {
 		t.Fatalf("the piece answered %d replies, err %v", len(replies), err)
@@ -94,7 +102,7 @@ func TestThePieceTakesTheCopyOfTheIdOwnHome(t *testing.T) {
 func TestThePieceAnswersOnlyAMembersLinks(t *testing.T) {
 	h := &Handler{Site: "https://chat.example", Team: "ops",
 		Copies: fakeCopies{"dev": {3: "mmabc", 5: "mmdev"}, "other": {5: "mmoth"}},
-		People: fakePeople{"dev": {"ann.k"}, "other": {"bob.k"}}}
+		People: fakePeople{"dev": {"ann.k"}, "other": {"bob.k"}}, Homes: carried{"dev": true, "other": true}}
 	replies, err := h.Piece(context.Background(), "ulogin", ask(`{"v":1,"ids":["n1:dev:3"]}`))
 	if err != nil || len(replies) != 1 {
 		t.Fatalf("a member's ask answered %d replies, err %v", len(replies), err)
@@ -108,7 +116,7 @@ func TestThePieceAnswersOnlyAMembersLinks(t *testing.T) {
 		t.Fatalf("a stranger's links: %s", replies[0].Result)
 	}
 	down := &Handler{Site: "https://chat.example", Team: "ops",
-		Copies: fakeCopies{"dev": {3: "mmabc"}}, People: downPeople{}}
+		Copies: fakeCopies{"dev": {3: "mmabc"}}, People: downPeople{}, Homes: carried{"dev": true}}
 	if replies, err := down.Piece(context.Background(), "ulogin", ask(`{"v":1,"ids":["n1:dev:3"]}`)); err != nil {
 		t.Fatalf("an unreadable people list is an error: %v", err)
 	} else if strings.Contains(string(replies[0].Result), "n1:dev:3") {
@@ -121,7 +129,7 @@ func TestThePieceAnswersOnlyAMembersLinks(t *testing.T) {
 func TestThePieceTakesOneHomeARequest(t *testing.T) {
 	h := &Handler{Site: "https://chat.example", Team: "ops",
 		Copies: fakeCopies{"dev": {3: "mmabc"}, "eve": {5: "mmeve"}},
-		People: fakePeople{"dev": {"ann.k"}, "eve": {"ann.k"}}}
+		People: fakePeople{"dev": {"ann.k"}, "eve": {"ann.k"}}, Homes: carried{"dev": true, "eve": true}}
 	if replies, err := h.Piece(context.Background(), "ulogin",
 		ask(`{"v":1,"ids":["n1:dev:3","n1:eve:5"]}`)); err == nil {
 		t.Fatalf("two homes in one ask answered: %v", replies)
@@ -138,7 +146,7 @@ func TestThePieceTakesOneHomeARequest(t *testing.T) {
 // people list are errors the scaffold answers, not links.
 func TestThePieceRefusesWhatItDoesNotTake(t *testing.T) {
 	h := &Handler{Site: "https://chat.example", Team: "ops", Copies: fakeCopies{"dev": {3: "mmabc"}},
-		People: fakePeople{"dev": {"ann.k"}}}
+		People: fakePeople{"dev": {"ann.k"}}, Homes: carried{"dev": true}}
 	many := make([]string, MaxIds+1)
 	for i := range many {
 		many[i] = "n1:dev:3"
@@ -163,7 +171,8 @@ func TestThePieceRefusesWhatItDoesNotTake(t *testing.T) {
 	if replies, err := h.Piece(context.Background(), "ulogin", noOne); err == nil {
 		t.Fatalf("an ask without a person answered: %v", replies)
 	}
-	noList := &Handler{Site: "https://chat.example", Team: "ops", Copies: fakeCopies{"dev": {3: "mmabc"}}}
+	noList := &Handler{Site: "https://chat.example", Team: "ops", Copies: fakeCopies{"dev": {3: "mmabc"}},
+		Homes: carried{"dev": true}}
 	if replies, err := noList.Piece(context.Background(), "ulogin", ask(`{"v":1,"ids":["n1:dev:3"]}`)); err == nil {
 		t.Fatalf("a bridge without the people list answered: %v", replies)
 	}
@@ -190,7 +199,7 @@ func (f failingCopies) Copy(_ context.Context, home string, seq uint64) (string,
 func TestOneMissedCopyIsOnePostWithoutALink(t *testing.T) {
 	h := &Handler{Site: "https://chat.example", Team: "ops",
 		Copies: failingCopies{copies: fakeCopies{"dev": {3: "mmabc", 7: "mmdef"}}, fail: map[uint64]bool{5: true}},
-		People: fakePeople{"dev": {"ann.k"}}}
+		People: fakePeople{"dev": {"ann.k"}}, Homes: carried{"dev": true}}
 	replies, err := h.Piece(context.Background(), "ulogin",
 		ask(`{"v":1,"ids":["n1:dev:3","n1:dev:5","n1:dev:7"]}`))
 	if err != nil {
@@ -253,7 +262,7 @@ func (a *asked) Copy(_ context.Context, home string, seq uint64) (string, bool, 
 // bound to the chat — has links: a halted home, a retired one and one whose records
 // the bridge has not read yet get no link, and the piece asks nobody, not the login
 // service and not the store; an active home's link still comes, checked by the same
-// set.
+// set, and a bridge without a set carries no home either: fail closed.
 func TestThePieceAnswersNoLinkForAClosedHome(t *testing.T) {
 	for name, set := range map[string]*homes.Set{
 		"halted": func() *homes.Set {
@@ -288,6 +297,19 @@ func TestThePieceAnswersNoLinkForAClosedHome(t *testing.T) {
 			t.Fatalf("%s: asked anyway: %d people, %d copies", name, who.people, who.copies)
 		}
 	}
+	// without a set no home is carried: the link is none, nobody asked
+	bare := &asked{}
+	none := &Handler{Site: "https://chat.example", Team: "ops", Copies: bare, People: bare}
+	replies, err := none.Piece(context.Background(), "ulogin", ask(`{"v":1,"ids":["n1:dev:3"]}`))
+	if err != nil {
+		t.Fatalf("no set: %v", err)
+	}
+	if len(replies) != 1 || strings.Contains(string(replies[0].Result), "n1:dev:3") {
+		t.Fatalf("no set: links anyway: %d replies", len(replies))
+	}
+	if bare.people != 0 || bare.copies != 0 {
+		t.Fatalf("no set: asked anyway: %d people, %d copies", bare.people, bare.copies)
+	}
 	// an active home, checked by the same set, still gets its link
 	active := homes.Directory(nil)
 	active.Begin()
@@ -295,7 +317,7 @@ func TestThePieceAnswersNoLinkForAClosedHome(t *testing.T) {
 	active.Commit()
 	h := &Handler{Site: "https://chat.example", Team: "ops",
 		Copies: fakeCopies{"dev": {3: "mmabc"}}, People: fakePeople{"dev": {"ann.k"}}, Homes: active}
-	replies, err := h.Piece(context.Background(), "ulogin", ask(`{"v":1,"ids":["n1:dev:3"]}`))
+	replies, err = h.Piece(context.Background(), "ulogin", ask(`{"v":1,"ids":["n1:dev:3"]}`))
 	if err != nil || len(replies) != 1 {
 		t.Fatalf("an active home answered %d replies, err %v", len(replies), err)
 	}
