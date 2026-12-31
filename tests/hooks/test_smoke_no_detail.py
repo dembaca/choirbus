@@ -89,4 +89,5 @@ def test_the_run_loop_uses_both_lines_and_the_old_host_is_out_of_secrets() -> No
     assert 'progress(key, "start")' in smoke and "progress(key, f\"{time.monotonic() - from_:.0f} s\")" in smoke
     assert "crash(exc)" in smoke and "row crashed: {type(exc).__name__}: {exc}" not in smoke
     persondm = (COMPOSE / "smoke_rows_persondm.py").read_text()
-    assert not re.search(r"secrets.*host-", persondm) and "tempfile.gettempdir()" in persondm
+    assert not re.search(r"secrets.*host-", persondm) and "tempfile.mkdtemp(" in persondm
+    assert "tempfile.gettempdir()" not in persondm   # a name another user of /tmp can guess is not run here
