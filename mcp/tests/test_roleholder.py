@@ -6,6 +6,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from typing import Any
 
 import pytest
@@ -39,10 +40,18 @@ class FakeBus:
         self.places: dict[str, float] = {}
         self.cards: dict[str, PresenceCard] = {}
         self.presence: dict[str, float] = {}
+        self.synced_at: float | None = time.monotonic() - 5.0  # the last full read of PRESENCE (monotonic)
 
     @property
     def name(self) -> str:
         return self._name
+
+    def synced_for(self) -> float | None:
+        return None if self.synced_at is None else time.monotonic() - self.synced_at
+
+    def reread(self) -> None:
+        """A reconnect: PRESENCE was read again in full just now."""
+        self.synced_at = time.monotonic()
 
     def attestation_of(self, agent: str) -> Attestation | None:
         owner = self.owners.get(agent)
@@ -156,6 +165,12 @@ async def _hold_with(b: FakeBus, *agents: str) -> None:
     await roleholder.flush(T0)
 
 
+async def _tick_on(start: int, end: int, step: int = 300) -> None:
+    """The holder ticks every `step` from `start` to `end`: on the bus without a break."""
+    for at in range(start, end + 1, step):
+        await roleholder.hold(_view(), at)
+
+
 @pytest.mark.parametrize("state", [None, "lost"], ids=["right after the start", "after a lost connection"])
 async def test_in_doubt_the_holder_changes_no_role(bus: FakeBus, monkeypatch: pytest.MonkeyPatch,
                                                    state: str | None) -> None:
@@ -255,24 +270,33 @@ async def test_a_reviewer_whose_session_ended_can_be_ended_and_turns_ending_by_i
     await _hold_with(bus, "rev1", "rev2")
     del bus.owners["rev1"], bus.owners["rev2"]
     assert roleholder.assign("rev1", "end", T0 + 1) == ""
-    await roleholder.hold(_view(), T0 + 2)
+    gone = T0 + int(roleholder.GONE_SEC)
+    await _tick_on(T0 + 300, gone - 300)
+    assert {r.agent: r.state for r in roleholder.reviewers()} == {"rev1": "ending", "rev2": "active"}
+    await roleholder.hold(_view(), gone)
     assert {r.agent: (r.state, r.until) for r in roleholder.reviewers()} == {
-        "rev1": ("ending", T0 + 1 + roles.ENDING_MAX_SEC), "rev2": ("ending", T0 + 2 + roles.ENDING_MAX_SEC)}
-    await roleholder.hold(_view(), T0 + 3 + roles.ENDING_MAX_SEC)
+        "rev1": ("ending", T0 + 1 + roles.ENDING_MAX_SEC), "rev2": ("ending", gone + roles.ENDING_MAX_SEC)}
+    await roleholder.hold(_view(), gone + 1 + roles.ENDING_MAX_SEC)
     assert roleholder.reviewers() == ()
 
 
 async def test_a_reviewer_whose_session_ended_does_not_count_for_the_three(bus: FakeBus,
                                                                            monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.70 step 5: an entry without a valid login record counts no more for the three by the holder's own choice,
-    also before a tick turned it `ending` and while the reading is in doubt."""
+    """RT-6.70 step 5: an entry gone (`roleholder.GONE_SEC` on the bus without a valid login record) counts no more
+    for the three by the holder's own choice, also before a tick turned it `ending` and while the reading is in
+    doubt; before that it still counts."""
     await _hold_with(bus, "rev1", "rev2", "rev3")
     del bus.owners["rev1"]
     monkeypatch.setattr(pattern, "reviewers_state", lambda *_a: None)   # in doubt: the tick turns nothing
-    await roleholder.hold(_view(), T0 + 1)
+    gone = T0 + int(roleholder.GONE_SEC)
+    await _tick_on(T0 + 300, gone - 300)
+    monkeypatch.setattr(pattern, "reviewers_state", lambda *_a: pattern.DESIGNATED)
+    assert "already 3" in roleholder.assign("rev4", "on", gone - 299)
+    monkeypatch.setattr(pattern, "reviewers_state", lambda *_a: None)
+    await roleholder.hold(_view(), gone)
     assert roleholder.reviewers()[0].state == "active"
     monkeypatch.setattr(pattern, "reviewers_state", lambda *_a: pattern.DESIGNATED)
-    assert roleholder.assign("rev4", "on", T0 + 2) == ""
+    assert roleholder.assign("rev4", "on", gone + 1) == ""
 
 
 async def test_an_owners_wish_takes_the_place_of_the_oldest_reviewer_whose_session_ended(bus: FakeBus) -> None:
@@ -284,12 +308,13 @@ async def test_an_owners_wish_takes_the_place_of_the_oldest_reviewer_whose_sessi
         [roles.Reviewer(n, T0 - 900 + i, "active") for i, n in enumerate(names[:8])], []), T0 - 800, 1)
     await roleholder.hold(_view(), T0)
     del bus.owners["w3"], bus.owners["w5"]
-    await roleholder.hold(_view(), T0 + 1)
-    assert "already 8" in roleholder.assign("w8", "on", T0 + 2)        # by its own choice: no place made
-    _offer("w8", "reviewer", "on", at=T0 + 2)
-    assert roleholder.assign("w8", "on", T0 + 3) == ""
-    await roleholder.flush(T0 + 3)
-    got = roles.decode_role_record(bus.written[-1], T0 + 3, T0 + 3)
+    gone = T0 + int(roleholder.GONE_SEC)
+    await _tick_on(T0 + 300, gone)
+    assert "already 8" in roleholder.assign("w8", "on", gone + 2)        # by its own choice: no place made
+    _offer("w8", "reviewer", "on", iat=gone, at=gone + 2)
+    assert roleholder.assign("w8", "on", gone + 3) == ""
+    await roleholder.flush(gone + 3)
+    got = roles.decode_role_record(bus.written[-1], gone + 3, gone + 3)
     assert not isinstance(got, roles.Refused)
     assert [r.agent for r in got.reviewers] == [n for n in names if n != "w3"]
 
@@ -317,6 +342,8 @@ async def test_the_record_is_written_on_a_change_and_at_the_hourly_check(bus: Fa
     n = len(bus.written)
     await roleholder.hold(_view(), T0 + 60)
     assert len(bus.written) == n  # unchanged: not written again
+    await _tick_on(T0 + 300, T0 + roleholder.ROLE_REWRITE_SEC - 300)   # on the bus all along: no gap
+    assert len(bus.written) == n
     await roleholder.hold(_view(), T0 + roleholder.ROLE_REWRITE_SEC + 1)
     assert len(bus.written) == n + 1
 
@@ -590,6 +617,164 @@ async def test_after_the_bounded_wait_of_a_reconnect_the_holder_looks_for_a_late
     assert [r.agent for r in roleholder.reviewers()] == ["rev2"]
 
 
+# --- gone only after GONE_SEC on the bus, never "not read yet" or "ran out while asleep" (step 5) ---------------
+
+def _record_of(*agents: str) -> None:
+    roleholder.offer_record("crown0", roles.encode_role_record(
+        [roles.Reviewer(a, T0 - 900 + i, "active") for i, a in enumerate(agents)], []), T0 - 800, 1)
+
+
+async def _fresh(b: FakeBus, *agents: str, unread: str) -> None:
+    """A holder freshly started: it adopts crown0's record of `agents`, `unread`'s login record not read yet."""
+    _record_of(*agents)
+    del b.owners[unread]
+    await roleholder.hold(_view(), T0)
+
+
+async def _reconnected(b: FakeBus, *agents: str, unread: str) -> None:
+    """A holder that ticked with `agents` and reconnects: `unread`'s login record was seen and ran out meanwhile."""
+    _record_of(*agents)
+    await roleholder.hold(_view(), T0)
+    del b.owners[unread]
+    b.reread()
+    await roleholder.hold(_view(), T0 + 60)
+
+
+@pytest.mark.parametrize("start", [_fresh, _reconnected], ids=["fresh, not read yet", "seen, ran out, reconnected"])
+async def test_a_reviewer_whose_login_record_is_not_valid_yet_stays_active(bus: FakeBus, start: Any) -> None:
+    """RT-6.70 step 5: on a sure reading, an entry whose agent's login record this holder has not read yet, or saw
+    run out while it was away, stays `active`: gone means GONE_SEC on the bus without a valid one."""
+    await start(bus, "rev1", "rev2", unread="rev1")
+    assert [(r.agent, r.state) for r in roleholder.reviewers()] == [("rev1", "active"), ("rev2", "active")]
+
+
+@pytest.mark.parametrize("start", [_fresh, _reconnected], ids=["fresh, not read yet", "seen, ran out, reconnected"])
+async def test_a_reviewer_whose_login_record_is_not_valid_yet_counts_for_the_three(bus: FakeBus,
+                                                                                    start: Any) -> None:
+    """RT-6.70 step 5: such an entry still counts for the three by the holder's own choice."""
+    await start(bus, "rev1", "rev2", "rev3", unread="rev1")
+    assert "already 3" in roleholder.assign("rev4", "on", T0 + 61)
+
+
+@pytest.mark.parametrize("start", [_fresh, _reconnected], ids=["fresh, not read yet", "seen, ran out, reconnected"])
+async def test_a_reviewer_whose_login_record_is_not_valid_yet_makes_no_room_at_eight(bus: FakeBus,
+                                                                                      start: Any) -> None:
+    """RT-6.70 step 5: an owner's wish for a ninth agent displaces no such entry."""
+    names = [f"w{i}" for i in range(9)]
+    bus.owners.update(dict.fromkeys(names, OWNER))
+    await start(bus, *names[:8], unread="w3")
+    _offer("w8", "reviewer", "on", iat=T0 + 60, at=T0 + 61)
+    assert "already 8" in roleholder.assign("w8", "on", T0 + 62)
+    assert len(roleholder.reviewers()) == 8
+
+
+async def test_a_reviewer_without_a_valid_login_record_gone_sec_on_the_bus_turns_ending(bus: FakeBus) -> None:
+    """RT-6.70 step 5: on the bus GONE_SEC without a break and no valid login record of the agent all that time: the
+    entry turns `ending`; a re-read on the way starts the GONE_SEC anew."""
+    await _hold_with(bus, "rev1", "rev2")
+    del bus.owners["rev1"]
+    await _tick_on(T0 + 300, T0 + 900)
+    bus.reread()
+    gone = T0 + 1200 + int(roleholder.GONE_SEC)
+    await _tick_on(T0 + 1200, gone - 300)
+    assert [r.state for r in roleholder.reviewers()] == ["active", "active"]
+    await roleholder.hold(_view(), gone)
+    assert {r.agent: r.state for r in roleholder.reviewers()} == {"rev1": "ending", "rev2": "active"}
+
+
+async def test_a_reviewer_that_slept_with_the_holder_keeps_its_role(bus: FakeBus) -> None:
+    """RT-6.70 step 5: every agent on one laptop that slept an hour; the holder ticks first, the reviewer's login
+    record ran out and its new one is not here yet."""
+    await _hold_with(bus, "rev1")
+    _echo(bus, "crown1", T0, 2)
+    del bus.owners["rev1"]                       # an hour asleep: its record ran out, the new one not here yet
+    await roleholder.hold(_view(), T0 + 3600)
+    bus.owners["rev1"] = OWNER                   # signed on again seconds later
+    await roleholder.hold(_view(), T0 + 3602)
+    assert [r.state for r in roleholder.reviewers()] == ["active"]
+
+
+# --- the catch-up after a time away (step 5) -------------------------------------------------------------------
+
+async def test_after_a_short_absence_with_a_reread_the_holder_adopts_the_record_written_meanwhile(
+        bus: FakeBus) -> None:
+    """RT-6.70 step 5: crown1 was cut off about 4 minutes, its ticks stayed within the beat and no tick fell into the
+    bounded wait; crown0 took over meanwhile. The re-read of PRESENCE alone marks the time away."""
+    await _hold_with(bus, "rev1")
+    _echo(bus, "crown1", T0, 2)
+    await roleholder.hold(_view(), T0 + 60)
+    roleholder.offer_record("crown0", roles.encode_role_record([roles.Reviewer("rev2", T0 + 150, "active")], []),
+                            T0 + 150, 3)
+    bus.reread()
+    await roleholder.hold(_view(), T0 + 300)
+    assert [r.agent for r in roleholder.reviewers()] == ["rev2"]
+
+
+async def test_a_tick_on_waking_before_the_drop_is_noticed_looks_again_after_the_reread(bus: FakeBus) -> None:
+    """RT-6.70 step 5: crown1 wakes and ticks on its old view before the drop is noticed and finds nothing; it writes
+    nothing of its own while it looks, and after the re-read it adopts crown0's record."""
+    await _hold_with(bus, "rev1")
+    _echo(bus, "crown1", T0, 2)
+    written = len(bus.written)
+    await roleholder.hold(_view(), T0 + 900)
+    assert roleholder.looking(T0 + 900) and len(bus.written) == written
+    assert roleholder.assign("rev3", "on", T0 + 901) == roleholder.AWAY_LOOK
+    assert await roleholder.flush(T0 + 901) == roleholder.LOOKING and len(bus.written) == written
+    roleholder.offer_record("crown0", roles.encode_role_record([roles.Reviewer("rev2", T0 + 400, "active")], []),
+                            T0 + 400, 3)
+    bus.reread()
+    await roleholder.hold(_view(), T0 + 905)
+    assert [r.agent for r in roleholder.reviewers()] == ["rev2"]
+    assert not roleholder.looking(T0 + 905) and [r["agent"] for r in _last(bus)["reviewers"]] == ["rev2"]
+
+
+async def test_after_a_gap_alone_the_holder_looks_for_a_while_then_writes_its_own(bus: FakeBus) -> None:
+    """RT-6.70 step 5: a gap without a re-read: a record delivered only after the first tick is still adopted within
+    LOOK_SEC; with none the holder writes its own list again after LOOK_SEC."""
+    await _hold_with(bus, "rev1")
+    _echo(bus, "crown1", T0, 2)
+    await roleholder.hold(_view(), T0 + 900)
+    roleholder.offer_record("crown0", roles.encode_role_record([roles.Reviewer("rev2", T0 + 400, "active")], []),
+                            T0 + 400, 3)
+    await roleholder.hold(_view(), T0 + 960)
+    assert [r.agent for r in roleholder.reviewers()] == ["rev2"]
+    await roleholder.hold(_view(), T0 + 2000)    # a second gap, nobody wrote meanwhile
+    assert roleholder.assign("rev3", "on", T0 + 2001) == roleholder.AWAY_LOOK
+    end = T0 + 2000 + int(roleholder.LOOK_SEC)
+    await roleholder.hold(_view(), end)
+    written = len(bus.written)
+    assert not roleholder.looking(end) and roleholder.assign("rev3", "on", end) == ""
+    assert await roleholder.flush(end) == "" and len(bus.written) == written + 1
+
+
+async def test_a_late_record_known_before_a_short_reconnect_is_not_adopted(bus: FakeBus) -> None:
+    """RT-6.70 step 5: crown0 woke and wrote its old list once while crown1 ticked along and kept its own; a later
+    short reconnect of crown1 does not adopt that record, which it already knew."""
+    await _hold_with(bus, "rev1")
+    _echo(bus, "crown1", T0, 2)
+    stale = roles.encode_role_record([roles.Reviewer("rev2", T0 - 600, "active")], [])
+    await roleholder.hold(_view(), T0 + 300)
+    roleholder.offer_record("crown0", stale, T0 + 350, 3)
+    await roleholder.hold(_view(), T0 + 600)     # ticked all along: kept
+    await roleholder.tick(_view(), False, _never, waits=True, now=T0 + 700)   # a short reconnect later
+    await roleholder.hold(_view(), T0 + 720)
+    assert [r.agent for r in roleholder.reviewers()] == ["rev1"]
+
+
+async def test_a_later_record_whose_writer_is_not_known_yet_is_adopted_once_it_is(bus: FakeBus) -> None:
+    """RT-6.70 step 5: crown0's role record came before its login record; the holder keeps looking until it is
+    known, at most LOOK_SEC."""
+    await _hold_with(bus, "rev1")
+    _echo(bus, "crown1", T0, 2)
+    del bus.owners["crown0"]
+    roleholder.offer_record("crown0", roles.encode_role_record(
+        [roles.Reviewer("rev2", T0 + 400, "active")], []), T0 + 400, 3)
+    await roleholder.hold(_view(), T0 + 3600)    # woke; crown0's login record is not here yet
+    bus.owners["crown0"] = OWNER
+    await roleholder.hold(_view(), T0 + 3602)
+    assert [r.agent for r in roleholder.reviewers()] == ["rev2"]
+
+
 @pytest.mark.parametrize(("presence_at", "kept"), [(T0 - 800 + 600, False), (T0 - 800 + 599, True)],
                          ids=["ended by its host", "just appointed, its echo not come yet"])
 async def test_an_adopted_active_entry_whose_host_states_no_review_long_after_the_record_is_left_out(
@@ -757,6 +942,7 @@ async def test_an_ending_stamped_without_the_servers_time_is_lowered_once_it_is_
     assert roleholder.assign("rev1", "end", server + 180) == ""
     assert roleholder.reviewers()[0].until == server + 180 + roles.ENDING_MAX_SEC
     bus.now = float(server + 5)                         # the first echo came
+    bus.reread()                                        # PRESENCE read again after waking: nobody wrote meanwhile
     await roleholder.hold(_view(), server + 185)
     assert roleholder.reviewers()[0].until == server + 5 + roles.ENDING_MAX_SEC
     got = roles.decode_role_record(bus.written[-1], server + 5, server + 5)

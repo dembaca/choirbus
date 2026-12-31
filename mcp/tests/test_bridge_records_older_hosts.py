@@ -413,8 +413,10 @@ PROVEN = {
         # steps 5 and 8, the third review round): an `ending` until lowered once the server's time is known
         # (roles.held_down) and the switch off known in doubt, which this walk reaches: the tags pass again; #1643
         # (the fourth review round): natsbus pulls the roles' tick forward on a new wish or record (lease.role_soon)
-        # and roles reads an unreadable record as none, which this walk reaches: the tags pass again
-        "8deee9df2ac7778a5f2e06f2fd8f7800705776e2035e4248475eaa96247bfe9a",
+        # and roles reads an unreadable record as none, which this walk reaches: the tags pass again; #1643 (the
+        # fifth round): the holder counts an entry gone only after GONE_SEC on the bus and looks again after a
+        # re-read (roleholder), which this walk reaches: the tags pass again
+        "3b33c0dd6708b0d29c90f23aa3d5791c76305f59b59f9def406d652e2e486bcd",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

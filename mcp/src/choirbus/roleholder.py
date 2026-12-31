@@ -34,6 +34,10 @@ What the holder does (`tick`, after each crown tick, lease.heartbeat's watch in 
 - On a sure `none` (`pattern.reviewers_state`) every `active` reviewer turns `ending`, `until` ENDING_MAX_SEC on;
   in doubt (None: right after a start, a lost connection) nothing changes (step 8). A reviewer that holds the
   crown leaves the list (step 9).
+- After a time away (a re-read of `PRESENCE`, the trust carrier's wait, or a gap between ticks) the holder looks
+  for a record another crown wearer wrote meanwhile, later than every one it already knew before; it writes
+  nothing of its own while it looks (`_look`, step 5). An entry counts as gone only once this holder was on the
+  bus GONE_SEC on end and saw no valid login record of its agent all that time (`_gone`).
 - A crown wish is `used` once the wished agent wore the crown after the wish (step 10); the holder that wears it
   records the outcome, and `used` lives in the record across restarts (fit_role_record never drops a valid one).
 
@@ -75,6 +79,10 @@ class Bus(Protocol):
     def name(self) -> str: ...
 
     def attestation_of(self, agent: str) -> Attestation | None: ...
+
+    def synced_for(self) -> float | None:
+        """Seconds since `PRESENCE` was last read again in full (a connection opened), None while it is not."""
+        ...
 
     def role_ground(self) -> tuple[str, str] | None:
         """(home, home_owner) as the session's own login record states them, None in doubt."""
@@ -129,6 +137,12 @@ _adopted: set[tuple[str, int]] = set()  # the entries adopted then (agent, since
 _written: bytes | None = None  # the last body written in this tenure
 _held_tick = 0.0  # when the holder's part last ran in this tenure (`hold`'s now)
 _resync = False  # a bounded wait after a reconnect came in this tenure: the next tick looks for a later record
+_reread_at: float | None = None  # the monotonic time of the bus's last full read of PRESENCE, as the last tick saw it
+_look_until = 0.0  # while `now` is before it the holder looks for a record written while it was away, writing none
+_look_gap = False  # the look came from a gap alone, no re-read yet: it goes on until LOOK_SEC is over
+_known_at = 0  # the newest server time of another known writer's record, at the last tick without an absence
+_watch_since = 0.0  # since when this holder has been on the bus without a break (`hold`'s now)
+_valid_at: dict[str, float] = {}  # a listed reviewer -> the last tick that saw a valid login record of it
 _written_at = 0.0
 _too_large: tuple[Any, ...] | None = None  # the state last logged as not fitting
 _refused = False  # an older login service refused the publish: logged once
@@ -164,8 +178,11 @@ def reset() -> None:
 
 def _end_tenure() -> None:
     global _tenure, _written, _written_at, _too_large, _adopted_at, _held_tick, _resync
+    global _reread_at, _look_until, _look_gap, _known_at, _watch_since
     _tenure, _written, _written_at, _too_large, _adopted_at = None, None, 0.0, None, 0
     _held_tick, _resync = 0.0, False
+    _reread_at, _look_until, _look_gap, _known_at, _watch_since = None, 0.0, False, 0, 0.0
+    _valid_at.clear()
     _adopted.clear()
     _reviewers.clear()
     _outcomes.clear()
@@ -405,10 +422,25 @@ def _tidy(me: str, reviewers_state: str | None, now: float, foreign: bool = Fals
     _reviewers[:] = [_held_down(r, clock) for r in kept]
 
 
+GONE_SEC = 1800.0  # on the bus this long without a break and no valid login record of the agent seen: it is gone
+
+
 def _gone(entry: Reviewer) -> bool:
-    """The entry's agent has no valid login record (its session ended about 15 minutes ago or longer): on a sure
-    reading its entry turns `ending`, so it is gone after at most 8 h and no longer counts for the three (step 5)."""
-    return _owner_of(entry.agent) == ""
+    """The entry's agent had no valid login record all the GONE_SEC this holder has been on the bus without a break
+    (`_restart_watch`): its session ended. A record not read yet, or one that ran out while this host slept, is no
+    end: a login record lives 15 minutes and is renewed every 14. On a sure reading a gone entry turns `ending`,
+    so it is gone after at most 8 h; it no longer counts for the three and makes room at eight (step 5)."""
+    if _owner_of(entry.agent):
+        return False
+    return _held_tick - max(_watch_since, _valid_at.get(entry.agent, 0.0)) >= GONE_SEC
+
+
+def _note_valid(now: float) -> None:
+    """Each tick: the listed reviewers with a valid login record now (`_gone`)."""
+    listed = {r.agent for r in _reviewers}
+    for agent in [a for a in _valid_at if a not in listed]:
+        del _valid_at[agent]
+    _valid_at.update((a, now) for a in listed if _owner_of(a))
 
 
 def _held_down(entry: Reviewer, clock: float) -> Reviewer:
@@ -485,6 +517,8 @@ def _body(now: float) -> bytes | None:
 
 
 UNWRITTEN = "not written yet: retried at the next tick by itself"
+AWAY_LOOK = "the coordinator looks for a role record written while it was away: try again in up to 2 minutes"
+LOOKING = "held: the coordinator looks for a record written while it was away, written at the next tick by itself"
 REFUSED = "the login service refuses role records: not written, retried only at the hourly check"
 NO_FIT = "the record does not fit: not written, the last one keeps counting"
 
@@ -532,38 +566,91 @@ async def _reviewers_state() -> str | None:
 AWAY_SEC = 60.0  # a gap between the holder's ticks this much over the beat: it may have been away (asleep, cut off)
 
 
-def _away(now: float) -> bool:
-    """The holder may have been away since its last tick: a bounded wait after a reconnect came, or the gap since
-    that tick is longer than the beat by AWAY_SEC (a laptop asleep, a connection lost), so another agent may have
-    worn the crown meanwhile (step 5)."""
+LOOK_SEC = 120.0  # after a gap without a re-read, or with a later record of a writer not known yet, it looks this long
+REREAD_SLACK_SEC = 1.0  # two readings of the bus's last re-read further apart than this: a new one
+
+
+def _reread_mark() -> float | None:
+    """The monotonic time the bus last read `PRESENCE` again in full, None while it has not."""
+    got = _bus.synced_for() if _bus is not None else None
+    return None if got is None else time.monotonic() - got
+
+
+def _reread() -> bool:
+    """Whether the bus read `PRESENCE` again since the last tick (a reconnect): remembered for the next tick."""
+    global _reread_at
+    mark, seen = _reread_mark(), _reread_at
+    _reread_at = mark
+    return mark is not None and seen is not None and abs(mark - seen) > REREAD_SLACK_SEC
+
+
+def _restart_watch(now: float) -> None:
+    """The holder is on the bus again after a break: `_gone`'s GONE_SEC start anew."""
+    global _watch_since
+    _watch_since = now
+    _valid_at.clear()
+
+
+def _known_writers() -> int:
+    """The newest server time of a record by another agent of the home's owner; a writer not known yet counts not."""
+    ground = _ground()
+    owner = ground[1] if ground is not None else ""
+    me = _bus.name if _bus is not None else ""
+    return max((c.written for c in _candidates() if c.agent != me and owner and c.owner == owner), default=0)
+
+
+def _look(me: str, now: float) -> None:
+    """Step 5: after a time away (a re-read of `PRESENCE`, the trust carrier's wait, or a gap between ticks longer
+    than the beat by AWAY_SEC: a laptop asleep before the drop was noticed) another agent may have worn the crown
+    meanwhile. The holder looks for its record (`_catch_up`): after a re-read once, unless a later record's writer
+    is not known yet; after a gap alone up to LOOK_SEC; and never past LOOK_SEC. At a tick without an absence it
+    remembers the newest record of a known writer, so a late one it already kept is never adopted later."""
+    global _look_until, _look_gap, _known_at
     from . import lease  # here: lease imports roleholder
 
-    return _resync or now - _held_tick > lease.heartbeat_sec() + AWAY_SEC
+    reread = _reread() or _resync
+    if reread or now - _held_tick > lease.heartbeat_sec() + AWAY_SEC:
+        _restart_watch(now)
+        _look_until, _look_gap = now + LOOK_SEC, not reread
+    if now >= _look_until:
+        _look_until, _known_at = 0.0, max(_known_at, _known_writers())
+        return
+    found = _catch_up(me, now)
+    if found == "adopted" or (found == "none" and not _look_gap):
+        _look_until = 0.0
 
 
-def _catch_up(me: str, now: float) -> None:
-    """Step 5: after a time away, the newest record of another agent of the home's owner that the server wrote
-    after the holder's own last record and after the one it adopted was written by a crown wearer meanwhile; the
-    holder adopts it as at a handover instead of keeping its own older list."""
+def looking(now: float) -> bool:
+    """Whether the holder still looks for a record written while it was away: it writes none of its own then."""
+    return now < _look_until
+
+
+def _catch_up(me: str, now: float) -> str:
+    """Step 5: the newest record of another agent of the home's owner that the server wrote after the holder's own
+    last record, after the one it adopted and after every one it already knew was written by a crown wearer
+    meanwhile; the holder adopts it as at a handover instead of keeping its own older list. `adopted`, `unknown`
+    (a later record whose writer's login record is not here yet) or `none`."""
     global _adopted_at
     ground = _ground()
     if ground is None or not ground[1]:
-        return
-    after = max(written_of(me), _adopted_at)
-    later = [c for c in _candidates() if c.agent != me and c.owner == ground[1] and c.written > after]
-    got = roles.pick_record(later, None, None, ground[1], int(now))
-    if got is not None:
-        log.info("roles: %s wrote the role record after this holder's own while it was away: adopted (RT-6.70 "
-                 "step 5)", got.agent)
-        _adopt(got.record)
-        _adopted_at = written_of(got.agent)
-        _drop_ended(_adopted_at, now)
+        return "none"
+    after = max(written_of(me), _adopted_at, _known_at)
+    later = [c for c in _candidates() if c.agent != me and c.written > after]
+    got = roles.pick_record([c for c in later if c.owner == ground[1]], None, None, ground[1], int(now))
+    if got is None:
+        return "unknown" if any(c.owner is None for c in later) else "none"
+    log.info("roles: %s wrote the role record after this holder's own while it was away: adopted (RT-6.70 "
+             "step 5)", got.agent)
+    _adopt(got.record)
+    _adopted_at = written_of(got.agent)
+    _drop_ended(_adopted_at, now)
+    return "adopted"
 
 
 async def hold(view: CrownView, now: float | None = None) -> None:
     """The holder's part of the tick (RT-6.70 steps 5, 8, 9, 10): on its first tick in a tenure it adopts the
     record that counts; then it tidies, records a crown wish it wears as `used`, and writes."""
-    global _tenure, _adopted_at, _held_tick, _resync
+    global _tenure, _adopted_at, _held_tick, _resync, _known_at, _reread_at
     now = time.time() if now is None else now
     if _tenure is None:
         place = _bus.claim_place(view.me) if _bus is not None else None
@@ -573,10 +660,12 @@ async def hold(view: CrownView, now: float | None = None) -> None:
         _adopt(got.record if got is not None else None)
         _adopted_at = written_of(got.agent) if got is not None else 0
         _drop_ended(_adopted_at, now)
-        _tenure = int(place)
-    elif _away(now):
-        _catch_up(view.me, now)
+        _tenure, _known_at, _reread_at = int(place), _known_writers(), _reread_mark()
+        _restart_watch(now)
+    else:
+        _look(view.me, now)
     _held_tick, _resync = now, False
+    _note_valid(now)
     _reviewers[:] = [_echoed(r, now) for r in _reviewers]
     foreign = _foreign()
     _tidy(view.me, await _reviewers_state(), now, foreign)
@@ -585,7 +674,8 @@ async def hold(view: CrownView, now: float | None = None) -> None:
     else:
         _worn_by_me(view.me, now)
         _tell_wishes(view.me, now)
-    await _write(now)  # one not written is tried at the next tick
+    if not looking(now):
+        await _write(now)  # one not written is tried at the next tick
 
 
 def holding() -> bool:
@@ -618,11 +708,16 @@ def _holder_refusal() -> str:
     return "" if state.view.held else "not the crown holder"
 
 
+def _refusal_now(now: float) -> str:
+    """`_holder_refusal`, or AWAY_LOOK while the holder looks for a record written while it was away (`_look`)."""
+    return _holder_refusal() or (AWAY_LOOK if looking(now) else "")
+
+
 def _assign_refusal(agent: str, state: str, now: float) -> str:
     """Why `assign` may not give `agent` the state, '' when it may."""
     from . import pattern
 
-    if why := _holder_refusal():
+    if why := _refusal_now(now):
         return why
     ground = _ground()
     if ground is None or _bus is None:
@@ -693,6 +788,7 @@ def _place(agent: str, state: str, now: float) -> None:
     if state == "on":
         # always a new since, so a reviewer's host that ended the old entry itself takes it up again (step 5)
         since = int(now) if old is None else max(int(now), old.since + 1)
+        _valid_at[agent] = now  # its login record is valid at the assignment (`_assign_refusal`)
         _reviewers[:] = [*rest, Reviewer(agent, since, "active")]
     elif old is not None:
         _reviewers[:] = [*rest, _ending(old, now)]
@@ -701,7 +797,7 @@ def _place(agent: str, state: str, now: float) -> None:
 def decline(agent: str, role: str, why: str, now: float | None = None) -> str:
     """The holder declines the owner's valid wish for `agent` and `role` with its reason: '' when recorded."""
     now = time.time() if now is None else now
-    if refused := _holder_refusal():
+    if refused := _refusal_now(now):
         return refused
     wish = _wish_for(agent, role, now)
     if wish is None:
@@ -735,7 +831,8 @@ async def flush(now: float | None = None) -> str:
     is held in memory)."""
     if why := _holder_refusal():
         return why
-    return await _write(time.time() if now is None else now)
+    now = time.time() if now is None else now
+    return LOOKING if looking(now) else await _write(now)
 
 
 # --- the crown wish on every host (step 10) ----------------------------------------------------------------
