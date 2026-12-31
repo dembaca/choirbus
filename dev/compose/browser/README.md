@@ -1,0 +1,96 @@
+# The console in a real browser (#1810)
+
+On a fresh local stack ([`dev/compose`](../README.md), the plain profile) a person signs in at the operator console
+through Keycloak's form in headless Chromium and works there with a passkey of a virtual authenticator, while a real
+MCP server is their agent on the bus.
+
+| Test | What it proves | What it does not |
+| --- | --- | --- |
+| `browser_passkey.py` | carol signs in and adds her first passkey | |
+| `browser_coordinator.py` | While no agent of carol's runs in her home, the home says so and the switch's "Save with passkey" is off; once one runs, it is free without a reload (#1812). "No coordinator" signed with the passkey: the agent's host checks the signature and has no crown, the switch stands after a reload and also without the browser's own memory of it; then back. "Accept tasks from" another home signed with the passkey (#1383, RT-6.26): the host counts carol's own signed record, not the login service's entry, the choice stands after a reload, and her signed end ends it at the host | how the switch looks; the 180 days' end; that a task of the other home's coordinator then arrives; a mandate's end by its date; what the page says when only one of its two steps goes through |
+| `browser_closing_a_home.py` | one home closed on the open page: the next ask in the other home can be answered within 45 s, with no new credential, login or page load (#1803) | other people's open consoles |
+| `browser_full_card.py` | "go" is held back while the ask's class is not known and "no-go" is not (#1771); then a signed "go" reaches the agent | why a card would be late: the test puts `class_pending` into the server's answer itself, so that half checks the page alone |
+| `browser_sign_settings.py` | alice, who never had a passkey, saves "Accept foreign requests from" and "Accept tasks from" unsigned; her first passkey signs both through "Sign 2 settings", one signature each; her agent's host first counts the unsigned records, then the signed ones; nothing is "not signed" after a reload (RT-6.64) | a gesture cancelled on the way, a login older than ten minutes, what a followed task or a held request then does |
+| `browser_removing_a_passkey.py` | dana replaces her passkeys (#1768, RT-6.55 step 5). The dialog opens with the focus on "Cancel" and shows what ends. After a refused send the passkey stays. "Sign with … & remove": the other passkey is asked for at the click, before any request, and signs once; a second page of hers that wants to remove the same passkey waits in the browser's own lock meanwhile and is closed there; the page that signed removes the passkey once, and the agent's host counts the setting under the new key, with its old end. With no agent in any home of hers the dialog says so before the click, only "Cancel" and "Remove only" stand there, and after it the page speaks of no signature | why the bus would refuse: the test makes that refusal up in the browser, so that part proves the page alone; that a browser would refuse a late prompt (Safari does, Chromium does not); what the page that waited does once it has the lock; the last passkey; signed approvals and "Accept tasks from" |
+| `browser_two_browsers.py` | bob in two browsers (#1595, RT-6.52 step 1f). A setting signed in the first shows in a second one that never kept it; what the second changes, the first takes over without a reload, and its next signature keeps the change, at the agent's host too. In the other test a refused gesture signs and sends nothing and the setting can be signed after it; once the passkey that signed is removed with "Remove only", both browsers say "Passkey removed" in the default settings, where no level can be picked; the first one, which has the setting, offers "Sign", the second one "Start over", and there the new passkey signs again | why a read would fail: the test aborts the page's own request, so "Could not be read" and "Try again" are proven of the page alone; a person's own Cancel: the authenticator refuses in their place; that a single home's own level is locked too |
+| `browser_pictures.py` | every view opens with its content, for bob, an operator; a picture of each at 1280 and 390 px, light and dark | that a picture looks right: a person looks at them |
+
+The tests share one stack and depend on no order: each makes its own homes and agents, and those that need a passkey
+begin with an empty key list and leave one (`no_passkeys`). Two are exceptions, each with a person of its own, and
+run once per stack. `browser_sign_settings.py`: only a person who never had a passkey can leave a setting unsigned, so alice
+belongs to it. `browser_removing_a_passkey.py`: after a key list was emptied no new key counts for approvals, and the dialog
+has other ways out, so dana belongs to it. Three things of the services show in them:
+
+- **A home made right after the bridge's start** may get no asks until another home comes (`first_home` in
+  `conftest.py` says why, #1882): the run makes one home that nobody uses first. That steps round the gap, no test covers it.
+- **The login service takes ten requests of a person at once, then two a second**, the page's and the test's alike.
+  A test waits `REFILL_MS` where a click right after a page load would be refused with a 429 (#1883).
+- **The login service holds eight logins of a person at once**, an ended one for 15 minutes more. Counted from the code,
+  carol's tests and bob's come to about seven each: a further test that signs in as one of them may be the ninth. dana's test makes two, or three when it takes over
+  five minutes; its two pages share one.
+
+**What fails a test beside its own steps** (`watch.py`): an uncaught error of a page, and any answer of the console's
+from 400 on, but for two. A 429 is allowed until #1883 is fixed, and the log says how many there were. A 403 `refused`
+of `POST /v1/trust/send` is allowed for a home the tests did not make: the page sends a setting to every home of the
+person and passes over one without an agent of theirs. `browser_two_browsers.py` alone says `agents_only_in(home)`: for
+bob's homes of other tests, whose agents ended with them, it is allowed then too, never for the home of its own agent.
+`browser_removing_a_passkey.py` alone says `one_refusal_in(home)`: the one refusal it makes up itself; a second is a fault.
+
+**A test that hangs** ends by its own limit (`pytest.ini`), with its picture and its teardown, and what the others said
+is still printed. No test begins so late that `run.sh`'s limit for all of them could strike first (`conftest.py`).
+
+**It runs only on a GitHub Actions runner.** `run.sh` and the tests refuse to start anywhere else: the script
+seeds and throws away the default stack, and a browser does not start in the sandboxes agents run in.
+[`browser.yml`](../../../.github/workflows/browser.yml) calls it once a night on `dev`, by hand
+(`gh workflow run browser.yml --ref <branch>`) and for a push to `test/1810-browser`, and uploads the screenshots; everything that may change is here, not in the workflow.
+
+| File | What it is |
+| --- | --- |
+| `install.sh` | downloads Chromium, with a second try, and shows that it starts |
+| `run.sh` | calls it, seeds the stack, runs the tests, throws the stack away also after a failure; prints how long each phase took and the memory in use once |
+| `browser_*.py` | the tests; no other pytest run collects files of that name (`pytest.ini`) |
+| `conftest.py` | the fixtures: `page`, `new_context(width=…)`, `home(person)`, `no_passkeys(person)`, `agent(person, home, **settings)`, `agents_only_in(home)`, `one_refusal_in(home)`, `screenshot(page, name)` |
+| `steps.py` | signing in, the virtual authenticator (one per page, a pop-up needs its own; `share_with` puts its passkeys into another one), a person's home and keys, and every selector of a console page, by role and label |
+| `agents.py` | an agent on the bus: the smoke test's `Agent` in a thread of its own; its files stay out of `secrets/`, its server's log is never shown; `move(home)` starts it anew in another home |
+| `watch.py` | what the browser saw go wrong beside a test's steps (above) |
+| `compose.runner.yml` | laid over `compose.yml`: the bus's services run as the runner's user, who owns `secrets/` |
+| `logcheck.py`, `scrub.py`, `logfields.py`, `pictures.py` | what may reach the job log and the artifact (below) |
+
+Collecting is fine anywhere, from the repository's root:
+
+```bash
+uv run --directory mcp --locked --with playwright==1.66.1 \
+  pytest -c "$PWD/dev/compose/browser/pytest.ini" --rootdir "$PWD/dev/compose/browser" \
+  "$PWD/dev/compose/browser" --collect-only
+```
+
+## What the public may see
+
+The repository, its job logs and its artifacts are public.
+
+- **The artifact** holds `screenshots/*.png` and nothing else: no trace, video or page source.
+  Only a page at the console's address without a password field is pictured, and none where the address, the text or a
+  field that shows has what `logcheck.py` looks for, a login link or a code (`pictures.py`), looked at before and after the
+  picture. In doubt there is no picture: `steps.screenshot` then fails the test and names the kind. A failed test
+  leaves a picture of each page it had open, `failure-<test>-<n>.png`, or a line in the log that says why there is none.
+- **The job log.** What `seed.sh`, the tests and the containers say goes to files. `logcheck.py` prints a file
+  only when it finds none of the stack's own secrets in it (`.env`, `secrets/`) and nothing in the form of one
+  made while the stack ran (a JWT, a bearer or cookie header, NATS credentials, a login's `code=` or `state=`, a
+  device login's code, a long random word); else it prints that the file was withheld and which kinds it found. It fails closed. A
+  Mattermost id has the form of a Mattermost token, so Mattermost's log is as good as always withheld.
+- **A test's error** loses what was typed into a field and the query of every address first (`scrub.py`).
+  What an agent's host said loses the ids of people, chats, keys and posts too (`no_ids`).
+
+The containers' logs are shown only after a failure, and no service's log ever as free text: of each line the time, the
+level and, for the login service, the `event` (`logfields.py`), before `logcheck.py` checks what is left. Of lines in
+another form, and of every service `logfields.py` has no form for (the two Caddy proxies `loopback` and `gateway`, and
+any added later), only the number is told; Keycloak and the console log plain text here, so theirs are counted too. The
+tests of all this need no stack: [`test_browser_watch.py`](../../../tests/hooks/test_browser_watch.py),
+[`test_browser_logcheck.py`](../../../tests/hooks/test_browser_logcheck.py) and
+[`test_browser_failure_output.py`](../../../tests/hooks/test_browser_failure_output.py).
+
+## When the sign-in fails
+
+Keycloak runs on plain http at `127.0.0.1` and marks its cookies `Secure`. Should Chromium drop them, the test
+ends with `KEYCLOAK'S SECURE COOKIES OVER HTTP WERE NOT KEPT`, what Keycloak said and the names of the cookies the
+browser holds.

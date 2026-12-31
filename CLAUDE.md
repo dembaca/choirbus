@@ -143,7 +143,7 @@ follows it).
   test for `dev` (not built yet; until then such a PR runs its CI as a PR into `main`); the `ci`
   label starts a run of its own where one is needed. Once a night, when `dev`'s head moved, a dispatcher on
   `main` (`nightly-dev.yml`) runs the whole suite on `dev` (`checks.yml`, `auth.yml`, `bridge.yml`, `keycloak.yml`,
-  `testrig.yml` with its 50-stop statistics); the 👑 sends each failure to its PR's author. A
+  `browser.yml`, `testrig.yml` with its 50-stop statistics); the 👑 sends each failure to its PR's author. A
   run by hand covers a branch, not a PR: `checks.yml` that way makes no doc map check (each PR's
   doc-check is in its local checks).
 - **A release** is a PR from `dev` into `main`, merged as a merge commit with the owner's go.
@@ -161,7 +161,7 @@ follows it).
   merge commit with the owner's go. The owner tags that merge commit.
 - **The back-merge.** After each release and each hotfix a PR merges `main` into `dev` (a merge
   commit), so `dev` holds every tag; a hotfix's lands before the next release. It gets the `ci`
-  label, and the 👑 starts the five workflows by hand on its head. Its conflicts are resolved by
+  label, and the 👑 starts the six workflows by hand on its head. Its conflicts are resolved by
   whole sides or by hand (*Conflicts*): the version files take the higher version, the
   CHANGELOG keeps both entries with the newer on top and a struck line struck,
   `scripts/complexity-baseline.json` takes each entry's lower number, `mcp/tests/older_hosts.py`'s

@@ -10076,7 +10076,8 @@ exclusion `^dev$` (the owner's setting) and the messages in `scripts/complexity.
      the last such run (kept as that run's input or found from the last dispatched run), and
      `testrig.yml`'s nightly 50-stop statistics move to `dev` the same way (its `schedule:` block
      on `main` goes). The 👑 sends each
-     failure to its PR's author. The owner chose the nightly run (point 12).
+     failure to its PR's author. The owner chose the nightly run (point 12). From 0.134.0
+     `browser.yml`, the console's browser test (#1810), is the sixth, in the night and by hand alike.
    - *Before a release* the 👑 starts the run by hand on `dev`'s head (`testrig.yml` with `stops`
      at 5, at 50 for a change to the crown or presence timers); **`dev` merges into `main` only
      after that run passed completely on the head the release PR names**, and the release PR into
