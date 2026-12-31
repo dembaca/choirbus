@@ -4,7 +4,7 @@
 # A hook reads its payload (one JSON object) from stdin. Vibe runs a plugin
 # hook in the session's pinned copy of the plugin, with PLUGIN_ROOT and
 # PLUGIN_DATA in its environment; PLUGIN_DATA is stable per install, so the
-# probe log accumulates there. No hook holds a token; only turn_end.py asks the
+# hook log accumulates there. No hook holds a token; only turn_end.py asks the
 # session's bus server, over its hook API.
 
 # The log is the person's own: 0600, its folder 0700.
@@ -13,8 +13,8 @@ umask 077
 # The installer names the Python of the server's environment here
 # (scripts/vibe-plugin-install.sh); without it, python3 of the PATH. It names the checkout's
 # cli/choirbus-login.sh too (CB_LOGIN_SCRIPT, the one copy of /choirbus-join's lines).
-if [ -f "${PLUGIN_ROOT}/hooks/probe-env.sh" ]; then
-  . "${PLUGIN_ROOT}/hooks/probe-env.sh"
+if [ -f "${PLUGIN_ROOT}/hooks/plugin-env.sh" ]; then
+  . "${PLUGIN_ROOT}/hooks/plugin-env.sh"
 fi
 
 # One Vibe app server is one session (#532): it starts the plugin's MCP server and runs each
@@ -28,7 +28,7 @@ export CB_VIBE_PID
 
 hook_python() {
   # $1: a script of this folder, then its arguments
-  py="${CB_PROBE_PYTHON:-python3}"
+  py="${CB_PLUGIN_PYTHON:-python3}"
   command -v "$py" >/dev/null 2>&1 || py=python3
   script="${PLUGIN_ROOT}/hooks/$1"
   shift

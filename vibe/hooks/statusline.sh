@@ -1,5 +1,5 @@
 #!/bin/sh
-# post_agent probe: the bus's status line for Vibe, rendered from the
+# post_agent: the bus's status line for Vibe, rendered from the
 # session's MCP server status file (statusfile.py) — the same data Claude
 # Code's status line shows (cli/choirbus-statusline.sh): name, crown, the
 # connection dot with its why, the home, unread inbox, open asks, a newer
@@ -18,7 +18,7 @@
 # bus in the other's turn, nor on the number alone, which comes round again
 # after a reboot. Without a pid or a folder there is nothing to show. The file
 # lies under the state directory of the server's HOME, which is the session's
-# own; CB_PROBE_STATE_DIR names another one. Local files only, never a token.
+# own; CB_PLUGIN_STATE_DIR names another one. Local files only, never a token.
 set -eu
 # The marks the line shows, from the UTF-8 bytes of each character and never as a literal in the
 # code: below the adapter symbols.py is the one place that knows them, and a shell script's code
@@ -35,7 +35,7 @@ payload="$(cat)"
 parent="$(json_field "$payload" parent_session_id)"
 [ -z "$parent" ] || exit 0
 
-state="${CB_PROBE_STATE_DIR:-$HOME/.local/state/choirbus}"
+state="${CB_PLUGIN_STATE_DIR:-$HOME/.local/state/choirbus}"
 pid="${CB_VIBE_PID:-}"
 case "$pid" in ''|*[!0-9]*) exit 0 ;; esac
 [ "$pid" -gt 1 ] || exit 0  # 0 and 1 belong to no Vibe process

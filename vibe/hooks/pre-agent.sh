@@ -1,5 +1,5 @@
 #!/bin/sh
-# pre_agent probe: logs that a turn began, never the prompt. Answers the person's
+# pre_agent: logs that a turn began, never the prompt. Answers the person's
 # /choirbus-join (RT-6.34 step 10, #532): join.py runs cli/choirbus-login.sh — a waiting
 # login's link and code first, the bus line, the NATS login state, and without a server the
 # script's own causes with the last start's failure — and this turns its lines into the
@@ -7,7 +7,7 @@
 # sees the prompt, not later either, also after a resume (tests/vibe/test_vibe_join.py).
 # `rotate` is refused in one line: Vibe's payload does not say that a person typed the
 # prompt, so no nonce proves it and no new host key is asked for. Whatever fails, the
-# prompt is refused: the login is the person's, no model answers it. The probe log keeps
+# prompt is refused: the login is the person's, no model answers it. The hook log keeps
 # none of the lines.
 set -eu
 . "${PLUGIN_ROOT}/hooks/hook-lib.sh"

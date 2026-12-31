@@ -44,7 +44,7 @@ def plugin_env(name: str) -> str:
     """The plugin's own mcp.json (PLUGIN_ROOT), the directory a hook runs in: the string `name`
     of its server's env, "" without the file or the name. json.dumps wrote the file, so a path
     that is not ASCII stands there as an escape: a reader that takes the text as it stands gets
-    the escape and misses the folder it names (tests/vibe/test_vibe_statusline.py)."""
+    the escape and misses the folder it names (tests/hooks/test_vibe_statusline.py)."""
     try:
         servers = json.loads((Path(os.environ["PLUGIN_ROOT"]) / "mcp.json").read_text())["mcpServers"]
         value = servers["choirbus-vibe"]["env"].get(name)
@@ -60,7 +60,7 @@ def env(name: str) -> None:
 
 
 def write_log(event: str, payload: dict[str, Any]) -> None:
-    folder = os.path.join(os.environ["PLUGIN_DATA"], "probe")
+    folder = os.path.join(os.environ["PLUGIN_DATA"], "log")
     os.makedirs(folder, exist_ok=True)
     line = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "event": event,
             "payload": {name: payload[name] for name in KEPT if name in payload}}

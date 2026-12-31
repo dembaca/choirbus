@@ -111,7 +111,7 @@ nothing: Vibe's payload does not say that a person typed the prompt, so nothing 
 and no new host key is asked for — that is `/choirbus:join rotate`, typed in Claude Code.
 
 One limit, as in Claude Code (ADR-028): Vibe keeps the shown text in the session's history on
-disk, where the agent could read it with its own tools. The plugin's own files, the probe
+disk, where the agent could read it with its own tools. The plugin's own files, the hook
 log included, keep none of it.
 
 ## Install, from a release
@@ -177,7 +177,7 @@ To uninstall, delete `<project>/.vibe/plugins/choirbus-vibe`. A plugin installed
 `[[mcp_servers]]` block for the bus in Vibe's `config.toml`, would each start a server of their
 own: remove them first.
 
-The hooks log to `<Vibe's home>/plugin-data/<install key>/probe/events.jsonl`, readable by
+The hooks log to `<Vibe's home>/plugin-data/<install key>/log/events.jsonl`, readable by
 you alone: the event, the session it belongs to and what came of asking the bus, never
 a prompt, a reply or a tool's arguments.
 
@@ -217,7 +217,9 @@ stand-in for the server's hook API there. The wake loop runs in Vibe's app serve
 behind its terminal UI ([tests/vibe/test_vibe_wake.py](../tests/vibe/test_vibe_wake.py)). Both
 hooks against the server's own hook API, without Vibe, are in
 [mcp/tests/test_vibe_turn_end.py](../mcp/tests/test_vibe_turn_end.py). The installer's own checks are in
-[tests/vibe/test_vibe_install.py](../tests/vibe/test_vibe_install.py) and need no Vibe. Without `vibe` on the PATH
+[tests/hooks/test_vibe_install.py](../tests/hooks/test_vibe_install.py) and need no Vibe, as do the
+hooks' wiring, the sub-agent guard and the status line beside it; they run in CI
+(`uv run --directory mcp pytest ../tests/hooks -q`). Without `vibe` on the PATH
 the Vibe runs are skipped and the exit status is 0. Known gaps are `XFAIL`; one that is mended turns the
 run red (`XPASS(strict)`) until its mark is taken off. The tested Vibe version is
 `VIBE_VERSION` in [tests/vibe/test_vibe_e2e.py](../tests/vibe/test_vibe_e2e.py).

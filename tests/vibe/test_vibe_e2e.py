@@ -51,7 +51,7 @@ DUMMY = Path(__file__).with_name("dummy_mcp.py")
 VIBE = shutil.which("vibe")
 RUN_LIMIT_S = 90
 
-#: `event` of the plugin's probe log, one per hook in vibe/ai.mistral.vibe/hooks.toml that logs its
+#: `event` of the plugin's hook log, one per hook in vibe/ai.mistral.vibe/hooks.toml that logs its
 #: payload; the wake loop's events are the ones test_vibe_wake.py reads, and the sub-agent guard
 #: logs none: its deny is the proof (`guard_ran`).
 HOOK_EVENTS = ("session_start", "pre_agent", "statusline", "post_agent")
@@ -419,9 +419,9 @@ class World:
             finally:
                 model.shutdown()
         messages = self._take("mcp.jsonl")
-        log_modes = {stat.S_IMODE(p.stat().st_mode) for p in self.top.glob("vibe-home/plugin-data/**/probe/*.jsonl")}
+        log_modes = {stat.S_IMODE(p.stat().st_mode) for p in self.top.glob("vibe-home/plugin-data/**/log/*.jsonl")}
         return Run(status, stderr,
-                   events=self._take("vibe-home/plugin-data/**/probe/events.jsonl"),
+                   events=self._take("vibe-home/plugin-data/**/log/events.jsonl"),
                    calls=[m["params"] for m in messages if m.get("method") == "tools/call"],
                    requests=model.requests, egress=model.egress,
                    left_running=[m["pid"] for m in messages if "pid" in m and _end(m["pid"])],

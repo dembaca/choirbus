@@ -56,7 +56,7 @@ set -eu
 umask 077
 . "${PLUGIN_ROOT}/hooks/hook-lib.sh"
 payload="$(cat)"
-state="${CB_PROBE_STATE_DIR:-$HOME/.local/state/choirbus}"
+state="${CB_PLUGIN_STATE_DIR:-$HOME/.local/state/choirbus}"
 pid="${CB_VIBE_PID:-}"
 session="$(json_field "$payload" session_id)"
 dir=""
@@ -72,9 +72,9 @@ printf '{"pid": "%s", "key": "%s", "session": "%s", "mine": %s}\\n' "$pid" "$key
 HOOKS_ENTRY = """\
 
 [[hooks]]
-name = "choirbus-vibe-probe-parent"
+name = "choirbus-vibe-plugin-parent"
 type = "pre_agent"
-command = 'exec sh "$PLUGIN_ROOT/hooks/probe-parent.sh"'
+command = 'exec sh "$PLUGIN_ROOT/hooks/plugin-parent.sh"'
 timeout = 10.0
 description = "The Vibe process this session runs under and the state file that number and the folder name (#532)"
 """
@@ -100,7 +100,7 @@ class Two(World):
             .replace("__MESSAGES__", str(self.top / "mcp.jsonl"))
             .replace("__PARENTS__", str(self.top / "parents.jsonl")))
         (plugin / "server.sh").chmod(0o755)
-        hook = plugin / "hooks/probe-parent.sh"
+        hook = plugin / "hooks/plugin-parent.sh"
         hook.write_text(HOOK.replace("__LOG__", str(self.top / "hooks.jsonl")))
         hook.chmod(0o755)
         manifest = plugin / "ai.mistral.vibe/hooks.toml"

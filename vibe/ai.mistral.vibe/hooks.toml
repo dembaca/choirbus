@@ -3,7 +3,7 @@
 # at a turn's end and the sub-agent guard.
 #
 # Each hook is a POSIX sh script in hooks/, sharing hooks/hook-lib.sh; the
-# scripts log to $PLUGIN_DATA/probe/events.jsonl (never a prompt, a reply or a
+# scripts log to $PLUGIN_DATA/log/events.jsonl (never a prompt, a reply or a
 # tool's arguments) and hold no token. Commands run with PLUGIN_ROOT and
 # PLUGIN_DATA in the environment (Vibe sets both for plugin hooks) and cwd in
 # the session's pinned copy of the plugin.

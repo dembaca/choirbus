@@ -5,7 +5,7 @@ says nothing when the script a command names is missing or not executable: the p
 half its work. The other direction matters as much: a script or a helper nothing names is dead
 weight in every install, and no test can see it.
 
-    uv run --directory mcp pytest ../tests/vibe/test_vibe_hooks_wired.py -q
+    uv run --directory mcp pytest ../tests/hooks/test_vibe_hooks_wired.py -q
 """
 
 from __future__ import annotations

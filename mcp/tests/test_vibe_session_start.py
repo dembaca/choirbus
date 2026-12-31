@@ -79,13 +79,13 @@ class World:
         payload = {"hook_event_name": "session_start", "source": source, "session_id": "v-1",
                    "cwd": str(self.folder)}
         env = {"PATH": os.environ["PATH"], "HOME": str(self.top / "home"),
-               "PLUGIN_DATA": str(self.data), "CB_PROBE_STATE_DIR": str(self.state),
+               "PLUGIN_DATA": str(self.data), "CB_PLUGIN_STATE_DIR": str(self.state),
                "CB_VIBE_PID": PID}
         ran = subprocess.run([sys.executable, "-IS", str(HOOK)], input=json.dumps(payload),
                              env=env, capture_output=True, text=True, timeout=30)
         assert ran.returncode == 0, ran.stderr
         assert ran.stdout == "", ran.stdout  # the hook's answer is the shell hook's
-        lines = (self.data / "probe" / "events.jsonl").read_text().splitlines()
+        lines = (self.data / "log" / "events.jsonl").read_text().splitlines()
         return json.loads(lines[-1])["payload"]
 
 
@@ -147,10 +147,10 @@ def test_without_a_vibe_pid_nothing_is_named(tmp_path: Path) -> None:
     kept = w.kept_already()
     payload = {"hook_event_name": "session_start", "source": "startup", "cwd": str(w.folder)}
     env = {"PATH": os.environ["PATH"], "HOME": str(w.top / "home"), "PLUGIN_DATA": str(w.data),
-           "CB_PROBE_STATE_DIR": str(w.state)}
+           "CB_PLUGIN_STATE_DIR": str(w.state)}
     ran = subprocess.run([sys.executable, "-IS", str(HOOK)], input=json.dumps(payload), env=env,
                          capture_output=True, text=True, timeout=30)
     assert ran.returncode == 0, ran.stderr
-    seen = json.loads((w.data / "probe" / "events.jsonl").read_text().splitlines()[-1])["payload"]
+    seen = json.loads((w.data / "log" / "events.jsonl").read_text().splitlines()[-1])["payload"]
     assert seen["bus"] == "no pid"
     assert kept.exists()

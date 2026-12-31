@@ -8,7 +8,7 @@ so its reason names the plugin, not the probe skeleton the plugin grew out of (#
 The hook is run as hook-lib.sh runs it, with PLUGIN_ROOT in the environment and the payload on
 stdin; no Vibe and no bus is needed.
 
-    uv run --directory mcp pytest ../tests/vibe/test_vibe_guard.py -q
+    uv run --directory mcp pytest ../tests/hooks/test_vibe_guard.py -q
 """
 
 from __future__ import annotations

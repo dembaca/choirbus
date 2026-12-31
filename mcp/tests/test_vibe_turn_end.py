@@ -84,7 +84,7 @@ class Vibe:
         hook = await asyncio.create_subprocess_exec(
             "/bin/sh", str(self.root / "hooks" / script), cwd=self.root,
             env={"PATH": os.environ["PATH"], "HOME": str(self.home), "PLUGIN_ROOT": str(self.root),
-                 "PLUGIN_DATA": str(self.data), "CB_PROBE_PYTHON": self.python,
+                 "PLUGIN_DATA": str(self.data), "CB_PLUGIN_PYTHON": self.python,
                  # no CB_VIBE_PID: the shell's hook-lib.sh takes the process for this session
                  # from $PPID alone, and that is this test's process (#532).
                  # neither may lead the hook away from its own server
@@ -96,7 +96,7 @@ class Vibe:
 
     def came(self, event="turn_end"):
         """What the log says came of each turn end, or of each pass of the loop ("wake")."""
-        lines = (self.data / "probe/events.jsonl").read_text()
+        lines = (self.data / "log/events.jsonl").read_text()
         assert "SECRET-REPLY" not in lines
         return [e["payload"]["bus"] for e in map(json.loads, lines.splitlines()) if e["event"] == event]
 
@@ -367,7 +367,7 @@ async def test_a_pass_wakes_the_agent_only_while_something_waits(vibe, serve, wa
 async def test_a_prompt_of_the_persons_own_goes_through_unasked(vibe, prompt):
     """RT-6.69: also one that quotes the loop's words, and with no server there."""
     assert await vibe.lets_through(prompt)
-    assert not (vibe.data / "probe").exists()
+    assert not (vibe.data / "log").exists()
 
 
 async def test_an_agent_that_has_not_signed_on_is_not_woken(vibe, serve, waits):

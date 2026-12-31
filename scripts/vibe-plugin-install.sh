@@ -117,10 +117,10 @@ trap 'exit 130' INT TERM HUP
 
 new="$stage/new"
 cp -RL "$source_dir" "$new"
-printf 'CB_PROBE_PYTHON=%q\n' "$python" > "$new/hooks/probe-env.sh"
+printf 'CB_PLUGIN_PYTHON=%q\n' "$python" > "$new/hooks/plugin-env.sh"
 # The one copy of /choirbus-join's lines (cli/choirbus-login.sh), run by the pre_agent hook;
 # exported: join.py reads it as a child process of hook-lib.sh
-printf 'CB_LOGIN_SCRIPT=%q\nexport CB_LOGIN_SCRIPT\n' "$checkout/cli/choirbus-login.sh" >> "$new/hooks/probe-env.sh"
+printf 'CB_LOGIN_SCRIPT=%q\nexport CB_LOGIN_SCRIPT\n' "$checkout/cli/choirbus-login.sh" >> "$new/hooks/plugin-env.sh"
 
 written="$("$python" -I - "$new" "$checkout" "$workspace" "$venv" <<'PY'
 """Writes the settings into the copy's mcp.json, checks the copy, prints what was written."""

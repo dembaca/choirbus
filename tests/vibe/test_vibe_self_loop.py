@@ -101,7 +101,7 @@ def self_loop() -> Iterator[SelfLoop]:
             for server in (model, bus):
                 server.shutdown()
         got.requests["all"] = model.requests["main"]
-        got.asked = [e["payload"]["bus"] for e in w._take("vibe-home/plugin-data/**/probe/events.jsonl")
+        got.asked = [e["payload"]["bus"] for e in w._take("vibe-home/plugin-data/**/log/events.jsonl")
                      if e["event"] == "wake"]
         got.egress = model.egress
         got.left_running = [m["pid"] for m in w._take("mcp.jsonl") if "pid" in m and _ends(m["pid"])]

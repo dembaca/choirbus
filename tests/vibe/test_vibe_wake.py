@@ -126,7 +126,7 @@ def _drive(w: World, model: FakeModel, bus: WakeBus, vibe: AppServer) -> Session
         before, began = len(model.requests["main"]), time.monotonic()
         vibe.call(method, sessionId=sid, **params)
         ended = vibe.ended.get(timeout=CALL_LIMIT_S)
-        asked = [e["payload"]["bus"] for e in w._take("vibe-home/plugin-data/**/probe/events.jsonl")
+        asked = [e["payload"]["bus"] for e in w._take("vibe-home/plugin-data/**/log/events.jsonl")
                  if e["event"] == "wake"]
         prompts = [str([m for m in r["messages"] if m["role"] == "user"][-1]["content"])
                    for r in model.requests["main"][before:]]

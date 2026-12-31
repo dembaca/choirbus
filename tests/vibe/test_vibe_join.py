@@ -2,7 +2,7 @@
 against the fake model and the stand-in bus of test_vibe_e2e.py: the command's answer — the
 lines of cli/choirbus-login.sh, a waiting login's invented link and code among them — reaches
 the person's transcript alone. The model never sees the prompt, the answer, the link or the
-code, not in a later turn and not after a trusted resume; the probe log keeps none of it; no
+code, not in a later turn and not after a trusted resume; the hook log keeps none of it; no
 login is marked shown (the hook makes no POST /v1/login/shown, as Claude Code's command);
 `rotate` is refused in one line, without a server our own first line answers (not the
 script's Claude-Code advice), whatever the shell that started `vibe` holds the command shows
@@ -56,7 +56,7 @@ def _join() -> Any:
     return join
 
 
-def test_the_probe_log_keeps_one_word_of_state() -> None:
+def test_the_hook_log_keeps_one_word_of_state() -> None:
     """What the note reads out of the script's lines: on or off the bus and the state, or the
     script's no-server line — never a link, a code or a reason."""
     join = _join()
@@ -225,11 +225,11 @@ def _secret(haystack: str) -> list[str]:
     return [w for w in (LINK, CODE) if w in haystack]
 
 
-def _probe_env(w: Any) -> None:
+def _plugin_env(w: Any) -> None:
     """What the installer writes beside the plugin (scripts/vibe-plugin-install.sh): the one
     copy of the command's lines, cli/choirbus-login.sh of this checkout, exported for the
     hook's child process."""
-    (w.project / ".vibe/plugins/choirbus-vibe/hooks/probe-env.sh").write_text(
+    (w.project / ".vibe/plugins/choirbus-vibe/hooks/plugin-env.sh").write_text(
         f"CB_LOGIN_SCRIPT={ROOT}/cli/choirbus-login.sh\nexport CB_LOGIN_SCRIPT\n")
 
 
@@ -239,7 +239,7 @@ def joined() -> Iterator[Join]:
     got = Join()
     with (world() as w, FakeModel({"main": [text(REPLY)], "child": [text("no child was planned")]}) as model,
           JoinBus(WAITING) as bus):
-        _probe_env(w)
+        _plugin_env(w)
         for server in (model, bus):
             threading.Thread(target=server.serve_forever, daemon=True).start()
         bus.endpoint_file(w)
@@ -269,14 +269,14 @@ def joined() -> Iterator[Join]:
                 server.shutdown()
         got.shown = [c["path"] for c in bus.calls]
         got.egress = model.egress
-        got.events = "".join(p.read_text() for p in w.top.glob("vibe-home/plugin-data/**/probe/events.jsonl"))
+        got.events = "".join(p.read_text() for p in w.top.glob("vibe-home/plugin-data/**/log/events.jsonl"))
         yield got
 
 
 def test_the_waiting_answer_reaches_the_person_alone(joined: Join) -> None:
     assert not _secret(json.dumps(joined.requests)), "link and code never reach the model"
     assert "On the bus" not in joined.history["join"]
-    assert not _secret(joined.events), "the probe log keeps neither link nor code"
+    assert not _secret(joined.events), "the hook log keeps neither link nor code"
     for line in ("Approve at: this machine (the device login)", f"Link: {LINK}", f"Code: {CODE}",
                  "To approve: open the link, log in and type the code.", "Good for: 500 s",
                  "Login state: waiting"):
@@ -318,7 +318,7 @@ def test_before_the_first_bus_tool_call() -> None:
     first bus tool call), never the script's advice for Claude Code's /mcp, to the person
     alone, and the prompt is refused."""
     with (world() as w, FakeModel({"main": [text(REPLY)], "child": [text("no child")]}) as model):
-        _probe_env(w)
+        _plugin_env(w)
         threading.Thread(target=model.serve_forever, daemon=True).start()
         (w.top / "vibe-home/config.toml").write_text(CONFIG.format(url=model.url))
         vibe = AppServer(w, model.url)
@@ -340,7 +340,7 @@ def _refused_without_an_answer(env: dict[str, str] | None) -> None:
     prints nothing): the plain line refuses the prompt, and the model is never asked."""
     with (world() as w, FakeModel({"main": [text(REPLY)], "child": [text("no child")]}) as model):
         if env is not None:
-            (w.project / ".vibe/plugins/choirbus-vibe/hooks/probe-env.sh").write_text(
+            (w.project / ".vibe/plugins/choirbus-vibe/hooks/plugin-env.sh").write_text(
                 "\n".join(f"{k}={v}" for k, v in env.items()) + "\nexport CB_LOGIN_SCRIPT\n")
         threading.Thread(target=model.serve_forever, daemon=True).start()
         (w.top / "vibe-home/config.toml").write_text(CONFIG.format(url=model.url))

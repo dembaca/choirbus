@@ -1,5 +1,5 @@
 #!/bin/sh
-# session_start probe: logs the payload (source: startup | resume | clear | fork)
+# session_start: logs the payload (source: startup | resume | clear | fork)
 # and has the agent call bus_info first. Vibe starts a plugin's MCP server for
 # good only with the first call of one of its tools: until then there is no
 # login, no presence and no inbox. The text goes to the model with the

@@ -64,9 +64,9 @@ def vibe_pid() -> str:
 
 
 def state_folder() -> str:
-    """The state folder of this session's files: CB_PROBE_STATE_DIR names another one; else the
+    """The state folder of this session's files: CB_PLUGIN_STATE_DIR names another one; else the
     one under HOME, which is the session's own (Vibe hands the server no XDG_STATE_HOME)."""
-    return os.environ.get("CB_PROBE_STATE_DIR") or os.path.join(os.environ["HOME"], ".local/state/choirbus")
+    return os.environ.get("CB_PLUGIN_STATE_DIR") or os.path.join(os.environ["HOME"], ".local/state/choirbus")
 
 
 def state_file(prefix: str, payload: dict[str, Any] | None = None) -> Path:

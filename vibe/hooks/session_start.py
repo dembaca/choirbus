@@ -103,7 +103,7 @@ def main() -> None:
     try:
         hook_json.write_log("session_start_name", seen)
     except (OSError, KeyError):
-        pass  # no PLUGIN_DATA, no folder to write in: a probe log that cannot be written
+        pass  # no PLUGIN_DATA, no folder to write in: a hook log that cannot be written
 
 
 if __name__ == "__main__":

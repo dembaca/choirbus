@@ -10,7 +10,7 @@ extension share (tests/vectors/login-lines.json): a waiting login's link and cod
 (#1260), then whether this session is on the bus (also the warning of a login that ended,
 #1617), the NATS login state with its start errors, and without a server the script's own
 causes with the last start's failure and its next step (#825). The script finds this
-session's server as under Claude Code (RT-6.17); its path stands in probe-env.sh, written by
+session's server as under Claude Code (RT-6.17); its path stands in plugin-env.sh, written by
 the installer (scripts/vibe-plugin-install.sh), and this adds the workspace of the plugin's
 mcp.json as CB_WORKSPACE, and CB_JOIN_URL and CB_SETTINGS_URL from it, whose values the
 script never prints; and it hands the Vibe process's pid on as CB_VIBE_PID, the number the
@@ -77,7 +77,7 @@ def mcp_env() -> dict[str, str]:
 
 
 def state_of(lines: list[str]) -> str:
-    """One word of state for the probe log, read from the script's own line prefixes: never
+    """One word of state for the hook log, read from the script's own line prefixes: never
     a link, a code or a reason."""
     if any(line.startswith(NO_SERVER) for line in lines):
         return "no server"

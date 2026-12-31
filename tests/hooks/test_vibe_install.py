@@ -1,7 +1,10 @@
 """scripts/vibe-plugin-install.sh: what it writes into a project, and what it leaves alone (#532).
 
-`uv` is a stand-in here, so nothing is built and no Vibe is needed; the install with the real
-`uv`, the real server and a real Vibe is in test_vibe_e2e.py.
+`uv` is a stand-in here, so nothing is built and no Vibe is needed, which is why it runs in
+`tests/hooks` with the checks CI makes; the install with the real `uv`, the real server and a real
+Vibe is in [tests/vibe/test_vibe_e2e.py](../vibe/test_vibe_e2e.py).
+
+    uv run --directory mcp pytest ../tests/hooks/test_vibe_install.py -q
 """
 
 from __future__ import annotations
@@ -101,13 +104,13 @@ def test_paths_are_quoted_where_they_become_shell_code(machine: Machine) -> None
     venv = machine.top / "home" / AWKWARD
     got = machine.install("--venv", str(venv))
     assert got.returncode == 0, got.stderr
-    said = subprocess.run(["sh", "-c", '. "$1" && printf %s "$CB_PROBE_PYTHON"', "sh",
-                           str(machine.plugin / "hooks/probe-env.sh")], cwd=machine.top,
+    said = subprocess.run(["sh", "-c", '. "$1" && printf %s "$CB_PLUGIN_PYTHON"', "sh",
+                           str(machine.plugin / "hooks/plugin-env.sh")], cwd=machine.top,
                           capture_output=True, text=True, check=True).stdout
     assert said == f"{venv}/bin/python"
     # The one copy of /choirbus-join's lines, run by the pre_agent hook (join.py)
     script = subprocess.run(["sh", "-c", '. "$1" && printf %s "$CB_LOGIN_SCRIPT"', "sh",
-                             str(machine.plugin / "hooks/probe-env.sh")], cwd=machine.top,
+                             str(machine.plugin / "hooks/plugin-env.sh")], cwd=machine.top,
                             capture_output=True, text=True, check=True).stdout
     assert script == f"{ROOT}/cli/choirbus-login.sh"
     assert not list(machine.top.rglob("pwned"))

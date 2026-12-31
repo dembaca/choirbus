@@ -7,7 +7,7 @@ which json.dumps wrote, so a path that is not ASCII stands there escaped (`/w/B\
 reader that takes the text as it stands cuts the key from the escape: the file is never found and
 the line silently disappears. No Vibe and no bus is needed here.
 
-    uv run --directory mcp pytest ../tests/vibe/test_vibe_statusline.py -q
+    uv run --directory mcp pytest ../tests/hooks/test_vibe_statusline.py -q
 """
 
 from __future__ import annotations
