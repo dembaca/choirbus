@@ -248,6 +248,18 @@ def test_an_answer_is_said_by_its_status_and_one_of_the_console_s_words() -> Non
     assert "/login" not in said and "fresh" not in said
 
 
+def test_the_answer_waits_for_the_card_the_way_the_page_does() -> None:
+    """Asks.tsx keeps its yes disabled while the card says `class_pending`, and only the card states an ask's class: the
+    row reads the same field, so it waits as a person's page does."""
+    import smoke_rows_quickstart
+
+    assert smoke_rows_quickstart._class_pending({"card": {"class_pending": True}}) is True
+    assert smoke_rows_quickstart._class_pending({"card": {"class_pending": None}}) is False
+    assert smoke_rows_quickstart._class_pending({"card": {"sha256": "ab"}}) is False
+    assert smoke_rows_quickstart._class_pending({"card": "not a card"}) is False
+    assert smoke_rows_quickstart._class_pending(None) is False
+
+
 def test_the_fingerprint_sources_are_the_four_the_start_can_name() -> None:
     """hostsettings.State.fingerprint_source: hand, dns, tls-only, none. A TXT record is a source of its own, and a run
     that printed it as "other" hid which half of the gate it stood at."""

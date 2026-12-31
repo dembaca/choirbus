@@ -307,6 +307,27 @@ def _shown_ask(browser: Any, ask: str) -> dict | None:
     return next((r for r in rows if r.get("id") == ask and r.get("card")), None)
 
 
+def _class_pending(shown: dict | None) -> bool:
+    """What the page reads before a yes: the card's `class_pending` (Asks.tsx, `awaitsClass`). Only the card states an
+    ask's class, so a yes sent before it is read is refused, and the page keeps its button disabled until then."""
+    card = (shown or {}).get("card")
+    return isinstance(card, dict) and card.get("class_pending") is True
+
+
+async def _answer_now(browser: Any, ask: str, *, wait_class: float = 0) -> tuple[int, Any]:
+    """`POST /v1/asks/answer` as the page sends it (RT-6.43 step 14): the ask's row read just before, so the hash is
+    the one this session shows now; with `wait_class`, the wait the page's disabled button makes, up to that many
+    seconds, for the card that states the class."""
+    end = time.monotonic() + wait_class
+    shown = await _shown_ask(browser, ask)
+    while wait_class and _class_pending(shown) and time.monotonic() < end:
+        await asyncio.sleep(1)
+        shown = await _shown_ask(browser, ask)
+    card = (shown or {}).get("card") or {}
+    return console_fetch(browser, "POST", "/v1/asks/answer",
+                         {"ask": ask, "choice": "go", "card": card.get("sha256")})
+
+
 async def _answer_first_ask(row: str, user: str, a: Agent, browser: Any) -> None:
     """The first agent in the home asks; `user` answers in the session logged in before it."""
     if not check(row, await a.approve(timeout=60), f"{user}: the agent's login is approved", a.log()[-400:]):
@@ -321,15 +342,15 @@ async def _answer_first_ask(row: str, user: str, a: Agent, browser: Any) -> None
     shown = await _until(lambda: _shown_ask(browser, ask), 60, step=0.5)
     if not check(row, bool(shown), f"{user}: the ask shows in the console session"):
         return
-    answer = {"ask": ask, "choice": "go", "card": shown["card"]["sha256"]}
-    status, doc = console_fetch(browser, "POST", "/v1/asks/answer", answer)
+    status, doc = await _answer_now(browser, ask, wait_class=60)
     if not check(row, status in (200, 202), f"{user}: the answer is taken without a new login", (status, doc)):
         # The red stays a red. Said here: the status as a number and the state as one of the console's own words,
-        # never the document, which carries the path of a fresh login; and whether a later try is taken at all.
+        # never the document, which carries the path of a fresh login; and whether a later try is taken at all. Each
+        # try reads the ask's row again first, so it sends the hash the session shows then and not a stale card's.
         say(f"   {_answer_words(status, doc)}")
         for at, since in ((5, 0), (30, 5)):
             await asyncio.sleep(at - since)
-            again_status, again_doc = console_fetch(browser, "POST", "/v1/asks/answer", answer)
+            again_status, again_doc = await _answer_now(browser, ask, wait_class=0)
             said = "taken" if again_status in (200, 202) else "still refused"
             say(f"   {said} after {at} s: {_answer_words(again_status, again_doc)}")
     ev = await events_until(a, lambda e: ask in str(e) and bool(e.get("from_trusted_human")), 30)
