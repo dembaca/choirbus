@@ -468,9 +468,12 @@ def forget_signed_patterns(page: Page) -> None:
 
 
 def _seen(page: Page) -> list[str]:
-    """What a picture of the page could show as text: its title, its text and what stands in its fields."""
+    """What a picture of the page could show as text: its title, its text and what stands in the fields it shows. The
+    Manage page of a person with a passkey has their pin line, public keys in base64, in a box that is folded: it is in
+    no picture, but looks like a JWT."""
     return [page.title(), page.locator("body").inner_text(timeout=5_000), *page.evaluate(
-        "[...document.querySelectorAll('input, textarea, select')].flatMap((e) => [e.value, e.placeholder ?? ''])")]
+        "[...document.querySelectorAll('input, textarea, select')].filter((e) => e.checkVisibility())"
+        ".flatMap((e) => [e.value, e.placeholder ?? ''])")]
 
 
 def _picture(page: Page, name: str, **how: Any) -> str | None:

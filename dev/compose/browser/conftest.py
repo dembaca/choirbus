@@ -24,7 +24,7 @@ WATCH: pytest.StashKey[Watch] = pytest.StashKey()       # and what went wrong in
 
 # run.sh stops all tests after 12 minutes, and then nothing of what they said is printed. So a test begins only when it
 # could use up its own limit, then PICTURE_SEC and TEARDOWN_SEC, and still end before that: the pictures (320 s) until
-# 5:00, any other (180 s) until 7:20. In a sound run the pictures begin after about 2 minutes and the last test after 5.
+# 5:00, any other (180 s) until 7:20. In run 52872328582 the pictures began after 2:40 and the last test after 4:35.
 ALL_SEC = 710       # the 12 minutes, less what pytest needs to start
 PICTURE_SEC = 30
 TEARDOWN_SEC = 60

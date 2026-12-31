@@ -61,7 +61,7 @@ The repository, its job logs and its artifacts are public.
 
 - **The artifact** holds `screenshots/*.png` and nothing else: no trace, video or page source.
   Only a page at the console's address without a password field is pictured, and none where the address, the text or a
-  field has what `logcheck.py` looks for, a login link or a code (`pictures.py`), looked at before and after the
+  field that shows has what `logcheck.py` looks for, a login link or a code (`pictures.py`), looked at before and after the
   picture. In doubt there is no picture: `steps.screenshot` then fails the test and names the kind. A failed test
   leaves a picture of each page it had open, `failure-<test>-<n>.png`, or a line in the log that says why there is none.
 - **The job log.** What `seed.sh`, the tests and the containers say goes to files. `logcheck.py` prints a file
