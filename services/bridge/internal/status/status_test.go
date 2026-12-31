@@ -26,11 +26,14 @@ func (b *fakeBot) rec(s string) { b.f.calls[b.name] = append(b.f.calls[b.name], 
 
 func (b *fakeBot) SetStatus(_ context.Context, status string) error {
 	b.rec("status " + status)
-	return nil
+	return b.f.statusErr
 }
 
 func (b *fakeBot) SetCustomStatus(_ context.Context, emoji, text string, expires time.Time) error {
 	b.rec(fmt.Sprintf("custom %s|%s|%d", emoji, text, expires.Unix()))
+	if err := b.f.customErrFor[b.name]; err != nil {
+		return err
+	}
 	return b.f.customErr
 }
 
@@ -40,13 +43,16 @@ func (b *fakeBot) ClearCustomStatus(context.Context) error {
 }
 
 type fakeBots struct {
-	calls     map[string][]string
-	none      bool
-	customErr error
+	calls        map[string][]string
+	none         bool
+	noneFor      map[string]bool  // agents without a bot this pass
+	customErr    error            // every custom status write fails
+	customErrFor map[string]error // one agent's custom status write fails
+	statusErr    error            // every presence write fails
 }
 
 func (f *fakeBots) Bot(_ context.Context, name, _ string) Bot {
-	if f.none {
+	if f.none || f.noneFor[name] {
 		return nil
 	}
 	return &fakeBot{f, name}
@@ -94,6 +100,26 @@ func (e *env) pass(t *testing.T, writes int) {
 }
 
 func unix(d time.Duration) int64 { return now.Add(d).Unix() }
+
+// addFreshAgent gives name agent "a"'s state beside the claims already there: a
+// claim in "home", a fresh presence and a shown status of 10 minutes. A round
+// holds what was observed in it, so the claimants there are observed again.
+func (e *env) addFreshAgent(name string) {
+	names := append(e.claims.Claimants("home"), name)
+	e.claims.Begin()
+	for _, n := range names {
+		e.claims.Observed("home", n, 2, now.Add(-time.Hour))
+	}
+	e.claims.Seed(now)
+	e.claims.Commit()
+	e.snap.Observed(name, "o", "", presence.Online, now.Add(-10*time.Second))
+	e.shown.Observed(name, &presence.Shown{Home: "home", Emoji: "hammer_and_wrench", Text: "working · ~home",
+		Until: now.Add(10 * time.Minute)}, now)
+}
+
+// unclaim makes no claimant a member: nothing is wanted any more, so a bot this
+// process showed is cleared.
+func (e *env) unclaim() { e.m.Member = func(string, string) bool { return false } }
 
 func TestClaimsNotReadWriteNothing(t *testing.T) {
 	e := newEnv(t)
@@ -371,4 +397,54 @@ func TestNothingIsWrittenWhileTheHolderSourceIsUnread(t *testing.T) {
 	e.pass(t, 0)
 	e.m.Holders = holderIs("a")
 	e.pass(t, 1)
+}
+
+// #1892: a write that fails is left out of the count and tried again, on both
+// halves of Pass - the status a name should show and the clearing of one that is
+// no longer shown - and a pass that writes one bot and fails another counts the
+// one.
+func TestEachFailingWriteIsLeftOutOfTheCountAndTriedAgain(t *testing.T) {
+	t.Run("a failed status write does not hide the other bot", func(t *testing.T) {
+		e := newEnv(t)
+		e.addFreshAgent("b")
+		custom := fmt.Sprintf("custom hammer_and_wrench|working · ~home|%d", unix(10*time.Minute))
+		e.bots.customErrFor = map[string]error{"a": errors.New("boom")}
+		e.pass(t, 1)
+		// the failed write is attempted and recorded, and counts for nothing
+		e.want(t, "a", "status online", custom)
+		e.want(t, "b", "status online", custom)
+		e.bots.customErrFor = nil
+		e.pass(t, 1)
+		e.want(t, "a", "status online", custom, "status online", custom)
+		e.want(t, "b", "status online", custom)
+	})
+
+	t.Run("a failed clear is not counted and is tried again", func(t *testing.T) {
+		e := newEnv(t)
+		e.pass(t, 1)
+		e.unclaim()
+		e.bots.statusErr = errors.New("boom")
+		e.pass(t, 0)
+		if _, ok := e.m.applied["a"]; !ok {
+			t.Fatal("a failed clear dropped the record")
+		}
+		e.bots.statusErr = nil
+		e.pass(t, 1)
+		if _, ok := e.m.applied["a"]; ok {
+			t.Fatal("a cleared bot is still recorded")
+		}
+	})
+
+	t.Run("a clear without a bot is not counted and is tried again", func(t *testing.T) {
+		e := newEnv(t)
+		e.pass(t, 1)
+		e.unclaim()
+		e.bots.noneFor = map[string]bool{"a": true}
+		e.pass(t, 0)
+		if _, ok := e.m.applied["a"]; !ok {
+			t.Fatal("a clear without a bot dropped the record")
+		}
+		e.bots.noneFor = nil
+		e.pass(t, 1)
+	})
 }
