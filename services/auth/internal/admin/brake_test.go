@@ -7,6 +7,7 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"net/http/httptest"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"github.com/dembaca/choirbus/services/auth/internal/callout"
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
+	"github.com/dembaca/choirbus/services/auth/internal/token"
 )
 
 // brakeOn is a brake on a file with these lines; nil lines: a configured file that is missing.
@@ -145,9 +147,9 @@ func TestAStarLineHoldsEveryPersonButLeavesAnAdministratorsBusTokenThrough(t *te
 	want(t, "an administrator on an anyPerson route", code, 200, body)
 }
 
-// `authd dir members rm` is the members PATCH, an anyPerson route that takes the home's owner:
-// with a line "*" an administrator removes a member of a home they own, a plain owner is held.
-func TestAStarLineLeavesMembersRmToAnAdministratorOnly(t *testing.T) {
+// `authd dir members rm` is the members PATCH, an anyPerson route that takes the home's owner and
+// adds as well as removes: with a line "*" it holds an administrator in a home they own too.
+func TestAStarLineHoldsMembersRmForAnAdministratorToo(t *testing.T) {
 	e := byName(t, Config{}, "bob")
 	if _, err := e.store.PutChannel(ctx(t), directory.Channel{Name: "office", Owner: "sub-alice", Members: []string{"sub-bob"}}, 0); err != nil {
 		t.Fatal(err)
@@ -167,9 +169,9 @@ func TestAStarLineLeavesMembersRmToAnAdministratorOnly(t *testing.T) {
 	code, body := rm(e.carol, "home")
 	wantHeld(t, "a plain member removes bob from her home", code, body)
 	code, body = rm(e.admin, "office")
-	want(t, "an administrator removes bob from her home", code, 200, body)
-	if c, _, _, _ := e.store.Channel(ctx(t), "office"); len(c.Members) != 0 {
-		t.Fatalf("office's members after the removal: %v", c.Members)
+	wantHeld(t, "an administrator removes bob from her home", code, body)
+	if c, _, _, _ := e.store.Channel(ctx(t), "office"); len(c.Members) != 1 {
+		t.Fatalf("office's members after a refused removal: %v", c.Members)
 	}
 	if m := e.members(t); len(m) != 1 {
 		t.Fatalf("home's members: %v", m)
@@ -183,8 +185,11 @@ func TestAKeyLineHoldsAnAdministratorDespiteAStarLine(t *testing.T) {
 	}
 	for _, line := range []string{"sub:sub-alice", "alice"} {
 		f := sameStore(t, e, Config{Brake: brakeOn(t, "*", line)})
-		code, body, _ := f.do(t, "GET", "/v1/directory/pending", e.admin, "")
-		wantHeld(t, "alice by "+line+" beside *", code, body)
+		for pattern := range cleanupRoutes {
+			method, path, _ := strings.Cut(pattern, " ")
+			code, body, _ := f.do(t, method, strings.ReplaceAll(path, "{name}", "home"), e.admin, "{}")
+			wantHeld(t, "alice by "+line+" beside * on "+pattern, code, body)
+		}
 	}
 }
 
@@ -225,6 +230,8 @@ func TestAStarLineLeavesAnAdministratorOnlyTheRoutesThatCleanUp(t *testing.T) {
 		{"GET", "/v1/my-agents", ""},
 		{"DELETE", "/v1/admin/homes/home/halt", ""},
 		{"POST", "/v1/admin/homes/home/offer", `{"to":"bob"}`},
+		{"POST", "/v1/admin/homes/home/retire", ""},
+		{"PATCH", "/v1/directory/channels/home/members", `{"remove_names":["bob"]}`},
 		{"GET", "/v1/admin/homes/home/groups", ""},
 		{"POST", "/v1/directory/init", ""},
 		{"PUT", "/v1/directory/accounts/mattermost/bob", `{"sub":"sub-bob"}`},
@@ -251,6 +258,23 @@ func TestEveryRouteThatCleansUpIsARouteOfTheAPI(t *testing.T) {
 		code, body, _ := e.do(t, method, path, e.admin, "{}")
 		if strings.Contains(body, "404 page not found") || code == 405 || strings.Contains(body, "stopped by the emergency brake") {
 			t.Fatalf("%s: %d %s", pattern, code, body)
+		}
+	}
+}
+
+// The brake comes before the login rule, which enrols a console person the directory does not
+// know yet: a person the brake holds is refused before anything is written of them.
+func TestABrakedConsolePersonIsRefusedBeforeTheyAreEnrolled(t *testing.T) {
+	for _, line := range []string{"sub:sub-newbie", "newbie", "*"} {
+		var enrolled []string
+		e := setupHomes(t, Config{Brake: brakeOn(t, line), Enrol: func(_ context.Context, id token.Identity) error {
+			enrolled = append(enrolled, id.Owner)
+			return nil
+		}})
+		code, body, _ := e.do(t, "GET", "/v1/homes", e.console("newbie", false), "")
+		wantHeld(t, "newbie by "+line, code, body)
+		if len(enrolled) != 0 {
+			t.Fatalf("newbie by %s: enrolled %v", line, enrolled)
 		}
 	}
 }

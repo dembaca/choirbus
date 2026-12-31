@@ -287,11 +287,12 @@ func (h *handler) auth(kind routeKind, next authed) http.HandlerFunc {
 			h.refuse(w, r, http.StatusTooManyRequests, "too many requests", "rate limit per identity", &id)
 			return
 		}
-		// the login rule's store reads come after the rate limit per identity
-		if h.viaPerson(raw) && !h.underRule(w, r, id) {
+		// the brake before the login rule, which may enrol (write) an identity the directory
+		// does not know yet; both read the store only after the rate limit per identity
+		if !h.unbraked(w, r, id, h.viaPerson(raw)) {
 			return
 		}
-		if !h.unbraked(w, r, id, h.viaPerson(raw)) {
+		if h.viaPerson(raw) && !h.underRule(w, r, id) {
 			return
 		}
 		if kind == adminOnly && !h.isAdmin(id) {
@@ -320,17 +321,17 @@ func (h *handler) brakeAnchor(ctx context.Context, id token.Identity) (string, e
 }
 
 // cleanupRoutes are the routes an administrator's bus client token keeps under a line "*" of the
-// emergency brake (RT-6.39 step 4): stopping a home and taking away, and the directory reads that
-// find what to take away. Nothing that adds, lifts a halt, hands a home on or reads a post.
+// emergency brake (RT-6.39 step 4): halting a home, taking away an account or a claim, and the
+// directory reads that find them. Nothing that adds, lifts a halt, retires (it cannot be undone),
+// hands a home on or reads a post; not the members route either, which takes only a home's owner
+// and adds as well as removes.
 var cleanupRoutes = map[string]bool{
 	"POST /v1/admin/homes/{name}/halt":                true, // stops a home
-	"POST /v1/admin/homes/{name}/retire":              true, // retires a home
-	"PATCH /v1/directory/channels/{name}/members":     true, // `authd dir members rm`, as far as the role allows
 	"DELETE /v1/directory/accounts/mattermost/{name}": true, // takes a chat account off its identity
 	"DELETE /v1/directory/pending/{name}":             true, // drops a claim not yet confirmed
 	"GET /v1/admin/homes/orphaned":                    true, // finds the homes whose owner is gone
 	"GET /v1/directory/channels":                      true, // `authd dir show`
-	"GET /v1/directory/channels/{name}":               true, // one home's record, read before `members rm`
+	"GET /v1/directory/channels/{name}":               true, // one home's record
 	"GET /v1/directory/pending":                       true, // the claims to drop
 	"GET /v1/directory/accounts/mattermost/{name}":    true, // the account to take off
 }

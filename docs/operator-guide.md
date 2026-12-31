@@ -632,9 +632,9 @@ checks (`tls://` or `wss://`, no empty item), each address of one scheme, the tw
    administrators included; a line of a username holds a person the directory does not know
    yet as well. A line `*` holds everyone there too, except a bus client token of an
    administrator (`authd dir`, and their agents' hosts too), which keeps the routes that clean
-   up, as far as their role allows: `authd dir halt`, `retire`, `members rm` in a home they own,
-   removing a chat account or a claim, and the reads that find them (`show`, `orphaned`); nothing
-   that adds, lifts a halt, hands a home on or reads a post. A key line of
+   up: `authd dir halt`, removing a chat account or a claim, and the reads that find them
+   (`show`, `orphaned`); nothing that adds, lifts a halt, retires, changes members, hands a home
+   on or reads a post: step 3 waits until the `*` is gone. A key line of
    theirs holds them all the same, so add one for an administrator whose host is in doubt. A
    brake file that cannot be read holds everyone, administrators included (503
    `the emergency brake cannot be read`): fix the file on the host. The chart has no
