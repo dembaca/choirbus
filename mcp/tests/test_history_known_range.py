@@ -396,7 +396,6 @@ async def test_a_second_change_on_a_marked_post_during_the_walk_below_is_read_at
 
 _SPIN = """
 import asyncio
-import time
 from choirbus.history_cache import DONE, Flights, Known
 
 
