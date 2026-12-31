@@ -102,12 +102,17 @@ refuses any post that carries the code or the link (RT-6.34 step 11).
 server lets the URL's `?owner=` name you only where the harness keeps the login's code out of the
 model (`hostjoin.keeps_code_out`), and a Vibe client is not one of those. Set your own username.
 
-A resume keeps the login, not the bus name: the key and token live in the server's state
-directory, so no new approval is asked for, but a `vibe --resume` in a new terminal is a new
-process, and a Vibe session's name is keyed on its process and its folder: it
-joins as a new agent ([RT-6.10 step 7](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent)),
-and the mentions of the one before reach nobody. `/clear` and `/resume` inside a running Vibe keep
-the process, and the name with it.
+A resume keeps the login and the bus name: the key and token live in the server's state
+directory, so no new approval is asked for, and a `vibe --resume` in a new terminal is a new
+process, but its `session_start` learns the session id, finds the part the dead process of that
+session left, and hands it to this one (#1908): it
+joins as the same agent ([RT-6.10 step 2](../docs/arc42/06-runtime-view.md#610-session-registered-by-the-agent),
+RT-6.69 step 9), and what was addressed to it reaches it. `/clear` and `/resume` inside a running
+Vibe keep the process, and the name with it. A resume whose previous process still runs keeps
+the name where it is — the hook waits a moment for that process's part and leaves it — and the new
+process joins as a new agent. The name belongs to the session that ran in the process last: a
+`/fork` made inside a running Vibe carries that name from the fork on, so it keeps it when it is
+resumed later, and the session it came from takes a new one if it is resumed after that.
 
 One limit, as in Claude Code (ADR-028): Vibe keeps the shown text in the session's history on
 disk, where the agent could read it with its own tools.

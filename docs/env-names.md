@@ -535,7 +535,7 @@ piece 14d step 4a).
 | `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | |
 | `MM_TEAM_ID` | `CB_MM_TEAM_ID` | yes | read by nothing since 0.118.0 (ADR-032); refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | |
 
-#### Keys in the session files (19)
+#### Keys in the session files (21)
 
 These are keys in the files the bus writes into the host's state directory
 (`KEY=value` lines), not variables a person sets. A kept session file lives
@@ -560,6 +560,8 @@ either (see [Values the bus writes for itself](#values-the-bus-writes-for-itself
 | `MM_KEPT_WORKDIR` | `CB_KEPT_WORKDIR` | no | `cli/choirbus-lib.sh` | |
 | `MM_SERVER_ENDED` | `CB_SERVER_ENDED` | no | `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | no server writes it since 0.121.0: only the sweep reads it, for files of older releases |
 | `CB_SESSION_NONCE` | `CB_SESSION_NONCE` | no | `session_file.py` | new in 0.103.0: no old spelling, in `nonce-<uid>.env` (#163) |
+| `CB_VIBE_SESSION` | `CB_VIBE_SESSION` | no | `vibe/hooks/session_start.py` | new with #1908, no old spelling; in `session-vibe-<folder key>-<pid>.env`, the first 16 hex of the sha1 of the Vibe session id that process ran, as `keyed_path` hashes a session id: a resume hands that session's part to the new process by it, and nothing of the id itself is kept (RT-6.10 step 2, RT-6.69 step 9) |
+| `CB_AT` | `CB_AT` | no | `vibe/hooks/session_start.py` | new with #1908, no old spelling; in `session-vibe-<folder key>-<pid>.env`, the epoch second the hook wrote it: a resume takes no part handed on at or after that second, so a record another process wrote meanwhile is never its predecessor (RT-6.69 step 9) |
 | `MM_AGENT_ALIAS` | `CB_AGENT_ALIAS` | no | `hookapi.py`; `cli/choirbus-lib.sh` (`cb_agent_alias`), `cli/choirbus-statusline.sh` | new with #413 (ADR-018): in the endpoint file, the readable name the session's own record states, shown beside the NATS name by the status line; never a key of anything |
 | `CB_STATE_KEY` | `CB_STATE_KEY` | no | `hookapi.py`; `cli/choirbus-lib.sh`, `cli/choirbus-sweep.sh` | new with plan B piece 14 gate 8: no old spelling, in the endpoint file, the NATS name the server keys its kept state by (RT-6.2 step 9); the sweep keeps that name's files while `CB_BUS_PID` lives (RT-6.1 step 7); since piece 14c-1 `cb_state_key` keys the scripts' per-bot files by it, else by the `state_key` of `/v1/me`, else by the bot id |
 | `MM_SESSION_PID` | `CB_SESSION_PID` | no | `session_file.py`; `cli/choirbus-sweep.sh` | |
