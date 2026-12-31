@@ -3549,12 +3549,8 @@ anchors stay and have to be named, not denied.
      step 9). Whatever the server set in place of the declared class or
      action, the person reads it in the ask before answering, and so they do
      a delete the ask asks for beside its one typed action.
-   - **A permission prompt is classed by its tool and input.** A prompt for a
-     tool the owner listed at the host as a write outside (a comment in an
-     issue tracker, say) is `effect`. Every other prompt is `host`: a shell
-     command, a write outside the workspace, a tool not on the list. The
-     relay log of the count shows why the list matters: 10 prompts in one
-     afternoon, all for one tool that writes a comment.
+   - **No host keeps that list** (2026-12-31, #1550): nothing reads a tool
+     list, so every permission prompt is `host` today, whatever its tool.
    - **Readers.** A reader (the console, the bridge, another agent) shows the
      class it is given. A class it does not know counts as `host`. An ask
      without the field, as every ask from a server before 0.125.0, is shown as
@@ -7834,7 +7830,7 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
      no task beyond its ask (points 4 and 5), so what such a session gains is words in
      the threads of open asks, as with a stolen Mattermost session's chat replies.
 2. **The wire: a subject of its own.**
-   - `<bus>.remark.<home>.<anchor>`, beside `<bus>.ans`, on the same credential and for
+   - `<bus>.note.<home>.<anchor>`, beside `<bus>.ans`, on the same credential and for
      the same homes; each subject exact, in an allow list without a deny. Never the
      lobby, a guest channel, a public channel or a channel the person is only a member
      of.
@@ -7857,12 +7853,12 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
      (and RISK-12) with the build.
    - It carries no card hash, no choice and no approval: nothing on this subject is ever
      decoded as an answer. The remark's own id is its stream sequence, `n1:<home>:<seq>`.
-   - Agents' credentials deny `<bus>.remark.>` as they deny `<bus>.ans.>`, and the
+   - Agents' credentials deny `<bus>.note.>` as they deny `<bus>.ans.>`, and the
      bridge's user gets the same explicit deny beside its deny of `<bus>.ans.>`
      (`services/auth/internal/callout/bridge.go`, pinned by
      `internal/callout/testdata/bridge_rights.json`).
 3. **How each agent's server takes it.**
-   - The login service adds `<bus>.remark.<channel>.*` as a third filter to each agent's
+   - The login service adds `<bus>.note.<channel>.*` as a third filter to each agent's
      people consumer (`<agent>_hu_<channel>`), beside `<bus>.hu` and `<bus>.ans`, and as
      a fourth to the bridge's consumer of the home (`bridge_<home>`).
    - The server decodes it strictly: an unknown or missing key, a wrong type, a text or
@@ -7940,7 +7936,7 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
      to, never the body's `name`: a live mention on the person's first copy for that ask,
      defused on later ones, as for answers. The note's props carry only the remark's
      `nats_id`, and the bridge does not post a copy twice.
-   - **Its own bound:** at most five copies a minute per person and home, as for
+   - **Its own bound:** at most ten copies a minute per person and home, as for
      answers (`AnswerNotesPerMinute`); the rest are kept and posted as one folded note
      once the minute is over. The console's bounds (point 7) bind only the console; a
      captured console or a person's own NATS client passes them, the bridge's does not.
@@ -8003,12 +7999,12 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
 | A trusted person who misleads | Points 4 and 5: no approval, no task beyond the ask | What their chat reply can do already, less the approval |
 | A person not trusted by the session that reads it (another agent of the home) | `remark_by_trusted: false`, gated by RT-6.16, data only | The text in that agent's digest, marked as a remark of someone not trusted |
 | The model reading "yes" in a remark as an approval | `from_trusted_human: false`, no `via`: the instructions' approval rule never applies; the permission relay and the answered mark ignore it (point 4) | The language model following an ordinary message, out of the no-remote-control rule's scope (ADR-020 point 5); no server path counts it |
-| Flooding | Six a minute and thirty an hour per person at the console; five copies a minute per person and home at the bridge; 8 KiB per message; at most twenty wakes an hour per person and home at each host; the stream's own limits | Up to those bounds, data in the digest; older hosts log a warning per remark (below) |
+| Flooding | Six a minute and thirty an hour per person at the console; ten copies a minute per person and home at the bridge; 8 KiB per message; at most twenty wakes an hour per person and home at each host; the stream's own limits | Up to those bounds, data in the digest; older hosts log a warning per remark (below) |
 | Injection into the agent's context | The remark is data: the channel tag escaped (RT-6.16 step 6), odd links written out (RT-6.15 step 4), marked `remark`, never an approval; a task beyond the ask only after the agent's own ask | The language model, as above |
 | Impersonation | The author is the subject's anchor, and the credential publishes only its own (each subject exact); `name` display only and dropped; the bridge names the account bound to the anchor | None beyond the services that vouch today (ADR-020's table) |
 | A person's own NATS client with their bearer token (RISK-12) | Every agent's server takes the remark itself (point 3): its trust, the root an open ask of the home; the bridge's own bound | Remarks that skip the console's checks of point 7, which only reach the agents that trust that person anyway |
 | Replay | The remark's id is its stream sequence; a copy needs the publish right of that anchor; the console's repeat rule; direct get off on every stream (RT-6.42 step 10) | A person sending the same remark again after a minute: a new remark |
-| An agent or the bridge writing a remark | Their credentials deny `<bus>.remark.>` explicitly | None |
+| An agent or the bridge writing a remark | Their credentials deny `<bus>.note.>` explicitly | None |
 
 **Tests per right** (as ADR-020's consequences ask: per central right, a test that tries
 to make another owner's agent take a task or an approval with that right in hand, and
@@ -8018,7 +8014,7 @@ fails):
   a remark on another anchor's subject, in a home the person may not answer, in the
   lobby, a guest channel or a public channel, outside the fresh-login window, over
   8 KiB: each refused by NATS.
-- **An agent's credential and the bridge's user:** a publish on `<bus>.remark.>` is
+- **An agent's credential and the bridge's user:** a publish on `<bus>.note.>` is
   refused (`TestTheExampleServerConfiguration`, the agents' rights, and
   `testdata/bridge_rights.json` for the bridge's explicit deny).
 - **The console's operator**, the endpoint standing in for a captured console: remarks
@@ -8143,7 +8139,7 @@ fails):
 2. A task beyond the ask as a request (recommended, point 5), or a remark as a full
    trusted reply now.
 3. The bounds: 3000 bytes a remark; six a minute and thirty an hour per person at the
-   console; five copies a minute per person and home at the bridge; twenty wakes an hour
+   console; ten copies a minute per person and home at the bridge; twenty wakes an hour
    per person and home.
 4. Remarks on an ask older than 24 h while the agent still lists it (recommended: yes,
    point 1).
