@@ -101,13 +101,25 @@ def floored(posts: Sequence[Any], floor_ms: int | None) -> list[Any]:
     HELLO: the roster's role and skills); nothing is read for them. None: all."""
     if floor_ms is None:
         return list(posts)
-    live = {p.root_id or p.id for p in posts if p.create_at >= floor_ms}
+    live = _live_roots(posts, floor_ms)
+    cards = _newest_cards(posts, floor_ms)
+    keep = {p.id for p in cards.values()}
+    return [p for p in posts if p.create_at >= floor_ms or (p.root_id or p.id) in live or p.id in keep]
+
+
+def _live_roots(posts: Sequence[Any], floor_ms: int) -> set[str]:
+    """The threads the window holds: a post from the floor on keeps its root below it."""
+    return {p.root_id or p.id for p in posts if p.create_at >= floor_ms}
+
+
+def _newest_cards(posts: Sequence[Any], floor_ms: int) -> dict[str, Any]:
+    """Each author's newest card below the floor (a HELLO: the roster's role and skills); the
+    read holds them, nothing is read for them."""
     cards: dict[str, Any] = {}
     for p in posts:
         if p.create_at < floor_ms and _card(p) and p.create_at >= getattr(cards.get(p.user_id), "create_at", -1):
             cards[p.user_id] = p
-    keep = {p.id for p in cards.values()}
-    return [p for p in posts if p.create_at >= floor_ms or (p.root_id or p.id) in live or p.id in keep]
+    return cards
 
 
 def _card(p: Any) -> bool:
