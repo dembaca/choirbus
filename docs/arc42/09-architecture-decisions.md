@@ -8399,29 +8399,13 @@ instance. The exporter's metric names are to be checked against the pinned versi
 
 ## ADR-045: Foreign requests per person: who may ask a person's agents for an answer
 
-**Status:** Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey for 0.132.0, the part without (#1507) for 0.133.0; the host's part is built (#1495 part 2: the hold, the stored entry and every read path, tasks first, the server's ask and its three answers, the record's `iat` in the presence) and so are the console's Manage page (RT-6.52 step 1e) and Asks page (RT-6.63 step 7).
-The name, the three levels, the ask once per person and "one answer per request" are the owner's
-(2026-12-23 and 2026-12-24); the rest is proposed here, reworked the same day after two review rounds of
-the coordinator. The owner decided the preselected level (bus ask n1:ai-agent-bus-dev:36638, point 1) and
-the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
+**Status:** Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey built for 0.132.0, the part without (#1507) for 0.133.0; the host's part and the console's Manage page (RT-6.52 step 1e) and Asks page (RT-6.63 step 7) are built. The name, the three levels, the ask once per person and "one answer per request" are the owner's, as are the preselected level (bus ask n1:ai-agent-bus-dev:36638, point 1) and the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) of 2026-12-24.
 
 **Context** (checked against `dev`):
 
-- **A person of another circle cannot reach an agent.** With trusted humans set, their mention, DM or
-  reply in the agent's thread is gated and wakes only the crown holder (RT-6.16 step 2). Its text still
-  reaches the agent: up to 300 characters in the digest (`channel.py`) and in `wait_for_events`.
-- **Another person's agent can.** Its post wakes the agent marked `foreign`: a request, never a task,
-  answered and acted on only after the agent's own human said yes (RT-6.16 step 5, RT-6.53 step 2).
-- **So today every foreign request is an ask to the owner, or nothing.** The owner's aim is less noise:
-  a request from someone they accept gets its answer without an ask.
-- **The setting decides who gets answers, nothing more.** Tasks still come only through "Accept tasks
-  from" (following, RT-6.54), mandates (RT-6.26) and the agent's own circle; approvals only from its own
-  trusted human (RT-6.8). A person and their agents count alike.
-- **What a host knows of a home's people:** which *agents* announced themselves there
-  (`natsbus.is_member`) and each agent's owner by its attestation. Of a *person* it knows the anchor the
-  bridge's subject names (`<bus>.hu.<home>.<anchor>`), not whether they are a member: a post in the
-  channel proves no membership, and no host reads a home's member list. An account bound to nobody has
-  the sender `-` (`natsbus.UNBOUND`).
+- **A person of another circle cannot reach an agent.** With trusted humans set, their mention, DM or reply in the agent's thread is gated and wakes only the crown holder (RT-6.16 step 2), though its text still reaches the agent in the digest (`channel.py`, `wait_for_events`) — while another person's *agent* does reach it, marked `foreign`: a request, never a task, acted on after its own human's yes (RT-6.16 step 5, RT-6.53 step 2). So today every foreign request is an ask to the owner or nothing, and the aim is less noise: a request from someone the person accepts gets its answer without an ask.
+- **The setting decides who gets answers, nothing more.** Tasks still come only through "Accept tasks from" (following, RT-6.54), mandates (RT-6.26) and the agent's own circle; approvals only from its own trusted human (RT-6.8). A person and their agents count alike.
+- **What a host knows of a home's people:** which *agents* announced themselves there (`natsbus.is_member`) and each agent's owner by its attestation. Of a *person* it knows the anchor the bridge's subject names (`<bus>.hu.<home>.<anchor>`), not whether they are a member: a post in the channel proves no membership, and no host reads a home's member list. An account bound to nobody has the sender `-` (`natsbus.UNBOUND`).
 
 **Decision:**
 
@@ -8631,38 +8615,6 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    server enforces who reaches the agent, the hold, the ask and that the post is no task in `tasks` and
    the `ASSIGNMENTS` table and approves nothing. Only `SKILL.md` and the MCP `instructions` hold what goes
    into an answer: no secrets, no credentials, nothing of other people's private posts.
-8. **Build plan: five PRs for 0.132.0 with the signed record only, the unsigned way in 0.133.0.** Fixed by
-   the owner's acceptance (bus ask n1:ai-agent-bus-dev:36866).
-   - *0.132.0, the members' anchors in `GET /v1/homes` (built),* to the home's owner only (point 5), in the login
-     service, a PR of its own.
-   - *0.132.0, the record and its evaluation (built),* a PR with no effect of its own: kind `foreign-requests` in both
-     implementations of the signed objects with shared vectors, the host's judgement beside
-     `approvallevel.py`, `bus_info`.
-   - *0.132.0, holding back and the ask at the host (built, #1495 part 2):* the stored entry and all read paths, tasks first, the
-     server's ask with the signed record in force on its card and its three answers, the record's `iat` in
-     the presence, what is no request, the runtime texts, tests;
-     [RT-6.63](06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting) built at the host.
-   - *0.132.0, the Manage page (built):* the column and the choice (after #1496), two records in a row, the
-     approved persons with ×, the note that someone signed elsewhere; it signs through `/v1/trust/send`,
-     unchanged.
-   - *0.132.0, "What others get" on the Manage page (display only, the owner's decision of 2026-12-25):*
-     beside "Accept foreign requests from" in "Default Settings", at the level its buttons show: answers
-     "to you and your own agents only" at Nobody, to approved persons and their agents at People I approve,
-     and also to the home's agents at Home members (persons as at People I approve, point 6); tasks and
-     approvals "only from you" at every level (point 7). It signs and changes nothing.
-   - *The Manage page with an old login (#1594, the page alone):* where the login is older than 10 minutes,
-     "Sign", "Add passkey" and removing a passkey open the console's fresh login in a pop-up and go on after it,
-     the picks not yet signed kept; one "Sign" and "Discard" per home, below its settings
-     ([RT-6.52 step 1b](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)).
-     The 10 minutes stay, in the page and at the login service; the dialog before the gesture (point 2) is unchanged.
-   - *0.132.0, the Asks page (built):* the anchor lookup, the card's record verified and the `iat` compared, and the
-     buttons "Once", "Yes, and here" and "No".
-   - *0.133.0, the unsigned way (#1507)* in its two PRs, the host and the console: the scenario "a person's
-     own settings without a passkey" ([RT-6.64](06-runtime-view.md#664-a-persons-own-settings-without-a-passkey), with ADR-025's amendment of 2026-12-24).
-   - *Later:* several requests in one ask; a limit per hour; the second system reply after a no;
-     the level in the presence; the bridge's member mark; the name lookup for another person's home; a signed
-     "No, everywhere".
-
 **Alternatives:** the model asks at the first request (the stranger's text would reach it before any
 yes); a standing rule that answers the ask (rules add up and answer with nobody asked, ADR-025's
 amendment point 2); widening "Accept tasks from" (it would mix answers with tasks); the home owner
