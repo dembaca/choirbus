@@ -577,6 +577,163 @@ def test_a_cut_that_died_is_recovered_and_late_lines_go_on():
     assert (two["turns"], two["turns_timed"], two["turn_sec"], two["posts"]) == (1, 1, 9, [0, 0])
 
 
+def test_the_summary_pins_every_field_of_a_rich_part_and_what_it_carries(monkeypatch):
+    """#1892: `_summarize`'s whole result pinned before its split — one part with
+    every event kind, the line and the carry key for key, in order, number for
+    number, so the split moves nothing. Empty input and broken lines pin what
+    the callers rely on around it (`summary` and `cut` never pass an empty
+    list; `_parse` drops the lines that are not events)."""
+    monkeypatch.setattr(stats, "harness", lambda name=None: "other")  # the env must not choose
+    monkeypatch.setattr(stats, "_crown_until", lambda: 100500)         # the crown still held
+    monkeypatch.delenv("CB_AGENT_KIND", raising=False)
+    now, fixed = 100000.0, overhead.Fixed(10, 20, 30)
+    # In the counter file's time order (`_load` sorts by `_t`): an event without
+    # a usable time counts as 0 and stands first.
+    events = [
+        {"k": "post", "chars": 25},
+        {"k": "tool", "t": "broken", "name": "post_message", "chars": "7"},
+        {"k": "part", "t": 90000, "sid": "0123456789ab", "n": 2, "hooks": 1},
+        {"k": "turn", "t": 90010, "by": "human"}, {"k": "turn_end", "t": 90070},
+        {"k": "heard", "t": 90080, "agent": 1, "human": 0, "trusted": 0, "other": 0, "pushed": 1},
+        {"k": "turn", "t": 90090, "by": "bus"},
+        {"k": "wake", "t": 90095, "reason": "dm"},
+        {"k": "block", "t": 90100, "kind": "drain"},
+        {"k": "tool", "t": 90110, "name": "list_recent", "chars": 42},
+        {"k": "post", "t": 90120, "chars": 100, "w": "ask"},
+        {"k": "post", "t": 90130, "chars": 50, "w": "bogus"},
+        {"k": "compact", "t": 90140, "chars": 500},
+        {"k": "turn_end", "t": 90150},
+        {"k": "in", "t": 90160, "c": "human", "chars": 30, "env": 12},
+        {"k": "in", "t": 90161, "c": "agent", "chars": 20, "env": 8},
+        {"k": "in", "t": 90162, "c": "bogus", "chars": 99, "env": 99},
+        {"k": "poll", "t": 90170}, {"k": "poll", "t": 90171, "empty": 1},
+        {"k": "inject", "t": 90180, "name": "digest", "chars": 60},
+        {"k": "inject", "t": 90181, "name": "bogus", "chars": 10},
+        {"k": "ask", "t": 90200, "id": "q1"},
+        {"k": "answer", "t": 90300, "id": "q1", "wait": 100, "at": 90300},
+        {"k": "ask", "t": 90400, "id": "q2"},
+        {"k": "answer", "t": 90500, "id": "q2", "wait": 100, "at": 90500},
+        {"k": "turn", "t": 90600, "by": "human"}, {"k": "turn_end", "t": 90660},
+        {"k": "ask", "t": 90700, "id": "q3", "coord": 1},
+        {"k": "ask", "t": 90710, "id": "q4", "coord": 1},
+        {"k": "ask", "t": 90730, "id": "q5", "forwarded": 1},
+        {"k": "answer", "t": 90750, "id": "q5", "wait": 20, "at": 90750},
+        {"k": "advice", "t": 90800, "id": "q3"},
+        {"k": "ask", "t": 90800, "id": "q8", "coord": 1},
+        {"k": "forwarded", "t": 90810, "id": "q8"},
+        {"k": "ask", "t": 90900, "id": "q6"},
+        {"k": "remind", "t": 90950},
+        {"k": "task_done", "t": 90960, "id": "t1"},
+        {"k": "task_done", "t": 90961, "id": "t1"},
+        {"k": "task_done", "t": 90962, "id": "t2", "human": 1},
+        {"k": "crown", "t": 91000, "on": 1}, {"k": "crown", "t": 91100, "on": 0},
+        {"k": "crown", "t": 91200, "on": 1},
+        {"k": "transcript", "t": 91300, "path": "/nowhere/t.jsonl"},
+        {"k": "usage", "t": 91400, "req": 2, "req_ovh": 1, "req_coord": 0,
+         "a_in": 1000, "a_read": 2000, "a_w": 300, "a_out": 100,
+         "o_in": 100, "o_read": 200, "o_w": 30, "o_out": 10,
+         "c_in": 50, "c_read": 100, "c_w": 10, "c_out": 5,
+         "h_read": 400, "h_w": 100, "h_in": 200},
+        {"k": "turn", "t": 95000, "by": "human"}, {"k": "turn_end", "t": 95060},
+        {"k": "saving", "t": 97000, "at": 97000},
+        {"k": "heard", "t": 98000, "agent": 0, "human": 1, "trusted": 1, "other": 0, "pushed": 1},
+        {"k": "turn", "t": 99000, "by": "bus"},
+        {"k": "heard", "t": 99100, "agent": 1, "human": 0, "trusted": 0, "other": 1},
+        {"k": "ask", "t": 99600, "id": "q9"},
+    ]
+    data, carry = stats._summarize(events, "0.133.0", fixed, now, final=True)
+    expected = {
+        "v": "0.133.0", "sid": "0123456789ab", "part": 2, "final": True,
+        "rt": "other", "kind": "session", "min": 167,
+        "turns": 5, "turns_timed": 4, "turn_sec": 240, "turn_max_sec": 60,
+        "bus_turns": 2, "bus_turns_timed": 1, "bus_turn_sec": 60, "bus_turn_max_sec": 60,
+        "wakes": {"dm": 1}, "blocks": {"drain": 1},
+        "tools": {"post_message": [1, 7], "list_recent": [1, 42]},
+        "posts": [3, 175], "compact": [1, 500],
+        "post_words": {"other": [2, 75], "ask": [1, 100]},
+        "post_hours": {"25": {"ask": 1, "other": 1}},
+        "inbound": {"human": [1, 30], "envelope": [2, 20], "agent": [1, 20]},
+        "polls": [2, 1],
+        "inject": {"digest": [1, 60], "other": [1, 10], "compact": [1, 500]},
+        "static": 30, "skill": 30,
+        "asks": 5, "asks_answered": 3, "ask_wait_sec": 220, "ask_wait_max_sec": 100,
+        "ask_waits": [1, 2, 0, 0, 0, 0],
+        "asks_open": 2, "ask_open_sec": 9500, "ask_open_max_sec": 9100, "ask_reminders": 1,
+        "asks_idle": 3, "saved_n": 3, "saved_sec": 4650, "saved_max_sec": 4250,
+        "saved_open_n": 1, "saved_open_sec": 3000,
+        "crown_sec": 8900,
+        "bus_turns_agent": 1, "bus_turns_human": 1,
+        "asks_crown": 3, "asks_crown_answered": 1, "asks_human": 4,
+        "tasks_agent_only": 1, "tasks_with_human": 1,
+        "human_posts_trusted": 1, "human_posts_other": 1, "human_answers": 3,
+        "tok": {"req": 2, "req_ovh": 1, "req_coord": 0, "m": 1,
+                "all": {"in": 1000, "read": 2000, "w5m": 300, "out": 100, "w1h": 0},
+                "ovh": {"in": 100, "read": 215, "w5m": 30, "out": 10, "w1h": 0},
+                "coord": {"in": 50, "read": 100, "w5m": 10, "out": 5, "w1h": 0}},
+    }
+    assert carry == []
+    assert data == expected
+    assert json.dumps(data) == json.dumps(expected)  # the key order, at every level
+
+    data, carry = stats._summarize(events, "0.133.0", fixed, now, final=False)
+    # The same line without `final`: what the cut carries out (the running turn,
+    # the open asks, the open answer, the crown) counts in the next part instead.
+    line = {k: v for k, v in expected.items() if k != "final"} | {
+        "turns": 4, "bus_turns": 1, "asks": 3, "asks_open": 0, "ask_open_sec": 0,
+        "ask_open_max_sec": 0, "saved_open_n": 0, "saved_open_sec": 0,
+        "bus_turns_human": 0, "asks_crown": 2, "asks_human": 2}
+    assert data == line
+    assert json.dumps(data) == json.dumps(line)
+    assert carry == [
+        {"k": "part", "t": 100000, "sid": "0123456789ab", "n": 3, "hooks": 1},
+        {"k": "turn", "t": 99000, "by": "bus", "wk": 1, "wa": 0, "wh": 1},
+        {"k": "ask", "t": 90710, "id": "q4", "coord": 1, "busy": 1},
+        {"k": "ask", "t": 90900, "id": "q6", "busy": 1},
+        {"k": "ask", "t": 99600, "id": "q9"},
+        {"k": "crown", "t": 100000, "on": 1},
+        {"k": "saving", "t": 97000, "at": 97000},
+        {"k": "transcript", "t": 91300, "path": "/nowhere/t.jsonl"},
+    ]
+
+    with pytest.raises(ValueError):  # no event, no start: the callers never pass one
+        stats._summarize([], "0.133.0", None, now, final=True)
+
+    # Broken lines: `_parse` keeps only the events, and a broken field counts as
+    # its type's zero (a time as 0, chars as their int).
+    text = ('{"k": "part", "t": 1, "sid": "abcdef012345", "n": 1, "hooks": 1}\n'
+            "not json at all\n"
+            '{"k": "turn", "t": 2, "by": "bus"\n'
+            "[1, 2]\n"
+            "42\n"
+            '{"k": "post", "t": "x", "chars": "7"}\n'
+            '{"k": "post", "t": 5, "chars": 3}\n'
+            '{"k": "turn_end", "t": 9}\n')
+    data, carry = stats._summarize(stats._parse(text), "0.133.0", None, 10.0, final=True)
+    small = {
+        "v": "0.133.0", "sid": "abcdef012345", "part": 1, "final": True,
+        "rt": "other", "kind": "session", "min": 0,
+        "turns": 0, "turns_timed": 0, "turn_sec": 0, "turn_max_sec": 0,
+        "bus_turns": 0, "bus_turns_timed": 0, "bus_turn_sec": 0, "bus_turn_max_sec": 0,
+        "wakes": {}, "blocks": {}, "tools": {},
+        "posts": [2, 10], "compact": [0, 0],
+        "post_words": {"other": [2, 10]}, "post_hours": {"0": {"other": 1}},
+        "inbound": {}, "polls": [0, 0], "inject": {},
+        "asks": 0, "asks_answered": 0, "ask_wait_sec": 0, "ask_wait_max_sec": 0,
+        "ask_waits": [0, 0, 0, 0, 0, 0],
+        "asks_open": 0, "ask_open_sec": 0, "ask_open_max_sec": 0, "ask_reminders": 0,
+        "asks_idle": 0, "saved_n": 0, "saved_sec": 0, "saved_max_sec": 0,
+        "saved_open_n": 0, "saved_open_sec": 0,
+        "crown_sec": 0,
+        "bus_turns_agent": 0, "bus_turns_human": 0,
+        "asks_crown": 0, "asks_crown_answered": 0, "asks_human": 0,
+        "tasks_agent_only": 0, "tasks_with_human": 0,
+        "human_posts_trusted": 0, "human_posts_other": 0, "human_answers": 0,
+    }
+    assert carry == []
+    assert data == small
+    assert json.dumps(data) == json.dumps(small)
+
+
 def test_the_report_counts_a_session_once_and_splits_by_role():
     """RT-6.9 step 3: a session's parts (one sid) are one session; lines
     without a sid (before 0.91.0) one each; a part holding the crown more
