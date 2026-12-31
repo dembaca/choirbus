@@ -130,7 +130,7 @@ counts() {
     else
         summary "- **$PART**: no counts, the run did not reach its last line"
     fi
-    sed -n 's/^[[:space:]]*\(MEASURE .*\)$/\1/p' "$log" | while read -r measure; do
+    sed -nE 's/^[[:space:]]*(MEASURE [a-z0-9_]+ [0-9]+ of [0-9]+)$/\1/p' "$log" | while read -r measure; do
         summary "  - $measure"
     done
 }
