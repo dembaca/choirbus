@@ -49,6 +49,14 @@ summary() { printf '%s\n' "$1" >> "$SUMMARY"; }
 # A browser part runs a script that seeds and throws away its own stack, with its own limits and its own log
 # checks (browser/run.sh, the parts of tmzu's reorder): nothing of the stack is this script's there.
 if [ "$PART" = browser-alone ] || [ "$PART" = browser-quickstart ]; then
+    # Until browser/run.sh takes a part - it names the three in its own reorder, tmzu's commit - it knows no
+    # argument at all and would run its whole default suite under either name. A part it does not name is
+    # skipped with a line, in the log and in the summary, rather than run as something it is not.
+    if ! grep -q -- "$PART" "$COMPOSE/browser/run.sh"; then
+        say "browser part $PART: skipped, browser/run.sh names no part yet (its reorder is not in this branch)"
+        summary "- **$PART** (browser): skipped, browser/run.sh takes no part yet"
+        exit 0
+    fi
     say "browser part $PART: browser/run.sh takes its stack up and down"
     rc=0
     "$COMPOSE/browser/run.sh" "$PART" || rc=$?
