@@ -717,6 +717,28 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     expect(sent).toEqual([])
   })
 
+  it("takes the gesture's start after the window, not at the click: a slow pop-up still reads click again (#1812)", async () => {
+    const { sign } = await import("../trust/passkey")
+    vi.mocked(sign).mockClear()
+    vi.mocked(sign).mockRejectedValueOnce(new DOMException("needs a click", "NotAllowedError"))
+    const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
+    const freshMe = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator
+    vi.stubGlobal("window", { open: () => ({ closed: true }), addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    // the pop-up costs five seconds of the clock, advanced in its /v1/me reread: begun after the window, the
+    // cancel lands within a second of it and reads click again; begun at the click, it would read as a cancel
+    let fake = Date.now()
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => fake)
+    try {
+      const sent: TrustSend[] = []
+      const p = page([], sent, undefined, VIEW, undefined, undefined, { me: stale }, async () => { fake += 5000; return freshMe })
+      p.pick("Coordinator", "No")
+      p.pick("Reviewers", "No")
+      p.click("Save with passkey")
+      await vi.waitFor(() => { expect(p.shown()).toContain(CLICK_AGAIN) }, 3000)
+      expect(sent).toEqual([])
+    } finally { clock.mockRestore() }
+  })
+
   it("reads the key list once after the gesture, a 429 waited out, and judges the second read with it (#1768, RT-6.70 step 8)", async () => {
     const sent: TrustSend[] = [], lists: string[] = [], given: (KeysView | null)[] = []
     let refuse = true
