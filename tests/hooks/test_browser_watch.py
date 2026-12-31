@@ -188,7 +188,7 @@ def drop_passkeys(user):
 import os
 
 class BusAgent:
-    def __init__(self, name, person, home):
+    def __init__(self, name, person, home, **env):     # `host`: a test may start it as its session's host
         self.name = name
     def start(self):
         return self
@@ -385,8 +385,9 @@ def steps(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ModuleType:
     stub("playwright.sync_api", Error=type("Error", (Exception,), {}), expect=nothing,
          **dict.fromkeys(("BrowserContext", "Locator", "Page"), object))
     stub("approve")
-    stub("smoke_common", CONSOLE=CONSOLE, ISSUER="http://localhost:8081/realms/x", **dict.fromkeys(
-        ("_owned", "authd_log", "console_browser", "console_fetch", "homes_act", "homes_list"), nothing))
+    stub("smoke_common", CONSOLE=CONSOLE, ISSUER="http://localhost:8081/realms/x",
+         HERE=tmp_path / "compose", PROJECT="choirbus-test", **dict.fromkeys(   # `service`: the stack's folder and name
+             ("_owned", "authd_log", "console_browser", "console_fetch", "homes_act", "homes_list"), nothing))
     for name in ("logcheck", "scrub", "pictures"):
         _load(name, monkeypatch)
     module = _load("steps", monkeypatch)

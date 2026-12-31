@@ -20,6 +20,7 @@ passkey of her own for `browser_sign_settings.py`. He is seeded by the branch th
 
 from __future__ import annotations
 
+import re
 import secrets
 from collections.abc import Callable
 from typing import TYPE_CHECKING
@@ -27,7 +28,7 @@ from typing import TYPE_CHECKING
 from playwright.sync_api import Page, expect
 from smoke_common import CONSOLE
 from steps import (
-    Authenticator, add_passkey, prompt_button, prompt_row, show_view, sign_in,
+    REFILL_MS, Authenticator, add_passkey, prompt_button, prompt_row, show_view, sign_in,
 )
 
 if TYPE_CHECKING:
@@ -35,8 +36,10 @@ if TYPE_CHECKING:
 
 PERSON = "frank"
 DEVICE = "prompt passkey"
-ALLOWED = "Allowed."
-DENIED = "Denied."
+# The row's own words after a click (console/web/src/ui/promptSaid.ts): capitalised, no full stop, and the chip
+# "allowed" below them must not match. Hence the status role and the whole text.
+ALLOWED = re.compile(r"^Allowed$")
+DENIED = re.compile(r"^Denied$")
 PROMPT_SEC = 90         # the prompt goes over the bus and through the bridge before the page reads it
 ANSWER_MS = 90_000      # and the answer's way back the same way: the host's verdict, then the page's own word
 
@@ -54,7 +57,9 @@ def test_the_person_answers_a_permission_prompt_and_the_host_hears_it(
     one = agent(PERSON, here, host=True)
     passkey = Authenticator(page)
     sign_in(page, PERSON)
+    page.wait_for_timeout(REFILL_MS)        # the login service takes few requests of one person in a short time (#1883)
     page.goto(f"{CONSOLE}/?view=homes")     # where a passkey is added: the answer's yes is signed with it
+    page.wait_for_timeout(REFILL_MS)
     add_passkey(page, DEVICE)
     one.pinned()
     show_view(page, "asks")
@@ -68,8 +73,10 @@ def test_the_person_answers_a_permission_prompt_and_the_host_hears_it(
     expect(prompt_button(item, "Deny")).to_be_enabled()
     before = passkey.signatures()
     prompt_button(item, "Allow").click()
+    # the row's word first: the signature is counted once the page says the host took the answer, since the passkey's
+    # own counter moves inside the gesture
+    expect(item.get_by_role("status").filter(has_text=ALLOWED)).to_be_visible(timeout=ANSWER_MS)
     assert passkey.signatures() == before + 1, "the passkey signed once for the allow"
-    expect(item.get_by_text(ALLOWED)).to_be_visible(timeout=ANSWER_MS)
     one.verdict(rid, "allow")       # what the host itself got, and not only what the page says
 
     # a no: no passkey is asked for, and the host's verdict is a no too
@@ -79,6 +86,6 @@ def test_the_person_answers_a_permission_prompt_and_the_host_hears_it(
     other.wait_for(timeout=PROMPT_SEC * 1000)
     before = passkey.signatures()
     prompt_button(other, "Deny").click()
-    expect(other.get_by_text(DENIED)).to_be_visible(timeout=ANSWER_MS)
+    expect(other.get_by_role("status").filter(has_text=DENIED)).to_be_visible(timeout=ANSWER_MS)
     assert passkey.signatures() == before, "a no needs no signature"
     one.verdict(rid_no, "deny")
