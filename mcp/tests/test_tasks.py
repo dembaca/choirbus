@@ -1027,7 +1027,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #201 merged with dev 28ee6ab3c: both sides above, recomputed.
 # #1746 (0.134.0): no typing indicator (wait_for_events' docstring, SKILL.md, the typing scenario gone); no DM through
 # the bridge: post_message's `to` reaches Choirbus agents over NATS only, SKILL.md's DM line (RT-6.47).
-_MODEL_TEXT_SHA256 = "b495234e403a14e2fb704c1143b68c872c852445b5ecf6491fe1a0cf14b03bc6"
+_MODEL_TEXT_SHA256 = "c64a1b989e76b11d808a583564167fe5fb36aac17f76a4ef7ed25cfac933123c"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

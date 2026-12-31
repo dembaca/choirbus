@@ -60,7 +60,7 @@ PROVEN = {
     # `decode_relay`'s place among the readers, and the bridge writes no `dm_relay.json` any more
     ("natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_refusal+decode_goal"
      "+decode_presence_card+decode_console_answer"):
-        "3416bb3a00c82bff7fa53f874d89caf5cde5c035025ec7e7b4036fe7a8109470",
+        "c4035881f17507a4cba351d9bce2c92f2986d525c6ff8fe2cfcd932d5bb1e8e6",
     # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
     # which this walk reaches; no reader of a bridge record changed: the tags pass again
     # #1400 (0.134.0): `ownerkeys.info`, which the walk reaches from here, names the other consoles
@@ -419,7 +419,7 @@ PROVEN = {
         # relayed DM (RT-6.47), as far as this walk reaches them; no reader of a bridge record changed: the tags pass again
         # #1746: the relay subject's handler logs an older bridge's relayed DM as such (`_older_relay`), which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
-        "b61ac642384a2fd2fb493b7b7265901b231f57b93c4beb33abd1ace8e3d6a68f",
+        "4ffd280340ecafeb400e1e4836029aabf16369bf9132d43b7c313dd824dee660",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
