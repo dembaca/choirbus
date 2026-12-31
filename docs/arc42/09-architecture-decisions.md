@@ -1971,7 +1971,7 @@ that front end: it is the operators' view of the bus itself.
      bars and groups follow that order, offline last. The state word is the agent's own claim, display only, never
      used for routing or trust. An agent in "no response" counts as not reachable. The crown is a mark on the row, not a state.
      `WAITING`, `BLOCKED` and `BYE` are words of posts, not states. The harness logo follows the card's harness:
-     Claude Code, OpenCode, Cursor, Codex, pi, else "other".
+     Claude Code, OpenCode, Cursor, Codex, pi, Mistral Vibe, else "other".
 
 6. **The agents list** (the start page since 2026-11-28, #283; [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)
    step 11). One row per agent, grouped by Home, Repo, Owner, Status, Version or None; a group header folds it and shows its
