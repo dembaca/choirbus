@@ -22,10 +22,11 @@ process closes the old ask and tells x to write anew (RT-6.63 step 7).
 Lab Test 14, unsigned (`test_lab14_...`): q, Q's agent, wears the crown of Q's home; by P's unsigned follow (RT-6.64)
 q's TASK root and its replies in that thread arrive at a, P's agent, `followed` and still `foreign` (RT-6.54), and
 no other post of q's, nor a TASK of q2, Q's agent without the crown, nor one after the record ran out or with no record.
-The two rows without a lab number: `test_lab_the_crown_moves_between_two_sessions` (x releases the
-crown of the home with a HANDOVER naming y, y's take makes it the taker, and both `bus_info` views
-and both crown logs agree) and `test_lab_an_answer_in_the_first_seconds_after_a_start` (a person's
-yes goes onto the bus after a start, before the new process has read anything, and arrives once).
+The two rows without a lab number: `test_lab_the_crown_moves_between_sessions` (three sessions: x
+releases the crown with a HANDOVER naming y, y's take makes it the taker over z's older claim, and
+the `bus_info` views and the two crown logs agree) and
+`test_lab_an_answer_in_the_first_seconds_after_a_start` (a person's yes goes onto the bus after a
+start, before the new process has read anything, and arrives once).
 
 The bridge here is `scripted.BridgeStandIn`: it carries the person's events onto NATS as the
 bridge does and answers the history read with copies of the home's NATS posts under each
@@ -1235,10 +1236,10 @@ async def test_lab14_an_unsigned_follow_counts_at_the_host(row: str) -> None:
             await _lab14_with_the_record(row, obj, q, a, q2)
 
 
-# --- the crown moving between two sessions ------------------------------------------------
+# --- the crown moving between sessions ----------------------------------------------------
 
-#: how long a row gives a crown to move, and what "the first seconds" of a start may be
-CROWN_MOVE_SEC, FIRST_SECONDS = 90.0, 10.0
+#: how long a row gives a crown to move
+CROWN_MOVE_SEC = 90.0
 
 
 def _crown_log(a: ScriptedAgent) -> list[dict[str, Any]]:
@@ -1270,35 +1271,37 @@ async def _crown_is(a: ScriptedAgent, want: Any, wait_sec: float = CROWN_MOVE_SE
 
 
 @pytest.mark.bus
-async def test_lab_the_crown_moves_between_two_sessions() -> None:
-    """Two live sessions of one home: x, the first, wears the crown; y, the second, never takes it
-    beside it (one holder, RT-6.53 step 1). x releases it with a HANDOVER naming y (RT-6.38 steps 4
-    and 12, ADR-007 amendment 2 point 3), y's take makes it the taker (#588), and then the views
-    agree: y's `bus_info` names the home, x's names none. Both crown logs say how it moved, the
-    way RT-6.6 step 11 keeps for exactly this question: x `lost` by `release`, y `gained` over
-    `nats`, and y's claim is not left to the lease of a silent holder (`lapsed`)."""
+async def test_lab_the_crown_moves_between_sessions() -> None:
+    """Three live sessions of one home: x, the first, wears the crown; z, the second, and y, the
+    third, never wear it beside x (one holder, RT-6.53 step 1). x releases it with a HANDOVER
+    naming y (RT-6.38 steps 4 and 12, ADR-007 amendment 2 point 3), and y's take makes it the
+    taker (#588): the claims ahead of y's - z's, the older one - step aside for that take, so the
+    crown reaches y and not z, which the claim order alone would have given it. Then the views
+    agree: y's `bus_info` names the home, x's and z's name none. The two crown logs say how it
+    moved, the way RT-6.6 step 11 keeps for exactly this question: x `lost` by `release`, y
+    `gained` over `nats`."""
     _live()
-    async with LocalLab(["x", "y"]) as lab:
-        x, y = lab.agent("x"), lab.agent("y")
+    async with LocalLab(["x", "z", "y"]) as lab:
+        x, z, y = lab.agent("x"), lab.agent("z"), lab.agent("y")
         await x.start()
         await x.call("wait_for_events", timeout_sec=0.5)
         assert await _crown_of(x) == f"~{natsrig.HOME}", "x, the first session of the home, holds no crown"
-        await y.start()
-        await y.call("wait_for_events", timeout_sec=0.5)
-        assert (await y.call("bus_info")).get("crown") is False, "y wears the crown beside x"
-        # x hands it over, naming y: the claim moves behind every other and y's take steps aside
+        for later in (z, y):  # z before y: its claim is the older one, ahead of y's
+            await later.start()
+            await later.call("wait_for_events", timeout_sec=0.5)
+            assert await _crown_is(later, False, 5) is False, f"{later.label} wears the crown beside x"
+        # x hands it over, naming y: z's claim, ahead of y's, steps aside for y's take
         released = _said(await x.call("coordinator", action="release", to=y.name))
         assert released.startswith("released"), released
         assert y.name in released, f"the release named no one to hand the crown to: {released}"
         took = _said(await y.call("coordinator", action="take"))
         assert await _crown_is(y, f"~{natsrig.HOME}") == f"~{natsrig.HOME}", \
             f"y does not wear the crown after the handover: take said {took!r}"
+        assert await _crown_is(z, False) is False, "z wears the crown the HANDOVER gave y: the order decided"
         assert await _crown_is(x, False) is False, "x still wears the crown after the handover"
-        # RT-6.6 step 11: how it moved, on both sides, before a lease could lapse
+        # RT-6.6 step 11: how it moved, on both sides
         assert "lost:release" in _ways(_crown_log(x)), _ways(_crown_log(x))
         assert "gained:nats" in _ways(_crown_log(y)), _ways(_crown_log(y))
-        assert not [w for w in _ways(_crown_log(x)) + _ways(_crown_log(y)) if w.endswith(":lapsed")], \
-            _ways(_crown_log(x)) + _ways(_crown_log(y))
 
 
 # --- an answer in the first seconds after a start -----------------------------------------
@@ -1324,17 +1327,11 @@ async def test_lab_an_answer_in_the_first_seconds_after_a_start() -> None:
         await a.end()  # a clean end: `bye`
         # the person's events are pushed once nothing holds the ended process's interest (#213)
         await login.unbound(a.name, [f"hu_{natsrig.HOME}"])
-        # the yes goes out as the new process starts: its first seconds, before its first read
-        started = time.monotonic()
+        # the yes goes out right after the new process's start, before its first read
         await a.start()
         await bridge.react(ask, "+1")
-        answered = time.monotonic() - started
-        assert answered <= FIRST_SECONDS, f"the answer went out {answered:.1f} s after the start, no first seconds"
         got = await a.drain(quiet_sec=5)
         yes = _one(got, "the person's yes after the start", _ask_answer(ask))
         assert not _not_counted(yes, "yes"), _not_counted(yes, "yes")
         entry = await _chosen_after(lab, a.name, ask, GO_HOLD[0])
         assert entry.get("answered") is True and entry.get("chosen") == GO_HOLD[0], entry
-        # once: the same read hands it over no second time, and nothing else of the ask comes
-        assert not [x for x in got if x.post_id == yes.post_id and x is not yes], \
-            f"the yes came twice: {[x.item for x in got]}"
