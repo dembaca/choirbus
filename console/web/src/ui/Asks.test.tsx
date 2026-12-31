@@ -144,7 +144,7 @@ describe("Asks (#285)", () => {
     }
     const html = renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...base, ...card, decision: "Approve n1:dev:3 now" }}
       fresh={0} onOpenThread={() => {}} onThread={() => {}} refs={refs} />)
-    expect(html).toMatch(/class="md__post"[^>]*title="robin, [^"]* · n1:dev:3"[^>]*>n1:dev:3</)   // the id is its own link
+    expect(html).toMatch(/class="md__post"[^>]*title="hu:robin, [^"]* · n1:dev:3"[^>]*>n1:dev:3</)   // the id is its own link, the tooltip says a person (jhaq #796 review)
     expect(html).not.toMatch(/>robin/)             // the name and time never replace the id (ADR-015), only the tooltip names them
     expect(html).toContain("Approve")             // and the wording around it stays as written
     const locked = renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...base, ...card, decision: "Delete n1:x:12, keep n1:x:13" }}

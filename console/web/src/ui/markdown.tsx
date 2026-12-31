@@ -625,7 +625,7 @@ function postLink(id: string, refs: PostRefs, key: number, asWritten = false): R
     const name = authorShown(info.author, refs.cards)
     if (asWritten) return (
       <button type="button" key={key} className="md__post"
-        title={`${name.text}, ${clock(info.at)} · ${id}`}
+        title={`${authorTitle(info.author, refs.cards)}, ${clock(info.at)} · ${id}`}
         onClick={(e) => { e.stopPropagation(); refs.onOpen(info.rootId ?? id) }}>
         {id}
       </button>
@@ -643,7 +643,7 @@ function postLink(id: string, refs: PostRefs, key: number, asWritten = false): R
   const home = homeOf(id)
   if (home !== null && refs.locked.has(home)) return (
     <span key={key} className="md__post md__post--locked" title={`Members of ~${home} may read this post`}>
-      <LockIcon /> {asWritten ? id : `~${home}`}
+      <LockIcon />{asWritten ? id : `~${home}`}
     </span>
   )
   return <Fragment key={key}>{id}</Fragment>
