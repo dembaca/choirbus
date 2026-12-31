@@ -534,12 +534,12 @@ async def test_the_tenure_starts_at_the_claims_place_carried_through_renewals(bu
     mine = roles.encode_role_record([roles.Reviewer("rev1", T0 - 900, "active")], [])
     theirs = roles.encode_role_record([roles.Reviewer("rev2", T0 - 900, "active")], [])
     bus.places["crown1"] = T0 - 3 * 86400  # took its place three days ago, renewed since
-    roleholder.offer_record("crown1", mine, T0 - 2 * 86400, 5)
+    roleholder.offer_record("crown1", mine, T0 - 20 * 3600, 5)
     roleholder.offer_record("crown0", theirs, T0 - 60, 6)
     await roleholder.hold(_view(claim_age=60.0), T0)  # the renewal's age says nothing
     assert [r.agent for r in roleholder.reviewers()] == ["rev1"]
     roleholder._end_tenure()
-    bus.places["crown1"] = T0 - 86400  # its claim's place is after its own old record
+    bus.places["crown1"] = T0 - 10 * 3600  # its claim's place is after its own old record
     await roleholder.hold(_view(), T0)
     assert [r.agent for r in roleholder.reviewers()] == ["rev2"]
 

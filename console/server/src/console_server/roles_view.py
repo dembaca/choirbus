@@ -22,8 +22,8 @@ log = logging.getLogger(__name__)
 # The first release whose hosts state ``review`` (RT-6.70 step 6).
 ROLES_RELEASE = (0, 134, 0)
 _VERSION = re.compile(r"v?(\d+)\.(\d+)\.(\d+)")
-# How long PRESENCE keeps a message.
-KEPT_SEC = 24 * 3600
+# How long PRESENCE keeps a message; a role record older than that counts for no reader (roles.pick_record).
+KEPT_SEC = roles.RECORD_KEPT_SEC
 
 Mark = dict[str, Any]
 K = TypeVar("K")
@@ -168,7 +168,7 @@ class RoleBook:
         """The record that counts, by the host's own rule (`roles.pick_record`); `writers` states each
         agent's attested owner in token form."""
         rows = [roles.RoleCandidate(w, data, int(at[0]), writers.get(w))
-                for w, (at, data) in self._records.get(home, {}).items() if now - at[0] < KEPT_SEC]
+                for w, (at, data) in self._records.get(home, {}).items()]
         picked = roles.pick_record(rows, holder or None, int(since) if holder else None, owner, int(now))
         return None if picked is None else picked.record
 

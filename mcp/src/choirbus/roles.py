@@ -51,6 +51,7 @@ AUTO_REVIEWERS = 3  # reviewers the holder assigns by itself; the owner's wishes
 MAX_OUTCOMES = 16  # wish outcomes in one role record: one per own agent and role at most
 SKEW_SEC = 60  # how far a wish's iat may lie ahead of now, and the slack on an ending until's term
 MAX_WISH_BYTES = 256
+RECORD_KEPT_SEC = 24 * 3600  # PRESENCE keeps a message this long: an older record counts for no reader
 MAX_DEPTH = 8  # containers nested in a body; the role record needs three
 MAX_ROLE_RECORD_BYTES = 3840  # the body; PRESENCE's max_msg_size is 4096 (presenceMaxMsgSize), the rest for headers
 MAX_WHY = 120  # characters of a declined wish's reason
@@ -495,7 +496,10 @@ def pick_record(records: Sequence[RoleCandidate], holder: str | None, since: int
     3. Otherwise None.
 
     A record that does not decode (`decode_role_record` with `now` and its `written`) counts as if it
-    were not there, the holder's too: the rule goes on to the next one."""
+    were not there, the holder's too: the rule goes on to the next one. So does one the server wrote
+    RECORD_KEPT_SEC or more before `now`, as long as `PRESENCE` keeps a message, so a reader that still
+    holds it decides as one started later, which never got it."""
+    records = [c for c in records if now - c.written < RECORD_KEPT_SEC]
     held = _holder_record(records, holder, since, now)
     return held if held is not None else _owner_record(records, owner, now)
 
