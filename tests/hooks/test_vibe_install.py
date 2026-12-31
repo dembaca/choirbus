@@ -11,9 +11,12 @@ from __future__ import annotations
 
 import json
 import os
+import pty
+import select
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -63,6 +66,49 @@ class Machine:
             [str(ROOT / "scripts/vibe-plugin-install.sh"), "--checkout", str(ROOT),
              "--workspace", str(workspace or self.project), *args],
             env=env, cwd=self.top, capture_output=True, text=True, timeout=60)
+
+    def install_pty(self, answer: bytes, *, settings: dict[str, str] | None = None) -> tuple[int, str, str]:
+        """Install with stdin and stdout on one pseudo-terminal, feeding `answer` (#1904).
+
+        Returns (returncode, terminal text with CRLF normalized, stderr). Only a run whose
+        stdin and stdout are both the terminal may ask the join URL's owner, so this is how
+        the question is tested; Machine.install, with captured output, is the no-terminal case.
+        """
+        env = {"PATH": f"{self.top}/bin:{os.environ['PATH']}", "HOME": f"{self.top}/home", "LANG": "en_US.UTF-8",
+               "TMPDIR": str(self.top), "CB_AGENT_HOMES": "lab", **(settings or {})}
+        master, slave = pty.openpty()
+        try:
+            proc = subprocess.Popen(
+                [str(ROOT / "scripts/vibe-plugin-install.sh"), "--checkout", str(ROOT),
+                 "--workspace", str(self.project)],
+                env=env, cwd=self.top, stdin=slave, stdout=slave, stderr=subprocess.PIPE)
+            os.close(slave)
+            slave = -1
+            if answer:
+                try:
+                    os.write(master, answer)
+                except OSError:
+                    pass  # the child already exited (a refusal comes before any question)
+            out = b""
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline:
+                ready, _, _ = select.select([master], [], [], max(0.0, deadline - time.monotonic()))
+                if not ready:
+                    break
+                try:
+                    chunk = os.read(master, 4096)
+                except OSError:
+                    break  # the child exited: EIO on Linux, EOF on macOS
+                if not chunk:
+                    break
+                out += chunk
+            proc.wait(timeout=10)
+            err = proc.stderr.read().decode()
+            return proc.returncode, out.decode().replace("\r\n", "\n"), err
+        finally:
+            os.close(master)
+            if slave >= 0:
+                os.close(slave)
 
     def server_env(self) -> dict[str, str]:
         env = json.loads((self.plugin / "mcp.json").read_text())["mcpServers"]["choirbus-vibe"]["env"]
@@ -169,6 +215,53 @@ def test_a_join_url_needs_the_person_named_beside_it(machine: Machine, human: di
     assert "export CB_RESPONSIBLE_HUMAN=" in got.stderr
     assert "alex" not in got.stdout + got.stderr  # the URL's word is never offered as the person's own
     assert not (machine.project / ".vibe").exists()
+
+
+JOIN_URL = "https://Console.INVALID/join/lab?owner=Alex"
+
+
+def test_a_terminal_asks_and_a_typed_yes_writes_the_urls_owner(machine: Machine) -> None:
+    code, term, err = machine.install_pty(b"y\n", settings={"CB_JOIN_URL": JOIN_URL})
+    assert code == 0, err + term
+    env = machine.server_env()
+    assert env["CB_RESPONSIBLE_HUMAN"] == "Alex"  # exactly as the URL has it
+    assert env["CB_JOIN_URL"] == JOIN_URL
+    # the console's address is shown too, lowercased as joinfile.parse_url reads it
+    assert "This join goes to https://console.invalid and names Alex as the owner" in term
+    assert "Is that you? [y/N]" in term
+
+
+@pytest.mark.parametrize("answer", [b"n\n", b"\n", b"\x04"])  # no, empty line, ctrl-D: all default to no
+def test_a_terminal_no_or_eof_writes_nothing(machine: Machine, answer: bytes) -> None:
+    code, term, err = machine.install_pty(answer, settings={"CB_JOIN_URL": JOIN_URL})
+    assert code == 1
+    assert "Is that you? [y/N]" in term  # the question was asked and not answered yes
+    assert "export CB_RESPONSIBLE_HUMAN=" in err  # the way to set it yourself is named
+    assert not (machine.project / ".vibe").exists()  # a no leaves the project untouched
+
+
+@pytest.mark.parametrize("url, reason, forbidden", [
+    ("https://console.invalid/join/lab?owner=al%20ex", "the owner is a login username", ["al ex", "al%20ex"]),
+    ("https://console.invalid/join/lab?owner=alex&owner=sam", "?owner=<username> alone", ["alex", "sam"]),
+    ("https://console.invalid/join/lab?owner=al%01ex", "the owner is a login username", ["al\x01ex"]),
+])
+def test_a_refused_url_shows_the_reason_never_the_value(
+        machine: Machine, url: str, reason: str, forbidden: list[str]) -> None:
+    code, term, err = machine.install_pty(b"", settings={"CB_JOIN_URL": url})
+    assert code == 1
+    assert reason in err
+    assert not (machine.project / ".vibe").exists()
+    shown = term + err
+    assert url not in shown
+    for value in forbidden:
+        assert value not in shown
+
+
+def test_a_hand_set_name_is_not_asked(machine: Machine) -> None:
+    code, term, err = machine.install_pty(b"", settings={"CB_JOIN_URL": JOIN_URL, "CB_RESPONSIBLE_HUMAN": "sam"})
+    assert code == 0, err + term
+    assert "Is that you?" not in term
+    assert machine.server_env()["CB_RESPONSIBLE_HUMAN"] == "sam"
 
 
 def test_a_flag_sets_no_setting(machine: Machine) -> None:

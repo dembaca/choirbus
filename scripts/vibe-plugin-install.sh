@@ -10,6 +10,11 @@
 # environment alone, each written as it is and only when set; what was written is printed,
 # except the owner's pin: it is written like the others and no line of the output holds it.
 # No token and no key is among them. How to use it: vibe/README.md.
+#
+# With CB_JOIN_URL set and no CB_RESPONSIBLE_HUMAN, a terminal asks the person to confirm the
+# URL's owner (#1904): only a typed yes writes the name, exactly as the URL has it. Without a
+# terminal the script stops, as before. The yes only lifts the login's wait; the mcp.json it
+# writes stays agent-writable (RISK-50).
 set -euo pipefail
 
 usage() {
@@ -22,9 +27,10 @@ Usage: vibe-plugin-install.sh --checkout DIR --workspace DIR [--source DIR] [--v
                ~/.cache/choirbus, as server.sh computes)
 
 The settings are read from the environment: CB_AGENT_HOMES (required: the home first, then
-the guest channels), CB_JOIN_URL, CB_RESPONSIBLE_HUMAN (required beside CB_JOIN_URL),
-CB_SETTINGS_URL, CB_SETTINGS_FINGERPRINT, CB_TRUSTED_HUMANS, CB_AGENT_LOBBY, CB_NATS_CA_FILE,
-CB_OWNER_PIN (the owner's fixed pin: written as the others are, never printed).
+the guest channels), CB_JOIN_URL, CB_RESPONSIBLE_HUMAN (beside CB_JOIN_URL: asked at a
+terminal, required without one), CB_SETTINGS_URL, CB_SETTINGS_FINGERPRINT, CB_TRUSTED_HUMANS,
+CB_AGENT_LOBBY, CB_NATS_CA_FILE, CB_OWNER_PIN (the owner's fixed pin: written as the others
+are, never printed).
 EOF
 }
 
@@ -61,11 +67,15 @@ fi
 [[ "${CB_AGENT_HOMES:-}" == *[![:space:]]* ]] ||
   die "CB_AGENT_HOMES is not set, so the session would have no home on the bus. Set it first, e.g. export CB_AGENT_HOMES=<home>. Nothing was installed."
 # The server's own rule (hostjoin.client_named), told now instead of in the first session.
-# The name is never taken from the URL: it has to be the person's own word.
-if [ -n "${CB_JOIN_URL:-}" ] && [[ "${CB_RESPONSIBLE_HUMAN:-}" != *[![:space:]]* ]]; then
+# The name is never taken from the URL: it has to be the person's own word. Without a
+# terminal (stdin and stdout both, #1904) there is no one to ask, so it stops here as before.
+join_url_die() {
   die "CB_JOIN_URL is set, but CB_RESPONSIBLE_HUMAN is not. Under Vibe the login's link and code pass through the model, so the server does not take your name from the URL's ?owner= and would stay off the bus. Set your own username yourself, then run this again:
   export CB_RESPONSIBLE_HUMAN='<your username>'
 Nothing was installed."
+}
+if [ -n "${CB_JOIN_URL:-}" ] && [[ "${CB_RESPONSIBLE_HUMAN:-}" != *[![:space:]]* ]] && ! { [ -t 0 ] && [ -t 1 ]; }; then
+  join_url_die
 fi
 case "${CB_NATS_CA_FILE:-/}" in
   /*) ;;
@@ -83,9 +93,6 @@ source_dir="$(resolved "${source_dir:-$checkout/vibe}")"
 
 plugins_dir="$workspace/.vibe/plugins"
 target="$plugins_dir/choirbus-vibe"
-mkdir -p "$plugins_dir"
-[ "$(resolved "$plugins_dir")" = "$plugins_dir" ] ||
-  die "$plugins_dir leads elsewhere through a symlink; the plugin is installed per project"
 
 # The server's environment, built now: Vibe gives a plugin's server 10 s to start.
 if [ -z "$venv" ]; then
@@ -104,6 +111,40 @@ UV_PROJECT_ENVIRONMENT="$venv" uv sync --quiet --locked --compile-bytecode --dir
   die "the server's environment could not be built; the plugin was not changed"
 python="$venv/bin/python"
 [ -x "$python" ] || die "no Python in $venv"
+
+# The join URL's owner, confirmed by the person (#1904). Reached only at a terminal (any
+# other run stopped above); the parser runs on the server's environment, built above. A
+# refused URL shows its reason only, never its value; a no leaves the project untouched.
+if [ -n "${CB_JOIN_URL:-}" ] && [[ "${CB_RESPONSIBLE_HUMAN:-}" != *[![:space:]]* ]]; then
+  [ -t 0 ] && [ -t 1 ] || join_url_die
+  join="$("$python" -I -c '
+import os, sys
+sys.path.insert(0, sys.argv[1] + "/mcp/src")
+from choirbus.joinfile import parse_url
+from choirbus.served import Refused
+try:
+    j = parse_url(os.environ["CB_JOIN_URL"])
+except Refused as e:
+    print(f"vibe-plugin-install: {e}", file=sys.stderr)
+    sys.exit(1)
+print(j.console + "\t" + j.owner)
+' "$checkout")" || die "nothing was installed"
+  console=${join%%$'\t'*}
+  owner=${join#*$'\t'}
+  [ -n "$owner" ] || join_url_die
+  printf 'This join goes to %s and names %s as the owner of the agents in %s. Is that you? [y/N] ' \
+    "$console" "$owner" "$workspace"
+  IFS= read -r answer || answer=""
+  case "$answer" in
+    [yY]|[yY][eE][sS]) export CB_RESPONSIBLE_HUMAN="$owner" ;;
+    *) die "not confirmed, nothing was installed. To install anyway, set the name yourself first:
+  export CB_RESPONSIBLE_HUMAN='<your username>'" ;;
+  esac
+fi
+
+mkdir -p "$plugins_dir"
+[ "$(resolved "$plugins_dir")" = "$plugins_dir" ] ||
+  die "$plugins_dir leads elsewhere through a symlink; the plugin is installed per project"
 
 # Beside the plugins directory, not in it: Vibe must not find a half-built copy.
 stage="$(mktemp -d "$workspace/.vibe/.choirbus-vibe.XXXXXX")"
