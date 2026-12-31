@@ -6,6 +6,7 @@ Every selector of a console page stands here, by role and label: when a page cha
 
 from __future__ import annotations
 
+import json
 import re
 import time
 import urllib.error
@@ -18,7 +19,7 @@ from urllib.parse import urlsplit
 import approve
 import logcheck
 import pictures
-from playwright.sync_api import Error, Locator, Page
+from playwright.sync_api import Error, Locator, Page, expect
 from scrub import place, scrub
 from smoke_common import CONSOLE, ISSUER, _owned, console_browser, console_fetch, homes_act, homes_list
 
@@ -71,6 +72,27 @@ def person_session(user: str) -> Any:
     return session
 
 
+def new_session(user: str) -> None:
+    """`person_session` made anew now, so that it needs no new login before the test ends."""
+    _sessions.pop(user, None)
+    person_session(user)
+
+
+def logins_in(log: str, person: str) -> list[str]:
+    """For each credential the login service gave a console login of `person`'s, as its log says, which login it was.
+    To compare and to count, never to show."""
+    found = []
+    for line in log.splitlines():
+        try:
+            said = json.loads(line)
+        except ValueError:
+            continue
+        if (isinstance(said, dict) and said.get("event") == "issued" and said.get("path") == "person-member"
+                and str(said.get("person", "")).startswith(f"person-{person}")):
+            found.append(str(said.get("login")))
+    return found
+
+
 def _act(what: str, act: Callable[[], tuple[int, Any]], good: int, timeout: float = 30) -> Any:
     """One act of a person's by the page's own request; again while the answer is 429: the login service takes few
     acts of one person in a short time, and here a test follows a test at once (#1883). Its answer's body."""
@@ -109,7 +131,12 @@ def add_member(owner: str, home: str, person: str) -> None:
 
 def is_retired(user: str, home: str) -> bool:
     """Whether the login service says that `user`'s home is retired."""
-    return bool(_owned(person_session(user), home).get("retired"))
+    said = _act(f"{user} reads their homes", partial(homes_list, person_session(user)), 200)
+    owned = said.get("owned", []) if isinstance(said, dict) else []
+    found = [h for h in owned if h.get("name") == home]
+    if not found:
+        raise StepFailed(f"the login service does not list {home} among {user}'s homes, not even as retired")
+    return bool(found[0].get("retired"))
 
 
 def drop_passkeys(user: str) -> None:
@@ -401,8 +428,16 @@ def show_asks(page: Page, state: str) -> None:
 
 
 def show_range(page: Page, label: str) -> None:
-    """The Stats page's time range, as its button says it."""
-    page.get_by_role("group", name="Time range").get_by_role("button", name=label, exact=True).click()
+    """The Stats page's time range, as its button says it, and that it is the one in force."""
+    button = page.get_by_role("group", name="Time range").get_by_role("button", name=label, exact=True)
+    button.click()
+    expect(button).to_have_attribute("aria-pressed", "true")
+
+
+def asks_card(page: Page, window: str) -> Locator:
+    """The row of the Stats page's card "Asks to humans" for this range ("7 d", "24 h"). The server's answer names the
+    range: without that answer, or with the one for another range, it is not there."""
+    return page.get_by_role("region", name="Asks to humans", exact=True).get_by_text(window, exact=True)
 
 
 def agent_row(page: Page, name: str) -> Locator:
@@ -411,9 +446,10 @@ def agent_row(page: Page, name: str) -> Locator:
     return page.get_by_role("region", name="Agents", exact=True).locator(f"[data-agent='{name}']").first
 
 
-def agent_title(page: Page) -> Locator:
-    """The heading of the open agent's card."""
-    return page.get_by_role("complementary", name="Detail").get_by_role("heading", level=1)
+def agent_title(page: Page, name: str) -> Locator:
+    """The heading of the open card of this agent: its name on the bus is the heading's tooltip."""
+    return page.get_by_role("complementary", name="Detail").get_by_role("heading", level=1) \
+        .and_(page.get_by_title(name, exact=True))
 
 
 def goal(page: Page, title: str) -> Locator:
@@ -422,20 +458,13 @@ def goal(page: Page, title: str) -> Locator:
 
 def forget_signed_patterns(page: Page) -> None:
     """Takes away what this browser kept of the patterns it signed (patternStore.ts), so that the switch can only
-    show what the home's agents state."""
-    page.evaluate("Object.keys(localStorage).filter((k) => k.startsWith('cb.trust.pattern.'))"
-                  ".forEach((k) => localStorage.removeItem(k))")
-
-
-def screenshot(page: Page, name: str) -> Path:
-    """The whole page as screenshots/<name>.png, which everyone can download: only of the console, never of
-    Keycloak's form or a page with a password field."""
-    if not page.url.startswith(f"{CONSOLE}/") or page.locator("input[type=password]").count():
-        raise StepFailed(f"no screenshot of {place(page.url)}")
-    SCREENSHOTS.mkdir(exist_ok=True)
-    path = SCREENSHOTS / f"{name}.png"
-    page.screenshot(path=path, full_page=True, animations="disabled")
-    return path
+    show what the home's agents state. Kept under another name, they would still be there: that is a failure."""
+    gone = page.evaluate("""() => {
+        const kept = Object.keys(localStorage).filter((k) => k.startsWith('cb.trust.pattern.'))
+        kept.forEach((k) => localStorage.removeItem(k))
+        return kept.length }""")
+    if not gone:
+        raise StepFailed("the browser kept no signed pattern under the name the test knows")
 
 
 def _seen(page: Page) -> list[str]:
@@ -444,9 +473,9 @@ def _seen(page: Page) -> list[str]:
         "[...document.querySelectorAll('input, textarea, select')].flatMap((e) => [e.value, e.placeholder ?? ''])")]
 
 
-def picture_of_failure(page: Page, name: str) -> str:
-    """The page as it stood when a test failed, as screenshots/<name>.png, or why there is none (`pictures.why_not`).
-    The page is looked at before and after: it may change while the picture is taken."""
+def _picture(page: Page, name: str, **how: Any) -> str | None:
+    """The page as screenshots/<name>.png, which everyone can download; or why there is none (`pictures.why_not`), in
+    words that name no match. It is looked at before and after: it may change while the picture is taken."""
     def refused() -> str | None:
         if page.locator("input[type=password]").count():
             return "it has a password field"
@@ -454,14 +483,26 @@ def picture_of_failure(page: Page, name: str) -> str:
 
     try:
         secrets = logcheck.own_secrets(Path(__file__).resolve().parent.parent)
-        why = refused()
-        if why is None:
-            taken = page.screenshot(animations="disabled", timeout=10_000)
-            why = refused()
+        if why := refused():
+            return why
+        taken = page.screenshot(animations="disabled", **how)
+        if why := refused():
+            return why
     except Exception as exc:  # noqa: BLE001 - in doubt no picture, and the error's text may quote the page
-        why = f"it could not be looked at ({type(exc).__name__})"
-    if why is not None:
-        return f"no picture of the page: {why}"
+        return f"it could not be looked at ({type(exc).__name__})"
     SCREENSHOTS.mkdir(exist_ok=True)
     (SCREENSHOTS / f"{name}.png").write_bytes(taken)
-    return f"picture of the page: {name}.png"
+    return None
+
+
+def screenshot(page: Page, name: str) -> Path:
+    """The whole page as screenshots/<name>.png. A page that may not be shown fails the test."""
+    if why := _picture(page, name, full_page=True):
+        raise StepFailed(f"no picture {name}: {why}")
+    return SCREENSHOTS / f"{name}.png"
+
+
+def picture_of_failure(page: Page, name: str) -> str:
+    """The page as it stood when a test failed, or a line that says why there is no picture of it."""
+    why = _picture(page, name, timeout=10_000)
+    return f"no picture of the page: {why}" if why else f"picture of the page: {name}.png"

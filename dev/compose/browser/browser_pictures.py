@@ -11,12 +11,15 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+import pytest
 from playwright.sync_api import Page
 from smoke_common import CONSOLE
 from steps import (
-    StepFailed, agent_row, agent_title, answer_button, ask_item, coordinator_option, coordinator_switch, goal,
-    home_row, open_home, send_answer, show_asks, show_range, show_view, sign_in, unfold_ask, view_heading,
+    StepFailed, agent_row, agent_title, answer_button, ask_item, asks_card, coordinator_option, goal, home_row,
+    open_home, save_button, send_answer, show_asks, show_range, show_view, sign_in, unfold_ask, view_heading,
 )
+
+PICTURES_SEC = 320      # twice what the nine views took, each loaded twice and pictured four times
 
 if TYPE_CHECKING:
     from agents import BusAgent
@@ -60,6 +63,7 @@ def _fill(page: Page, agents: list[BusAgent]) -> tuple[BusAgent, str]:
     return crown, needs[0]
 
 
+@pytest.mark.timeout(PICTURES_SEC)
 def test_every_view_has_its_picture(page: Page, home: Callable[[str], str], agent: Callable[[str, str], BusAgent],
                                     screenshot: Callable[[Page, str], Path]) -> None:
     here, other = home(PERSON), home(PERSON)
@@ -78,6 +82,10 @@ def test_every_view_has_its_picture(page: Page, home: Callable[[str], str], agen
         show_asks(page, "Answered")
         ask_item(page, QUESTION).wait_for()
 
+    def last_day() -> None:
+        show_range(page, "24 h")
+        asks_card(page, "24 h").wait_for()
+
     def homes() -> None:
         for name in (here, other):
             home_row(page, name).wait_for()
@@ -85,19 +93,19 @@ def test_every_view_has_its_picture(page: Page, home: Callable[[str], str], agen
     def coordinator() -> None:
         open_home(page, here)
         coordinator_option(page, here, coordinator=False).click()   # picked, not signed: "Save with passkey" shows
-        coordinator_switch(page, here).wait_for()
+        save_button(page, here).wait_for()
         # the picture holds the whole page: scrolled, the header that stays on top would stand in its middle
         page.evaluate("window.scrollTo(0, 0)")
 
     # the picture's name: the view, the rest of its address, and what must be there
     pictures: dict[str, tuple[str, str, Callable[[], None]]] = {
         "agents": ("agents", "", agents_view),
-        "agent-card": ("agents", f"&agent={crown.name}", lambda: agent_title(page).wait_for()),
+        "agent-card": ("agents", f"&agent={crown.name}", lambda: agent_title(page, crown.name).wait_for()),
         "asks": ("asks", "", asks),
         "asks-answered": ("asks", "", answered),
         "progress": ("progress", "", lambda: goal(page, GOAL).wait_for()),
-        "stats": ("stats", "", lambda: None),
-        "stats-24h": ("stats", "", lambda: show_range(page, "24 h")),
+        "stats": ("stats", "", lambda: asks_card(page, "7 d").wait_for()),
+        "stats-24h": ("stats", "", last_day),
         "homes": ("homes", "", homes),
         "homes-coordinator": ("homes", "", coordinator),
     }

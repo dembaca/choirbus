@@ -4,7 +4,6 @@ page then rightly held every yes back (#1771)."""
 
 from __future__ import annotations
 
-import json
 import time
 from collections.abc import Callable
 from datetime import datetime, timezone
@@ -13,8 +12,8 @@ from typing import TYPE_CHECKING
 from playwright.sync_api import Page, expect
 from smoke_common import CONSOLE, authd_log
 from steps import (
-    Authenticator, add_passkey, answer_button, home_row, is_retired, remove_home, show_view, sign_in, terminal_line,
-    unfold_ask,
+    Authenticator, add_passkey, answer_button, home_row, is_retired, logins_in, new_session, remove_home, show_view,
+    sign_in, terminal_line, unfold_ask,
 )
 
 if TYPE_CHECKING:
@@ -27,38 +26,26 @@ PERSON = "carol"
 # sound console needs up to 30 s and a little; without the card the wait lasts until the login's next credential,
 # which comes ten minutes after the last one (RENEW_SEC in nats_read.py). The test also checks that none came.
 GO_WITHIN_SEC = 45
+EVER = "2000-01-01T00:00:00Z"
 SWEEP_SEC = 12      # the login service ends the closed home's readers in the background, within 10 s
-
-
-def _credentials_of(person: str, since: str) -> int:
-    """How many credentials the login service gave `person`'s console logins since then. The log's lines are
-    counted here and shown nowhere."""
-    count = 0
-    for line in authd_log(since).splitlines():
-        try:
-            said = json.loads(line)
-        except ValueError:
-            continue
-        count += (said.get("event") == "issued" and said.get("path") == "person-member"
-                  and str(said.get("person", "")).startswith(f"person-{person}"))
-    return count
 
 
 def test_an_ask_can_be_answered_after_another_home_was_closed(page: Page, home: Callable[[str], str],
                                                               no_passkeys: Callable[[str], None],
                                                               agent: Callable[[str, str], BusAgent]) -> None:
-    began = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    new_session(PERSON)     # it asks below whether the home is closed, and must not log in anew for that
     closing, staying = home(PERSON), home(PERSON)
     no_passkeys(PERSON)
     # Before the sign-in: the login's one reader then names both homes from its start, and no early renewal for a
     # new home (early.py) makes it anew meanwhile.
     one = agent(PERSON, staying)
+    others = set(logins_in(authd_log(EVER), PERSON))    # carol's logins that are not this page's
     Authenticator(page)
     sign_in(page, PERSON)
     page.goto(f"{CONSOLE}/?view=homes")
     add_passkey(page, "closing test")
     one.pinned()
-    assert _credentials_of(PERSON, began) > 0, "the login service's log names the credentials it gives"
+    assert set(logins_in(authd_log(EVER), PERSON)) - others, "the login service's log names the credentials it gives"
     page.evaluate("window.sameLoad = true")
 
     # both homes open: the cards come
@@ -82,5 +69,5 @@ def test_an_ask_can_be_answered_after_another_home_was_closed(page: Page, home: 
     expect(go).to_be_enabled(timeout=max(1.0, GO_WITHIN_SEC - (time.monotonic() - asked)) * 1000)
     print(f"after the other home was closed, go was enabled {time.monotonic() - asked:.1f} s after the ask")
     expect(terminal_line(item)).to_have_count(0)
-    assert _credentials_of(PERSON, closed) == 0, "no new credential meanwhile: it would have brought the card too"
+    assert not set(logins_in(authd_log(closed), PERSON)) - others, "no new credential meanwhile: it would have brought the card too"
     assert page.evaluate("window.sameLoad") is True, "the page was not loaded again"
