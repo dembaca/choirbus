@@ -260,6 +260,33 @@ def test_the_answer_waits_for_the_card_the_way_the_page_does() -> None:
     assert smoke_rows_quickstart._class_pending(None) is False
 
 
+def test_the_answer_sends_the_hash_the_session_shows_now(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`_answer_now` called for real, its page fetch replaced: one GET of the ask's row, then the POST with that row's
+    own hash. It is the case a stale hash made red (card, class_unknown), so the call itself has to run."""
+    import smoke_rows_quickstart
+
+    seen: list[tuple[str, str, dict | None]] = []
+    rows = [{"id": "ask-1", "card": {"sha256": "stale", "class_pending": True}},
+            {"id": "ask-1", "card": {"sha256": "fresh", "class_pending": None}}]
+
+    def fake(browser: object, method: str, path: str, act: dict | None = None) -> tuple[int, object]:
+        seen.append((method, path, act))
+        if method == "GET":
+            return 200, {"asks": rows[:1]}
+        return 200, {"state": "confirmed"}
+
+    monkeypatch.setattr(smoke_rows_quickstart, "console_fetch", fake)
+    status, doc = asyncio.run(smoke_rows_quickstart._answer_now(None, "ask-1"))
+    assert (status, doc) == (200, {"state": "confirmed"})
+    assert seen[0][:2] == ("GET", "/v1/asks") and seen[1][:2] == ("POST", "/v1/asks/answer")
+    assert seen[1][2] == {"ask": "ask-1", "choice": "go", "card": "stale"}
+
+    seen.clear()
+    rows.reverse()  # the card read now is the fresh one, as a retry sends it
+    asyncio.run(smoke_rows_quickstart._answer_now(None, "ask-1"))
+    assert seen[1][2] == {"ask": "ask-1", "choice": "go", "card": "fresh"}
+
+
 def test_the_fingerprint_sources_are_the_four_the_start_can_name() -> None:
     """hostsettings.State.fingerprint_source: hand, dns, tls-only, none. A TXT record is a source of its own, and a run
     that printed it as "other" hid which half of the gate it stood at."""

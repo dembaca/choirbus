@@ -319,10 +319,10 @@ async def _answer_now(browser: Any, ask: str, *, wait_class: float = 0) -> tuple
     the one this session shows now; with `wait_class`, the wait the page's disabled button makes, up to that many
     seconds, for the card that states the class."""
     end = time.monotonic() + wait_class
-    shown = await _shown_ask(browser, ask)
+    shown = _shown_ask(browser, ask)      # one request of the page's own fetch: synchronous, never awaited
     while wait_class and _class_pending(shown) and time.monotonic() < end:
         await asyncio.sleep(1)
-        shown = await _shown_ask(browser, ask)
+        shown = _shown_ask(browser, ask)
     card = (shown or {}).get("card") or {}
     return console_fetch(browser, "POST", "/v1/asks/answer",
                          {"ask": ask, "choice": "go", "card": card.get("sha256")})
