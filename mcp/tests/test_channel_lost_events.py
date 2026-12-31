@@ -295,6 +295,28 @@ async def test_the_server_wires_ack_and_give_back(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_the_servers_own_events_go_to_the_inbox_of_the_session(monkeypatch):
+    """jm53's first point (#1879): a stall, a crown moved or a home that came or went is made once
+    and the join re-makes none of them, so such an event goes back into the inbox of this session;
+    a post goes back into the inbox it came from, which keeps it for the join."""
+    from choirbus import server
+
+    old, _ = _inbox()
+    new, _ = _inbox()
+    held = [_event(1, kind="watched_channel"), _event(2, kind="stall")]
+    items = []
+    for n, event in zip((1, 2), held, strict=True):
+        item = server._PushItem(_item(n))
+        item.event, item.inbox = event, old
+        items.append(item)
+    monkeypatch.setattr(server, "_get_inbox", lambda: new)
+    server._push_give_back(items)
+    assert [e.post.id for e in list(old._queue._queue)] == ["p1"]  # the post: its own inbox
+    assert [e.post.id for e in list(new._queue._queue)] == ["p2"]  # the stall: the session's
+    assert old.pending == 1 and new.pending == 1
+
+
+@pytest.mark.asyncio
 async def test_bookkeeping_after_the_hand_over_never_ends_the_run(monkeypatch, caplog):
     """An exception in the sign-off or the stats must not abort the pusher after the item was acknowledged."""
     from choirbus import server
