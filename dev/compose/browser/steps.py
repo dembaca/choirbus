@@ -465,6 +465,35 @@ def coordination(page: Page, home: str) -> Locator:
     return page.get_by_role("region", name=f"Coordination Settings of {home}", exact=True)
 
 
+def no_agent_note(page: Page, home: str) -> Locator:
+    """What an open home says where none of the person's own agents runs in it (#1812)."""
+    return home_row(page, home).get_by_role("note", name=f"No agent of yours in {home}", exact=True)
+
+
+def tasks_from(page: Page, home: str) -> Locator:
+    """"Accept tasks from" of an own home whose row is open: its value is the other home's name, "" for the home itself."""
+    return coordination(page, home).get_by_label(f"Whose coordinator gives tasks in {home}", exact=True)
+
+
+def save_tasks_button(page: Page, home: str) -> Locator:
+    return coordination(page, home).get_by_role("button", name=f"Save the mandate of {home} with the passkey", exact=True)
+
+
+def save_tasks_from(page: Page, home: str, other: str) -> None:
+    """Picks whose coordinator gives tasks in `home`, "" for its own, which ends the mandate, and signs that. The page sends
+    the signed record first and then the same choice to the login service: it says "Sent." only when both went through."""
+    tasks_from(page, home).select_option(other)
+    save_tasks_button(page, home).click()
+    question = page.get_by_role("dialog", name="After signing", exact=True)
+    expect(question).to_contain_text(f"of {other} until " if other else "This home's coordinator")
+    question.get_by_role("button", name="Sign", exact=True).click()
+    said = coordination(page, home).get_by_role("status")
+    try:
+        said.filter(has_text=re.compile(r"^Sent\. The hosts that pin your key ")).wait_for()
+    except Error:
+        raise StepFailed(f"whose tasks are accepted was not saved; the page says {scrub(str(said.all_inner_texts()))[:300]}") from None
+
+
 NOT_SIGNED = re.compile(r"\bnot signed\b")     # beside each setting that went out without a signature (RT-6.64)
 
 

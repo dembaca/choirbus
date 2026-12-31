@@ -29,8 +29,8 @@ NO_WORD_YET = "no fresh word from the bridge"
 class _Elsewhere(Agent):
     """Its files in a folder of their own."""
 
-    def __init__(self, name: str, person: str, home: str) -> None:
-        super().__init__(name, approver=person, CB_AGENT_HOMES=home, CB_TRUSTED_HUMANS=person)
+    def __init__(self, name: str, person: str, home: str, **env: str) -> None:
+        super().__init__(name, approver=person, CB_AGENT_HOMES=home, CB_TRUSTED_HUMANS=person, **env)
         self.folder = Path(tempfile.mkdtemp(prefix="cb-"))
         self.home = self.folder / name
         self.work = self.home / "work"
@@ -47,13 +47,13 @@ class _Elsewhere(Agent):
 
 
 class BusAgent:
-    """An agent of `person`'s in `home`, on the bus once `start` returns."""
+    """An agent of `person`'s in `home`, on the bus once `start` returns; `env`: further settings of its host."""
 
-    def __init__(self, name: str, person: str, home: str) -> None:
+    def __init__(self, name: str, person: str, home: str, **env: str) -> None:
         self.person = person
         self.home = home
         self.name = ""      # its name on the bus
-        self._agent = _Elsewhere(name, person, home)
+        self._agent = _Elsewhere(name, person, home, **env)
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._loop.run_forever, name=f"agent {name}", daemon=True)
         self._up: Future[None] = Future()

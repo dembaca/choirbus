@@ -25,8 +25,9 @@ WATCH: pytest.StashKey[Watch] = pytest.StashKey()       # and what went wrong in
 # run.sh stops all tests after 14 minutes, and then nothing of what they said is printed. So a test begins only when it
 # could use up its own limit, then PICTURE_SEC and TEARDOWN_SEC, and still end before that: the pictures (320 s) until
 # 7:00, the removed passkey (240 s) until 8:20, one of 180 s until 9:20, one of 150 s until 9:50. In the order they run,
-# by the 383 s of the eight and an estimate of 170 s for the removed passkey, not run yet: the pictures begin after 2:40,
-# that one after 4:35, the next of 180 s after 7:25, the last, of 150 s, after 8:40, and all end after 9:15.
+# by the 383 s of the eight and two estimates, not run yet, of 170 s for the removed passkey and 45 s more for the
+# coordinator of another home: the pictures begin after 3:25, the removed passkey after 5:20, the next of 180 s after 8:10,
+# the last, of 150 s, after 9:25, and all end after 10:00. That last one has 25 s to spare.
 ALL_SEC = 830       # the 14 minutes, less what pytest needs to start
 PICTURE_SEC = 30
 TEARDOWN_SEC = 60
@@ -219,15 +220,16 @@ def no_passkeys(stack: None, request: pytest.FixtureRequest) -> Iterator[Callabl
 
 
 @pytest.fixture
-def agent(stack: None, request: pytest.FixtureRequest) -> Iterator[Callable[[str, str], BusAgent]]:
-    """`agent("carol", home)`: an agent of carol's in that home, on the bus until the test ends. Start it before the
-    person signs in in the browser: a login's rights in a home come with the credential made at the sign-in."""
+def agent(stack: None, request: pytest.FixtureRequest) -> Iterator[Callable[..., BusAgent]]:
+    """`agent("carol", home)`: an agent of carol's in that home, on the bus until the test ends; further settings of its
+    host by name. Start it before the person signs in in the browser: a login's rights in a home come with the credential
+    made at the sign-in. Only what a person who is no operator signs goes out under a credential of its own, made then."""
     from agents import BusAgent
 
     running: list[BusAgent] = []
 
-    def start(person: str, home: str) -> BusAgent:
-        running.append(BusAgent(f"browser-{len(running) + 1}", person, home))
+    def start(person: str, home: str, **env: str) -> BusAgent:
+        running.append(BusAgent(f"browser-{len(running) + 1}", person, home, **env))
         return running[-1].start()
 
     yield start

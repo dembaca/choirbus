@@ -693,6 +693,13 @@ def test_an_agent_moves_to_another_home_without_a_new_login(agents: ModuleType) 
     assert one._agent.did == ["start in browser-17", "server ends", "start in lab", "end"]
 
 
+def test_an_agent_s_host_gets_the_settings_a_test_names(agents: ModuleType) -> None:
+    one = agents.BusAgent("a", "carol", "browser-17", CB_RECORDS_URL="http://127.0.0.1:1")
+    assert one._agent.env_extra == {"CB_AGENT_HOMES": "browser-17", "CB_TRUSTED_HUMANS": "carol",
+                                    "CB_RECORDS_URL": "http://127.0.0.1:1"}
+    one._loop.close()
+
+
 def test_an_agent_that_comes_back_as_another_one_has_not_moved(agents: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(_Server, "names", ["one", "another"])
     one = agents.BusAgent("a", "dana", "browser-17").start()

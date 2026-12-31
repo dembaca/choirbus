@@ -7,7 +7,7 @@ MCP server is their agent on the bus.
 | Test | What it proves | What it does not |
 | --- | --- | --- |
 | `browser_passkey.py` | carol signs in and adds her first passkey | |
-| `browser_coordinator.py` | "No coordinator" signed with the passkey: the agent's host checks the signature and has no crown, the switch stands after a reload and also without the browser's own memory of it; then back | how the switch looks; the 180 days' end |
+| `browser_coordinator.py` | While no agent of carol's runs in her home, the home says so and the switch's "Save with passkey" is off; once one runs, it is free without a reload (#1812). "No coordinator" signed with the passkey: the agent's host checks the signature and has no crown, the switch stands after a reload and also without the browser's own memory of it; then back. "Accept tasks from" another home signed with the passkey (#1383, RT-6.26): the host counts carol's own signed record, not the login service's entry, the choice stands after a reload, and her signed end ends it at the host | how the switch looks; the 180 days' end; that a task of the other home's coordinator then arrives; a mandate's end by its date; what the page says when only one of its two steps goes through |
 | `browser_closing_a_home.py` | one home closed on the open page: the next ask in the other home can be answered within 45 s, with no new credential, login or page load (#1803) | other people's open consoles |
 | `browser_full_card.py` | "go" is held back while the ask's class is not known and "no-go" is not (#1771); then a signed "go" reaches the agent | why a card would be late: the test puts `class_pending` into the server's answer itself, so that half checks the page alone |
 | `browser_sign_settings.py` | alice, who never had a passkey, saves "Accept foreign requests from" and "Accept tasks from" unsigned; her first passkey signs both through "Sign 2 settings", one signature each; her agent's host first counts the unsigned records, then the signed ones; nothing is "not signed" after a reload (RT-6.64) | a gesture cancelled on the way, a login older than ten minutes, what a followed task or a held request then does |
@@ -49,7 +49,7 @@ seeds and throws away the default stack, and a browser does not start in the san
 | `install.sh` | downloads Chromium, with a second try, and shows that it starts |
 | `run.sh` | calls it, seeds the stack, runs the tests, throws the stack away also after a failure; prints how long each phase took and the memory in use once |
 | `browser_*.py` | the tests; no other pytest run collects files of that name (`pytest.ini`) |
-| `conftest.py` | the fixtures: `page`, `new_context(width=…)`, `home(person)`, `no_passkeys(person)`, `agent(person, home)`, `agents_only_in(home)`, `one_refusal_in(home)`, `screenshot(page, name)` |
+| `conftest.py` | the fixtures: `page`, `new_context(width=…)`, `home(person)`, `no_passkeys(person)`, `agent(person, home, **settings)`, `agents_only_in(home)`, `one_refusal_in(home)`, `screenshot(page, name)` |
 | `steps.py` | signing in, the virtual authenticator (one per page, a pop-up needs its own; `share_with` puts its passkeys into another one), a person's home and keys, and every selector of a console page, by role and label |
 | `agents.py` | an agent on the bus: the smoke test's `Agent` in a thread of its own; its files stay out of `secrets/`, its server's log is never shown; `move(home)` starts it anew in another home |
 | `watch.py` | what the browser saw go wrong beside a test's steps (above) |
