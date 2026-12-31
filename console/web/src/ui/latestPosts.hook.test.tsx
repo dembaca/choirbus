@@ -156,4 +156,26 @@ describe("the latest posts of an agent's drawer (#796 review)", () => {
     expect(allOf(failed, "linkish").find((b) => b.children === "Try again")).toBeTruthy()
     expect(onFail).not.toHaveBeenCalled()
   })
+
+  it("says \"Too many reads, wait a moment\" and frees its Try again after five seconds", async () => {
+    vi.useFakeTimers()
+    try {
+      const later = vi.fn(async () => { throw new HttpError(429, "too many requests") })
+      const api = { latest: later } as unknown as ConsoleApi
+      const view = () => draw(() => LatestPosts({ api, card: a, onOpen: vi.fn(), onFail: vi.fn() }))
+      view()
+      await vi.advanceTimersByTimeAsync(0)      // the read's refusal lands
+      const held = view()
+      expect(allOf(held, "latest__note").map((n) => String(n.children)).join(" "))
+        .toContain("Too many reads, wait a moment")
+      const again = allOf(held, "linkish").find((b) => b.children === "Try again")
+      expect(again).toBeTruthy()                 // the button stays visible
+      expect(again?.disabled).toBe(true)        // but held: the same budget is not spent again
+      await vi.advanceTimersByTimeAsync(5000)   // the hold ends by itself
+      expect(allOf(view(), "linkish").find((b) => b.children === "Try again")?.disabled)
+        .toBeFalsy()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 })

@@ -276,25 +276,43 @@ export function ThreadView({ api, threadId, cards = [], askId = null, operator =
 
 /** The latest list's reading, moved out of the panel (#796): the posts, the
  * lock and the closed home, and a failed read's Try again, which reads the
- * list anew. */
+ * list anew. A 429 holds the Try again five seconds (RETRY_HELD), as the
+ * thread's: the same budget is not spent again at once. */
 function useLatestPosts(api: ConsoleApi, card: AgentCard, onFail: Fail) {
   const [posts, setPosts] = useState<Post[] | null>(null)
   const [locked, setLocked] = useState(false)
   const [closed, setClosed] = useState(false)
   const [failed, setFailed] = useState(false)
-  const [again, setAgain] = useState(0)            // the Try again button: read the list anew
+  const [later, setLater] = useState(false)     // a 429's note: the budget refills
+  const [held, setHeld] = useState(false)       // the Try again stays, but held
+  const [again, setAgain] = useState(0)          // the Try again button: read the list anew
+  const hold = useRef<ReturnType<typeof setTimeout> | null>(null)   // the timer that frees the held Try again
   useEffect(() => {
     let gone = false
     setPosts(null)
     setLocked(false)
     setClosed(false)
     setFailed(false)
+    setLater(false)
+    setHeld(false)
+    if (hold.current !== null) {
+      clearTimeout(hold.current)
+      hold.current = null
+    }
     api.latest(card.home, card.name)
       .then((latest) => { if (!gone) setPosts(latest) })
       .catch((error: unknown) => {
         if (gone) return
         if (notMemberLock(error)) setLocked(true)
         else if (homeClosed(error)) setClosed(true)
+        else if (error instanceof HttpError && error.status === 429) {
+          // the budget refills: as the thread's, the note says "wait" and the Try
+          // again stays, but held, and the hold ends by itself
+          setLater(true)
+          setHeld(true)
+          if (hold.current !== null) clearTimeout(hold.current)
+          hold.current = setTimeout(() => setHeld(false), RETRY_HELD_MSEC)
+        }
         else {
           setFailed(true)
           // a 503 stays the box's own word: the page does not go to "syncing" for it
@@ -304,35 +322,18 @@ function useLatestPosts(api: ConsoleApi, card: AgentCard, onFail: Fail) {
     return () => { gone = true }
   }, [api, card.home, card.name, onFail, again])
   const retry = () => setAgain((n) => n + 1)
-  return { posts, locked, closed, failed, retry }
+  return { posts, locked, closed, failed, later, held, retry }
 }
 
-/** The agent's latest posts in its home (GET /v1/latest, #796), as the
- * approved picture draws them: one row each, the newest first, time, the bus
- * word in its colour, the first line and a `›`; a click replaces the list with
- * the post's thread. \"loading…\" while the read is on its way, as the thread
- * does; \"No posts\" when it posted nothing the stream holds; the
- * lock and \"Members of ~home\" for a home the reader is no member of — never
- * an error line; \"This home is closed\" for a closed one, without a Try again,
- * for no read will work; anything else that failed names its reason as the
- * page's notice and a short word with a Try again in the box, never an empty
- * one — a 503 among them, which stays the box's own word: the page does not
- * go to \"syncing\" for it. */
-export function LatestPosts({ api, card, onOpen, onFail }: {
-  api: ConsoleApi
-  card: AgentCard
-  onOpen: (threadId: string) => void
-  onFail: Fail
-}) {
-  const { posts, locked, closed, failed, retry } = useLatestPosts(api, card, onFail)
-  const home = card.home.startsWith("~") ? card.home : `~${card.home}`
+/** The latest list's words between head and rows, one kind at a time: "loading…"
+ * while the read is on its way, the lock and the closed home, "No posts", the
+ * failed read's word with its Try again, and a 429's "wait" with its held one
+ * (#796). */
+function latestNotes(posts: Post[] | null, locked: boolean, closed: boolean, failed: boolean,
+                     later: boolean, held: boolean, home: string, retry: () => void) {
   return (
-    <section className="panel latest" aria-label="Latest posts">
-      <div className="panel__head">
-        <h2>Latest posts</h2>
-        {(posts?.length ?? 0) > 0 && <span className="muted mono">{home}</span>}
-      </div>
-      {posts === null && !locked && !closed && !failed
+    <>
+      {posts === null && !locked && !closed && !failed && !later
         && <p className="muted latest__note">loading…</p>}
       {locked && <p className="muted latest__note"><LockIcon /> Members of {home}</p>}
       {closed && <p className="muted latest__note">This home is closed</p>}
@@ -343,6 +344,44 @@ export function LatestPosts({ api, card, onOpen, onFail }: {
           <button type="button" className="linkish" onClick={retry}>Try again</button>
         </p>
       )}
+      {later && (
+        <p className="muted latest__note">
+          Too many reads, wait a moment.
+          <button type="button" className="linkish" disabled={held} onClick={retry}>Try again</button>
+        </p>
+      )}
+    </>
+  )
+}
+
+/** The agent's latest posts in its home (GET /v1/latest, #796), as the
+ * approved picture draws them: one row each, the newest first, time, the bus
+ * word in its colour, the first line and a `›`; a click replaces the list with
+ * the post's thread. \"loading…\" while the read is on its way, as the thread
+ * does; \"No posts\" when it posted nothing the stream holds; the
+ * lock and \"Members of ~home\" for a home the reader is no member of — never
+ * an error line; \"This home is closed\" for a closed one, without a Try again,
+ * for no read will work; a 429 says \"Too many reads, wait a moment\" and holds
+ * its Try again five seconds, for the budget refills; anything else that failed
+ * names its reason as the
+ * page's notice and a short word with a Try again in the box, never an empty
+ * one — a 503 among them, which stays the box's own word: the page does not
+ * go to \"syncing\" for it. */
+export function LatestPosts({ api, card, onOpen, onFail }: {
+  api: ConsoleApi
+  card: AgentCard
+  onOpen: (threadId: string) => void
+  onFail: Fail
+}) {
+  const { posts, locked, closed, failed, later, held, retry } = useLatestPosts(api, card, onFail)
+  const home = card.home.startsWith("~") ? card.home : `~${card.home}`
+  return (
+    <section className="panel latest" aria-label="Latest posts">
+      <div className="panel__head">
+        <h2>Latest posts</h2>
+        {(posts?.length ?? 0) > 0 && <span className="muted mono">{home}</span>}
+      </div>
+      {latestNotes(posts, locked, closed, failed, later, held, home, retry)}
       <ul className="latest__posts">
         {[...(posts ?? [])].reverse().map((post) => {
           const word = busWord(post.message).word
