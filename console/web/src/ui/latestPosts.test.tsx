@@ -262,6 +262,22 @@ describe("the decision's wording links the ids it names, and stays plain text (#
     const boxed = renderToStaticMarkup(<Decision text={"Run:\n```sh\ngit log n1:dev:3\n```"} refs={refs} />)
     expect(boxed).not.toContain("md__post")           // never inside a code block
   })
+
+  it("a locked id keeps its wording word for word: the lock's gap is style, not text (#1624)", () => {
+    const locked = refsOf([], ["dev"])
+    const html = renderToStaticMarkup(<Decision text={"Approve n1:dev:3 now"} refs={locked} />)
+    expect(html).toContain("md__post--locked")        // the lock stands beside the id
+    expect(html.replace(/<[^>]*>/g, "")).toBe("Approve n1:dev:3 now")
+  })
+
+  it("the link's tooltip tells a person from an agent, the wording stays the id (#1624)", () => {
+    const person = renderToStaticMarkup(<Decision text={"Approve n1:dev:3 now"} refs={refs} />)
+    expect(person).toContain('title="hu:robin,')      // the tooltip keeps the hu: form
+    const agent = renderToStaticMarkup(<Decision text={"Approve n1:dev:3 now"}
+      refs={refsOf([{ id: "n1:dev:3", rootId: null, author: "agent-a", at }], [], [card()])} />)
+    expect(agent).toContain('title="agent-a,')        // the bus's own name for the agent
+    expect(agent).not.toContain("hu:")                // and never a person's form
+  })
 })
 
 describe("the thread button's count (#796)", () => {
