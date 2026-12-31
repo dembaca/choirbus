@@ -109,8 +109,10 @@ export function waitsIn(mine: Mine, home: string, now = Date.now()): boolean | u
 /** Whether a record of a whole setting may get into `home`, as far as the page knows: not where no agent of hers
  * runs and the login may not write without one. A home without an agent where the login's right is not known (the
  * trust state not read, or the console without the login service's list) may take it: nothing says that the
- * publish is refused, so it is sent there and a refusal counts. The one rule of the Save, "Send again"
- * (`homeSettings`) and the dialog before a passkey is removed (`removal.mustTake`). */
+ * publish is refused, so it is sent there and a refusal counts. The dialog before a passkey is removed applies it to
+ * every home (`removal.mustTake`); the Save and "Send again" only to a home known to have no agent of hers
+ * (`homeSettings`): while the agent list is not read, or older than `LIST_HOLDS_MS`, they pass a refusal in such a
+ * home over, as with a login service that has no such list. */
 export const mayTake = (mine: Mine, home: string, now = Date.now()): boolean =>
   agentIn(mine, home, now) !== false || waitsIn(mine, home, now) !== false
 
