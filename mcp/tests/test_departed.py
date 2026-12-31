@@ -521,3 +521,337 @@ async def test_a_broadcast_counts_as_receipted_here_only_in_the_home(bus):
     assert not await bus.inbox._receipted_here(e)
     e.lobby, e.guest = False, True
     assert not await bus.inbox._receipted_here(e)
+
+
+# --- the gaps of `gone`: branches no existing row turns red without -------------------
+
+from typing import Any  # noqa: E402
+
+from choirbus import lease  # noqa: E402
+
+
+class _GoneChat:
+    """A minimal client for direct `gone` calls: posts as raw dicts, presences as a map
+    (or a raise), every read recorded."""
+
+    work_channel_name = "proj"
+
+    def __init__(self, posts=(), presence=None, presence_raises=False):
+        self._posts = list(posts)
+        self._presence = presence or {}
+        self._presence_raises = presence_raises
+        self.reads: list[str] = []
+
+    async def work_channel_id(self) -> str:
+        return PROJ
+
+    async def channel_posts(self, channel_id: str, *, per_page: int | None = None) -> list[Any]:
+        self.reads.append("posts")
+        return [post_of(p) for p in self._posts]
+
+    async def presences(self, user_ids: list[str]) -> dict[str, str]:
+        self.reads.append("presences")
+        if self._presence_raises:
+            raise RuntimeError("down")
+        return {i: self._presence.get(i, "offline") for i in user_ids}
+
+
+def _gpost(pid: str, uid: str, message: str, *, root: str = "", at: int = 0, **extra: Any) -> dict:
+    return {"id": pid, "user_id": uid, "channel_id": PROJ, "root_id": root,
+            "message": message, "create_at": at, **extra}
+
+
+@pytest.mark.asyncio
+async def test_gone_tells_nobody_as_gone_while_the_bus_cannot_be_read(monkeypatch):
+    """With the NATS side unreadable `gone` returns [] without reading the channel — the old
+    row's fake would have returned [] anyway, so this row spies on the reads."""
+    monkeypatch.setattr(lease, "nats_unreadable", lambda name: True)
+    client = _GoneChat([_gpost(HELLO, OLD, "HELLO @agent-old", at=1)])
+    assert await departed.gone(client, ["agent-old"]) == []
+    assert client.reads == []                     # not even the channel's posts are read
+
+
+@pytest.mark.asyncio
+async def test_gone_with_rows_supplied_never_reads_the_members_again(monkeypatch):
+    """Rows read already are used as they are; a second read of the members would change
+    nothing today, so this row makes the second read refuse."""
+    async def refuse(client, channel_id):
+        raise AssertionError("members read again")
+    monkeypatch.setattr(departed, "_members", refuse)
+    rows = {"agent-w": {"id": WORKER, "live": True}}
+    assert await departed.gone(_GoneChat([]), ["agent-w"], rows) == []   # live: here
+    with pytest.raises(AssertionError):
+        await departed.gone(_GoneChat([]), ["agent-w"])                   # the spy bites
+
+
+@pytest.mark.asyncio
+async def test_gone_links_the_bye_of_the_hello_thread_not_the_newest_own_post():
+    """Typed, deleted and reply posts are neither the HELLO nor the last post, and the last
+    post is the newest of the HELLO's thread, not simply the newest own post — with any of
+    those filters out, the departure would link the wrong post or miss the BYE."""
+    uid = "z" * 26
+    bye_id, outside_id = "b" * 26, "n" * 26
+    posts = [
+        _gpost("d" * 26, uid, "HELLO @agent-z", at=100, delete_at=1),          # deleted
+        _gpost("t" * 26, uid, "HELLO @agent-z", at=90, type="system_header"),  # typed
+        _gpost("r" * 26, uid, "HELLO @agent-z", root="q" * 26, at=80),         # a reply
+        _gpost(outside_id, uid, "working on y", root="q" * 26, at=70),         # newest own, other thread
+        _gpost(bye_id, uid, "BYE · done", root=HELLO, at=60),                  # the BYE in the thread
+        _gpost(HELLO, uid, "HELLO @agent-z", at=50),                           # the HELLO
+    ]
+    (d,) = await departed.gone(_GoneChat(posts), ["agent-z"], {})
+    assert (d.bye, d.post_id, d.since_ms) == (True, bye_id, 60)
+
+
+@pytest.mark.asyncio
+async def test_gone_skips_the_author_read_when_every_name_has_a_row(monkeypatch):
+    """With every name in `rows` the author map is not read; with a name outside it, it is."""
+    async def refuse(client, posts):
+        raise AssertionError("authors read")
+    monkeypatch.setattr(departed, "_authors", refuse)
+    rows = {"agent-w": {"id": WORKER, "live": True}}
+    assert await departed.gone(_GoneChat([]), ["agent-w"], rows) == []
+    with pytest.raises(AssertionError):
+        await departed.gone(_GoneChat([]), ["agent-nobody"], rows)
+
+
+@pytest.mark.asyncio
+async def test_gone_of_no_names_is_no_departure():
+    """No names, no departures — with and without rows supplied."""
+    assert await departed.gone(_GoneChat([]), []) == []
+    assert await departed.gone(_GoneChat([]), [], {}) == []
+
+
+@pytest.mark.asyncio
+async def test_gone_with_an_empty_row_uses_the_hello_and_the_own_posts():
+    """An empty row {} gives no uid (the HELLO names the agent) yet counts as a row: no NATS
+    presence read, and `since` comes from the own posts."""
+    uid = "z" * 26
+    posts = [_gpost(LAST, uid, "working on x", at=70), _gpost(HELLO, uid, "HELLO @agent-z", at=50)]
+    client = _GoneChat(posts)
+    (d,) = await departed.gone(client, ["agent-z"], {"agent-z": {}})
+    assert (d.since_ms, d.bye, d.post_id) == (70, False, LAST)
+    assert "presences" not in client.reads        # a row, though empty, skips the presence read
+
+
+@pytest.mark.asyncio
+async def test_gone_reads_the_presence_only_for_a_rowless_nats_uid():
+    """A rowless uid that is no Mattermost id asks the NATS presence: online or away is here,
+    offline or unanswered is gone, a failed read tells nobody as gone."""
+    uid = "n1:home:9"                              # no Mattermost id: the presence decides
+    posts = [_gpost(HELLO, uid, "HELLO @agent-z", at=50)]
+
+    async def gone_with(presence, raises=False):
+        return await departed.gone(_GoneChat(posts, presence=presence, presence_raises=raises),
+                                   ["agent-z"], {})
+
+    assert await gone_with({uid: "online"}) == []   # fresh: here
+    assert await gone_with({uid: "away"}) == []     # fresh: here
+    (d,) = await gone_with({uid: "offline"})
+    assert (d.bye, d.post_id) == (False, HELLO)     # offline: gone, linking the HELLO
+    (d,) = await gone_with({})                      # unanswered: the default is offline
+    assert d.post_id == HELLO
+    assert await gone_with({}, raises=True) == []   # unreadable: nobody is told as gone
+
+
+@pytest.mark.asyncio
+async def test_gone_since_is_the_lease_end_not_the_newest_own_post():
+    """With a row, `since` is the lease's end (until_ms), not the newest own post's time."""
+    row = {"id": WORKER, "live": False, "until_ms": 4242}
+    posts = [_gpost(LAST, WORKER, "working on x", at=70), _gpost(HELLO, WORKER, "HELLO @agent-w", at=50)]
+    (d,) = await departed.gone(_GoneChat(posts), ["agent-w"], {"agent-w": row})
+    assert d.since_ms == 4242                      # not 70
+    assert (d.bye, d.post_id) == (False, LAST)
+
+
+@pytest.mark.asyncio
+async def test_gone_with_a_known_uid_and_no_own_posts_has_no_since_and_no_link():
+    """A row names the uid but the channel holds no post of it: since 0, no post id."""
+    row = {"id": WORKER, "live": False, "until_ms": 0}
+    (d,) = await departed.gone(_GoneChat([]), ["agent-w"], {"agent-w": row})
+    assert (d.since_ms, d.bye, d.post_id) == (0, False, "")
+
+
+# --- the gaps of `unreachable`: branches no existing row turns red without ------------
+
+@pytest.mark.asyncio
+async def test_unreachable_of_no_mention_reads_no_roster(monkeypatch):
+    """No name mentioned, no roster read — the fall-through would give the same ([], []), so
+    this row spies on the read."""
+    calls = []
+
+    async def spy(client, channel_id):
+        calls.append(channel_id)
+        return {}
+    monkeypatch.setattr(departed, "_members", spy)
+    client = _GoneChat([])
+    assert await departed.unreachable(client, "just a note, no names", "agent-me", PROJ) == ([], [])
+    assert calls == []
+    await departed.unreachable(client, "TASK @agent-w", "agent-me", PROJ)
+    assert calls == [PROJ]                       # the spy bites when a name is mentioned
+
+
+@pytest.mark.asyncio
+async def test_unreachable_never_names_me_or_my_own_names(monkeypatch):
+    """A message naming me or my own names yields no warning, even when the roster knows no
+    such agent — without the exclusion they would land in the unknown list."""
+    async def no_rows(client, channel_id):
+        return {}
+    monkeypatch.setattr(departed, "_members", no_rows)
+    client = _GoneChat([])
+    assert await departed.unreachable(client, "TASK @agent-me", "agent-me", PROJ) == ([], [])
+    assert await departed.unreachable(client, "TASK @agent-own", "agent-me", PROJ,
+                                     own=("agent-own",)) == ([], [])
+
+
+@pytest.mark.asyncio
+async def test_unreachable_clears_the_names_present_after_all(monkeypatch):
+    """A name the roster page lacks but that is present after all is not warned about — the
+    clearing is what the big-channel row could not see (its bot stub is empty)."""
+    async def no_rows(client, channel_id):
+        return {}
+    seen = []
+
+    async def present(client, channel_id, names):
+        seen.append(list(names))
+        return list(names)
+    monkeypatch.setattr(departed, "_members", no_rows)
+    monkeypatch.setattr(departed, "_present", present)
+    got, unknown = await departed.unreachable(_GoneChat([]), "TASK @agent-w @agent-x", "agent-me", PROJ)
+    assert (got, unknown) == ([], [])
+    assert seen == [["agent-w", "agent-x"]]      # only the absent names are asked
+
+
+@pytest.mark.asyncio
+async def test_unreachable_with_every_name_reachable_calls_no_gone_and_no_elsewhere(monkeypatch):
+    """Nothing bad: the walk ends before `gone` or `elsewhere` — the fall-through would give
+    the same ([], []), so this row spies on the calls."""
+    async def rows(client, channel_id):
+        return {"agent-w": {"reachable": True}}
+    async def gone_spy(*args, **kwargs):
+        raise AssertionError("gone called")
+    async def elsewhere_spy(*args, **kwargs):
+        raise AssertionError("elsewhere called")
+    monkeypatch.setattr(departed, "_members", rows)
+    monkeypatch.setattr(departed, "gone", gone_spy)
+    monkeypatch.setattr(departed, "elsewhere", elsewhere_spy)
+    assert await departed.unreachable(_GoneChat([]), "TASK @agent-w", "agent-me", PROJ) == ([], [])
+
+
+@pytest.mark.asyncio
+async def test_unreachable_checks_the_gone_of_an_absent_name_with_a_hello(bus, monkeypatch):
+    """An absent name (no row) whose HELLO the channel still holds is checked for gone —
+    without it, it would be only an unknown name."""
+    async def no_rows(client, channel_id):
+        return {}
+    monkeypatch.setattr(departed, "_members", no_rows)
+    got, unknown = await departed.unreachable(bus.client, "TASK @agent-old", "agent-me", PROJ)
+    assert got[0].startswith("agent-old (gone since ") and "BYE" in got[0]
+    assert unknown == []
+
+
+@pytest.mark.asyncio
+async def test_unreachable_calls_gone_only_in_the_work_channel_with_names_left(monkeypatch):
+    """`gone` is called only in the work channel and only with names left; a guest channel or
+    an all-idle set never calls it — and a lease-bad name with no departure renders through
+    the dict arm."""
+    calls = []
+
+    async def gone_spy(client, names, rows=None):
+        calls.append(list(names))
+        return []
+
+    async def elsewhere_spy(client, channel_id, names):
+        return []
+
+    def rows_of(row):
+        async def rows(client, channel_id):
+            return {"agent-w": row, "agent-idle": row}
+        return rows
+
+    monkeypatch.setattr(departed, "gone", gone_spy)
+    monkeypatch.setattr(departed, "elsewhere", elsewhere_spy)
+    lease_row = {"reachable": False, "live": False}
+    monkeypatch.setattr(departed, "_members", rows_of(lease_row))
+    got, _ = await departed.unreachable(_GoneChat([]), "TASK @agent-w", "agent-me", PROJ)
+    assert calls == [["agent-w"]]
+    assert got == ["agent-w (its lease ran out)"]     # the dict arm, no departure
+
+    calls.clear()
+    got, _ = await departed.unreachable(_GoneChat([]), "TASK @agent-w", "agent-me", GUEST)
+    assert calls == []                                # not the work channel: no gone read
+    assert got == ["agent-w (its lease ran out)"]
+
+    idle_row = {"reachable": False, "live": True, "emoji": "zzz", "text": ""}
+    monkeypatch.setattr(departed, "_members", rows_of(idle_row))
+    calls.clear()
+    got, _ = await departed.unreachable(_GoneChat([]), "TASK @agent-idle", "agent-me", PROJ)
+    assert calls == []                                # nothing left for gone: all idle
+    assert got == ["agent-idle (idle, until its human resumes)"]
+
+
+@pytest.mark.asyncio
+async def test_unreachable_renders_the_elsewhere_names_and_filters_the_call(monkeypatch):
+    """The names neither in the rows nor in the departures go to `elsewhere`, and their answer
+    renders as live in ~home or in another channel; a departure with since 0 and no BYE renders
+    without a since and with the lease text."""
+    asked = []
+
+    async def no_rows(client, channel_id):
+        return {}
+
+    async def gone_spy(client, names, rows=None):
+        return [departed.Departure(names[0], 0, False, "")]
+
+    async def elsewhere_spy(client, channel_id, names):
+        asked.append(list(names))
+        return [departed.Elsewhere(n, "team-b" if n == "agent-far" else "") for n in names]
+
+    monkeypatch.setattr(departed, "_members", no_rows)
+    monkeypatch.setattr(departed, "gone", gone_spy)
+    monkeypatch.setattr(departed, "elsewhere", elsewhere_spy)
+    got, unknown = await departed.unreachable(
+        _GoneChat([]), "TASK @agent-old @agent-far @agent-near", "agent-me", PROJ)
+    assert asked == [["agent-far", "agent-near"]]   # agent-old is in the departures: not asked
+    assert got == ["agent-old (gone, its lease ran out)",
+                   "agent-far (live in ~team-b, not in this channel)",
+                   "agent-near (live in another channel, not in this channel)"]
+    assert unknown == []
+
+
+@pytest.mark.asyncio
+async def test_unreachable_says_silent_for_a_reachable_row_with_silent_text(monkeypatch):
+    """The silent arm for a reachable row (a silent holder in its last crown lease) through
+    `unreachable` — the existing silent row takes the idle-text arm."""
+    async def rows(client, channel_id):
+        return {"agent-w": {"reachable": True, "text": "silent · no sign since 14:05Z"}}
+    monkeypatch.setattr(departed, "_members", rows)
+    got, unknown = await departed.unreachable(_GoneChat([]), "TASK @agent-w", "agent-me", PROJ)
+    assert got == ["agent-w (silent, its session shows no sign of life)"]
+    assert unknown == []
+
+
+def test_did_you_mean_finds_a_close_name_without_a_nats_tail():
+    """The fuzzy arm — a non-NATS typo close to a roster key (the existing positive rows all
+    use the NATS-tail return)."""
+    rows = {"agent-worker": {"id": WORKER, "username": "agent-worker"}}
+    assert departed.did_you_mean("agent-workr", rows) == "agent-worker"
+    assert departed.did_you_mean("agent-zzzzzz", rows) == ""
+
+
+@pytest.mark.asyncio
+async def test_unreachable_treats_a_non_string_whereabouts_as_not_here(monkeypatch):
+    """A whereabouts answer that is no string reads as None: a NATS-form name stays absent
+    and lands in the unknown list, not in a warning (a name no NATS form never asks)."""
+    name = "agent-" + "x" * 25                     # a NATS name: the whereabouts is asked
+
+    class OddChat(_GoneChat):
+        async def whereabouts(self, channel_id, asked):
+            return 42
+
+    async def no_rows(client, channel_id):
+        return {}
+    monkeypatch.setattr(departed, "_members", no_rows)
+    got, unknown = await departed.unreachable(OddChat([]), f"TASK @{name}", "agent-me", PROJ)
+    assert got == []
+    assert unknown == [f"{name} (no agent of this bus by that name that I can see)"]
