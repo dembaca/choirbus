@@ -495,21 +495,36 @@ async def _refresh(raws: list[Raw], touched: set[str], read_thread: ReadThread,
         pid = left.pop()
         if (rest := _left(deadline)) is not None and rest <= 0:
             return out, {pid, *left}
-        try:
-            _last, got = await (read_thread(pid) if rest is None else read_thread(pid, timeout=rest))
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:  # noqa: BLE001 — the range and the marks stay, partial
-            log.info("history: a touched post's thread was not read (%s): read again next time", _why(exc))
+        fresh = await _thread_fresh(read_thread, pid, rest)
+        if fresh is None:
             return out, {pid, *left}
-        fresh = {i: r for r in got if (i := _rid(r))}
         if pid not in fresh:
             return None, set()
-        for i, raw in fresh.items():
-            if i in by_id:
-                out[by_id[i]] = raw
-                left.discard(i)
+        _apply_fresh(out, by_id, fresh, left)
     return out, set()
+
+
+def _apply_fresh(out: list[Raw], by_id: dict[str, int], fresh: dict[str, Raw],
+                 left: set[str]) -> None:
+    """The thread's raws into the range: each held post replaced in place, its mark forgotten."""
+    for i, raw in fresh.items():
+        if i in by_id:
+            out[by_id[i]] = raw
+            left.discard(i)
+
+
+async def _thread_fresh(read_thread: ReadThread, pid: str,
+                        rest: float | None) -> dict[str, Raw] | None:
+    """One marked post's thread read again within the time left; None where the read fails
+    (the range and its marks stay, the next call reads it again). Cancellation passes on."""
+    try:
+        _last, got = await (read_thread(pid) if rest is None else read_thread(pid, timeout=rest))
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 — the range and the marks stay, partial
+        log.info("history: a touched post's thread was not read (%s): read again next time", _why(exc))
+        return None
+    return {i: r for r in got if (i := _rid(r))}
 
 
 def _merge(top: Sequence[Raw], below: Sequence[Raw], time_of: Callable[[Raw], int]) -> list[Raw]:
