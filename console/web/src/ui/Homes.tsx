@@ -370,11 +370,16 @@ function MandateFields({ h, typed, homes, set, locked }: {
   )
 }
 
+/** Whether a passkey of the person's can sign a mandate here: an anchor, a signer with its key, nothing unsigned. */
+function mandateReady(by: MandateBy | undefined, signer: ReturnType<typeof followSignerOf> | null): boolean {
+  return (by?.anchor ?? "") !== "" && signer !== null && signer.key !== null && !signer.unsigned
+}
+
 /** Whether a passkey of the person's can sign a mandate here (`ready`), what the key list says (`keys`), and
  * whether the old buttons without a signature show (`unsigned`): only where no key ever was. */
 function mandateKeys(by: MandateBy | undefined) {
   const signer = by !== undefined ? followSignerOf(by.view, loadKey(by.anchor)?.cred ?? null, location.hostname) : null
-  const ready = (by?.anchor ?? "") !== "" && signer !== null && signer.key !== null && !signer.unsigned
+  const ready = mandateReady(by, signer)
   const keys = by !== undefined ? keyState(by.view, loadKey(by.anchor)?.cred ?? null) : null
   const unsigned = !ready && (keys === null || keys === "never") // the old buttons only where no key ever was
   return { ready, keys, unsigned }
