@@ -243,9 +243,11 @@ if [ "$PART" = scripted ]; then
     # `--tb=short`: a long traceback prints a frame's arguments, and `approve()` hands the login's link and
     # code to `subprocess.run` as arguments (jm53, n1:ai-agent-bus-dev:76399). `--assert=plain`: a rewritten
     # assertion prints the values it compared, and this log is public (7dw7, n1:ai-agent-bus-dev:76412).
+    # `-s`: the row's `STEP` lines are its measures, and pytest would show them only with a failure - the
+    # question "why ten seconds" is asked of a run that passes (7dw7, n1:ai-agent-bus-dev:77038).
     phase "rows scripted" "$ROWS_LIMIT" rows \
         env CB_STACK_LAB=1 PYTHONPATH="$COMPOSE:$REPO/testrig/src" \
-        uv run --directory "$REPO/mcp" --no-sync python -m pytest -q --tb=short --assert=plain \
+        uv run --directory "$REPO/mcp" --no-sync python -m pytest -q -s --tb=short --assert=plain \
         "$REPO/testrig/tests/test_scripted_agent.py" -k first_seconds || rc=$?
     scriptedcounts "$LOGS/rows"
     show "scripted rows, part $PART" "$LOGS/rows" --tail 120
