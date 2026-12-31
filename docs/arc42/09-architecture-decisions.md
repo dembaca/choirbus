@@ -2853,11 +2853,12 @@ outlives the request that made it.
 **Addition (2026-12-31, the second half):** the page waits as named. A read of the Manage page that a 429
 refuses tries once more after the wait that answer names, at most 5 s, with a random part of up to about 2 s on top
 so refused reads do not all come back together, and shows the placeholder it already has meanwhile; an unsigned act
-(a save, a removal) is sent once more the same way, the same body, but only while its login is still fresh. Signed
+(a save, a removal) is sent once more after the wait, the same body, without the random part. Signed
 records are not resent by this change: the page's own waiting at the console's limit (rateWait) covers them, with its
 checks a plain resend lacks. A retry after the page was left does no harm. Without the digit the refusal stands as it
-is, and the second answer stands: never a loop. The retry goes through the console server's shared request, not
-beside it, so two reads under way of one session still spend one request of the person's limit.
+is, and the second answer stands: never a loop. The retry goes through the console server's shared request for homes and keys — the two routes `app._UnderWay`
+sits on — not beside it, so two such reads under way of one session still spend one request of the person's
+limit; my-agents is not shared.
 Display only: no function or route is added or gated.
 
 **Note 2026-12-25 (#1598): a send under way is shown.** From the tap on a button that answers (an ask's "Send", a foreign

@@ -259,19 +259,15 @@ const namedWait = (res: Response): number => {
   return /^[0-9]{1,5}$/.test(header) ? Number(header) : 0
 }
 
-/** The login's fresh window as /v1/me named it (ms); an act is not sent again past it (#1883). */
-let loginFreshUntil: number | undefined = undefined
-
 /** One call, sent once more after the wait a 429 named (#1883): only for a wait of at most 5 s, else the first
  *  answer stands; the second answer stands, a refusal included — never a loop, and no error surfaces meanwhile.
  *  A read takes a random part of up to about 2 s on top, so refused reads do not all come back together; an act
- *  is not sent again where the wait would run past the login's fresh window. */
+ *  goes without that part. */
 const again = async (send: () => Promise<Response>, why: "read" | "act"): Promise<Response> => {
   const first = await send()
   const wait = namedWait(first)
   if (wait === 0 || wait > 5) return first
   const ms = wait * 1000 + (why === "read" ? Math.floor(Math.random() * 2000) : 0)
-  if (why === "act" && loginFreshUntil !== undefined && Date.now() + ms >= loginFreshUntil) return first
   await new Promise((done) => setTimeout(done, ms))
   return await send()
 }
@@ -421,17 +417,13 @@ export function httpApi(base: string): ConsoleApi {
   return {
     async me() {
       const me = await json<WireMe>(strip, "/v1/me")
-      // #1883: kept for `again`, so an act is not sent again past the login's fresh window
-      if (typeof me.login_fresh_sec === "number" && Number.isFinite(me.login_fresh_sec)) {
-        loginFreshUntil = Date.now() + Math.max(0, me.login_fresh_sec) * 1000
-      }
       return {
         username: me.username, displayName: me.display_name, groups: me.groups,
         // an older server sends no build: the footer says n/a
         build: { version: me.build?.version ?? null, revision: me.build?.revision ?? null },
         // an older server says nothing of the login's age: the page learns it from a refusal
         ...(typeof me.login_fresh_sec === "number" && Number.isFinite(me.login_fresh_sec)
-          ? { loginFreshUntil } : {}),
+          ? { loginFreshUntil: Date.now() + Math.max(0, me.login_fresh_sec) * 1000 } : {}),
         // a path on this origin only: no `//host` or `/\host`, which a browser reads as another
         ...(typeof me.fresh_login === "string" && /^\/(?![/\\])/.test(me.fresh_login)
           ? { freshLogin: me.fresh_login } : {}),

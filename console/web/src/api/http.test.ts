@@ -416,38 +416,4 @@ describe("#1883: a 429 that names its wait is waited out, once", () => {
     } finally { vi.useRealTimers() }
   })
 
-  it("an act is not sent again where the wait would run past the login's fresh window", async () => {
-    vi.useFakeTimers()
-    try {
-      const http = await fresh()
-      const seen: string[] = []
-      const fetch = vi.fn(async (url: string) => {
-        seen.push(url)
-        if (url.endsWith("/v1/me")) {
-          return answer(200, { username: "ann", display_name: "Ann", groups: [], login_fresh_sec: 1 })
-        }
-        return answer(429, { error: "too many requests" }, "5") // the wait would run past the login's 1 s
-      })
-      vi.stubGlobal("fetch", fetch)
-      const api = http.httpApi("")
-      await api.me()
-      await expect(api.homesAct({ act: "purpose", home: "dev", purpose: "p" })).rejects.toThrow()
-      expect(seen.filter((u) => u.endsWith("/v1/homes/act"))).toHaveLength(1) // the first answer stands
-      // a login with room to spare: the same act is sent once more
-      seen.length = 0
-      fetch.mockImplementation(async (url: string) => {
-        seen.push(url)
-        if (url.endsWith("/v1/me")) {
-          return answer(200, { username: "ann", display_name: "Ann", groups: [], login_fresh_sec: 3600 })
-        }
-        return seen.filter((u) => u.endsWith("/v1/homes/act")).length === 1
-          ? answer(429, { error: "too many requests" }, "5") : answer(200, {})
-      })
-      await api.me()
-      const pending = api.homesAct({ act: "purpose", home: "dev", purpose: "p" })
-      await vi.advanceTimersByTimeAsync(5000)
-      await pending
-      expect(seen.filter((u) => u.endsWith("/v1/homes/act"))).toHaveLength(2)
-    } finally { vi.useRealTimers() }
-  })
 })
