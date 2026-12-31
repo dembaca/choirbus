@@ -52,7 +52,9 @@ export const CLICK_AGAIN = "Signed in. Click again."
 export const gestureText = (e: unknown, { byClick, ms }: Tried): string =>
   isCancelled(e) && !byClick && ms < ASKED_MS ? CLICK_AGAIN : failureText(e)
 
-function isCancelled(e: unknown): boolean {
+/** Whether a gesture was cancelled: the browser's NotAllowed or Abort, or the passkey call's own "cancelled"
+ * (no credential came back). */
+export function isCancelled(e: unknown): boolean {
   if (e instanceof PasskeyError) return e.rule === "cancelled"
   return e instanceof DOMException && ["NotAllowedError", "AbortError"].includes(e.name)
 }

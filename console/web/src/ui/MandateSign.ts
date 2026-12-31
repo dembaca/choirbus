@@ -8,6 +8,7 @@ import { endNoted, loadMandate, noteEnd, saveMandate, type SavedMandate } from "
 import { MANDATE_NOTE_MAX, MANDATE_TERM } from "../trust/signedobj"
 import { followSignerOf } from "./TrustFollow"
 import type { Fresh } from "./freshLogin"
+import { isCancelled } from "./signRun"
 import { loadKey, sender } from "./TrustParts"
 
 /** The days a mandate runs with no date picked, as the hosts' mandate posts do (mandate.DEFAULT_DAYS). */
@@ -117,6 +118,6 @@ export const mandateBothFailedText = (why: string, second: string): string =>
   `The record could not be signed: ${why} The entry without a signature failed too: ${second} Nothing was ended; try both again.`
 
 /** Whether the passkey's gesture was cancelled (the browser's NotAllowed or Abort, what failureText names
- * "The gesture was cancelled."): nothing was sent, so nothing may change (#1383) — neither step goes on. */
-export const gestureCancelled = (e: unknown): boolean =>
-  e instanceof DOMException && (e.name === "NotAllowedError" || e.name === "AbortError")
+ * "The gesture was cancelled.", or the passkey call's own "cancelled", as `signRun` reads it): nothing was
+ * sent, so nothing may change (#1383) — neither step goes on. */
+export const gestureCancelled = (e: unknown): boolean => isCancelled(e)

@@ -443,6 +443,19 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     expect(bare.text()).not.toContain(MANDATE_END_PENDING)
   })
 
+  it("takes the passkey call's own cancel as a cancel too: an end changes nothing (#1383)", async () => {
+    const { sign, PasskeyError } = await import("../trust/passkey")
+    vi.mocked(sign).mockImplementationOnce(() => Promise.reject(new PasskeyError("cancelled", "no gesture was made")))
+    const p = page({ mandate: STANDING })
+    p.pick("")
+    click(p, "Save with passkey"); click(p, "Sign")
+    await vi.waitFor(() => { expect(p.text()).toContain("no gesture was made") })
+    expect(p.text()).not.toContain("was ended anyway")
+    expect(p.acts).toEqual([]) // the entry without a signature was not ended
+    expect(p.sent).toEqual([])
+    expect(endNoted("hu-dion", "alpha", Math.floor(Date.now() / 1000))).toBe(false)
+  })
+
   it("says the entry was not ended either where both steps of an end fail (#1383)", async () => {
     const api = { trustSend: async () => { throw new Error("the login service refused") } } as unknown as ConsoleApi
     const home: HomeRecord = { name: "alpha", owner: "dion", public: true, agents: { mandate: STANDING } }
