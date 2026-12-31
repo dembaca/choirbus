@@ -653,9 +653,9 @@ disabled), and `authd dir show` no longer lists them.
    release with steps of its own has a section in [the upgrading guide](guides/upgrading-guide.md).
 2. **Check the release** as in *Install with the chart*, step 1.
 3. **`helm upgrade choirbus oci://ghcr.io/dembaca/charts/choirbus --version <new> -n choirbus
-   -f values.yaml`.** One upgrade replaces every service at once and orders none of them: **the
-   order comes from [the upgrading guide](guides/upgrading-guide.md#every-upgrade), and a
-   release's section may name another — a release that wants two upgrades goes as step 4
+   -f values.yaml`.** One upgrade replaces every service at once and sets no order between the
+   services: **that order comes from [the upgrading guide](guides/upgrading-guide.md#every-upgrade),
+   and a release's section may name another — a release that wants two upgrades goes as step 4
    says.** NATS's rights come before the login service (a changed NATS configuration restarts the
    login service after the server reloads it; with the reloader, without a NATS restart), and the
    login service retries until the server is there. More than about 30 agents reconnecting at once
@@ -686,7 +686,8 @@ nothing. Where `console.pin` is set, move it too ([*Pin the version*](#pin-the-v
 3. **Go back, in the order the release's section names:** `helm rollback choirbus <revision>
    -n choirbus` moves every service at once. Where the [upgrading guide](guides/upgrading-guide.md)
    names an order for going back, hold one service at a time instead: set that service's
-   `image.digest` to the old one, as step 4 does, and upgrade.
+   `image.digest` to the old one, as step 4 does, and upgrade. Once that order is done,
+   `helm rollback choirbus <revision> -n choirbus` moves the rest.
 4. **What a rollback does not undo:** it puts back what the chart renders — the three Deployments
    with their images and settings, the Services, the ConfigMaps, NATS's own spec. It does not touch
    what was written meanwhile: NATS's claim holds the bus's whole state (the directory, the
