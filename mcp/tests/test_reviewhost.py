@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from test_roleholder import OTHER, OWNER, T0, FakeBus, _offer, _view
 
-from choirbus import pattern, reviewhost, roleholder, roles
+from choirbus import lease, pattern, reviewhost, roleholder, roles
 from choirbus.natsbus import encode_presence
 
 ME = "reva234567abcdefghijklmno"  # a NATS name, so the state file has a key (session_file.key_ok)
@@ -335,7 +335,8 @@ async def test_a_wish_on_a_listed_role_ends_it_softly_when_a_coordinator_does_no
     assert await _tick(T0 + 6) == {"state": "ending", "until": T0 + 6 + EIGHT_H}
 
 
-async def test_a_role_this_host_ended_comes_back_by_a_new_assignment(bus: ReviewerBus, home: Home) -> None:
+async def test_a_role_this_host_ended_comes_back_by_a_new_assignment(bus: ReviewerBus, home: Home,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.70 steps 4 and 5, both sides: the hour without a holder ends the role on the reviewer's host; a new
     holder adopts the record as it stands (the same `since`: still ended there), and its `on` sets a new `since`,
     so the reviewer's host is `active` again."""
@@ -353,6 +354,8 @@ async def test_a_role_this_host_ended_comes_back_by_a_new_assignment(bus: Review
     roleholder.bind(bus)
     assert (await _tick(gone + 65, holder="crown2"))["state"] == "ending"  # type: ignore[index]
     roleholder.bind(holder)
+    monkeypatch.setattr(lease, "nats_state", lambda: lease.NatsState("ok", _view(me="crown2", holder="crown2",
+                                                                                  candidates=("crown2",))))
     assert roleholder.assign(ME, "on", gone + 70) == ""
     await roleholder.flush(gone + 70)
     assert roleholder.reviewers() == (roles.Reviewer(ME, gone + 70, "active"),)
@@ -404,6 +407,42 @@ async def test_an_owners_on_after_a_cut_ends_softly_when_a_coordinator_returns(b
     assert await _tick(late + 1, holder="") == {"state": "active"}
     home.adhoc = False
     assert await _tick(late + 5) == {"state": "ending", "until": late + 5 + EIGHT_H}
+
+
+async def test_a_coordinator_back_assigns_a_role_from_a_wish_anew(bus: ReviewerBus, home: Home) -> None:
+    """RT-6.70 step 7: a role taken from a wish turns ending when a coordinator is back; the holder may assign it
+    anew, and its new entry counts at the first tick."""
+    home.adhoc = True
+    _offer(ME, "reviewer")
+    assert await _tick(T0 + 1, holder="") == {"state": "active"}
+    home.adhoc = False
+    assert (await _tick(T0 + 5))["state"] == "ending"
+    _record(_me(since=T0 + 60), at=T0 + 60)
+    assert await _tick(T0 + 61) == {"state": "active"}
+
+
+async def test_an_assignment_before_the_first_tick_with_a_coordinator_counts(bus: ReviewerBus, home: Home) -> None:
+    """RT-6.70 step 7: the holder assigns a role from a wish anew before this host's first tick with a coordinator."""
+    home.adhoc = True
+    _offer(ME, "reviewer")
+    assert await _tick(T0 + 1, holder="") == {"state": "active"}
+    home.adhoc = False
+    _record(_me(since=T0 + 60), at=T0 + 60)
+    assert await _tick(T0 + 61) == {"state": "active"}
+
+
+async def test_a_listed_role_wished_as_well_is_assigned_anew(bus: ReviewerBus, home: Home) -> None:
+    """RT-6.70 step 7: a listed role the owner wished as well ends softly with a coordinator back, and a new
+    assignment makes it active again."""
+    _record(_me())
+    await _tick(T0)
+    home.adhoc = True
+    _offer(ME, "reviewer")
+    await _tick(T0 + 1, holder="")
+    home.adhoc = False
+    assert (await _tick(T0 + 5))["state"] == "ending"
+    _record(_me(since=T0 + 60), at=T0 + 60)
+    assert await _tick(T0 + 61) == {"state": "active"}
 
 
 # --- the presence -----------------------------------------------------------------------------------------

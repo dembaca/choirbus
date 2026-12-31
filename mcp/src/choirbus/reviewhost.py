@@ -273,7 +273,9 @@ def by_record(k: Kept, view: CrownView, reviewers: str | None, sure: bool, now: 
         k = replace(k, no_holder=written)  # someone held when that record was written: the hour starts no earlier
     if entry is None:  # the cut stays: only an entry with another `since` clears it (_listed)
         return _ending(k, now) if k.by_wish else replace(k, state="", until=0)
-    if k.by_wish:  # a role taken from a wish, listed or not, ends softly when a coordinator is back (step 7)
+    if k.by_wish and entry.since <= max(k.since, k.listed):
+        # a role taken from a wish, listed or not, ends softly when a coordinator is back (step 7); an entry
+        # younger than the wish is the holder's new assignment and counts as it is
         k = replace(k, cut=entry.since, cut_until=int(now) + ENDING_SEC)
     return _listed(k, entry, reviewers == pattern.NO_REVIEWERS, sure, now)
 

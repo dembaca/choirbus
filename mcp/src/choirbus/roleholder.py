@@ -24,7 +24,10 @@ What the holder does (`tick`, after each crown tick, lease.heartbeat's watch in 
 - Each valid wish it has not answered wakes it once, the event `role_wish` (rolewake.wish, step 4); a crown wish for
   itself is worn, not told. `decline_open` is `coordinator("decline")`: every open wish for the agent.
 - An adopted entry the reviewer's host already turned `ending`, as its presence echo `review` says, takes that
-  `ending` and its `until` (`_echoed`, step 5): a new holder neither restarts nor extends it.
+  `ending` and its `until` (`_echoed`, step 5): a new holder neither restarts nor extends it. Adopted means
+  remembered at the adoption (agent, `since`), never compared with the tenure; an assignment forgets the agent's.
+- `assign`, `decline` and `flush` ask the crown at the moment of the call (`_holder_refusal`, lease.nats_state):
+  in doubt or not held, a refusal and nothing written; the tenure ends only at a tick.
 - On a sure `none` (`pattern.reviewers_state`) every `active` reviewer turns `ending`, `until` ENDING_MAX_SEC on;
   in doubt (None: right after a start, a lost connection) nothing changes (step 8). A reviewer that holds the
   crown leaves the list (step 9).
@@ -118,6 +121,7 @@ _tenure: int | None = None  # the server's time of the claim it took the crown w
 _reviewers: list[Reviewer] = []
 _outcomes: list[HeldOutcome] = []  # in the order they were recorded, the oldest first
 _adopted_at = 0  # the server's time of the record adopted at the tenure's start, 0 for none
+_adopted: set[tuple[str, int]] = set()  # the entries adopted then (agent, since) that no assignment replaced
 _written: bytes | None = None  # the last body written in this tenure
 _written_at = 0.0
 _too_large: tuple[Any, ...] | None = None  # the state last logged as not fitting
@@ -153,6 +157,7 @@ def reset() -> None:
 def _end_tenure() -> None:
     global _tenure, _written, _written_at, _too_large, _adopted_at
     _tenure, _written, _written_at, _too_large, _adopted_at = None, None, 0.0, None, 0
+    _adopted.clear()
     _reviewers.clear()
     _outcomes.clear()
 
@@ -258,6 +263,8 @@ def _adopt(record: roles.RoleRecord | None) -> None:
     """Step 5: a new holder takes the entries that count as they are; an outcome's wish until comes from the
     wish it belongs to (by `iat` equality), 0 when that wish is gone, so it is the first to be dropped."""
     _reviewers[:] = list(record.reviewers) if record is not None else []
+    _adopted.clear()
+    _adopted.update((r.agent, r.since) for r in _reviewers)
     _outcomes[:] = [HeldOutcome(o, _until_of(o)) for o in (record.wishes if record is not None else ())]
 
 
@@ -293,10 +300,11 @@ def _tidy(me: str, reviewers_state: str | None, now: float) -> None:
 
 
 def _echoed(entry: Reviewer, now: float) -> Reviewer:
-    """Step 5: an entry adopted from an earlier holder (its `since` before this tenure) that the reviewer's host
-    already turned `ending` itself, as its presence echo says (written after the adopted record), takes that
-    `ending` with the echo's `until`, or the earlier of two: a new holder neither restarts nor extends it."""
-    if _bus is None or _tenure is None or entry.since >= _tenure:
+    """Step 5: an entry adopted from an earlier holder (remembered by agent and `since` at the adoption, whenever
+    the earlier holder assigned it; no new assignment since) that the reviewer's host already turned `ending`
+    itself, as its presence echo says (written after the adopted record), takes that `ending` with the echo's
+    `until`, or the earlier of two: a new holder neither restarts nor extends it."""
+    if _bus is None or _tenure is None or (entry.agent, entry.since) not in _adopted:
         return entry
     review, at = _bus.card_of(entry.agent).review, _bus.presence_at(entry.agent)
     if review is None or review.state != "ending" or review.until is None or now >= review.until \
@@ -415,12 +423,29 @@ def outcomes() -> tuple[Outcome, ...]:
 
 # --- what the coordinator tool will call (steps 4 and 9) ---------------------------------------------------
 
+def _holder_refusal() -> str:
+    """Why this session may not act as the holder at the moment of the call, '' when it may (step 4): a tenure,
+    and the crown read now from the same source as the tick (lease.nats_state, lease.role_tick) sure and held,
+    so a call in doubt or after the crown went away, before the next tick ends the tenure, records nothing.
+    Doubt ends no tenure: after a short disturbance the holder goes on without adopting anew."""
+    from . import lease
+
+    if _tenure is None or _bus is None:
+        return "not the crown holder"
+    state = lease.nats_state()
+    if state.kind != "ok" or state.view is None:
+        return "the crown cannot be read now: nothing recorded, ask again later"
+    return "" if state.view.held else "not the crown holder"
+
+
 def _assign_refusal(agent: str, state: str, now: float) -> str:
     """Why `assign` may not give `agent` the state, '' when it may."""
     from . import pattern
 
+    if why := _holder_refusal():
+        return why
     ground = _ground()
-    if _tenure is None or ground is None or _bus is None:
+    if ground is None or _bus is None:
         return "not the crown holder"
     if state == "on" and pattern.reviewers_state(now) != pattern.DESIGNATED:
         return "the home has no designated reviewers now, or it is not sure"
@@ -455,22 +480,22 @@ def _own_choice(now: float) -> int:
 
 def assign(agent: str, state: str, now: float | None = None) -> str:
     """The holder gives `agent` the reviewer's role (`on`: active) or ends it (`end`: ending, until 8 h on);
-    a valid wish it matches gets the outcome `done`. '' when done, else why not. The record is written at the
-    next `flush` or tick."""
+    a valid wish it matches gets the outcome `done`, an `end` for an agent without an entry too. '' when done,
+    else why not. The record is written at the next `flush` or tick. Either state is the holder's own word: an
+    echo of the reviewer's host no longer ends the agent's entry (`_echoed`)."""
     now = time.time() if now is None else now
     why = _assign_refusal(agent, state, now)
     if why:
         return why
+    _adopted.difference_update({p for p in _adopted if p[0] == agent})
     rest = [r for r in _reviewers if r.agent != agent]
     old = next((r for r in _reviewers if r.agent == agent), None)
     if state == "on":
         # always a new since, so a reviewer's host that ended the old entry itself takes it up again (step 5)
-        entry = Reviewer(agent, int(now) if old is None else max(int(now), old.since + 1), "active")
-    elif old is None:
-        return ""
-    else:
-        entry = _ending(old, now)
-    _reviewers[:] = [*rest, entry]
+        since = int(now) if old is None else max(int(now), old.since + 1)
+        _reviewers[:] = [*rest, Reviewer(agent, since, "active")]
+    elif old is not None:
+        _reviewers[:] = [*rest, _ending(old, now)]
     wish = _wish_for(agent, "reviewer", now)
     if wish is not None and wish.wish.want == state:
         _record_outcome(Outcome(agent, "reviewer", wish.wish.iat, "done"), wish.wish.until)
@@ -480,8 +505,8 @@ def assign(agent: str, state: str, now: float | None = None) -> str:
 def decline(agent: str, role: str, why: str, now: float | None = None) -> str:
     """The holder declines the owner's valid wish for `agent` and `role` with its reason: '' when recorded."""
     now = time.time() if now is None else now
-    if _tenure is None:
-        return "not the crown holder"
+    if refused := _holder_refusal():
+        return refused
     wish = _wish_for(agent, role, now)
     if wish is None:
         return "no valid wish of the owner for it"
@@ -497,8 +522,8 @@ def decline_open(agent: str, why: str, now: float | None = None) -> str:
     """`coordinator("decline", agent=…, why=…)` (step 4): the owner's valid wishes for `agent` the holder has not
     answered yet, crown and reviewer alike, declined with its reason. '' when recorded, else why not."""
     now = time.time() if now is None else now
-    if _tenure is None:
-        return "not the crown holder"
+    if refused := _holder_refusal():
+        return refused
     pending = [h for h in wishes(now) if h.agent == agent and not _has_outcome(h, roles.OUTCOMES)]
     if not pending:
         return "no open wish of the owner for it"
@@ -509,8 +534,9 @@ def decline_open(agent: str, why: str, now: float | None = None) -> str:
 
 
 async def flush(now: float | None = None) -> None:
-    """Writes the holder's record now when it changed (after `assign` or `decline`)."""
-    if _tenure is not None:
+    """Writes the holder's record now when it changed (after `assign` or `decline`), only while it holds the crown
+    at this moment (`_holder_refusal`)."""
+    if not _holder_refusal():
         await _write(time.time() if now is None else now)
 
 

@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from test_natsbus import FakeMsg, _presence_reply, _unit_bus
 
-from choirbus import pattern, roleholder, roles
+from choirbus import lease, pattern, roleholder, roles
 from choirbus.lease import CrownView
 from choirbus.natsbus import Attestation, PresenceCard, PublishRefused
 
@@ -87,6 +87,7 @@ def bus(monkeypatch: pytest.MonkeyPatch) -> FakeBus:
     b = FakeBus()
     roleholder.bind(b)
     monkeypatch.setattr(pattern, "reviewers_state", lambda *_a: pattern.DESIGNATED)
+    monkeypatch.setattr(lease, "nats_state", lambda: lease.NatsState("ok", _view()))  # held and sure at a call
     return b
 
 
@@ -313,6 +314,85 @@ async def test_a_new_holder_adopts_the_record_that_counts_as_it_stands(bus: Fake
     assert roleholder.reviewers() == (roles.Reviewer("rev1", T0 - 50, "active"),
                                       roles.Reviewer("rev2", T0 - 50, "ending", T0 + 3600))
     assert bus.written
+
+
+async def test_a_call_in_doubt_records_nothing_and_keeps_the_tenure(bus: FakeBus,
+                                                                     monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.70 step 4: `assign`, `decline` and `flush` ask the crown at the moment of the call; in doubt (unknown or
+    down) a refusal and no record, the tenure stays; sure and held again, the call is recorded and written."""
+    await _hold_with(bus, "rev1")
+    _offer("rev2", "reviewer")
+    written = len(bus.written)
+    for state in (lease.NatsState("unknown"), lease.NatsState("down", why="gone")):
+        monkeypatch.setattr(lease, "nats_state", lambda s=state: s)
+        assert "cannot be read" in roleholder.assign("rev2", "on", T0 + 1)
+        assert "cannot be read" in roleholder.assign("rev1", "end", T0 + 1)
+        assert "cannot be read" in roleholder.decline_open("rev2", "busy", T0 + 1)
+        assert "cannot be read" in roleholder.decline("rev2", "reviewer", "busy", T0 + 1)
+        await roleholder.flush(T0 + 1)
+        assert len(bus.written) == written and roleholder.holding()
+    monkeypatch.setattr(lease, "nats_state", lambda: lease.NatsState("ok", _view()))
+    assert roleholder.assign("rev2", "on", T0 + 2) == ""
+    await roleholder.flush(T0 + 2)
+    assert [r["agent"] for r in _last(bus)["reviewers"]] == ["rev1", "rev2"]
+
+
+async def test_after_the_crown_went_away_no_call_records_before_the_next_tick(bus: FakeBus,
+                                                                              monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.70 step 4: after the crown went to another agent, before the next tick ends the tenure, neither a call
+    nor a `flush` of a change made while it held writes a record."""
+    await _hold_with(bus)
+    assert roleholder.assign("rev1", "on", T0 + 1) == ""  # held: recorded, not written yet
+    written = len(bus.written)
+    monkeypatch.setattr(lease, "nats_state", lambda: lease.NatsState("ok", _view(holder="next",
+                                                                                  candidates=("next", "crown1"))))
+    assert roleholder.assign("rev2", "on", T0 + 2) == "not the crown holder"
+    _offer("rev3", "reviewer")
+    assert roleholder.decline_open("rev3", "busy", T0 + 2) == "not the crown holder"
+    await roleholder.flush(T0 + 2)
+    assert len(bus.written) == written
+
+
+async def test_an_entry_adopted_from_after_the_claims_place_takes_its_echo(bus: FakeBus) -> None:
+    """RT-6.70 step 5: adopted means remembered at the adoption, not older than the tenure: a claim that stood long
+    (T0-5000) before the takeover, an entry the previous holder assigned after it (T0-900), and its host's `ending`
+    echo: the entry takes the echo and holds no place of the own choice."""
+    bus.places["crown1"] = float(T0 - 5000)
+    roleholder.offer_record("crown0", roles.encode_role_record([roles.Reviewer("rev1", T0 - 900, "active")], []),
+                            T0 - 800, 1)
+    bus.cards = {"rev1": PresenceCard(review=roles.Review("ending", T0 + 300))}
+    bus.presence = {"rev1": T0 - 10}
+    await roleholder.hold(_view(), T0)
+    assert roleholder.reviewers() == (roles.Reviewer("rev1", T0 - 900, "ending", T0 + 300),)
+    for agent in ("rev2", "rev3", "rev4"):
+        assert roleholder.assign(agent, "on", T0 + 1) == ""
+
+
+@pytest.mark.parametrize("state", ["on", "end"])
+async def test_a_new_assignment_of_an_adopted_entry_is_never_ended_by_an_old_echo(bus: FakeBus, state: str) -> None:
+    """RT-6.70 step 5: an assignment (on or end) of an adopted entry forgets it as adopted, so an old `ending` echo,
+    written after the adopted record but before the assignment reached the reviewer's host, changes it no more."""
+    roleholder.offer_record("crown0", roles.encode_role_record([roles.Reviewer("rev1", T0 - 900, "active")], []),
+                            T0 - 800, 1)
+    await roleholder.hold(_view(), T0)
+    assert roleholder.assign("rev1", state, T0 + 1) == ""
+    mine = roleholder.reviewers()
+    bus.cards = {"rev1": PresenceCard(review=roles.Review("ending", T0 + 300))}
+    bus.presence = {"rev1": T0 + 1}
+    await roleholder.hold(_view(), T0 + 2)
+    assert roleholder.reviewers() == mine
+    assert mine[0].state == ("active" if state == "on" else "ending") and mine[0].until != T0 + 300
+
+
+async def test_an_end_without_an_entry_answers_the_owners_end_wish(bus: FakeBus) -> None:
+    """RT-6.70 step 4: `assign(agent, "end")` for an agent without an entry gives the owner's valid `want: end` for
+    it the outcome `done`, and the record carries it."""
+    await roleholder.hold(_view(), T0)
+    _offer("rev1", "reviewer", "end")
+    assert roleholder.assign("rev1", "end", T0 + 1) == ""
+    assert roleholder.outcomes() == (roles.Outcome("rev1", "reviewer", T0, "done"),)
+    await roleholder.flush(T0 + 1)
+    assert _last(bus)["wishes"] == [roles.Outcome("rev1", "reviewer", T0, "done").to_json()]
 
 
 # --- the crown wish ----------------------------------------------------------------------------------------

@@ -11,7 +11,7 @@ import pytest
 from test_reviewhost import ReviewerBus, _me, _record, _tick
 from test_roleholder import T0, FakeBus, _offer, _view
 
-from choirbus import pattern, reviewhost, roleholder, roles, rolewake, server, stats, turnend
+from choirbus import lease, pattern, reviewhost, roleholder, roles, rolewake, server, stats, turnend
 from choirbus.natsbus import PresenceCard, decode_presence_card
 
 EIGHT_H = roles.ENDING_MAX_SEC
@@ -83,6 +83,7 @@ def hbus(monkeypatch: pytest.MonkeyPatch) -> FakeBus:
     b = FakeBus()
     roleholder.bind(b)
     monkeypatch.setattr(pattern, "reviewers_state", lambda *_a: pattern.DESIGNATED)
+    monkeypatch.setattr(lease, "nats_state", lambda: lease.NatsState("ok", _view()))  # held and sure at a call
     return b
 
 
