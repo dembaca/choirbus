@@ -265,56 +265,84 @@ type Result struct {
 
 // Piece answers one header request of agent (the subject's last token).
 func (w *Writer) Piece(ctx context.Context, agent string, req requests.Request) ([]requests.Reply, error) {
-	var p Payload
-	dec := json.NewDecoder(bytes.NewReader(req.Payload))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(&p); err != nil || dec.More() {
-		return nil, errors.New(`a header request's payload is {"channel": <home>, "line": <bus line>}`)
-	}
-	if !w.Homes.Has(p.Channel) {
-		return nil, fmt.Errorf("the bridge serves no home %q", p.Channel)
-	}
-	if !CheckLine(p.Line) {
-		return nil, errNotABusLine
-	}
-	if err := w.unread(); err != nil {
+	p, err := piecePayload(req)
+	if err != nil {
 		return nil, err
 	}
-	window := w.Window
-	if window == 0 {
-		window = 90 * time.Second
-	}
-	if holder := w.holders().Holder(p.Channel, w.Presence, window, w.Member); holder != agent {
-		return nil, fmt.Errorf("not the crown holder of ~%s (RT-6.38, RT-6.53)", p.Channel)
+	if err := w.mayWrite(agent, p); err != nil {
+		return nil, err
 	}
 	cid, err := w.ChannelID(ctx, p.Channel)
 	if err != nil {
 		return nil, fmt.Errorf("the home's channel: %w", err)
 	}
-	if w.Possible != nil && !w.Possible(agent) {
-		return nil, errors.New("the agent's name is no Mattermost username, so it never has a bot of its own; " +
-			"the header stays the session's")
-	}
-	bot := w.Bots.Bot(ctx, agent, p.Channel)
-	if bot == nil {
-		return nil, errors.New("the agent has no bot of its own now; try again")
-	}
-	current, err := bot.ChannelHeader(ctx, cid)
+	changed, err := w.writeHeader(ctx, cid, agent, p)
 	if err != nil {
-		return nil, fmt.Errorf("the header was not read: %w", err)
-	}
-	next := WithBusHeader(current, w.Written(ctx, p.Line, p.Channel))
-	changed := next != current
-	if changed {
-		if err := bot.SetChannelHeader(ctx, cid, next); err != nil {
-			return nil, fmt.Errorf("the header was not written: %w", err)
-		}
+		return nil, err
 	}
 	out, err := json.Marshal(Result{V: 1, Changed: changed})
 	if err != nil {
 		return nil, err
 	}
 	return []requests.Reply{{Result: out}}, nil
+}
+
+// piecePayload is the payload a header request must carry, and nothing more.
+func piecePayload(req requests.Request) (Payload, error) {
+	var p Payload
+	dec := json.NewDecoder(bytes.NewReader(req.Payload))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&p); err != nil || dec.More() {
+		return Payload{}, errors.New(`a header request's payload is {"channel": <home>, "line": <bus line>}`)
+	}
+	return p, nil
+}
+
+// mayWrite says why agent may not write p's line: the home, the line, what the
+// holder check still waits for, and the holder itself. nil when it may.
+func (w *Writer) mayWrite(agent string, p Payload) error {
+	if !w.Homes.Has(p.Channel) {
+		return fmt.Errorf("the bridge serves no home %q", p.Channel)
+	}
+	if !CheckLine(p.Line) {
+		return errNotABusLine
+	}
+	if err := w.unread(); err != nil {
+		return err
+	}
+	window := w.Window
+	if window == 0 {
+		window = 90 * time.Second
+	}
+	if holder := w.holders().Holder(p.Channel, w.Presence, window, w.Member); holder != agent {
+		return fmt.Errorf("not the crown holder of ~%s (RT-6.38, RT-6.53)", p.Channel)
+	}
+	return nil
+}
+
+// writeHeader keeps p's line in the home's channel header under agent's own
+// bot, and says whether the header changed: an unchanged one is not written.
+func (w *Writer) writeHeader(ctx context.Context, cid, agent string, p Payload) (bool, error) {
+	if w.Possible != nil && !w.Possible(agent) {
+		return false, errors.New("the agent's name is no Mattermost username, so it never has a bot of its own; " +
+			"the header stays the session's")
+	}
+	bot := w.Bots.Bot(ctx, agent, p.Channel)
+	if bot == nil {
+		return false, errors.New("the agent has no bot of its own now; try again")
+	}
+	current, err := bot.ChannelHeader(ctx, cid)
+	if err != nil {
+		return false, fmt.Errorf("the header was not read: %w", err)
+	}
+	next := WithBusHeader(current, w.Written(ctx, p.Line, p.Channel))
+	if next == current {
+		return false, nil
+	}
+	if err := bot.SetChannelHeader(ctx, cid, next); err != nil {
+		return false, fmt.Errorf("the header was not written: %w", err)
+	}
+	return true, nil
 }
 
 // WithBusHeader is header with its bus part replaced by bus, or bus appended

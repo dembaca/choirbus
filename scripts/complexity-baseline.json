@@ -134,7 +134,6 @@
   "services/bridge/internal/agentbots/agentbots.go::client": [31],
   "services/bridge/internal/agentbots/agentbots.go::setUp": [23],
   "services/bridge/internal/config/config.go::Load": [51],
-  "services/bridge/internal/header/header.go::Piece": [16],
   "services/bridge/internal/history/history.go::Piece": [26],
   "services/bridge/internal/history/history.go::parts": [30],
   "services/bridge/internal/history/history.go::threadRead": [20],
