@@ -80,8 +80,9 @@ class Bus(Protocol):
         """(home, home_owner) as the session's own login record states them, None in doubt."""
         ...
 
-    @property
-    def server_now(self) -> float: ...
+    def server_clock(self) -> float:
+        """The server's time now, 0.0 when not known (natsbus.NatsBus.server_clock)."""
+        ...
 
     def claim_place(self, agent: str) -> float | None:
         """The server's time of the claim the agent holds its place with, carried through renewals; None without."""
@@ -341,7 +342,7 @@ def _ending(entry: Reviewer, now: float) -> Reviewer:
     (`server_based`): every reader holds `until` to 8 h after the record's server time (step 5)."""
     if entry.state == "ending":
         return entry
-    return replace(entry, state="ending", until=roles.server_based(now, _bus.server_now if _bus else 0.0)
+    return replace(entry, state="ending", until=roles.server_based(now, _bus.server_clock() if _bus else 0.0)
                    + roles.ENDING_MAX_SEC)
 
 

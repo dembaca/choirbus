@@ -31,7 +31,8 @@ class FakeBus:
         self.owners = {me: OWNER, "rev1": OWNER, "rev2": OWNER, "rev3": OWNER, "rev4": OWNER, "rev5": OWNER,
                        "next": OWNER, "crown0": OWNER, "foreign": OTHER, **(owners or {})}
         self.ground: tuple[str, str] | None = (HOME, OWNER)
-        self.now = 0.0  # the server's newest time; 0.0: none seen yet, this host's clock counts
+        self.now = 0.0  # the server's time now (server_clock); 0.0: not known, this host's clock counts
+        self.newest: float | None = None  # the newest stamp seen (server_now), `now` when not set
         self.written: list[bytes] = []
         self.refuse: Exception | None = None
         self.places: dict[str, float] = {}
@@ -51,6 +52,9 @@ class FakeBus:
 
     @property
     def server_now(self) -> float:
+        return self.now if self.newest is None else self.newest
+
+    def server_clock(self) -> float:
         return self.now
 
     def claim_place(self, agent: str) -> float | None:
@@ -583,6 +587,18 @@ async def test_a_holder_whose_clock_runs_ahead_writes_an_ending_every_reader_kee
     got = roles.decode_role_record(bus.written[-1], T0, T0)   # written at the server's T0
     assert not isinstance(got, roles.Refused), got
     assert got.reviewers[0].until == T0 + roles.ENDING_MAX_SEC
+
+
+async def test_after_a_long_sleep_the_holder_ends_a_reviewer_eight_hours_from_waking(bus: FakeBus) -> None:
+    """RT-6.70 step 5: the newest stamp seen stands still while nothing comes (a sleep, a restart); the `until`
+    goes by the server's time now, or by this host's clock where that is not known, never by an old stamp."""
+    bus.now = bus.newest = float(T0)
+    await roleholder.hold(_view(), T0)
+    assert roleholder.assign("rev1", "on", T0) == ""
+    woke = T0 + 10 * 3600
+    bus.now = 0.0                             # not known again until the next own echo
+    assert roleholder.assign("rev1", "end", woke) == ""
+    assert [(r.state, r.until) for r in roleholder.reviewers()] == [("ending", woke + roles.ENDING_MAX_SEC)]
 
 
 def test_a_holder_whose_own_attestation_is_not_known_yet_is_not_taken_for_another_persons() -> None:

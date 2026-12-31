@@ -58,11 +58,13 @@ MARKS_MAX = 3  # combining marks in a row in a reason (machine.MARKS_MAX)
 
 
 
-def server_based(now: float, server_now: float) -> int:
-    """The base of an `ending` role's `until` (RT-6.70 step 5): this host's clock, or the server's newest time
-    where this host's runs ahead of it, since every reader holds `until` to ENDING_MAX_SEC (+ SKEW_SEC) after
-    the record's server time; `server_now` 0.0: not known yet."""
-    return int(min(now, server_now) if server_now else now)
+def server_based(now: float, server_clock: float) -> int:
+    """The base of an `ending` role's `until` (RT-6.70 step 5): this host's clock, or the server's time now
+    (natsbus.NatsBus.server_clock) where this host's runs ahead of it, since every reader holds `until` to
+    ENDING_MAX_SEC (+ SKEW_SEC) after the record's server time; `server_clock` 0.0: not known, this host's clock.
+    Never the newest stamp seen (`server_now`): it stands still while nothing comes and after a restart is an
+    old message's, so a role ended after a long sleep would be stamped ended at once."""
+    return int(min(now, server_clock) if server_clock else now)
 
 
 ROLES = ("crown", "reviewer")

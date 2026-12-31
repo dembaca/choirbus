@@ -576,6 +576,19 @@ async def test_the_switchs_cut_is_stamped_by_the_servers_clock_too(bus: Reviewer
     assert await _tick(T0 + 130) == {"state": "ending", "until": T0 + 10 + EIGHT_H}
 
 
+async def test_after_a_long_sleep_the_switchs_ending_runs_eight_hours_from_waking(bus: ReviewerBus,
+                                                                                  home: Home) -> None:
+    """RT-6.70 steps 5 and 8: a laptop with an active role sleeps 10 h while "Designated Reviewers: Yes" lapses;
+    the first tick after waking turns the role `ending` for about 8 h, not ended at once by a stale stamp."""
+    _record(_me())
+    bus.now = bus.newest = float(T0)
+    assert await _tick(T0) == {"state": "active"}
+    woke = T0 + 10 * 3600
+    bus.now = 0.0                     # the server's clock not known again until the next own echo
+    home.reviewers = pattern.NO_REVIEWERS
+    assert await _tick(woke) == {"state": "ending", "until": woke + EIGHT_H}
+
+
 async def test_an_end_the_coordinator_carried_out_while_the_host_slept_ends_the_role(bus: ReviewerBus,
                                                                                      home: Home) -> None:
     """RT-6.70 step 7: the host sleeps with an active role, the owner wishes the end, the coordinator carries it out

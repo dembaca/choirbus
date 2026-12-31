@@ -71,9 +71,8 @@ class Bus(Protocol):
 
     def claim_place(self, agent: str) -> float | None: ...
 
-    @property
-    def server_now(self) -> float:
-        """The newest server timestamp seen, 0.0 before any (natsbus.NatsBus.server_now)."""
+    def server_clock(self) -> float:
+        """The server's time now, 0.0 when not known (natsbus.NatsBus.server_clock)."""
         ...
 
     def presence_soon(self) -> None: ...
@@ -219,8 +218,8 @@ def _ending(k: Kept, now: float) -> Kept:
 
 
 def _ends_at(now: float) -> int:
-    """ENDING_SEC on, by the server's clock where this host's runs ahead: readers hold it to 8 h (step 5)."""
-    return roles.server_based(now, _bus.server_now if _bus is not None else 0.0) + ENDING_SEC
+    """ENDING_SEC on, by the server's time now where this host's clock runs ahead: readers hold it to 8 h (step 5)."""
+    return roles.server_based(now, _bus.server_clock() if _bus is not None else 0.0) + ENDING_SEC
 
 
 def _lapse(k: Kept, now: float) -> Kept:
