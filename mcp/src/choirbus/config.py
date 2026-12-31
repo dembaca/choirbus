@@ -179,6 +179,7 @@ OTHER_PREFIXES = ("CB_AUTH_", "CB_AUTHD_", "CB_BRIDGE_", "CB_CONSOLE_", "CB_TEST
 OTHER = frozenset({
     "CB_AGENT_BUS_ROOT", "CB_NATS_SERVER", "CB_PLANB_TEST", "CB_SESSION_NONCE", "CB_COPIED_FROM", "CB_STATE_KEY",
     "CB_AGENT_ALIAS",  # #413: the endpoint file's readable name, written under both names
+    "CB_AGENT_MACHINE",  # #1623: the machine's own name for its record, display only (machine.py)
     "CB_AGENT_PROJECT",  # #413 (ADR-018): the hello's project word, the human's way out
     "CB_NATS_EXTERNAL_URL",  # #1280: only served by a console, never read from the environment
     "CB_TIE", "CB_WORKSPACE_KEY", "CB_INSTALL", "CB_TAKEN_BY", "CB_TAKING", "CB_MOVING", "CB_APPENDING", "CB_APPENDED", "CB_ANSWER",

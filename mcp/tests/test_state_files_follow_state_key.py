@@ -98,7 +98,7 @@ def test_latch_copies_every_kind_and_skips_locks(state: Path, monkeypatch: pytes
 
 def test_every_kind_the_server_reads_is_copied() -> None:
     kinds = set(session_file.STATE_KINDS)
-    assert {"last", "posts", "threads", "unanswered", "asks", "read", "remind", "gate", "stall", "notice", "theft",
+    assert {"last", "posts", "threads", "mine", "unanswered", "asks", "read", "remind", "gate", "stall", "notice", "theft",
             "presence", "coord", "receipts", "stats.jsonl", "crown.log", "permission.log", "context.json"} == kinds
     assert not {"nonce", "channel", "listen", "update", "turn"} & kinds
 

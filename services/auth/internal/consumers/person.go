@@ -19,8 +19,8 @@ import (
 // points 5 and 6). A person's credential has no JetStream right at all: the
 // login service makes, per login, push consumers that deliver onto
 // deliver.person.<login>.<what> (presence, stats, the theft notices of
-// the person's own anchor, RT-6.34, the goal records, RT-6.46, and the ask
-// cards, #667), the only
+// the person's own anchor, RT-6.34, the goal records, RT-6.46, the ask
+// cards, #667, their own prompts and their own signed settings, #1595), the only
 // subjects that credential may subscribe to, and none else. The deliver subject names no person: the
 // console never derives a name; it reads it from the login's own record
 // (PersonRecordSubject), which only this login's presence consumer delivers. They carry the person and the login in their
@@ -84,7 +84,7 @@ func PersonGoalsName(person, login string) string {
 }
 
 // PersonDeliver is the deliver subject of one of a login's consumers
-// ("presence", "stats", "notices", "goals", "askcards" or "prompts"): deliver.person.<login>.<what>.
+// ("presence", "stats", "notices", "goals", "askcards", "prompts" or "trust"): deliver.person.<login>.<what>.
 func PersonDeliver(login, what string) string {
 	return DeliverPrefix + "." + PersonDeliverToken + "." + login + "." + what
 }
@@ -116,15 +116,34 @@ func ServiceStatusFilter(presence string) string {
 	return ServiceStatusSubject(presence, "*")
 }
 
+// MachineToken is the machine record's token (#1623): the agent states on
+// which machine it runs, in <presence>.machine.<owner token>.<agent>. Display
+// only: no right, filter or decision ever follows from the value.
+const MachineToken = "machine"
+
+// MachineSubject is the machine record of one agent (#1623), on PRESENCE.
+func MachineSubject(presence, ownerToken, agent string) string {
+	return presence + "." + MachineToken + "." + ownerToken + "." + agent
+}
+
+// MachineFilter is the one filter that delivers every machine record, an
+// operator's (personFilters). A member's reader carries the exact subjects of
+// their own agents alone (memberFilters); no agent's, bridge's or metrics
+// consumer carries one, whose presence filters have three tokens.
+func MachineFilter(presence string) string {
+	return presence + "." + MachineToken + ".*.*"
+}
+
 // personFilters: the login's own record, every agent's presence and
-// attestation, the central services' status records (RT-6.66), and for each
-// visible channel its crown claims, memberships and ask records. The theft
-// notices come on a consumer of their own, from the notices bucket (RT-6.34),
-// not from PRESENCE. No two filters overlap (NATS refuses such a consumer):
-// the four-token ones differ in their second token.
+// attestation, every machine record (#1623), the central services' status
+// records (RT-6.66), and for each visible channel its crown claims,
+// memberships and ask records. The theft notices come on a consumer of their
+// own, from the notices bucket (RT-6.34), not from PRESENCE. No two filters
+// overlap (NATS refuses such a consumer): the four-token ones differ in their
+// second token.
 func (m *Manager) personFilters(login string, channels []string) []string {
 	p := m.cfg.Presence
-	f := []string{PersonRecordSubject(p, login), p + ".*.*", p + ".attest.*.v1", ServiceStatusFilter(p)}
+	f := []string{PersonRecordSubject(p, login), p + ".*.*", p + ".attest.*.v1", ServiceStatusFilter(p), MachineFilter(p)}
 	for _, ch := range channels {
 		f = append(f, p+".crown."+ch+".*", p+".member."+ch+".*", p+".ask."+ch+".*", p+".askhint."+ch+".*")
 	}
@@ -199,17 +218,22 @@ type MemberAgent struct {
 
 // MemberSphere is what a member's presence consumer reads (ADR-035 point 3): the homes of the
 // sphere, its running agents and, after them, those whose last credential ended within the answer
-// grace (#1547), for their last presence and attestation.
+// grace (#1547), for their last presence and attestation. Anchor is the member's own anchor
+// (#1623): only the machine records of the agents it owns are read, never those of the sphere's
+// other agents.
 type MemberSphere struct {
 	Homes  []string
 	Agents []MemberAgent
 	Ended  []MemberAgent
+	Anchor string
 }
 
 // memberFilters: the login's own record; for each agent, running ones first, then the ended ones
 // (#1547), its exact presence subject
-// <presence>.<owner token>.<agent> and its attestation <presence>.attest.<agent>.v1; for each home
-// its crown claims, memberships and ask records. Exact subjects for the agents, never
+// <presence>.<owner token>.<agent> and its attestation <presence>.attest.<agent>.v1; of the
+// agents the member owns alone (the sphere's Anchor) also its machine record
+// <presence>.machine.<owner token>.<agent> (#1623); for each home its crown claims, memberships and
+// ask records. Exact subjects for the agents, never
 // <presence>.*.* nor <presence>.<owner>.*: no two filters may overlap (NATS refuses such a
 // consumer), and every three-token filter here is a literal. An agent or owner that is no subject
 // token, and a home that is no channel token, is left out, never widened to a wildcard.
@@ -232,7 +256,11 @@ func (m *Manager) memberFilters(login string, sp MemberSphere) []string {
 			dropped++
 			continue
 		}
-		add(p+"."+tok+"."+a.Name, p+".attest."+a.Name+".v1")
+		owned := []string{p + "." + tok + "." + a.Name}
+		if sp.Anchor != "" && a.Owner == sp.Anchor { // #1623: own agents' machines alone
+			owned = append(owned, MachineSubject(p, tok, a.Name))
+		}
+		add(append(owned, p+".attest."+a.Name+".v1")...)
 	}
 	for _, ch := range sp.Homes {
 		if !channelRE.MatchString(ch) {
@@ -286,16 +314,17 @@ func (m *Manager) memberPresence(login, name string, sp MemberSphere, meta map[s
 	return &nats.ConsumerConfig{
 		Durable: name, DeliverSubject: PersonDeliver(login, "presence"),
 		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverLastPerSubjectPolicy,
-		FilterSubjects:    m.memberFilters(login, MemberSphere{Homes: homes, Agents: sp.Agents, Ended: sp.Ended}),
+		FilterSubjects:    m.memberFilters(login, MemberSphere{Homes: homes, Agents: sp.Agents, Ended: sp.Ended, Anchor: sp.Anchor}),
 		InactiveThreshold: PersonInactiveThreshold, Metadata: meta, MemoryStorage: true,
 	}
 }
 
 // MemberLogin is a member's login whose presence consumer someone still listens on: the login
 // service finds the logged-in members in JetStream itself, so a restart or another replica sees
-// the same ones (#1329).
+// the same ones (#1329). Anchor is the member's own anchor from the consumer's metadata (#1623):
+// the consumer made anew reads the machine records of their own agents alone.
 type MemberLogin struct {
-	Person, Login, Sub string
+	Person, Login, Sub, Anchor string
 }
 
 // isMemberPresence says whether a consumer is a person's presence consumer with the member marker
@@ -322,7 +351,7 @@ func (m *Manager) MemberLogins(ctx context.Context) ([]MemberLogin, error) {
 		if !isMemberPresence(ci) || md[metaSub] == "" {
 			continue
 		}
-		out = append(out, MemberLogin{Person: md[metaPerson], Login: md[metaPersonLogin], Sub: md[metaSub]})
+		out = append(out, MemberLogin{Person: md[metaPerson], Login: md[metaPersonLogin], Sub: md[metaSub], Anchor: md[metaAnchor]})
 	}
 	return out, nil
 }
@@ -466,35 +495,14 @@ func PersonPromptsFilter(prefix, anchor string) string {
 // person's own is deleted; a consumer of that name that is someone else's
 // refuses the login, any other failure is logged (promptsSoft).
 func (m *Manager) EnsurePersonPrompts(ctx context.Context, person string, id Identity, login string) (bool, error) {
-	if !personRE.MatchString(person) || !personLoginRE.MatchString(login) {
-		return false, fmt.Errorf("consumers: person %q or login %q is not valid", person, login)
-	}
-	if !m.PromptsOn() {
-		return false, nil
-	}
-	defer m.lock("person\x00" + person)()
-	name := PersonPromptsName(person, login)
-	filter := PersonPromptsFilter(m.cfg.Prompts, id.Anchor)
-	if filter == "" {
-		return false, m.promptsSoft(ctx, person, func(ctx context.Context) error {
-			return m.dropPersonConsumer(ctx, PromptsStream, name, person)
-		})
-	}
 	start := m.cfg.Now().Add(-PromptsHistory)
-	cfg := &nats.ConsumerConfig{
-		Durable: name, DeliverSubject: PersonDeliver(login, "prompts"),
-		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverByStartTimePolicy, OptStartTime: &start,
-		FilterSubjects: []string{filter}, InactiveThreshold: PersonInactiveThreshold,
-		Metadata:      id.into(map[string]string{metaPerson: person, metaPersonLogin: login}),
-		MemoryStorage: true,
-	}
-	verified := false
-	err := m.promptsSoft(ctx, person, func(ctx context.Context) error {
-		err := m.ensurePersonConsumer(ctx, PromptsStream, cfg, person)
-		verified = err == nil
-		return err
-	})
-	return verified, err
+	return m.ensurePersonOwn(ctx, personOwn{
+		stream: PromptsStream, on: m.PromptsOn, soft: m.promptsSoft, filter: PersonPromptsFilter(m.cfg.Prompts, id.Anchor),
+		cfg: nats.ConsumerConfig{
+			Durable: PersonPromptsName(person, login), DeliverSubject: PersonDeliver(login, "prompts"),
+			DeliverPolicy: nats.DeliverByStartTimePolicy, OptStartTime: &start,
+		},
+	}, person, id, login)
 }
 
 // personRecords is one of a login's consumers made per channel it is handed
@@ -647,11 +655,12 @@ func (m *Manager) ensurePersonConsumerOnce(ctx context.Context, stream string, w
 }
 
 // samePerson: the existing consumer delivers where and what is wanted, and
-// nothing more (no acks, no flow control, no heartbeat, no group).
+// nothing more (no acks, no flow control, no group). A heartbeat only as wanted: the trust
+// consumer's one value (PersonTrustHeartbeat), none for every other.
 func samePerson(have, want nats.ConsumerConfig) bool {
 	return slices.Equal(filtersOf(have), filtersOf(want)) &&
 		have.DeliverSubject == want.DeliverSubject && have.AckPolicy == nats.AckNonePolicy &&
-		!have.FlowControl && have.Heartbeat == 0 && have.DeliverGroup == "" &&
+		!have.FlowControl && have.Heartbeat == want.Heartbeat && have.DeliverGroup == "" &&
 		have.InactiveThreshold == want.InactiveThreshold && sameReplay(have, want) &&
 		have.MemoryStorage == want.MemoryStorage &&
 		sameMeta(have.Metadata, want.Metadata, metaPersonLogin, metaChannels, metaAnchor, metaSub, metaMember)

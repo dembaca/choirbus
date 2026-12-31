@@ -1112,3 +1112,40 @@ async def test_the_watchs_answer_is_not_repeated(three: World) -> None:
     assert await opencall.none_left(chat, post, True)
     assert not await opencall.none_left(chat, post, True)
     assert len(chat.sent) == 1
+
+
+@pytest.mark.parametrize("taker", [NAME_A, NAME_ME])
+async def test_a_bridge_copy_of_a_counted_ack_takes_the_call_in_a_persons_thread(three: World, taker: str) -> None:
+    """RT-6.62 step 8 over the bridge: in a person's thread read through the bridge, an agent's `ACK` stands as the
+    bridge's copy. Where the session knows its original (foreignview.original) the copy counts as that agent's
+    take: another agent's gives `taken_by`, this agent's own makes the task its own."""
+    root = Post(id="mmroot0000000000000000000b", channel_id="work", user_id=OWNER_POST, message="the build",
+                create_at=999_000)
+    original = Post(id=f"n1:{HOME}:21", root_id=root.id, channel_id="work", user_id=taker, kind="ACK",
+                    message="ACK", create_at=1_000_100)
+    copy = Post(id="mmcopy0000000000000000000b", root_id=root.id, channel_id="work", user_id="bridgebot",
+                message="ACK", create_at=1_000_100, props={f"{a2a.user_prefix()}nats_id": original.id})
+    server._my_tasks.discard(root.id)
+    got = await server._claimed(_Remembers((root, copy), (original,)), root.id, "RESULT: done", NAME_ME, {})
+    if taker == NAME_ME:
+        assert "taken_by" not in got and root.id in server._my_tasks
+    else:
+        assert got["taken_by"] == NAME_A
+
+
+async def test_with_a_coordinator_a_bridge_copy_is_read_as_before(w: World) -> None:  # noqa: F811
+    """RT-6.14 step 3 unchanged in a home with a coordinator: the thread is read as it comes, a bridge's copy is
+    not mapped to its original (only `ad-hoc` counts takes by their author, `_counted_acks`)."""
+    _agents(w, {NAME_ME: 100, NAME_A: 50})
+    root = Post(id="mmroot0000000000000000000c", channel_id="work", user_id=OWNER_POST, message="TASK: the build",
+                kind="TASK", create_at=999_000)
+    original = Post(id=f"n1:{HOME}:22", root_id=root.id, channel_id="work", user_id=NAME_A, kind="ACK",
+                    message="ACK", create_at=1_000_100)
+    copy = Post(id="mmcopy0000000000000000000c", root_id=root.id, channel_id="work", user_id="bridgebot",
+                kind="ACK", message="ACK", create_at=1_000_100, props={f"{a2a.user_prefix()}nats_id": original.id})
+    server._my_tasks.discard(root.id)
+    chat = _Remembers((root, copy), (original,))
+    names = await chat.usernames({root.user_id, copy.user_id})
+    before = next(r for r in tasks.build((root, copy), names) if r["task"] == root.id)
+    got = await server._claimed(chat, root.id, "RESULT: done", NAME_ME, {})
+    assert got.get("taken_by") == before.get("agent") and got.get("taken_by") != NAME_A

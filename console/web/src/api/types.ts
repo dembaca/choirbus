@@ -303,6 +303,20 @@ export interface AgentCard {
   state: AgentState
   /** The crown is a mark on the card, not a column (ADR-015 point 6). */
   crown: boolean
+  /** Which machine the agent runs on, as its record states it (#1623): `null`
+   * when an older MCP server sent none (unknown, never a guess). Absent from
+   * an older server, and where the viewer may not see it (a member on another's
+   * agent). */
+  machine?: string | null
+  /** The opaque id of the person the machine record is proven to be of (#1623):
+   * the frames' key, never the display name; `null` when nothing proves it.
+   * Sent with `machine`. */
+  machineOwner?: string | null
+  /** Why the agent is gone, when it is offline (#1623): `signed_off` (its
+   * presence said bye), `vanished` (one that never did went stale) or
+   * `unknown` (nothing states a reason). `null` while it runs; absent from an
+   * older server. The graph's frames read it for grey and red. */
+  left?: "signed_off" | "vanished" | "unknown" | null
   /** RT-6.62 step 10: "ad-hoc" while the agent's host counts its home's pattern. */
   pattern?: "ad-hoc" | null
   /** A pattern its host states would count: the home's owner is its owner. Absent from an older console. */
@@ -1005,6 +1019,11 @@ export interface ConsoleApi {
   /** `POST /v1/trust/send` (RT-6.52 step 10c): one signed envelope to a home's trust subject,
    * published under the person's own login; throws TrustRefused when nothing was sent. */
   trustSend(body: TrustSend): Promise<void>
+  /** `GET /v1/trust/own` (RT-6.52 step 10d): the person's own signed settings as the bus holds them, not judged;
+   * null from a console before 0.134.0 (no route). */
+  trustOwn(): Promise<TrustOwn | null>
+  /** `POST /v1/trust/own/retry`: what "Try again" did; `later`: no more for now. */
+  trustOwnRetry(): Promise<TrustRetry>
   /** The person's own passkeys (RT-6.55 step 4); throws KeysRefused with the login service's word. */
   keysList(): Promise<KeysView>
   /** Registers a key (an envelope the page signed, as base64url) or removes one; answers the list after it. */
@@ -1015,6 +1034,10 @@ export interface ConsoleApi {
 /** What `POST /v1/trust/send` takes: the home and the envelope's canonical JSON text (at most
  * 8 KiB), an object for the person's own key or their follow record (RT-6.54). */
 export interface TrustSend { home: string; envelope: string }
+
+/** The records of the person's own trust subjects, the envelope as base64url; only `complete` has any. */
+export interface TrustOwn { state: "reading" | "complete" | "unreadable"; records: { home: string; envelope: string }[] }
+export type TrustRetry = "waiting" | "replaced" | "failed" | "later"
 
 /** A key of a person's list as the login service states it (RT-6.55 step 4). */
 export interface PersonKey { credential_id: string; alg: "ES256" | "EdDSA" | "RS256"; public_key: string; label: string; added: number; key_added?: string }

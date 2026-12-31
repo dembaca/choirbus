@@ -248,7 +248,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   const offers = useFollowOffers(api, operator, onFollow)
   const signer = useSigner(api, operator, asks)
   const waived = useWaived(api, asks)
-  const foreign = useForeignData(api, asks)
+  const foreign = useForeignData(api, asks, operator)
   const [login, loginStale] = useLoginGate(operator)
   const focused = focusedAsk(all, focus)
   const focusKey = focused ? askKey(focused) : null
@@ -317,7 +317,7 @@ function foreignRow({ ask, api, cards, me, data, threads, onAnswered, onLoginSta
   const title = foreignTitle(info, foreignWho(info, me, data), askerName(ask, cards).text,
     askerName({ by: info.who, displayName: "" }, cards))
   if (me === null || !canAnswer(ask) || !mayType(ask, threads, me.memberAnswers)) return { title }
-  return { title, box: <ForeignBox key={`${askKey(ask)} ${info.iat}`} api={api} ask={{ ...ask, foreign: info }}
+  return { title, box: <ForeignBox key={`${askKey(ask)} ${info.iat} ${me.anchor ?? ""}`} api={api} ask={{ ...ask, foreign: info }}
     me={me} data={data} onAnswered={onAnswered} answer={(at) => sendForeign(api, ask, at, onLoginStale)} /> }
 }
 

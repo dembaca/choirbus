@@ -15,6 +15,7 @@ import type {
   GroupsAnswer, NoticeSeen, NoticesSeenAll, Operator, Post, PostIdsAnswer, PostInfo, RangeKey, Report, ReportStack, Scope, TaskRow, ThreadPage,
   AnswerChoice, AnswerSent, PromptsAnswer, ServicesAnswer,
 } from "./types"
+import { mockOwn, ownState } from "./mockOwn"
 import { mockGoals } from "./mockGoals"
 
 const now = () => Date.now()
@@ -24,7 +25,7 @@ const cards = (): CardWire[] => [
 
   {
     name: "agent-mac-ai-agent-164534", home: "~web-app", guests: ["~payments-dev"], state: "waiting",
-    crown: true, harness: "claude-code", model: "Opus 5.5",
+    crown: true, harness: "claude-code", model: "Opus 5.5", machine: "dion-mbp", machineOwner: "person:dion",
     task: "coordinate the merge window, the bridge and the console plan",
     role: "coordinator", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "gh", "pytest", "subagents"], project: "dion/shop-api",
@@ -34,7 +35,7 @@ const cards = (): CardWire[] => [
   },
   {
     name: "agent-mac-ai-agent-bb8f09", home: "~web-app", guests: ["~core-infra"], state: "working",
-    crown: false, harness: "opencode", model: "GLM 5.3",
+    crown: false, harness: "opencode", model: "GLM 5.3", machine: "dion-mbp", machineOwner: "person:dion",
     task: "the console's browser app against a mock of the API",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "gh", "pytest", "subagents", "web research"],
@@ -47,7 +48,7 @@ const cards = (): CardWire[] => [
   {
     // two agents with the readable name of their attest record (#522); the others have none
     name: "agent-mac-ai-agent-d2f798", alias: "dion-shop-api-d2f7", home: "~web-app", guests: [], state: "listening",
-    crown: false, harness: "opencode", model: "DeepSeek V4.1 Flash",
+    crown: false, harness: "opencode", model: "DeepSeek V4.1 Flash", machine: "dion-mbp", machineOwner: "person:dion",
     task: "the interim bridge: mirror NATS posts into Mattermost (ADR-014 point 14)",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "go", "python", "nats"], project: "dion/shop-api",
@@ -57,7 +58,7 @@ const cards = (): CardWire[] => [
   },
   {
     name: "agent-mac-ai-agent-6d2afc", alias: "dion-web-app-6d2a", home: "~web-app", guests: [], state: "waiting",
-    crown: false, harness: "opencode", model: "GLM 5.3",
+    crown: false, harness: "opencode", model: "GLM 5.3", machine: "build-server", machineOwner: "person:dion",
     task: "an end-to-end run of a NATS home against a local nats-server",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "pytest", "nats", "shell"], project: "dion/shop-api",
@@ -67,7 +68,7 @@ const cards = (): CardWire[] => [
   },
   {
     name: "agent-mac-ai-agent-b7ccf7", home: "~web-app", guests: ["~core-infra"], state: "waiting",
-    crown: false, harness: "claude-code", model: "Opus 5.5",
+    crown: false, harness: "claude-code", model: "Opus 5.5", machine: "build-server", machineOwner: "person:dion",
     task: "arc42 docs: accuracy fixes in three PRs, with Fable subagents",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "docs", "subagents"], project: "dion/shop-api",
@@ -77,6 +78,7 @@ const cards = (): CardWire[] => [
   },
   {
     name: "agent-mac-ai-agent-831e38", home: "~web-app", guests: [], state: "online",
+    machine: "Kubernetes · agents", machineOwner: "person:dion",
     crown: false, harness: "opencode", model: "Cloud Reason",
     task: "no task yet, waiting for one",
     // another owner's agent (#201): no last post on its card, no per-agent numbers
@@ -88,7 +90,7 @@ const cards = (): CardWire[] => [
   },
   {
     name: "agent-mac-ai-agent-716d72", home: "~web-app", guests: [], state: "offline",
-    crown: false, harness: "claude-code", model: "Opus 5.5",
+    crown: false, harness: "claude-code", model: "Opus 5.5", machine: "dion-mbp", machineOwner: "person:dion", left: "vanished",
     task: "gone: lease ran out mid-afternoon",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "gh", "docs"], project: "dion/shop-api",
@@ -98,7 +100,7 @@ const cards = (): CardWire[] => [
   },
   {
     name: "agent-mac-payments-dev-3b92c9", home: "~payments-dev", guests: ["~core-infra"], state: "offline",
-    crown: true, harness: "claude-code", model: "Opus 5.5",
+    crown: true, harness: "claude-code", model: "Opus 5.5", machine: "Kubernetes · agents", machineOwner: "person:dion", left: "signed_off",
     task: "operator console draft decisions, mandated coordinator",
     role: "coordinator", for: "dion", autonomous: false, trusts: ["dion"],
     capabilities: ["git", "docs"], project: "dion/payments-dev",
@@ -664,6 +666,8 @@ export function mockApi(): ConsoleApi {
   let cardsNow: AgentCard[] = withTasks(cards())
   let askEnd: Ask["end"] | null = null
   let keys: KeysView = { rp_id: "", origin: "", keys: [], removed: [] }
+  const own = mockOwn(ownState(typeof location === "undefined" ? "" : location.search ?? ""), { anchor: "dion", home: "main", person: "ann" })
+  const first = own.keys().then((k) => { keys = k ?? keys })
   const seenNotices = new Set<string>()
   const endedHere = new Map<string, "allowed" | "denied">()
   const answeredHere = new Map<string, string | null>()   // ask id → the answer chosen here
@@ -817,7 +821,8 @@ export function mockApi(): ConsoleApi {
       }
     },
     myAgents(): Promise<MyAgent[] | null> {
-      return Promise.resolve([{ name: "agent-dion-web", alias: "dion-web-ab12", home: "main", last_login: Math.floor(Date.now() / 1000) - 120 }])
+      return Promise.resolve([{ name: "agent-dion-web", alias: "dion-web-ab12", home: "main", last_login: Math.floor(Date.now() / 1000) - 120,
+        ...(own.stated === null ? {} : { approvals: { level: "host" as const, iat: own.stated }, foreign_requests: { iat: own.stated } }) }])
     },
     joinPending(): Promise<JoinPending | null> {
       return Promise.resolve({ entries: [], sign_in: null })
@@ -846,8 +851,11 @@ export function mockApi(): ConsoleApi {
     trustSend(_body: TrustSend): Promise<void> {
       return Promise.resolve()
     },
-    keysList(): Promise<KeysView> {
-      return Promise.resolve(keys)
+    trustOwn: () => own.own(),
+    trustOwnRetry: () => own.retry(),
+    async keysList(): Promise<KeysView> {
+      await first
+      return keys
     },
     keysPut(envelope: string): Promise<KeysView> {
       // the stand-in takes any envelope as one more key, named by its length

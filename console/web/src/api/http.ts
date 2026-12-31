@@ -16,7 +16,7 @@
 // load, and no further request leaves (RT-6.43 step 1, #526).
 import type {
   AgentCard, AgentStatsRow, Ask, ConsoleApi, ForeignInfo, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
-  GroupsAnswer, HomeAct, ServicesAnswer, TrustSend, HomesAnswer, JoinInfo, JoinPending, MyAgent, NoticeSeen, NoticesSeenAll, Post, PostIdsAnswer, PostInfo, RangeKey, Report, Scope, ThreadPage,
+  GroupsAnswer, HomeAct, ServicesAnswer, TrustOwn, TrustRetry, TrustSend, HomesAnswer, JoinInfo, JoinPending, MyAgent, NoticeSeen, NoticesSeenAll, Post, PostIdsAnswer, PostInfo, RangeKey, Report, Scope, ThreadPage,
   AnswerChoice, AnswerSent, KeysView, Operator, PromptsAnswer,
 } from "./types"
 import { PROMPT_OUTCOMES, READINGS, AnswerRefused, KeysRefused, TrustRefused } from "./types"
@@ -592,6 +592,19 @@ export function httpApi(base: string): ConsoleApi {
       })
       if (res.status === 503) throw new Unavailable(path)
       if (!res.ok) throw new Error(await errorText(res, path))
+    },
+    async trustOwn(): Promise<TrustOwn | null> {
+      const path = "/v1/trust/own"
+      const res = await call(`${strip}${path}`, { credentials: "same-origin" })
+      if (res.status === 404) return null // a console before 0.134.0
+      if (!res.ok) throw new Error(await errorText(res, path))
+      return await res.json() as TrustOwn
+    },
+    async trustOwnRetry(): Promise<TrustRetry> {
+      const path = "/v1/trust/own/retry"
+      const res = await call(`${strip}${path}`, { method: "POST", credentials: "same-origin" })
+      if (!res.ok) throw new Error(await errorText(res, path))
+      return (await res.json() as { did: TrustRetry }).did
     },
     async keysList(): Promise<KeysView> {
       const res = await call(`${strip}/v1/keys`, { method: "GET", credentials: "same-origin" })

@@ -38,8 +38,9 @@ the operators' group) and issues the person's credential: 15 minutes,
 publish only the owner's "Seen" on `notice.confirm.<anchor>.<login>`
 (RT-6.34), subscribe only to the login's own deliver subjects, and it
 makes the login's consumers. The server never derives the person's
-name: it subscribes to `deliver.person.<login>.presence`, `.stats` and
-`.notices` by their literal names (`<login>`: the login's whole public key, lower case)
+name: it subscribes to `deliver.person.<login>.presence`, `.stats`,
+`.notices` and, from 0.134.0, `.trust` (the person's own signed settings, `GET /v1/trust/own`,
+[RT-6.52 step 10d](../../docs/arc42/06-runtime-view.md)) by their literal names (`<login>`: the login's whole public key, lower case)
 and learns the name and anchor from the login's own record, which the
 service writes at each issue on `presence.person.<login>.v1`
 (`{"v":1,"name","anchor","iat","exp","answer_until"}`, the anchor in its

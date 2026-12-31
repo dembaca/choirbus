@@ -16,7 +16,7 @@ import time
 from collections.abc import Callable, Collection, Iterable, Mapping
 from typing import Any
 
-from . import a2a, config, files, unread
+from . import a2a, config, files, statuspost, unread
 from .model import Mark
 
 # Drain rounds per turn before a counter wait_for_events cannot clear counts
@@ -98,17 +98,27 @@ def no_wake() -> dict[str, Any]:
     return {"wake": False, "reason": "", "count": 0, "text": ""}
 
 
+def _waiting(row: Mapping[str, Any]) -> str:
+    """The post that waits, and its thread where that is another id: an answer given earlier in the thread does not
+    count for it (#1860). An agent's direct message has no thread (`to`, unanswered.due)."""
+    root = str(row.get("root_id", ""))
+    post = str(row.get("post_id") or root)
+    channel = "DM" if row.get("channel") == "DM" else f"~{row.get('channel', '')}"
+    said = f"{channel} post {post} by {row.get('author', '')}"
+    if row.get("to"):
+        return f"{said}, no thread: post_message(to={row['to']})"
+    return said + (f", thread {root}" if root != post else "")
+
+
 def answer(rows: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     """Posts that reached the agent over the bus have no answer by it in their
     thread (RT-6.2 step 2, unanswered.py): answer there, not in the terminal.
     The Stop hook says the same."""
     items = list(rows)
-    where = "; ".join(
-        f"{'DM' if r.get('channel') == 'DM' else '~' + str(r.get('channel', ''))} post {r.get('root_id', '')}"
-        f" by {r.get('author', '')}" for r in items)
+    where = "; ".join(map(_waiting, items))
     reason = (f"A post that reached you over the bus has no answer in its thread: {where}. Answer it there "
-              "with reply_in_thread (root_id as given); the bus does not see your terminal. If it needs "
-              "no answer, just finish: this check will not block you again for it.")
+              "with reply_in_thread (root_id: the thread's id, else the post's); the bus does not see your "
+              "terminal. If it needs no answer, just finish: this check will not block you again for it.")
     # posts: what the caller marks reminded once it really blocks (POST /v1/reminded).
     return {"action": "answer", "reason": reason,
             "banner": f"{a2a.symbol(Mark.ANSWER)} Answering on the bus: {len(items)} post(s) "
@@ -183,6 +193,41 @@ def _wakes_thread(p: Mapping[str, Any], mine: bool, plain: bool) -> bool:
     return mine or not p.get("fyi")
 
 
+def _passed_over(p: Mapping[str, Any], me: str, since_ms: int) -> bool:
+    """The agent's own, a system post, a quiet one (another agent's context line, RT-6.6 step 9), an old one."""
+    return bool(p.get("user_id") == me or p.get("type") or p.get("quiet")
+                or int(p.get("create_at") or 0) < since_ms)
+
+
+def _own(p: Mapping[str, Any], roots: Collection[Any], key: str) -> bool:
+    """The post's thread is one of `roots`, or `key` (my_thread, my_root) says so: that is from the
+    whole thread (RT-6.2 step 4), beyond `recent`."""
+    return bool(p.get(key) or (p.get("root_id") and p.get("root_id") in roots))
+
+
+def _wakes(p: Mapping[str, Any], username: str, coord: bool, threads: Collection[Any],
+           roots: Collection[Any]) -> bool:
+    """`wake`'s rules for one post beside the pure status posts. `coord`: it is this agent's as the
+    coordinator's; `threads`, `roots`: those it posted in and started, as far as listed."""
+    if p.get("gated"):
+        return False
+    if _called(p, username, coord) or p.get("absent"):
+        return True
+    if coord and p.get("agent_thread"):
+        return False  # RT-6.6 step 5
+    routed = coord and not p.get("names_agent")
+    return (routed or _own(p, threads, "my_thread")) and _wakes_thread(p, _own(p, roots, "my_root"), routed)
+
+
+def _verdict(p: Mapping[str, Any], woken: bool, coordinator: bool) -> str:
+    """What becomes of a listed post (RT-6.14 step 8): "" it wakes now, else where it waits: the 👑's
+    bundle or the digest, by the one rule for pure status posts."""
+    status = str(p.get("status") or "")
+    if status == statuspost.TAKES and not p.get("gated"):
+        return ""
+    return statuspost.later(status, holder=coordinator) if woken else statuspost.DIGEST
+
+
 def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]], *,
          me: str, username: str, since_ms: int, coordinator: bool, digest_sec: float,
          now: float | None = None,
@@ -200,6 +245,7 @@ def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]]
     post wakes this agent as the holder or as the first agent of its author's circle, the
     same check as the channel push (lease.plain_wake), so the holder gets another circle's
     post only with its digest;
+    an agent's pure status post (`status`, statuspost.py) wakes nobody or waits for the 👑's bundle;
     the rest wakes it for a digest once the oldest is `digest_sec` old."""
     coord_of = _coordinator_of(coordinator, plain)
     own = [p for p in recent if p.get("user_id") == me]
@@ -207,22 +253,13 @@ def wake(posts: Iterable[Mapping[str, Any]], recent: Iterable[Mapping[str, Any]]
     roots = {p.get("id") for p in own if not p.get("root_id")}
     addressed, others = 0, []
     for p in posts:
-        if (p.get("user_id") == me or p.get("type") or p.get("quiet")
-                or int(p.get("create_at") or 0) < since_ms):
-            continue  # a quiet post: another agent's context line (RT-6.6 step 9)
-        root = p.get("root_id") or ""
-        coord = coord_of(p)
-        others_thread = coord and bool(p.get("agent_thread"))  # RT-6.6 step 5
-        # my_thread / my_root: from the whole thread (RT-6.2 step 4), beyond `recent`.
-        routed = coord and not p.get("names_agent")
-        seen = not others_thread and (routed
-                                      or (bool(root) and root in threads) or bool(p.get("my_thread")))
-        mine = (bool(root) and root in roots) or bool(p.get("my_root"))
-        if not p.get("gated") and (_called(p, username, coord) or p.get("absent")
-                                   or (seen and _wakes_thread(p, mine, routed))):
-            addressed += 1
+        if _passed_over(p, me, since_ms):
+            continue
+        waits = _verdict(p, _wakes(p, username, coord_of(p), threads, roots), coordinator)
+        if waits:
+            others.append({**p, "bundled": waits == statuspost.BUNDLE})
         else:
-            others.append(p)
+            addressed += 1
     if addressed:
         return wake_addressed(addressed)
     return wake_digest(others, digest_sec, now)
@@ -234,26 +271,31 @@ def wake_addressed(count: int) -> dict[str, Any]:
                     f"{COLLECT}, answer in their threads, then finish your turn."}
 
 
-def _waits_since(post: Mapping[str, Any]) -> float:
-    """Since when (s) a post waits for the digest."""
-    return float(post.get("queued_at") or int(post.get("create_at") or 0) / 1000)
+def _due(post: Mapping[str, Any], digest_sec: float) -> float:
+    """When (epoch s) a waiting post is due: for the digest, or for the 👑's bundle (`bundled`, RT-6.6 step 5)."""
+    since = float(post.get("queued_at") or int(post.get("create_at") or 0) / 1000)
+    return since + (min(digest_sec, statuspost.BUNDLE_SEC) if post.get("bundled") else digest_sec)
+
+
+def _digest_text(others: Collection[Mapping[str, Any]]) -> str:
+    at = time.strftime("%H:%M", time.localtime(min(int(p.get("create_at") or 0) for p in others) / 1000))
+    fyi = sum(1 for p in others if p.get("fyi"))
+    bundled = sum(1 for p in others if p.get("bundled"))
+    return (f"Bus digest: {len(others)} post(s) in the work channel since {at}"
+            + (f", {fyi} of them fyi" if fyi else "")
+            + (f", {bundled} status post(s) for you as the coordinator" if bundled else ", none addressed to you")
+            + ". Skim them with wait_for_events(timeout_sec=1); act only on what needs you, then finish your turn.")
 
 
 def wake_digest(others: Collection[Mapping[str, Any]], digest_sec: float,
                 now: float | None = None) -> dict[str, Any]:
     """The digest of the posts that wake nobody at once (`create_at` in ms, `fyi`), once the
     oldest has waited `digest_sec`: since `queued_at` (s) where the inbox says it, as the channel
-    push counts from its hold, so a backlog read at a resume waits too; else since it was posted."""
+    push counts from its hold, so a backlog read at a resume waits too; else since it was posted.
+    The 👑's status posts (`bundled`) are due after BUNDLE_SEC, and wait_for_events then brings all."""
     now = time.time() if now is None else now
-    oldest = min((int(p.get("create_at") or 0) for p in others), default=0)
-    if others and now - min(map(_waits_since, others)) >= digest_sec:
-        fyi = sum(1 for p in others if p.get("fyi"))
-        at = time.strftime("%H:%M", time.localtime(oldest / 1000))
-        return {"wake": True, "reason": "digest", "count": len(others),
-                "text": f"Bus digest: {len(others)} post(s) in the work channel since {at}"
-                        + (f", {fyi} of them fyi" if fyi else "")
-                        + ", none addressed to you. Skim them with wait_for_events(timeout_sec=1); "
-                          "act only on what needs you, then finish your turn."}
+    if others and min(_due(p, digest_sec) for p in others) <= now:
+        return {"wake": True, "reason": "digest", "count": len(others), "text": _digest_text(others)}
     return no_wake()
 
 
