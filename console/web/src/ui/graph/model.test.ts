@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest"
 import type { AgentCard, GraphData } from "../../api/types"
 import { mockApi, mockGraph } from "../../api/mock"
-import { frameUp, layout, NODE_SIZE, reconcile, toFlow, type FlowData } from "./model"
+import { frameUp, layout, NODE_SIZE, reconcile, toFlow, type FlowData, type FlowKind } from "./model"
 
 const card = (name: string, over: Partial<AgentCard> = {}): AgentCard => ({
   name, displayName: name.slice(-6), statedName: "", nameShared: false, home: "dev", guests: [], state: "working",
@@ -371,5 +371,84 @@ describe("no frame around a foreign agent (#1623)", () => {
     const frame = frameUp(dragged).find((n) => n.id.endsWith("laptop"))!
     expect(frame.position.y).toBeLessThan(-200)
     expect(frame.position.x + Number(frame.style?.width)).toBeGreaterThan(300 + NODE_SIZE.agent.width)
+  })
+})
+
+describe("no line runs behind a card (#1893)", () => {
+  // Six agents, three channels and three people: the graph of the strip at its
+  // widest, where every line starts on a card's border.
+  const people = ["person:5f2b9c0d41e7a3b86c10", "person:7a1e0b9c2d4f6815a3e2", "person:0c3d5e7f9a1b2c4d6e8f"]
+  const homes = ["dev", "ops", "lab"]
+  const names = [1, 2, 3, 4, 5, 6].map((i) => `agent-mac-00000${i}`)
+  const graph: GraphData = {
+    nodes: [
+      ...people.map((id, i) => ({ id, kind: "person" as const, label: `p${i}`, you: i === 0 })),
+      ...homes.map((h) => ({ id: `channel:${h}`, kind: "channel" as const, label: h })),
+      ...names.map((n) => ({ id: `agent:${n}`, kind: "agent" as const, label: n })),
+    ],
+    edges: [
+      ...names.flatMap((n, i) => [
+        { id: `trusts:agent:${n}->${people[i % 3]}`, from: `agent:${n}`, to: people[i % 3], kind: "trusts" as const },
+        { id: `coordinates:agent:${n}->channel:${homes[i % 3]}`, from: `agent:${n}`,
+          to: `channel:${homes[i % 3]}`, kind: "coordinates" as const },
+      ]),
+      { id: `guest:agent:${names[0]}->channel:ops`, from: `agent:${names[0]}`, to: "channel:ops", kind: "guest" as const },
+      { id: `guest:agent:${names[3]}->channel:lab`, from: `agent:${names[3]}`, to: "channel:lab", kind: "guest" as const },
+    ],
+  }
+  const all = names.map((n, i) => card(n, { home: homes[i % 3] }))
+
+  type Box = { x: number; y: number; width: number; height: number }
+  const rect = (n: ReturnType<typeof layout>[number]) => ({
+    id: n.id, x: n.position.x, y: n.position.y,
+    ...NODE_SIZE[(n.data as FlowData).kind as Exclude<FlowKind, "machine">],
+  })
+  const inside = (p: { x: number; y: number }, b: Box): boolean =>
+    p.x > b.x && p.x < b.x + b.width && p.y > b.y && p.y < b.y + b.height
+  /** The point at t of React Flow's default edge: a cubic whose controls stand
+   * half the handles' distance along the x axis, each at its own end's y. */
+  const at = (from: { x: number; y: number }, to: { x: number; y: number }, t: number) => {
+    const half = (to.x - from.x) / 2
+    const u = 1 - t
+    const c0 = { x: from.x + half, y: from.y }
+    const c1 = { x: to.x - half, y: to.y }
+    return {
+      x: u ** 3 * from.x + 3 * u * u * t * c0.x + 3 * u * t * t * c1.x + t ** 3 * to.x,
+      y: u ** 3 * from.y + 3 * u * u * t * c0.y + 3 * u * t * t * c1.y + t ** 3 * to.y,
+    }
+  }
+  const laid = () => {
+    const flow = toFlow({ graph, cards: all, fleetSeen: true })
+    return { edges: flow.edges, boxes: layout(flow.nodes, flow.edges).map(rect) }
+  }
+
+  it("leaves an empty corridor between the columns: 70 px, then 40 px", () => {
+    const { boxes } = laid()
+    const box = (id: string) => boxes.find((b) => b.id === id)!
+    const person = box(people[0])
+    const agent = box(`agent:${names[0]}`)
+    const channel = box("channel:dev")
+    expect(agent.x - (person.x + person.width)).toBe(70)
+    expect(channel.x - (agent.x + agent.width)).toBe(40)
+  })
+
+  it("samples every line and finds no point inside a card", () => {
+    const { edges, boxes } = laid()
+    expect(edges).toHaveLength(14)  // 6 trusts, 6 coordinates, 2 guests
+    const steps = 100
+    const hits: string[] = []
+    for (const e of edges) {
+      const s = boxes.find((b) => b.id === e.source)!
+      const t = boxes.find((b) => b.id === e.target)!
+      // the handles are on the border, halfway down the card
+      const from = { x: s.x + s.width, y: s.y + s.height / 2 }
+      const to = { x: t.x, y: t.y + t.height / 2 }
+      for (let i = 0; i <= steps; i++) {
+        const p = at(from, to, i / steps)
+        for (const b of boxes) if (inside(p, b)) hits.push(`${e.id} at ${i} inside ${b.id}`)
+      }
+    }
+    expect(hits).toEqual([])
+    expect(edges.length * (steps + 1)).toBe(1414)
   })
 })

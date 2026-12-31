@@ -110,7 +110,9 @@ export function NoNodes({ searching, read = true }: { searching: boolean; read?:
   return <p className="hint">{searching ? "No agent matches this search." : "No agent in this scope."}</p>
 }
 
-/** #1623: a dragged agent takes its machine's frame with it. */
+/** #1623: a frame follows its agents where they stand. The graph is a picture:
+ * its cards are not dragged (nodesDraggable off), so only their measured size
+ * moves a frame. */
 function useFramesFollow(
   onNodesChange: (changes: NodeChange<Node>[]) => void,
   setNodes: (update: (nodes: Node[]) => Node[]) => void,
@@ -174,6 +176,7 @@ function LiveGraph({ graph, cards, fleetSeen, query, selected, lit, runsOn, them
         onNodesChange={onChanges}
         onNodeClick={onNodeClick}
         nodeTypes={nodeTypes}
+        nodesDraggable={false}
         nodesConnectable={false}
         edgesFocusable={false}
         elementsSelectable={false}
