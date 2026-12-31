@@ -16,6 +16,7 @@ import {
 import type { Own } from "./ownRead"
 import { useWaiting, type Waiting } from "./rateWait"
 import { basisOf, CHANGED_TEXT, copyOf, keyRemoved, locked, newestKnown, standingOf, statedTop, undecided, type Standing } from "./standing"
+import { stillListed } from "./stillListed"
 import { approvalsSignerOf, ownSignerKey } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
 import { useLeft } from "./useLeft"
@@ -77,6 +78,7 @@ type Signed = { raw: Uint8Array; iat: number; until: number; homes: SavedForeign
 
 /** Sends what the gesture gave, where the setting is still the one shown. */
 async function sendForeign(i: Parameters<typeof signForeign>[0], { raw, iat, until, homes }: Signed): Promise<Sent<SavedForeign>> {
+  await stillListed(i.api, i.signerKey)
   i.asked?.person()
   i.asked?.check()
   const record: SavedForeign = {

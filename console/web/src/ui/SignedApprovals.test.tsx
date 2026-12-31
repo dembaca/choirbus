@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import type { ReactNode } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
+import { listing } from "./hookTestHelper"
 import { TrustRefused, type HomesAnswer, type MyAgent, type Operator } from "../api/types"
 import { lacking, loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { chatApprovalLevel, loads, parse, unb64u } from "../trust/signedobj"
@@ -215,7 +216,7 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     }
   })
 
-  const api = (refuse: Record<string, string> = {}) => ({ ...mockApi(), trustSend: vi.fn(async ({ home }: { home: string; envelope: string }) => {
+  const api = (refuse: Record<string, string> = {}) => ({ ...mockApi(), ...listing("a2V5"), trustSend: vi.fn(async ({ home }: { home: string; envelope: string }) => {
     const state = refuse[home]
     if (state !== undefined) throw new TrustRefused(state, 403, state === "login_stale" ? "/login?fresh=1" : null)
   }) })

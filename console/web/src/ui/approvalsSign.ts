@@ -6,6 +6,7 @@ import { loadRetired, noteRetired } from "../trust/retiredStore"
 import { NoAnswer } from "../trust/limit"
 import { LIFE } from "../trust/signedobj"
 import { pause, RATE_TRIES, type Waiting } from "./rateWait"
+import { stillListed } from "./stillListed"
 import { failureText, sender } from "./TrustParts"
 
 /** Where one record goes (point 10: once per home of the person's agents). `required`: an agent of theirs
@@ -210,6 +211,7 @@ export async function signApprovals(i: {
     signer: i.anchor, signerKey: i.signerKey, default: i.level, homes: i.homes, now: iat, until, rp: i.rp,
   })
   return alone(i.anchor, async () => {
+    await stillListed(i.api, i.signerKey)
     i.check?.()
     const record: SavedApprovals = {
       default: i.level, homes: i.homes, until, iat, envelope: new TextDecoder().decode(raw),

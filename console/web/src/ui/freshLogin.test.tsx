@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
+import { listing } from "./hookTestHelper"
 import type { ConsoleApi, HomesAnswer, Operator } from "../api/types"
 import { loads, parse, unb64u } from "../trust/signedobj"
 
@@ -178,7 +179,7 @@ describe("RT-6.52 step 1b Sign after a fresh login, with the picks kept (#1594)"
   it("a stale login at Sign opens the pop-up and signs the same pick after it", async () => {
     const b = browser()
     vi.mocked(sign).mockClear()
-    const api = { ...mockApi(), me: vi.fn(async () => fresh), trustSend: vi.fn(async (_: { home: string; envelope: string }) => {}) }
+    const api = { ...mockApi(), ...listing("a2V5"), me: vi.fn(async () => fresh), trustSend: vi.fn(async (_: { home: string; envelope: string }) => {}) }
     const { h } = render(stale, (a) => { a.pickHome("shop", "host") }, api)
     expect(h.approvals.pending).toBe(true)
     const pairSign = h.settings.sign
@@ -197,7 +198,7 @@ describe("RT-6.52 step 1b Sign after a fresh login, with the picks kept (#1594)"
   it("a stale login at foreign requests' Sign does the same", async () => {
     const b = browser()
     vi.mocked(sign).mockClear()
-    const api = { ...mockApi(), me: vi.fn(async () => fresh), trustSend: vi.fn(async () => {}) }
+    const api = { ...mockApi(), ...listing("a2V5"), me: vi.fn(async () => fresh), trustSend: vi.fn(async () => {}) }
     const { h } = render(stale, (_, f) => { f.pickHome("shop", "approved") }, api)
     void h.foreign.sign("picked")
     expect(b.win.open).toHaveBeenCalledTimes(1)
@@ -209,7 +210,7 @@ describe("RT-6.52 step 1b Sign after a fresh login, with the picks kept (#1594)"
   it("a stale Sign whose pop-up returns another person signs nothing", async () => {
     const b = browser()
     vi.mocked(sign).mockClear()
-    const api = { ...mockApi(), me: vi.fn(async () => ({ ...fresh, username: "bob", anchor: "bob" })), trustSend: vi.fn(async () => {}) }
+    const api = { ...mockApi(), ...listing("a2V5"), me: vi.fn(async () => ({ ...fresh, username: "bob", anchor: "bob" })), trustSend: vi.fn(async () => {}) }
     const { h } = render(stale, (a) => { a.pickHome("shop", "host") }, api)
     const signed = h.approvals.go("picked")
     b.back()

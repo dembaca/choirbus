@@ -727,6 +727,81 @@ describe("RT-6.52 step 1b a gesture signs what the page showed at the click, or 
     }
   })
 
+  describe("a passkey removed while a form stands open, another one is left (#1768)", () => {
+    const home = data.member?.[0] as NonNullable<HomesAnswer["member"]>[number]
+    const on = { ...FOLLOW_DEFAULT, on: true }
+    let second: Awaited<ReturnType<typeof newKey>>, both: KeysView, left: KeysView
+    beforeEach(async () => {
+      second = await newKey()
+      both = { ...keys, keys: [keys.keys[0], second] }
+      left = { ...keys, keys: [second], removed: [{ credential_id: cred, at: NOW }] }
+      keys = both
+    })
+    /** The passkeys the browser was asked for, one a gesture; `during` runs within each. */
+    const asked = (during = (): void => {}): string[] => {
+      const real = soft.credentials.get, ids: string[] = []
+      signs().mockImplementation(async (o) => {
+        ids.push(...(o.publicKey?.allowCredentials ?? []).map((c) => b64u(new Uint8Array(c.id as ArrayBuffer))))
+        const signed = await real(o)
+        during()
+        return signed
+      })
+      return ids
+    }
+    const signerOf = (n: number): unknown => parse(unb64u((loads(new TextEncoder().encode(trustSend.mock.calls[n][0].envelope)) as { object: string }).object))[1].signer_key
+
+    it.each([["the page's list", () => both], ["one it read itself", () => null]] as [string, () => KeysView | null][])("in this tab: the follow form never asks for it, opened with %s", async (_what, first) => {
+      const ids = asked(), list = vi.spyOn(api, "keysList")
+      const form = (view: KeysView | null) => render(() => useFollowSave({ api, anchor: "ann", home, keys: "key", view, onSaved: () => {} }))
+      await vi.waitFor(() => { expect(form(first()).ready).toBe(true) })
+      expect(list).toHaveBeenCalledTimes(first() === null ? 1 : 0)
+      keys = left
+      await form(left).save(on)
+      expect(ids).toEqual([second.credential_id])
+      expect(signerOf(0)).toBe(second.credential_id)
+    })
+
+    it("in this tab while the fresh login's pop-up is open: no passkey is asked for", async () => {
+      const ids = asked()
+      vi.stubGlobal("window", { open: () => ({ closed: true }), addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+      const stale = { ...me, loginFreshUntil: Date.now() - 1, freshLogin: "/login?fresh=1" } as Operator
+      const form = (view: KeysView) => render(() => useFollowSave({ api, anchor: "ann", home, keys: "key", view, onSaved: () => {}, fresh: { me: stale, onMe: () => {} } }))
+      vi.spyOn(api, "me").mockImplementation(async () => { form(left); return { ...stale, loginFreshUntil: Date.now() + 600_000 } })
+      expect(await form(both).save(on)).toBe(false)
+      expect(form(left).state).toBe(CHANGED_TEXT)
+      expect([ids, trustSend.mock.calls.length]).toEqual([[], 0])
+    })
+
+    it("in another tab: the follow form sends and keeps nothing after the gesture, then signs with the one that is left", async () => {
+      const ids = asked(() => { keys = left })
+      let view = both
+      const form = () => render(() => useFollowSave({ api, anchor: "ann", home, keys: "key", view, onSaved: () => {}, onKeys: (v) => { view = v } }))
+      expect(await form().save(on)).toBe(true) // what is picked stays
+      expect(form().state).toBe(CHANGED_TEXT)
+      expect([trustSend.mock.calls.length, loadFollows("ann"), view]).toEqual([0, {}, left])
+      await form().save(on)
+      expect(ids).toEqual([cred, second.credential_id])
+      expect(signerOf(0)).toBe(second.credential_id)
+    })
+
+    it.each(["approvals", "foreign"] as const)("in another tab: %s sends nothing after the gesture, then signs with the one that is left", async (which) => {
+      // no `key-added` here: with none that counts for approvals any listed key signs
+      const ids = asked(() => { keys = left })
+      await settled()
+      page().approvals.setView(both)
+      const pick = (): Promise<boolean> => {
+        if (which === "approvals") { page().approvals.pick("host"); return page().approvals.go("picked") }
+        page().foreign.pick("nobody")
+        return page().foreign.sign("picked")
+      }
+      expect(await pick()).toBe(false)
+      expect(page()[which].note?.text).toBe(CHANGED_TEXT)
+      expect([trustSend.mock.calls.length, loadApprovals("ann"), loadForeign("ann"), page().approvals.view]).toEqual([0, null, null, left])
+      expect(await pick()).toBe(true)
+      expect(ids).toEqual([cred, second.credential_id])
+    })
+  })
+
   it("a follow is saved only once the reading ended, complete or not", async () => {
     const home = data.member?.[0]
     if (home === undefined) throw new Error("no member home")

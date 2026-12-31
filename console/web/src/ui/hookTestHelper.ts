@@ -2,6 +2,8 @@
 // more, as React would after a state change, then the effects whose dependencies changed. Nothing in the app
 // imports it; a test file mocks "react" with `hooksOver`.
 // one array a page: what a closed page still sets reaches no later one
+import type { KeysView } from "../api/types"
+
 let slots: unknown[] = []
 const effects: (() => void)[] = []
 // the effects of the open page, to end with it
@@ -75,3 +77,11 @@ export const pageGlobals = (): Record<string, unknown> => {
     window: { addEventListener: () => {}, removeEventListener: () => {} },
   }
 }
+
+/** The console's key list as the page asks for it, with these passkeys on it. */
+export const listing = (...ids: string[]): { keysList: () => Promise<KeysView> } => ({
+  keysList: async () => ({
+    rp_id: "console.example", origin: "https://console.example", removed: [],
+    keys: ids.map((credential_id) => ({ credential_id, alg: "ES256" as const, public_key: "AA", label: "k", added: 1 })),
+  }),
+})

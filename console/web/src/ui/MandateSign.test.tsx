@@ -14,7 +14,9 @@ import { SignedOutError } from "../api/http"
 import type { ConsoleApi, HomeAct, HomeAgents, HomeRecord, KeysView, Operator, TrustSend } from "../api/types"
 import { loads, MANDATE_TERM, parse, unb64u } from "../trust/signedobj"
 import { endNoted, loadMandate, noteEnd, onMandates, saveMandate, type SavedMandate } from "../trust/mandateStore"
-import { forget, leave, pageGlobals, render } from "./hookTestHelper"
+import { loadPattern } from "../trust/patternStore"
+import { CHANGED_TEXT } from "./standing"
+import { forget, leave, pageGlobals, render, listing } from "./hookTestHelper"
 import { CLICK_AGAIN } from "./signRun"
 import { MANDATE_DAYS, MANDATE_END_PENDING, mandateProblem, mandateSay, mandateUnsignedMark, mandateUntilSec } from "./MandateSign"
 
@@ -45,19 +47,20 @@ const textOf = (node: ReactNode): string => {
 }
 
 /** The setting on its page, with a passkey of the person's listed; `net.refuse` makes the send fail. */
-function page(agents?: HomeAgents, net: { refuse: boolean } = { refuse: false }, noRight?: boolean, lostMandate?: Map<string, number>) {
+function page(agents?: HomeAgents, net: { refuse: boolean; left?: KeysView } = { refuse: false }, noRight?: boolean, lostMandate?: Map<string, number>) {
   const sent: TrustSend[] = []
   const acts: HomeAct[] = []
-  const api = { trustSend: async (b: TrustSend) => { if (net.refuse) throw new Error("the login service refused"); sent.push(b) } } as unknown as ConsoleApi
+  const seen: KeysView[] = []
+  const api = { ...listing("b2xk"), ...(net.left ? { keysList: async () => net.left } : {}), trustSend: async (b: TrustSend) => { if (net.refuse) throw new Error("the login service refused"); sent.push(b) } } as unknown as ConsoleApi
   const home: HomeRecord = { name: "alpha", owner: "dion", public: true, ...(agents ? { agents } : {}) }
   let draft: AgentsDraft = {}
   const setDraft = (patch: Partial<AgentsDraft>): void => { draft = { ...draft, ...patch } }
   const tree = () => all(render(() => CoordinationSettings({
     home, draft, setDraft, onAct: (b) => { acts.push(b) },
-    by: { api, anchor: "hu-dion", view: VIEW, lostMandate }, homes: { own: ["web"], member: [] }, noRight,
+    by: { api, anchor: "hu-dion", view: VIEW, lostMandate, onKeys: (v) => { seen.push(v) } }, homes: { own: ["web"], member: [] }, noRight,
   })))
   return {
-    sent, acts,
+    sent, acts, seen,
     text: () => tree().map((e) => textOf(e)).join("|"),
     button: (word: string) => tree().find((e) => e.type === "button" && textOf(e.props.children).includes(word)),
     pick: (value: string) => {
@@ -163,7 +166,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     const bare = { rp_id: "", keys: [], removed: [] } as unknown as KeysView
     const sent: TrustSend[] = []
     const acts: HomeAct[] = []
-    const api = { trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi
+    const api = { ...listing("b2xk"), trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi
     const home: HomeRecord = { name: "alpha", owner: "dion", public: true, agents: { mandate: STANDING } }
     const tree = () => all(render(() => CoordinationSettings({
       home, draft: {}, setDraft: () => {}, onAct: (b) => { acts.push(b) },
@@ -226,7 +229,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
     vi.stubGlobal("window", { open: () => null, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
     const sent: TrustSend[] = []
-    const api = { trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi
+    const api = { ...listing("b2xk"), trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi
     const home: HomeRecord = { name: "alpha", owner: "dion", public: true }
     let draft: AgentsDraft = {}
     const tree = () => all(render(() => CoordinationSettings({
@@ -254,7 +257,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     vi.stubGlobal("window", { open: () => pop, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
     const sent: TrustSend[] = []
     let who = stale
-    const api = { trustSend: async (b: TrustSend) => { sent.push(b) }, me: async () => who } as unknown as ConsoleApi
+    const api = { ...listing("b2xk"), trustSend: async (b: TrustSend) => { sent.push(b) }, me: async () => who } as unknown as ConsoleApi
     let draft: AgentsDraft = {}
     const tree = () => all(render(() => CoordinationSettings({
       home: { name: "alpha", owner: "dion", public: true }, draft,
@@ -295,7 +298,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     vi.stubGlobal("window", { open: () => ({ closed: true }), addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
     const sent: TrustSend[] = [], acts: HomeAct[] = []
     const open = (me: () => Promise<Operator>) => {
-      const api = { trustSend: async (b: TrustSend) => { sent.push(b) }, me } as unknown as ConsoleApi
+      const api = { ...listing("b2xk"), trustSend: async (b: TrustSend) => { sent.push(b) }, me } as unknown as ConsoleApi
       let draft: AgentsDraft = {}
       const tree = () => all(render(() => CoordinationSettings({
         home: { name: "alpha", owner: "dion", public: true }, draft,
@@ -462,7 +465,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     expect(actFailure(new Error("the console is down"))).toBe("the console is down")
     for (const [agents, pickHome, word] of [[{ mandate: STANDING }, "", "could not be ended"], [undefined, "web", "failed"]] as const) {
       forget()
-      const api = { trustSend: async () => {} } as unknown as ConsoleApi
+      const api = { ...listing("b2xk"), trustSend: async () => {} } as unknown as ConsoleApi
       const home: HomeRecord = { name: "alpha", owner: "dion", public: true, ...(agents ? { agents } : {}) }
       let draft: AgentsDraft = {}
       const tree = () => all(render(() => CoordinationSettings({
@@ -481,7 +484,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
   })
 
   it("says the entry was not ended either where both steps of an end fail (#1383)", async () => {
-    const api = { trustSend: async () => { throw new Error("the login service refused") } } as unknown as ConsoleApi
+    const api = { ...listing("b2xk"), trustSend: async () => { throw new Error("the login service refused") } } as unknown as ConsoleApi
     const home: HomeRecord = { name: "alpha", owner: "dion", public: true, agents: { mandate: STANDING } }
     let draft: AgentsDraft = {}
     const tree = () => all(render(() => CoordinationSettings({
@@ -528,7 +531,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     // without a passkey the setting goes over the login service as today: the owner's right, never gated
     const acts: HomeAct[] = []
     const bare = { rp_id: "", keys: [], removed: [] } as unknown as KeysView
-    const api = { trustSend: async () => {} } as unknown as ConsoleApi
+    const api = { ...listing("b2xk"), trustSend: async () => {} } as unknown as ConsoleApi
     const tree = () => all(render(() => CoordinationSettings({
       home: { name: "alpha", owner: "dion", public: true, agents: { mandate: STANDING } },
       draft: {}, setDraft: () => {}, onAct: (b) => { acts.push(b) },
@@ -538,6 +541,28 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     ;(save?.props as { onClick: () => void }).onClick()
     expect(save?.props.disabled).toBe(false)
     expect(acts).toEqual([{ act: "agents", home: "alpha", mandate: { home: "web", until: UNTIL, note: "release" } }])
+  })
+})
+
+describe("RT-6.55 step 5 a passkey removed in another tab during the gesture, another one is left (#1768)", () => {
+  const left = { ...VIEW, keys: [{ credential_id: "c2Vjb25k" }], removed: [{ credential_id: "b2xk", at: 1 }] } as unknown as KeysView
+  const click = (p: ReturnType<typeof page>, word: string): void => { (p.button(word)?.props as { onClick: () => void }).onClick() }
+
+  it("the mandate: nothing is sent or kept, and the page gets the new list", async () => {
+    const p = page(undefined, { refuse: false, left })
+    p.pick("web")
+    click(p, "Save with passkey")
+    click(p, "Sign")
+    await vi.waitFor(() => { expect(p.text()).toContain(CHANGED_TEXT) })
+    expect([p.sent, p.acts, p.seen, loadMandate("hu-dion", "alpha")]).toEqual([[], [], [left], null])
+  })
+
+  it("the coordinator switch does the same", async () => {
+    const p = page(undefined, { refuse: false, left })
+    click(p, "No coordinator")
+    click(p, "Save with passkey")
+    await vi.waitFor(() => { expect(p.text()).toContain(CHANGED_TEXT) })
+    expect([p.sent, p.seen, loadPattern("hu-dion", "alpha")]).toEqual([[], [left], null])
   })
 })
 

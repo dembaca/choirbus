@@ -4,19 +4,25 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
 import { TrustRefused, type ConsoleApi } from "../api/types"
 import { SEND_MS } from "../trust/limit"
+import { loadApprovals } from "../trust/approvalsStore"
+import { loadFollows } from "../trust/followStore"
+import { loadForeign } from "../trust/foreignStore"
+import { loadMandate } from "../trust/mandateStore"
 import { loadPattern, savePattern } from "../trust/patternStore"
 import { b64u } from "../trust/signedobj"
 import { softPasskey } from "../trust/softPasskey"
 import { signApprovals } from "./approvalsSign"
-import { pageGlobals } from "./hookTestHelper"
+import { listing, pageGlobals } from "./hookTestHelper"
+import { signMandate } from "./MandateSign"
 import { signPattern } from "./PatternSwitch"
 import { RATE_WAIT_MS } from "./rateWait"
+import { CHANGED_TEXT } from "./standing"
 import { FOLLOW_DEFAULT, signFollow } from "./TrustFollow"
 import { signForeign } from "./useForeign"
 
 const NOW = Math.floor(Date.now() / 1000), soft = softPasskey("https://console.example")
 const targets = { required: ["garden"], other: [] }
-let order: string[], key: string, by: { api: ConsoleApi; anchor: string; signerKey: string; rp: string; now: number }
+let order: string[], key: string, listed: string[] | Error, by: { api: ConsoleApi; anchor: string; signerKey: string; rp: string; now: number }
 
 beforeEach(async () => {
   order = []
@@ -28,20 +34,48 @@ beforeEach(async () => {
   })
   const made = await soft.credentials.create({}) as { rawId: ArrayBuffer }
   key = b64u(new Uint8Array(made.rawId))
-  by = { api: { ...mockApi(), trustSend: async () => { order.push("send") } }, anchor: "ann", signerKey: key, rp: "console.example", now: NOW }
+  listed = [key, "c2Vjb25k"]
+  const keysList = async () => { order.push("list"); if (listed instanceof Error) throw listed; return listing(...listed).keysList() }
+  by = { api: { ...mockApi(), keysList, trustSend: async () => { order.push("send") } }, anchor: "ann", signerKey: key, rp: "console.example", now: NOW }
 })
 afterEach(() => { vi.unstubAllGlobals() })
 
 const check = (): void => { order.push("check") }
 
-it.each([
+type Send = [string, string[], () => Promise<unknown>]
+const view = () => ({ rp_id: "console.example", keys: [{ credential_id: key }], removed: [] }) as never
+const SIGNS: Send[] = [
   ["approvals", ["check"], () => signApprovals({ ...by, targets, level: "most", homes: [], last: null, check })],
   ["foreign requests", ["person", "check"], () => signForeign({ ...by, targets, setting: { def: "approved", own: {}, people: {} }, last: null, asked: { check, person: () => { order.push("person") } } })],
   ["a follow", ["check"], () => signFollow({ ...by, home: { name: "garden", owner: "s", owner_anchor: "erin", state: "active" }, choice: { ...FOLLOW_DEFAULT, on: true }, check })],
-  ["the pattern", [], () => signPattern({ api: by.api, anchor: "ann", view: { rp_id: "console.example", keys: [{ credential_id: key }], removed: [] } as never }, "garden", "ad-hoc", NOW)],
-])("%s: gesture, lock, check, send", async (_what, asked, sign) => {
+  ["the pattern", [], () => signPattern({ api: by.api, anchor: "ann", view: view() }, "garden", "ad-hoc", NOW)],
+]
+const mandate = () => signMandate({ api: by.api, anchor: "ann", view: view() }, "garden", { coordinator: "web", untilDay: "", note: "" }, NOW)
+/** What this browser keeps of each. */
+const kept = () => [loadApprovals("ann"), loadForeign("ann"), loadFollows("ann").garden ?? null, loadPattern("ann", "garden"), loadMandate("ann", "garden")]
+
+it.each(SIGNS)("%s: gesture, lock, key list, check, send", async (_what, asked, sign) => {
   await sign()
-  expect(order).toEqual(["gesture", "cb.sign.ann", ...asked, "send", "free"])
+  expect(order).toEqual(["gesture", "cb.sign.ann", "list", ...asked, "send", "free"])
+})
+
+it("the mandate: gesture, key list, send", async () => {
+  await mandate()
+  expect(order).toEqual(["gesture", "list", "send"])
+})
+
+it.each([...SIGNS, ["the mandate", [], mandate] as Send])("%s: sends and keeps nothing where its passkey went from the list during the gesture, another one is left (#1768)", async (_what, _asked, sign) => {
+  listed = ["c2Vjb25k"]
+  const e = await sign().then(() => null, (e: unknown) => e)
+  expect(e).toMatchObject({ message: CHANGED_TEXT, view: { keys: [{ credential_id: "c2Vjb25k" }] } })
+  expect(order.filter((o) => ["gesture", "list", "send"].includes(o))).toEqual(["gesture", "list"])
+  expect(kept()).toEqual([null, null, null, null, null])
+})
+
+it.each([...SIGNS, ["the mandate", [], mandate] as Send])("%s: a list that cannot be read stops nothing", async (_what, _asked, sign) => {
+  listed = new Error("down")
+  await sign()
+  expect(order).toContain("send")
 })
 
 it("the limit is one request's: a wait at the console's own limit goes on past it, within the lock", async () => {
@@ -56,7 +90,7 @@ it("the limit is one request's: a wait at the console's own limit goes on past i
     await vi.advanceTimersByTimeAsync(3 * RATE_WAIT_MS)
     expect(await done).toMatchObject({ problem: null, saved: { took: ["garden"] } })
   } finally { vi.useRealTimers() }
-  expect(order).toEqual(["gesture", "cb.sign.ann", "send", "send", "send", "send", "free"])
+  expect(order).toEqual(["gesture", "cb.sign.ann", "list", "send", "send", "send", "send", "free"])
 })
 
 it("keeps the newer pattern that another tab signed while the passkey was asked for", async () => {

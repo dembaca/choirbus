@@ -4,6 +4,7 @@ import { loadApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import type { ApprovalLevel } from "../trust/signedobj"
 import { goneHomes, sendAgain, signApprovals, stillLacking, targetsFor, type Gone, type SignResult } from "./approvalsSign"
 import { boxState, approvalNumbers, endedOf, NO_PICKS, pairHome, settingOf, statedNumber, turnsOff, type Picks, type Setting } from "./approvalsState"
+import { KeysChanged } from "../trust/unsigned"
 import { approvalsSignerOf } from "./TrustFollow"
 import { useWaiting, type Waiting } from "./rateWait"
 import { failureText, loadKey } from "./TrustParts"
@@ -133,7 +134,7 @@ function begin(clicked: Signing, wanted: Wanted, { run, done, setSaved, setNote 
 
 /** One signing or sending at a time. Read from storage at the click, so a tab that was left open never signs
  * what another has replaced. */
-function useSigning(setSaved: (s: SavedApprovals | null) => void, reread: () => void, done: () => void) {
+function useSigning(setSaved: (s: SavedApprovals | null) => void, reread: () => void, done: () => void, onView: (view: KeysView) => void) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
   const waiting = useWaiting(setNote)
@@ -147,7 +148,12 @@ function useSigning(setSaved: (s: SavedApprovals | null) => void, reread: () => 
       if (got.saved) { setSaved(got.saved); settled() }
       setNote(got.problem === null ? null : { text: got.problem, login: got.login })
       return got.saved !== null
-    } catch (e: unknown) { reread(); setNote({ text: failureText(e), login: null }); return false }
+    } catch (e: unknown) {
+      if (e instanceof KeysChanged && e.view !== null) onView(e.view)
+      reread()
+      setNote({ text: failureText(e), login: null })
+      return false
+    }
     finally { setBusy(false) }
   }
   /** Whether a record was signed or sent and kept. A login older than 10 minutes first gets a fresh one in a
@@ -199,7 +205,7 @@ export function useApprovals(input: ApprovalsIn) {
   const [asking, setAsking] = useState<string | null>(null) // the basis of the question before "Off"
   const [view, setView] = useState<KeysView | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
-  const signing = useSigning(setSaved, () => { setSaved(loadApprovals(anchor)) }, useCallback(() => { setPicks(NO_PICKS); setOver(null) }, []))
+  const signing = useSigning(setSaved, () => { setSaved(loadApprovals(anchor)) }, useCallback(() => { setPicks(NO_PICKS); setOver(null) }, []), setView)
   const now = Math.floor((input.now ?? Date.now()) / 1000)
   const state = shown(saved, picks, { ...input, over }, now)
   const left = useLeft()

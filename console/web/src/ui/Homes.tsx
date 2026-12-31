@@ -1280,7 +1280,7 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
                 open={openHome.open === home.name} onEdit={() => { openHome.toggle(home.name) }}
                 onAct={act} confirm={confirm} onAddAgent={noteAdds(mine, home, openHome.open) ? undefined : onAddAgent} retiredTermSec={d.retired_term_sec} now={now}
                 approvals={cells(home.name, home.public)}>
-                <HomeForms home={home} by={{ api, anchor: me.anchor ?? "", view: approvals.view, cards, lost: lost.pattern, lostMandate: lost.mandate, fresh: { me, onMe } }} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
+                <HomeForms home={home} by={{ api, anchor: me.anchor ?? "", view: approvals.view, cards, lost: lost.pattern, lostMandate: lost.mandate, fresh: { me, onMe }, onKeys: approvals.setView }} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
                   signing={selects(home.name, home.public)} pair={pair(home.name)}
                   noAgent={agentIn(mine, home.name) === false} noRight={maySave(mine, home.name) === false} onAddAgent={onAddAgent}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }}
@@ -1290,7 +1290,7 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
           </YourHomes>
           {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine.agents} open={follow} onAddAgent={onAddAgent}
             noRight={(h) => maySave(mine, h) === false} noAgent={(h) => agentIn(mine, h) === false} onMe={onMe}
-            approvals={memberParts} keys={keys} reads={reads} lost={lost.follow} onKeys={approvals.setView} />}
+            approvals={memberParts} keys={keys} view={approvals.view} reads={reads} lost={lost.follow} onKeys={approvals.setView} />}
         </div>
       )}
     </>

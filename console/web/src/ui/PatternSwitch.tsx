@@ -12,6 +12,7 @@ import { Crown, RenewIcon, WarnIcon } from "./icons"
 import type { Note } from "./useApprovals"
 import { freshFirst, popsUp, type Fresh } from "./freshLogin"
 import { gestureText } from "./signRun"
+import { stillListed } from "./stillListed"
 import { useLeft } from "./useLeft"
 
 /** The first release whose hosts count a home's pattern. */
@@ -61,6 +62,8 @@ export interface PatternBy { api: ConsoleApi; anchor: string; view: KeysView | n
   /** The login the records go under: where it is older than the 10 minutes, the fresh login's pop-up comes
    * before the passkey is asked for (#1383, #1812). */
   fresh?: Fresh
+  /** Takes the key list where the passkey that signed is not on it any more. */
+  onKeys?: (view: KeysView) => void
 }
 
 /** What this browser signed for a home, null where the passkey that signed it was removed: that counts nowhere. */
@@ -85,6 +88,7 @@ export async function signPattern(by: PatternBy, home: string, pattern: Pattern,
   // nothing is awaited before the gesture: the browser asks for the passkey only right after a click
   const raw = await patternEnvelope({ signer: by.anchor, signerKey: signer.key, home, pattern, now: iat, until, rp: signer.rp })
   return alone(by.anchor, async () => {
+    await stillListed(by.api, signer.key as string, by.onKeys)
     await sender(by.api)(home, raw)
     const saved = { pattern, iat, until }
     savePattern(by.anchor, home, saved)

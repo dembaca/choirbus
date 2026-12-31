@@ -10,6 +10,7 @@ import { followSignerOf } from "./TrustFollow"
 import type { Fresh } from "./freshLogin"
 import type { LostHomes } from "./ownRead"
 import { isCancelled } from "./signRun"
+import { stillListed } from "./stillListed"
 import { loadKey, sender } from "./TrustParts"
 
 /** The days a mandate runs with no date picked, as the hosts' mandate posts do (mandate.DEFAULT_DAYS). */
@@ -64,6 +65,8 @@ export function mandateUnsignedMark(saved: SavedMandate | null, standing: { home
 export interface MandateBy { api: ConsoleApi; anchor: string; view: KeysView | null; fresh?: Fresh
   /** The homes whose newest mandate is by a passkey removed since (#1768). */
   lostMandate?: LostHomes
+  /** Takes the key list where the passkey that signed is not on it any more. */
+  onKeys?: (view: KeysView) => void
 }
 
 /** Has the passkey sign the record, sends it to the home's trust subject and only then keeps what was sent
@@ -81,6 +84,7 @@ export async function signMandate(by: MandateBy, home: string, c: MandateChoice,
   const raw = await mandateEnvelope({
     signer: by.anchor, signerKey: signer.key, home, coordinator, note, now: iat, until, rp: signer.rp,
   })
+  await stillListed(by.api, signer.key, by.onKeys)
   await sender(by.api)(home, raw)
   const saved = { coordinator, until, note, iat }
   saveMandate(by.anchor, home, saved)
