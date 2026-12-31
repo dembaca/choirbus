@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import type { AgentCard } from "../api/types"
 import { markNow, remember, rolesShown, RoleButton, RowRoles, sentFor, sentMark, underSwitch, underSwitches } from "./RoleMarks"
 import { roleTitle, wantOn } from "./roles"
+import { clock } from "../clock"
 
 const card = (roles: AgentCard["roles"], over: Partial<AgentCard> = {}): AgentCard =>
   ({ name: "a", home: "~alpha", state: "idle", version: "0.134.0", roles, ...over }) as AgentCard
@@ -23,7 +24,8 @@ describe("the role symbols (RT-6.70 step 11, #1643)", () => {
       .toBe("Not assigned: no other agent free")
     expect(roleTitle("crown", { state: "wanted", why: "no_holder" })).toBe("Coordinator wanted · no coordinator holds the crown")
     expect(roleTitle("crown", { state: "active" })).toBe("coordinator")
-    expect(roleTitle("reviewer", { state: "off", why: "lapsed" })).toBe("Not assigned: switched off since")
+    expect(roleTitle("reviewer", { state: "off", why: "lapsed", at: 0 })).toBe(`Not assigned: switched off at ${clock(0)}, after the wish`)
+    expect(roleTitle("reviewer", { state: "off", why: "lapsed" })).toBe("Not assigned: switched off after the wish")
   })
 
   it("wishes the end of a lit or dim symbol, the role else", () => {

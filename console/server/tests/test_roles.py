@@ -207,7 +207,7 @@ def test_designated_reviewers_no_leaves_no_wanted_or_declined_symbol_and_lapses_
     """RT-6.70 step 8: "Designated Reviewers: No" takes no wish; Yes again does not bring the wish from before
     back as wanted: it shows as lapsed, a declined one as declined."""
     declined = roles.Outcome(A, "reviewer", int(NOW) - 60, "declined", "busy")
-    for rows, after in (((wish(),), {"state": "off", "why": "lapsed"}),
+    for rows, after in (((wish(),), {"state": "off", "why": "lapsed", "at": int(NOW * 1000)}),
                         ((wish(), record(outcomes=(declined,))), {"state": "off", "why": "declined", "note": "busy"})):
         f, feed = fleet(*rows)
         assert marks(f)["reviewer"] is not None
@@ -226,7 +226,7 @@ def test_the_lapse_compares_the_wish_messages_server_time_never_its_iat() -> Non
     says_reviewers(feed, "none")
     marks(f)
     says_reviewers(feed, "designated")
-    assert marks(f)["reviewer"] == {"state": "off", "why": "lapsed"}
+    assert marks(f)["reviewer"] == {"state": "off", "why": "lapsed", "at": int(NOW * 1000)}
     feed(*wish(iat=int(NOW) - 100), at=NOW + 10)            # written after the switch was off, its console behind
     assert marks(f)["reviewer"]["state"] == "wanted"
 

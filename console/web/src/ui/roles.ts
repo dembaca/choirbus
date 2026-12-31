@@ -5,7 +5,7 @@ import { clock } from "../clock"
 const HELD: Record<RoleName, string> = { crown: "coordinator", reviewer: "reviewer" }
 const NAME: Record<RoleName, string> = { crown: "Coordinator", reviewer: "Reviewer" }
 const WHY: Record<string, string> = {
-  expired: "expired", lapsed: "switched off since", no_holder: "no coordinator holds the crown", agent_gone: "agent is gone",
+  expired: "expired", lapsed: "switched off after the wish", no_holder: "no coordinator holds the crown", agent_gone: "agent is gone",
   agent_idle: "agent is idle", old_host: "host too old",
 }
 const SAID: Record<string, string> = {
@@ -14,7 +14,8 @@ const SAID: Record<string, string> = {
 }
 
 export function roleTitle(role: RoleName, mark: RoleMark): string {
-  const why = mark.why === "declined" ? mark.note ?? "declined" : WHY[mark.why ?? ""] ?? ""
+  const why = mark.why === "declined" ? mark.note ?? "declined"
+    : mark.why === "lapsed" && mark.at !== undefined ? `switched off at ${clock(mark.at)}, after the wish` : WHY[mark.why ?? ""] ?? ""
   const until = mark.until === undefined ? "" : `until ${clock(mark.until)}`
   const parts: Record<RoleMark["state"], string[]> = {
     off: [`Not assigned: ${why}`],

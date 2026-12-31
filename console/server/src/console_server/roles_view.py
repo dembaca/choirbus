@@ -209,10 +209,13 @@ def _outcome(f: Facts, role: str, wish: roles.Wish) -> roles.Outcome | None:
     return None
 
 
-def _mark(state: str, until: int | None = None, why: str = "", note: str = "") -> Mark:
+def _mark(state: str, until: int | None = None, why: str = "", note: str = "", at: float | None = None) -> Mark:
+    """A symbol's mark; times in ms: `until` its end, `at` when the switch was last seen off (`lapsed`)."""
     out: Mark = {"state": state}
     if until is not None:
         out["until"] = until * 1000
+    if at:
+        out["at"] = int(at * 1000)
     if why:
         out["why"] = why
     if note:
@@ -230,7 +233,7 @@ def _closed(f: Facts, role: str, wish: roles.Wish | None) -> Mark | None:
     if (role, wish.iat) in f.answered or f.held_at.get(role, 0.0) >= wish.iat:
         return None                                  # it was held: ending it is no missed wish
     if _lapsed(f, role, wish):
-        return _mark("off", why="lapsed")
+        return _mark("off", why="lapsed", at=f.switched.get(role))
     return _mark("off", why="expired") if f.now >= wish.until else None
 
 

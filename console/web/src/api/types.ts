@@ -282,7 +282,8 @@ export interface BuildInfo {
 export type RoleName = "crown" | "reviewer"
 /** A role symbol's state (RT-6.70 step 11); `until` in ms, `why` a word for the tooltip, `note` the
  * coordinator's reason for a decline. */
-export interface RoleMark { state: "off" | "wanted" | "active" | "ending"; until?: number; why?: string; note?: string }
+/** `until`, `at` in ms: the end, and for `lapsed` when the home's switch was last seen off. */
+export interface RoleMark { state: "off" | "wanted" | "active" | "ending"; until?: number; why?: string; note?: string; at?: number }
 /** `mine`: the reader may click the symbols (their own agent in a home they own). */
 export interface CardRoles { mine: boolean; crown: RoleMark | null; reviewer: RoleMark | null }
 /** `POST /v1/fleet/wish`: the owner's wish for one of their own agents. */
