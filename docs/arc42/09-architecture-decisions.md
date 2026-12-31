@@ -6293,83 +6293,15 @@ without the closing, and the closing this decision brings (ADR-020 point 3):
 
 ## ADR-035: A member's own view in the console: asks, agents and progress of her own sphere
 
-**Status:** Accepted 2026-12-15 (the owner's go, ask n1:ai-agent-bus-dev:23416, with the
-accepted widening for the ask cards of a shared home); built for 0.125.0: the login service's
-part, the console's server and its pages.
-Written on the 👑's task (bus post n1:ai-agent-bus-dev:23385) from the owner's wish that people
-who are no operators see more in the console (#927).
-
-**Built as / notes:**
-- **Checked against the code of the 0.125.0 release branch:** the person path
-  (`services/auth/internal/callout/person.go`: `personAllowed`, `authorizePerson`,
-  `otherThanOperator`, `authorizeSender`, `personPermissions`, `personConsumers`), a login's
-  consumers (`internal/consumers/person.go`: `personFilters`, `EnsurePerson`,
-  `ensurePersonRecords`), the directory's lists (`internal/directory/persons.go`: `Visible`,
-  `Readable`, `Answerable`, `ownedHomes`; `trustindex.go`: `AgentTrust`, `AgentsOf`), the
-  agent's publish right on its presence (`callout/perms.go`), and the console
-  (`console/server/src/console_server/app.py`: `_not_operator`, `_open_session`, `_renew`;
-  `fleet.py`: `state_of`, `own`, `owner_of`; the crown's holder from claims and presence).
-- **The login service's part is built for 0.125.0** (points 1 to 4: `callout.authorizeMember`,
-  `memberPermissions`, `memberConsumers`; `consumers.EnsureMember`, `memberFilters`;
-  `directory.Persons.Sphere`, `Store.AgentsIn`; tests in `callout/member_read_test.go` on a real
-  NATS server, among them the consumer with her own agent in her home). An agent of her sphere
-  is filtered by its exact subject with its owner, which is narrower than the `<presence>.*.<agent>`
-  of the first draft, and her homes are only those she owns or belongs to (point 2).
-- **The console's server is built for 0.125.0** (points 5 and 6: `PersonReader(member=True)`
-  with `MEMBER_READ_KIND`, no stats subscription; `Console._not_reader` for the fleet stream,
-  asks, prompts, notices and their "Seen", groups and goals; `Fleet.presence_only`;
-  `/v1/me`'s `member_view`; `_renew`'s operators group check; tests in `test_everyone.py`,
-  `test_person.py`, `test_fleet.py`). Point 6's member group check is the login service's
-  alone (amended there).
-- **The console's pages are built for 0.125.0** (point 5's views: `App.roleOf` with `member`,
-  `TopBar.MEMBER_NAV` without Stats, no graph (hers since 0.131.0, #1337), no per-agent stats, the asks read only through
-  `Unfolded`'s `onThread={null}` around the answer box (threads in `Detail` since #796, ADR-015's amendment of
-  2026-12-11, for every reader; the answer box stays `memberAnswers`' word, #1341);
-  `memberView.test.tsx`), with the setup guide and the site.
-- **Read by an independent Opus subagent** before the owner's question; its two blockers (which
-  credential a login gets, the fleet without other owners' presence) and its six other points
-  are taken in (points 1, 2, 3, 5, 6 and the threats).
-- **Already built for members** (#927, 0.119.0 to 0.123.0): the homes she belongs to
-  (`GET /v1/homes`, `member`) and her own agents signed in now (`GET /v1/my-agents`), both read
-  through the login service's admin API, not through NATS
-  ([a person's own homes (RT-6.50)](06-runtime-view.md#650-a-persons-own-homes) step 4).
-  This decision adds the bus's own records: asks, presence and goals.
+**Status:** Accepted 2026-12-15 (the owner's go, ask n1:ai-agent-bus-dev:23416, with the accepted widening for the ask cards of a shared home); built for 0.125.0: the login service's part, the console's server and its pages. Written on the 👑's task (bus post n1:ai-agent-bus-dev:23385) from the owner's wish that people who are no operators see more in the console (#927).
 
 **Context:**
 
-- **Today a member who is no operator sees the Manage page alone.** The owner's decision of
-  0.114.0 (ask n1:ai-agent-bus-dev:12489) gave everyone with a console login a session and
-  kept the four views (Agents, Asks, Progress, Stats) and every read of the bus for the
-  operators group
-  ([the console on the bus as its operator (RT-6.43)](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)
-  step 1). The login service issues the reading credential only with that group
-  (`personAllowed`, `ErrNotOperator`); every other console login goes through
-  `otherThanOperator` to the send-only credential, which subscribes to nothing (RT-6.52 step
-  10a).
-- **The operator's reading is wider than any one person's sphere.** Its presence consumer
-  reads every agent's presence (`<presence>.*.*`) and every attestation
-  (`<presence>.attest.*.v1`), its stats consumer the whole `STATS` stream without a filter;
-  crown claims, memberships, ask records and ask cards are cut to the channels it sees
-  (`Visible`: public channels too), goal records to its memberships and public channels
-  (`Readable`) ([the rights matrix](08-crosscutting-concepts.md#rights-matrix)). Handing that
-  credential to every member would show each of them every agent of the tenant. (The thread read
-  of #796, ADR-015's amendment, goes through no such credential: it is per home, per read, by
-  the login service, so it widens nothing here.)
-- **The sphere can be cut on NATS, by subject.** An agent's presence is
-  `<presence>.<owner>.<agent>`, three tokens, and the login service grants an agent the publish
-  right on its own attested owner only, so the owner token in the subject is the login
-  service's word, not the agent's; a person whose anchor has no token form (`-`) gets no
-  console credential. Memberships, crown claims, ask records, ask cards and goal records carry
-  the home in the subject (four tokens or more, so no three-token filter matches them).
-  Permission prompts and theft notices carry the person's anchor. The trust index holds each
-  agent with a credential now, its owner and its attested home (`AgentTrust`).
-- **The console's agent view needs more than her own agents' presence.** Whether an agent waits,
-  works or is offline comes from its presence (`fleet.state_of`); a home's crown holder is a
-  claimant with a fresh presence; whose an agent is and the "Mine" filter come from the
-  attestations (`fleet.own`, `owner_of`). Without them a co-member's agent would show offline
-  and the crown would be named wrongly, not left unknown.
-- **What a member wants** (the owner, via the 👑's task): the asks, the agents and the progress
-  of her own sphere, that is her homes and her agents, read-only.
+- **Today a member who is no operator sees the Manage page alone.** The owner's decision of 0.114.0 (ask n1:ai-agent-bus-dev:12489) gave everyone with a console login a session and kept the four views (Agents, Asks, Progress, Stats) and every read of the bus for the operators group ([the console on the bus as its operator (RT-6.43)](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 1). The login service issues the reading credential only with that group (`personAllowed`, `ErrNotOperator`); every other console login goes through `otherThanOperator` to the send-only credential, which subscribes to nothing (RT-6.52 step 10a).
+- **The operator's reading is wider than any one person's sphere.** Its presence consumer reads every agent's presence (`<presence>.*.*`) and every attestation, its stats consumer the whole `STATS` stream without a filter; crown claims, memberships, ask records and ask cards are cut to the channels it sees (`Visible`: public channels too), goal records to its memberships and public channels (`Readable`) ([the rights matrix](08-crosscutting-concepts.md#rights-matrix)). Handing that credential to every member would show each of them every agent of the tenant. (The thread read of #796, ADR-015's amendment, goes through no such credential: it is per home, per read, by the login service, so it widens nothing here.)
+- **The sphere can be cut on NATS, by subject.** An agent's presence is `<presence>.<owner>.<agent>`, three tokens, and the login service grants an agent the publish right on its own attested owner only, so the owner token is the login service's word, not the agent's; a person whose anchor has no token form (`-`) gets no console credential. Memberships, crown claims, ask records, ask cards and goal records carry the home in the subject (four tokens or more, so no three-token filter matches them), while permission prompts and theft notices carry the person's anchor. The trust index holds each agent with a credential, its owner and its attested home (`AgentTrust`).
+- **The console's agent view needs more than her own agents' presence.** Whether an agent waits, works or is offline comes from its presence (`fleet.state_of`); a home's crown holder is a claimant with a fresh presence; whose an agent is and the "Mine" filter come from the attestations (`fleet.own`, `owner_of`). Without them a co-member's agent would show offline and the crown would be named wrongly.
+- **What a member wants** (the owner, via the 👑's task): the asks, the agents and the progress of her own sphere, that is her homes and her agents, read-only.
 
 **Decision:**
 
@@ -6523,24 +6455,6 @@ who are no operators see more in the console (#927).
 - **Confusing the two readers.** The tag says which one a credential is (`person` or
   `person-member`), and the console takes the scope from its own session flag, never from the
   browser; neither changes what NATS lets the credential read.
-
-**What is built** (the full way: login, rights and NATS permissions):
-1. The login service: the member's kind in the callout (`authorizeMember` beside
-   `authorizeSender`, chosen in `otherThanOperator`), the sphere (`Persons.Sphere`, a trust index
-   scan by home), the member's consumers and their filters, tests per filter and negative ones
-   (another owner's agent outside her homes, a public channel, a guest channel of her agent,
-   an attestation outside the sphere, a stats line, a home she left, a halted home, an empty
-   sphere), and one that makes a member's consumers on a real NATS server with her own agent in
-   her home (no overlapping filters).
-2. [The rights matrix](08-crosscutting-concepts.md#rights-matrix): a column for the member's
-   reader and the rows it reads, in the same PR.
-3. The console's server: the kind on connect, the member scope of `PersonReader`, the gate of
-   point 5, `_renew`'s two checks; `fleet.py` and the crown's holder working from the reduced
-   presence (an agent outside the sphere is not in the list, never shown offline); tests that a
-   member's session never gets an operator's route and that its fleet holds only what its
-   consumers deliver.
-4. The console's pages (point 5), RT-6.43 step 1, RT-6.50 step 10, the setup guide, the
-   site's promise of what a member sees, and a CHANGELOG entry (a minor version).
 
 **Alternatives:**
 
