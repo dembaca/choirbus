@@ -43,23 +43,22 @@ HOME = stack.HOME_CH
 
 
 class _StackAgent(stack.Agent):
-    """`smoke_common.Agent` as one of a row's processes: its home outlives the process and lies outside `secrets/`.
+    """`smoke_common.Agent` as one of a row's processes, on the session's home.
 
     Two differences from the stack's own rows, both because a row here starts a session a second time: the home
-    keeps what the first process left (a resume reads it, where `Agent.__aenter__` clears the home it is given),
-    and it is not under `secrets/`, where `logcheck.py` reads every line as one of the stack's own values - a
-    server's log has lines shorter than it can look for, and one of them withholds a whole run's log (sxti,
-    n1:ai-agent-bus-dev:76150). Every other line of `Agent` stands as it is.
+    is the session's own, so it keeps what the first process left (a resume reads it, where `Agent.__aenter__`
+    clears the home it is given), and it is not under `secrets/`, where `logcheck.py` reads every line as one of
+    the stack's own values - a server's log has lines shorter than it can look for, and one of them withholds a
+    whole run's log (sxti, n1:ai-agent-bus-dev:76150). Every other line of `Agent` stands as it is.
     """
 
-    #: the session's first process starts from a clean home; each later one reuses it, as a resume does
-    fresh = True
-
-    def __init__(self, label: str) -> None:
+    def __init__(self, label: str, home: Path, fresh: bool) -> None:
         super().__init__(label)
-        self.home = Path(tempfile.mkdtemp(prefix=f"stack-{label}-"))
-        self.work = self.home / "work"
-        self.log_path = self.home / "server.log"
+        self.home = home
+        self.work = home / "work"
+        self.log_path = home / "server.log"
+        #: whether this is the session's first process, which begins from a clean home; each later one keeps it
+        self.fresh = fresh
 
     async def __aenter__(self) -> _StackAgent:
         if self.fresh:
@@ -79,11 +78,14 @@ class StackSession(ScriptedAgent):
     def __init__(self, label: str) -> None:
         super().__init__(label, spawn=lambda _state: None, state_dir=str(stack.RUN / label))  # type: ignore[arg-type,return-value]
         self._client: _StackAgent | None = None
+        #: the session's home, one across its processes: a resume reads what the first process left there, so
+        #: it is made once, here, and handed to every process. Outside `secrets/` (`_StackAgent`).
+        self.home = Path(tempfile.mkdtemp(prefix=f"stack-{label}-"))
 
     async def start(self) -> None:
         if self._client is not None:
             raise RuntimeError(f"{self.label}: process {self.processes} still runs")
-        client = _StackAgent(self.label)
+        client = _StackAgent(self.label, self.home, fresh=self.processes == 0)
         client.fresh = self.processes == 0
         await client.__aenter__()
         try:
