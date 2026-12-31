@@ -203,6 +203,22 @@ def test_a_switch_off_notes_its_messages_server_time_per_role_and_a_re_sign_move
     assert pattern.switched_off("reviewer") == 0
 
 
+def test_a_switch_off_seen_stays_known_while_the_host_is_in_doubt() -> None:
+    """RT-6.70 step 8 (#1643): "Coordinator: No" and "Yes" again lapse the open crown wish; a host that reconnects
+    and has not read the carrier to its end yet still knows that switch, so the wish does not count again. Only
+    a record of the home's owner, by the session's own login record, counts."""
+    offer(signed(rec("ad-hoc", 5)), written=AT + 1)
+    offer(signed(rec("coordinator", 6)), written=AT + 2)
+    assert pattern.switched_off("crown") == AT + 1
+    follow.reset()                                        # reconnected: the carrier not read to its end
+    assert pattern._sure_ground() is None
+    assert pattern.switched_off("crown") == AT + 1
+    pattern.bind(lambda: None)                            # no own login record: no home known
+    assert pattern.switched_off("crown") == 0
+    pattern.bind(lambda: replace(OWN_ATT, home_owner="someone-else"))
+    assert pattern.switched_off("crown") == 0
+
+
 def test_a_first_record_read_at_the_start_is_no_switch_this_host_saw() -> None:
     """RT-6.70 step 8, a known limit: a host that did not see the "No" (a restart) lets the wish count until it
     expires; a record that comes live with none before switches off from today's coordinator."""

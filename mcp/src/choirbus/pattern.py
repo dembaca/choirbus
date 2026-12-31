@@ -498,13 +498,16 @@ def switched_off(role: str) -> int:
     this session's home ("crown": "Designated Coordinator: No", `ad-hoc`; "reviewer": "Designated Reviewers: No"),
     as this host saw it change from on (RT-6.70 step 8: an owner's open `on` wish written before it lapses). A
     record signed anew with the same value moves it not. 0 when this host saw no such switch (also after a restart
-    or while it was not connected: a known limit), in doubt, or on a host whose owner is not the home's owner (it
-    never holds the home owner's record)."""
-    sure = _sure_ground()
-    if sure is None or sure[1].home_owner != sure[1].owner_anchor:
+    or while it was not connected: a known limit), without its own login record naming the home and its owner, or
+    on a host whose owner is not the home's owner (it never holds the home owner's record). Not only on sure
+    ground: what is noted came from a record that verified when it came, so a host in doubt (the carrier not read
+    again yet, a pin problem) still knows the switch, and a lapsed wish does not count again meanwhile."""
+    own = _own()
+    home, why = _home_gap(own)
+    if why or own is None or own.home_owner != own.owner_anchor:
         return 0
-    at, signer = _off.get((sure[0], role), (0, ""))
-    return at if signer == sure[1].home_owner else 0
+    at, signer = _off.get((home, role), (0, ""))
+    return at if signer == own.home_owner else 0
 
 
 def _kept_gone(home: str, state: trust.State, now: float) -> bool:
