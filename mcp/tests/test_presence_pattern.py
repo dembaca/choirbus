@@ -21,6 +21,56 @@ def test_the_presence_states_ad_hoc_or_nothing() -> None:
     assert decode_presence_card(encode_presence("online")).pattern is None
 
 
+def test_the_presence_states_designated_none_or_nothing() -> None:
+    """RT-6.70 step 8 (#1643): `reviewers` only as the literal `designated` or `none`, beside `pattern` and
+    without it; absent in doubt."""
+    assert json.loads(encode_presence("online", reviewers="designated"))["reviewers"] == "designated"
+    assert json.loads(encode_presence("online", reviewers="none"))["reviewers"] == "none"
+    assert "reviewers" not in json.loads(encode_presence("online", adhoc=True))
+    assert "reviewers" not in json.loads(encode_presence("online", reviewers="maybe"))
+    both = encode_presence("online", adhoc=True, reviewers="designated")
+    card = decode_presence_card(both)
+    assert (card.pattern, card.reviewers) == ("ad-hoc", "designated")
+    assert decode_presence_card(encode_presence("online", reviewers="none")).reviewers == "none"
+    assert decode_presence_card(encode_presence("online")).reviewers is None
+
+
+@pytest.mark.parametrize("raw", ["None", "unknown", "Designated", True, False, 1, ["designated"], None])
+def test_a_reader_takes_no_other_reviewers_value(raw: object) -> None:
+    data = json.dumps({"v": 1, "status": "online", "state": "idle", "reviewers": raw}).encode()
+    card = decode_presence_card(data)
+    assert card.reviewers is None and card.state == "idle"
+
+
+@pytest.mark.parametrize("state", ["designated", "none", None])
+async def test_the_bus_states_the_reviewers_its_host_judges(state: str | None, monkeypatch: pytest.MonkeyPatch) -> None:
+    bus = natsbus.NatsBus(unattested._settings(), FakeLogin(), "alice", lambda _e: None)
+    assert "reviewers" not in json.loads(bus._presence_body("online"))  # nothing read yet
+    monkeypatch.setattr(pattern, "reviewers_state", lambda *_a: state)
+    await bus._watch_level()
+    for status in ("online", "bye"):
+        assert json.loads(bus._presence_body(status)).get("reviewers") == state
+
+
+async def test_right_after_the_start_the_bus_states_no_reviewers_key() -> None:
+    """RT-6.70 step 8 (#1643): the trust carrier not read yet, the presence leaves `reviewers` out, not "none"."""
+    bus = natsbus.NatsBus(unattested._settings(), FakeLogin(), "alice", lambda _e: None)
+    await bus._watch_level()
+    assert "reviewers" not in json.loads(bus._presence_body("online"))
+
+
+async def test_after_a_lost_connection_the_bus_states_no_reviewers_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.70 step 8 (#1643): a sure "none" before the loss is not stated again while the host is in doubt."""
+    bus = natsbus.NatsBus(unattested._settings(), FakeLogin(), "alice", lambda _e: None)
+    state: list[str | None] = ["none"]
+    monkeypatch.setattr(pattern, "reviewers_state", lambda *_a: state[0])
+    await bus._watch_level()
+    assert json.loads(bus._presence_body("online"))["reviewers"] == "none"
+    state[0] = None  # the connection lost: pattern.reviewers_state is in doubt
+    await bus._watch_level()
+    assert "reviewers" not in json.loads(bus._presence_body("online"))
+
+
 @pytest.mark.parametrize("raw", ["coordinator", "AD-HOC", True, 1, ["ad-hoc"], None])
 def test_a_reader_takes_no_other_value(raw: object) -> None:
     data = json.dumps({"v": 1, "status": "online", "state": "idle", "pattern": raw}).encode()
@@ -31,9 +81,9 @@ def test_a_reader_takes_no_other_value(raw: object) -> None:
 def test_the_pattern_is_never_shed() -> None:
     long = "\U0001F600" * 200
     card = PresenceCard(model=long, task=long, project="a" * 100, branch="b" * 100, capabilities=long)
-    data = encode_presence("online", "a" * 26, "n" * 64, card, adhoc=True,
+    data = encode_presence("online", "a" * 26, "n" * 64, card, adhoc=True, reviewers="designated",
                            approvals={"level": "x" * 3000})
-    assert json.loads(data)["pattern"] == "ad-hoc"
+    assert json.loads(data)["pattern"] == "ad-hoc" and json.loads(data)["reviewers"] == "designated"
 
 
 @pytest.mark.parametrize("counts", [True, False])

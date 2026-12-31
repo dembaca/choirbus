@@ -71,6 +71,12 @@ case "${CB_NATS_CA_FILE:-/}" in
   /*) ;;
   *) die "CB_NATS_CA_FILE must be an absolute path: the server starts in another directory" ;;
 esac
+# Under corral the sandbox home is not the person's: a venv built there is invisible to a Vibe
+# that runs outside it, so the run names one inside the checkout, which lies in the project
+# (README, *Under corral*).
+if [ -n "${CORRAL_SANDBOX:-}" ] && [ -z "$venv" ]; then
+  die "this runs under corral, where ~/.cache is the sandbox's own and a server outside the sandbox would not see it. Name an environment inside the checkout, which lies in the project, e.g. --venv <checkout>/mcp/.venv (README, Under corral). Nothing was installed."
+fi
 
 checkout="$(resolved "$checkout")"
 workspace="$(resolved "$workspace")"
@@ -185,8 +191,8 @@ echo "installed choirbus-vibe in $target"
 echo "written to its mcp.json, read by the bus's server:"
 printf '%s\n' "$written"
 if [ -n "${CORRAL_SANDBOX:-}" ]; then
-  echo "note: this ran under corral, so the server's environment is in the sandbox's home;"
-  echo "      for a Vibe outside the sandbox run the install there"
+  echo "note: this ran under corral: the server's environment is the one --venv named."
+  echo "      A Vibe outside the sandbox needs it under a path the host sees too (README, Under corral)."
 fi
 printf 'next: start a new session in the project: cd %q && vibe\n' "$workspace"
 echo "      (Vibe asks whether you trust the folder; the plugin loads only after a yes)"

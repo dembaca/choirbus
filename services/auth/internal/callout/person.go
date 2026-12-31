@@ -377,12 +377,44 @@ func (s *Service) trustRightOf(ctx context.Context, dir Persons, id token.Identi
 }
 
 // personRights is what a person's credential may publish in which homes: answers and
-// remarks in homes, trust objects (a fresh login's) in trust's, and the chat link
-// request of this login (#796) (personPermissions).
+// remarks in homes, trust objects (a fresh login's) in trust's, role wishes for wish's targets,
+// and the chat link request of this login (#796) (personPermissions).
 type personRights struct {
 	homes []string
 	trust trustRight
+	wish  wishRight
 	req   string // the request subjects' prefix, for the chat link request
+}
+
+// personRightsOf reads an operator's rights at this issue, with the credential's expiry and the
+// answer right's end (answerUntil): 0 without an answerable home, else the credential's end, which
+// the trust right may cut. A directory read that fails is the error, which refuses the credential.
+func (s *Service) personRightsOf(ctx context.Context, dir Persons, id token.Identity, now time.Time) (r personRights,
+	exp, answerUntil int64, err error) {
+	// Read at every issue, so the right follows the trust index at each
+	// renewal (15 minutes at most): a trust an agent's host dropped is gone
+	// with the person's next credential. Not for an ended agent: its record, with
+	// the trust its last credential had, counts until AnswerGrace past that one.
+	homes, err := dir.Answerable(ctx, id.Subject)
+	if err != nil {
+		return r, 0, 0, fmt.Errorf("%w: answerable homes: %v", token.ErrDirectory, err)
+	}
+	// No fresh login for an answer or a remark since 0.127.0 (#1167): the right lasts the
+	// credential's life.
+	r.homes, exp, answerUntil = answerRight(homes, now)
+	// The right to publish trust objects (ADR-024, RT-6.52): a fresh login, the homes of the
+	// person's own agents; it may end the credential sooner, and the answer right with it.
+	if r.trust, exp, err = s.trustRightOf(ctx, dir, id, now, exp, s.trustOn()); err != nil {
+		return r, 0, 0, err
+	}
+	// The role wish (RT-6.70 step 2): the own agents in the homes the person owns, at any time in
+	// the login, bound to neither the fresh-login window nor the trust right.
+	if r.wish, err = s.wishRightOf(ctx, dir, id.Subject); err != nil {
+		return r, 0, 0, err
+	}
+	// The chat link request of this login (#796).
+	r.req = s.cfg.Subjects.Req
+	return r, exp, min(answerUntil, exp), nil
 }
 
 // allowEach allows subject(h) for each home h that is a channel token.
@@ -397,8 +429,9 @@ func allowEach(list *jwt.StringList, homes []string, subject func(h string) stri
 // personPermissions: publish only the login's own confirmation subject
 // (RT-6.34), an answer under the person's own anchor in each of homes
 // (issue 285; channel tokens, no wildcard) and a remark in each of them
-// (#770, ADR-031 point 1), and a trust object in each of the person's own homes
-// (a fresh login's, RT-6.52); an allow list, so every other subject is refused, and no deny, which would win over it. Subscribe only on
+// (#770, ADR-031 point 1), a trust object in each of the person's own homes
+// (a fresh login's, RT-6.52) and the two role wishes for each own agent in a home
+// the person owns (RT-6.70 step 2); an allow list, so every other subject is refused, and no deny, which would win over it. Subscribe only on
 // the login's deliver subjects.
 func personPermissions(bus, tok, login string, r personRights) jwt.Permissions {
 	var p jwt.Permissions
@@ -408,6 +441,7 @@ func personPermissions(bus, tok, login string, r personRights) jwt.Permissions {
 	for _, h := range r.trust.owned {
 		p.Pub.Allow.Add(TrustSubject(r.trust.prefix, h, tok))
 	}
+	allowWishes(&p.Pub.Allow, r.wish, tok)
 	if r.req != "" {
 		// the console's read of a home's posts asks the bridge for the chat links of the
 		// ids it shows (#796): one request subject of this login's own, under the person's
@@ -712,34 +746,19 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 		return "", who, err
 	}
 	who = append(who, "channels", channels)
-	// Read at every issue, so the right follows the trust index at each
-	// renewal (15 minutes at most): a trust an agent's host dropped is gone
-	// with the person's next credential. Not for an ended agent: its record, with
-	// the trust its last credential had, counts until AnswerGrace past that one.
-	homes, err := h.dir.Answerable(ctx, id.Subject)
-	if err != nil {
-		return "", who, fmt.Errorf("%w: answerable homes: %v", token.ErrDirectory, err)
-	}
-	// No fresh login for an answer or a remark since 0.127.0 (#1167): the right lasts the
-	// credential's life.
-	homes, exp, answerUntil := answerRight(homes, now)
-	// The right to publish trust objects (ADR-024, RT-6.52): a fresh login, the homes of the
-	// person's own agents; it may end the credential sooner, and the answer right with it.
-	trust, exp, err := s.trustRightOf(ctx, h.dir, id, now, exp, s.trustOn())
+	rights, exp, answerUntil, err := s.personRightsOf(ctx, h.dir, id, now)
 	if err != nil {
 		return "", who, err
 	}
-	answerUntil = min(answerUntil, exp) // 0 stays 0; else the credential's end, which the trust right may cut
-	who = append(who, "answer_homes", homes, "answer_until", answerUntil)
-	who = append(who, "trust_owned", trust.owned)
+	who = append(who, "answer_homes", rights.homes, "answer_until", answerUntil)
+	who = append(who, "trust_owned", rights.trust.owned, "wish_agents", len(rights.wish.targets))
 
 	uc := jwt.NewUserClaims(req.UserNkey)
 	uc.Name = person
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
 	uc.Expires = exp
-	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login,
-		personRights{homes: homes, trust: trust, req: s.cfg.Subjects.Req})
+	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login, rights)
 	uc.Limits.Subs = maxPersonSubs
 	// It publishes a confirmation of at most notices.MaxRequest bytes, an
 	// answer of at most MaxAnswer or a remark of at most MaxPersonPayload
@@ -923,8 +942,8 @@ type MemberConsumers interface {
 // sphere: the homes they own or belong to, their own agents and the agents of those homes, the ask
 // cards and goal records of those homes, and their own prompts, signed settings and theft notices; never STATS. It publishes only the "Seen" on its own
 // theft notices (notice.confirm.<anchor>.<login>) and, since 0.131.0 (#1341), an answer
-// (<bus>.ans.<home>.<anchor>) in each home where it may answer (memberPermissions): no remark or
-// trust subject. 15 minutes, as an operator's credential, and the login's own record as an
+// (<bus>.ans.<home>.<anchor>) in each home where it may answer, and the two role wishes for each own
+// agent in a home the member owns (RT-6.70 step 2) (memberPermissions): no remark or trust subject. 15 minutes, as an operator's credential, and the login's own record as an
 // operator's (AnswerUntil the credential's end with an answer right, else 0). key is
 // the login's public key as hostKey verified it. Every refusal after the verified token is the
 // person's to bear, never the console gateway's address's (chargedToPerson): a bucket of the
@@ -956,15 +975,20 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 	if err != nil {
 		return "", who, chargedToPerson{err}
 	}
+	wish, err := s.wishRightOf(ctx, dir, id.Subject) // the role wish (RT-6.70 step 2), as an operator's
+	if err != nil {
+		return "", who, chargedToPerson{err}
+	}
 	s.noteClaim(login, id, ans.exp) // the member refresh's claim (RT-6.61)
 	who = append(who, "path", "person-member", "person", person, "login", login, "homes", sp.Homes,
-		"agents", len(sp.Agents), "ended", len(sp.Ended), "cut", sp.Cut, "answer_homes", ans.homes, "answer_until", ans.until)
+		"agents", len(sp.Agents), "ended", len(sp.Ended), "cut", sp.Cut, "answer_homes", ans.homes, "answer_until", ans.until,
+		"wish_agents", len(wish.targets))
 	uc := jwt.NewUserClaims(req.UserNkey)
 	uc.Name = person
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
 	uc.Expires = ans.exp
-	uc.Permissions = memberPermissions(s.cfg.Subjects.Prefix, tok, login, ans, s.cfg.Subjects.Req)
+	uc.Permissions = memberPermissions(s.cfg.Subjects.Prefix, tok, login, ans, wish, s.cfg.Subjects.Req)
 	uc.Limits.Subs = maxPersonSubs
 	uc.Limits.Payload = MaxPersonPayload
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)

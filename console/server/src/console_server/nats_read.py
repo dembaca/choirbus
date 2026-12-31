@@ -1660,6 +1660,15 @@ class PersonReader(_Publisher):
                 return "unavailable"
             return await self._publish(nc, subject, body, f"login {self.login[:10]}…", what)
 
+    async def send_wish(self, home: str, agent: str, subject: str, body: Callable[[], bytes]) -> str:
+        """Publish a role wish (RT-6.70), with ``answer``'s outcomes; a refused one goes out once more
+        when a fresh credential stands (``early.Trigger.renew_for_wish``)."""
+        since = self.early.standing
+        out = await self._send(subject, body, "the wish")
+        if out == "refused" and await self.early.renew_for_wish(home, agent, since):
+            out = await self._send(subject, body, "the wish")
+        return out
+
     async def answer(self, req: answers.Request, name: str) -> str:
         """Publish the operator's answer (RT-6.43 step 14, RT-6.11 step 8) on
         ``<bus>.ans.<home>.<anchor>``, the anchor from the login's own record, never from the

@@ -317,14 +317,16 @@ const isEnum = (...values: string[]): Check => (v) => {
 
 type Schema = Record<string, Check>
 
-function fit(v: unknown, schema: Schema): void {
+/** `v` holds exactly the keys of `schema`, and of `optional` those it has, each passing its check. */
+function fit(v: unknown, schema: Schema, optional: Schema = {}): void {
   if (typeof v !== "object" || v === null || Array.isArray(v)) throw bad("an object is needed")
   const have = Object.keys(v)
-  const extra = have.filter((k) => !Object.hasOwn(schema, k)).sort()
+  const extra = have.filter((k) => !Object.hasOwn(schema, k) && !Object.hasOwn(optional, k)).sort()
   if (extra.length > 0) throw bad(`a key the kind does not have: ${extra[0]}`)
   const missing = Object.keys(schema).filter((k) => !have.includes(k)).sort()
   if (missing.length > 0) throw bad(`a key is missing: ${missing[0]}`)
   for (const [k, check] of Object.entries(schema)) check((v as Record<string, unknown>)[k])
+  for (const [k, check] of Object.entries(optional)) if (have.includes(k)) check((v as Record<string, unknown>)[k])
 }
 
 const isObj = (schema: Schema): Check => (v) => fit(v, schema)
@@ -385,6 +387,9 @@ const COORDINATOR: Check = (v) => {
 export const PATTERNS = ["coordinator", "ad-hoc"] as const
 export type Pattern = (typeof PATTERNS)[number]
 export const PARTNERS = ["allowed", "none"] as const // whether the home allows the owner's conversation partner
+// Whether the home has designated reviewers (ADR-026's amendment of 2026-12-30, point 3; RT-6.70, #1643): an
+// optional key with this one value; absent means none. Any other value, "none" included, refuses the record whole.
+export const REVIEWERS = ["designated"] as const
 // A key as a pin holds it (ADR-024 point 1): the credential's id, its public key as SPKI, the
 // algorithm and the device label.
 const KEY = isObj({ cred: isBytes(undefined, 1024), pub: isBytes(undefined, 1024),
@@ -424,6 +429,10 @@ export const SCHEMAS: Record<Kind, Schema> = {
   mandate: { signer: ANCHOR, signer_key: SIGNER_KEY, home: HOME, coordinator: COORDINATOR,
     until: isInt(), note: isStr(MANDATE_NOTE_MAX, 0), ...TIMES },
 }
+
+/** The keys a kind may leave out, beside SCHEMAS' (which it must hold); any key in neither refuses the object.
+ * `pattern`'s `reviewers` (ADR-026's amendment of 2026-12-30, point 3): absent, the home has none. */
+export const OPTIONAL: Partial<Record<Kind, Schema>> = { pattern: { reviewers: isEnum(...REVIEWERS) } }
 
 /** The longest life of each kind's `exp` after its `iat` (points 3 and 5). */
 export const LIFE: Record<Kind, number> = {
@@ -487,7 +496,7 @@ export function checkObject(obj: unknown): Kind {
   const kind = o.kind
   if (typeof kind !== "string" || !Object.hasOwn(SCHEMAS, kind)) throw new SignedObjectError("kind", "an unknown kind")
   const body = Object.fromEntries(Object.entries(o).filter(([k]) => k !== "v" && k !== "kind"))
-  fit(body, SCHEMAS[kind as Kind])
+  fit(body, SCHEMAS[kind as Kind], OPTIONAL[kind as Kind])
   const iat = o.iat as number
   const exp = o.exp as number
   if (exp <= iat || exp - iat > LIFE[kind as Kind]) {

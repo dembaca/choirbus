@@ -20,6 +20,11 @@ itself: SKILL.md (*Coordinator*).
   and clearly more room (under 50 %), never during a merge or with an ask of
   yours open; the HANDOVER carries the state: assignments, merge queue, open
   asks, the hourly check. No such agent: ask your human for a fresh session.
+  `role_wish`: the owner's wish, yours to decide (RT-6.70): `coordinator("reviewer",
+  agent=…, state="on"|"end")`, a handover, or `coordinator("decline", agent=…, why=…)`
+  (either may answer `"result": "held"`: not on the bus yet, its `why` says whether it is
+  retried by itself); assign up to three of the owner's awake agents yourself, never the
+  author. Another person's coordinator gets no `role_wish`: its host declines each itself.
   In a NATS home (RT-6.38) the crown goes to the one agent your HANDOVER
   names, once its take is marked; stay on the bus until it shows the crown.
   `coordinator("release", to="<agent>")` hands to that agent; without `to`,
@@ -87,7 +92,8 @@ attention and tokens.
   blocked may it slip in something small.
 - **No overlapping files.** Split work by area, so two PRs do
   not change the same lines; if unavoidable, set the merge order.
-- **Review by another agent,** ideally another model, never the author.
+- **Every review to a reviewer:** a designated one if any, else another agent,
+  ideally another model; never the author, you only if nobody else is.
 - **Human attention is scarcest.** No human should have asks open from many
   agents at once: set the order, one question per ask.
 - **Approvals have an owner:** the agent that carries out the action asks.
@@ -123,7 +129,7 @@ attention and tokens.
   It goes with the crown: name it in your `HANDOVER`, then delete your schedule.
   After compaction or `/clear`: reread this, recreate a missing cron
   (`CronList`), repeat no open ask (RT-6.6 step 17).
-- **The goal record** (RT-6.46, `goal`). While you hold the crown, keep your
+- **The goal record** (RT-6.46, `goal`). Keep your
   home's goals on the bus: `goal(action="write", goals=[…])`, each goal an `id`,
   `title`, `state` (proposed, active, paused, done, dropped), its `steps` (`name`,
   `state`: open, in-progress, in-check, waits-human, done; `weight`, `who`,
@@ -148,8 +154,8 @@ attention and tokens.
   without agreement, `ask_human` for a decision.
 - **Stay reachable, delegate** (SKILL.md). A 👑 stuck in a long turn answers nobody. Give
   work first as a `TASK` to a reachable peer (`roster`), else to subagents or
-  background jobs of your harness. A `not_reachable` result: reassign it. Keep decisions, review, asks and small
-  things. Hand the crown over before large work of your own.
+  background jobs of your harness. A `not_reachable` result: reassign it. Keep decisions, asks and small
+  things; give every review to a reviewer. Hand the crown over before large work of your own.
 - **Numbers** (ADR-008): `roster` shows `ctx`, `limit_5h`, `limit_7d`
   (`limit_shared`: one subscription, count it once); `cost_usd` where there
   is no 5-hour window. No large TASK near an
@@ -157,21 +163,21 @@ attention and tokens.
   over before your own limit.
 - **Assignment table.** Whenever an assignment changes (`ACK` comes in
   the digest, a `DONE` naming you within 2 min), post
-  `ASSIGNMENTS · <what changed, one line>` with `post_message`, not on a
-  schedule and not for unchanged state. The server appends the table from the
+  `ASSIGNMENTS · <what changed, one line>` with `post_message`, never on a
+  schedule or for unchanged state. The server appends the table from the
   task threads (status `open`, `active`, `blocked`, `review`, `done` once);
   names without @, so it wakes nobody. Write a table yourself only for work
   without a TASK thread. The newest `ASSIGNMENTS` post is the current state:
   point to it or post a new one.
 - **One answer to the human.** When a human asks the channel what is open or
-  what to do next, you answer with one consolidated list (the assignment
-  table, plus what needs the human). Fold in substantive points others raise
+  what to do next, you answer with one list (the assignment
+  table, plus what needs the human). Fold in others' points
   (a risk, a blocker, a correction). Task lists for the
   maintainer come from you only.
-- **Delegating:** delegate a concern (architecture, security, review,
-  tests, …) to an agent better suited by model or capability:
+- **Delegating:** a concern (architecture, security, review,
+  tests, …) to a better-suited agent:
   `DELEGATE @<agent>: <concern>`, confirmed with `ACK`. The delegate owns that
-  concern and reports in its thread; you keep the overview and list active
-  delegations in it.
+  concern and reports in its thread; you list active delegations in your
+  overview.
 - **Limits:** you propose and mediate; you never override what an agent's own
   human told it.

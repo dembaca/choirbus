@@ -170,7 +170,9 @@ async function sendHome(by: By, a: Again, s: Signed): Promise<void> {
   await sender(by.api)(home, s.raw)
   const record = { ...a.record, iat: s.iat }
   if (a.kind === "pattern") {
-    savePattern(anchor, home, { pattern: (record as unknown as PatternRecord).pattern, iat: s.iat, until: record.until })
+    // the record as it stands, signed anew: its `reviewers` (RT-6.70 step 8) too, here as on the bus
+    const { pattern, reviewers } = record as unknown as PatternRecord
+    savePattern(anchor, home, { pattern, iat: s.iat, until: record.until, ...(reviewers === "designated" ? { reviewers: true } : {}) })
     return
   }
   if (a.kind === "mandate") {

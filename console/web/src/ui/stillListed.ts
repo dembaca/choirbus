@@ -9,7 +9,7 @@ export const LIST_WAIT_MS = 1_000
 
 /** The key list as it is now, asked for again after a 429; null where it cannot be read within `SEND_MS`, all waits
  * included. */
-async function listNow(api: Pick<ConsoleApi, "keysList">): Promise<KeysView | null> {
+export async function listNow(api: Pick<ConsoleApi, "keysList">): Promise<KeysView | null> {
   const over = new AbortController()
   const read = async (): Promise<KeysView | null> => {
     for (;;) {
@@ -27,10 +27,17 @@ async function listNow(api: Pick<ConsoleApi, "keysList">): Promise<KeysView | nu
  * read. `ends`: the signed record itself ends a follow or a mandate and grants nothing, so it goes out with a list that
  * cannot be read, not with one that lacks its passkey. `onKeys` takes the new list, where the caller does not take it
  * from the error. */
-export async function stillListed(api: Pick<ConsoleApi, "keysList">, key: SignerKey,
-  { ends = false, onKeys }: { ends?: boolean; onKeys?: ((view: KeysView) => void) | undefined } = {}): Promise<void> {
+export async function stillListed(api: Pick<ConsoleApi, "keysList">, key: SignerKey, how: Listed = {}): Promise<void> {
   if (key === UNSIGNED) return
-  const view = await listNow(api)
+  listedIn(await listNow(api), key, how)
+}
+
+type Listed = { ends?: boolean; onKeys?: ((view: KeysView) => void) | undefined }
+
+/** The same check on a list the caller read after the gesture (`listNow`), where that list serves another check too:
+ * null, a list that could not be read. */
+export function listedIn(view: KeysView | null, key: SignerKey, { ends = false, onKeys }: Listed = {}): void {
+  if (key === UNSIGNED) return
   if (view === null) {
     if (ends) return
     throw new KeysChanged(null)

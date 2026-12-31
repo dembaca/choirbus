@@ -62,6 +62,7 @@ function page(agents?: HomeAgents, net: { refuse: boolean; left?: KeysView; unre
   })))
   return {
     sent, acts, seen,
+    tree,
     text: () => tree().map((e) => textOf(e)).join("|"),
     button: (word: string) => tree().find((e) => e.type === "button" && textOf(e.props.children).includes(word)),
     pick: (value: string) => {
@@ -545,6 +546,13 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
   })
 })
 
+/** Picks Yes or No of a switch of the pattern (`Coordinator`, `Reviewers`, RT-6.70 step 8). */
+function choose(p: ReturnType<typeof page>, group: string, word: "Yes" | "No"): void {
+  const set = p.tree().find((e) => e.type === "fieldset" && e.props["aria-label"] === `${group} of alpha`)
+  const button = (set?.props.children as { props: { children: ReactNode; onClick: () => void } }[]).find((b) => textOf(b.props.children) === word)
+  button?.props.onClick()
+}
+
 describe("RT-6.55 step 5 a passkey removed in another tab during the gesture, another one is left (#1768)", () => {
   const left = { ...VIEW, keys: [{ credential_id: "c2Vjb25k" }], removed: [{ credential_id: "b2xk", at: 1 }] } as unknown as KeysView
   const click = (p: ReturnType<typeof page>, word: string): void => { (p.button(word)?.props as { onClick: () => void }).onClick() }
@@ -560,7 +568,8 @@ describe("RT-6.55 step 5 a passkey removed in another tab during the gesture, an
 
   it("the coordinator switch does the same", async () => {
     const p = page(undefined, { refuse: false, left })
-    click(p, "No coordinator")
+    choose(p, "Coordinator", "No")
+    choose(p, "Reviewers", "No")
     click(p, "Save with passkey")
     await vi.waitFor(() => { expect(p.text()).toContain(CHANGED_TEXT) })
     expect([p.sent, p.seen, loadPattern("hu-dion", "alpha")]).toEqual([[], [left], null])
@@ -597,7 +606,8 @@ describe("RT-6.55 step 5 the key list cannot be read after the gesture (#1768)",
 
   it("the coordinator switch keeps what is picked, and a second click sends it", async () => {
     const net = { refuse: false, unread: true }, p = page(undefined, net)
-    click(p, "No coordinator")
+    choose(p, "Coordinator", "No")
+    choose(p, "Reviewers", "No")
     click(p, "Save with passkey")
     await vi.waitFor(() => { expect(p.text()).toContain(KEYS_UNREAD) })
     expect([p.sent, p.seen, loadPattern("hu-dion", "alpha")]).toEqual([[], [], null])

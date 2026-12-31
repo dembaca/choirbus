@@ -78,12 +78,22 @@ describe("RT-6.55 step 5 signing with another passkey, then removing (#1768)", (
     expect(loadApprovals("ann")).toMatchObject({ default: "most", until: NOW - 100 + 30 * DAY, took: ["meadow", "garden", "shop"], failed: [], old: {} })
     expect(loadForeign("ann")).toMatchObject({ default: "approved", until: NOW - 100 + 30 * DAY, own: ["shop"] })
     expect(loadPattern("ann", "garden")).toMatchObject({ pattern: "ad-hoc", until: NOW - 100 + 50 * DAY })
+    expect(loadPattern("ann", "garden")).not.toHaveProperty("reviewers") // the record had none
     const kept = loadFollows("ann").shop
     expect(kept).toMatchObject({ on: true, owner: "erin", repo: "github.com/acme/*", hosts: "one", until: NOW - 100 + 20 * DAY })
     expect(followNumber(kept)).toBeGreaterThan(NOW - 100)
     expect(nextFollowIat(kept, 0)).toBe(followNumber(kept) + 1)
     saveFollow("ann", "shop", { ...kept, iat: undefined, until: NOW - 200 + TERM_MAX, on: false } as never) // an older one, though its end is later
     expect(loadFollows("ann").shop?.on).toBe(true)
+  })
+
+  it("signs a pattern with \"Designated Reviewers\" anew with them, on the bus and in this browser (RT-6.70 step 8)", async () => {
+    given.answer = came(["garden", await pattern(NOW - 100, { pattern: "coordinator", reviewers: true })])
+    await read()
+    person()
+    click(SIGN)
+    await vi.waitFor(() => { expect(given.props.onClose).toHaveBeenCalled() }, { timeout: 5000 })
+    expect(loadPattern("ann", "garden")).toMatchObject({ pattern: "coordinator", reviewers: true, until: NOW - 100 + 50 * DAY })
   })
 
   it("removes nothing after a dismissed signature, says what is signed, and \"Try again\" goes on with the rest", async () => {

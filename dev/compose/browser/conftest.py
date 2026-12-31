@@ -22,13 +22,14 @@ CONTEXTS: pytest.StashKey[list[BrowserContext]] = pytest.StashKey()     # the br
 WATCH: pytest.StashKey[Watch] = pytest.StashKey()       # and what went wrong in them
 
 
-# run.sh stops all tests after 16 minutes, and then nothing of what they said is printed. So a test begins only when it
-# could use up its own limit, then PICTURE_SEC and TEARDOWN_SEC, and still end before that: the pictures (320 s) until
-# 9:00, the removed passkey (240 s) until 10:20, one of 180 s until 11:20, one of 150 s until 11:50. In the order they run,
-# by the 383 s of the eight and two estimates, not run yet, of 170 s for the removed passkey and 45 s more for the
-# coordinator of another home: the pictures begin after 3:25, the removed passkey after 5:20, the next of 180 s after 8:10,
-# the last, of 150 s, after 9:25, and all end after 10:00. That last one has 2:25 to spare.
-ALL_SEC = 950       # the 16 minutes, less what pytest needs to start
+# run.sh stops all tests after 19 minutes, and then nothing of what they said is printed. So a test begins only when it
+# could use up its own limit, then PICTURE_SEC and TEARDOWN_SEC, and still end before that: the pictures (355 s) until
+# 11:25, one of 300 s until 12:20, one of 240 s until 13:20, one of 180 s until 14:20, one of 150 s until 14:50. The nine
+# tests before the steering roles took about 506 s together, 95 s less than reckoned one by one. By the higher reckoning
+# and an estimate, not run yet, of 180 s for the roles: the pictures begin after 3:25, the removed passkey after 5:35
+# (15 s more for the tab "Vibe"), the roles after 8:25, the next of 180 s after 11:25, the last, of 150 s, after 12:40,
+# and all end after 13:15. Should the roles use their whole 300 s, the three after them still begin, the last after 14:40.
+ALL_SEC = 1130      # the 19 minutes, less what pytest needs to start
 PICTURE_SEC = 30    # for all pictures of a failed test together
 TEARDOWN_SEC = 60
 BEGAN = time.monotonic()
@@ -204,6 +205,22 @@ def home(first_home: None) -> Callable[[str], str]:
 
 
 @pytest.fixture
+def member(stack: None, request: pytest.FixtureRequest) -> Iterator[Callable[[str, str, str], None]]:
+    """`member("frank", home, "dana")`: dana is a member of frank's home until the test ends. Left in it, a setting that
+    she signs for all her homes in another test would be refused there, which is a fault (watch.py)."""
+    from steps import add_member, drop_member
+
+    added: list[tuple[str, str, str]] = []
+
+    def add(owner: str, home: str, person: str) -> None:
+        add_member(owner, home, person)
+        added.append((owner, home, person))
+
+    yield add
+    _end_all(request.node, [partial(drop_member, *one) for one in added])
+
+
+@pytest.fixture
 def no_passkeys(stack: None, request: pytest.FixtureRequest) -> Iterator[Callable[[str], None]]:
     """`no_passkeys("carol")`: her key list is empty now and is emptied after the test, so that every test may add
     a first passkey, in whatever order they run."""
@@ -220,21 +237,40 @@ def no_passkeys(stack: None, request: pytest.FixtureRequest) -> Iterator[Callabl
 
 
 @pytest.fixture
-def agent(stack: None, request: pytest.FixtureRequest) -> Iterator[Callable[..., BusAgent]]:
-    """`agent("carol", home)`: an agent of carol's in that home, on the bus until the test ends; further settings of its
-    host by name. Start it before the person signs in in the browser: a login's rights in a home come with the credential
-    made at the sign-in. Only what a person who is no operator signs goes out under a credential of its own, made then."""
+def new_agent(stack: None, request: pytest.FixtureRequest) -> Iterator[Callable[..., BusAgent]]:
+    """An agent that its caller starts at once; it is ended with the test (`agent`, `agent_pair`)."""
     from agents import BusAgent
 
     running: list[BusAgent] = []
 
-    def start(person: str, home: str, **env: str) -> BusAgent:
+    def make(person: str, home: str, **env: str) -> BusAgent:
         running.append(BusAgent(f"browser-{len(running) + 1}", person, home, **env))
-        return running[-1].start()
+        return running[-1]
 
-    yield start
+    yield make
     # all told first: they end side by side, so that several that hang still fit into TEARDOWN_SEC
     _end_all(request.node, [one.end for one in running] + [one.stop for one in running])
+
+
+@pytest.fixture
+def agent(new_agent: Callable[..., BusAgent]) -> Callable[..., BusAgent]:
+    """`agent("carol", home)`: an agent of carol's in that home, on the bus until the test ends; further settings of its
+    host by name. Start it before the person signs in in the browser: a login's rights in a home come with the credential
+    made at the sign-in. Only what a person who is no operator signs goes out under a credential of its own, made then."""
+    return lambda person, home, **env: new_agent(person, home, **env).start()
+
+
+@pytest.fixture
+def agent_pair(new_agent: Callable[..., BusAgent]) -> Callable[[str, str], tuple[BusAgent, BusAgent]]:
+    """`agent_pair("frank", home)`: two agents as `agent` starts them, both at once."""
+    from agents import start_together
+
+    def start(person: str, home: str) -> tuple[BusAgent, BusAgent]:
+        pair = (new_agent(person, home), new_agent(person, home))
+        start_together(pair)
+        return pair
+
+    return start
 
 
 @pytest.fixture

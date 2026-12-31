@@ -41,6 +41,8 @@ log = logging.getLogger(__name__)
 
 COORDINATOR = "coordinator"
 AD_HOC = "ad-hoc"
+DESIGNATED = "designated"  # the one value of the optional key `reviewers` (RT-6.70 step 8)
+NO_REVIEWERS = "none"  # reviewers_state when surely none: no key, the record ran out, or none kept
 HOMES_MAX = 64      # homes a record is kept for; the one with the oldest record goes first
 NOTED_MAX = 256     # log lines kept once each; the oldest goes first
 WAIT_SEC = 30.0     # the bounded wait from the opening of the trust consumer (ADR-026 point 3)
@@ -60,10 +62,13 @@ class Record:
     iat: int
     until: int      # the record's term, no later than the pin's
     digest: str
+    reviewers: bool = False  # the key `reviewers` is `designated` (RT-6.70 step 8); absent: none
 
 
 _kept: dict[str, pinning.Checked] = {}       # home -> the newest envelope that verified when it came
 _suspended: dict[str, tuple[int, str]] = {}  # home -> (iat, why) of a newer record this host could not judge
+# (home, role) -> (the server's time of the message whose record in force switched `role` off, its signer)
+_off: dict[tuple[str, str], tuple[int, str]] = {}
 _noted: dict[tuple[str, ...], None] = {}     # insertion order = age
 _own: Callable[[], Attestation | None] = lambda: None  # noqa: E731 — until NatsBus binds it
 _opened: float | None = None  # monotonic time the wait started: the opening after the last interrupted reading
@@ -86,6 +91,7 @@ def reset() -> None:
     global _own, _opened, _reading, _stood, _ready
     _kept.clear()
     _suspended.clear()
+    _off.clear()
     _noted.clear()
     _own = lambda: None  # noqa: E731
     _opened, _reading, _stood, _ready = None, None, False, False
@@ -104,7 +110,7 @@ def _record(c: pinning.Checked, state: trust.State, now: int) -> Record:
     obj = pinning.pattern(c, pinning.Host(state, now))
     pin = next(p for p in state.pins if p.anchor == obj["signer"])
     return Record(obj["signer"], pin.name, obj["home"], obj["pattern"], obj["partners"], obj["iat"],
-                  min(obj["until"], int(pin.until)), c.digest)
+                  min(obj["until"], int(pin.until)), c.digest, reviewers=obj.get("reviewers") == DESIGNATED)
 
 
 # --- what the carrier brings ------------------------------------------------------------------------------
@@ -138,13 +144,14 @@ def carrier_moved() -> None:
     _changed()
 
 
-def offer(raw: bytes, now: float | None = None, *, sender: str = "") -> bool:
+def offer(raw: bytes, now: float | None = None, *, sender: str = "", written: float = 0.0) -> bool:
     """An envelope from the carrier, told to `on_change` by `carrier_moved`. True when it is a pattern record, kept
     or not; False for anything else.
     `sender` is the anchor the carrier's subject names, '' when it names none: a record is taken only where it is its
     `signer`, and a suspension asks for it too. Compared as they are: the login service's directory admits only
     anchors in the form the subject carries (`anchorRE`, services/auth/internal/directory/directory.go, "Exactly
-    callout's ownerRE"), and only such an anchor can be the session's `owner_anchor` (natsbus._person)."""
+    callout's ownerRE"), and only such an anchor can be the session's `owner_anchor` (natsbus._person).
+    `written`: the server's time of the record's message, for `switched_off` (0: not known, nothing noted)."""
     try:
         c = pinning.parse_envelope(raw)
     except SignedObjectError:
@@ -154,35 +161,70 @@ def offer(raw: bytes, now: float | None = None, *, sender: str = "") -> bool:
     if not sender or sender != c.obj["signer"]:
         return True  # not on its signer's own subject: dropped without a word, as another signer's record
     state = trust.load()
+    at = int(time.time() if now is None else now)
     try:
-        rec = _record(c, state, int(time.time() if now is None else now))
+        rec = _record(c, state, at)
     except SignedObjectError as exc:
         _refused(c, exc, sender, state)
         return True
-    _keep(c, rec)
+    held = _kept.get(rec.home)
+    was = _in_force(held, state, at)
+    if _keep(c, rec) and written and (held is not None or follow.carrier_state().caught_up):
+        _note_off(rec, _roles_off(was), _roles_off(rec if rec.until > at else None), int(written))
     return True
 
 
-def _keep(c: pinning.Checked, rec: Record) -> None:
+def _in_force(c: pinning.Checked | None, state: trust.State, now: int) -> Record | None:
+    try:
+        rec = _record(c, state, now) if c is not None else None
+    except SignedObjectError:
+        return None
+    return rec if rec is not None and rec.until > now else None
+
+
+def _roles_off(rec: Record | None) -> frozenset[str]:
+    """The roles a record in force switches off (RT-6.70 step 8); without one: today's, a coordinator and no
+    designated reviewers."""
+    if rec is None:
+        return frozenset({"reviewer"})
+    return frozenset(({"crown"} if rec.pattern == AD_HOC else set()) | (set() if rec.reviewers else {"reviewer"}))
+
+
+def _note_off(rec: Record, was: frozenset[str], now: frozenset[str], written: int) -> None:
+    """A role the new record switches off that the one before left on: when, by the server's time of its message.
+    A record signed anew with the same value (Renew, a passkey removed, only the other switch changed) notes
+    nothing. A first record at a start, before the carrier was read to its end, is no switch this host saw."""
+    for role in now - was:
+        _off[(rec.home, role)] = (written, rec.signer)
+
+
+def _keep(c: pinning.Checked, rec: Record) -> bool:
+    """Keeps `c` where it is newer than the one held; True when it was."""
     held = _kept.get(rec.home)
     if held is not None and not _newer(c, held):
-        return  # the same again, or an older one replayed: the newer one stays
+        return False  # the same again, or an older one replayed: the newer one stays
     _kept[rec.home] = c
     if rec.home in _suspended and _suspended[rec.home][0] <= rec.iat:
         del _suspended[rec.home]  # a record at least as new as the one this host could not judge
     while len(_kept) > HOMES_MAX:
-        _kept.pop(min(_kept, key=lambda h: _kept[h].obj["iat"]))
+        gone = min(_kept, key=lambda h: _kept[h].obj["iat"])
+        _kept.pop(gone)
+        for key in [k for k in _off if k[0] == gone]:
+            del _off[key]
     log.info("pattern: a record for ~%s kept (%s, until %d)", rec.home, rec.pattern, rec.until)
+    return True
 
 
-def _rank(c: pinning.Checked) -> tuple[int, bool, bool]:
-    return int(c.obj["iat"]), c.obj["pattern"] == COORDINATOR, c.obj["partners"] == "none"
+def _rank(c: pinning.Checked) -> tuple[int, bool, bool, bool]:
+    return (int(c.obj["iat"]), c.obj["pattern"] == COORDINATOR, c.obj["partners"] == "none",
+            c.obj.get("reviewers") != DESIGNATED)
 
 
 def _newer(c: pinning.Checked, held: pinning.Checked) -> bool:
     """A total order, the same on every host whatever the arrival: by `iat`; of the same second `coordinator`
-    before `ad-hoc` (today's behaviour), then `partners` `none` before `allowed` (the safer one), then the lower
-    digest. So two of one second cannot replace each other at every delivery."""
+    before `ad-hoc` (today's behaviour), then `partners` `none` before `allowed` (the safer one), then reviewers
+    none (no `reviewers`) before `designated` (today's behaviour, RT-6.70 step 8), then the lower digest. So two of
+    one second cannot replace each other at every delivery."""
     if _rank(c) != _rank(held):
         return _rank(c) > _rank(held)
     return c.digest < held.digest
@@ -378,14 +420,21 @@ def coordinator_sure(now: float | None = None) -> bool:
     record saying `coordinator`, run out, or none kept. In doubt (a lost connection until the replay is through,
     no own login record, a record that no longer verifies) False, though `no_crown` is False then too."""
     now = time.time() if now is None else now
+    sure = _sure_ground()
+    return sure is not None and _kept_ends(*sure, now)
+
+
+def _sure_ground() -> tuple[str, Attestation, trust.State] | None:
+    """The home, the own login record and the pins when a judgment can be sure: the carrier read to its end, the
+    session's own login record naming its home and owner, the pins usable, the home not suspended; else None."""
     own = _own()
     home, why = _home_gap(own)
     if why or own is None:
-        return False
+        return None
     state = trust.load()
     if not state.pinned or state.problem or _carrier_gap() or home in _suspended:
-        return False
-    return _kept_ends(home, own, state, now)
+        return None
+    return home, own, state
 
 
 def _kept_ends(home: str, own: Attestation, state: trust.State, now: float) -> bool:
@@ -406,11 +455,13 @@ NOTICE_SEC = 7 * 86400  # the owner's notice before `until` (RT-6.62 step 11, #8
 
 
 def notice_due(now: float | None = None) -> Record | None:
-    """The `ad-hoc` record that counts now when its term ends within NOTICE_SEC: its owner's one notice is due
-    (RT-6.62 step 11, stall.term_notice). None in `coordinator`, in doubt, or with more than NOTICE_SEC left."""
+    """The record that counts now when its term ends within NOTICE_SEC and it ends something, `ad-hoc` or
+    "Designated Reviewers: Yes": its owner's one notice is due (RT-6.62 step 11, RT-6.70 step 8,
+    stall.term_notice). None for a plain `coordinator`, in doubt, or with more than NOTICE_SEC left."""
     now = time.time() if now is None else now
     rec, _why = current(now)
-    return rec if rec is not None and rec.pattern == AD_HOC and rec.until - now <= NOTICE_SEC else None
+    ends = rec is not None and (rec.pattern == AD_HOC or rec.reviewers)
+    return rec if rec is not None and ends and rec.until - now <= NOTICE_SEC else None
 
 
 def no_crown(now: float | None = None) -> bool:
@@ -420,11 +471,64 @@ def no_crown(now: float | None = None) -> bool:
     return rec is not None and rec.pattern == AD_HOC
 
 
+REVIEWERS_UNKNOWN = "unknown"  # bus_info.pattern's `reviewers` in doubt
+
+
+def reviewers_state(now: float | None = None) -> str | None:
+    """What this session's home says of designated reviewers now (RT-6.70 step 8), on `coordinator_sure`'s
+    ground: DESIGNATED while the record that counts designates them; NO_REVIEWERS when surely none (the record
+    that counts has no key `reviewers`, the kept record ran out, or none is kept); None in doubt (the carrier
+    not read to its end, a lost connection until the replay is through, no own login record, a kept record
+    that no longer verifies or does not count for another reason), and always None on a host whose owner is not
+    the home's owner: it pins only its own owner, so it never holds the home owner's record and a "none" from it
+    would not be sure. The holder and the reviewer's host end roles only on NO_REVIEWERS and assign new reviewers
+    only on DESIGNATED."""
+    now = time.time() if now is None else now
+    sure = _sure_ground()
+    if sure is None or sure[1].home_owner != sure[1].owner_anchor:
+        return None
+    rec, _why = _judged(*sure, now)
+    if rec is not None:
+        return DESIGNATED if rec.reviewers else NO_REVIEWERS
+    return NO_REVIEWERS if _kept_gone(sure[0], sure[2], now) else None
+
+
+def switched_off(role: str) -> int:
+    """The server's time of the NATS message that brought in force the record which last switched `role` off for
+    this session's home ("crown": "Designated Coordinator: No", `ad-hoc`; "reviewer": "Designated Reviewers: No"),
+    as this host saw it change from on (RT-6.70 step 8: an owner's open `on` wish written before it lapses). A
+    record signed anew with the same value moves it not. 0 when this host saw no such switch (also after a restart
+    or while it was not connected: a known limit), without its own login record naming the home and its owner, or
+    on a host whose owner is not the home's owner (it never holds the home owner's record). Not only on sure
+    ground: what is noted came from a record that verified when it came, so a host in doubt (the carrier not read
+    again yet, a pin problem) still knows the switch, and a lapsed wish does not count again meanwhile."""
+    own = _own()
+    home, why = _home_gap(own)
+    if why or own is None or own.home_owner != own.owner_anchor:
+        return 0
+    at, signer = _off.get((home, role), (0, ""))
+    return at if signer == own.home_owner else 0
+
+
+def _kept_gone(home: str, state: trust.State, now: float) -> bool:
+    """`reviewers_state`'s last test: no record kept for `home`, or the kept one ran out."""
+    c = _kept.get(home)
+    if c is None:
+        return True
+    try:
+        return _record(c, state, int(now)).until <= now
+    except SignedObjectError:
+        return False
+
+
 async def info(now: float | None = None) -> Mapping[str, Any]:
     """bus_info's `pattern`: the pattern, who signed it, until when, whether it counts and otherwise why, and
-    what it does (`effect`: "no crown" while `ad-hoc` counts, else "none")."""
+    what it does (`effect`: "no crown" while `ad-hoc` counts, else "none"), and `reviewers`: "designated",
+    "none" or, in doubt, "unknown" (reviewers_state, RT-6.70 step 8)."""
     rec, why = await asyncio.to_thread(current, now)
+    reviewers = await asyncio.to_thread(reviewers_state, now) or REVIEWERS_UNKNOWN
     if rec is None:
-        return {"pattern": COORDINATOR, "counts": False, "why": why, "effect": EFFECT_NONE}
+        return {"pattern": COORDINATOR, "counts": False, "why": why, "effect": EFFECT_NONE, "reviewers": reviewers}
     effect = EFFECT_NO_CROWN if rec.pattern == AD_HOC else EFFECT_NONE
-    return {"pattern": rec.pattern, "by": rec.by, "until": _utc(rec.until), "counts": True, "effect": effect}
+    return {"pattern": rec.pattern, "by": rec.by, "until": _utc(rec.until), "counts": True, "effect": effect,
+            "reviewers": reviewers}

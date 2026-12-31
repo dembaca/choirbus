@@ -805,3 +805,95 @@ def test_an_agent_that_comes_back_as_another_one_has_not_moved(agents: ModuleTyp
         assert one.home == "browser-17"
     finally:
         one.stop()
+
+
+# --- the steering roles (#1643, RT-6.70) -----------------------------------------------------
+
+def _speaks(agents: ModuleType, *answers: Any) -> Any:
+    """An agent whose `coordinator` tool gives these answers in turn, the last one for good."""
+    one, left = agents.BusAgent("a", "frank", "browser-17"), list(answers)
+    one._loop.close()
+    one.call = lambda tool, **args: (left.pop(0) if len(left) > 1 else left[0]) if (tool, args) == (
+        "coordinator", {"action": "who"}) else None
+    return one
+
+
+YOU, PEER = {"crown_is": "you"}, {"crown_is": "peer: its TASKs are tasks"}
+
+
+@pytest.mark.parametrize(("said", "wears"), [
+    (YOU, True), (PEER, False), ({"no_coordinator": "nobody stands"}, False), ("no JSON", False)])
+def test_only_the_holder_itself_says_that_it_wears_the_crown(agents: ModuleType, said: Any, wears: bool) -> None:
+    assert _speaks(agents, said).wears_crown() is wears
+
+
+def test_the_coordinator_is_found_once_exactly_one_wears_the_crown(agents: ModuleType) -> None:
+    one, two = _speaks(agents, YOU, PEER), _speaks(agents, YOU, PEER, YOU)      # both, neither, then the second
+    assert agents.coordinator_and_other((one, two)) == (two, one)
+
+
+@pytest.mark.parametrize(("said", "word"), [(YOU, "both"), (PEER, "neither")])
+def test_no_coordinator_or_two_fail_the_step(agents: ModuleType, said: Any, word: str) -> None:
+    with pytest.raises(agents.StepFailed, match=f"{word} of the two agents"):
+        agents.coordinator_and_other((_speaks(agents, said), _speaks(agents, said)), timeout=-1)
+
+
+def test_an_event_is_the_one_of_its_kind_that_is_done(agents: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    came = [{"kind": "post", "state": "active"}, {"kind": "role", "state": "ending"}, {"kind": "role", "state": "active"}]
+
+    async def events_until(_agent: object, wanted: Any, _timeout: float) -> Any:
+        return next((e for e in came if wanted(e)), None)
+
+    monkeypatch.setattr(agents, "events_until", events_until)
+    one = agents.BusAgent("a", "frank", "browser-17").start()
+    try:
+        assert one.event("role") is came[1]
+        assert one.event("role", lambda e: e["state"] == "active") is came[2]
+        with pytest.raises(agents.StepFailed, match="no role_wish came to the agent within 5 s"):
+            one.event("role_wish", timeout=5)
+    finally:
+        one.stop()
+
+
+def test_a_member_is_added_and_taken_out_by_name(steps: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    acts: list[dict[str, Any]] = []
+    monkeypatch.setattr(steps, "homes_act", lambda _session, act: (acts.append(act), (200, {}))[1])
+    steps.add_member("frank", "browser-17", "dana")
+    steps.drop_member("frank", "browser-17", "dana")
+    assert acts == [{"act": "members", "home": "browser-17", "add_names": ["dana"]},
+                    {"act": "members", "home": "browser-17", "remove_names": ["dana"]}]
+
+
+# --- the tab "Vibe" under "Add agent" (#1905) -------------------------------------------------
+
+REAL_JOIN = f"{CONSOLE}/join/browser-17?owner=bob"
+
+
+def _answers_with(steps: ModuleType, path: str, doc: Any, ok: bool = True) -> Any:
+    """What the page gets for that request instead of the console's `doc`; `doc` itself when it is passed on."""
+    routes: dict[str, Any] = {}
+    steps.made_up_join(SimpleNamespace(route=lambda where, handle: routes.update({where: handle})))
+    got: list[Any] = []
+    answer = SimpleNamespace(ok=ok, json=lambda: doc)
+    routes[f"**{path}"](SimpleNamespace(fetch=lambda: answer, fulfill=lambda response, json=doc: got.append(json)))
+    return got[0]
+
+
+def test_no_real_join_link_reaches_the_page(steps: ModuleType) -> None:
+    real = {"url": REAL_JOIN, "record": None, "commands": [f"export CB_JOIN_URL='{REAL_JOIN}'"]}
+    me = _answers_with(steps, "/v1/me", {"username": "bob", "join": real | {"base": REAL_JOIN}})
+    homes = _answers_with(steps, "/v1/homes", {
+        "owned": [{"name": "browser-17"}, {"name": "old", "retired": True}], "join": {"browser-17": real, "lab": real}})
+    assert me["username"] == "bob" and list(homes["join"]) == ["browser-17"]
+    assert "/join" not in json.dumps([me, homes])
+    assert _answers_with(steps, "/v1/me", {"username": "bob", "join": None})["join"]["url"] == steps.MADE_UP_JOIN
+    assert _answers_with(steps, "/v1/me", {"state": "login"}, ok=False) == {"state": "login"}
+
+
+def test_a_picture_may_show_the_made_up_address_and_never_a_join_link(steps: ModuleType) -> None:
+    def shows(url: str) -> _Page:
+        return _Page(f"export CB_AGENT_HOMES='browser-17'\nexport CB_JOIN_URL='{url}'\nexport CB_RESPONSIBLE_HUMAN='bob'")
+
+    assert steps.screenshot(shows(steps.MADE_UP_JOIN), "vibe").exists()
+    with pytest.raises(steps.StepFailed, match="it may show a login link or a code"):
+        steps.screenshot(shows(REAL_JOIN), "real")

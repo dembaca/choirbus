@@ -38,7 +38,7 @@ from choirbus import approvallevel, ids, pinning, signedobj
 from choirbus.natsbus import NO_OWNER, OpenAsk
 from choirbus.served import Refused
 
-from . import (answers, askcards, auth, early, keys, prompts, remark_send, remarks, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, owntrust, pin,
+from . import (answers, askcards, auth, early, keys, prompts, remark_send, remarks, wishes, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, owntrust, pin,
                served, service_health, stats_view, telemetry, threads, trustsend, verdicts)
 from .metrics_service import MetricsService
 from .auth import Endpoints
@@ -83,7 +83,7 @@ KEYS_PATH = "/v1/keys"                # a person's own passkeys (RT-6.55 step 4)
 KEYS_ACT_PATH = "/v1/keys/act"
 POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/notices/confirm-all", "/v1/asks/answer", HOMES_ACT_PATH,
               KEYS_ACT_PATH, trustsend.PATH, owntrust.RETRY_PATH, joinpending.PATH, verdicts.PATH,
-              remarks.PATH)
+              remarks.PATH, wishes.PATH)
 T = TypeVar("T")
 # a refusal's status before the publish, else 409
 _REFUSAL_STATUS = {"unknown": 404, "expired": 410, "unavailable": 503}
@@ -218,6 +218,7 @@ class Console:
         self.telemetry.build = self.build
         self.standin = View(settings.presence_subject, settings.stats_subject,
                             count=self.telemetry.note_event)
+        self.standin.fleet.wishes = bool(settings.directory_api)   # the wish route needs it (RT-6.70 step 1)
         # the unattended metrics page (#158): the console's own reading on
         # the service nkey, and the scrape token that gates it; both or
         # neither, the settings check pairs them
@@ -258,7 +259,7 @@ class Console:
             "/v1/notices/confirm-all": self._confirm_all_notices, ANSWER_PATH: self._answer,
             trustsend.PATH: self._trust_send, owntrust.PATH: self._own_trust,
             owntrust.RETRY_PATH: self._own_trust_retry, verdicts.PATH: self._verdict,
-            remarks.PATH: self._remark,
+            remarks.PATH: self._remark, wishes.PATH: self._wish,
             served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace,
             HOMES_PATH: self._homes_list, HOMES_ACT_PATH: self._homes_act,
             MY_AGENTS_PATH: self._my_agents, KEYS_PATH: self._keys_list, KEYS_ACT_PATH: self._keys_act,
@@ -270,6 +271,7 @@ class Console:
         self.verdict_bounds = {b: answers.Bounds() for b in verdicts.BEHAVIORS}
         self.early_limits = early.Limits()  # early renewals of all sessions (#1349)
         self.trust_bounds = trustsend.Bounds()  # RT-6.52 step 6: per person
+        self.wish_bounds = trustsend.Bounds()  # RT-6.70: per person
         self.join_pending = joinpending.Entries()  # RT-6.51 step 12: the logins that wait, in memory only
         # the Manage page's calls to the login service as the person (RT-6.50); off
         # without its address
@@ -320,7 +322,8 @@ class Console:
                                               # an answer with a signed approval (RT-6.56)
                                               ANSWER_PATH: answers.REQUEST_PROOF_MAX,
                                               verdicts.PATH: verdicts.ALLOW_MAX,
-                                              remarks.PATH: remarks.REQUEST_MAX},
+                                              remarks.PATH: remarks.REQUEST_MAX,
+                                              wishes.PATH: wishes.REQUEST_MAX},
                                  host=self.settings.listen_host,
                                  port=self.settings.listen_port)
         await self._http.start()
@@ -858,6 +861,11 @@ class Console:
             return None
         if record.get("home") != req.home or record.get("signer") != view.anchor():
             return self._trust_refused("owner", 403)
+        return await self._home_refused(headers, req.home)
+
+    async def _home_refused(self, headers: dict[str, str], home: str) -> httpd.Response | None:
+        """None when the login service's `GET /v1/homes`, asked anew, lists `home` as the person's own and
+        not retired; else 403 `owner`, or 503 when it gives no list."""
         got = await self._as_person(headers)
         if isinstance(got, httpd.Response):
             return got
@@ -865,13 +873,65 @@ class Console:
         try:
             answer = await self.directory.list(got[1])
         except homes.Unreachable as exc:
-            log.warning("console trust: the homes: %s", exc)
+            log.warning("console: the homes: %s", exc)
             return self._trust_refused("unavailable", 503)
         if answer.status != 200 or not isinstance(answer.doc, dict):
             return self._trust_refused("unavailable", 503)
-        if req.home not in _live_homes(answer.doc.get("owned")):
+        if home not in _live_homes(answer.doc.get("owned")):
             return self._trust_refused("owner", 403)
         return None
+
+    def _wish_asked(self, headers: dict[str, str]
+                    ) -> tuple[auth.Operator, wishes.Request] | httpd.Response:
+        """Who wishes, and what: the page's own fetch, a session, a body as it must be; or the refusal."""
+        if not self._same_origin(headers):
+            return self._trust_refused("cross_site", 403)
+        person = self._operator(headers)
+        if person is None:
+            return _unauthorized()
+        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return self._trust_refused("media_type", 415)
+        raw = headers.get(":body", "").encode("latin-1")
+        if len(raw) > wishes.REQUEST_MAX:
+            return self._trust_refused("body", 413)
+        try:
+            return person, wishes.decode_request(raw)
+        except wishes.BadRequest as exc:
+            return httpd.Response.json({"state": "body", "why": str(exc)}, status=400, headers=API_HEADERS)
+
+    async def _wish(self, query: dict[str, str], headers: dict[str, str]) -> httpd.Response:
+        """`POST /v1/fleet/wish` (RT-6.70 step 1, #1643): the home owner's unsigned wish that one of their
+        own agents coordinate or review, published under their own NATS credential. No fresh login is asked:
+        the right does not depend on it, and a wish grants nothing. 404 `unknown` for an agent not in view,
+        403 `owner` unless the login owns both the agent and the home (the attestation, then `/v1/homes`),
+        409 `no_coordinator` for a crown `on` in a home without one (an `end` passes), 409 `no_reviewers` for a
+        reviewer `on` while the home's hosts state "Designated Reviewers: No", 429 `rate`; NATS refusing also the
+        second publish on a fresh credential is 403 `refused`."""
+        asked = self._wish_asked(headers)
+        if isinstance(asked, httpd.Response):
+            return asked
+        person, req = asked
+        view = self._view(self._session_token(headers))
+        if req.agent not in view.fleet.agents():
+            return self._trust_refused("unknown", 404)
+        if not view.fleet.owns(req.agent, req.home, view.anchor()):
+            return self._trust_refused("owner", 403)
+        if not self.wish_bounds.take(person.sub or person.username):    # before the login service is asked
+            return self._trust_refused("rate", 429)
+        if no := await self._home_refused(headers, req.home):
+            return no
+        if switched := view.fleet.switched_off(req.home, req.role) if req.want == "on" else "":
+            return self._trust_refused(switched, 409)
+        return await self._send_wish(view, req)
+
+    async def _send_wish(self, view: View, req: wishes.Request) -> httpd.Response:
+        wish = req.wish(int(time.time()))
+        sent = await wishes.send(view, req, wish)
+        if sent != "sent":
+            return self._trust_refused(sent, 403 if sent == "refused" else 503)
+        log.info("console wish: home %s agent %s %s %s by %s", req.home, req.agent, req.role, req.want,
+                 view.anchor())
+        return httpd.Response.json({"state": "sent", "until": wish.until * 1000}, headers=API_HEADERS)
 
     async def _trust_send(self, query: dict[str, str],
                           headers: dict[str, str]) -> httpd.Response:
@@ -2115,6 +2175,7 @@ class Console:
         s = self.settings
         view = View(s.presence_subject, s.stats_subject,
                     count=self.telemetry.note_event)
+        view.fleet.wishes = bool(s.directory_api)   # without it the wish route answers 501: no card offers one
         sub, in_group = operator.sub, operator.operator
 
         async def renew(refresh: str) -> auth.Tokens:

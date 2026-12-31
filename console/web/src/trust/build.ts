@@ -100,12 +100,15 @@ export function followEnvelope(i: FollowIn): Promise<Bytes> {
 
 export type PatternIn = {
   signer: string; signerKey: string; home: string; pattern: Pattern; now: number; until: number; rp: string
+  /** "Designated Reviewers: Yes" (RT-6.70 step 8); the key is left out for No. */
+  reviewers?: boolean
 }
 
 /** A `pattern` (ADR-026 point 3, #807): the organisation pattern a home's owner sets for it, signed by their own
  * passkey. `partners` is `none`, the safer value: nobody reads it yet. */
 export function patternEnvelope(i: PatternIn): Promise<Bytes> {
-  return signed("pattern", { ...owner(i), home: i.home, pattern: i.pattern, partners: "none", until: i.until }, i.rp, i.signerKey)
+  return signed("pattern", { ...owner(i), home: i.home, pattern: i.pattern, partners: "none", until: i.until,
+    ...(i.reviewers ? { reviewers: "designated" } : {}) }, i.rp, i.signerKey)
 }
 
 export type MandateIn = {

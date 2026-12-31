@@ -140,6 +140,12 @@ def add_member(owner: str, home: str, person: str) -> None:
         "act": "members", "home": home, "add_names": [person]}), 200)
 
 
+def drop_member(owner: str, home: str, person: str) -> None:
+    """`owner` takes `person` out of their home again."""
+    _act(f"{owner} takes {person} out of {home}", lambda: homes_act(person_session(owner), {
+        "act": "members", "home": home, "remove_names": [person]}), 200)
+
+
 def is_retired(user: str, home: str) -> bool:
     """Whether the login service says that `user`'s home is retired."""
     said = _act(f"{user} reads their homes", partial(homes_list, person_session(user)), 200)
@@ -412,6 +418,8 @@ def open_home(page: Page, home: str) -> Locator:
     if edit.get_attribute("aria-expanded") != "true":
         edit.click()
     coordinator_switch(page, home).wait_for()
+    for label in (COORDINATOR_SWITCH, REVIEWERS_SWITCH):
+        expect(coordination(page, home).get_by_text(label, exact=True)).to_be_visible()
     return row
 
 
@@ -437,14 +445,58 @@ def remove_home(page: Page, home: str) -> None:
         raise StepFailed(f"removing a home asked {asked}, not one question")
 
 
+# The words of the steering roles (RT-6.70, #1643), all here: PatternSwitch.tsx's two switches with their groups and what
+# they say after a passkey was removed, removal.ts's words for what ends and what comes instead, and roles.ts's and
+# RoleMarks.tsx's for a role on an agent's card and in the list.
+COORDINATOR_SWITCH, REVIEWERS_SWITCH = "Designated Coordinator", "Designated Reviewers"
+YES, NO = "Yes", "No"
+NO_COORDINATOR, A_COORDINATOR = "No coordinator", "Coordinator"
+WITH_REVIEWERS, NO_REVIEWERS = "Designated Reviewers", "No designated reviewers"
+COORDINATOR, REVIEWER = "Coordinator", "Reviewer"               # the buttons of the card
+WEARS_CROWN, REVIEWS = "coordinator", "reviewer"                # a role that is held: the tooltip, and the symbol's name
+
+
 def coordinator_switch(page: Page, home: str) -> Locator:
     return page.get_by_role("group", name=f"Coordinator of {home}", exact=True)
 
 
+def reviewers_switch(page: Page, home: str) -> Locator:
+    return page.get_by_role("group", name=f"Reviewers of {home}", exact=True)
+
+
 def coordinator_option(page: Page, home: str, coordinator: bool) -> Locator:
-    """One side of the switch; "Coordinator" has the crown's name before its own."""
-    name = re.compile(r"Coordinator$") if coordinator else re.compile(r"^No coordinator$")
-    return coordinator_switch(page, home).get_by_role("button", name=name)
+    """One side of "Designated Coordinator"."""
+    return coordinator_switch(page, home).get_by_role("button", name=YES if coordinator else NO, exact=True)
+
+
+def reviewers_option(page: Page, home: str, reviewers: bool) -> Locator:
+    """One side of "Designated Reviewers"."""
+    return reviewers_switch(page, home).get_by_role("button", name=YES if reviewers else NO, exact=True)
+
+
+def sign_ended_pattern(page: Page, home: str, ended: str) -> Locator:
+    """"Sign" beside the switches, where the passkey that signed them was removed; `ended`: what they said."""
+    return coordination(page, home).get_by_role("button", name=f"Sign: {ended} in {home}", exact=True)
+
+
+def ended_pattern(page: Page, home: str, ended: str) -> Locator:
+    """The words beside that button."""
+    return coordination(page, home).get_by_text(f"{ended}: passkey removed", exact=True)
+
+
+def role_button(page: Page, role: str) -> Locator:
+    """A role on the open card of an agent of one's own, in a home of one's own. Its tooltip says the state."""
+    return page.get_by_role("complementary", name="Detail").get_by_role("button", name=role, exact=True)
+
+
+def role_symbol(page: Page, name: str, says: str) -> Locator:
+    """A role's symbol in the list, in the row of the agent of that name on the bus."""
+    return agent_row(page, name).get_by_role("img", name=says, exact=True)
+
+
+def crown_pill(page: Page, home: str) -> Locator:
+    """What the open card of the coordinator says to everyone but its owner."""
+    return page.get_by_role("complementary", name="Detail").get_by_text(re.compile(rf"^\s*coordinator of ~?{re.escape(home)}$"))
 
 
 def save_button(page: Page, home: str) -> Locator:
@@ -452,7 +504,7 @@ def save_button(page: Page, home: str) -> Locator:
 
 
 def save_with_passkey(page: Page, home: str) -> None:
-    """Signs the switch's pick; the button goes once the record is sent, else the page says why not."""
+    """Signs what the two switches show, one record for both; the button goes once the record is sent, else the page says why not."""
     save_button(page, home).click()
     try:
         save_button(page, home).wait_for(state="detached")
@@ -756,6 +808,49 @@ def agent_title(page: Page, name: str) -> Locator:
     """The heading of the open card of this agent: its name on the bus is the heading's tooltip."""
     return page.get_by_role("complementary", name="Detail").get_by_role("heading", level=1) \
         .and_(page.get_by_title(name, exact=True))
+
+
+MADE_UP_JOIN = "https://console.example/your-home"
+
+
+def made_up_join(page: Page) -> None:
+    """From the page's next load on, "Add agent" shows this made-up address in the place of the console's join links, for
+    the default home and for each of the person's own: a picture may show no such link (`pictures.LOGIN_LINK`), and the
+    local stack's console, on plain http, may have none to give. All else of the two answers stays the console's."""
+    entry = {"url": MADE_UP_JOIN, "record": None, "commands": []}
+
+    def me(route: Any) -> None:
+        answer = route.fetch()
+        said = answer.json() if answer.ok else None
+        if not isinstance(said, dict):
+            return route.fulfill(response=answer)
+        plain = {"base": MADE_UP_JOIN, "owner": "", "release": None, "marketplace_name": "", "marketplace": None}
+        return route.fulfill(response=answer, json={**said, "join": plain | entry})
+
+    def homes(route: Any) -> None:
+        answer = route.fetch()
+        said = answer.json() if answer.ok else None
+        if not isinstance(said, dict):
+            return route.fulfill(response=answer)
+        names = [h.get("name") for h in said.get("owned", []) if not h.get("retired")]
+        return route.fulfill(response=answer, json={**said, "join": dict.fromkeys(names, entry)})
+
+    page.route("**/v1/me", me)
+    page.route("**/v1/homes", homes)
+
+
+def show_add_agent(page: Page, home: str, harness: str) -> Locator:
+    """The drawer "Add an agent", opened on the Agents page, with this home and this harness's tab."""
+    page.get_by_role("button", name="Add agent", exact=True).first.click()
+    drawer = page.get_by_role("dialog", name="Add an agent", exact=True)
+    # it draws itself anew once it has read the homes, and a tab picked before that is lost
+    where = drawer.get_by_role("combobox")
+    where.locator("option", has_text=home).wait_for(state="attached")
+    where.select_option(home)
+    tab = drawer.get_by_role("tab", name=harness, exact=True)
+    tab.click()
+    expect(tab).to_have_attribute("aria-selected", "true")
+    return drawer
 
 
 def goal(page: Page, title: str) -> Locator:

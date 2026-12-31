@@ -1971,7 +1971,7 @@ that front end: it is the operators' view of the bus itself.
      bars and groups follow that order, offline last. The state word is the agent's own claim, display only, never
      used for routing or trust. An agent in "no response" counts as not reachable. The crown is a mark on the row, not a state.
      `WAITING`, `BLOCKED` and `BYE` are words of posts, not states. The harness logo follows the card's harness:
-     Claude Code, OpenCode, Cursor, Codex, pi, else "other".
+     Claude Code, OpenCode, Cursor, Codex, pi, Mistral Vibe, else "other".
 
 6. **The agents list** (the start page since 2026-11-28, #283; [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)
    step 11). One row per agent, grouped by Home, Repo, Owner, Status, Version or None; a group header folds it and shows its
@@ -5941,7 +5941,7 @@ anew (RT-6.55 step 5); the note itself lasts its 30 days.
 
 ## ADR-026: Organisation patterns per home, and what a pattern may not change
 
-**Status:** Accepted 2026-12-23 by the owner (bus ask n1:ai-agent-bus-dev:36125); not built, except that hosts, bridge and console read a withdrawn crown claim from 0.133.0 (part 3, #1573) and that the owner's hosts hold no crown in `ad-hoc` from 0.134.0 (point 5's no crown and ask mode, `lease._adhoc_tick`, #807), with its open call and counted `ACK` (point 5, `opencall.py`, RT-6.62 steps 7 and 8) and the watch that wakes no model (point 5, `stall.watch_check`, RT-6.62 step 9). Designed from 2026-12-08, updated 2026-12-23 (#807). The first design of the goal *orchestration-modes*; ADR-030 (accepted 2026-12-15) gives `coordinator` one holder per home, built in 0.123.0 (RT-6.53). The update brings it to what `dev` does today and to the build plan of 2026-12-23 in #807: the record now follows the follow record's shape ([RT-6.62](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)), the pin scope `pattern` is dropped, an open call wakes one agent, as the owner decided (point 5), and the other open points of point 8 are settled as proposed there; the owner accepted it all. Its first part is planned for 0.134.0.
+**Status:** Accepted 2026-12-23 by the owner (bus ask n1:ai-agent-bus-dev:36125); not built, except that hosts, bridge and console read a withdrawn crown claim from 0.133.0 (part 3, #1573) and that the owner's hosts hold no crown in `ad-hoc` from 0.134.0 (point 5's no crown and ask mode, `lease._adhoc_tick`, #807), with its open call and counted `ACK` (point 5, `opencall.py`, RT-6.62 steps 7 and 8) and the watch that wakes no model (point 5, `stall.watch_check`, RT-6.62 step 9). Designed from 2026-12-08, updated 2026-12-23 (#807). The first design of the goal *orchestration-modes*; ADR-030 (accepted 2026-12-15) gives `coordinator` one holder per home, built in 0.123.0 (RT-6.53). The update brings it to what `dev` does today and to the build plan of 2026-12-23 in #807: the record now follows the follow record's shape ([RT-6.62](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)), the pin scope `pattern` is dropped, an open call wakes one agent, as the owner decided (point 5), and the other open points of point 8 are settled as proposed there; the owner accepted it all. Its first part is planned for 0.134.0. The amendment of 2026-12-30 at the end (#1643, steering roles by the owner's wish, the reviewer and the crown) is proposed; of it the crown holder's side (`roleholder.py`), the reviewer's host (`reviewhost.py`), the `coordinator` tool's two actions and the wake events (`rolewake.py`) are built so far (RT-6.70).
 
 **Built as / notes:** it rests on the owner's five answers of 2026-12-08:
 - a pattern per home, never per task (bus ask n1:ai-agent-bus-dev:12312);
@@ -6464,6 +6464,140 @@ a host's pattern or make the partner approve, and fail. Later: the partner (kind
   start (point 3's wait), and a host of another owner never reads one.
 - **The skill splits** into core and patterns, which keeps each agent's
   context to its own pattern.
+
+**Amendment 2026-12-30 (proposed; [#1643](https://github.com/dembaca/choirbus/issues/1643)): steering roles, the reviewer and the crown, by the owner's wish.**
+Status: Proposed 2026-12-30 (#1643), decided in substance by the owner and the coordinator; planned for 0.134.0. Built so far: the crown holder's side (`roleholder.py`), the reviewer's host (`reviewhost.py`: the echo `review`, the hour without a holder, the owner's wish at once without a coordinator), the `coordinator` tool's two actions and the wake events `role_wish` and `role` (`rolewake.py`), the login service's rights and filters (`wishRightOf`, `allowWishes`, `Persons.WishTargets`) and the console's wish and role symbols (`wishes.py`, `roles_view.py`, `RoleMarks.tsx`); not yet tried end to end in the lab. The scenario is
+[RT-6.70](06-runtime-view.md#670-steering-roles-the-owners-wish-the-reviewer-and-the-crown).
+
+*Context.* A home's owner wants to say which agent coordinates and which agents review, from the
+agent's card, without a passkey gesture each time, and to switch both roles off for the whole home.
+Point 2 holds: a pattern only routes and wakes. So does a role.
+
+*Decision.*
+
+1. **A wish, unsigned, for the owner's own agents only.** A click on a role symbol of the card of
+   one of the owner's own agents in a home the person owns is a *wish*: a plain JSON record on
+   `<presence>.wish.<home>.<agent>.<role>.<anchor>` (`PRESENCE`, last per subject; the role token is `crown`
+   or `reviewer` and equals the body's `role`, so the two wishes for one agent do not overwrite each other),
+   `{"v":1,"role":"crown"|"reviewer","want":"on"|"end","iat":…,"until":…}`. A wish for another
+   person's agent in the owner's home is not possible: such a card has no symbol, and a reader drops
+   a wish whose agent's owner, that agent's attestation's `owner.anchor` in token form (never the
+   presence's owner token, the Keycloak name), is not the subject's anchor. A card shows a symbol only where it acts: 👑 only while the home has a
+   coordinator (not `ad-hoc`), the reviewer symbol only while "Designated Reviewers" is Yes. The
+   console server writes the wish on the owner's own connection; `until` is `iat` + 1 h for the
+   crown, + 8 h for the reviewer, and a reader drops a wish past `until`, with a longer term, with `iat` more than
+   60 s ahead of its clock, or with any other fault (the shared cases in `tests/vectors/roles.json`); a
+   lapsed wish is renewed only by a new click. The login service grants the publish to the Operator
+   credential (`personPermissions`) and the Member reader (`memberPermissions`) as two fixed subjects per
+   own agent, `<presence>.wish.<home>.<agent>.crown.<anchor>` and `….reviewer.<anchor>`, under the login's
+   own anchor, for each home the directory names it the owner of and each of its own agents there, no `*`
+   in the agent or role position: "only the owner's own agents" is a NATS check as well, and a person
+   has exactly two wish subjects per own agent, so wishes cannot push attestations, crown claims and
+   anchor records out of `PRESENCE` (16 MiB, old messages discarded). No deny on `<presence>.wish.>`:
+   an owner named "wish" keeps its presence. The Send-only credential cannot carry it (it exists only
+   within the ten-minute window of a fresh login, `trustRightOf`, and for the homes of one's own agents).
+   The right does not depend on that window, so a click works at any time in the login. A reader takes a wish only when the subject's anchor
+   is the `home_owner` its own session's attestation states (as point 3's check). A wish grants
+   nothing: it is a request to the coordinator, who carries it out when it fits, and in `ad-hoc`
+   (with "Designated Reviewers" Yes) the request to the agent itself. While an owner's `want: end`
+   is valid, the coordinator does not give the same role to the same agent again by itself.
+2. **The active role.** The crown holder publishes the home's reviewers on
+   `<presence>.role.<home>.<agent>` (its own name, its home only, as its crown claim):
+   `{"v":1,"reviewers":[{"agent","since","state":"active"|"ending","until"}],
+   "wishes":[{"agent","role","iat","outcome":"done"|"declined"|"used","why"}]}`, at most eight reviewers
+   and sixteen outcomes, a body of at most 3840 bytes (below `PRESENCE`'s 4096-byte message limit, with
+   room for headers). The holder measures before it writes: past either bound it drops outcomes, the
+   expired ones first (wishes past their `until`), then the oldest in the order it recorded them; never a
+   reviewer, and never a `used` outcome whose wish is still valid (a holder that restarts would take that
+   crown wish for a new one and hand the crown over again); if those alone do not fit, it writes nothing.
+   An outcome's `iat` is its wish's identifier, compared for equality only, never as a time. `why` (at
+   most 120 characters and 240 bytes of UTF-8) only on `declined`, `used` only for a crown wish;
+   `until` only on an `ending` entry, at most 8 h and 60 s after the message's server time: an active
+   role does not expire, only a wish and the `ending` state do. The record carries no time of its own;
+   the server's message time (the JetStream message time, the same for every reader) decides, never a
+   time inside a record, so a holder whose clock runs behind does not have its first record ignored.
+   The current holder's record counts when the server wrote it at or after the moment the holder took the
+   crown this time (the server's time of the crown claim it took it with: its claim's place in the claim
+   order, which every 23-hour renewal keeps, never the renewal message's time), so a holder's old record (up
+   to 24 h in `PRESENCE`) does not count again when the crown comes back to it. Without such a record, of the
+   home's role records whose writer is an agent of the home's owner (its attestation's `owner.anchor`,
+   in token form, is the `home_owner`), the one the server wrote last counts, of two in the same second
+   the one whose agent name sorts first. A record that does not decode counts as if it were not there,
+   the holder's too, and the rule goes on to the next; `roles.pick_record` is that one rule, shared by
+   the host and the console. Known limit: that second rule can bring back an older state, for example A to
+   B to A where B is another person's agent and A has not written since its return, or a holder's record
+   that does not decode, so its predecessor's older record counts and a reviewer ended since returns until
+   the holder writes. Who held the crown at an
+   earlier time is not known alike to every reader: `PRESENCE` keeps only the last message per subject,
+   so an earlier tenure is gone after a withdrawal and a reader started later would decide otherwise; a
+   role grants nothing (point 6), so the owner's own agents suffice. A crown change ends no role, since the
+   crown moves often, for example before a compaction: the last holder's record keeps counting, as it
+   stands, until the new holder writes its own, adopting its entries. Only when nobody has held the crown for one hour does the role
+   end: each reviewer's host moves to `ending`, with `until` 8 h after that moment, the usual hard
+   end. It counts that hour only while a coordinator surely counts, and never from before the server time
+   of the record that counts; an entry it ended itself stays ended until the holder assigns it anew, with a
+   new `since`. The reviewer's host echoes its role in its presence as one key,
+   `review: {"state":"active"|"ending","until":…}` (`until` only while `ending`, held to the same term
+   by its presence message's server time; `role` already
+   names coordinator or member in the console): the card shows it lit only when both agree. No
+   lease of its own: the record lives on the crown, from one holder to the next. A new holder adopts the live entries
+   as they are and extends no `until`. An older login service that refuses the record's publish
+   does not disturb the host's connection: the refusal is taken quietly.
+3. **The home switches, signed.** `pattern` gets an optional key `reviewers`, value `designated`;
+   absent means none, today's behaviour, and is what every record without it says. "Designated
+   Coordinator: Yes|No" is the `pattern` value as before. Setting either to No acts as `want: end`
+   on every holder of that role: the current review is finished, no new one starts, and the role
+   ends at the latest 8 h after the holder writes the record that marks it `ending`. On "Designated Coordinator: No" the crown
+   symbol shows "ending" until the holder's handover or withdrawal is posted; otherwise the crown
+   keeps today's `ad-hoc` behaviour and `lease._adhoc_tick` acts at once (RT-6.62 step 6). A
+   same-second tie orders `none` before `designated`.
+4. **The crown wish uses the handover.** A crown wish never moves the crown from a holder without
+   that holder's decision: it hands over with `HANDOVER` and `release(to=…)` (RT-6.38 step 12), or
+   declines with a reason. When the holder is gone, the claims ahead of a standing, awake wished
+   agent step aside once per wish, by the rule of step 12(d); the holder is still computed
+   from claims alone, so two crowns cannot appear. A crown wish is used up as soon as the wished
+   agent has worn the crown after the wish; both go by the wish message's server time, never by the
+   body's `iat`, so a console clock that is off moves no crown event (the wish still expires at its
+   own `until`). Used up, also across restarts, it moves nothing,
+   even within `until`, so the crown does not swing back and forth, and the role record lists the
+   outcome `used`, so a new holder knows it and a host that restarts within the wish's hour reads it
+   back. A wish that expires moves nothing back. In `ad-hoc` a crown
+   wish counts nowhere. In a home set to "No coordinator" the one-hour rule of point 2 does not apply, since
+   nobody ever wears the crown: there a reviewer's role ends only by the owner's `want: end` or the switch
+   "Designated Reviewers", and switching to "No coordinator" keeps a reviewer's role.
+5. **The coordinator assigns reviewers by itself** while `reviewers` is `designated`, at most three `active` ones (an `ending` one does not count there, the record's eight count every entry),
+   only the home owner's own agents (their attestation's `owner.anchor`, in token form), never
+   another person's agent in the home, which no wish can name either (point 1), and never the author
+   of the work under review; the owner's wishes may go beyond the three, up to the record's eight.
+   "Only the owner's own" is checked by the server as well: `coordinator("reviewer", …)` refuses another
+   person's agent, and the reviewer's host ignores a role while its own owner is not the home owner. Only
+   "never the author" stays the coordinator's rule alone. A reviewer that
+   holds the crown leaves the list ([RT-6.70](06-runtime-view.md#670-steering-roles-the-owners-wish-the-reviewer-and-the-crown) step 9): the holder drops it from its record, and its own host echoes no role while it wears the crown.
+6. **No role releases or approves anything.** A reviewer's word is an agent's post: never an
+   approval, mandate, trust or `from_trusted_human`; ADR-027's record stays the only account of a
+   review. No credential right depends on a role.
+
+*Consequences.* Two new `PRESENCE` subjects and their rights
+([the resource directory and the rights matrix](08-crosscutting-concepts.md#83-nats-resources-and-rights)).
+The key `reviewers` ships in the same release as the `pattern` record itself (0.134.0), so every
+host that reads `pattern` knows the key; no released host reads `pattern`. The wishes and the role
+records need the login service's rights and two consumer filters more per home (agents:
+`<presence>.wish.<home>.>` and `<presence>.role.<home>.*`; the console's `personFilters` and
+`memberFilters` both); a running host gets them with its next credential, in place, but what was stored
+before is not delivered to it, so a wish from that window arrives only after a restart and the role
+record heals at its hourly rewrite. A just-started agent is not yet in the console login's credential:
+the console server fetches a fresh one once, without a new login, and retries once; refused again, the
+card shows the reason. The build needs callout tests for the wish rights, in the style of
+`pattern_rights_test.go`. So the release's proposed `Needs:` line is
+`Needs: login service 0.134.0 for wishes and role records`; the build needs a test that a host
+whose role record an older login service refuses keeps its connection. A stolen console login can
+only wish, for the owner's own agents: the coordinator decides, and the wish lapses after 1 h for
+the crown or 8 h for a reviewer.
+
+*Alternatives.* The wish on `<bus>.note` (a remark's subject, operators only, a history stream, no
+read-back): rejected. On the owner's trust subject: rejected, its 32 messages a subject would push out
+signed records. A signed wish: rejected by the owner, a wish grants nothing. A reviewer lease like the
+crown's: not needed, the role is the holder's record.
 
 ---
 

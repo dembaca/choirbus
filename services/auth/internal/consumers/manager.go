@@ -474,6 +474,13 @@ func (m *Manager) desired(agent, anchor, home string, channels []string, goals, 
 	// beside it why an asked-for home was not granted, when it is halted or retired (RT-6.50
 	// step 8); a host before 0.114.0 drops that one as a subject it does not know
 	filters = append(filters, m.cfg.Presence+".directory."+agent+".v1", m.cfg.Presence+".homestate."+agent+".v1")
+	if home != "" && slices.Contains(channels, home) {
+		// The steering roles of the home (RT-6.70 step 3): its owner's role wishes, six tokens,
+		// and its crown holder's role record, four; the hello's home alone, so a guest reads
+		// neither. Neither overlaps another filter: <presence>.*.* has three tokens, and every other
+		// four-token filter a second token of its own.
+		filters = append(filters, m.cfg.Presence+".wish."+home+".>", m.cfg.Presence+".role."+home+".*")
+	}
 	if home != "" && slices.Contains(channels, home) && goals {
 		// The home's goal record (RT-6.46): one subject, the home's own, so a
 		// guest of the home reads nothing there and the lobby none. Last per
