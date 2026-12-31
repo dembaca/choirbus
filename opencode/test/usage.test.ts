@@ -251,3 +251,57 @@ test("RT-6.9 step 2: OpenCode usage: the uncovered front per input type (h_in, h
   assert.deepEqual(inputSplit({ in: 20, read: 80, w: 0, out: 0 }, t2.ctx, 400)[3], { in: 0, read: 0, w: 0 })
   assert.deepEqual(inputSplit({ in: 20, read: 80, w: 5, out: 0 }, t2.ctx, 0)[3], { in: 20, read: 80, w: 5 })
 })
+
+test("RT-6.9 step 2: OpenCode usage: a compaction that fails counts again", () => {
+  const tr = new Tracker()
+  tr.injected("i".repeat(400))          // 100 tokens of overhead
+  tr.event("session.compaction.started", { sessionID: "s1", reason: "auto" })
+  tr.event("session.compaction.failed", { sessionID: "s1", reason: "auto" })
+  request(tr, tok(100, 4))
+  assert.deepEqual(tr.take(), stat({ req: 1, req_ovh: 1, a_in: 100, a_out: 4, o_in: 100, o_out: 4 }))
+})
+
+test("RT-6.9 step 2: OpenCode usage: a failed tool counts its error message", () => {
+  const tr = new Tracker()
+  tr.event("session.step.started", { sessionID: "s1" })
+  tr.event("session.tool.input.started", { sessionID: "s1", id: "b", name: "bash" })
+  tr.event("session.tool.called", { sessionID: "s1", id: "b", input: { command: "ls" } })
+  tr.event("session.tool.failed", { sessionID: "s1", id: "b", error: { message: "boom!" } })
+  const s = tr.ctx.sums.at(-1)!
+  assert.equal(s[TASK], cp(pyJson({ command: "ls" })) + cp("boom!"))
+  assert.equal(tr.take(), null)
+})
+
+test("RT-6.9 step 2: OpenCode usage: while compacting, steps, texts and tool calls change nothing", () => {
+  const tr = new Tracker()
+  tr.user("u".repeat(400))
+  tr.event("session.compaction.started", { sessionID: "s1", reason: "auto" })
+  const before = [...tr.ctx.sums.at(-1)!]
+  tr.event("session.step.started", { sessionID: "s1" })
+  tr.event("session.text.ended", { sessionID: "s1", text: "t".repeat(40) })
+  tr.event("session.tool.input.started", { sessionID: "s1", id: "z", name: "bash" })
+  tr.event("session.tool.called", { sessionID: "s1", id: "z", input: { command: "ls" } })
+  assert.deepEqual(tr.ctx.sums.at(-1), before)
+  assert.equal(tr.take(), null)
+})
+
+test("RT-6.9 step 2: OpenCode usage: a failed wait_for_events result is not split", () => {
+  const tr = new Tracker()
+  request(tr, tok(10, 1), [{ id: "w", name: "ai-agent-bus_wait_for_events", input: {} }])
+  const body = JSON.stringify([{ kind: "message", post: { id: "p1", message: "DONE · merged" }, from_agent: true }])
+  tr.event("session.tool.failed", { sessionID: "s1", id: "w", content: [{ type: "text", text: body }], error: { message: "" } })
+  const s = tr.ctx.sums.at(-1)!
+  // One block, whole, in the call's own category: the posts inside are not read out.
+  assert.equal(s[COORDINATION], 0)
+  assert.equal(s[OVERHEAD], cp(pyJson({})) + cp(body))
+})
+
+test("RT-6.9 step 2: OpenCode usage: a text with no step is split by the context's shares", () => {
+  const tr = new Tracker()
+  tr.user("u".repeat(300))
+  tr.injected("i".repeat(100))
+  tr.event("session.text.ended", { sessionID: "s1", text: "t".repeat(40) })
+  // 300 of 400 characters task work: 30 of the 40 characters are, 10 overhead, nothing fresh.
+  assert.deepEqual(tr.ctx.sums.at(-1), [330, 110, 0])
+  assert.deepEqual(tr.ctx.fresh, [300, 100, 0])
+})
