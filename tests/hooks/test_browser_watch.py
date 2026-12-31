@@ -331,7 +331,9 @@ def test_no_test_begins_when_its_limit_would_end_after_run_sh_s(tmp_path: Path) 
 
 
 def test_the_limits_fit_into_run_sh_s() -> None:
-    minutes = re.search(r'^phase "tests" (\d+) ', (BROWSER / "run.sh").read_text(), re.MULTILINE)
+    # the part without a name: the parts that name themselves carry their own limit, and conftest.py's budget is the
+    # shared run's alone
+    minutes = re.search(r'^TESTS_LIMIT=(\d+)', (BROWSER / "run.sh").read_text(), re.MULTILINE)
     all_of_them = re.search(r"^ALL_SEC = (\d+)", (BROWSER / "conftest.py").read_text(), re.MULTILINE)
     assert minutes and all_of_them and int(all_of_them[1]) < int(minutes[1]) * 60
 
