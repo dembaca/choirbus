@@ -9,7 +9,8 @@ vi.mock("../trust/passkey", async (orig) => ({
 
 import { NO_RIGHT_TIP } from "./useMyAgents"
 import type { AgentsDraft } from "./Homes"
-import { CoordinationSettings } from "./Homes"
+import { actFailure, CoordinationSettings, SIGNED_OUT } from "./Homes"
+import { SignedOutError } from "../api/http"
 import type { ConsoleApi, HomeAct, HomeAgents, HomeRecord, KeysView, Operator, TrustSend } from "../api/types"
 import { loads, MANDATE_TERM, parse, unb64u } from "../trust/signedobj"
 import { endNoted, loadMandate, noteEnd, onMandates, saveMandate, type SavedMandate } from "../trust/mandateStore"
@@ -454,6 +455,29 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     expect(p.acts).toEqual([]) // the entry without a signature was not ended
     expect(p.sent).toEqual([])
     expect(endNoted("hu-dion", "alpha", Math.floor(Date.now() / 1000))).toBe(false)
+  })
+
+  it("does not say sent where the session ended before the second step (#1383)", async () => {
+    expect(actFailure(new SignedOutError())).toBe(SIGNED_OUT) // what the page's act answers then
+    expect(actFailure(new Error("the console is down"))).toBe("the console is down")
+    for (const [agents, pickHome, word] of [[{ mandate: STANDING }, "", "could not be ended"], [undefined, "web", "failed"]] as const) {
+      forget()
+      const api = { trustSend: async () => {} } as unknown as ConsoleApi
+      const home: HomeRecord = { name: "alpha", owner: "dion", public: true, ...(agents ? { agents } : {}) }
+      let draft: AgentsDraft = {}
+      const tree = () => all(render(() => CoordinationSettings({
+        home, draft, setDraft: (patch: Partial<AgentsDraft>) => { draft = { ...draft, ...patch } },
+        onAct: async () => actFailure(new SignedOutError()),
+        by: { api, anchor: "hu-dion", view: VIEW }, homes: { own: ["web"], member: [] },
+      })))
+      const button = (w: string) => tree().find((e) => e.type === "button" && textOf(e.props.children).includes(w))
+      const el = tree().find((e) => e.type === "select" && e.props["aria-label"] === "Whose coordinator gives tasks in alpha")
+      ;((el as unknown as { props: { onChange: (e: { target: { value: string } }) => void } })?.props.onChange)({ target: { value: pickHome } })
+      ;(button("Save with passkey")?.props as { onClick: () => void }).onClick()
+      ;(button("Sign")?.props as { onClick: () => void }).onClick()
+      await vi.waitFor(() => { expect(textOf(tree())).toContain(`the entry without a signature ${word}: ${SIGNED_OUT}`) })
+      expect(textOf(tree())).not.toContain("Sent.")
+    }
   })
 
   it("says the entry was not ended either where both steps of an end fail (#1383)", async () => {

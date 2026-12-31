@@ -1140,6 +1140,14 @@ function usePatternsKept(): void {
   useEffect(() => onPatterns(() => { setKept((n) => n + 1) }), [])
 }
 
+/** What `act` answers where the console session ended (#1383): the page goes to the login and nothing was
+ * changed. The mandate's line names it; it is not the page's error. */
+export const SIGNED_OUT = "Your console session ended."
+
+/** Why an act failed, as `act` answers it. */
+export const actFailure = (e: unknown): string =>
+  e instanceof SignedOutError ? SIGNED_OUT : e instanceof Error ? e.message : String(e)
+
 /** Draws the page anew after a mandate record was signed (#1383), so its "not signed" mark says what stands. */
 function useMandatesKept(): void {
   const [, setKept] = useState(0)
@@ -1208,11 +1216,11 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
       setDrafts((was) => draftsAfter(was, body))
       if (body.act === "agents") setAgentsDrafts((was) => ({ ...was, [body.home]: AGENTS_EMPTY }))
     } catch (e: unknown) {
-      why = e instanceof SignedOutError ? null : e instanceof Error ? e.message : String(e)
-      if (why !== null) setError(why)
+      why = actFailure(e)
+      if (why !== SIGNED_OUT) setError(why) // a session that ended is no error of the page: it goes to the login
     }
     await load() // the page's data after a failed act too (#1383): what stands may have changed
-    return why // the mandate's second step names it in its line (#1383); nothing else looks
+    return why // the mandate's second step names it in its line (#1383), a session that ended too; nothing else looks
   }, [api, load])
   const confirm = useCallback((text: string) => {
     try { return window.confirm(text) } catch { return false }
