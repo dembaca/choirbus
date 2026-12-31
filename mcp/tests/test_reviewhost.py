@@ -460,3 +460,28 @@ def test_the_presence_states_review_as_every_reader_takes_it(monkeypatch: pytest
     assert roles.decode_review(body["review"], T0, T0) == roles.Review("ending", T0 + 100)
     assert "review" not in json.loads(nb._presence_body("bye"))
     assert json.loads(encode_presence("online", review={"state": "active"}))["review"] == {"state": "active"}
+
+
+# --- an end wish that ran out while the host was away (RT-6.70 step 7) --------------------------------------
+
+async def test_an_owners_end_that_ran_out_while_the_host_was_away_still_ends_the_role(bus: ReviewerBus,
+                                                                                      home: Home) -> None:
+    home.adhoc = True
+    _offer(ME, "reviewer", iat=T0, at=T0, term=600)
+    assert await _tick(T0 + 1, holder="") == {"state": "active"}
+    _offer(ME, "reviewer", "end", iat=T0 + 100, at=T0 + 100, seq=2, term=600)  # until T0 + 700
+    assert await _tick(T0 + 800, holder="") == {"state": "ending", "until": T0 + 800 + EIGHT_H}
+
+
+async def test_an_owners_end_older_than_a_newer_assignment_does_not_cut_it(bus: ReviewerBus, home: Home) -> None:
+    _offer(ME, "reviewer", "end", iat=T0, at=T0, term=600)            # until T0 + 600
+    _record(_me(since=T0 + 1000), at=T0 + 1000)                       # the holder assigns it later
+    assert await _tick(T0 + 1001) == {"state": "active"}
+    home.adhoc = True                                                 # "Designated Coordinator: No"
+    assert await _tick(T0 + 1100, holder="") == {"state": "active"}
+
+
+async def test_an_on_wish_past_its_until_starts_no_role(bus: ReviewerBus, home: Home) -> None:
+    home.adhoc = True
+    _offer(ME, "reviewer", iat=T0, at=T0, term=600)
+    assert await _tick(T0 + 700, holder="") is None

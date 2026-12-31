@@ -210,14 +210,19 @@ def _owner_of(agent: str) -> str:
     return att.owner_anchor if att is not None else ""
 
 
-def _counts(held: HeldWish, home_owner: str, now: float) -> bool:
+def _owners(held: HeldWish, home_owner: str) -> bool:
     """The owner wishes only for their own agents (step 3): the subject's anchor and the wished agent's owner are
-    the home's owner, and the wish has not run out."""
+    the home's owner."""
     if held.anchor != home_owner or _owner_of(held.agent) != home_owner:
         _note(("foreign", held.agent, held.wish.role, held.seq),
               "roles: a wish for %s (%s) dropped: not the home owner's own agent", held.agent, held.wish.role)
         return False
-    return now < held.wish.until
+    return True
+
+
+def _counts(held: HeldWish, home_owner: str, now: float) -> bool:
+    """The owner's own (`_owners`), and the wish has not run out."""
+    return _owners(held, home_owner) and now < held.wish.until
 
 
 def wishes(now: float | None = None) -> list[HeldWish]:
@@ -233,9 +238,18 @@ def _wish_for(agent: str, role: str, now: float) -> HeldWish | None:
     return next((h for h in wishes(now) if h.agent == agent and h.wish.role == role), None)
 
 
-def own_wish(agent: str, now: float) -> HeldWish | None:
-    """The owner's valid reviewer wish for `agent` (the reviewer's host without a coordinator, RT-6.70 step 7)."""
-    return _wish_for(agent, "reviewer", now)
+def own_wish(agent: str, now: float, role_since: int | None = None) -> HeldWish | None:
+    """The owner's valid reviewer wish for `agent` (the reviewer's host without a coordinator, RT-6.70 step 7).
+    With `role_since` (a role runs, started then, by the wish's `iat` or the entry's `since`): the owner's last
+    `want: end` also after its `until`, while it is newer than that start, so an end that ran out while the host
+    was away still ends the role, and an old end never cuts a newer assignment. An `on` counts only before `until`."""
+    held = _wish_for(agent, "reviewer", now)
+    if held is not None or role_since is None:
+        return held
+    late, ground = _wishes.get((agent, "reviewer")), _ground()
+    if late is None or late.wish.want != "end" or late.wish.iat <= role_since or ground is None or not ground[1]:
+        return None
+    return late if _owners(late, ground[1]) else None
 
 
 def _candidates() -> list[RoleCandidate]:

@@ -20,7 +20,8 @@ At each crown tick (`tick`, after the holder's part, lease.role_tick):
 - Without a coordinator (`ad-hoc` counts, `pattern.no_crown`) and on a sure `designated` (step 7): the owner's
   valid wish for this agent takes effect at once, without any holder, once per wish (by its `iat` and `want`): `on`
   makes the role `active`, `end` turns it `ending`. The wishes are the holder's reader's (`roleholder.wishes`: the
-  home owner's own, for the owner's own agents, `now < until`). The role outlasts its wish: it ends only by the
+  home owner's own, for the owner's own agents, `now < until`; an `end` also after it, while it is newer than the
+  running role). The role outlasts its wish: it ends only by the
   owner's `want: end` or the switch, and the one-hour rule does not apply. When the home gets a coordinator
   again, a role taken from a wish that the role record does not list turns `ending`, ENDING_SEC on: the review
   in hand is finished, and the holder may assign it anew; a listed role the owner wished as well counts as
@@ -231,12 +232,15 @@ def _ended_here(k: Kept, now: float) -> Kept:
 def by_wish(k: Kept, reviewers: str | None, now: float) -> Kept:
     """Without a coordinator (step 7): the owner's valid wish for this agent, once per wish, on a sure
     `designated`; a sure `none` turns the role `ending` (step 8); in doubt nothing changes. The owner's last word
-    holds both ways: an end cuts the entry read last, an `on` clears that cut."""
+    holds both ways: an end cuts the entry read last, an `on` clears that cut. An `end` acts after its `until`
+    too, while it is newer than the running role (`roleholder.own_wish`)."""
     from . import pattern
 
     if reviewers == pattern.NO_REVIEWERS:
         return _ended_here(k, now)
-    held = roleholder.own_wish(_bus.name, now) if _bus is not None and reviewers == pattern.DESIGNATED else None
+    started = (k.wish_iat if k.by_wish else k.since) if k.state else None  # a late `end` only for a newer one
+    held = roleholder.own_wish(_bus.name, now, started) if _bus is not None and reviewers == pattern.DESIGNATED \
+        else None
     if held is None or (held.wish.iat == k.wish_iat and k.wish_want in ("", held.wish.want)):
         return k
     k = replace(k, wish_iat=held.wish.iat, wish_want=held.wish.want)
