@@ -14,6 +14,10 @@ What stays here: how to build, run and test the server, its settings, the
 Keycloak client and the deployment notes, and the few statements that stand
 nowhere else (under `## What it reads`).
 
+**The login:** the access token is **verified against the realm's JWKS** before
+anything is served (RISK-12), and nothing is stored on disk: a session lives in
+the process.
+
 **The unattended variant** is three settings: `CB_CONSOLE_METRICS_NKEY_SEED_FILE`
 (the seed of the console's subscribe-only nkey, whose two consumers the login
 service makes), `CB_CONSOLE_METRICS_TOKEN_FILE` (the Bearer scrape token), both
@@ -46,12 +50,14 @@ this table is only the way in.
 | `/v1/homes`, `/v1/homes/act`, `/v1/my-agents` (the Manage page) | [RT-6.50](../../docs/arc42/06-runtime-view.md#650-a-persons-own-homes) |
 | `GET /v1/trust/own`, `POST /v1/trust/send` (the signed objects) | [RT-6.52](../../docs/arc42/06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects) |
 
-Five statements stand only here, and stay until a chapter takes them over:
+Six statements stand only here, and stay until a chapter takes them over:
 
 - A card's `lastPostAt`, `helloAt` and `ctx` are the own or trusted agents'
   alone, null on every other card; and a time a presence states more than 5
   minutes ahead of that presence's own server time is null too, never a guessed
   one.
+- A session's "Seen" is taken at most five times in five seconds, whatever is
+  confirmed; the sixth inside the window is a 429.
 - A login's record that names no `answer_until` (a login service before 0.111.0)
   is read, not refused: the reading takes the answer right as held, and the
   publish tells.

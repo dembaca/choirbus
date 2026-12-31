@@ -132,7 +132,7 @@ below.
 | `CB_AUTH_REQUEST_TIMEOUT` | `1.5s` | bound of one request (the token check, the directory, the answer), at most 1.8 s, or the service does not start (#1006): nats-server sends a client its first PING 2 s after its CONNECT, also during the login, and a Go client reads it before its PONG as a failed connect ("expected 'PONG', got 'PING'"); keep it below the server's callout timeout, and the server's `ping_interval` at 2 s or above |
 | `CB_AUTH_CALLOUT_RATE` | `1` | the auth callout's requests per second and source (an IPv4 address, an IPv6 /64), 0 to 1000; `0` turns the limit off, logged as a warning at the start (see "The limit per source") |
 | `CB_AUTH_CALLOUT_BURST` | `30` | the most requests a source may make at once, 1 to 10000 |
-| `CB_AUTH_CALLOUT_GATEWAYS` | — | IP addresses and CIDR prefixes, comma-separated, that carry many clients: the HTTPS gateway in front of the NATS WebSocket listener, a load balancer that source-NATs, a known NAT. Each gets 20 times the rate and burst, keyed by its own address, so list a gateway by its address: a listed IPv6 /64 would give each of its addresses such a bucket. A wrong entry refuses the start |
+| `CB_AUTH_CALLOUT_GATEWAYS` | — | IP addresses and CIDR prefixes, comma-separated, that carry many clients: the HTTPS gateway in front of the NATS WebSocket listener, a load balancer that source-NATs, a known NAT. Each gets 20 times the rate and burst, keyed by its own address, so list a gateway by its address: a listed IPv6 /64 would give each of its addresses such a bucket. A wrong entry refuses the start. Behind a gateway, NATS hands the callout the gateway's address as the client's (the TCP peer; `X-Forwarded-For` goes only into NATS's own connection name), so the theft guard sees every WebSocket login from that one network (RISK-26, the setup guide's chapter 2). |
 | `CB_AUTH_CALLOUT_SAME_NETWORKS` | — | Groups of IP addresses and CIDR prefixes, `;` between groups and `,` within one (`10.7.0.0/16,203.0.113.135/32;10.20.0.0/16,2001:db8:40::/48`): each group counts as one network for the watch against a stolen token, for an installation reached from several networks that are one place (a LAN behind a hairpin NAT and its public address; a VPN, a LAN and public addresses). At most 16 groups of 16 entries, nothing wider than IPv4 /8 or IPv6 /32, no two groups overlapping, no group overlapping a gateway prefix (and never the range the service sees gateway or proxy clients under); anything else refuses the start. The limit per source does not read it ([RT-6.34](../../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak), ADR-033 point 7, amended 2026-12-19). |
 | `CB_AUTH_BRAKE_FILE` | unset | the emergency brake (below) |
 | `CB_AUTH_KEYCLOAK_ISSUER`, `CB_AUTH_KEYCLOAK_JWKS_URL`, `CB_AUTH_KEYCLOAK_CLIENT_ID` | — | the realm and the bus's client |
@@ -253,6 +253,9 @@ group, the identity record: [section
 mappers the check needs in Keycloak (an audience mapper for `aud`, a group
 mapper for the claim): [the deployment
 view](../../docs/arc42/07-deployment-view.md#software-to-infrastructure-mapping).
+The audience mapper is not optional: Keycloak puts only `account` into `aud`
+by default, and a token whose `aud` lacks the bus's client is refused as one
+for another client.
 What only this section says:
 
 - **Signature and lifetime** against the realm's JWKS
@@ -320,6 +323,10 @@ username when that was free, else its `sub` in lower case, with a suffix `.1` to
 does not change it: hold the anchor or the `sub`, never the name the person
 shows today ([RT-6.39 step
 4](../../docs/arc42/06-runtime-view.md#639-the-channel-directory-membership-and-anchors)).
+A `sub:` line holds the Keycloak identity with that `sub` (the admin console
+shows it as the user's ID; every `issued` and `refused` log line names it),
+compared as it is; any other line holds the identity whose anchor it is,
+compared in lower case.
 An agent's `issued` log line names the `anchor` where it differs from the
 username (`owner`); otherwise the username is the anchor
 (`callout/service.go`).

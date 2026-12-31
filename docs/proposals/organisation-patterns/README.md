@@ -24,8 +24,8 @@ on the same model as its author, and that the second version was not reviewed ag
 Three architecture decisions cover the subject. Where the paper differs from them, they hold:
 
 - [organisation patterns per home (ADR-026)](../../arc42/09-architecture-decisions.md#adr-026-organisation-patterns-per-home-and-what-a-pattern-may-not-change),
-  accepted 2026-12-23, not built; its first build step is the pattern record per home
-  ([#807](https://github.com/dembaca/choirbus/issues/807), open);
+  accepted 2026-12-23, built with
+  [#807](https://github.com/dembaca/choirbus/issues/807) but for the `ad-hoc` skill file, which went into `SKILL.md`;
 - [the review record (ADR-027)](../../arc42/09-architecture-decisions.md#adr-027-the-review-record-a-signed-account-of-another-sessions-review),
   proposed, not built;
 - [homes with agents of many owners (ADR-030)](../../arc42/09-architecture-decisions.md#adr-030-homes-with-agents-of-many-owners-across-the-organisation-patterns),
