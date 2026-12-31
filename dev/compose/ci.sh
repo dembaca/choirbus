@@ -45,21 +45,32 @@ say() { printf '== %s\n' "$*"; }
 show() { python3 "$COMPOSE/browser/logcheck.py" "$COMPOSE" "$@" || true; }
 # summary <line>: one line of the run's summary
 summary() { printf '%s\n' "$1" >> "$SUMMARY"; }
+# measures <log>: a row's measures, only in the shape a row promises - anything else a log carries is dropped
+measures() {
+    sed -nE 's/^[[:space:]]*(MEASURE [a-z0-9_]+ [0-9]+ of [0-9]+)$/\1/p' "$1" | while read -r measure; do
+        summary "  - $measure"
+    done
+}
 
 # A browser part runs a script that seeds and throws away its own stack, with its own limits and its own log
 # checks (browser/run.sh, the parts of tmzu's reorder): nothing of the stack is this script's there.
 if [ "$PART" = browser-alone ] || [ "$PART" = browser-quickstart ]; then
     # Until browser/run.sh takes a part - it names the three in its own reorder, tmzu's commit - it knows no
     # argument at all and would run its whole default suite under either name. A part it does not name is
-    # skipped with a line, in the log and in the summary, rather than run as something it is not.
-    if ! grep -q -- "$PART" "$COMPOSE/browser/run.sh"; then
+    # skipped with a line, in the log and in the summary, rather than run as something it is not. The name has
+    # to stand where a case's label stands (`browser-alone)` or `browser-alone|...`), not in a comment: a mere
+    # mention must not make the whole default suite run under a part's name (tmzu, n1:ai-agent-bus-dev:75853).
+    if ! grep -qE '^[[:space:]]*[A-Za-z0-9_|-]*[[:space:]]*'"$PART"'[[:space:]]*[|)]' "$COMPOSE/browser/run.sh"; then
         say "browser part $PART: skipped, browser/run.sh names no part yet (its reorder is not in this branch)"
         summary "- **$PART** (browser): skipped, browser/run.sh takes no part yet"
         exit 0
     fi
     say "browser part $PART: browser/run.sh takes its stack up and down"
+    # Its output stays live and goes to a file as well, so that the summary can take the measures it prints
+    # (`MEASURE browser_tests <passed> of <total>`, tmzu's line) in the same two forms the smoke parts go by.
     rc=0
-    "$COMPOSE/browser/run.sh" "$PART" || rc=$?
+    "$COMPOSE/browser/run.sh" "$PART" 2>&1 | tee "$LOGS/browser" || rc=$?
+    measures "$LOGS/browser"
     summary "- **$PART** (browser): exit $rc, $((SECONDS - START)) s"
     say "browser part $PART: exit $rc, $((SECONDS - START)) s"
     exit "$rc"
@@ -70,7 +81,9 @@ fi
 # stack is seeded under one profile for good (seed.sh).
 case $PART in
     plain)
-        ROWS=(1 2 3 4 5 7 8 9 10 11 12 15 16 17 18 19 20 25)
+        # row 6 is in the list and skips itself (gone since 0.118.0): without it this part's summary says "0 not
+        # run" where ./smoke.sh says "1 not run", and the parts' union is then exactly 1 to 26
+        ROWS=(1 2 3 4 5 6 7 8 9 10 11 12 15 16 17 18 19 20 25)
         SEED=--up
         ;;
     long)
@@ -130,9 +143,7 @@ counts() {
     else
         summary "- **$PART**: no counts, the run did not reach its last line"
     fi
-    sed -nE 's/^[[:space:]]*(MEASURE [a-z0-9_]+ [0-9]+ of [0-9]+)$/\1/p' "$log" | while read -r measure; do
-        summary "  - $measure"
-    done
+    measures "$log"
 }
 
 STACK=0
