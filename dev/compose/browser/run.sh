@@ -83,8 +83,8 @@ trap 'exit 143' TERM
 rm -rf "$HERE/screenshots"
 
 # Before the stack there is no secret: this log is shown as it is.
-phase "browser install" 3 install "${TOOLS[@]}" playwright install --with-deps --only-shell chromium ||
-    { rc=$?; tail -n 40 "$LOGS/install"; exit "$rc"; }
+phase "browser install" 3 install "$HERE/install.sh" "${TOOLS[@]}" ||
+    { rc=$?; tail -n 80 "$LOGS/install"; exit "$rc"; }
 
 STACK=1
 phase "stack up" 8 seed "$COMPOSE/seed.sh" --up || { rc=$?; show "seed.sh" "$LOGS/seed" --tail 80; exit "$rc"; }
