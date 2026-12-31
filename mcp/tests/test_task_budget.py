@@ -292,6 +292,29 @@ async def test_a_floored_waiter_leaves_a_deeper_walk_it_started_after() -> None:
     assert cache.fresh("home").ended == DONE
 
 
+async def test_a_floored_waiter_never_takes_a_deeper_walk_whose_reacted_post_was_not_read_again() -> None:
+    """#1862 review: a marked post's thread cannot be read again, and the deeper walk began after the
+    floored caller came. Its answers so far below the range say how far they are sure (`reach_ms`),
+    so the caller does not take one as its window at the cap: it waits for the walk's partial end."""
+    ch, cache, flights = SlowChan(30, delay=0.04), Cache(), Flights()
+    ch.fail_at = 3  # the first walk keeps posts 29 to 24 and stops there, the cursor below them
+    await walk(ch.read, None, 0, 25, commit=_keep(cache), time_of=_at)
+    ch.fail_at = None
+    cache.touched("home", _id(25))
+
+    async def no_thread(_mm: str, timeout: float | None = None) -> Any:
+        raise TimeoutError("the bridge did not answer within 35 s")
+
+    async def deep() -> Known:
+        return await walk(ch.read, cache.fresh("home"), 0, 25, commit=_keep(cache), time_of=_at,
+                          touched=cache.marks("home"), read_thread=no_thread,
+                          progress=lambda k: flights.progress("home", k))
+
+    got = await flights.run("home", deep, deadline=_soon(2), floor=FLOOR)
+    assert got.ended == ERROR and got.reason == "a reacted post's thread was not read again"
+    assert got.reach_ms == _at(ch.posts[25]) + 1 and not flights.running("home")
+
+
 # --- the coordinator tool -----------------------------------------------------------------------
 
 ME, LEIT, A, HUMAN = "m" * 26, "l" * 26, "a" * 26, "h" * 26

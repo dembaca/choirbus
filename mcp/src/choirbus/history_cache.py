@@ -577,8 +577,8 @@ async def walk(read: ReadPage, old: Known | None, since: int, pages: int, *,
     # commit: one that changed again during the walk would come back with the count it had.
     commit(known, _NONE)
     budget = min(max(0, pages) - top.used, max(0, pages) - known.pages_held)
-    known = _bounded(await _below(read, known, since, budget, lambda k: commit(k, applied), deadline, progress,
-                                  lambda k: commit(k, _NONE), floor))
+    known = _bounded(await _below(read, known, since, budget, lambda k: commit(k, applied), deadline,
+                                  lambda k: progress(_stale(k, unread)), lambda k: commit(k, _NONE), floor))
     commit(known, applied)
     return _stale(known, unread)
 
