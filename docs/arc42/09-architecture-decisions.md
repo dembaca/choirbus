@@ -4764,7 +4764,7 @@ room should end it too is not decided ([#1134](https://github.com/dembaca/choirb
 
 ## ADR-024: Trusted people by invitation, pinned at the agent's host
 
-**Status:** Accepted 2026-12-08 (ask n1:ai-agent-bus-dev:12288); built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15 and removed in 0.123.0; the owner's keys from the login service's key list record without a host command built for 0.125.0 (RT-6.55), `choirbus-trust` and the `owner-key` kept for a transition. Open: the whole chain tested end to end, the read-only mount of the server's code (#1048). Amended by ADR-038 (2026-12-18, built 0.130.0): no `choirbus-trust`, no `owner-key` taken at a host, `trust.json` and its mark no longer read; the pin is `CB_OWNER_PIN` or the key list record (RT-6.55), whose record alone pins a host. The carrier stays for follow records (RT-6.54). What went with the term and `choirbus-trust renew` (point 6): the bound that held a console holding a key removal back to 90 days after the owner's last look at the host. Neither `CB_OWNER_PIN` nor the memory of the key list record has a term, and the record's seven-day `exp` bounds only a record that is no longer written, not one that keeps listing a removed key ([a removed key without a time bound, RISK-52](11-risks-and-technical-debt.md#111-risk-register)).
+**Status:** Accepted 2026-12-08 (ask n1:ai-agent-bus-dev:12288); built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15 and removed in 0.123.0; the owner's keys from the login service's key list record without a host command built for 0.125.0 (RT-6.55), `choirbus-trust` and the `owner-key` kept for a transition. Open: the whole chain tested end to end, the read-only mount of the server's code (#1048). Amended by ADR-038 (2026-12-18, built 0.130.0): no `choirbus-trust`, no `owner-key` taken at a host, `trust.json` and its mark no longer read; the pin is `CB_OWNER_PIN` or the key list record (RT-6.55), whose record alone pins a host. The carrier stays for follow records (RT-6.54). What went with the term and `choirbus-trust renew` (point 6): the bound that held a console holding a key removal back to 90 days after the owner's last look at the host. Neither `CB_OWNER_PIN` nor the memory of the key list record has a term, and the record's seven-day `exp` bounds only a record that is no longer written, not one that keeps listing a removed key ([a removed key without a time bound, RISK-52](11-risks-and-technical-debt.md#111-risk-register)). Amended 2026-12-31 (#1902, for 0.134.0): the right to publish on the carrier also covers the open homes a person owns or belongs to, with no agent of theirs there (the amendment of 2026-12-31 below).
 
 A design of the goal *no-remote-control* (ADR-020, its consequences). It refines
 the signed objects of ADR-022 point 6, uses ADR-021's `trust` action, and takes
@@ -5019,7 +5019,9 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      central removal would be a central right over whom a host trusts, the path
      ADR-020 forbids. The lockout covers the need.
    - **The carrier** is the login service's `TRUST` stream: a person publishes on
-     `<trust>.<home>.<own anchor>` in the homes of their own agents only, kept
+     `<trust>.<home>.<own anchor>` in the homes of their own agents only (from
+     0.134.0 also in the open homes they own or belong to, the amendment of
+     2026-12-31 below; still on their own subject only), kept
      long enough for a host that was away; when full the oldest message of the
      whole stream goes, bounded by the stream's size and its 75 % warning
      (RISK-15; [step 10a of RT-6.52](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)).
@@ -5039,7 +5041,9 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      charged to the source, so one person cannot lock others out of the console
      gateway's address. It changes nothing at the host, which judges objects by
      its pins whoever carried them. It opens the stream's shared total to every
-     person with an agent of their own in a home, who together could push out a
+     person with an agent of their own in a home (from 0.134.0 to every member
+     of the bus who owns or belongs to an open home, the amendment of
+     2026-12-31 below), who together could push out a
      removal an absent host has not read yet.
 
 9. **What this closes, what it bounds, and what is left.**
@@ -5145,6 +5149,77 @@ sends through the console. The brake or a lost right takes effect at the next
 connect, as before at the latest when the credential's minute ends. A record
 may reach a home twice when a connection fails under a publish; a host takes it
 once.
+
+### Amendment 2026-12-31: the carrier also takes a person's records for the open homes they own or belong to
+
+**Status:** Decided by the owner, 2026-12-31 (the proposal n1:ai-agent-bus-dev:71202 and the owner's answer, post `u4khywzn1fdguy7j35rgb8syyc`; [#1902](https://github.com/dembaca/choirbus/issues/1902)); the login service's part
+built for 0.134.0, the console's part not yet.
+
+Until 0.133.x the login service gave a person the right to publish on
+`<trust>.<home>.<own anchor>` only for the homes in which an agent of theirs
+held a credential (point 8). A setting signed while no agent ran in a home did
+not reach that home, and the person had to sign once more after the agent's
+start. The owner asked for a signed setting to wait on the bus until an agent
+starts.
+
+**Decision:** from 0.134.0 the right covers
+
+1. the homes of the person's own running agents, as before, whoever owns the
+   home, and
+2. every open home the person owns or is a member of, a home that a group of
+   their token's claim gives included (ADR-043 point 5), also when no agent of
+   theirs runs there.
+
+Open is what every list of a person's homes means by it: neither halted nor
+retired. A home offered for a handover stays its owner's and its members' until
+the handover is accepted, while its groups give nobody anything in that time
+(ADR-043 point 4). The list is read at every issue of a credential and holds at
+most 64 homes, the bound of a member's sphere (ADR-035 point 2): the homes of
+the person's agents come first and are never cut, also when they alone are more
+than 64 (they had the right before, without a bound), the rest follow by name
+while there is room, and a home beyond the bound gets no right, which the login
+service logs.
+
+**Why a membership gives the right now, though point 8 said it does not.** What
+point 8 withdrew was the subject of a person sent in to another owner's hosts,
+`<trust>.in.<home>.<anchor>`; it stays gone. The subject here is the person's
+own. Each host judges a record by its own pin of its own owner's keys, so a
+record on a person's subject counts only at the hosts of that person's own
+agents; the agents of other people in the home act on their own owner's subject
+alone. The carrier decides nothing, as before: the right is a coarse filter.
+
+**What does not change:** the right comes only from a fresh login (10 minutes)
+and ends with its window; a person publishes on their own subject only, as an
+exact subject, never a wildcard; halted and retired homes are left out; without
+an anchor in the directory there is no right; a member's reader has none; the
+send-only credential follows the same list, so a member of the bus who owns or
+belongs to an open home gets one; and the hosts' rules are untouched: 0.134.0
+changes nothing at a host.
+
+**Known limits:**
+
+- **A record cannot be taken back.** It waits for up to the stream's 90 days,
+  in the 32 places of one home and person, and nobody can purge it. A person
+  removed from a home leaves their records there; added again, the records
+  count again while their `until` runs. They are that person's own word about
+  their own agents only. A home whose 32 places are in use loses the oldest
+  record with each new one; what that costs a record still in force is left to
+  a later release.
+- **A credential in hand outlasts a membership** until its expiry, at most the
+  10 minutes of the login window.
+- **A host installation that never looked for a setting before** does not count
+  a record signed before its first look: it notes the present time and stays at
+  the strict default until the person signs once more (ADR-025's amendment of
+  2026-12-23, point 2). So a record waits for every installation that has run
+  an agent of the person before, not for a brand-new one. An installation whose
+  entry in the login store was lost looks like a new one.
+- **The bound of 64 homes.** A person with more gets no right for the homes
+  beyond it in which no agent of theirs runs, and a setting does not reach them.
+
+**Consequences:** the stream's shared total (point 8) is open to every member
+of the bus who owns or belongs to an open home, no longer only to those with an
+agent in one; the sizing and the 75 % warning stay the bound. Which settings
+the console sends to a home without an agent is the console's part.
 
 ## ADR-025: The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes
 
@@ -5664,10 +5739,11 @@ the host tells them apart.
    locked:** `all`.
    **To withdraw,** the person signs `all`, a newer record. It counts on arrival; after a start or a lost connection nothing is
    relaxed until the carrier was read to its end. Held back, it is bounded by `until`.
-   **Known limit:** the login service lets a person send only to a home where an agent of theirs runs (RT-6.52 step 10a). A home
-   without one keeps the older record on the carrier. An agent that starts there later, on a host that acted on the older record
-   and never saw the newer one, follows the older until its `until`. The page names each home the newest did not reach and sends
-   it again.
+   **Known limit:** to 0.133.x the login service lets a person send only to a home where an agent of theirs runs (RT-6.52
+   step 10a). A home without one keeps the older record on the carrier. An agent that starts there later, on a host that acted on
+   the older record and never saw the newer one, follows the older until its `until`. The page names each home the newest did not
+   reach and sends it again. From 0.134.0 the login service also lets a person send to an open home they own or belong to with no
+   agent of theirs there (ADR-024's amendment of 2026-12-31, which has the limits that remain); the page still sends as before.
 3. **The home is the one the login service attests for the session;** the ask must stand in it, and its words never name it.
    The signer must be the host's pinned owner. In a guest channel the other home's bridge would vouch for the yes, hence the
    signature there.
@@ -10769,7 +10845,9 @@ narrower than `view-users` reads a group's members.
    agent's trust list: trusted humans come from the host's own settings, attested by the login service
    (`callout.Service.attest`, [RT-6.16](06-runtime-view.md#616-who-may-wake-an-agent)), and a group changes no
    attestation. Their posts are not `from_trusted_human`, and they approve nothing
-   ([RT-6.11](06-runtime-view.md#611-asking-a-human)). Their answer right in the console stays ADR-035's:
+   ([RT-6.11](06-runtime-view.md#611-asking-a-human)). From 0.134.0 they may leave their own signed
+   settings for their own agents in the home (ADR-024's amendment of 2026-12-31); no other person's agent
+   trusts them by that. Their answer right in the console stays ADR-035's:
    only asks of agents that are theirs or trust them. The build adds tests that prove it: in
    `services/auth/internal/callout`, a person in a home only through a group is granted the home but is in no
    agent's attestation and gets no answer subject for an agent that does not trust them; and in `mcp/tests/`,

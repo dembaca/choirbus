@@ -3,7 +3,9 @@ package callout
 // A home's Keycloak groups at each credential (ADR-043 point 5, RT-6.61): an agent's channels,
 // a member's sphere and an operator's channels are granted from the group claim of the token
 // presented at that issue, never from stored state. A group member is a member and nothing more:
-// no attestation, no trust and no answer right of their own (ADR-043 point 8).
+// no attestation, no trust and no answer right of their own (ADR-043 point 8). The trust right
+// below (GroupTrustHomes) is no trust either: it lets them leave their own signed settings for
+// their own agents, and no other person's agent trusts them by it.
 
 import (
 	"context"
@@ -33,6 +35,13 @@ type GroupPersons interface {
 	ReadableOf(ctx context.Context, who directory.Who) ([]string, error)
 }
 
+// GroupTrustHomes is a PersonTrustHomes that also gives the open homes the person owns or belongs
+// to, with the token's group claim (directory.Persons, RT-6.52 step 10a from 0.134.0): the homes
+// of their own agents first; cut says that the directory left some out at its bound.
+type GroupTrustHomes interface {
+	TrustHomesOf(ctx context.Context, who directory.Who) (homes []string, cut bool, err error)
+}
+
 // SetHomeGroups sets the operator's allowed home groups (CB_AUTH_HOME_GROUPS_FILE,
 // CB_AUTH_HOME_GROUP_PARENT); nil: none. Before Serve.
 func (s *Service) SetHomeGroups(a *homegroups.Allowed) { s.groups = a }
@@ -60,6 +69,16 @@ func sphereOf(ctx context.Context, sd PersonSphere, who directory.Who) (director
 		return gs.SphereOf(ctx, who)
 	}
 	return sd.Sphere(ctx, who.Sub)
+}
+
+// trustHomesOf reads the homes of a person's trust right (RT-6.52 step 10a): with the homes they
+// own or belong to and the claim where th takes it, else the homes of their own agents alone.
+func trustHomesOf(ctx context.Context, th PersonTrustHomes, who directory.Who) (homes []string, cut bool, err error) {
+	if gt, ok := th.(GroupTrustHomes); ok {
+		return gt.TrustHomesOf(ctx, who)
+	}
+	homes, err = th.TrustHomes(ctx, who.Sub)
+	return homes, false, err
 }
 
 // SphereOf lets memberScope reach the directory's SphereOf through memberDir.
