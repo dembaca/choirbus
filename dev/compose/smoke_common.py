@@ -106,11 +106,24 @@ def known(row: str, what: str, issue: str) -> None:
     say(f"   KNOWN FAILURE {what} [{issue}]")
 
 
+# A run on a public runner sets this (ci.sh does): its job log is read by anyone, and the detail of a failed check is
+# a tail of the server's log or an object a row was given, either of which can carry a login link, a code or a secret.
+# Without it, as on a machine, the detail stays with the row's line.
+NO_DETAIL = "CB_SMOKE_NO_DETAIL"
+
+
+def _detail(detail: object) -> str:
+    """`: <detail>`, or nothing at all when the run says its log is public."""
+    if detail == "" or os.environ.get(NO_DETAIL) == "1":
+        return ""
+    return ": " + str(detail)[:300]
+
+
 def check(row: str, cond: bool, what: str, detail: object = "") -> bool:
     if cond:
         ok(row, what)
     else:
-        bad(row, f"{what}{': ' + str(detail)[:300] if detail != '' else ''}")
+        bad(row, f"{what}{_detail(detail)}")
     return cond
 
 

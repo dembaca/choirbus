@@ -88,6 +88,10 @@ case $PART in
     quickstart) export COMPOSE_FILE=compose.yml:compose.quickstart.yml:browser/compose.runner.yml ;;
     *) export COMPOSE_FILE=compose.yml:browser/compose.runner.yml ;;
 esac
+# The job log is public: a failed check keeps its row and its words and drops the detail, which is a tail of the
+# server's own log or an object a row was given - the file of the run that a check prints back is what withheld the
+# whole rows log of every part (smoke_common._detail).
+export CB_SMOKE_NO_DETAIL=1
 
 case $PART in
     plain)
