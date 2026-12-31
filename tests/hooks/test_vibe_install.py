@@ -68,14 +68,16 @@ class Machine:
             env=env, cwd=self.top, capture_output=True, text=True, timeout=60)
 
     def install_pty(self, answer: bytes = b"", *, early: bytes = b"",
-                    settings: dict[str, str] | None = None) -> tuple[int, str, str]:
+                    settings: dict[str, str] | None = None,
+                    workspace: Path | None = None) -> tuple[int, str, str]:
         """Install with stdin and stdout on one pseudo-terminal (#1904).
 
         `early` is typed when the build starts ("building the server's environment");
         `answer` is typed only once the question "[y/N]" appears, so an answer the parser
-        flushed before the question cannot count. Returns (returncode, terminal text with
-        CRLF normalized, stderr). The child is killed in `finally`, so a hang leaves
-        nothing running (#1377).
+        flushed before the question cannot count. `workspace` overrides the project folder
+        (a name with control characters, for the %q test). Returns (returncode, terminal
+        text with CRLF normalized, stderr). The child is killed in `finally`, so a hang
+        leaves nothing running (#1377).
         """
         env = {"PATH": f"{self.top}/bin:{os.environ['PATH']}", "HOME": f"{self.top}/home", "LANG": "en_US.UTF-8",
                "TMPDIR": str(self.top), "CB_AGENT_HOMES": "lab", **(settings or {})}
@@ -84,7 +86,7 @@ class Machine:
         try:
             proc = subprocess.Popen(
                 [str(ROOT / "scripts/vibe-plugin-install.sh"), "--checkout", str(ROOT),
-                 "--workspace", str(self.project)],
+                 "--workspace", str(workspace or self.project)],
                 env=env, cwd=self.top, stdin=slave, stdout=slave, stderr=subprocess.PIPE)
             os.close(slave)
             slave = -1
@@ -310,6 +312,18 @@ def test_only_a_typed_yes_installs(machine: Machine, answer: bytes, installs: bo
         assert machine.server_env()["CB_RESPONSIBLE_HUMAN"] == "Alex"
     else:
         assert not (machine.project / ".vibe").exists()
+
+
+def test_the_question_escapes_a_control_character_folder_name(machine: Machine) -> None:
+    """%q holds (#1904 review): a folder name with ESC and CR must not reach the terminal
+    raw — with %s put back this test goes red, which is what pins the escaping."""
+    ws = machine.top / "bad\x1b[2K\rname"
+    ws.mkdir()
+    code, term, err = machine.install_pty(b"n\n", workspace=ws, settings={"CB_JOIN_URL": JOIN_URL})
+    assert code == 1
+    assert "Is that you? [y/N]" in term  # the question was asked, in the escaped folder
+    assert "\x1b" not in term and "\r" not in term  # no raw escape or carriage return reaches the terminal
+    assert not (ws / ".vibe").exists()
 
 
 def test_a_flag_sets_no_setting(machine: Machine) -> None:
