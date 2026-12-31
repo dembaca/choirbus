@@ -687,7 +687,7 @@ server's setting, listed with it above, which the login service no longer reads
 `services/auth/nats-server.example.conf` names several of them in comments;
 it changes with the service.
 
-### The bridge (40)
+### The bridge (41)
 
 All in `services/bridge/`, read in `internal/config/config.go`. The last
 three renames come with the bridge's agent bots
@@ -712,6 +712,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 | `CB_BRIDGE_METRICS_LISTEN_ADDR` | `CB_BRIDGE_METRICS_LISTEN_ADDR` | no | `internal/config/config.go`, `cmd/bridged/metrics.go` | new with 0.133.0: no old spelling; the metrics page's listener (ADR-044), empty = off |
 | `BRIDGE_MM_ALLOW_HTTP` | `CB_BRIDGE_MM_ALLOW_HTTP` | yes | `internal/config/config.go`, `cmd/bridged/main.go`, `internal/mmws/mmws.go`, `internal/registrar/mattermost/adapter.go` | |
 | `BRIDGE_MM_TEAM` | `CB_BRIDGE_MM_TEAM` | yes | `internal/config/config.go` | |
+| `CB_BRIDGE_MM_SITE` | `CB_BRIDGE_MM_SITE` | yes | `internal/config/config.go`, `cmd/bridged/requests.go` | new with 0.134.0: no old spelling; the Mattermost site's own address, the one people open, for the console's chat links (#796), https or http to a loopback host; empty = the bridge answers no chat link request |
 | `BRIDGE_MM_TOKEN_FILE` | `CB_BRIDGE_MM_TOKEN_FILE` | yes | `internal/config/config.go` | |
 | `BRIDGE_MM_URL` | `CB_BRIDGE_MM_URL` | yes | `internal/config/config.go`, `cmd/bridged/main.go` | |
 | `BRIDGE_NATS_SEED_FILE` | `CB_BRIDGE_NATS_SEED_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | |
@@ -744,7 +745,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 have no `MM` in their names; the rename gives them one, as the rule says:
 `CB_BRIDGE_MM_BOT_PREFIX` and `CB_BRIDGE_MM_HIDE_BOT_DM`.
 
-### The console (46)
+### The console (48)
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
 | `CONSOLE_ADDR` | `CB_CONSOLE_ADDR` | no | `console/server/src/console_server/config.py` | |
@@ -766,6 +767,7 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CONSOLE_STATS_SUBJECT` | `CB_CONSOLE_STATS_SUBJECT` | no | same | |
 | `CB_CONSOLE_BUS_SUBJECT` | `CB_CONSOLE_BUS_SUBJECT` | no | same | new with #285 (RT-6.43 step 14): no old spelling; the bus's subject prefix for a person's answer, the login service's `CB_AUTH_SUBJECT_PREFIX`, default `bus` |
 | `CB_CONSOLE_TRUST_SUBJECT` | `CB_CONSOLE_TRUST_SUBJECT` | no | same | new with #817 slice 5 (RT-6.52 step 10c): no old spelling; the trust carrier's subject prefix for a person's signed object, the login service's `CB_AUTH_TRUST_PREFIX`, which it must equal (another one makes every send a `refused` one), default `trust` |
+| `CB_CONSOLE_REQ_PREFIX` | `CB_CONSOLE_REQ_PREFIX` | no | same | new with #796: no old spelling; the request scaffold's subject prefix for the console's chat link request, the login service's `CB_AUTH_REQ_PREFIX`, default `req` |
 | `CB_CONSOLE_NAME_PREFIXES` | `CB_CONSOLE_NAME_PREFIXES` | no | same, `fleet.py` | new with #467: no old spelling; the bot username prefixes the agent list strips |
 | `CONSOLE_TOKEN_ALGS` | `CB_CONSOLE_TOKEN_ALGS` | no | same | |
 | `CB_CONSOLE_SERVE_LOGIN_ISSUER` | `CB_CONSOLE_SERVE_LOGIN_ISSUER` | no | `console/server/src/console_server/config.py` | new with 0.110.0 (RT-6.48): no old spelling; served as `CB_LOGIN_ISSUER`; `https://` with a host, no user, query or fragment; never the console's own issuer, client or NATS address, no blank, backslash, control, format (a bidi mark, a zero-width space) or lone surrogate character in any served value |
@@ -790,6 +792,7 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CB_CONSOLE_DIRECTORY_API` | `CB_CONSOLE_DIRECTORY_API` | no | same, `config.py`, `homes.py` | new with 0.114.0 (RT-6.50 step 10): the login service's admin API, `https://` or `http://` on loopback, no path; the Manage page's calls go there as the person; unset: the page is off (501) |
 | `CB_CONSOLE_DIRECTORY_CA_FILE` | `CB_CONSOLE_DIRECTORY_CA_FILE` | no | same | new with 0.114.0: the admin listener's CA; only beside `CB_CONSOLE_DIRECTORY_API` |
 | `CB_CONSOLE_GRAFANA_URL` | `CB_CONSOLE_GRAFANA_URL` | no | same, `config.py` | new with 0.133.0 (ADR-044): the dashboard the Stats page's service tiles link to, `https://` or `http://` with a host and no user, else the start fails; unset: no link |
+| `CB_CONSOLE_CHAT_SITE` | `CB_CONSOLE_CHAT_SITE` | no | same, `config.py`, `threads.py` | new with 0.134.0 (#796): the one chat site the bridge's chat links may lead to, `https://` with a host, no user and no path, else the start fails; a link to any other site is never shown; unset: no chat link |
 | `CB_CONSOLE_NATS_TLS_NAME` | `CB_CONSOLE_NATS_TLS_NAME` | no | same; `nats_read.py`, `metrics_service.py` | new with 0.127.0: the name the NATS server's certificate is checked against and sent as SNI, in the readers, the metrics reading and the readiness check, so the console can dial the cluster's internal address of a server whose certificate names only its public name; empty: the URL's host; only beside a `tls://` `CB_CONSOLE_NATS_URL` |
 | `CONSOLE_WEB_DIR` | `CB_CONSOLE_WEB_DIR` | no | same, `app.py`; `console/server/Dockerfile` | |
 | `VITE_CONSOLE_API` | `VITE_CB_CONSOLE_API` | no | `console/web/src/main.tsx`, `console/web/src/api/http.ts`, `console/web/vite.config.ts`; `console/server/Dockerfile` | build time only; Vite passes only `VITE_` names to the page, so `VITE_` stays in front; since 0.106.0 the app reads the new name only, and `vite.config.ts` refuses the build when the old name is set alone or to a different value, and warns when both are equal (0.103.0 to 0.105.0: the new name first, else the old one) |

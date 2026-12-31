@@ -18,8 +18,8 @@ const away: Ask = {
   cardSha256: "a".repeat(64), consoleAnswer: true,
 }
 
-const row = (ask: Ask) => renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} onThread={noop} />)
-const unfolded = (ask: Ask) => renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onThread={noop} />)
+const row = (ask: Ask) => renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} onThread={noop} onOpenThread={() => {}} />)
+const unfolded = (ask: Ask) => renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onThread={noop} onOpenThread={() => {}} />)
 
 describe("an ask of an agent whose session ended (#1547)", () => {
   it("the row says only away beside open, no agent gone", () => {
@@ -133,7 +133,7 @@ describe("an ask of an agent whose session ended (#1547)", () => {
   })
 
   it("a login too old for the no after a yes shows the way to a fresh one", () => {
-    const stale = (ask: Ask) => renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onThread={noop}
+    const stale = (ask: Ask) => renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onThread={noop} onOpenThread={() => {}}
       login={{ stale: true, href: "/login?fresh=1" }} />)
     expect(stale({ ...away, sent: "go" })).toContain("Log in again")
     expect(stale({ ...away, sent: "go" })).toContain('aria-pressed="true"')

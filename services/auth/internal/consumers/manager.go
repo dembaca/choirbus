@@ -79,6 +79,9 @@ type Config struct {
 	PauseAfterLoss time.Duration
 	Log            *slog.Logger
 	Now            func() time.Time // the clock; nil: time.Now
+	// AfterFunc is a hook for tests: the read consumers' deletion after ReadLife runs
+	// through it; nil: time.AfterFunc.
+	AfterFunc func(d time.Duration, f func())
 	// BeforeBye is a hook for tests: WatchByes calls it with the agent after
 	// it read a bye and before it removes anything.
 	BeforeBye func(agent string)
@@ -286,6 +289,7 @@ const (
 	errStreamNameInUse  = 10058
 	errStreamNotFound   = 10059
 	errConsumerNotFound = 10014
+	errMessageNotFound  = 10037 // a direct get's "no message stored on the subject"
 )
 
 // api calls a JetStream API subject with a JSON request and decodes the
@@ -1333,8 +1337,11 @@ const closedReason = "home halted or retired"
 
 // SweepChannel ends at once every consumer's reading of a channel that was halted
 // or retired (ADR-023 point 5, RT-6.50 step 8). It deletes the consumers whose
-// filters name the channel as a whole subject token. Only a console login's
-// consumer that names other channels too stays: it loses the closed one's filter
+// filters name the channel as a whole subject token, and a read of the home's
+// posts (#796): its latest read's filter names the home alone (`ch.<home>.<agent>`),
+// so the sweep finds it by its metadata, like the brake finds every consumer of
+// the person's, and takes it only when it is still the one it saw. Only a console login's consumer
+// that names other channels too stays: it loses the closed one's filter
 // and keeps its position (trim); when that fails it is deleted, and the login's
 // next credential makes it again. A stream's trims start after its deletes, and the
 // sweep goes on to the next stream meanwhile: a busy login holds up no delete, and a
@@ -1365,19 +1372,47 @@ func (m *Manager) SweepChannel(ctx context.Context, channel string) error {
 	for _, st := range m.sweptStreams() {
 		var stay []loginConsumer
 		err := m.sweepInfo(ctx, []string{st}, func(ci *nats.ConsumerInfo) string {
+			md := ci.Config.Metadata
 			switch {
-			case !home.names(ci.Config):
-				return ""
-			case home.trims(ci.Config): // not deleted here
-				stay = append(stay, loginConsumer{st, ci.Name, ci.Config.Metadata[metaPerson]})
-				return ""
+			case home.names(ci.Config):
+				if home.trims(ci.Config) { // not deleted here
+					stay = append(stay, loginConsumer{st, ci.Name, md[metaPerson]})
+					return ""
+				}
+				return "filter"
+			case st == BusStream && md[metaPerson] != "" && md[metaAgent] == "" && md[metaChannels] == channel:
+				// a read of the home's posts (#796): the search's filter names the home
+				// alone, so it is found by its metadata, never by its name. It ends at
+				// once, however young — the home's halt ended the membership the read
+				// stood on — but like the reads' own sweep only when it is still the
+				// one this sweep saw (dropReadSwept, without the age).
+				return m.closedRead(ctx, ci, channel, &errs)
 			}
-			return "filter"
+			return ""
 		}, closedReason)
 		errs = append(errs, err)
 		trims.start(ctx, stay)
 	}
 	return errors.Join(append(errs, trims.wait())...)
+}
+
+// closedRead ends the read of the closed home that the sweep found by its metadata:
+// at once, however young — the home's halt ended the membership the read stood on —
+// but under the person's lock and only when the home in its metadata is still the
+// closed one (dropReadSwept, without the age). A failure goes to errs and the sweep
+// goes on to the next consumer like sweepInfo's own.
+func (m *Manager) closedRead(ctx context.Context, ci *nats.ConsumerInfo, channel string, errs *[]error) string {
+	gone, err := m.dropReadSwept(ctx, ci, false, channel)
+	if err != nil {
+		*errs = append(*errs, err)
+		return ""
+	}
+	if gone {
+		md := ci.Config.Metadata
+		m.log.Info("consumers", "event", "removed", "person", md[metaPerson], "consumer", ci.Name,
+			"reason", closedReason, "by", "metadata")
+	}
+	return ""
 }
 
 // sweep deletes the consumers this service made whose metadata choose names
@@ -1417,9 +1452,18 @@ func (m *Manager) sweepInfo(ctx context.Context, streams []string, choose func(c
 }
 
 // WatchBrake looks at the brake every BrakeInterval until ctx ends and
-// removes the consumers of the owners it holds. It returns at once.
+// removes the consumers of the owners it holds. It also sweeps the reads'
+// consumers, at once here — the manager's start — and with every look: a
+// read's deletion runs by a timer in this process alone, so a restart within
+// ReadLife or a failed delete would else leave it standing (SweepReads, #796).
+// It returns at once.
 func (m *Manager) WatchBrake(ctx context.Context, b BrakeCheck) {
 	go func() {
+		cctx, cancel := context.WithTimeout(ctx, sweepTimeout)
+		if err := m.SweepReads(cctx); err != nil && ctx.Err() == nil {
+			m.log.Warn("consumers", "event", "read sweep failed", "reason", err.Error())
+		}
+		cancel()
 		t := time.NewTicker(m.cfg.BrakeInterval)
 		defer t.Stop()
 		for {
@@ -1430,6 +1474,9 @@ func (m *Manager) WatchBrake(ctx context.Context, b BrakeCheck) {
 				cctx, cancel := context.WithTimeout(ctx, sweepTimeout)
 				if err := m.SweepBrake(cctx, b); err != nil && ctx.Err() == nil {
 					m.log.Warn("consumers", "event", "brake sweep failed", "reason", err.Error())
+				}
+				if err := m.SweepReads(cctx); err != nil && ctx.Err() == nil {
+					m.log.Warn("consumers", "event", "read sweep failed", "reason", err.Error())
 				}
 				cancel()
 			}

@@ -287,3 +287,19 @@ def test_the_bus_prefix_is_one_token_of_its_own(monkeypatch: pytest.MonkeyPatch)
         monkeypatch.setenv("CB_CONSOLE_BUS_SUBJECT", bad)
         with pytest.raises(config.ConfigError, match="CB_CONSOLE_BUS_SUBJECT"):
             config.find()
+
+
+def test_the_request_prefix_is_one_token_of_its_own(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#796: the console's chat link request goes out on
+    <CB_CONSOLE_REQ_PREFIX>.chatlinks.<login>, default `req`; a prefix with a dot or a
+    wildcard, or one of the other prefixes, `deliver` or `notice`, refuses the start."""
+    for k, v in {"CB_CONSOLE_PUBLIC_URL": "https://console.example", "CB_CONSOLE_LOGIN_OFF": "1",
+                 "CB_CONSOLE_NATS_URL": "nats://127.0.0.1:4222"}.items():
+        monkeypatch.setenv(k, v)
+    assert config.find().req_subject == "req"
+    monkeypatch.setenv("CB_CONSOLE_REQ_PREFIX", "ask")
+    assert config.find().req_subject == "ask"
+    for bad in ("a.b", "req*", ">", "presence", "stats", "bus", "trust", "deliver", "notice"):
+        monkeypatch.setenv("CB_CONSOLE_REQ_PREFIX", bad)
+        with pytest.raises(config.ConfigError, match="CB_CONSOLE_REQ_PREFIX"):
+            config.find()

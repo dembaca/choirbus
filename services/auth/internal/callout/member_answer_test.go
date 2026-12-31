@@ -156,11 +156,18 @@ func deniedEach(t *testing.T, a *agent, subjects []string) {
 }
 
 func TestWithoutAnAnswerableHomeTheMembersReaderPublishesOnlyItsSeen(t *testing.T) {
-	p := memberPermissions("bus", "ann~k", "login", memberAnswer{})
+	p := memberPermissions("bus", "ann~k", "login", memberAnswer{}, "")
 	if got := p.Pub.Allow; len(got) != 1 || got[0] != notices.ConfirmSubject("ann~k", "login") {
 		t.Errorf("publish rights %v", got)
 	}
-	p = memberPermissions("bus", "ann~k", "login", memberAnswer{homes: []string{"annown"}})
+	// with the request prefix, the chat link request of this login under the anchor
+	// comes with the Seen (#796: a member is the console's main reader)
+	p = memberPermissions("bus", "ann~k", "login", memberAnswer{}, "req")
+	if got := p.Pub.Allow; !slices.Equal([]string(got), []string{
+		notices.ConfirmSubject("ann~k", "login"), "req.chatlinks.ann~k.login"}) {
+		t.Errorf("publish rights %v", got)
+	}
+	p = memberPermissions("bus", "ann~k", "login", memberAnswer{homes: []string{"annown"}}, "")
 	if got := p.Pub.Allow; !slices.Equal([]string(got), []string{notices.ConfirmSubject("ann~k", "login"), "bus.ans.annown.ann~k"}) {
 		t.Errorf("publish rights %v", got)
 	}

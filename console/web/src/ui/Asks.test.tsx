@@ -10,7 +10,8 @@ import { AnswerRefused, type ConsoleApi } from "../api/types"
 import { SignedOutError } from "../api/http"
 import css from "./Asks.css?raw"
 import { AskSigns } from "./AskSign"
-import { decisionParts, languageOf } from "./Decision"
+import { Decision, decisionParts, languageOf } from "./Decision"
+import type { ReactElement } from "react"
 import { gaps } from "./gaps"
 import { sourceText } from "../sourceText"
 import { shellTokens } from "./shell"
@@ -25,7 +26,7 @@ const base: Ask = {
 
 describe("Asks (#285)", () => {
   it("lists a row with chip, need, meta and a thread button, folded", () => {
-    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base]} onThread={() => {}} />)
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base]} onOpenThread={() => {}} onThread={() => {}} />)
     expect(html).toContain("for you")
     expect(html).toContain("Ship it?")
     expect(html).toContain('aria-expanded="false"')
@@ -35,7 +36,7 @@ describe("Asks (#285)", () => {
 
   it("says \"for you\" only while the ask waits on you (#311)", () => {
     const page = (ask: Ask) => renderToStaticMarkup(
-      <Asks api={mockApi()} asks={[ask]} onThread={() => {}} prefs={{ ...DEFAULT_PREFS, asksState: "all" }} />)
+      <Asks api={mockApi()} asks={[ask]} onThread={() => {}} onOpenThread={() => {}} prefs={{ ...DEFAULT_PREFS, asksState: "all" }} />)
     expect(page(base)).toContain("for you")
     const answered = { ...base, end: "answered" as const, chosen: "go", answers: ["go", "no-go"] }
     expect(page(answered)).toContain(answeredText(answered))   // the state says what came of it
@@ -56,8 +57,19 @@ describe("Asks (#285)", () => {
     expect(html).toContain("<button type=\"submit\" disabled")
   })
 
+  it("shows no reply field for a thread a post id opened: it belongs to no ask (#1624, #796 review)", () => {
+    const html = renderToStaticMarkup(
+      <ThreadDrawer api={mockApi()} postId="n1:dev:3" onClose={() => {}} onRead={() => {}} onFail={() => {}} />)
+    expect(html).not.toContain("<textarea")
+    expect(html).not.toContain('aria-label="Reply"')
+    expect(html).toContain("Thread")            // the thread view stands, read only
+    const withAsk = renderToStaticMarkup(
+      <ThreadDrawer api={mockApi()} ask={base} onClose={() => {}} onRead={() => {}} onFail={() => {}} />)
+    expect(withAsk).toContain('aria-label="Reply"')
+  })
+
   const unfolded = (ask: Ask) =>
-    renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onThread={() => {}} />)
+    renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onOpenThread={() => {}} onThread={() => {}} />)
   const three = ["Ship it", "Hold until Monday", "Ask the owner"]
 
   it("answer 1: shows exactly the ask's own answers in order; an approval with none reads go / no-go", () => {
@@ -126,6 +138,23 @@ describe("Asks (#285)", () => {
     expect(none).toContain("states no decision of its own")
   })
 
+  it("the answer box hands the decision the ask's refs: the id stays word for word and is itself the link (#796 review)", () => {
+    const refs = {
+      posts: new Map([["n1:dev:3", { id: "n1:dev:3", rootId: null, author: "hu:robin", at: 1765000800000 }]]),
+      locked: new Set<string>(["x"]), cards: [], onOpen: () => {},
+    }
+    const html = renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...base, ...card, decision: "Approve n1:dev:3 now" }}
+      fresh={0} onOpenThread={() => {}} onThread={() => {}} refs={refs} />)
+    expect(html).toMatch(/class="md__post"[^>]*title="hu:robin, [^"]* · n1:dev:3"[^>]*>n1:dev:3</)   // the id is its own link, the tooltip says a person (jhaq #796 review)
+    expect(html).not.toMatch(/>robin/)             // the name and time never replace the id (ADR-015), only the tooltip names them
+    expect(html).toContain("Approve")             // and the wording around it stays as written
+    const locked = renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...base, ...card, decision: "Delete n1:x:12, keep n1:x:13" }}
+      fresh={0} onOpenThread={() => {}} onThread={() => {}} refs={refs} />)
+    expect(locked).toContain("n1:x:12")            // a locked home keeps the id, both stay apart
+    expect(locked).toContain("n1:x:13")
+    expect(locked).not.toContain("~x<")            // no home stands in the id's place
+  })
+
   it("the card is the ask's Markdown, inert: HTML stays text (#519)", () => {
     const html = unfolded({ ...base, context: "<img src=x onerror=alert(1)> **bold**" })
     expect(html).not.toContain("<img")
@@ -153,8 +182,10 @@ describe("Asks (#285)", () => {
     const decision = "Merge **PR 118** [into](https://a.example) main\n  - then `tag`\n```x\ny\n```"
     const html = unfolded({ ...base, decision })
     const box = html.slice(html.indexOf("This counts as your approval of:"))
-    expect(textOf(decisionBox(html))).toBe(decision)
-    expect(box).not.toMatch(/<strong>PR|<a |<code>|<pre>|<li>/)
+    // the one code span loses its two backticks (#1899); the fence's three stay the fence's
+    expect(textOf(decisionBox(html))).toBe(decision.replace("`tag`", "tag"))
+    expect(rawOf(html)).toBe(decision)
+    expect(box).not.toMatch(/<strong>PR|<a |<pre>|<li>/)
   })
 
   /** The decision's element with all it holds, to its own closing tag. */
@@ -203,6 +234,98 @@ describe("Asks (#285)", () => {
     expect(rawOf(html)).toBe(textOf(decisionBox(html)) === decision ? null : decision)
     expect(whole(decision)).toBe(decision)
     expect(decisionBox(html)).not.toMatch(/<(?!\/?(div|span)[\s>])/)
+  })
+
+  const spans = (html: string): string[] =>
+    [...decisionBox(html).matchAll(/<code>(.*?)<\/code>/gs)].map((m) => textOf(m[1]))
+
+  // [case, the decision, what each code span holds, what the normal view reads as]
+  it.each<[string, string, string[], string]>([
+    ["one pair", "Run `make release` now", ["make release"], "Run make release now"],
+    ["several pairs on several lines", "`a` and `b`\nthen `c`", ["a", "b", "c"], "a and b\nthen c"],
+    ["markdown inside", "`**x** [a](https://a.example)`", ["**x** [a](https://a.example)"], "**x** [a](https://a.example)"],
+    ["a lone backtick after a pair", "`a` and ` b", ["a"], "a and ` b"],
+    ["a double run within a pair", "`a``b`", ["a``b"], "a``b"],
+    ["a pair before a fenced block", "Set `x`:\n\n```\n`y`\n```", ["x"], "Set x:\n\n`y`\n"],
+  ])("the decision with %s: drawn as code, Raw exactly the decision (#1899)", (_, decision, inside, seen) => {
+    const html = unfolded({ ...base, decision })
+    expect(spans(html)).toEqual(inside)
+    expect(textOf(decisionBox(html))).toBe(seen)
+    expect(rawOf(html)).toBe(decision)
+  })
+
+  it.each<[string, string]>([
+    ["a backtick without a partner", "don`t merge"],
+    ["two backticks in a row", "``a``"],
+    ["three backticks within a line", "say ```a``` now"],
+    ["an empty pair", "a `` b"],
+    ["a pair of white space only", "a ` \t\u00a0\u3000` b"],
+    ["a pair across a line break", "a `b\nc` d"],
+    ["a pair across a line separator", "a `b\u2028c` d"],
+    ["a fence line that stays as written", "~~~ `a` approved\nls\n~~~"],
+    ["a fence never closed", "```\nrm `x`"],
+    ["look-alike backticks", "\uff40a\uff40 \u02cbb\u02cb"],
+  ])("the decision with %s stays as written (#1899)", (_, decision) => {
+    const html = unfolded({ ...base, decision })
+    expect(spans(html)).toEqual([])
+    // every backtick is still there; only a tidied fence's own lines leave the view
+    expect(textOf(decisionBox(html)).split("`").length).toBe(decision.split("`").length)
+  })
+
+  it("no two siblings share a key where a stretch begins with a span (#1899)", () => {
+    // the server renderer says nothing about a repeated key, so the tree is read
+    type El = ReactElement<{ children?: unknown; text?: string }>
+    const all = (node: unknown): El[] => Array.isArray(node) ? node.flatMap(all)
+      : node !== null && typeof node === "object" && "props" in node ? [node as El, ...all((node as El).props.children)] : []
+    const plain = all(Decision({ text: "`git push` to main `now`" })).find((el) => typeof el.props.text === "string")!
+    const drawn = (plain.type as (props: unknown) => El)(plain.props)
+    const keys = (drawn.props.children as unknown[]).flat().flatMap((el) => (el as El | "")  ? [(el as El).key] : [])
+    expect(keys.length).toBeGreaterThan(3)
+    expect(new Set(keys).size).toBe(keys.length)
+  })
+
+  it("keeps hidden, look-alike and long white space marked inside a code span, and counted (#1899)", () => {
+    const decision = "Run `p\u0430y\u200b \u202e" + " ".repeat(12) + "x` now"
+    const html = unfolded({ ...base, decision })
+    const span = decisionBox(html).match(/<code>(.*)<\/code>/s)![1]
+    expect(span).toContain('<span class="drawn__kept" data-cp="200B"><span class="asks__ch">\u200b</span></span>')
+    expect(span).toContain('data-cp="202E"')
+    expect(span).toContain('<span class="drawn__far" title="U+0430">\u0430</span>')
+    expect(span).toContain('data-gap="12 spaces"')
+    expect(textOf(span)).toBe(decision.slice(5, decision.lastIndexOf("`")))
+    expect(html.replaceAll("<!-- -->", "")).toContain("1 character from another character set")
+    expect(rawOf(html)).toBe(decision)
+  })
+
+  it("a backtick beside a hidden character still delimits, and the character stays marked (#1899)", () => {
+    const decision = "a `\u200b` b `\u0301x`"
+    const html = unfolded({ ...base, decision })
+    expect(spans(html)).toEqual(["\u200b", "\u0301x"])
+    expect(decisionBox(html)).toContain('data-cp="200B"')
+    expect(decisionBox(html)).toContain('data-cp="0301"')
+    expect(rawOf(html)).toBe(decision)
+  })
+
+  it("counts white space after a post id within a line as before a line's middle, not its start (#1899)", () => {
+    const refs = { posts: new Map(), locked: new Set<string>(), cards: [], onOpen: () => {} }
+    const html = renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...base, ...card,
+      decision: "n1:dev:3" + " ".repeat(12) + "x" }} fresh={0} onOpenThread={() => {}} onThread={() => {}} refs={refs} />)
+    expect(html).toContain('data-gap="12 spaces"')
+  })
+
+  it("keeps a post id in backticks word for word, and as its link (#1899, #796)", () => {
+    const refs = {
+      posts: new Map([["n1:dev:3", { id: "n1:dev:3", rootId: null, author: "hu:robin", at: 1765000800000 }]]),
+      locked: new Set<string>(["x"]), cards: [], onOpen: () => {},
+    }
+    const decision = "Delete `n1:dev:3`, keep `n1:x:13` and `post n1:dev:4`"
+    const html = renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...base, ...card, decision }}
+      fresh={0} onOpenThread={() => {}} onThread={() => {}} refs={refs} />)
+    expect(html).toMatch(/<code><button[^>]*class="md__post"[^>]*>n1:dev:3<\/button><\/code>/)
+    expect(html).toMatch(/<code><span class="md__post md__post--locked".*?n1:x:13<\/span><\/code>/)
+    // the lock stands with its space before the id it keeps
+    expect(textOf(decisionBox(html)).replace("  ", " ")).toBe(decision.replaceAll("`", ""))
+    expect(rawOf(html)).toBe(decision)
   })
 
   it("marks hidden and look-alike characters without changing them (#1691)", () => {
@@ -363,7 +486,7 @@ describe("Asks (#285)", () => {
     expect(answeredText({ ...base, end: "answered", answers: ["Yes", "No"], chosen: "No" })).toBe("answered: No")
     expect(answeredText({ ...base, end: "answered", chosen: null })).toBe("answered")  // a reply: no word invented
     const row = renderToStaticMarkup(
-      <Asks api={mockApi()} asks={[{ ...base, end: "answered", chosen: "go" }]} onThread={() => {}}
+      <Asks api={mockApi()} asks={[{ ...base, end: "answered", chosen: "go" }]} onOpenThread={() => {}} onThread={() => {}}
         prefs={{ ...DEFAULT_PREFS, asksState: "answered" }} />)
     expect(row).toContain("answered: go")
     expect(row).not.toContain("chip--open")
@@ -395,7 +518,7 @@ describe("Asks (#285)", () => {
   })
 
   it("answer 8: the thread button is a labelled inline svg and the number alone", () => {
-    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base]} onThread={() => {}} />)
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base]} onOpenThread={() => {}} onThread={() => {}} />)
     expect(html).toMatch(/<svg[^>]*role="img"[^>]*aria-label="Thread"/)
     expect(html).not.toContain("posts</")
     expect(html).not.toMatch(/[\u{1F300}-\u{1FAFF}]/u)
@@ -407,7 +530,7 @@ describe("Asks (#285)", () => {
   })
 
   it("says under the heading only how many asks are open", () => {
-    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base]} onThread={() => {}} />)
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base]} onOpenThread={() => {}} onThread={() => {}} />)
     expect(html.replaceAll("<!-- -->", "")).toContain('<span class="page-head__sub">1 open</span>')
     expect(html).not.toContain("0.111.0")
     expect(html).not.toContain("answering here comes with its own build")
@@ -420,10 +543,10 @@ describe("an ask over NATS (#380)", () => {
     context: "Asked over NATS.", decision: "Turn piece 6 on for dev", answers: ["go", "no-go"],
   }
   const unfolded = (ask: Ask) =>
-    renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onThread={() => {}} />)
+    renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onOpenThread={() => {}} onThread={() => {}} />)
 
   it("is a row of the same list, keyed by its NATS post id, marked over NATS", () => {
-    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base, nats]} onThread={() => {}} />)
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base, nats]} onOpenThread={() => {}} onThread={() => {}} />)
     expect(html.match(/class="asks__item"/g)?.length).toBe(2)
     expect(html).toContain("Turn piece 6 on?")
     expect(html.match(/over NATS</g)?.length).toBe(1)  // the Mattermost ask has no mark
@@ -452,7 +575,7 @@ describe("an ask over NATS (#380)", () => {
     expect(html).not.toContain("<img")
     expect(html).toContain("&lt;img src=x onerror=alert(1)&gt;")
     const row = renderToStaticMarkup(
-      <Asks api={mockApi()} asks={[{ ...nats, need: "<script>alert(1)</script>" }]} onThread={() => {}} />)
+      <Asks api={mockApi()} asks={[{ ...nats, need: "<script>alert(1)</script>" }]} onOpenThread={() => {}} onThread={() => {}} />)
     expect(row).not.toContain("<script>")
     expect(row).toContain("&lt;script&gt;alert(1)&lt;/script&gt;")
   })
@@ -461,7 +584,7 @@ describe("an ask over NATS (#380)", () => {
     const mine = { ...base, by: "agent-x" }
     const theirs = { ...base, by: "agent-y", need: "Ship theirs?" }
     const errors = vi.spyOn(console, "error").mockImplementation(() => {})
-    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[mine, theirs]} onThread={() => {}} />)
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[mine, theirs]} onOpenThread={() => {}} onThread={() => {}} />)
     expect(errors).not.toHaveBeenCalled()  // no "two children with the same key"
     errors.mockRestore()
     expect(html.match(/class="asks__item"/g)).toHaveLength(2)
@@ -522,7 +645,7 @@ describe("answering from the console (RT-6.43 step 14)", () => {
     answers: ["go", "no-go"], cardSha256: card, cut: false, consoleAnswer: true,
   }
   const unfolded = (ask: Ask) =>
-    renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onThread={() => {}} />)
+    renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onOpenThread={() => {}} onThread={() => {}} />)
 
   it("sends only where the server says so, the card hash in hand, open, the operator's to answer", () => {
     expect(canAnswer(here)).toBe(true)
@@ -614,7 +737,7 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
   })
 
   it("#1767: while the ask's class is not known its yes is disabled, without a word; its no is not", () => {
-    const buttons = (a: Ask) => renderToStaticMarkup(<Unfolded api={mockApi()} ask={a} fresh={0} onThread={noop} />)
+    const buttons = (a: Ask) => renderToStaticMarkup(<Unfolded api={mockApi()} ask={a} fresh={0} onThread={noop} onOpenThread={() => {}} />)
       .match(/<button[^>]*aria-pressed[^>]*>.*?<\/button>/g) ?? []
     const [yes, no] = buttons({ ...ask, classPending: true })
     expect(yes).toContain('disabled=""')
@@ -623,7 +746,7 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
     const all = buttons({ ...ask, classPending: true, answers: ["Merge", "Wait"] })
     expect(all).toHaveLength(2)
     for (const b of all) expect(b).toContain('disabled=""')
-    expect(renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...ask, classPending: true }} fresh={0} onThread={noop} />))
+    expect(renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...ask, classPending: true }} fresh={0} onThread={noop} onOpenThread={() => {}} />))
       .not.toContain("asks__why")
   })
 
@@ -632,7 +755,7 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
     try {
       const api = mockApi()
       const pending = () => renderToStaticMarkup(<Unfolded api={api} ask={{ ...ask, classPending: true }} fresh={0}
-        onThread={noop} />)
+        onThread={noop} onOpenThread={() => {}} />)
       expect(pending()).not.toContain("asks__why")
       vi.advanceTimersByTime(CLASS_WAIT_MS - 1)
       expect(pending()).not.toContain("asks__why")
@@ -640,9 +763,9 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
       const late = pending()
       expect(late).toContain("“go” is disabled: answer at the agent&#x27;s terminal.")   // the no still goes
       expect(renderToStaticMarkup(<Unfolded api={api} ask={{ ...ask, id: "n1:dev:9", classPending: true,
-        answers: ["Merge", "Wait"] }} fresh={0} onThread={noop} />)).not.toContain("asks__why")     // another ask: its own 30 s
+        answers: ["Merge", "Wait"] }} fresh={0} onThread={noop} onOpenThread={() => {}} />)).not.toContain("asks__why")     // another ask: its own 30 s
       expect(late).toMatch(/<button[^>]*disabled=""[^>]*aria-pressed/)
-      expect(renderToStaticMarkup(<Unfolded api={api} ask={ask} fresh={0} onThread={noop} />)).not.toContain("asks__why")
+      expect(renderToStaticMarkup(<Unfolded api={api} ask={ask} fresh={0} onThread={noop} onOpenThread={() => {}} />)).not.toContain("asks__why")
     } finally { vi.useRealTimers() }
   })
 
@@ -658,7 +781,7 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
   it("#1767: a sent line stays when the row is unfolded again, while the card is the same, and one can answer again", async () => {
     const { api } = spyApi(async () => "sent")
     await sendAnswer(api, ask, ["go", "no-go"], 0, card)
-    const unfolded = (a: Ask) => renderToStaticMarkup(<Unfolded api={api} ask={a} fresh={0} onThread={noop} />)
+    const unfolded = (a: Ask) => renderToStaticMarkup(<Unfolded api={api} ask={a} fresh={0} onThread={noop} onOpenThread={() => {}} />)
     expect(unfolded(ask)).toContain("The agent has not shown it yet")
     expect(unfolded(ask)).not.toContain('disabled=""')
     expect(unfolded({ ...ask, cardSha256: "d".repeat(64) })).not.toContain("The agent has not shown it yet")
@@ -711,7 +834,7 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
   it("a login too old to answer: \"Log in again\" stands in place of the buttons (dembaca, 2026-12-07)", () => {
     const login = { stale: true, href: "/login?fresh=1" }
     const html = renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...ask, decision: "Merge PR 118" }}
-      fresh={0} onThread={noop} login={login} />)
+      fresh={0} onThread={noop} onOpenThread={() => {}} login={login} />)
     expect(html).toContain("Log in again to answer")
     expect(html).toContain("its right to answer has ended")
     expect(html).toContain('<a class="asks__login-go" href="/login?fresh=1">Log in again</a>')
@@ -719,13 +842,13 @@ describe("the answer buttons' steps (the #601 read): a click sends nothing, Send
     expect(html).not.toMatch(/<button[^>]*aria-pressed/)        // no answer button at all
     expect(html).toContain("This counts as your approval of:")    // what it would approve stays readable
     // a fresh login: the buttons, no panel
-    const fresh = renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onThread={noop}
+    const fresh = renderToStaticMarkup(<Unfolded api={mockApi()} ask={ask} fresh={0} onThread={noop} onOpenThread={() => {}}
       login={{ stale: false, href: "/login?fresh=1" }} />)
     expect(fresh).toMatch(/<button[^>]*aria-pressed="false"/)
     expect(fresh).not.toContain("Log in again")
     // an ask the console may not answer keeps its disabled buttons and their reason
     const elsewhere = renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...ask, consoleAnswer: false }}
-      fresh={0} onThread={noop} login={login} />)
+      fresh={0} onThread={noop} onOpenThread={() => {}} login={login} />)
     expect(elsewhere).not.toContain("Log in again")
     expect(elsewhere).toContain("Disabled:")
   })
@@ -871,18 +994,18 @@ describe("Asks grouped by home, repo or owner (#800)", () => {
 
   it("draws the Group by control, the groups with their counts, and a folded group without rows", () => {
     const prefs = { ...DEFAULT_PREFS, asksFolded: { [askFoldKey("home", "ops")]: true } }
-    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={rows} onThread={() => {}} prefs={prefs} />)
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={rows} onOpenThread={() => {}} onThread={() => {}} prefs={prefs} />)
     expect(html).toContain('aria-label="Group the asks by"')
     expect(html).toMatch(/aria-pressed="true"[^>]*>Home</)
     expect(html).toMatch(/aria-label="web".*1 ask · <span class="chip chip--for-me">1 for you/)
     expect(html).toMatch(/aria-label="ops"><button type="button" class="asks__group-head" aria-expanded="false"/)
     expect(html.indexOf('aria-label="web"')).toBeLessThan(html.indexOf('aria-label="dev"'))
-    const none = renderToStaticMarkup(<Asks api={mockApi()} asks={rows} onThread={() => {}}
+    const none = renderToStaticMarkup(<Asks api={mockApi()} asks={rows} onOpenThread={() => {}} onThread={() => {}}
       prefs={{ ...DEFAULT_PREFS, asksBy: "none" }} />)
     expect(none).not.toContain("asks__group-head")
     // cqv6's nits: a held group's button is off and says why; the repo grouping names whose word it is
     expect(html).toMatch(/aria-label="web"><button type="button" class="asks__group-head" aria-expanded="true" disabled="" title="Stays open/)
-    const byRepo = renderToStaticMarkup(<Asks api={mockApi()} asks={rows} onThread={() => {}}
+    const byRepo = renderToStaticMarkup(<Asks api={mockApi()} asks={rows} onOpenThread={() => {}} onThread={() => {}}
       prefs={{ ...DEFAULT_PREFS, asksBy: "repo" }} />)
     expect(byRepo).toContain('title="The repository each agent states itself"')
   })
@@ -892,12 +1015,12 @@ describe("the Asks page's filter (open / answered / all)", () => {
   const done: Ask = { ...base, id: "a2", threadId: "a2", need: "Already settled?", end: "answered" }
   const late: Ask = { ...base, id: "a3", threadId: "a3", need: "Too late?", end: "expired" }
   const page = (state: "open" | "answered" | "all", focus: { id: string } | null = null) =>
-    renderToStaticMarkup(<Asks api={mockApi()} asks={[base, done, late]} onThread={() => {}} focus={focus}
+    renderToStaticMarkup(<Asks api={mockApi()} asks={[base, done, late]} onOpenThread={() => {}} onThread={() => {}} focus={focus}
       prefs={{ ...DEFAULT_PREFS, asksState: state }} />)
 
   it("open is the default and shows the open ones, the expired ones only as a folded section", () => {
     expect(DEFAULT_PREFS.asksState).toBe("open")
-    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base, done, late]} onThread={() => {}} />)
+    const html = renderToStaticMarkup(<Asks api={mockApi()} asks={[base, done, late]} onOpenThread={() => {}} onThread={() => {}} />)
     expect(html).toContain("Ship it?")
     expect(html).toContain(">Expired</span>")
     expect(html).not.toContain("Too late?")
@@ -923,7 +1046,7 @@ describe("the Asks page's filter (open / answered / all)", () => {
 
   it("an empty answer says which filter found none", () => {
     const none = (state: "open" | "answered" | "all", asks: Ask[]) =>
-      renderToStaticMarkup(<Asks api={mockApi()} asks={asks} onThread={() => {}} prefs={{ ...DEFAULT_PREFS, asksState: state }} />)
+      renderToStaticMarkup(<Asks api={mockApi()} asks={asks} onOpenThread={() => {}} onThread={() => {}} prefs={{ ...DEFAULT_PREFS, asksState: state }} />)
     expect(none("answered", [base])).toContain("No ask is answered.")
     expect(none("open", [done])).toContain("No ask is open.")
     expect(none("all", [])).toContain("No ask.")
@@ -931,7 +1054,7 @@ describe("the Asks page's filter (open / answered / all)", () => {
 
   it("counts open permission prompts as the tab does, and then never says no ask is open", () => {
     const page = (state: "open" | "answered" | "all", asks: Ask[]) => renderToStaticMarkup(<Asks api={mockApi()} asks={asks}
-      onThread={() => {}} waitingPrompts={2} prefs={{ ...DEFAULT_PREFS, asksState: state }} />).replaceAll("<!-- -->", "")
+      onOpenThread={() => {}} onThread={() => {}} waitingPrompts={2} prefs={{ ...DEFAULT_PREFS, asksState: state }} />).replaceAll("<!-- -->", "")
     for (const state of ["open", "all"] as const) {
       expect(page(state, [])).toContain(">2 open</span>")
       expect(page(state, [])).not.toMatch(/No ask|aria-label="Asks"/)
@@ -961,7 +1084,7 @@ describe("the expired asks, a folded section below the open ones (#1820, RT-6.43
   const late: Ask = { ...base, id: "e1", threadId: "e1", home: "web", need: "Too late?", end: "expired", at: 1_000 }
   const later: Ask = { ...late, id: "e2", threadId: "e2", home: "ops", need: "Later still?", at: 2_000, forMe: false, agentGone: true }
   const page = (asks: Ask[], focus: { id: string } | null = null, state: "open" | "answered" | "all" = "open") =>
-    renderToStaticMarkup(<Asks api={mockApi()} asks={asks} onThread={() => {}} focus={focus}
+    renderToStaticMarkup(<Asks api={mockApi()} asks={asks} onOpenThread={() => {}} onThread={() => {}} focus={focus}
       prefs={{ ...DEFAULT_PREFS, asksState: state }} />)
   const section = (html: string) => html.slice(html.indexOf('aria-label="Expired asks"'))
 
@@ -1027,17 +1150,17 @@ describe("An unsigned answer in the chat (#1265, RT-6.11 step 11)", () => {
   const hinted: Ask = { ...base, unsignedReaction: { emoji: "+1", at: Date.now() - 30_000 } }
 
   it("says on the row and on the unfolded card that the 👍 counts only signed, and still offers the signed answer", () => {
-    const row = renderToStaticMarkup(<Asks api={mockApi()} asks={[hinted]} onThread={() => {}} />)
+    const row = renderToStaticMarkup(<Asks api={mockApi()} asks={[hinted]} onOpenThread={() => {}} onThread={() => {}} />)
     expect(row).toContain("👍 unsigned")
-    const card = renderToStaticMarkup(<Unfolded api={mockApi()} ask={hinted} fresh={0} onThread={() => {}} />)
+    const card = renderToStaticMarkup(<Unfolded api={mockApi()} ask={hinted} fresh={0} onOpenThread={() => {}} onThread={() => {}} />)
     expect(card).toContain("👍 in Mattermost, unsigned: sign here.")
     expect(card).toContain(UNSIGNED_NOTE)
   })
 
   it("shows nothing for an ask without a hint, an answered one, or from a server before 0.131.0", () => {
-    expect(renderToStaticMarkup(<Asks api={mockApi()} asks={[base]} onThread={() => {}} />)).not.toContain("unsigned")
+    expect(renderToStaticMarkup(<Asks api={mockApi()} asks={[base]} onOpenThread={() => {}} onThread={() => {}} />)).not.toContain("unsigned")
     const done = { ...hinted, end: "answered" as const }
-    expect(renderToStaticMarkup(<Unfolded api={mockApi()} ask={done} fresh={0} onThread={() => {}} />)).not.toContain("unsigned: sign here")
+    expect(renderToStaticMarkup(<Unfolded api={mockApi()} ask={done} fresh={0} onOpenThread={() => {}} onThread={() => {}} />)).not.toContain("unsigned: sign here")
   })
 
   it("is a note and never an answer: the hint changes what can be answered not at all", () => {
@@ -1053,7 +1176,7 @@ describe("What the asking server set in the agent's place (#1379, RT-6.11 step 9
     const note = 'Action set by the server: merge (from "merge" in the ask; the agent said write).'
     const set = { ...base, consoleAnswer: true, cardSha256: "a".repeat(64), context: `${note}\n\nThe review is done.`,
       typed: { class: "effect" as const, action: "merge", object: "o/r#1", scope: "PR 1", agent: "a" } }
-    const html = renderToStaticMarkup(<Unfolded api={mockApi()} ask={set} fresh={0} onThread={() => {}} />)
+    const html = renderToStaticMarkup(<Unfolded api={mockApi()} ask={set} fresh={0} onOpenThread={() => {}} onThread={() => {}} />)
       .replace(/&quot;/g, '"')
     const at = html.indexOf(note)
     expect(at).toBeGreaterThan(html.indexOf("Context"))
