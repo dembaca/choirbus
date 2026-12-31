@@ -5432,7 +5432,8 @@ record), the watching holder in `ad-hoc` of point 4 and the `questions` field.
 - **The status quo** (option 1): keeps coordination tied to the trust that approvals
   need, and lets any member of a public home stop the crown.
 - **Crowns per circle** (option 3): circles are not clean sets, several 👑 confuse people,
-  and every crown is a model that reads plain posts. Point 5 takes its useful part: a
+  and every crown is a model that reads plain posts. To be coordinated, an owner must hand every other team
+  lead the right to approve their agents' merges. Point 5 takes its useful part: a
   person's post wakes their own circle's first agent.
 - **Homes per circle** (option 4): stays available and needs nothing new, but gives
   requests only across teams and splits the project into channels.
