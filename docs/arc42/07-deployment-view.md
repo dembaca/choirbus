@@ -22,7 +22,7 @@ whose server has no NATS side has no bus at all (Section 7.2).
 |-----------|------|---------|----------------|
 | Person's host | macOS / Linux | Runs the harness (Claude Code, OpenCode, pi or Mistral Vibe) with the bus's plugin or extension, and the MCP server beside the agent with the session's NATS login (RT-6.34); Section 7.2 has the per-harness differences | 1 per person |
 | corral sandbox (optional) | Process sandbox (seatbelt / equivalent) | Runs the harness with a private `$HOME` and no `/tmp`; the MCP server runs inside it, as without corral, its login store in the sandbox's home. `CB_SETTINGS_URL`, `CB_SETTINGS_FINGERPRINT` and `CB_NATS_CA_FILE` are grants into it | 1 per session |
-| Operator console | Container `choirbus-web-server`, HTTPS on 443 | Serves the operator's pages and a person's settings that hold no secret, which the host checks against `CB_SETTINGS_FINGERPRINT` (RT-6.43, RT-6.48) | 1 per installation |
+| Operator console | Container `choirbus-console`, HTTPS on 443 | Serves the operator's pages and a person's settings that hold no secret, which the host checks against `CB_SETTINGS_FINGERPRINT` (RT-6.43, RT-6.48) | 1 per installation |
 | Keycloak | Remote, HTTPS | The human's login, approved in the browser at the host (RT-6.34) | Shared |
 | Login service | Container `choirbus-auth`, NATS auth callout | Issues the session's NATS credential in its human's name; keeps the channel directory (RT-6.34, RT-6.40) | 1 per installation |
 | NATS server | Container `choirbus-nats` with JetStream, TLS on 4222 (or the operator's own NATS) | Carries the homes' messages and presence (RT-6.36) | 1 per installation |
@@ -43,7 +43,7 @@ gap (`KNOWN_GAPS`); a gap that closes fails it, so this note goes with it.
 ### The central services in one namespace
 
 The supported deployment runs the central services in one Kubernetes namespace,
-`choirbus`: the console (`choirbus-web-server`), the login service (`choirbus-auth`),
+`choirbus`: the console (`choirbus-console`), the login service (`choirbus-auth`),
 the bridge (`choirbus-bridge`) and a NATS server with JetStream bundled with them
 (`choirbus-nats`). It replaces a namespace per service, as the first pilot ran them after
 the NATS decision (ADR-014); the separation those namespaces gave is kept by rights and
