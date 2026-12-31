@@ -48,6 +48,7 @@ QUIET_SEC = 25          # two rounds of a present agent: after it, nothing more 
 AWAY_SEC = 180          # how long the bridge may take to show a stopped session's bot as not online
 AWAY_NOTICE_SEC = 100   # one round of an away agent, and slack
 AWAY_QUIET_SEC = 130    # two rounds of an away agent
+TAG_SEC = 120           # how long fetching the older host's tag may take, one commit deep
 
 WELCOME = "add_bot_teams_channels"  # the type of the post Mattermost itself writes to a bot's creator
 
@@ -368,6 +369,17 @@ async def _current_host() -> None:
 _OLD_SERVER: Path | None = None
 
 
+def _tag_here(tag: str) -> None:
+    """The tag's commit in this working copy: the compose job checks out one commit and no tags, so the
+    release is fetched by its tag first — one commit deep, the tag alone. A working copy that has the tag
+    (a machine, or a run that fetched it) reads it and fetches nothing."""
+    if subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}"], cwd=REPO,
+                      capture_output=True).returncode == 0:
+        return
+    subprocess.run(["git", "fetch", "--depth", "1", "origin", f"refs/tags/{tag}:refs/tags/{tag}"],
+                   cwd=REPO, check=True, timeout=TAG_SEC)
+
+
 def _old_server() -> Path:
     """The MCP server of the release OLD_HOST, built once in a folder of this run's own.
 
@@ -382,6 +394,7 @@ def _old_server() -> Path:
         return _OLD_SERVER
     root = Path(tempfile.mkdtemp(prefix=f"choirbus-old-{OLD_HOST}-"))
     server = root / "mcp" / ".venv" / "bin" / "choirbus-mcp"
+    _tag_here(OLD_HOST)
     tree = subprocess.run(["git", "archive", OLD_HOST], cwd=REPO, capture_output=True, check=True).stdout
     with tarfile.open(fileobj=io.BytesIO(tree)) as tar:
         tar.extractall(root, filter="data")
