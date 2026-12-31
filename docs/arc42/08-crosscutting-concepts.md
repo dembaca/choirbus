@@ -102,7 +102,7 @@ approval, or decide which code runs on that owner's host. It is the start of a
 threat model and the record for the owner's goal that no service in an
 operator's hand may decide whose word another owner's agent takes as a task or
 an approval, or which code runs on another owner's host. It says where that
-holds today and where it does not; it designs no remedy. The eight roles below
+holds today and where it does not; it designs no remedy. The eight central roles below
 are checked against the code of 0.134.0. The rule itself, what it forbids and
 allows and how a deviation is kept, is
 [ADR-020](09-architecture-decisions.md#adr-020-no-central-role-remote-controls-another-owners-agent)
