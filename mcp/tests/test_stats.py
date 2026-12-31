@@ -1611,3 +1611,133 @@ async def test_rt_6_43_the_last_part_goes_on_nats_once(monkeypatch):
     await server._final_stats_on_nats()
     await server._final_stats_on_nats()
     assert len(sent) == 1 and sent[0]["final"] and stats.final_nats == "published"
+
+
+# --- the missing rows of the six functions, green before their splits --------------------
+
+def test_a_skewed_clocks_wait_counts_zero_never_below():
+    """A `wait` below 0 (a skewed clock) counts 0: the sum never goes negative,
+    and the answer still falls into the first bucket."""
+    events = [{"k": "ask", "t": 100, "id": "q1"}, {"k": "answer", "t": 200, "id": "q1", "wait": -50}]
+    got = stats._asks(events, 300.0)
+    assert (got["asks"], got["asks_answered"], got["ask_wait_sec"]) == (1, 1, 0)
+    assert got["ask_waits"] == [1, 0, 0, 0, 0, 0] and got["asks_open"] == 0
+
+
+def test_an_ask_or_answer_without_an_id_is_ignored():
+    """No id: no question to count. The ask without one is neither posted nor
+    open, the answer without one answers nothing."""
+    events = [{"k": "ask", "t": 100}, {"k": "answer", "t": 200, "wait": 30},
+              {"k": "ask", "t": 100, "id": "q1"}]
+    got = stats._asks(events, 300.0)
+    assert (got["asks"], got["asks_answered"], got["asks_open"]) == (1, 0, 1)
+    assert got["ask_open_sec"] == 200 and got["ask_open_max_sec"] == 200
+
+
+def test_an_answer_whose_ask_is_not_in_the_part_counts_as_answered():
+    """The union of posted and answered: an answer whose question is not in the
+    part (closed in an earlier one, not carried, not marked `coord`) counts as
+    answered here and is never open."""
+    events = [{"k": "answer", "t": 200, "id": "q9", "wait": 30}]
+    got = stats._asks(events, 300.0)
+    assert (got["asks"], got["asks_answered"], got["ask_wait_sec"]) == (1, 1, 30)
+    assert got["asks_open"] == 0 and got["ask_open_sec"] == 0 and got["ask_open_max_sec"] == 0
+
+
+def test_a_second_answer_to_the_same_ask_saves_once():
+    """`_saved` sees each answer once: a second answer to the same ask is no
+    second idle answer and saves nothing more."""
+    events = [{"k": "ask", "t": 100, "id": "q1"},
+              {"k": "answer", "t": 200, "id": "q1", "at": 200},
+              {"k": "answer", "t": 300, "id": "q1", "at": 300},
+              {"k": "turn", "t": 400, "by": "human"}]
+    got, pending = stats._saved(events)
+    assert got == {"asks_idle": 1, "saved_n": 1, "saved_sec": 200, "saved_max_sec": 200}
+    assert pending == []
+
+
+def test_a_coord_ask_answered_while_idle_is_not_idle():
+    """A question to the 👑 is no wait for a human: answered while the terminal
+    was idle, it saves nothing."""
+    events = [{"k": "ask", "t": 100, "id": "q1", "coord": 1},
+              {"k": "answer", "t": 200, "id": "q1", "at": 200},
+              {"k": "turn", "t": 400, "by": "human"}]
+    got, pending = stats._saved(events)
+    assert got == {"asks_idle": 0, "saved_n": 0, "saved_sec": 0, "saved_max_sec": 0}
+    assert pending == []
+
+
+def test_an_answer_whose_ask_is_not_in_the_part_saves_nothing():
+    """An answer without its ask in the part is not an idle answer (and not a
+    `saving` event either): nothing saved, nothing pending."""
+    events = [{"k": "answer", "t": 200, "id": "q9", "at": 200},
+              {"k": "turn", "t": 400, "by": "human"}]
+    got, pending = stats._saved(events)
+    assert got == {"asks_idle": 0, "saved_n": 0, "saved_sec": 0, "saved_max_sec": 0}
+    assert pending == []
+
+
+def test_the_servers_own_hand_over_wakes_no_turn():
+    """A `heard` with neither agent nor human (the server's own event) is no
+    hand-over: the bus turn it precedes counts in neither class."""
+    stats.record("heard", agent=0, human=0, trusted=0, other=0, pushed=1)
+    stats.record("turn", by="bus")
+    stats.record("turn_end")
+    s = stats.summary("0.91.1")
+    assert (s["bus_turns"], s["bus_turns_agent"], s["bus_turns_human"]) == (1, 0, 0)
+
+
+def test_an_advice_without_an_id_answers_no_question():
+    events = [{"k": "ask", "t": 100, "id": "q1", "coord": 1}, {"k": "advice", "t": 200}]
+    got = stats._settled(events, events)
+    assert (got["asks_crown"], got["asks_crown_answered"]) == (1, 0)
+
+
+def test_an_answer_without_an_id_is_no_human_answer():
+    events = [{"k": "answer", "t": 200, "wait": 30}]
+    got = stats._settled(events, events)
+    assert got["human_answers"] == 0
+
+
+def test_two_tasks_done_without_an_id_count_as_two():
+    """No id: no thread to dedup by, so each event counts once (the id-less key
+    is the event's own identity)."""
+    events = [{"k": "task_done", "t": 100}, {"k": "task_done", "t": 200}]
+    got = stats._settled(events, events)
+    assert (got["tasks_agent_only"], got["tasks_with_human"]) == (2, 0)
+
+
+def test_allowed_passes_what_it_does_not_list_through():
+    """An unlisted key and a value that is not an object pass through unchanged;
+    the filtering happens only below the listed keys."""
+    assert stats._allowed("min", 5) == 5
+    assert stats._allowed("post_words", 5) == 5
+    assert stats._allowed("post_words", {"TASK": [1, 2], "secret": [3, 4]}) == {"TASK": [1, 2]}
+
+
+def test_allowed_filters_the_token_types_below_every_tok_object():
+    """The types below `tok.all`, `tok.bus`, `tok.ovh` and `tok.coord` are
+    filtered like the keys beside them, each object on its own."""
+    tok = {"req": 3, "all": {"in": 10, "peer": 7}, "bus": {"read": 5, "peer": 7},
+           "ovh": {"in": 2}, "coord": {"out": 1, "peer": 7}, "m": 1}
+    assert stats._allowed("tok", tok) == {"req": 3, "all": {"in": 10}, "bus": {"read": 5},
+                                          "ovh": {"in": 2}, "coord": {"out": 1}, "m": 1}
+
+
+def test_the_split_names_a_line_without_a_runtime_other():
+    line = {"v": "0.103.0", "min": 60,
+            "tok": {"req": 7, "m": 1, "all": {"in": 10}, "ovh": {"in": 2}, "coord": {"in": 3}}}
+    got = stats._split_of([line])
+    assert got["harnesses"] == ["other"]
+    assert (got["req"], got["lines"], got["of"]) == (7, 1, 1)
+    assert got["raw"] == {"task": 5, "overhead": 2, "coordination": 3}
+
+
+def test_the_split_of_all_zero_tokens_gives_no_shares():
+    """Shares are None, never 0, when there is nothing to share out."""
+    line = {"v": "0.103.0", "rt": "claude-code", "min": 60,
+            "tok": {"req": 0, "m": 1, "all": {"in": 0}, "ovh": {"in": 0}, "coord": {"in": 0}}}
+    got = stats._split_of([line])
+    assert got["raw"] == {"task": 0, "overhead": 0, "coordination": 0}
+    assert got["raw_pct"] == {"task": None, "overhead": None, "coordination": None}
+    assert got["eq_pct"] == {"task": None, "overhead": None, "coordination": None}
