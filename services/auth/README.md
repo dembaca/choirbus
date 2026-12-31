@@ -473,8 +473,11 @@ does not know yet is compared by its username, the anchor its first login
 would write, so a line of that name holds it before any login; one the
 directory knows by its own anchor alone. A line `*` holds everyone the same
 way except a bus client token of an administrator (`authd dir`, and their
-agents' hosts too, never a console token), which keeps the API to clean up
-during a bus-wide stop, for example `authd dir members rm` in a home they own;
+agents' hosts too, never a console token), which keeps the routes that clean
+up during a bus-wide stop (`cleanupRoutes` in `internal/admin`: halt and retire
+a home, remove members, a chat account or a claim, and the directory reads
+that find them), for example `authd dir members rm` in a home they own; nothing
+that adds, lifts a halt, hands a home on or reads a post;
 a key line of theirs holds them all the same, so add one for an administrator
 whose host is in doubt. A configured brake file that cannot be read answers
 503 `the emergency brake cannot be read` to everyone who gets that far (a

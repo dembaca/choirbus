@@ -214,3 +214,43 @@ func TestTheBrakeReadsTheAnchorOnlyWithALineAndAFailedReadIs503(t *testing.T) {
 		t.Fatalf("not the directory's 503: %s", body)
 	}
 }
+
+// With a line "*" an administrator's bus client token keeps the routes that clean up, and only
+// those: nothing that adds, lifts a halt, hands a home on or reads beyond the directory.
+func TestAStarLineLeavesAnAdministratorOnlyTheRoutesThatCleanUp(t *testing.T) {
+	e := setupHomes(t, Config{Brake: brakeOn(t, "*")})
+	for _, r := range [][3]string{
+		{"POST", "/v1/homes", `{"name":"another"}`},
+		{"GET", "/v1/homes", ""},
+		{"GET", "/v1/my-agents", ""},
+		{"DELETE", "/v1/admin/homes/home/halt", ""},
+		{"POST", "/v1/admin/homes/home/offer", `{"to":"bob"}`},
+		{"GET", "/v1/admin/homes/home/groups", ""},
+		{"POST", "/v1/directory/init", ""},
+		{"PUT", "/v1/directory/accounts/mattermost/bob", `{"sub":"sub-bob"}`},
+	} {
+		code, body, _ := e.do(t, r[0], r[1], e.admin, r[2])
+		wantHeld(t, "an administrator on "+r[0]+" "+r[1], code, body)
+	}
+	code, body, _ := e.do(t, "GET", "/v1/directory/pending", e.admin, "")
+	want(t, "an administrator reads the claims to drop", code, 200, body)
+	if _, err := e.store.PutChannel(ctx(t), directory.Channel{Name: "office", Owner: "sub-bob"}, 0); err != nil {
+		t.Fatal(err)
+	}
+	code, body, _ = e.do(t, "POST", "/v1/admin/homes/office/halt", e.admin, "")
+	want(t, "an administrator halts a home", code, 200, body)
+}
+
+// Every route the brake leaves to an administrator under a line "*" is a route of the API: a
+// pattern with a typo would name nothing and hold nothing back.
+func TestEveryRouteThatCleansUpIsARouteOfTheAPI(t *testing.T) {
+	e := setupHomes(t, Config{Brake: brakeOn(t, "*")})
+	for pattern := range cleanupRoutes {
+		method, path, _ := strings.Cut(pattern, " ")
+		path = strings.ReplaceAll(path, "{name}", "home")
+		code, body, _ := e.do(t, method, path, e.admin, "{}")
+		if strings.Contains(body, "404 page not found") || code == 405 || strings.Contains(body, "stopped by the emergency brake") {
+			t.Fatalf("%s: %d %s", pattern, code, body)
+		}
+	}
+}

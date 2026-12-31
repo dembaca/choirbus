@@ -319,11 +319,27 @@ func (h *handler) brakeAnchor(ctx context.Context, id token.Identity) (string, e
 	return ident.Anchor, nil
 }
 
+// cleanupRoutes are the routes an administrator's bus client token keeps under a line "*" of the
+// emergency brake (RT-6.39 step 4): stopping a home and taking away, and the directory reads that
+// find what to take away. Nothing that adds, lifts a halt, hands a home on or reads a post.
+var cleanupRoutes = map[string]bool{
+	"POST /v1/admin/homes/{name}/halt":                true, // stops a home
+	"POST /v1/admin/homes/{name}/retire":              true, // retires a home
+	"PATCH /v1/directory/channels/{name}/members":     true, // `authd dir members rm`, as far as the role allows
+	"DELETE /v1/directory/accounts/mattermost/{name}": true, // takes a chat account off its identity
+	"DELETE /v1/directory/pending/{name}":             true, // drops a claim not yet confirmed
+	"GET /v1/admin/homes/orphaned":                    true, // finds the homes whose owner is gone
+	"GET /v1/directory/channels":                      true, // `authd dir show`
+	"GET /v1/directory/channels/{name}":               true, // one home's record, read before `members rm`
+	"GET /v1/directory/pending":                       true, // the claims to drop
+	"GET /v1/directory/accounts/mattermost/{name}":    true, // the account to take off
+}
+
 // unbraked answers and returns false when the emergency brake holds the caller (RT-6.39 step 4),
 // on every route kind: a key line of theirs (`sub:` or their anchor, brakeAnchor) 403,
 // administrators included; a line "*" 403 too, except for a bus client token of an administrator
-// (a console token carries no groups), which keeps the API to clean up during a bus-wide stop; a
-// configured brake file that cannot be read 503 for everyone. The directory is read only when
+// (a console token carries no groups) on a route of cleanupRoutes; a configured brake file that
+// cannot be read 503 for everyone. The directory is read only when
 // the brake has a line, and a read that fails answers 503, never a yes.
 func (h *handler) unbraked(w http.ResponseWriter, r *http.Request, id token.Identity, viaPerson bool) bool {
 	if !h.cfg.Brake.Keyed() {
@@ -338,7 +354,7 @@ func (h *handler) unbraked(w http.ResponseWriter, r *http.Request, id token.Iden
 	switch {
 	case by == "":
 		return true
-	case by == callout.ByAll && !viaPerson && h.isAdmin(id):
+	case by == callout.ByAll && !viaPerson && h.isAdmin(id) && cleanupRoutes[r.Pattern]:
 		h.cfg.Log.Info("emergency brake", "event", "administrator passes", "by", by, "owner", id.Owner, "sub", id.Subject, "anchor", anchor, "route", r.Pattern)
 		return true
 	}
