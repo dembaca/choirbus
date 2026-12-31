@@ -5180,6 +5180,12 @@ than 64 (they had the right before, without a bound), the rest follow by name
 while there is room, and a home beyond the bound gets no right, which the login
 service logs.
 
+The login service names that list itself, as `trust_homes` in its answer to
+`GET /v1/my-agents` (RT-6.50 step 4), read by the same rule and for the same
+token's `sub` and group claim as the credential's, so no reader works it out a
+second time. The list is no right: it says where a credential would carry the
+right, and only what the session's credential names is covered.
+
 **Why a membership gives the right now, though point 8 said it does not.** What
 point 8 withdrew was the subject of a person sent in to another owner's hosts,
 `<trust>.in.<home>.<anchor>`; it stays gone. The subject here is the person's

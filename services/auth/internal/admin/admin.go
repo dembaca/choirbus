@@ -87,6 +87,11 @@ type Config struct {
 	// Presence reads what the caller's own agents state in their presence about the follow
 	// (RT-6.54 step 8) and signed approvals (RT-6.52 step 13) for `GET /v1/my-agents`; nil: the rows say nothing about it.
 	Presence PresenceReads
+	// TrustHomes reads the homes a credential of who would name for the trust right (the callout's
+	// TrustHomes over the directory's Persons, RT-6.52 step 10a), for `trust_homes` of
+	// `GET /v1/my-agents`; who is the caller as the token presents them, its group claim included.
+	// nil: nothing reads the list and `trust_homes` is null.
+	TrustHomes func(ctx context.Context, who directory.Who) (homes []string, err error)
 	// KeysChanged writes the person's key list record after a change (RT-6.55 step 4; the callout's
 	// KeysRecordFor): skipped says why none was written. nil: the routes change the list and the
 	// record follows at the person's next login or the next refresh.
