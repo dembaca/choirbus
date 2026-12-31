@@ -290,6 +290,29 @@ def _why_login(link_seen: bool, code: int | None) -> str:
     return "approve.py exit %d" % code if link_seen and code is not None else "no link on the stderr"
 
 
+# The top-level names a `bus_info` answer can carry (server.bus_info_dict and server._no_bot_info, and the helpers they
+# spread in): a red line may name one of these and nothing else, so that its line is as safe in a public log as a green
+# one. A name outside the list is said as `one field not in the list`; the list is widened when the answer grows.
+BUS_INFO_FIELDS = frozenset({
+    "alias", "announced", "ask_mode", "attestation", "cli", "closed_homes", "crown", "debug", "follow",
+    "foreign_requests", "for_person", "guests", "heartbeat_off", "home", "how", "key_store", "lobby", "lobby_note",
+    "login", "mandate", "mandate_holds", "nats_name", "nats_proxy", "on_bus", "outbox", "over_nats", "reason",
+    "release", "renewal_held_by", "settings", "signed_approvals", "state_key_refused", "trust", "trusted_humans",
+    "version", "warning",
+})
+
+
+def _names_holding(answer: object, text: str) -> str:
+    """Which top-level fields of a `bus_info` answer hold `text`, by name and never by value: `reason`,
+    `reason, warning` or `no field`; a name the code does not know is `one field not in the list`."""
+    if not isinstance(answer, dict):
+        return "not an object"
+    names = sorted(str(name) for name, value in answer.items() if text in json.dumps(value))
+    if not names:
+        return "no field"
+    return ", ".join(name if name in BUS_INFO_FIELDS else "one field not in the list" for name in names)
+
+
 # --- an agent: a real MCP server ----------------------------------------------
 
 def agent_env(home: Path, **extra: str) -> dict[str, str]:

@@ -20,9 +20,9 @@ from choirbus import attest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from smoke_common import (
-    Agent, BRIDGE, CONSOLE, HERE, HOME_CH, PRIVATE_CH, PROJECT, SECRETS, WALK_PERSON, _heard_until, _mm_channel, _posts,
-    _until, alice_token, authd_log, channel_id, check, console_browser, console_fetch, dir_cmd, events_until, logged_in,
-    mentions, mm, say,
+    Agent, BRIDGE, CONSOLE, HERE, HOME_CH, PRIVATE_CH, PROJECT, SECRETS, WALK_PERSON, _heard_until, _mm_channel,
+    _names_holding, _posts, _until, alice_token, authd_log, channel_id, check, console_browser, console_fetch,
+    dir_cmd, events_until, logged_in, mentions, mm, say,
 )
 
 
@@ -292,7 +292,17 @@ async def _row17_home() -> None:
             came = await _home_event(a, "true", GRANT_SEC)
             check(row, came is not None, "the home comes by itself, told by one event", a.log()[-800:])
             info = await a.call("bus_info")
-            check(row, isinstance(info, dict) and MISSING not in json.dumps(info), "bus_info names nothing missing", info)
+            if not check(row, isinstance(info, dict) and MISSING not in json.dumps(info),
+                         "bus_info names nothing missing", _names_holding(info, MISSING)):
+                # The red stays a red, and the row goes on: this only says where the text sits and whether it goes by
+                # itself, which tells a stale text from an answer read a moment too early. Names only, never a value.
+                for at, since in ((5, 0), (30, 5)):
+                    await asyncio.sleep(at - since)
+                    again = await a.call("bus_info")
+                    if MISSING in json.dumps(again):
+                        say(f"   still named after {at} s: {_names_holding(again, MISSING)}")
+                    else:
+                        say(f"   gone after {at} s")
             sent = await a.call("post_message", message="row 17: in the home now")
             check(row, isinstance(sent, dict) and str(sent.get("id", "")).startswith(f"n1:{home}:"),
                   "a post goes to the home", sent)

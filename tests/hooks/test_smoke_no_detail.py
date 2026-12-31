@@ -195,8 +195,37 @@ def test_a_server_that_does_not_answer_says_so() -> None:
     assert asyncio.run(server.login_words()) == "bus_info did not answer"
 
 
-def test_the_plain_rows_are_two_parts_and_the_workflow_offers_them() -> None:
-    """30 minutes went by inside row 17 with 201 checks and none red: the rows are in two parts, not one higher limit."""
+def test_a_red_names_the_field_and_never_says_a_value() -> None:
+    """Row 17's red says where the text sits, in names the code knows: no address, code or home name from a value."""
+    info = {"reason": "no access to your home ~core-infra: https://localhost:8747/me?code=ABCD-1234",
+            "home": "core-infra", "warning": "the access to your home is missing"}
+    said = smoke_common._names_holding(info, "access to your home")
+    assert said == "reason, warning"
+    assert "localhost" not in said and "ABCD" not in said and "core-infra" not in said
+
+
+def test_a_nested_value_is_named_by_its_top_level_field() -> None:
+    assert smoke_common._names_holding({"settings": {"why": "access to your home"}},
+                                       "access to your home") == "settings"
+
+
+def test_a_name_the_code_does_not_know_is_not_printed() -> None:
+    assert smoke_common._names_holding({"something_new": "access to your home"},
+                                       "access to your home") == "one field not in the list"
+    assert smoke_common._names_holding({"reason": "nothing of the sort"}, "access to your home") == "no field"
+    assert smoke_common._names_holding("a string", "access to your home") == "not an object"
+
+
+def test_the_names_are_the_code_s_own_fields() -> None:
+    """The list is the top-level names of the answer: names, not words, so each has to look like one."""
+    for name in ("reason", "warning", "settings", "login", "closed_homes", "for_person", "guests", "nats_name"):
+        assert name in smoke_common.BUS_INFO_FIELDS
+    assert all(name.isidentifier() and len(name) <= 20 for name in smoke_common.BUS_INFO_FIELDS)
+
+
+def test_the_plain_rows_are_three_parts_and_the_workflow_offers_them() -> None:
+    """30 minutes went by inside row 17 with 201 checks and none red: the rows are in three parts, and row 17 has one
+    of its own, not one higher limit."""
     ci = (COMPOSE / "ci.sh").read_text()
     assert "plain-a | plain-b | plain-c)" in ci and "plain-a) ROWS=(1 2 3 4 5 6 7 8 9 10 11 12)" in ci
     assert "plain-b) ROWS=(15 16 18 19 20 25)" in ci and "plain-c) ROWS=(17)" in ci
