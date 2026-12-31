@@ -545,6 +545,25 @@ async def test_a_locked_home_is_skipped_and_named() -> None:
     assert [b["home"] for b in directory.bodies] == ["harbor", "dev", "moor", "gone"]
 
 
+async def test_a_refusal_behind_a_homes_found_ids_keeps_them() -> None:
+    """A home's second read refused — the member's 403 or a 404 — names the home and
+    keeps what its first read found: the ids it passed are done, found or missing, not
+    thrown away."""
+    monkey = pytest.MonkeyPatch()
+    monkey.setattr(threads, "PAGE_SCANNED", 1)
+    try:
+        reader = StubReader(per_read=[[post(3, pending=3000)]])   # finds the near id, the far one stays
+        directory = AskDirectory([Answer(200, read_answer(pending=3000)),
+                                  Answer(403, {"error": "you are not a member of this home"})])
+        reads = the_reads(reader, directory)
+        answer = await reads.ask_ids("t", ["n1:dev:3", "n1:dev:3000"])
+    finally:
+        monkey.undo()
+    assert answer.status == 200
+    assert answer.doc["locked"] == ["dev"]
+    assert [p["id"] for p in answer.doc["posts"]] == ["n1:dev:3"]
+
+
 async def test_an_id_behind_the_streams_end_costs_no_read_more() -> None:
     """The read that sees the stream's end has passed every id behind it: they are done
     with it, none is read for again."""
@@ -720,6 +739,35 @@ async def test_a_request_without_a_session_hears_the_login_not_the_bound(secure)
         assert status == 200
     status, _h, _b = await get(secure, "/v1/chat-link/n1%3Adev%3A3", cookie=cookie)
     assert status == 429
+
+
+async def test_at_most_two_link_reads_run_at_once_per_session(secure) -> None:
+    """A link request holds the reader's wait for the bridge's answer, so a page's own
+    burst could run many of them at once: at most two run per session, the next answers
+    429, and the place is given back in the end — a later one runs again."""
+    gate = asyncio.Event()
+
+    class Waiting(StubReader):
+        def __init__(self) -> None:
+            super().__init__(links={"n1:dev:3": "https://chat.example/team/pl/abc"})
+
+        async def chat_links(self, post_ids: list[str]) -> dict[str, str] | None:
+            await gate.wait()               # the bridge's answer is a while away
+            return self.links
+
+    cookie, _authd = await a_reader(secure, Waiting())
+    asked = [asyncio.create_task(get(secure, "/v1/chat-link/n1%3Adev%3A3", cookie=cookie))
+             for _ in range(3)]
+    done, running = await asyncio.wait(asked, timeout=1.0)
+    assert len(done) == 1                    # the third never started: refused at once
+    assert len(running) == 2                # two run, their answers still out
+    status, _h, body = next(iter(done)).result()
+    assert status == 429 and json.loads(body) == {"error": "too many requests"}
+    gate.set()
+    answers = await asyncio.gather(*asked)
+    assert sorted(a[0] for a in answers) == [200, 200, 429]
+    status, _h, _b = await get(secure, "/v1/chat-link/n1%3Adev%3A3", cookie=cookie)
+    assert status == 200                    # the places were given back
 
 
 async def test_the_reads_need_a_session_and_the_login_service(secure) -> None:

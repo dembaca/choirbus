@@ -937,7 +937,9 @@ a link only once the thread's first page came, a read that refuses closed homes
 and non-members — and a link is shown only when it names the console's
 configured chat site (`CB_CONSOLE_CHAT_SITE`; unset, none is): a wrong link is
 never shown. A session asks at most five links in five seconds, behind the
-session's own check; past that the route answers 429.
+session's own check; past that the route answers 429, and at most two of its
+link reads run at once — each holds the reader's wait for the bridge's answer,
+and the place is given back when it ends.
 
 ## Polling vs push
 

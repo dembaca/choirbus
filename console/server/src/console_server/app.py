@@ -98,6 +98,7 @@ CONFIRM_WINDOW_SEC = 5.0
 CONFIRM_SESSIONS_MAX = 1024         # sessions whose "Seen" times are kept
 LINK_BURST = 5                      # chat-link requests per session within the window
 LINK_WINDOW_SEC = 5.0               # (each waits up to the bridge's answer)
+LINK_RUNNING_MAX = 2                # chat-link reads running at once per session
 STATIC_TYPES = {".html": "text/html; charset=utf-8",
                 ".js": "text/javascript; charset=utf-8",
                 ".css": "text/css; charset=utf-8",
@@ -231,6 +232,7 @@ class Console:
         self._state_rate: deque[float] = deque()  # when states were made
         self._confirm_rate: dict[str, deque[float]] = {}  # session → its "Seen" times (RT-6.34)
         self._link_rate: dict[str, deque[float]] = {}  # session → its chat-link times (#796)
+        self._link_running: dict[str, int] = {}  # session → its chat-link reads running (#796)
         self._http: httpd.Httpd | None = None
         self._discovery: asyncio.Task | None = None  # type: ignore[type-arg]
         self._streams: dict[str, int] = {}  # session token → open streams
@@ -1175,18 +1177,24 @@ class Console:
         bridge, no copy of the post, no answer in time. Never an error: the page's
         button is simply not there; but one session's requests are bounded the
         confirmations' way — behind the session's own check, so a request without a
-        login consumes none of it — and past the bound the answer is 429."""
+        login consumes none of it — past the bound the answer is 429, and at most two
+        of its link reads run at once: each holds the reader's wait for the bridge's
+        answer, and a page's own burst must not run many together."""
         got = await self._reads(headers)
         if isinstance(got, httpd.Response):
             return got
         reads, _access = got
-        if not self._link_allowed(self._session_token(headers) or ""):
+        token = self._session_token(headers) or ""
+        if not self._link_allowed(token) or not self._link_enter(token):
             return httpd.Response.json({"error": "too many requests"}, 429, API_HEADERS)
-        post_id = unquote(path.removeprefix("/v1/chat-link/"))
-        if not post_id or "/" in post_id:
-            return httpd.Response.text("the chat link is named by one post's id", 400)
-        return httpd.Response.json(
-            {"link": (await reads.chat_link(post_id) or {}).get(post_id)}, headers=API_HEADERS)
+        try:
+            post_id = unquote(path.removeprefix("/v1/chat-link/"))
+            if not post_id or "/" in post_id:
+                return httpd.Response.text("the chat link is named by one post's id", 400)
+            return httpd.Response.json(
+                {"link": (await reads.chat_link(post_id) or {}).get(post_id)}, headers=API_HEADERS)
+        finally:
+            self._link_leave(token)
 
     async def _ask_posts(self, query: dict[str, str], headers: dict[str, str]) -> httpd.Response:
         """`GET /v1/posts?ids=<id>,…`: the posts behind the ids an ask names, their
@@ -1446,6 +1454,25 @@ class Console:
             return False
         seen.append(now)
         return True
+
+    def _link_enter(self, token: str) -> bool:
+        """One more of the session's chat-link reads running, or False past two: each
+        holds the reader's wait for the bridge's answer, so the bound of requests does
+        not stop many from running together. `_link_leave` gives the place back."""
+        if token not in self._link_running and len(self._link_running) >= CONFIRM_SESSIONS_MAX:
+            self._link_running.clear()
+        running = self._link_running.get(token, 0)
+        if running >= LINK_RUNNING_MAX:
+            return False
+        self._link_running[token] = running + 1
+        return True
+
+    def _link_leave(self, token: str) -> None:
+        running = self._link_running.get(token, 1) - 1
+        if running > 0:
+            self._link_running[token] = running
+        else:
+            self._link_running.pop(token, None)
 
     def _data_of(self, path: str) -> Path | None:
         """A file of the built app inside web_dir, or None. No traversal."""

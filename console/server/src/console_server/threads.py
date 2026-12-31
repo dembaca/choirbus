@@ -471,8 +471,10 @@ class Reads:
                                              "ids": [f"n1:{home}:{s}" for s in sorted(want)]},
                                     collect)
             if answer.status in (403, 404):
-                return {}, (isinstance(answer.doc, dict)
-                            and answer.doc.get("error") == "you are not a member of this home"), budget
+                # the ids the reads behind the refusal found stay: they are done, found
+                # or missing, not thrown away
+                return found, (isinstance(answer.doc, dict)
+                               and answer.doc.get("error") == "you are not a member of this home"), budget
             if answer.status != 200:
                 return answer
             if not collect.complete:

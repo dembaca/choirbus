@@ -394,7 +394,7 @@ running from a release you checked.
    (`https://`, a host, no user and no path; the same host, whatever case and port it is
    written in). Either one unset: a thread's posts show no button, no error. The console
    asks a link only once a thread's first page came, and a session asks at most five in
-   five seconds.
+   five seconds, and at most two of its link reads run at once.
 
 ## Set up the directory and the first home
 
