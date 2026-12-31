@@ -465,9 +465,6 @@ function TodayCell({ card, row, wide, owner }: { card: AgentCard; row: AgentStat
   )
 }
 
-/** One agent: four columns of up to three lines (more in the last with the panel folded).
- * What the list is grouped by is not repeated in the row. A field the API does
- * not carry is left out, never invented. */
 /** A repository as `owner/name` (#201): the owner yields with an ellipsis first and the
  * repository's name stays whole, so a long branch beside it does not cut the name away. */
 function RepoClip({ repo }: { repo: string }) {
@@ -482,6 +479,9 @@ function RepoClip({ repo }: { repo: string }) {
   )
 }
 
+/** One agent: four columns of up to three lines (more in the last with the panel folded).
+ * What the list is grouped by is not repeated in the row. A field the API does
+ * not carry is left out, never invented. */
 function AgentRow({ card, by, stats, light, waits, panelFolded, selected, onOpen, guestOf }: {
   card: AgentCard
   by: GroupBy
