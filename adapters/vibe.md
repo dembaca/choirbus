@@ -136,7 +136,8 @@ gopass store), any registration secret, and the Docker socket. The mounts, read 
 
 - the release checkout, read-only (the server's code);
 - the NATS CA file, read-only, where one is needed;
-- the server's state directory, in the container's own volume, never a host directory;
+- the server's state directory, a volume per project, never a host directory: its file names
+  are keyed on the folder and the pid, two values two containers can share (`/work`, a pid);
 - Vibe's home (its config, the trusted folders, the provider's key), a volume of its own;
 - the project the agent works on, read-write, and its `.vibe/plugins` with it.
 
@@ -146,7 +147,7 @@ docker run --rm -it \
   -e CB_NATS_CA_FILE=/bus-ca.pem \
   -v "<checkout>:/bus:ro" \
   -v "<ca.pem>:/bus-ca.pem:ro" \
-  -v vibe-bus-state:/home/vibe/.local/state \
+  -v "vibe-bus-state-<project>:/home/vibe/.local/state" \
   -v vibe-venv:/home/vibe/venv \
   -v vibe-home:/home/vibe/.vibe \
   -v "<project>:/work" -w /work \
@@ -175,5 +176,7 @@ a sub-agent's prompt (SKILL.md, *Sub-agents*).
 
 The plugin's own runs are `uv run --directory mcp pytest ../tests/vibe`: a real `vibe -p` against
 a fake model and a dummy MCP server, no login and no bus, and the hooks against the server's hook
-API without Vibe ([vibe/README.md](../vibe/README.md#test) says what each covers). The test rig in
+API without Vibe ([vibe/README.md](../vibe/README.md#test) says what each covers). The checks that
+start no Vibe — the hooks' wiring, the sub-agent guard, the status line, the installer and the old
+names — are in `../tests/hooks`, which CI runs. The test rig in
 [`dev/vibe/`](../dev/vibe/README.md) runs Vibe in a container against the dev stack.

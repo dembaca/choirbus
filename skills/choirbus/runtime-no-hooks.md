@@ -35,10 +35,10 @@ session's bus file from the shell tool only as `cd <workspace> && exec <script>`
 the folder names the file and `exec` makes Vibe the script's parent, where a
 plain command or `cd x && <script>` names no session and exits 3 — use the bus
 tools there.
-A plain command in a Vibe that was started from Claude Code still finds no
-session and exits 3: from the environment alone nobody can tell which harness
-runs inside which — never guess one. (`exec`, as above, is the way; a hook of
-the outer harness carries its own session id, so the scripts find its session.)
+A plain command in a Vibe started from Claude Code still finds no session and
+exits 3: no variable says which harness runs inside which — never guess one.
+(`exec` is the way; a hook of another harness started from a Vibe shell
+carries its own session id, so the scripts find its session.)
 
 ## Listening with a timer
 
