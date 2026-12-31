@@ -217,6 +217,36 @@ def test_every_secret_file_of_the_stack_is_compared(compose: Path) -> None:
     assert "something-new-1" in logcheck.own_secrets(compose)
 
 
+def test_a_short_line_of_a_run_withholds_nothing(
+        compose: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The smoke test keeps its own run in secrets/run/, with lines as short as a brace: such a line is skipped,
+    so that one of them cannot hide every log of the run."""
+    state = compose / "secrets" / "run" / "agent" / "state"
+    state.parent.mkdir(parents=True)
+    state.write_text("{\n}\nyes\n")
+    rc, out = _show(compose, ORDINARY, capsys)
+    assert rc == 0, out
+    assert "Server is ready" in out
+
+
+def test_a_line_of_a_run_that_is_long_enough_is_still_a_secret(
+        compose: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    state = compose / "secrets" / "run" / "agent" / "state"
+    state.parent.mkdir(parents=True)
+    state.write_text("the-run-said-this\n")
+    text = f"{ORDINARY}before the-run-said-this after\n"
+    assert "a secret of this stack" in logcheck.found(text, logcheck.own_secrets(compose))
+    rc, out = _show(compose, text, capsys)
+    assert rc == logcheck.WITHHELD and "before" not in out
+
+
+def test_a_short_line_outside_a_run_still_withholds(
+        compose: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (compose / "secrets" / "new.token").write_text("{\n")
+    rc, out = _show(compose, ORDINARY, capsys)
+    assert rc == logcheck.WITHHELD and "a secret is too short to look for" in out
+
+
 # --- an error's text ---------------------------------------------------------------
 
 def test_an_error_loses_what_was_typed_and_the_codes_of_addresses() -> None:

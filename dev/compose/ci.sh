@@ -89,6 +89,10 @@ case $PART in
     quickstart) export COMPOSE_FILE=compose.yml:compose.quickstart.yml:browser/compose.runner.yml ;;
     *) export COMPOSE_FILE=compose.yml:browser/compose.runner.yml ;;
 esac
+# The job log is public: a failed check keeps its row and its words and drops the detail, which is a tail of the
+# server's own log or an object a row was given - the file of the run that a check prints back is what withheld the
+# whole rows log of every part (smoke_common._detail).
+export CB_SMOKE_NO_DETAIL=1
 
 case $PART in
     plain)
@@ -180,10 +184,11 @@ counts() {
 
 # secretshape: what stands in secrets/, by name, size and mode - never a byte of a value. A withheld log needs it:
 # logcheck.py withholds everything when one of the stack's own values is shorter than it can look for, and then
-# the name of the file that holds it is the only way to the cause.
+# the name of the file that holds it is the only way to the cause. Two levels, because a run of the smoke test keeps
+# its own home in secrets/run/<label>/.
 secretshape() {
     say "secrets/: name, size, mode (never a value)"
-    find "$COMPOSE/secrets" -maxdepth 1 -type f -printf '%f %s %m\n' 2>/dev/null | sort |
+    find "$COMPOSE/secrets" -maxdepth 2 -type f -printf '%P %s %m\n' 2>/dev/null | sort |
         while read -r name size mode; do
             say "  $name $size $mode"
         done
