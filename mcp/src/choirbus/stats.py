@@ -1106,17 +1106,27 @@ def _allowed(key: str, value: Any) -> Any:
     `post_hours` (hours by HOUR_RE, then the bus words), and the token types below `tok.all`, `tok.bus`, `tok.ovh` and `tok.coord`)."""
     if key == "post_hours" and isinstance(value, dict):
         # An hour off its pattern is left out like an unknown key; below it the bus words.
-        return {h: {w: n for w, n in x.items() if w in POST_WORDS}
-                for h, x in value.items() if HOUR_RE.fullmatch(h)}
+        return _allowed_hours(value)
     sub = _SUB_KEYS.get(key)
     if sub is None or not isinstance(value, dict):
         return value
     out = {k: v for k, v in value.items() if k in sub}
     if key == "tok":
-        for k in TOK_OBJECTS:
-            if isinstance(out.get(k), dict):
-                out[k] = {t: n for t, n in out[k].items() if t in TOK_TYPES}
+        _filter_tok_types(out)
     return out
+
+
+def _allowed_hours(value: dict[str, Any]) -> dict[str, Any]:
+    """The hours by their pattern, and below each the bus words."""
+    return {h: {w: n for w, n in x.items() if w in POST_WORDS}
+            for h, x in value.items() if HOUR_RE.fullmatch(h)}
+
+
+def _filter_tok_types(out: dict[str, Any]) -> None:
+    """The token types below `tok.all`, `tok.bus`, `tok.ovh` and `tok.coord`, in place."""
+    for k in TOK_OBJECTS:
+        if isinstance(out.get(k), dict):
+            out[k] = {t: n for t, n in out[k].items() if t in TOK_TYPES}
 
 
 def _dup_free(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
