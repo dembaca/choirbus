@@ -65,8 +65,15 @@ class BusAgent:
     # --- its life: opened and closed in one task, as the MCP client's scopes want it ---------
 
     def start(self, timeout: float = 180) -> BusAgent:
+        self.begin()
+        return self.up(timeout)
+
+    def begin(self) -> None:
+        """Its life starts, in its own thread; `up` waits until it is on the bus."""
         self._thread.start()
         self._life = asyncio.run_coroutine_threadsafe(self._live(), self._loop)
+
+    def up(self, timeout: float = 180) -> BusAgent:
         self._up.result(timeout)
         return self
 
@@ -198,6 +205,21 @@ class BusAgent:
         """The answer to `ask` as the agent gets it, {} when none comes."""
         return self._run(events_until(
             self._agent, lambda e: e.get("kind") == "reaction" and e.get("ask") == ask, timeout), timeout + 60) or {}
+
+
+def start_together(pair: tuple[BusAgent, BusAgent]) -> None:
+    """Both at once, so that the seconds a login, the way to the bus and the bridge's word take pass once. Each is waited
+    for before the first failure is raised, so that the test's end finds neither half way."""
+    for agent in pair:
+        agent.begin()
+    failed: list[Exception] = []
+    for agent in pair:
+        try:
+            agent.up()
+        except Exception as exc:  # noqa: BLE001 - raised below
+            failed.append(exc)
+    if failed:
+        raise failed[0]
 
 
 def coordinator_and_other(pair: tuple[BusAgent, BusAgent], timeout: float = 120) -> tuple[BusAgent, BusAgent]:

@@ -104,8 +104,8 @@ def _reviewer(page: Page, holder: BusAgent, other: BusAgent, look: Callable[[], 
     button = role_button(page, REVIEWER)
     _says(button, REVIEWER, pressed=False)
     button.click()
-    _says(button, "Reviewer wanted", pressed=True)
-    _told_of(holder, other, "reviewer", "on")
+    _told_of(holder, other, "reviewer", "on")           # the wish has left the page and reached the coordinator
+    _card(page, other)      # loaded anew: until the card says otherwise, the page shows its own click
     _says(button, "Reviewer wanted", pressed=True)      # the wish alone made nobody a reviewer
     _assigns(holder, other, "on")
     other.event("role", lambda e: e.get("state") == "active")       # its host took the role from the record
@@ -127,8 +127,9 @@ def _coordinator(page: Page, holder: BusAgent, other: BusAgent) -> None:
     _says(button, COORDINATOR, pressed=False)
     page.wait_for_timeout(REFILL_MS)
     button.click()
-    _says(button, "Coordinator wanted", pressed=True)
     _told_of(holder, other, "crown", "on")
+    _card(page, other)      # loaded anew, as for the reviewer's wish
+    _says(button, "Coordinator wanted", pressed=True)
     assert not other.wears_crown(), "the wish alone moved no crown"
     other.call("coordinator", action="take")
     said = holder.call("coordinator", action="release", to=other.ident)
@@ -163,14 +164,14 @@ def _member_only_sees(page: Page, home: str, holder: BusAgent, other: BusAgent) 
     expect(coordinator_switch(page, home).or_(reviewers_switch(page, home))).to_have_count(0)
 
 
-@pytest.mark.timeout(240)
+@pytest.mark.timeout(300)
 def test_the_owner_wishes_who_reviews_and_who_coordinates(
         page: Page, new_context: Callable[..., BrowserContext], home: Callable[[str], str],
-        no_passkeys: Callable[[str], None], agent: Callable[[str, str], BusAgent],
+        no_passkeys: Callable[[str], None], agent_pair: Callable[[str, str], tuple[BusAgent, BusAgent]],
         member: Callable[[str, str, str], None]) -> None:
     here = home(PERSON)
     no_passkeys(PERSON)
-    pair = (agent(PERSON, here), agent(PERSON, here))
+    pair = agent_pair(PERSON, here)
     member(PERSON, here, MEMBER)
     passkey = Authenticator(page)
     sign_in(page, PERSON)

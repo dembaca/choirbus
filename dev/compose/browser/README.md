@@ -67,7 +67,7 @@ seeds and throws away the default stack, and a browser does not start in the san
 | `install.sh` | downloads Chromium, with a second try, and shows that it starts |
 | `run.sh` | calls it, seeds the stack, runs the tests, throws the stack away also after a failure; prints how long each phase took and the memory in use once |
 | `browser_*.py` | the tests; no other pytest run collects files of that name (`pytest.ini`) |
-| `conftest.py` | the fixtures: `page`, `new_context(width=…)`, `home(person)`, `no_passkeys(person)`, `member(owner, home, person)`, `agent(person, home, **settings)`, `agents_only_in(home)`, `one_refusal_in(home)`, `screenshot(page, name)` |
+| `conftest.py` | the fixtures: `page`, `new_context(width=…)`, `home(person)`, `no_passkeys(person)`, `member(owner, home, person)`, `agent(person, home, **settings)`, `agent_pair(person, home)` (two at once), `agents_only_in(home)`, `one_refusal_in(home)`, `screenshot(page, name)` |
 | `steps.py` | signing in, the virtual authenticator (one per page, a pop-up needs its own; `share_with` puts its passkeys into another one), a person's home and keys, and every selector of a console page, by role and label |
 | `agents.py` | an agent on the bus: the smoke test's `Agent` in a thread of its own; its files stay out of `secrets/`, its server's log is never shown; `move(home)` starts it anew in another home, `event(kind)` waits for one of its events; `coordinator_and_other(pair)` says which of two wears the crown |
 | `watch.py` | what the browser saw go wrong beside a test's steps (above) |

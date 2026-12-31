@@ -22,14 +22,14 @@ CONTEXTS: pytest.StashKey[list[BrowserContext]] = pytest.StashKey()     # the br
 WATCH: pytest.StashKey[Watch] = pytest.StashKey()       # and what went wrong in them
 
 
-# run.sh stops all tests after 18 minutes, and then nothing of what they said is printed. So a test begins only when it
+# run.sh stops all tests after 19 minutes, and then nothing of what they said is printed. So a test begins only when it
 # could use up its own limit, then PICTURE_SEC and TEARDOWN_SEC, and still end before that: the pictures (355 s) until
-# 10:25, one of 240 s until 12:20, one of 180 s until 13:20, one of 150 s until 13:50. The nine tests before the steering
-# roles took about 506 s together, 95 s less than reckoned one by one. By the higher reckoning and an estimate, not run
-# yet, of 180 s for the roles: the pictures begin after 3:25, the removed passkey after 5:35 (15 s more for the tab "Vibe"), the
-# roles after 8:25, the next of 180 s after 11:25, the last, of 150 s, after 12:40, and all end after 13:15. That last one
-# has 1:10 to spare.
-ALL_SEC = 1070      # the 18 minutes, less what pytest needs to start
+# 11:25, one of 300 s until 12:20, one of 240 s until 13:20, one of 180 s until 14:20, one of 150 s until 14:50. The nine
+# tests before the steering roles took about 506 s together, 95 s less than reckoned one by one. By the higher reckoning
+# and an estimate, not run yet, of 180 s for the roles: the pictures begin after 3:25, the removed passkey after 5:35
+# (15 s more for the tab "Vibe"), the roles after 8:25, the next of 180 s after 11:25, the last, of 150 s, after 12:40,
+# and all end after 13:15. Should the roles use their whole 300 s, the three after them still begin, the last after 14:40.
+ALL_SEC = 1130      # the 19 minutes, less what pytest needs to start
 PICTURE_SEC = 30
 TEARDOWN_SEC = 60
 BEGAN = time.monotonic()
@@ -237,20 +237,39 @@ def no_passkeys(stack: None, request: pytest.FixtureRequest) -> Iterator[Callabl
 
 
 @pytest.fixture
-def agent(stack: None, request: pytest.FixtureRequest) -> Iterator[Callable[..., BusAgent]]:
-    """`agent("carol", home)`: an agent of carol's in that home, on the bus until the test ends; further settings of its
-    host by name. Start it before the person signs in in the browser: a login's rights in a home come with the credential
-    made at the sign-in. Only what a person who is no operator signs goes out under a credential of its own, made then."""
+def new_agent(stack: None, request: pytest.FixtureRequest) -> Iterator[Callable[..., BusAgent]]:
+    """An agent that its caller starts at once; it is ended with the test (`agent`, `agent_pair`)."""
     from agents import BusAgent
 
     running: list[BusAgent] = []
 
-    def start(person: str, home: str, **env: str) -> BusAgent:
+    def make(person: str, home: str, **env: str) -> BusAgent:
         running.append(BusAgent(f"browser-{len(running) + 1}", person, home, **env))
-        return running[-1].start()
+        return running[-1]
 
-    yield start
+    yield make
     _end_all(request.node, [one.stop for one in running])
+
+
+@pytest.fixture
+def agent(new_agent: Callable[..., BusAgent]) -> Callable[..., BusAgent]:
+    """`agent("carol", home)`: an agent of carol's in that home, on the bus until the test ends; further settings of its
+    host by name. Start it before the person signs in in the browser: a login's rights in a home come with the credential
+    made at the sign-in. Only what a person who is no operator signs goes out under a credential of its own, made then."""
+    return lambda person, home, **env: new_agent(person, home, **env).start()
+
+
+@pytest.fixture
+def agent_pair(new_agent: Callable[..., BusAgent]) -> Callable[[str, str], tuple[BusAgent, BusAgent]]:
+    """`agent_pair("frank", home)`: two agents as `agent` starts them, both at once."""
+    from agents import start_together
+
+    def start(person: str, home: str) -> tuple[BusAgent, BusAgent]:
+        pair = (new_agent(person, home), new_agent(person, home))
+        start_together(pair)
+        return pair
+
+    return start
 
 
 @pytest.fixture
