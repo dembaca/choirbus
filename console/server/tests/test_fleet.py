@@ -218,7 +218,21 @@ def test_an_anew_delivery_no_route_takes_still_resets() -> None:
     assert f._claims
     assert not f.on_delivery("other.dev.agent-a", b"{}",
                              ack("PRESENCE", "console", 3, 3, 1100.0, 2), "PRESENCE", "console", anew=True)
-    assert f._claims == {} and f.synced is False  # nothing pending: the mark stands as the reset left it
+    assert f._claims == {} and f.synced is False  # two still behind: the reset left the mark unset
+
+
+def test_a_member_record_that_cannot_be_read_is_counted_and_not_kept() -> None:
+    """`_on_member` decodes the record before it keeps anything (#1892 moved `decode_claim` in
+    there): a body outside the rules is counted and the membership stands as it was."""
+    counted: list[int] = []
+    f = Fleet(count=lambda: counted.append(1))
+    subject = "presence.member.dev.agent-a"
+    assert not f.on_delivery(subject, b"not a record", ack("PRESENCE", "console", 1, 1, 1000.0),
+                             "PRESENCE", "console")
+    assert counted == [1] and f._members == {}
+    assert f.on_delivery(subject, b'{"v": 1}', ack("PRESENCE", "console", 2, 2, 1001.0),
+                         "PRESENCE", "console")
+    assert f.is_member("dev", "agent-a")
 
 
 def test_an_attestation_outside_v1_or_older_than_the_kept_one_is_dropped() -> None:
