@@ -14,7 +14,7 @@ import { loads, parse, TERM_MAX, unb64u } from "../trust/signedobj"
 import { loadPattern, onPatterns, savePattern, type SavedPattern } from "../trust/patternStore"
 import { forget, leave, pageGlobals, render, listing } from "./hookTestHelper"
 import { CLICK_AGAIN } from "./signRun"
-import { olderHosts, patternNow, patternStated, PatternSwitch, reviewersNow, tooOld, type PatternBy } from "./PatternSwitch"
+import { olderHosts, patternNow, patternStated, PatternSwitch, Renew, reviewersNow, tooOld, type PatternBy } from "./PatternSwitch"
 
 const card = (over: Partial<AgentCard>): AgentCard =>
   ({ name: "a", displayName: "agent-a", home: "alpha", state: "idle", version: "0.134.0", pattern: null, ...over }) as AgentCard
@@ -160,6 +160,26 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     // switched and not yet saved: the save button's turn, no second way
     p.pick("Coordinator", "Yes")
     expect(p.renew()).toBeUndefined()
+  })
+
+  it("says only \"Renew\" where the record it renews has no end in force (RT-6.70)", () => {
+    // through the switch every record Renew is shown for has an end in force (`readPattern`, `term`): its own words
+    const title = (saved: SavedPattern | null, read?: SavedPattern | null): unknown =>
+      Renew({ saved, read, busy: false, off: false, onRenew: () => undefined }).props.title
+    const later = fresh + TERM_MAX
+    const past = { iat: fresh - TERM_MAX - 20, until: fresh - 10 }
+    // neither "No coordinator" nor "Designated Reviewers": no end applies
+    expect(title({ pattern: "coordinator", iat: fresh - 10, until: later })).toBe("Renew")
+    expect(title(null, { pattern: "coordinator", iat: fresh - 10, until: later })).toBe("Renew")
+    expect(title(null, null)).toBe("Renew")
+    // either, with its end passed
+    expect(title({ pattern: "ad-hoc", ...past })).toBe("Renew")
+    expect(title(null, { pattern: "coordinator", reviewers: true, ...past })).toBe("Renew")
+    // the read wins over this browser's copy: an ended read with a live copy says only Renew
+    expect(title({ pattern: "ad-hoc", iat: fresh - 10, until: later }, { pattern: "ad-hoc", ...past })).toBe("Renew")
+    // and with its end ahead, the end
+    expect(String(title({ pattern: "ad-hoc", iat: fresh - 10, until: later }))).toMatch(/^until /)
+    expect(String(title(null, { pattern: "coordinator", reviewers: true, iat: fresh - 10, until: later }))).toMatch(/^until /)
   })
 
   it("signs \"Designated Reviewers: Yes\" into the record and leaves the key out for No (RT-6.70)", async () => {

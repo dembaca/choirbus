@@ -268,8 +268,9 @@ function YesNo({ label, group, yes, hint, busy, onPick }: {
   )
 }
 
-/** Signs what stands anew, for another 90 days; `off` (#1812): not now. */
-function Renew({ saved: own, read, busy, off, onRenew }: {
+/** Signs what stands anew, for another 90 days; `off` (#1812): not now. Its tooltip names the end only of a record
+ * that has one in force ("No coordinator" or "Designated Reviewers"), else it says "Renew". Exported for its tests. */
+export function Renew({ saved: own, read, busy, off, onRenew }: {
   saved: SavedPattern | null; read: SavedPattern | null | undefined; busy: boolean; off: boolean; onRenew: () => void
 }) {
   const saved = read === undefined ? own : read
