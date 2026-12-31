@@ -101,7 +101,6 @@
   "opencode/plugin/choirbus.ts::onEvent": [29],
   "opencode/plugin/choirbus.ts::turnEnded": [31],
   "opencode/plugin/choirbus.ts::woken": [18],
-  "opencode/plugin/usage.ts::event": [47],
   "opencode/plugin/usage.ts::eventsSplit": [24],
   "pi/choirbus.ts::contextSegments": [31],
   "pi/choirbus.ts::listen": [25],
