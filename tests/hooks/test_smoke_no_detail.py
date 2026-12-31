@@ -190,6 +190,8 @@ def test_a_reason_is_said_as_its_kind_and_never_as_its_text() -> None:
         "HTTP 503": "fetch",
         "the console at https://console.example/ did not answer (not read (URLError)) and no cache holds its "
         "settings": "fetch",
+        "the console at https://console.example/ did not answer (not read (SSLCertVerificationError: certificate "
+        "verify failed)) and no cache holds its settings": "tls",
         "the console's settings were not read (URLError)": "fetch",
         "the answer is not JSON": "fetch",
         "the console's settings were not read (SSLCertVerificationError)": "tls",

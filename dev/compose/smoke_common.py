@@ -288,13 +288,13 @@ _KIND_WORDS = (
     ("cb_join_url: ", "join url"),                     # joinfile: the join URL's own form
     ("the console's address", "join url"),             # served.settings_url: the address the join names
     ("takes no user, query or fragment", "join url"),
+    ("certificate", "tls"),                            # served.fetch: the console's certificate or TLS
     ("did not answer", "fetch"),                       # hostsettings: the console did not answer, nor a cache
     ("the answer is ", "fetch"),                       # served: the console's answer did not parse
     ("the answer holds ", "fetch"),
     ("the answer's ", "fetch"),
     ("the answer names ", "fetch"),
     ("http ", "fetch"),                                # served._answer: a status that is not 200
-    ("certificate", "tls"),
 )
 # ... and the exception type the start names where the reason has no words of its own: "not read (SSLCertVerificationError)".
 _KIND_TYPES = (("ssl", "tls"), ("certificate", "tls"), ("gaierror", "dns"), ("urlerror", "fetch"),
