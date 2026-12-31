@@ -2,17 +2,22 @@
 
 import asyncio
 import json
+import time
 from collections import deque
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from fakes import WORK, HookClient
 
 from choirbus import codexwake, server
+from choirbus.model import Post
+from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
 THREAD = "457c94b6-e4b4-4f3d-af2e-33a90cb2957a"
-PENDING = {"wake": True, "reason": "addressed", "count": 1, "text": "untrusted bus content"}
+FIRST = codexwake.WakeEvent("mention", "post-one", 1)
+SECOND = FIRST._replace(post_id="post-two", queued_at=2)
 
 
 class Socket:
@@ -39,7 +44,7 @@ async def test_exact_idle_thread_receives_only_a_tool_notice() -> None:
     socket = Socket("active", "idle")
     app = codexwake.AppServer(socket, THREAD)
     await app.initialize()
-    await codexwake.Listener()._listen(app, AsyncMock(return_value=PENDING))
+    await codexwake.Listener(available=lambda: [FIRST])._listen(app, AsyncMock(return_value=[FIRST]))
     assert [row["method"] for row in socket.sent] == [
         "initialize", "initialized", "thread/read", "thread/read", "turn/start",
     ]
@@ -60,7 +65,7 @@ async def test_join_adds_the_agent_name_to_the_thread_once(title, expected) -> N
     async def check():
         nonlocal alias
         alias = "agent-one"
-        return {"wake": False}
+        return []
 
     socket = Socket("idle", "idle", "idle", "notLoaded", name=title)
     await codexwake.Listener(lambda: alias)._listen(codexwake.AppServer(socket, THREAD), check)
@@ -74,20 +79,72 @@ async def test_join_adds_the_agent_name_to_the_thread_once(title, expected) -> N
 async def test_closed_thread_never_resumes() -> None:
     socket = Socket("idle", "notLoaded")
     app = codexwake.AppServer(socket, THREAD)
-    await codexwake.Listener()._listen(app, AsyncMock(return_value=PENDING))
+    await codexwake.Listener(available=lambda: [FIRST])._listen(app, AsyncMock(return_value=[FIRST]))
     assert [row["method"] for row in socket.sent] == ["thread/read", "thread/read"]
 
 
 @pytest.mark.asyncio
-async def test_an_unchanged_unread_batch_does_not_repeat_the_wake(monkeypatch: pytest.MonkeyPatch) -> None:
-    listener = codexwake.Listener()
-    socket = Socket("idle", "idle", "idle", "idle", "notLoaded")
+async def test_notice_survives_a_prompt_and_a_poll_of_other_events(caplog: pytest.LogCaptureFixture) -> None:
+    listener = codexwake.Listener(available=lambda: [FIRST, SECOND])
+    socket = Socket("idle", "idle", "idle", "idle", "idle")
     app = codexwake.AppServer(socket, THREAD)
-    monkeypatch.setattr(codexwake.asyncio, "sleep", AsyncMock())
-    check = AsyncMock(return_value=PENDING)
+    check = AsyncMock(side_effect=[[FIRST], [FIRST], [SECOND]])
+    caplog.set_level("INFO", logger=codexwake.__name__)
     await listener._listen(app, check)
+    listener.turn("prompt", check)
+    listener.delivered([codexwake.WakeEvent("watched_channel", "unrelated", 3)])
     await listener._listen(app, check)
-    assert [row["method"] for row in socket.sent].count("turn/start") == 1
+    assert [row["method"] for row in socket.sent].count("turn/start") == 2
+    assert [record.getMessage() for record in caplog.records] == [
+        "Codex turn/start for [('post-one', 'mention')]",
+        "Codex turn/start for [('post-two', 'mention')]",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_claimed_after_check_does_not_wake() -> None:
+    listener = codexwake.Listener(available=tuple)
+    socket = Socket("idle", "idle", "notLoaded")
+    await listener._listen(codexwake.AppServer(socket, THREAD), AsyncMock(return_value=[FIRST]))
+    assert "turn/start" not in [row["method"] for row in socket.sent]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("kind", "answer"), [
+    ("reaction", "yes"), ("reaction", "no"), ("mention", None), ("dm", None), ("watched_channel", None),
+])
+async def test_real_inbox_delivers_the_human_event_that_woke_it(monkeypatch, tmp_path, caplog, kind, answer) -> None:
+    human, ask, pid = "h" * 26, "a" * 26, "p" * 26
+    client = HookClient(trusted={human: "dembaca"})
+    inbox = WebSocketInbox(client=client, typing_sec=0)
+    monkeypatch.setattr(inbox, "ensure_connected", AsyncMock(return_value=True))
+    monkeypatch.setattr(server, "_get_client", lambda: client)
+    monkeypatch.setattr(server, "_inbox", inbox)
+    monkeypatch.setattr(server, "_my_threads", {ask})
+    monkeypatch.setattr(server, "_my_roots", {ask})
+    monkeypatch.setattr(server.lease, "plain_wake", lambda *_: "")
+    monkeypatch.setattr(server.session_file, "state_dir", lambda: tmp_path)
+    listener = codexwake.Listener(available=server._codex_available)
+    monkeypatch.setattr(server, "_codex_listener", listener)
+    event = ClassifiedEvent(kind, Post(id=pid, root_id=ask if kind in ("reaction", "watched_channel") else "",
+                                       channel_id=WORK, user_id=human, create_at=int(time.time() * 1000)),
+                            raw={"ask": ask, "emoji": "+1" if answer == "yes" else "-1"} if answer else None)
+    inbox._announce(event)
+    caplog.set_level("INFO", logger=codexwake.__name__)
+    socket = Socket("idle", "idle")
+    await listener._listen(codexwake.AppServer(socket, THREAD), server._codex_waiting)
+    assert socket.sent[-1]["method"] == "turn/start"
+    claimed = await inbox.claim(timeout_sec=0)
+    assert claimed == [event] and await server._codex_waiting() == []
+    inbox.nack(claimed)
+    assert await server._codex_waiting() == []
+    [item] = json.loads(await server.wait_for_events(timeout_sec=0))
+    assert item["kind"] == kind and item["from_trusted_human"] is True
+    assert item.get("answer") == answer
+    assert await server._codex_waiting() == []
+    logged = [(ask if answer else pid, kind)]
+    assert f"Codex turn/start for {logged}" in caplog.text
+    assert f"Codex wait_for_events delivered {logged}" in caplog.text
 
 
 @pytest.mark.asyncio

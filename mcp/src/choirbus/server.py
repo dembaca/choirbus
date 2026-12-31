@@ -56,7 +56,7 @@ from .promptrelay import permissions_left as permissions_left  # hookapi calls b
 from .promptrelay import permissions_obsolete as permissions_obsolete
 from . import codexwake, jointool, mdcode, sandbox, secret_scan
 from .sandbox import corral_sandbox, sandbox_refusal
-from .websocket_inbox import FYI_EVENTS, OWN_EVENTS, REMARK, WebSocketInbox, channel_type
+from .websocket_inbox import ClassifiedEvent, FYI_EVENTS, OWN_EVENTS, REMARK, WebSocketInbox, channel_type
 
 log = logging.getLogger(__name__)
 
@@ -1126,6 +1126,33 @@ async def _judged(items: list[_PushItem]) -> tuple[list[str], list[dict[str, Any
 hookapi.judge_waiting = _wake_waiting
 
 
+def _codex_event(event: ClassifiedEvent) -> codexwake.WakeEvent:
+    pid = event.post.root_id if event.kind in ("reaction", REMARK) else event.post.id
+    return codexwake.WakeEvent(event.kind, pid, event.queued_at)
+
+
+def _codex_available() -> set[codexwake.WakeEvent]:
+    return {_codex_event(event) for event in _inbox.claimable()} if _inbox is not None else set()
+
+
+async def _codex_waiting() -> list[codexwake.WakeEvent]:
+    """Use the channel's immediate wake rules on events a Codex poll can claim."""
+    if _inbox is None:
+        return []
+    noticed = _codex_listener.noticed
+    noticed.intersection_update(_codex_event(event) for event in _inbox.unhanded(include_getter=True))
+    fresh = [event for event in _inbox.claimable() if _codex_event(event) not in noticed]
+    wakes = {stall.KIND, ctxhandover.KIND, homeaccess.KIND, asklapse.KIND, a2a.SESSION_BACK}
+    ready = [_codex_event(event) for event in fresh if event.kind in wakes]
+    messages = [event for event in fresh if event.kind not in OWN_EVENTS]
+    if messages:
+        with gate.thread_reads(hookapi.MAX_THREAD_READS):
+            for item in await _wake_items(messages):
+                if not channel.skipped(item) and await _push_addressed(item, look=True):
+                    ready.append(_codex_event(item.event))
+    return ready
+
+
 async def _wake_connect(wait: float | None = None) -> None:
     """A wake check opens the inbox when it is not open, waiting for it at most `wait` s: the
     listener's poll (RT-6.2 step 4, #1639) and a plugin's long poll (ADR-009 phase 2, RT-6.17
@@ -1843,7 +1870,7 @@ def _codex_joined_name() -> str:
     return ""
 
 
-_codex_listener = codexwake.Listener(_codex_joined_name)
+_codex_listener = codexwake.Listener(_codex_joined_name, _codex_available)
 
 
 def _link_line(client: BusClient | None) -> dict[str, Any]:
@@ -2254,7 +2281,7 @@ async def codex_turn(ctx: Context, event: codexwake.Turn, session_id: str) -> st
     thread = codexwake.thread_id(session_id, params.get("_meta"))
     if _codex_listener.bind(thread) and api is not None and not lease.has_left():
         since = int(time.time() * 1000)
-        _codex_listener.turn(event, lambda: api.codex_wake(since))
+        _codex_listener.turn(event, lambda: api.codex_wake(since, _codex_waiting))
     return "{}"
 
 
@@ -4859,8 +4886,8 @@ async def _waited_result(inbox: Any, events: list[Any], raw: bool) -> str:
         # More than max_events were queued; mentions and DMs came first.
         payload.append({"kind": "more_pending", "count": more})
     payload.extend(hint)
-    if events:
-        _codex_listener.drained()
+    if events and _codex_listener.noticed:
+        _codex_listener.delivered([_codex_event(event) for event in events])
     return _out("wait_for_events", payload)
 
 

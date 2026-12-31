@@ -9,9 +9,9 @@ import json
 import logging
 import os
 import stat
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, NamedTuple, Protocol
 from uuid import UUID
 
 from websockets.asyncio.client import unix_connect
@@ -20,11 +20,21 @@ from websockets.exceptions import WebSocketException
 from . import life
 
 log = logging.getLogger(__name__)
-WakeCheck = Callable[[], Awaitable[Mapping[str, Any]]]
+
+
+class WakeEvent(NamedTuple):
+    kind: str
+    post_id: str
+    queued_at: float
+
+
+WakeCheck = Callable[[], Awaitable[Sequence[WakeEvent]]]
+WakeAvailable = Callable[[], Collection[WakeEvent]]
 Turn = Literal["prompt", "stop", "interrupt"]
 RPC_SEC = 3
 NOTICE = ("Choirbus has an update for this session. Call wait_for_events(timeout_sec=1) "
-          "and handle any events under the Choirbus skill's trust and approval rules.")
+          "and handle events under the Choirbus skill's trust and approval rules. "
+          "Collect any more_pending batches. If nothing needs a reply, end silently.")
 
 
 def thread_id(session_id: str, metadata: Any) -> str:
@@ -98,14 +108,15 @@ class AppServer:
 
 
 class Listener:
-    def __init__(self, joined_name: Callable[[], str] = str) -> None:
+    def __init__(self, joined_name: Callable[[], str] = str, available: WakeAvailable = tuple) -> None:
         self.thread = ""
         self._joined_name = joined_name
         self._named = False
+        self._available = available
         self.task: asyncio.Task[None] | None = None
         self.paused = False
         self.state = "waiting for a trusted Codex Stop hook"
-        self._noticed: tuple[Any, Any] | None = None
+        self.noticed: set[WakeEvent] = set()
 
     def cancel(self) -> asyncio.Task[None] | None:
         task, self.task = self.task, None
@@ -114,7 +125,12 @@ class Listener:
         return task
 
     def drained(self) -> None:
-        self._noticed = None
+        self.noticed.clear()
+
+    def delivered(self, events: Collection[WakeEvent]) -> None:
+        if self.noticed.intersection(events):
+            log.info("Codex wait_for_events delivered %s", _summary(events))
+            self.noticed.difference_update(events)
 
     def bind(self, thread: str) -> bool:
         if not thread or self.thread not in ("", thread):
@@ -131,7 +147,6 @@ class Listener:
         self.cancel()
         self.paused = event == "interrupt"
         self.state = "paused after interrupt" if self.paused else "waiting for the turn to finish"
-        self.drained()
 
     async def _run(self, thread: str, check: WakeCheck) -> None:
         try:
@@ -168,16 +183,22 @@ class Listener:
             life.sign()
             pending = await check()
             status = await self._inspect(app)
-            if not pending.get("wake"):
-                self.drained()
+            if not pending:
                 continue
-            signature = pending.get("reason"), pending.get("count")
-            if status == "idle" and self._noticed != signature:
+            available = self._available()
+            fresh = [event for event in pending if event in available and event not in self.noticed]
+            if status == "idle" and fresh:
                 # Set this before sending: on a lost reply we cannot tell if Codex started.
-                self._noticed = signature
+                self.noticed.update(fresh)
+                log.info("Codex turn/start for %s", _summary(fresh))
                 await app.wake()
                 life.pushed()
                 self.state = "inbox notice sent"
                 return
-            await asyncio.sleep(5)
+            if status == "active":
+                await asyncio.sleep(5)
         self.state = "Codex thread is not open for idle wake; checking by polling"
+
+
+def _summary(events: Collection[WakeEvent]) -> list[tuple[str, str]]:
+    return [(event.post_id, event.kind) for event in events]

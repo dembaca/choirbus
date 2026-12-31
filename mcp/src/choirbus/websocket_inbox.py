@@ -1503,11 +1503,18 @@ class WebSocketInbox:
             return None
         return any(e.post.channel_id == channel_id and not e.gated for e in self._waiting())
 
-    def unhanded(self) -> list[ClassifiedEvent]:
+    def unhanded(self, *, include_getter: bool = False) -> list[ClassifiedEvent]:
         """What has not reached the agent yet, for who only looks (the listener's wake, RT-6.2
         step 4): nothing is taken. A held_back event a release superseded is left out, as
         delivery drops it (RT-6.63, #1613)."""
-        return [e for e in self._waiting() if not self.superseded(e)]
+        waiting = ([*self._queue._queue, *self._in_hand()]  # type: ignore[attr-defined]  # see waits()
+                   if include_getter else self._waiting())
+        return [e for e in waiting if not self.superseded(e)]
+
+    def claimable(self) -> list[ClassifiedEvent]:
+        """Events a fresh wait can claim now, without taking them from the queue."""
+        return [e for e in self._queue._queue  # type: ignore[attr-defined]  # see waits()
+                if not self.superseded(e) and not self.unjudged(e)]
 
     def edits(self) -> list[unread.Pending]:
         """The queued edits that made a post name this bot (RT-6.12 step 3),

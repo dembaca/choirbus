@@ -114,10 +114,10 @@ import time
 from collections.abc import Awaitable, Callable, Collection, Coroutine, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import parse_qs, urlsplit
 
-from . import config
+from . import codexwake, config
 from . import (
     a2a, asklapse, asks, attach, channel, consoleid, ctxhandover, denials, files, foreignview, gate, hellocard, homeaccess, identity, joined, lease, life, model, owners, ownpost, promptorigin,
     rebind, release,
@@ -770,24 +770,29 @@ class HookAPI:
                 life.pushed()
         return reply
 
-    async def codex_wake(self, since_ms: int) -> dict[str, Any]:
-        """RT-6.2: the in-process Codex listener uses the same long poll and
-        gates as OpenCode and pi, leaving digests queued for the next active turn.
-        It records the wake only after Codex accepts it.
-        """
+    async def codex_wake(self, since_ms: int, ready: codexwake.WakeCheck) -> Sequence[codexwake.WakeEvent]:
+        """Keep the listen gates and long poll, and wake Codex only for its deliverable inbox events."""
         client = await self._get_client()
         if client is None or not served(client):
             await asyncio.sleep(RECHECK_SEC)
-            return turnend.no_wake()
+            return ()
         gone: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
+        query = {"since": str(since_ms), "wait": str(MAX_WAIT_SEC)}
+
+        async def check() -> Reply:
+            await _inbox_open()
+            with owners.no_wait():
+                _, message, _ = await _last(client, query, {})
+                events = await ready() if _listens(client, await _uid(client), message) else ()
+            return 200, {"wake": bool(events), "events": events}
+
         try:
-            query = {"since": str(since_ms), "wait": str(MAX_WAIT_SEC)}
-            _, answer = await self._long_poll(client, query, {}, gone, wake_for_digest=False)
-            return answer
+            _, answer = await self._long_poll(client, query, {}, gone, check_wake=check)
+            return cast(Sequence[codexwake.WakeEvent], answer.get("events", ()))
         except Exception as exc:  # noqa: BLE001 — recover on the next check if the bus is down
             log.info("Codex wake check: %s", type(exc).__name__)
             await asyncio.sleep(RECHECK_SEC)
-            return turnend.no_wake()
+            return ()
         finally:
             gone.cancel()
 
@@ -801,7 +806,7 @@ class HookAPI:
 
     async def _long_poll(self, client: ChatPort, query: Mapping[str, str],
                          payload: Mapping[str, Any], gone: asyncio.Future[bytes], *,
-                         wake_for_digest: bool = True) -> Reply:
+                         check_wake: Callable[[], Awaitable[Reply]] | None = None) -> Reply:
         """GET /v1/wake?wait=S (ADR-009 phase 1, RT-6.17 step 7): hold the
         request until wake() says the agent wakes, by the rules it has
         without wait, and answer as it does; S seconds (at most MAX_WAIT_SEC)
@@ -834,7 +839,7 @@ class HookAPI:
                     await _first(min(at, end) - now, gone, poll.over, *(() if bell.is_set() else (bell,)))
                     continue
                 bell.clear()  # a ring from now on, during the check too, asks again
-                check = asyncio.ensure_future(self._wake_check(client, query, payload))
+                check = asyncio.ensure_future(check_wake() if check_wake else self._wake_check(client, query, payload))
                 await _first(end - now, gone, poll.over, check)
                 if not check.done():  # replaced, gone or the deadline
                     await _give_up(check)
@@ -842,8 +847,7 @@ class HookAPI:
                 self._checked = loop.time()
                 reply = check.result()  # Mattermost failed: 502, as without wait
                 if reply[1].get("wake") and not (poll.over.is_set() or gone.done()):
-                    if wake_for_digest or reply[1].get("reason") != "digest":
-                        return reply
+                    return reply
                 due = self._checked + RECHECK_SEC
         finally:
             if check is not None and not check.done():

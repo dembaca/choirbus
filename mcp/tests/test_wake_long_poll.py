@@ -14,9 +14,9 @@ from urllib.parse import urlsplit
 import httpx
 import pytest
 
-from choirbus import gate, hookapi, life, ownpost, server, session_file, stall, unread
+from choirbus import codexwake, gate, hookapi, life, ownpost, server, session_file, stall, unread
 from choirbus.model import Post, Thread, UnreadChannel
-from choirbus.websocket_inbox import WebSocketInbox
+from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
 from fakes import WORK, HookClient
 
@@ -124,27 +124,48 @@ async def test_a_wake_during_the_wait_answers_at_once(bus, monkeypatch):
     assert inbox.waits(stall.KIND)  # only looked: the event waits for wait_for_events
 
 
-async def test_codex_waits_for_an_addressed_event_even_with_an_overdue_digest(bus, monkeypatch):
+async def test_codex_waits_for_a_claimable_event_despite_digest_and_reaction_counts(bus, monkeypatch):
     digest = {"create_at": bus.now - 1000, "queued_at": 1}
 
     async def judge_waiting():
-        return (["mention"] if addressed else [], [digest])
+        return [], [digest]
 
-    addressed = False
     monkeypatch.setattr(hookapi, "judge_waiting", judge_waiting)
     regular = await bus.http.get(f"/v1/wake?{bus.q}&wait=5")
     assert regular.json()["reason"] == "digest"
 
+    async def ask_reactions(*_):
+        return 200, {"fresh": 1}
+
+    async def wake_items(events):
+        items = [server._PushItem({"kind": event.kind}) for event in events]
+        for item, event in zip(items, events, strict=True):
+            item.event = event
+        return items
+
+    async def addressed(item, *, look):
+        assert look
+        return item["kind"] == "mention"
+
+    monkeypatch.setattr(hookapi, "ask_reactions", ask_reactions)
+    monkeypatch.setattr(server, "_wake_items", wake_items)
+    monkeypatch.setattr(server, "_push_addressed", addressed)
+    inbox = WebSocketInbox(client=bus.client, on_queue=hookapi.ring)
+    monkeypatch.setattr(server, "_inbox", inbox)
+    monkeypatch.setattr(server, "_codex_listener", codexwake.Listener())
+    inbox._announce(ClassifiedEvent("watched_channel", Post(id="digest", message="digest")))
+    claimed = ClassifiedEvent("mention", Post(id="claimed", message="claimed"))
+    inbox._out.append(claimed)
     checks = len(bus.checks)
-    task = asyncio.create_task(bus.api.codex_wake(bus.now - 30_000))
+    task = asyncio.create_task(bus.api.codex_wake(bus.now - 30_000, server._codex_waiting))
     await waiting(bus, task, checks=checks + 1)
     assert len(bus.checks) == checks + 1
-    addressed = True
-    hookapi.ring()
-    assert (await asyncio.wait_for(task, 5))["reason"] == "dm"
-    assert (await bus.http.get(f"/v1/wake?{bus.q}&wait=5")).json()["reason"] == "dm"
-    addressed = False
-    assert (await bus.http.get(f"/v1/wake?{bus.q}&wait=5")).json()["reason"] == "digest"
+    mention = ClassifiedEvent("mention", Post(id="addressed", message="addressed"))
+    inbox._announce(mention)
+    assert await asyncio.wait_for(task, 5) == [server._codex_event(mention)]
+    assert server._codex_event(mention) in server._codex_available()
+    assert server._codex_event(claimed) not in server._codex_available()
+    assert (await bus.http.get(f"/v1/wake?{bus.q}&wait=5")).json()["reason"] == "reaction"
 
 
 async def test_nothing_within_the_wait_answers_empty_at_its_end(bus, monkeypatch):
