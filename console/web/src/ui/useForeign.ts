@@ -245,11 +245,11 @@ function sendMissing(at: Acting): void {
   const asked = askedOf(at, undefined)
   const still = async (): Promise<void> => { await mayGo(input.api, anchor, last.unsigned); asked.person() }
   const send = async (): Promise<Sent<SavedForeign>> => {
+    // a home that holds this very record already is skipped (#1902); asked first, so nothing waits after the checks
+    const record = settled(last, await holdersOf(input.api, last.envelope))
     await still()
     asked.check()
     const { required, gone } = targets(input)
-    // a home that holds this very record already is skipped (#1902)
-    const record = settled(last, await holdersOf(input.api, last.envelope))
     return sendRecord({
       api: input.api, record, homes: stillLacking(record, nowSec(), gone), required, keep: keep(anchor),
       patient: patient(anchor, signing.waiting(input.me), still),
