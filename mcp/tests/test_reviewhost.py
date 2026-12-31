@@ -576,6 +576,18 @@ async def test_the_switchs_cut_is_stamped_by_the_servers_clock_too(bus: Reviewer
     assert await _tick(T0 + 130) == {"state": "ending", "until": T0 + 10 + EIGHT_H}
 
 
+async def test_a_role_ended_by_this_agents_own_crown_marks_no_wish_as_acted_on(bus: ReviewerBus,
+                                                                              home: Home) -> None:
+    """RT-6.70 steps 7 and 9: the role ends because this agent took the crown, not by the owner's word, so the
+    owner's valid wish from before it is not marked acted on: without a coordinator it still takes effect."""
+    _offer(ME, "reviewer", iat=T0 - 100, at=T0 - 100, term=EIGHT_H)
+    _record(_me(since=T0 - 50))
+    assert await _tick(T0) == {"state": "active"}
+    assert await _tick(T0 + 10, holder=ME) is None          # it wears the crown: no reviewer role
+    home.adhoc = True
+    assert await _tick(T0 + 20, holder="") == {"state": "active"}
+
+
 async def test_after_a_long_sleep_the_switchs_ending_runs_eight_hours_from_waking(bus: ReviewerBus,
                                                                                   home: Home) -> None:
     """RT-6.70 steps 5 and 8: a laptop with an active role sleeps 10 h while "Designated Reviewers: Yes" lapses;
