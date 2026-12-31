@@ -79,7 +79,7 @@ The repository, its job logs and its artifacts are public.
   device login's code, a long random word); else it prints that the file was withheld and which kinds it found. It fails closed. A
   Mattermost id has the form of a Mattermost token, so Mattermost's log is as good as always withheld.
 - **A test's error** loses what was typed into a field and the query of every address first (`scrub.py`).
-  What an agent's host said loses every id too (`no_ids`).
+  What an agent's host said loses the ids of people, chats, keys and posts too (`no_ids`).
 
 The containers' logs are shown only after a failure, and no service's log ever as free text: of each line the time, the
 level and, for the login service, the `event` (`logfields.py`), before `logcheck.py` checks what is left. Of lines in

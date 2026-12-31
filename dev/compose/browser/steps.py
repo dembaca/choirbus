@@ -362,14 +362,14 @@ def box_says(page: Page) -> list[str]:
 
 
 # Looks on and passes the page's own call on as it is: the browser and its authenticator do the rest. `fetches`: what
-# the page asked of the console between the click and the passkey.
+# the page asked of the console between the click and the passkey; `all`: since it was loaded.
 _WATCH_GESTURES = """() => {
     const asked = [], get = CredentialsContainer.prototype.get, fetched = window.fetch
-    let clicked = null, fetches = 0
+    let clicked = null, fetches = 0, all = 0
     addEventListener('click', (e) => { if (e.isTrusted) { clicked = performance.now(); fetches = 0 } }, true)
-    window.fetch = function (...how) { fetches += 1; return fetched.apply(this, how) }
+    window.fetch = function (...how) { fetches += 1; all += 1; return fetched.apply(this, how) }
     CredentialsContainer.prototype.get = function (...how) {
-        asked.push({ active: navigator.userActivation.isActive, fetches,
+        asked.push({ active: navigator.userActivation.isActive, fetches, all,
                      ms: clicked === null ? null : Math.round(performance.now() - clicked) })
         return get.apply(this, how)
     }

@@ -22,13 +22,13 @@ CONTEXTS: pytest.StashKey[list[BrowserContext]] = pytest.StashKey()     # the br
 WATCH: pytest.StashKey[Watch] = pytest.StashKey()       # and what went wrong in them
 
 
-# run.sh stops all tests after 14 minutes, and then nothing of what they said is printed. So a test begins only when it
+# run.sh stops all tests after 16 minutes, and then nothing of what they said is printed. So a test begins only when it
 # could use up its own limit, then PICTURE_SEC and TEARDOWN_SEC, and still end before that: the pictures (320 s) until
-# 7:00, the removed passkey (240 s) until 8:20, one of 180 s until 9:20, one of 150 s until 9:50. In the order they run,
+# 9:00, the removed passkey (240 s) until 10:20, one of 180 s until 11:20, one of 150 s until 11:50. In the order they run,
 # by the 383 s of the eight and two estimates, not run yet, of 170 s for the removed passkey and 45 s more for the
 # coordinator of another home: the pictures begin after 3:25, the removed passkey after 5:20, the next of 180 s after 8:10,
-# the last, of 150 s, after 9:25, and all end after 10:00. That last one has 25 s to spare.
-ALL_SEC = 830       # the 14 minutes, less what pytest needs to start
+# the last, of 150 s, after 9:25, and all end after 10:00. That last one has 2:25 to spare.
+ALL_SEC = 950       # the 16 minutes, less what pytest needs to start
 PICTURE_SEC = 30
 TEARDOWN_SEC = 60
 BEGAN = time.monotonic()

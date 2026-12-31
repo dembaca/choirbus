@@ -10,7 +10,8 @@ from urllib.parse import urlsplit
 _QUERY = re.compile(r"(https?://[^\s\"'?#<>]*)[?#][^\s\"'<>]*")
 _TYPED = re.compile(r"\b(fill|type|press_sequentially|insert_text)\([^\n]*")
 
-_IDENT = re.compile(r"[A-Za-z0-9_-]{20,}")       # a person's, a chat's, a key's or a post's; no word and no home is that long
+# a person's, a chat's or a key's id, and a post's on the bus; the homes that a test makes keep their names
+_IDENT = re.compile(r"\bn1:[\w-]+:\d+|(?!browser-(?:first-)?\d+\b)(?<![A-Za-z0-9_+/=-])[A-Za-z0-9_+/=-]{20,}")
 _STATE = re.compile(r"[a-z_]{1,20}")
 
 

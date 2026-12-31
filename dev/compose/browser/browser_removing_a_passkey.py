@@ -61,6 +61,7 @@ def _asked_at_once(gestures: Gestures, before: int) -> None:
     assert len(gestures()) == before + 1, "the page asked for the passkey once"
     last = gestures()[-1]
     assert last["active"] is True, "the browser takes the question for the passkey as the person's own act"
+    assert last["all"] > 0, "what the page asks of the console is counted at all"
     assert last["fetches"] == 0, "the page asked nothing of the console between the click and the passkey"
     assert last["ms"] is not None and last["ms"] < AT_ONCE_MS, "the passkey was asked for right after the click"
 
@@ -121,10 +122,14 @@ def _signed_again_then_removed(page: Page, passkey: Authenticator, gestures: Ges
 
 def _host_counts_the_new_signature(one: BusAgent, until: object) -> None:
     """Without it the host would name the setting as ended with the removed passkey, and fall back to today's rule."""
-    trust = one.info_until("trust", lambda t: bool((t.get("keys") or {}).get("removed")))
-    gone = trust["keys"]["removed"]
-    assert len(gone) == 1, "the host knows of one removed passkey"
-    assert gone[0].get("stopped_counting") == [], "no setting ended with the removed passkey"
+    def none_ended(trust: dict[str, Any]) -> bool:
+        gone = (trust.get("keys") or {}).get("removed") or []
+        return len(gone) == 1 and gone[0].get("stopped_counting") == []
+
+    # The key list and the setting reach the host on two ways, so the list may come first. An empty one is no "not looked
+    # yet": the host notes a setting's record before it counts it (natsbus._take_trust_object), it counted the old one
+    # above, and names it here until the new one has come.
+    one.info_until("trust", none_ended)
     said = one.info_until("foreign_requests", lambda f: f.get("level") == "approved")
     assert said.get("until") == until, "the setting signed anew ends when the old one would have"
 
