@@ -684,10 +684,11 @@ async def test_the_chat_link_is_limited_per_session(secure) -> None:
 
 async def test_the_chat_link_is_the_bridges_word_of_the_sites_address(secure) -> None:
     """The chat's link is the bridge's alone to give: the console asks no record of the
-    home — the bridge checks the home's owner and members itself, and the page asks a
-    link only once the thread's first page came, a read that refuses closed homes and
-    non-members — it takes only a link that names the configured chat site. A console
-    without a chat site shows no link at all."""
+    home — the bridge checks the home's owner and members itself, and a closed home
+    gets no link, for the bridge knows only the homes that are active and connected to
+    the chat; the page asks a link only once the thread's first page came — it takes
+    only a link that names the configured chat site. A console without a chat site
+    shows no link at all."""
     cookie, authd = await a_reader(secure, StubReader(
         links={"n1:dev:3": "https://chat.example/team/pl/abc",
                "n1:Chat.Example:4": "https://chat.example/team/pl/def",

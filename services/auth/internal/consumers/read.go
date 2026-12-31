@@ -339,7 +339,7 @@ func (m *Manager) SweepReads(ctx context.Context) error {
 		if md[metaPerson] == "" || md[metaAgent] != "" || !strings.HasSuffix(ci.Name, "_thread") {
 			continue
 		}
-		gone, err := m.dropReadSwept(ctx, ci, true)
+		gone, err := m.dropReadSwept(ctx, ci, true, "")
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -353,21 +353,35 @@ func (m *Manager) SweepReads(ctx context.Context) error {
 }
 
 // dropReadSwept deletes a read consumer a sweep has chosen, under its person's lock:
-// it reads the consumer again — the login's next read may have re-made the name with a
-// deliver subject of its own — and deletes it only when it is still the one the sweep
-// saw and, when past is true, only when it is older than ReadLife and readSweepGrace
-// after it was made, so a read still running keeps its consumer, whatever the sweep's
-// list said. It answers whether the consumer was deleted; the sweep goes on to the
-// next one when it was not.
-func (m *Manager) dropReadSwept(ctx context.Context, ci *nats.ConsumerInfo, past bool) (bool, error) {
+// it reads the consumer again — the login's next read may have re-made the name — and
+// deletes it only when it is still the one the sweep saw: the reads' own sweep knows
+// it by its deliver subject, a closed home's by the home in its metadata (the channel
+// it names). When past is true, it also takes only a consumer past its read's life —
+// ReadLife and readSweepGrace after it was made, both ends of the age from the same
+// answer, the server's clock alone — so a read still running keeps its consumer,
+// whatever this process's clock says. It answers whether the consumer was deleted; the
+// sweep goes on to the next one when it was not.
+func (m *Manager) dropReadSwept(ctx context.Context, ci *nats.ConsumerInfo, past bool, channel string) (bool, error) {
 	person := ci.Config.Metadata[metaPerson]
-	unlock := m.lock("person\x00" + person)
+	unlock, err := m.lockCtx(ctx, "person\x00"+person)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", errLockBusy, err)
+	}
 	defer unlock()
 	again, err := m.info(ctx, BusStream, ci.Name)
-	if err != nil || again == nil || again.Config.DeliverSubject != ci.Config.DeliverSubject {
-		return false, err // gone, or the login's next read's own
+	if err != nil || again == nil {
+		return false, err // gone
 	}
-	if past && again.Created.After(m.cfg.Now().Add(-(ReadLife + readSweepGrace))) {
+	if channel != "" {
+		// a closed home's sweep: the next read of the name may be another home's,
+		// and what this sweep saw must not end it
+		if again.Config.Metadata[metaChannels] != channel {
+			return false, nil
+		}
+	} else if again.Config.DeliverSubject != ci.Config.DeliverSubject {
+		return false, nil // the login's next read's own
+	}
+	if past && again.Ts.Sub(again.Created) < ReadLife+readSweepGrace {
 		return false, nil // its read may still run; the timer after ReadLife ends it
 	}
 	if err := m.dropPersonConsumer(ctx, BusStream, ci.Name, person); err != nil {

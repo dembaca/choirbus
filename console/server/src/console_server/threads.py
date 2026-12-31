@@ -494,11 +494,12 @@ class Reads:
 
     async def chat_link(self, post_id: str) -> dict[str, str] | None:
         """The chat's link of one post (the thread's root, for the page's button): the
-        bridge's alone to give — it checks the home's owner and members itself — and the
-        page asks only once the thread's first page came, a read that refuses closed
-        homes and non-members. None without one — no site configured, no bridge, no
-        copy, no answer — and only a link that names the configured chat site: fail
-        closed, never a wrong link."""
+        bridge's alone to give — it checks the home's owner and members itself, and a
+        closed home gets no link, for the bridge knows only the homes that are active
+        and connected to the chat — and the page asks only once the thread's first
+        page came. None without one — no site configured, no bridge, no copy, no
+        answer — and only a link that names the configured chat site: fail closed,
+        never a wrong link."""
         if parse_post_id(post_id) is None or not self.settings.chat_site:
             return None
         links = await self.reader.chat_links([post_id])

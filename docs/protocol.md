@@ -932,9 +932,10 @@ answered on `deliver.person.<login>.req.<id>` in one last part,
 `{"result":{"v":1,"links":[{"id":…,"link":"https://…"}]}}` — the site's absolute
 https links, at most sixteen. A post the bridge never copied gets no link: the
 console shows the post without one, no error. The console asks no record of the
-home — the bridge checks the home's owner and members itself, and the page asks
-a link only once the thread's first page came, a read that refuses closed homes
-and non-members — and a link is shown only when it names the console's
+home — the bridge checks the home's owner and members itself, and a closed home
+gets no link, for the bridge knows only the homes that are active and connected
+to the chat (`homes.Set.List()`); the page asks a link only once the thread's
+first page came — and a link is shown only when it names the console's
 configured chat site (`CB_CONSOLE_CHAT_SITE`; unset, none is): a wrong link is
 never shown. A session asks at most five links in five seconds, behind the
 session's own check; past that the route answers 429, and at most two of its
