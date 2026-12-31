@@ -2,6 +2,7 @@
 // judged here (trust/ownSettings.ts), and kept in this browser where they are newer than its own copy, so every part
 // of the page works from one copy and an older record never takes its place again.
 import { useCallback, useEffect, useRef, useState } from "react"
+import { SignedOutError } from "../api/http"
 import type { ConsoleApi, KeysView, TrustOwn } from "../api/types"
 import { loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { loadFollows, saveFollow, type SavedFollow } from "../trust/followStore"
@@ -196,15 +197,19 @@ export async function readOwn(api: ConsoleApi, anchor: string): Promise<OwnRead>
 
 /** The own `pattern` records of this very reading only (the switch's second read, RT-6.70 step 8): judged from a
  * complete answer to this call, undefined where the server still reads, the read failed or could not be judged,
- * never what an earlier reading gave. */
+ * never what an earlier reading gave. Throws SignedOutError where the console session ended. */
 export async function readOwnPatterns(api: ConsoleApi, anchor: string): Promise<OwnPatterns | undefined> {
-  return (await looked(api, anchor)).fresh
+  const got = await looked(api, anchor)
+  if (got.signedOut) throw new SignedOutError()
+  return got.fresh
 }
 
-/** The same; `reads`: the server still reads; `fresh`: this call's own patterns (`readOwnPatterns`). */
-async function looked(api: ConsoleApi, anchor: string): Promise<{ read: OwnRead; reads: boolean; fresh?: OwnPatterns }> {
+/** The same; `reads`: the server still reads; `fresh`: this call's own patterns (`readOwnPatterns`); `signedOut`:
+ * the console session ended. */
+async function looked(api: ConsoleApi, anchor: string): Promise<{ read: OwnRead; reads: boolean; fresh?: OwnPatterns; signedOut: boolean }> {
   const turn = ++asked
-  const answer = await api.trustOwn().catch(() => null)
+  let signedOut = false
+  const answer = await api.trustOwn().catch((e: unknown) => { signedOut = e instanceof SignedOutError; return null })
   // before the list is asked for: a copy signed meanwhile may be by a key that this list does not hold yet
   const copies = { approvals: loadApprovals(anchor), requests: loadForeign(anchor) }
   const wanted = answer?.state === "complete" || signed(copies.approvals) || signed(copies.requests)
@@ -216,7 +221,7 @@ async function looked(api: ConsoleApi, anchor: string): Promise<{ read: OwnRead;
     approvals: { ...got.approvals, lost: lost?.approvals }, requests: { ...got.requests, lost: lost?.requests },
     patterns: got.patterns,
   }
-  return { read: remember(api, anchor, next, new Set(came), turn), reads: got === ALL_READING, fresh: got.patterns }
+  return { read: remember(api, anchor, next, new Set(came), turn), reads: got === ALL_READING, fresh: got.patterns, signedOut }
 }
 
 /** What the server's answer says of the records; `came`: those that were judged. */

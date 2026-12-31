@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react"
+import { loginHref, SignedOutError } from "../api/http"
 import { TrustRefused, type AgentCard, type ConsoleApi, type KeysView } from "../api/types"
 import { patternEnvelope } from "../trust/build"
 import { loadPattern, savePattern, type SavedPattern } from "../trust/patternStore"
@@ -123,6 +124,13 @@ export class PatternUnread extends Error {
   constructor() { super("Not sent: could not read the current setting.") }
 }
 
+/** What a save says where the console session ended (as the Asks page): the page goes to the login. */
+const SESSION_ENDED = "Your console session ended: the page goes to the login. Nothing was sent."
+
+/** The note of a failed save: a session that ended shows the way to the login. */
+const failed = (e: unknown): Note => e instanceof SignedOutError ? { text: SESSION_ENDED, login: loginHref() }
+  : { text: failureText(e), login: e instanceof TrustRefused ? e.login : null }
+
 /** How long the second read may take before nothing is sent. */
 const REREAD_MS = 10_000
 
@@ -132,8 +140,8 @@ async function reread(by: PatternBy): Promise<OwnPatterns | undefined> {
   const late = new Promise<never>((_ok, no) => { timer = setTimeout(() => { no(new PatternUnread()) }, REREAD_MS) })
   try {
     return await Promise.race([read(), late])
-  } catch {
-    throw new PatternUnread()
+  } catch (e: unknown) {
+    throw e instanceof SignedOutError ? e : new PatternUnread() // a session that ended says so, as elsewhere
   } finally {
     clearTimeout(timer)
   }
@@ -278,7 +286,7 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
       setPicked(null)
       setPickedReviewers(null)
     } catch (e: unknown) {
-      setNote({ text: failureText(e), login: e instanceof TrustRefused ? e.login : null })
+      setNote(failed(e))
     }
     setBusy(false)
   }

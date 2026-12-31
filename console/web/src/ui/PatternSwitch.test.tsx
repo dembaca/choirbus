@@ -38,6 +38,7 @@ function page(cards: AgentCard[] = [], sent: TrustSend[] = [], own?: OwnPatterns
   const option = (group: string, word: string) => all(tree().find((e) => e.props["aria-label"] === `${group} of alpha`)?.props.children)
     .find((e) => e.type === "button" && text(e.props.children) === word)
   return {
+    by,
     button,
     pressed: (group: string, word: string) => option(group, word)?.props["aria-pressed"],
     hinted: (group: string, word: string) => option(group, word)?.props.className === "approvals-level--unset",
@@ -328,6 +329,22 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
         await vi.waitFor(() => { expect(p.shown()).toContain("Changed meanwhile") })
         expect(sent).toEqual([])
       }
+    }
+  })
+
+  it("shows the way to the login where the session ended between the gesture and the send", async () => {
+    const { SignedOutError } = await import("../api/http")
+    const shown = ownOf({ pattern: "coordinator", iat: fresh - 10, until: fresh + 600 })
+    for (const [second, send] of [[async () => { throw new SignedOutError() }, async () => {}],
+      [async () => shown, async () => { throw new SignedOutError() }]] as const) {
+      forget()
+      for (const [k, v] of Object.entries(pageGlobals())) vi.stubGlobal(k, v)
+      const p = page([], [], shown, VIEW, second)
+      ;(p.by.api as { trustSend: unknown }).trustSend = send
+      p.pick("Reviewers", "Yes")
+      p.click("Save with passkey")
+      await vi.waitFor(() => { expect(p.shown()).toContain("Your console session ended: the page goes to the login. Nothing was sent.") })
+      expect(p.shown()).toContain("Sign in again")
     }
   })
 

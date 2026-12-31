@@ -1265,6 +1265,17 @@ describe("the own `pattern` record, from the console's answer to the switch (RT-
     }
   })
 
+  it("tells the switch's second read that the session ended, not that it could not read", async () => {
+    const { SignedOutError } = await import("../api/http")
+    const raw = await record()
+    answer = came(["garden", raw])
+    const given: PatternBy = { api, anchor: "ann", view: keys, own: (await readOwn(api, "ann")).patterns }
+    answer = new SignedOutError()
+    await expect(signPattern(given, "garden", "coordinator", NOW, true, { reviewers: true, iat: NOW - 900 }))
+      .rejects.toBeInstanceOf(SignedOutError)
+    expect(trustSend).not.toHaveBeenCalled()
+  })
+
   it("lets no older, slower answer replace a newer one", async () => {
     const newer = came(["garden", await record()])
     let slow: (got: TrustOwn) => void = () => {}
