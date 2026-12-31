@@ -444,21 +444,50 @@ def _settled(counted: list[dict[str, Any]], events: list[dict[str, Any]]) -> dic
     humans did: posts that reached the agent, trusted or not, and answers to
     its asks. The server's ask to the human for a question the 👑 left open
     (`forwarded`) is no question of its own: the question counts already."""
+    return {**_questions_settled(counted, events), **_tasks_settled(counted),
+            **_humans_settled(counted)}
+
+
+def _questions_settled(counted: list[dict[str, Any]], events: list[dict[str, Any]]) -> dict[str, int]:
+    """The questions to the 👑 and to humans, counted where they close."""
     advised = {e["id"] for e in events if e.get("k") == "advice" and e.get("id")}
     asks = {e["id"]: e for e in counted if e.get("k") == "ask" and e.get("id")}
+    return {**_crown_figures(asks, advised), "asks_human": _asks_to_humans(asks)}
+
+
+def _crown_figures(asks: dict[str, dict[str, Any]], advised: set[str]) -> dict[str, int]:
+    """The questions to the 👑 and those it answered (the first advice)."""
     crown = [pid for pid, e in asks.items() if e.get("coord")]
+    return {
+        "asks_crown": len(crown),
+        "asks_crown_answered": sum(1 for pid in crown if pid in advised),
+    }
+
+
+def _asks_to_humans(asks: dict[str, dict[str, Any]]) -> int:
+    """The asks to humans: neither to the 👑 nor the server's forward of one."""
+    return sum(1 for e in asks.values() if not e.get("coord") and not e.get("forwarded"))
+
+
+def _tasks_settled(counted: list[dict[str, Any]]) -> dict[str, int]:
+    """The tasks this agent closed (DONE), once per thread, with or without a
+    human in it."""
     done: dict[str, dict[str, Any]] = {}
     for e in counted:
         if e.get("k") == "task_done":
             done.setdefault(str(e.get("id") or id(e)), e)
+    return {
+        "tasks_agent_only": sum(1 for e in done.values() if not e.get("human")),
+        "tasks_with_human": sum(1 for e in done.values() if e.get("human")),
+    }
+
+
+def _humans_settled(counted: list[dict[str, Any]]) -> dict[str, int]:
+    """What humans did: posts that reached the agent, trusted or not, and
+    answers to its asks."""
     heard = [e for e in counted if e.get("k") == "heard"]
     answers = {e["id"] for e in counted if e.get("k") == "answer" and e.get("id")}
     return {
-        "asks_crown": len(crown),
-        "asks_crown_answered": sum(1 for pid in crown if pid in advised),
-        "asks_human": sum(1 for e in asks.values() if not e.get("coord") and not e.get("forwarded")),
-        "tasks_agent_only": sum(1 for e in done.values() if not e.get("human")),
-        "tasks_with_human": sum(1 for e in done.values() if e.get("human")),
         "human_posts_trusted": sum(int(e.get("trusted", 0)) for e in heard),
         "human_posts_other": sum(int(e.get("other", 0)) for e in heard),
         "human_answers": len(answers),
