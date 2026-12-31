@@ -47,10 +47,11 @@ func (c *cl) putRecord(t *testing.T, login, person string, exp time.Time) {
 	t.Helper()
 	body := `{"v":1,"name":"` + person + `","anchor":"hu~x.k","iat":` +
 		strconv.FormatInt(time.Now().Unix(), 10) + `,"exp":` + strconv.FormatInt(exp.Unix(), 10) + `}`
-	if err := c.nc.Publish(consumers.PersonRecordSubject("presence", login), []byte(body)); err != nil {
+	// through JetStream with its ack: the record is stored before the read asks for it (a
+	// flush says only that the server took it)
+	if _, err := c.js.Publish(consumers.PersonRecordSubject("presence", login), []byte(body)); err != nil {
 		t.Fatal(err)
 	}
-	c.flush(t)
 }
 
 func (c *cl) flush(t *testing.T) {

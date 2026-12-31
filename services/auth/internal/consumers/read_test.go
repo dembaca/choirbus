@@ -99,10 +99,13 @@ func readLogin(t *testing.T, nc *nats.Conn, person string) string {
 	body := `{"v":1,"name":"` + person + `","anchor":"ann.k","iat":` +
 		strconv.FormatInt(time.Now().Unix(), 10) + `,"exp":` +
 		strconv.FormatInt(time.Now().Add(15*time.Minute).Unix(), 10) + `}`
-	if err := nc.Publish(PersonRecordSubject("presence", login), []byte(body)); err != nil {
+	// through JetStream with its ack: the record is stored before the read asks for it (a
+	// flush says only that the server took it)
+	js, err := nc.JetStream()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := nc.Flush(); err != nil {
+	if _, err := js.Publish(PersonRecordSubject("presence", login), []byte(body)); err != nil {
 		t.Fatal(err)
 	}
 	return login
@@ -111,19 +114,15 @@ func readLogin(t *testing.T, nc *nats.Conn, person string) string {
 // readOf makes the login's one read consumer of the home it names, with a post to read.
 func readOf(t *testing.T, nc *nats.Conn, m *Manager, person, login, home, kind, agent string) string {
 	t.Helper()
-	if err := nc.Publish("bus.ch."+home+"."+agent, []byte(`{"v":1}`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := nc.Flush(); err != nil {
+	// through JetStream with its ack: the post is stored, and its ack names its number (a
+	// flush says only that the server took it, the stream may not hold it yet)
+	ack, err := m.js.Publish("bus.ch."+home+"."+agent, []byte(`{"v":1}`))
+	if err != nil {
 		t.Fatal(err)
 	}
 	want := ReadWant{Kind: kind, Home: home, Agent: agent}
 	if kind == ReadThread {
-		si, err := m.js.StreamInfo(BusStream)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want.Root = si.State.LastSeq
+		want.Root = ack.Sequence
 	}
 	if _, err := m.EnsureRead(ctx20(t), person, login, Identity{Anchor: "ann.k", Sub: "sub-ann"},
 		want); err != nil {
