@@ -852,3 +852,83 @@ func TestNoHolderWhenOnlyForeignAgentsClaimAndAnOwnerIsStated(t *testing.T) {
 		t.Fatalf("holder %q, want none", got)
 	}
 }
+
+// servedView is a view of the homes "home" and "empty", caught up, whose channel
+// id lookup names each home it is asked in asked: which homes Of asks, and in
+// which order, is part of its contract.
+func servedView(asked *[]string) *CrownView {
+	ids := map[string]string{"home": idHome, "empty": idOther}
+	snap := New()
+	snap.Clock = func() time.Time { return t0 }
+	snap.Seed(t0)
+	snap.MarkMembersRead()
+	return &CrownView{Homes: homes.Fixed("home", "empty"), Claims: readClaims(nil), Presence: snap,
+		Connected: up, Attest: noRecords(),
+		ChannelID: func(_ context.Context, home string) (string, error) {
+			*asked = append(*asked, home)
+			return ids[home], nil
+		}}
+}
+
+// Of asks the homes in their order and stops at the matching one; a home whose
+// id is not resolved does not stop the search, and leaves the answer unresolved
+// only when no home matched. The three gates (the connection, the claims, the
+// attestations) are asked after that match, never for a channel of no home.
+func TestOfAsksTheHomesInTheirOrderAndStopsAtTheFirstMatch(t *testing.T) {
+	// homes.Fixed lists them sorted: "empty" before "home".
+	failOne := func(home string) func(v *CrownView, asked *[]string) {
+		return func(v *CrownView, asked *[]string) {
+			v.ChannelID = func(_ context.Context, h string) (string, error) {
+				*asked = append(*asked, h)
+				if h == home {
+					return "", errors.New("boom")
+				}
+				return map[string]string{"home": idHome, "empty": idOther}[h], nil
+			}
+		}
+	}
+	cases := []struct {
+		name      string
+		channelID string
+		change    func(v *CrownView, asked *[]string)
+		wantAsked string
+		wantHome  string
+		wantOK    bool
+		wantErr   error
+	}{
+		{"the first home matches and the second is not asked", idOther, nil,
+			"empty", "empty", true, nil},
+		{"a failed lookup before the match does not stop the search", idHome, failOne("empty"),
+			"empty,home", "home", true, nil},
+		{"a failed lookup with no match leaves it unresolved", idHome, failOne("home"),
+			"empty,home", "", false, ErrHomeUnresolved},
+		{"no gate is asked for a channel of no home", "c3333333333333333333333333",
+			func(v *CrownView, asked *[]string) {
+				v.Connected = nil
+				v.Claims = &Claims{}
+				v.Attest = nil
+			}, "empty,home", "", false, nil},
+		{"the gates are asked once a home matched", idHome,
+			func(v *CrownView, asked *[]string) { v.Connected = nil },
+			"empty,home", "", false, ErrNATSDown},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var asked []string
+			v := servedView(&asked)
+			if tc.change != nil {
+				tc.change(v, &asked)
+			}
+			got, ok, err := v.Of(context.Background(), tc.channelID)
+			if got := strings.Join(asked, ","); got != tc.wantAsked {
+				t.Fatalf("asked %q, want %q", got, tc.wantAsked)
+			}
+			if ok != tc.wantOK || !errors.Is(err, tc.wantErr) || (err != nil) != (tc.wantErr != nil) {
+				t.Fatalf("ok %v err %v, want %v %v", ok, err, tc.wantOK, tc.wantErr)
+			}
+			if got.Home != tc.wantHome {
+				t.Fatalf("home %q, want %q", got.Home, tc.wantHome)
+			}
+		})
+	}
+}
