@@ -334,6 +334,34 @@ def test_every_early_stop_says_so_in_the_line_the_tool_answer_carries() -> None:
     assert cap.note()["kind"] == "read_back_to" and cap.cards_note() is None
 
 
+# --- the walk over a range kept from before: `walk` and `_gap_answer` --------------------
+
+def test_a_later_page_answering_no_page_over_a_kept_range_leaves_its_posts_in_the_answer() -> None:
+    """`walk`, `_gap_answer` (#1862): a fresh page saying `more` and then a later read answering
+    no page at all, over a range the cache kept from before — the older posts stay in the answer
+    and it says partial; the walk neither ends as `done` nor keeps the fresh pages alone, which
+    would drop the posts below them, a gap possibly lying between."""
+    old = Known([_raw(2), _raw(1)], ERROR, TIME, _id(1), 0.0, 0, 1, time_of=_at)
+    kept: list[Known] = []
+    asked: list[str] = []
+
+    async def read(before: str, timeout: float | None = None) -> Any:
+        asked.append(before)
+        if not before:
+            return {"more": True, "before": _id(6)}, [_raw(9), _raw(8)]
+        return None, []
+
+    def commit(known: Known, _applied: Any) -> None:
+        kept.append(known)
+
+    got = asyncio.run(history_cache.walk(read, old, 0, 25, commit=commit, time_of=_at))
+    assert asked == ["", _id(6)]                               # the page that answered no page: once
+    assert (got.ended, got.reason) == (ERROR, "the bridge said no page")
+    assert [r["id"] for r in got.raws] == [_id(9), _id(8), _id(2), _id(1)]   # the older posts stay
+    assert got.reach(0).partial                                # and the answer says it is not whole
+    assert not kept                                            # never kept: a gap may lie between
+
+
 # --- the shared walk: `Flights.run` ------------------------------------------------------
 
 def test_a_walk_ended_by_another_callers_cancellation_is_no_answer() -> None:
