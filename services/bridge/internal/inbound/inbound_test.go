@@ -144,6 +144,15 @@ type lab struct {
 
 func newLab(t *testing.T) *lab {
 	t.Helper()
+	l := newLabBase(t)
+	l.startReader(t, true)
+	return l
+}
+
+// newLabBase is the server, the operator's streams and buckets, and the lab -
+// without the account reader, so a test can write a backlog before it starts.
+func newLabBase(t *testing.T) *lab {
+	t.Helper()
 	srv, err := natsserver.NewServer(&natsserver.Options{Host: "127.0.0.1", Port: -1, JetStream: true,
 		StoreDir: t.TempDir(), NoLog: true, NoSigs: true})
 	if err != nil {
@@ -190,11 +199,21 @@ func newLab(t *testing.T) *lab {
 		t.Fatal(err)
 	}
 	l.acc = newAccounts()
-	actx, cancel := context.WithCancel(ctx)
+	return l
+}
+
+// startReader starts the account reader; wait: until the idle heartbeat says
+// the records are read, for a stream with nothing in it yet.
+func (l *lab) startReader(t *testing.T, wait bool) {
+	t.Helper()
+	actx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	l.stop = cancel
-	go func() { _ = l.acc.Run(actx, nc) }()
+	go func() { _ = l.acc.Run(actx, l.nc) }()
 	<-l.acc.Ready
+	if !wait {
+		return
+	}
 	// the idle heartbeat says the (empty) records are read
 	deadline := time.Now().Add(3 * time.Second)
 	for !l.acc.CaughtUp() {
@@ -203,7 +222,6 @@ func newLab(t *testing.T) *lab {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	return l
 }
 
 // record publishes the identity record of the person the account logs in as
