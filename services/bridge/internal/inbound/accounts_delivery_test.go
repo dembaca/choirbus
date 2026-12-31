@@ -53,6 +53,8 @@ func TestDeliveryReadsOneMessage(t *testing.T) {
 			last: 3, wantStop: false, wantCaught: true, wantLast: 4},
 		{name: "a gap in the sequence", reply: ack(IdentityConsumer, 6, 0),
 			last: 3, wantStop: true, wantCaught: false, wantLast: 3},
+		{name: "a redelivery of the last record", reply: ack(IdentityConsumer, 3, 0),
+			last: 3, wantStop: true, wantCaught: false, wantLast: 3},
 		{name: "another consumer's delivery", reply: ack("other", 4, 0),
 			last: 3, wantStop: false, wantCaught: false, wantLast: 3},
 		{name: "a heartbeat with nothing lost", header: idle("3"),

@@ -40,7 +40,7 @@ type deliveryRow struct {
 	wantLast   uint64
 }
 
-// idle is the server's idle heartbeat with the last consumer sequence it saw.
+// beat is the server's idle heartbeat with the last consumer sequence it saw.
 func beat(seen string) map[string]string {
 	return map[string]string{"Status": "100", "Description": "Idle", "Nats-Last-Consumer": seen}
 }
@@ -55,6 +55,8 @@ func deliveryRows() []deliveryRow {
 		{name: "a record that empties the backlog", reply: func(c string) string { return ack(c, 4, 0) },
 			last: 3, wantStop: false, wantCaught: true, wantLast: 4},
 		{name: "a gap in the sequence", reply: func(c string) string { return ack(c, 6, 0) },
+			last: 3, wantStop: true, wantCaught: false, wantLast: 3},
+		{name: "a redelivery of the last record", reply: func(c string) string { return ack(c, 3, 0) },
 			last: 3, wantStop: true, wantCaught: false, wantLast: 3},
 		{name: "another consumer's delivery", reply: func(string) string { return ack("other", 4, 0) },
 			last: 3, wantStop: false, wantCaught: false, wantLast: 3},
