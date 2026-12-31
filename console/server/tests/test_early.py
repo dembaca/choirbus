@@ -777,3 +777,118 @@ async def test_the_memory_survives_a_slower_ask_of_the_same_session() -> None:
     got = await slow
     assert got["covered"] == ["dev", "lab"]       # its own list, cut with it
     assert t.right_homes == {"dev", "lab", "ops"}  # nothing deleted, only added
+
+
+# --- the trust right of an open home without an agent (#1902) ---------------------------------
+
+def waiting_view_of(t: early.Trigger | None, listed: Any, heard: bool = True, member: bool = False) -> Any:
+    """A view that read the person's open homes, with a reader whose consumer of their own records
+    was heard (a login service from 0.134.0) or not."""
+    reader = SimpleNamespace(member=member, early=t, own_trust=SimpleNamespace(heard=heard))
+    return SimpleNamespace(reader=reader, open_homes=None if listed is None else frozenset(listed))
+
+
+async def test_the_trust_state_names_the_open_homes_without_an_agent() -> None:
+    """#1902 (RT-6.52 step 10a, 1b): from 0.134.0 the login's credential also writes the open homes
+    the person owns or belongs to, with no agent of theirs there: `waits` names them and `covered`
+    holds those the session's credential has. The homes the session saw first count as covered;
+    one that comes later is covered by the one early renewal the state asks for; one that left
+    the list (halted, retired, left) is in neither any more."""
+    person = _fresh_person()
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    rows = [{"home": "dev", "last_login": 100}]
+    got = await app._trust_state(waiting_view_of(t, {"dev", "lab", "ops"}), rows, person)
+    assert got["covered"] == ["dev", "lab", "ops"] and got["waits"] == ["lab", "ops"]
+    assert t.dials == 1                                   # no renewal was asked for
+    asyncio.get_running_loop().call_later(0.0, lambda: renewed(t, 400))
+    got = await app._trust_state(waiting_view_of(t, {"dev", "lab", "new", "ops"}), rows, person)
+    assert got["covered"] == ["dev", "lab", "new", "ops"] and got["waits"] == ["lab", "new", "ops"]
+    assert list(t._tried_right) == ["new"]
+    got = await app._trust_state(waiting_view_of(t, {"dev", "new"}), rows, person)
+    assert got["covered"] == ["dev", "new"] and got["waits"] == ["new"]
+
+
+async def test_a_later_open_home_is_not_covered_before_its_renewal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1902: the credential names the homes of its issue, so a home that came since is written
+    only by a newer one; none is asked for once the login's window is over, and the page's
+    fresh login brings one then."""
+    monkeypatch.setattr(early, "ANSWER_WAIT_SEC", 0.05)
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    await app._trust_state(waiting_view_of(t, {"lab"}), [], _fresh_person())
+    got = await app._trust_state(waiting_view_of(t, {"lab", "new"}), [], _fresh_person())
+    assert got["covered"] == ["lab"] and got["waits"] == ["lab", "new"]    # asked for, did not come
+    stale = auth.Operator(username="pat", display="Pat", groups=("staff",), sub="sub-pat",
+                          auth_time=time.time() - 10_000)
+    dials = t.dials
+    got = await app._trust_state(waiting_view_of(t, {"lab", "new", "newer"}), [], stale)
+    assert got == {"left": 0, "covered": ["lab"], "waits": ["lab", "new", "newer"]} and t.dials == dials
+    renewed(t, 500)                                       # the scheduled one
+    got = await app._trust_state(waiting_view_of(t, {"lab", "new", "newer"}), [], _fresh_person())
+    assert got["covered"] == ["lab", "new", "newer"]
+
+
+async def test_an_older_login_service_gives_no_home_without_an_agent() -> None:
+    """#1902: a login service before 0.134.0 refuses the publish in a home without an agent, and
+    it makes no consumer of the person's own records either: where the reader never heard that
+    one, or the person's homes were not read, the state is the one of #1812, agent homes only."""
+    person = _fresh_person()
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    rows = [{"home": "dev", "last_login": 100}]
+    got = await app._trust_state(waiting_view_of(t, {"dev", "lab"}, heard=False), rows, person)
+    assert got == {"left": got["left"], "covered": ["dev"]}
+    got = await app._trust_state(waiting_view_of(t, None), rows, person)
+    assert got == {"left": got["left"], "covered": ["dev"]}
+    got = await app._trust_state(trust_view_of(t), rows, person)           # a reader without the consumer's word
+    assert got == {"left": got["left"], "covered": ["dev"]}
+
+
+async def test_the_open_homes_are_bounded_as_the_login_service_bounds_them() -> None:
+    """#1902: 64 homes at most (`directory.TrustHomesMax`), the agents' homes first and never cut,
+    then the others by name while there is room."""
+    person = _fresh_person()
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    listed = {f"h{n:02d}" for n in range(70)}
+    rows = [{"home": "zz-a", "last_login": 100}, {"home": "zz-b", "last_login": 100}]
+    got = await app._trust_state(waiting_view_of(t, listed), rows, person)
+    assert got["waits"] == [f"h{n:02d}" for n in range(62)]
+    assert got["covered"] == [*got["waits"], "zz-a", "zz-b"]
+    many = [{"home": f"a{n:02d}", "last_login": 100} for n in range(64)]
+    got = await app._trust_state(waiting_view_of(t, listed), many, person)
+    assert "waits" not in got and len(got["covered"]) == 64
+
+
+async def test_a_session_that_sends_per_signature_covers_every_waiting_home() -> None:
+    """#1902: a member's credential is made at the send, so it names every home the login service
+    gives then; a session without a reader cannot tell the login service's release."""
+    person = _fresh_person()
+    got = await app._trust_state(waiting_view_of(None, {"lab"}, member=True), [{"home": "dev"}], person)
+    assert got["covered"] == ["dev", "lab"] and got["waits"] == ["lab"]
+    got = await app._trust_state(SimpleNamespace(reader=None, open_homes=frozenset({"lab"})), [{"home": "dev"}], person)
+    assert got == {"left": got["left"], "covered": ["dev"]}
+
+
+def test_the_open_homes_of_the_login_service_s_list() -> None:
+    """#1902: open is neither halted nor retired, of the homes the person owns and of those they
+    belong to; an answer that is no list names none."""
+    doc = {"owned": [{"name": "dev"}, {"name": "old", "retired": {"by": "s"}}, {"name": "stop", "halt": {"why": "x"}}, "junk"],
+           "member": [{"name": "team", "state": "active"}, {"name": "paused", "state": "halted"},
+                      {"name": "gone", "state": "retired"}, {"name": 7}],
+           "offered": [{"name": "offer"}]}
+    assert app._open_homes(doc) == frozenset({"dev", "team"})
+    assert app._open_homes({"owned": "x"}) == frozenset() and app._open_homes(None) is None
+
+
+def test_the_consumer_of_the_own_records_is_heard_from_its_first_heartbeat() -> None:
+    """#1902: the login service makes that consumer from 0.134.0, the release that also gives the
+    trust right in an open home without an agent."""
+    from console_server import owntrust
+    own = owntrust.OwnTrust("trust", now=0.0)
+    own.join(1, now=0.0)
+    assert own.heard is False
+    own.take("deliver", b"", {"Status": "100", "Nats-Last-Consumer": "0"}, None, 1, now=1.0)
+    assert own.heard is True
+

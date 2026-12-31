@@ -376,12 +376,45 @@ async def test_a_person_reads_her_own_agents_as_the_login_service_lists_them(sec
          "foreign_requests": {"iat": 1790000001}},  # RT-6.52 step 13, #1495
         {"name": "agent-b", "home": "", "last_login": 0}, {"name": "agent-c", "home": "", "last_login": 0}],
         "trust": {"left": 0, "covered": ["dev"]}}
-    method, path, bearer, _m, _b = authd.calls[-1]
+    # #1902: the session's first read also asks once for the person's open homes, after it
+    assert [c[1] for c in authd.calls[-2:]] == ["/v1/my-agents", "/v1/homes"]
+    method, path, bearer, _m, _b = authd.calls[-2]
     assert (method, path) == ("GET", "/v1/my-agents") and bearer.startswith("Bearer ")
     assert "someone-else" not in repr(authd.calls)  # no query reaches the login service
     authd.answers[("GET", "/v1/my-agents")] = (403, {"error": "no"}, {})
     status, _h, body = await get(secure, "/v1/my-agents", cookie=cookie)
     assert status == 403 and json.loads(body) == {"error": "no"}
+
+
+async def test_my_agents_reads_the_persons_open_homes_once_for_the_trust_state(secure: Console, monkeypatch) -> None:
+    """#1902 (RT-6.52 step 1b): the trust state names the open homes without an agent of hers, from
+    the login service's own list: read once where the session has none yet, kept from every
+    `GET /v1/homes` the page makes, and dropped with an answer that is none."""
+    cookie, authd = await homes_login(secure)
+    listed = {"owned": [{"name": "dev"}, {"name": "lab"}, {"name": "stop", "halt": {"why": "x"}}], "offered": [],
+              "member": [{"name": "team", "state": "active"}, {"name": "gone", "state": "retired"}], "names": {}}
+    authd.answers[("GET", "/v1/homes")] = (200, listed, {})
+    authd.answers[("GET", "/v1/my-agents")] = (200, {"agents": [{"name": "agent-a", "home": "dev", "last_login": 5}]}, {})
+    seen: list[Any] = []
+
+    async def state(v: Any, rows: Any, person: Any) -> Any:
+        seen.append(v.open_homes)
+        return None
+    monkeypatch.setattr(app, "_trust_state", state)
+    assert (await get(secure, "/v1/my-agents", cookie=cookie))[0] == 200
+    assert (await get(secure, "/v1/my-agents", cookie=cookie))[0] == 200
+    assert seen == [frozenset({"dev", "lab", "team"})] * 2
+    assert [c[1] for c in authd.calls].count("/v1/homes") == 1
+    authd.answers[("GET", "/v1/homes")] = (200, {**listed, "owned": [{"name": "dev"}]}, {})
+    assert (await get(secure, "/v1/homes", cookie=cookie))[0] == 200       # the page's own read
+    assert (await get(secure, "/v1/my-agents", cookie=cookie))[0] == 200
+    assert seen[-1] == frozenset({"dev", "team"})
+    authd.answers[("GET", "/v1/homes")] = (403, {"error": "no"}, {})
+    assert (await get(secure, "/v1/homes", cookie=cookie))[0] == 403
+    asked = len(authd.calls)
+    assert (await get(secure, "/v1/my-agents", cookie=cookie))[0] == 200
+    assert seen[-1] is None                               # and not asked again within the minute
+    assert [c[1] for c in authd.calls[asked:]] == ["/v1/my-agents"]
 
 
 @pytest.mark.parametrize("said, want", [

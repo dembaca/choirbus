@@ -1204,6 +1204,7 @@ class Console:
         doc = answer.doc
         view = self._view(self._session_token(headers))
         self._keep_directory(view, answer)
+        view.open_homes = _open_homes(doc) if answer.status == 200 else None
         if answer.status == 200 and isinstance(doc, dict):
             doc["join"] = self._home_joins((doc.get("owned"), doc.get("member")), person.username)
         return httpd.Response.json(doc, answer.status, API_HEADERS)
@@ -1238,9 +1239,28 @@ class Console:
                  **_foreign_requests_field(r)}
                 for r in (rows if isinstance(rows, list) else [])
                 if isinstance(r, dict) and isinstance(r.get("name"), str)]
+            await self._learn_open_homes(view, access)
             trust = await _trust_state(view, kept, _person)
             doc = {"agents": kept, **({"trust": trust} if trust is not None else {})}
         return httpd.Response.json(doc, answer.status, API_HEADERS)
+
+    async def _learn_open_homes(self, view: View, access: str) -> None:
+        """The person's open homes for the trust state (#1902), where the session has none yet: one
+        read of the login service's `GET /v1/homes`; after it every read the page makes itself keeps
+        them (`_homes_list`). No answer leaves none, and the state names the agents' homes alone;
+        it is asked again at most once in DIRECTORY_EVERY_SEC."""
+        if view.open_homes is not None or self.directory is None:
+            return
+        now = time.monotonic()
+        if view.open_homes_asked_at is not None and now - view.open_homes_asked_at < DIRECTORY_EVERY_SEC:
+            return
+        view.open_homes_asked_at = now
+        try:
+            answer = await self.directory.list(access)
+        except homes.Unreachable:
+            return
+        if answer.status == 200:
+            view.open_homes = _open_homes(answer.doc)
 
     def _home_joins(self, lists: tuple[Any, ...], username: str) -> dict[str, Any]:
         """The join URL and commands of each home of the person's own and of each they are
@@ -2124,6 +2144,39 @@ def _live_homes(rows: Any) -> list[str]:
             and not r.get("retired") and r.get("state") != "retired"]
 
 
+def _open_homes(doc: Any) -> frozenset[str] | None:
+    """The open homes of one answer of `GET /v1/homes` (#1902): the person's own and those they
+    belong to, neither halted (an own home's `halt`, a member's `state`) nor retired; None for an
+    answer that is no object."""
+    if not isinstance(doc, dict):
+        return None
+    owned = [r for r in doc.get("owned") or [] if isinstance(r, dict) and not r.get("halt")
+             ] if isinstance(doc.get("owned"), list) else []
+    member = [r for r in doc.get("member") or [] if isinstance(r, dict) and r.get("state") != "halted"
+              ] if isinstance(doc.get("member"), list) else []
+    return frozenset(_live_homes(owned)) | frozenset(_live_homes(member))
+
+
+# the login service's bound of the homes of a person's trust right (`directory.TrustHomesMax`)
+TRUST_HOMES_MAX = 64
+
+
+def _waiting_homes(view: Any, homes: set[str]) -> set[str]:
+    """The open homes without an agent of the person's in which, from 0.134.0, the login service
+    still gives their login the trust right (#1902, RT-6.52 step 10a): a signed setting waits there
+    for an agent. Its rule, mirrored from the list it answered itself (`View.open_homes`): the
+    agents' homes first and never cut, then the others by name while 64 have room. Nothing says
+    which release the login service is, but the consumer of the person's own records does: it
+    makes that one from 0.134.0 too, so only a session whose reader heard it names such a home.
+    With an older login service, or before the homes were read, there is none: the state is the
+    one of #1812, and the page sends as it did."""
+    listed = getattr(view, "open_homes", None)
+    own = getattr(getattr(view, "reader", None), "own_trust", None)
+    if listed is None or own is None or not own.heard:
+        return set()
+    return set(sorted(set(listed) - homes)[:max(TRUST_HOMES_MAX - len(homes), 0)])
+
+
 def _b64u_cookie() -> str:
     import base64
     return base64.urlsafe_b64encode(secrets.token_bytes(24)).rstrip(b"=").decode()
@@ -2156,32 +2209,44 @@ async def _trust_state(view: Any, rows: list[dict[str, Any]],
     stays away); a session that sends per signature, a member's or a send-only one, has its
     credential made at the send, so it covers every agent home. None right after the login,
     while the session's own record has not come: nothing is known of its credential yet, and
-    the page gates nothing then. Nobody is granted a right: NATS still refuses the publish."""
+    the page gates nothing then. Nobody is granted a right: NATS still refuses the publish.
+
+    From 0.134.0 also `waits` (#1902), left out while empty: the open homes without an agent of
+    theirs where the login service gives the right as well (`_waiting_homes`), whatever the
+    credential of this moment holds; `covered` has those of them it does hold
+    (`early.Trigger.open_covered`), and one that is not gets its one early renewal like an
+    agent's home."""
     homes = {r.get("home", "") for r in rows} - {""}
+    waits = _waiting_homes(view, homes)
     left = answers.login_fresh_sec(person.auth_time)
     reader = getattr(view, "reader", None)
     trigger = getattr(reader, "early", None) if _operator_reader(view) else None
+
+    def state(covered: set[str]) -> dict[str, Any]:
+        return {"left": left, "covered": sorted(covered), **({"waits": sorted(waits)} if waits else {})}
+
     if trigger is None:
-        return {"left": left, "covered": sorted(homes)}
+        return state(homes | waits)
 
     def covered(at: int) -> set[str]:
         return {h for h in homes
                 if any(r.get("home") == h and r.get("last_login", 0) <= at for r in rows)}
 
-    trigger.right_homes &= homes   # a home that left this list drops from the memory, before any wait
+    listed = homes | waits
+    trigger.right_homes &= listed   # a home that left this list drops from the memory, before any wait
     got = set(trigger.right_homes)
     iat = trigger.credential_iat
     if iat is None:
         return None
-    got |= covered(iat)
+    got |= covered(iat) | trigger.open_covered(waits)
     # the first home not tried yet: one that had its renewal must not stand before the others
-    ask = trigger.right_untried(homes - got) if left > 0 else None
+    ask = trigger.right_untried(listed - got) if left > 0 else None
     if ask is not None and await early.renew_for_right(reader, ask):
-        got |= covered(trigger.credential_iat or iat)
+        got |= covered(trigger.credential_iat or iat) | trigger.open_covered(waits)
     # only added, never replaced: a slower ask of the same session (two tabs) holds an older list
     # and must not delete what a faster one asked for in the meantime
     trigger.right_homes |= got
-    return {"left": left, "covered": sorted(trigger.right_homes & homes)}
+    return state(trigger.right_homes & listed)
 
 
 def _unauthorized() -> httpd.Response:

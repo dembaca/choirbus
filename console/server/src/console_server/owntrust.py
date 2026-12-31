@@ -164,6 +164,13 @@ class OwnTrust:
         """Heartbeats come and name more than came: only a new consumer reads from the start again."""
         return not self._over and self._told is not None and not self._whole()
 
+    @property
+    def heard(self) -> bool:
+        """Whether the consumer ever sent a heartbeat: the login service makes it, so it is of 0.134.0 or
+        newer, the release that also gives a person the trust right in an open home without an agent of
+        theirs (#1902, ``app._trust_state``)."""
+        return self._first_beat is not None
+
     def state(self, now: float | None = None) -> str:
         """``complete``, ``reading`` or ``unreadable``."""
         at = _clock(now)
