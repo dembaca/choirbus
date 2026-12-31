@@ -730,25 +730,28 @@ async def test_another_agents_held_ask_stays_in_tasks(bus):
 @pytest.mark.asyncio
 async def test_tasks_say_how_far_back_peoples_posts_were_read(bus):
     """#1861, RT-6.14 step 3: coordinator("tasks") carries the history read's note: `partial`
-    with its reason on a failed read, `read_back_to` at the page cap, none for the whole window."""
+    with its reason on a failed read, `read_back_to` at the page cap within the reading window, and
+    for a read that covers its window (#1862, ADR-047) the `window` note, which is no cut."""
     from choirbus.history_cache import CAP, DONE, ERROR, Reach
 
     reach = {"r": Reach(1_700_000_000_000, ERROR, "timed out")}
 
     orig = bus.posts_after
 
-    async def posts_after_reach(since_ms, channel_id=None, deadline=None):
+    async def posts_after_reach(since_ms, channel_id=None, deadline=None, floor_ms=None):
         posts = await (orig(since_ms, channel_id=channel_id) if channel_id else orig(since_ms))
         return posts, reach["r"]
 
     bus.posts_after_reach = posts_after_reach
     out = json.loads(await server.coordinator("tasks"))
     assert out["read"]["kind"] == "partial" and "timed out" in out["read"]["text"]
-    reach["r"] = Reach(1_700_000_000_000, CAP)
+    reach["r"] = Reach(int(time.time() * 1000) - 3_600_000, CAP)  # the page cap within the last 6 h
     out = json.loads(await server.coordinator("tasks"))
-    assert out["read"]["kind"] == "read_back_to" and "2023-11-14" in out["read"]["text"]
+    assert out["read"]["kind"] == "read_back_to"
+    reach["r"] = Reach(1_700_000_000_000, CAP)  # the cap below the window's floor: the window was read
+    assert json.loads(await server.coordinator("tasks"))["read"]["kind"] == "window"
     reach["r"] = Reach(1_700_000_000_000, DONE)
-    assert "read" not in json.loads(await server.coordinator("tasks"))
+    assert json.loads(await server.coordinator("tasks"))["read"]["kind"] == "window"
 
 
 @pytest.mark.asyncio

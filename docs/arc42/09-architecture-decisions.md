@@ -55,6 +55,7 @@ code does today and point here where a decision will change them.
 | ADR-044 | Monitoring of the central components: few metrics per service without a label naming a person, agent or home, nine alert rules, a Grafana dashboard, all off by default in the chart; new metrics pages on a listener of their own behind a NetworkPolicy without a token; a small own text writer in the Go services; NATS through the ready-made exporter; service health for operators on the console's Stats page | Accepted 2026-12-26 by the owner; proposed and updated 2026-12-23, targeted at 0.133.0; built but for the console's tiles | #1406, #190 |
 | ADR-045 | Foreign requests per person: "Accept foreign requests from" Nobody, People I approve or Home members, a default and per home, for the person's own agents; at "People I approve" the server holds a stranger's request back and asks once per person, home and agent, the yes in the signed record; followed tasks, mandates and answers to the agent's own questions pass at every level; answers only, never a task or an approval; without a record today's rule | Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey for 0.132.0, the part without (#1507) for 0.133.0; the host's part (holding back, the ask, its answers) and the console's Manage and Asks pages built; the preselected level and the signature decided by the owner 2026-12-24 | #1495 |
 | ADR-046 | The bridge proves its copies in the history answer: each part's `result` names, from the bridge's own id map, which posts are its copies (`copies`, with the NATS sender and the stream's time of the original) and which are its note lines (`notes`); a host takes a post for a copy by that word or by the bot's record, the word only with the sender and time it holds itself; reading and attribution only; a copy counts only when its origin is proven | Accepted 2026-12-30; built 0.134.0 (RT-6.42 step 11, RT-6.63 step 5) | #1642, #1689 |
+| ADR-047 | The reading window by role, a lower limit on the host only: `coordinator("tasks")` and `("roster")` read a member's last 6 hours, the crown holder's last day, or `days` (up to 14) for anyone; the bridge request keeps its 14 days, the walk stops at the floor and a deeper call reads on; the stall check, ASSIGNMENTS and the /clear hand-over read the whole window; `all_tasks` and the count of quiet tasks are gone. |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -11223,3 +11224,71 @@ The history answer's result has a fixture and a row in the older hosts' table (s
 copy made before 0.134.0 has no sender in the map and stays known only by its bot's record. A host
 that reads a channel through a bridge before 0.134.0 takes a copy under the shared bot for no proven
 copy.
+
+## ADR-047: The reading window by role, a lower limit on the host only
+
+**Status:** Accepted 2026-12-31, dembaca's decision; built on `dev` for the next release (RT-6.14
+steps 3, 4 and 9, RT-6.19 step 2, RT-6.42 step 11, RT-6.60 step 6; #1862).
+
+**Context** (checked against `dev`):
+
+- **The coordinator's reads took the whole 14-day window.** `coordinator("tasks")` and `("roster")`
+  read every page of a busy home's history through the bridge, about a minute after a start; a
+  harness that gives a tool call 60 s got nothing. The 40 s budget of #1862 (`READ_BUDGET_SEC`)
+  answers in time, but cut, and the list was long: every task of two weeks.
+- **Most callers need the last hours.** A member asks what is open now; the crown holder keeps
+  the overview of the day, which is also how long an ask lives (`asks.APPROVAL_SEC`). Older work
+  is wanted rarely, and then on purpose.
+- **The known range is one per channel** (`history_cache`, #1861). Every reader shares it, the
+  stall check's heartbeat read keeps it warm, and its `since` is never compared: every caller asks
+  the bridge for the same 14 days.
+
+**Decision:**
+
+1. **A window by role.** `coordinator("tasks")` and `("roster")` read a member's last 6 hours and
+   the crown holder's last day (`server._window_floor`); in the overview (`scope="all"`) every
+   entry 6 hours, but 1 day in the home whose crown the agent holds.
+2. **`days` for anyone.** `coordinator(action, scope, to, days)`: the last n days, 1 to 14,
+   clamped, for the home and for every overview entry alike; refused with any other action.
+3. **A lower limit on the host only.** The bridge request keeps the 14-day `since`, so nothing
+   changes on the wire and no older host or bridge is concerned. The walk stops at the first page
+   that reaches below the floor and ends as at the page cap (`cap`); a later, deeper call reads on
+   below it, a range already below the floor is not read on. The answer holds the posts from the
+   floor on, with what the read holds below it of their threads and each author's newest card
+   (`history_cache.floored`).
+4. **Roots and cards without a read of their own.** A reply in the window whose root the read
+   does not hold gets its thread read, newest reply first, at most 10 and within the budget;
+   `roots_missing` counts the rest. The roster's rows come from the leases; an agent's role and
+   skills come from its card in what the read holds, also below the floor.
+5. **The note says the window.** `read` is `{kind: window, text}`: how far back, and the next
+   `days` that reads further, or that the whole 14-day window was read. It is no cut
+   (`server._cut_short` is false for it); a failed read or the budget still say `partial`, the
+   page cap within the window `read_back_to`, all through the one `Reach.note`.
+6. **Who reads the whole window.** The stall check (in the background at each heartbeat, which
+   warms the range), the `ASSIGNMENTS` table and the `/clear` hand-over read 14 days, with no floor.
+   A reader without a floor, or with a lower one, never takes the answer of a shared walk that
+   ended at a higher floor: it reads on (`history_cache._cut_for_another`).
+7. **Less instead of more.** `coordinator("all_tasks")` and the count of quiet tasks (`older`,
+   #1862, never released) are gone: the window keeps the list short. A done task leaves the list a
+   day after its close by `tasks.build`'s own rule, which made the quiet count's rule for done tasks
+   dead code.
+8. **The whole answer within the budget.** The walk gets three quarters of `READ_BUDGET_SEC`
+   (`WALK_SHARE`), the rest builds the answer; an answer not built by then is empty with a
+   `partial` note that says so (`history_cache.late`).
+
+**Compatibility:** nothing on the wire changes; `PROVEN` in `mcp/tests/older_hosts.py` does not
+move. `all_tasks` and `older` were never in a release.
+
+**Alternatives:**
+
+- *A shorter `since` in the bridge request.* Rejected: the known range is one per channel and its
+  `since` is never compared; a range read from a later `since` would answer a 14-day reader `done`
+  with its older posts missing, and readers with different windows would each need a range of
+  their own, read again from the bridge.
+- *Keeping `all_tasks` and the quiet count beside the window.* Rejected: two ways to shorten the
+  same list, and the count's rule for done tasks never held (`tasks.build` drops them first).
+
+**Consequences:** a member's `coordinator("tasks")` no longer shows a task whose thread has been
+quiet for 6 hours; the crown holder's no longer one quiet for a day. Both say so in `read` and
+name the `days` that reads further. A cold cache costs a member a few pages instead of the whole
+window.

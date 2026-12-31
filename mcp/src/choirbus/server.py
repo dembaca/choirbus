@@ -6,6 +6,7 @@ import asyncio
 import atexit
 import base64
 import contextlib
+import dataclasses
 import functools
 import inspect
 import hashlib
@@ -1191,15 +1192,19 @@ async def _posted(client: ChatPort, post: Post) -> None:
 
 
 async def _work_posts(client: ChatPort, channel_id: str = "", known: dict[str, str] | None = None,
-                      reach_out: list[Any] | None = None,
-                      deadline: float | None = None) -> tuple[list[Post], dict[str, str]]:
+                      reach_out: list[Any] | None = None, deadline: float | None = None,
+                      floor_ms: int | None = None) -> tuple[list[Post], dict[str, str]]:
     """The work channel's (or channel_id's) posts of the task window, and the
     names of their authors and of those who reacted (an agent's ✅ closes an
     ask). `known`: names looked up before, which it adds to and does not ask
     for again (RT-6.14 step 9). `reach_out` gets how far this very read of people's posts
     reached (#1861, `history_cache.Reach`, None for a chat that keeps none). `deadline` (monotonic,
-    #1862): only the coordinator's reads pass one; the read answers by then, cut, said by `reach`."""
-    posts, reach = await history_cache.posts_with_reach(client, tasks.since_ms(), channel_id or None, deadline)
+    #1862): only the coordinator's reads pass one; the read answers by then, cut, said by `reach`.
+    `floor_ms` (#1862, ADR-047): the coordinator's reading window (`_window_floor`); every other
+    reader (the hand-over after /clear, ASSIGNMENTS, the stall check's own read) reads the whole
+    14-day window."""
+    posts, reach = await history_cache.posts_with_reach(client, tasks.since_ms(), channel_id or None, deadline,
+                                                        floor_ms)
     if reach_out is not None:
         reach_out.append(reach)
     # RT-6.63 step 5: a held stranger's post, blanked, is no task and no ask of theirs
@@ -1213,21 +1218,27 @@ async def _work_posts(client: ChatPort, channel_id: str = "", known: dict[str, s
     return posts, {i: known[i] for i in ids if i in known}
 
 
-def _reach_note(reach: history_cache.Reach | None, *, partial_only: bool = False) -> dict[str, dict[str, str]]:
+def _reach_note(reach: history_cache.Reach | None, *, partial_only: bool = False) -> dict[str, Any]:
     """The note on this task window read (#1861, RT-6.14 step 3), as `{read: …}`, the one every
     tool answer on that read carries: `{kind: partial, text}` when a history request failed or
     timed out or the coordinator's budget ran out (#1862, the text says which), `{kind:
-    read_back_to, text}` at the page cap; nothing for a whole window, and for a chat that keeps no
-    reach. `partial_only` (the roster's, #1862): not at the page cap, where the newest cards are read."""
+    read_back_to, text}` at the page cap, `{kind: window, text}` for the coordinator's reading
+    window (#1862, ADR-047: how far back, and the `days` that reads further), with `roots_missing`
+    where replies in it lack their task's root; nothing for a whole window without one, and for a
+    chat that keeps no reach. `partial_only` (the roster's, #1862): only a partial read, since the
+    roster's rows come from the leases and its cards from what the read holds."""
     note = reach.note() if reach is not None and (reach.partial or not partial_only) else None
-    return {"read": note} if note else {}
+    missing = reach.roots_missing if reach is not None and not partial_only else 0
+    return ({"read": note} if note else {}) | ({"roots_missing": missing} if missing else {})
 
 
 def _cut_short(reach: Sequence[history_cache.Reach | None]) -> bool:
     """Whether this task window read did not reach the whole window (#1861): exactly where
     `_reach_note` would say `read` (a failed or timed-out history request, a deadline, the page
-    cap), for the readers that tell people in a line of their own (TABLE_CUT_SHORT, the hand-over)."""
-    return any(_reach_note(r) for r in reach)
+    cap), for the readers that tell people in a line of their own (TABLE_CUT_SHORT, the hand-over).
+    The coordinator's reading window (`window`, #1862) is no cut: those readers have none."""
+    return any(note.get("kind") != history_cache.WINDOW
+               for r in reach if (note := _reach_note(r).get("read")) is not None)
 
 
 # #1861: the line below the ASSIGNMENTS table, for people, where the read was cut short
@@ -1277,16 +1288,12 @@ async def _replayed_foreign(client: ChatPort, events: Sequence[Any],
 
 
 async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
-                 crown: set[str] | None = None, *, home: bool = True,
-                 moved: dict[str, int] | None = None,
-                 threads: dict[str, str] | None = None) -> list[dict[str, Any]]:
+                 crown: set[str] | None = None, *, home: bool = True) -> list[dict[str, Any]]:
     """The task rows; with trusted humans configured, a TASK root by anyone
     but them and the peer agents is no task (RT-6.16, ADR-001). In doubt
     (the check fails): no root counts (ADR-016). `crown`: who may close any task, when not the home's
     roster (another channel's crown holder, RT-6.14 step 9). In the home a
-    root the home's mandate covers is marked `mandated` (RT-6.26 step 5). `moved` gets each task's
-    newest thread post's time and `threads` each thread post's task (`tasks.build`, #1862), for
-    `_short_tasks`."""
+    root the home's mandate covers is marked `mandated` (RT-6.26 step 5)."""
     untrusted: set[str] = set()
     roots = [p for p in posts if not p.root_id]
     try:
@@ -1309,47 +1316,13 @@ async def _tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
     untrusted -= set(follows)
     marks = await mandate.task_marks(client, posts, untrusted) if home else {}
     return tasks.build(posts, names, untrusted=untrusted, coordinators=coordinators,
-                       mandated=marks, followed=follows, bots=await lease.bot_agents(client, posts), moved=moved,
-                       threads=threads)
-
-
-QUIET_DONE_MS = 24 * 3600 * 1000  # a done task without movement this long is counted, not listed (#1862)
-QUIET_MS = 3 * 86400 * 1000  # any other task, `review` too
-
-
-def _short_tasks(rows: list[dict[str, Any]], moved: Mapping[str, int], asks: Sequence[Mapping[str, Any]],
-                 threads: Mapping[str, str], reach: history_cache.Reach | None,
-                 now_ms: int | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """coordinator("tasks")'s shorter list (RT-6.14 step 3, #1862): a task whose thread has not
-    moved (a post by anyone) for QUIET_DONE_MS when done, QUIET_MS else, is counted in `older`
-    instead of listed. Never counted away: `blocked`, `mandated` and `followed` tasks, one with an
-    open ask in its thread (`threads`: each thread post's task, by `tasks.build`'s aliases), and
-    every task after a partial read (what moved may lie unread) or one with no reach (an older
-    bridge's forward walk, a chat without one: how far it read is not known). The stall check
-    reads `tasks.build`, never this."""
-    if reach is None or reach.partial:
-        return rows, {}
-    now_ms = now_ms or int(time.time() * 1000)
-    asked = {threads.get(str(a.get("ask")), str(a.get("ask"))) for a in asks}
-    keep = [r for r in rows if not _quiet(r, moved.get(str(r.get("task"))), asked, now_ms)]
-    if len(keep) == len(rows):
-        return rows, {}
-    return keep, {"older": {"count": len(rows) - len(keep), "done_quiet_h": QUIET_DONE_MS // 3_600_000,
-                            "others_quiet_days": QUIET_MS // 86_400_000, "all": 'coordinator("all_tasks")'}}
-
-
-def _quiet(row: Mapping[str, Any], moved: int | None, asked: set[str], now_ms: int) -> bool:
-    """Whether `_short_tasks` counts the row away."""
-    if moved is None or row.get("status") == "blocked" or row.get("mandated") or row.get("followed"):
-        return False
-    if row.get("task") in asked:
-        return False
-    return now_ms - moved > (QUIET_DONE_MS if row.get("status") == "done" else QUIET_MS)
+                       mandated=marks, followed=follows, bots=await lease.bot_agents(client, posts))
 
 
 async def _task_answer(client: ChatPort, posts: list[Post], names: dict[str, str],
-                       reach: history_cache.Reach | None, *, short: bool) -> dict[str, Any]:
-    """coordinator("tasks") (`short`, #1862) and ("all_tasks") for the home (RT-6.14 step 3)."""
+                       reach: history_cache.Reach | None) -> dict[str, Any]:
+    """coordinator("tasks") for the home (RT-6.14 step 3): the tasks and asks of its reading window
+    (#1862, ADR-047); a done task leaves the list a day after its close (`tasks.build`)."""
     try:
         trusted = await client.trusted_humans()
     except Exception as exc:  # noqa: BLE001
@@ -1360,12 +1333,9 @@ async def _task_answer(client: ChatPort, posts: list[Post], names: dict[str, str
     foreign = (await owners.foreign(client, tasks.ask_closers(posts))
                if await gate.active(client) else {})
     live, gone = await _live_asks(client, posts, names, trusted, set(foreign), await lease.roster(client))
-    moved: dict[str, int] = {}
-    threads: dict[str, str] = {}
-    rows = await _tasks(client, posts, names, moved=moved, threads=threads)
-    rows, older = _short_tasks(rows, moved, live, threads, reach) if short else (rows, {})
-    return {"tasks": rows, **older, "asks": live + await _queued_rows(client), **gone,
-            **_reach_note(reach)}  # #1861: how far this read reached
+    rows = await _tasks(client, posts, names)
+    return {"tasks": rows, "asks": live + await _queued_rows(client), **gone,
+            **_reach_note(reach)}  # #1861: how far this read reached, #1862: its window
 
 
 async def _followed_roots(client: ChatPort, roots: list[Post], untrusted: set[str], home: bool) -> dict[str, str]:
@@ -1451,7 +1421,42 @@ def _guest_id(ch: Mapping[str, str]) -> str:
     return "" if ch["role"] == "home" else ch["id"]
 
 
-async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
+WINDOW_MEMBER_MS = 6 * 3_600_000  # the reading window of a member's coordinator read (#1862, ADR-047)
+WINDOW_CROWN_MS = 24 * 3_600_000  # the crown holder's: an ask lives as long (asks.APPROVAL_SEC)
+
+
+def _window_floor(days: int | None, crown: bool) -> int:
+    """The floor of a coordinator read (#1862, ADR-047, RT-6.14 step 3): the last `days` (1 to
+    tasks.WINDOW_DAYS, clamped) for anyone, else WINDOW_CROWN_MS for the crown holder and
+    WINDOW_MEMBER_MS for a member; never below the 14-day window."""
+    now = time.time()
+    span = (min(max(1, days), tasks.WINDOW_DAYS) * 86_400_000 if days is not None
+            else WINDOW_CROWN_MS if crown else WINDOW_MEMBER_MS)
+    return max(tasks.since_ms(now), int(now * 1000) - span)
+
+
+@dataclasses.dataclass(frozen=True)
+class _Read:
+    """What every row of one overview reads with (#1862): the walks' shared deadline, the end of
+    the whole answer (`end`, monotonic), `days`, and whether this agent holds its home's crown."""
+
+    deadline: float
+    end: float
+    days: int | None = None
+    crown: bool = False
+
+    @classmethod
+    def now(cls, days: int | None = None, crown: bool = False) -> _Read:
+        """From now: the answer within READ_BUDGET_SEC, the walks within their WALK_SHARE of it."""
+        began, budget = time.monotonic(), history_cache.READ_BUDGET_SEC
+        return cls(began + budget * history_cache.WALK_SHARE, began + budget, days, crown)
+
+    def floor(self, ch: Mapping[str, str]) -> int:
+        """A row's floor: the crown's day only in the home whose crown this agent holds."""
+        return _window_floor(self.days, self.crown and ch["role"] == "home")
+
+
+async def _overview(client: ChatPort, action: str, days: int | None = None) -> dict[str, Any]:
     """coordinator(action, scope="all"), RT-6.14 step 9: per channel the bot
     is in (home, guests, lobby: _own_channels, RT-6.22 step 4) its crown and
     its tasks and asks, or its roster, as for the home; for tasks also each
@@ -1466,10 +1471,11 @@ async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
     known: dict[str, str] = {}
     rows: list[dict[str, Any]] = []
     queue: list[tuple[int, str, dict[str, Any]]] = []
-    deadline = time.monotonic() + history_cache.READ_BUDGET_SEC  # one budget for all channels (#1862)
+    # one budget for all channels (#1862), each row its window (ADR-047)
+    read = _Read.now(days, lease.crown_held(await _my_id(client)))
     for ch in await _own_channels(client):
         try:
-            row = await _overview_row(client, ch, action, known, trusted, deadline)
+            row = await _timed_row(client, ch, action, known, trusted, read)
             at = row.pop("_at", {})
             queue += [(at.get(a["ask"], 0), ch["name"], a) for a in row.get("asks", ())]
         except Exception as exc:  # noqa: BLE001 — that channel as an error row
@@ -1490,14 +1496,29 @@ async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
     return {"channels": rows, "asks_by_human": by_human}
 
 
+async def _timed_row(client: ChatPort, ch: Mapping[str, str], action: str, known: dict[str, str],
+                     trusted: Mapping[str, str], read: _Read) -> dict[str, Any]:
+    """`_overview_row` by the overview's end (#1862): one that is not built by then is a row that
+    says so (`history_cache.late`), the rows before it stand."""
+    try:
+        async with asyncio.timeout(max(0.0, read.end - time.monotonic())) as cm:
+            return await _overview_row(client, ch, action, known, trusted, read)
+    except TimeoutError:
+        if not cm.expired():
+            raise
+    return {"channel": ch["name"], "role": ch["role"], **_reach_note(history_cache.late())}
+
+
 async def _overview_row(client: ChatPort, ch: Mapping[str, str], action: str, known: dict[str, str],
-                        trusted: Mapping[str, str], deadline: float) -> dict[str, Any]:
+                        trusted: Mapping[str, str], read: _Read) -> dict[str, Any]:
     """One channel's row of `_overview`: its crown, and its roster or its tasks and asks, with the
-    read's note (#1861, #1862); for tasks `_at`, each post's time, for the queue by human."""
+    read's note (#1861, #1862); for tasks `_at`, each post's time, for the queue by human. Its
+    window (ADR-047): `read.floor`."""
     agents = await lease.roster_in(client, ch["id"], ch["name"])
     crown = lease.crown_in(agents)
     reach: list[history_cache.Reach | None] = []
-    posts, names = await _work_posts(client, ch["id"], known, reach_out=reach, deadline=deadline)
+    posts, names = await _work_posts(client, ch["id"], known, reach_out=reach, deadline=read.deadline,
+                                     floor_ms=read.floor(ch))
     row: dict[str, Any] = {"channel": ch["name"], "role": ch["role"], "crown": crown or None,
                            **_no_coordinator(crown, ch["name"])}
     if action == "roster":
@@ -1508,14 +1529,9 @@ async def _overview_row(client: ChatPort, ch: Mapping[str, str], action: str, kn
     # as an approval would be - never by a post's time (#438).
     foreign = (await owners.foreign(client, tasks.ask_closers(posts))
                if await gate.active(client) else {})
-    moved: dict[str, int] = {}
-    threads: dict[str, str] = {}
-    rows = await _tasks(client, posts, names, tasks.coordinators(agents), home=ch["role"] == "home",
-                        moved=moved, threads=threads)
+    row["tasks"] = await _tasks(client, posts, names, tasks.coordinators(agents), home=ch["role"] == "home")
     row["asks"], gone = await _live_asks(client, posts, names, trusted, set(foreign), agents, _guest_id(ch))
-    row["tasks"], older = (_short_tasks(rows, moved, row["asks"], threads, reach[0]) if action == "tasks"
-                           else (rows, {}))
-    return row | older | gone | _reach_note(*reach) | {"_at": {p.id: p.create_at for p in posts}}
+    return row | gone | _reach_note(*reach) | {"_at": {p.id: p.create_at for p in posts}}
 
 
 async def _queued_rows(client: ChatPort) -> list[dict[str, Any]]:
@@ -4707,20 +4723,20 @@ async def _rebind_tasks(client: ChatPort, sec: float) -> tuple[list[dict[str, An
         return None, False
 
 
-_READS = ("tasks", "all_tasks", "roster")  # coordinator's actions that read the task window (#1862)
+_READS = ("tasks", "roster")  # coordinator's actions that read the task window (#1862)
 
 
 @tool()
-async def coordinator(action: str = "who", scope: str = "home", to: str = "") -> str:
+async def coordinator(action: str = "who", scope: str = "home", to: str = "", days: int | None = None) -> str:
     """The coordinator role, held as a 👑 status lease (RT-6.6).
 
     action: "who" (the holder), "take" (on your ACK to a HANDOVER; waits
     for the holder's release or lease end), "release" (right after your
     successor's ACK; to: whom, else a pending take or the agent it moved
-    from), "tasks" (open tasks, asks; quiet ones in `older`, `read` if cut
-    short), "all_tasks" (all) or "roster" (reachable agents), a row each
-    (RT-6.14). scope="all": both per channel you are in, with its crown; asks
-    per human.
+    from), "tasks" (open tasks, asks; `read`: how far) or "roster"
+    (reachable agents), a row each (RT-6.14). days: the last n (max 14;
+    else 6 h, 👑: 1 day). scope="all": both per channel you are in,
+    with its crown; asks per human.
     No crown: the oldest reachable peer takes it, else no_coordinator says why none may; a 💤 one loses it in 150 s. A move
     comes as event crown_moved. Holding it, read the skill's coordinator.md.
     """
@@ -4728,31 +4744,59 @@ async def coordinator(action: str = "who", scope: str = "home", to: str = "") ->
         return _refused("coordinator", 'scope must be "home" or "all"')
     if to and (action != "release" or scope != "home"):
         return _refused("coordinator", '"to" is for "release" only')
+    if days is not None and action not in _READS:
+        return _refused("coordinator", '"days" is for "tasks" and "roster" only')
     if scope == "all":
-        if action not in _READS:
-            return _refused("coordinator", 'scope "all" is for "tasks", "all_tasks" and "roster" only')
-        try:
-            return _out("coordinator", await _overview(_get_client(), action))
-        except Exception as exc:  # noqa: BLE001 — the channel list unreadable: no overview
-            log.info("overview: %s", exc)
-            return _refused("coordinator", f"cannot list your channels: {_why(exc)}")
+        return await _overview_out(action, days)
     if action in _READS:
-        if away := lease.home_away():
-            return _refused("coordinator", away)
-        client = _get_client()
-        reach: list[history_cache.Reach | None] = []
-        # #1862: the read answers within READ_BUDGET_SEC, cut where it must be; the next call goes on
-        deadline = time.monotonic() + history_cache.READ_BUDGET_SEC
-        posts, names = await _work_posts(client, reach_out=reach, deadline=deadline)
-        if action != "roster":
-            return _out("coordinator", await _task_answer(client, posts, names, reach[0], short=action == "tasks"))
-        return _out("coordinator", await _roster_out(client, posts, names) | _reach_note(*reach, partial_only=True))
+        return await _home_read(action, days)
     if action not in ("who", "take", "release"):
-        return _refused("coordinator", 'action must be "who", "take", "release", "tasks", "all_tasks" or "roster"')
+        return _refused("coordinator", 'action must be "who", "take", "release", "tasks" or "roster"')
     client = _get_client()
     out = await lease.command(client, action, to)
     return _out("coordinator", {"action": action, "result": out or "(no coordinator)",
                                 **_no_coordinator(out, client.work_channel_name, asked=action == "who")})
+
+
+async def _overview_out(action: str, days: int | None) -> str:
+    """coordinator(action, scope="all") (RT-6.14 step 9)."""
+    if action not in _READS:
+        return _refused("coordinator", 'scope "all" is for "tasks" and "roster" only')
+    try:
+        return _out("coordinator", await _overview(_get_client(), action, days))
+    except Exception as exc:  # noqa: BLE001 — the channel list unreadable: no overview
+        log.info("overview: %s", exc)
+        return _refused("coordinator", f"cannot list your channels: {_why(exc)}")
+
+
+async def _home_read(action: str, days: int | None) -> str:
+    """coordinator("tasks") and ("roster") for the home (RT-6.14 steps 3 and 4): read within
+    READ_BUDGET_SEC (#1862), cut where it must be (the next call goes on), and back to the reading
+    window's floor (ADR-047): `days`, else the crown holder's day or a member's hours."""
+    if away := lease.home_away():
+        return _refused("coordinator", away)
+    client = _get_client()
+    read = _Read.now(days)
+    try:  # the whole answer within READ_BUDGET_SEC, not only its walk (#1862, rugy's review)
+        async with asyncio.timeout(read.end - time.monotonic()) as cm:
+            return _out("coordinator", await _home_answer(client, action, read))
+    except TimeoutError:
+        if not cm.expired():
+            raise
+    note = _reach_note(history_cache.late())
+    if action == "roster":
+        return _out("coordinator", {"roster": []} | note)
+    return _out("coordinator", {"tasks": [], "asks": await _queued_rows(client)} | note)
+
+
+async def _home_answer(client: ChatPort, action: str, read: _Read) -> dict[str, Any]:
+    """`_home_read`'s answer: the walk by `read.deadline`, back to the reading window's floor."""
+    reach: list[history_cache.Reach | None] = []
+    floor = _window_floor(read.days, lease.crown_held(await _my_id(client)))
+    posts, names = await _work_posts(client, reach_out=reach, deadline=read.deadline, floor_ms=floor)
+    if action != "roster":
+        return await _task_answer(client, posts, names, reach[0])
+    return await _roster_out(client, posts, names) | _reach_note(*reach, partial_only=True)
 
 
 def _no_coordinator(crown: str, home: str, *, asked: bool = True) -> dict[str, str]:

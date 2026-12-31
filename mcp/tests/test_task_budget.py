@@ -1,16 +1,17 @@
-"""#1862, RT-6.14 step 3 (RT-6.19 step 2, RT-6.42 step 11): coordinator("tasks"), ("all_tasks") and
-("roster") answer within a time budget, and the task list stays short.
+"""#1862, RT-6.14 step 3 (RT-6.19 step 2, RT-6.42 step 11): coordinator("tasks") and ("roster")
+answer within a time budget, and read only their window (ADR-047).
 
 The first call after a start read the home's whole window through the bridge (about a minute in a
 busy home), so a harness with a 60 s limit per tool call got nothing. Now the read stops at its
 deadline (history_cache.READ_BUDGET_SEC) as an error of TIME, says how far it read, and the next
 call goes on at the cursor; a caller that joined a walk without a deadline (the stall check's)
-leaves it at its own and the walk goes on. Tasks without movement for 24 h (done) or 3 days (the
-rest) are counted in `older`, not listed; `coordinator("all_tasks")` lists them all.
-Short real deadlines, no 40 s waits.
+leaves it at its own and the walk goes on. The whole answer, not only its walk, comes within the
+budget. The window: a member reads the last 6 h, the crown holder 1 day, `days` up to 14; a floor
+on this host only, the bridge request keeps its 14 days. Short real deadlines, no 40 s waits.
 """
 
 import asyncio
+import dataclasses
 import json
 import time
 from typing import Any
@@ -265,9 +266,11 @@ def chat(monkeypatch):
     def make(posts: list[Any], reach: Any = None, delay: float = 0.0) -> FakeChat:
         c = FakeChat(uid=ME, posts=posts, names=NAMES)
         c.deadlines = []  # type: ignore[attr-defined]
+        c.floors = []  # type: ignore[attr-defined]
 
-        async def posts_after_reach(since_ms, channel_id=None, deadline=None):
+        async def posts_after_reach(since_ms, channel_id=None, deadline=None, floor_ms=None):
             c.deadlines.append(deadline)  # type: ignore[attr-defined]
+            c.floors.append(floor_ms)  # type: ignore[attr-defined]
             if delay:
                 await asyncio.sleep(delay if deadline is None else max(0.0, deadline - time.monotonic()))
             return await c.posts_after(since_ms), reach
@@ -284,64 +287,6 @@ def chat(monkeypatch):
         monkeypatch.setattr(server, "_my_id", my_id)
         return c
     return make
-
-
-def _old_and_new() -> list[Any]:
-    return [
-        P("quiet4d", LEIT, "TASK · old and quiet · @agent-a", at=-5 * DAY),
-        P("q1", A, "ACK · on it", root="quiet4d", at=-4 * DAY),
-        P("moved", LEIT, "TASK · old but moved · @agent-a", at=-6 * DAY),
-        P("m1", HUMAN, "how is it going?", root="moved", at=-2 * DAY),  # movement by anyone
-        P("blocked", LEIT, "TASK · old and blocked · @agent-a", at=-6 * DAY),
-        P("b1", A, "ACK · on it", root="blocked", at=-6 * DAY + 1),
-        P("b2", A, "BLOCKED · on the bridge", root="blocked", at=-5 * DAY),
-        P("asked", LEIT, "TASK · old with an open ask · @agent-a", at=-6 * DAY),
-        P("a1", A, "ACK · on it", root="asked", at=-6 * DAY + 1),
-        P("a2", A, "\U0001F64B @dembaca — **Merge #57?**", root="asked", at=-5 * DAY),
-        P("review", LEIT, "TASK · in review, 2 days · @agent-a", at=-3 * DAY),
-        P("r1", A, "ACK · on it", root="review", at=-3 * DAY + 1),
-        P("r2", A, "REVIEW · PR #57", root="review", at=-2 * DAY),
-        P("fresh", LEIT, "TASK · new · @agent-a", at=-HOUR),
-    ]
-
-
-async def test_old_tasks_are_counted_the_exceptions_kept_and_all_tasks_lists_everything(chat) -> None:
-    """#1862: three days without movement: counted in `older`, not listed; a reply by anyone moves
-    a task; `blocked` and a task with an open ask in its thread stay; `review` counts by 3 days
-    too; the asks stay a list of their own. `all_tasks` lists every task; the stall's
-    `tasks.build` is not cut."""
-    c = chat(_old_and_new(), reach=Reach(0, DONE))
-    out = json.loads(await server.coordinator("tasks"))
-    assert {r["task"] for r in out["tasks"]} == {"moved", "blocked", "asked", "review", "fresh"}
-    assert out["older"] == {"count": 1, "done_quiet_h": 24, "others_quiet_days": 3,
-                            "all": 'coordinator("all_tasks")'}
-    assert [a["ask"] for a in out["asks"]] == ["a2"]
-    every = json.loads(await server.coordinator("all_tasks"))
-    assert {r["task"] for r in every["tasks"]} == {r["task"] for r in out["tasks"]} | {"quiet4d"}
-    assert "older" not in every
-    assert all(d is not None for d in c.deadlines)  # both read with the budget
-    from choirbus import tasks
-    assert "quiet4d" in {r["task"] for r in tasks.build(_old_and_new(), NAMES, now_ms=NOW)}
-
-
-async def test_a_partial_read_counts_no_task_away(chat) -> None:
-    """#1862: what moved a task may lie unread: after a partial read every task is listed."""
-    chat(_old_and_new(), reach=Reach(NOW - 7 * DAY, ERROR, TIME))
-    out = json.loads(await server.coordinator("tasks"))
-    assert "quiet4d" in {r["task"] for r in out["tasks"]} and "older" not in out
-    assert out["read"]["kind"] == "partial"
-
-
-def test_done_is_counted_after_24_hours_and_mandated_and_followed_stay() -> None:
-    """#1862: `done` without movement for 24 h is counted; any other status after 3 days; never a
-    `mandated` or `followed` task."""
-    rows = [{"task": "d23", "status": "done"}, {"task": "d25", "status": "done"},
-            {"task": "o2", "status": "active"}, {"task": "o4", "status": "active"},
-            {"task": "man", "status": "open", "mandated": "x"}, {"task": "fol", "status": "open", "followed": "y"}]
-    moved = {"d23": NOW - 23 * HOUR, "d25": NOW - 25 * HOUR, "o2": NOW - 2 * DAY, "o4": NOW - 4 * DAY,
-             "man": NOW - 9 * DAY, "fol": NOW - 9 * DAY}
-    keep, older = server._short_tasks(rows, moved, [], {}, Reach(0, DONE), now_ms=NOW)
-    assert [r["task"] for r in keep] == ["d23", "o2", "man", "fol"] and older["older"]["count"] == 2
 
 
 async def test_no_page_in_time_says_so_and_answers_in_time(chat, monkeypatch) -> None:
@@ -515,14 +460,6 @@ async def test_busy_is_asked_again_within_the_deadline(rig: Rig, monkeypatch: py
         await port.stop()
 
 
-async def test_no_reach_cuts_no_task(chat) -> None:
-    """#1862 review: an older bridge's forward walk (or a chat without one) gives no reach: how far
-    it read is not known, so no task is counted away."""
-    chat(_old_and_new(), reach=None)
-    out = json.loads(await server.coordinator("tasks"))
-    assert "quiet4d" in {r["task"] for r in out["tasks"]} and "older" not in out
-
-
 async def test_one_new_post_per_call_does_not_count_as_a_page_each() -> None:
     """#1862 second review (a probe): a cap of 8 pages, one new post at each call and a page below
     that fails: each new post counted as a whole page, so the third call said `cap` with old pages
@@ -542,6 +479,9 @@ async def test_one_new_post_per_call_does_not_count_as_a_page_each() -> None:
 
 @pytest.mark.parametrize("reach, tasks_note, roster_note", [
     (Reach(1_700_000_000_000, DONE), None, None),
+    (Reach(1_700_000_000_000, DONE, floor_ms=1_700_000_000_000 + HOUR), "window", None),  # #1862, ADR-047
+    (Reach(1_700_000_000_000, history_cache.CAP, floor_ms=1_700_000_000_000 + HOUR), "window", None),
+    (Reach(1_700_000_000_000 + 2 * HOUR, history_cache.CAP, floor_ms=1_700_000_000_000 + HOUR), "read_back_to", None),
     (Reach(1_700_000_000_000, history_cache.CAP), "read_back_to", None),
     (Reach(1_700_000_000_000, ERROR, "the bridge did not answer within 35 s"), "partial", "partial"),
     (Reach(1_700_000_000_000, ERROR, TIME), "partial", "partial"),
@@ -552,11 +492,172 @@ def test_one_note_for_every_reader_of_the_window(reach, tasks_note, roster_note)
     """#1861 with #1862, RT-6.14 step 3: one way says a cut read. `_reach_note` is the `read` of
     every tool answer (the roster's only where the read was partial: at the page cap its newest
     cards are read), the deadline's text among them; `_cut_short`, for the table's line and the
-    hand-over, holds exactly where the tasks' `read` stands."""
+    hand-over, holds exactly where the tasks' `read` stands, but for the coordinator's reading
+    window (#1862, ADR-047), which is no cut (those readers have none)."""
     note = server._reach_note(reach)
     assert (note["read"]["kind"] if note else None) == tasks_note
     roster = server._reach_note(reach, partial_only=True)
     assert (roster["read"]["kind"] if roster else None) == roster_note
-    assert server._cut_short([reach]) is bool(note)
+    assert server._cut_short([reach]) is (tasks_note not in (None, "window"))
     if reach is not None and reach.reason == TIME:
         assert "ran out of time" in note["read"]["text"] and "ask again" in note["read"]["text"]
+
+
+# --- the reading window (#1862, ADR-047) --------------------------------------------------------
+
+FLOOR = 1_000_000 + 20 * 1000  # `Chan`'s post 20
+
+
+async def test_a_floor_ends_the_walk_at_the_cap_and_a_deeper_call_reads_on() -> None:
+    """#1862, ADR-047, RT-6.14 step 3: a cold walk with a floor stops at the first page that reaches
+    below it, as `cap` with the cursor below (the reach covers the window: its note is `window`); a
+    call with the same floor reads nothing below; a deeper call (the stall check's, RT-6.19 step 2:
+    no floor) reads on below the range to the window's end."""
+    ch, cache = Chan(30), Cache()
+    got = await walk(ch.read, None, 0, 25, commit=_keep(cache), time_of=_at, floor=FLOOR)
+    assert got.ended == history_cache.CAP and _ids(got) == list(range(29, 17, -1)) and got.cursor == _id(18)
+    assert dataclasses.replace(got.reach(0), floor_ms=FLOOR).note()["kind"] == "window"
+    ch.asked = []
+    again = await walk(ch.read, cache.fresh("home"), 0, 25, commit=_keep(cache), time_of=_at, floor=FLOOR)
+    assert ch.asked == [""] and again.ended == history_cache.CAP  # the newest page only
+    whole = await walk(ch.read, cache.fresh("home"), 0, 25, commit=_keep(cache), time_of=_at)
+    assert whole.ended == DONE and _ids(whole) == list(range(29, -1, -1))
+
+
+async def test_the_deadline_still_ends_a_walk_with_a_floor() -> None:
+    """#1862: the floor lies deep, the bridge is slow: the deadline ends the walk first, as TIME."""
+    ch = SlowChan(60, delay=0.05)
+    got = await walk(ch.read, None, 0, 25, time_of=_at, deadline=_soon(0.12), floor=1_000_000 + 1000)
+    assert got.ended == ERROR and got.reason == TIME
+
+
+async def test_the_stall_check_never_takes_a_walk_cut_at_a_coordinator_floor() -> None:
+    """#1862, ADR-047, RT-6.19 step 2: a coordinator walk with a floor runs; the stall check (no
+    floor) joins it. That walk's end at the floor is not the stall check's answer: it reads on, whole."""
+    ch, cache, flights = SlowChan(30, delay=0.02), Cache(), Flights()
+
+    async def mine(floor: int | None = None) -> Known:
+        return await walk(ch.read, cache.fresh("home"), 0, 25, commit=_keep(cache), time_of=_at, floor=floor,
+                          progress=lambda k: flights.progress("home", k))
+
+    coord = asyncio.create_task(flights.run("home", lambda: mine(FLOOR), floor=FLOOR))
+    await asyncio.sleep(0.01)
+    stall = await flights.run("home", mine)
+    assert stall.ended == DONE and len(stall.raws) == 30
+    assert (await coord).ended == history_cache.CAP
+    # a member's read (a higher floor) takes a deeper walk's answer as it is
+    member = await flights.run("home", lambda: mine(FLOOR + 5000), floor=FLOOR + 5000)
+    assert member.ended == DONE
+
+
+@pytest.mark.parametrize("crown, days, back", [
+    (False, None, 6 * HOUR), (True, None, DAY), (False, 3, 3 * DAY), (True, 2, 2 * DAY),
+    (False, 0, DAY), (False, 40, 14 * DAY)])
+async def test_the_window_by_role_and_days(chat, monkeypatch, crown, days, back) -> None:
+    """#1862, ADR-047, RT-6.14 step 3: a member reads the last 6 h, the crown holder 1 day, `days`
+    the last n for anyone (1 to 14); the bridge request keeps its 14 days (`since`), the floor is
+    local. A post before the floor is no task; the note names the window and the next `days`."""
+    c = chat([P("old", LEIT, "TASK · seven hours ago · @agent-a", at=-7 * HOUR),
+              P("new", LEIT, "TASK · fresh · @agent-a", at=-HOUR)], reach=Reach(NOW - 14 * DAY, DONE))
+    monkeypatch.setattr(server.lease, "crown_held", lambda uid: crown)
+    out = json.loads(await server.coordinator("tasks", days=days))
+    assert c.floors == [NOW - back]
+    assert {r["task"] for r in out["tasks"]} == ({"new"} if back < 7 * HOUR else {"old", "new"})
+    text = out["read"]["text"]
+    assert out["read"]["kind"] == "window"
+    assert ("whole 14-day window" in text) if back == 14 * DAY else ("older: days=" in text)
+    if back == 6 * HOUR:
+        assert text.startswith("read the last 6 h") and text.endswith("older: days=1")
+
+
+async def test_days_is_for_the_reads_only(chat) -> None:
+    """#1862: `days` with another action is refused."""
+    chat([])
+    assert "days" in json.loads(await server.coordinator("who", days=3))["refused"]
+
+
+async def test_an_old_root_with_a_fresh_reply_stays_with_its_root_read_back(chat, monkeypatch) -> None:
+    """#1862, ADR-047, RT-6.14 step 3: a TASK from 3 days ago, taken then, with a reply an hour ago.
+    `tasks.build` drops a reply without its root, so the root comes from what the read holds, or,
+    where it holds none, from the thread (at most ROOTS_MAX); a root not read is counted."""
+    thread = [P("t", LEIT, "TASK · old · @agent-a", at=-3 * DAY), P("t1", A, "ACK · on it", root="t", at=-3 * DAY + 1),
+              P("t2", A, "PROGRESS · still on it", root="t", at=-HOUR)]
+    from choirbus import tasks
+    assert tasks.build(thread[2:], NAMES, now_ms=NOW) == []  # today: no root, no task
+    c = chat(thread, reach=Reach(NOW - 14 * DAY, DONE))
+    out = json.loads(await server.coordinator("tasks"))
+    assert [(r["task"], r.get("agent")) for r in out["tasks"]] == [("t", "agent-a")] and "roots_missing" not in out
+
+    async def only_new(since_ms, channel_id=None, deadline=None, floor_ms=None):
+        return [p for p in await c.posts_after(since_ms) if p.create_at >= floor_ms], Reach(NOW - 14 * DAY, DONE)
+
+    c.posts_after_reach = only_new  # type: ignore[attr-defined]
+    out = json.loads(await server.coordinator("tasks"))
+    assert [(r["task"], r.get("agent")) for r in out["tasks"]] == [("t", "agent-a")] and "roots_missing" not in out
+
+    async def broken(_root):
+        raise TimeoutError("the bridge did not answer")
+
+    c.thread = broken  # type: ignore[method-assign]
+    out = json.loads(await server.coordinator("tasks"))
+    assert out["tasks"] == [] and out["roots_missing"] == 1
+
+
+async def test_an_agent_whose_hello_is_older_than_the_window_keeps_its_card(chat, monkeypatch) -> None:
+    """#1862, ADR-047, RT-6.14 step 4: the roster's rows come from the leases; an agent's HELLO from
+    3 days ago, which the read holds, still gives its row task, role and skills (nothing read for it)."""
+    from choirbus import a2a
+    from choirbus.model import RosterEntry
+
+    card = a2a.card(name="agent-a", task="docs", version="0.31.0", capabilities="gh push", model="m")
+    chat([P("h", A, "HELLO @agent-a", props={"agent_card": card}, at=-3 * DAY)], reach=Reach(NOW - 14 * DAY, DONE))
+
+    async def rows(_client):
+        return [RosterEntry("agent-a", "working")]
+
+    monkeypatch.setattr(server.lease, "roster", rows)
+    [row] = json.loads(await server.coordinator("roster"))["roster"]
+    assert (row["task"], row["role"], row["skills"]) == ("docs", "member", ["gh push"])
+
+
+@pytest.mark.parametrize("action", ["tasks", "roster"])
+async def test_the_whole_answer_comes_within_the_budget(chat, monkeypatch, action) -> None:
+    """#1862 (rugy's review): the deadline bounds the whole answer, not only its walk: with the
+    lookups after the read slow (the names, the roster), the answer still comes by the budget and
+    says it is not complete, never that nothing is open."""
+    monkeypatch.setattr(history_cache, "READ_BUDGET_SEC", 0.3)
+    c = chat([P("new", LEIT, "TASK · fresh · @agent-a", at=-HOUR)], reach=Reach(NOW - 14 * DAY, DONE))
+
+    async def slow(*_a, **_kw):
+        await asyncio.sleep(5)
+        return {}
+
+    c.usernames = slow  # type: ignore[method-assign]
+    monkeypatch.setattr(server.lease, "roster", slow)
+    began = time.monotonic()
+    out = json.loads(await server.coordinator(action))
+    assert time.monotonic() - began < 1.0
+    assert out["read"]["kind"] == "partial" and "never a sign that nothing is open" in out["read"]["text"]
+    assert out.get("tasks", out.get("roster")) == []
+
+
+async def test_the_bridge_request_keeps_since_and_the_floor_stays_local(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1862, ADR-047, RT-6.42 step 11: a read with a floor asks the bridge with the same `since` as
+    one without (nothing changes on the wire), stops at the first page below the floor and answers
+    the posts from it on; the read without a floor afterwards goes on below and has all 40."""
+    port, _inner = await _setup(rig, monkeypatch)
+    posts = _window(40)
+    try:
+        async with Bridge(rig, _pages_of(posts, 4, 0.0)) as fake:
+            floor = posts[9]["create_at"]
+            got, reach = await port.posts_after_reach(0, channel_id=WORK, floor_ms=floor)
+            floored = fake.asked[:]
+            assert len(floored) == 3 and reach is not None and reach.ended == history_cache.CAP
+            assert len(got) == 10 and all(p.create_at >= floor for p in got)
+            whole, wreach = await port.posts_after_reach(0, channel_id=WORK)
+            assert wreach is not None and wreach.ended == DONE and len(whole) == 40
+            fortnight = time.time() * 1000 - 14 * 86_400_000  # tasks.WINDOW_DAYS: the bridge's bound
+            assert all(abs(a["since"] - fortnight) < 60_000 for a in fake.asked)
+    finally:
+        await port.stop()

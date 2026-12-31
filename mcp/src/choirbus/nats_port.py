@@ -6313,7 +6313,8 @@ class NatsPort:
                 bucket[key] = reaction.create_at
 
     async def _history_back(self, channel: str, *, since_ms: int | None, pages: int,
-                            deadline: float | None = None) -> tuple[list[Post], history_cache.Reach] | None:
+                            deadline: float | None = None,
+                            floor_ms: int | None = None) -> tuple[list[Post], history_cache.Reach] | None:
         """A channel's people's posts of the window from `since_ms` on, read from the newest
         post back (#457), oldest first: each request is one Mattermost page on the bridge, and
         the page cap leaves out the OLDEST posts, never people's newest. At most `pages` pages,
@@ -6325,14 +6326,16 @@ class NatsPort:
         before a failed page stands. None when the bridge is older and refuses the newest
         read: the caller walks forward (`_history_posts`), and the newest read is asked again
         after HISTORY_NEWEST_RETRY_SEC. `deadline` (monotonic, #1862): the read ends there as an
-        error of TIME, with what was read by then; the walk it joined goes on for the others."""
+        error of TIME, with what was read by then; the walk it joined goes on for the others.
+        `floor_ms` (#1862, ADR-047): the walk stops below it, on this host only; the bridge request
+        keeps `since`, so nothing changes on the wire."""
         if (self._no_newest_at is not None
                 and time.monotonic() - self._no_newest_at < HISTORY_NEWEST_RETRY_SEC):
             return None
         since = self._history_since(since_ms)
         try:
             known = await self._flights.run(channel, partial(self._history_walk_back, channel, since, pages,
-                                                             deadline), deadline=deadline)
+                                                             deadline, floor_ms), deadline=deadline, floor=floor_ms)
         except history_cache.NoNewest:
             self._no_newest_at = time.monotonic()
             log.info("nats: the bridge does not read ~%s newest first yet: it walks forward", channel)
@@ -6357,7 +6360,7 @@ class NatsPort:
         return posts, reach
 
     async def _history_walk_back(self, channel: str, since: int, pages: int,
-                                 deadline: float | None = None) -> history_cache.Known:
+                                 deadline: float | None = None, floor: int | None = None) -> history_cache.Known:
         """The shared walk of `_history_back` (#1861): the known range of `channel`, its live-touched
         posts read again by their threads, kept in the cache unless it was dropped meanwhile."""
         gen = self._known.gen(channel)
@@ -6382,7 +6385,7 @@ class NatsPort:
                 raise
 
         return await history_cache.walk(page, old, since, max(0, pages), touched=touched, time_of=_raw_at,
-                                        read_thread=thread, deadline=deadline,
+                                        read_thread=thread, deadline=deadline, floor=floor,
                                         progress=lambda known: self._flights.progress(channel, known),
                                         commit=lambda known, applied: self._known.put(channel, known, gen,
                                                                                       applied))
@@ -6949,23 +6952,28 @@ class NatsPort:
         return posts
 
     async def posts_after_reach(self, since_ms: int, *, channel_id: str | None = None, max_pages: int = 25,
-                                deadline: float | None = None) -> tuple[list[Post], history_cache.Reach | None]:
+                                deadline: float | None = None,
+                                floor_ms: int | None = None) -> tuple[list[Post], history_cache.Reach | None]:
         """`posts_after` with how far this very read of people's posts reached and why it ended
         (#1861, RT-6.14 step 3): None without a NATS home and for an older bridge's forward walk.
         `deadline` (monotonic, #1862, the coordinator's): the read answers by then, cut as an error
-        of TIME; an older bridge's forward walk keeps no deadline."""
+        of TIME; an older bridge's forward walk keeps no deadline. `floor_ms` (#1862, ADR-047, the
+        coordinator's reading window): the walk stops below it and the answer is
+        `history_cache.floored` (the posts from it on, with what is held of their threads and the
+        authors' cards); the bridge request keeps the 14-day `since_ms`."""
         cid = await self._home_or(channel_id)
         name = await self.nats_name(cid)
         if name is None:
             return [], None  # no NATS home: no Mattermost to read
         # the whole window, newest first (#457); an older bridge: forward, as before
-        got = await self._history_back(name, since_ms=since_ms, pages=max(0, max_pages), deadline=deadline)
+        got = await self._history_back(name, since_ms=since_ms, pages=max(0, max_pages), deadline=deadline,
+                                       floor_ms=floor_ms)
         reach = got[1] if got is not None else None
         mm = got[0] if got is not None else await self._history_posts(
             name, since_ms=since_ms, per_page=None, pages=max(0, max_pages))
         mm = await self._unmirrored(name, mm)  # the bridge's copies: NATS has them (RT-6.36 step 4)
         posts = self._merged(name, mm, lambda p: p.create_at >= since_ms)  # since, as Mattermost's
-        return self._rehung(posts, {p.id for p in mm}), reach
+        return history_cache.floored(self._rehung(posts, {p.id for p in mm}), floor_ms), reach
 
     def _rehung(self, posts: list[Post], mm_ids: set[str]) -> list[Post]:
         """The work channel's read for tasks and the stall check (RT-6.14 step 3): an agent's

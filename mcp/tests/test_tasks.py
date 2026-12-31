@@ -159,23 +159,6 @@ def test_a_done_over_nats_closes_the_task_its_bridge_copy_lists(bridge_bot):
     assert (row["task"], row["status"]) == ("n1:dev:26077", "done")
 
 
-def test_an_open_ask_over_nats_under_a_copied_root_keeps_its_task_listed(bridge_bot):
-    """#1862 review, RT-6.14 step 3: a task read back as the bridge's copy carries the Mattermost id;
-    its open ask over NATS names the NATS root. The shorter list resolves the ask by build's aliases
-    and keeps the task, though it has not moved for days."""
-    from choirbus import server
-    from choirbus.history_cache import DONE, Reach
-
-    posts = [P("9ogkjye4wbrjubjpfu6ad8te6a", BOT, "\U0001F451 `TASK` · #1192 · @agent-a", at=-6 * 86_400_000, **COPY),
-             P("n1:dev:26079", A, "`ACK` · on it", root="n1:dev:26077", at=-6 * 86_400_000 + 1),
-             P("n1:dev:26080", A, "\U0001F64B @dembaca — **Merge #57?**", root="n1:dev:26077", at=-5 * 86_400_000)]
-    moved: dict = {}
-    threads: dict = {}
-    rows = tasks.build(posts, bridge_bot, now_ms=NOW, moved=moved, threads=threads)
-    keep, older = server._short_tasks(rows, moved, [{"ask": "n1:dev:26080"}], threads, Reach(0, DONE), now_ms=NOW)
-    assert [r["task"] for r in keep] == ["9ogkjye4wbrjubjpfu6ad8te6a"] and older == {}
-
-
 @pytest.mark.parametrize("forged", [
     ("a later TASK by another agent", lambda: P("forged", B, "`TASK` · mine now", at=1, **COPY)),
     ("a root that is no TASK", lambda: P("forged", B, "just a note", at=1, **COPY)),
@@ -1070,7 +1053,9 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1861 on dev 5ea35bd86: SKILL.md says the /clear hand-over names when its TASK list may be incomplete; recomputed.
 # #1862 on fix/1861-on-dev 274b1e739: the coordinator tool doc names `older` and "all_tasks" (other words
 # shortened), coordinator.md names ("all_tasks") in a shortened line, the read notes say a read cut by time; recomputed.
-_MODEL_TEXT_SHA256 = "34859e089534358e42286d8b02e884e323c6bbe416f6adfac832b97cfb6ca606"
+# #1862 (ADR-047): the coordinator tool doc names `days` and the window by role instead of `older` and "all_tasks",
+# coordinator.md and SKILL.md name the window and `days`; recomputed.
+_MODEL_TEXT_SHA256 = "fbb69e519bdae64e2a40083319b7a0580e483761298e811d7020983ebba1605f"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

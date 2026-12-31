@@ -574,6 +574,38 @@ async def test_the_handover_reads_the_window_and_says_when_it_was_cut_short(
     assert ("may be incomplete" in text) == second_fails and "t" * 26 in text
 
 
+async def test_an_own_open_task_from_two_days_ago_comes_back_after_clear(monkeypatch: pytest.MonkeyPatch):
+    """#1862, ADR-047, RT-6.60 step 6: the hand-over after /clear reads the whole 14-day window, no
+    coordinator's floor: an own open TASK from two days ago comes back."""
+    from fakes import WORK, FakeChat
+    from window_reads import give_reach, reach_of
+
+    me, human = "m" * 26, "h" * 26
+    floors: list[object] = []
+    task = {"id": "t" * 26, "user_id": human, "message": "TASK · fix login · @agent-me",
+            "channel_id": WORK, "root_id": "", "create_at": int(time.time() * 1000) - 2 * 86_400_000}
+    ack = {**task, "id": "a" * 26, "user_id": me, "message": "ACK", "root_id": "t" * 26,
+           "create_at": task["create_at"] + 1000}
+    chat = FakeChat(uid=me, username="agent-me", names={me: "agent-me", human: "dembaca"},
+                    agents={me}, trusted={human: "dembaca"}, posts=[task, ack])
+    reach = await reach_of(second_fails=False)
+    give_reach(chat, lambda _ch: reach)
+    read = chat.posts_after_reach
+
+    async def recorded(since_ms: int, **kw: object) -> object:
+        floors.append(kw.get("floor_ms"))
+        return await read(since_ms, **kw)
+
+    chat.posts_after_reach = recorded
+
+    async def self_me(_client: object) -> identity.Me:
+        return identity.Me(id=me, username="agent-me")
+
+    monkeypatch.setattr(identity, "self_me", self_me)
+    rows, cut = await server._rebind_tasks(chat, 3.0)
+    assert [r["task"] for r in rows or []] == ["t" * 26] and not cut and floors == [None]
+
+
 def test_the_plugin_hooks_call_the_tool():
     """RT-6.60 steps 2 and 3: SessionEnd arms, SessionStart after `/clear` and every prompt call
     the hidden tool on the plugin's server with the hook's session id. Never for `resume`: a
