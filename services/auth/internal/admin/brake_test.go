@@ -112,6 +112,25 @@ func TestTheBrakeHoldsAPersonByTheAnchorTheDirectoryHolds(t *testing.T) {
 	want(t, "bob by today's name", code, 200, body)
 }
 
+// An identity the directory does not know yet is compared by its username, the anchor its first
+// login would write; one it knows by its own anchor alone, never by today's name (#336).
+func TestTheBrakeHoldsAnIdentityTheDirectoryDoesNotKnowByItsUsername(t *testing.T) {
+	e := setup(t, Config{})
+	for _, line := range []string{"alice", "ALICE"} {
+		f := sameStore(t, e, Config{Brake: brakeOn(t, line)})
+		code, body, _ := f.do(t, "GET", "/v1/directory/pending", e.admin, "")
+		wantHeld(t, "an administrator the directory does not know, by the line "+line, code, body)
+	}
+	f := sameStore(t, e, Config{Brake: brakeOn(t, "*", "alice")})
+	code, body, _ := f.do(t, "GET", "/v1/directory/channels", e.admin, "")
+	wantHeld(t, "an unknown administrator by name beside *", code, body)
+	if _, err := e.store.Login(ctx(t), "sub-alice", "alice", "alice-anchor"); err != nil {
+		t.Fatal(err)
+	}
+	code, body, _ = sameStore(t, e, Config{Brake: brakeOn(t, "alice")}).do(t, "GET", "/v1/directory/pending", e.admin, "")
+	want(t, "a known administrator with another anchor, by today's name", code, 200, body)
+}
+
 func TestAStarLineHoldsEveryPersonButLeavesAnAdministratorsBusTokenThrough(t *testing.T) {
 	e := setupHomes(t, Config{Brake: brakeOn(t, "*")})
 	code, body, _ := e.do(t, "GET", "/v1/directory/channels", e.bob, "")

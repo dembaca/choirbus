@@ -468,14 +468,19 @@ server's system account; that is an open point, not this service's job.
 
 **The brake holds the admin API too** (RT-6.39 step 4), on every route, at
 the next request: a person a `sub:` or anchor line holds gets 403 `stopped by
-the emergency brake`, administrators included. A line `*` holds everyone the
-same way except an administrator with the bus client's token (`authd dir`,
-never a console token), who keeps the API to clean up during a bus-wide stop,
-for example `authd dir members rm` in a home they own; a key line of theirs
-holds them all the same. A configured brake file that cannot be read answers
-everyone 503 `the emergency brake cannot be read`. The API reads the caller's
-anchor only when the brake has a line; a directory that cannot be asked
-answers 503. Each hold is logged (`emergency brake`, `event` `held`, `by`,
+the emergency brake`, administrators included. An identity the directory
+does not know yet is compared by its username, the anchor its first login
+would write, so a line of that name holds it before any login; one the
+directory knows by its own anchor alone. A line `*` holds everyone the same
+way except a bus client token of an administrator (`authd dir`, and their
+agents' hosts too, never a console token), which keeps the API to clean up
+during a bus-wide stop, for example `authd dir members rm` in a home they own;
+a key line of theirs holds them all the same, so add one for an administrator
+whose host is in doubt. A configured brake file that cannot be read answers
+503 `the emergency brake cannot be read` to everyone who gets that far (a
+console person the directory does not know yet is refused 403 by the login
+rule first). The API reads the caller's anchor only when the brake has a
+line; a directory that cannot be asked answers 503. Each hold is logged (`emergency brake`, `event` `held`, `by`,
 `sub`, `anchor`, the route).
 
 **Audit.** One JSON log line per issue and per refusal (`event` `issued` or

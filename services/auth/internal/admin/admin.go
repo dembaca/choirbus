@@ -302,9 +302,24 @@ func (h *handler) auth(kind routeKind, next authed) http.HandlerFunc {
 	}
 }
 
+// brakeAnchor is the anchor the brake compares for the caller: the one the directory holds, and
+// for an identity the directory does not know yet its username, the anchor its first login would
+// write when the name is free, so a line of that name holds it before any login (RT-6.39 step 4).
+// An identity the directory knows is compared by its own anchor alone (#336). A read that fails is
+// an error, never an unknown identity.
+func (h *handler) brakeAnchor(ctx context.Context, id token.Identity) (string, error) {
+	ident, _, ok, err := h.store.Identity(ctx, id.Subject)
+	switch {
+	case err != nil:
+		return "", err
+	case !ok:
+		return id.Owner, nil
+	}
+	return ident.Anchor, nil
+}
+
 // unbraked answers and returns false when the emergency brake holds the caller (RT-6.39 step 4),
-// on every route kind: a key line of theirs (`sub:` or the anchor the directory holds for them)
-// 403, administrators included; a line "*" 403 too, except for an administrator with the bus
+// on every route kind: a key line of theirs (`sub:` or their anchor, brakeAnchor) 403, administrators included; a line "*" 403 too, except for an administrator with the bus
 // client's token (a console token carries no groups), who keeps the API to clean up during a
 // bus-wide stop; a configured brake file that cannot be read 503 for everyone. The directory is
 // read only when the brake has a line, and a read that fails answers 503, never a yes.
@@ -312,7 +327,7 @@ func (h *handler) unbraked(w http.ResponseWriter, r *http.Request, id token.Iden
 	if !h.cfg.Brake.Keyed() {
 		return true
 	}
-	anchor, err := h.anchorRaw(r.Context(), id.Subject)
+	anchor, err := h.brakeAnchor(r.Context(), id)
 	if err != nil {
 		fail(w, http.StatusServiceUnavailable, "the directory could not be asked; try again later")
 		return false
