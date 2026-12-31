@@ -1,9 +1,9 @@
 package inbound
 
-// RT-6.42 step 1 and its error table, the rows 42aq asked for (n1:ai-agent-bus-dev:75782): a catch-up whose
-// steps fail leaves the watermark where it was, an unreadable watermark is an error and not a first start, a
-// home whose channel cannot be read is unbound until it can, an unreadable account retries, and a read that
-// comes back out of order still goes out oldest first.
+// RT-6.42 step 1 and its error table: a catch-up whose steps fail leaves the watermark where it was, an
+// unreadable watermark is an error and not a first start, a home whose channel cannot be read is bound to none
+// until it can be, an unreadable account is retried, a number that cannot be read stops the carry, and posts of
+// equal time go out by id.
 
 import (
 	"context"
@@ -52,9 +52,9 @@ func TestAWatermarkThatCannotBeReadIsNoFirstStart(t *testing.T) {
 
 // RT-6.42 step 1 and ADR-016 decision 4: a home whose channel cannot be read is bound to none, so nothing live
 // is taken from that channel; once the check passes it is bound and caught up, and live posts are taken again.
-// (An already-bound home cannot lose its id to a failing read in a test: the id is kept for two minutes,
-// homes.openTTL, and the set has no clock a test can move. The retry is the home's first successful start, so it
-// writes the watermark and carries nothing from before it - that is the other row's business.)
+// The binding is one lock, not the only one: every live post asks the channel's check itself (allowed), which is
+// what TestAHomeThatIsNotPublicTakesNothingFromAnOpenChannel pins. The retry here is the home's first successful
+// start, so it writes the watermark and carries nothing from before it - that is the other rows' business.
 func TestAHomeWhoseChannelCannotBeReadTakesNothingLive(t *testing.T) {
 	r := newRig(t, nil)
 	channel := "/teams/name/team/channels/name/home"
