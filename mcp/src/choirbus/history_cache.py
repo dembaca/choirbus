@@ -750,8 +750,7 @@ class Flights:
                 # A walk that ended before its done callback ran is never joined: awaiting a done task
                 # does not yield, so the callback would never run and this loop would spin.
                 flight = self._start(ch, start, deadline, floor)
-            early = floor is not None and (flight.seq > came or over is not None)
-            got, left = await self._join(flight, deadline, floor if early else None)
+            got, left = await self._join(flight, deadline, _early(floor, flight.seq > came, over))
             if left == WINDOW and got is not None:
                 return got if flight.seq > came or over is None else await over(got)
             if left:
@@ -799,6 +798,12 @@ class Flights:
             raise
         finally:
             flight.waiters -= 1
+
+
+def _early(floor: int | None, fresh: bool, over: Over | None) -> int | None:
+    """The floor at which a waiter may leave a walk early (#1862): its own, where the walk began after
+    it came (`fresh`) or `over` reads the newest page for it; else None (it waits for the walk)."""
+    return floor if fresh or over is not None else None
 
 
 def _cut_for_another(got: Known, flight: _Flight, deadline: float | None, floor: int | None = None) -> bool:
