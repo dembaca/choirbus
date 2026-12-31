@@ -13,8 +13,8 @@ What counts as a match:
   in base64 or any 12 characters of it in a row (`own_secrets`);
 - the form of a secret made while the stack runs, which stands in no file (`PATTERNS`): a JWT, a bearer or
   cookie header, NATS credentials and nkey seeds, private keys, `code=`, `state=` and the like in an address, a
-  Mattermost token and any other long random word. A Mattermost id has the form of a Mattermost token, so
-  Mattermost's own log is as good as always withheld: that is meant.
+  device login's code, a Mattermost token and any other long random word. A Mattermost id has the form of a
+  Mattermost token, so Mattermost's own log is as good as always withheld: that is meant.
 
 It fails closed: a missing `.env` or `secrets/`, an unreadable file, a secret too short to look for or any
 error withholds the text. Exit 0 when the text was printed, 3 when it was withheld. Standard library only.
@@ -56,6 +56,8 @@ PATTERNS: dict[str, re.Pattern[str]] = {
     "an nkey seed": re.compile(r"\bS[ANUCOXP][A-Z2-7]{40,}"),
     "a private key": re.compile(r"(?i)BEGIN [A-Z ]*PRIVATE KEY"),
     "a login's code or state": re.compile(rf"(?i)\b(?:{_NAMES})=[^\s&\"']{{6,}}|type the code \S"),
+    # as a device login shows it, XXXX-XXXX; with a letter in it, so that no pair of years or numbers is one
+    "a device login's code": re.compile(r"(?<![A-Za-z0-9-])(?=[0-9-]*[A-Z])[A-Z0-9]{4}-[A-Z0-9]{4}(?![A-Za-z0-9-])"),
     "a named secret": re.compile(rf"(?i)\b(?:{_SECRET_NAMES})\\?[\"']?\s?[=:]\s?\\?[\"']?[^\s\"'\\,;)]{{8,}}"),
     "a password in an address": re.compile(r"://[^\s/:@]+:[^\s/@]+@"),
     "a word in the form of a Mattermost token":

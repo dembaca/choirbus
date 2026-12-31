@@ -126,6 +126,7 @@ FORMS = {
     "an nkey seed": "seed SA" + "ABCDEFG234567" * 4,
     "a private key": "-----BEGIN EC PRIVATE KEY-----",
     "a login's code or state": "GET /callback?state=abcdefg1&code=1234567 303",
+    "a device login's code": "open the page and enter BCDF-GHJK there",
     "a named secret": '{"password": "correct-horse"}',
     "a password in an address": "postgres://mmuser:pw@mm-db:5432/mattermost",
     "a word in the form of a Mattermost token": "id " + "ab3" * 8 + "xy",
@@ -150,6 +151,13 @@ def test_a_secret_made_while_the_stack_runs_withholds_the_log(
                                      "log in and type the code ABCD-EFGH shown here"])
 def test_a_login_s_code_is_seen_through_its_escapes(compose: Path, escaped: str) -> None:
     assert "a login's code or state" in logcheck.found(escaped, logcheck.own_secrets(compose))
+
+
+@pytest.mark.parametrize("text", [
+    "in 2026-2027", "1b2c3d4e-0000-4000-8000-000000000001", "1B2C3D4E-ABCD-4000-8000-000000000001", "ABCDE-FGHIJ", "ABCD-EFG",
+    "abcd-efgh", "browser-1798669753107"])
+def test_a_word_that_only_resembles_a_device_code_is_shown(compose: Path, text: str) -> None:
+    assert logcheck.found(text, logcheck.own_secrets(compose)) == []
 
 
 def _no_env(d: Path) -> None:
