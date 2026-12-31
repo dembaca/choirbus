@@ -240,6 +240,20 @@ function MandateAsk({ h, coordinator, day, note, busy, onSign, onCancel }: {
   )
 }
 
+/** The line after both steps of a save, with the refusal's own login link where it has one. `signed` is the
+ * record's failure as `gestureText` names it, null where the record went; `second` is the login service's
+ * answer, null where it went through. */
+function mandateAnswer(signed: string | null, refused: unknown, second: string | null | void, end: boolean,
+  setLine: (line: { text: string; login: string | null } | null) => void): void {
+  if (signed !== null && typeof second === "string") {
+    // both steps failed (#1383): the entry was not ended either, whatever its step alone would say
+    setLine({ text: mandateBothFailedText(signed, second), login: refused instanceof TrustRefused ? refused.login : null })
+  } else if (signed !== null) {
+    setLine({ text: mandateEndFailedText(signed), login: refused instanceof TrustRefused ? refused.login : null })
+  } else if (typeof second === "string") setLine({ text: mandateHalfText(end, second), login: null })
+  else setLine({ text: mandateSentText(end), login: null })
+}
+
 /** "Save with passkey" and what follows it (#1383): the confirm dialog, then the two steps — the signed
  * record to the home's trust subject first, then the same choice over the login service, as hosts without the
  * key, older hosts and the mandate holder's side read that entry. Both steps are awaited and the line says
@@ -299,13 +313,7 @@ function MandatePasskey({ h, by, choice, mandate, quiet, onAct, noRight, fields 
       noteEnd(by.anchor, h, nowSec()) // the end is still to sign, after a reload too
     }
     const second = await onAct({ act: "agents", home: h, mandate }) // the login service, as today
-    if (signed !== null && typeof second === "string") {
-      // both steps failed (#1383): the entry was not ended either, whatever its step alone would say
-      setLine({ text: mandateBothFailedText(signed, second), login: refused instanceof TrustRefused ? refused.login : null })
-    } else if (signed !== null) {
-      setLine({ text: mandateEndFailedText(signed), login: refused instanceof TrustRefused ? refused.login : null })
-    } else if (typeof second === "string") setLine({ text: mandateHalfText(end, second), login: null })
-    else setLine({ text: mandateSentText(end), login: null })
+    mandateAnswer(signed, refused, second, end, setLine)
     setBusy(false)
   }
   return (
