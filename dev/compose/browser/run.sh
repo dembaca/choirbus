@@ -33,7 +33,8 @@ show() { python3 "$HERE/logcheck.py" "$COMPOSE" "$@" || true; }
 # TEMPORARY, for one run: row 24 of the smoke test (row24.py) in the place of the browser tests. It takes about 22
 # minutes (../README.md), so it gets what is left until ROW_ENDS seconds after this script's start: the job's 30
 # minutes less its set-up (20 s), the logs of a failure and "stack down" (11 s so far).
-ROW_ENDS=1650
+# At 1650 run 52896621359 was stopped in the row's last case, and its job ended after 27:53.
+ROW_ENDS=1730
 
 # phase <name> <minutes> <log> <command…>: the command within its time, its output in the log file, the time it took
 phase() {
