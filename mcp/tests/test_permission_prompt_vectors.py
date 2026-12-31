@@ -450,9 +450,9 @@ def test_a_cases_note_is_one_the_bridge_takes_and_only_a_signature_allows(case: 
 
 
 def test_the_outcomes_are_the_rows_of_the_designs_point_9() -> None:
-    adr = (ROOT / "docs" / "arc42" / "09-architecture-decisions.md").read_text()
-    table = adr.split("9. **Once, for this prompt only.**")[1].split("\n10. ")[0]
-    rows = [line.split("|")[1].strip() for line in table.splitlines() if line.lstrip().startswith("|")][2:]
+    protocol = (ROOT / "docs" / "protocol.md").read_text()
+    table = protocol.split("**Once, for this prompt only.**")[1].split("\n\n")[1]
+    rows = [line.split("|")[1].strip() for line in table.splitlines() if line.startswith("|")][2:]
     assert [c["when"] for c in VECTORS["outcomes"]["cases"] if c["row"]] == rows
 
 

@@ -644,6 +644,124 @@ at most 8 KiB); the bridge skips it. What the host and the console check is
 [arc42 §6.13 steps 10 and 11](arc42/06-runtime-view.md#613-permission-prompts-answered-from-mattermost); every body, good
 and bad, is in [`tests/vectors/permission-prompt.json`](../tests/vectors/permission-prompt.json).
 
+**What the host sends, and what the bridge refuses.** The request `prompt` carries `tool`, `salt` and `allow` together or not at all, `salt` with `terminal` too — and, when they fit and no credential file is involved, `call` and `description`; `text` stays the DM's text with its sizes, and the bridge does not compare the two. `allow` is
+
+- `plain`: the host pins no key, so an unsigned yes counts, as today, also for a call that leaves content out;
+- `signed`: the host pins a key of the owner that approves, the prompt went to the owner, and the call leaves nothing out;
+- `terminal`: the host pins keys, and one of these does not hold.
+
+The request `note` gets `outcome`: `allowed`, `denied`, `lapsed`, `terminal` or `refused` (the prompt stays open).
+
+- *Contract:* `refused` comes with `close` false, each other outcome with `close` true; any other pair is refused. A note is read as strictly as a prompt: another `op`, a home or an `id` out of form, a `text` that is empty or no text, and `close` `null` are refused.
+- **A fault in the text costs the button, not the DM.** With only one of `call` and `description`, more than 4096 bytes of both, no text or no UTF-8, an empty call, or `signed` without a text or with `{}`, the bridge takes the prompt as `terminal`, hands neither on and logs a line. A tool's name outside 1 to 128 characters of `[A-Za-z0-9_.:-]` makes it `terminal` too; the console then gets no `tool`, and the name stands in the DM's text. `null` for `tool`, `call` or `description` is a wrong type and no missing key: `terminal`, and the DM goes out (in Go a `*string` is nil for both, so the reader has to ask for the key). **The log line names the fault, never the call, the description or the salt.** An unknown key refuses the request as today, and so does every other fault, a doubled key among them; a key in another case is an unknown one, and with a tool's name left out the call still goes on.
+- **The host knows the prompt before it asks:** it registers the prompt before the request goes out and forgets it only on an explicit refusal. If the bridge's reply is lost, the DM and the button may be there, and an answer to them counts.
+- **One line for refused signatures:** the bridge writes a line under the prompt for the first `refused`; a later one only renews the messages with `last`. The host sends none for a verdict that is not from the owner's anchor.
+- A bridge refuses a request with a key it does not know, so the host sends the new keys only while the bridge's signal names piece 14 in its `pieces`. That number is free, and every reader since 0.108.0 takes 1 to 15 and ignores one it has no use for; a new key in the signal would make older hosts drop the signal whole.
+
+**The line on how to answer.** The bridge writes it, by `allow`, with the console's address (`CB_BRIDGE_CONSOLE_URL`) or without one:
+
+| `allow` | With a console address | Without one |
+|---------|------------------------|-------------|
+| `signed` | "To allow it, sign in the console: ‹link›, or answer at the terminal. To deny it: `no <id>` or 👎 here." | As `terminal` |
+| `terminal` | "To allow it, answer at the terminal; a yes here does not count. To deny it: `no <id>` or 👎 here." No link: there is nothing to sign | The same |
+| `plain` | Today's text, then the link to read it in the console | Today's text |
+
+- Where the DM shows a size and `allow` is `signed`, the bridge's line adds that the console shows the whole call.
+- The link is `<console>/?view=asks&agent=<agent>&prompt=<request id>`. It reveals the console's address, the agent's name and the id, never the tool or the text. A DM to a trusted human who is not the owner gets none.
+- Answered or expired: the line under the prompt in the DM stays as today.
+- The bridge adds its line after the link guard and the defused mentions, so its own link stays whole. The line under an unsigned yes says for `signed`: "Allow it at the terminal, or on the console's Asks page": it holds without a link too.
+
+## Over NATS: a permission prompt's text and its outcome
+
+The record on `<prompt>.<owner token>.<agent>` carries the DM's text alone, so the bridge writes the prompt's
+call and its description beside it: one or two messages on
+`<prompt>.<owner token>.<agent>~<request id>~<part>` in the same stream `PROMPTS`, never in the record
+itself, which every reader of an older console drops whole on an unknown key
+([RT-6.43 step 15](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
+
+- **Content:** `v` 1, `kind` `text`, `parts` (1 or 2), `salt`, `tool` (left out for a name outside 1 to 128 characters of `[A-Za-z0-9_.:-]`), `allow`, `asked`, `size` (bytes of call and description together), `call_size` (bytes of the call), `data` (base64url of at most 2048 bytes of the two in this order), `iat`, `exp` (30 minutes) and, after a refused signature, `last` `refused`. The console joins parts of the same `salt`, `size` and `call_size`; the sum must be `size` bytes, and call and description each valid UTF-8, else it shows the prompt as cut.
+- *Contract:* **how it is split.** Up to 2048 bytes are one part. Of more, part 1 holds exactly the first 2048 bytes, also when that cuts a character, and part 2 the rest, at least one byte. A message that breaks this, or any rule of the vectors, counts as not there.
+- *Contract:* **how it is put together.** The newest message of each part counts while its `exp` is ahead and it was stored at most 30 minutes ago. If one of them is `closed`, the prompt is closed. The parts must also agree in `parts`, `tool`, `allow` and `asked`; `last` counts from either, since the two are not written in one step. A prompt shown as cut has no button.
+- *Contract:* **without the text** (the host sent none, or the bridge's fault rules dropped it) the bridge still writes one message, with `size` and `call_size` 0 and `data` empty: it carries `allow` and, later, the outcome. `allow` is never `signed` there.
+- **Size:** 2048 bytes are 2731 characters of base64url; with the other keys at their longest a message is about 3,060 bytes, whatever the call holds, so the stream's limit of 4,096 a message holds. The 256 prompts the bridge keeps open at most take about 1.5 MiB of the stream's 4 MiB; when it is full the oldest go first, and such a prompt shows as cut. No setting of the stream changes, so no operator has to delete and remake it.
+- **Rights:** none new. The bridge may publish `<prompt>.*.*`, the owner's login reads `<prompt>.<its token>.*`, and `~` is in no agent's name ([the rights matrix](arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights)).
+- **How long:** written with the prompt and again every 10 minutes while it is open. Once it closes, the bridge overwrites every part it wrote with `kind` `closed` and an `outcome`, so the call and the description are gone from the stream at once; after a crash of the bridge they are gone 35 minutes after the last write. The record beside them is not overwritten: it keeps the DM's text, cut to 500 characters, for 30 minutes after the closing. The closed body is `v` 1, `kind`, `outcome`, `closed` (when), `iat` and `exp` (30 minutes), written once. `outcome` is `allowed`, `denied`, `lapsed` or `terminal`; a prompt that ran out after 24 hours gets `lapsed`, and since 0.133.0 one the host closed because newer ones wait. After a closing note without one it is left out, and the page says only "closed".
+- **Where there is a text message, it says that the prompt is open, not the record's `state`:** the record turns `answered` from an unsigned yes on, which counts nothing on a host that pins keys.
+- Only for a prompt that went to the agent's attested owner, as with the record.
+
+## Over NATS: the permission verdict
+
+A yes that releases a tool call on the person's machine is signed (`signed-verdict`) and travels from the console
+to the host alone: a body of its own on the console answer's subject `<bus>.ans.<home>.<anchor>`, at most 8 KiB,
+which the bridge skips (ADR-022, the amendment of 2026-12-23; the record and the text messages above are the
+bridge's). A no needs no proof.
+
+**What is hashed.** `digest` is the SHA-256, in lower-case hex, of these bytes one after the other: a salt of exactly
+16 bytes, the length of the call in bytes (4 bytes, big-endian), the call, the description. The host draws the salt
+anew for each prompt and keeps it in memory only.
+
+- The length fixes where the call ends. Without it a bridge could move the end of the call under the heading
+  "description", or the agent's words into the call, and the hash would stay the same.
+- The salt binds the verdict to this one prompt, also when an id and a text come again. It also keeps the hash from
+  confirming a guessed command: the verdict lies on the stream `BUS` for 14 days, readable by the home's agents.
+- The page computes the hash from the two strings as it received them, never from a hash it was given nor from a string
+  it wrote again, and refuses a salt of any other length: with a longer one a bridge could move the start of the call
+  into the salt and hide it.
+
+**What is signed.** `signed-verdict`, canonical JSON as every signed object, with exactly these keys: `v` 1, `kind`,
+`home`, `agent` (the session's NATS name), `request` (Claude Code's five letters), `tool`, `digest`, `class`
+(`host`, no other value), `behavior` (`allow`, no other value), `signer`, `key` (the passkey's credential id),
+`iat`, `exp` (at most 10 minutes later) and `nonce`. The envelope is the signed approval's, with an `assertion`
+([RT-6.56](arc42/06-runtime-view.md#656-a-signed-approval-over-the-bus) steps 1 and 4): a session key is refused,
+since its certificate says `effect` only.
+
+**The body.** `{"v":1,"kind":"verdict","agent","request","behavior","proof"}`, at most 8 KiB: an `allow` always has
+a `proof`, a `deny` never, and a `deny` names its prompt by `prompt_ref`. A body with another key, a doubled one or
+`null` for one is dropped, and doubled keys count at every depth. An older bridge refuses the kind as not the fields
+of an answer, logs it at a bounded rate and goes on; an older host does the same, and the new bridge skips the kind —
+the host's line under the prompt is the note. Every agent of the home, guests too, and the bridge read it: who
+answered which agent's prompt for which tool and when, never the text.
+
+**A no names its prompt.** A `deny` may lie on the stream longer than its prompt was open, and Claude Code's five
+letters can come again. The prompt itself is in no stream, so there is no time to compare. So a `deny` carries
+`prompt_ref`: the SHA-256, in lower-case hex, of the ASCII text `choirbus.permission.prompt_ref.v1:` and the 16 bytes
+of the salt.
+
+- **Who may say it:** the prompt's owner, by the subject's anchor, for this agent's open prompt with this id, whatever its `allow` says. From anyone else, or for another agent, it is ignored.
+- **It does not match the open prompt:** the host ignores the no. **It is missing:** the no counts. **It is malformed, or an `allow` carries one:** the body is dropped.
+- **Never the salt itself.** The answer lies on `BUS` for 14 days, readable by the home's agents. With an `allow`'s digest beside it, the salt would let them confirm a guessed command.
+- **No prompt's digest is made from the same bytes:** read as a prompt, the text's bytes 17 to 20 are a length of more than a billion bytes, and a prompt has at most 4096.
+
+**Once, for this prompt only.** A prompt and its answer meet these cases:
+
+| Case | What happens |
+|------|--------------|
+| The DM shows a size, the console the whole value | It is one prompt: a signed yes in the console counts, and so does a no in either place |
+| The terminal answered, the turn goes on | Claude Code drops the late `allow` without a word, so nobody can know. The console says "sent; it applies unless the terminal answered first" |
+| The turn ended | The prompt is closed; a later answer lapses, and the console says "answered at the terminal" |
+| The host's server restarts | It knows no open prompt and no salt: an answer lapses. The terminal decides |
+| The bridge restarts | The text stays up to 35 minutes, and an answer still reaches the host, since the bridge does not carry it. No outcome comes back: "sent, not confirmed" |
+| The NATS server restarts | The texts are gone until the bridge writes them again (at most 10 minutes) |
+| A verdict is replayed | The nonce is spent (kept on disk), the prompt is closed, and a new prompt has a new salt |
+| Two browsers answer | The first one the host takes wins, the second lapses |
+| A yes after 24 hours | The host has forgotten the prompt; a signature older than 10 minutes is refused anyway |
+
+**Older and newer parts.** No update order is needed; the terminal answers in every row.
+
+| Older part (the others new) | DM | Console |
+|-----------------------------|----|---------|
+| Host | As that host writes it, no link | As today: cut to 500 characters, read only |
+| Bridge | As the host writes it for that bridge: `no <id>` here, a yes at the terminal; no link | As today |
+| Console | With the link; the Asks page opens and has no button | As today. It drops each text message as no record's subject, with a log line and a count; its record is untouched |
+| Login service (0.120.0 or later) | New | New: neither stream, consumer nor right changes |
+| Another host or bridge that reads the home | — | It drops the verdict as unreadable and logs it at a bounded rate |
+
+A new key in today's record was the simplest idea and is wrong: today's console drops a record it does not know
+whole, so its owner would see no prompt at all until the console is updated.
+
+Every row of the first table is a case of [`tests/vectors/permission-prompt.json`](../tests/vectors/permission-prompt.json),
+which the host's, the bridge's and the console's pages' tests read alike.
+
 ## Over NATS: the bridge's bot record
 
 Which Mattermost bot the central bridge made for an agent
