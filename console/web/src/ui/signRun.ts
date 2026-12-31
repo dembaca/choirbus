@@ -34,6 +34,9 @@ export class StaleLogin extends Error {
   }
 }
 
+/** Ends the run at its row: the rows after it are not asked for. */
+export class RunStopped extends Error {}
+
 /** The setting was changed, stopped or signed elsewhere while its gesture was made: nothing was sent. */
 class SettingChanged extends Error {}
 
@@ -43,7 +46,18 @@ export const startOf = (items: readonly SignItem[]): SignRun =>
 /** Below this a browser that refuses a gesture nobody clicked for never asked the person. */
 const ASKED_MS = 1000
 
-function isCancelled(e: unknown): boolean {
+/** What stands where the browser wants a new click for the passkey, after the fresh login's pop-up. */
+export const CLICK_AGAIN = "Signed in. Click again."
+
+/** What a failed gesture outside the dialog says (#1812: the follow, the mandate, the coordinator switch): a
+ * browser that refuses a gesture nobody clicked for, after the pop-up, asked the person nothing — that is no
+ * "The gesture was cancelled." */
+export const gestureText = (e: unknown, { byClick, ms }: Tried): string =>
+  isCancelled(e) && !byClick && ms < ASKED_MS ? CLICK_AGAIN : failureText(e)
+
+/** Whether a gesture was cancelled: the browser's NotAllowed or Abort, or the passkey call's own "cancelled"
+ * (no credential came back). */
+export function isCancelled(e: unknown): boolean {
   if (e instanceof PasskeyError) return e.rule === "cancelled"
   return e instanceof DOMException && ["NotAllowedError", "AbortError"].includes(e.name)
 }
@@ -99,8 +113,8 @@ function nextRow(from: SignRun, now: Now, show: Show): { run: SignRun; at: numbe
   return { run, at: -1 }
 }
 
-/** One gesture over the row `at`. `on`: the next one starts by itself, after a signature, a refusal or a row that
- * left the list; never after one that was cancelled, that the browser wants a click for, or that the login was too old
+/** One gesture over the row `at`. `on`: the next one starts by itself, after a signature, a refusal (but `RunStopped`)
+ * or a row that left the list; never after one that was cancelled, that the browser wants a click for, or that the login was too old
  * for. */
 async function signRow(run: SignRun, at: number, { byClick, clock, now }: Trying): Promise<{ run: SignRun; on: boolean }> {
   const { item } = run.rows[at]
@@ -115,7 +129,7 @@ async function signRow(run: SignRun, at: number, { byClick, clock, now }: Trying
       return { run: read.run, on: read.how === "gone" }
     }
     const { stale = false, ...row } = failed(e, { byClick, ms: clock() - began })
-    return { run: { ...withRow(run, at, { item, ...row }), stale }, on: row.state === "refused" }
+    return { run: { ...withRow(run, at, { item, ...row }), stale }, on: row.state === "refused" && !(e instanceof RunStopped) }
   }
 }
 

@@ -3,7 +3,7 @@ import type { ForeignLevel } from "../trust/signedobj"
 import { approvalHomes } from "./approvalsSign"
 import { NotSigned } from "./NotSigned"
 import {
-  anchorNames, approvalLines, cellOf, type ApprovalLine, type Mark, foreignLevelIn, FOREIGN_NAMES, offeredLevels, publicHome, readLevel, type ForeignSetting,
+  anchorNames, approvalLines, cellOf, type ApprovalLine, type Mark, foreignLevelIn, FOREIGN_LABEL, FOREIGN_NAMES, WITHOUT_RECORD, offeredLevels, publicHome, readLevel, type ForeignSetting,
 } from "./foreignState"
 import { CheckIcon, CrossIcon } from "./icons"
 import { SettingState } from "./SettingState"
@@ -11,7 +11,7 @@ import type { Foreign } from "./useForeign"
 import type { Flow } from "./useSettingsSigning"
 
 const COLUMN = "Foreign requests"
-export const FOREIGN_LABEL = "Accept foreign requests from"
+export { FOREIGN_LABEL }
 export const DROPPED_TEXT = "Approvals set in the other browser are dropped."
 export const UNKNOWN_EARLIER = "Approvals set in another browser are not kept."
 export const OTHERS_LABEL = "What others get"
@@ -105,8 +105,8 @@ export function ForeignDefault({ f, told = false }: { f: Foreign; told?: boolean
             <button key={l} type="button" aria-pressed={f.pressed === l} className={unset && f.draft.def === l ? "approvals-level--unset" : undefined} onClick={() => { f.pick(l) }}>{FOREIGN_NAMES[l]}</button>
           ))}
         </fieldset>
-        {f.pending && f.draft.def !== f.base.def && <span className="approvals-moves">{f.saved === null ? "—" : FOREIGN_NAMES[f.base.def]} → {FOREIGN_NAMES[f.draft.def]}</span>}
-        <SettingState s={f} label={FOREIGN_LABEL} unset told={told} />
+        {f.pending && (f.standing === "started" || f.draft.def !== f.base.def) && <span className="approvals-moves">{f.saved === null ? "—" : FOREIGN_NAMES[f.base.def]} → {FOREIGN_NAMES[f.draft.def]}</span>}
+        <SettingState s={f} label={FOREIGN_LABEL} without={WITHOUT_RECORD} unset told={told} />
       </div>
       {(unset || f.pressed !== null) && <OthersGet level={f.draft.def} />}
     </div>
@@ -153,7 +153,8 @@ export function MarkedPeople({ line, name }: { line: Pick<ApprovalLine, "members
 export const homeOf = (line: Pick<ApprovalLine, "home">, prefix = ""): string => (line.home === null ? "Other homes" : `${prefix}${line.home}`)
 
 /** What the next record drops or cannot keep, for the question before its gesture; nothing where none was ever set. */
-export function lostText({ dropped, saved, standing }: Foreign): string | null {
+export function lostText({ dropped, saved, standing, restores }: Foreign): string | null {
+  if (restores) return null
   if (dropped) return DROPPED_TEXT
   return saved === null && standing !== "unset" ? UNKNOWN_EARLIER : null
 }

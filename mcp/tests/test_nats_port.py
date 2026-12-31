@@ -1109,8 +1109,12 @@ async def test_a_nats_sender_is_never_mandated_even_under_the_holders_name(
     async def yes(*a: Any) -> bool:
         return True
 
+    async def never(now: float) -> bool:
+        return False  # no key of the owner's was ever pinned: the registrar's record is the one read
+
     monkeypatch.setattr(mandate, "current", current)
     monkeypatch.setattr(mandate, "holder", holder)
+    monkeypatch.setattr(mandate, "_person_side", never)
     monkeypatch.setattr(mandate, "_peer", yes)
     monkeypatch.setattr(mandate, "_in_task", yes)
     assert await mandate._judge(client, posts, time.time()) == {}  # type: ignore[arg-type]

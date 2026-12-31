@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
 import { TrustRefused } from "../api/types"
 import { PasskeyError } from "../trust/passkey"
-import { failed, footOf, signRows, StaleLogin, startOf, titleOf, type SignItem, type SignRun } from "./signRun"
+import { failed, footOf, RunStopped, signRows, StaleLogin, startOf, titleOf, type SignItem, type SignRun } from "./signRun"
 
 const UNTIL = 1_807_776_000
 const cancelled = (): DOMException => new DOMException("no", "NotAllowedError")
@@ -71,6 +71,12 @@ describe("RT-6.64 step 8: signing the settings one after another", () => {
     expect(run.rows[1].why).toContain("no agent of yours runs there")
     expect(states((await click(run)).run)).toEqual(["ok", "ok", "ok"])
     expect(rows.map((r) => r.sign.mock.calls.length)).toEqual([1, 2, 1])
+  })
+
+  it("ends at a row that stops the run, and asks for none after it (#1768)", async () => {
+    const rows = [item("a", []), item("b", [new RunStopped("changed")]), item("c", [])]
+    const { run } = await click(startOf(rows))
+    expect([states(run), run.rows[1].why, rows[2].sign.mock.calls.length]).toEqual([["ok", "refused", "open"], "changed", 0])
   })
 
   it("waits for Continue where the browser refuses a gesture nobody clicked for, and never tries again by itself", async () => {

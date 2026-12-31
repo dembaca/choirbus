@@ -13,6 +13,7 @@ from unittest import mock
 import httpx
 import pytest
 
+from choirbus import pinning, signedobj
 from console_server import nats_read, owntrust
 from console_server.app import Console
 from console_server.auth import AuthError, Refused
@@ -194,6 +195,24 @@ def test_a_lower_heartbeat_is_a_consumer_made_anew_that_has_nothing() -> None:
     assert t.state(106.0) == "complete" and got(t) == []
 
 
+def test_records_without_the_logins_own_record_are_unreadable_after_the_wait() -> None:
+    t = joined()
+    feed(t, rec(1), beat(1), now=5.0)
+    assert [t.state_for(ME, 5.0), t.state_for(None, 5.0)] == ["complete", "reading"]
+    feed(t, beat(1), now=15.0)
+    assert [t.state_for(None, at) for at in (19.9, 20.0)] == ["reading", "unreadable"]
+    t.join(2, 20.0)                         # a renewal gives it no further time
+    feed(t, beat(1), conn=2, now=21.0)
+    assert [t.state_for(None, 21.0), t.state_for(ME, 21.0)] == ["unreadable", "complete"]
+    feed(t, beat(0), conn=2, now=22.0)      # nor does a consumer made anew
+    assert [t.state_for(None, 22.0), t.state_for(ME, 22.0)] == ["unreadable", "complete"]
+
+
+def test_a_reading_that_is_not_complete_says_so_whether_the_own_record_came_or_not() -> None:
+    t = joined()
+    assert [t.state_for(None, at) for at in (14.9, 15.0)] == ["reading", "unreadable"]
+
+
 def test_a_refused_subscription_cannot_be_read_until_a_heartbeat_comes() -> None:
     t = joined()
     t.deny()
@@ -283,6 +302,26 @@ async def test_a_session_reads_its_own_persons_records_only(console: Console) ->
     assert (await own(console, None))[0] == 401
 
 
+async def test_a_mandate_record_is_handed_back_as_it_was_signed(console: Console) -> None:  # noqa: F811
+    """The dialog before a passkey is removed reads it (#1383, #1768): the bytes are the ones the page judges, for an
+    end too."""
+    def raw(coordinator: str) -> bytes:
+        obj = {"v": 1, "kind": "mandate", "signer": "ann.k", "signer_key": "AAAA", "home": "dev", "coordinator": coordinator,
+               "note": "", "until": 2_000_000, "iat": 1_000_000, "exp": 1_000_600, "nonce": signedobj.b64u(bytes(16))}
+        proof = dict.fromkeys(("authenticator_data", "client_data_json", "signature"), "AAAA")
+        return pinning.make_envelope(obj, {"assertion": proof})
+    dialer, sent = Dialer(), [raw("web"), raw("")]
+    cookie = await logged_in(console, dialer)
+    reader = console.sessions.view(cookie.split("=", 1)[1]).reader
+    for n, body in enumerate(sent, 1):
+        await dialer.conns[0].subs[reader.deliver_trust](rec(n, body=body))
+    await dialer.conns[0].subs[reader.deliver_trust](beat(2))
+    answer = (await own(console, cookie))[1]
+    came = [base64.b64decode(r["envelope"] + "=" * (-len(r["envelope"]) % 4), altchars=b"-_") for r in answer["records"]]
+    assert answer["state"] == "complete" and came == sent
+    assert [pinning.parse_envelope(c).obj["coordinator"] for c in came] == ["web", ""]
+
+
 async def test_try_again_is_the_pages_own_and_only_waits_without_a_gap(console: Console) -> None:  # noqa: F811
     dialer = Dialer()
     cookie = await logged_in(console, dialer)
@@ -342,6 +381,47 @@ async def test_with_a_gap_a_new_login_reads_from_the_start_at_most_twice(console
     assert len(dialer.tokens) == 3
 
 
+async def anchorless(console: Console, dialer: Dialer) -> tuple[str, Any]:  # noqa: F811
+    """A session whose reader got every record but the login's own, 15 s ago."""
+    cookie = await logged_in(console, dialer, send_record=False)
+    view = console.sessions.view(cookie.split("=", 1)[1])
+    for m in (rec(1), beat(1)):
+        await dialer.conns[-1].subs[view.reader.deliver_trust](m)
+    assert view.own_trust() == {"state": "reading", "records": []} and await view.own_trust_retry() == "waiting"
+    view.reader.own_trust._first_beat -= 20
+    assert view.own_trust() == {"state": "unreadable", "records": []}
+    return cookie, view
+
+
+async def test_the_own_record_that_comes_late_makes_the_reading_complete(console: Console) -> None:  # noqa: F811
+    dialer = Dialer()
+    _cookie, view = await anchorless(console, dialer)
+    await dialer.conns[-1].subs[view.reader.deliver_presence](record(view.reader, 1))
+    assert view.own_trust()["state"] == "complete" and len(view.own_trust()["records"]) == 1
+
+
+async def test_without_the_own_record_try_again_logs_in_anew_within_the_same_limit(console: Console) -> None:  # noqa: F811
+    dialer = Dialer()
+    cookie, view = await anchorless(console, dialer)
+    old = view.reader
+    assert await replace(console, cookie, dialer) == "replaced"
+    assert view.reader is not old and view.anchor() == ME and len(dialer.tokens) == 2
+    for m in (rec(1), beat(1)):
+        await dialer.conns[-1].subs[view.reader.deliver_trust](m)
+    assert view.own_trust()["state"] == "complete" and len(view.own_trust()["records"]) == 1
+    assert view._replaced.allowed() and not view._replaced.allowed()   # one of the two was used
+
+
+async def test_without_the_own_record_a_try_past_the_limit_keeps_the_reader(console: Console) -> None:  # noqa: F811
+    dialer = Dialer()
+    cookie, view = await anchorless(console, dialer)
+    old = view.reader
+    for did in ("failed", "failed", "later"):   # the new login gets no record either
+        assert await replace(console, cookie, dialer, answers=False) == did
+        assert view.reader is old and view.own_trust()["state"] == "unreadable"
+    assert len(dialer.tokens) == 3
+
+
 @pytest.mark.parametrize("outcome", ["authz", "down", "silent"])
 async def test_a_replacement_that_fails_leaves_the_reader_and_the_session(console: Console, outcome: str) -> None:  # noqa: F811
     """A refused login (the person has 8 already) is tried once: a refusal counts against the console's address."""
@@ -368,6 +448,17 @@ async def test_without_an_access_token_try_again_fails_and_costs_no_replacement(
             assert await retry(console, cookie) == (200, {"did": "failed"})
     assert not view._replacing and len(dialer.tokens) == 1
     assert await replace(console, cookie, dialer) == "replaced"
+
+
+async def test_a_fault_of_the_console_itself_is_no_failed_try(console: Console) -> None:  # noqa: F811
+    """Only a refusal and an unreachable realm are `failed`; anything else shows, and the next try is free."""
+    dialer = Dialer()
+    cookie = await logged_in(console, dialer)
+    view = console.sessions.view(cookie.split("=", 1)[1])
+    await gap(view, dialer.conns[0])
+    with mock.patch.object(view.keys, "access", mock.AsyncMock(side_effect=RuntimeError("a bug"))), pytest.raises(RuntimeError):
+        await view.own_trust_retry()
+    assert not view._replacing
 
 
 async def test_a_logout_while_the_access_token_is_fetched_starts_no_reader(console: Console) -> None:  # noqa: F811

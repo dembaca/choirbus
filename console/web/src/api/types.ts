@@ -205,6 +205,16 @@ export interface MyAgent {
   foreign_requests?: { iat: number }
 }
 
+/** `GET /v1/my-agents`'s answer (#927): her own agents that hold a credential now, and from 0.134.0 the
+ * trust state of her login (#1812): `left`, the seconds left of the login's ten-minute window, and
+ * `covered`, the homes of her own agents its credential may write. The state says what the page may
+ * keep off, never a grant: the console server renews the right early, but NATS still refuses a
+ * publish it does not carry. Absent from an older console server: the page gates nothing then. */
+export interface MyAgents {
+  agents: MyAgent[]
+  trust?: { left: number; covered: string[] }
+}
+
 /** What an agent says about signed approvals in its home: to show, never to sign from (a steered agent can
  * state anything about itself). */
 export interface AgentApprovals {
@@ -965,9 +975,10 @@ export interface ConsoleApi {
   thread(rootId: string, next?: string | null): Promise<ThreadPage>
   /** `GET /v1/homes`: the person's homes, the offers to them and the join texts. */
   homes(): Promise<HomesAnswer>
-  /** `GET /v1/my-agents` (#927): her own agents that hold a credential now; null when the login
-   * service has no such route yet (an older one: the list is unavailable, no error). */
-  myAgents(): Promise<MyAgent[] | null>
+  /** `GET /v1/my-agents` (#927): her own agents that hold a credential now, with the trust state
+   * of her login from 0.134.0 (#1812); null when the login service has no such route yet
+   * (an older one: the list is unavailable, no error). */
+  myAgents(): Promise<MyAgents | null>
   /** `GET /v1/join-pending` (ADR-040 point 3.3): the logins that wait for her; null from a
    * console before 0.131.0 (no route: no row, no error). */
   joinPending(): Promise<JoinPending | null>

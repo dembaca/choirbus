@@ -10,7 +10,11 @@ export const NOT_SET = "not set"
 
 interface Stated {
   standing: Standing; ended: { until: number } | null; pending: boolean; busy: boolean; own: Own; startOver: () => void
+  /** Nothing holds, since the passkey that signed it was removed; `signs`: this browser has it, to be signed anew. */
+  removed: { signs: boolean } | null; signRemoved: () => void
 }
+
+export const REMOVED_TEXT = "Passkey removed"
 
 /** Whether the setting could not be read now. A copy kept here is still shown and used then. */
 export const notRead = (s: Pick<Stated, "standing" | "own">): boolean =>
@@ -18,8 +22,10 @@ export const notRead = (s: Pick<Stated, "standing" | "own">): boolean =>
 
 /** The state of a setting: being read, not to be read, changed elsewhere, never set or ended. `label`: the setting's
  * name, for whoever does not see which row a button stands in. */
-export function SettingState({ s, label, unset = false, told = false }: {
+export function SettingState({ s, label, without, unset = false, told = false }: {
   s: Stated; label: string
+  /** What the hosts do while nothing holds, where no level says it. */
+  without?: string
   /** Whether "not set" is said: where the page draws a level that nobody chose. */
   unset?: boolean
   /** Said once for both settings already (`BothUnread`). */
@@ -29,7 +35,7 @@ export function SettingState({ s, label, unset = false, told = false }: {
   return (
     <>
       {notRead(s) && !told && <Unread of={[s]} label={label} />}
-      {s.standing === "elsewhere" && <Elsewhere s={s} label={label} />}
+      {s.standing === "elsewhere" && (s.removed ? <KeyRemoved s={s} label={label} without={without} /> : <Elsewhere s={s} label={label} />)}
       <Rest s={s} unset={unset} />
     </>
   )
@@ -51,6 +57,19 @@ const TryAgain = ({ label, busy, own }: { label: string; busy: boolean; own: Own
 
 const Later = ({ own }: { own: Own }) =>
   own.later && own.side.state === "unread" ? <span className="homes-note" role="status">{LATER_TEXT}</span> : null
+
+/** The setting ended with the passkey that signed it (#1768): what holds instead, and "Sign" for what it said. */
+function KeyRemoved({ s, label, without }: { s: Stated; label: string; without?: string }) {
+  return (
+    <div className="approvals-buttons">
+      {without !== undefined && <strong>{without}</strong>}
+      <span className="approvals-ends" role="status">{REMOVED_TEXT}</span>
+      {s.removed?.signs
+        ? <button type="button" className="homes-primary" aria-label={`Sign: ${label}`} disabled={s.busy} onClick={s.signRemoved}>Sign</button>
+        : <StartOver label={label} busy={s.busy} go={s.startOver} />}
+    </div>
+  )
+}
 
 function Elsewhere({ s, label }: { s: Stated; label: string }) {
   return (

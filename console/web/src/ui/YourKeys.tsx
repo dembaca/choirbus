@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { KeysRefused, type ConsoleApi, type KeysView, type PersonKey } from "../api/types"
 import { firstKeyEnvelope, keyAddedEnvelope } from "../trust/build"
+import { NoAnswer, SEND_MS, within } from "../trust/limit"
 import { b64u } from "../trust/signedobj"
 import { createKey, type PinKey } from "../trust/passkey"
 import { pinLine } from "../trust/pinline"
 import { CrossIcon, KeyIcon } from "./icons"
+import { RemoveKeyDialog, type Gate } from "./RemoveKeyDialog"
 import { Field, failureText, loadKey, nowSec } from "./TrustParts"
 import type { Note } from "./useApprovals"
 
@@ -31,24 +33,24 @@ const day = (t: number): string => (t > 0 ? new Date(t * 1000).toISOString().sli
 export const LOGIN_REFUSED = "Login too old: try once more."
 
 /** The keys as badges, each with its Remove. */
-function KeyBadges({ keys, onRemove }: { keys: PersonKey[]; onRemove: (k: PersonKey) => void }) {
+function KeyBadges({ keys, onRemove }: { keys: PersonKey[]; onRemove: (k: PersonKey, button?: HTMLElement) => void }) {
   return keys.map((k) => (
     <li key={k.credential_id} className="homes-person">
       <KeyIcon />
       <span title={`${k.alg}, ${short(k.credential_id)}${k.added > 0 ? `, added ${day(k.added)}` : ""}`}>{k.label}</span>
       <button type="button" className="homes-person__x" title="Remove" aria-label={`Remove ${k.label}`}
-        onClick={() => { onRemove(k) }}><CrossIcon /></button>
+        onClick={(e) => { onRemove(k, e.currentTarget) }}><CrossIcon /></button>
     </li>
   ))
 }
 
 /** "Add passkey"; the device name (and who signs the further key in) is asked only after it was clicked, and after
  * a fresh login where the login is too old (`gate`): the passkey prompt then follows a click of its own. */
-function AddKey({ keys, signer, setSigner, label, setLabel, loaded, onAdd, gate }: {
+function AddKey({ asking, setAsking, keys, signer, setSigner, label, setLabel, loaded, onAdd, gate }: {
+  asking: boolean; setAsking: (v: boolean) => void
   keys: PersonKey[]; signer: string; setSigner: (v: string) => void; label: string; setLabel: (v: string) => void
   loaded: boolean; onAdd: () => void; gate: (then: () => void) => void
 }) {
-  const [asking, setAsking] = useState(false)
   const full = keys.length >= 8
   if (!asking) {
     return <button type="button" disabled={full} onClick={() => { gate(() => { setAsking(true) }) }}>Add passkey</button>
@@ -117,9 +119,21 @@ export function KeyStatus({ state }: { state: Note | null }) {
 
 const line = (text: string): Note => ({ text, login: null })
 
+const UNSURE_TEXT = "No answer: the passkey may have been removed."
+
+/** Takes `k` off the list and answers the list. Without an answer in time the list says it; throws where `k` still
+ * stands on it, or it cannot be read: the removal may still come. */
+async function removed(api: ConsoleApi, k: PersonKey): Promise<KeysView> {
+  try { return await within(SEND_MS, api.keysRemove(k.credential_id), UNSURE_TEXT) } catch (e: unknown) {
+    const now = e instanceof NoAnswer ? await within(SEND_MS, api.keysList()).catch(() => null) : null
+    if (now === null || now.keys.some((l) => l.credential_id === k.credential_id)) throw e
+    return now
+  }
+}
+
 /** The key list as read or changed, the status line, and how an act runs: `gate` gets a fresh login first where
- * one is needed (`then` at once where none is: nothing awaited before a passkey prompt), `run` shows the act's
- * outcome and remembers a refusal of the login as too old. */
+ * one is needed (`then` at once where none is: nothing awaited before a passkey prompt; `force`: the console refused
+ * the login as too old), `run` shows the act's outcome and remembers a refusal of the login as too old. */
 function useKeyActs(api: ConsoleApi, fresh: Fresh | undefined) {
   const [view, setView] = useState<KeysView | null>(null)
   const [state, setNote] = useState<Note | null>(null)
@@ -129,20 +143,49 @@ function useKeyActs(api: ConsoleApi, fresh: Fresh | undefined) {
     try { setView(await api.keysList()) } catch (e: unknown) { setNote(line(keysFailure(e))) }
   }, [api])
   useEffect(() => { void reload() }, [reload])
-  const gate = (then: () => void): void => {
-    const waiting = fresh?.(refused) ?? null
+  const gate: Gate = (then, force = false, not) => {
+    const waiting = fresh?.(force || refused) ?? null
     if (waiting === null) { then(); return }
-    waiting.then((note) => { if (note === null) { setRefused(false); then() } else setNote(note) },
-      (e: unknown) => { setState(keysFailure(e)) })
+    waiting.then((note) => { if (note === null) { setRefused(false); then() } else { setNote(note); not?.() } },
+      (e: unknown) => { setState(keysFailure(e)); not?.() })
+  }
+  const failed = (e: unknown): void => {
+    if (e instanceof KeysRefused && e.status === 403) setRefused(true)
+    setState(keysFailure(e))
   }
   const run = (job: () => Promise<KeysView>, done: string) => (): void => {
     setState("Waiting for your passkey…")
-    job().then((v) => { setView(v); setState(done) }, (e: unknown) => {
-      if (e instanceof KeysRefused && e.status === 403) setRefused(true)
-      setState(keysFailure(e))
-    })
+    job().then((v) => { setView(v); setState(done) }, failed)
   }
-  return { view, state, gate, run }
+  /** Whether the key is off the list now, by the login service's word: its answer, or without one the list read anew. */
+  const remove = async (k: PersonKey): Promise<boolean> => {
+    setNote(null)
+    try { setView(await removed(api, k)) } catch (e: unknown) { failed(e); return false }
+    setState("Key removed.")
+    return true
+  }
+  return { view, state, gate, run, remove, reload, clear: () => { setNote(null) } }
+}
+
+/** The key whose removal the dialog asks about. Once it closes, focus goes back to the button that opened it, or to the
+ * keys where that one went with its key. */
+function useRemoving() {
+  const [removing, setRemoving] = useState<PersonKey | null>(null)
+  const opener = useRef<HTMLElement | null>(null)
+  const home = useRef<HTMLUListElement>(null)
+  useEffect(() => {
+    if (removing !== null || opener.current === null) return
+    const to = opener.current.isConnected ? opener.current : home.current
+    opener.current = null
+    to?.focus()
+  }, [removing])
+  return {
+    removing, home,
+    ask: (k: PersonKey, button?: HTMLElement): void => { opener.current = button ?? null; setRemoving(k) },
+    close: (): void => { setRemoving(null) },
+    /** Closes it for something that takes the focus itself. */
+    leave: (): void => { opener.current = null; setRemoving(null) },
+  }
 }
 
 export function YourKeys({ api, anchor, fresh, onView, tip }: {
@@ -150,10 +193,12 @@ export function YourKeys({ api, anchor, fresh, onView, tip }: {
   /** The tooltip of "Your Passkeys". */
   tip?: string
 }) {
-  const { view, state, gate, run } = useKeyActs(api, fresh)
+  const { view, state, gate, run, remove, reload, clear } = useKeyActs(api, fresh)
   useReported(view, onView)
   const [label, setLabel] = useState("")
   const [signer, setSigner] = useState("")
+  const [asking, setAsking] = useState(false)
+  const { removing, home, ask, close, leave } = useRemoving()
   const keys = view?.keys ?? []
   const signerKey = keys.find((k) => k.credential_id === signer) ?? keys[0]
   const send = async (fresh: PinKey): Promise<KeysView> => api.keysPut(await envelopeFor(anchor, fresh, signerKey, view))
@@ -161,24 +206,21 @@ export function YourKeys({ api, anchor, fresh, onView, tip }: {
   const stored = loadKey(anchor)
   const movable = isMovable(stored, view)
   const move = run(() => (stored === null ? Promise.reject(new Error("no passkey here")) : send(stored)), "Your passkey from this browser is on the list.")
-  // the pop-up first, straight in the click, then the question
-  const remove = (k: PersonKey): void => {
-    gate(() => {
-      if (!window.confirm(`Remove "${k.label}"? Hosts stop counting it with their next update; it never comes back.`)) return
-      run(() => api.keysRemove(k.credential_id), "Key removed.")()
-    })
-  }
+  // the pop-up first, straight in the click, then the question (RemoveKeyDialog)
+  const remover = (k: PersonKey, button?: HTMLElement): void => { gate(() => { clear(); ask(k, button) }) }
   return (
     <section className="keys" aria-label="Your Passkeys">
       <span className="home-row__label keys__label" title={tip}>Your Passkeys</span>
-      <ul className="homes-people" aria-label="Your Passkeys">
-        <KeyBadges keys={keys} onRemove={remove} />
+      <ul ref={home} tabIndex={-1} className="homes-people" aria-label="Your Passkeys">
+        <KeyBadges keys={keys} onRemove={remover} />
       </ul>
-      <AddKey keys={keys} signer={signerKey?.credential_id ?? ""} setSigner={setSigner} label={label} setLabel={setLabel} loaded={view !== null} onAdd={add} gate={gate} />
+      <AddKey asking={asking} setAsking={setAsking} keys={keys} signer={signerKey?.credential_id ?? ""} setSigner={setSigner} label={label} setLabel={setLabel} loaded={view !== null} onAdd={add} gate={gate} />
       {movable && stored !== null && (
         <button type="button" onClick={() => { gate(move) }}>Add "{stored.label}" from this browser</button>)}
       {keys.length > 0 && <PinLine anchor={anchor} view={view} />}
-      <KeyStatus state={state} />
+      {removing === null ? <KeyStatus state={state} /> : (
+        <RemoveKeyDialog api={api} anchor={anchor} k={removing} last={keys.length === 1} gate={gate} remove={remove} reload={reload} note={state}
+          onClose={close} onAdd={() => { leave(); setAsking(true) }} />)}
     </section>
   )
 }

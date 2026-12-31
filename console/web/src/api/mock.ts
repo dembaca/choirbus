@@ -10,7 +10,7 @@
 import { promptBody } from "./http"
 import type {
   Activity, ActivityBar,
-  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, KeysView, HomesAnswer, JoinPending, MyAgent, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
+  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, KeysView, HomesAnswer, JoinPending, MyAgents, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
   GroupsAnswer, NoticeSeen, NoticesSeenAll, Operator, Post, RangeKey, Report, ReportStack, Scope, ThreadPage,
   AnswerChoice, AnswerSent, PromptsAnswer, ServicesAnswer,
@@ -770,9 +770,12 @@ export function mockApi(): ConsoleApi {
       // One page; the server pages with a cursor, the mock has all of it.
       return { rootId, posts: threads[rootId] ?? [], next: null }
     },
-    myAgents(): Promise<MyAgent[] | null> {
-      return Promise.resolve([{ name: "agent-dion-web", alias: "dion-web-ab12", home: "main", last_login: Math.floor(Date.now() / 1000) - 120,
-        ...(own.stated === null ? {} : { approvals: { level: "host" as const, iat: own.stated }, foreign_requests: { iat: own.stated } }) }])
+    myAgents(): Promise<MyAgents | null> {
+      return Promise.resolve({
+        agents: [{ name: "agent-dion-web", alias: "dion-web-ab12", home: "main", last_login: Math.floor(Date.now() / 1000) - 120,
+          ...(own.stated === null ? {} : { approvals: { level: "host" as const, iat: own.stated }, foreign_requests: { iat: own.stated } }) }],
+        trust: { left: 480, covered: ["main"] },
+      })
     },
     joinPending(): Promise<JoinPending | null> {
       return Promise.resolve({ entries: [], sign_in: null })

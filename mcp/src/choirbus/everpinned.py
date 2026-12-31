@@ -328,6 +328,11 @@ def _carrier(owner: str, now: float) -> Said | None:
 # the record twice: one may come while the others look
 _CHECKS = (_fixed_pin, _record_seen, _old_file, _whose, _attested, _carrier, _locks, _store, _writable, _record_seen)
 
+# the mandate's ground (#1383): without the carrier check — a host whose trust stream never
+# delivers a key list record would stay unsure forever, and the attestation already says
+# whether the owner ever had one. `standing(now, MANDATE_CHECKS)` judges that ground.
+MANDATE_CHECKS = tuple(check for check in _CHECKS if check is not _carrier)
+
 
 def _ask(check: Callable[[str, float], Said | None], owner: str, now: float) -> Said | None:
     try:
@@ -336,9 +341,10 @@ def _ask(check: Callable[[str, float], Said | None], owner: str, now: float) -> 
         return UNSURE, f"{check.__name__.strip('_').replace('_', ' ')}: not looked at ({_text(exc)})"
 
 
-def standing(now: float | None = None) -> Standing:
+def standing(now: float | None = None, checks: tuple[Callable[[str, float], Said | None], ...] | None = None) -> Standing:
     """Whether a key of the attested owner was ever pinned at this host, as far as it is known now. Ask
     again at every use: a record that comes, or an attestation that runs out, changes it. Never raises.
+    `checks`: the mandate's ground passes MANDATE_CHECKS (#1383).
     It reads files and waits up to LOCK_SEC for a held lock: a caller on the event loop uses a thread."""
     at = time.time() if now is None else now
     try:
@@ -347,7 +353,7 @@ def standing(now: float | None = None) -> Standing:
     except Exception as exc:  # noqa: BLE001 — as in _ask
         return Standing(UNSURE, f"the owner cannot be looked at ({_text(exc)})", "")
     doubt: Said | None = None
-    for check in _CHECKS:
+    for check in _CHECKS if checks is None else checks:
         got = _ask(check, owner, at)
         if got is not None and got[0] == ONCE:
             return Standing(ONCE, got[1], owner)

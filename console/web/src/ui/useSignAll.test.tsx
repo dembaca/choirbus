@@ -15,7 +15,7 @@ import { loads, unb64u } from "../trust/signedobj"
 import { keyState } from "../trust/unsigned"
 import { settingOfRecord } from "./foreignState"
 import { CLOSED_POLL_MS, FRESH_NOTES } from "./freshLogin"
-import { forget, pageGlobals, render as renderHook } from "./hookTestHelper"
+import { forget, pageGlobals, render as renderHook, listing } from "./hookTestHelper"
 import { popUpWindow } from "./popUpTestHelper"
 import { RATE_WAIT_MS } from "./rateWait"
 import { footOf } from "./signRun"
@@ -50,7 +50,7 @@ const me = { username: "ann", anchor: "ann", freshLogin: "/login?fresh=1", login
 
 function input(patch: Partial<SignAllIn> = {}): SignAllIn {
   const view = patch.view === undefined ? LISTED : patch.view
-  return { api: { ...mockApi(), trustSend }, me, data, view, keys: keyState(view, null), follows: loadFollows("ann"), foreign: foreign(), onMe: undefined, ...patch }
+  return { api: { ...mockApi(), ...listing("b2xk", "bmV3"), trustSend }, me, data, view, keys: keyState(view, null), follows: loadFollows("ann"), foreign: foreign(), onMe: undefined, ...patch }
 }
 const render = (patch: Partial<SignAllIn> = {}) => renderHook(() => useSignAll(input(patch)))
 
@@ -191,7 +191,7 @@ function open(who: Operator, { blocked = false, after = me, real = false }: { bl
   const browser = popUpWindow(blocked)
   vi.stubGlobal("window", browser.window)
   const at: { patch: Partial<SignAllIn>; own: typeof ownFound } = { patch: { me: who }, own: ownFound }
-  const api = { ...mockApi(), trustSend, me: vi.fn(async () => after) }
+  const api = { ...mockApi(), ...listing("b2xk", "bmV3"), trustSend, me: vi.fn(async () => after) }
   const follows = loadFollows("ann") // the page's own state: it does not hear of another tab
   const now = () => renderHook(() => {
     const i = input({ api, follows, onMe: (read) => { at.patch = { ...at.patch, me: read } }, ...at.patch })

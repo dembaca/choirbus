@@ -164,6 +164,7 @@ func TestRT613TheBridgeReadsTheAttestationsAfterEveryRestart(t *testing.T) {
 	mustPublish(t, nc, "presence.attest.coder.v1", body("coder", "carol")) // the newer
 	mustPublish(t, nc, "presence.attest.other.v1", body("coder", "alice")) // another agent's body: dropped
 	mustPublish(t, nc, "presence.attest.third.v1", body("third", "alice"))
+	waitStored(t, nc, "PRESENCE", 4)
 
 	start := func() (*Attestations, func()) {
 		at := &Attestations{Now: time.Now}

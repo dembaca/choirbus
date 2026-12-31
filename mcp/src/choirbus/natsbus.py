@@ -267,13 +267,26 @@ _SUBSCRIBE_DENIED_RE = re.compile(r'permissions violation for subscription to "(
 _HOME_FEEDS = {"goals": "goal record", "trust": "trust object"}
 
 
-def _take_trust_object(data: bytes, sender: str) -> bool:
-    """A record of the trust carrier to the module of its kind; False when neither takes it."""
-    from . import approvallevel, follow, foreignrecord, pattern, unsigned  # as in NatsBus._on_trust_msg
+def _trust_home(subject: str) -> str:
+    """The home a trust carrier subject names (`<trust>.<home>.<anchor>`, a member's
+    `<trust>.in.<home>.<anchor>`): the second-last token — the prefix is a setting, the last
+    token is the publisher's anchor — '' where the subject names no home: a mandate record is
+    refused then (mandate.offer, #1383)."""
+    t = subject.split(".")
+    return t[-2] if len(t) > 2 else ""
 
+
+def _take_trust_object(data: bytes, sender: str, home: str = "") -> bool:
+    """A record of the trust carrier to the module of its kind; False when neither takes it.
+    `home`: the home the subject names, for the mandate's own check (#1383)."""
+    from . import approvallevel, follow, foreignrecord, mandate, pattern, removedkeys, unsigned  # as in NatsBus._on_trust_msg
+
+    removedkeys.saw(data, sender=sender)  # for bus_info alone; every kind goes on to its module
     return (follow.offer(data, sender=sender) or pattern.offer(data, sender=sender)
             or approvallevel.offer(data, sender=sender)
-            or foreignrecord.offer(data, sender=sender) or unsigned.offer(data, sender=sender))
+            or foreignrecord.offer(data, sender=sender)
+            or mandate.offer(data, sender=sender, home=home)
+            or unsigned.offer(data, sender=sender))
 
 
 def feed_refused(text: str, name: str) -> str:
@@ -5902,8 +5915,9 @@ class NatsBus:
         sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038).
         A `chat-approvals` is judged and remembered (approvallevel.offer, RT-6.52 step 12), a
         `foreign-requests` kept (foreignrecord.offer, RT-6.52 step 1d), a `pattern` judged and kept, whose
-        `ad-hoc` ends the crown (pattern.offer, RT-6.62 step 6), an unsigned record of the two kinds
-        that may be one apart from them (unsigned.offer, RT-6.64).
+        `ad-hoc` ends the crown (pattern.offer, RT-6.62 step 6), a `mandate` kept, the owner's own record
+        of whose crown's tasks this home accepts (mandate.offer, ADR-025's amendment, #1383), an unsigned
+        record of the two kinds that may be one apart from them (unsigned.offer, RT-6.64).
         A message that is not the TRUST consumer's is dropped."""
         from . import follow, pattern  # follow imports the crown's view (lease), which this module must not
 
@@ -5917,8 +5931,10 @@ class NatsBus:
         data = bytes(msg.data)
         try:
             # the subject's last token is the publisher's own anchor (the login service grants no other)
-            sender = owner_of_token(str(msg.subject).rpartition(".")[2])
-            taken = len(data) <= TRUST_MAX_BYTES and await asyncio.to_thread(_take_trust_object, data, sender)
+            subject = str(msg.subject)
+            sender = owner_of_token(subject.rpartition(".")[2])
+            taken = len(data) <= TRUST_MAX_BYTES and await asyncio.to_thread(
+                _take_trust_object, data, sender, _trust_home(subject))
         finally:
             # after the record itself: the last one of a replay counts with it
             follow.delivered(ack.pending, first=ack.consumer_seq == 1, since=since)

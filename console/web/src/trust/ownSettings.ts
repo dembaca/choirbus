@@ -1,15 +1,15 @@
 // The person's own settings, read back from their own trust subjects `<trust>.<home>.<anchor>` (#1595, RT-6.52
 // step 10a) and checked here: nothing counts on the word of the console's server. The rules are the hosts'
-// (mcp/src/choirbus: pinning.py, approvallevel.py, foreignrecord.py, follow.py), held to them by the shared vectors
+// (mcp/src/choirbus: pinning.py, approvallevel.py, foreignrecord.py, follow.py, pattern.py, mandate.py), held to them by the shared vectors
 // tests/vectors/own-settings.json. What a host knows and a browser does not is listed in the vectors' `about`.
 //
-// A `follow` counts only on the subject of the home it names. A `chat-approvals` and a `foreign-requests` hold the
+// A `follow`, a `pattern` and a `mandate` count only on the subject of the home they name. A `chat-approvals` and a `foreign-requests` hold the
 // whole setting and name no home they were sent to, so nothing ties one to its subject but the sender's anchor.
 import type { KeysView } from "../api/types"
-import { checkSigner, dotted, parseEnvelope, type Checked, type Claim } from "./envelope"
+import { checkSigner, dotted, listUsable, parseEnvelope, type Checked, type Claim } from "./envelope"
 import {
   chatApprovalLevel, checkSignedTimes, digest, foreignRequestLevel, FOREIGN_LEVELS, INT_MAX, loads, SignedObjectError, SKEW_SEC,
-  unb64u, type ApprovalLevel, type Bytes, type ChatApprovals, type ForeignLevel, type ForeignRequests, type Json, type Kind,
+  unb64u, type ApprovalLevel, type Bytes, type ChatApprovals, type ForeignLevel, type ForeignRequests, type Json, type Kind, type Pattern,
 } from "./signedobj"
 import { parseUnsigned, type UnsignedKind } from "./unsigned"
 
@@ -26,12 +26,15 @@ export type FollowRecord = Signed & {
   home: string; persons: string[]; owner: "named" | "any"; sandboxed: "yes" | "no"; repo: string; hosts: string[]
 }
 
+export type PatternRecord = Signed & { home: string; pattern: Pattern; partners: "allowed" | "none" }
+export type MandateRecord = Signed & { home: string; coordinator: string; note: string }
+
 /** Why the newest record cannot be named as the setting, though the person signed one: two of one second, one of the
- * future, one this release cannot read, or a follow by a key that is not on the list. No older one counts then. */
+ * future, one this release cannot read, or one of a single home by a key that is not on the list. No older one counts then. */
 export type Doubt = "same-second" | "future" | "unreadable" | "suspended"
 
 /** What the hosts' rule selects. `at`: the record's place in what was delivered. `ended`: past its `until`, or a
- * follow that names nobody. `among`: the places of the records a whole setting's doubt is about. `unknown`: none was found, but a subject holds as many records as the stream keeps, so
+ * follow or a mandate that names nobody. `among`: the places of the records a whole setting's doubt is about. `unknown`: none was found, but a subject holds as many records as the stream keeps, so
  * an older one may have been pushed out. */
 export type Found<R> =
   | { state: "in-force" | "ended"; record: R; at: number }
@@ -39,7 +42,7 @@ export type Found<R> =
   | { state: "none" | "unknown" }
 
 /** A record that counts for nothing: `reason` is the short word of the rule it breaks. `gone`: when the key it names
- * was removed from the person's list, for one of the two whole settings that names them and such a key. Its signature
+ * was removed from the person's list, for a record that names them and such a key. Its signature
  * cannot be checked any more, since the list keeps no public key of a removed one. */
 export interface Refused { at: number; home: string; kind: Kind | null; iat: number | null; reason: string; gone?: number }
 /** A record without a signature (RT-6.64): never a setting here. */
@@ -53,6 +56,10 @@ export interface OwnSettings {
   narrowing: RequestsRecord[]
   /** Per home a record came on. */
   follow: Map<string, Found<FollowRecord>>
+  /** Per home a record came on; it counts in a home the person owns, which the records do not say. */
+  pattern: Map<string, Found<PatternRecord>>
+  /** Per home a record came on: whose coordinator gives the person's agents there tasks. */
+  mandate: Map<string, Found<MandateRecord>>
   refused: Refused[]
   unsigned: Bare[]
   /** The homes whose subject held as many records as the stream keeps. */
@@ -65,7 +72,12 @@ const FIELD_MAX = 1024 // bytes of a credential id, as the schema's
 
 /** A verified `chat-approvals` or `foreign-requests`; `record` null: signed, but in no form this release reads. */
 interface Kept { at: number; iat: number; digest: string; record: Signed | null }
-interface FollowState { held: { record: FollowRecord; at: number } | null; suspended: number | null }
+/** The record held for one home and one kind, and the number of a newer one by a key that is not on the list.
+ * `unlisted`: the held one is itself by such a key (`JUDGED_LATE`). */
+interface Held<R> { record: R; at: number; digest: string; unlisted?: true }
+interface HomeState<R> { held: Held<R> | null; suspended: number | null }
+type HomeRecord = Signed & { home: string }
+export type HomeKind = "follow" | "pattern" | "mandate"
 
 const ruleOf = (e: unknown): string => {
   if (e instanceof SignedObjectError) return e.rule
@@ -93,40 +105,75 @@ function unreadable(raw: Bytes): (Claim & { kind: Whole; iat: number }) | null {
   } catch { return null }
 }
 
-const endsFollow = (r: FollowRecord): boolean => r.persons.length === 0 && r.owner !== "any"
+/** Whether a follow's record ends the follow: it names nobody. */
+export const endsFollow = (r: Pick<FollowRecord, "persons" | "owner">): boolean => r.persons.length === 0 && r.owner !== "any"
 
-/** By `iat`; of two of the same second the one that ends the follow wins, else the one that came first stays. */
-const replaces = (next: FollowRecord, held: FollowRecord): boolean =>
-  next.iat === held.iat ? endsFollow(next) : next.iat > held.iat
+/** Of two follows of the same second the one that ends the follow wins, else the one that came first stays. */
+const followWins = (next: Held<FollowRecord>): boolean => endsFollow(next.record)
+
+/** Of two patterns of the same second, whatever came first: `coordinator`, then partners `none`, then the lower digest. */
+function patternWins(next: Held<PatternRecord>, held: Held<PatternRecord>): boolean {
+  const rank = ({ record }: Held<PatternRecord>): number =>
+    (record.pattern === "coordinator" ? 2 : 0) + (record.partners === "none" ? 1 : 0)
+  return rank(next) === rank(held) ? next.digest < held.digest : rank(next) > rank(held)
+}
+
+/** Whether a mandate's record ends the mandate: it names no home. */
+export const endsMandate = (r: Pick<MandateRecord, "coordinator">): boolean => r.coordinator === ""
+
+/** Of two mandates of the same second the one that ends the mandate wins, else the one that came first stays
+ * (`mandate._newer_person`). */
+const mandateWins = (next: Held<MandateRecord>): boolean => endsMandate(next.record)
+
+/** The kinds of which a host keeps a record by a key it does not list like any other, and asks for the key only where
+ * the record is used (`mandate.offer`): it is chosen among the rest, and nothing holds where it is the newest. Of the
+ * others such a record sets the older ones aside. */
+const JUDGED_LATE: readonly HomeKind[] = ["mandate"]
+
+/** The kinds whose record names one home, each with its rule for two of the same second. */
+const WINS: Record<HomeKind, (next: Held<never>, held: Held<never>) => boolean> = {
+  follow: followWins, pattern: patternWins, mandate: mandateWins,
+}
+const perHome = (kind: Kind): kind is HomeKind => Object.hasOwn(WINS, kind)
+
+const newer = (next: Held<HomeRecord>, held: Held<HomeRecord>, kind: HomeKind): boolean =>
+  next.record.iat === held.record.iat ? WINS[kind](next as Held<never>, held as Held<never>) : next.record.iat > held.record.iat
 
 /** Reads the records one after the other, in their order. */
 class Reading {
   readonly refused: Refused[] = []
   readonly unsigned: Bare[] = []
   readonly kept: Record<Whole, Kept[]> = { "chat-approvals": [], "foreign-requests": [] }
-  readonly follows = new Map<string, FollowState>()
+  readonly homes: Record<HomeKind, Map<string, HomeState<HomeRecord>>> = { follow: new Map(), pattern: new Map(), mandate: new Map() }
 
   constructor(private readonly me: string, private readonly keys: KeysView, private readonly now: number) {}
 
   async take(d: Delivered, at: number): Promise<void> {
-    if (!this.follows.has(d.home)) this.follows.set(d.home, { held: null, suspended: null })
+    for (const states of Object.values(this.homes)) {
+      if (!states.has(d.home)) states.set(d.home, { held: null, suspended: null })
+    }
     let c: Checked
     try { c = parseEnvelope(d.raw) } catch (e) {
       await this.unparsed(d, at, ruleOf(e))
       return
     }
-    if (c.kind === "follow") await this.follow(c, d.home, at)
+    if (perHome(c.kind)) await this.oneHome(c, c.kind, d.home, at)
     else if (WHOLE.includes(c.kind)) await this.whole(c, d.home, at)
-    else this.refuse(d.home, at, c, "kind") // a home's `pattern` is none of these settings; a key's object no host takes from here (ADR-038)
+    else this.refuse(d.home, at, c, "kind") // a key's object: no host takes one from here (ADR-038)
   }
 
-  private refuse(home: string, at: number, c: { kind: Kind; obj: { iat: number } } | null, reason: string): void {
-    this.refused.push({ at, home, kind: c?.kind ?? null, iat: c?.obj.iat ?? null, reason })
+  private refuse(home: string, at: number, c: { kind: Kind; obj: { iat: number } }, reason: string, gone: { gone?: number } = {}): void {
+    this.refused.push({ at, home, kind: c.kind, iat: c.obj.iat, reason, ...gone })
   }
 
-  /** `signer-key` says that the record names the person themselves and a key that is not on their list. */
+  /** Whether the record names the person themselves and a key that is not on their list: `signer-key` says so, and
+   * `not-pinned` where the list is usable but no key is left on it. */
+  private offList(c: Claim | null, reason: string | null): boolean {
+    return reason === "signer-key" || (reason === "not-pinned" && listUsable(this.keys) && c?.obj.signer === dotted(this.me))
+  }
+
   private gone(c: Claim | null, reason: string | null): { gone?: number } {
-    const key = reason === "signer-key" ? this.keys.removed.find((k) => k.credential_id === c?.obj.signer_key) : undefined
+    const key = this.offList(c, reason) ? this.keys.removed.find((k) => k.credential_id === c?.obj.signer_key) : undefined
     return key === undefined ? {} : { gone: key.at }
   }
 
@@ -161,28 +208,38 @@ class Reading {
 
   private async whole(c: Checked, home: string, at: number): Promise<void> {
     const reason = await broken(() => checkSigner(c, this.me, this.keys))
-    if (reason !== null) this.refused.push({ at, home, kind: c.kind, iat: c.obj.iat, reason, ...this.gone(c, reason) })
+    if (reason !== null) this.refuse(home, at, c, reason, this.gone(c, reason))
     else this.kept[c.kind as Whole].push({ at, iat: c.obj.iat, digest: await digest(c.raw), record: c.obj as unknown as Signed })
   }
 
-  private async follow(c: Checked, home: string, at: number): Promise<void> {
-    const record = c.obj as unknown as FollowRecord
-    const state = this.follows.get(home) as FollowState
+  private async oneHome(c: Checked, kind: HomeKind, home: string, at: number): Promise<void> {
+    const record = c.obj as unknown as HomeRecord
+    const state = this.homes[kind].get(home) as HomeState<HomeRecord>
     const reason = record.home !== home ? "home" : await broken(async () => {
       checkSignedTimes(record, this.now)
       await checkSigner(c, this.me, this.keys)
     })
     if (reason !== null) {
-      this.refuse(home, at, c, reason)
-      // the person's own record by a key this list does not hold: it may be the end of the follow, so no older one counts
-      if (reason === "signer-key" && record.iat >= (state.held?.record.iat ?? 0)) {
-        state.suspended = Math.max(record.iat, state.suspended ?? 0)
-      }
+      this.refuse(home, at, c, reason, this.gone(c, reason))
+      if (this.offList(c, reason)) await this.unlisted(state, c, kind, at)
       return
     }
-    if (state.held !== null && !replaces(record, state.held.record)) return
-    state.held = { record, at }
-    if (state.suspended !== null && state.suspended <= record.iat) state.suspended = null
+    if (await this.hold(state, c, kind, at) && state.suspended !== null && state.suspended <= record.iat) state.suspended = null
+  }
+
+  /** The person's own record by a key this list does not hold: it may be the end of the setting, so no older one counts. */
+  private async unlisted(state: HomeState<HomeRecord>, c: Checked, kind: HomeKind, at: number): Promise<void> {
+    const { iat } = c.obj
+    if (JUDGED_LATE.includes(kind)) await this.hold(state, c, kind, at, { unlisted: true })
+    else if (iat >= (state.held?.record.iat ?? 0)) state.suspended = Math.max(iat, state.suspended ?? 0)
+  }
+
+  /** Takes the held record's place where this one goes before it; whether it did. */
+  private async hold(state: HomeState<HomeRecord>, c: Checked, kind: HomeKind, at: number, by: { unlisted?: true } = {}): Promise<boolean> {
+    const next = { record: c.obj as unknown as HomeRecord, at, digest: await digest(c.raw), ...by }
+    if (state.held !== null && !newer(next, state.held, kind)) return false
+    state.held = next
+    return true
   }
 }
 
@@ -209,10 +266,15 @@ function narrowing(kept: Kept[], now: number): RequestsRecord[] {
   return records.includes(null) ? [] : records as RequestsRecord[]
 }
 
-function followed({ held, suspended }: FollowState, now: number, missing: "none" | "unknown"): Found<FollowRecord> {
-  if (suspended !== null) return { state: "doubt", why: "suspended", iat: suspended }
-  if (held === null) return { state: missing }
-  return { state: endsFollow(held.record) || held.record.until <= now ? "ended" : "in-force", ...held }
+/** What holds in each home a record came on; `ends`: whether a record of the kind ends its setting itself. */
+function byHome<R extends HomeRecord>(states: Map<string, HomeState<HomeRecord>>, now: number, full: string[], ends: (r: R) => boolean): Map<string, Found<R>> {
+  const found = ({ held, suspended }: HomeState<R>, home: string): Found<R> => {
+    if (suspended !== null) return { state: "doubt", why: "suspended", iat: suspended }
+    if (held?.unlisted) return { state: "doubt", why: "suspended", iat: held.record.iat }
+    if (held === null) return { state: full.includes(home) ? "unknown" : "none" }
+    return { state: ends(held.record) || held.record.until <= now ? "ended" : "in-force", record: held.record, at: held.at }
+  }
+  return new Map([...states].map(([home, s]) => [home, found(s as HomeState<R>, home)]))
 }
 
 function fullHomes(records: Delivered[]): string[] {
@@ -233,7 +295,9 @@ export async function ownSettings(records: Delivered[], me: string, keys: KeysVi
     approvals: chosen<ApprovalsRecord>(r.kept["chat-approvals"], now, missing),
     requests: chosen<RequestsRecord>(requests, now, missing),
     narrowing: narrowing(requests, now),
-    follow: new Map([...r.follows].map(([home, f]) => [home, followed(f, now, full.includes(home) ? "unknown" : "none")])),
+    follow: byHome<FollowRecord>(r.homes.follow, now, full, endsFollow),
+    pattern: byHome<PatternRecord>(r.homes.pattern, now, full, () => false),
+    mandate: byHome<MandateRecord>(r.homes.mandate, now, full, endsMandate),
     refused: r.refused, unsigned: r.unsigned, full,
   }
 }
