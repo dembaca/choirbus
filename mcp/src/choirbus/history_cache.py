@@ -199,13 +199,22 @@ def _utc(ms: int) -> str:
 
 
 def _window_text(floor_ms: int, whole: bool) -> str:
-    """The `window` note (#1862): the span read and the next `days` that reads further back."""
+    """The `window` note (#1862): the span read, that what is quiet for longer is not listed, and
+    the next `days` that reads further back."""
     if whole:
         return "read the whole 14-day window"
+    span, older = _span(floor_ms)
+    return (f"read the last {span} (back to {_utc(floor_ms)}); open tasks and asks quiet for longer "
+            f"are not listed{older}")
+
+
+def _span(floor_ms: int) -> tuple[str, str]:
+    """A reading window's span from now back to `floor_ms` (#1862), and "; older: days=n" with the
+    next `days` that reads further ("" where none does)."""
     hours = max(1, round((time.time() * 1000 - floor_ms) / 3_600_000))
     span = f"{hours} h" if hours < 24 else "1 day" if hours < 48 else f"{round(hours / 24)} days"
     nxt = next((d for d in (1, 3, 7, 14) if d * 24 > hours), None)
-    return f"read the last {span} (back to {_utc(floor_ms)})" + (f"; older: days={nxt}" if nxt else "")
+    return span, f"; older: days={nxt}" if nxt else ""
 
 
 def late() -> Reach:

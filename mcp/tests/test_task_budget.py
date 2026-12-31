@@ -617,6 +617,8 @@ async def test_the_window_by_role_and_days(chat, monkeypatch, crown, days, back)
     assert ("whole 14-day window" in text) if back == 14 * DAY else ("older: days=" in text)
     if back == 6 * HOUR:
         assert text.startswith("read the last 6 h") and text.endswith("older: days=1")
+    if back < 14 * DAY:  # #1862 review: what is quiet for longer is not listed, said
+        assert "; open tasks and asks quiet for longer are not listed; older: days=" in text
 
 
 async def test_days_is_for_the_reads_only(chat) -> None:
