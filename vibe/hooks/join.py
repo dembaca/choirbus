@@ -34,6 +34,7 @@ import signal
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 sys.dont_write_bytecode = True  # Vibe keeps its copy of the plugin read-only
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -96,16 +97,18 @@ def note(state: str) -> None:
         pass
 
 
-def main() -> None:
-    signal.alarm(LIMIT_SEC)
-    payload = hook_json.read()
+def script_path() -> str:
+    """The login script the installer wrote the path of; "" when this plugin has none."""
     script = os.environ.get("CB_LOGIN_SCRIPT", "")
-    if not script or not os.path.isfile(script):
-        note("no script")  # pre-agent.sh answers with its one plain line
-        return
-    env = dict(os.environ)
-    for name in SCRUB:  # another session's or another harness's leftovers never name ours
-        env.pop(name, None)
+    if not script:
+        return ""
+    return script if os.path.isfile(script) else ""
+
+
+def script_env(payload: dict[str, Any]) -> dict[str, str]:
+    """The script's environment: this process's, with the plugin's mcp.json values, and
+    without another session's or another harness's leftovers, which never name ours."""
+    env = {name: value for name, value in os.environ.items() if name not in SCRUB}
     env["CB_WORKSPACE"] = turn_end.workspace(payload)
     # #532: the script keys this session's files on the Vibe process, as the hooks do. SCRUB
     # never names it, so it is inherited; set here anyway, so a rebuilt env keeps it. An empty
@@ -115,15 +118,29 @@ def main() -> None:
         env["CB_VIBE_PID"] = pid
     else:
         env.pop("CB_VIBE_PID", None)
-    env |= mcp_env()
+    return env | mcp_env()
+
+
+def run_script(script: str, payload: dict[str, Any]) -> list[str]:
+    """The script's lines, both streams; none when it cannot run or says nothing."""
     arg = ["again"] if str(payload.get("prompt", "")) == f"{COMMAND} again" else []
     try:
         # as Claude Code's join-command.sh: the script's words for the person, both streams
-        got = subprocess.run(["bash", script, *arg], env=env, capture_output=True,
-                             text=True, timeout=LIMIT_SEC)
+        got = subprocess.run(["bash", script, *arg], env=script_env(payload),
+                             capture_output=True, text=True, timeout=LIMIT_SEC)
     except (OSError, subprocess.SubprocessError):
-        return  # no lines: the plain line answers, never the model
-    lines = [line for line in (got.stdout + got.stderr).splitlines() if line]
+        return []  # no lines: the plain line answers, never the model
+    return [line for line in (got.stdout + got.stderr).splitlines() if line]
+
+
+def main() -> None:
+    signal.alarm(LIMIT_SEC)
+    payload = hook_json.read()
+    script = script_path()
+    if not script:
+        note("no script")  # pre-agent.sh answers with its one plain line
+        return
+    lines = run_script(script, payload)
     if not lines:
         return
     state = state_of(lines)
