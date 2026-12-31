@@ -248,7 +248,7 @@ def test_the_checks_keep_their_order() -> None:
         "agent-not-a-string", "float-iat", "iat-equals-exp", "open-with-only-by",
         "float-confirmed-at"])
 def test_a_record_outside_the_login_services_shape_is_refused(body: bytes, text: str) -> None:
-    """42aq's rows, refused today: a required field missing, JSON that is no object, an unknown
+    """A review's rows, refused today: a required field missing, JSON that is no object, an unknown
     verdict beside a known kind, an `agent` that is not a string, a float `iat`, `iat` equal to
     `exp`, an open record that names only `confirmed_by`, a `confirmed_at` that is no integer —
     each its own refusal, in that order, as the strict decoder reads the login service."""
@@ -257,7 +257,7 @@ def test_a_record_outside_the_login_services_shape_is_refused(body: bytes, text:
 
 
 def test_a_record_of_exactly_the_cap_is_read() -> None:
-    """42aq's row: `RECORD_MAX` is the most, never one less — a record of exactly 512 bytes is
+    """A review's row: `RECORD_MAX` is the most, never one less — a record of exactly 512 bytes is
     read, one byte more is refused whole."""
     body = record()
     exact = body + b" " * (notices.RECORD_MAX - len(body))
@@ -265,3 +265,11 @@ def test_a_record_of_exactly_the_cap_is_read() -> None:
     assert notices.decode_record(exact, KEY).key == KEY
     with pytest.raises(ValueError, match="^record too big$"):
         notices.decode_record(exact + b" ", KEY)
+
+
+def test_a_confirmation_in_the_asks_own_second_is_accepted() -> None:
+    """A confirmation may come in the ask's own second: `confirmed_at` equal to `iat` is
+    accepted; only a confirmation before the ask is refused."""
+    rec = notices.decode_record(
+        record(state="confirmed", confirmed_at=int(NOW), confirmed_by=LOGIN), KEY)
+    assert rec.state == "confirmed" and rec.iat == int(NOW)

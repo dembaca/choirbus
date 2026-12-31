@@ -1237,7 +1237,7 @@ def test_a_word_with_a_zero_count_counts_nothing_in_the_bars() -> None:
 
 
 def test_the_range_before_counts_only_its_own_window() -> None:
-    """42aq's row, the one that matters most: the "previous range" card holds the window from two
+    """A review's row, the one that matters most: the "previous range" card holds the window from two
     ranges back to one range back and nothing else — the current range never fills it, a line on
     the window's own first second still counts, and a line on its last second is the current
     range's alone. The clock stands still at `NOW`: a read of the book, not a run of deliveries."""
@@ -1255,7 +1255,7 @@ def test_the_range_before_counts_only_its_own_window() -> None:
 
 
 def test_the_oldest_lines_age_is_the_oldest_line_in_the_range() -> None:
-    """42aq's row: a line from before the range does not count for its age, and a range that
+    """A review's row: a line from before the range does not count for its age, and a range that
     holds no line at all says n/a, never 0."""
     book = book_with((A, LINE, NOW - 2 * 86400), (B, LINE, NOW - 600))
     book._server_now, book._seen_at = NOW, None
@@ -1264,3 +1264,15 @@ def test_the_oldest_lines_age_is_the_oldest_line_in_the_range() -> None:
     stale = book_with((A, LINE, NOW - 40 * 86400))
     stale._server_now, stale._seen_at = NOW, None
     assert fields(stale.reports("7d")[1])["age of the oldest line"] is None
+
+
+def test_the_range_before_stops_at_its_far_end() -> None:
+    """The window before holds nothing older than two ranges back: a line from further back
+    is outside it, so the far end of the window is held and not only its near end."""
+    far = LINE | {"sid": "dddddddddddd", "asks": 7}
+    old = LINE | {"sid": "aaaaaaaaaaaa", "asks": 5, "asks_answered": 5}
+    book = book_with((A, far, NOW - 15 * 86400), (B, old, NOW - 14 * 86400))
+    book._server_now, book._seen_at = NOW, None
+    _activity, _share, _week, before, _traffic, _split = book.reports("7d")
+    assert "unavailable" not in before
+    assert fields(before)["asks"] == 5     # the far line is outside the window: 12 were the bound gone
