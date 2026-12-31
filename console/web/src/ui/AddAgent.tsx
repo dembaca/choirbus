@@ -203,7 +203,7 @@ function VibeSteps({ me, entry, home }: { me: Operator; entry: JoinEntry; home?:
       <Step n={3} title="Install into the project (once per project)">
         <Copyable label="Copy the install" text={VIBE_INSTALL} />
       </Step>
-      <Step n={4} title="Start vibe in the project, choose Trust folder, and type /choirbus-join if a login waits">
+      <Step n={4} title="Start vibe in the project, choose Trust folder and send a first message. If a login waits, type /choirbus-join">
         <Copyable label="Copy vibe" text={VIBE_START} />
         {note(<>The rest: {adapter("vibe", "Vibe")}</>)}
       </Step>

@@ -175,7 +175,7 @@ describe("the tabs", () => {
     expect(v).toContain("scripts/vibe-plugin-install.sh --checkout &quot;$PWD&quot; --workspace /ABS/PATH/project")
     expect(v).toContain("cd /ABS/PATH/project &amp;&amp; vibe")
     expect(v).toContain("Trust folder")
-    expect(v).toContain("/choirbus-join")
+    expect(v).toContain("Start vibe in the project, choose Trust folder and send a first message. If a login waits, type /choirbus-join")
     expect(v).not.toContain("CB_JOIN_URL=https")   // no MCP block: the settings are exports here
   })
   it("Vibe: the home from the picker, and every value quoted for the shell", () => {
