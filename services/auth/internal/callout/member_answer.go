@@ -61,14 +61,16 @@ func inSphere(answerable, sphere []string) []string {
 	return slices.DeleteFunc(slices.Clone(answerable), func(h string) bool { return !slices.Contains(sphere, h) })
 }
 
-// memberPermissions: publish only the login's own confirmation subject (RT-6.34) and, for each home
-// of the answer right, the answer subject with its own anchor (#1341); no remark, which the console
-// offers no member yet; subscribe only on the login's deliver subjects (the denies come with
+// memberPermissions: publish only the login's own confirmation subject (RT-6.34), for each home
+// of the answer right the answer subject with its own anchor (#1341) and, for each own agent in a
+// home the member owns, its two role wishes (RT-6.70 step 2, as an operator's); no remark, which the
+// console offers no member yet; subscribe only on the login's deliver subjects (the denies come with
 // memberConsumers). No trust subject, no JetStream API, no wildcard.
-func memberPermissions(bus, tok, login string, ans memberAnswer) natsjwt.Permissions {
+func memberPermissions(bus, tok, login string, ans memberAnswer, wish wishRight) natsjwt.Permissions {
 	var p natsjwt.Permissions
 	p.Pub.Allow.Add(notices.ConfirmSubject(tok, login))
 	allowEach(&p.Pub.Allow, ans.homes, func(h string) string { return AnswerSubject(bus, h, tok) })
+	allowWishes(&p.Pub.Allow, wish, tok)
 	p.Sub.Allow.Add(DeliverPrefix + "." + consumers.PersonDeliverToken + "." + login + ".>")
 	return p
 }

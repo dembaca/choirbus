@@ -156,11 +156,11 @@ func deniedEach(t *testing.T, a *agent, subjects []string) {
 }
 
 func TestWithoutAnAnswerableHomeTheMembersReaderPublishesOnlyItsSeen(t *testing.T) {
-	p := memberPermissions("bus", "ann~k", "login", memberAnswer{})
+	p := memberPermissions("bus", "ann~k", "login", memberAnswer{}, wishRight{})
 	if got := p.Pub.Allow; len(got) != 1 || got[0] != notices.ConfirmSubject("ann~k", "login") {
 		t.Errorf("publish rights %v", got)
 	}
-	p = memberPermissions("bus", "ann~k", "login", memberAnswer{homes: []string{"annown"}})
+	p = memberPermissions("bus", "ann~k", "login", memberAnswer{homes: []string{"annown"}}, wishRight{})
 	if got := p.Pub.Allow; !slices.Equal([]string(got), []string{notices.ConfirmSubject("ann~k", "login"), "bus.ans.annown.ann~k"}) {
 		t.Errorf("publish rights %v", got)
 	}

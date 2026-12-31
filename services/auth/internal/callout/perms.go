@@ -20,6 +20,8 @@ import (
 //	ask record        <presence>.ask.<home>.<sender>         (its open asks, one record, only in its home; RT-6.43)
 //	ask hint          <presence>.askhint.<home>.<sender>     (its unsigned 👍/👎 on its asks, one record, only in its home; #1265, RT-6.11 step 11)
 //	ask state         <presence>.askstate.<home>.<sender>    (whether each open ask is answered, ids and flags, only in its home; #1295, RT-6.52 step 8)
+//	role record       <presence>.role.<home>.<sender>        (the crown holder's reviewers and wish outcomes, one record, only in its home; RT-6.70 step 5)
+//	role wish         (none: only the home owner's console login publishes <presence>.wish.<home>.<agent>.<role>.<anchor>; RT-6.70 step 2)
 //	bot record        <presence>.bot.<agent>.v1              (the bridge's alone, RT-6.44 step 3: no agent may publish it)
 //	stats line        <stats>.<sender>                       (a part of its STATS line, stream STATS; RT-6.43)
 //	goal record       <goals>.<home>.v1                       (its home's, stream GOALS, read only; RT-6.46)
@@ -113,7 +115,7 @@ func checkToken(s string) error {
 // subjects, plus presence (under its owner), memberships in every granted channel and crown
 // claims only in its home (the hello's Home, when it is granted): a guest could otherwise
 // claim the crown of a channel it only visits and block that home (RT-6.38); its one ask
-// record and its ask cards (#667), in that home alone, its STATS line (RT-6.43) and its requests, which the
+// record, its ask cards (#667) and its one role record (RT-6.70 step 5), in that home alone, its STATS line (RT-6.43) and its requests, which the
 // bridge answers on deliver (ADR-014 phase 5); subscribe only to its own
 // deliver subjects. Nothing else. The console's answers (<prefix>.ans.>, issue
 // 285) are denied outright besides: no allow above can match them (every
@@ -131,6 +133,7 @@ func (s Subjects) permissions(agent, owner, home string, channels []string) jwt.
 			p.Pub.Allow.Add(s.Presence + ".ask." + ch + "." + agent)
 			p.Pub.Allow.Add(s.Presence + ".askhint." + ch + "." + agent)
 			p.Pub.Allow.Add(s.Presence + ".askstate." + ch + "." + agent)
+			p.Pub.Allow.Add(s.Presence + "." + RoleToken + "." + ch + "." + agent)
 			p.Pub.Allow.Add(s.AskCards + "." + ch + "." + agent + ".*")
 		}
 		p.Pub.Allow.Add(s.Presence + ".member." + ch + "." + agent)

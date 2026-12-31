@@ -10,6 +10,7 @@ import (
 func TestAConfiguredPresencePrefixIsWhatTheCredentialGets(t *testing.T) {
 	p := Subjects{Prefix: "bus", Presence: "here", Stats: "st", Req: "rq", AskCards: "ac"}.permissions("agent-x", "andreas.dembach", "home", []string{"home"})
 	for _, want := range []string{"here.andreas~dembach.agent-x", "here.crown.home.agent-x", "here.member.home.agent-x", "here.ask.home.agent-x", "here.askstate.home.agent-x",
+		"here.role.home.agent-x", // its role record in its home (RT-6.70 step 5)
 		"bus.ch.home.agent-x", "bus.dm.*.agent-x", "st.agent-x", "rq.*.agent-x", "ac.home.agent-x.*"} {
 		if !p.Pub.Allow.Contains(want) {
 			t.Errorf("publish %s missing: %v", want, p.Pub.Allow)
@@ -20,7 +21,7 @@ func TestAConfiguredPresencePrefixIsWhatTheCredentialGets(t *testing.T) {
 			t.Errorf("publish right on the default presence prefix: %s", got)
 		}
 	}
-	if len(p.Pub.Allow) != 11 || len(p.Sub.Allow) != 1 || !p.Sub.Allow.Contains("deliver.agent-x.>") || len(p.Sub.Deny) != 0 ||
+	if len(p.Pub.Allow) != 12 || len(p.Sub.Allow) != 1 || !p.Sub.Allow.Contains("deliver.agent-x.>") || len(p.Sub.Deny) != 0 ||
 		len(p.Pub.Deny) != 3 || !p.Pub.Deny.Contains("bus.ans.>") || // the console's answers (issue 285)
 		!p.Pub.Deny.Contains("bus.note.>") || // the console's remarks (#770)
 		!p.Pub.Deny.Contains("bus.relay.>") { // the DM relay's replies (#460, RT-6.47)
@@ -125,9 +126,9 @@ func TestOwnerToken(t *testing.T) {
 }
 
 // isPlainPresence is a presence subject that is none of the records of a home (crown, member,
-// ask, askhint, askstate).
+// ask, askhint, askstate, role).
 func isPlainPresence(s string) bool {
-	for _, kind := range []string{"crown", "member", "ask", "askhint", "askstate"} {
+	for _, kind := range []string{"crown", "member", "ask", "askhint", "askstate", "role"} {
 		if strings.HasPrefix(s, "presence."+kind+".") {
 			return false
 		}
