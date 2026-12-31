@@ -228,3 +228,51 @@ jobs:
           name: full-nats-results
           path: testrig/results/
           if-no-files-found: warn
+
+  # The compose stack's smoke rows (#1810, the last piece): the rows a person
+  # otherwise runs through by hand in the lab, each part on a runner of its own.
+  # Dispatched only - nightly-dev.yml on `main` starts it on `dev` every night.
+  # What a part does, its rows and its limits stand in dev/compose/ci.sh; the two
+  # browser parts hand the stack to dev/compose/browser/run.sh, which seeds and
+  # throws away its own.
+  compose:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    # Each part's own limits are in ci.sh and stay below this one: `long` is the
+    # tight part (rows 22 to 24 and 26, row 24 alone about 22 min).
+    timeout-minutes: 90
+    strategy:
+      # One part failing is no reason to cancel the others: the night's report
+      # then names every part that broke, not the first.
+      fail-fast: false
+      matrix:
+        part: [plain, long, quickstart, browser-alone, browser-quickstart]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+
+      # seed.sh builds nk and authd, and builds the walker's image for row 14.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5  # v7.1.0
+        with:
+          go-version: '1.27'
+          cache: false
+
+      # uv from PyPI at a fixed version, as keycloak.yml and browser.yml do: the
+      # MCP server's environment and Playwright come through it.
+      - name: uv
+        run: python3 -m pip install --user "uv==0.13.4"
+
+      - name: the part
+        run: dev/compose/ci.sh ${{ matrix.part }}
+
+      # What a person would look at, for the two parts that produce it; a part
+      # that stops early leaves none, and that is no failure of its own.
+      - name: the screenshots
+        if: ${{ !cancelled() && startsWith(matrix.part, 'browser-') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: console-screenshots-${{ matrix.part }}
+          path: dev/compose/browser/screenshots/*.png
+          if-no-files-found: warn
+          retention-days: 7
