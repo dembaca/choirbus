@@ -210,9 +210,42 @@ describe("RT-6.55 step 5 a home that takes no record now (#1768, #1812)", () => 
     person()
     given.refuse = refused
     await run(SIGN)
-    expect(html()).toContain(`Require Signed Approvals: not signed (${NOWHERE})`)
+    // no agent anywhere and nothing known of the login's right: each refusal counts, none is passed over
+    expect(html()).toContain("Require Signed Approvals: not signed (The bus refused it")
+    expect(html()).not.toContain(NOWHERE)
     expect(html()).toContain("0 of 2 signed")
     expect([given.order.includes("remove"), loadApprovals("ann"), loadForeign("ann")]).toEqual([false, null, null])
+  })
+
+  it.each([
+    ["approvals", approvals, loadApprovals],
+    ["foreign requests", requests, loadForeign],
+  ] as const)("a home known to have no agent where the login's right is not read: a refusal there keeps the passkey: %s", async (_kind, raw, kept) => {
+    given.answer = came(...all(await raw(NOW - 9)))
+    given.api.myAgents = async () => ({ agents: [{ name: "a-garden", home: "garden", last_login: 0 }] })   // no trust state
+    await read()
+    expect(html()).not.toContain("not sent there")
+    person()
+    given.refuse = (home) => home === "meadow" ? refused() : null
+    await run(SIGN)
+    expect(html()).toContain("0 of 1 signed")
+    expect(given.order).toEqual(["gesture 1", "send garden", "send shop"])
+    expect(given.props.remove).not.toHaveBeenCalled()
+    given.refuse = () => null
+    click("Try again")
+    await closed()
+    expect([given.prompts, given.order.slice(3)]).toEqual([1, ["send meadow", "remove"]])
+    expect(kept("ann")).toMatchObject({ took: ["garden", "shop", "meadow"], failed: [] })
+  })
+
+  it("only halted homes and a list of agents that is not read: the dialog names no home of an agent", async () => {
+    given.answer = came(...all(await approvals(NOW - 9)))
+    given.api.myAgents = async () => null
+    await halt("meadow", "garden", "shop")
+    await read()
+    expect(html()).not.toContain("The homes of your agents are halted")
+    expect(words()).toEqual(["Cancel", "Remove only"])
+    expect((await plan()).parts[0]).toMatchObject({ nowhere: "agent", signs: [] })
   })
 
   it("signs what a home takes, then removes; the others end", async () => {
@@ -402,9 +435,43 @@ describe("RT-6.55 step 5 a setting that waits in a home without an agent (#1902)
     given.answer = came(["garden", await pattern(NOW - 9, { reviewers: "designated" })], ...all(await approvals(NOW - 9)))
     agentsIn(["garden"], { waits: ["meadow", "shop"] })
     await read()
+    expect(html()).not.toContain("No agent of yours runs") // the setting beside it reaches every home
     person()
     click(SIGN)
     await closed()
     expect(loadPattern("ann", "garden")).toMatchObject({ reviewers: true })
+    // the setting went to the homes where it waits, the pattern to its own home alone
+    expect(given.order).toEqual(["gesture 1", "send garden", "send meadow", "send shop", "gesture 2", "send garden", "remove"])
+  })
+
+  it("a halted home takes no foreign requests either: the dialog says so, and its refusal stops nothing", async () => {
+    given.answer = came(...all(await requests(NOW - 9)))
+    agentsIn(["garden"], { waits: ["meadow", "shop"] })
+    await halt("shop")
+    await read()
+    expect(html()).toContain("shop is halted: not sent there.")
+    expect(html()).not.toContain("No agent of yours runs")
+    person()
+    given.refuse = (home) => home === "shop" ? refused() : null
+    click(SIGN)
+    await closed()
+    expect(given.order).toEqual(["gesture 1", "send garden", "send meadow", "remove"])
+    expect(loadForeign("ann")).toMatchObject({ took: ["garden", "meadow"], failed: [] })
+  })
+
+  it("foreign requests in a home just added, whose right is still to come: a refusal there keeps the passkey", async () => {
+    given.answer = came(...all(await requests(NOW - 9)))
+    agentsIn(["garden"], { waits: ["meadow", "shop"], covered: ["garden", "shop"] })   // meadow waits for the session's renewal
+    await read()
+    expect(html()).not.toContain("not sent there")
+    person()
+    given.refuse = (home) => home === "meadow" ? refused() : null
+    await run(SIGN)
+    expect(html()).toContain("0 of 1 signed")
+    expect(given.props.remove).not.toHaveBeenCalled()
+    given.refuse = () => null
+    click("Try again")
+    await closed()
+    expect([given.prompts, given.order]).toEqual([1, ["gesture 1", "send garden", "send shop", "send meadow", "remove"]])
   })
 })

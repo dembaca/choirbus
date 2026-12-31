@@ -105,6 +105,12 @@ const isWhole = (kind: Kind): kind is Whole => kind === "chat-approvals" || kind
 export const waitsThere = ({ mine, now }: Pick<RemovalFacts, "mine" | "now">, kind: Kind, home: string): boolean =>
   isWhole(kind) && waitsIn(mine, home, now * 1000) === true
 
+/** Whether a record of a whole setting may get into `home`, as far as the page knows: not where no agent of the person's
+ * runs and the login may not write without one. A home without an agent whose trust state is not read may take it:
+ * nothing says that the publish is refused, so it is sent there and a refusal counts (`removalSign.targetsOfReading`). */
+export const mayTake = (mine: Mine, home: string, now = Date.now()): boolean =>
+  agentIn(mine, home, now) !== false || waitsIn(mine, home, now) !== false
+
 /** By the rule of the page's Save buttons (`maySave`, for the two whole settings `mayWait`); null where a record may
  * go, and where that cannot be told. Where only the login's right is still to come an agent of the person's runs, whose
  * host would lose the setting, or the record waits there for one: it is signed, and a refusal stops the removal. */
@@ -152,24 +158,25 @@ const changes = (rows: HomeChange[]): boolean => rows.some((r) => r.now !== r.wi
 interface Value { name: string; people?: string[] }
 interface Values { now: (home: string) => Value; by: (home: string, record: RecordOf) => Value }
 
-/** The homes with a host of the person's, with a record, or where one waits for an agent (#1902), where `record`
- * brings another value than holds now. None that it does not reach. */
+/** The homes with a host of the person's, with a record, or where one waits for an agent or may (#1902, `mayTake`),
+ * where `record` brings another value than holds now. None that it does not reach. */
 function setsOf(j: Judged, kind: Whole, record: RecordOf, { now, by }: Values): HomeChange[] {
   return j.live.flatMap((home): HomeChange[] => {
     const own = j.at(home), found: Found<RecordOf> = kind === "chat-approvals" ? own.approvals : own.requests
     if (barOf(j, home, kind) !== null) return []
-    if (found.state === "none" && agentIn(j.mine, home, j.now * 1000) === false && !waitsThere(j, kind, home)) return []
+    if (found.state === "none" && !mayTake(j.mine, home, j.now * 1000)) return []
     const was = now(home), next = by(home, record), known = newest(own, kind, found, others(j, kind, home))
     if (known && was.name === next.name && was.people?.join() === next.people?.join()) return []
     return [{ home, now: known ? was.name : UNKNOWN, without: next.name }]
   })
 }
 
-/** Why no home takes a whole setting, undefined where one may. */
+/** Why no home takes a whole setting, undefined where one may. "halted" only where an agent of the person's surely
+ * runs in a halted home: a list that is not read names no home of their agents. */
 function nowhereOf(j: Judged, kind: Whole): Bar | undefined {
   const bars = j.live.map((home) => barOf(j, home, kind))
   if (bars.includes(null)) return undefined
-  return j.live.some((home) => isHalted(j.data, home) && agentIn(j.mine, home, j.now * 1000) !== false) ? "halted" : "agent"
+  return j.live.some((home) => isHalted(j.data, home) && agentIn(j.mine, home, j.now * 1000) === true) ? "halted" : "agent"
 }
 
 /** The part of a whole setting whose `rows` end. Signed again is the person's newest record, whoever of their keys signed

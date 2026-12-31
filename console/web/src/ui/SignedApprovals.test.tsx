@@ -349,6 +349,21 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     expect(settled(last, [])).toBe(last)
   })
 
+  it("\"Send again\" asks who holds the record first and checks after: what changed meanwhile sends and keeps nothing", async () => {
+    storage()
+    const last = saved({ envelope: "{\"signed\":1}", took: ["shop"], failed: ["acme"] })
+    const targets = { required: ["shop", "acme"], other: [] }, order: string[] = []
+    const a = { ...api(), trustOwn: vi.fn(async () => { order.push("holders"); return null }) }
+    a.trustSend.mockImplementation(async ({ home }) => { order.push(`send ${home}`) })
+    await sendAgain({ api: a, anchor: "ann", last, now: NOW + 1, targets, check: () => { order.push("check") } })
+    expect(order).toEqual(["holders", "check", "send acme"])
+    storage()
+    const b = { ...api(), trustOwn: vi.fn(async () => null) }
+    await expect(sendAgain({ api: b, anchor: "ann", last, now: NOW + 1, targets, check: () => { throw new Error("changed") } })).rejects.toThrow("changed")
+    expect(b.trustSend).not.toHaveBeenCalled()
+    expect(loadApprovals("ann")).toBeNull()
+  })
+
   it("still names the home that missed a partly sent record after a reload", async () => {
     storage()
     await run(api({ acme: "rate" }))

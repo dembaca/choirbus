@@ -250,11 +250,14 @@ export function settled<R extends Delivery>(record: R, have: readonly string[]):
 }
 
 /** Sends the record signed last, as it is, to the homes that lack it: no new gesture. A home that holds it already
- * is skipped. */
+ * is skipped. `check`: once the bus said who holds it, before anything is sent or kept; throws where nothing may go
+ * out any more. */
 export async function sendAgain(i: {
-  api: ConsoleApi; anchor: string; last: SavedApprovals; now: number; targets: Targets; waiting?: Waiting
+  api: ConsoleApi; anchor: string; last: SavedApprovals; now: number; targets: Targets; waiting?: Waiting; check?: () => void
 }): Promise<SignResult> {
+  // asked first, so nothing waits after the check
   const last = settled(i.last, await holdersOf(i.api, i.last.envelope))
+  i.check?.()
   return sendRecord({
     api: i.api, record: last, homes: stillLacking(last, i.now, i.targets.gone), required: i.targets.required, keep: keepApprovals(i.anchor),
     patient: patientApprovals(i.anchor, i.waiting),

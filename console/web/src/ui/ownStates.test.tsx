@@ -1879,4 +1879,41 @@ describe("RT-6.52 step 1b a home that waits for an agent and is not covered yet 
       trustSend.mockImplementation(async () => {})
     }
   })
+
+  it("is a target of the foreign requests' save too", async () => {
+    mine = [{ name: "a", home: "garden", last_login: 0 }]
+    trust = { left: 300, covered: ["garden"], waits: ["recipes"] }
+    await settled()
+    page().approvals.setView(keys)
+    page().foreign.pick("nobody")
+    trustSend.mockImplementation(async ({ home }) => { if (home === "recipes") throw new TrustRefused("refused", 403) })
+    try {
+      expect(await page().foreign.sign("picked")).toBe(true)
+      expect(trustSend.mock.calls.map((c) => c[0].home).sort()).toEqual(["garden", "recipes"])
+      expect(loadForeign("ann")).toMatchObject({ took: ["garden"], failed: ["recipes"] })
+      expect(page().foreign.missing).toEqual(["recipes"])
+    } finally {
+      trustSend.mockImplementation(async () => {})
+    }
+  })
+
+  it("\"Send again\" for approvals asks who holds the record, then compares with the click: a copy replaced meanwhile is not sent", async () => {
+    mine = [{ name: "a", home: "garden", last_login: 0 }]
+    trust = { left: 300, covered: ["garden", "recipes"], waits: ["recipes"] }
+    saveApprovals("ann", await keptApprovals(NOW - 9, { failed: ["recipes"] }))
+    await settled()
+    page().approvals.setView(keys)
+    expect(html()).toContain("Not updated: recipes")
+    const newer = await keptApprovals(NOW - 5), read = api.trustOwn
+    const shown = page() // the page as the click finds it: every reading it started has ended
+    await idle()
+    let asked = 0
+    api.trustOwn = async () => { asked++; saveApprovals("ann", newer); return read() } // another tab signs while the bus is asked
+    const go = shown.approvals.go("again")
+    expect(asked).toBe(1) // the click itself found nothing changed
+    expect(await go).toBe(false)
+    expect(trustSend).not.toHaveBeenCalled()
+    expect(page().approvals.note?.text).toBe(CHANGED_TEXT)
+    expect(loadApprovals("ann")).toEqual(newer)
+  })
 })

@@ -104,6 +104,7 @@ function start(props: Signing, wanted: Wanted, last: SavedApprovals | null): Pro
   if (wanted === "again" && resendable(last)) {
     return sendAgain({
       api: props.api, anchor: props.me.anchor ?? "", last, now: nowSec(), targets: targets(props), waiting: props.waiting,
+      check: () => { if (sameNow(props) === null) throw new Error(CHANGED_TEXT) },
     })
   }
   if (wanted === "again" && nowSec() >= last.until) return null // an ended setting goes out by "Renew" only

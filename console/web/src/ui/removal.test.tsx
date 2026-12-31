@@ -263,12 +263,20 @@ describe("RT-6.55 step 5 what ends with a passkey (#1768)", () => {
     given.answer = came(["shop", await approvals(NOW - 90, { default: "host", homes: [] })], ["garden", await approvals(NOW - 9, { default: "none", homes: [] })],
       ["shop", await requests(NOW - 90, { default: "approved", homes: [] })],
       ["garden", await requests(NOW - 9, { default: "approved", homes: [{ home: "shop", level: "approved", people: ["carl"] }] })])
-    given.api.myAgents = async () => ({ agents: ["garden", "shop"].map((home) => ({ name: `a-${home}`, home, last_login: 0 })) })
+    const agents = ["garden", "shop"].map((home) => ({ name: `a-${home}`, home, last_login: 0 }))
+    given.api.myAgents = async () => ({ agents, trust: { left: 3600, covered: ["garden", "shop"] } })
     await read()
     expect(html()).toContain("Signing sets shop to “Off”.")
     expect(html()).toContain("Signing sets shop to “People I approve” (other people).")
-    expect(html()).not.toContain("Signing sets meadow") // no agent of the person's and no record there
+    expect(html()).not.toContain("Signing sets meadow") // no agent of the person's, no right without one and no record there
     expect(html()).not.toContain("Signing sets garden")
+    // the agents are read, the login's right is not: nothing says meadow refuses it, so it is sent there too
+    given.api.myAgents = async () => ({ agents })
+    const [part] = (await plan()).parts
+    expect([part?.sets?.map((s) => s.home), part?.held, part?.nowhere, part?.signs.length]).toEqual([["meadow", "shop"], undefined, undefined, 1])
+    forget()
+    await read()
+    expect(html()).toContain("Signing sets meadow, shop to “Off”.")
     given.api.myAgents = async () => null
     forget()
     await read()
