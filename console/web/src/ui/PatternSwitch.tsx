@@ -196,6 +196,21 @@ function ReviewerNames({ cards, home }: { cards: AgentCard[] | undefined; home: 
   )
 }
 
+/** `hint`: a switch shows what was last seen, not read back (YesNo). */
+interface Signs { pattern: Pattern | null; reviewers: boolean | null; unpicked: Unpicked; hint: { pattern: boolean; reviewers: boolean } }
+
+/** What a save signs: the person's pick, else the value read back (`readPattern`); null where it must be picked.
+ * `unpicked`: what of it the person did not pick, checked again after the gesture. */
+function toSign(picked: Pattern | null, pickedReviewers: boolean | null, stands: SavedPattern | null | undefined,
+  own: OwnPatterns | undefined, home: string): Signs {
+  const known = stands !== undefined
+  const pattern = picked ?? (known ? stands?.pattern ?? "coordinator" : null)
+  const reviewers = pickedReviewers ?? (known ? stands?.reviewers === true : null)
+  const unpicked: Unpicked = { iat: readNumber(own, home), ...(picked === null && pattern !== null ? { pattern } : {}),
+    ...(pickedReviewers === null && reviewers !== null ? { reviewers } : {}) }
+  return { pattern, reviewers, unpicked, hint: { pattern: picked === null && !known, reviewers: pickedReviewers === null && !known } }
+}
+
 /** "Designated Coordinator" and "Designated Reviewers" of an own home, one signed record (RT-6.70 step 8);
  * `tasks` ("Accept tasks from") stands on the first line only with a coordinator. "Save with passkey" appears
  * once a switch differs from what stands and signs only once both have a value: a switch nobody picked is signed
@@ -212,17 +227,13 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
   const stands = readPattern(saved, by.own, home, nowSec())
   const shown = picked ?? stated
   const reviewers = pickedReviewers ?? reviewersStand
-  // what is signed: the person's pick, else the value read back; null: it must be picked
-  const signs = picked ?? (stands === undefined ? null : stands?.pattern ?? "coordinator")
-  const signsReviewers = pickedReviewers ?? (stands === undefined ? null : stands?.reviewers === true)
+  const { pattern: signs, reviewers: signsReviewers, unpicked, hint } = toSign(picked, pickedReviewers, stands, by.own, home)
   const none = shown === "ad-hoc"
   const term = none || reviewers === true // the record ends what it says after its term
   const switched = shown !== stated || reviewers !== reviewersStand
   const chosen = signs !== null && signsReviewers !== null
   const save = async (): Promise<void> => {
     if (busy || signs === null || signsReviewers === null) return
-    const unpicked: Unpicked = { iat: readNumber(by.own, home), ...(picked === null ? { pattern: signs } : {}),
-      ...(pickedReviewers === null ? { reviewers: signsReviewers } : {}) }
     setBusy(true)
     setNote(null)
     try {
@@ -238,13 +249,13 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
     <div className="homes-setting homes-pattern">
       <div className="homes-pattern__line">
         <YesNo label="Designated Coordinator" group={`Coordinator of ${home}`} yes={shown === null ? null : !none}
-          hint={picked === null && stands === undefined} onPick={(yes) => { setPicked(yes ? "coordinator" : "ad-hoc"); setNote(null) }} />
+          hint={hint.pattern} onPick={(yes) => { setPicked(yes ? "coordinator" : "ad-hoc"); setNote(null) }} />
         {!switched && chosen && term && <Renew saved={saved} read={stands} busy={busy} onRenew={() => { void save() }} />}
         {!none && tasks}
       </div>
       <div className="homes-pattern__line">
         <YesNo label="Designated Reviewers" group={`Reviewers of ${home}`} yes={reviewers}
-          hint={pickedReviewers === null && stands === undefined} onPick={(yes) => { setPickedReviewers(yes); setNote(null) }} />
+          hint={hint.reviewers} onPick={(yes) => { setPickedReviewers(yes); setNote(null) }} />
         {reviewers === true && <ReviewerNames cards={by.cards} home={home} />}
       </div>
       {none && <OlderHosts hosts={olderHosts(by.cards, home)} />}
