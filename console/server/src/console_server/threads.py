@@ -255,6 +255,8 @@ class IdsCollect(_Collect):
                 self.done = True
 
     def take(self, subject: str, data: bytes, reply: str | None) -> None:
+        if self.done:
+            return          # a delivery that waited past the end sets nothing, not `past`
         ack = parse_ack(reply)
         if ack is not None and ack.stream_seq > self.largest:
             # past the largest id: the named posts are gone from the stream, and

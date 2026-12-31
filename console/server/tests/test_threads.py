@@ -132,6 +132,12 @@ def test_the_ids_read_ends_when_all_are_found_or_the_largest_is_past() -> None:
     odd = threads.IdsCollect("bus", "dev", {3})
     odd.take("bus.ch.dev.agent-a", b"{}", "not an ack")
     assert odd.scanned == 0
+    # a delivery that waited past the read's end sets nothing: the ids it found stand
+    late = threads.IdsCollect("bus", "dev", {3})
+    take_all(late, [post(3, pending=0)])
+    assert late.done and [p.seq for p in late.posts] == [3]
+    late.take(*post(late.largest + 1))       # past the largest, but the read is over
+    assert late.done and not late.past and [p.seq for p in late.posts] == [3]
 
 
 def test_the_chat_link_request_and_answer_are_the_bridges_forms() -> None:

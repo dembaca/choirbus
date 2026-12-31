@@ -50,8 +50,11 @@ export function repliesByOthers(posts: readonly Post[], rootId: string, operator
   for (const name of [operator?.username, operator?.displayName]) {
     if (name) mine.add(name.trim().toLowerCase())
   }
+  // a person's posts name her `hu:<anchor>` (#796): her own replies count as hers,
+  // never as new ones of others
+  const author = (a: string): string => a.trim().toLowerCase().replace(/^hu:/, "")
   return posts.filter((p) =>
-    p.id !== rootId && p.rootId !== null && !mine.has(p.author.trim().toLowerCase())).length
+    p.id !== rootId && p.rootId !== null && !mine.has(author(p.author))).length
 }
 
 /** The replies by others the operator has not seen: all of them when the thread was

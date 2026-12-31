@@ -21,6 +21,9 @@ describe("reads (#285)", () => {
     const thread = [post("root", "agent-x", null), post("r1", "agent-x", "root"), post("r2", "DiOn", "root"),
       post("r3", "Dion D", "root"), post("r4", "carol", "root"), post("r5", "agent-y", "root")]
     expect(repliesByOthers(thread, "root", me)).toBe(3)  // r1, r4, r5
+    // a person's posts name her hu:<anchor> (#796 review): her own replies count as hers
+    const hers = [post("root", "agent-x", null), post("r6", "hu:dion", "root"), post("r7", "hu:carol", "root")]
+    expect(repliesByOthers(hers, "root", me)).toBe(1)   // carol's alone
     expect(repliesByOthers(thread, "root", null)).toBe(5)  // nobody known: only the root is left out
     expect(repliesByOthers([post("root", "x", null)], "root", me)).toBe(0)
     // never opened: all of them; seen up to 2: the rest; fewer than seen: none

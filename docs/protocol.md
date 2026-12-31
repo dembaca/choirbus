@@ -892,7 +892,7 @@ Every member of a home — its owner and everyone in its membership list, the sa
 rule as `GET /v1/homes` — reads its posts through the console; no one else, never a
 direct message. The console server asks the login service as the person:
 
-`POST /v1/post-read` with `{"v":1,"login":"<person login>","home":"<home>", …}` —
+`POST /v1/post-read` with `{"login":"<person login>","home":"<home>", …}` —
 the read asked for: `{"thread":"n1:<home>:<n>","start":<seq>}` a thread's page from
 the root or the page's cursor, `{"agent":"<agent>"}` an agent's ten latest posts,
 `{"ids":["n1:<home>:<n>",…]}` at most sixteen ids behind an ask's texts. The
