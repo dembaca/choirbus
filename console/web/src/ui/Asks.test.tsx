@@ -10,7 +10,8 @@ import { AnswerRefused, type ConsoleApi } from "../api/types"
 import { SignedOutError } from "../api/http"
 import css from "./Asks.css?raw"
 import { AskSigns } from "./AskSign"
-import { decisionParts, languageOf } from "./Decision"
+import { Decision, decisionParts, languageOf } from "./Decision"
+import type { ReactElement } from "react"
 import { gaps } from "./gaps"
 import { sourceText } from "../sourceText"
 import { shellTokens } from "./shell"
@@ -269,6 +270,18 @@ describe("Asks (#285)", () => {
     expect(spans(html)).toEqual([])
     // every backtick is still there; only a tidied fence's own lines leave the view
     expect(textOf(decisionBox(html)).split("`").length).toBe(decision.split("`").length)
+  })
+
+  it("no two siblings share a key where a stretch begins with a span (#1899)", () => {
+    // the server renderer says nothing about a repeated key, so the tree is read
+    type El = ReactElement<{ children?: unknown; text?: string }>
+    const all = (node: unknown): El[] => Array.isArray(node) ? node.flatMap(all)
+      : node !== null && typeof node === "object" && "props" in node ? [node as El, ...all((node as El).props.children)] : []
+    const plain = all(Decision({ text: "`git push` to main `now`" })).find((el) => typeof el.props.text === "string")!
+    const drawn = (plain.type as (props: unknown) => El)(plain.props)
+    const keys = (drawn.props.children as unknown[]).flat().flatMap((el) => (el as El | "")  ? [(el as El).key] : [])
+    expect(keys.length).toBeGreaterThan(3)
+    expect(new Set(keys).size).toBe(keys.length)
   })
 
   it("keeps hidden, look-alike and long white space marked inside a code span, and counted (#1899)", () => {

@@ -154,10 +154,10 @@ function Plain({ text, before, refs }: { text: string; before: boolean; refs: Po
   const out: ReactNode[] = []
   let at = 0
   for (const [open, close] of codeSpans(shown)) {
-    out.push(<Fragment key={at}>{stretch(at, open)}</Fragment>, <code key={open}>{stretch(open + 1, close)}</code>)
+    out.push(<Fragment key={`t${at}`}>{stretch(at, open)}</Fragment>, <code key={`c${open}`}>{stretch(open + 1, close)}</code>)
     at = close + 1
   }
-  out.push(<Fragment key={at}>{stretch(at, shown.length)}</Fragment>)
+  out.push(<Fragment key={`t${at}`}>{stretch(at, shown.length)}</Fragment>)
   return <>{out}{tail && <span className="asks__blank">{tail}</span>}</>
 }
 
