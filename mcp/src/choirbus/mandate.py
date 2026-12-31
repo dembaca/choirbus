@@ -978,26 +978,57 @@ async def _judge(client: ChatPort, posts: Sequence[Post], now: float) -> dict[st
         return {}
     home = await client.work_channel_id()
     if only:
-        if not m.home_id:
-            return {}
-        name, _, owner = await _nats_holder(client, m, now)
-        if not name:
-            return {}
-        # Step 10: the holder is a NATS name; only its posts over NATS count. This session's own
-        # NATS posts carry its bot's id as author (nats_port._uid): while it holds its own home's
-        # crown itself, that id is its name too, and only then.
-        ids = {name}
-        view = lease.nats_state().view
-        bot = getattr(client, "bot_id", "") or ""
-        if (owner is None and view is not None and view.mine and view.holder == name
-                and _ID.fullmatch(bot)):
-            ids.add(bot)
-        mine = [p for p in posts if NATS_POST.fullmatch(p.id) and p.user_id in ids]
-        if mine and owner is not None and not await _nats_peer(client, name, owner):
-            _note(("foreign", m.post, name), "mandate %s: its holder %s is no peer of this "
-                  "session, or not the crown record's owner's: never mandated", m.role, name)
-            return {}
-        return await _marks(client, m, name, home, mine, peer=name)
+        return await _judge_over_nats(client, m, posts, home, now)
+    return await _judge_off_records(client, m, posts, home, only, now)
+
+
+async def _judge_over_nats(client: ChatPort, m: Mandate, posts: Sequence[Post], home: str,
+                           now: float) -> dict[str, tuple[str, str]]:
+    """The `only` arm of `_judge` (step 10): the holder is a NATS name, and only its posts over
+    NATS count. Moved out of `_judge` only — same conditions, order and texts; the bot-id rule
+    and the post filter are `_bot_also` and `_nats_posts`, called at the same points."""
+    if not m.home_id:
+        return {}
+    name, _, owner = await _nats_holder(client, m, now)
+    if not name:
+        return {}
+    # Step 10: the holder is a NATS name; only its posts over NATS count.
+    ids = {name}
+    bot = _bot_also(client, owner, name)
+    if bot:
+        ids.add(bot)
+    mine = _nats_posts(posts, ids)
+    if mine and owner is not None and not await _nats_peer(client, name, owner):
+        _note(("foreign", m.post, name), "mandate %s: its holder %s is no peer of this "
+              "session, or not the crown record's owner's: never mandated", m.role, name)
+        return {}
+    return await _marks(client, m, name, home, mine, peer=name)
+
+
+def _bot_also(client: ChatPort, owner: str | None, name: str) -> str:
+    """This session's own NATS posts carry its bot's id as author (nats_port._uid): while it
+    holds its own home's crown itself, that id is its name too, and only then — the bot id to
+    count beside the holder's name, "" where the rule does not hold. Moved out of
+    `_judge_over_nats` only — same conditions, order and texts."""
+    view = lease.nats_state().view
+    bot = getattr(client, "bot_id", "") or ""
+    if (owner is None and view is not None and view.mine and view.holder == name
+            and _ID.fullmatch(bot)):
+        return bot
+    return ""
+
+
+def _nats_posts(posts: Sequence[Post], ids: set[str]) -> list[Post]:
+    """Of `posts`, the ones over NATS whose author is one of `ids`. Moved out of
+    `_judge_over_nats` only — same conditions, order and texts."""
+    return [p for p in posts if NATS_POST.fullmatch(p.id) and p.user_id in ids]
+
+
+async def _judge_off_records(client: ChatPort, m: Mandate, posts: Sequence[Post], home: str,
+                             only: bool, now: float) -> dict[str, tuple[str, str]]:
+    """The off-records arm of `_judge`: nothing over NATS is mandated (RT-6.36 step 5), and the
+    holder is a Mattermost account name. Moved out of `_judge` only — same conditions, order and
+    texts. `only` is passed in, read once in `_judge`."""
     name, _ = await holder(client, m, only, now)
     if not name:
         return {}
