@@ -8,15 +8,15 @@ The seam, as far as the rows go:
 
 | the rows call | the lab gives | here |
 | --- | --- | --- |
-| `lab.agent(label)` | `ScriptedAgent` over the `natsserver` shim | `StackSession`, one `smoke_common.Agent` after another |
+| `lab.agent(label)` | `ScriptedAgent` over the `natsserver` shim | `StackSession`, one `_StackAgent` after another, one home across them |
 | `lab.unbound(agent, names)` | `LabLogin.unbound`: waits until no ended process's consumer holds | nothing: the real login service removes a session's consumers itself at the bye (`WatchByes`) |
 | `lab.chosen(agent, ask, want)` | the ask record on `PRESENCE` | the ask's card in the session's own `get_thread` (authd is a container here, its stream is not read) |
 | `lab.bridge.person_post`, `.react` | a stand-in publishing onto NATS | a person on Mattermost: `smoke_common.mm` and `_react`, the real bridge carries it |
 | `kill` | SIGKILL of the process group | none: `stdio_client` keeps no pid to signal (a row that kills stays on the lab) |
 
 No row prints, asserts or keeps what `smoke_common.Agent.approve()` reads (the login link and its code): the
-link stays in the server's own stderr, which `Agent` writes to a file under `secrets/run`, and no message of
-this file carries either.
+link stays in the server's own stderr, in the session's home outside `secrets/`, and no message of this file
+carries either.
 
 The stack must be up (`./seed.sh --up`) and this runs on a GitHub runner only, as `ci.sh` does.
 """
@@ -24,7 +24,9 @@ The stack must be up (`./seed.sh --up`) and this runs on a GitHub runner only, a
 from __future__ import annotations
 
 import asyncio
+import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -40,6 +42,35 @@ from bus_testrig.scripted import ScriptedAgent  # noqa: E402
 HOME = stack.HOME_CH
 
 
+class _StackAgent(stack.Agent):
+    """`smoke_common.Agent` as one of a row's processes: its home outlives the process and lies outside `secrets/`.
+
+    Two differences from the stack's own rows, both because a row here starts a session a second time: the home
+    keeps what the first process left (a resume reads it, where `Agent.__aenter__` clears the home it is given),
+    and it is not under `secrets/`, where `logcheck.py` reads every line as one of the stack's own values - a
+    server's log has lines shorter than it can look for, and one of them withholds a whole run's log (sxti,
+    n1:ai-agent-bus-dev:76150). Every other line of `Agent` stands as it is.
+    """
+
+    #: the session's first process starts from a clean home; each later one reuses it, as a resume does
+    fresh = True
+
+    def __init__(self, label: str) -> None:
+        super().__init__(label)
+        self.home = Path(tempfile.mkdtemp(prefix=f"stack-{label}-"))
+        self.work = self.home / "work"
+        self.log_path = self.home / "server.log"
+
+    async def __aenter__(self) -> _StackAgent:
+        if self.fresh:
+            shutil.rmtree(self.home, ignore_errors=True)
+        (self.home / "tmp").mkdir(parents=True, exist_ok=True)
+        self.work.mkdir(exist_ok=True)
+        self._log = self.log_path.open("w")  # the login link a process prints is its own
+        await self.connect()
+        return self
+
+
 class StackSession(ScriptedAgent):
     """One session on the stack: `smoke_common.Agent`'s MCP server, restarted as the rows restart one, with
     the surface the rows use on `ScriptedAgent` (start, end, resume, call, drain). `kill` is refused with why:
@@ -47,12 +78,13 @@ class StackSession(ScriptedAgent):
 
     def __init__(self, label: str) -> None:
         super().__init__(label, spawn=lambda _state: None, state_dir=str(stack.RUN / label))  # type: ignore[arg-type,return-value]
-        self._client: stack.Agent | None = None
+        self._client: _StackAgent | None = None
 
     async def start(self) -> None:
         if self._client is not None:
             raise RuntimeError(f"{self.label}: process {self.processes} still runs")
-        client = stack.Agent(self.label)
+        client = _StackAgent(self.label)
+        client.fresh = self.processes == 0
         await client.__aenter__()
         try:
             if not await client.approve():  # the device login answered as alice; its link is never read out
