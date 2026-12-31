@@ -606,4 +606,21 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     p.pick("Reviewers", "No")
     expect(p.shown()).not.toContain("Not sent")
   })
+
+  it("offers no Sign line where the record is past its term or the copy is older than the mark (#1768)", () => {
+    // endedWithKey's two negative branches, unpinned until now (tmzu's residual silences).
+    const cases: { saved: SavedPattern; mark: number }[] = [
+      { saved: { pattern: "ad-hoc", iat: fresh - 10, until: fresh - 1 }, mark: fresh - 10 },      // past its term
+      { saved: { pattern: "ad-hoc", iat: fresh - 20, until: fresh + TERM_MAX }, mark: fresh - 10 }, // copy older than the mark
+    ]
+    for (const c of cases) {
+      forget()
+      for (const [k, v] of Object.entries(pageGlobals())) vi.stubGlobal(k, v)
+      savePattern("hu-dion", "alpha", c.saved)
+      const p = page([], [])
+      p.by.lost = new Map([["alpha", c.mark]])
+      expect(p.shown()).not.toContain("passkey removed")
+      expect(p.all().find((e) => e.type === "button" && String(e.props["aria-label"] ?? "").startsWith("Sign: "))).toBeUndefined()
+    }
+  })
 })
