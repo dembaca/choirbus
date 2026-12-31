@@ -18,6 +18,7 @@ cd "$(dirname "$0")"
 HERE=$PWD
 COMPOSE=$(dirname "$HERE")
 REPO=$(cd ../../.. && pwd)
+PLAYWRIGHT=playwright==1.66.1
 SERVICES=(keycloak nats authd console loopback bridge gateway mattermost mm-db)
 
 LOGS=$(mktemp -d "${RUNNER_TEMP:-/tmp}/browser-logs.XXXXXX")
@@ -29,13 +30,11 @@ export BROWSER_RUN_AS
 say() { printf '== %s\n' "$*"; }
 # show <what> <file> [--tail n]: the file, or that it was withheld; never a reason to stop
 show() { python3 "$HERE/logcheck.py" "$COMPOSE" "$@" || true; }
+# the MCP package's environment, which smoke_common needs, with Playwright
+TOOLS=(uv run --quiet --directory "$REPO/mcp" --locked --with "$PLAYWRIGHT")
 
-# TEMPORARY, for one run: row 24 of the smoke test (row24.py) in the place of the browser tests. It takes about 22
-# minutes (../README.md), so it gets what is left until ROW_ENDS seconds after this script's start: the job's 30
-# minutes less its set-up (20 s), the logs of a failure and "stack down" (11 s so far).
-# At 1650 run 52896621359 was stopped in the row's last case, and its job ended after 27:53.
-ROW_ENDS=1730
-
+# The limits (3 + 8 + 12 + 2 minutes, and the logs of a failure) stay below the job's 30, so that the script and not
+# GitHub ends a run that hangs: only then its logs are shown.
 # phase <name> <minutes> <log> <command…>: the command within its time, its output in the log file, the time it took
 phase() {
     local name=$1 minutes=$2 log=$LOGS/$3 from=$SECONDS rc=0
@@ -84,7 +83,7 @@ trap 'exit 143' TERM
 rm -rf "$HERE/screenshots"
 
 # Before the stack there is no secret: this log is shown as it is.
-phase "python environment" 2 install uv sync --locked --directory "$REPO/mcp" ||
+phase "browser install" 3 install "$HERE/install.sh" "${TOOLS[@]}" ||
     { rc=$?; tail -n 80 "$LOGS/install"; exit "$rc"; }
 
 STACK=1
@@ -95,10 +94,6 @@ free -m
 docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' || true
 
 rc=0
-mkdir "$LOGS/agents"
-left=$(((ROW_ENDS - SECONDS) / 6))   # in tenths of a minute
-phase "row 24" "$((left / 10)).$((left % 10))" row24 \
-    "$REPO/mcp/.venv/bin/python" "$HERE/row24.py" "$LOGS/report" "$LOGS/agents" || rc=$?
-# The report alone, never the row's own output: it holds no value by the way it is made (row24.py).
-if [ -s "$LOGS/report" ]; then printf '%s\n' "$(< "$LOGS/report")"; else say "row 24 left no report"; fi
+phase "tests" 12 tests "${TOOLS[@]}" pytest -c "$HERE/pytest.ini" --rootdir "$HERE" "$HERE" || rc=$?
+show "pytest" "$LOGS/tests"
 exit "$rc"
