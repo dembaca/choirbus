@@ -108,6 +108,26 @@ async def test_one_hour_without_a_holder_turns_the_role_ending_for_eight_hours(b
     assert await _tick(gone + EIGHT_H + 1) is None
 
 
+async def test_an_ending_stamped_without_the_servers_time_is_lowered_once_it_is_known(bus: ReviewerBus,
+                                                                                         home: Home) -> None:
+    """RT-6.70 step 5: this host's clock 3 min ahead and "Reviewers: No" seen at the first tick after a long sleep,
+    the server's time not known yet: the `until` and the cut's end, stamped by this host's clock, are lowered to
+    8 h after the server's time once it is known, kept through a restart, and never raised."""
+    _record(_me())
+    assert await _tick(T0 + 180) == {"state": "active"}
+    home.reviewers = pattern.NO_REVIEWERS
+    bus.now = 0.0
+    woke = T0 + 10 * 3600
+    assert await _tick(woke + 180) == {"state": "ending", "until": woke + 180 + EIGHT_H}
+    bus.now = float(woke + 5)
+    assert await _tick(woke + 185) == {"state": "ending", "until": woke + 5 + EIGHT_H}
+    reviewhost.reset()
+    reviewhost.bind(bus)
+    bus.now = float(woke + 100)
+    assert await _tick(woke + 280) == {"state": "ending", "until": woke + 5 + EIGHT_H}
+    assert reviewhost._kept is not None and reviewhost._kept.cut_until == woke + 5 + EIGHT_H
+
+
 async def test_a_holder_back_within_the_hour_keeps_the_role(bus: ReviewerBus, home: Home) -> None:
     _record(_me())
     await _tick(T0, holder="")

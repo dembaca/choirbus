@@ -370,7 +370,16 @@ def _tidy(me: str, reviewers_state: str | None, now: float, foreign: bool = Fals
     kept = [r for r in _reviewers if r.agent != me and (r.until is None or r.until > now)]
     if reviewers_state == "none" or foreign:
         kept = [_ending(r, now) for r in kept]
-    _reviewers[:] = kept
+    clock = _bus.server_clock() if _bus else 0.0
+    _reviewers[:] = [_held_down(r, clock) for r in kept]
+
+
+def _held_down(entry: Reviewer, clock: float) -> Reviewer:
+    """An `ending` until stamped while the server's time was not known, lowered once it is (`roles.held_down`):
+    the changed record is written at once (step 5)."""
+    if entry.state != "ending" or entry.until is None:
+        return entry
+    return replace(entry, until=roles.held_down(entry.until, clock))
 
 
 def _decline_foreign(now: float) -> None:

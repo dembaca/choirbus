@@ -613,6 +613,28 @@ async def test_after_a_long_sleep_the_holder_ends_a_reviewer_eight_hours_from_wa
     assert [(r.state, r.until) for r in roleholder.reviewers()] == [("ending", woke + roles.ENDING_MAX_SEC)]
 
 
+async def test_an_ending_stamped_without_the_servers_time_is_lowered_once_it_is_known(bus: FakeBus) -> None:
+    """RT-6.70 step 5: this host's clock 3 min ahead, the laptop asleep 10 h, "Reviewers: No" meanwhile: the first
+    tick after waking has no server time and stamps by this host's clock, beyond the readers' limit; the next tick
+    that knows the server's time lowers the `until` and writes the record again, which every reader keeps."""
+    bus.now = bus.newest = float(T0)
+    await roleholder.hold(_view(), T0 + 180)
+    assert roleholder.assign("rev1", "on", T0 + 180) == ""
+    server = T0 + 10 * 3600
+    bus.now = 0.0                                       # no own echo yet since waking
+    assert roleholder.assign("rev1", "end", server + 180) == ""
+    assert roleholder.reviewers()[0].until == server + 180 + roles.ENDING_MAX_SEC
+    bus.now = float(server + 5)                         # the first echo came
+    await roleholder.hold(_view(), server + 185)
+    assert roleholder.reviewers()[0].until == server + 5 + roles.ENDING_MAX_SEC
+    got = roles.decode_role_record(bus.written[-1], server + 5, server + 5)
+    assert not isinstance(got, roles.Refused), got
+    assert got.reviewers[0].until == server + 5 + roles.ENDING_MAX_SEC
+    bus.now = float(server + 100)                       # never raised again
+    await roleholder.hold(_view(), server + 280)
+    assert roleholder.reviewers()[0].until == server + 5 + roles.ENDING_MAX_SEC
+
+
 def test_a_holder_whose_own_attestation_is_not_known_yet_is_not_taken_for_another_persons() -> None:
     b = FakeBus(me="ghost")                   # no attestation of its own in view yet
     roleholder.bind(b)

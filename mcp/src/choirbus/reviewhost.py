@@ -222,6 +222,14 @@ def _ends_at(now: float) -> int:
     return roles.server_based(now, _bus.server_clock() if _bus is not None else 0.0) + ENDING_SEC
 
 
+def _held_down(k: Kept) -> Kept:
+    """An `ending` until and a cut's end stamped while the server's time was not known, lowered once it is
+    (`roles.held_down`), never raised; the state file and the echo follow (step 5)."""
+    clock = _bus.server_clock() if _bus is not None else 0.0
+    until = roles.held_down(k.until, clock) if k.state == "ending" else k.until
+    return replace(k, until=until, cut_until=roles.held_down(k.cut_until, clock))
+
+
 def _lapse(k: Kept, now: float) -> Kept:
     """At an `ending` role's `until` the role ends (step 6); a record entry stays cut, so it does not come back."""
     if k.state != "ending" or now < k.until:
@@ -367,7 +375,7 @@ async def tick(view: CrownView | None, crownless: bool, now: float | None = None
             new = replace(k, state="", until=0, by_wish=False, no_holder=0 if wears else k.no_holder)
         else:
             new = await _role(k, view, crownless, now)
-        new = _lapse(new, now)
+        new = _held_down(_lapse(new, now))
         _store(new if wears else _seen(k, new, now), now)  # a role ended by its own crown marks no wish
     except asyncio.CancelledError:
         raise

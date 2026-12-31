@@ -67,6 +67,13 @@ def server_based(now: float, server_clock: float) -> int:
     return int(min(now, server_clock) if server_clock else now)
 
 
+def held_down(until: int, server_clock: float) -> int:
+    """An `ending` until stamped by this host's clock while the server's was not known (`server_based`), lowered
+    to ENDING_MAX_SEC after the server's time now once that is known, so a host clock ahead does not keep it
+    beyond the readers' limit; never raised, and 0 (none) stays 0."""
+    return min(until, int(server_clock) + ENDING_MAX_SEC) if until and server_clock else until
+
+
 ROLES = ("crown", "reviewer")
 WANTS = ("on", "end")
 STATES = ("active", "ending")
