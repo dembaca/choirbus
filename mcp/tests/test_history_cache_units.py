@@ -410,6 +410,47 @@ def test_a_page_saying_more_with_no_cursor_below_a_kept_range_leaves_the_cursor_
     assert kept and kept[-1].cursor == _id(3)                  # and the range kept says where
 
 
+# --- the cold walk's answer and what it keeps: `walk` and `_cold_answer` -----------------
+
+def test_a_cold_range_that_ended_as_an_error_without_a_cursor_is_not_kept() -> None:
+    """`walk`, `_cold_answer` (#1861): a cold walk whose first page says `more` but names no
+    cursor ends as an error whose cursor is '' — the newest page was the one asked for — and
+    `_below_done` calls a kept range with that cursor done, so no later call would ever read
+    below it and the older posts would stay out until the range expires. Such a range is not
+    kept: the answer still says partial with what it read, and the next call reads from the top
+    and gets the whole window."""
+    base = _channel(12, 3)                                   # 12 posts, pages of 3
+    first = True
+    asked: list[str] = []
+
+    async def read(before: str, timeout: float | None = None) -> Any:
+        nonlocal first
+        asked.append(before)
+        last, page = await base(before, timeout)
+        if first:                                            # the very first answer only
+            first = False
+            return {"more": True}, page                      # says more, names no cursor
+        return last, page
+
+    kept: list[Known] = []
+
+    def commit(known: Known, _applied: Any) -> None:
+        kept.append(known)
+
+    one = asyncio.run(history_cache.walk(read, None, 0, 25, commit=commit, time_of=_at))
+    assert (one.ended, one.reason) == (ERROR, "the bridge said more but named no cursor")
+    assert [r["id"] for r in one.raws] == [_id(11), _id(10), _id(9)]   # partial, with what it read
+    assert one.reach(0).partial
+    assert asked == [""] and not kept                        # nothing kept: no cursor to go on from
+
+    asked.clear()
+    two = asyncio.run(history_cache.walk(read, kept[-1] if kept else None, 0, 25,
+                                        commit=commit, time_of=_at))
+    assert [r["id"] for r in two.raws] == [_id(i) for i in range(11, -1, -1)]   # all 12
+    assert two.ended == DONE
+    assert asked == ["", _id(9), _id(6), _id(3)]             # from the top, page by page
+
+
 # --- the shared walk: `Flights.run` ------------------------------------------------------
 
 def test_a_walk_ended_by_another_callers_cancellation_is_no_answer() -> None:

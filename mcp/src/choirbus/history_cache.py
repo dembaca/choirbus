@@ -667,10 +667,13 @@ def _gap_answer(old: Known | None, top: _Pages, time_of: Callable[[Raw], int]) -
 def _cold_answer(top: _Pages, now: float, since: int, touched: Mapping[str, int],
                  commit: Commit, time_of: Callable[[Raw], int]) -> Known:
     """The answer of a walk that met no range: the fresh pages are the range, kept at once with
-    the cursor below them."""
+    the cursor below them — never one that ended as an error without a cursor: its cursor is ''
+    (the newest page was the one asked for), `_below_done` calls a kept range with that cursor
+    done, and no later call would ever read below it; the next call reads from the top instead."""
     known = _bounded(Known(top.raws, top.ended, top.reason, top.cursor, now, since, top.span,
                            first=now, time_of=time_of))
-    _put(commit, known, touched)  # all read fresh: no mark is owed
+    if top.ended != ERROR or top.cursor:
+        _put(commit, known, touched)  # all read fresh: no mark is owed
     return known
 
 
