@@ -50,8 +50,10 @@ export function repliesByOthers(posts: readonly Post[], rootId: string, operator
   for (const name of [operator?.username, operator?.displayName]) {
     if (name) mine.add(name.trim().toLowerCase())
   }
-  // a person's posts name her `hu:<anchor>` (#796): her own replies count as hers,
-  // never as new ones of others
+  // a person's posts name her by her anchor, `hu:` with ~ for its dot (#796), and the
+  // anchor is neither her login name nor her display name: without it her own replies
+  // count as new ones of others
+  if (operator?.anchor) mine.add(operator.anchor.trim().toLowerCase().replace(/\./g, "~"))
   const author = (a: string): string => a.trim().toLowerCase().replace(/^hu:/, "")
   return posts.filter((p) =>
     p.id !== rootId && p.rootId !== null && !mine.has(author(p.author))).length

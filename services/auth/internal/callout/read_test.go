@@ -222,10 +222,11 @@ func TestAReadNeedsALiveLoginOfThatPerson(t *testing.T) {
 }
 
 // TestTheLatestReadSearchesForTheAgentsLatestPosts: the service finds where an agent's
-// latest posts start — one read, however silent the agent — doubling its gap back until the
-// ten the console shows are waiting or the stream's beginning is reached, halving it when
-// more than two hundred wait, at most ReadLatestTries consumers one at a time, each with a
-// token of its own; the answer names no cursor, for the search was the service's own.
+// latest posts start — one read, however silent the agent — widening its gap fourfold
+// until the sixty the console asks for are waiting or the stream's beginning is reached,
+// halving it when more than four hundred wait, at most ReadLatestTries consumers one at
+// a time, each with a token of its own; the answer names no cursor, for the search was
+// the service's own.
 func TestTheLatestReadSearchesForTheAgentsLatestPosts(t *testing.T) {
 	identity := consumers.Identity{Sub: "sub-ann"}
 	latest := func() consumers.ReadWant {
@@ -250,20 +251,20 @@ func TestTheLatestReadSearchesForTheAgentsLatestPosts(t *testing.T) {
 		}
 	})
 	// a busy agent: more than ReadLatestMost wait within the gap, so the search halves
-	// its gap back until the window holds no more than two hundred
+	// its gap back until the window holds no more than four hundred
 	t.Run("a busy agent narrows the gap", func(t *testing.T) {
 		c, _, _ := readLab(t)
 		_, login := c.readLogin(t, readPerson, time.Now().Add(15*time.Minute))
-		c.publishN("bus.ch.dev.agent-a", 262)
+		c.publishN("bus.ch.dev.agent-a", 700)
 		made, err := c.mgr.EnsureRead(ctx5(t), readPerson, login, identity, latest())
 		if err != nil {
 			t.Fatalf("the busy latest read: %v", err)
 		}
-		if made.Pending != 125 {
+		if made.Pending != 250 {
 			t.Fatalf("the busy latest read's answer: %+v", made)
 		}
 		if ci := c.info("BUS", consumers.PersonReadName(readPerson, login)); ci == nil ||
-			ci.Config.OptStartSeq != c.last("BUS")-124 || ci.Config.DeliverSubject != made.Deliver {
+			ci.Config.OptStartSeq != c.last("BUS")-249 || ci.Config.DeliverSubject != made.Deliver {
 			t.Fatalf("the busy latest read's consumer: %+v", ci.Config)
 		}
 	})
@@ -292,10 +293,11 @@ func TestTheLatestReadSearchesForTheAgentsLatestPosts(t *testing.T) {
 		}
 	})
 	// an agent that posted much and fell silent: its posts lie far before the gap, past
-	// thousands of another's — the search widens fourfold, then halves between the widest
-	// gap that was too small and the narrowest that was too large, and the smallest window
-	// that holds at least ten wins: the posts it delivers end at the stream's end, so their
-	// last ten are the agent's true ten latest, the older ones before them cut away
+	// thousands of another's — the search widens fourfold until its window asks for
+	// ReadLatestWant again, then halves between the widest gap that was too small and the
+	// narrowest that was too large, and the smallest window that holds at least that
+	// wins: the posts it delivers end at the stream's end, so their last ten are the
+	// agent's true ten latest, the older ones before them cut away
 	t.Run("a once-busy agent wins the smallest window", func(t *testing.T) {
 		c, _, _ := readLab(t)
 		_, login := c.readLogin(t, readPerson, time.Now().Add(15*time.Minute))
@@ -305,11 +307,14 @@ func TestTheLatestReadSearchesForTheAgentsLatestPosts(t *testing.T) {
 		if err != nil {
 			t.Fatalf("the once-busy latest read: %v", err)
 		}
-		if made.Pending != 187 || made.First != 0 || made.Last != 0 {
+		// the window begins at the stream's own first message, the agent's first post:
+		// nothing older exists, and all three hundred of its messages ask for the wanted
+		// count without running past the bound
+		if made.Pending != 300 || made.First != 0 || made.Last != 0 || !made.Beginning {
 			t.Fatalf("the once-busy latest read's answer: %+v", made)
 		}
 		if ci := c.info("BUS", consumers.PersonReadName(readPerson, login)); ci == nil ||
-			ci.Config.OptStartSeq != 114 || ci.Config.DeliverSubject != made.Deliver ||
+			ci.Config.OptStartSeq != 1 || ci.Config.DeliverSubject != made.Deliver ||
 			!strings.EqualFold(strings.Join(ci.Config.FilterSubjects, ","), "bus.ch.dev.agent-a") {
 			t.Fatalf("the once-busy latest read's consumer: %+v", ci.Config)
 		}
@@ -497,12 +502,12 @@ func TestTheLatestReadsConsumerIsDeletedAfterReadLife(t *testing.T) {
 	})
 }
 
-// TestAPersonsEleventhSubscriptionIsRefused: the credential's subscription bound is the
-// ten of a login at its worst — the seven consumers' deliver subjects (the trust
-// consumer's, #1595, among them), two thread reads' own, held while a page's turn
-// exchanges the old read's subscription for the new one's, and the request answers'
-// wildcard — so an eleventh is the server's to refuse: the login reads what the
-// console shows and nothing wider.
+// TestAPersonsEleventhSubscriptionIsRefused: the credential's subscription bound is ten —
+// an operator's nine at the worst (the seven consumers' deliver subjects, the trust
+// consumer's #1595 among them, the request answers' wildcard and the one thread read's
+// own; the reads run one at a time, the reader's lock) and a member's eight, the tenth a
+// spare. The test holds all ten to pin the bound, so an eleventh is the server's to
+// refuse: the login reads what the console shows and nothing wider.
 func TestAPersonsEleventhSubscriptionIsRefused(t *testing.T) {
 	c, _ := personLab(t)
 	key := newHost()
@@ -523,7 +528,7 @@ func TestAPersonsEleventhSubscriptionIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the read: %v", err)
 	}
-	// the page's turn: a second read's deliver stands beside the first's
+	// a second read's deliver, in the spare slot's place, makes the tenth subscription
 	second := c.publish("bus.ch.home.agent-x", `{"v":1,"page":2}`)
 	turned, err := c.mgr.EnsureRead(ctx5(t), "person-ann~k", login,
 		consumers.Identity{Anchor: "ann.k", Sub: "sub-ann"},
@@ -603,11 +608,11 @@ func (d *dialerToCut) cut() {
 }
 
 // TestAPersonsSubscriptionsFitTheConsolesConsumersThroughAReconnect: the console's server
-// holds, per login, all ten subscriptions at once — the seven consumers' deliver subjects
-// (the trust consumer's, #1595, among them), two thread reads' own, held while a page's
-// turn exchanges the old read's subscription for the new one's, and the answers of its
-// requests — and the server counts them per connection, so a reconnect takes the same
-// ten again (the credential's limit is maxPersonSubs; #796 review).
+// holds, per login, nine subscriptions at once at the worst — the seven consumers' deliver
+// subjects (the trust consumer's, #1595, among them), the answers of its requests and the
+// one thread read's own — this test holds all ten, the credential's bound, with a second
+// read's deliver in the spare's place, so a reconnect takes the same ten again (the
+// credential's limit is maxPersonSubs; #796 review).
 func TestAPersonsSubscriptionsFitTheConsolesConsumersThroughAReconnect(t *testing.T) {
 	c, _ := personLab(t)
 	key := newHost()
@@ -631,7 +636,7 @@ func TestAPersonsSubscriptionsFitTheConsolesConsumersThroughAReconnect(t *testin
 	if err != nil {
 		t.Fatalf("the read: %v", err)
 	}
-	// the page's turn: a second read's deliver stands beside the first's
+	// a second read's deliver, in the spare slot's place, makes the tenth subscription
 	second := c.publish("bus.ch.home.agent-x", `{"v":1,"page":2}`)
 	turned, err := c.mgr.EnsureRead(ctx5(t), "person-ann~k", login,
 		consumers.Identity{Anchor: "ann.k", Sub: "sub-ann"},
@@ -639,7 +644,7 @@ func TestAPersonsSubscriptionsFitTheConsolesConsumersThroughAReconnect(t *testin
 	if err != nil {
 		t.Fatalf("the page's turn: %v", err)
 	}
-	// the ten subscriptions of a login at its worst
+	// ten subscriptions: the nine a login needs at the worst, and the spare held too
 	got := make(chan *nats.Msg, 256)
 	for _, s := range []string{
 		"deliver.person." + login + ".presence",

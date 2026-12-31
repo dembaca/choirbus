@@ -2696,7 +2696,7 @@ subject, so no NATS filter selects one thread. Direct messages are read only by 
    lock). **A thread read** starts at the root's sequence or the page's cursor and answers `read`, `deliver`,
    `pending`, `first` and `last`; **a latest read** is the service's own search: it makes and drops consumers to
    bisect the stream — a first guess 2000 back, widening four times, then halving between the bounds, at most 24
-   tries, wanting ten and taking at most 200, the smallest gap that yields ten winning — so the page costs one
+   tries, wanting sixty and taking at most four hundred, the smallest gap that yields sixty winning — so the page costs one
    read, not the dozens its bound would refuse; **an ids read** names at most 16 ids, starts at their smallest
    sequence and is made again for what a read left missing, at most four reads in all per request, each begun only
    after the ids the last read passed are done — found, or no longer in the stream — so a deleted id blocks no later

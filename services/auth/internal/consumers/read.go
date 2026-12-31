@@ -57,10 +57,13 @@ const ReadLatestGap = 2000
 // less than one screen of posts.
 const ReadLatestWant = 60
 
-// ReadLatestMost is the most the search fetches back before it narrows its gap again, so a
-// busy agent's read delivers a bounded window — the same twenty-fold band above
-// ReadLatestWant as before.
-const ReadLatestMost = 1200
+// ReadLatestMost is the most the search fetches back before it narrows its gap again, so
+// a busy agent's read delivers a bounded window that fits the console's wait: a post is
+// about 16 KiB on the wire at most, and at the consumer's rate of 1 MiB/s (ReadRateBits)
+// four hundred of them arrive in about six seconds — inside the ten the console waits for
+// a read (READ_WAIT_SEC there); twelve hundred would need about nineteen, and a "try
+// again" would run into the same wall.
+const ReadLatestMost = 400
 
 // ReadLatestTries bounds the search: at most this many consumers, one at a time (a
 // last remake of the best window may follow).

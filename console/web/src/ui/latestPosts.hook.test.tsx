@@ -178,6 +178,25 @@ describe("the latest posts of an agent's drawer (#796 review)", () => {
     }
   })
 
+  it("says a short list may be missing older posts when the window began past the stream's start (#796 review)", async () => {
+    // reactions share the agent's subject and are dropped after the read: a window
+    // short of ten posts that began past the stream's first message may be missing
+    // older ones, and the list says so instead of looking complete
+    const a = card("agent-a")
+    const posts = (n: number): Post[] =>
+      Array.from({ length: n }, (_v, i) => ({ id: `n1:bus-dev:${i + 1}`, rootId: null, author: "agent-a", at: i + 1,
+        message: `post ${i + 1} of ${n}` }))
+    const notes = async (beginning: boolean): Promise<string> => {
+      const api = { latest: vi.fn(async () => ({ posts: posts(3), beginning })) } as unknown as ConsoleApi
+      const view = () => draw(() => LatestPosts({ api, card: a, onOpen: vi.fn(), onFail: vi.fn() }))
+      view()
+      await flushed()
+      return allOf(view(), "latest__note").map((n) => String(n.children)).join(" ")
+    }
+    expect(await notes(false)).toContain("older posts were not read")   // short of ten, not at the start
+    expect(await notes(true)).not.toContain("older posts were not read")
+  })
+
   it("keys the latest list by agent and home, so a switch never shows the old agent's posts", () => {
     /** The LatestPosts element of the drawn drawer: the rig draws one component at a
      * time, so the element itself carries the key. */
@@ -201,21 +220,3 @@ describe("the latest posts of an agent's drawer (#796 review)", () => {
     expect(keyed(card("agent-b"))).toBe("agent-b/~bus-dev")   // another agent: the list is remounted and read anew
   })
 })
-  it("says a short list may be missing older posts when the window began past the stream's start (#796 review)", async () => {
-    // reactions share the agent's subject and are dropped after the read: a window
-    // short of ten posts that began past the stream's first message may be missing
-    // older ones, and the list says so instead of looking complete
-    const a = card("agent-a")
-    const posts = (n: number): Post[] =>
-      Array.from({ length: n }, (_v, i) => ({ id: `n1:bus-dev:${i + 1}`, rootId: null, author: "agent-a", at: i + 1,
-        message: `post ${i + 1} of ${n}` }))
-    const notes = async (beginning: boolean): Promise<string> => {
-      const api = { latest: vi.fn(async () => ({ posts: posts(3), beginning })) } as unknown as ConsoleApi
-      const view = () => draw(() => LatestPosts({ api, card: a, onOpen: vi.fn(), onFail: vi.fn() }))
-      view()
-      await flushed()
-      return allOf(view(), "latest__note").map((n) => String(n.children)).join(" ")
-    }
-    expect(await notes(false)).toContain("older posts were not read")   // short of ten, not at the start
-    expect(await notes(true)).not.toContain("older posts were not read")
-  })

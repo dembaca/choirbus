@@ -4,7 +4,7 @@ import { clock } from "../clock"
 import { codeLines, codeText, running, unseen } from "./gaps"
 import { homeOf, type PostRefs } from "./postRefs"
 import { authorShown, authorTitle } from "./agents"
-import { LockIcon, SpeechBubbleIcon , PersonIcon } from "./icons"
+import { LockIcon, PersonIcon, SpeechBubbleIcon } from "./icons"
 import "./markdown.css"
 
 /* Markdown rendered inert, for an ask (#519, RT-6.43 step 6, ADR-015's addition of

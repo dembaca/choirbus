@@ -21,9 +21,13 @@ describe("reads (#285)", () => {
     const thread = [post("root", "agent-x", null), post("r1", "agent-x", "root"), post("r2", "DiOn", "root"),
       post("r3", "Dion D", "root"), post("r4", "carol", "root"), post("r5", "agent-y", "root")]
     expect(repliesByOthers(thread, "root", me)).toBe(3)  // r1, r4, r5
-    // a person's posts name her hu:<anchor> (#796 review): her own replies count as hers
-    const hers = [post("root", "agent-x", null), post("r6", "hu:dion", "root"), post("r7", "hu:carol", "root")]
-    expect(repliesByOthers(hers, "root", me)).toBe(1)   // carol's alone
+    // a person's posts name her by her anchor — hu: with ~ for its dot, neither her
+    // login name nor her display name (#796 review): her own replies count as hers
+    const anchored: Operator = { ...me, username: "dion", anchor: "pat.k" }
+    const hers = [post("root", "agent-x", null), post("r6", "hu:pat~k", "root"), post("r7", "hu:carol", "root")]
+    expect(repliesByOthers(hers, "root", anchored)).toBe(1)   // carol's alone
+    const bare = [post("root", "agent-x", null), post("r8", "hu:dion", "root")]
+    expect(repliesByOthers(bare, "root", anchored)).toBe(0)   // her login name's own is not another's
     expect(repliesByOthers(thread, "root", null)).toBe(5)  // nobody known: only the root is left out
     expect(repliesByOthers([post("root", "x", null)], "root", me)).toBe(0)
     // never opened: all of them; seen up to 2: the rest; fewer than seen: none

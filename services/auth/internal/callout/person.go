@@ -58,11 +58,11 @@ const DefaultMaxLogins = 8
 // maxPersonSubs: the login's subscriptions — the deliver subjects of an
 // operator's seven consumers (presence, stats, notices, goals, askcards,
 // prompts, trust, #1595; a member's six have no stats), the answers of the
-// console's requests (deliver.person.<login>.req.>, #796) and the thread
-// reads' own (deliver.person.<login>.thread.<read>, #796), two of them while
-// a page's turn exchanges the old one's subscription for the new one's — ten
-// at once at the worst; the server counts them per connection, so a reconnect
-// holds the same ten again (pinned by
+// console's requests (deliver.person.<login>.req.>, #796) and the one thread
+// read's own (deliver.person.<login>.thread.<read>, #796) — the reads run one
+// at a time (the reader's lock), so an operator's worst is nine, a member's
+// eight, and the tenth is a spare; the server counts them per connection, so
+// a reconnect holds the same ten again (pinned by
 // TestAPersonsSubscriptionsFitTheConsolesConsumersThroughAReconnect).
 const maxPersonSubs = 10
 
