@@ -46,6 +46,7 @@ func TestTheBridgeReadsTheMembershipsAfterEveryRestart(t *testing.T) {
 	mustPublish(t, nc, "presence.member.home.agent-a", `{"v":1}`)
 	mustPublish(t, nc, "presence.member.guest.agent-a", `{"v":1}`)
 	mustPublish(t, nc, "presence.member.home.agent-b", `{"v":1}`)
+	waitStored(t, nc, "PRESENCE", 3)
 
 	start := func() (*Snapshot, *MembersReader, func()) {
 		snap := New()
