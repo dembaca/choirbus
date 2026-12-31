@@ -39,11 +39,20 @@ def state_word(body: str | bytes | None) -> str:
     return word if _STATE.fullmatch(word) else "no plain word"
 
 
+MADE_HERE = "browser-"      # how the name of every home begins that a test makes (conftest.py); no home of the seed does
+
+
+def made_here(home: str) -> bool:
+    return home.startswith(MADE_HERE)
+
+
+def home_of(body: str | bytes | None) -> str:
+    """The home a request to `/v1/trust/send` was for; "" when it names none."""
+    return _field(body, "home")
+
+
 def homes_sent_to(bodies: list[str | None]) -> str:
-    """For how many homes these requests were, and how many of those the tests made: numbers, never the names. The page
-    sends a setting to every home of the person, and passes over a `refused` where no agent of theirs runs
-    (console/web/src/ui/approvalsSign.ts); the tests' agents run only in homes the tests made."""
-    homes = {_field(body, "home") for body in bodies}
-    ours = [home for home in homes if home.startswith("browser-")]
-    return f"{len(bodies)} requests for {len(homes)} different homes, {len(ours)} of them made by these tests " \
-           "(expected with `refused`: homes without an agent of the person)"
+    """For how many homes these requests were, and how many of those the tests made: numbers, never the names."""
+    homes = {home_of(body) for body in bodies}
+    return f"{len(bodies)} requests for {len(homes)} different homes, {len([h for h in homes if made_here(h)])} of them " \
+           "made by these tests (expected with `refused`: homes without an agent of the person)"

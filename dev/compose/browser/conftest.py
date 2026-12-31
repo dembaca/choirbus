@@ -5,19 +5,76 @@ from __future__ import annotations
 
 import os
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlsplit
 
 import pytest
 
 if TYPE_CHECKING:
     from agents import BusAgent
-    from playwright.sync_api import Browser, BrowserContext, Page, Response
+    from playwright.sync_api import Browser, BrowserContext, Page, Response, WebError
+    from watch import Watch
 
 
 CONTEXTS: pytest.StashKey[list[BrowserContext]] = pytest.StashKey()     # the browsers a test opened
+WATCH: pytest.StashKey[Watch] = pytest.StashKey()       # and what went wrong in them
+
+
+# run.sh stops all tests after 12 minutes, and then nothing of what they said is printed. So a test begins only when it
+# could use up its own limit, then PICTURE_SEC and TEARDOWN_SEC, and still end before that: the pictures (320 s) until
+# 5:00, any other (180 s) until 7:20. In a sound run the pictures begin after about 2 minutes and the last test after 5.
+ALL_SEC = 710       # the 12 minutes, less what pytest needs to start
+PICTURE_SEC = 30
+TEARDOWN_SEC = 60
+BEGAN = time.monotonic()
+
+
+def _limit(item: pytest.Item, seconds: float) -> None:
+    """Another limit from here on, in the place of the one that runs."""
+    from pytest_timeout import Settings
+
+    item.config.hook.pytest_timeout_set_timer(item=item, settings=Settings(seconds, "signal", False, False))
+
+
+def _end_all(item: pytest.Item, ends: Iterable[Callable[[], object]]) -> None:
+    """Every one of them, also after one that fails or hangs; then the first error."""
+    errors: list[BaseException] = []
+    for end in ends:
+        try:
+            end()
+        except pytest.fail.Exception as exc:    # the limit struck, and it strikes once: a new one for the rest
+            errors.append(exc)
+            _limit(item, PICTURE_SEC)
+        except Exception as exc:  # noqa: BLE001 - raised below
+            errors.append(exc)
+    if errors:
+        raise errors[0]
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtest_setup(item: pytest.Item) -> None:
+    marker = item.get_closest_marker("timeout")
+    own = float(marker.args[0] if marker else item.config.getini("timeout"))
+    if time.monotonic() - BEGAN + own + PICTURE_SEC + TEARDOWN_SEC > ALL_SEC:
+        pytest.fail("not begun: the tests before it took too long")
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item: pytest.Item) -> Iterator[None]:
+    """A limit of its own: after a failure pytest-timeout has taken the test's away."""
+    _limit(item, TEARDOWN_SEC)
+    return (yield)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
+    """A test whose steps all went well fails here when its pages did not, so that it leaves its pictures. What comes
+    later, or beside a failure of the test's own, `new_context` raises at its end."""
+    yield
+    if (watch := item.stash.get(WATCH, None)) is not None:
+        watch.check()
 
 
 @pytest.hookimpl(hookwrapper=True)
@@ -40,7 +97,13 @@ def _pictures(item: pytest.Item) -> None:
     for number, page in enumerate(pages, 1):
         from steps import picture_of_failure
 
-        print(picture_of_failure(page, f"failure-{item.name}-{number}"))
+        _limit(item, PICTURE_SEC)       # the test's own would strike here, outside of any test
+        try:
+            print(picture_of_failure(page, f"failure-{item.name}-{number}"))
+        except pytest.fail.Exception:
+            print("no picture of the page: it took too long")
+            break       # one that hangs is enough: the time is reckoned with one
+    item.config.hook.pytest_timeout_cancel_timer(item=item)
 
 
 @pytest.fixture(scope="session")
@@ -65,42 +128,35 @@ def chromium(stack: None) -> Iterator[Browser]:
 
 @pytest.fixture
 def new_context(chromium: Browser, request: pytest.FixtureRequest) -> Iterator[Callable[..., BrowserContext]]:
-    """A browser of a person's own, with no cookies: `new_context(width=390)` for a narrow one."""
-    from playwright.sync_api import Error
-    from scrub import homes_sent_to, place, state_word
+    """A browser of a person's own, with no cookies: `new_context(width=390)` for a narrow one. An uncaught error of
+    a page and an unexpected answer of the console's fail the test (watch.py)."""
     from smoke_common import CONSOLE
+    from watch import Watch
 
     opened: list[BrowserContext] = []
     request.node.stash[CONTEXTS] = opened
-    refused: list[str] = []
-    settings: list[str | None] = []     # the refused sends of a person's own settings; only their homes are counted
+    watch = request.node.stash[WATCH] = Watch(CONSOLE)
 
-    def why(response: Response) -> str:
-        """The state word of a refused send of a setting: which of the console's reasons it was."""
-        if response.status != 403 or urlsplit(response.url).path != "/v1/trust/send":
-            return ""
-        settings.append(response.request.post_data)
-        try:
-            return f" ({state_word(response.body())})"
-        except Error:
-            return " (its answer could not be read)"
+    def answered(response: Response) -> None:
+        asked = response.request
+        watch.answered(response.status, asked.method, response.url, lambda: asked.post_data, response.body)
 
-    def note(response: Response) -> None:
-        if response.status >= 400 and response.url.startswith(f"{CONSOLE}/"):
-            refused.append(f"{response.status} {response.request.method} {place(response.url)}{why(response)}")
+    def failed(error: WebError) -> None:
+        watch.page_error(getattr(error.error, "name", None), getattr(error.error, "stack", None))
 
     def make(width: int = 1280, height: int = 900) -> BrowserContext:
         opened.append(chromium.new_context(viewport={"width": width, "height": height}, locale="en-US"))
-        opened[-1].on("response", note)
+        opened[-1].on("response", answered)
+        opened[-1].on("weberror", failed)
         return opened[-1]
 
     yield make
-    if refused:
-        print(f"what the console refused the page: {', '.join(refused)}")
-    if settings:
-        print(f"refused settings: {homes_sent_to(settings)}")
-    for context in opened:
-        context.close()
+    try:
+        _end_all(request.node, [context.close for context in opened])
+    finally:    # after the closing: what was still on its way has come with it
+        for note in watch.notes():
+            print(note)
+        watch.check()
 
 
 @pytest.fixture
@@ -116,22 +172,24 @@ def first_home(stack: None) -> None:
     speak there (NATS: Publish Violation on `presence.bridge.<home>.v1`) and agents cannot ask there until another home
     comes or the credential runs out (an hour). In the runs of this stack that gap lasted past the first two homes.
     Take this out once the bridge asks for the rights itself: the tests then prove it."""
+    from scrub import MADE_HERE
     from steps import make_home
 
-    make_home("carol", f"browser-first-{time.time_ns() // 1_000_000}")
+    make_home("carol", f"{MADE_HERE}first-{time.time_ns() // 1_000_000}")
     time.sleep(10)      # the bridge's first list is taken, so that the next home makes it connect again
 
 
 @pytest.fixture
 def home(first_home: None) -> Callable[[str], str]:
     """`home("carol")`: a new home of carol's."""
+    from scrub import MADE_HERE
     from steps import make_home
 
-    return lambda user: make_home(user, f"browser-{time.time_ns() // 1_000_000}")
+    return lambda user: make_home(user, f"{MADE_HERE}{time.time_ns() // 1_000_000}")
 
 
 @pytest.fixture
-def no_passkeys(stack: None) -> Iterator[Callable[[str], None]]:
+def no_passkeys(stack: None, request: pytest.FixtureRequest) -> Iterator[Callable[[str], None]]:
     """`no_passkeys("carol")`: her key list is empty now and is emptied after the test, so that every test may add
     a first passkey, in whatever order they run."""
     from steps import drop_passkeys
@@ -143,12 +201,11 @@ def no_passkeys(stack: None) -> Iterator[Callable[[str], None]]:
         people.append(user)
 
     yield clear
-    for user in people:
-        drop_passkeys(user)
+    _end_all(request.node, [partial(drop_passkeys, user) for user in people])
 
 
 @pytest.fixture
-def agent(stack: None) -> Iterator[Callable[[str, str], BusAgent]]:
+def agent(stack: None, request: pytest.FixtureRequest) -> Iterator[Callable[[str, str], BusAgent]]:
     """`agent("carol", home)`: an agent of carol's in that home, on the bus until the test ends. Start it before the
     person signs in in the browser: a login's rights in a home come with the credential made at the sign-in."""
     from agents import BusAgent
@@ -160,8 +217,7 @@ def agent(stack: None) -> Iterator[Callable[[str, str], BusAgent]]:
         return running[-1].start()
 
     yield start
-    for one in running:
-        one.stop()
+    _end_all(request.node, [one.stop for one in running])
 
 
 @pytest.fixture

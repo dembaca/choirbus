@@ -1,0 +1,402 @@
+"""The console's browser test turns red where a page goes wrong beside its steps, and its helpers do not pass over what
+they did not see (#1810): dev/compose/browser/watch.py, conftest.py and steps.py. No stack and no browser: conftest.py
+runs in a pytest of its own with a made-up browser, steps.py with a made-up page."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import Any
+
+import pytest
+
+BROWSER = Path(__file__).resolve().parents[2] / "dev" / "compose" / "browser"
+CONSOLE = "http://localhost:8747"
+SEND = f"{CONSOLE}/v1/trust/send"
+FREE = "some free text"
+
+
+def _load(name: str, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    spec = importlib.util.spec_from_file_location(name, BROWSER / f"{name}.py")
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, name, module)
+    spec.loader.exec_module(module)
+    return module
+
+
+# --- what a page may get from the console -----------------------------------------------
+
+@pytest.fixture
+def watch_module(monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    _load("scrub", monkeypatch)
+    return _load("watch", monkeypatch)
+
+
+def _answer(module: ModuleType, status: int, method: str, url: str, home: str | None = "lab", state: str = "refused") -> Any:
+    watch = module.Watch(CONSOLE)
+    sent = None if home is None else json.dumps({"home": home, "envelope": FREE})
+    watch.answered(status, method, url, lambda: sent, lambda: json.dumps({"state": state, "error": FREE}).encode())
+    return watch
+
+
+@pytest.mark.parametrize(("status", "method", "url"), [
+    (200, "GET", f"{CONSOLE}/v1/stats"), (302, "GET", f"{CONSOLE}/login"), (429, "GET", f"{CONSOLE}/v1/keys"),
+    (429, "POST", f"{CONSOLE}/v1/homes/act"), (403, "POST", SEND), (500, "GET", "http://localhost:8081/realms/x")])
+def test_what_a_sound_console_answers_is_no_fault(watch_module: ModuleType, status: int, method: str, url: str) -> None:
+    _answer(watch_module, status, method, url).check()
+
+
+@pytest.mark.parametrize(("status", "method", "url", "home", "state"), [
+    (500, "GET", f"{CONSOLE}/v1/stats", "lab", "x"), (401, "GET", f"{CONSOLE}/v1/me", "lab", "x"),
+    (404, "GET", f"{CONSOLE}/assets/a.js", "lab", "x"), (503, "POST", SEND, "lab", "refused"),
+    (403, "GET", SEND, "lab", "refused"), (403, "POST", f"{CONSOLE}/v1/keys/act", "lab", "refused"),
+    (403, "POST", SEND, "lab", "login_stale"), (403, "POST", SEND, "browser-17", "refused"),
+    (403, "POST", SEND, "browser-first-17", "refused"), (403, "POST", SEND, None, "refused")])
+def test_any_other_refusal_is_a_fault(watch_module: ModuleType, status: int, method: str, url: str,
+                                      home: str | None, state: str) -> None:
+    with pytest.raises(watch_module.PageFault, match=str(status)):
+        _answer(watch_module, status, method, url, home, state).check()
+
+
+def test_a_fault_shows_no_query_no_home_and_of_the_body_the_state_word(watch_module: ModuleType) -> None:
+    with pytest.raises(watch_module.PageFault) as fault:
+        _answer(watch_module, 403, "POST", f"{SEND}?code=abcdefgh", "browser-17", "refused").check()
+    assert str(fault.value) == f"the page went wrong: 403 POST {SEND} (refused)"
+
+
+def test_an_answer_that_cannot_be_read_is_a_fault_without_the_error_s_text(watch_module: ModuleType) -> None:
+    def broken() -> bytes:
+        raise RuntimeError(FREE)
+    watch = watch_module.Watch(CONSOLE)
+    watch.answered(403, "POST", SEND, lambda: json.dumps({"home": "lab"}), broken)
+    with pytest.raises(watch_module.PageFault) as fault:
+        watch.check()
+    assert "could not be read" in str(fault.value) and FREE not in str(fault.value)
+
+
+def test_the_answers_allowed_for_1883_are_counted(watch_module: ModuleType) -> None:
+    watch = watch_module.Watch(CONSOLE)
+    for _ in range(3):
+        watch.answered(429, "GET", f"{CONSOLE}/v1/keys", lambda: None, lambda: b"")
+    assert watch.notes()[1:] == ["answers with 429, allowed until #1883 is fixed: 3"]
+
+
+def test_the_expected_refusals_are_told_and_a_fault_only_once(watch_module: ModuleType) -> None:
+    watch = _answer(watch_module, 403, "POST", SEND)
+    assert watch.notes()[0] == f"what the console refused the page: 403 POST {SEND} (refused)"
+    assert watch.notes()[1].startswith("refused settings: 1 requests for 1 different homes, 0 of them made by these tests")
+    watch.page_error("TypeError", None)
+    with pytest.raises(watch_module.PageFault):
+        watch.check()
+    watch.check()
+
+
+@pytest.mark.parametrize(("name", "stack", "said"), [
+    ("TypeError", f"TypeError: {FREE}\n    at f ({CONSOLE}/assets/a.js:1:234)\n    at g ({CONSOLE}/b.js:5:6)",
+     f"uncaught TypeError at {CONSOLE}/assets/a.js:1:234"),
+    ("Error", f"Error: {FREE}\n    at {CONSOLE}/assets/a.js?code=abcdefgh:1:2", f"uncaught Error at {CONSOLE}/assets/a.js:1:2"),
+    ("Error", f"Error: {FREE} {CONSOLE}/x.js:1:2", "uncaught Error at a place it does not tell"),
+    (FREE, None, "uncaught an error of no plain type at a place it does not tell"),
+    (None, "", "uncaught an error of no plain type at a place it does not tell")])
+def test_a_page_s_error_shows_its_type_and_place_alone(watch_module: ModuleType, name: str | None, stack: str | None,
+                                                       said: str) -> None:
+    watch = watch_module.Watch(CONSOLE)
+    watch.page_error(name, stack)
+    with pytest.raises(watch_module.PageFault) as fault:
+        watch.check()
+    assert str(fault.value) == f"the page went wrong: {said}"
+
+
+# --- conftest.py, in a pytest of its own ----------------------------------------------------
+
+STUBS = {
+    "smoke_common.py": f"CONSOLE = {CONSOLE!r}\n",
+    "steps.py": """
+import os, time
+
+dropped = []
+
+def picture_of_failure(page, name):
+    if "picture hangs" in os.environ["WRONG"]:
+        time.sleep(60)
+    return f"picture {name}"
+
+def drop_passkeys(user):
+    print(f"keys of {user} dropped")
+    dropped.append(user)
+    if user in os.environ["WRONG"] and dropped.count(user) > 1:     # at the end, not where the test begins
+        raise RuntimeError("no keys dropped")
+""",
+    "agents.py": """
+import os
+
+class BusAgent:
+    def __init__(self, name, person, home):
+        self.name = name
+    def start(self):
+        return self
+    def stop(self):
+        print(f"{self.name} stopped")
+        if self.name in os.environ["WRONG"]:
+            raise RuntimeError("not stopped")
+""",
+    "playwright/__init__.py": "",
+    "playwright/sync_api.py": "",
+    "test_it.py": f'''
+import os, threading, time
+from types import SimpleNamespace as Any
+import pytest
+
+WRONG = os.environ["WRONG"]
+
+class Context:
+    def __init__(self):
+        self.calls, self.pages, self.at_the_end = {{}}, ["a page"], ""
+    def on(self, event, call):
+        self.calls[event] = call
+    def goes_wrong(self, how):
+        if how == "answer":
+            self.calls["response"](Any(status=500, url="{CONSOLE}/v1/stats?a=b", body=lambda: b"{FREE}",
+                                       request=Any(method="GET", post_data=None)))
+        elif how == "error":
+            self.calls["weberror"](Any(error=Any(name="TypeError", stack=None)))
+        elif how == "hangs":
+            time.sleep(60)
+        elif how == "close":
+            raise RuntimeError("not closed")
+    def close(self):
+        print("a browser ended")
+        self.goes_wrong(self.at_the_end)
+
+@pytest.fixture(scope="session")
+def chromium():
+    return Any(new_context=lambda **how: Context())
+
+@pytest.fixture(scope="session")
+def stack():
+    pass
+
+def test_before():
+    assert "before" not in WRONG, "the reason of the one before"
+
+def test_it(new_context, agent, no_passkeys):
+    typed = os.environ["TYPED"]
+    threading.Thread(target=lambda text: time.sleep(30), args=(typed,), daemon=True).start()
+    for n in "ab":
+        agent("carol", n)
+        no_passkeys(f"user-{{n}}")
+    first, second = new_context(), new_context()
+    how, when = WRONG.split()[:2]
+    if when == "late":
+        first.at_the_end = how
+    else:
+        second.goes_wrong(how)
+    assert "fails" not in WRONG
+''',
+}
+TYPED = "typed-" + "into-a-field"
+
+
+def _run(folder: Path, wrong: str, **constants: float) -> subprocess.CompletedProcess[str]:
+    for name in ("conftest.py", "watch.py", "scrub.py"):
+        (folder / name).write_text((BROWSER / name).read_text())
+    conftest = (folder / "conftest.py").read_text()
+    for name, value in constants.items():
+        assert conftest.count(f"\n{name} = ") == 1
+        conftest = conftest.replace(f"\n{name} = ", f"\n{name} = {value} or ")
+    (folder / "conftest.py").write_text(conftest)
+    for name, text in STUBS.items():
+        (folder / name).parent.mkdir(exist_ok=True)
+        (folder / name).write_text(text)
+    (folder / "pytest.ini").write_text("[pytest]\naddopts = -s --tb=short -rN\ntimeout = 2\ntimeout_method = signal\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")} | {"WRONG": wrong, "TYPED": TYPED}
+    return subprocess.run([sys.executable, "-m", "pytest", "-p", "no:cacheprovider", "-c", "pytest.ini", "test_it.py"],
+                          cwd=folder, env=env, capture_output=True, text=True, timeout=50, check=False)
+
+
+def _all_ended(said: str) -> bool:
+    return (said.count("a browser ended") == 2 and said.count("browser-1 stopped") == said.count("browser-2 stopped") == 1
+            and said.count("keys of user-a dropped") == said.count("keys of user-b dropped") == 2)
+
+
+@pytest.mark.parametrize(("wrong", "result"), [
+    ("nothing early", "2 passed"), ("answer early", "1 failed, 1 passed"), ("error early", "1 failed, 1 passed"),
+    ("answer late", "2 passed, 1 error"), ("error late", "2 passed, 1 error")])
+def test_a_page_that_goes_wrong_turns_the_run_red(tmp_path: Path, wrong: str, result: str) -> None:
+    run = _run(tmp_path, wrong)
+    assert f"= {result} in " in run.stdout, run.stdout + run.stderr
+    assert run.returncode == (0 if result == "2 passed" else 1)
+    assert _all_ended(run.stdout)
+    assert result == "2 passed" or "PageFault: the page went wrong: " in run.stdout
+    assert run.stdout.count("picture failure-test_it-") == (2 if "failed" in result else 0)
+    assert FREE not in run.stdout
+
+
+@pytest.mark.parametrize(("wrong", "said"), [
+    ("close late", "not closed"), ("nothing early browser-1", "not stopped"), ("nothing early user-a", "no keys dropped")])
+def test_what_does_not_end_is_reported_and_the_rest_is_ended(tmp_path: Path, wrong: str, said: str) -> None:
+    run = _run(tmp_path, wrong)
+    assert run.returncode == 1 and said in run.stdout
+    assert _all_ended(run.stdout), run.stdout
+
+
+@pytest.mark.parametrize(("wrong", "result"), [
+    ("hangs early before", "2 failed"), ("hangs late before", "1 failed, 1 passed, 1 error"),
+    ("hangs late before fails", "2 failed, 1 error"),       # after a failure pytest-timeout sets no limit any more
+    ("hangs early before picture hangs", "2 failed")])
+def test_a_test_that_hangs_ends_by_its_limit_and_the_others_reasons_are_told(tmp_path: Path, wrong: str, result: str) -> None:
+    run = _run(tmp_path, wrong, TEARDOWN_SEC=2, PICTURE_SEC=2)
+    assert f"= {result} in " in run.stdout, run.stdout + run.stderr
+    assert "the reason of the one before" in run.stdout and re.search(r"Timeout \(>2(\.0)?s\) from pytest-timeout", run.stdout)
+    assert _all_ended(run.stdout), run.stdout
+    assert ("no picture of the page: it took too long" in run.stdout) is ("picture" in wrong)
+    assert "Stack of Thread" in run.stdout, "the case is that pytest-timeout shows the other threads"
+    assert TYPED not in run.stdout + run.stderr
+
+
+def test_no_test_begins_when_its_limit_would_end_after_run_sh_s(tmp_path: Path) -> None:
+    run = _run(tmp_path, "nothing early", ALL_SEC=91)
+    assert "not begun: the tests before it took too long" in run.stdout and "= 2 errors in " in run.stdout
+
+
+def test_the_limits_fit_into_run_sh_s() -> None:
+    minutes = re.search(r'^phase "tests" (\d+) ', (BROWSER / "run.sh").read_text(), re.MULTILINE)
+    all_of_them = re.search(r"^ALL_SEC = (\d+)", (BROWSER / "conftest.py").read_text(), re.MULTILINE)
+    assert minutes and all_of_them and int(all_of_them[1]) < int(minutes[1]) * 60
+
+
+@pytest.mark.parametrize(("fails", "tries", "code"), [("", 1, 0), ("1", 2, 0), ("12", 2, 1)])
+def test_the_browser_is_fetched_a_second_time_and_must_start(tmp_path: Path, fails: str, tries: int, code: int) -> None:
+    tool = tmp_path / "tool"
+    tool.write_text(f"""#!/bin/sh
+if [ "$1" = python ]; then echo it starts; exit; fi
+echo "$@" >> {tmp_path}/tries
+case "{fails}" in *$(($(wc -l < {tmp_path}/tries)))*) exit 1 ;; esac
+""")
+    (tmp_path / "timeout").write_text("#!/bin/sh\nshift 2\nexec \"$@\"\n")
+    for made in ("tool", "timeout"):
+        (tmp_path / made).chmod(0o755)
+    run = subprocess.run([str(BROWSER / "install.sh"), str(tool)], capture_output=True, text=True, timeout=30, check=False,
+                         env={"PATH": f"{tmp_path}:{os.environ['PATH']}"})
+    assert run.returncode == code, run.stdout + run.stderr
+    assert (tmp_path / "tries").read_text().splitlines() == ["playwright install --only-shell chromium"] * tries
+    assert ("it starts" in run.stdout) is (code == 0)
+
+
+# --- the steps ------------------------------------------------------------------------------
+
+OWN = "made-up-value-of-this-stack"
+
+
+@pytest.fixture
+def steps(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ModuleType:
+    def stub(name: str, **has: object) -> None:
+        module = ModuleType(name)
+        vars(module).update(has)
+        monkeypatch.setitem(sys.modules, name, module)
+
+    def nothing(*_args: object) -> None:
+        raise AssertionError("not in this test")
+
+    stub("playwright")
+    stub("playwright.sync_api", Error=type("Error", (Exception,), {}), Locator=object, Page=object, expect=nothing)
+    stub("approve")
+    stub("smoke_common", CONSOLE=CONSOLE, ISSUER="http://localhost:8081/realms/x", **dict.fromkeys(
+        ("_owned", "console_browser", "console_fetch", "homes_act", "homes_list"), nothing))
+    for name in ("logcheck", "scrub", "pictures"):
+        _load(name, monkeypatch)
+    module = _load("steps", monkeypatch)
+    monkeypatch.setattr(module, "SCREENSHOTS", tmp_path / "screenshots")
+    monkeypatch.setattr(module.logcheck, "own_secrets", lambda _compose: {OWN})
+    monkeypatch.setattr(module, "person_session", lambda _user: "a session")
+    monkeypatch.setattr(module.time, "sleep", lambda _sec: None)
+    return module
+
+
+class _Page:
+    """A page that shows `before`, and `after` once its picture was taken."""
+
+    def __init__(self, before: str = "Manage", after: str | None = None, url: str = f"{CONSOLE}/?view=homes",
+                 passwords: int = 0) -> None:
+        self.url, self.frames, self.shown, self.passwords = url, ["main"], before, passwords
+        self.after = before if after is None else after
+
+    def title(self) -> str:
+        return "Choirbus"
+
+    def locator(self, what: str) -> Any:
+        return SimpleNamespace(count=lambda: self.passwords, inner_text=lambda timeout: self.shown)
+
+    def evaluate(self, _script: str) -> list[str]:
+        return []
+
+    def screenshot(self, **_how: object) -> bytes:
+        self.shown = self.after
+        return b"a picture"
+
+
+def test_a_page_with_nothing_to_hide_is_pictured(steps: ModuleType) -> None:
+    assert steps.screenshot(_Page(), "homes").read_bytes() == b"a picture"
+
+
+@pytest.mark.parametrize("page", [
+    _Page(f"it says {OWN} here"), _Page(after=f"it says {OWN} here"), _Page("your code: BCDF-GHJK"), _Page(passwords=1),
+    _Page(url="http://localhost:8081/realms/x"), _Page(url=f"{CONSOLE}/?state=abcdefgh")])
+def test_a_refused_picture_fails_the_test_and_names_only_the_kind(steps: ModuleType, page: _Page) -> None:
+    with pytest.raises(steps.StepFailed) as failed:
+        steps.screenshot(page, "homes")
+    assert str(failed.value).startswith("no picture homes: it ")
+    assert not any(word in str(failed.value) for word in (OWN, "BCDF", "8081", "abcdefgh"))
+    assert not steps.SCREENSHOTS.exists()
+    assert steps.picture_of_failure(page, "homes").startswith("no picture of the page: it ")
+
+
+def test_a_page_that_cannot_be_looked_at_fails_the_test_without_the_error_s_text(steps: ModuleType) -> None:
+    page = _Page()
+    page.title = lambda: (_ for _ in ()).throw(RuntimeError(FREE))  # type: ignore[method-assign]
+    with pytest.raises(steps.StepFailed, match=r"could not be looked at \(RuntimeError\)") as failed:
+        steps.screenshot(page, "homes")
+    assert FREE not in str(failed.value)
+
+
+def test_signed_patterns_that_were_not_there_are_not_forgotten(steps: ModuleType) -> None:
+    steps.forget_signed_patterns(SimpleNamespace(evaluate=lambda _script: 1))
+    with pytest.raises(steps.StepFailed, match="kept no signed pattern"):
+        steps.forget_signed_patterns(SimpleNamespace(evaluate=lambda _script: 0))
+
+
+@pytest.mark.parametrize("retired", [True, False])
+def test_whether_a_home_is_retired_waits_out_the_login_service_s_limit(steps: ModuleType, monkeypatch: pytest.MonkeyPatch,
+                                                                       retired: bool) -> None:
+    answers = iter([(429, "slow down"), (200, {"owned": [{"name": "a", "retired": retired}]})])
+    monkeypatch.setattr(steps, "homes_list", lambda _session: next(answers))
+    assert steps.is_retired("carol", "a") is retired
+
+
+def test_a_home_that_is_not_listed_is_no_home_that_is_not_retired(steps: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(steps, "homes_list", lambda _session: (200, {"owned": []}))
+    with pytest.raises(steps.StepFailed, match="does not list"):
+        steps.is_retired("carol", "a")
+
+
+def test_the_logins_a_person_got_credentials_for(steps: ModuleType) -> None:
+    def line(**more: object) -> str:
+        return json.dumps({"event": "issued", "path": "person-member", "person": "person-carol-x", "login": "one", **more})
+    log = "\n".join([line(), line(login="two"), line(), line(event="refused"), line(path="agent"),
+                      line(person="person-alice-x"), "plain text", "[1]"])
+    assert steps.logins_in(log, "carol") == ["one", "two", "one"]
+
+
+def test_a_new_session_is_not_the_one_before(steps: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    steps._sessions["carol"] = (0.0, "old")
+    asked: list[bool] = []
+    monkeypatch.setattr(steps, "person_session", lambda user: asked.append(user in steps._sessions))
+    steps.new_session("carol")
+    assert asked == [False]
