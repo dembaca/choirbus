@@ -55,7 +55,7 @@ def test_a_home_without_a_coordinator_and_back(page: Page, home: Callable[[str],
     _save(page, here, False, authenticator)
     # not only the page: the agent's host checked the signature against carol's key, and acts on the record
     said = one.info_until("pattern", lambda p: p.get("counts") is True)
-    assert (said.get("pattern"), said.get("effect")) == ("ad-hoc", "no crown")
+    assert (said.get("pattern"), said.get("effect")) == ("ad-hoc", "no crown"), "the agent has no crown under the pattern that counts"
 
     page.reload()
     open_home(page, here)
@@ -73,7 +73,7 @@ def test_a_home_without_a_coordinator_and_back(page: Page, home: Callable[[str],
 
     _save(page, here, True, authenticator)
     said = one.info_until("pattern", lambda p: p.get("counts") is True and p.get("pattern") == "coordinator")
-    assert said.get("effect") == "none"
+    assert said.get("effect") == "none", "the pattern with a coordinator changes nothing for the agent"
     page.reload()
     open_home(page, here)
     _stands(page, here, coordinator=True)

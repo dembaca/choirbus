@@ -21,7 +21,7 @@ import logcheck
 import pictures
 from playwright.sync_api import Error, Locator, Page, expect
 from scrub import place, scrub
-from smoke_common import CONSOLE, ISSUER, _owned, console_browser, console_fetch, homes_act, homes_list
+from smoke_common import CONSOLE, ISSUER, _owned, authd_log, console_browser, console_fetch, homes_act, homes_list
 
 SCREENSHOTS = Path(__file__).resolve().parent / "screenshots"
 KEYCLOAK_HOST = urlsplit(ISSUER).hostname
@@ -91,6 +91,17 @@ def logins_in(log: str, person: str) -> list[str]:
                 and str(said.get("person", "")).startswith(f"person-{person}")):
             found.append(str(said.get("login")))
     return found
+
+
+def logins_since(since: str, person: str) -> set[str]:
+    """`logins_in` of the login service's log from then on."""
+    return set(logins_in(authd_log(since), person))
+
+
+def new_logins(since: str, person: str, known: set[str]) -> int:
+    """How many of them are not among the known ones: a number, so that a test's `assert` holds neither the log nor a
+    login's id."""
+    return len(logins_since(since, person) - known)
 
 
 def _act(what: str, act: Callable[[], tuple[int, Any]], good: int, timeout: float = 30) -> Any:

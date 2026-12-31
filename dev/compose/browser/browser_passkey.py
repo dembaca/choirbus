@@ -25,5 +25,5 @@ def test_a_person_adds_a_passkey(page: Page, home: Callable[[str], str], no_pass
     page.goto(f"{CONSOLE}/?view=homes")
     add_passkey(page, "browser test")
 
-    assert authenticator.relying_parties() == ["localhost"]
+    assert authenticator.relying_parties() == ["localhost"], "the authenticator holds one passkey, for this console"
     screenshot(page, "passkey-added")

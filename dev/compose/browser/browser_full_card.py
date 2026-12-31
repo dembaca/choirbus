@@ -71,6 +71,8 @@ def test_a_yes_waits_for_the_full_card_and_is_then_signed(page: Page, home: Call
     assert authenticator.signatures() == before + 1, "the passkey signed once, for the session key's certificate"
     got = one.answer_to(ask)
     # `signed`: the agent's host checked the signature against carol's key
-    assert {k: got.get(k) for k in ("answer", "signed", "from_trusted_human")} == {
-        "answer": "yes", "signed": True, "from_trusted_human": True}
-    assert not got.get("unsigned") and not got.get("not_approver")
+    assert got.get("answer") == "yes", "the agent got the go"
+    assert got.get("signed") is True, "the host found the answer signed"
+    assert got.get("from_trusted_human") is True, "the host counts the answer as a trusted human's"
+    assert not got.get("unsigned"), "the answer is not marked unsigned"
+    assert not got.get("not_approver"), "the answer is not marked as from someone who may not approve"

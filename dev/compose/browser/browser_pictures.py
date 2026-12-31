@@ -56,7 +56,7 @@ def _fill(page: Page, agents: list[BusAgent]) -> tuple[BusAgent, str]:
                       answers=["Compact at turn end", "Ask before each step"], context="Both ways lead there.")
     show_view(page, "asks")
     send_answer(unfold_ask(page, QUESTION), "Compact at turn end")
-    assert third.answer_to(asked).get("chosen") == "Compact at turn end"
+    assert third.answer_to(asked).get("chosen") == "Compact at turn end", "the agent got the answer that was chosen"
     needs = [one.ask_to_merge(number)[1] for number, one in enumerate((crown, other), start=10)]
     for need in needs:
         ask_item(page, need).wait_for(timeout=45_000)

@@ -10,10 +10,10 @@ from datetime import datetime, timezone
 from typing import TYPE_CHECKING
 
 from playwright.sync_api import Page, expect
-from smoke_common import CONSOLE, authd_log
+from smoke_common import CONSOLE
 from steps import (
-    Authenticator, add_passkey, answer_button, home_row, is_retired, logins_in, new_session, remove_home, show_view,
-    sign_in, terminal_line, unfold_ask,
+    Authenticator, add_passkey, answer_button, home_row, is_retired, logins_since, new_logins, new_session, remove_home,
+    show_view, sign_in, terminal_line, unfold_ask,
 )
 
 if TYPE_CHECKING:
@@ -39,13 +39,14 @@ def test_an_ask_can_be_answered_after_another_home_was_closed(page: Page, home: 
     # Before the sign-in: the login's one reader then names both homes from its start, and no early renewal for a
     # new home (early.py) makes it anew meanwhile.
     one = agent(PERSON, staying)
-    others = set(logins_in(authd_log(EVER), PERSON))    # carol's logins that are not this page's
+    others = logins_since(EVER, PERSON)     # carol's logins that are not this page's
     Authenticator(page)
     sign_in(page, PERSON)
     page.goto(f"{CONSOLE}/?view=homes")
     add_passkey(page, "closing test")
     one.pinned()
-    assert set(logins_in(authd_log(EVER), PERSON)) - others, "the login service's log names the credentials it gives"
+    came = new_logins(EVER, PERSON, others)
+    assert came > 0, "the login service's log names the credentials it gives"
     page.evaluate("window.sameLoad = true")
 
     # both homes open: the cards come
@@ -58,7 +59,7 @@ def test_an_ask_can_be_answered_after_another_home_was_closed(page: Page, home: 
     expect(home_row(page, staying)).to_be_visible()
     remove_home(page, closing)
     closed = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    assert is_retired(PERSON, closing)
+    assert is_retired(PERSON, closing), "the login service says that the home is retired"
     page.wait_for_timeout(SWEEP_SEC * 1000)
 
     show_view(page, "asks")
@@ -69,5 +70,6 @@ def test_an_ask_can_be_answered_after_another_home_was_closed(page: Page, home: 
     expect(go).to_be_enabled(timeout=max(1.0, GO_WITHIN_SEC - (time.monotonic() - asked)) * 1000)
     print(f"after the other home was closed, go was enabled {time.monotonic() - asked:.1f} s after the ask")
     expect(terminal_line(item)).to_have_count(0)
-    assert not set(logins_in(authd_log(closed), PERSON)) - others, "no new credential meanwhile: it would have brought the card too"
+    came = new_logins(closed, PERSON, others)
+    assert came == 0, "no new credential meanwhile: it would have brought the card too"
     assert page.evaluate("window.sameLoad") is True, "the page was not loaded again"

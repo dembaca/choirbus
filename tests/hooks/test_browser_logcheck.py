@@ -160,6 +160,10 @@ def test_a_word_that_only_resembles_a_device_code_is_shown(compose: Path, text: 
     assert logcheck.found(text, logcheck.own_secrets(compose)) == []
 
 
+def test_a_device_code_behind_a_written_line_end_is_found(compose: Path) -> None:
+    assert logcheck.found(r"'your code:\nBCDF-GHJK\n'", logcheck.own_secrets(compose)) == ["a device login's code"]
+
+
 def _no_env(d: Path) -> None:
     (d / ".env").unlink()
 

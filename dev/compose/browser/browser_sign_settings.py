@@ -45,9 +45,9 @@ def test_the_first_passkey_signs_the_unsigned_settings(page: Page, home: Callabl
     expect(default_settings(page).get_by_text(NOT_SIGNED).first).to_be_visible()
     # the host takes both without a signature, and says so
     said = one.info_until("foreign_requests", lambda f: f.get("level") == "nobody")
-    assert said.get("unsigned") == COUNTS_UNSIGNED
+    assert said.get("unsigned") == COUNTS_UNSIGNED, "the host takes the setting for who may ask unsigned, and says so"
     said = one.info_until("follow", lambda f: f.get("home") == here)
-    assert said.get("unsigned") == COUNTS_UNSIGNED
+    assert said.get("unsigned") == COUNTS_UNSIGNED, "the host takes the setting for the followed home unsigned, and says so"
 
     page.wait_for_timeout(REFILL_MS)
     add_passkey(page, DEVICE)
@@ -59,7 +59,7 @@ def test_the_first_passkey_signs_the_unsigned_settings(page: Page, home: Callabl
     # the host pins the key and then takes the signed records: an unsigned one counts no more, or says that it is one
     one.pinned()
     said = one.info_until("foreign_requests", lambda f: f.get("level") == "nobody" and "unsigned" not in f)
-    assert said.get("until")
+    assert said.get("until"), "the signed setting has an end"
     one.info_until("follow", lambda f: f.get("home") == here and "unsigned" not in f)
 
     page.wait_for_timeout(REFILL_MS)

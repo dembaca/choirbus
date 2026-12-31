@@ -290,6 +290,18 @@ case "{fails}" in *$(($(wc -l < {tmp_path}/tries)))*) exit 1 ;; esac
     assert ("it starts" in run.stdout) is (code == 0)
 
 
+def test_a_failed_assert_shows_no_value(tmp_path: Path) -> None:
+    """With the browser tests' own pytest.ini: what a call in an assert gave may be a service's log."""
+    (tmp_path / "pytest.ini").write_text((BROWSER / "pytest.ini").read_text())
+    (tmp_path / "browser_it.py").write_text(
+        f"def log():\n    return ' '.join({FREE.split()!r})\n\n\ndef test_it():\n    assert not log(), 'the reason'\n")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PYTEST_")}
+    run = subprocess.run([sys.executable, "-m", "pytest", "-c", "pytest.ini", "browser_it.py"], cwd=tmp_path, env=env,
+                         capture_output=True, text=True, timeout=50, check=False)
+    assert "= 1 failed in " in run.stdout and "the reason" in run.stdout, run.stdout + run.stderr
+    assert FREE not in run.stdout + run.stderr
+
+
 # --- the steps ------------------------------------------------------------------------------
 
 OWN = "made-up-value-of-this-stack"
@@ -309,7 +321,7 @@ def steps(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ModuleType:
     stub("playwright.sync_api", Error=type("Error", (Exception,), {}), Locator=object, Page=object, expect=nothing)
     stub("approve")
     stub("smoke_common", CONSOLE=CONSOLE, ISSUER="http://localhost:8081/realms/x", **dict.fromkeys(
-        ("_owned", "console_browser", "console_fetch", "homes_act", "homes_list"), nothing))
+        ("_owned", "authd_log", "console_browser", "console_fetch", "homes_act", "homes_list"), nothing))
     for name in ("logcheck", "scrub", "pictures"):
         _load(name, monkeypatch)
     module = _load("steps", monkeypatch)
@@ -392,6 +404,14 @@ def test_the_logins_a_person_got_credentials_for(steps: ModuleType) -> None:
     log = "\n".join([line(), line(login="two"), line(), line(event="refused"), line(path="agent"),
                       line(person="person-alice-x"), "plain text", "[1]"])
     assert steps.logins_in(log, "carol") == ["one", "two", "one"]
+
+
+def test_new_logins_are_a_number(steps: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    log = "\n".join(json.dumps({"event": "issued", "path": "person-member", "person": "person-carol-x", "login": login})
+                    for login in ("one", "two", "two", "three"))
+    monkeypatch.setattr(steps, "authd_log", lambda _since: log)
+    assert steps.logins_since("then", "carol") == {"one", "two", "three"}
+    assert steps.new_logins("then", "carol", {"one"}) == 2
 
 
 def test_a_new_session_is_not_the_one_before(steps: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:

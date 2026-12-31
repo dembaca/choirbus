@@ -27,7 +27,7 @@ def _is_expected(status: int, method: str, path: str, state: str, home: str) -> 
     """Whether a sound console gives a page this answer. Nothing else at or above 400 came in any run so far, a 401
     before the sign-in neither: the first page a test opens is `/login`.
 
-    - 429, everywhere: the login service takes ten requests of a person at once, then two a second . The page
+    - 429, everywhere: the login service takes ten requests of a person at once, then two a second. The page
       does not try again, which is #1883: this exception goes when that is fixed.
     - 403 `refused` of `POST /v1/trust/send`: the page sends a setting to every home of the person and passes over
       one where no agent of theirs runs (console/web/src/ui/approvalsSign.ts). That holds for the homes of the seed.

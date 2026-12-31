@@ -56,8 +56,9 @@ PATTERNS: dict[str, re.Pattern[str]] = {
     "an nkey seed": re.compile(r"\bS[ANUCOXP][A-Z2-7]{40,}"),
     "a private key": re.compile(r"(?i)BEGIN [A-Z ]*PRIVATE KEY"),
     "a login's code or state": re.compile(rf"(?i)\b(?:{_NAMES})=[^\s&\"']{{6,}}|type the code \S"),
-    # as a device login shows it, XXXX-XXXX; with a letter in it, so that no pair of years or numbers is one
-    "a device login's code": re.compile(r"(?<![A-Za-z0-9-])(?=[0-9-]*[A-Z])[A-Z0-9]{4}-[A-Z0-9]{4}(?![A-Za-z0-9-])"),
+    # as a device login shows it, XXXX-XXXX; with a letter in it, so that no pair of years or numbers is one;
+    # also behind a line's end that is written out, as in a quoted text
+    "a device login's code": re.compile(r"(?:(?<![A-Za-z0-9-])|(?<=\\[nrt]))(?=[0-9-]*[A-Z])[A-Z0-9]{4}-[A-Z0-9]{4}(?![A-Za-z0-9-])"),
     "a named secret": re.compile(rf"(?i)\b(?:{_SECRET_NAMES})\\?[\"']?\s?[=:]\s?\\?[\"']?[^\s\"'\\,;)]{{8,}}"),
     "a password in an address": re.compile(r"://[^\s/:@]+:[^\s/@]+@"),
     "a word in the form of a Mattermost token":
