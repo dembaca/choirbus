@@ -6,7 +6,7 @@ import type { ConsoleApi, KeysView, TrustOwn } from "../api/types"
 import { loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { followNumber, loadFollows, saveFollow, type SavedFollow } from "../trust/followStore"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
-import { checkSigner, parseEnvelope } from "../trust/envelope"
+import { checkSigner, listUsable, parseEnvelope } from "../trust/envelope"
 import { ownSettings, requestsAt, type ApprovalsRecord, type Delivered, type FollowRecord, type Found, type HomeKind, type OwnSettings, type RequestsRecord } from "../trust/ownSettings"
 import {
   APPROVAL_HOMES_MAX, APPROVAL_LEVELS, b64u, FOREIGN_LEVELS, LIFE, normalAnchor, SignedObjectError, TERM_MAX, unb64u, type ApprovalLevel, type ForeignLevel,
@@ -82,6 +82,7 @@ function refusedOf(own: OwnSettings, kind: WholeKind, found: Whole): { refused?:
  * to check (RT-6.64). Its envelope where it does not, null where it counts, undefined where that cannot be told. */
 async function lostOf(copy: Copy, anchor: string, keys: KeysView): Promise<Side["lost"]> {
   if (!signed(copy)) return null
+  if (!listUsable(keys)) return undefined
   try {
     await checkSigner(parseEnvelope(new TextEncoder().encode(copy.envelope)), anchor, keys)
     return null
@@ -163,8 +164,10 @@ interface Copies { approvals: Copy; requests: Copy }
 
 const REMOVED_AHEAD_SEC = 86_400
 
-/** A removal's time far in the future counts as not read (RT-6.52 step 1f). A day leaves room for a slow clock here. */
-export function timesRead(keys: KeysView): void {
+/** A list with keys, or with removed ones, that does not say what they were made for judges nothing: it counts as not
+ * read. So does a removal's time far in the future (RT-6.52 step 1f); a day leaves room for a slow clock here. */
+export function listRead(keys: KeysView): void {
+  if (!listUsable(keys) && keys.keys.length + keys.removed.length > 0) throw new Error("the list does not say what its keys were made for")
   if (keys.removed.some((k) => k.at > nowSec() + REMOVED_AHEAD_SEC)) throw new Error("a removal's time is far in the future")
 }
 
@@ -172,7 +175,7 @@ export function timesRead(keys: KeysView): void {
  * setting without a signature holds (RT-6.64): one sent in another browser is not shown, but it is not "nothing set"
  * either. Throws where a record cannot be judged: nothing is known then. */
 async function judged(anchor: string, got: TrustOwn, keys: KeysView, copies: Copies): Promise<OwnRead> {
-  timesRead(keys)
+  listRead(keys)
   const records = got.records.map((r) => ({ home: r.home, raw: unb64u(r.envelope) }))
   const own = await ownSettings(records, anchor, keys, nowSec())
   // one without a signature holds only while there never was a passkey

@@ -6,7 +6,7 @@
 // A `follow`, a `pattern` and a `mandate` count only on the subject of the home they name. A `chat-approvals` and a `foreign-requests` hold the
 // whole setting and name no home they were sent to, so nothing ties one to its subject but the sender's anchor.
 import type { KeysView } from "../api/types"
-import { checkSigner, dotted, parseEnvelope, type Checked, type Claim } from "./envelope"
+import { checkSigner, dotted, listUsable, parseEnvelope, type Checked, type Claim } from "./envelope"
 import {
   chatApprovalLevel, checkSignedTimes, digest, foreignRequestLevel, FOREIGN_LEVELS, INT_MAX, loads, SignedObjectError, SKEW_SEC,
   unb64u, type ApprovalLevel, type Bytes, type ChatApprovals, type ForeignLevel, type ForeignRequests, type Json, type Kind, type Pattern,
@@ -163,9 +163,14 @@ class Reading {
     this.refused.push({ at, home, kind: c.kind, iat: c.obj.iat, reason, ...gone })
   }
 
-  /** `signer-key` says that the record names the person themselves and a key that is not on their list. */
+  /** Whether the record names the person themselves and a key that is not on their list: `signer-key` says so, and
+   * `not-pinned` where the list is usable but no key is left on it. */
+  private offList(c: Claim | null, reason: string | null): boolean {
+    return reason === "signer-key" || (reason === "not-pinned" && listUsable(this.keys) && c?.obj.signer === dotted(this.me))
+  }
+
   private gone(c: Claim | null, reason: string | null): { gone?: number } {
-    const key = reason === "signer-key" ? this.keys.removed.find((k) => k.credential_id === c?.obj.signer_key) : undefined
+    const key = this.offList(c, reason) ? this.keys.removed.find((k) => k.credential_id === c?.obj.signer_key) : undefined
     return key === undefined ? {} : { gone: key.at }
   }
 
@@ -213,7 +218,7 @@ class Reading {
     })
     if (reason !== null) {
       this.refuse(home, at, c, reason, this.gone(c, reason))
-      if (reason === "signer-key") await this.unlisted(state, c, kind, at)
+      if (this.offList(c, reason)) await this.unlisted(state, c, kind, at)
       return
     }
     if (await this.hold(state, c, kind, at) && state.suspended !== null && state.suspended <= record.iat) state.suspended = null

@@ -18,7 +18,7 @@ import { APPROVAL_LEVELS, chatApprovalLevel, foreignRequestLevel, loads, unb64u,
 import { approvalHomes, goneHomes } from "./approvalsSign"
 import { approvalNumbers, DEFAULT_LABEL, LEVEL_NAMES, NUMBER_AHEAD_SEC } from "./approvalsState"
 import { FOREIGN_LABEL, FOREIGN_NAMES, foreignNumbers, publicHome, readLevel, WITHOUT_RECORD } from "./foreignState"
-import { endedByRemoval, highest, timesRead } from "./ownRead"
+import { endedByRemoval, highest, listRead } from "./ownRead"
 import { NONE_FOUND, statedTop } from "./standing"
 import { FOLLOW_LABEL } from "./TrustFollow"
 import { agentIn, maySave, type Mine } from "./useMyAgents"
@@ -349,10 +349,10 @@ export function reachesOther(now: RemovalPlan, shown: RemovalPlan): boolean {
   })
 }
 
-/** Everything that removing `key` ends, and what another key can sign once more. Throws where a record or a removal's
- * time cannot be judged. */
+/** Everything that removing `key` ends, and what another key can sign once more. Throws where a record or the key list
+ * cannot be judged. */
 export async function planRemoval(f: RemovalFacts): Promise<RemovalPlan> {
-  timesRead(f.keys)
+  listRead(f.keys)
   const { left, sure, able } = leftWithout(f.keys, f.key), gone = goneHomes(f.data, f.anchor)
   const live = approvalHomes(f.data).filter((h) => !gone(h)).sort()
   const [own, at, ...each] = await Promise.all([

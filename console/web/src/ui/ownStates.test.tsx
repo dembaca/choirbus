@@ -1048,6 +1048,54 @@ describe("RT-6.52 step 1f what was known stays known", () => {
     expect((await readOwn(api, "ann")).lost?.mandate.size).toBe(0)
   })
 
+  describe("the last passkey was removed (#1768)", () => {
+    const rows = async (): Promise<[string, Bytes][]> => [
+      ["garden", await approvals(NOW - 9)], ["garden", await requests(NOW - 9)],
+      ["recipes", await followEnvelope({ ...by(NOW - 9), home: "recipes", persons: ["erin"], anyOwner: false, sandboxed: true, repo: "", hosts: [], until: NOW + DAY })],
+      ["garden", await patternEnvelope({ ...by(NOW - 8), home: "garden", pattern: "ad-hoc", until: NOW + DAY })],
+      ["garden", await mandateEnvelope({ ...by(NOW - 7), home: "garden", coordinator: "web", note: "", until: NOW + DAY })],
+    ]
+    const lostNow = async () => {
+      const { lost } = await readOwn(api, "ann")
+      return [lost?.follow, lost?.pattern, lost?.mandate].map((m) => [...m ?? []])
+    }
+
+    it.each([["with", true], ["without", false]])("every setting it signed is known as ended, %s a copy here", async (_how, copy) => {
+      if (copy) { saveApprovals("ann", await keptApprovals(NOW - 9)); saveForeign("ann", await kept(NOW - 9)) }
+      answer = came(...await rows())
+      keys = { ...keys, keys: [], removed: [{ credential_id: cred, at: NOW }] }
+      expect(await lostNow()).toEqual([[["recipes", NOW - 9]], [["garden", NOW - 8]], [["garden", NOW - 7]]])
+      await settled()
+      removed()
+      expect(page().lost?.pattern.get("garden")).toBe(NOW - 8)
+    })
+
+    it("a record of a key never listed, or of another person, ends nothing", async () => {
+      const bare = await rows()
+      answer = came(...bare)
+      keys = { ...keys, keys: [], removed: [{ credential_id: "AA", at: NOW }] }
+      expect(await lostNow()).toEqual([[], [], []])
+      keys = { ...keys, removed: [{ credential_id: cred, at: NOW }] }
+      expect([...(await readOwn(api, "bob")).lost?.pattern ?? []]).toEqual([])
+    })
+
+    it.each([["rp_id", true], ["rp_id", false], ["origin", true], ["origin", false]])(
+      "a key list without its %s is one that was not read: nothing is said to be removed", async (field, listed) => {
+        saveApprovals("ann", await keptApprovals(NOW - 9))
+        answer = came(...await rows())
+        keys = { ...keys, [field]: "", ...(listed ? {} : { keys: [], removed: [{ credential_id: cred, at: NOW }] }) }
+        const got = await readOwn(api, "ann")
+        expect([got.approvals.state, got.approvals.lost, got.lost]).toEqual(["unread", undefined, undefined])
+        await settled()
+        for (const label of [APPROVALS, FOREIGN]) expect(row(label)).not.toContain(REMOVED_TEXT)
+      })
+
+    it("a list of a person who never had a key is read without them", async () => {
+      keys = { rp_id: "", origin: "", keys: [], removed: [] }
+      expect((await readOwn(api, "ann")).approvals.state).toBe("read")
+    })
+  })
+
   it("in a browser without the copy the newer record by a removed key says so", async () => {
     const newer: [string, Bytes][] = [["garden", await approvals(NOW - 9)], ["garden", await requests(NOW - 9)]]
     const rows = [...await older(), ...newer]

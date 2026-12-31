@@ -64,6 +64,18 @@ describe("RT-6.52 step 10a the person's own settings, read back and checked in t
     expect((await read(c)).refused[0]).toMatchObject({ at, kind: object.kind, iat: object.iat })
   })
 
+  it.each(["rp_id", "origin"] as const)("a removed key ends its record also where none is left on the list, but not by a list without its %s (#1768)", async (field) => {
+    const c = vectors.cases.find((x) => x.records.length === 1 && Object.values(x.want.pattern).some((p) => p.state === "ended")) as Case
+    const at = c.now, all = c.keys ?? vectors.keys
+    const keys = { ...all, keys: [], removed: all.keys.map((k) => ({ credential_id: k.credential_id, at })) }
+    const got = await read({ ...c, keys })
+    expect(got.refused).toMatchObject([{ reason: "not-pinned", gone: at }])
+    expect([...got.pattern.values()]).toMatchObject([{ state: "doubt", why: "suspended" }])
+    const without = await read({ ...c, keys: { ...keys, [field]: "" } })
+    expect(without.refused[0]).not.toHaveProperty("gone")
+    expect([...without.pattern.values()]).toEqual([{ state: "none" }])
+  })
+
   it("counts a subject as full at the stream's number", () => {
     expect(SUBJECT_KEEPS).toBe(vectors.subject_keeps)
   })
