@@ -189,7 +189,7 @@ async function judged(anchor: string, got: TrustOwn, keys: KeysView, copies: Cop
   keepRequests(anchor, records, own.requests, requests)
   keepFollows(anchor, own.follow)
   return {
-    patterns: patternsOf(own, keys),
+    patterns: patternsOf(own),
     approvals: { ...approvals, ended: highest(gone.approvals), ...refusedOf(own, "chat-approvals", own.approvals) },
     requests: { ...requests, ended: highest(gone.requests), ...refusedOf(own, "foreign-requests", own.requests),
       nobody: records.some((r) => requestsAt(own, r.home)[0] === "nobody") },

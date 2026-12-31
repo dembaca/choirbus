@@ -44,7 +44,12 @@ export type Found<R> =
 /** A record that counts for nothing: `reason` is the short word of the rule it breaks. `gone`: when the key it names
  * was removed from the person's list, for a record that names them and such a key. Its signature
  * cannot be checked any more, since the list keeps no public key of a removed one. */
-export interface Refused { at: number; home: string; kind: Kind | null; iat: number | null; reason: string; gone?: number }
+export interface Refused {
+  at: number; home: string; kind: Kind | null; iat: number | null; reason: string; gone?: number
+  /** Of a record of one home refused as `iat-future`: null where its signature checked, else the rule it breaks. Its
+   * time is checked first, as the hosts do, so only this says whether the person signed it. */
+  checked?: string | null
+}
 /** A record without a signature (RT-6.64): never a setting here. */
 export interface Bare { at: number; home: string; kind: UnsignedKind; iat: number }
 
@@ -163,8 +168,8 @@ class Reading {
     else this.refuse(d.home, at, c, "kind") // a key's object: no host takes one from here (ADR-038)
   }
 
-  private refuse(home: string, at: number, c: { kind: Kind; obj: { iat: number } }, reason: string, gone: { gone?: number } = {}): void {
-    this.refused.push({ at, home, kind: c.kind, iat: c.obj.iat, reason, ...gone })
+  private refuse(home: string, at: number, c: { kind: Kind; obj: { iat: number } }, reason: string, more: Pick<Refused, "gone" | "checked"> = {}): void {
+    this.refused.push({ at, home, kind: c.kind, iat: c.obj.iat, reason, ...more })
   }
 
   /** Whether the record names the person themselves and a key that is not on their list: `signer-key` says so, and
@@ -221,7 +226,8 @@ class Reading {
       await checkSigner(c, this.me, this.keys)
     })
     if (reason !== null) {
-      this.refuse(home, at, c, reason, this.gone(c, reason))
+      const checked = reason === "iat-future" ? { checked: await broken(() => checkSigner(c, this.me, this.keys)) } : {}
+      this.refuse(home, at, c, reason, { ...this.gone(c, reason), ...checked })
       if (this.offList(c, reason)) await this.unlisted(state, c, kind, at)
       return
     }
@@ -290,19 +296,26 @@ export interface OwnPatterns { found: Map<string, Found<PatternRecord>>; full: s
 
 /** The person's `pattern` records out of the same deliveries as `ownSettings`. */
 export async function ownPatterns(records: Delivered[], me: string, keys: KeysView, now: number): Promise<OwnPatterns> {
-  return patternsOf(await ownSettings(records, me, keys, now), keys)
+  return patternsOf(await ownSettings(records, me, keys, now))
 }
 
-/** The patterns of what `ownSettings` judged, for the switch (RT-6.70 step 8): a record of the person's dated ahead of
- * this clock puts its home in doubt, numbered by it, so no older one is signed over it; with an empty key list nothing
- * can be told of a home a record came on. */
-export function patternsOf(own: OwnSettings, keys: KeysView): OwnPatterns {
+/** The rule a refused record's signature breaks, as far as it was checked; null where it checked. */
+const signatureRule = (r: Refused): string | null | undefined => r.reason === "iat-future" ? r.checked : r.reason
+
+/** The patterns of what `ownSettings` judged, for the switch (RT-6.70 step 8). A record dated ahead of this clock
+ * whose signature checked puts its home in doubt, numbered by it, so no older one is signed over it; one whose
+ * signature did not check counts for nothing, for the number neither. Where a record came that no key on the list
+ * could check (`not-pinned`: a list that cannot be used, or an empty one and a record not by a removed key of the
+ * person's) and nothing else holds, nothing can be told: `unknown`, never `none`. A record of the person's by a key
+ * not on a usable list, an empty one too, puts its home in doubt already (`suspended`, #1768, `ownSettings`). */
+export function patternsOf(own: OwnSettings): OwnPatterns {
   const found = new Map(own.pattern)
   const ahead = new Map<string, number>()
   for (const r of own.refused) {
     if (r.kind !== "pattern") continue
-    if (r.reason === "iat-future" && r.iat !== null) ahead.set(r.home, Math.max(r.iat, ahead.get(r.home) ?? 0))
-    else if (keys.keys.length === 0 && !found.has(r.home)) found.set(r.home, { state: "unknown" })
+    const rule = signatureRule(r)
+    if (r.reason === "iat-future" && rule === null && r.iat !== null) ahead.set(r.home, Math.max(r.iat, ahead.get(r.home) ?? 0))
+    else if (rule === "not-pinned" && found.get(r.home)?.state === "none") found.set(r.home, { state: "unknown" })
   }
   for (const [home, iat] of ahead) {
     const was = found.get(home)
