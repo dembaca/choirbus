@@ -59,7 +59,11 @@ class StackSession(ScriptedAgent):
                 raise RuntimeError(f"{self.label}: the login link was not answered")
             info = await client.on_bus()
             if not info.get("on_bus"):
-                raise RuntimeError(f"{self.label}: not on the bus after its start: {info!r}")
+                # `bus_info` carries the login's link and code while the login waits: a runner's log is public,
+                # so its field names alone may stand here (jm53, n1:ai-agent-bus-dev:76376)
+                fields = sorted(info) if isinstance(info, dict) else []
+                raise RuntimeError(f"{self.label}: not on the bus after its start; bus_info answered with the "
+                                   f"fields {fields}")
         except BaseException:
             await client.__aexit__()
             raise
