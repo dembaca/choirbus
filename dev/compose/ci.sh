@@ -154,6 +154,17 @@ counts() {
     measures "$log"
 }
 
+# secretshape: what stands in secrets/, by name, size and mode - never a byte of a value. A withheld log needs it:
+# logcheck.py withholds everything when one of the stack's own values is shorter than it can look for, and then
+# the name of the file that holds it is the only way to the cause.
+secretshape() {
+    say "secrets/: name, size, mode (never a value)"
+    find "$COMPOSE/secrets" -maxdepth 1 -type f -printf '%f %s %m\n' 2>/dev/null | sort |
+        while read -r name size mode; do
+            say "  $name $size $mode"
+        done
+}
+
 STACK=0
 finish() {
     local rc=$?
@@ -161,7 +172,10 @@ finish() {
     set +e
     if [ "$STACK" = 1 ]; then
         # the logs before the stack goes: the check needs its secrets/
-        [ "$rc" = 0 ] || service_logs
+        if [ "$rc" != 0 ]; then
+            service_logs
+            secretshape
+        fi
         phase "stack down" "$DOWN_LIMIT" down "$COMPOSE/seed.sh" --down
     fi
     rm -rf "$LOGS"
