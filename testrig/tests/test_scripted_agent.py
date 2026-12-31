@@ -1317,7 +1317,7 @@ async def test_lab_the_crown_moves_between_sessions() -> None:
 
 
 @pytest.mark.bus
-async def test_lab_an_answer_in_the_first_seconds_after_a_start() -> None:
+async def test_lab_an_answer_in_the_first_seconds_after_a_start(lab_provider: Any) -> None:
     """a asks its person, ends cleanly, and starts again; the person's yes goes onto the bus as the
     new process comes up — in the first seconds after its start, before a's first `wait_for_events`
     and so before the process has read anything. The answer arrives once and counts (trusted,
@@ -1325,9 +1325,9 @@ async def test_lab_an_answer_in_the_first_seconds_after_a_start() -> None:
     read hands it over once: a start's reads swallow nothing and hold nothing twice (RT-6.65
     step 5)."""
     _live()
-    async with LocalLab(["a"]) as lab:
-        a, bridge, login = lab.agent("a"), lab.bridge, lab.login
-        assert bridge is not None and login is not None
+    async with lab_provider(["a"]) as lab:
+        a, bridge = lab.agent("a"), lab.bridge
+        assert bridge is not None
         await a.start()
         await a.call("wait_for_events", timeout_sec=0.5)  # the inbox opens: from here a reads
         asked = await a.call("ask_human", need="lab the first seconds?", context="lab, first seconds",
@@ -1335,12 +1335,12 @@ async def test_lab_an_answer_in_the_first_seconds_after_a_start() -> None:
         ask = _seq(asked["id"])
         await a.end()  # a clean end: `bye`
         # the person's events are pushed once nothing holds the ended process's interest (#213)
-        await login.unbound(a.name, [f"hu_{natsrig.HOME}"])
+        await lab.unbound(a.name, [f"hu_{lab.home}"])
         # the yes goes out right after the new process's start, before its first read
         await a.start()
         await bridge.react(ask, "+1")
         got = await a.drain(quiet_sec=5)
-        yes = _one(got, "the person's yes after the start", _ask_answer(ask))
+        yes = _one(got, "the person's yes after the start", _ask_answer(ask, home=lab.home))
         assert not _not_counted(yes, "yes"), _not_counted(yes, "yes")
         entry = await _chosen_after(lab, a.name, ask, GO_HOLD[0])
         assert entry.get("answered") is True and entry.get("chosen") == GO_HOLD[0], entry
