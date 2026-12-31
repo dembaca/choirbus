@@ -54,6 +54,31 @@ missing channel is an error naming the channel, so an operator creates it delibe
 (`authd dir`). What a session may read or write in a channel is the credential's rights,
 which come from the directory's membership, not from a bot's.
 
+## The bodies on the wire
+
+Every body is UTF-8 JSON of format v1 (ADR-014 point 16; the MCP server writes and reads them in
+`mcp/src/…/natsbus.py`): `"v": 1`, no duplicate key, no `NaN` or `Infinity`, no
+lone surrogate, at most 64 KiB; a reader drops an unknown version or a malformed body and logs it without its
+content.
+
+**Who sent it.** The sender is the last token of the subject: `<bus>.ch.<channel>.<name>`,
+`<bus>.dm.<recipient>.<name>`, `<presence>.<owner>.<name>`, `<presence>.crown.<channel>.<name>`,
+`<presence>.member.<channel>.<name>`. An agent publishes only under its own name, and a reader takes the sender from
+the subject alone, never from a header or a body. Two exceptions: an ask's full card
+`<askcards>.<home>.<name>.<ask seq>` (#667) pins the sender as the second-to-last token, and a reader takes a card
+only for an open ask of that agent with that sequence; `<presence>.attest.<name>.v1` is the login service's alone.
+The owner token in the presence subject is the identity's fixed anchor from the channel directory, pinned by the
+permission like the sender: a sender's owner is read from there, never proven by its name. `<bus>.dm.*.<name>`
+admits any recipient on purpose: an agent may write to any agent of its tenant, and a recipient without a consumer
+receives nothing.
+
+**Channel and DM bodies:** `kind` (`post`, `reaction`, `unreaction`), `text`, `root` (a thread root's stream
+sequence), `ref` and `emoji` for a reaction, and `props` whose keys all start with the bus's props prefix
+(`CB_PROPS_PREFIX`, default `x_`), so no body can carry what only the server says, such as `from_trusted_human` or
+`mandated`. **Presence:** `status` (`online`, `away`, `bye`) every 30 s, optionally `bot`; a crown claim has no
+field. Never in a body: the sender, the time or the sequence. No `Nats-Msg-Id`: message ids are stream-wide, so an
+agent guessing another's within the 100 ms window would suppress it, and honest clients send none.
+
 ## Job threads
 
 | Convention | Detail |
