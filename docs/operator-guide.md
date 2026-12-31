@@ -393,8 +393,10 @@ running from a release you checked.
    open), and the console shows a link only when it names its own `CB_CONSOLE_CHAT_SITE`
    (`https://`, a host, no user and no path; the same host, whatever case and port it is
    written in). Either one unset: a thread's posts show no button, no error. The console
-   asks a link only once a thread's first page came, and a session asks at most five in
-   five seconds, and at most two of its link reads run at once.
+   asks a link only once a thread's first page came; the bridge gives none for a closed
+   home, for it knows only the homes that are active and connected to the chat. A
+   session asks at most five in five seconds, and at most two of its link reads run at
+   once.
 
 ## Set up the directory and the first home
 

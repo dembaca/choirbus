@@ -138,7 +138,7 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 	// serves the console alone.
 	if cfg.MMSite != "" && kv != nil {
 		links := &chatlinks.Handler{Log: log, Site: cfg.MMSite, Team: cfg.MMTeam,
-			Copies: postlinks.StoreCopies{Store: kv}, People: homes.NATSLogin{NC: nc}}
+			Copies: postlinks.StoreCopies{Store: kv}, People: homes.NATSLogin{NC: nc}, Homes: set}
 		handlers["chatlinks"] = links.Piece
 	}
 	fh := &files.Handler{Log: log, Team: cfg.MMTeam, Presence: snapshot,

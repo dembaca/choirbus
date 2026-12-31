@@ -1386,7 +1386,7 @@ func (m *Manager) SweepChannel(ctx context.Context, channel string) error {
 				// once, however young — the home's halt ended the membership the read
 				// stood on — but like the reads' own sweep only when it is still the
 				// one this sweep saw (dropReadSwept, without the age).
-				return m.closedRead(ctx, ci, &errs)
+				return m.closedRead(ctx, ci, channel, &errs)
 			}
 			return ""
 		}, closedReason)
@@ -1398,11 +1398,11 @@ func (m *Manager) SweepChannel(ctx context.Context, channel string) error {
 
 // closedRead ends the read of the closed home that the sweep found by its metadata:
 // at once, however young — the home's halt ended the membership the read stood on —
-// but under the person's lock and only when it is still the one the sweep saw
-// (dropReadSwept, without the age). A failure goes to errs and the sweep goes on to
-// the next consumer like sweepInfo's own.
-func (m *Manager) closedRead(ctx context.Context, ci *nats.ConsumerInfo, errs *[]error) string {
-	gone, err := m.dropReadSwept(ctx, ci, false)
+// but under the person's lock and only when the home in its metadata is still the
+// closed one (dropReadSwept, without the age). A failure goes to errs and the sweep
+// goes on to the next consumer like sweepInfo's own.
+func (m *Manager) closedRead(ctx context.Context, ci *nats.ConsumerInfo, channel string, errs *[]error) string {
+	gone, err := m.dropReadSwept(ctx, ci, false, channel)
 	if err != nil {
 		*errs = append(*errs, err)
 		return ""

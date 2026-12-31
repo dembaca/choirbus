@@ -1478,8 +1478,6 @@ class Console:
         """One more of the session's chat-link reads running, or False past two: each
         holds the reader's wait for the bridge's answer, so the bound of requests does
         not stop many from running together. `_link_leave` gives the place back."""
-        if token not in self._link_running and len(self._link_running) >= CONFIRM_SESSIONS_MAX:
-            self._link_running.clear()
         running = self._link_running.get(token, 0)
         if running >= LINK_RUNNING_MAX:
             return False

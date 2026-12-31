@@ -2674,10 +2674,11 @@ subject, so no NATS filter selects one thread. Direct messages are read only by 
    thread is the bridge's answer to the console's own request (`req.chatlinks.<anchor>.<login>`): a permalink when
    the bridge holds one, none without — no bridge, no copy, no answer, no link that names a site other than the
    console's configured chat's (`CB_CONSOLE_CHAT_SITE`; unset, none is): no link and no error. The console asks no
-   record of the home — the bridge checks the home's owner and members itself, and the page asks a link only once
-   the thread's first page came, a read that refuses closed homes and non-members — and a session asks at most
-   five in five seconds, behind the session's check (past that 429), and at most two of its
-   link reads run at once, each holding the reader's wait for the bridge's answer.
+   record of the home — the bridge checks the home's owner and members itself, and a closed home gets no link, for
+   the bridge knows only the homes that are active and connected to the chat (`homes.Set.List()`); the page asks a
+   link only once the thread's first page came — and a session asks at most five in five seconds, behind the
+   session's check (past that 429), and at most two of its link reads run at once, each holding the reader's wait
+   for the bridge's answer.
 3. **What a thread shows:** each post's id, `rootId` (the root's id on a reply), author (the subject's last token,
    an agent's name or `hu:<anchor>`, never a body field; the page shows the cards' readable names), `at` in
    milliseconds and text with the bus word, decoded strictly; never raw props, file ids or the `mm` id. Answers on

@@ -56,9 +56,19 @@ type link struct {
 // to a loopback host); Team the team of the channels; Copies the bridge's id map.
 // People is the login service's list of a home's owner and members as anchors, groups
 // included (homes.NATSLogin implements it): the bridge checks the asking person against
-// it, for the anchor names the home only as the person's credential fixed it.
+// it, for the anchor names the home only as the person's credential fixed it. Homes
+// says whether the bridge carries a home (homes.Set implements it).
 type People interface {
 	People(ctx context.Context, home string) (homes.PeopleAnswer, error)
+}
+
+// Homes says whether the bridge carries a home: only a home that is active and bound
+// to the chat is carried (homes.Set.Has) — a halted or retired home, or one whose
+// records the bridge has not read yet, is closed, and its posts get no link, whoever
+// asks. The console's own check is not back: this one is the bridge's alone, for only
+// it knows what it carries.
+type Homes interface {
+	Has(name string) bool
 }
 
 type Handler struct {
@@ -67,6 +77,7 @@ type Handler struct {
 	Team   string
 	Copies postlinks.Copies
 	People People
+	Homes  Homes
 }
 
 // Piece is the requests handler's entry: it answers the links of the ids it is handed,
@@ -91,11 +102,16 @@ func (h *Handler) Piece(ctx context.Context, _ string, req requests.Request) ([]
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, WholeTimeout)
-	defer cancel()
-	links, err := h.linksOf(ctx, home, anchor, ids)
-	if err != nil {
-		return nil, err
+	// a home the bridge does not carry is closed — halted, retired, or one whose
+	// records it has not read yet — and its posts get no link: the piece asks
+	// nobody, not the login service and not the store, and answers empty
+	links := []link{}
+	if h.Homes == nil || h.Homes.Has(home) {
+		ctx, cancel := context.WithTimeout(ctx, WholeTimeout)
+		defer cancel()
+		if links, err = h.linksOf(ctx, home, anchor, ids); err != nil {
+			return nil, err
+		}
 	}
 	body, err := json.Marshal(map[string]any{"v": 1, "links": links})
 	if err != nil {

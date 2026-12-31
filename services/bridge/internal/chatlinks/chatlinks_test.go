@@ -226,6 +226,84 @@ func TestTheWholeAnswerIsBoundedBeforeTheConsoleGivesUp(t *testing.T) {
 	}
 }
 
+// closedRec is a home's record as the bridge reads it from the directory, in the
+// state it names: bound to the chat, with the chat's own id.
+func closedRec(name, state string) homes.Record {
+	return homes.Record{V: 1, Channel: name, State: state,
+		Bindings: map[string]string{homes.Product: name}, ChatIDs: map[string]string{homes.Product: "abcdefghij0123456789abcdef"}}
+}
+
+// asked is the people list and the copies at once, counting the asks: a closed
+// home's request must leave both at none.
+type asked struct {
+	people, copies int
+}
+
+func (a *asked) People(context.Context, string) (homes.PeopleAnswer, error) {
+	a.people++
+	return homes.PeopleAnswer{Anchors: []string{"ann.k"}}, nil
+}
+
+func (a *asked) Copy(_ context.Context, home string, seq uint64) (string, bool, error) {
+	a.copies++
+	return "mmabc", true, nil
+}
+
+// TestThePieceAnswersNoLinkForAClosedHome: only a home the bridge carries — active and
+// bound to the chat — has links: a halted home, a retired one and one whose records
+// the bridge has not read yet get no link, and the piece asks nobody, not the login
+// service and not the store; an active home's link still comes, checked by the same
+// set.
+func TestThePieceAnswersNoLinkForAClosedHome(t *testing.T) {
+	for name, set := range map[string]*homes.Set{
+		"halted": func() *homes.Set {
+			s := homes.Directory(nil)
+			s.Begin()
+			s.Observe(closedRec("dev", homes.Halted))
+			s.Commit()
+			return s
+		}(),
+		"retired": func() *homes.Set {
+			s := homes.Directory(nil)
+			s.Begin()
+			s.Observe(closedRec("dev", homes.Retired))
+			s.Commit()
+			return s
+		}(),
+		"no records read yet": homes.Directory(nil),
+	} {
+		who := &asked{}
+		h := &Handler{Site: "https://chat.example", Team: "ops", Copies: who, People: who, Homes: set}
+		replies, err := h.Piece(context.Background(), "ulogin", ask(`{"v":1,"ids":["n1:dev:3"]}`))
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(replies) != 1 {
+			t.Fatalf("%s: %d replies", name, len(replies))
+		}
+		if strings.Contains(string(replies[0].Result), "n1:dev:3") {
+			t.Fatalf("%s: a closed home's links: %s", name, replies[0].Result)
+		}
+		if who.people != 0 || who.copies != 0 {
+			t.Fatalf("%s: asked anyway: %d people, %d copies", name, who.people, who.copies)
+		}
+	}
+	// an active home, checked by the same set, still gets its link
+	active := homes.Directory(nil)
+	active.Begin()
+	active.Observe(closedRec("dev", homes.Active))
+	active.Commit()
+	h := &Handler{Site: "https://chat.example", Team: "ops",
+		Copies: fakeCopies{"dev": {3: "mmabc"}}, People: fakePeople{"dev": {"ann.k"}}, Homes: active}
+	replies, err := h.Piece(context.Background(), "ulogin", ask(`{"v":1,"ids":["n1:dev:3"]}`))
+	if err != nil || len(replies) != 1 {
+		t.Fatalf("an active home answered %d replies, err %v", len(replies), err)
+	}
+	if !strings.Contains(string(replies[0].Result), "mmabc") {
+		t.Fatalf("an active home's link: %s", replies[0].Result)
+	}
+}
+
 // TestThePieceTakesAtMostSixteenIds: sixteen ids are answered, seventeen are refused —
 // the limit is a page's worth, not a formality that bends.
 func TestThePieceTakesAtMostSixteenIds(t *testing.T) {
