@@ -304,13 +304,31 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     }
   })
 
-  it("sends what both switches were picked to, whatever the second read says", async () => {
+  it("sends what both switches were picked to where the page had read nothing before: nothing to compare", async () => {
     const sent: TrustSend[] = []
     const p = page([], sent, undefined, VIEW, async () => ownOf({ iat: fresh - 5 }))
     p.pick("Coordinator", "Yes")
     p.pick("Reviewers", "No")
     p.click("Save with passkey")
     await vi.waitFor(() => { expect(sent).toHaveLength(1) })
+  })
+
+  it("checks the number also when both switches were picked: a newer record sends nothing (RT-6.70)", async () => {
+    const shown = ownOf({ pattern: "coordinator", iat: fresh - 10, until: fresh + 600 })
+    for (const [second, sends] of [[fresh - 5, false], [fresh - 10, true]] as const) {
+      forget()
+      for (const [k, v] of Object.entries(pageGlobals())) vi.stubGlobal(k, v)
+      const sent: TrustSend[] = []
+      const p = page([], sent, shown, VIEW, async () => ownOf({ pattern: "coordinator", iat: second, until: fresh + 600 }))
+      p.pick("Coordinator", "No")
+      p.pick("Reviewers", "Yes")
+      p.click("Save with passkey")
+      if (sends) await vi.waitFor(() => { expect(sent).toHaveLength(1) })
+      else {
+        await vi.waitFor(() => { expect(p.shown()).toContain("Changed meanwhile") })
+        expect(sent).toEqual([])
+      }
+    }
   })
 
   it("saves a second time in the same page before the next poll: the own copy is the number in force (RT-6.70)", async () => {

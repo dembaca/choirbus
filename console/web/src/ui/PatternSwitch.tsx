@@ -139,12 +139,14 @@ async function reread(by: PatternBy): Promise<OwnPatterns | undefined> {
   }
 }
 
-/** Reads the own record again, after the gesture: what the page co-signed must still stand (RT-6.70 step 8).
+/** Reads the own record again, after the gesture: what the page co-signed must still stand, and the number, also
+ * where both switches were picked (RT-6.70 step 8).
  * The number in force at the click is compared only with what the second read brings from the bus, never with
  * this browser's copy: a larger one changed meanwhile; a smaller one, or a read that fails, times out or cannot
  * tell, sends nothing either. */
 async function stillStands(by: PatternBy, home: string, was: Unpicked): Promise<void> {
-  if (was.pattern === undefined && was.reviewers === undefined) return // both picked: nothing co-signed
+  // both picked where the page had read nothing: nothing co-signed, no number to compare
+  if (was.pattern === undefined && was.reviewers === undefined && was.iat === null) return
   const own = await reread(by)
   const now = own && readPattern(null, own, home, nowSec())
   if (now === undefined || was.iat === null || readNumber(own, home) < was.iat) throw new PatternUnread()
