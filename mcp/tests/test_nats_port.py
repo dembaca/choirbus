@@ -1393,8 +1393,9 @@ def bridged(**kw: Any) -> tuple[NatsPort, FakeBus]:
 def _copies(inner: FakeBus) -> None:
     """On Mattermost: the bridge's copy of Alice's post 10 (under her bot), a forged prop of a
     person and of an agent, the bridge bot without the prop, and the bridge's copy in another
-    channel, oldest first."""
+    channel, oldest first. The copy is made after its original (`arrive`'s clock)."""
     inner.arrive({"id": "c" * 26, "user_id": ALICE_BOT, "message": "**agent-alice**\ncopy",
+                  "create_at": int(_clock[0] * 1000) + 1000,
                   "props": {"x_nats_id": "n1:home:10", "x_shown_as": "agent-alice"}})
     inner.arrive({"id": "h" * 26, "user_id": HUMAN, "message": "a person, forged", "props": {"x_nats_id": "n1:home:10"}})
     inner.arrive({"id": "a" * 26, "user_id": "g" * 26, "message": "an agent, forged",

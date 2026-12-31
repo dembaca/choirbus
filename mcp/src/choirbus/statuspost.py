@@ -125,7 +125,8 @@ async def _handed(client: ChatPort, posts: Sequence[Post], ack: Post, uid: str) 
     """`_own_handover` by the thread's posts."""
     from . import foreignview  # late, as above
 
-    known = [(p, foreignview.original(client, p, posts)) for p in posts]
+    read = [(p, foreignview.for_watch(client, p, posts)) for p in posts]
+    known = [(p, got) for p, (counts, got) in read if counts]  # a copy counts only when its origin is proven
     handed = [got for p, got in known if _word(p) == "HANDOVER"]
     if any(got is not None and got.user_id == uid for got in handed):
         return True

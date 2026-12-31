@@ -227,8 +227,9 @@ async def _browse(url: str, code: str = "the-code") -> None:
         assert (await http.get(target)).status_code == 200
 
 
-async def test_round_one_asks_for_the_dialog_and_round_two_signs_in(running):
+async def test_round_one_asks_for_the_dialog_and_round_two_signs_in(running, monkeypatch):
     lg, script = running
+    monkeypatch.setattr(jointool.knownconsoles, "console", lambda: "https://c.example.test")
     first = await _run()
     assert isinstance(first, InputRequiredResult)
     ask = first.input_requests[jointool.KEY].params
@@ -239,6 +240,7 @@ async def test_round_one_asks_for_the_dialog_and_round_two_signs_in(running):
     done = await _run(answer="accept", state=first.request_state)
     assert done == jointool.JOINED.format(user="alice") and "http" not in done
     assert lg.state().state == "token" and script.exchanges
+    assert jointool.knownconsoles._seen() == ["https://c.example.test"]  # #1400: approved by the dialog
 
 
 async def test_the_redirect_signs_in_even_before_the_person_answers_the_dialog(running):
@@ -694,3 +696,13 @@ async def test_a_linux_host_without_a_browser_of_its_own_gets_the_device_login(m
     if why:
         out = await _run(**env)
         assert isinstance(out, str) and why in out and "device login" in out
+
+
+async def test_the_dialog_names_a_console_whose_passkeys_this_computer_knows(running, monkeypatch):
+    """#1400, RT-6.34 step 13: the person reads it where they decide."""
+    async def read() -> str:
+        return "Note: another console."
+
+    monkeypatch.setattr(jointool.knownconsoles, "read", read)
+    first = await _run()
+    assert first.input_requests[jointool.KEY].params.message.startswith("Note: another console. Sign in to")

@@ -124,6 +124,7 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 		// *store.KV in the interface
 		hist.Copies, hist.PropsPrefix = kv, cfg.Prefix
 		out.threadByBusID = true
+		wireNoteLines(ctx, d, hist)
 	}
 	handlers["history"] = hist.Piece
 	fh := &files.Handler{Log: log, Team: cfg.MMTeam, Presence: snapshot,
@@ -185,6 +186,16 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 		}
 	}()
 	return out
+}
+
+// wireNoteLines gives the history handler the bridge bot's id, by which it tells
+// the bridge's own note lines in the answer (ADR-046).
+func wireNoteLines(ctx context.Context, d requestDeps, hist *history.Handler) {
+	if me, err := d.client.Me(ctx); err == nil {
+		hist.BridgeBot = me
+	} else {
+		d.log.Warn("bridge: the bridge bot's id was not read; the history answer names no note lines", "error", err)
+	}
 }
 
 // wireSeen gives the prompts' handler the seen bucket, when there is one: never a nil

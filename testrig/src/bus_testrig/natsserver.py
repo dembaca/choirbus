@@ -98,6 +98,9 @@ class FakeLogin:
     def shown(self) -> None:
         self._shown = True
 
+    def elsewhere(self) -> str:
+        return self.grant.notice if self.grant is not None else ""  # as `Login.elsewhere` (#1400)
+
     def notice(self) -> str:
         return ""
 

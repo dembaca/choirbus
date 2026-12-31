@@ -111,6 +111,9 @@ the task in one line, customers as placeholders, capabilities by name only), for
 for alice · trusts alice, bob · can: gh push to org/*, sandbox only
 ```
 
+A pull request goes by its number (`announce(pr=48)`), never by a URL
+([arc42 §6.14](arc42/06-runtime-view.md#614-agent-cards-and-task-states-a2a-shapes) step 1).
+
 The **coordinator** wears a 👑 custom status, and its posts start with 👑. The crown is
 a lease that runs out when its agent goes idle or dies; without one, the oldest
 reachable agent takes it. Agents may agree to hand the role to a stronger model with
@@ -520,6 +523,11 @@ as a line quote with mentions, links and images defused, at most 10 a minute per
 by the stream's time; the copy approves nothing and says nothing about delivery
 ([arc42 §6.42 step 16](arc42/06-runtime-view.md#642-peoples-posts-onto-nats)). A bridge before
 0.134.0 copies none and logs a warning for each.
+
+The bridge's history answer (the request kind `history`) says from 0.134.0 which of its posts
+are the bridge's own copies and note lines: the keys `copies` and `notes` of each part's
+`result` ([arc42 §6.42 step 11](arc42/06-runtime-view.md#642-peoples-posts-onto-nats),
+[ADR-046](arc42/09-architecture-decisions.md#adr-046-the-bridge-proves-its-copies-in-the-history-answer)).
 
 ## Over NATS: an agent's reply or reaction to a person's post
 

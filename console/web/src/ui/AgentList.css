@@ -106,6 +106,7 @@
 }
 .statebar__seg { display: block; height: 100%; min-width: 2px; }
 .statebar__seg--waiting { background: var(--state-waiting); }
+.statebar__seg--silent { background: var(--state-silent); }
 .statebar__seg--working { background: var(--state-working); }
 .statebar__seg--listening { background: var(--state-listening); }
 .statebar__seg--idle { background: var(--state-idle); }
@@ -113,7 +114,7 @@
 .statebar__seg--other { background: var(--ask-fill); }
 
 /* a row: three columns, a fourth with the panel folded */
-.rows { list-style: none; margin: 0; padding: 0; }
+.rows { list-style: none; margin: 0; padding: 0; container-type: inline-size; }
 .agents__row {
   display: grid;
   grid-template-columns: minmax(0, 1.1fr) minmax(0, .8fr) minmax(0, 1.4fr) 164px;
@@ -140,6 +141,8 @@
 .agents__today { align-items: flex-end; }
 .agents__name { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-weight: 500; min-width: 0; max-width: 100%; }
 .agents__name .linkish { font-weight: 500; }
+/* the id beside a readable name breaks rather than run over the next column (#311) */
+.agents__name > span.mono { min-width: 0; overflow-wrap: anywhere; }
 .agents__model { color: var(--muted); font-size: 12px; }
 .agents__ctxline { display: flex; align-items: center; gap: 10px; font-size: 12px; }
 .agents__where { display: flex; align-items: center; gap: 8px; max-width: 100%; }
@@ -162,7 +165,9 @@
 }
 .agents__note { font-size: 12px; }
 
-@media (max-width: 700px) {
+/* by the list's width, not the window's: the panel and an open graph stand beside it
+   (#311). Below 840 px the first of the wide row's columns could not hold a whole id. */
+@container (max-width: 840px) {
   .agents__row, .agents__row--wide { grid-template-columns: minmax(0, 1fr) auto; }
   .agents__status, .agents__work { grid-column: 1 / -1; }
   .agents__today { grid-column: 2; grid-row: 1; }

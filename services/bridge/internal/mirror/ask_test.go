@@ -660,3 +660,34 @@ func TestAnAsksCardLinksItsIdsInTheSameSessionAsTheText(t *testing.T) {
 		t.Fatalf("a card past MaxCard with its links: %q", v[len(v)-40:])
 	}
 }
+
+// ADR-046, RT-6.42 step 11: a post's copy keeps its NATS sender and the stream's
+// timestamp of the original in nanoseconds, the bridge's proof of the copy in the
+// history answer; a reaction's entry and a post whose time is not known keep none.
+func TestACopyKeepsItsSenderAndTheOriginalsTime(t *testing.T) {
+	m, _, _ := askMirror(t)
+	st := m.Store.(*fakeStore)
+	at := time.Unix(1700000000, 123456789)
+	ref := uint64(7)
+	for seq, msg := range map[uint64]message.Msg{
+		7: {Kind: message.Post, Text: "hi", At: at},
+		8: {Kind: message.Post, Text: "no time"},
+	} {
+		if err := m.Handle(context.Background(), channel, "agent-a", seq, msg); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.Handle(context.Background(), channel, "agent-b", 9,
+		message.Msg{Kind: message.Reaction, Ref: &ref, Emoji: "thumbsup", At: at}); err != nil {
+		t.Fatal(err)
+	}
+	if got := st.posts[7]; got.Sender != "agent-a" || got.At != 1700000000123456789 {
+		t.Fatalf("the copy's entry: %+v", got)
+	}
+	if got := st.posts[8]; got.Sender != "agent-a" || got.At != 0 {
+		t.Fatalf("a post without a time: %+v", got)
+	}
+	if got := st.posts[9]; !got.Reaction || got.Sender != "" || got.At != 0 {
+		t.Fatalf("a reaction's entry: %+v", got)
+	}
+}

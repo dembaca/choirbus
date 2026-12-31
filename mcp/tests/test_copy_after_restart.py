@@ -77,6 +77,8 @@ class Host:
     heard: int = 0  # the NATS posts delivered so far
     off_page: set[str] = field(default_factory=set)  # of it, what only a thread's read shows
     posted: list[str] = field(default_factory=list)  # what the server answered in the channel by itself
+    said: dict[str, Any] | None = None  # the answer's `copies` (ADR-046); None: a bridge that sends none
+    notes: dict[str, str] = field(default_factory=dict)  # ... and its `notes`
 
     def events(self) -> list[Any]:
         return list(self.p.inbox._waiting())
@@ -129,6 +131,12 @@ class Host:
                                                   encode(Message("post", text, **under))))
         return f"n1:home:{seq}"
 
+    def says(self, n: int, sender: str) -> None:
+        """From now on the bridge's history answer names `mm(n)` as its copy of the post `n1:home:<n>` this process
+        remembers, by `sender` and with that post's time (ADR-046)."""
+        at = self.p.port.known_post(f"n1:home:{n}").create_at * 1_000_000 + 500_000
+        self.said = (self.said or {}) | {mm(n): {"of": f"n1:home:{n}", "sender": sender, "at": at}}
+
     async def person_says(self, n: int, text: str) -> None:
         """The owner's Mattermost post, live over NATS."""
         body = {"v": 1, "kind": "post", "mm": mm(n), "name": ME, "text": text}
@@ -158,7 +166,8 @@ def restarted(start: Callable[[], Process], asked: list[str],  # noqa: F811
     monkeypatch.setattr(session_file, "_alias", [])  # the readable name latched here stays out of other tests
 
     async def begin(*history: dict[str, Any], record: tuple[str, ...] | None = None, alias: bool = True,
-                    entry: int = 0, left: bool = False, opens: bool = True) -> Host:
+                    entry: int = 0, left: bool = False, opens: bool = True,
+                    said: Any = None, notes: dict[str, str] | None = None) -> Host:
         p, now, records = start(), time.time(), ()
         # RT-6.65 step 8: the HELLO an earlier process kept; without a trace of one this were a new agent, which
         # gets no person's post from before its start (a copy whose author's look-up failed reads as one)
@@ -174,7 +183,7 @@ def restarted(start: Callable[[], Process], asked: list[str],  # noqa: F811
             await p.presence(f"bot.{LEFT_AGENT}.v1", {"v": 1, "agent": LEFT_AGENT, "bot": LEFTS_BOT, "username": PREFIX + LEFT_AGENT,
                                                 "owner_account": OWNER_ACCOUNT, "iat": int(now) - 7200,
                                                 "exp": int(now) - 3600}, now)
-        h = Host(p, list(history))
+        h = Host(p, list(history), said=said(p) if callable(said) else said, notes=notes or {})
         _serve(h, monkeypatch)
         if entry:
             foreignhold.hold(Held(post=f"n1:home:{entry}", root="", channel=WORK, kind="mention", source="agent",
@@ -211,6 +220,8 @@ def _serve(h: Host, monkeypatch: pytest.MonkeyPatch) -> None:
 
     async def answer(channel: str, *, thread: str = "", **_kw: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         root = next((r["root_id"] or r["id"] for r in h.history if r["id"] == thread), thread)
+        if h.said is not None:  # as NatsPort._history takes the bridge's word from each part
+            p.port._take_words(channel, {"copies": h.said, "notes": h.notes})
         return ({"v": 1, "channel": channel, "channel_id": WORK, "thread": root},
                 [r for r in h.history if (root in (r["id"], r["root_id"]) if root else r["id"] not in h.off_page)])
 
@@ -276,6 +287,28 @@ async def test_a_copy_is_no_task_and_carries_no_mark(
     for item in await h.items():
         _request_only(item)
     assert (await h.tasks()).get("tasks", []) == []
+
+
+def word(n: int, sender: str) -> dict[str, Any]:
+    """The bridge's word in its history answer that `mm(n)` is its copy of `n1:home:<n>` by `sender` (ADR-046)."""
+    return {mm(n): {"of": f"n1:home:{n}", "sender": sender, "at": int(time.time() - 60) * 10 ** 9}}
+
+
+@pytest.mark.parametrize("sender", [STRANGER, SIBLING, "me"])
+@pytest.mark.parametrize("record", SETTINGS, ids=["no record", "nobody", "approved"])
+async def test_a_copy_the_bridge_proved_is_no_task_wakes_nobody_and_carries_no_mark(
+        restarted: Any, sender: str, record: tuple[str, ...] | None) -> None:
+    """ADR-046, RT-6.42 step 11: the bridge's word that a post under its shared bot is its copy, and whose, serves
+    reading and attribution alone. Whoever it names, an agent of the same owner and this agent included, the copy
+    is no task, sets no mark of trust or of an agent's, and wakes nobody."""
+    h = await restarted(copy(7, user=BRIDGE_BOT), record=record,
+                        said=lambda p: word(7, p.me if sender == "me" else sender))
+    got = h.p.port.bridge_word(mm(7))
+    assert got is not None and got.sender == (h.p.me if sender == "me" else sender)
+    for item in await h.items():
+        _request_only(item)
+        assert not item.get("from_agent")
+    assert (await h.tasks()).get("tasks", []) == [] and await h.wake() == (False, "")
 
 
 async def test_a_copy_of_an_own_agent_s_task_is_a_task(restarted: Any) -> None:
@@ -414,7 +447,9 @@ async def test_a_copied_reply_reads_as_its_known_original(restarted: Any, rootbo
     await _there(lambda: h.p.kept(nats), "the held post's entry")
     foreignhold._change(lambda st: st.held.clear())
     held = f"held back, from {STRANGER}"
-    assert [await h.recent(nats), *await _reads(h)] == [held] * 3
+    assert [await h.recent(nats), *await _reads(h)] == [held, HELD_COPY, HELD_COPY]  # only when its origin is proven
+    h.says(9, STRANGER)  # proven: read as its original, and left out of the channel's read beside it
+    assert [await h.recent(nats), *await _reads(h)] == [held, held, ""]
     if root_known:
         assert await h.thread(nats) == held
 
@@ -458,6 +493,21 @@ async def test_a_person_s_reply_the_setting_lets_through_is_shown(
     assert await _read_without_entry(h) == [SECRET] * 2
 
 
+@pytest.mark.parametrize("said", [None, {}, "no sender"], ids=["no copies named", "none named", "a word without a sender"])
+async def test_a_thread_the_agent_wrote_in_is_its_own_by_the_posts_it_holds(restarted: Any, said: Any) -> None:
+    """RT-6.63 step 5: a person writes the root, the agent replies, the person replies again. The agent's reply
+    stands in the read as the bridge's copy; the session holds that reply itself, which needs no proof, so the
+    thread is its own and the person's reply reaches it."""
+    words = {mm(9): {"of": "n1:home:9", "sender": ""}} if said == "no sender" else said
+    root = copy(5, "z" * 26, "the build is red", bot=False, anchor=ME, props={})
+    h = await restarted(root, copy(9, BRIDGE_BOT, "on it", root_id=mm(5)), _person(11, ME, "thanks, and the tests?"),
+                        said=words)
+    await h.remembers(h.p.me, 9, "on it", mm_root=mm(5))
+    await _settled()
+    server._my_threads.discard(mm(5))
+    assert await server._in_my_thread({"post": {"root_id": mm(5)}}, h.p.me) is True
+
+
 @pytest.mark.parametrize("root", [STRANGERS_BOT, SIBLINGS_BOT], ids=["a stranger's agent", "an own agent"])
 async def test_a_person_s_reply_under_another_s_copied_post_is_shown(restarted: Any, root: str) -> None:
     h = await restarted(copy(5, root, ASK), _person(9, BOB), record=NOBODY)
@@ -472,6 +522,7 @@ async def test_a_copied_answer_to_the_own_question_reads_as_its_original(restart
     await _settled()
     nats = await h.remembers(STRANGER, 9, SECRET, root=5)
     await _settled()
+    h.says(9, STRANGER)
     assert await h.thread(nats) == SECRET == await h.thread(mm(9))
 
 
@@ -493,7 +544,9 @@ async def test_the_bridge_s_copy_of_an_own_agent_s_known_reply_is_shown(restarte
     h = await _thread_of(restarted, {"user": MY_BOT}, {"user": BRIDGE_BOT})
     await h.remembers(SIBLING, 9, SECRET, root=5)
     await _settled()
-    assert await _reads(h) == [SECRET, SECRET]
+    assert await _reads(h) == [HELD_COPY, HELD_COPY]  # a copy counts only when its origin is proven
+    h.says(9, SIBLING)  # proven: read as its original, and left out of the channel's read beside it
+    assert await _reads(h) == [SECRET, ""]
 
 
 @pytest.mark.parametrize("root", [{"user": STRANGERS_BOT}, {"user": SIBLINGS_BOT}, OWNERS_ROOT],

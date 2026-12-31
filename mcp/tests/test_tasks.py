@@ -1029,6 +1029,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # RT-6.17: a note shows a console address only when it is a valid, short URL (both plugins' sentences); recomputed.
 # #208 merged with dev 4eadacc08: both sides' texts, recomputed.
 # the answers chain on dev d34b1528e: both sides above; SKILL.md "keep bus name" (the budget); recomputed.
+# #201: `announce` takes `pr` (its docstring and SKILL.md).
 # #208 RT-6.68: the notes after a compaction and `/clear` name the asks no answer counts for any more (turnend.py).
 # #807 (RT-6.62 steps 7 and 8): SKILL.md, coordinator.md and the instructions say an `ad-hoc` home has no crown and an
 # `open_call` is taken with `ACK`. #807 review: the instructions and wait_for_events name `answers_ask_of`, a person's
@@ -1037,12 +1038,15 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1867 (0.134.0): no ask mode: ask_human's and bus_info's docstrings, the peer holder's line, SKILL.md
 # (with a 👑 a question goes to it first, without one to the human), coordinator.md, choirbus-info.sh.
 # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed.
-# #1843, #1858, #1860 (0.134.0) merged with chain/0134-ad-hoc, and the texts shortened to the instruction budget of 4030;
+# #201 merged with fix/1623-runs-on (d51f7d574): both sides above, recomputed.
+# #1843, #1858, #1860 (0.134.0) merged with chain/0134-ad-hoc, and the texts shortened to the instruction budget of 4030.
+# #201 merged with dev 28ee6ab3c: both sides above, recomputed.
 # merged dev 17e94f200 into feat/532-vibe-sessions: both sides' texts, recomputed (the Vibe plugin's part and the /v1/reminded fix);
 # the plugin's hooks lose the probe names and the log-only ones (the skill's install line names the installer).
 # #532 second review: runtime-no-hooks.md says a plain command in a Vibe started from Claude Code finds no session and exits 3; the budget and this hash are recomputed for it.
 # #532 third review: the bracket says a hook of another harness started from a Vibe shell carries its own session id, not "the outer harness"; the budget and this hash are recomputed for it.
-_MODEL_TEXT_SHA256 = "b0bd9104ec436600d34ccd824128100f7ef0c55ec538ed23462d04bee2f4ce78"
+# #532 merged dev a63d54be0 (PR #1887's console agent list and #1623's machine record): both sides' texts, recomputed.
+_MODEL_TEXT_SHA256 = "27143a48298ea20508ce9696543890218bf77a3ccdc797b610285b1c828a8034"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

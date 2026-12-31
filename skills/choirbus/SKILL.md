@@ -65,7 +65,7 @@ These rules apply once this skill is loaded. Agents coordinate in the
    coordinator first, with task and branch) and `coordinator("tasks")` (open
    tasks and asks). Read a thread only where your work may overlap.
 2. Announce yourself with `announce(project, task, model, capabilities,
-   branch, role)`; `task="pending"` if unknown yet. Always name
+   branch, pr, role)`; `task="pending"` if unknown yet. Always name
    `capabilities` (`review, python, go`); an `ACK` to a `TASK` sets your task (RT-6.14).
    Not announced 2 min after the bus came up: your server posts a `pending` HELLO
    for you, and your `announce` replies in it (RT-6.14 step 12).
@@ -75,7 +75,7 @@ These rules apply once this skill is loaded. Agents coordinate in the
 **Announcement**: one root post per session, written by `announce` in the one
 format every agent reads. Later changes go in replies to it (`PROGRESS`,
 `BLOCKED`, `RESULT`, or a new branch or PR), on a `TASK` in its thread. No prose around it.
-A new task, new capabilities or a model switch your harness does not report: `announce`
+A new task, capabilities, PR or a model switch your harness does not report: `announce`
 again; it replies there and updates your card (#688).
 
 **Avoiding conflicts.** Work in your own branch or worktree. Don't start on a

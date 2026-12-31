@@ -54,8 +54,8 @@ from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
 from nats.errors import Error as NatsError, SlowConsumerError
 
-from . import (a2a, askhint, askstate, backlog, foreignmark, handover, ids, outage, reconnect, refusals,
-               secret_scan)
+from . import (a2a, askhint, askstate, backlog, foreignmark, handover, ids, machine as machine_mod, outage,
+               reconnect, refusals, secret_scan)
 from .backlog import Backlog, Item as BacklogItem, Pin, Skipped, Stuck
 from .login import LoginError, NKey
 from .model import StatusMark
@@ -180,7 +180,7 @@ NAME_HASH_LEN = 25
 # a name equal to one (in any case) is no agent's (#274). Go callout.reservedNames.
 RESERVED_NAMES = frozenset((
     "account", "accounts", "anchor", "ask", "askhint", "askstate", "attest", "bot", "bridge", "bus", "ch", "console-metrics",
-    "copied", "crown", "deliver", "directory", "dm", "hu", "identity", "import", "mattermost", "member",
+    "copied", "crown", "deliver", "directory", "dm", "hu", "identity", "import", "machine", "mattermost", "member",
     "metrics", "moved", "notice", "person", "planb", "presence", "req", "stats", "v1", "x",
 ))
 # The login service refuses a name that starts with its person prefix while the console is on
@@ -678,10 +678,24 @@ class PresenceCard:
     # None for an older server and while the number is not known for sure; 0 is a number.
     posts: int | None = None
     post_curve: str | None = None
+    # The pull request the last announce named (#201), its number only, and the `owner/repo` of
+    # the workspace's GitHub remote at that announce: the console builds the one link it shows
+    # from these two, never from a URL an agent sends. `pr_repo` None: the number is text only.
+    pr: int | None = None
+    pr_repo: str | None = None
+    # Since when the oldest push waits that no turn or tool call took up (#201, life.untaken_since),
+    # epoch seconds, stated only once it has waited UNTAKEN_SHOWN_SEC (the console's "no
+    # response"). Beside `silent`, which also holds with nothing waiting and stays the roster's
+    # and the crown's. None for an older server.
+    untaken: int | None = None
     # "ad-hoc" while the home's pattern `ad-hoc` counts at the agent's host (RT-6.62 step 10), else None.
     pattern: str | None = None
 
 
+CARD_PR_MAX = 9_999_999
+# owner/repo as GitHub names them: an owner of letters, digits and inner hyphens, 39 at most; a
+# repository of letters, digits and `._-`, 100 at most, not `.` or `..`.
+PR_REPO_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/(?!\.\.?$)[A-Za-z0-9._-]{1,100}")
 CARD_POSTS_MAX = 9999
 CARD_CURVE_RE = re.compile(r"[0-9a-z]{12}")
 CARD_USAGE_MAX = 80
@@ -829,6 +843,18 @@ def card_posts(v: object) -> int | None:
     return min(v, CARD_POSTS_MAX)
 
 
+def card_pr(v: object) -> int | None:
+    """An int from 1 to CARD_PR_MAX; None for anything else (dropped, never repaired)."""
+    if isinstance(v, bool) or not isinstance(v, int):
+        return None
+    return v if 1 <= v <= CARD_PR_MAX else None
+
+
+def card_pr_repo(v: object) -> str | None:
+    """An `owner/repo` as PR_REPO_RE allows; None for anything else (a URL included)."""
+    return v if isinstance(v, str) and PR_REPO_RE.fullmatch(v) else None
+
+
 def card_curve(v: object) -> str | None:
     """Twelve base-36 digits; None for anything else (dropped, never repaired)."""
     return v if isinstance(v, str) and CARD_CURVE_RE.fullmatch(v) else None
@@ -889,17 +915,20 @@ def clean_card(card: PresenceCard) -> PresenceCard:
                         capabilities=card_text(card.capabilities, CARD_CAPABILITIES_MAX) or None,
                         silent=card_epoch(card.silent) or None,
                         posts=card_posts(card.posts), post_curve=card_curve(card.post_curve),
+                        pr=card_pr(card.pr),
+                        pr_repo=card_pr_repo(card.pr_repo) if card_pr(card.pr) else None,
+                        untaken=card_epoch(card.untaken) or None,
                         pattern=PATTERN_AD_HOC if card.pattern == PATTERN_AD_HOC else None)
 
 
 _CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release",
               "state", "project", "since", "background", "hello", "capabilities", "silent", "posts", "post_curve",
-              "pattern")
+              "pr", "pr_repo", "untaken", "pattern")
 # What the encoder makes at most, as ASK_BODY_MAX: the stream's 4096 with a margin for headers a
 # client library may add. Past it the card's text fields go, least needed first (#352); the
 # status, the names, the switches, the counts and the times always stay.
 PRESENCE_BODY_MAX = 3840
-_CARD_SHED = ("posts", "post_curve", "capabilities", "usage", "release", "project", "task", "model", "branch")
+_CARD_SHED = ("posts", "post_curve", "pr_repo", "pr", "capabilities", "usage", "release", "project", "task", "model", "branch")
 
 
 async def _adhoc_counts() -> bool:
@@ -1075,6 +1104,46 @@ def decode_presence_name(data: bytes) -> str:
     except MessageError:
         return ""
     return name if isinstance(name, str) and USERNAME_RE.fullmatch(name) else ""
+
+
+# The machine record's subject token (#1623), where a home's other records carry theirs
+# (crown, member, ask); Go consumers.MachineToken.
+MACHINE_TOKEN = "machine"
+
+
+def machine_subject(presence: str, owner: str, name: str) -> str:
+    """`<presence>.machine.<owner token>.<agent>`: the record that states on which machine an
+    agent runs (#1623). The owner token is pinned as in the presence subject, and the agent
+    states the value itself: no right, filter or decision ever follows from it."""
+    return f"{presence}.{MACHINE_TOKEN}.{owner_token(owner)}.{name}"
+
+
+def encode_machine(machine: str | None) -> bytes:
+    """The machine record's body (#1623): `{"v":1,"machine":…}`, `null` for an agent that
+    states no machine, which removes an earlier one of the same agent. Bounded like every PRESENCE
+    body; a name that does not fit is never sent (machine.name_of already bounds it, and a
+    name that cannot be shown whole is never cut into another one)."""
+    body = _dumps({"v": 1, "machine": machine}).encode()
+    if len(body) > PRESENCE_BODY_MAX:
+        raise MessageError("a machine name that does not fit the stream")
+    return body
+
+
+def decode_machine(data: bytes) -> str | None:
+    """The machine name a machine record states (#1623), "" for the record that states none
+    (`null`: the reader drops an earlier one), None when the body is malformed (the view says
+    unknown). The agent states it
+    of itself: a label for the console, never an identity."""
+    try:
+        obj = _obj(data)
+    except MessageError:
+        return None
+    if obj.get("v") != 1:
+        return None
+    if "machine" in obj and obj["machine"] is None:
+        return ""
+    machine = obj.get("machine")
+    return machine_mod.whole(machine) if isinstance(machine, str) else None
 
 
 def decode_presence_dm(data: bytes) -> bool:
@@ -1578,6 +1647,7 @@ def ask_card_sha256(a: OpenAsk) -> str:
 ASK_CARD_TEXT_MAX = 16_000
 ASK_CARD_MAX_BYTES = 20_480
 CARD_RETRY_SEC = 600  # a refused card publish is tried again after ten minutes
+MACHINE_RENEW_SEC = 3600.0  # the machine record is sent again once an hour (#1623): the name never changes
 CARD_AGAIN_SEC = 60.0  # each card goes out once more this long after its first send (#1767)
 _SEQ_RE = re.compile(r"[0-9]{1,18}")  # a NATS ask's sequence: ASCII digits (isdigit takes ²)
 
@@ -2991,6 +3061,11 @@ class NatsSettings:
     internal_window: float = INTERNAL_WINDOW
     trusted: tuple[str, ...] = ()  # this session's trusted humans' names, for the hello (normalised)
     trusted_cut: bool = False  # normalising dropped or truncated names (set by __post_init__)
+    # Which machine this agent runs on (#1623), None when it states none: the value
+    # of machine.name_of (CB_AGENT_MACHINE, else Kubernetes and its namespace, else
+    # "Cloud", else the short host name). Display only, published on
+    # <presence>.machine.<owner token>.<name>, read by the console alone.
+    machine: str | None = None
 
     def __post_init__(self) -> None:
         # One spelling per scheme: a URL's scheme is lowercased here, and _check_server refuses
@@ -3559,6 +3634,9 @@ class NatsBus:
         self._cards_refused_until = 0.0  # no card publish before this (monotonic) after a refusal
         self._cards_refused_logged = False
         self._states_refused_until = 0.0  # #1295: no ask state publish before this after a refusal
+        self._machine_refused_until = 0.0  # #1623: no machine record before this after a refusal
+        self._machine_sent_at: float | None = None  # #1623: when the machine record last went out
+        self._machine_task: asyncio.Task[None] | None = None  # #1623: its publish once a connection stands
         self._loop: asyncio.AbstractEventLoop | None = None  # the bus's loop, for asks_changed
         self._synced = False
         self._synced_at = 0.0  # time.monotonic() when it last turned True (#1420)
@@ -4417,6 +4495,10 @@ class NatsBus:
             self._member_task.cancel()
             self._tasks.append(self._member_task)
             self._member_task = None
+        if self._machine_task is not None:
+            self._machine_task.cancel()
+            self._tasks.append(self._machine_task)
+            self._machine_task = None
         send_ended = await self._let_the_send_end()
         for t in self._tasks:
             t.cancel()
@@ -4587,6 +4669,11 @@ class NatsBus:
             self.outage.up()  # the outage ends once this connection lived reconnect.STEADY_SEC (#1819)
             self._up_at = time.monotonic()
             self._schedule_renew()
+            # #1623: the machine record goes out beside the presence of this connection, but
+            # only once the connection stands: its send waits on the server, and no send of it
+            # may prolong the opening. The hour starts here, so every connection states it.
+            self._machine_sent_at = None
+            self._start_machine_task()
 
     def _before_login(self) -> None:
         """#1350 (RT-6.54 step 3): whether this login can prove a replaying login service, and after
@@ -4640,6 +4727,8 @@ class NatsBus:
                 m = _PUBLISH_DENIED_RE.search(text)
                 if m:
                     self._denied = [*self._denied[-63:], m.group(1)]
+                    if m.group(1) == self._machine_subject:
+                        return  # #1623: a login service before 0.134.0, said by _publish_machine
             if not control_line_exceeded(exc):  # the caller says that one, once (#1447)
                 log.warning("nats bus: %s", connect_reason(exc))
 
@@ -4987,6 +5076,8 @@ class NatsBus:
                     sent = True
                 except Exception as exc:
                     log.warning("nats bus: heartbeat: %s", type(exc).__name__)
+            if nc is not None and self._connected:
+                await self._publish_machine()  # #1623: due once an hour, a failed try at the next heartbeat
             self._check_own_echo()
             self._note_stale_records()
             if soon and not sent and not (self._stopping or self._fatal):
@@ -5386,6 +5477,49 @@ class NatsBus:
         """`<presence>.<owner>.<name>` (RT-6.37): the login service lets this agent publish
         its presence there and nowhere else, so the owner in it is pinned like the name."""
         return f"{self._s.presence}.{owner_token(self._owner)}.{self.name}"
+
+    @property
+    def _machine_subject(self) -> str:
+        """`<presence>.machine.<owner token>.<name>` (#1623): the record that states on which
+        machine this agent runs, beside the presence, the owner pinned the same way."""
+        return f"{self._s.presence}.{MACHINE_TOKEN}.{owner_token(self._owner)}.{self.name}"
+
+    def _start_machine_task(self) -> None:
+        """#1623: the machine record's publish as its own task, started where the connection
+        stands: a send waits on the server, and none of it may hold the opening."""
+        if self._machine_task is None or self._machine_task.done():
+            self._machine_task = asyncio.create_task(self._publish_machine())
+
+    async def _publish_machine(self) -> None:
+        """#1623: the machine record of this agent, sent when a connection stands (its task)
+        and then once an hour (MACHINE_RENEW_SEC) so the stream's day holds it while it runs:
+        the name never changes, and a send waits on the server under the send lock, so no
+        heartbeat holds one for it. An agent without a name states nothing (the view says
+        unknown): it sends one removal record per connection, so an older name of this agent
+        does not stay for the stream's day. The bye states none either: the record ages out and the console keeps
+        the machine's frame with its offline mark. A refused publish (a login service before
+        0.134.0, no right) is logged once and tried again after CARD_RETRY_SEC, quietly: no
+        reconnect cures a right, and the agent's own behaviour never follows from it; any
+        other failure (a timeout, a lost connection) is tried again at the next heartbeat,
+        as `_publish_states`."""
+        now = time.monotonic()
+        sent = self._machine_sent_at
+        if now < self._machine_refused_until or (
+                sent is not None and (self._s.machine is None or now - sent < MACHINE_RENEW_SEC)):
+            return
+        try:
+            await self._publish(self._machine_subject, encode_machine(self._s.machine))
+        except PublishRefused as exc:
+            if self._machine_refused_until == 0.0:
+                log.info("nats bus: the machine record was not published (%s): an older "
+                         "login service, tried again in %d s; the console says unknown",
+                         exc, CARD_RETRY_SEC)
+            self._machine_refused_until = now + CARD_RETRY_SEC
+            self._machine_sent_at = None  # the next heartbeat after the backoff tries again
+        except NatsBusError as exc:
+            log.info("nats bus: the machine record was not published: %s", exc)
+        else:
+            self._machine_sent_at = now
 
     # --- the ask record and the STATS lines (RT-6.43 steps 5 and 7) -------------------------
 
@@ -7285,32 +7419,8 @@ class NatsBus:
         try:
             if len(t) == 3 and t[0] == p and self.agent_ok(t[2]):
                 # <presence>.<owner>.<name>: the owner as the login service pinned it.
-                agent, status = t[2], decode_presence(msg.data)
-                seq, at = self._presence_seq.get(agent, (0, 0.0))
-                if (ack.time, ack.stream_seq) <= (at, seq):
-                    # An older message never overrides a newer one: ordered by the server's
-                    # time, then the sequence (a PRESENCE stream made anew starts at 1).
-                    return
-                self._presence_seq[agent] = (ack.stream_seq, ack.time)
-                self._presence[agent] = (ack.time, status)
-                if agent == self.name:
-                    self._own_echo = time.monotonic()
-                    self._own_echo_wall = time.time()
-                    self._echo_backoff = 0.0  # a real echo: the next outage starts afresh
-                self._cards[agent] = decode_presence_card(msg.data)
-                bot = decode_presence_bot(msg.data)
-                if bot:
-                    self._bots[agent] = bot
-                else:
-                    self._bots.pop(agent, None)
-                self._dm[agent] = decode_presence_dm(msg.data)  # plan B piece 3: DMs over NATS
-                self._dm_lane[agent] = decode_presence_dm_lane(msg.data)  # RT-6.36 step 7
-                self._trust_flags[agent] = decode_presence_trust(msg.data)  # RT-6.54 step 8
-                owner = owner_of_token(t[1])
-                if owner:
-                    self._owners[agent] = owner
-                else:
-                    self._owners.pop(agent, None)
+                if not self._take_presence(t[1], t[2], msg, ack):
+                    return  # an older message never overrides a newer one
             elif len(t) == 4 and t[0] == p and t[1] in _CHANNEL_RECORDS and CHANNEL_RE.fullmatch(t[2]) \
                     and self.agent_ok(t[3]):
                 _CHANNEL_RECORDS[t[1]](self, t[2], t[3], msg.data, ack)
@@ -7352,11 +7462,43 @@ class NatsBus:
                 self._records_on = True
                 self._latch_alias(t[2], att)  # #413: the own record's readable name
                 self._heed_key_list(t[2], att)
+            elif len(t) == 4 and t[0] == p and t[1] == MACHINE_TOKEN:
+                pass  # #1623: the console's alone; a consumer this wide is not the login service's, and no agent reads one
             else:
                 log.warning("nats bus: dropped a presence message with an unexpected subject")
         except MessageError as exc:
             log.warning("nats bus: dropped a malformed presence message (seq %d): %s", ack.stream_seq, exc)
         self.on_presence_read()
+
+    def _take_presence(self, token: str, agent: str, msg: Any, ack: Any) -> bool:
+        """One agent's presence (RT-6.37): its card's data, its bot, its lanes and flags, and
+        the owner as the login service pinned it. False when an older message never overrides
+        a newer one — ordered by the server's time, then the sequence (a PRESENCE stream made
+        anew starts at 1) — so the caller reads nothing else of it either."""
+        seq, at = self._presence_seq.get(agent, (0, 0.0))
+        if (ack.time, ack.stream_seq) <= (at, seq):
+            return False
+        self._presence_seq[agent] = (ack.stream_seq, ack.time)
+        self._presence[agent] = (ack.time, decode_presence(msg.data))
+        if agent == self.name:
+            self._own_echo = time.monotonic()
+            self._own_echo_wall = time.time()
+            self._echo_backoff = 0.0  # a real echo: the next outage starts afresh
+        self._cards[agent] = decode_presence_card(msg.data)
+        bot = decode_presence_bot(msg.data)
+        if bot:
+            self._bots[agent] = bot
+        else:
+            self._bots.pop(agent, None)
+        self._dm[agent] = decode_presence_dm(msg.data)  # plan B piece 3: DMs over NATS
+        self._dm_lane[agent] = decode_presence_dm_lane(msg.data)  # RT-6.36 step 7
+        self._trust_flags[agent] = decode_presence_trust(msg.data)  # RT-6.54 step 8
+        owner = owner_of_token(token)
+        if owner:
+            self._owners[agent] = owner
+        else:
+            self._owners.pop(agent, None)
+        return True
 
 
 # The per-channel records of an agent, `<presence>.<kind>.<channel>.<agent>`, by kind: the crown

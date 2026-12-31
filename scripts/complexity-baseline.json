@@ -17,7 +17,7 @@
   "console/web/src/App.tsx::App": [17],
   "console/web/src/ui/AgentList.tsx::AgentList": [20],
   "console/web/src/ui/AgentList.tsx::AgentRow": [21],
-  "console/web/src/ui/Detail.tsx::Detail": [36],
+  "console/web/src/ui/Detail.tsx::Detail": [34],
   "console/web/src/ui/graph/model.ts::toFlow": [30],
   "mcp/src/choirbus/a2a.py::ask_card": [16],
   "mcp/src/choirbus/a2a.py::card_of": [20],

@@ -7,7 +7,7 @@
 .detail { display: flex; flex-direction: column; gap: 14px; padding: 0 18px 20px; }
 .detail .panel { --md-bg: var(--bg); background: var(--bg); box-shadow: none; border-radius: var(--radius); }
 .detail .panel__head { padding: 0 0 8px; border-bottom: 0; }
-.detail .detail__rows-panel, .detail .thread { padding: 12px 14px; }
+.detail .thread { padding: 12px 14px; }
 
 /* the header row: what it is, and the close button */
 .detail__kicker {
@@ -52,7 +52,6 @@
 .detail__main > .detail__ask, .detail__side > .detail__ask { order: 2; }
 .detail__main > .detail__asks, .detail__side > .detail__asks { order: 3; }
 .detail__side > .detail__facts { grid-column: auto; order: 4; }
-.detail__main > .detail__rows-panel, .detail__side > .detail__rows-panel { order: 5; }
 .detail__main > .thread, .detail__side > .thread { order: 6; }
 
 .ink { color: var(--ink); }
@@ -63,22 +62,6 @@
 .detail__task-text { font-size: 16px; font-weight: 600; letter-spacing: -.01em; overflow-wrap: anywhere; }
 .detail__task-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; color: var(--muted); }
 .detail__ctx { display: inline-flex; align-items: center; gap: 8px; }
-
-/* the table scrolls inside its container, never the page (owner review, 390 px) */
-.detail__rows-wrap { overflow-x: auto; max-width: 100%; }
-.detail__rows { width: 100%; min-width: 460px; border-collapse: collapse; }
-.detail__rows th {
-  text-align: left;
-  padding: 7px 10px;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: .05em;
-}
-.detail__rows td { padding: 6px 10px; border-top: 1px solid var(--line); vertical-align: top; }
-.detail__rows th:first-child, .detail__rows td:first-child { padding-left: 0; }
-.detail__rows th:last-child, .detail__rows td:last-child { padding-right: 0; }
 
 /* the ask: the orange tint, read-only */
 .detail__ask {
