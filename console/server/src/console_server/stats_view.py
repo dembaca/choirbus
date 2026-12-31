@@ -342,8 +342,8 @@ def _activity_buckets(card: dict[str, Any], lines: tuple[tuple[float, int, str, 
                       now: float, bucket: str, range_key: str) -> dict[str, Any]:
     """The day/week/month card: one bar per bucket, a part in the bucket it was received in."""
     starts = _bucket_starts(now, bucket, BARS[bucket][range_key])
-    bars = [{"start": s, "groups": {g: 0 for g, _n, _w in ACTIVITY_GROUPS}, "words": {}}
-            for s in starts]
+    bars: list[dict[str, Any]] = [{"start": s, "groups": {g: 0 for g, _n, _w in ACTIVITY_GROUPS}, "words": {}}
+                                  for s in starts]
     for at, _seq, _agent, line in lines:
         if at < starts[0]:
             continue

@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass
+from typing import Any
 
 from choirbus import natsbus
 from choirbus.natsbus import agent_ok
@@ -94,8 +95,8 @@ def _fields(data: bytes) -> dict[str, Any]:
     return doc
 
 
-def _check_head(v: object, doc: dict[str, Any], key: str, kind: object, verdict: object,
-                agent: object) -> None:
+def _check_head(v: Any, doc: dict[str, Any], key: str, kind: Any, verdict: Any,
+                agent: Any) -> None:
     """v, the subject's key, the kind and verdict words, the agent's name."""
     if not (_int(v) and v == 1):
         raise ValueError("v is not 1")
@@ -107,13 +108,13 @@ def _check_head(v: object, doc: dict[str, Any], key: str, kind: object, verdict:
         raise ValueError("agent is not an agent name")
 
 
-def _check_times(iat: object, exp: object, life: int) -> None:
+def _check_times(iat: Any, exp: Any, life: int) -> None:
     """The record's life within its verdict's."""
     if not (_int(iat) and _int(exp) and iat < exp <= iat + life):
         raise ValueError("times")
 
 
-def _check_state(doc: dict[str, Any], state: object, iat: object) -> None:
+def _check_state(doc: dict[str, Any], state: Any, iat: Any) -> None:
     """The state, and what a confirmation needs."""
     if state not in STATES:
         raise ValueError("state")
@@ -123,7 +124,7 @@ def _check_state(doc: dict[str, Any], state: object, iat: object) -> None:
         _check_confirmed(doc, iat)
 
 
-def _check_confirmed(doc: dict[str, Any], iat: object) -> None:
+def _check_confirmed(doc: dict[str, Any], iat: Any) -> None:
     """A confirmed record carries its time (not before iat) and its login."""
     at, by = doc.get("confirmed_at"), doc.get("confirmed_by")
     if not (_int(at) and at >= iat and isinstance(by, str) and LOGIN_RE.fullmatch(by)):
