@@ -34,9 +34,9 @@ const text = (node: ReactNode): string => Array.isArray(node) ? node.map(text).j
 
 function page(cards: AgentCard[] = [], sent: TrustSend[] = [], own?: OwnPatterns, view: KeysView | null = VIEW,
   reread: () => Promise<OwnPatterns | undefined> = async () => own, noRight?: boolean, fresh?: PatternBy["fresh"],
-  me?: () => Promise<Operator>) {
+  me?: () => Promise<Operator>, lost?: PatternBy["lost"]) {
   const by: PatternBy = { api: { ...listing("b2xk"), trustSend: async (b: TrustSend) => { sent.push(b) }, me } as unknown as ConsoleApi, anchor: "hu-dion", view, cards, own, reread,
-    ...(fresh ? { fresh } : {}) }
+    ...(fresh ? { fresh } : {}), ...(lost ? { lost } : {}) }
   const tree = () => all(render(() => PatternSwitch({ home: "alpha", by, tasks: <span id="tasks">Accept tasks from</span>, noRight })))
   const button = (label: string) => tree().find((e) => e.type === "button" && text(e.props.children).includes(label))
   const option = (group: string, word: string) => all(tree().find((e) => e.props["aria-label"] === `${group} of alpha`)?.props.children)
@@ -160,6 +160,21 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     // switched and not yet saved: the save button's turn, no second way
     p.pick("Coordinator", "Yes")
     expect(p.renew()).toBeUndefined()
+  })
+
+  it("takes Renew and Sign away once a switch is changed, and gives the save its turn (#1768)", () => {
+    const at = fresh - 10
+    savePattern("hu-dion", "alpha", { pattern: "ad-hoc", iat: at, until: fresh + 600 })
+    const lost = new Map([["alpha", at]])
+    const p = page([card({ pattern: "ad-hoc", patternCounts: true, reviewers: false })], [],
+      ownOf({ pattern: "ad-hoc", iat: fresh - 10, until: fresh + 600 }), VIEW, undefined, undefined, undefined, undefined, lost)
+    const sign = () => p.all().find((e) => e.type === "button" && String(e.props["aria-label"] ?? "").startsWith("Sign:"))
+    expect(p.renew()).toBeDefined() // the standing record, with its term
+    expect(sign()).toBeDefined() // the ended record whose key was removed
+    p.pick("Coordinator", "Yes") // a change is picked: switched
+    expect(p.renew()).toBeUndefined()
+    expect(sign()).toBeUndefined()
+    expect(p.button("Save with passkey")).toBeDefined()
   })
 
   it("says only \"Renew\" where the record it renews has no end in force (RT-6.70)", () => {
@@ -292,6 +307,14 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     expect(sent).toEqual([])
     p.pick("Coordinator", "No")
     expect(p.button("Save with passkey")?.props.disabled).toBe(false)
+  })
+
+  it("gives each switch its own hint: picking one clears only its own outline (RT-6.70)", () => {
+    savePattern("hu-dion", "alpha", { pattern: "ad-hoc", iat: fresh - 80 * 86400, until: fresh + 10 * 86400 })
+    const p = page([card({ pattern: "ad-hoc", patternCounts: true, reviewers: false })], [])
+    expect([p.hinted("Coordinator", "No"), p.hinted("Reviewers", "No")]).toEqual([true, true])
+    p.pick("Reviewers", "Yes")
+    expect([p.hinted("Coordinator", "No"), p.hinted("Reviewers", "Yes"), p.pressed("Reviewers", "Yes")]).toEqual([true, false, true])
   })
 
   it("reads the own record again after the gesture and sends nothing where it changed (RT-6.70)", async () => {
@@ -524,6 +547,22 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     await vi.waitFor(() => { expect(sent.length).toBe(1) }, 3000)
     const env = loads(new TextEncoder().encode(sent[0]?.envelope)) as { object: string }
     expect(parse(unb64u(env.object))[1]).toMatchObject({ pattern: "ad-hoc" }) // exactly what was seen
+  })
+
+  it("locks the reviewers' switch with the coordinator's while a save runs (#1812)", async () => {
+    const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
+    const pop = { closed: false }
+    vi.stubGlobal("window", { open: () => pop, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    const p = page([], [], undefined, VIEW, undefined, undefined, { me: stale }, async () => stale)
+    const fieldset = (group: string) => p.all().find((e) => e.type === "fieldset" && e.props["aria-label"] === `${group} of alpha`)
+    p.pick("Coordinator", "No")
+    p.pick("Reviewers", "No")
+    expect([fieldset("Coordinator")?.props.disabled, fieldset("Reviewers")?.props.disabled]).toEqual([false, false])
+    p.click("Save with passkey")
+    expect([fieldset("Coordinator")?.props.disabled, fieldset("Reviewers")?.props.disabled]).toEqual([true, true])
+    pop.closed = true // the person closes the window without signing in
+    await vi.waitFor(() => { expect(p.shown()).toContain("Sign-in closed.") }, 3000)
+    expect([fieldset("Coordinator")?.props.disabled, fieldset("Reviewers")?.props.disabled]).toEqual([false, false])
   })
 
   it("after the pop-up: a page left sends nothing, and a browser that wants a new click is told from a cancel (#1812)", async () => {
