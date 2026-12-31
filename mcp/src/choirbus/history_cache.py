@@ -183,6 +183,14 @@ class Reach:
         return None
 
 
+    def cards_note(self) -> dict[str, str] | None:
+        """The roster's `window` line (#1862, ADR-047), where the read stopped at the reading window's
+        floor: an agent whose HELLO is older and not held has an empty role and skills; else None."""
+        if self.floor_ms is None or self.ended != CAP or self.back_to_ms > self.floor_ms:
+            return None
+        span, older = _span(self.floor_ms)
+        return {"kind": WINDOW, "text": f"role and skills are empty where an agent's HELLO is older than {span}{older}"}
+
     def _partial(self, when: str) -> str:
         """The text of a partial read's note, by its reason."""
         if self.reason == LATE:

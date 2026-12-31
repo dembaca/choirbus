@@ -671,6 +671,37 @@ async def test_an_agent_whose_hello_is_older_than_the_window_keeps_its_card(chat
     assert (row["task"], row["role"], row["skills"]) == ("docs", "member", ["gh push"])
 
 
+@pytest.mark.parametrize("hello_at, note", [(-3 * DAY, True), (-HOUR, False)])
+async def test_a_roster_says_why_a_card_is_empty_where_the_read_stopped_at_the_floor(
+        chat, monkeypatch, hello_at, note) -> None:
+    """#1862 review, ADR-047, RT-6.14 step 4: a member's roster (6 h) whose read stopped at the floor:
+    an agent whose HELLO is 3 days old and not held has an empty role and skills, and the answer says
+    why in one line through `read`; one whose HELLO lies in the window has its card and no line."""
+    from choirbus import a2a
+    from choirbus.model import RosterEntry
+
+    card = a2a.card(name="agent-a", task="docs", version="0.31.0", capabilities="gh push", model="m")
+    held = [P("h", A, "HELLO @agent-a", props={"agent_card": card}, at=hello_at)] if not note else []
+    chat(held, reach=Reach(NOW - 6 * HOUR - 1000, history_cache.CAP))
+
+    async def rows(_client):
+        return [RosterEntry("agent-a", "working")]
+
+    monkeypatch.setattr(server.lease, "roster", rows)
+    out = json.loads(await server.coordinator("roster"))
+    [row] = out["roster"]
+    assert ("role" in row) is not note
+    if note:
+        assert out["read"] == {"kind": "window", "text": "role and skills are empty where an agent's "
+                               "HELLO is older than 6 h; older: days=1"}
+    else:
+        assert "read" not in out
+    # the overview's roster rows take the same path: only a row with an empty role gets the line
+    floored = Reach(NOW - 6 * HOUR - 1000, history_cache.CAP, floor_ms=NOW - 6 * HOUR)
+    assert server._reach_note(floored, partial_only=True, rows=[{"agent": "agent-a", "role": "member"}]) == {}
+    assert server._reach_note(floored, partial_only=True, rows=[{"agent": "agent-a"}])["read"]["kind"] == "window"
+
+
 @pytest.mark.parametrize("action", ["tasks", "roster"])
 async def test_the_whole_answer_comes_within_the_budget(chat, monkeypatch, action) -> None:
     """#1862 (rugy's review): the deadline bounds the whole answer, not only its walk: with the

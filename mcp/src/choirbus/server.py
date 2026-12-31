@@ -1218,7 +1218,8 @@ async def _work_posts(client: ChatPort, channel_id: str = "", known: dict[str, s
     return posts, {i: known[i] for i in ids if i in known}
 
 
-def _reach_note(reach: history_cache.Reach | None, *, partial_only: bool = False) -> dict[str, Any]:
+def _reach_note(reach: history_cache.Reach | None, *, partial_only: bool = False,
+                rows: Sequence[Mapping[str, Any]] = ()) -> dict[str, Any]:
     """The note on this task window read (#1861, RT-6.14 step 3), as `{read: …}`, the one every
     tool answer on that read carries: `{kind: partial, text}` when a history request failed or
     timed out or the coordinator's budget ran out (#1862, the text says which), `{kind:
@@ -1226,8 +1227,12 @@ def _reach_note(reach: history_cache.Reach | None, *, partial_only: bool = False
     window (#1862, ADR-047: how far back, and the `days` that reads further), with `roots_missing`
     where replies in it lack their task's root; nothing for a whole window without one, and for a
     chat that keeps no reach. `partial_only` (the roster's, #1862): only a partial read, since the
-    roster's rows come from the leases and its cards from what the read holds."""
+    roster's rows come from the leases and its cards from what the read holds; with its `rows`, one
+    with an empty role where the read stopped at the reading window's floor gets that line
+    (`Reach.cards_note`, #1862)."""
     note = reach.note() if reach is not None and (reach.partial or not partial_only) else None
+    if note is None and reach is not None and partial_only and any(not r.get("role") for r in rows):
+        note = reach.cards_note()
     missing = reach.roots_missing if reach is not None and not partial_only else 0
     return ({"read": note} if note else {}) | ({"roots_missing": missing} if missing else {})
 
@@ -1524,7 +1529,7 @@ async def _overview_row(client: ChatPort, ch: Mapping[str, str], action: str, kn
     if action == "roster":
         row["roster"] = tasks.roster(agents, posts, names, await _owners_of(client, agents),
                                      await _usage_of(client, agents))
-        return row | _reach_note(*reach, partial_only=True)  # a card not read stays empty
+        return row | _reach_note(*reach, partial_only=True, rows=row["roster"])  # a card not read stays empty
     # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001): judged live,
     # as an approval would be - never by a post's time (#438).
     foreign = (await owners.foreign(client, tasks.ask_closers(posts))
@@ -4796,7 +4801,8 @@ async def _home_answer(client: ChatPort, action: str, read: _Read) -> dict[str, 
     posts, names = await _work_posts(client, reach_out=reach, deadline=read.deadline, floor_ms=floor)
     if action != "roster":
         return await _task_answer(client, posts, names, reach[0])
-    return await _roster_out(client, posts, names) | _reach_note(*reach, partial_only=True)
+    out = await _roster_out(client, posts, names)
+    return out | _reach_note(*reach, partial_only=True, rows=out["roster"])
 
 
 def _no_coordinator(crown: str, home: str, *, asked: bool = True) -> dict[str, str]:
