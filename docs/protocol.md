@@ -921,7 +921,7 @@ of the three.
 The console server answers the page. `GET /v1/threads/<id>?next=<cursor>`: one
 page of the root and its replies, `{"posts":[…],"next":"<cursor>"}`, at most 50
 posts, 2000 messages scanned or 4 MiB, the cursor the next page's or none.
-`GET /v1/latest/<home>/<agent>`: `{"posts":[…]}`. `GET /v1/posts?ids=`: the
+`GET /v1/latest/<home>/<agent>`: `{"posts":[…],"beginning":<bool>}` — the login service's own search asks for sixty messages, for reactions run over the agent's subject too and are dropped only after the read; `beginning` says the search's window began at the stream's own first message, so nothing older exists — fewer than ten posts without it may be missing older ones. `GET /v1/posts?ids=`: the
 author and time alone, and a reply's root's id — the page opens the root's
 thread, not the post's own —
 `{"posts":[{"id":…,"rootId":…,"author":…,"at":…}],"locked":["<home>"]}`,

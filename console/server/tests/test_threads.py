@@ -220,8 +220,11 @@ class AskDirectory:
         return self.answers.pop(0)
 
 
-def read_answer(pending: int = 3) -> dict[str, Any]:
-    return {"v": 1, "read": READ, "deliver": DELIVER, "pending": pending}
+def read_answer(pending: int = 3, beginning: bool | None = None) -> dict[str, Any]:
+    answer: dict[str, Any] = {"v": 1, "read": READ, "deliver": DELIVER, "pending": pending}
+    if beginning is not None:      # the latest read alone: whether the window began at
+        answer["beginning"] = beginning   # the stream's own first message, nothing older exists
+    return answer
 
 
 def the_reads(reader: StubReader, directory: AskDirectory) -> threads.Reads:
@@ -642,11 +645,17 @@ async def test_the_latest_list_and_the_ask_ids_serve_their_reads(secure) -> None
         *[("bus.ch.dev.agent-b", json.dumps({"v": 1, "kind": "post", "text": "x"}).encode(),
             f"$JS.ACK.BUS.read.1.{seq}.{seq}.1765000000000000000.{0 if seq == 8 else 2}")
           for seq in (7, 8)]]))
-    authd.answers[("POST", "/v1/post-read")] = (200, read_answer(), {})
+    authd.answers[("POST", "/v1/post-read")] = (200, read_answer(beginning=False), {})
     status, _h, body = await get(secure, "/v1/latest/dev/agent-a", cookie=cookie)
     assert status == 200
     doc = json.loads(body)
     assert [p["id"] for p in doc["posts"]] == ["n1:dev:4", "n1:dev:5"]
+    # the answer says whether the window began at the stream's first message: a short
+    # list without it may be missing older ones, and the page says so
+    assert doc["beginning"] is False
+    authd.answers[("POST", "/v1/post-read")] = (200, read_answer(beginning=True), {})
+    status, _h, body = await get(secure, "/v1/latest/dev/agent-a", cookie=cookie)
+    assert json.loads(body)["beginning"] is True
     assert json.loads(authd.calls[-1][4]) == {"login": LOGIN, "home": "dev", "agent": "agent-a"}
     # the ids an ask names: their author and time alone
     status, _h, body = await get(secure, "/v1/posts?ids=n1%3Adev%3A4%2Cn1%3Adev%3A7",

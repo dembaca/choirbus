@@ -16,7 +16,7 @@
 // load, and no further request leaves (RT-6.43 step 1, #526).
 import type {
   AgentCard, AgentStatsRow, Ask, ConsoleApi, ForeignInfo, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
-  GroupsAnswer, HomeAct, ServicesAnswer, TrustOwn, TrustRetry, TrustSend, HomesAnswer, JoinInfo, JoinPending, MyAgents, NoticeSeen, NoticesSeenAll, Post, PostIdsAnswer, PostInfo, RangeKey, Report, Scope, ThreadPage,
+  GroupsAnswer, HomeAct, ServicesAnswer, TrustOwn, TrustRetry, TrustSend, HomesAnswer, JoinInfo, JoinPending, MyAgents, NoticeSeen, NoticesSeenAll, Post, LatestAnswer, PostIdsAnswer, PostInfo, RangeKey, Report, Scope, ThreadPage,
   AnswerChoice, AnswerSent, KeysView, Operator, PromptsAnswer,
 } from "./types"
 import { PROMPT_OUTCOMES, READINGS, AnswerRefused, KeysRefused, TrustRefused } from "./types"
@@ -537,10 +537,10 @@ export function httpApi(base: string): ConsoleApi {
       const page = await json<WireThread>(strip, `/v1/threads/${encodeURIComponent(rootId)}${query}`)
       return { rootId, posts: page.posts, next: page.next ?? null }
     },
-    async latest(home: string, agent: string): Promise<Post[]> {
-      const page = await json<WireThread>(strip,
+    async latest(home: string, agent: string): Promise<LatestAnswer> {
+      const page = await json<WireThread & { beginning?: unknown }>(strip,
         `/v1/latest/${encodeURIComponent(home)}/${encodeURIComponent(agent)}`)
-      return page.posts ?? []
+      return { posts: page.posts ?? [], beginning: page.beginning === true }
     },
     async chatLink(postId: string): Promise<string | null> {
       const got = await json<{ link?: unknown }>(strip, `/v1/chat-link/${encodeURIComponent(postId)}`)

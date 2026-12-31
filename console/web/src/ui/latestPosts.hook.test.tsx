@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { ReactElement } from "react"
 import { mockApi } from "../api/mock"
 import { HttpError, Unavailable } from "../api/http"
-import type { AgentCard, ConsoleApi, Post } from "../api/types"
+import type { AgentCard, ConsoleApi, LatestAnswer, Post } from "../api/types"
 import { draw, fresh } from "../hooksInTest"
 
 vi.mock("react", async (load) => ({ ...await load<object>(), ...(await import("../hooksInTest")).hooks }))
@@ -92,7 +92,7 @@ describe("the latest posts of an agent's drawer (#796 review)", () => {
   const a = card("agent-a")
 
   it("shows the newest post first, whatever order the read ends in", async () => {
-    const api = { latest: vi.fn(async () => posts(3)) } as unknown as ConsoleApi
+    const api = { latest: vi.fn(async () => ({ posts: posts(3), beginning: true })) } as unknown as ConsoleApi
     const onOpen = vi.fn(), onFail = vi.fn()
     const view = () => draw(() => LatestPosts({ api, card: a, onOpen, onFail }))
     view()
@@ -105,7 +105,7 @@ describe("the latest posts of an agent's drawer (#796 review)", () => {
   })
 
   it("says \"loading…\" while the list is on its way, as the thread does (#796 review)", async () => {
-    const api = { latest: vi.fn(() => new Promise<Post[]>(() => {})) } as unknown as ConsoleApi
+    const api = { latest: vi.fn(() => new Promise<LatestAnswer>(() => {})) } as unknown as ConsoleApi
     const view = () => draw(() => LatestPosts({ api, card: a, onOpen: vi.fn(), onFail: vi.fn() }))
     const pending = view()
     expect(allOf(pending, "latest__note").map((n) => String(n.children)).join(" "))
@@ -201,3 +201,21 @@ describe("the latest posts of an agent's drawer (#796 review)", () => {
     expect(keyed(card("agent-b"))).toBe("agent-b/~bus-dev")   // another agent: the list is remounted and read anew
   })
 })
+  it("says a short list may be missing older posts when the window began past the stream's start (#796 review)", async () => {
+    // reactions share the agent's subject and are dropped after the read: a window
+    // short of ten posts that began past the stream's first message may be missing
+    // older ones, and the list says so instead of looking complete
+    const a = card("agent-a")
+    const posts = (n: number): Post[] =>
+      Array.from({ length: n }, (_v, i) => ({ id: `n1:bus-dev:${i + 1}`, rootId: null, author: "agent-a", at: i + 1,
+        message: `post ${i + 1} of ${n}` }))
+    const notes = async (beginning: boolean): Promise<string> => {
+      const api = { latest: vi.fn(async () => ({ posts: posts(3), beginning })) } as unknown as ConsoleApi
+      const view = () => draw(() => LatestPosts({ api, card: a, onOpen: vi.fn(), onFail: vi.fn() }))
+      view()
+      await flushed()
+      return allOf(view(), "latest__note").map((n) => String(n.children)).join(" ")
+    }
+    expect(await notes(false)).toContain("older posts were not read")   // short of ten, not at the start
+    expect(await notes(true)).not.toContain("older posts were not read")
+  })

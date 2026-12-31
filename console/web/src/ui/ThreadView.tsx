@@ -287,6 +287,7 @@ export function ThreadView({ api, threadId, cards = [], askId = null, operator =
  * thread's: the same budget is not spent again at once. */
 function useLatestPosts(api: ConsoleApi, card: AgentCard, onFail: Fail) {
   const [posts, setPosts] = useState<Post[] | null>(null)
+  const [beginning, setBeginning] = useState(true)   // the read's window: nothing older exists
   const [locked, setLocked] = useState(false)
   const [closed, setClosed] = useState(false)
   const [failed, setFailed] = useState(false)
@@ -297,6 +298,7 @@ function useLatestPosts(api: ConsoleApi, card: AgentCard, onFail: Fail) {
   useEffect(() => {
     let gone = false
     setPosts(null)
+    setBeginning(true)
     setLocked(false)
     setClosed(false)
     setFailed(false)
@@ -307,7 +309,7 @@ function useLatestPosts(api: ConsoleApi, card: AgentCard, onFail: Fail) {
       hold.current = null
     }
     api.latest(card.home, card.name)
-      .then((latest) => { if (!gone) setPosts(latest) })
+      .then((latest) => { if (!gone) { setPosts(latest.posts); setBeginning(latest.beginning) } })
       .catch((error: unknown) => {
         if (gone) return
         if (notMemberLock(error)) setLocked(true)
@@ -329,22 +331,25 @@ function useLatestPosts(api: ConsoleApi, card: AgentCard, onFail: Fail) {
     return () => { gone = true }
   }, [api, card.home, card.name, onFail, again])
   const retry = () => setAgain((n) => n + 1)
-  return { posts, locked, closed, failed, later, held, retry }
+  return { posts, beginning, locked, closed, failed, later, held, retry }
 }
 
 /** The latest list's words between head and rows, one kind at a time: "loading…"
  * while the read is on its way, the lock and the closed home, "No posts", the
- * failed read's word with its Try again, and a 429's "wait" with its held one
- * (#796). */
-function latestNotes(posts: Post[] | null, locked: boolean, closed: boolean, failed: boolean,
-                     later: boolean, held: boolean, home: string, retry: () => void) {
+ * short list's word when the read's window did not begin at the stream's first
+ * message and older posts may be missing (#796 review), the failed read's word
+ * with its Try again, and a 429's "wait" with its held one (#796). */
+function latestNotes(posts: Post[] | null, beginning: boolean, locked: boolean, closed: boolean,
+                     failed: boolean, later: boolean, held: boolean, home: string, retry: () => void) {
   return (
     <>
       {posts === null && !locked && !closed && !failed && !later
         && <p className="muted latest__note">loading…</p>}
       {locked && <p className="muted latest__note"><LockIcon /> Members of {home}</p>}
       {closed && <p className="muted latest__note">This home is closed</p>}
-      {posts !== null && posts.length === 0 && !locked && <p className="muted latest__note">No posts</p>}
+      {posts !== null && posts.length === 0 && !locked && beginning && <p className="muted latest__note">No posts</p>}
+      {posts !== null && posts.length < 10 && !beginning && !locked && !closed && !failed && !later
+        && <p className="muted latest__note">Fewer than ten: older posts were not read.</p>}
       {failed && (
         <p className="muted latest__note">
           The latest posts did not come.
@@ -380,7 +385,7 @@ export function LatestPosts({ api, card, onOpen, onFail }: {
   onOpen: (threadId: string) => void
   onFail: Fail
 }) {
-  const { posts, locked, closed, failed, later, held, retry } = useLatestPosts(api, card, onFail)
+  const { posts, beginning, locked, closed, failed, later, held, retry } = useLatestPosts(api, card, onFail)
   const home = card.home.startsWith("~") ? card.home : `~${card.home}`
   return (
     <section className="panel latest" aria-label="Latest posts">
@@ -388,7 +393,7 @@ export function LatestPosts({ api, card, onOpen, onFail }: {
         <h2>Latest posts</h2>
         {(posts?.length ?? 0) > 0 && <span className="muted mono">{home}</span>}
       </div>
-      {latestNotes(posts, locked, closed, failed, later, held, home, retry)}
+      {latestNotes(posts, beginning, locked, closed, failed, later, held, home, retry)}
       <ul className="latest__posts">
         {[...(posts ?? [])].reverse().map((post) => {
           const word = busWord(post.message).word

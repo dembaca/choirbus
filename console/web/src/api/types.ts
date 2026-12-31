@@ -643,6 +643,14 @@ export interface PostIdsAnswer {
   locked: string[]
 }
 
+/** An agent's latest posts as the latest read answered them (#796): the posts, and
+ * whether the read's window began at the stream's own first message — fewer than ten
+ * posts without it may be missing older ones, and the list says so. */
+export interface LatestAnswer {
+  posts: Post[]
+  beginning: boolean
+}
+
 /** How the agents list groups its rows (#283): the server groups and counts. */
 export type GroupBy = "home" | "repo" | "owner" | "status" | "version" | "none"
 
@@ -993,7 +1001,7 @@ export interface ConsoleApi {
   thread(rootId: string, next?: string | null): Promise<ThreadPage>
   /** `GET /v1/latest/<home>/<agent>` (#796): the agent's ten latest posts in its home,
    * newest last; an empty list when it posted nothing the stream holds. */
-  latest(home: string, agent: string): Promise<Post[]>
+  latest(home: string, agent: string): Promise<LatestAnswer>
   /** `GET /v1/chat-link/<id>` (#796): the chat's absolute https link of one post, the
    * bridge's alone to give; null without one — no chat, no copy, no bridge. */
   chatLink(postId: string): Promise<string | null>

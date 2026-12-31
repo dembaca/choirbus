@@ -12,7 +12,7 @@ import type {
   Activity, ActivityBar,
   AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, KeysView, HomesAnswer, JoinPending, MyAgents, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
-  GroupsAnswer, NoticeSeen, NoticesSeenAll, Operator, Post, PostIdsAnswer, PostInfo, RangeKey, Report, ReportStack, Scope, ThreadPage,
+  GroupsAnswer, NoticeSeen, NoticesSeenAll, Operator, Post, LatestAnswer, PostIdsAnswer, PostInfo, RangeKey, Report, ReportStack, Scope, ThreadPage,
   AnswerChoice, AnswerSent, PromptsAnswer, ServicesAnswer,
 } from "./types"
 import { mockOwn, ownState } from "./mockOwn"
@@ -770,9 +770,10 @@ export function mockApi(): ConsoleApi {
       // One page; the server pages with a cursor, the mock has all of it.
       return { rootId, posts: threads[rootId] ?? [], next: null }
     },
-    async latest(_home: string, agent: string): Promise<Post[]> {
-      // #796: the agent's ten latest posts, newest last; the mock's HELLO thread's.
-      return (threads[`hello-${agent}`] ?? []).slice(-10)
+    async latest(_home: string, agent: string): Promise<LatestAnswer> {
+      // #796: the agent's ten latest posts, newest last; the mock's HELLO thread's,
+      // and its window at the stream's beginning — nothing older exists.
+      return { posts: (threads[`hello-${agent}`] ?? []).slice(-10), beginning: true }
     },
     async chatLink(postId: string): Promise<string | null> {
       // #796: the bridge's link; the mock has one for every bus post id.

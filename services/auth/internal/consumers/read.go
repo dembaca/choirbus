@@ -51,12 +51,16 @@ const ReadRateBits uint64 = 8 << 20
 // refuses.
 const ReadLatestGap = 2000
 
-// ReadLatestWant is how many posts the search waits for: the ten the console shows.
-const ReadLatestWant = 10
+// ReadLatestWant is how many messages the search waits for: the console shows ten posts,
+// but reactions run over the agent's own subject too and are dropped only after the read —
+// so the window asks for clearly more than ten, or a pile of reactions would end it with
+// less than one screen of posts.
+const ReadLatestWant = 60
 
 // ReadLatestMost is the most the search fetches back before it narrows its gap again, so a
-// busy agent's read delivers hundreds, not thousands.
-const ReadLatestMost = 200
+// busy agent's read delivers a bounded window — the same twenty-fold band above
+// ReadLatestWant as before.
+const ReadLatestMost = 1200
 
 // ReadLatestTries bounds the search: at most this many consumers, one at a time (a
 // last remake of the best window may follow).
@@ -99,13 +103,17 @@ type ReadWant struct {
 // ReadMade answers a read: the token and deliver subject to listen on and how many messages
 // wait on the consumer. A thread's and single posts' answers name the stream's own first and
 // last sequence too, for the page's cursor; an agent's latest does not — the service made the
-// search itself, and the console reads what the one consumer delivers.
+// search itself, and the console reads what the one consumer delivers. That answer's
+// Beginning says the window began at the stream's own first message, so nothing older
+// exists: a list short of ten posts without it may be missing older ones, and the page
+// says so.
 type ReadMade struct {
-	Read    string
-	Deliver string
-	Pending uint64
-	First   uint64
-	Last    uint64
+	Read      string
+	Deliver   string
+	Pending   uint64
+	First     uint64
+	Last      uint64
+	Beginning bool
 }
 
 // PersonReadName is the login's one read consumer, on BUS. Service-side only: the console
@@ -213,7 +221,7 @@ func (m *Manager) searchLatest(ctx context.Context, person, login string, id Ide
 		if err != nil {
 			return m.halfwayRead(person, name, made, err)
 		}
-		made = ReadMade{Read: read, Deliver: deliver, Pending: ci.NumPending}
+		made = ReadMade{Read: read, Deliver: deliver, Pending: ci.NumPending, Beginning: start <= state.First}
 		best.take(gap, start, ci.NumPending)
 		switch {
 		case windowHolds(ci.NumPending):
@@ -233,14 +241,15 @@ func (m *Manager) searchLatest(ctx context.Context, person, login string, id Ide
 			break
 		}
 	}
-	// the attempts ran out: the smallest gap that held at least ten wins, and the last
-	// attempt may be a narrow one without them
+	// the attempts ran out: the smallest gap that held at least ReadLatestWant wins, and the
+	// last attempt may be a narrow one without them
 	if best.gap != 0 {
 		remade, err := m.remakeBest(ctx, person, login, id, want, filters, name, best.start)
 		if err != nil {
 			return m.halfwayRead(person, name, made, err)
 		}
 		made = remade
+		made.Beginning = best.start <= state.First
 	}
 	m.dropReadLater(person, name, made.Deliver)
 	return made, nil

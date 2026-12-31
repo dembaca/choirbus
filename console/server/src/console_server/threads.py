@@ -444,7 +444,9 @@ class Reads:
     async def latest(self, access: str, home: str, agent: str) -> homes.Answer:
         """An agent's ten latest posts in its home: one read, the service's own search,
         to the stream's end — a read that ran out of time answers 503, never ten older
-        posts that look like the latest."""
+        posts that look like the latest. The answer's `beginning` says the window began
+        at the stream's own first message, so nothing older exists: fewer than ten
+        posts without it may be missing older ones, and the page says so."""
         if not homes.HOME_RE.fullmatch(home):
             return homes.Answer(400, {"error": "the home is not a name"})
         if not natsbus.AGENT_RE.fullmatch(agent):
@@ -458,7 +460,8 @@ class Reads:
             return homes.Answer(503, {"error": "the read did not finish"})
         collect.finish()
         log_read("latest", home, 0, len(collect.posts), self.person, collect.refused)
-        return homes.Answer(200, {"posts": [row(p) for p in collect.posts]})
+        return homes.Answer(200, {"posts": [row(p) for p in collect.posts],
+                                  "beginning": answer.doc.get("beginning") is True})
 
     async def ask_ids(self, access: str, post_ids: list[str]) -> homes.Answer:
         """The posts behind the ids an ask names: their root, author and time alone, in

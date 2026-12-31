@@ -97,6 +97,10 @@ func (h *handler) postRead(w http.ResponseWriter, r *http.Request, id token.Iden
 			// the page's cursor is the thread's and the ids' own; an agent's latest posts
 			// have none — the service made the search itself
 			out["first"], out["last"] = made.First, made.Last
+		} else {
+			// whether the window began at the stream's own first message: a list short
+			// of ten posts without it may be missing older ones, and the page says so
+			out["beginning"] = made.Beginning
 		}
 		reply(w, http.StatusOK, out)
 	}

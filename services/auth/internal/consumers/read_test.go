@@ -286,6 +286,75 @@ func TestASearchThatEndsHalfwayDeletesItsLastTry(t *testing.T) {
 	}
 }
 
+// TestTheLatestSearchWidensPastAWindowOfReactions: reactions run over the agent's own
+// subject too, and the console drops them only after the read — a window of twenty
+// reactions and two posts at the end of a long silence is not the ten the console shows.
+// The search must widen past it until its window asks for ReadLatestWant again, and its
+// answer says the window began at the stream's own first message, so nothing older exists.
+func TestTheLatestSearchWidensPastAWindowOfReactions(t *testing.T) {
+	nc, m, _, _ := readClockManager(t, time.Hour)
+	login := readLogin(t, nc, "person-ann")
+	post := func(n int, subject string) {
+		for i := 0; i < n; i++ {
+			if err := nc.Publish(subject, []byte(`{"v":1}`)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// the agent's older posts, a long stretch of another sender's messages, and at the
+	// end twenty reactions beside two posts: the first window holds only them
+	post(200, "bus.ch.dev.agent-a")
+	post(3000, "bus.hu.dev.hu-ann")
+	post(20, "bus.ch.dev.agent-a")
+	post(2, "bus.ch.dev.agent-a")
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	waitPosted(t, m, 3222)
+	made, err := m.EnsureRead(ctx20(t), "person-ann", login, Identity{Anchor: "ann.k", Sub: "sub-ann"},
+		ReadWant{Kind: ReadLatest, Home: "dev", Agent: "agent-a"})
+	if err != nil {
+		t.Fatalf("the search: %v", err)
+	}
+	if made.Pending < ReadLatestWant {
+		t.Fatalf("the search stopped at the reactions' window: %d pending", made.Pending)
+	}
+	if !made.Beginning {
+		t.Fatal("the widened window does not begin at the stream's first message")
+	}
+}
+
+// TestTheLatestSearchAnswersABeginningItNeverReached: a pile of reactions alone at the
+// stream's end — every window that asks for the wanted count holds nothing else — answers
+// Beginning false: the page says its list may be missing older posts instead of "no posts".
+func TestTheLatestSearchAnswersABeginningItNeverReached(t *testing.T) {
+	nc, m, _, _ := readClockManager(t, time.Hour)
+	login := readLogin(t, nc, "person-ann")
+	post := func(n int, subject string) {
+		for i := 0; i < n; i++ {
+			if err := nc.Publish(subject, []byte(`{"v":1}`)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// the agent's posts far back, then a long silence, then two thousand reactions alone
+	post(200, "bus.ch.dev.agent-a")
+	post(1000, "bus.hu.dev.hu-ann")
+	post(2000, "bus.ch.dev.agent-a")
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	waitPosted(t, m, 3200)
+	made, err := m.EnsureRead(ctx20(t), "person-ann", login, Identity{Anchor: "ann.k", Sub: "sub-ann"},
+		ReadWant{Kind: ReadLatest, Home: "dev", Agent: "agent-a"})
+	if err != nil {
+		t.Fatalf("the search: %v", err)
+	}
+	if made.Beginning {
+		t.Fatal("a window of reactions alone says it began at the stream's first message")
+	}
+}
+
 // waitPosted waits until the BUS stream holds as many messages as were
 // published: a flush says the server took them, JetStream stores them only a
 // moment later.
