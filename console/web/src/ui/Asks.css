@@ -269,7 +269,8 @@
 .asks__group-head:disabled { cursor: default; }
 .asks__group-head:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .asks__group-name { font-weight: 600; color: var(--ink); }
-.asks__chev { display: inline-block; width: 10px; color: var(--muted); font-weight: 600; transition: transform .12s; }
+/* the fold arrow: the Agents page's 14 px chevron, centred beside the name its head aligns on the baseline */
+.asks__chev { flex: none; align-self: center; color: var(--muted); transition: transform .12s; }
 .asks__chev--open { transform: rotate(90deg); }
 
 /* #1820: the expired asks, one folded section below the open ones, muted: they wait on nobody */

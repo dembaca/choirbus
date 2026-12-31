@@ -40,6 +40,12 @@ def pinned(monkeypatch):
 
 @pytest.fixture
 def chat(monkeypatch, pinned):
+    """The registrar's record, on a host no key of the owner's was ever pinned on (the standing's
+    own tests live in test_mandate_person.py)."""
+    async def _never(now: float) -> bool:
+        return False
+
+    monkeypatch.setattr(mandate, "_person_side", _never)
     c = _Homes()
     c.pinned = [_mandate()]      # a pinned post, which counts nothing now
     c.mandate_records[WORK] = record()
@@ -178,6 +184,10 @@ async def test_a_record_counts_only_when_a_trusted_human_set_it(chat):
 
 
 async def test_without_trusted_humans_no_record_counts(monkeypatch, pinned):
+    async def _never(now: float) -> bool:
+        return False
+
+    monkeypatch.setattr(mandate, "_person_side", _never)
     c = _Homes(trusted={})
     c.mandate_records[WORK] = record()
     monkeypatch.setattr(server, "_get_client", lambda: c)

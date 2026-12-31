@@ -2287,8 +2287,7 @@ nothing changes. `cryptography` is now a direct dependency of the MCP server
   live lease outside the channel; a person, an unknown name and a gone agent
   (which keeps its departed answer) are not. The event carries `not_here`
   (`<agent> (~<home>)`), wakes the answering agent, which forwards the post,
-  and shows it typing in that thread
-  ([RT-6.5](docs/arc42/06-runtime-view.md#65-typing-indicator-while-a-mention-is-answered)).
+  and shows it typing in that thread.
   Only names neither in the channel's roster nor gone are read: one
   `POST /users/usernames` for all of them and one
   `GET /channels/<id>/members/<user>` per live bot, both kept 60 s (new port
@@ -2298,7 +2297,7 @@ nothing changes. `cryptography` is now a direct dependency of the MCP server
 
 - **Dotted link labels are no host names**
   ([RT-6.15 step 4](docs/arc42/06-runtime-view.md#615-references-as-links)).
-  `[RT-6.5](https://github.com/…)`, `[0.65.6](…)` or `[v1.2](…)` were taken
+  `[RT-6.6](https://github.com/…)`, `[0.65.6](…)` or `[v1.2](…)` were taken
   for a host that differs from the link's and written out as label plus URL.
   A dotted label now names a host only when its last part starts with a
   letter (a top-level domain, `xn--` too) or it is an IPv4 address;
@@ -2486,8 +2485,7 @@ nothing changes. `cryptography` is now a direct dependency of the MCP server
 ### Changed
 
 - **A trusted human's 👍/👎 on an ask shows the agent typing**
-  ([RT-6.5](docs/arc42/06-runtime-view.md#65-typing-indicator-while-a-mention-is-answered),
-  [RT-6.11](docs/arc42/06-runtime-view.md#611-asking-a-human)). A yes/no
+  ([RT-6.11](docs/arc42/06-runtime-view.md#611-asking-a-human)). A yes/no
   reaction by a trusted human on an open ask, delivered by `wait_for_events`
   or the channel push, starts the typing indicator in the ask's thread, as a
   mention does, so the human sees the agent picked it up. An expired answer,
@@ -2855,8 +2853,7 @@ Closes out #63 (WP6): homes, guest channels, the lobby and owner classes are bui
   DM it showed no "is typing…", so the human could not tell a stalled
   coordinator from a working one. Delivered by `wait_for_events` or the
   channel push, such a post now starts the indicator in its thread; a gated,
-  digest-only or fyi post does not. Pushed mentions and DMs already showed it
-  ([RT-6.5](docs/arc42/06-runtime-view.md#65-typing-indicator-while-a-mention-is-answered)).
+  digest-only or fyi post does not. Pushed mentions and DMs already showed it.
 - **A stall no longer wakes the coordinator for its own ask alone:** its
   reminders already nudge the human, so a stall whose only open items are the
   crown holder's own asks (within 24 h) wakes nobody. With other items open

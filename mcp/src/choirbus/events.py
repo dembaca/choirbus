@@ -105,8 +105,7 @@ class EventStream(Protocol):
 
 class EventSource(Protocol):
     """Where the inbox's live events come from: the inbox opens it, reads its
-    stream until the connection ends, opens it again on its next read, and
-    shows the bot typing through it (RT-6.5)."""
+    stream until the connection ends and opens it again on its next read."""
 
     @property
     def connected(self) -> bool:
@@ -122,11 +121,6 @@ class EventSource(Protocol):
 
     def events(self) -> EventStream:
         """The open connection's events, until it ends."""
-        ...
-
-    async def typing(self, channel_id: str, parent_id: str) -> None:
-        """Show the bot typing in the channel, in thread parent_id ("" for the
-        channel view), for a few seconds; raises when it cannot."""
         ...
 
     async def close(self) -> None:

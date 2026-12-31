@@ -49,7 +49,6 @@ def _world(**chat: Any) -> tuple[NatsPort, FakeBus, FakeNats]:
     inner.registrar.session = None  # no bot is registered
     inner.token = None  # and none handed in
     fake.server_now = 1_000_000.0
-    fake.accounts = {HUMAN: "u1", VISITOR: "u9"}
     _attest(fake, fake.name, ("u1", "alice"), ALICE)
     inner.trusted = {HUMAN: "alice", "x" * 26: "bob"}  # what the host's lookup would say
     return port, inner, fake
@@ -71,15 +70,12 @@ def _linked_bot(inner: FakeBus, fake: FakeNats, bot_id: str, username: str, name
 
 async def _agent4(rig: Rig, who: str, owner: str | None = None) -> tuple[NatsPort, FakeBus]:
     """An agent whose presence consumer delivers the login service's records, as
-    consumers/manager.go makes it: attestations, account records and the home's plan B record."""
+    consumers/manager.go makes it: attestations, anchor records and the home's plan B record."""
     inner = FakeBus(FakeRegistrar())
     inner.registrar.session = inner.registrar.info
     inner.work_channel_name = "home"
     name = rig.names[who]
     for stream, cname, cfg in _consumer_specs(name, ["home"], {}):
-        if cname.endswith("_presence"):
-            cfg = cfg | {"filter_subjects": [*cfg["filter_subjects"],
-                                             "presence.account.mattermost.*.v1"]}  # planb: _consumer_specs
         await _api(rig.admin, f"$JS.API.CONSUMER.CREATE.{stream}.{cname}", {"stream_name": stream, "config": cfg})
     port = NatsPort(NatsSettings(servers=(rig.url,), home="home"), ("home",),  # type: ignore[arg-type]
                     bus_options={"heartbeat_sec": 0.2})

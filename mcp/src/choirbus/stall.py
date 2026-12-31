@@ -681,7 +681,9 @@ def _answers(q: Post, author: str, client: ChatPort | None, thread: Sequence[Pos
 
     if a2a.of_watch(q):
         return False
-    got = foreignview.original(client, q, thread) if client is not None else q
+    counts, got = foreignview.for_watch(client, q, thread) if client is not None else (True, q)
+    if not counts:
+        return False  # a copy counts only when its origin is proven
     if got is None:
         return True
     if a2a.system(got) or not natsbus.is_nats_user(got.user_id):
@@ -768,7 +770,9 @@ def _marker(client: ChatPort, p: Post, posts: Sequence[Post], unplaced: bool = F
     by another owner's agent. A copy whose original is not known counts as `unplaced` says."""
     from . import foreignview, opencall  # late: foreignview reads the inbox's judgement; opencall imports lease
 
-    got = foreignview.original(client, p, posts)
+    counts, got = foreignview.for_watch(client, p, posts)
+    if not counts:
+        return False  # a copy counts only when its origin is proven
     if got is None:
         return unplaced
     if got.user_id.startswith(lease.PERSON):

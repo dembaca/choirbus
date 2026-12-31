@@ -1229,14 +1229,17 @@ class Console:
             return httpd.Response.json({"error": "the login service did not answer"}, 502,
                                        API_HEADERS)
         doc: Any = answer.doc
+        view = self._view(self._session_token(headers))
         if answer.status == 200:
             rows = doc.get("agents") if isinstance(doc, dict) else None
-            doc = {"agents": [
+            kept = [
                 {"name": r["name"], "home": r.get("home", ""), "last_login": r.get("last_login", 0),
                  **_alias_field(r.get("alias")), **_follow_fields(r), **_approvals_field(r),
                  **_foreign_requests_field(r)}
                 for r in (rows if isinstance(rows, list) else [])
-                if isinstance(r, dict) and isinstance(r.get("name"), str)]}
+                if isinstance(r, dict) and isinstance(r.get("name"), str)]
+            trust = await _trust_state(view, kept, _person)
+            doc = {"agents": kept, **({"trust": trust} if trust is not None else {})}
         return httpd.Response.json(doc, answer.status, API_HEADERS)
 
     def _home_joins(self, lists: tuple[Any, ...], username: str) -> dict[str, Any]:
@@ -2088,7 +2091,7 @@ class Console:
         if self.settings.nats_url:
             await self._nats_reachable()
         seen = view.fleet
-        agents = sum(c["state"] != "offline" for c in seen.cards(view.anchor())) if seen.synced else None
+        agents = sum(c["state"] not in ("offline", "silent") for c in seen.cards(view.anchor())) if seen.synced else None
         age = time.monotonic() - seen.last_delivery_at if seen.last_delivery_at else None
         tiles = [view.services.tile("auth", seen.server_now, reading=not seen.synced),
                  service_health.nats_tile(self.nats_check, agents),
@@ -2137,6 +2140,48 @@ def _operator_reader(view: Any) -> bool:
     anchor and homes as a session without a reader did (RT-6.52 step 10a)."""
     reader = getattr(view, "reader", None)
     return reader is not None and not getattr(reader, "member", False)
+
+
+async def _trust_state(view: Any, rows: list[dict[str, Any]],
+                       person: "auth.Operator") -> dict[str, Any] | None:
+    """`GET /v1/my-agents`'s `trust` (#1812): the seconds left of the login's trust window
+    (RT-6.52 step 10a) and the homes of the person's own agents that the session's credential
+    may write. A home is covered where one of its rows held a credential already when the
+    credential was issued (`last_login`, the login service's own clock: it read the trust
+    index at the issue) — but `last_login` names the issue of each agent's *current*
+    credential, renewed at least every 15 minutes, so a home once covered stays it for the
+    session while the login service lists it (`early.Trigger.right_homes`); the comparison
+    decides only for a home new in the list. Such a home gets one early renewal, once per
+    home whatever came of it (early's own bookkeeping: no loop, also not when the right
+    stays away); a session that sends per signature, a member's or a send-only one, has its
+    credential made at the send, so it covers every agent home. None right after the login,
+    while the session's own record has not come: nothing is known of its credential yet, and
+    the page gates nothing then. Nobody is granted a right: NATS still refuses the publish."""
+    homes = {r.get("home", "") for r in rows} - {""}
+    left = answers.login_fresh_sec(person.auth_time)
+    reader = getattr(view, "reader", None)
+    trigger = getattr(reader, "early", None) if _operator_reader(view) else None
+    if trigger is None:
+        return {"left": left, "covered": sorted(homes)}
+
+    def covered(at: int) -> set[str]:
+        return {h for h in homes
+                if any(r.get("home") == h and r.get("last_login", 0) <= at for r in rows)}
+
+    trigger.right_homes &= homes   # a home that left this list drops from the memory, before any wait
+    got = set(trigger.right_homes)
+    iat = trigger.credential_iat
+    if iat is None:
+        return None
+    got |= covered(iat)
+    # the first home not tried yet: one that had its renewal must not stand before the others
+    ask = trigger.right_untried(homes - got) if left > 0 else None
+    if ask is not None and await early.renew_for_right(reader, ask):
+        got |= covered(trigger.credential_iat or iat)
+    # only added, never replaced: a slower ask of the same session (two tabs) holds an older list
+    # and must not delete what a faster one asked for in the meantime
+    trigger.right_homes |= got
+    return {"left": left, "covered": sorted(trigger.right_homes & homes)}
 
 
 def _unauthorized() -> httpd.Response:

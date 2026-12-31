@@ -8,10 +8,12 @@ vi.mock("../trust/passkey", async (orig) => ({
   sign: vi.fn(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" })),
 }))
 
-import type { AgentCard, ConsoleApi, KeysView, TrustSend } from "../api/types"
+import { NO_RIGHT_TIP } from "./useMyAgents"
+import { KeysRefused, type AgentCard, type ConsoleApi, type KeysView, type Operator, type TrustSend } from "../api/types"
 import { loads, parse, TERM_MAX, unb64u } from "../trust/signedobj"
 import { loadPattern, onPatterns, savePattern, type SavedPattern } from "../trust/patternStore"
-import { forget, pageGlobals, render } from "./hookTestHelper"
+import { forget, leave, pageGlobals, render, listing } from "./hookTestHelper"
+import { CLICK_AGAIN } from "./signRun"
 import { olderHosts, patternNow, patternStated, PatternSwitch, reviewersNow, tooOld, type PatternBy } from "./PatternSwitch"
 
 const card = (over: Partial<AgentCard>): AgentCard =>
@@ -31,15 +33,17 @@ const text = (node: ReactNode): string => Array.isArray(node) ? node.map(text).j
     text(typeof e.type === "function" ? (e.type as (p: unknown) => ReactNode)(e.props) : e.props.children)).join("") : ""
 
 function page(cards: AgentCard[] = [], sent: TrustSend[] = [], own?: OwnPatterns, view: KeysView | null = VIEW,
-  reread: () => Promise<OwnPatterns | undefined> = async () => own) {
-  const by: PatternBy = { api: { trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi, anchor: "hu-dion", view, cards, own, reread }
-  const tree = () => all(render(() => PatternSwitch({ home: "alpha", by, tasks: <span id="tasks">Accept tasks from</span> })))
+  reread: () => Promise<OwnPatterns | undefined> = async () => own, noRight?: boolean, fresh?: PatternBy["fresh"],
+  me?: () => Promise<Operator>) {
+  const by: PatternBy = { api: { ...listing("b2xk"), trustSend: async (b: TrustSend) => { sent.push(b) }, me } as unknown as ConsoleApi, anchor: "hu-dion", view, cards, own, reread,
+    ...(fresh ? { fresh } : {}) }
+  const tree = () => all(render(() => PatternSwitch({ home: "alpha", by, tasks: <span id="tasks">Accept tasks from</span>, noRight })))
   const button = (label: string) => tree().find((e) => e.type === "button" && text(e.props.children).includes(label))
   const option = (group: string, word: string) => all(tree().find((e) => e.props["aria-label"] === `${group} of alpha`)?.props.children)
     .find((e) => e.type === "button" && text(e.props.children) === word)
   return {
     by,
-    button,
+    button, all: tree,
     pressed: (group: string, word: string) => option(group, word)?.props["aria-pressed"],
     hinted: (group: string, word: string) => option(group, word)?.props.className === "approvals-level--unset",
     renew: () => tree().find((e) => e.props["aria-label"] === "Renew"),
@@ -416,6 +420,135 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
 
   it("renews nothing while Reviewers is unknown", () => {
     expect(page([card({ pattern: "ad-hoc", patternCounts: true })]).renew()).toBeUndefined()
+  })
+
+  it("keeps \"No coordinator\" from being set or renewed while the home may not be saved, and says why (#1812)", () => {
+    const standing = page([], [], ownOf({ iat: fresh - 10, until: fresh + 600 }), VIEW, undefined, true)
+    expect(standing.renew()?.props).toMatchObject({ disabled: true, title: NO_RIGHT_TIP })
+    // the way back to a coordinator ends that record: its button is never disabled, but the bus can refuse it
+    standing.pick("Coordinator", "Yes")
+    standing.pick("Reviewers", "No")
+    expect(standing.button("Save with passkey")?.props.disabled).toBe(false)
+    expect(standing.button("Save with passkey")?.props.title).toBeUndefined()
+    const setting = page([], [], undefined, VIEW, undefined, true)
+    setting.pick("Coordinator", "No")
+    setting.pick("Reviewers", "No")
+    expect(setting.button("Save with passkey")?.props).toMatchObject({ disabled: true, title: NO_RIGHT_TIP })
+    // and on again where the right is there: the gate is the page's word, not the switch's
+    const free = page([], [], ownOf({ iat: fresh - 10, until: fresh + 600 }), VIEW)
+    expect(free.renew()?.props.disabled).toBe(false)
+  })
+
+  it("gets a login older than 10 minutes its fresh one before the passkey is asked for (#1812)", async () => {
+    const { sign } = await import("../trust/passkey")
+    vi.mocked(sign).mockClear()
+    const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
+    vi.stubGlobal("window", { open: () => null, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    const sent: TrustSend[] = []
+    const blocked = page([], sent, undefined, VIEW, undefined, undefined, { me: stale })
+    blocked.pick("Coordinator", "No")
+    blocked.pick("Reviewers", "No")
+    blocked.click("Save with passkey")
+    await vi.waitFor(() => { expect(blocked.shown()).toContain("Sign-in pop-up blocked.") })
+    expect(vi.mocked(sign)).not.toHaveBeenCalled()   // no gesture was asked for
+    expect(sent).toEqual([])
+    // the pop-up came and went, and /v1/me says a fresh login: the click goes on to the passkey
+    forget()
+    vi.stubGlobal("window", { open: () => ({ closed: true }), addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    const onMe = vi.fn()
+    const fresh = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator
+    const went = page([], sent, undefined, VIEW, undefined, undefined, { me: stale, onMe }, async () => fresh)
+    went.pick("Coordinator", "No")
+    went.pick("Reviewers", "No")
+    went.click("Save with passkey")
+    await vi.waitFor(() => { expect(sent.length).toBe(1) }, 3000)
+    expect(onMe).toHaveBeenCalledWith(expect.objectContaining({ loginFreshUntil: fresh.loginFreshUntil }))
+  })
+
+  it("is locked while the fresh login's pop-up is open: what is signed is what stands there (#1812)", async () => {
+    const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
+    const pop = { closed: false }
+    vi.stubGlobal("window", { open: () => pop, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    const sent: TrustSend[] = []
+    let who = stale
+    const p = page([], sent, undefined, VIEW, undefined, undefined, { me: stale }, async () => who)
+    const levels = () => p.all().find((e) => e.type === "fieldset")
+    const pressed = () => p.all().filter((e) => e.type === "button" && e.props["aria-pressed"] === true).map((e) => text(e.props.children))
+    p.pick("Coordinator", "No")
+    p.pick("Reviewers", "No")
+    expect(levels()?.props.disabled).toBe(false)
+    p.click("Save with passkey")
+    expect(levels()?.props.disabled).toBe(true)         // while the pop-up is open nothing is picked anew
+    expect(p.button("Save with passkey")?.props.disabled).toBe(true)
+    pop.closed = true                                   // the person closes the window without signing in
+    await vi.waitFor(() => { expect(p.shown()).toContain("Sign-in closed.") }, 3000)
+    expect(levels()?.props.disabled).toBe(false)        // open again, with the choice that stands there
+    expect(pressed().join()).toBe("No,No")
+    expect(sent).toEqual([])
+    pop.closed = false
+    p.click("Save with passkey")
+    expect(levels()?.props.disabled).toBe(true)
+    who = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator
+    pop.closed = true
+    await vi.waitFor(() => { expect(sent.length).toBe(1) }, 3000)
+    const env = loads(new TextEncoder().encode(sent[0]?.envelope)) as { object: string }
+    expect(parse(unb64u(env.object))[1]).toMatchObject({ pattern: "ad-hoc" }) // exactly what was seen
+  })
+
+  it("after the pop-up: a page left sends nothing, and a browser that wants a new click is told from a cancel (#1812)", async () => {
+    const { sign } = await import("../trust/passkey")
+    vi.mocked(sign).mockClear()
+    const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
+    const fresh = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator
+    vi.stubGlobal("window", { open: () => ({ closed: true }), addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    const sent: TrustSend[] = []
+    const read = vi.fn(async () => { leave(); return fresh }) // the page is left while the pop-up is open
+    const gone = page([], sent, undefined, VIEW, undefined, undefined, { me: stale }, read)
+    gone.pick("Coordinator", "No")
+    gone.pick("Reviewers", "No")
+    gone.click("Save with passkey")
+    await vi.waitFor(() => { expect(read).toHaveBeenCalled() }, 3000)
+    await new Promise((go) => { setTimeout(go, 20) })
+    expect(vi.mocked(sign)).not.toHaveBeenCalled()
+    expect(sent).toEqual([])
+    forget()
+    const refuse = (): void => { vi.mocked(sign).mockRejectedValueOnce(new DOMException("needs a click", "NotAllowedError")) }
+    refuse()
+    const again = page([], sent, undefined, VIEW, undefined, undefined, { me: stale }, async () => fresh)
+    again.pick("Coordinator", "No")
+    again.pick("Reviewers", "No")
+    again.click("Save with passkey")
+    await vi.waitFor(() => { expect(again.shown()).toContain(CLICK_AGAIN) }, 3000)
+    forget()
+    refuse()
+    const cancelled = page([], sent, undefined, VIEW, undefined, undefined, { me: fresh })
+    cancelled.pick("Coordinator", "No")
+    cancelled.pick("Reviewers", "No")
+    cancelled.click("Save with passkey")
+    await vi.waitFor(() => { expect(cancelled.shown()).toContain("The gesture was cancelled.") })
+    expect(sent).toEqual([])
+  })
+
+  it("reads the key list once after the gesture, a 429 waited out, and judges the second read with it (#1768, RT-6.70 step 8)", async () => {
+    const sent: TrustSend[] = [], lists: string[] = [], given: (KeysView | null)[] = []
+    let refuse = true
+    const keysList = async (): Promise<KeysView> => {
+      lists.push("list")
+      if (refuse) { refuse = false; throw new KeysRefused(429, "too fast", "rate") }
+      return await listing("b2xk").keysList()
+    }
+    const own = ownOf({ iat: fresh - 10, until: fresh + 600, reviewers: "designated" })
+    const by: PatternBy = { api: { keysList, trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi, anchor: "hu-dion",
+      view: VIEW, own, reread: async (keys) => { given.push(keys); return own } }
+    const tree = () => all(render(() => PatternSwitch({ home: "alpha", by, tasks: null })))
+    const pick = (group: string, word: string) => (all(tree().find((e) => e.props["aria-label"] === `${group} of alpha`)?.props.children)
+      .find((e) => e.type === "button" && text(e.props.children) === word)?.props.onClick as () => void)()
+    pick("Coordinator", "Yes")                     // Reviewers not picked: co-signed, so the record is read again
+    ;(tree().find((e) => e.type === "button" && text(e.props.children).includes("Save with passkey"))?.props.onClick as () => void)()
+    await vi.waitFor(() => { expect(sent).toHaveLength(1) }, 5000)
+    expect(lists).toEqual(["list", "list"])        // the 429, then the one list both checks use
+    expect(given).toHaveLength(1)
+    expect(given[0]?.keys.map((k) => k.credential_id)).toEqual(["b2xk"])
   })
 
   it("tells the page when a pattern was kept", () => {

@@ -116,16 +116,34 @@ func ServiceStatusFilter(presence string) string {
 	return ServiceStatusSubject(presence, "*")
 }
 
+// MachineToken is the machine record's token (#1623): the agent states on
+// which machine it runs, in <presence>.machine.<owner token>.<agent>. Display
+// only: no right, filter or decision ever follows from the value.
+const MachineToken = "machine"
+
+// MachineSubject is the machine record of one agent (#1623), on PRESENCE.
+func MachineSubject(presence, ownerToken, agent string) string {
+	return presence + "." + MachineToken + "." + ownerToken + "." + agent
+}
+
+// MachineFilter is the one filter that delivers every machine record, an
+// operator's (personFilters). A member's reader carries the exact subjects of
+// their own agents alone (memberFilters); no agent's, bridge's or metrics
+// consumer carries one, whose presence filters have three tokens.
+func MachineFilter(presence string) string {
+	return presence + "." + MachineToken + ".*.*"
+}
+
 // personFilters: the login's own record, every agent's presence and
-// attestation, the central services' status records (RT-6.66), and for each
-// visible channel its crown claims, memberships, ask records, role wishes and role
-// record (RT-6.70 step 3). The theft
-// notices come on a consumer of their own, from the notices bucket (RT-6.34),
-// not from PRESENCE. No two filters overlap (NATS refuses such a consumer):
-// the four-token ones differ in their second token.
+// attestation, every machine record (#1623), the central services' status
+// records (RT-6.66), and for each visible channel its crown claims,
+// memberships, ask records, role wishes and role record (RT-6.70 step 3). The
+// theft notices come on a consumer of their own, from the notices bucket
+// (RT-6.34), not from PRESENCE. No two filters overlap (NATS refuses such a
+// consumer): the four-token ones differ in their second token.
 func (m *Manager) personFilters(login string, channels []string) []string {
 	p := m.cfg.Presence
-	f := []string{PersonRecordSubject(p, login), p + ".*.*", p + ".attest.*.v1", ServiceStatusFilter(p)}
+	f := []string{PersonRecordSubject(p, login), p + ".*.*", p + ".attest.*.v1", ServiceStatusFilter(p), MachineFilter(p)}
 	for _, ch := range channels {
 		f = append(f, p+".crown."+ch+".*", p+".member."+ch+".*", p+".ask."+ch+".*", p+".askhint."+ch+".*",
 			p+".wish."+ch+".>", p+".role."+ch+".*")
@@ -201,17 +219,22 @@ type MemberAgent struct {
 
 // MemberSphere is what a member's presence consumer reads (ADR-035 point 3): the homes of the
 // sphere, its running agents and, after them, those whose last credential ended within the answer
-// grace (#1547), for their last presence and attestation.
+// grace (#1547), for their last presence and attestation. Anchor is the member's own anchor
+// (#1623): only the machine records of the agents it owns are read, never those of the sphere's
+// other agents.
 type MemberSphere struct {
 	Homes  []string
 	Agents []MemberAgent
 	Ended  []MemberAgent
+	Anchor string
 }
 
 // memberFilters: the login's own record; for each agent, running ones first, then the ended ones
 // (#1547), its exact presence subject
-// <presence>.<owner token>.<agent> and its attestation <presence>.attest.<agent>.v1; for each home
-// its crown claims, memberships, ask records, role wishes and role record (RT-6.70 step 3). Exact subjects for the agents, never
+// <presence>.<owner token>.<agent> and its attestation <presence>.attest.<agent>.v1; of the
+// agents the member owns alone (the sphere's Anchor) also its machine record
+// <presence>.machine.<owner token>.<agent> (#1623); for each home its crown claims, memberships,
+// ask records, role wishes and role record (RT-6.70 step 3). Exact subjects for the agents, never
 // <presence>.*.* nor <presence>.<owner>.*: no two filters may overlap (NATS refuses such a
 // consumer), and every three-token filter here is a literal. An agent or owner that is no subject
 // token, and a home that is no channel token, is left out, never widened to a wildcard.
@@ -234,7 +257,11 @@ func (m *Manager) memberFilters(login string, sp MemberSphere) []string {
 			dropped++
 			continue
 		}
-		add(p+"."+tok+"."+a.Name, p+".attest."+a.Name+".v1")
+		owned := []string{p + "." + tok + "." + a.Name}
+		if sp.Anchor != "" && a.Owner == sp.Anchor { // #1623: own agents' machines alone
+			owned = append(owned, MachineSubject(p, tok, a.Name))
+		}
+		add(append(owned, p+".attest."+a.Name+".v1")...)
 	}
 	for _, ch := range sp.Homes {
 		if !channelRE.MatchString(ch) {
@@ -289,16 +316,17 @@ func (m *Manager) memberPresence(login, name string, sp MemberSphere, meta map[s
 	return &nats.ConsumerConfig{
 		Durable: name, DeliverSubject: PersonDeliver(login, "presence"),
 		AckPolicy: nats.AckNonePolicy, DeliverPolicy: nats.DeliverLastPerSubjectPolicy,
-		FilterSubjects:    m.memberFilters(login, MemberSphere{Homes: homes, Agents: sp.Agents, Ended: sp.Ended}),
+		FilterSubjects:    m.memberFilters(login, MemberSphere{Homes: homes, Agents: sp.Agents, Ended: sp.Ended, Anchor: sp.Anchor}),
 		InactiveThreshold: PersonInactiveThreshold, Metadata: meta, MemoryStorage: true,
 	}
 }
 
 // MemberLogin is a member's login whose presence consumer someone still listens on: the login
 // service finds the logged-in members in JetStream itself, so a restart or another replica sees
-// the same ones (#1329).
+// the same ones (#1329). Anchor is the member's own anchor from the consumer's metadata (#1623):
+// the consumer made anew reads the machine records of their own agents alone.
 type MemberLogin struct {
-	Person, Login, Sub string
+	Person, Login, Sub, Anchor string
 }
 
 // isMemberPresence says whether a consumer is a person's presence consumer with the member marker
@@ -325,7 +353,7 @@ func (m *Manager) MemberLogins(ctx context.Context) ([]MemberLogin, error) {
 		if !isMemberPresence(ci) || md[metaSub] == "" {
 			continue
 		}
-		out = append(out, MemberLogin{Person: md[metaPerson], Login: md[metaPersonLogin], Sub: md[metaSub]})
+		out = append(out, MemberLogin{Person: md[metaPerson], Login: md[metaPersonLogin], Sub: md[metaSub], Anchor: md[metaAnchor]})
 	}
 	return out, nil
 }

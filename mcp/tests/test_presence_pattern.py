@@ -102,8 +102,9 @@ async def test_a_pattern_change_publishes_the_presence_with_and_without_it(monke
     bus = natsbus.NatsBus(unattested._settings(), FakeLogin(), "alice", lambda _e: None)
     sent: asyncio.Queue[dict[str, object]] = asyncio.Queue()
 
-    async def publish(_subject: str, body: bytes, **_kw: object) -> None:
-        sent.put_nowait(json.loads(body))
+    async def publish(subject: str, body: bytes, **_kw: object) -> None:
+        if ".machine." not in subject:  # #1623: the machine record is no presence
+            sent.put_nowait(json.loads(body))
 
     monkeypatch.setattr(bus, "_nc", SimpleNamespace(publish=publish))
     monkeypatch.setattr(bus, "_connected", True)

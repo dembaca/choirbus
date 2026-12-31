@@ -13,7 +13,7 @@ import { softPasskey } from "../trust/softPasskey"
 import { UNSIGNED } from "../trust/unsigned"
 import { Asks } from "./Asks"
 import { NONE_FOUND } from "./standing"
-import { deliverRecord, foreignTitle, prepare, preview, revealed, signRecord, WHY, type ForeignData, type Plan } from "./ForeignAsk"
+import { deliverRecord, foreignTitle, prepare, preview, revealed, signRecord, WHY, WhyNot, type ForeignData, type Plan } from "./ForeignAsk"
 import { MarkedPeople } from "./ForeignRequests"
 import { readOwn } from "./ownRead"
 
@@ -94,6 +94,12 @@ describe("RT-6.63 what Yes, and here would sign", () => {
       { home: "~web-shop", members: null, people: [{ who: "mira", mark: "+" }] },
       { home: "~data-lab", members: null, people: [{ who: "erin", mark: "" }] }])
   })
+  it("signs with a key that counts for approvals, not with this browser's own (#1768)", async () => {
+    const first = keys.keys[0]
+    keys = { ...keys, keys: [first, { ...first, credential_id: "b3du" }] }
+    localStorage.setItem("cb.trust.key.alex", JSON.stringify({ cred: "b3du", pub: "cHVi", alg: "ES256", label: "own" }))
+    expect(await prepare(info(), alex(), data(), NOW)).toMatchObject({ signerKey: first.credential_id })
+  })
   it("signs nothing without a lookup, a record, a key, a verifying record or with a newer number", async () => {
     const why = (f: ForeignInfo, d: ForeignData = data(), me = alex()) => prepare(f, me, d, NOW)
     expect(await why(info({ who: "mallory" }))).toBe(WHY.unconfirmed)
@@ -109,7 +115,12 @@ describe("RT-6.63 what Yes, and here would sign", () => {
     expect(await why(info({ record: forged }))).toBe(WHY.record)
     // signed by a key the list names as removed: no longer the person's word, also beside another key of theirs
     const gone = { ...keys, removed: [{ credential_id: keys.keys[0].credential_id, at: NOW + 1 }] }
-    expect(await why(info(), { homes, keys: gone, own: NONE_FOUND })).toBe(WHY.record)
+    expect(await why(info(), { homes, keys: gone, own: NONE_FOUND })).toBe(WHY.removed)
+    expect(await why(info(), { homes, keys: gone, own: { ...NONE_FOUND, nobody: true } })).toBe(WHY.record) // an older "Nobody" holds
+    expect(await why(info({ known: NOW + 1 }), { homes, keys: gone, own: NONE_FOUND })).not.toBe(WHY.removed)
+    const said = renderToStaticMarkup(<WhyNot why={WHY.removed} />)
+    expect(said).toContain("Accept foreign requests from: Anyone, without asking you.")
+    expect(said).toContain('<a class="link" href="?view=homes">Sign</a>')
     expect(await heldRecord(info(), "alex", keys, NOW)).not.toBeNull()
     expect(await heldRecord(info(), "alex", gone, NOW)).toBeNull()
     expect(await why(info({ known: NOW + 1 }))).toBe(WHY.newer)

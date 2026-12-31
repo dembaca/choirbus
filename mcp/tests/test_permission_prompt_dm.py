@@ -905,7 +905,8 @@ async def test_unit_the_own_presence_goes_out_with_an_id_of_its_sending_in_a_hea
 
     class Conn:
         async def publish(self, subject: str, body: bytes, headers: dict[str, str] | None = None) -> None:
-            sent.append((subject, body, headers))
+            if ".machine." not in subject:  # #1623: the machine record is no presence
+                sent.append((subject, body, headers))
 
     bus._nc, bus._connected = Conn(), True  # type: ignore[assignment]
     beat = asyncio.create_task(bus._heartbeat())

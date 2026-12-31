@@ -39,13 +39,15 @@ TODAY = {"natsbus": natsbus, "requests": bus_requests, "attest": attest}
 # The readers a host runs on the records; each one's digest covers it and every
 # module-level name it reaches (older_hosts.reader_digest).
 READERS = {
-    "natsbus": ("decode_bot_record", "decode_bridge_signal_pieces", "decode_person", "decode_relay",
+    "natsbus": ("decode_bot_record", "decode_bridge_signal_pieces", "decode_person", "decode_refusal",
                 "decode_goal", "decode_presence_card", "decode_console_answer"),
     "requests": ("_decode_answer",),
     "attest": ("pinned", "verify_mode", "verify_mandate", "verify_debug", "verify_crown"),
 }
 JWS = ("bridge-crown.jws", "bridge-debug.jws", "bridge-mandate.jws", "bridge-mode.jws")
 PROVEN = {
+    # #201 merged with fix/1623-runs-on (d51f7d574): both sides above, recomputed: the tags pass
+    # #201 (0.134.0): the presence card gained `pr`, `pr_repo` and `untaken`, keys an older reader ignores: the tags pass again
     # RT-6.62 step 10 (#807): the card gained `pattern`, a key an older reader ignores: the tags pass again
     # RT-6.67 (#1756): `decode_presence_card` joined the readers (the presence that states `person_dm`); the
     # tags pass with it, v0.131.0 and v0.132.0 too. RT-6.37 step 6 (#1644): the card gained `posts` and
@@ -56,11 +58,17 @@ PROVEN = {
     # `reviewers`, a key an older reader ignores: the tags pass again. #1643: the card's `reviewers` takes "none"
     # too (clean_card); no reader of a bridge record changed: the tags pass again. RT-6.70 step 6 (#1643): the card
     # decodes `review` at the presence's server time (a key an older reader ignores): the tags pass again
-    ("natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card"
-     "+decode_console_answer"):
-        "b0d313d17a8efdde044b477c72260cbfc0db1346cd0c13074e4964f4ef33db9f",
+    # card_pr split its condition for CodeScene, the same values pass: the tags pass, only the digest moves
+    # #1746 (0.134.0, RT-6.47): the DM relay went; `decode_refusal` (the report of a refused post) takes
+    # `decode_relay`'s place among the readers, and the bridge writes no `dm_relay.json` any more
+    # merged dev 0197136ad into #1643: both sides above, recomputed
+    ("natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_refusal+decode_goal"
+     "+decode_presence_card+decode_console_answer"):
+        "bc5dc2abee1012f5155bc9d4fa04c662e67245aacd185eb292cd41ea6c468654",
     # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
     # which this walk reaches; no reader of a bridge record changed: the tags pass again
+    # #1400 (0.134.0): `ownerkeys.info`, which the walk reaches from here, names the other consoles
+    # (`knownconsoles`); no reader of a bridge record changed: the tags pass again
     "requests.py _decode_answer":
         # #352: natsbus's presence card gained `hello` and `capabilities`, which the walk reaches
         # from here; the older readers pass with the tags, so only the digest moves. #831: planb.py
@@ -392,6 +400,8 @@ PROVEN = {
         # the digest is drawn on chain/0134-ad-hoc, the tree that merges feat/807-display (the presence's
         # `pattern`, RT-6.62 step 10) with the open call's review fixes: the tags pass
         # #807 round 5: `pattern.offer` tells no change, the carrier's end does on the loop: the tags pass again
+        # #1843 (0.134.0): backlog's marks file names agents' posts in a list of their own (`Marks`, `load_marks`,
+        # `save_marks`, `AHEAD_CAP`), which this walk reaches; no reader of a bridge record changed: the tags pass again
         # #1867 (0.134.0): no ask mode on the host (askroute, config's `UNREAD`, the records' readers), as far
         # as this walk reaches them; no reader of a bridge record changed: the tags pass again
         # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed: the tags pass
@@ -418,7 +428,46 @@ PROVEN = {
         # re-read (roleholder), which this walk reaches: the tags pass again; #1643 (the sixth round): while the
         # holder looks the roles' tick comes every 15 s, and a login record pulls it forward (lease, roleholder,
         # natsbus `_login_came`), which this walk reaches: the tags pass again
-        "f5284d1753625a619226ba8663c22ed6bbf7bd016e021956dfeaffe8165bb29a",
+        # #1383 (0.134.0): the trust handler names the subject's home to the mandate's reader
+        # (`_trust_home`, mandate.offer's `home`), which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again; merged dev 1c2b88f27, recomputed;
+        # #1383's second round: everpinned's `standing` gained the mandate's checks, and
+        # `_trust_home` takes the second-last token, recomputed; a record before the key
+        # list is kept and judged once the keys are read, recomputed; the third round keeps
+        # them per home and signer, recomputed; the fourth drops another member's records
+        # once the list is read, recomputed; the fifth splits `_person` (its ground, the
+        # sweep and the kept record's judgement) out of mandate.py, no reader's behaviour:
+        # recomputed; its review remembers the reading of the carrier an entry fell in
+        # (`_person_evicted`, follow.reading) instead of clearing on the unread-to-read
+        # change, no reader's behaviour: recomputed
+        # #1768 (0.134.0): the trust handler hands every record to removedkeys.py too, for bus_info alone; merged with
+        # #1383: both sides, recomputed: the tags pass
+        # #1768 (0.134.0): removedkeys.py names the mandate too: the tags pass again
+        # #1768 merged with #1383's sixth round: both sides, recomputed: the tags pass
+        # #1623 (0.134.0): natsbus states the machine record (`decode_machine`'s bound is
+        # machine.whole now, and the module gained MACHINE_RENEW_SEC), which this walk reaches;
+        # no reader of a bridge record changed: the tags pass again; its review (MAX 80, the invisible
+        # characters, the removal record) moved the digest once more: the tags pass
+        # merged dev 1c2b88f27 (#807's chain) into #1623: both sides above, recomputed: the tags pass
+        # #1843 (0.134.0) merged with chain/0134-ad-hoc: both sides above, recomputed: the tags pass
+        # #1843 (0.134.0): the marks file's ids with their hand-over time (`told_ids`), which this walk reaches; no
+        # reader of a bridge record changed: the tags pass again
+        # merged dev 17e94f200 (#1595, #1877) into #1623: both sides above, recomputed: the tags pass
+        # #201 merged with dev 28ee6ab3c: both sides above, recomputed: the tags pass
+        # merged PR #1884's head 05f6921c9 (dev 17e94f200) into #1400: both sides above, recomputed: the tags pass
+        # #1400 review: `knownconsoles.address` split into helpers, the same outputs, which this walk reaches; no
+        # reader of a bridge record changed: the tags pass again
+        # merged dev 105998124 into feat/1878-graph-fullscreen: both sides above, recomputed: the tags pass
+        # #1746 (0.134.0): config's `UNREAD` gained CB_MM_TYPING_SEC, the request kinds lost `dm` and natsbus its
+        # relayed DM (RT-6.47), as far as this walk reaches them; no reader of a bridge record changed: the tags pass again
+        # #1746: the relay subject's handler logs an older bridge's relayed DM as such (`_older_relay`), which this
+        # walk reaches; no reader of a bridge record changed: the tags pass again
+        # merged PR #1894's head 67aff9820 (dev f1c410c90, #1753, #1746) into #1383 and #1812: both sides above,
+        # recomputed: the tags pass
+        # #1768 merged with PR #1890's head d7b0756cb (dev, #1894): both sides above, recomputed: the tags pass
+        # merged dev 0197136ad into #1643 (#1643's wish routing beside dev's `_anchor_record`): both sides above,
+        # recomputed: the tags pass
+        "0b298ad1c89993cb7397681e3dbb25313937856ec40ed1e824d1036e0e8c91f7",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -432,7 +481,9 @@ PROVEN = {
         # changed: the tags pass again
         # #1867 (0.134.0): config's `UNREAD` gained CB_ASK_ROUTE (no ask mode); `verify_mode` stays for the
         # older hosts' rows, no reader of a bridge record changed: the tags pass again
-        "5d73472e2fb5a1a9754689f1b0cd30b92e1db358422aba264810478ce4d91bf8",
+        # #1746 (0.134.0): config's `UNREAD` gained CB_MM_TYPING_SEC, which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again
+        "f5b04e1a5cb3a5ccdcf2540fd91880fede2f2c7011b5127a4203deabfaade4c1",
     "bridge_records/bot_record_gone.json":
         "6bd11c86d76fec0752f3ebad5def8b15e1291237492596c6f61bf4bcef234694",
     "bridge_records/bot_record_hash.json":
@@ -443,10 +494,11 @@ PROVEN = {
         "bbe4ca75d32e3e6e467e839738dcdc9584cf23c22acc4e82991253d282427924",
     "bridge_records/bridge_signal_prefix_pieces.json":
         "ed89d29e46945e2887eecb521a3b86cb94e7de8241ebaa574a7858be656a7b78",
-    "bridge_records/dm_relay.json":
-        "b5a0a05931705f281646c49e16def4a1cf33754e4130d756cb119c81cace32b7",
     "bridge_records/goal_record.json":
         "b13bcd08329ad449dbb7589c88bfaeec94a92012b26b7069ca8c66d844fed368",
+    # ADR-046: the history answer's result with `copies` and `notes`; its rows are test_history_answer_older_hosts.py's
+    "bridge_records/history_answer_copies.json":
+        "ee2694668796bd60988a76f97029207f10d220f6ee142fe33e00db0d4fad731a",
     "bridge_records/mirror_refused.json":
         "ff8360c67bd76aec5d7e5eeece5bc964cb81564537e1a4776ae4c43c9192581f",
     "bridge_records/person_post.json":
@@ -694,19 +746,6 @@ def test_every_host_reads_a_presence_that_states_person_dm(host: str, monkeypatc
     check_proven(from_tag, _digests, PROVEN)
 
 
-# --- the relayed DM (RT-6.47 step 4) --------------------------------------------------
-
-@pytest.mark.parametrize("host", HOSTS)
-def test_every_host_reads_the_relayed_dm(host: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    mods, from_tag = _readers(host, monkeypatch)
-    ev = mods["natsbus"].decode_relay(_raw("dm_relay.json"), BOT, "dm", 7, float(NOW))
-    assert (ev.where, ev.bot, ev.name, ev.description, ev.post, ev.text, ev.files, ev.at, ev.cut, ev.stream_seq,
-            ev.owner, ev.owner_anchor) == (
-        "dm", BOT, "carol-helper", "Answers review questions", "pst0000000000000000000000c",
-        "Looks good to me.", 1, NOW * 1000, False, 7, "carol", "carol.x")
-    check_proven(from_tag, _digests, PROVEN)
-
-
 # --- the report of a refused post (RT-6.47 step 13, #1354) ----------------------------
 
 @pytest.mark.parametrize("host", HOSTS)
@@ -716,7 +755,10 @@ async def test_an_older_host_drops_the_refusal_report_and_moves_past_it(
     malformed and its DM cursor passes it, so no reconnect brings it again; one from 0.133.0 on reads it."""
     mods, from_tag = _readers(host, monkeypatch)
     nb = mods["natsbus"]
-    if host in ("today", "v0.133.0"):
+    if host == "today":
+        got = nb.decode_refusal(_raw("mirror_refused.json"))
+        assert (got.post_id, got.why) == ("n1:home:9", "too_large")
+    elif from_tag and host == "v0.133.0":
         got = nb.decode_relay_or_refusal(_raw("mirror_refused.json"), BOT, "@dm", 7, float(NOW))
         assert (got.post_id, got.why) == ("n1:home:9", "too_large")
     elif from_tag:

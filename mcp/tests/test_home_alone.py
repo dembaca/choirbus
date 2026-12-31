@@ -140,9 +140,8 @@ async def test_nothing_goes_out_by_dm_either(session: Any) -> None:
     session(_port((), {"home": ""}))
     port = compose.nats_port_of(server._get_client())
     assert port is not None
-    assert await port.dm("bob", "x") == ""  # left to the relay, which refuses it
-    with pytest.raises(ValueError, match=OFF):
-        await port.dm_relay("bob", "x")
+    assert await port.dm("bob", "x") == ""  # left to dm_refusal, which says why
+    assert OFF in port.dm_refusal("bob")
     with pytest.raises(NatsPortError, match=OFF):
         await port.permission_prompt("abcde", "anchor", "dembaca", "x")
 

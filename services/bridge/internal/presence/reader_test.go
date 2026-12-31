@@ -55,6 +55,7 @@ func TestThePushedPresencesReachTheSnapshot(t *testing.T) {
 	mustPublish(t, nc, "presence.alice.reader", `not json`)
 	mustPublish(t, nc, "presence.member.home.agent-a", `{"v":1}`)
 	mustPublish(t, nc, "presence.member.home.broken", `{"v":2}`)
+	waitStored(t, nc, "PRESENCE", 4)
 
 	snap := New()
 	r := &Reader{Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
@@ -102,6 +103,33 @@ func mustPublish(t *testing.T, nc *nats.Conn, subject, body string) {
 	}
 	if err := nc.Flush(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// waitStored waits until stream has stored its message of sequence last: Flush only says that
+// the server has a publish, not that the stream holds it (#1898). The last sequence, not the
+// message count: a stream that keeps one message per subject counts fewer.
+func waitStored(t *testing.T, nc *nats.Conn, stream string, last uint64) {
+	t.Helper()
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for {
+		s, err := js.Stream(ctx, stream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := s.CachedInfo().State.LastSeq
+		if got >= last {
+			return
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("%s holds up to sequence %d, want %d", stream, got, last)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

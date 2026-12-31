@@ -13,7 +13,7 @@ type Answer = { state: string; at?: number; why?: string; iat?: number }
 interface Case {
   why: string; now: number; keys?: KeysView; records: { home: string; raw: string; times?: number }[]
   want: {
-    "chat-approvals": Answer; "foreign-requests": Answer; follow: Record<string, Answer>
+    "chat-approvals": Answer; "foreign-requests": Answer; follow: Record<string, Answer>; pattern: Record<string, Answer>; mandate: Record<string, Answer>
     refused: { at: number; reason: string }[]; unsigned: { at: number; kind: string }[]; full: string[]
     levels: Record<string, [string, string, string[]]>
   }
@@ -46,7 +46,9 @@ describe("RT-6.52 step 10a the person's own settings, read back and checked in t
     expect([...got.refused, ...got.unsigned].every((r) => r.home === records[r.at].home)).toBe(true)
     expect(answer(got.approvals, records)).toEqual(c.want["chat-approvals"])
     expect(answer(got.requests, records)).toEqual(c.want["foreign-requests"])
-    expect(Object.fromEntries([...got.follow].map(([home, f]) => [home, answer(f, records)]))).toEqual(c.want.follow)
+    for (const kind of ["follow", "pattern", "mandate"] as const) {
+      expect(Object.fromEntries([...got[kind]].map(([home, f]) => [home, answer(f, records)]))).toEqual(c.want[kind])
+    }
     expect(got.full).toEqual(c.want.full)
     const homes = Object.keys(c.want.levels)
     expect(Object.fromEntries(homes.map((h) => [h, [approvalsAt(got, h), ...requestsAt(got, h)]]))).toEqual(c.want.levels)
@@ -62,6 +64,18 @@ describe("RT-6.52 step 10a the person's own settings, read back and checked in t
     const { at } = c.want.refused[0]
     const object = loads(unb64u((loads(delivered(c)[at].raw) as { object: string }).object)) as Record<string, Json>
     expect((await read(c)).refused[0]).toMatchObject({ at, kind: object.kind, iat: object.iat })
+  })
+
+  it.each(["rp_id", "origin"] as const)("a removed key ends its record also where none is left on the list, but not by a list without its %s (#1768)", async (field) => {
+    const c = vectors.cases.find((x) => x.records.length === 1 && Object.values(x.want.pattern).some((p) => p.state === "ended")) as Case
+    const at = c.now, all = c.keys ?? vectors.keys
+    const keys = { ...all, keys: [], removed: all.keys.map((k) => ({ credential_id: k.credential_id, at })) }
+    const got = await read({ ...c, keys })
+    expect(got.refused).toMatchObject([{ reason: "not-pinned", gone: at }])
+    expect([...got.pattern.values()]).toMatchObject([{ state: "doubt", why: "suspended" }])
+    const without = await read({ ...c, keys: { ...keys, [field]: "" } })
+    expect(without.refused[0]).not.toHaveProperty("gone")
+    expect([...without.pattern.values()]).toEqual([{ state: "none" }])
   })
 
   it("counts a subject as full at the stream's number", () => {
@@ -112,7 +126,8 @@ describe("the person's `pattern` records read back (RT-6.70 step 8)", () => {
     for (const order of [[older, ahead], [ahead, older]]) {
       expect(await at(order)).toEqual({ state: "doubt", why: "future", iat: NOW + 7200 })
     }
-    expect(await at([older], { ...keys, keys: [] })).toEqual({ state: "unknown" })
+    // a list left without keys: the record is by a key no longer on it, so its home is in doubt (#1768)
+    expect(await at([older], { ...keys, keys: [] })).toEqual({ state: "doubt", why: "suspended", iat: NOW - 100 })
     expect(await at([], { ...keys, keys: [] })).toEqual({ state: "none" })
     vi.unstubAllGlobals()
   })

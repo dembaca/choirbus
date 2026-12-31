@@ -61,6 +61,82 @@ func TestOnlyAnOperatorsConsumerDeliversTheStatusRecords(t *testing.T) {
 	}
 }
 
+// delivering counts the filters that deliver a subject.
+func delivering(filters []string, subject string) int {
+	n := 0
+	for _, f := range filters {
+		if match(f, subject) {
+			n++
+		}
+	}
+	return n
+}
+
+// noAgentConsumerReadsMachines checks every consumer an agent may be given, under each of
+// these names as the agent's and as the owner's.
+func noAgentConsumerReadsMachines(t *testing.T, m *Manager, names []string) {
+	t.Helper()
+	for _, agent := range names {
+		for _, owner := range names {
+			for _, w := range m.desired(agent, owner, "machine", []string{"machine", "ann~k"}, true, true) {
+				for _, f := range w.filters {
+					if collide(f, MachineFilter("presence")) {
+						t.Errorf("agent %s of %s: consumer %s delivers the machine records by %s", agent, owner, w.name, f)
+					}
+				}
+			}
+		}
+	}
+}
+
+// #1623: a machine record is read by an operator's consumer alone among the wide ones, and by a
+// member's reader only for the agents the member owns: an agent's own presence consumer (three
+// tokens), the bridge's, the metrics', and a member's filters without the owned rule deliver
+// none, whatever the owner tokens are named.
+func TestAMachineRecordIsAnOperatorsAndAnOwnersAlone(t *testing.T) {
+	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence", Stats: "stats"}}
+	if got := MachineSubject("presence", "ann~k", "agent-a"); got != "presence.machine.ann~k.agent-a" ||
+		MachineFilter("presence") != "presence.machine.*.*" {
+		t.Fatalf("the subjects changed: %s, %s", got, MachineFilter("presence"))
+	}
+	records := []string{MachineSubject("presence", "ann~k", "agent-a"), MachineSubject("presence", "crown", "agent-b")}
+	for _, r := range records {
+		if n := delivering(m.personFilters("u"+strings.Repeat("a", 55), []string{"home"}), r); n != 1 {
+			t.Errorf("%d of an operator's filters deliver %s", n, r)
+		}
+	}
+	names := []string{"machine", "ann~k", "v1", "agent-a"}
+	noAgentConsumerReadsMachines(t, m, names)
+	// a member's reader without the owned rule (no anchor) delivers none
+	for _, f := range m.memberFilters("u"+strings.Repeat("a", 55), MemberSphere{Homes: names,
+		Agents: []MemberAgent{{Name: "agent-a", Owner: "ann.k"}, {Name: "agent-b", Owner: "crown"}}}) {
+		if collide(f, MachineFilter("presence")) {
+			t.Errorf("a member's reader without an anchor delivers the machine records by %s", f)
+		}
+	}
+	// with the anchor: the owned agent's exact machine subject alone, the sphere's others none
+	f := m.memberFilters("u"+strings.Repeat("a", 55), MemberSphere{Anchor: "ann.k",
+		Agents: []MemberAgent{{Name: "agent-a", Owner: "ann.k"}, {Name: "agent-b", Owner: "crown"}, {Name: "agent-c", Owner: "-"}}})
+	want := []string{"presence.person.u" + strings.Repeat("a", 55) + ".v1",
+		"presence.ann~k.agent-a", "presence.machine.ann~k.agent-a", "presence.attest.agent-a.v1",
+		"presence.crown.agent-b", "presence.attest.agent-b.v1"}
+	if !slices.Equal(f, want) {
+		t.Fatalf("member filters\n%v\nwant\n%v", f, want)
+	}
+	owned := map[string]int{records[0]: 1}
+	for _, r := range records {
+		if n := delivering(f, r); n != owned[r] {
+			t.Errorf("%d of the member's filters deliver %s", n, r)
+		}
+	}
+	// the bridge's presences consumer and the console's metrics consumer (metrics.go)
+	for _, x := range []string{"presence.*.*", "presence.ask.*.*"} {
+		if collide(x, MachineFilter("presence")) {
+			t.Errorf("%s matches the machine records", x)
+		}
+	}
+}
+
 // RT-6.66: an operator's presence filters never overlap, whatever the channels are named (NATS
 // refuses a consumer whose filters do): the four-token ones differ in their second token.
 func TestAnOperatorsPresenceFiltersNeverOverlap(t *testing.T) {

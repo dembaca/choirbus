@@ -7,13 +7,14 @@ import { termHolds } from "./agentSearch"
 import { DEFAULT_PREFS, isFolded, type Prefs } from "../prefs"
 import {
   NO_LAST_POST, agentName, harnessAndModel, harnessLabel, isOpen, readableName, rowTokensToday,
-  stateClass, stateText, todayText, tokenCount, tokensToday,
+  stateClass, stateLabel, stateText, todayText, tokenCount, tokensToday,
   type ShownName,
 } from "./agents"
 import { CrownIcon, GuestIcon, SearchIcon } from "./icons"
 import { RowRoles } from "./RoleMarks"
 import { LiveContext, stopped, useReading } from "./BusReading"
 import { Led } from "./Led"
+import { PrChip } from "./PrChip"
 import { PostCount, agentPosts, homePosts, type Posts } from "./PostCount"
 import { agentLight, homeLights, type Light, type Lit } from "../live"
 import "./AgentList.css"
@@ -48,8 +49,8 @@ export const REPO_NOTE = "A repo group is the exact string an agent states: bus 
 function StatusCell({ card, state, pill, waits }: { card: AgentCard; state: string; pill: boolean; waits: boolean }) {
   const bg = backgroundText(card)
   return (
-    <div className="agents__status" title={[card.state, bg, waits ? "waits on you" : ""].filter(Boolean).join(" · ")}>
-      {pill && <span className={`pill pill--${state}`}>{stateText(card.state)}</span>}
+    <div className="agents__status" title={[stateText(card.state), bg, waits ? "waits on you" : ""].filter(Boolean).join(" · ")}>
+      {(pill || state === "silent") && <span className={`pill pill--${state}`}>{stateLabel(card)}</span>}
       {bg && <span className="muted small">{bg}</span>}
       <span className="muted small">
         {card.lastPostAt ? <>Last post {since(card.lastPostAt)}</>
@@ -120,12 +121,17 @@ function cardsOf(names: string[] | undefined, byName: ReadonlyMap<string, AgentC
   return (names ?? []).flatMap((n) => byName.get(n) ?? []).filter((c) => matches(c, query))
 }
 
-/** A group that folds into the quiet row: in Everyone, nobody reachable, no open ask, no
- * guest visiting (a channel only visited has none of its own, but not a quiet home), and no
+/** Nobody reachable, nobody in "no response", no open ask and no guest visiting (a channel
+ * only visited has none of its own, but not a quiet home). */
+function nothingGoingOn(group: Group): boolean {
+  return group.reachable === 0 && !group.states.silent && group.asksOpen === 0
+    && (group.guests ?? []).length === 0
+}
+
+/** A group that folds into the quiet row: in Everyone, nothing going on in it, and no
  * fold the operator set. */
 function isAsleep(group: Group, prefs: Prefs, searching: boolean): boolean {
-  return prefs.scope === "everyone" && !searching && group.reachable === 0
-    && group.asksOpen === 0 && (group.guests ?? []).length === 0
+  return prefs.scope === "everyone" && !searching && nothingGoingOn(group)
     && (prefs.by === "home" || prefs.by === "repo" || prefs.by === "owner")
     && prefs.folded[`${prefs.by}:${group.key}`] === undefined
 }
@@ -271,7 +277,7 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
           </span>
         </div>
         <div className="agents__controls">
-          <AddAgentButton onClick={onAddAgent} />
+          <AddAgentButton onClick={onAddAgent} className="homes-primary" />
           <label className="agents__search">
             <SearchIcon />
             <span className="sr-only">Search home, agent or person</span>
@@ -327,12 +333,12 @@ export function AgentList({ answer, cards, asks, stats = null, prefs = DEFAULT_P
 }
 
 /** The status groups in the server's order (groups.STATUS_ORDER): waiting on a human first. */
-export const STATE_ORDER = ["waiting", "working", "listening", "idle", "offline", "other"] as const
+export const STATE_ORDER = ["waiting", "silent", "working", "listening", "idle", "offline", "other"] as const
 
 /** The small stacked bar of a group's states, with its numbers in the title. */
 export function StateBar({ states, total }: { states: Record<string, number>; total: number }) {
   if (total === 0) return null
-  const title = STATE_ORDER.filter((k) => (states[k] ?? 0) > 0).map((k) => `${states[k]} ${k}`).join(", ")
+  const title = STATE_ORDER.filter((k) => (states[k] ?? 0) > 0).map((k) => `${states[k]} ${stateText(k)}`).join(", ")
   return (
     <span className="statebar" role="img" aria-label={title} title={title}>
       {STATE_ORDER.map((k) => (states[k] ?? 0) > 0
@@ -394,16 +400,18 @@ function GroupBlock({ item, by, stats, waiting, lit, homes, posts, selected, pan
           <span className="group__name mono" title={g.label}>{g.label}</span>
           <OlderNote than={g.olderThan} />
           <StateBar states={g.states} total={g.total} />
-          <span className="group__facts muted">{g.reachable} of {g.total} reachable</span>
+          {g.total > 0 && <span className="group__facts muted">{g.reachable} of {g.total} reachable</span>}
           {g.working > 0 && <span className="group__facts muted">{g.working} working</span>}
           {g.asksForYou > 0 && <span className="chip chip--for-me">{g.asksForYou} for you</span>}
           <span className="group__posts">{by === "home" && <PostCount of={posts.get(g.key)} />}</span>
-          <span className="group__tokens muted" title={tokenTitle}>
-            {day === null ? EMPTY : `${todayText(day)} tokens today`}
-            {day !== null && covered < g.total && (
-              <span className="group__covers"> · {covered} of {g.total} agents</span>
-            )}
-          </span>
+          {day !== null && (
+            <span className="group__tokens muted" title={tokenTitle}>
+              {todayText(day)} tokens today
+              {covered < g.total && (
+                <span className="group__covers"> · {covered} of {g.total} agents</span>
+              )}
+            </span>
+          )}
         </button>
       ) : null}
       {(!folded || by === "none") && (
@@ -513,7 +521,7 @@ function AgentRow({ card, by, stats, light, waits, panelFolded, selected, onOpen
             title={[repo, card.branch, card.pr ? `#${card.pr.number}` : ""].filter(Boolean).join(" · ")}>
             {repo && <span className="agents__clip">{repo}</span>}
             {card.branch && <span className="agents__clip">{card.branch}</span>}
-            {card.pr && <span className="chip chip--pr">#{card.pr.number}</span>}
+            {card.pr && <PrChip pr={card.pr} />}
           </span>
         )}
         {card.task

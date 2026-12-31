@@ -86,6 +86,66 @@ async def test_own_copies_in_an_own_thread_are_read_back(restarted: Any) -> None
     assert await h.thread(mm(1)) == TASK == await h.thread(mm(2), mm(1))
 
 
+# --- #1642: the sender the bridge names in its history answer (ADR-046, RT-6.42 step 11) --------------------------
+
+def said_by(sender: str, *posts: int) -> Any:
+    """The answer's `copies` naming `sender` ("me": the reading agent) for the copies of `posts`."""
+    return lambda p: {k: v for n in posts for k, v in copies.word(n, p.me if sender == "me" else sender).items()}
+
+
+@pytest.mark.parametrize("sender", ["me", SIBLING], ids=["the agent's own", "another of its owner's"])
+async def test_after_a_restart_a_copy_under_the_shared_bot_is_read_back_by_the_named_sender(
+        restarted: Any, sender: str) -> None:
+    """#1642: an agent without a bot of its own. The bridge copies its posts under the shared bot, which no
+    record names; the history answer names the sender, and `list_recent` and `get_thread` read the copy back.
+    Reading only: it wakes nobody and is no task."""
+    h = await restarted(copy(7, user=BRIDGE_BOT), record=(), said=said_by(sender, 7))
+    assert await read(h, mm(7)) == TASK
+    assert h.events() == [] and h.posted == [] and await h.wake() == (False, "")
+    assert mm(7) not in str(await h.tasks())
+    await other_passes(h)
+
+
+WORDS = {
+    "no word": {},
+    "an empty sender": {mm(7): {"of": "n1:home:7", "sender": ""}},
+    "a stranger": {mm(7): {"of": "n1:home:7", "sender": STRANGER, "at": 5}},
+    "an agent of an unknown owner": {mm(7): {"of": "n1:home:7", "sender": GHOST, "at": 5}},
+    "another post named": {mm(8): {"of": "n1:home:7", "sender": SIBLING, "at": 5}},
+}
+
+
+@pytest.mark.parametrize("said", [None, *WORDS.values()], ids=["an older bridge", *WORDS])
+async def test_a_copy_under_the_shared_bot_without_the_bridge_s_word_for_an_own_sender_stays_hidden(
+        restarted: Any, said: dict[str, Any] | None) -> None:
+    h = await restarted(copy(7, user=BRIDGE_BOT), record=(), said=said)
+    assert await read(h, mm(7)) == HELD_COPY
+
+
+@pytest.mark.parametrize("changed", [{"edit_at": 5}, {"from_webhook": True}], ids=["edited", "a webhook"])
+async def test_a_named_copy_changed_or_by_a_webhook_stays_hidden(restarted: Any, changed: dict[str, Any]) -> None:
+    raw = copy(7, user=BRIDGE_BOT)
+    raw["props"] |= {"from_webhook": "true"} if "from_webhook" in changed else {}
+    h = await restarted(raw | changed, record=(), said=said_by(SIBLING, 7))
+    assert await read(h, mm(7)) == HELD_COPY
+
+
+async def test_named_copies_in_an_own_thread_are_read_back(restarted: Any) -> None:
+    """The agent's own later replies under the shared bot, in its own thread (the gap #1612 left)."""
+    h = await restarted(copy(1, user=BRIDGE_BOT), copy(2, user=BRIDGE_BOT, root_id=mm(1)), record=(),
+                        said=said_by("me", 1, 2))
+    assert await h.thread(mm(1)) == TASK == await h.thread(mm(2), mm(1))
+
+
+async def test_a_note_line_reads_as_the_bridge_s_and_is_never_read_back(restarted: Any) -> None:
+    """ADR-046: a note line the bridge named stays held where it was, said to be the bridge's; a word that
+    names no note leaves it by an author the host cannot name."""
+    note = copy(7, user=BRIDGE_BOT)
+    h = await restarted(note, record=(), said={}, notes={mm(7): "n1:home:7"})
+    assert await read(h, mm(7)) == "held back, from " + foreignview.NOTE_WHO
+    assert h.events() == [] and await h.wake() == (False, "") and mm(7) not in str(await h.tasks())
+
+
 FILE = "f" * 26  # the copy's file
 
 

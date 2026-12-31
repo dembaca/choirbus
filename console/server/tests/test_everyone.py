@@ -364,14 +364,18 @@ async def test_a_person_reads_her_own_agents_as_the_login_service_lists_them(sec
         {"home": "dev"}, "junk"]}, {})
     status, _h, body = await get(secure, "/v1/my-agents?owner=someone-else", cookie=cookie)
     assert status == 200
-    # an alias of the login service's form passes (0.121.0); one that is not, or absent, is left out
+    # an alias of the login service's form passes (0.121.0); one that is not, or absent, is left out;
+    # #1812: the member's credential is made per send, so it covers every agent home, and a token
+    # without an auth_time has no window left
+    assert json.loads(body)["trust"] == {"left": 0, "covered": ["dev"]}
     assert json.loads(body) == {"agents": [
         # RT-6.54 step 8: the two follow flags pass as two booleans, both or neither
         {"name": "agent-a", "home": "dev", "last_login": 1790000000, "alias": "pat-bus-ab12",
          "follows": False, "pinned": True,
          "approvals": {"level": "host", "until": 1790500000, "iat": 1790000000, "asks": ["n1:dev:7"]},  # RT-6.52 step 13
          "foreign_requests": {"iat": 1790000001}},  # RT-6.52 step 13, #1495
-        {"name": "agent-b", "home": "", "last_login": 0}, {"name": "agent-c", "home": "", "last_login": 0}]}
+        {"name": "agent-b", "home": "", "last_login": 0}, {"name": "agent-c", "home": "", "last_login": 0}],
+        "trust": {"left": 0, "covered": ["dev"]}}
     method, path, bearer, _m, _b = authd.calls[-1]
     assert (method, path) == ("GET", "/v1/my-agents") and bearer.startswith("Bearer ")
     assert "someone-else" not in repr(authd.calls)  # no query reaches the login service

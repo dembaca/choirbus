@@ -1824,7 +1824,7 @@ async def test_the_port_keeps_a_dm_in_its_memory_and_drops_the_oldest_at_the_bou
 
 async def test_a_dm_is_judged_by_its_anchor(dm: Callable[[], Dm]) -> None:
     """RT-6.42 step 3 and 9: `from_trusted_human` for the attested trusted person, and their post is remembered
-    as one whose author approves; another person's is neither."""
+    not as unapproved; another person's is."""
     p = dm()
     await p.up()
     await p.hears(5)
@@ -1833,8 +1833,8 @@ async def test_a_dm_is_judged_by_its_anchor(dm: Callable[[], Dm]) -> None:
     mine, theirs = await p.items()
     assert mine["from_trusted_human"] is True and "not_approver" not in mine
     assert theirs["from_trusted_human"] is False
-    assert ("post", mm(5)) in p.port._approved and ("post", mm(5)) not in p.port._unapproved
-    assert ("post", mm(6)) in p.port._unapproved and ("post", mm(6)) not in p.port._approved
+    assert ("post", mm(5)) not in p.port._unapproved
+    assert ("post", mm(6)) in p.port._unapproved
 
 
 @pytest.mark.parametrize("approves", [False, True], ids=["no approver", "an approver"])

@@ -237,10 +237,15 @@ const AnswerToken = "ans"
 // last token, the person's anchor.
 const RemarkToken = consumers.RemarkToken
 
-// RelayToken is the second token of the DM relay's replies,
-// <prefix>.relay.dm.<agent>.<user id> (#460, RT-6.47): the bridge's credential
-// publishes them, and every agent's credential denies them.
+// RelayToken is the second token of the bridge's report of an agent's refused
+// post, <prefix>.relay.dm.<agent>.<the bridge bot's id> (RT-6.47 step 13): the
+// bridge's credential publishes it, and every agent's credential denies it.
 const RelayToken = "relay"
+
+// MachineToken is the second token of the machine record's subject,
+// <presence>.machine.<owner token>.<agent> (#1623): the agent's own statement
+// of which machine it runs on, display only.
+const MachineToken = consumers.MachineToken
 
 // MaxAnswer is a person's payload limit: an answer is at most 1024 bytes
 // (the MCP server's decode_console_answer refuses more, RT-6.11, PR #392),
@@ -993,7 +998,7 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 // sphere's homes, the homes the person owns or belongs to. stats is always denied.
 func (s *Service) memberConsumers(ctx context.Context, mc MemberConsumers, uc *jwt.UserClaims, person string,
 	id consumers.Identity, login string, sp directory.Sphere) error {
-	if err := mc.EnsureMember(ctx, person, id, login, memberSphere(sp), s.cfg.Console.MaxLogins); err != nil {
+	if err := mc.EnsureMember(ctx, person, id, login, memberSphere(sp, id.Anchor), s.cfg.Console.MaxLogins); err != nil {
 		return fmt.Errorf("consumers could not be made: %w", err)
 	}
 	uc.Permissions.Sub.Deny.Add(consumers.PersonDeliver(login, "stats"))
@@ -1001,9 +1006,10 @@ func (s *Service) memberConsumers(ctx context.Context, mc MemberConsumers, uc *j
 }
 
 // memberSphere is a directory sphere as the consumers read it: the running agents and the ended
-// ones (#1547) apart.
-func memberSphere(sp directory.Sphere) consumers.MemberSphere {
-	return consumers.MemberSphere{Homes: sp.Homes, Agents: memberAgents(sp.Agents), Ended: memberAgents(sp.Ended)}
+// ones (#1547) apart. Anchor is the member's own anchor: their reader takes the machine records
+// of their own agents alone (#1623).
+func memberSphere(sp directory.Sphere, anchor string) consumers.MemberSphere {
+	return consumers.MemberSphere{Homes: sp.Homes, Agents: memberAgents(sp.Agents), Ended: memberAgents(sp.Ended), Anchor: anchor}
 }
 
 // memberAgents is a list of a sphere's agents as the consumers read it.

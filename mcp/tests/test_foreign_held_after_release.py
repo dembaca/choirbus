@@ -18,6 +18,7 @@ from test_foreign_waiting_kind import Client, _inbox, env  # noqa: F401
 from test_foreigngate import AGENT, OWNER_ID, _setting, gatehost  # noqa: F401
 from test_foreigngate_release import _person_post
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
+from test_natsbus import until
 
 from choirbus import asks, channel, foreignhandover, foreignhold, server
 from choirbus.websocket_inbox import WebSocketInbox, _lane
@@ -157,7 +158,7 @@ def test_a_dropped_event_never_collects_the_release(env: Any, monkeypatch: pytes
         taken = await i.take(timeout_sec=0.05)
         assert [e.held_back for e in taken] == [True]
         assert await i._foreign.for_model(held.ask, OWNER_ID, "one") is False   # "Yes, and here"
-        await i.ack(taken, typing=False)                 # the pusher dealt with the held_back item after the release
+        await i.ack(taken)                 # the pusher dealt with the held_back item after the release
         await asyncio.sleep(0.01)
         assert foreignhold.held_for(AGENT)[post.id].pending, "a held_back event collected the release (#1613)"
         out = await i.take(timeout_sec=0.05)             # the session ends with this taken, never acknowledged
@@ -167,8 +168,8 @@ def test_a_dropped_event_never_collects_the_release(env: Any, monkeypatch: pytes
         assert foreignhandover.handed_here(held.key)
         assert [p.waiting for p in i.queued()] == [1]    # the request_ok still counts as waiting
         assert i._first_waiting(lane) is None  # ... and holds no read mark: its entry brings it back
-        await i.ack(out, typing=False)                   # once it is handed over, it is collected
-        await asyncio.sleep(0.01)
+        await i.ack(out)                   # once it is handed over, it is collected
+        await until(lambda: not foreignhold.held_for(AGENT)[post.id].pending, 10, "the release collected")
         assert not foreignhold.held_for(AGENT)[post.id].pending
     asyncio.run(run())
 
@@ -246,10 +247,10 @@ def test_the_digest_leaves_a_dropped_event_out(env: Any, monkeypatch: pytest.Mon
         assert not server._push_stale(items[0])          # not released yet: it stays
         assert await i._foreign.for_model(held.ask, OWNER_ID, "two") is False
         assert server._push_stale(items[0]) and not server._push_stale(other)
-        await pusher._digest(0)
+        await pusher._send_digest()
         assert len(sent) == 1 and sent[0]["meta"]["count"] == "1", sent
         pusher.held = [items[0]]
-        await pusher._digest(0)
+        await pusher._send_digest()
         assert len(sent) == 1 and pusher.held == []      # nothing left: no digest
     asyncio.run(run())
 

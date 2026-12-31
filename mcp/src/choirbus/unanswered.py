@@ -29,6 +29,7 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 from . import a2a, session_file
+from .ids import NATS_DM
 from .model import Post
 
 log = logging.getLogger("choirbus.unanswered")
@@ -36,6 +37,8 @@ log = logging.getLogger("choirbus.unanswered")
 MAX = 10
 MAX_AGE_SEC = 24 * 3600
 DM = "DM"
+AGENT_DM = "@agent"  # the channel id kept for an agent's direct message over NATS: it has no thread (RT-6.36 step 7)
+PERSON = "hu:"  # nats_port.PERSON: the author id of a person over NATS
 # Own posts that answer nothing: a line the server writes on its own (a
 # reminder, the context line, a permission prompt, an ask mode's or mandate's
 # acknowledgement) and a pure status: a sign-off, a HELLO, the roster. An ACK,
@@ -116,12 +119,18 @@ def _write(uid: str, rows: list[Open]) -> None:
         log.info("unanswered posts not kept: %s", exc)
 
 
+def _channel_id(post: Post) -> str:
+    if NATS_DM.fullmatch(post.id) and not post.user_id.startswith(PERSON):
+        return AGENT_DM
+    return post.channel_id or "-"
+
+
 def add(uid: str, post: Post, *, channel: str, author: str, dm: bool, now: float | None = None) -> None:
     """A post that needs an answer reached the agent."""
     if not (uid and post.id):
         return
     rows = [r for r in read(uid, now) if r.post_id != post.id]
-    rows.append(Open(post.id, post.root_id or post.id, post.channel_id or "-",
+    rows.append(Open(post.id, post.root_id or post.id, _channel_id(post),
                      DM if dm else (channel or post.channel_id or "-"), author or post.user_id or "-",
                      int(time.time() if now is None else now), dm))
     _write(uid, rows)
@@ -161,9 +170,10 @@ def resolved(uid: str, ask_id: str) -> None:
 
 def due(uid: str, now: float | None = None) -> list[dict[str, str]]:
     """The open posts not reminded of yet, as the hook API hands them out
-    ({post_id, root_id, channel, author}). Marks nothing: the caller that
-    blocks for them marks them (`remind`)."""
+    ({post_id, root_id, channel, author}; `to` for an agent's direct message, which post_message
+    answers). Marks nothing: the caller that blocks for them marks them (`remind`)."""
     return [{k: v for k, v in asdict(r).items() if k in ("post_id", "root_id", "channel", "author")}
+            | ({"to": r.author} if r.channel_id == AGENT_DM else {})
             for r in read(uid, now) if not r.reminded]
 
 

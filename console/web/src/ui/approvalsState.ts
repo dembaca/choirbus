@@ -2,6 +2,7 @@ import type { AgentApprovals, MyAgent } from "../api/types"
 import type { SavedApprovals } from "../trust/approvalsStore"
 import { APPROVAL_LEVELS, type ApprovalLevel } from "../trust/signedobj"
 
+export const DEFAULT_LABEL = "Require Signed Approvals"
 export const LEVEL_NAMES: Record<ApprovalLevel, string> = { all: "All", most: "All but routine", host: "Host only", none: "Off" }
 
 /** What holds by this browser's knowledge at `now` (seconds): its last record while it runs, else nothing ("All"). */
@@ -94,7 +95,7 @@ function applied(base: Setting, picks: Picks): Setting {
 }
 
 /** The homes whose own entry differs between the two. */
-const changedHomes = (a: Setting, b: Setting): string[] =>
+export const changedHomes = (a: Setting, b: Setting): string[] =>
   [...new Set([...Object.keys(a.homes), ...Object.keys(b.homes)])].filter((h) => a.homes[h] !== b.homes[h])
 
 /** Whether a home, or the default, newly gets "Off". The homes of both settings count: one that loses its own

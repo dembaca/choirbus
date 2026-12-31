@@ -31,12 +31,27 @@ case "$what" in
 esac
 command -v jq >/dev/null 2>&1 || { echo "choirbus-info.sh: needs jq" >&2; exit 2; }
 
+# The lines of cli/choirbus-login.sh for the person (#825): its causes, the last start, the step
+# to take. It runs as a child process, so in a Vibe shell its number goes to it as CB_VIBE_PID and
+# VIBE_SESSION stays off: there the script would take its own parent — this script — for the
+# session's process (cb_vibe_pid) and read a start file no server wrote, losing the last start
+# (#532).
+login_lines() {
+  local script
+  script="$(dirname "$0")/choirbus-login.sh"
+  env "$@" bash "$script" 2>&1 | grep -E '^(Cause|Last start|To start|Join|Console|Home|Owner)' || true
+}
+
 cb_bus GET "/v1/info?what=${what}"
 ok=$?
 status="${CB_BUS_STATUS:-}"
 if (( ok != 0 )) && [[ -z "$status" || "$status" == 000 || "$status" == 401 || -n "${cb_bus_session_refused:-}" ]]; then
   echo "No MCP server of this session answers, so the bus's ${what} is not known here."
-  bash "$(dirname "$0")/choirbus-login.sh" 2>&1 | grep -E '^(Cause|Last start|To start|Join|Console|Home|Owner)' || true
+  if vibe_pid="$(cb_vibe_pid)"; then
+    login_lines VIBE_SESSION= CB_VIBE_PID="$vibe_pid"
+  else
+    login_lines
+  fi
   exit 3
 fi
 if (( ok != 0 )); then

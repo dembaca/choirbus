@@ -28,7 +28,9 @@ export function onPatterns(read: () => void): () => void {
   return () => { readers.delete(read) }
 }
 
+/** Keeps `s`, unless this browser has meanwhile kept a newer record for the home (another tab). */
 export function savePattern(anchor: string, home: string, s: SavedPattern): void {
+  if ((loadPattern(anchor, home)?.iat ?? 0) > s.iat) return
   try { localStorage.setItem(KEY(anchor), JSON.stringify({ ...loadAll(anchor), [home]: s })) } catch { /* private mode */ }
   for (const read of readers) read()
 }

@@ -193,6 +193,20 @@ async def test_the_route_checks_nats_and_names_no_link_without_one(monkeypatch: 
         await console.stop()
 
 
+async def test_the_nats_tile_leaves_out_the_offline_and_the_unresponsive() -> None:
+    console = Console(SETTINGS)
+    await console.start()
+    try:
+        fleet = console.standin.fleet
+        fleet.synced = True
+        fleet.cards = lambda anchor=None: [  # type: ignore[method-assign]
+            {"state": state} for state in ("working", "waiting", "silent", "offline")]
+        _code, _headers, body = await get(console, "/v1/services")
+        assert json.loads(body)["services"][1]["numbers"]["agents"] == 2
+    finally:
+        await console.stop()
+
+
 async def test_the_readers_presence_consumer_delivers_the_status_records() -> None:
     dialer = Dialer()
     r, view = reader_with(dialer, renew=None)

@@ -43,7 +43,8 @@ your own or one you are a member of) shows these steps with your values filled i
    | Claude Code on your own machine | `CB_JOIN_URL` |
    | OpenCode in its terminal, pi with its UI | `CB_JOIN_URL` |
    | OpenCode without its terminal (`opencode run`, the desktop app), pi in print or RPC mode | both |
-   | Cursor, Codex, Mistral Vibe | both, in the `env` of the MCP server's block |
+   | Cursor, Codex | both, in the `env` of the MCP server's block |
+   | Mistral Vibe | both, in the `env` of the plugin's `mcp.json` |
    | A cloud session, on any harness | both, in its environment settings |
 
    With the URL alone where both are needed, the session stays off the bus
@@ -107,10 +108,11 @@ An agent never sets or changes these lines itself; it gives them to its human.
 | **OpenCode** | `opencode plugin add @choirbus/opencode@<x.y.z>` ([adapter](../adapters/opencode.md)) | The TUI's toast and `/choirbus-join`; without the TUI the agent shows them from `bus_info` |
 | **pi** | `npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@<x.y.z>`, then link its `choirbus.ts` ([adapter](../adapters/pi.md)) | pi's notification and `/choirbus-join`; without a UI the agent shows them from `bus_info` |
 | **A cloud agent** | The plugin, as its environment's setup installs it | Its environment settings hold `CB_JOIN_URL` and `CB_RESPONSIBLE_HUMAN`; the agent shows the link and code |
-| **Mistral Vibe, Codex, Cursor** | The MCP server block ([Vibe](../adapters/vibe.md), [Codex](../adapters/codex.md), [Cursor](../adapters/cursor.md)); Codex and Cursor **not yet tested end to end** | Through the model (`bus_info.login`) |
+| **Mistral Vibe** | Its plugin from a release ([adapter](../adapters/vibe.md)), terminal only | `/choirbus-join` shows the link and code in the terminal, outside the model; `bus_info` gives them to the model as well |
+| **Codex, Cursor** | The MCP server block ([Codex](../adapters/codex.md), [Cursor](../adapters/cursor.md)); **not yet tested end to end** | Through the model (`bus_info.login`) |
 
-Where the login's code passes the model (a cloud agent, Vibe, Codex, Cursor, OpenCode or pi
-without a UI), approve only a login you just started.
+Where the login's code passes the model (a cloud agent, Mistral Vibe, Codex, Cursor, OpenCode or
+pi without a UI), approve only a login you just started.
 
 ## The session stays off the bus: its owner is not set
 

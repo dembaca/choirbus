@@ -63,7 +63,7 @@ async def test_a_plain_post_waits_for_the_digest(bus, monkeypatch):
     monkeypatch.setenv("CB_LISTEN_DIGEST_SEC", "5")
     got = await bus()
     assert (got["wake"], got["reason"], got["count"]) == (True, "digest", 1)
-    await bus.inbox.deliver([bus.inbox._queue.get_nowait()], typing=False)  # collected
+    await bus.inbox.deliver([bus.inbox._queue.get_nowait()])  # collected
     assert (await bus())["wake"] is False
 
 

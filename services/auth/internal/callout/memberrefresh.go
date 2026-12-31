@@ -144,7 +144,7 @@ func (s *Service) refreshMember(ctx context.Context, mr MemberRefresher, sd Pers
 			return consumers.MemberSphere{}, errNoLiveClaim
 		}
 		sp, err := sphereOf(directory.WithTrustRead(ctx), sd, who) // one read of the trust index (#1547)
-		return memberSphere(sp), err
+		return memberSphere(sp, ml.Anchor), err
 	}
 	ok, err := mr.RefreshMember(ctx, ml.Person, ml.Login, read)
 	level := slog.LevelWarn

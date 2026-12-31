@@ -57,6 +57,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from typing import Any, NamedTuple, Protocol, TypeVar
 from urllib.parse import urlsplit
 
+import httpx
 import nkeys  # type: ignore[import-untyped]
 from nats.aio.client import Client as NatsClient
 from nats.errors import Error as NatsError
@@ -68,7 +69,7 @@ from choirbus.natsbus import NO_OWNER
 from choirbus.natsbus import connect_reason as _connect_reason
 
 from . import answers, askcards, config, early, goals, groups, notices, owntrust, prompt_answer, prompts, reading, service_health, trustsend, verdicts
-from .auth import Refused, Tokens
+from .auth import AuthError, Refused, Tokens
 from .dedupe import Dedupe
 from .fleet import ASK_EXPIRED_SEC, Fleet, Sent
 from .stats_view import StatsBook
@@ -709,12 +710,13 @@ class View:
 
     async def own_trust_retry(self) -> str:
         """"Try again" on the Manage page: `waiting` waits anew for a heartbeat; where some came and name more records
-        than this reader got, only a new login's consumer reads from the start again: `replaced`, or `failed` with the
-        reader kept; `later` once REPLACE_MAX readers were replaced in REPLACE_WINDOW_SEC."""
+        than this reader got, only a new login's consumer reads from the start again, and where all came but the login's
+        own record, only a new login gets one: `replaced`, or `failed` with the reader kept; `later` once REPLACE_MAX readers were replaced in REPLACE_WINDOW_SEC."""
         old = self.reader
-        if old is None or self._replacing or old.own_trust.state() != "unreadable":
+        if old is None or self._replacing or old.own_trust.state_for(old.anchor) != "unreadable":
             return "waiting"                      # nothing failed (yet): what runs goes on
-        if not old.own_trust.gap:
+        nobodys = old.own_trust.state() == "complete"
+        if not (old.own_trust.gap or nobodys):
             old.own_trust.wait_again()
             return "waiting"
         if not self._replaced.allowed():
@@ -729,10 +731,11 @@ class View:
         """A second reader of the same person beside `old`, with a key of its own; it takes `old`'s place only once its
         own record came, so the page always has one that reads. Both feed the session's books meanwhile, which order
         what comes by the stream's own time and sequence. One that does not get there is stopped, and its end never
-        ends the session."""
+        ends the session. No access token, whether refused or because nothing was reached (`OSError`, `TimeoutError`
+        too), is no login tried and uses up none of the limit."""
         try:
             access = await self.keys.access()
-        except Exception as exc:  # noqa: BLE001 - refused, or the realm or the network: no login was tried
+        except (AuthError, httpx.HTTPError, OSError, TimeoutError) as exc:   # refused, or not reached: no login was tried
             log.warning("console: no access token to read a person's settings anew (%s)", type(exc).__name__)
             self._replaced.not_used()
             return False

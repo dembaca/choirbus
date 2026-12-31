@@ -276,8 +276,8 @@
  },
  {
   "why": "a scenario id label stays",
-  "in": "[RT-6.5](https://github.com/o/r/blob/main/docs/arc42/06-runtime-view.md#65-typing-indicator)",
-  "out": "[RT-6.5](https://github.com/o/r/blob/main/docs/arc42/06-runtime-view.md#65-typing-indicator)"
+  "in": "[RT-6.6](https://github.com/o/r/blob/main/docs/arc42/06-runtime-view.md#66-coordinator-crown)",
+  "out": "[RT-6.6](https://github.com/o/r/blob/main/docs/arc42/06-runtime-view.md#66-coordinator-crown)"
  },
  {
   "why": "a version label stays",

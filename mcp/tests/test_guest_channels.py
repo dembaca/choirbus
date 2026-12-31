@@ -268,13 +268,12 @@ async def test_a_guest_post_handed_over_counts_no_more(chat, by, two):
         taken = await inbox.take(timeout_sec=1, max_events=10)
         assert [e.post.id for e in taken][:len(mentions)] == mentions  # the mentions first
         for event in taken:  # as server._push_delivered, one item at a time
-            await inbox.ack([event], typing=False)
+            await inbox.ack([event])
     else:
         first = await inbox.wait_for_events(timeout_sec=1, max_events=1)
         assert [e.post.id for e in first] == [fyi["id"]]
         rest = await inbox.wait_for_events(timeout_sec=1)
         assert {e.post.id for e in rest} == {p["id"] for _, p in queued} - {fyi["id"]}
-        inbox.stop_typing()
     assert await unread.channels(chat, {GUEST, WORK}, guests={GUEST}, threads={ROOT}) == []
 
 
@@ -291,7 +290,6 @@ async def test_an_older_post_arriving_after_a_hand_over_keeps_it_handed_over(cha
     pending = await unread.channels(chat, {GUEST}, guests={GUEST}, threads={ROOT})
     assert reply["id"] in [p.id for row in pending for p in row.posts]  # it waits
     assert [e.post.id for e in await inbox.wait_for_events(timeout_sec=1)] == [reply["id"]]
-    inbox.stop_typing()
     assert await unread.channels(chat, {GUEST}, guests={GUEST}, threads={ROOT}) == []
 
 

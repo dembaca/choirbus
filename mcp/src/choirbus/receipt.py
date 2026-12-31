@@ -34,7 +34,7 @@ from collections import OrderedDict
 from collections.abc import Callable, Coroutine, Iterable
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, channel, gate, identity, lease, life, session_file, tasks, unread
+from . import a2a, channel, gate, identity, lease, life, session_file, statuspost, tasks, unread
 from .ids import dm_seq
 from .model import Mark, Post
 from .natsbus import is_nats_user
@@ -59,6 +59,8 @@ _OWED_ID = re.compile(r"[A-Za-z0-9:@_-]{1,64}")
 # Set by server.py: the session takes pushes (a confirmed channel, RT-6.12), so a
 # take-up delivers what was pushed; without one only wait_for_events does.
 pushes: Callable[[], bool] = lambda: False  # noqa: E731
+# Set by server.py: the post waits in the pusher's bundle (RT-6.12 step 3), so no take-up has it yet.
+bundled: Callable[[str], bool] = lambda _pid: False  # noqa: E731
 
 _client: ChatPort | None = None
 # The holder's side: post id -> (it came during a turn, when): its 👀 waits for the take-up.
@@ -167,7 +169,7 @@ def wakes_holder(post: Post, cls: str, holder_id: str, holder_name: str, home: s
 
 
 async def arrived(client: ChatPort, post: Post, uid: str, gated: bool, mine: bool = False,
-                  kind: str = "", dm: bool = False) -> None:
+                  kind: str = "", dm: bool = False, status: str = "") -> None:
     """A live post the inbox queued (websocket_inbox._on_post), after its gate.
     The receipt is owed by whom the post wakes, as `channel.wake_reason` pushes
     (RT-6.12 step 7, #813): the addressee of a mention (`kind`, as the inbox read
@@ -177,22 +179,23 @@ async def arrived(client: ChatPort, post: Post, uid: str, gated: bool, mine: boo
     agent of a person's circle for that person's plain post (RT-6.53 step 6), and
     neither for a human's reply in another agent's thread. A DM (`dm`) is owed by its addressee
     when a NATS agent sent it (#890: the reaction goes on the DM lane to that agent); a DM
-    of a Mattermost bot (relayed) or a group DM has no NATS route and is none. An owed receipt is a ⏳ now while a turn runs
+    of anyone else or a group DM has no NATS route and is none. An owed receipt is a ⏳ now while a turn runs
     and a 👀 at the take-up. An edited post that now wakes this agent
-    (RT-6.12 step 3) is receipted once like a new one (#892).
+    (RT-6.12 step 3) is receipted once like a new one (#892). `status`: an agent's pure status
+    post (statuspost.of): an `ACK` that wakes nobody owes nothing; the rest owe the receipt their
+    delivery brings, the holder's bundle included, but never the crown (`silent_holder`).
     Never raises."""
     global _client, _uid
     _client = client
     if uid and not _uid:
         restore(client, uid)  # the first post of a process that has not yet run the heartbeat's restore
     try:
-        if gated:
-            return  # RT-6.16: a post this server gates starts nothing
+        if gated or statuspost.later(status, holder=False):
+            return  # RT-6.16: a post this server gates starts nothing; nor does one that waits for the digest
         me = await identity.self_name(client)
         cls = (await gate.author_classes(client, [post]))[0]
-        owes = await _owes(client, post, uid, me, cls, mine, kind, dm)
-        if owes:
-            held = await _held_here(client, post, cls, uid, me)
+        if status == statuspost.TAKES or await _owes(client, post, uid, me, cls, mine, kind, dm):
+            held = not status and await _held_here(client, post, cls, uid, me)
             _owe(client, post, held)
     except asyncio.CancelledError:
         raise
@@ -257,8 +260,8 @@ BROADCAST = "broadcast"  # a post for all agents (`@channel`, `@here`, `@all`, `
 
 
 def _dm_route(post: Post) -> bool:
-    """#890: a DM from a NATS agent has a reaction lane back to it; any other (a relayed bot's,
-    a group DM) has no route."""
+    """#890: a DM from a NATS agent has a reaction lane back to it; any other (a person's, a group
+    DM) has no route."""
     return dm_seq(post.id) is not None and is_nats_user(post.user_id)
 
 
@@ -330,7 +333,8 @@ def _taken(boundary: bool) -> None:
 
     if not pushes():
         return
-    _give([p for p, (busy, _) in _owed.items() if (boundary or not busy) and not opencall.unhanded(p)])
+    _give([p for p, (busy, _) in _owed.items()
+           if (boundary or not busy) and not opencall.unhanded(p) and not bundled(p)])
 
 
 life.on_take_up(_taken)

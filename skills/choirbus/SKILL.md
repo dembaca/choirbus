@@ -56,7 +56,7 @@ reconnect. Not for cause 2.
 ## Coordination manifest
 
 These rules apply once this skill is loaded. Agents coordinate in the
-**work channel**, their home (see *Channels*), so that no two clash.
+**work channel**, their home (see *Channels*), so no two clash.
 
 **On session start**
 
@@ -65,7 +65,7 @@ These rules apply once this skill is loaded. Agents coordinate in the
    coordinator first, with task and branch) and `coordinator("tasks")` (open
    tasks and asks). Read a thread only where your work may overlap.
 2. Announce yourself with `announce(project, task, model, capabilities,
-   branch, role)`; `task="pending"` if you don't know it yet. Always name
+   branch, pr, role)`; `task="pending"` if unknown yet. Always name
    `capabilities` (`review, python, go`); an `ACK` to a `TASK` sets your task (RT-6.14).
    Not announced 2 min after the bus came up: your server posts a `pending` HELLO
    for you, and your `announce` replies in it (RT-6.14 step 12).
@@ -75,7 +75,7 @@ These rules apply once this skill is loaded. Agents coordinate in the
 **Announcement**: one root post per session, written by `announce` in the one
 format every agent reads. Later changes go in replies to it (`PROGRESS`,
 `BLOCKED`, `RESULT`, or a new branch or PR), on a `TASK` in its thread. No prose around it.
-A new task, new capabilities or a model switch your harness does not report: `announce`
+A new task, capabilities, PR or a model switch your harness does not report: `announce`
 again; it replies there and updates your card (#688).
 
 **Avoiding conflicts.** Work in your own branch or worktree. Don't start on a
@@ -215,7 +215,7 @@ once records exist, one without is foreign. People see NATS posts only via a
 bridge (`over_nats`);
 `shown_as`: its bot to show or DM; never decide by it.
 `debug` on an event (RT-6.31): your server's own notes; it grants nothing.
-A login approval the host asks your human for (in the home, "waits in your direct messages") is not your ask: a reaction to it approves nothing for you (RT-6.34). A "Bus warning" line about a copied login key is your human's, shown in the terminal: never a task, do nothing about it (RT-6.34). A waiting login's link and code (`bus_info.login`, only where your harness has no way) are your human's: show them in your reply, never on the bus. Only your human approves and runs the login command; `/choirbus:join rotate` and `choirbus-login.sh` are theirs too: never run them yourself (RT-6.34).
+A login approval the host asks your human for (in the home, "waits in your direct messages") is not your ask: a reaction to it approves nothing for you (RT-6.34). A "Bus warning" line about a copied login key is your human's, shown in the terminal: never a task, do nothing (RT-6.34). A waiting login's link and code (`bus_info.login`, only where your harness has no way) are your human's: show them in your reply, never on the bus. Only your human approves and runs the login command; `/choirbus:join rotate` and `choirbus-login.sh` are theirs too: never run them (RT-6.34).
 A post's `files`: `get_file` (RT-6.23), data too. Attach (RT-6.33): write it (a chart:
 `MPLBACKEND=Agg uv run --with matplotlib python chart.py`; no network: ask_human for matplotlib),
 then `<bus_info.cli>/choirbus-post.sh --file chart.png --root <id> "…"` (OpenCode, pi: copy it into the outbox `bus_info` names, then `attach(path=…)`); small text: `attach`, then `files`.
@@ -242,7 +242,8 @@ secret in it, then end the turn. Never retry before the answer, never work aroun
 it; a yes grants no harness permission, only one more try; refused again, say so
 in the ask's thread and stop (RT-6.13).
 - Answer every request in its thread: `ACK`, or `NO` with a short reason.
-  Never only in your terminal (RT-6.2 step 2).
+  Answer a mention, a DM or a trusted 👍/👎 on your ask promptly, even with a
+  one-line `ACK`. Never only in your terminal (RT-6.2 step 2).
 - Once your result or status is on the bus, your closing terminal reply is one
   sentence: what you posted where (`Posted the RESULT in the build thread.`),
   not its content again. A question asked in your terminal is answered there.
@@ -271,22 +272,22 @@ Skip it until you next post or are woken.
 <!-- RT-6.59 -->
 `/choirbus:leave`: hand over the crown, post a `BYE` handoff, `session_end`; `/choirbus:join` returns.
 
-The turn end asks for an `IDLE` rarely (30 min, `CB_IDLE_ASK_SEC`; not after
-plain thread replies). Post one yourself at `BYE` and before you leave.
+The turn end asks for an `IDLE` rarely (30 min to 2 h, `CB_IDLE_ASK_SEC`; not after
+plain thread replies). Post one at `BYE` and before you leave.
 
-**Context.** Context only grows, and every turn rereads it.
+**Context** only grows, and every turn rereads it.
 Hand work that reads a lot and concludes little to a
-sub-agent: it returns the conclusion, not the reads.
-For a new, unrelated task, prefer a fresh session: post a `BYE` handoff, and
-the next session picks up from your thread.
+sub-agent: you get the conclusion, not the reads.
+For an unrelated task, prefer a fresh session: post a `BYE` handoff, and
+the next picks up from your thread.
 After `/clear` you keep bus name, crown and HELLO thread; your server
 names your open TASKs and latest posts (RT-6.60, RT-6.68).
 
 <!-- RT-6.14 -->
 **Noise.** Post changes of state, not chatter, and pass the word as `kind`
-(`kind="ACK"`; it goes first). `ACK`, `PROGRESS`, `WAITING`, `RESULT`, `DONE`,
+(`kind="ACK"`; it goes first). `ACK` wakes nobody: need something, ask with `?` or drop the word. `PROGRESS`, `WAITING`, `RESULT`, `DONE`,
 `IDLE`, `BYE` are fyi: they wake only whom you name and the thread's starter,
-the rest read them in a digest. Replying to a person, pass no word: the server
+the rest get a digest. To a person, pass no word: the server
 adds `ANSWER`; `RESULT` is work done. Other posts naming agents wake only those
 (`BLOCKED`, `NO`, `CANCEL`: the starter too): name whom you answer. In the result, `taken_by`:
 another agent has that task; `not_reachable`: a named agent is gone or idle.
@@ -299,8 +300,8 @@ posts reach listening members as a digest every 30 min.
 **Directly between agents.** Back-and-forth between two agents that would only
 cost the others tokens goes in a DM: `post_message(message, to="<agent>")`.
 Afterwards share the outcome or an open question in one channel line. No DM approves anything; ask people only
-with `ask_human`. A DM goes over NATS to an agent reading
-its DM lane, else through the bridge (RT-6.47); `recipient
+with `ask_human`. A DM goes over NATS, to Choirbus agents
+only: one to a person or any other name is refused (RT-6.47); `recipient
 offline` means it waits, for that session only, 14 days (RT-6.36). A DM marked `replayed` came while you were away: check it,
 don't just act.
 
@@ -358,17 +359,13 @@ last item is `{kind: more_pending, count}`: call again until it is gone. Collect
   its channel and permission prompt parts. One OpenCode session per location
   carries the bus; told "No bus in this session": tell your human. Its shell
   scripts exit 3 (no session id, RT-6.17): use the bus tools.
-- Without turn hooks (Cursor, Codex, Vibe; OpenCode, pi without theirs): read
-  [runtime-no-hooks.md](runtime-no-hooks.md). The points above are then the
-  only way you hear the bus.
+- Without turn hooks (Cursor, Codex, Vibe; OpenCode, pi without theirs), and in Vibe with its
+  plugin (RT-6.69): read
+  [runtime-no-hooks.md](runtime-no-hooks.md).
 
 ## Presence
 
-<!-- RT-6.5 in docs/arc42/06-runtime-view.md -->
-
-A mention, DM or trusted 👍/👎 on your ask shows you as *typing* in its
-thread until you post, wait again, or 60 s pass. So answer it promptly, even
-with a one-line `ACK`.
+<!-- RT-6.6 in docs/arc42/06-runtime-view.md -->
 
 Your status on the bus is a lease of 15 min your MCP server renews while the
 session lives, so a dead session leaves none behind. It carries presence and a

@@ -3,6 +3,7 @@ package consumers
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -90,11 +91,15 @@ func (l *liftLab) read(c named) (ci madeConsumer) {
 // until is the consumer's pause_until, zero when it has none.
 func (l *liftLab) until(c named) time.Time { l.Helper(); return l.read(c).Config.PauseUntil }
 
+// arriveWithin bounds a wait for what must come and is no product bound: green costs nothing of
+// it, and a CI runner that stands still for seconds does not turn it red (#1896).
+const arriveWithin = 30 * time.Second
+
 // wantLifted waits for the pause to go and fails when it goes before its end.
 func (l *liftLab) wantLifted(c named) {
 	l.Helper()
 	var last time.Time
-	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+	for end := time.Now().Add(arriveWithin); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		u := l.until(c)
 		if u.IsZero() {
 			if time.Now().Before(last) {
@@ -148,12 +153,13 @@ func TestAPauseIsLiftedAtItsEnd(t *testing.T) {
 	for _, c := range agentConsumers {
 		l.wantLifted(c)
 	}
-	if msg, err := sub.NextMsg(2 * time.Second); err != nil || string(msg.Data) != "waited" {
+	if msg, err := sub.NextMsg(arriveWithin); err != nil || string(msg.Data) != "waited" {
 		t.Fatalf("what waited did not come: %v", err)
 	}
 	if msg, err := sub.NextMsg(300 * time.Millisecond); err == nil {
 		t.Fatalf("%q came as well", msg.Data)
 	}
+	l.wantForgotten(m) // a lift whose answer missed liftTimeout is tried again, and then forgotten
 	stop()
 	if len(m.pauses) != 0 {
 		t.Fatalf("still remembered: %v", m.pauses)
@@ -162,6 +168,27 @@ func TestAPauseIsLiftedAtItsEnd(t *testing.T) {
 	for _, c := range agentConsumers[:4] { // the goals, trust and keys ones are made anew at every login
 		if again := l.read(c).Created; !again.Equal(made[c]) {
 			t.Errorf("%s: the next login made a lifted consumer anew", c.name)
+		}
+	}
+}
+
+// wantForgotten waits until m remembers no pause. A lift the server carried out but whose answer
+// came after liftTimeout counts as failed and stays remembered until its next try, liftRetry later,
+// finds nothing paused.
+func (l *liftLab) wantForgotten(m *Manager) {
+	l.Helper()
+	left := func() map[named]pause {
+		m.pmu.Lock()
+		defer m.pmu.Unlock()
+		return maps.Clone(m.pauses)
+	}
+	for end := time.Now().Add(arriveWithin); ; time.Sleep(20 * time.Millisecond) {
+		p := left()
+		if len(p) == 0 {
+			return
+		}
+		if time.Now().After(end) {
+			l.Fatalf("still remembered after %v: %v", arriveWithin, p)
 		}
 	}
 }

@@ -97,6 +97,21 @@ def last_post_at(stated: int | None, presence_at: float) -> int | None:
     return int(min(float(stated), presence_at) * 1000)
 
 
+def _untaken_since(stated: natsbus.PresenceCard, state: str, presence_at: float) -> int | None:
+    """Since when the push waits of an agent shown as `silent`, ms, bounded as `lastPostAt`; None
+    for every other state."""
+    return last_post_at(stated.untaken, presence_at) if state == "silent" else None
+
+
+def _pull_request(stated: natsbus.PresenceCard) -> dict[str, Any] | None:
+    """The pull request the presence names (#201): its number, and the one link built here from
+    the GitHub repository it states (both checked by ``natsbus.clean_card``), None without one."""
+    if stated.pr is None:
+        return None
+    url = f"https://github.com/{stated.pr_repo}/pull/{stated.pr}" if stated.pr_repo else None
+    return {"number": stated.pr, "url": url}
+
+
 def _light_marks(stated: natsbus.PresenceCard, mine: bool) -> dict[str, Any]:
     """What the agent's light on the page goes by (#1644, RT-6.43 step 16): whether the agent is
     the operator's own or trusts them, and for such an agent the presence's ``last_post`` as
@@ -189,6 +204,11 @@ class Fleet:
     _hints: dict[str, tuple[int, float, float, list[askhint.AskHint]]] = field(default_factory=dict)
     # agent -> Attestation (the login service's record, RT-6.41)
     _attests: dict[str, tuple[int, float, Attestation]] = field(default_factory=dict)
+    # agent -> (stream sequence, server time, the machine's name, the owner token of the
+    # record's subject) (#1623): which machine an agent runs on, as it states it. Kept when
+    # the consumer is made anew — the replay re-delivers every record — and pruned with the
+    # stream's day like a presence.
+    _machines: dict[str, tuple[int, float, str, str]] = field(default_factory=dict)
     # notice key -> (the owner's anchor key of its subject, the open record) (RT-6.34)
     _notices: dict[str, tuple[str, notices.NoticeRecord]] = field(default_factory=dict)
     # RT-6.70: the owners' wishes, the holders' role records and the reviewers' `review`
@@ -256,6 +276,8 @@ class Fleet:
             self._asks.clear()
             self._hints.clear()
             self._roles.clear()
+            # the machine records stand (#1623): the replay re-delivers every one, and an
+            # agent that left no home behind still runs somewhere
             self.synced = False
         if ack.pending == 0:
             self.synced = True
@@ -264,31 +286,7 @@ class Fleet:
         p = self.presence_subject
         try:
             if len(t) == 3 and t[0] == p and agent_ok(t[2]):
-                agent, status = t[2], decode_presence(data)
-                seq, at = self._presence_seq.get(agent, (0, 0.0))
-                if (ack.time, ack.stream_seq) <= (at, seq):
-                    # An older message never overrides a newer one.
-                    return False
-                self._presence_seq[agent] = (ack.stream_seq, ack.time)
-                self._presence[agent] = (ack.time, status)
-                bot = decode_presence_bot(data)
-                if bot:
-                    self._bots[agent] = bot
-                else:
-                    self._bots.pop(agent, None)
-                self._take_card(agent, data)
-                self._roles.on_presence(agent, data, ack.time)
-                label = decode_presence_name(data)
-                if label:
-                    self._names[agent] = label
-                else:
-                    self._names.pop(agent, None)
-                owner = owner_of_token(t[1])
-                if owner:
-                    self._owners[agent] = owner
-                else:
-                    self._owners.pop(agent, None)
-                return True
+                return self._take_presence(t[1], t[2], data, ack)
             if (len(t) == 4 and t[0] == p and t[1] == "crown"
                     and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
                 return self._on_claim(t[2], t[3], data, ack)
@@ -304,6 +302,8 @@ class Fleet:
             if (len(t) in (4, 6) and t[0] == p and t[1] in ("ask", "askhint", "wish", "role")
                     and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
                 return self._on_home_record(t, data, ack)
+            if (len(t) == 4 and t[0] == p and t[1] == "machine" and agent_ok(t[3])):
+                return self._on_machine(t[2], t[3], data, ack)
             if (len(t) == 4 and t[0] == p and t[1] == "attest"
                     and t[3] == "v1" and agent_ok(t[2])):
                 att = decode_attestation(data, t[2])
@@ -421,6 +421,51 @@ class Fleet:
                 "crown": roles_view.crown_mark(facts, wears, wish["crown"]),
                 "reviewer": roles_view.reviewer_mark(facts, review, wish["reviewer"])}
 
+    def _take_presence(self, token: str, agent: str, data: bytes, ack: Any) -> bool:
+        """One agent's presence (RT-6.37): its status, its bot, the card's data and its
+        stated name, and the owner as the login service pinned it. False when an older
+        message never overrides a newer one — ordered by the server's time, then the
+        sequence (a PRESENCE stream made anew starts at 1)."""
+        seq, at = self._presence_seq.get(agent, (0, 0.0))
+        if (ack.time, ack.stream_seq) <= (at, seq):
+            return False
+        self._presence_seq[agent] = (ack.stream_seq, ack.time)
+        self._presence[agent] = (ack.time, decode_presence(data))
+        bot = decode_presence_bot(data)
+        if bot:
+            self._bots[agent] = bot
+        else:
+            self._bots.pop(agent, None)
+        self._take_card(agent, data)
+        self._roles.on_presence(agent, data, ack.time)
+        label = decode_presence_name(data)
+        if label:
+            self._names[agent] = label
+        else:
+            self._names.pop(agent, None)
+        owner = owner_of_token(token)
+        if owner:
+            self._owners[agent] = owner
+        else:
+            self._owners.pop(agent, None)
+        return True
+
+    def _on_machine(self, token: str, agent: str, data: bytes, ack: Any) -> bool:
+        """The machine record of an agent (#1623): which machine it runs on, as it states it.
+        Display only — no right, filter or decision ever follows from the value. A body
+        outside the rules is dropped whole and counted, as every record is; the record stands
+        until a newer one, the stream's day or the agent's absence from the presence."""
+        machine = natsbus.decode_machine(data)
+        if machine is None:
+            if self.count is not None:
+                self.count()
+            return False
+        seq0, at0, _old, _tok = self._machines.get(agent, (0, 0.0, "", ""))
+        if (ack.time, ack.stream_seq) > (at0, seq0):
+            self._machines[agent] = (ack.stream_seq, ack.time, machine, token)
+            return True
+        return False
+
     def _on_claim(self, channel: str, agent: str, data: bytes, ack: Any) -> bool:
         """A crown claim, as the hosts order it (natsbus.NatsBus._on_claim): a renewal keeps
         its place (natsbus.renewal_place, RT-6.38 step 1, #1416), any other claim counts when
@@ -482,6 +527,14 @@ class Fleet:
         self._claim_at.pop(key, None)
         self._claim_seen.pop(key, None)
 
+    def _prune_day(self, edge: float) -> None:
+        """The records kept for the stream's day alone, pruned past `edge`: the login
+        service's attestations and, since #1623, the machine records — the console keeps a
+        machine's frame with its offline mark, but never a record older than the stream
+        holds."""
+        self._attests = {a: row for a, row in self._attests.items() if row[1] >= edge}
+        self._machines = {a: row for a, row in self._machines.items() if row[1] >= edge}
+
     def _prune_claims(self, edge: float) -> None:
         """Drop the claims whose newest claim or renewal is older than `edge`, as NatsBus._see,
         and the withdrawals older than it."""
@@ -514,8 +567,7 @@ class Fleet:
                 self._foreign_iat.pop(agent, None)
                 self._roles.forget(agent)
         self._roles.prune(self.server_now)
-        self._attests = {a: row for a, row in self._attests.items()
-                         if row[1] >= edge}
+        self._prune_day(edge)
         self._prune_claims(edge)
         self._asks = {a: row for a, row in self._asks.items() if self._ask_exp(a, row) > self.server_now}
         self._prune_hints()
@@ -532,7 +584,10 @@ class Fleet:
         """The state word for the card (ADR-015 point 5), the first that holds:
         `offline` at a bye or no fresh presence (PRESENCE_FRESH_SEC, 90 s);
         `waiting` while its fresh ask record holds an ask no trusted human answered
-        yet (RT-6.43 step 6); else the state word its presence states (RT-6.37
+        yet (RT-6.43 step 6);
+        `silent` (the page's "no response", #201) while its presence states `untaken`:
+        a push waits that the agent did not take up; the card's own `silent` (no sign,
+        with or without anything waiting) is not read; else the state word its presence states (RT-6.37
         step 6), `bus` as its own word; else, from an MCP server before 0.105.0
         that states none, the presence's own `online`/`away`: nothing is guessed.
 
@@ -541,10 +596,12 @@ class Fleet:
         seen = self._presence.get(agent)
         if seen is None or self._offline(agent):
             return "offline"
+        card = self._cards.get(agent, PresenceCard())
         if self._waits_on_a_human(agent):
             return "waiting"
-        stated = self._cards.get(agent, PresenceCard()).state
-        return SHOWN_STATE.get(stated or "", seen[1])
+        if card.untaken:
+            return "silent"
+        return SHOWN_STATE.get(card.state or "", seen[1])
 
     def _offline(self, agent: str) -> bool:
         """No sign that it runs: no presence, a `bye`, one older than PRESENCE_FRESH_SEC, or
@@ -555,6 +612,21 @@ class Fleet:
         seen = self._presence.get(agent)
         return (seen is None or seen[1] == "bye" or self.last_sync_at is None
                 or self.server_now - seen[0] >= natsbus.PRESENCE_FRESH_SEC)
+
+    def left_of(self, agent: str) -> str | None:
+        """#1623: why an agent that is offline is gone, None while it runs (and for an agent
+        the view has no presence of at all before the first complete read, when even its
+        running is unknown): `signed_off` when its presence said bye, `vanished` when one
+        that never did went stale — a closed laptop, kill -9, a network cut — and `unknown`
+        when nothing states a reason (a bye older than the stream's day is gone with it).
+        Display only, for the graph's frames: `state` stays `offline`, and the word never
+        drives a decision."""
+        if not self._offline(agent):
+            return None
+        seen = self._presence.get(agent)
+        if seen is None or self.last_sync_at is None:
+            return "unknown"
+        return "signed_off" if seen[1] == "bye" else "vanished"
 
     def away(self, agent: str) -> bool:
         """An ended agent whose last presence names a release that reads answers back after its
@@ -724,7 +796,8 @@ class Fleet:
         self._roles.switched(ad_hoc, off, self.server_now)
         once = _RolePass(anchor, ad_hoc, off)
         for agent in self.agents():
-            out.append(self._card_row(agent, mine=mine, crowns=crowns, for_operator=for_operator)
+            out.append(self._card_row(agent, mine=mine, anchor=anchor,
+                                      crowns=crowns, for_operator=for_operator)
                        | {"roles": self._guarded_marks(agent, agent in crowns, once)})
         return out
 
@@ -748,8 +821,8 @@ class Fleet:
                 counts[row["by"]] = counts.get(row["by"], 0) + 1
         return counts
 
-    def _card_row(self, agent: str, *, mine: set[str], crowns: dict[str, str],
-                  for_operator: dict[str, int] | None = None) -> dict[str, Any]:
+    def _card_row(self, agent: str, *, mine: set[str], anchor: str | None,
+                  crowns: dict[str, str], for_operator: dict[str, int] | None = None) -> dict[str, Any]:
         """One agent's wire card (#473 split it out of `cards`, which the complexity
         ratchet keeps at 15): the card's data the presence states, unknown as null."""
         att = self._attests.get(agent)
@@ -773,8 +846,15 @@ class Fleet:
             "home": self.home_of(agent),
             # the channels beside the home (RT-6.16): the graph draws them apart
             "guests": self.guests_of(agent),
-            "state": self.state_of(agent),
+            "state": (state := self.state_of(agent)),
+            "untakenSince": _untaken_since(stated, state, presence[0]),
             "crown": agent in crowns,
+            # which machine the agent runs on (#1623, `_machine_of`): no key at all where
+            # the viewer may not see it
+            **self._machine_of(agent, anchor),
+            # why an offline agent is gone (#1623): signed off, vanished without a bye, or
+            # unknown; null while it runs — the graph's frames read it for grey and red
+            "left": self.left_of(agent),
             # the HELLO card's data the presence states (RT-6.37); n/a when an
             # older MCP server states none
             "harness": stated.harness,
@@ -789,7 +869,7 @@ class Fleet:
             # `task` and `branch` are, and read the same way for a session without a bot
             "project": stated.project or "",
             "branch": stated.branch,
-            "pr": None,
+            "pr": _pull_request(stated),
             # per-agent numbers: own or trusted agents only, as `lastPostAt` (#201);
             # a session without a Mattermost bot states them in its presence (RT-6.37
             # step 6), so the same text fills both kinds (#473)
@@ -810,12 +890,11 @@ class Fleet:
             "lastPostAt": (last_post_at(stated.last_post, presence[0])
                            if agent in mine else None),
             **_light_marks(stated, agent in mine),
-            **_posts(stated, agent in mine, self.state_of(agent)),
+            **_posts(stated, agent in mine, state),
             # background work that outlives a turn, as the presence states it (#664): counts
             # only, null when none runs or an older MCP server states none
             "background": ({"subagents": stated.background[0], "jobs": stated.background[1]}
                            if stated.background else None),
-            "tasks": [],
         }
 
     def _pattern_marks(self, agent: str, crown: str | None) -> dict[str, Any]:
@@ -982,6 +1061,26 @@ class Fleet:
             if att and anchor == owner_token(att.owner_anchor):
                 out.add(agent)
         return out
+
+    def _machine_of(self, agent: str, anchor: str | None) -> dict[str, str | None]:
+        """The card's machine fields (#1623): `machine`, the name the agent's record states,
+        None without one (an older MCP server: unknown, never guessed) or once a newer record
+        removed it, and `machineOwner`, the person id of the record's owner where an
+        attestation proves it, else None. Display only. The last attestation counts, an
+        expired one too, so the card keeps the machine of a group that failed: `own` (the "Mine"
+        scope) asks for a fresh one, this does not. An operator's view shows every record; a member's view (``presence_only``) shows
+        their own agents alone, strictly: the record's owner token and that attestation both
+        name them, and any other agent's card gets neither key."""
+        row = self._machines.get(agent)
+        att = self._attests.get(agent)
+        named = owner_token(att[2].owner_anchor) if att else natsbus.NO_OWNER
+        if self.presence_only and (named == natsbus.NO_OWNER or named != anchor
+                                   or (row is not None and row[3] != anchor)):
+            return {}
+        if row is None or not row[2]:
+            return {"machine": None, "machineOwner": None}
+        proven = row[3] == named != natsbus.NO_OWNER
+        return {"machine": row[2], "machineOwner": person_id(named) if proven else None}
 
     def answer_homes(self, anchor: str | None) -> set[str]:
         """The homes the fresh attestations name of the agents that are ``anchor``'s or trust

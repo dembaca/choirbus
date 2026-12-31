@@ -33,6 +33,16 @@ describe("Asks (#285)", () => {
     expect(html).not.toContain("Chat with agent")
   })
 
+  it("says \"for you\" only while the ask waits on you (#311)", () => {
+    const page = (ask: Ask) => renderToStaticMarkup(
+      <Asks api={mockApi()} asks={[ask]} onThread={() => {}} prefs={{ ...DEFAULT_PREFS, asksState: "all" }} />)
+    expect(page(base)).toContain("for you")
+    const answered = { ...base, end: "answered" as const, chosen: "go", answers: ["go", "no-go"] }
+    expect(page(answered)).toContain(answeredText(answered))   // the state says what came of it
+    expect(page(answered)).not.toContain("for you")            // and nobody is asked any more
+    expect(page({ ...base, end: "expired" as const })).not.toContain("for you")
+  })
+
   it("draws the red count only for new posts", () => {
     expect(renderToStaticMarkup(<NewBadge n={0} />)).toBe("")
     expect(renderToStaticMarkup(<NewBadge n={3} />)).toContain(">3<")

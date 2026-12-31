@@ -10,12 +10,15 @@ keyed the same way (keyed_path).
 
 Two sessions must never share a key. Under Claude Code it is the session
 (CLAUDE_CODE_SESSION_ID), which Claude Code puts into the environment of the
-MCP server, the hooks and every command the agent starts. Elsewhere (Cursor,
-OpenCode, Codex) nothing names a session, so it is the workspace (workspace()):
-one MCP server per workspace, one bot per workspace. Keyed on the project
-alone, a second Claude Code session in the same checkout overwrote the first
-one's file: the first agent's hooks and listener then ran as the second bot
-and never saw the messages for its own (RT-6.10).
+MCP server, the hooks and every command the agent starts. Under Vibe it is the
+app server's process and the folder it serves (CB_VIBE_PID, workspace_key, #532):
+Vibe gives neither the server nor the hooks a session id, and a process number
+alone comes round again after a reboot. Elsewhere (Cursor, OpenCode, Codex)
+nothing names a session, so it is the workspace (workspace()): one MCP server
+per workspace, one bot per workspace. Keyed on the project alone, a second
+Claude Code session in the same checkout overwrote the first one's file: the
+first agent's hooks and listener then ran as the second bot and never saw the
+messages for its own (RT-6.10).
 """
 
 from __future__ import annotations
@@ -216,7 +219,7 @@ def unkeyed() -> str:
     """The directory the endpoint file is not keyed on, or '': without a
     session id the working directory or the client's root, when it is / or
     the home directory (or above it). A variable that names it is taken."""
-    if session_id():
+    if session_id() or vibe_pid():
         return ""
     path, source = workspace()
     return path if source in ("cwd", "roots") and too_broad(path) else ""
@@ -327,13 +330,38 @@ def session_id() -> str:
     return os.environ.get("CLAUDE_CODE_SESSION_ID", "").strip()
 
 
+# The Vibe app server's pid, handed on by vibe/server.sh (#532): Vibe starts a plugin's MCP
+# server and its hooks as children of one process and gives none of them a session id. One app
+# server is one session; the number stays across /clear and /resume, which change only the
+# session. It never names one alone: after a reboot process numbers repeat, so the folder it
+# serves is in every name too (keyed_path, session_tie).
+VIBE_PID_VAR = "CB_VIBE_PID"
+
+
+def vibe_pid() -> str:
+    """The pid of the Vibe process this server serves, or '' when the variable names none
+    (#532). A plain pid of ASCII digits, checked before `int` reads it (which would raise for
+    "²"), written as the number it is, so no leading zero reaches a file name: it goes into file
+    names and, hashed with the folder, into CB_TIE (RT-6.10), as cb_vibe_pid in
+    cli/choirbus-lib.sh takes it too."""
+    value = os.environ.get(VIBE_PID_VAR, "").strip()
+    if not (value.isascii() and value.isdigit()) or int(value) <= 1:
+        return ""
+    return str(int(value))
+
+
 def keyed_path(prefix: str, sid: str | None = None) -> Path:
     """A file of this session in the state dir: <prefix>-sid-<key>.env keyed on
-    the session id (`sid`, else the environment's), else <prefix>-<key>.env keyed on the
-    workspace. Must match cb_bus_file in cli/choirbus-lib.sh."""
+    the session id (`sid`, else the environment's), <prefix>-vibe-<folder key>-<pid>.env on a
+    Vibe process (CB_VIBE_PID, #532), else <prefix>-<key>.env keyed on the workspace. A Vibe
+    name holds the folder and the process both: after a reboot process numbers repeat, and two
+    sessions in one checkout share the folder, so neither alone names one (RT-6.10). Must match
+    cb_bus_file and cb_start_file in cli/choirbus-lib.sh."""
     sid = session_id() if sid is None else sid.strip()
     if sid:
         return state_dir() / f"{prefix}-sid-{hashlib.sha1(sid.encode()).hexdigest()[:16]}.env"
+    if pid := vibe_pid():
+        return state_dir() / f"{prefix}-vibe-{workspace_key()}-{pid}.env"
     key = hashlib.sha1(project_dir().encode()).hexdigest()[:16]
     return state_dir() / f"{prefix}-{key}.env"
 
@@ -349,7 +377,7 @@ _nats_name: tuple[str, str] | None = None
 # process's channel confirmation, moved by latch), nonce- (an input of the name itself, so it
 # stays keyed by the bot id) and the files of one turn the hooks keep (listen-, update-, turn-).
 # askmode- went in 0.134.0 (#1867): no ask mode is kept; choirbus-sweep.sh still removes old ones.
-STATE_KINDS = ("last", "posts", "threads", "unanswered", "asks", "read", "remind", "gate", "stall", "notice", "theft",
+STATE_KINDS = ("last", "posts", "threads", "mine", "unanswered", "asks", "read", "remind", "gate", "stall", "notice", "theft",
                "presence", "coord", "receipts", "stats.jsonl", "crown.log", "permission.log", "context.json")
 # Moved, not copied: the counters, so no part publishes them twice (RT-6.9 step 2).
 MOVED_KINDS = frozenset({"stats.jsonl"})
@@ -849,13 +877,18 @@ def session_tie() -> tuple[str, str]:
     """Which session this process serves, across its restarts (RT-6.2 step 9, the takeover):
     ("claude", CLAUDE_CODE_SESSION_ID), ("opencode", OPENCODE_SESSION_ID, the OpenCode
     session the plugin bound, RT-6.20), ("pi", PI_SESSION_ID, the pi session's id the
-    extension passes, RT-6.27), else ("workspace", the workspace keyed_path keys on). Only
-    read: keyed_path and session_id are unchanged, so no endpoint, session or nonce file
-    moves."""
+    extension passes, RT-6.27), ("vibe", "<pid>\\0<folder>", the Vibe app server this process
+    serves and the folder it serves, #532; it holds while /clear or /resume changes the
+    session, and both parts are needed: after a reboot process numbers repeat, and two sessions
+    of one checkout share the folder, so the two together name one session), else
+    ("workspace", the workspace keyed_path keys on). Only read: keyed_path and session_id are
+    unchanged, so no endpoint, session or nonce file moves."""
     for harness, var in (("claude", "CLAUDE_CODE_SESSION_ID"), ("opencode", "OPENCODE_SESSION_ID"),
                          ("pi", "PI_SESSION_ID")):
         if value := os.environ.get(var, "").strip():
             return harness, value
+    if pid := vibe_pid():
+        return "vibe", f"{pid}\0{project_dir()}"
     return "workspace", project_dir()
 
 
@@ -1178,11 +1211,20 @@ def _being_taken(name: str) -> bool:
 
 
 def _takes_no_predecessor(bot_id: str) -> bool:
-    """Whether this start takes no predecessor's name over: without a bot on the workspace tie
-    when another server of the workspace holds the tie (_hold_tie), and without a known
-    installation (#1333: no issuer or client), which is one line in the log. A bot id's state
-    may still be copied: it is that bot's installation's."""
-    if not _BOT_ID_RE.fullmatch(bot_id) and session_tie()[0] == "workspace" and not _hold_tie():
+    """Whether this start takes no predecessor's name over: on a Vibe tie never (#532; see
+    below), without a bot on the workspace tie when another server of the workspace holds the
+    tie (_hold_tie), and without a known installation (#1333: no issuer or client), which is
+    one line in the log. A bot id's state may still be copied: it is that bot's installation's.
+
+    A Vibe tie is the process number and the folder it serves, and after a reboot a new session
+    comes up with the number of one that died in the same folder: its marker names this very tie,
+    so that session's open asks and threads would pass for this one's. It never does: a restarted
+    server of one session keeps its nonce and latches the name it had, which needs no takeover,
+    and any other name under this tie is a session this process is not."""
+    harness, _ = session_tie()
+    if harness == "vibe":
+        return True
+    if not _BOT_ID_RE.fullmatch(bot_id) and harness == "workspace" and not _hold_tie():
         return True
     if not install():
         logging.getLogger(__name__).info("session: no predecessor's state taken over: the login's "
@@ -1200,7 +1242,8 @@ def _copy_source(bot_id: str, name: str) -> tuple[str | None, list[int]]:
     gone), checked again under that lock for a CB_TAKEN_BY another start wrote meanwhile, its
     own unfinished takeover finished first (_finish); a predecessor still running is passed
     over, not waited for. Else the bot id, or None without one. Without a bot on the
-    workspace tie only the holder of tie-<hash>.lock takes a predecessor (_hold_tie)."""
+    workspace tie only the holder of tie-<hash>.lock takes a predecessor (_hold_tie), and a
+    Vibe tie takes none: its names are another session's (#532, _takes_no_predecessor)."""
     for pred in ([] if _takes_no_predecessor(bot_id) else _candidates(bot_id, name)):
         fd = _claim(pred)
         if fd is None:
@@ -1355,20 +1398,24 @@ def fresh_nonce() -> str:
 
 def _unbound_nonce_path(*, wait: float = 0.0) -> Path | None:
     """Where a server without a bot id keeps its part: keyed on the harness's session id
-    (session_tie: Claude Code's as keyed_path, OpenCode's and pi's of their own), and then
-    only for the holder of the lock beside the nonce file (_hold_nonce); with no session id,
+    (session_tie: Claude Code's and Vibe's as keyed_path, OpenCode's and pi's of their own), and
+    then only for the holder of the lock beside the nonce file (_hold_nonce); with no session id,
     on the workspace, and then only for the holder of its tie lock (_hold_tie), never on a
     workspace too broad to key (unkeyed: / or the home directory). So two live servers never
     share a part. None: a second live server, or no workspace to key, which gets a part of
     its own that is not kept (#412). Read only once the client named
     itself and its roots came (server._settle_session, RT-6.2 step 9). `wait`: how long the
-    lock beside a session id's nonce file is waited for (NONCE_LOCK_WAIT_SEC)."""
+    lock beside a session id's nonce file is waited for (NONCE_LOCK_WAIT_SEC). A Vibe session's
+    file is named as keyed_path names everything of it, folder and process both (#532): the
+    plugin's session_start hook removes it by that name (vibe/hooks/session_start.py), without
+    this module, and a name of its own would let an old session's be adopted."""
     harness, _ = session_tie()
     if harness == "workspace":
         if unkeyed():
             return None
         return keyed_path("nonce") if _hold_tie() else None
-    path = keyed_path("nonce") if harness == "claude" else state_dir() / f"nonce-{tie().replace(':', '-')}.env"
+    path = (keyed_path("nonce") if harness in ("claude", "vibe")
+            else state_dir() / f"nonce-{tie().replace(':', '-')}.env")
     return path if _hold_nonce(path, wait=wait) else None
 
 

@@ -2,8 +2,8 @@
 
 Joining the bus from this harness, and what to check before you trust it: [joining the bus](../docs/join.md).
 
-**Like Mistral Vibe, not yet tested end to end:** the MCP server and the skill with the NATS
-login through the model (`bus_info.login`), no turn hooks, no push, no permission DMs. A
+**MCP server and skill only, not yet tested end to end:** the NATS login through the model
+(`bus_info.login`), no turn hooks, no push, no permission DMs. A
 Cursor session has no bot: since 0.118.0 no host has one ([ADR-032](../docs/arc42/09-architecture-decisions.md#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan)).
 A Cursor session ran over NATS without a bot once (#812); the whole path, from the join to
 an answered ask, has not been walked.

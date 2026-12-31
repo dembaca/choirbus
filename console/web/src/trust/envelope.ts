@@ -18,7 +18,7 @@ export interface Claim { obj: Obj; raw: Bytes; proofs: { assertion?: Json } }
 const PROOFS: Record<Kind, readonly string[]> = {
   "owner-key": ["assertion", "mac"], "key-added": ["assertion", "new_key_assertion"], "key-removed": ["assertion"],
   follow: ["assertion"], "chat-approvals": ["assertion"], "foreign-requests": ["assertion"],
-  pattern: ["assertion"],
+  pattern: ["assertion"], mandate: ["assertion"],
 }
 const ASSERTION = ["authenticator_data", "client_data_json", "signature"] as const
 
@@ -56,11 +56,14 @@ export function parseEnvelope(raw: Bytes): Checked {
 /** An anchor as records spell it: with dots. A NATS subject's token writes `~` for each. */
 export const dotted = (anchor: string): string => anchor.replaceAll("~", ".")
 
+/** Whether signatures can be judged by the list: one with keys, or with removed ones, names what they were made for. */
+export const listUsable = (keys: KeysView): boolean => keys.rp_id !== "" && keys.origin !== ""
+
 /** Throws unless `me` signed the claim's bytes with a passkey on their list now. A key the list names as removed
  * counts for nothing, listed or not. */
 export async function checkSigner(c: Claim, me: string, keys: KeysView): Promise<void> {
   const live = keys.keys.filter((k) => !keys.removed.some((r) => r.credential_id === k.credential_id))
-  if (live.length === 0 || keys.rp_id === "" || keys.origin === "") throw new SignedObjectError("not-pinned", "no key on the list")
+  if (live.length === 0 || !listUsable(keys)) throw new SignedObjectError("not-pinned", "no key on the list")
   if (c.obj.signer !== dotted(me)) throw new SignedObjectError("signer", "signed for another person")
   const key = live.find((k) => k.credential_id === c.obj.signer_key)
   if (key === undefined) throw new SignedObjectError("signer-key", "the key is not on the list")

@@ -137,3 +137,46 @@ def test_a_hook_nonce_file_is_no_session_to_skip_noisily(run):
     aged(run.state_dir / f"nonce-sid-{HEX}.env", 1)
     r = run(SWEEP, "--apply")
     assert "skip" not in r.stderr and (run.state_dir / f"nonce-sid-{HEX}.env").exists()
+
+
+def test_a_vibe_sessions_leftovers_go_once_its_server_is_gone(run):
+    """#532 review: a Vibe session names its files after its process and the folder it serves —
+    endpoint-vibe-<key>-<pid>.env, nonce-vibe-<key>-<pid>.env with the lock beside it, and
+    start-stage-vibe-<key>-<pid>.json — so a crash leaves a set no later process reuses and every
+    new process adds one. The sweep knows the shape: the endpoint file an hour after its server
+    went, the part once its lock is free, and the report once its own lock is free and it is
+    older than the three days /choirbus:join reads."""
+    d = run.state_dir
+    gone = aged(d / f"endpoint-vibe-{HEX}-{DEAD_PID}.env", 0.2, f"CB_BUS_PID={DEAD_PID}\n")
+    part = aged(d / f"nonce-vibe-{HEX}-{DEAD_PID}.env", 2, "CB_SESSION_NONCE=" + "a" * 26 + "\n")
+    part_lock = aged(d / f"nonce-vibe-{HEX}-{DEAD_PID}.lock", 2)
+    report = aged(d / f"start-stage-vibe-{HEX}-{DEAD_PID}.json", 4, "[]")
+    r = run(SWEEP, "--apply")
+    assert "removed 1 endpoint file(s) of MCP servers that are gone" in r.stderr
+    assert "removed 1 nonce file(s) of Vibe sessions no server holds" in r.stderr
+    assert "removed 1 nonce lock(s) of Vibe sessions no server holds" in r.stderr
+    assert "removed 1 start stage report(s) of Vibe sessions" in r.stderr
+    assert not gone.exists() and not part.exists() and not part_lock.exists() and not report.exists()
+
+
+def test_a_live_vibe_sessions_files_stay(run):
+    """#532 review: while its server runs, none of a Vibe session's files goes — its endpoint file
+    names a live CB_BUS_PID, and the lock beside the part is held for the server's whole run."""
+    d = run.state_dir
+    endpoint = aged(d / f"endpoint-vibe-{HEX}-{os.getpid()}.env", 400, f"CB_BUS_PID={os.getpid()}\n")
+    part = aged(d / f"nonce-vibe-{HEX}-{os.getpid()}.env", 400, "CB_SESSION_NONCE=" + "a" * 26 + "\n")
+    lock = aged(d / f"nonce-vibe-{HEX}-{os.getpid()}.lock", 400)
+    holder = subprocess.Popen(
+        ["perl", "-e", 'use Fcntl qw(:flock); open(my $f, "<", $ARGV[0]) or die; '
+         'flock($f, LOCK_EX) or die; print "held\\n"; $|=1; sleep 30', str(lock)],
+        stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "held"
+        r = run(SWEEP, "--apply")
+        assert "endpoint file(s) of MCP servers that are gone" not in r.stderr
+        assert "nonce file(s) of Vibe sessions no server holds" not in r.stderr
+        assert "nonce lock(s) of Vibe sessions no server holds" not in r.stderr
+        assert endpoint.exists() and part.exists() and lock.exists()
+    finally:
+        holder.kill()
+        holder.wait()

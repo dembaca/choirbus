@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import pytest
 from test_follow import world  # noqa: F401 — the pinned host
-from test_foreigngate import AGENT, FRIEND, STRANGER, TEXT, Client, _arrive, _event, _read, _setting
+from test_foreigngate import AGENT, FRIEND, STRANGER, TEXT, Client, _arrive, _event, _read, _setting, proven
 from test_foreigngate import gatehost  # noqa: F401 — the fixture
 from test_foreignrequests_judge import HOME, host  # noqa: F401
 
@@ -360,9 +360,9 @@ def test_a_released_post_reads_through_its_copy_and_is_delivered_once() -> None:
     nats_post = f"n1:{HOME}:8"
     foreignhold.hold(_entry(8, post=nats_post, ask="n1:x:1", answer=foreignentry.ONCE))
     copy = _copy(1, nats_post)
-    assert _read([copy]) == [copy.message]                                  # readable under the copy too
+    assert _read([copy], client=proven(Client(), copy)) == [copy.message]   # readable under the copy too
     handled: list[str] = []
-    inbox = SimpleNamespace(client=Client(), _bot_user_id=AGENT, handled=lambda p: handled.append(p.id),
+    inbox = SimpleNamespace(client=proven(Client(), copy), _bot_user_id=AGENT, handled=lambda p: handled.append(p.id),
                             _in_own_thread=lambda *_a, **_k: asyncio.sleep(0, False))
     assert asyncio.run(foreigngate.Gate(inbox).judge(_copy_event(copy), None)) is False  # not queued again
     assert handled == [copy.id]
@@ -396,12 +396,100 @@ def test_a_copy_is_judged_by_its_nats_post_where_the_page_holds_it() -> None:
     stranger = natsbus.agent_name("carl", "U" + "C" * 55)
     original = _post(11, stranger, f"@{AGENT} {TEXT}", id=f"n1:{HOME}:11")
     copy = _copy(2, original.id, message="a text that names nobody")
-    assert _read([original, copy]) == ["held back, from " + stranger] * 2
+    assert _read([original, copy], client=proven(Client(), copy, of=(original,))) == ["held back, from " + stranger] * 2
     client = Client()
     client.owner_of = lambda uid: ME  # type: ignore[method-assign]  # every agent here: the owner's
     own = _post(12, natsbus.agent_name("mine", "U" + "M" * 55), f"@{AGENT} from a sibling", id=f"n1:{HOME}:12")
     mirror = _copy(3, own.id, message=f"@\u200b{AGENT} from a sibling")
+    proven(client, mirror, of=(own,))
     assert _read([own, mirror], client=client) == [own.message, mirror.message]  # shown, never "held back"
+
+
+# --- a copy counts only when its origin is proven (RT-6.63 step 5, ADR-046) ----------------------------------------
+
+def _unproven_and_proven(original: Post, copy: Post) -> tuple[Any, Any, Any]:
+    """Three clients that know `original`: one with no proof for `copy`, one with the bridge's word, one with the
+    bot's record."""
+    from test_foreigngate_release import Port
+
+    plain, said, record = Port(), proven(Port(), copy, of=(original,)), Port()
+    record.agent_of_bot = lambda uid: original.user_id if uid == BRIDGE else ""  # type: ignore[attr-defined]
+    for c in (plain, said, record):
+        c.memory[original.id] = original
+    return plain, said, record
+
+
+def test_a_copy_counts_only_when_its_origin_is_proven() -> None:
+    """The prop names a NATS post; the bridge's word in its history answer or the bot's record proves the copy."""
+    original = _post(11, natsbus.agent_name("carl", "U" + "C" * 55), TEXT, id=f"n1:{HOME}:11")
+    copy = _copy(2, original.id)
+    plain, said, record = _unproven_and_proven(original, copy)
+    assert foreignview.claimed(plain, copy) == original.id and foreignview.unproven(plain, copy)
+    assert foreignview.mirrored(plain, copy) == "" and foreignview.original(plain, copy) is None
+    for client in (said, record):
+        assert foreignview.mirrored(client, copy) == original.id and not foreignview.unproven(client, copy)
+        assert foreignview.original(client, copy) is original
+    assert foreignview.original(plain, original) is original                # any other post: itself
+
+
+def test_a_word_without_a_sender_or_a_time_and_a_note_line_prove_no_copy() -> None:
+    from choirbus.nats_port import BridgeWord
+    from test_foreigngate_release import Port
+
+    original = _post(11, natsbus.agent_name("carl", "U" + "C" * 55), TEXT, id=f"n1:{HOME}:11")
+    copy = _copy(2, original.id)
+    at = original.create_at * 1_000_000 + 500_000
+    words = {"no sender": BridgeWord(original.id, HOME, 11, "", at),
+             "no time": BridgeWord(original.id, HOME, 11, original.user_id),
+             "another post": BridgeWord(f"n1:{HOME}:12", HOME, 12, original.user_id, at),
+             "a note line": BridgeWord(original.id, HOME, 11, note=True)}
+    for case, word in words.items():
+        client = Port()
+        client.memory[original.id] = original
+        client.bridge_word = lambda i, word=word: word if i == copy.id else None  # type: ignore[attr-defined]
+        assert foreignview.mirrored(client, copy) == "" and foreignview.original(client, copy) is None, case
+
+
+def test_a_copy_of_another_post_of_that_number_has_no_original() -> None:
+    """A stream that was reset uses a sequence again: the time the bridge named tells the copies apart."""
+    original = _post(11, natsbus.agent_name("carl", "U" + "C" * 55), TEXT, id=f"n1:{HOME}:11")
+    copy = _copy(2, original.id)
+    _plain, said, _record = _unproven_and_proven(dataclasses.replace(original, create_at=original.create_at - 5), copy)
+    said.memory[original.id] = original
+    assert foreignview.mirrored(said, copy) == original.id and foreignview.original(said, copy) is None
+
+
+def test_a_webhook_s_post_is_no_copy_whatever_names_its_account() -> None:
+    """A copy counts only when its origin is proven: a webhook is no bot."""
+    original = _post(11, natsbus.agent_name("carl", "U" + "C" * 55), TEXT, id=f"n1:{HOME}:11")
+    copy = dataclasses.replace(_copy(2, original.id), from_webhook=True)
+    for client in _unproven_and_proven(original, copy):
+        assert foreignview.mirrored(client, copy) == "" and foreignview.original(client, copy) is None
+
+
+def test_a_released_post_s_number_used_again_shows_no_older_copy() -> None:
+    """A number used again is another post: the copy the bridge made of an older post of the released post's
+    number is not shown as released, edited or not."""
+    _setting("nobody")
+    original = _post(11, "nats-stranger", f"@{AGENT} {TEXT}", id=f"n1:{HOME}:11")
+    foreignhold.hold(_entry(11, post=original.id, source="agent", answer=foreignentry.ONCE,
+                            **foreignentry.as_read(original)))
+    copy = _copy(2, original.id, message=f"@\u200b{AGENT} an older text")
+    older = dataclasses.replace(original, create_at=original.create_at - 5)
+    assert _read([original, copy], client=proven(Client(), copy, of=(older,)))[1] != copy.message
+    assert _read([original, copy], client=proven(Client(), copy, of=(original,)))[1] == copy.message
+
+
+def test_a_released_post_s_copy_reads_only_when_its_origin_is_proven() -> None:
+    _setting()
+    nats_post = f"n1:{HOME}:8"
+    foreignhold.hold(_entry(8, post=nats_post, ask="n1:x:1", answer=foreignentry.ONCE))
+    copy = _copy(1, nats_post)
+    assert _read([copy]) == [HELD]                                          # held as the post it names
+    assert _read([copy], client=proven(Client(), copy)) == [copy.message]
+    record = Client()
+    record.agent_of_bot = lambda uid: STRANGER if uid == BRIDGE else ""  # type: ignore[attr-defined]
+    assert _read([copy], client=record) == [copy.message]
 
 
 # --- part A's review of #1521 ---------------------------------------------------------------------------------
@@ -469,10 +557,11 @@ def test_a_released_post_s_copy_is_judged_by_the_chat_s_times_alone() -> None:
                             **foreignentry.as_read(original)))
     later = int(time.time() * 1000) + 3_600_000                          # a bridge's clock an hour ahead
     copy = _copy(2, original.id, message=f"@\u200b{AGENT} {TEXT}")
-    assert _read([original, dataclasses.replace(copy, edit_at=later)])[1] == copy.message
+    said = proven(Client(), copy, of=(original,))
+    assert _read([original, dataclasses.replace(copy, edit_at=later)], client=said)[1] == copy.message
     edited = dataclasses.replace(copy, edit_at=1_000)                    # edited, an old time by the host's clock
-    assert _read([edited])[0] != edited.message
-    assert _read([copy])[0] == copy.message
+    assert _read([edited], client=said)[0] != edited.message
+    assert _read([copy], client=said)[0] == copy.message
 
 
 def test_a_person_named_by_the_root_reads_as_answered_never_one_named_like_an_agent(
@@ -520,8 +609,8 @@ def test_in_doubt_with_the_own_names_unreadable_a_root_naming_the_agent_is_held(
 
 
 def test_every_dm_a_session_reads_has_a_dm_id() -> None:
-    """Question b of #1521's review: the only chat port is NatsPort (ADR-032, no Mattermost bot); a DM, a relayed
-    one (RT-6.47) too, comes on the `@dm` lane, whose post id is `n1:@dm:<seq>`, the one `channel_type` D marks."""
+    """Question b of #1521's review: the only chat port is NatsPort (ADR-032, no Mattermost bot); a DM comes on
+    the `@dm` lane, whose post id is `n1:@dm:<seq>`, the one `channel_type` D marks."""
     from choirbus import ids, nats_port
 
     assert ids.dm_seq(nats_port.post_id(natsbus.DM_SINCE, 7)) == 7
