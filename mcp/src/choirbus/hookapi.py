@@ -825,12 +825,11 @@ class HookAPI:
         poll = self._poll = _Poll()
         bell = asyncio.Event()
         _bells.add(bell)
-        check: asyncio.Future[Reply] | None = None
         due = loop.time()  # the first check at once, as far as the session's gap allows
         try:
             while True:
                 now = loop.time()
-                if poll.over.is_set() or gone.done() or now >= end:
+                if poll.ended(gone) or now >= end:
                     return 200, poll.answer()
                 # Due: rung, or RECHECK_SEC after the last check; never sooner
                 # than MIN_GAP_SEC after the end of the session's last check.
@@ -839,22 +838,31 @@ class HookAPI:
                     await _first(min(at, end) - now, gone, poll.over, *(() if bell.is_set() else (bell,)))
                     continue
                 bell.clear()  # a ring from now on, during the check too, asks again
-                check = asyncio.ensure_future(check_wake() if check_wake else self._wake_check(client, query, payload))
-                await _first(end - now, gone, poll.over, check)
-                if not check.done():  # replaced, gone or the deadline
-                    await _give_up(check)
+                check = check_wake() if check_wake else self._wake_check(client, query, payload)
+                reply = await self._poll_check(check, end - now, gone, poll.over)
+                if reply is None:
                     return 200, poll.answer()
-                self._checked = loop.time()
-                reply = check.result()  # Mattermost failed: 502, as without wait
-                if reply[1].get("wake") and not (poll.over.is_set() or gone.done()):
+                if reply[1].get("wake") and not poll.ended(gone):
                     return reply
                 due = self._checked + RECHECK_SEC
         finally:
-            if check is not None and not check.done():
-                check.cancel()
             _bells.discard(bell)
             if self._poll is poll:
                 self._poll = None
+
+    async def _poll_check(self, run: Awaitable[Reply], remaining: float,
+                          gone: asyncio.Future[bytes], over: asyncio.Event) -> Reply | None:
+        check = asyncio.ensure_future(run)
+        try:
+            await _first(remaining, gone, over, check)
+            if not check.done():  # replaced, gone or the deadline
+                await _give_up(check)
+                return None
+            self._checked = asyncio.get_running_loop().time()
+            return check.result()  # Mattermost failed: 502, as without wait
+        finally:
+            if not check.done():
+                check.cancel()
 
 
 class _Poll:
@@ -868,6 +876,9 @@ class _Poll:
         """A newer request (replaced) or the server's exit ends it."""
         self.replaced = replaced
         self.over.set()
+
+    def ended(self, caller: asyncio.Future[bytes]) -> bool:
+        return self.over.is_set() or caller.done()
 
     def answer(self) -> dict[str, Any]:
         """Empty; reason "replaced" when a newer request took over, so a

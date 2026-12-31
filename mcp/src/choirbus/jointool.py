@@ -29,7 +29,7 @@ import sys
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 from mcp_types import ElicitRequest, ElicitRequestURLParams, InputRequiredResult
@@ -265,6 +265,11 @@ async def run(call: Round, environ: Mapping[str, str] | None = None, *,
         if not call.codex:
             return "This session cannot show a device login in the Codex interface."
         return await _device_dialog(call, running)
+    return await _browser_dialog(call, running, env)
+
+
+async def _browser_dialog(call: Round, running: login.Login,
+                          env: Mapping[str, str]) -> str | InputRequiredResult:
     if why := _dialog_refusal(call, env):
         return NO_DIALOG.format(why=why)
     if (waiting := _waiting()) is not None:  # one dialog at a time: the same one again
@@ -286,7 +291,7 @@ async def _device_dialog(call: Round, running: login.Login) -> str | InputRequir
     if now.state == "token":
         return ALREADY.format(user=now.user)
     if not (now.link and now.code):
-        return login.describe(now)["reason"]
+        return cast(str, login.describe(now)["reason"])
     message = (f"Sign in to Choirbus as {owners.responsible_human()} and enter {now.code}. "
                f"Approve only a login you just started. The code is valid for {login.span_text(now.left)}.")
     key = secrets.token_urlsafe(16)
