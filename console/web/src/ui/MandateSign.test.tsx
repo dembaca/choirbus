@@ -323,6 +323,35 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     expect(both.words()).toContain("Nothing was ended")
   })
 
+  it("shows the refusal's own login link where a set's record is refused, and sends nothing on (#1812)", async () => {
+    const refused = new TrustRefused("refused", 403, "/login?fresh=1")
+    const acts: HomeAct[] = []
+    const sent: TrustSend[] = []
+    const api = { ...listing("b2xk"), trustSend: async (b: TrustSend) => { sent.push(b); throw refused } } as unknown as ConsoleApi
+    const home: HomeRecord = { name: "alpha", owner: "dion", public: true, agents: { mandate: STANDING } }
+    let draft: AgentsDraft = {}
+    const tree = () => all(render(() => CoordinationSettings({
+      home, draft, setDraft: (patch: Partial<AgentsDraft>) => { draft = { ...draft, ...patch } },
+      onAct: async (b: HomeAct) => { acts.push(b); return null },
+      by: { api, anchor: "hu-dion", view: VIEW }, homes: { own: ["web"], member: [] },
+    })))
+    const link = () => tree().find((e) => e.type === "a" && e.props.href === "/login?fresh=1")
+    const words = () => tree().map((e) => textOf(e.props.children)).join("|")
+    const pick = (value: string) => {
+      const el = tree().find((e) => e.type === "select" && e.props["aria-label"] === "Whose coordinator gives tasks in alpha")
+      ;((el as unknown as { props: { onChange: (e: { target: { value: string } }) => void } })?.props.onChange)({ target: { value } })
+    }
+    const click = (word: string): void => { (tree().find((e) => e.type === "button" && textOf(e.props.children).includes(word))?.props as { onClick: () => void }).onClick() }
+    pick("web") // a set, not an end: the record fails, nothing is sent on
+    click("Save with passkey")
+    click("Sign")
+    await vi.waitFor(() => { expect(words()).toContain("The bus refused it") })
+    expect(link()).toBeDefined() // the refusal's own login link, on the set's row too
+    expect(textOf(link()?.props.children)).toBe("Sign in again")
+    expect(acts).toEqual([]) // nothing was sent on for a setting
+    expect(sent).toHaveLength(1) // the record was tried once
+  })
+
   it("shows no working button while the key list is not read, and the old ones only where no key ever was", () => {
     const api = {} as unknown as ConsoleApi
     const home: HomeRecord = { name: "alpha", owner: "dion", public: true, agents: { mandate: STANDING } }
