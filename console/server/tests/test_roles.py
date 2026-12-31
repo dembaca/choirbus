@@ -327,6 +327,17 @@ def test_the_role_history_is_per_agent_and_goes_with_the_agent_or_its_age() -> N
     assert f._roles.history(A) == ({}, set())
 
 
+def test_held_and_done_come_only_from_the_record_that_counts() -> None:
+    """RT-6.70 step 11: a record of a writer that does not count (another person's agent, not the holder) notes no
+    held role and no carried-out wish; the record that counts does."""
+    C2 = "erin-pc-" + "q" * 8
+    f, feed = fleet(att(C2, owner="erin"))
+    feed(*record(C2, (ACTIVE,), (roles.Outcome(A, "reviewer", 1, "done"),)), at=NOW)
+    assert f._roles.history(A) == ({}, set())
+    feed(*record(B, (ACTIVE,), (roles.Outcome(A, "reviewer", 2, "done"),)), at=NOW + 1)
+    assert f._roles.history(A) == ({"reviewer": NOW + 1}, {("reviewer", 2)})
+
+
 def test_a_role_seen_active_is_held_and_one_seen_ending_is_not() -> None:
     lapsed = wish(iat=int(NOW) - 4000, term=3600)
     ending = roles.Reviewer(A, int(NOW) - 100, "ending", int(NOW) + 900)

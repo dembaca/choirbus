@@ -327,8 +327,24 @@ class Fleet:
         if len(t) == 6:
             return kind == "wish" and self._roles.on_wish(t[2], t[3], t[4], t[5], data, at)
         if kind == "role":
-            return self._roles.on_record(t[2], t[3], data, at)
+            if not self._roles.on_record(t[2], t[3], data, at):
+                return False
+            self._note_counting(t[2], t[3])
+            return True
         return kind != "wish" and self._on_ask_record(kind, t[2], t[3], data, ack)
+
+    def _note_counting(self, home: str, writer: str) -> None:
+        """A role record came: what the record that counts now says was held and carried out is noted (`RoleBook.
+        record`), never what a record that does not count says. Its owner is the home's owner as the writer's
+        attestation states it, "" unknown (then only the holder's record can count)."""
+        try:
+            att = self._fresh_attestation(writer)
+            owner = owner_token(att.home_owner) if att and att.home == home and att.home_owner else ""
+            holder = self.holder_of(home) or ""
+            writers = {a: owner_token(row[2].owner_anchor) for a, row in self._attests.items()}
+            self._roles.record(home, holder, self.claim_times(home).get(holder, 0.0), owner, writers, self.server_now)
+        except Exception as exc:  # noqa: BLE001 — an unreadable role record counts as none
+            log.warning("roles: the role record of %s not noted (%s)", writer, type(exc).__name__)
 
     def ad_hoc_homes(self) -> set[str]:
         """The homes that an agent whose statement counts says have no coordinator (RT-6.62 step 10)."""

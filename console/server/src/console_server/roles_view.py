@@ -119,14 +119,16 @@ class RoleBook:
         if held is not None and at <= held[0]:
             return False
         self._records.setdefault(home, {})[writer] = (at, data)
-        record = _decoded((at, data), at[0])
-        if record is not None:
-            for entry in (r for r in record.reviewers if r.state == "active"):   # one ending was not newly held
-                self.held(entry.agent, "reviewer", at[0])
-            for out in record.wishes:
-                if out.outcome != "declined":
-                    self._answered.setdefault(out.agent, {})[(out.role, out.iat)] = at[0]
         return True
+
+    def _noted(self, record: roles.RoleRecord, at: float) -> None:
+        """What the record that counts says was held and carried out, at its server time `at`: only that record,
+        never the record of a writer that does not count (`record`)."""
+        for entry in (r for r in record.reviewers if r.state == "active"):   # one ending was not newly held
+            self.held(entry.agent, "reviewer", at)
+        for out in record.wishes:
+            if out.outcome != "declined":
+                self._answered.setdefault(out.agent, {})[(out.role, out.iat)] = at
 
     def on_presence(self, agent: str, data: bytes, written: float) -> None:
         try:
@@ -170,7 +172,10 @@ class RoleBook:
         rows = [roles.RoleCandidate(w, data, int(at[0]), writers.get(w))
                 for w, (at, data) in self._records.get(home, {}).items()]
         picked = roles.pick_record(rows, holder or None, int(since) if holder else None, owner, int(now))
-        return None if picked is None else picked.record
+        if picked is None:
+            return None
+        self._noted(picked.record, self._records[home][picked.agent][0][0])
+        return picked.record
 
 
 def _drop_old(by_agent: dict[str, dict[K, float]], now: float) -> None:
