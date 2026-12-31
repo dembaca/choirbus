@@ -1412,3 +1412,101 @@ func TestARefusedDisplayNameKeepsTheBot(t *testing.T) {
 		t.Fatalf("display name %v, want the NATS name kept", display)
 	}
 }
+
+// #434, half a step: a join that fails is undone again - the mark is set before
+// the join so a process dying after it keeps it, and taken back when the join
+// fails - and nothing is retried before its own backoff, for the read and for
+// the post alike. No line and no error of it carries a token.
+func TestAFailedJoinIsUndoneAndRetriedOnlyAfterItsBackoff(t *testing.T) {
+	f := newFake(t)
+	f.noChannel["ghost"] = true
+	ctx := context.Background()
+	var buf strings.Builder
+	var mu sync.Mutex
+	log := slog.New(slog.NewTextHandler(writerFunc(func(p []byte) (int, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return buf.Write(p)
+	}), nil))
+	joins := &fakeJoins{m: map[string]bool{}}
+	adm, err := mattermost.New(mattermost.Config{URL: f.srv.URL, Token: "admin-token", Team: "team",
+		HideBotDM: true, TokenDescription: TokenDescription}, quiet())
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &Bots{Admin: adm, Presence: aliceAgent(), Owners: aliceRecord(), Prefix: "bb-",
+		URL: f.srv.URL, Log: log, Joins: joins}
+	if err := b.Check(ctx, "post-token"); err != nil {
+		t.Fatal(err)
+	}
+
+	// the read: its join fails, the mark it set first is taken back
+	if _, err := b.Client(ctx, "agent-a", "ghost"); err == nil ||
+		!strings.Contains(err.Error(), "join ghost for a read:") {
+		t.Fatalf("a failed read join: %v", err)
+	}
+	if joined, jerr := joins.Joined(ctx, "agent-a", "ghost"); jerr != nil || joined {
+		t.Fatalf("the failed join stays marked: %v %v", joined, jerr)
+	}
+	// inside its backoff the read asks the membership again, as it must, and
+	// never tries the join again
+	var keys []string
+	var kmu sync.Mutex
+	f.onKey = func(key string) {
+		kmu.Lock()
+		defer kmu.Unlock()
+		keys = append(keys, key)
+	}
+	seen := func() []string {
+		kmu.Lock()
+		defer kmu.Unlock()
+		return append([]string{}, keys...)
+	}
+	if _, err := b.Client(ctx, "agent-a", "ghost"); err == nil ||
+		!strings.Contains(err.Error(), "the join of ~ghost failed before; trying again in") {
+		t.Fatalf("a second read inside the throttle: %v", err)
+	}
+	for _, key := range seen() {
+		if key == "GET channels/name/ghost" || key == "POST channels/c-ghost/members" {
+			t.Fatalf("the throttled read tried the join again: %s in %v", key, seen())
+		}
+	}
+
+	// the post path: its own failure is not the read's throttle, so it tries,
+	// ends in the posting backoff, and undoes its mark too
+	if b.Bot(ctx, "agent-a", "ghost") != nil {
+		t.Fatal("a post on a channel the join cannot reach")
+	}
+	if joined, jerr := joins.Joined(ctx, "agent-a", "ghost"); jerr != nil || joined {
+		t.Fatalf("the failed post join stays marked: %v %v", joined, jerr)
+	}
+	if b.Bot(ctx, "agent-a", "home") != nil {
+		t.Fatal("the posting path is not backed off after its own failed join")
+	}
+
+	// what reaches the log: the posting path's one warning, never a join that
+	// was made, never a token
+	mu.Lock()
+	out := buf.String()
+	mu.Unlock()
+	if strings.Contains(out, "joined the agent's bot") {
+		t.Fatalf("a join that failed is logged as made:\n%s", out)
+	}
+	if !strings.Contains(out, "agentbots: the agent's bot is not available") ||
+		!strings.Contains(out, `agent=agent-a`) {
+		t.Fatalf("the posting path's failure is not in the log:\n%s", out)
+	}
+	f.mu.Lock()
+	tokens := []string{}
+	for _, ts := range f.tokens {
+		for _, tok := range ts {
+			tokens = append(tokens, tok["token"].(string))
+		}
+	}
+	f.mu.Unlock()
+	for _, secret := range append(tokens, "admin-token", "post-token") {
+		if strings.Contains(out, secret) {
+			t.Fatalf("a credential in the log (%q):\n%s", secret, out)
+		}
+	}
+}
