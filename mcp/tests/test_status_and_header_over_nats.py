@@ -21,6 +21,7 @@ from typing import Any
 
 import pytest
 from fakes import BOT, WORK, FakeBus, FakeRegistrar
+from older_hosts import require_tag
 from test_crown_nats import CROWN, HOME, NAME_A, NAME_ME, World, claimant
 from test_natsbus import FakeLogin, Rig, server_has_subs
 from test_natsbus import until as wait_until
@@ -279,6 +280,7 @@ def test_the_pinned_older_bus_part_is_the_tags(tag: str) -> None:
     got = subprocess.run(["git", "-C", str(root), "show", f"{tag}:mcp/src/mattermost_ai_agent_bus/lease.py"],  # the old name, on purpose
                          capture_output=True, text=True, check=False)
     if got.returncode != 0:
+        require_tag(tag)  # in CI a missing tag fails (#1897)
         pytest.skip(f"{tag} is not in this checkout: the pinned copy stands")
     lines = [ln + "\n" for ln in got.stdout.splitlines()
              if ln.startswith(("HEADER_MARK = ", "HEADER_RULE = ", "_BUS_PART = "))]

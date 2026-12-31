@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from choirbus import signedobj
+from older_hosts import require_tag
 
 from console_server import answers, verdicts
 from console_server.nats_read import View
@@ -523,10 +524,12 @@ async def test_nothing_sent_and_no_right(console, monkeypatch) -> None:  # noqa:
 
 def test_the_0_131_0_consoles_reader_keeps_its_records_beside_text_messages() -> None:
     """Its prompts.py drops the `~` subjects and reads the records as before."""
-    shown = subprocess.run(["git", "show", "v0.131.0:console/server/src/console_server/prompts.py"],
+    tag = "v0.131.0"
+    shown = subprocess.run(["git", "show", f"{tag}:console/server/src/console_server/prompts.py"],
                            cwd=ROOT, capture_output=True, text=True)
     if shown.returncode:
-        pytest.skip("no v0.131.0 tag in this checkout")
+        require_tag(tag)  # in CI a missing tag fails (#1897)
+        pytest.skip(f"no {tag} tag in this checkout")
     old = types.ModuleType("prompts_0_131_0")
     exec(compile(shown.stdout, "v0.131.0:prompts.py", "exec"), old.__dict__)  # noqa: S102
     book = old.PromptBook()
