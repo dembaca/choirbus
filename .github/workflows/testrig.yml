@@ -246,7 +246,7 @@ jobs:
       # then names every part that broke, not the first.
       fail-fast: false
       matrix:
-        part: [plain, long, quickstart, browser-alone, browser-quickstart]
+        part: [plain, long, quickstart, scripted, browser-alone, browser-quickstart]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
