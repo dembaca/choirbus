@@ -13,8 +13,7 @@ What counts as a match:
   in base64 or any 12 characters of it in a row (`own_secrets`);
 - the form of a secret made while the stack runs, which stands in no file (`PATTERNS`): a JWT, a bearer or
   cookie header, NATS credentials and nkey seeds, private keys, `code=`, `state=` and the like in an address, a
-  device login's code, a Mattermost token and any other long random word. A Mattermost id has the form of a
-  Mattermost token, so Mattermost's own log is as good as always withheld: that is meant.
+  device login's code, a Mattermost token and any other long random word.
 
 It fails closed: a missing `.env` or `secrets/`, an unreadable file or one that is not UTF-8 throughout, a secret too short to look for or any
 error withholds the text. Exit 0 when the text was printed, 3 when it was withheld. Standard library only.
