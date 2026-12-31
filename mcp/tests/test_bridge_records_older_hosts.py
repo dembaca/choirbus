@@ -398,8 +398,13 @@ PROVEN = {
         # #1383's second round: everpinned's `standing` gained the mandate's checks, and
         # `_trust_home` takes the second-last token, recomputed; a record before the key
         # list is kept and judged once the keys are read, recomputed; the third round keeps
-        # them per home and signer, recomputed
-        "35e5763462618c11bf749eafc8b07d84789d113f680fd36eb3f6b653e7fc2036",
+        # them per home and signer, recomputed; the fourth drops another member's records
+        # once the list is read, recomputed; the fifth splits `_person` (its ground, the
+        # sweep and the kept record's judgement) out of mandate.py, no reader's behaviour:
+        # recomputed; its review remembers the reading of the carrier an entry fell in
+        # (`_person_evicted`, follow.reading) instead of clearing on the unread-to-read
+        # change, no reader's behaviour: recomputed
+        "3bcc0dd1994523a56f197dae71851f4a8c1378dfa4616952d6743851d735edf2",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
