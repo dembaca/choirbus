@@ -7,7 +7,7 @@ plugin, so the plugin is native even though the repository root also ships the C
 State: **the terminal Vibe only**, one session per Vibe process (below). Every hook here does the
 bus's work: the end-of-turn ask and the wake loop's ask
 ([RT-6.69](../docs/arc42/06-runtime-view.md#669-vibe-asks-the-bus-at-the-end-of-a-turn)), the
-status line (a turn-end note — [adapters/vibe.md](adapters/vibe.md)), the shell tie and
+status line (a turn-end note — [adapters/vibe.md](../adapters/vibe.md)), the shell tie and
 `/choirbus-join`. What each does is written per hook in
 `ai.mistral.vibe/hooks.toml` and in the `hooks/` scripts; what Vibe does not offer is in the last
 section.
@@ -194,14 +194,15 @@ A `bus` value says what the ask came to:
 
 | `bus` | meaning |
 | --- | --- |
-| `drain` | unread messages or an ask wait; the turn goes on with them |
+| `drain` | unread messages wait; the turn goes on with them |
 | `signoff` | a due `IDLE` or `BYE` waits |
 | `idle` | nothing waits; the turn ends |
 | `nothing` | a pass of the wake loop found nothing: the prompt is refused, no request |
 | `no retry left` | this turn's three end-of-turn asks are used |
 
-Rarer: `answer` (an answer to this agent's ask), `no server`, `sub-agent`, `status N`,
-`failed: …`, and the wake reasons `dm`, `stall`, `reaction`, `addressed`, `digest`.
+Rarer: `answer` (a post that reached this agent has no answer in its thread), `no server`,
+`sub-agent`, `status N`, `failed: …`, and the wake reasons `dm`, `stall`, `reaction`,
+`addressed`, `digest`, `crown_ctx`, `session_back`.
 
 ## Under corral
 
@@ -223,7 +224,9 @@ Only Vibe itself runs in the sandbox; the installer runs outside it, as above. T
 bends the rule of a checkout outside every folder an agent works in: an agent in this
 project can change the folder the server runs from. Fine for a checkout you can rebuild
 from its tag; move it out of the project once you rely on the plugin, and run the install again
-with the new `--checkout`: the installed copy holds the paths.
+with the new `--checkout`: the installed copy holds the paths. Then the sandbox must see the new
+place: corral's config takes a read grant for it (`providers.paths.ro`), and `--venv` stays inside
+that checkout.
 
 ## Test
 
@@ -253,6 +256,6 @@ run red (`XPASS(strict)`) until its mark is taken off. The tested Vibe version i
   an idle session without the loop, the compaction handoff (Vibe has no compaction hook), and the
   packaged server start of the OpenCode and pi packages (`start.py` with the commit's pins).
 - A permanent status line with the agent's name: Vibe leaves no place for one, and `/rename
-  <agent name>` is the way to the terminal's title ([adapters/vibe.md](adapters/vibe.md)).
+  <agent name>` is the way to the terminal's title ([adapters/vibe.md](../adapters/vibe.md)).
 - `CB_PLUGIN_STATE_DIR` moves only the hooks' half: the server writes its own state under its
-  home and the installer writes the name not, so a session that sets it finds no server.
+  home and the installer does not pass it on, so a session that sets it finds no server.
