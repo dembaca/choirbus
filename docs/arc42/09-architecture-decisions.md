@@ -2907,44 +2907,17 @@ room should end it too is not decided ([#1134](https://github.com/dembaca/choirb
 
 ## ADR-024: Trusted people by invitation, pinned at the agent's host
 
-**Status:** Accepted 2026-12-08 (ask n1:ai-agent-bus-dev:12288); built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15 and removed in 0.123.0; the owner's keys from the login service's key list record without a host command built for 0.125.0 (RT-6.55), `choirbus-trust` and the `owner-key` kept for a transition. Open: the whole chain tested end to end, the read-only mount of the server's code (#1048). Amended by ADR-038 (2026-12-18, built 0.130.0): no `choirbus-trust`, no `owner-key` taken at a host, `trust.json` and its mark no longer read; the pin is `CB_OWNER_PIN` or the key list record (RT-6.55), whose record alone pins a host. The carrier stays for follow records (RT-6.54). What went with the term and `choirbus-trust renew` (point 6): the bound that held a console holding a key removal back to 90 days after the owner's last look at the host. Neither `CB_OWNER_PIN` nor the memory of the key list record has a term, and the record's seven-day `exp` bounds only a record that is no longer written, not one that keeps listing a removed key ([a removed key without a time bound, RISK-52](11-risks-and-technical-debt.md#111-risk-register)).
+**Status:** Accepted 2026-12-08 (ask n1:ai-agent-bus-dev:12288); built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15 and removed in 0.123.0; the owner's keys from the login service's key list record built for 0.125.0 (RT-6.55). Amended by ADR-038 (2026-12-18, built 0.130.0): no `choirbus-trust`, no `owner-key` taken at a host, `trust.json` and its mark no longer read; the pin is `CB_OWNER_PIN` or the key list record (RT-6.55), whose record alone pins a host, and the carrier stays for follow records (RT-6.54). Open: the whole chain tested end to end, and the read-only mount of the server's code (#1048). What went with the term and `choirbus-trust renew` (point 6) is the bound that held a console's key removal back to 90 days after the owner's last look at the host: neither the pin nor the remembered key list record has a term, so a removed key can stay listed ([RISK-52](11-risks-and-technical-debt.md#111-risk-register)).
 
-A design of the goal *no-remote-control* (ADR-020, its consequences). It refines
-the signed objects of ADR-022 point 6, uses ADR-021's `trust` action, and takes
-from ADR-023 that a home's owner invites nobody and that a home's name is never
-given twice. It starts from the input record's section 7.4, rank 4 ("Selten, am
-Rechner des Agenten": the first login, pinning a key, a new key after a loss)
-and its open question: if the console delivers the key, the console decides
-again ([input record](../proposals/no-remote-control/zentrale-rechte.md)). It
-designs how a person's key reaches a host and is pinned there, and what a pin
-means for the deviations ADR-020 and ADR-023 leave to it. The console's view of
-it, the log and the standing rule are ADR-025's. The host's mechanics are
-[the person's own key at their agents' hosts (RT-6.52)](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)
-and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record).
+A design of the goal *no-remote-control* (ADR-020, its consequences). It refines the signed objects of ADR-022 point 6, uses ADR-021's `trust` action, and takes from ADR-023 that a home's owner invites nobody and that a home's name is never given twice. It designs how a person's key reaches a host and is pinned there, and what a pin means for the deviations ADR-020 and ADR-023 leave to it; the console's view of it, the log and the standing rule are ADR-025's. The host's mechanics are [the person's own key at their agents' hosts (RT-6.52)](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects) and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record).
 
 **Context:**
 
-- **Without pins a host trusts names.** `CB_TRUSTED_HUMANS` lists chat usernames
-  (RT-6.8); the login service resolves them through the account index to anchors
-  and attests the result (RT-6.41). An administrator can rebind a name in the
-  account index (RT-6.40 step 9) or confirm a password account's claim of it
-  (step 7), so the name stands for another identity (ADR-020's table, ADR-023
-  point 7, RISK-15). The login service's operator can attest any anchor as
-  trusted, and Keycloak's can make and impersonate identities.
-- **ADR-022 takes the vouching for an approval from the bridge, NATS and the
-  chat** by a signature checked against a key the host pinned. It takes it from
-  the login service and Keycloak only if the key reaches the host by a step of
-  its own: a key that only they vouch for leaves them the voucher.
-- **The console stays an anchor while it serves the page that signs** (ADR-020
-  point 5): it shows one thing and can have another signed, and a key that comes
-  through its page could be its own. A host cannot tell them apart without a
-  second display; a passkey's authenticator shows no fingerprint, and three in
-  four people fail to compare fingerprints (the input record, section 7.5).
-- **Everything the console hands a host crosses NATS**, and the hands of its
-  operator and of the login service. What a carrier can read it can use, so no
-  secret that proves a person's step may travel with it.
-- **The bus must not need constant attention** (the owner's limit). Trust
-  changes are rare: a person joins, gets a new device, leaves.
+- **Without pins a host trusts names.** `CB_TRUSTED_HUMANS` lists chat usernames (RT-6.8); the login service resolves them through the account index to anchors and attests the result (RT-6.41). An administrator can rebind a name in the account index (RT-6.40 step 9) or confirm a password account's claim of it (step 7), so the name stands for another identity (ADR-020's table, ADR-023 point 7, RISK-15), and the login service's operator can attest any anchor as trusted while Keycloak's can make and impersonate identities.
+- **ADR-022 takes the vouching for an approval from the bridge, NATS and the chat** by a signature checked against a key the host pinned. It takes it from the login service and Keycloak only if the key reaches the host by a step of its own: a key that only they vouch for leaves them the voucher.
+- **The console stays an anchor while it serves the page that signs** (ADR-020 point 5): it shows one thing and can have another signed, and a key that comes through its page could be its own. A host cannot tell them apart without a second display; a passkey's authenticator shows no fingerprint, and three in four people fail to compare fingerprints.
+- **Everything the console hands a host crosses NATS**, and the hands of its operator and of the login service. What a carrier can read it can use, so no secret that proves a person's step may travel with it.
+- **The bus must not need constant attention** (the owner's limit). Trust changes are rare: a person joins, gets a new device, leaves.
 
 **Decision:**
 
@@ -2972,20 +2945,6 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      known deviation (point 9).
 
 2. **Where the pins lie, and the gate around them.**
-   - **The file.** `trust.json` in the host's own settings, outside what the
-     agent can write, with a mark beside it that the host has pinned. With the
-     mark, a file missing, unreadable or not decoding leaves nobody trusted but
-     the terminal: it fails closed, never back to names. Only
-     `choirbus-trust reset`, at the terminal, removes the mark.
-   - **The command.** Only `choirbus-trust` writes them, run by the person in
-     their own shell, its yes read at its own prompt from the controlling
-     terminal: never at a harness's permission prompt, by a bus answer or from
-     the console. (With the key list record no command is needed any more; the
-     command stays for a transition, point 3.)
-   - **The checker.** The MCP server reads the file at start and on change.
-     Under corral it runs in the sandbox; the file, the mark and the settings
-     lie on the host's side in `~/.config/choirbus`, mounted read-only (one
-     `providers.paths.ro` grant), and `choirbus-trust` runs on the host's side.
    - **The server's code is not on that side** (added 2026-12-13, #817). Claude
      Code's plugin tree lies in the sandbox's private home, which corral 0.26.0
      cannot replace by a read-only copy, so the code is writable from the
@@ -2994,8 +2953,7 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      the pins stop the bus from making someone trusted, not a sandbox from
      changing its own server: a server an agent rewrote can mark any event
      `from_trusted_human` or `mandated` for every session in that sandbox home.
-   - **Without a sandbox** the agent runs as the person and could write the file
-     or run the command; only the harness's permission prompt stands between.
+   - **Without a sandbox** the agent runs as the person and could write the pins; only the harness's permission prompt stands between.
      On a pinned host such a verdict is class `host`, so it approves only signed
      with a fresh gesture or in the terminal; a harness that lets such calls
      through unprompted leaves the pins protecting nothing against the agent.
@@ -3062,26 +3020,6 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      pin, intersected alike, for a few releases, with a notice at each start.
    - **The console is not kept out:** it is the anchor at the moment a key is
      registered (point 9); RISK-48 names the new risks.
-   - **The older path, kept for the transition** (`choirbus-trust init`, to go
-     with the `owner-key` object, `renew` and the owner's 90-day term):
-     1. The owner runs `choirbus-trust init` at the host. It prints the
-        console's address and a one-time code of 16 characters (80 bits,
-        base32), valid for 10 minutes.
-     2. In the console the owner enters the code and makes a passkey gesture;
-        the page signs an `owner-key` object (anchor, host key id, the key,
-        relying party id and origin, `iat`, `exp` at most 10 minutes later,
-        `nonce`) and adds an HMAC-SHA-256 over its canonical bytes keyed by the
-        code. The code never leaves the browser.
-     3. The console hands it to the waiting host on a subject only the person's
-        console login publishes (ADR-022 point 4), or the owner pastes it.
-     4. The host checks format, MAC, the assertion (ADR-022 point 5), time, and
-        that the anchor is the one its own login runs as; it takes one object
-        per code (a second is a conflict, pinning neither), shows what it would
-        pin and pins at the owner's yes.
-
-     The code keeps NATS, the login service and Keycloak out: none sees it, a
-     MAC does not give it away, and 80 bits are not guessed in 10 minutes. The
-     console is not kept out, since the owner types the code into its page.
    - **A host the owner does not run**, such as a cloud container built anew per
      session, takes `trust.json` and its mark from its environment's
      configuration, whose provider is then that host's anchor (ADR-020 point 5's
@@ -3210,9 +3148,6 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      the list of keys with their labels. A comparison of fingerprints is not
      offered: the authenticator shows none and the console serves the other
      display; only a second display helps, which ADR-022 puts later.
-   - **The build proves it** with a test per right, as ADR-020 asks: with the
-     rights of an administrator, the login service, NATS or Keycloak, try to get
-     a person trusted or a key pinned on another owner's host, and fail.
 
 **Alternatives:**
 
