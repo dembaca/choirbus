@@ -245,6 +245,16 @@ def test_a_path_of_other_characters_is_no_name(
     assert "a name with a space" not in out
 
 
+def test_the_first_match_in_the_text_is_the_one_named() -> None:
+    """A shorter value further down must not stand for an earlier match: the place named is the first in the text.
+
+    The values are handed over with the shorter one first, which is the order a reading by length alone would follow.
+    """
+    values = {"late-one": "secrets/aa-short.token", "early-value-of-the-stack": "secrets/zz-long.token"}
+    text = "said early-value-of-the-stack first, late-one later\n"
+    assert logcheck._place(text, values)[0] == "secrets/zz-long.token"
+
+
 def test_the_withheld_line_names_the_row_it_stands_in(
         compose: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """A row says where it stands in a line of its own; only such a line is read, and only its two forms."""

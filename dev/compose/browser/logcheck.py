@@ -174,13 +174,15 @@ def _readings(text: str) -> list[str]:
 def _place(text: str, values: dict[str, str]) -> tuple[str | None, str]:
     """Where the first value of the stack stands in `text`, and the row line before it: no match, nothing.
 
-    The row is read from a line of exactly the two forms a smoke row prints about itself; of anything else in the
-    text nothing is returned, so that the message can name the place without naming what stands there.
+    The first one in the text, by its place, not by the length of the piece that matched: a shorter piece further
+    down must not stand for an earlier match. The row is read from a line of exactly the two forms a smoke row
+    prints about itself; of anything else in the text nothing is returned, so that the message can name the place
+    without naming what stands there.
     """
     pieces = _windows(values)
     for reading in _readings(text):
-        for size, wanted in pieces.items():
-            for i in range(len(reading) - size + 1):
+        for i in range(len(reading)):
+            for size, wanted in pieces.items():
                 place = wanted.get(reading[i:i + size])
                 if place is not None:
                     return place, _row_before(reading, i)
