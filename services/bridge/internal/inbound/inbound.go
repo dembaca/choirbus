@@ -469,6 +469,9 @@ func (b *Bridge) catchUp(ctx context.Context, h *home, conn uint64) {
 		}
 		lower, now, firstStart, err := b.catchUpWindow(ctx, h)
 		if err != nil || firstStart {
+			// first start: lower is 0, so this must not fall through to the carry -
+			// PostsSince(cid, 0) would carry the whole channel history, and advance
+			// would not show it (h.wm is already now).
 			return err
 		}
 		return b.catchUpCarry(ctx, h, lower, now)

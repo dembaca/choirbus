@@ -73,6 +73,13 @@ func (f *fakeMM) failPathAlways(path string) {
 	f.failPath[path] = true
 }
 
+// clearFailPath answers path as it did, from now on.
+func (f *fakeMM) clearFailPath(path string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.failPath, path)
+}
+
 // setUser adds or replaces the account id answers with.
 func (f *fakeMM) setUser(id string, u map[string]any) {
 	f.mu.Lock()
