@@ -293,7 +293,7 @@ class Directory:
         thread from its root, an agent's latest posts, or the single posts behind the ids
         an ask names. The login service's refusals come through as they are: 403 without
         the member's right or a live login, 404 for a home that is not, 400 for a read
-        that is not valid, 429 past thirty reads a minute; 501 (the read path off) and
+        that is not valid, 429 past the bucket — thirty reads at once, then thirty a minute — 501 (the read path off) and
         503 (the read could not be made) too, so the page can say so."""
         async with self._client() as client:
             answer, _etag = await self._call(client, "POST", "/v1/post-read", token, body,

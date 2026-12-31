@@ -1147,7 +1147,7 @@ class Console:
     async def _thread_page(self, path: str, query: dict[str, str],
                            headers: dict[str, str]) -> httpd.Response:
         """`GET /v1/threads/<id>[?next=<cursor>]`: one page of the thread whose root the
-        id names (`n1:<home>:<seq>`, a Mattermost id the empty page); the root and its
+        id names (`n1:<home>:<seq>`, a Mattermost id the thread's own 404); the root and its
         replies alone, at most fifty posts a page, ending with the next page's cursor or
         None. 404 for a root the stream no longer holds."""
         got = await self._reads(headers)

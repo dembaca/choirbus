@@ -380,7 +380,7 @@ class Reads:
     own reader and answers what the page shows — one read at a time per login, under
     the reader's lock, for the service makes one consumer per login and a second read's
     would delete the first's mid-delivery. The login service's refusal comes through as
-    it is — the page's lock (403), a home that is not (404), a 31st read a minute (429)
+    it is — the page's lock (403), a home that is not (404), past the bucket, thirty reads at once then thirty a minute (429)
     — and so do its 501 and 503; a reader without a connection answers 503."""
     settings: Any
     directory: homes.Directory
