@@ -5616,9 +5616,9 @@ record), the watching holder in `ad-hoc` of point 4 and the `questions` field.
      to, never the body's `name`: a live mention on the person's first copy for that ask,
      defused on later ones, as for answers. The note's props carry only the remark's
      `nats_id`, and the bridge does not post a copy twice.
-   - **Its own bound:** at most five copies a minute per person and home, as for answers
-     (`AnswerNotesPerMinute`); the rest are kept and posted as one folded note once the
-     minute is over. The console's bounds (point 7) bind only the console; a captured
+   - **Its own bound:** at most ten copies a minute per person and home, apart from the
+     answers' notes (`RemarkCopiesPerMinute`); a text beyond it is not copied, and one note
+     names the asks whose texts were not. The console's bounds (point 7) bind only the console; a captured
      console or a person's own NATS client passes them, the bridge's does not.
 
 7. **The console's endpoint and its bounds.**
