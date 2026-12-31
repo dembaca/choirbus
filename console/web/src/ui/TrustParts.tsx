@@ -51,34 +51,9 @@ export function NoteLine({ note }: { note: Note | null }) {
   return <p className="homes-note homes-card__note" role="status">{note.text}{note.login && <> <a href={note.login}>Sign in again</a></>}</p>
 }
 
-/** #1883: the act already sent its own record once more after the wait a 429 named, and a 429 came again. The run
- * stops at this row (signRun maps it), which stays open, so the next click asks it — never a loop, and no second
- * gesture by itself. */
-export class RateStopped extends Error {}
-
-/** Sends one envelope to a home's trust subject under the person's own login. A 429 that names its wait in
- * `Retry-After` (#1883): the same envelope goes once more after that wait — the same record, the same `iat`, no
- * new gesture — and a 429 again stops the run at the row (`RateStopped`). Without the digit the refusal stands. */
-export const sender = (api: ConsoleApi) => async (home: string, raw: Uint8Array): Promise<void> => {
-  const send = (): Promise<void> =>
-    within(SEND_MS, api.trustSend({ home, envelope: new TextDecoder().decode(raw) }))
-  let wait = 0
-  try {
-    await send()
-    return
-  } catch (e: unknown) {
-    if (!(e instanceof TrustRefused)) throw e
-    wait = e.retryAfter
-    if (wait === 0) throw e
-  }
-  await new Promise((done) => setTimeout(done, wait * 1000))
-  try {
-    await send()
-  } catch (e: unknown) {
-    if (e instanceof TrustRefused && e.status === 429) throw new RateStopped(failureText(e))
-    throw e
-  }
-}
+/** Sends one envelope to a home's trust subject under the person's own login. */
+export const sender = (api: ConsoleApi) => (home: string, raw: Uint8Array): Promise<void> =>
+  within(SEND_MS, api.trustSend({ home, envelope: new TextDecoder().decode(raw) }))
 
 export const nowSec = (): number => Math.floor(Date.now() / 1000)
 

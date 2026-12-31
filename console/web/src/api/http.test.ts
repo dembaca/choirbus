@@ -319,13 +319,13 @@ describe("#1812: /v1/my-agents with the trust state of the login", () => {
     expect(await http.httpApi("").myAgents()).toBeNull()
   })
 })
-
 describe("#1883: a 429 that names its wait is waited out, once", () => {
   const answer = (status: number, body: unknown, retryAfter?: string): Response =>
     new Response(JSON.stringify(body), { status, headers: retryAfter === undefined ? {} : { "Retry-After": retryAfter } })
 
   it("a read that gets a 429 and then succeeds waits the named seconds and tries once more", async () => {
     vi.useFakeTimers()
+    const random = vi.spyOn(Math, "random").mockReturnValue(0) // the spread pinned: no random part
     try {
       const http = await fresh()
       const given = [answer(429, { error: "too many requests" }, "2"), answer(200, { owned: [], offered: [], names: {}, join: {} })]
@@ -335,11 +335,52 @@ describe("#1883: a 429 that names its wait is waited out, once", () => {
       await vi.advanceTimersByTimeAsync(2000)
       expect(await pending).toEqual({ owned: [], offered: [], names: {}, join: {} })
       expect(fetch).toHaveBeenCalledTimes(2)
-    } finally { vi.useRealTimers() }
+    } finally { random.mockRestore(); vi.useRealTimers() }
+  })
+
+  it("the read waits a random part of up to about 2 s on top of the named wait", async () => {
+    vi.useFakeTimers()
+    const random = vi.spyOn(Math, "random").mockReturnValue(0.5) // 1000 ms on top of the 1 s named
+    try {
+      const http = await fresh()
+      const given = [answer(429, { error: "too many requests" }, "1"), answer(200, { owned: [], offered: [], names: {}, join: {} })]
+      const fetch = vi.fn(async () => given.shift()!)
+      vi.stubGlobal("fetch", fetch)
+      const pending = http.httpApi("").homes()
+      await vi.advanceTimersByTimeAsync(1999)
+      expect(fetch).toHaveBeenCalledTimes(1) // not yet: the spread has not run out
+      await vi.advanceTimersByTimeAsync(1)
+      expect(await pending).toEqual({ owned: [], offered: [], names: {}, join: {} })
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally { random.mockRestore(); vi.useRealTimers() }
+  })
+
+  it("a named wait over 5 s is not waited out: the first answer stands", async () => {
+    const http = await fresh()
+    const fetch = vi.fn(async () => answer(429, { error: "too many requests" }, "6"))
+    vi.stubGlobal("fetch", fetch)
+    await expect(http.httpApi("").homes()).rejects.toThrow()
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it("a named wait of 5 s is still waited out", async () => {
+    vi.useFakeTimers()
+    const random = vi.spyOn(Math, "random").mockReturnValue(0)
+    try {
+      const http = await fresh()
+      const given = [answer(429, { error: "too many requests" }, "5"), answer(200, { owned: [], offered: [], names: {}, join: {} })]
+      const fetch = vi.fn(async () => given.shift()!)
+      vi.stubGlobal("fetch", fetch)
+      const pending = http.httpApi("").homes()
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(await pending).toEqual({ owned: [], offered: [], names: {}, join: {} })
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally { random.mockRestore(); vi.useRealTimers() }
   })
 
   it("a second 429 stands: the read is never sent a third time", async () => {
     vi.useFakeTimers()
+    const random = vi.spyOn(Math, "random").mockReturnValue(0)
     try {
       const http = await fresh()
       const given = [answer(429, { error: "too many requests" }, "1"), answer(429, { error: "too many requests" })]
@@ -349,7 +390,7 @@ describe("#1883: a 429 that names its wait is waited out, once", () => {
       await vi.advanceTimersByTimeAsync(1000)
       expect(await refused).toBeInstanceOf(Error)
       expect(fetch).toHaveBeenCalledTimes(2)
-    } finally { vi.useRealTimers() }
+    } finally { random.mockRestore(); vi.useRealTimers() }
   })
 
   it("an act without Retry-After is not sent again", async () => {
@@ -372,6 +413,41 @@ describe("#1883: a 429 that names its wait is waited out, once", () => {
       await pending
       expect(fetch).toHaveBeenCalledTimes(2)
       expect(fetch.mock.calls[0][1]?.body).toBe(fetch.mock.calls[1][1]?.body)
+    } finally { vi.useRealTimers() }
+  })
+
+  it("an act is not sent again where the wait would run past the login's fresh window", async () => {
+    vi.useFakeTimers()
+    try {
+      const http = await fresh()
+      const seen: string[] = []
+      const fetch = vi.fn(async (url: string) => {
+        seen.push(url)
+        if (url.endsWith("/v1/me")) {
+          return answer(200, { username: "ann", display_name: "Ann", groups: [], login_fresh_sec: 1 })
+        }
+        return answer(429, { error: "too many requests" }, "5") // the wait would run past the login's 1 s
+      })
+      vi.stubGlobal("fetch", fetch)
+      const api = http.httpApi("")
+      await api.me()
+      await expect(api.homesAct({ act: "purpose", home: "dev", purpose: "p" })).rejects.toThrow()
+      expect(seen.filter((u) => u.endsWith("/v1/homes/act"))).toHaveLength(1) // the first answer stands
+      // a login with room to spare: the same act is sent once more
+      seen.length = 0
+      fetch.mockImplementation(async (url: string) => {
+        seen.push(url)
+        if (url.endsWith("/v1/me")) {
+          return answer(200, { username: "ann", display_name: "Ann", groups: [], login_fresh_sec: 3600 })
+        }
+        return seen.filter((u) => u.endsWith("/v1/homes/act")).length === 1
+          ? answer(429, { error: "too many requests" }, "5") : answer(200, {})
+      })
+      await api.me()
+      const pending = api.homesAct({ act: "purpose", home: "dev", purpose: "p" })
+      await vi.advanceTimersByTimeAsync(5000)
+      await pending
+      expect(seen.filter((u) => u.endsWith("/v1/homes/act"))).toHaveLength(2)
     } finally { vi.useRealTimers() }
   })
 })

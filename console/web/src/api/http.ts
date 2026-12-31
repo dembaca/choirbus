@@ -259,13 +259,20 @@ const namedWait = (res: Response): number => {
   return /^[0-9]{1,5}$/.test(header) ? Number(header) : 0
 }
 
-/** One call, sent once more after the wait a 429 named (#1883): the second answer stands, a refusal included —
- *  never a loop, and no error surfaces meanwhile. Without that digit the first answer stands as it is. */
-const again = async (send: () => Promise<Response>): Promise<Response> => {
+/** The login's fresh window as /v1/me named it (ms); an act is not sent again past it (#1883). */
+let loginFreshUntil: number | undefined = undefined
+
+/** One call, sent once more after the wait a 429 named (#1883): only for a wait of at most 5 s, else the first
+ *  answer stands; the second answer stands, a refusal included — never a loop, and no error surfaces meanwhile.
+ *  A read takes a random part of up to about 2 s on top, so refused reads do not all come back together; an act
+ *  is not sent again where the wait would run past the login's fresh window. */
+const again = async (send: () => Promise<Response>, why: "read" | "act"): Promise<Response> => {
   const first = await send()
   const wait = namedWait(first)
-  if (wait === 0) return first
-  await new Promise((done) => setTimeout(done, wait * 1000))
+  if (wait === 0 || wait > 5) return first
+  const ms = wait * 1000 + (why === "read" ? Math.floor(Math.random() * 2000) : 0)
+  if (why === "act" && loginFreshUntil !== undefined && Date.now() + ms >= loginFreshUntil) return first
+  await new Promise((done) => setTimeout(done, ms))
   return await send()
 }
 
@@ -410,17 +417,21 @@ export function httpApi(base: string): ConsoleApi {
     keysAnswer(await again(() => call(`${strip}/v1/keys/act`, {
       method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
-    })))
+    }), "act"))
   return {
     async me() {
       const me = await json<WireMe>(strip, "/v1/me")
+      // #1883: kept for `again`, so an act is not sent again past the login's fresh window
+      if (typeof me.login_fresh_sec === "number" && Number.isFinite(me.login_fresh_sec)) {
+        loginFreshUntil = Date.now() + Math.max(0, me.login_fresh_sec) * 1000
+      }
       return {
         username: me.username, displayName: me.display_name, groups: me.groups,
         // an older server sends no build: the footer says n/a
         build: { version: me.build?.version ?? null, revision: me.build?.revision ?? null },
         // an older server says nothing of the login's age: the page learns it from a refusal
         ...(typeof me.login_fresh_sec === "number" && Number.isFinite(me.login_fresh_sec)
-          ? { loginFreshUntil: Date.now() + Math.max(0, me.login_fresh_sec) * 1000 } : {}),
+          ? { loginFreshUntil } : {}),
         // a path on this origin only: no `//host` or `/\host`, which a browser reads as another
         ...(typeof me.fresh_login === "string" && /^\/(?![/\\])/.test(me.fresh_login)
           ? { freshLogin: me.fresh_login } : {}),
@@ -575,7 +586,7 @@ export function httpApi(base: string): ConsoleApi {
     },
     async homes(): Promise<HomesAnswer> {
       const path = "/v1/homes"
-      const res = await again(() => call(`${strip}${path}`, { credentials: "same-origin" }))
+      const res = await again(() => call(`${strip}${path}`, { credentials: "same-origin" }), "read")
       if (res.status === 503) throw new Unavailable(path)
       if (!res.ok) throw new Error(await errorText(res, path))
       const body = await res.json() as Partial<HomesAnswer>
@@ -586,7 +597,7 @@ export function httpApi(base: string): ConsoleApi {
     },
     async myAgents(): Promise<MyAgents | null> {
       const path = "/v1/my-agents"
-      const res = await again(() => call(`${strip}${path}`, { credentials: "same-origin" }))
+      const res = await again(() => call(`${strip}${path}`, { credentials: "same-origin" }), "read")
       if (res.status === 404) return null // a login service before 0.119.0: no list, no banner
       if (res.status === 503) throw new Unavailable(path)
       if (!res.ok) throw new Error(await errorText(res, path))
@@ -609,7 +620,7 @@ export function httpApi(base: string): ConsoleApi {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
-      }))
+      }), "act")
       if (res.status === 503) throw new Unavailable(path)
       if (!res.ok) throw new Error(await errorText(res, path))
     },
@@ -627,7 +638,7 @@ export function httpApi(base: string): ConsoleApi {
       return (await res.json() as { did: TrustRetry }).did
     },
     async keysList(): Promise<KeysView> {
-      const res = await again(() => call(`${strip}/v1/keys`, { method: "GET", credentials: "same-origin" }))
+      const res = await again(() => call(`${strip}/v1/keys`, { method: "GET", credentials: "same-origin" }), "read")
       return keysAnswer(res)
     },
     keysPut(envelope: string): Promise<KeysView> {
@@ -646,9 +657,7 @@ export function httpApi(base: string): ConsoleApi {
       if (res.ok) return
       const err = await res.json().catch(() => ({})) as { state?: unknown; login?: unknown }
       const login = typeof err.login === "string" && err.login.startsWith("/login") ? err.login : null
-      // the wait a 429 names goes on the refusal (#1883): the send layer resends the record once after it
-      throw new TrustRefused(typeof err.state === "string" ? err.state : String(res.status), res.status, login,
-        namedWait(res))
+      throw new TrustRefused(typeof err.state === "string" ? err.state : String(res.status), res.status, login)
     },
   }
 }

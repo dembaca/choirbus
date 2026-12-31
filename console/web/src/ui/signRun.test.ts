@@ -1,8 +1,7 @@
 import { describe, expect, it, vi } from "vitest"
-import { TrustRefused, type ConsoleApi } from "../api/types"
+import { TrustRefused } from "../api/types"
 import { PasskeyError } from "../trust/passkey"
 import { failed, footOf, RunStopped, signRows, StaleLogin, startOf, titleOf, type SignItem, type SignRun } from "./signRun"
-import { sender } from "./TrustParts"
 
 const UNTIL = 1_807_776_000
 const cancelled = (): DOMException => new DOMException("no", "NotAllowedError")
@@ -161,46 +160,5 @@ describe("RT-6.64 step 8: signing the settings one after another", () => {
 
   it("counts one setting as one", () => {
     expect(titleOf(startOf([item("a", [])]))).toBe("Sign 1 setting")
-  })
-})
-
-describe("#1883: a 429 that names its wait, at a row of the run", () => {
-  it("the run stops at the row whose record was resent once and got a 429 again", async () => {
-    vi.useFakeTimers()
-    try {
-      const send = vi.fn()
-        .mockRejectedValueOnce(new TrustRefused("429", 429, null, 1)) // the 429 names its wait: one second
-        .mockRejectedValueOnce(new TrustRefused("429", 429))          // the one resend gets a 429 again
-      const sent = sender({ trustSend: send } as unknown as ConsoleApi)
-      const signs = [vi.fn(), vi.fn(), vi.fn()]
-      const rows = ["a", "b", "c"].map((id, i): SignItem => ({
-        id, seen: id, what: "Accept tasks from", lines: [{ home: id, text: "Coordinator" }], on: false, until: null,
-        sign: signs[i].mockImplementation(async () => { await sent(id, new Uint8Array([7])); return UNTIL }),
-      }))
-      const seen: SignRun[] = []
-      const first = signRows(startOf(rows), (run) => { seen.push(run); return true })
-      await vi.advanceTimersByTimeAsync(1000)
-      await first
-      const run = seen[seen.length - 1]
-      // one resend of the same record, and no row after it asked: the run stopped at this row
-      expect(send).toHaveBeenCalledTimes(2)
-      expect(send.mock.calls[0][0].envelope).toBe(send.mock.calls[1][0].envelope)
-      expect(signs.map((s) => s.mock.calls.length)).toEqual([1, 0, 0])
-      expect(states(run)).toEqual(["open", "open", "open"])
-      expect(run.rows[0].why).toBeTruthy()
-      // the next click asks that row first; where the send goes through, the run goes on
-      send.mockResolvedValue(undefined)
-      const seen2: SignRun[] = []
-      await signRows(run, (r) => { seen2.push(r); return true })
-      expect(signs.map((s) => s.mock.calls.length)).toEqual([2, 1, 1])
-      expect(states(seen2[seen2.length - 1])).toEqual(["ok", "ok", "ok"])
-    } finally { vi.useRealTimers() }
-  })
-
-  it("a 429 without a named wait is not resent: the refusal stands as it is", async () => {
-    const send = vi.fn().mockRejectedValue(new TrustRefused("rate", 429))
-    const sent = sender({ trustSend: send } as unknown as ConsoleApi)
-    await expect(sent("a", new Uint8Array([7]))).rejects.toBeInstanceOf(TrustRefused)
-    expect(send).toHaveBeenCalledTimes(1)
   })
 })

@@ -7,7 +7,7 @@ import { NoAnswer } from "../trust/limit"
 import { LIFE } from "../trust/signedobj"
 import { pause, RATE_TRIES, type Waiting } from "./rateWait"
 import { stillListed } from "./stillListed"
-import { failureText, RateStopped, sender } from "./TrustParts"
+import { failureText, sender } from "./TrustParts"
 
 /** Where one record goes (point 10: once per home of the person's agents). `required`: an agent of theirs
  * runs there, by the login service's list; `other`: the further homes they own or belong to, where the
@@ -79,7 +79,6 @@ export const NOWHERE = "Nothing was sent: no agent of yours runs in any of your 
 /** One send: null where the home took it, else what refused it. */
 async function refusalOf(send: ReturnType<typeof sender>, home: string, raw: Uint8Array) {
   try { await send(home, raw); return null } catch (e: unknown) {
-    if (e instanceof RateStopped) throw e // #1883: the run stops at this row, not a plain refusal of one home
     const state = e instanceof TrustRefused ? e.state : e instanceof NoAnswer ? "no-answer" : ""
     return { state, why: failureText(e), login: state === "login_stale" ? (e as TrustRefused).login : null }
   }

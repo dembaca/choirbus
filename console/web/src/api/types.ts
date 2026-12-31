@@ -1057,9 +1057,7 @@ export class KeysRefused extends Error {
 
 /** Why the server sent nothing (`login_stale`: a fresh login first, `login` names its path). */
 export class TrustRefused extends Error {
-  constructor(readonly state: string, readonly status: number, readonly login: string | null = null,
-    /** #1883: the wait a 429 named in `Retry-After`, in whole seconds; 0 where the answer named none. */
-    readonly retryAfter: number = 0) {
+  constructor(readonly state: string, readonly status: number, readonly login: string | null = null) {
     super(`nothing was sent: ${state}`)
     this.name = "TrustRefused"
   }
