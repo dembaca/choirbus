@@ -347,8 +347,8 @@ FOREIGN = "another person's coordinator: only a coordinator of the home's owner 
 def _foreign() -> bool:
     """This holder is not an agent of the home's owner (another person's coordinator, RT-6.53): it assigns
     nothing (step 4)."""
-    ground = _ground()
-    return _bus is not None and ground is not None and bool(ground[1]) and _owner_of(_bus.name) != ground[1]
+    ground, own = _ground(), _owner_of(_bus.name) if _bus is not None else ""
+    return ground is not None and bool(ground[1]) and bool(own) and own != ground[1]  # own unknown: not foreign
 
 
 def _tidy(me: str, reviewers_state: str | None, now: float, foreign: bool = False) -> None:

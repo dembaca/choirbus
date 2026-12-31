@@ -547,3 +547,13 @@ async def test_a_reviewer_whose_clock_runs_ahead_echoes_an_ending_every_reader_k
     echo = await _tick(local + 1, holder="")
     assert echo == {"state": "ending", "until": T0 + 1 + EIGHT_H}
     assert not isinstance(roles.decode_review(echo, T0 + 1, T0 + 1), roles.Refused)
+
+
+async def test_the_switchs_cut_is_stamped_by_the_servers_clock_too(bus: ReviewerBus, home: Home) -> None:
+    """RT-6.70 steps 5 and 8: an entry this host cuts on a sure `none` ends 8 h after the server's time where
+    this host's clock runs ahead."""
+    _record(_me())
+    assert await _tick(T0) == {"state": "active"}
+    bus.now = float(T0 + 10)
+    home.reviewers = pattern.NO_REVIEWERS
+    assert await _tick(T0 + 130) == {"state": "ending", "until": T0 + 10 + EIGHT_H}

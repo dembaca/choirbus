@@ -572,3 +572,11 @@ async def test_a_holder_whose_clock_runs_ahead_writes_an_ending_every_reader_kee
     got = roles.decode_role_record(bus.written[-1], T0, T0)   # written at the server's T0
     assert not isinstance(got, roles.Refused), got
     assert got.reviewers[0].until == T0 + roles.ENDING_MAX_SEC
+
+
+def test_a_holder_whose_own_attestation_is_not_known_yet_is_not_taken_for_another_persons() -> None:
+    b = FakeBus(me="ghost")                   # no attestation of its own in view yet
+    roleholder.bind(b)
+    assert roleholder._foreign() is False
+    roleholder.bind(FakeBus(me="foreign"))
+    assert roleholder._foreign() is True

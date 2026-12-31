@@ -214,8 +214,12 @@ def _ending(k: Kept, now: float) -> Kept:
     """An `active` role turns `ending`, ENDING_SEC on; an `ending` one keeps its `until`."""
     if k.state != "active":
         return k
-    base = roles.server_based(now, _bus.server_now if _bus is not None else 0.0)  # readers hold it to 8 h (step 5)
-    return replace(k, state="ending", until=base + ENDING_SEC)
+    return replace(k, state="ending", until=_ends_at(now))
+
+
+def _ends_at(now: float) -> int:
+    """ENDING_SEC on, by the server's clock where this host's runs ahead: readers hold it to 8 h (step 5)."""
+    return roles.server_based(now, _bus.server_now if _bus is not None else 0.0) + ENDING_SEC
 
 
 def _lapse(k: Kept, now: float) -> Kept:
@@ -297,7 +301,7 @@ def by_record(k: Kept, view: CrownView, reviewers: str | None, sure: bool, now: 
     if k.by_wish and entry.since <= max(k.since, k.listed):
         # a role taken from a wish, listed or not, ends softly when a coordinator is back (step 7); an entry
         # younger than the wish is the holder's new assignment and counts as it is
-        k = replace(k, cut=entry.since, cut_until=int(now) + ENDING_SEC)
+        k = replace(k, cut=entry.since, cut_until=_ends_at(now))
     return _listed(k, entry, reviewers == pattern.NO_REVIEWERS, sure, now)
 
 
@@ -309,9 +313,9 @@ def _listed(k: Kept, entry: roles.Reviewer, none: bool, sure: bool, now: float) 
     if k.cut != entry.since:
         k = replace(k, cut=0, cut_until=0)
     if not k.cut and none and entry.state == "active":
-        k = replace(k, cut=entry.since, cut_until=int(now) + ENDING_SEC)
+        k = replace(k, cut=entry.since, cut_until=_ends_at(now))
     if not k.cut and sure and k.no_holder and now - k.no_holder >= HOUR_SEC:
-        k = replace(k, cut=entry.since, cut_until=k.no_holder + HOUR_SEC + ENDING_SEC)
+        k = replace(k, cut=entry.since, cut_until=min(k.no_holder + HOUR_SEC + ENDING_SEC, _ends_at(now)))
     if k.cut:
         k = replace(k, state="ending", until=min(k.until or k.cut_until, k.cut_until))
     return k
