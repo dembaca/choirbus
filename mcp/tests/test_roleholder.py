@@ -12,7 +12,7 @@ from test_natsbus import FakeMsg, _presence_reply, _unit_bus
 
 from choirbus import pattern, roleholder, roles
 from choirbus.lease import CrownView
-from choirbus.natsbus import Attestation, PublishRefused
+from choirbus.natsbus import Attestation, PresenceCard, PublishRefused
 
 T0 = 1_800_000_000
 HOME, OWNER, OTHER = "home", "olga", "pete"
@@ -35,6 +35,8 @@ class FakeBus:
         self.written: list[bytes] = []
         self.refuse: Exception | None = None
         self.places: dict[str, float] = {}
+        self.cards: dict[str, PresenceCard] = {}
+        self.presence: dict[str, float] = {}
 
     @property
     def name(self) -> str:
@@ -58,6 +60,12 @@ class FakeBus:
         if self.refuse is not None:
             raise self.refuse
         self.written.append(body)
+
+    def card_of(self, agent: str) -> PresenceCard:
+        return self.cards.get(agent, PresenceCard())
+
+    def presence_at(self, agent: str) -> float | None:
+        return self.presence.get(agent)
 
 
 def _wish(role: str, want: str = "on", iat: int = T0, term: int = 600) -> bytes:

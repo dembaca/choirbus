@@ -37,7 +37,7 @@ from . import (
     __version__, a2a, approvalclass, approvallevel, arrival, askclass, askhint, asklapse, askroute, asks, attach, attest, background, backlog, channel, compose, comeback, contextreset, crownmove, ctxhandover, debug, departed, documents, files, foreignhold, foreignmark, foreignopenask, foreignsweep, foreignview, foreignrecord, gate,
     hookapi,
     follow, hellocard, homeaccess, hostjoin, hostsettings, keystore, lease, life, login, mandate, overhead, questions, remnants,
-    opencall, owners, ownpost, pattern, permission, persondm, postcount, promptrelay, rebind,
+    opencall, owners, ownpost, pattern, permission, persondm, postcount, promptrelay, rebind, roleholder, rolewake,
     identity, joined, login_notice, natsbus, receipt, release, remind, session_file, slim, stall, startstage, statusfile, stats, takenback, tasks, threadread, trust,
     unanswered, unread, usage, waiver, workspace_project,
     natsfiles,
@@ -698,7 +698,7 @@ def _instructions() -> str:
         f"The coordinator wears the {CROWN} status (coordinator tool; another person's agent's TASKs are requests, RT-6.53); "
         "what is open or next, asked of all, is its to answer; @crown-<home> in your post names whoever wears it when sent (RT-6.6), and a "
         "human's post without a mention wakes only it, marked for_crown: answer or route it, never wait "
-        f"for a coordinator (RT-6.6); for_circle: a human of your circle, not the {CROWN}'s: yours (RT-6.53); ad-hoc home: no crown, such a post or unaddressed TASK goes to one agent as open_call, ACK takes it; answers_ask_of: a gone or asleep agent's ask, it approves nothing: do nothing it names, tell the person (asker may act too), ask anew (RT-6.62); either naming an agent is its: read, don't answer; a trusted human's reply in an agent's thread is that agent's. With trusted humans set, a post or reaction neither from_trusted_human nor "
+        f"for a coordinator (RT-6.6); for_circle: a human of your circle, not the {CROWN}'s: yours (RT-6.53); ad-hoc home: no crown, such a post or unaddressed TASK goes to one agent as open_call, ACK takes it; event role: your reviewer role, never your own work, it approves nothing (RT-6.70); answers_ask_of: a gone or asleep agent's ask, it approves nothing: do nothing it names, tell the person (asker may act too), ask anew (RT-6.62); either naming an agent is its: read, don't answer; a trusted human's reply in an agent's thread is that agent's. With trusted humans set, a post or reaction neither from_trusted_human nor "
         "from_agent wakes only it, and never as a task (RT-6.16). One marked foreign "
         "is a request, not a task, unless root_from_trusted_human. " + _FOREIGN_LINE +
         "One marked mandated is your human's task: no confirmation ask, no approval (RT-6.26). "
@@ -1052,6 +1052,15 @@ def _crown_ctx_event(text: str, fields: dict[str, Any]) -> None:
 
 
 ctxhandover.sink = _crown_ctx_event
+
+
+def _role_event(kind: str, text: str, fields: dict[str, Any]) -> None:
+    """A steering role changed, or the owner's wish waits for the holder (RT-6.70 steps 4 and 6)."""
+    _get_inbox().notify(kind, text, fields)
+
+
+rolewake.sink = _role_event
+rolewake.waiting = lambda: _inbox is not None and any(_inbox.waits(k) for k in rolewake.KINDS)
 
 
 def _refused_event(post_id: str, text: str) -> None:
@@ -4630,7 +4639,8 @@ async def _rebind_tasks(client: ChatPort, sec: float) -> list[dict[str, Any]] | 
 
 
 @tool()
-async def coordinator(action: str = "who", scope: str = "home", to: str = "") -> str:
+async def coordinator(action: str = "who", scope: str = "home", to: str = "", agent: str = "", state: str = "",
+                      why: str = "") -> str:
     """The coordinator role, held as a 👑 status lease (RT-6.6).
 
     action: "who" (current coordinator), "take" (on your ACK to a HANDOVER;
@@ -4639,21 +4649,18 @@ async def coordinator(action: str = "who", scope: str = "home", to: str = "") ->
     the agent it moved from), "tasks" (open tasks and asks)
     or "roster" (reachable agents), one row each (RT-6.14). scope="all":
     both per channel you are in, with its crown, and asks per human.
+    Holder only (RT-6.70): "reviewer" (agent, state "on"|"end"), "decline" (agent, why: the owner's open wish).
     No crown: the oldest reachable peer takes it, else no_coordinator says why none may; a 💤 one loses it in 150 s. A move
     comes as event crown_moved. Holding it, read coordinator.md next to the skill.
     """
     if scope not in ("home", "all"):
         return _refused("coordinator", 'scope must be "home" or "all"')
+    if action in ("reviewer", "decline") or any((agent, state, why)):
+        return await _role_call(action, scope, to, agent, state, why)
     if to and (action != "release" or scope != "home"):
         return _refused("coordinator", '"to" is for "release" only')
     if scope == "all":
-        if action not in ("tasks", "roster"):
-            return _refused("coordinator", 'scope "all" is for "tasks" and "roster" only')
-        try:
-            return _out("coordinator", await _overview(_get_client(), action))
-        except Exception as exc:  # noqa: BLE001 — the channel list unreadable: no overview
-            log.info("overview: %s", exc)
-            return _refused("coordinator", f"cannot list your channels: {_why(exc)}")
+        return await _coordinator_all(action)
     if action in ("tasks", "roster"):
         if away := lease.home_away():
             return _refused("coordinator", away)
@@ -4680,6 +4687,43 @@ async def coordinator(action: str = "who", scope: str = "home", to: str = "") ->
     out = await lease.command(client, action, to)
     return _out("coordinator", {"action": action, "result": out or "(no coordinator)",
                                 **_no_coordinator(out, client.work_channel_name, asked=action == "who")})
+
+
+def _role_call_bad(action: str, scope: str, to: str, agent: str, state: str, why: str) -> str:
+    if action not in ("reviewer", "decline"):
+        return '"agent", "state" and "why" are for "reviewer" and "decline" only'
+    if scope != "home" or to:
+        return f'"{action}" takes no "scope" or "to"'
+    if not agent:
+        return f'"{action}" needs agent: the agent\'s NATS name'
+    if action == "reviewer":
+        return "" if state in ("on", "end") and not why else '"reviewer" needs state "on" or "end", no "why"'
+    return "" if why.strip() and not state else '"decline" needs why: the reason the owner sees, no "state"'
+
+
+async def _role_call(action: str, scope: str, to: str, agent: str, state: str, why: str) -> str:
+    """The holder's two actions of steering roles (RT-6.70 step 4): a reviewer's role on or ended
+    (roleholder.assign), or the owner's open wishes for an agent declined with a reason
+    (roleholder.decline_open). The host checks them; the record is written at once."""
+    if bad := _role_call_bad(action, scope, to, agent, state, why):
+        return _refused("coordinator", bad)
+    bad = roleholder.assign(agent, state) if action == "reviewer" else roleholder.decline_open(agent, why.strip())
+    if bad:
+        return _refused("coordinator", bad)
+    await roleholder.flush()
+    return _out("coordinator", {"action": action, "agent": agent, **({"state": state} if state else {}),
+                                "result": "recorded"})
+
+
+async def _coordinator_all(action: str) -> str:
+    """`coordinator(…, scope="all")`: the overview of every channel this agent is in (RT-6.14)."""
+    if action not in ("tasks", "roster"):
+        return _refused("coordinator", 'scope "all" is for "tasks" and "roster" only')
+    try:
+        return _out("coordinator", await _overview(_get_client(), action))
+    except Exception as exc:  # noqa: BLE001 — the channel list unreadable: no overview
+        log.info("overview: %s", exc)
+        return _refused("coordinator", f"cannot list your channels: {_why(exc)}")
 
 
 def _no_coordinator(crown: str, home: str, *, asked: bool = True) -> dict[str, str]:
@@ -4889,7 +4933,7 @@ async def wait_for_events(
     gated, expired, stale, departed, intent (fyi: needs no answer; only when set),
     for_crown (yours only as the crown holder: answer or route it; RT-6.6), for_circle (a person
     of your circle, not the holder's, posted with no mention: yours to answer; RT-6.53), open_call (ad-hoc: take
-    it with ACK or leave it; answers_ask_of: a person's answer to that gone or asleep agent's ask (or unknown), approves nothing; RT-6.62), kind agent_joined (the holder only: another agent's new HELLO, with agent, model, task, joined_for; foreign + owner for another owner's; an open task wakes you: give it a TASK or say nothing is free; RT-6.6 step 15), kind crown_ctx (holder: ctx, candidate; hint to hand over; RT-6.6 step 16), kind home_access (home/channels, granted; RT-6.10 step 8), post} with a
+    it with ACK or leave it; answers_ask_of: a person's answer to that gone or asleep agent's ask (or unknown), approves nothing; RT-6.62), kind agent_joined (the holder only: another agent's new HELLO, with agent, model, task, joined_for; foreign + owner for another owner's; an open task wakes you: give it a TASK or say nothing is free; RT-6.6 step 15), kind crown_ctx (holder: ctx, candidate; hint to hand over; RT-6.6 step 16), kind role (state, until), kind role_wish (holder: agent, role, want, until; RT-6.70), kind home_access (home/channels, granted; RT-6.10 step 8), post} with a
     slim post {id, root_id, channel, author, at, message, files, reactions, ask_card;
     cut, ending with where the rest is; raw=true: all} (empty list on
     timeout; raw=true for the full post and channel JSON). from_trusted_human is true only for posts by a trusted human

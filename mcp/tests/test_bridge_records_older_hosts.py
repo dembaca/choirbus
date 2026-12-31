@@ -54,10 +54,11 @@ PROVEN = {
     # and the tags pass again. RT-6.65 step 4: `decode_console_answer` joined them, likewise (both sides, recomputed)
     # merged with chain/0134-ad-hoc (#807, #1867): both sides, recomputed. RT-6.70 step 8 (#1643): the card gained
     # `reviewers`, a key an older reader ignores: the tags pass again. #1643: the card's `reviewers` takes "none"
-    # too (clean_card); no reader of a bridge record changed: the tags pass again
+    # too (clean_card); no reader of a bridge record changed: the tags pass again. RT-6.70 step 6 (#1643): the card
+    # decodes `review` at the presence's server time (a key an older reader ignores): the tags pass again
     ("natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card"
      "+decode_console_answer"):
-        "ba64e9c38ebcb2d72a7c36940e45c3b826c1b832f6b49de18a8585194fb55832",
+        "b0d313d17a8efdde044b477c72260cbfc0db1346cd0c13074e4964f4ef33db9f",
     # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
     # which this walk reaches; no reader of a bridge record changed: the tags pass again
     "requests.py _decode_answer":
@@ -404,8 +405,10 @@ PROVEN = {
         # RT-6.70 (#1643, the reviewer's host): the presence states the key `review` (reviewhost.stated), and natsbus
         # binds the reviewer's host; the walk reaches both, no reader of a bridge record changed: the tags pass again
         # RT-6.70 (#1643, review): reviewhost's hour, cut and wish edges and roleholder.written_of, which the walk
-        # reaches; no reader of a bridge record changed: the tags pass again
-        "b0b0f30a5bfca0cfdc80961a11078c06cd111c38965f982fa14a731dbdd4891a",
+        # reaches; no reader of a bridge record changed: the tags pass again; #1643 (RT-6.70 steps 5 to 7): the
+        # card decodes `review`, NatsBus.presence_at, the state file's `listed` and `wish_want`, which this walk
+        # reaches: the tags pass again
+        "59e880a03a3e917f189b300aece1279285168ced7bb06d9182f58981755a73a6",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

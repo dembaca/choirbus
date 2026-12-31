@@ -48,7 +48,7 @@ from functools import partial
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import AbstractSet, Any, NamedTuple, Protocol, cast
+from typing import TYPE_CHECKING, AbstractSet, Any, NamedTuple, Protocol, cast
 
 from nats.aio.client import Client as NatsClient
 from nats.errors import AuthorizationError, InvalidUserCredentialsError
@@ -60,6 +60,9 @@ from .backlog import Backlog, Item as BacklogItem, Pin, Skipped, Stuck
 from .login import LoginError, NKey
 from .model import StatusMark
 from .session_file import NONCE_RE
+
+if TYPE_CHECKING:
+    from . import roles
 
 log = logging.getLogger(__name__)
 
@@ -690,6 +693,10 @@ class PresenceCard:
     # "designated" while the home's pattern record in force designates reviewers at the agent's host, "none"
     # while its host is sure there are none, None in doubt or from an older host (RT-6.70 step 8).
     reviewers: str | None = None
+    # The reviewer's role its host echoes (RT-6.70 step 6), `review`, as roles.decode_review takes it at the presence
+    # message's server time; None without one, for a value refused, an older host, or a decoder given no time (the
+    # console's). An `ending` one is over at its `until`: a reader checks that against its clock.
+    review: roles.Review | None = None
 
 
 CARD_POSTS_MAX = 9999
@@ -907,7 +914,8 @@ def clean_card(card: PresenceCard) -> PresenceCard:
                         silent=card_epoch(card.silent) or None,
                         posts=card_posts(card.posts), post_curve=card_curve(card.post_curve),
                         pattern=PATTERN_AD_HOC if card.pattern == PATTERN_AD_HOC else None,
-                        reviewers=card.reviewers if card.reviewers in REVIEWERS_STATES else None)
+                        reviewers=card.reviewers if card.reviewers in REVIEWERS_STATES else None,
+                        review=card.review)
 
 
 _CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release",
@@ -1094,15 +1102,22 @@ def clean_shown(shown: Mapping[str, Any]) -> dict[str, Any] | None:
     return out
 
 
-def decode_presence_card(data: bytes) -> PresenceCard:
+def decode_presence_card(data: bytes, written: float | None = None) -> PresenceCard:
     """The card's data a presence body states, each field bounded as the encoder bounds it;
     a missing or bad field is None and never drops the message (an older MCP server sends
-    none). Self-stated: for display, never for a decision."""
+    none). Self-stated: for display, never for a decision. With `written`, the message's
+    server time, also the echo `review` (RT-6.70 step 6, roles.decode_review)."""
     try:
         obj = _obj(data)
     except MessageError:
         return PresenceCard()
-    return clean_card(PresenceCard(**{k: obj.get(k) for k in _CARD_KEYS}))
+    card = clean_card(PresenceCard(**{k: obj.get(k) for k in _CARD_KEYS}))
+    if written is None or "review" not in obj:
+        return card
+    from . import roles  # here: roles imports this module
+
+    got = roles.decode_review(obj["review"], int(written), int(written))
+    return card if isinstance(got, roles.Refused) else dataclasses.replace(card, review=got)
 
 
 def decode_presence(data: bytes) -> str:
@@ -6266,6 +6281,11 @@ class NatsBus:
         """The card the agent's newest presence states (self-stated, bounded), empty for none."""
         return self._cards.get(agent, PresenceCard())
 
+    def presence_at(self, agent: str) -> float | None:
+        """The server's time of the agent's newest presence, None without one (RT-6.70 step 5)."""
+        seen = self._presence.get(agent)
+        return seen[0] if seen is not None else None
+
     def member_names(self, channel: str) -> list[str]:
         """The agents that announced their membership of `channel` within 24 h, sorted."""
         return sorted(self._members.get(channel, {}))
@@ -7403,7 +7423,7 @@ class NatsBus:
                     self._own_echo = time.monotonic()
                     self._own_echo_wall = time.time()
                     self._echo_backoff = 0.0  # a real echo: the next outage starts afresh
-                self._cards[agent] = decode_presence_card(msg.data)
+                self._cards[agent] = decode_presence_card(msg.data, ack.time)  # RT-6.70 step 6: `review` too
                 bot = decode_presence_bot(msg.data)
                 if bot:
                     self._bots[agent] = bot

@@ -20,6 +20,9 @@ itself: SKILL.md (*Coordinator*).
   and clearly more room (under 50 %), never during a merge or with an ask of
   yours open; the HANDOVER carries the state: assignments, merge queue, open
   asks, the hourly check. No such agent: ask your human for a fresh session.
+  `role_wish`: the owner's wish, yours to decide (RT-6.70): `coordinator("reviewer",
+  agent=…, state="on"|"end")`, a handover, or `coordinator("decline", agent=…, why=…)`;
+  assign up to three of the owner's awake agents yourself, never the author.
   In a NATS home (RT-6.38) the crown goes to the one agent your HANDOVER
   names, once its take is marked; stay on the bus until it shows the crown.
   `coordinator("release", to="<agent>")` hands to that agent; without `to`,

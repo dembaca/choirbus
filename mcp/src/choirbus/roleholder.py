@@ -21,6 +21,10 @@ What the holder does (`tick`, after each crown tick, lease.heartbeat's watch in 
   `coordinator("decline")` call. `assign` gives a role only on a sure `designated`, only to an agent of the home's
   owner, at most AUTO_REVIEWERS by its own choice and up to MAX_REVIEWERS by the owner's wishes, and not while
   the owner's `want: end` for that agent is valid.
+- Each valid wish it has not answered wakes it once, the event `role_wish` (rolewake.wish, step 4); a crown wish for
+  itself is worn, not told. `decline_open` is `coordinator("decline")`: every open wish for the agent.
+- An adopted entry the reviewer's host already turned `ending`, as its presence echo `review` says, takes that
+  `ending` and its `until` (`_echoed`, step 5): a new holder neither restarts nor extends it.
 - On a sure `none` (`pattern.reviewers_state`) every `active` reviewer turns `ending`, `until` ENDING_MAX_SEC on;
   in doubt (None: right after a start, a lost connection) nothing changes (step 8). A reviewer that holds the
   crown leaves the list (step 9).
@@ -43,12 +47,12 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
-from . import roles
+from . import roles, rolewake
 from .roles import HeldOutcome, Outcome, Reviewer, RoleCandidate, Wish
 
 if TYPE_CHECKING:
     from .lease import CrownView
-    from .natsbus import Attestation
+    from .natsbus import Attestation, PresenceCard
 
 log = logging.getLogger(__name__)
 
@@ -79,6 +83,14 @@ class Bus(Protocol):
 
     async def publish_role(self, body: bytes) -> None: ...
 
+    def card_of(self, agent: str) -> PresenceCard:
+        """The agent's newest presence card, `review` decoded at that message's server time (step 6)."""
+        ...
+
+    def presence_at(self, agent: str) -> float | None:
+        """The server's time of the agent's newest presence, None without one."""
+        ...
+
 
 @dataclass(frozen=True)
 class HeldWish:
@@ -105,6 +117,7 @@ _noted: set[tuple[Any, ...]] = set()  # debug lines once each
 _tenure: int | None = None  # the server's time of the claim it took the crown with; None: not holding
 _reviewers: list[Reviewer] = []
 _outcomes: list[HeldOutcome] = []  # in the order they were recorded, the oldest first
+_adopted_at = 0  # the server's time of the record adopted at the tenure's start, 0 for none
 _written: bytes | None = None  # the last body written in this tenure
 _written_at = 0.0
 _too_large: tuple[Any, ...] | None = None  # the state last logged as not fitting
@@ -114,6 +127,7 @@ _refused = False  # an older login service refused the publish: logged once
 _first_holder: dict[tuple[str, int], str] = {}
 _stepped: set[tuple[str, int]] = set()
 _worn: set[tuple[str, int]] = set()
+_told: set[tuple[str, str, int]] = set()  # the wishes the holder was told of (agent, role, iat): once each
 
 
 def bind(bus: Bus | None) -> None:
@@ -133,11 +147,12 @@ def reset() -> None:
     _first_holder.clear()
     _stepped.clear()
     _worn.clear()
+    _told.clear()
 
 
 def _end_tenure() -> None:
-    global _tenure, _written, _written_at, _too_large
-    _tenure, _written, _written_at, _too_large = None, None, 0.0, None
+    global _tenure, _written, _written_at, _too_large, _adopted_at
+    _tenure, _written, _written_at, _too_large, _adopted_at = None, None, 0.0, None, 0
     _reviewers.clear()
     _outcomes.clear()
 
@@ -277,6 +292,34 @@ def _tidy(me: str, reviewers_state: str | None, now: float) -> None:
     _reviewers[:] = kept
 
 
+def _echoed(entry: Reviewer, now: float) -> Reviewer:
+    """Step 5: an entry adopted from an earlier holder (its `since` before this tenure) that the reviewer's host
+    already turned `ending` itself, as its presence echo says (written after the adopted record), takes that
+    `ending` with the echo's `until`, or the earlier of two: a new holder neither restarts nor extends it."""
+    if _bus is None or _tenure is None or entry.since >= _tenure:
+        return entry
+    review, at = _bus.card_of(entry.agent).review, _bus.presence_at(entry.agent)
+    if review is None or review.state != "ending" or review.until is None or now >= review.until \
+            or at is None or at < _adopted_at:
+        return entry
+    return replace(entry, state="ending", until=review.until if entry.until is None else min(entry.until,
+                                                                                            review.until))
+
+
+def _tell_wishes(me: str, now: float) -> None:
+    """Step 4: each valid wish of the owner not answered yet wakes the holder once (rolewake.wish), by its `iat`;
+    a crown wish for the holder itself is worn, not told."""
+    for held in wishes(now):
+        key = (held.agent, held.wish.role, held.wish.iat)
+        if key in _told or _has_outcome(held, roles.OUTCOMES) \
+                or (held.agent == me and held.wish.role == "crown" and held.wish.want == "on"):
+            continue
+        if len(_told) >= SEEN_MAX:
+            _told.clear()
+        _told.add(key)
+        rolewake.wish(held.agent, held.wish.role, held.wish.want, held.wish.until)
+
+
 def _worn_by_me(me: str, now: float) -> None:
     """Step 10: a crown wish for this holder is used once it wears the crown after the wish."""
     for held in wishes(now):
@@ -340,7 +383,7 @@ async def _reviewers_state() -> str | None:
 async def hold(view: CrownView, now: float | None = None) -> None:
     """The holder's part of the tick (RT-6.70 steps 5, 8, 9, 10): on its first tick in a tenure it adopts the
     record that counts; then it tidies, records a crown wish it wears as `used`, and writes."""
-    global _tenure
+    global _tenure, _adopted_at
     now = time.time() if now is None else now
     if _tenure is None:
         place = _bus.claim_place(view.me) if _bus is not None else None
@@ -349,8 +392,11 @@ async def hold(view: CrownView, now: float | None = None) -> None:
         _tenure = int(place)
         got = picked(view.me, _tenure, now)
         _adopt(got.record if got is not None else None)
+        _adopted_at = written_of(got.agent) if got is not None else 0
+    _reviewers[:] = [_echoed(r, now) for r in _reviewers]
     _tidy(view.me, await _reviewers_state(), now)
     _worn_by_me(view.me, now)
+    _tell_wishes(view.me, now)
     await _write(now)
 
 
@@ -444,6 +490,21 @@ def decline(agent: str, role: str, why: str, now: float | None = None) -> str:
     if isinstance(bad, roles.Refused):
         return f"the reason cannot be recorded ({bad.reason})"
     _record_outcome(Outcome(agent, role, wish.wish.iat, "declined", why), wish.wish.until)
+    return ""
+
+
+def decline_open(agent: str, why: str, now: float | None = None) -> str:
+    """`coordinator("decline", agent=…, why=…)` (step 4): the owner's valid wishes for `agent` the holder has not
+    answered yet, crown and reviewer alike, declined with its reason. '' when recorded, else why not."""
+    now = time.time() if now is None else now
+    if _tenure is None:
+        return "not the crown holder"
+    pending = [h for h in wishes(now) if h.agent == agent and not _has_outcome(h, roles.OUTCOMES)]
+    if not pending:
+        return "no open wish of the owner for it"
+    for held in pending:
+        if bad := decline(agent, held.wish.role, why, now):
+            return bad
     return ""
 
 

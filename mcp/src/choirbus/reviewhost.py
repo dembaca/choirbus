@@ -30,8 +30,9 @@ At each crown tick (`tick`, after the holder's part, lease.role_tick):
   clears that cut.
 
 The state is kept in the state folder (`review-<NATS name>.env`), so a restart keeps the hour without a holder,
-an `ending` role's `until`, the role taken from a wish and the wish it was taken from. The wake event `role` and
-its texts are not built here.
+an `ending` role's `until`, the role taken from a wish and the wish it was taken from. A change of the echo's
+state (none, `active`, `ending`) tells the agent, the wake event `role` (rolewake.role: `active`, `ending` with its
+`until`, `ended`); a new `since` of a role that stays `active` tells nothing, nor does a restart that keeps it.
 """
 from __future__ import annotations
 
@@ -42,7 +43,7 @@ from dataclasses import asdict, dataclass, fields, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from . import roleholder, roles, session_file
+from . import roleholder, roles, rolewake, session_file
 
 if TYPE_CHECKING:
     from .lease import CrownView
@@ -95,6 +96,7 @@ class Kept:
 
 _bus: Bus | None = None
 _kept: Kept | None = None
+_told: str | None = None  # the echo's state the agent knows ("" none), None before the first store
 
 
 def bind(bus: Bus | None) -> None:
@@ -104,8 +106,8 @@ def bind(bus: Bus | None) -> None:
 
 def reset() -> None:
     """Forget what is held in memory (tests; the state file stays, as across a restart)."""
-    global _bus, _kept
-    _bus, _kept = None, None
+    global _bus, _kept, _told
+    _bus, _kept, _told = None, None, None
 
 
 # --- the state file ----------------------------------------------------------------------------------------
@@ -151,9 +153,22 @@ def _typed(name: str, value: str) -> Any:
     return int(value or 0)
 
 
-def _store(new: Kept) -> None:
+def _tell(before: dict[str, Any] | None, after: dict[str, Any] | None) -> None:
+    """The wake event `role` on a change of the echo's state only (step 6)."""
+    global _told
+    if _told is None:
+        _told = before["state"] if before else ""
+    state = after["state"] if after else ""
+    if state != _told:
+        _told = state
+        rolewake.role(state or "ended", after.get("until") if after else None)
+
+
+def _store(new: Kept, now: float | None = None) -> None:
     global _kept
-    before = _stated(_kept, time.time()) if _kept is not None else None
+    now = time.time() if now is None else now
+    before = _stated(_kept, now) if _kept is not None else None
+    _tell(before, _stated(new, now))
     if new == _kept:
         return
     _kept = new
@@ -164,7 +179,7 @@ def _store(new: Kept) -> None:
             session_file.write_private(path, text)
         except OSError as exc:
             log.info("roles: the reviewer's state not kept (%s)", type(exc).__name__)
-    if _bus is not None and _stated(new, time.time()) != before:
+    if _bus is not None and _stated(new, now) != before:
         _bus.presence_soon()  # the echo changed: the next presence states it now
 
 
@@ -301,7 +316,7 @@ async def tick(view: CrownView | None, crownless: bool, now: float | None = None
         ground = _bus.role_ground() if _bus is not None else None
         if ground is None:
             if _kept is not None:
-                _store(_lapse(_kept, now))
+                _store(_lapse(_kept, now), now)
             return
         home, owner = ground
         k = _load(home)
@@ -310,7 +325,7 @@ async def tick(view: CrownView | None, crownless: bool, now: float | None = None
             new = replace(k, state="", until=0, by_wish=False, no_holder=0 if wears else k.no_holder)
         else:
             new = await _role(k, view, crownless, now)
-        _store(_lapse(new, now))
+        _store(_lapse(new, now), now)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — the next tick tries again

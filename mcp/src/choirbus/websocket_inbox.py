@@ -18,7 +18,7 @@ from types import MappingProxyType
 from typing import Any
 
 from . import (a2a, asklapse, askroute, asks, backlog, comeback, compose, ctxhandover, departed, foreigngate, gate, identity, lease, mandate, opencall, ownpost, persondm,
-               latepost, receipt, remind, stats, takenback, unread, watermark, refusals)
+               latepost, receipt, remind, rolewake, stats, takenback, unread, watermark, refusals)
 from .buserror import BusRuntimeError
 from .channel import RemarkWakes, answers_person, broadcast, names_others
 from .compose import BusClient
@@ -40,9 +40,10 @@ OWN_EVENTS = ("stall", askroute.KIND, askroute.POSTED, a2a.CROWN_MOVED, ctxhando
               refusals.KIND,
               a2a.HOME_ACCESS,  # ... the own home, a guest or the lobby came or went (RT-6.10 step 8)
               a2a.ASK_LAPSED,  # ... an open ask of the agent's lapsed (RT-6.11)
-              a2a.SESSION_BACK)  # ... the session is back after a leave (RT-6.59 step 4)
+              a2a.SESSION_BACK,  # ... the session is back after a leave (RT-6.59 step 4)
+              *rolewake.KINDS)  # ... a steering role changed, or the owner's wish waits for the holder (RT-6.70)
 # Of these, the ones that only inform (RT-6.14 step 8): a stall wakes the 👑, they do not.
-FYI_EVENTS = (askroute.KIND, askroute.POSTED, ctxhandover.KIND, refusals.KIND, a2a.SESSION_BACK)
+FYI_EVENTS = (askroute.KIND, askroute.POSTED, ctxhandover.KIND, refusals.KIND, a2a.SESSION_BACK, *rolewake.KINDS)
 
 
 def _answer_marks(signed: bool, expired: bool) -> dict[str, bool]:
