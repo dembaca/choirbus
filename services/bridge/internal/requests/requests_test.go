@@ -565,10 +565,43 @@ func TestRT613PermissionIsAScaffoldKind(t *testing.T) {
 	}
 }
 
-// RT-6.47 (#460): "dm" is a scaffold kind, the DM relay's.
+// RT-6.47 (#460, #1746): "dm" stays a scaffold kind after the DM relay went, so
+// a host up to 0.133.0 that still sends one is answered, never left to its timeout.
 func TestRT647DMIsAScaffoldKind(t *testing.T) {
 	if !kindOK("dm") || kindOK("dms") || kindOK("DM") {
 		t.Fatal("kindOK")
+	}
+}
+
+// RT-6.47 (#1746): a 0.133.0 host's relay request, its payload as that host sends it,
+// to a bridge whose pieces have no "dm" (as cmd/bridged wires them since 0.134.0): the
+// answer is "not built" at once, on the request's own subject, and nothing else runs.
+func TestRT647AnOlderHostsDMRequestGetsNotBuiltAtOnce(t *testing.T) {
+	srv, nc := start(t)
+	ch := watch(t, nc)
+	ran := []string{}
+	piece := func(name string) Piece {
+		return func(_ context.Context, _ string, _ Request) ([]Reply, error) {
+			ran = append(ran, name)
+			return []Reply{{Result: json.RawMessage(`{}`)}}, nil
+		}
+	}
+	startHandler(t, srv, nc, &Handler{Log: quiet, Prefix: "req", Handlers: map[string]Piece{
+		"permission": piece("permission"), "history": piece("history"), "file": piece("file"),
+		"goal": piece("goal"), "persondm": piece("persondm")}})
+	asked := time.Now()
+	publish(t, nc, "req.dm.alice", `{"v":1,"request":"`+goodID+`","kind":"dm",`+
+		`"payload":{"to":"bob-bot","text":"hello","props":{"x_k":1}}}`)
+	m := want(t, ch, time.Second)
+	if took := time.Since(asked); took > time.Second {
+		t.Fatalf("answered after %v", took)
+	}
+	if got, want := string(m.Data),
+		`{"v":1,"request":"`+goodID+`","kind":"dm","part":1,"last":true,"error":"not built"}`; got != want {
+		t.Fatalf("answer %s, want %s", got, want)
+	}
+	if m.Subject != "deliver.alice.req."+goodID || len(ran) != 0 {
+		t.Fatalf("answer on %s, pieces run %v", m.Subject, ran)
 	}
 }
 

@@ -271,15 +271,13 @@ async def _(a: Audit) -> None:
 
 @row("dm_from_bot_less")
 async def _(a: Audit) -> None:
-    """#402, #460 (RT-6.36 step 7, RT-6.47): `post_message(to=...)` of a session without a bot
-    to a name that no DM over NATS reaches goes through the bridge, which posts with the
-    agent's own bot: no Mattermost call here, and the answer says it went that way."""
+    """#402 (RT-6.36 step 7), #1746 (RT-6.47): `post_message(to=...)` of a session without a bot
+    to a name that no DM over NATS reaches is refused here: no Mattermost call, and the bridge
+    is asked for nothing."""
+    before = len(a.bridge.asked)
     out = json.loads(await server.post_message(message="`FYI` · the audit row", to="peer-bot"))
-    assert (out["posted"], out["over"], out["to"]) == (True, "relay", "peer-bot")
-    assert "bridge" in out["message"]
-    kind, payload = a.bridge.asked[-1]  # the bridge was asked for the DM, and answered it
-    assert (kind, payload["to"]) == ("dm", "peer-bot") and "op" not in payload
-    assert payload["text"] == "`FYI` · the audit row" and payload["props"] == {}
+    assert out["posted"] is False and "no agent of that name is known" in out["refused"]
+    assert a.bridge.asked[before:] == []
 
 
 @row("list_recent")

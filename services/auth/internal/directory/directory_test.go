@@ -593,7 +593,7 @@ func TestAnAccountIsClaimedAndMovesWithItsHolder(t *testing.T) {
 	if id, ok, _ := s.ByAccount(ctx(t), "mattermost", "alice2"); !ok || id.Sub != "sub-b" {
 		t.Fatalf("SetAccount took it over: %+v", id)
 	}
-	if _, err := s.ClaimAccount(ctx(t), "sub-nobody", "mattermost", "zed"); !errors.Is(err, ErrNoIdentity) {
+	if _, err := s.claimAccount(ctx(t), "sub-nobody", "mattermost", "zed"); !errors.Is(err, ErrNoIdentity) {
 		t.Fatalf("no identity: %v", err)
 	}
 	if _, _, _, ok, _ := s.Account(ctx(t), "mattermost", "zed"); ok {
@@ -752,14 +752,14 @@ func TestAMoveIsOverTheKeysRevision(t *testing.T) {
 	accountStep = func(at string) error {
 		if at == "before key" && once {
 			once = false
-			if _, err := s.ClaimAccount(ctx(t), "sub-c", "mattermost", "alice"); err != nil {
+			if _, err := s.claimAccount(ctx(t), "sub-c", "mattermost", "alice"); err != nil {
 				t.Error(err)
 			}
 		}
 		return nil
 	}
 	t.Cleanup(func() { accountStep = func(string) error { return nil } })
-	mv, err := s.ClaimAccount(ctx(t), "sub-b", "mattermost", "alice")
+	mv, err := s.claimAccount(ctx(t), "sub-b", "mattermost", "alice")
 	from := mv.From
 	if err != nil || from != "sub-c" {
 		t.Fatalf("moved from %q (%v), want sub-c", from, err)
@@ -778,7 +778,7 @@ func TestReleaseChecksTheNameAndARenameClearsMovedFrom(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := s.ClaimAccount(ctx(t), "sub-a", "mattermost", "anna"); err != nil {
+	if _, err := s.claimAccount(ctx(t), "sub-a", "mattermost", "anna"); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.releaseAccount(ctx(t), "sub-a", "mattermost", "alice"); err != nil {
@@ -787,10 +787,10 @@ func TestReleaseChecksTheNameAndARenameClearsMovedFrom(t *testing.T) {
 	if a, _, _, _ := s.Identity(ctx(t), "sub-a"); a.Accounts["mattermost"] != "anna" {
 		t.Fatalf("a release of another name took %+v", a)
 	}
-	if _, err := s.ClaimAccount(ctx(t), "sub-b", "mattermost", "anna"); err != nil {
+	if _, err := s.claimAccount(ctx(t), "sub-b", "mattermost", "anna"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ClaimAccount(ctx(t), "sub-b", "mattermost", "bea"); err != nil {
+	if _, err := s.claimAccount(ctx(t), "sub-b", "mattermost", "bea"); err != nil {
 		t.Fatal(err)
 	}
 	if b, _, _, _ := s.Identity(ctx(t), "sub-b"); b.MovedFrom["mattermost"] != "" {
@@ -1027,7 +1027,7 @@ func TestConcurrentClaimsResolveToTheKeysHolder(t *testing.T) {
 	defer func() { t.Logf("%d of 100 rounds had a claim that gave up", skipped) }()
 	for i := range 100 {
 		name := "n" + strconv.Itoa(i)
-		if _, err := s.ClaimAccount(ctx(t), "sub-a", "mattermost", name); err != nil { // the old holder
+		if _, err := s.claimAccount(ctx(t), "sub-a", "mattermost", name); err != nil { // the old holder
 			t.Fatal(err)
 		}
 		var wg sync.WaitGroup
@@ -1036,7 +1036,7 @@ func TestConcurrentClaimsResolveToTheKeysHolder(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_, errs[j] = s.ClaimAccount(ctx(t), sub, "mattermost", name)
+				_, errs[j] = s.claimAccount(ctx(t), sub, "mattermost", name)
 			}()
 		}
 		wg.Wait()
@@ -1063,7 +1063,7 @@ func TestConcurrentClaimsResolveToTheKeysHolder(t *testing.T) {
 // the release fails over the stale revision, looks again and keeps the name.
 func TestAReleaseLosesToAHolderThatTookTheKeyMeanwhile(t *testing.T) {
 	s, _, _ := imported3(t)
-	if _, err := s.ClaimAccount(ctx(t), "sub-a", "mattermost", "alice"); err != nil {
+	if _, err := s.claimAccount(ctx(t), "sub-a", "mattermost", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	key, _ := accountKey("mattermost", "alice")
@@ -1074,13 +1074,13 @@ func TestAReleaseLosesToAHolderThatTookTheKeyMeanwhile(t *testing.T) {
 			if err := s.kv.Delete(ctx(t), key); err != nil {
 				t.Error(err)
 			}
-			if _, err := s.ClaimAccount(ctx(t), "sub-a", "mattermost", "alice"); err != nil {
+			if _, err := s.claimAccount(ctx(t), "sub-a", "mattermost", "alice"); err != nil {
 				t.Error(err)
 			}
 		}
 		return nil
 	}))
-	if _, err := s.ClaimAccount(ctx(t), "sub-b", "mattermost", "alice"); err != nil {
+	if _, err := s.claimAccount(ctx(t), "sub-b", "mattermost", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if id, ok, _ := s.ByAccount(ctx(t), "mattermost", "alice"); !ok || id.Sub != "sub-a" {
@@ -1094,20 +1094,20 @@ func TestAReleaseLosesToAHolderThatTookTheKeyMeanwhile(t *testing.T) {
 // `m` first, so login 1's delete fails and `m` stays resolvable.
 func TestTwoLoginsOfOneIdentityWithTwoNamesLeaveAKey(t *testing.T) {
 	s, _, _ := imported3(t)
-	if _, err := s.ClaimAccount(ctx(t), "sub-a", "mattermost", "m"); err != nil {
+	if _, err := s.claimAccount(ctx(t), "sub-a", "mattermost", "m"); err != nil {
 		t.Fatal(err)
 	}
 	once := true
 	t.Cleanup(SetAccountStepForTest(func(at string) error {
 		if at == "free old" && once {
 			once = false
-			if _, err := s.ClaimAccount(ctx(t), "sub-a", "mattermost", "m"); err != nil {
+			if _, err := s.claimAccount(ctx(t), "sub-a", "mattermost", "m"); err != nil {
 				t.Error(err)
 			}
 		}
 		return nil
 	}))
-	if _, err := s.ClaimAccount(ctx(t), "sub-a", "mattermost", "n"); err != nil {
+	if _, err := s.claimAccount(ctx(t), "sub-a", "mattermost", "n"); err != nil {
 		t.Fatal(err)
 	}
 	id, _, _, _ := s.Identity(ctx(t), "sub-a")
@@ -1126,7 +1126,7 @@ func TestConcurrentLoginsOfOneIdentityAlwaysLeaveItsNameResolvable(t *testing.T)
 	}
 	for i := range 100 {
 		m, n := "m"+strconv.Itoa(i), "n"+strconv.Itoa(i)
-		if _, err := s.ClaimAccount(ctx(t), "sub-a", "mattermost", m); err != nil {
+		if _, err := s.claimAccount(ctx(t), "sub-a", "mattermost", m); err != nil {
 			t.Fatal(err)
 		}
 		var wg sync.WaitGroup
@@ -1135,7 +1135,7 @@ func TestConcurrentLoginsOfOneIdentityAlwaysLeaveItsNameResolvable(t *testing.T)
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_, errs[j] = s.ClaimAccount(ctx(t), "sub-a", "mattermost", name)
+				_, errs[j] = s.claimAccount(ctx(t), "sub-a", "mattermost", name)
 			}()
 		}
 		wg.Wait()
@@ -1172,7 +1172,7 @@ func TestAMarkReplacedMeanwhileIsReleasedToo(t *testing.T) {
 		return nil
 	}))
 	_ = a
-	mv, err := s.ClaimAccount(ctx(t), "sub-b", "mattermost", "alice")
+	mv, err := s.claimAccount(ctx(t), "sub-b", "mattermost", "alice")
 	if err != nil || mv.From != "sub-a" || mv.Released != "sub-x" {
 		t.Fatalf("move %+v, %v", mv, err)
 	}
@@ -1189,20 +1189,20 @@ func TestAMarkReplacedMeanwhileIsReleasedToo(t *testing.T) {
 // over the revision it read before its record, so that delete fails.
 func TestLogin1FreesItsOldKeyOnlyOverTheRevisionReadBeforeItsRecord(t *testing.T) {
 	s, _, _ := imported3(t)
-	if _, err := s.ClaimAccount(ctx(t), "sub-a", "mattermost", "m"); err != nil {
+	if _, err := s.claimAccount(ctx(t), "sub-a", "mattermost", "m"); err != nil {
 		t.Fatal(err)
 	}
 	once := true
 	t.Cleanup(SetAccountStepForTest(func(at string) error {
 		if at == "holder put" && once {
 			once = false
-			if _, err := s.ClaimAccount(ctx(t), "sub-a", "mattermost", "m"); err != nil {
+			if _, err := s.claimAccount(ctx(t), "sub-a", "mattermost", "m"); err != nil {
 				t.Error(err)
 			}
 		}
 		return nil
 	}))
-	_, _ = s.ClaimAccount(ctx(t), "sub-a", "mattermost", "n") // may fail: login 2 took the record back
+	_, _ = s.claimAccount(ctx(t), "sub-a", "mattermost", "n") // may fail: login 2 took the record back
 	id, _, _, _ := s.Identity(ctx(t), "sub-a")
 	name := id.Accounts["mattermost"]
 	if got, ok, _ := s.ByAccount(ctx(t), "mattermost", name); !ok || got.Sub != "sub-a" {
@@ -1239,7 +1239,7 @@ func TestTheTouchNeverTakesAnotherIdentitysKey(t *testing.T) {
 		}
 		return nil
 	}))
-	if _, err := s.ClaimAccount(ctx(t), "sub-a", "mattermost", "alice"); !errors.Is(err, ErrConflict) {
+	if _, err := s.claimAccount(ctx(t), "sub-a", "mattermost", "alice"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("the login did not fail: %v", err)
 	}
 	if id, ok, _ := s.ByAccount(ctx(t), "mattermost", "alice"); !ok || id.Sub != "sub-c" {
@@ -1263,7 +1263,7 @@ func TestTheTouchRecreatesAKeyThatIsGone(t *testing.T) {
 		}
 		return nil
 	}))
-	if _, err := s.ClaimAccount(ctx(t), "sub-a", "mattermost", "alice"); err != nil {
+	if _, err := s.claimAccount(ctx(t), "sub-a", "mattermost", "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if id, ok, _ := s.ByAccount(ctx(t), "mattermost", "alice"); !ok || id.Sub != "sub-a" {
@@ -1289,7 +1289,7 @@ func TestAKeyTakenAfterTheTouchFailsTheLogin(t *testing.T) {
 		}
 		return nil
 	}))
-	if _, err := s.ClaimAccount(ctx(t), "sub-a", "mattermost", "alice"); !errors.Is(err, ErrConflict) {
+	if _, err := s.claimAccount(ctx(t), "sub-a", "mattermost", "alice"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("the login did not fail: %v", err)
 	}
 	if id, ok, _ := s.ByAccount(ctx(t), "mattermost", "alice"); !ok || id.Sub != "sub-c" {

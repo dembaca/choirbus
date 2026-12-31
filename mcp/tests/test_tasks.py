@@ -376,8 +376,8 @@ def test_roster_merges_lease_and_card():
 def test_table_names_agents_without_mentions():
     """RT-6.14 step 5: a table is no request — no @, so nobody is woken by it."""
     text = tasks.table([{"agent": "agent-a", "title": "a | b", "status": "review",
-                         "spec": "RT-6.5", "pr": "#24"}])
-    assert "| agent-a | a / b | review | RT-6.5 | #24 |" in text and "@" not in text
+                         "spec": "RT-6.6", "pr": "#24"}])
+    assert "| agent-a | a / b | review | RT-6.6 | #24 |" in text and "@" not in text
     assert "no open tasks" in tasks.table([])
 
 
@@ -1025,11 +1025,14 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #201 merged with fix/1623-runs-on (d51f7d574): both sides above, recomputed.
 # #1843, #1858, #1860 (0.134.0) merged with chain/0134-ad-hoc, and the texts shortened to the instruction budget of 4030.
 # #201 merged with dev 28ee6ab3c: both sides above, recomputed.
+# #1746 (0.134.0): no typing indicator (wait_for_events' docstring, SKILL.md, the typing scenario gone); no DM through
+# the bridge: post_message's `to` reaches Choirbus agents over NATS only, SKILL.md's DM line (RT-6.47).
 _MODEL_TEXT_SHA256 = "b495234e403a14e2fb704c1143b68c872c852445b5ecf6491fe1a0cf14b03bc6"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).
 # RT-6.42 step 13 (#1304): `mirror_refused` in SKILL.md and reply_in_thread's docstring.
+# #1746: SKILL.md asks again for a prompt answer to a mention, a DM or a trusted 👍/👎, even a one-line `ACK`.
 _ROOT = Path(__file__).resolve().parents[2]
 # A one-line string literal of TypeScript, or a comment (skipped, so a quote in a comment is none).
 _TS_TOKEN = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'|`(?:[^`\\\n]|\\.)*`', re.S)

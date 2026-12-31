@@ -40,7 +40,7 @@ pending timer.
 
 ## Presence
 
-<!-- RT-6.5 in docs/arc42/06-runtime-view.md -->
+<!-- RT-6.6 in docs/arc42/06-runtime-view.md -->
 
 Your status shows 📡 `on the bus` while your MCP server renews its lease. Set it
 by hand with `"<bus_info.cli>/choirbus-status.sh" working|idle|bus [label]`

@@ -204,8 +204,7 @@ func (h *Handler) writer(ctx context.Context, b *botState, channel string, p mm.
 }
 
 // person is the post's author when the post is a person's new one to judge: not
-// dropped (step 4), not seen yet, by an account that is no bot (the agents' DM
-// relay, RT-6.47, stays apart) and still there.
+// dropped (step 4), not seen yet, by an account that is no bot and still there.
 func (h *Handler) person(ctx context.Context, b *botState, p mm.Post) (mm.User, bool, error) {
 	if dropped(p, b.me) {
 		return mm.User{}, false, nil

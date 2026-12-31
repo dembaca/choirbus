@@ -158,7 +158,7 @@ def test_a_dropped_event_never_collects_the_release(env: Any, monkeypatch: pytes
         taken = await i.take(timeout_sec=0.05)
         assert [e.held_back for e in taken] == [True]
         assert await i._foreign.for_model(held.ask, OWNER_ID, "one") is False   # "Yes, and here"
-        await i.ack(taken, typing=False)                 # the pusher dealt with the held_back item after the release
+        await i.ack(taken)                 # the pusher dealt with the held_back item after the release
         await asyncio.sleep(0.01)
         assert foreignhold.held_for(AGENT)[post.id].pending, "a held_back event collected the release (#1613)"
         out = await i.take(timeout_sec=0.05)             # the session ends with this taken, never acknowledged
@@ -168,7 +168,7 @@ def test_a_dropped_event_never_collects_the_release(env: Any, monkeypatch: pytes
         assert foreignhandover.handed_here(held.key)
         assert [p.waiting for p in i.queued()] == [1]    # the request_ok still counts as waiting
         assert i._first_waiting(lane) is None  # ... and holds no read mark: its entry brings it back
-        await i.ack(out, typing=False)                   # once it is handed over, it is collected
+        await i.ack(out)                   # once it is handed over, it is collected
         await until(lambda: not foreignhold.held_for(AGENT)[post.id].pending, 10, "the release collected")
         assert not foreignhold.held_for(AGENT)[post.id].pending
     asyncio.run(run())

@@ -47,16 +47,15 @@ def pins(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Pins:
 
 async def test_an_unpinned_host_is_as_before() -> None:
     port, _inner, _fake = _world()
-    assert await port.trusted_humans() == {HUMAN: "alice", person_id("u1"): "alice"}
+    assert await port.trusted_humans() == {person_id("u1"): "alice"}
     assert port.permission_approves("u1") is True
 
 
 async def test_on_a_pinned_host_the_pins_alone_say_who_is_trusted(pins: Pins) -> None:
     pins(_pin("u2", "bob", until=4_000_000_000))
     port, _inner, fake = _world()
-    fake.accounts["b" * 26] = "u2"
     # the login service attests alice (u1); the pin names bob (u2): only bob is trusted
-    assert await port.trusted_humans() == {"b" * 26: "bob", person_id("u2"): "bob"}
+    assert await port.trusted_humans() == {person_id("u2"): "bob"}
     assert await port.may_approve(person_id("u2")) is True
     assert await port.may_approve(person_id("u1")) is False and await port.may_approve(HUMAN) is False
     assert await port.own_anchors() == frozenset({"u2"})
