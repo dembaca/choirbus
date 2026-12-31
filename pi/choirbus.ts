@@ -972,61 +972,71 @@ export function contextSegments(messages: readonly any[], ours: (text: string) =
                                 summary: Shares | null = null): Segments {
   const seg = new Segments()
   const tools = new Map<string, number>()
-  for (const m of messages ?? []) {
-    switch (m?.role) {
-      case "user": {
-        const text = textOf(m.content)
-        seg.add(ours(text) ?? TASK, chars(text))
-        break
-      }
-      case "custom":
-        seg.add(OWN_TYPES.has(m.customType) ? OVERHEAD : TASK, chars(textOf(m.content)))
-        break
-      case "toolResult":
-        if (isWait(String(m.toolName ?? ""))) {
-          // One block, or one text block per item: each on its own.
-          const blocks = Array.isArray(m.content) && m.content.length > 1 ? m.content.map((b: any) => textOf([b]))
-            : [textOf(m.content)]
-          for (const block of blocks) {
-            const [o, t, c] = waitResult(block)
-            seg.add(OVERHEAD, o)
-            seg.add(TASK, t)
-            seg.add(COORDINATION, c)
-          }
-        } else {
-          seg.add(tools.get(m.toolCallId) ?? TASK, chars(textOf(m.content)))
-        }
-        break
-      case "compactionSummary":
-        seg.addSplit(chars(String(m.summary ?? "")), summary ?? [1, 0, 0])
-        break
-      case "branchSummary":
-        seg.add(TASK, chars(String(m.summary ?? "")))
-        break
-      case "bashExecution":
-        seg.add(TASK, chars(String(m.command ?? "")) + chars(String(m.output ?? "")))
-        break
-      case "assistant": {
-        // Its text and thinking by the categories of its request's new input
-        // (the driver); a request that cost nothing (an error) drove nothing.
-        const driver = seg.driver()
-        if (anyUsage(m.usage)) seg.fresh = [0, 0, 0]
-        for (const c of Array.isArray(m.content) ? m.content : []) {
-          if (c?.type === "toolCall") {
-            const cat = toolCategory(String(c.name ?? ""), c.arguments)
-            tools.set(c.id, cat)
-            seg.add(cat, callChars(c), false)
-          } else {
-            seg.addSplit(chars(String(c?.text ?? c?.thinking ?? "")), driver, false)
-          }
-        }
-        break
-      }
-      default:
-        seg.add(TASK, chars(textOf(m?.content)))
+  for (const m of messages ?? []) addMessage(seg, tools, m, ours, summary)
+  return seg
+}
+
+// One message of the history, by its role.
+function addMessage(seg: Segments, tools: Map<string, number>, m: any,
+                    ours: (text: string) => number | undefined, summary: Shares | null): void {
+  switch (m?.role) {
+    case "user":
+      seg.add(ours(textOf(m.content)) ?? TASK, chars(textOf(m.content)))
+      return
+    case "custom":
+      seg.add(OWN_TYPES.has(m.customType) ? OVERHEAD : TASK, chars(textOf(m.content)))
+      return
+    case "toolResult":
+      addToolResult(seg, tools, m)
+      return
+    case "compactionSummary":
+      seg.addSplit(chars(String(m.summary ?? "")), summary ?? [1, 0, 0])
+      return
+    case "branchSummary":
+      seg.add(TASK, chars(String(m.summary ?? "")))
+      return
+    case "bashExecution":
+      seg.add(TASK, chars(String(m.command ?? "")) + chars(String(m.output ?? "")))
+      return
+    case "assistant":
+      addAssistant(seg, tools, m)
+      return
+    default:
+      seg.add(TASK, chars(textOf(m?.content)))
+  }
+}
+
+// A tool's result: a wait_for_events one by its items (one block, or one text block per
+// item, each on its own), every other one by its call's category.
+function addToolResult(seg: Segments, tools: Map<string, number>, m: any): void {
+  if (isWait(String(m.toolName ?? ""))) {
+    const blocks = Array.isArray(m.content) && m.content.length > 1 ? m.content.map((b: any) => textOf([b]))
+      : [textOf(m.content)]
+    for (const block of blocks) {
+      const [o, t, c] = waitResult(block)
+      seg.add(OVERHEAD, o)
+      seg.add(TASK, t)
+      seg.add(COORDINATION, c)
+    }
+    return
+  }
+  seg.add(tools.get(m.toolCallId) ?? TASK, chars(textOf(m.content)))
+}
+
+// The assistant's text and thinking by the categories of its request's new input (the
+// driver); a request that cost nothing (an error) drove nothing.
+function addAssistant(seg: Segments, tools: Map<string, number>, m: any): void {
+  const driver = seg.driver()
+  if (anyUsage(m.usage)) seg.fresh = [0, 0, 0]
+  for (const c of Array.isArray(m.content) ? m.content : []) {
+    if (c?.type === "toolCall") {
+      const cat = toolCategory(String(c.name ?? ""), c.arguments)
+      tools.set(c.id, cat)
+      seg.add(cat, callChars(c), false)
+    } else {
+      seg.addSplit(chars(String(c?.text ?? c?.thinking ?? "")), driver, false)
     }
   }
-  return seg
 }
 
 const TYPES = ["in", "read", "w", "out"] as const
@@ -1364,19 +1374,57 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     await bus("POST", "/v1/usage", { ctx: ctxPct, ...(Number.isInteger(size) && size > 0 ? { ctx_size: size } : {}) })
   }
 
+  // The human's stop: no checks, no turn end (RT-6.9), no wake-up until their next prompt.
+  const turnAborted = async () => {
+    t.aborted = true
+    if (t.working) {
+      t.working = false
+      await presence("idle")
+    }
+    await usage()
+  }
+
+  // The posts an answer names are marked only now that the block goes out, so a dropped
+  // check leaves them due; an answer alone that cannot be marked does not block, so a
+  // server that cannot mark never blocks in a loop.
+  const field = (x: unknown): string => (typeof x === "string" ? x : "")
+
+  const markPosts = async (r: any): Promise<boolean> => {
+    const posts = Array.isArray(r?.posts) ? r.posts : []
+    return posts.length > 0 && !!(await bus("POST", "/v1/reminded", { post_ids: posts }))
+  }
+
+  // The block: the round, the text, the notes, the login and theft lines, the delivery.
+  const blockTurn = async (r: any, login: string, theft: string, theftKeys: string[]) => {
+    if (r.action === "drain") t.drains += 1
+    else if (r.action === "signoff") t.signoffAsked = true
+    await stat("block", { kind: r.action })
+    await inject(r.action, String(r.reason))
+    notify([String(r.banner || ""), login, theft].filter(Boolean).join("\n"))
+    if (login && ctx?.hasUI) await bus("POST", "/v1/login/shown", {})
+    if (theft && theftKeys.length && ctx?.hasUI) await bus("POST", "/v1/notice/shown", { keys: theftKeys })
+    deliver(String(r.reason))
+  }
+
+  // A turn that does not block: the login and theft lines alone, the window the server
+  // opened (RT-6.2 step 3) and the presence it ends in.
+  const endTurn = async (r: any, login: string, theft: string, theftKeys: string[]) => {
+    if (r && !r.error) await stat("turn_end")
+    await showLogin(login)
+    await showTheft(theft, theftKeys)
+    if (r && !r.error) t.listening = (Number(r.listen_until) || 0) * 1000 > Date.now()
+    t.working = false
+    await (t.listening ? presence("bus") : presence("idle"))
+    await usage()
+    nudge()
+  }
+
   // The Stop hook's checks, asked of the server (RT-6.27 step 4; RT-6.2 steps 1–2).
   const turnEnded = async (aborted: boolean) => {
     t.running = false
     t.ours = 0
     if (aborted || t.aborted) {
-      // The human stopped the run: no checks, no turn end (RT-6.9), no wake-up
-      // until their next prompt.
-      t.aborted = true
-      if (t.working) {
-        t.working = false
-        await presence("idle")
-      }
-      await usage()
+      await turnAborted()
       return
     }
     t.idleAt = Date.now()
@@ -1385,41 +1433,20 @@ export function create(pi: ExtensionAPI, deps: Deps = {}) {
     const q = `drains=${t.drains}&signoff_asked=${+t.signoffAsked}&by_bus=${+t.byBus}&push=1&unanswered=1`
     const r = await bus("GET", `/v1/turn-end?${q}`, undefined, SLOW_MS)
     // The answer carries the waiting login line (#198): one call, no second endpoint.
-    const login = typeof r?.login === "string" ? r.login : ""
+    const login = field(r?.login)
     // And the theft warning for the human (RT-6.34).
-    const theft = typeof r?.theft === "string" ? r.theft : ""
+    const theft = field(r?.theft)
     const theftKeys = theftKeysOf(r)
     // The human typed meanwhile, or a wake-up went out: that run ends with its own check.
     if (t.human !== human || t.running || t.ours) return
-    // The posts an answer names are marked only now that the block goes out, so
-    // a dropped check leaves them due; an answer alone that cannot be marked
-    // does not block, so a server that cannot mark never blocks in a loop.
-    const posts = Array.isArray(r?.posts) ? r.posts : []
-    const marked = posts.length > 0 && !!(await bus("POST", "/v1/reminded", { post_ids: posts }))
+    const marked = await markPosts(r)
     // The same again: a prompt that came during the mark takes over.
     if (t.human !== human || t.running || t.ours) return
     if (r && (r.action === "drain" || (r.action === "answer" && marked) || r.action === "signoff")) {
-      if (r.action === "drain") t.drains += 1
-      else if (r.action === "signoff") t.signoffAsked = true
-      await stat("block", { kind: r.action })
-      await inject(r.action, String(r.reason))
-      notify([String(r.banner || ""), login, theft].filter(Boolean).join("\n"))
-      if (login && ctx?.hasUI) await bus("POST", "/v1/login/shown", {})
-      if (theft && theftKeys.length && ctx?.hasUI) await bus("POST", "/v1/notice/shown", { keys: theftKeys })
-      deliver(String(r.reason))
+      await blockTurn(r, login, theft, theftKeys)
       return
     }
-    if (r && !r.error) await stat("turn_end")
-    await showLogin(login) // the line alone when nothing blocked the turn
-    await showTheft(theft, theftKeys)
-    // A window the server opened (RT-6.2 step 3) says its gates hold: reachable
-    // between turns, for as long as the session lives (ADR-009). A failed check
-    // changes nothing about that.
-    if (r && !r.error) t.listening = (Number(r.listen_until) || 0) * 1000 > Date.now()
-    t.working = false
-    await (t.listening ? presence("bus") : presence("idle"))
-    await usage()
-    nudge()
+    await endTurn(r, login, theft, theftKeys)
   }
 
   // The listener (RT-6.27 step 5, ADR-009): one long poll of /v1/wake from
