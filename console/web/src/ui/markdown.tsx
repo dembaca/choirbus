@@ -4,7 +4,7 @@ import { clock } from "../clock"
 import { codeLines, codeText, running, unseen } from "./gaps"
 import { homeOf, type PostRefs } from "./postRefs"
 import { authorShown, authorTitle } from "./agents"
-import { LockIcon, SpeechBubbleIcon } from "./icons"
+import { LockIcon, SpeechBubbleIcon , PersonIcon } from "./icons"
 import "./markdown.css"
 
 /* Markdown rendered inert, for an ask (#519, RT-6.43 step 6, ADR-015's addition of
@@ -634,6 +634,7 @@ function postLink(id: string, refs: PostRefs, key: number, asWritten = false): R
       <button type="button" key={key} className="md__post"
         title={`${id} · ${authorTitle(info.author, refs.cards)}`}
         onClick={(e) => { e.stopPropagation(); refs.onOpen(info.rootId ?? id) }}>
+        {info.author.startsWith("hu:") && <PersonIcon label="person" />}
         <SpeechBubbleIcon size={11} label={`Thread, ${name.text}`} />
         {name.text}, {clock(info.at)}
       </button>

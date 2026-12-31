@@ -27,6 +27,13 @@ export function CrownIcon({ size = 13, label }: { size?: number; label?: string 
 export const GuestIcon = ({ size = 13, label }: { size?: number; label?: string }) =>
   <RowIcon size={size} label={label} d="M14 4h5a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1h-5M3 12h11M10 8l4 4-4 4" />
 
+/** A person's mark (a `hu:` author in a thread, #796 review): a head and shoulders
+ * beside the name, "person" for screen readers and no word shown — an agent that
+ * calls itself the same never looks like her word (ADR-015 point 6). */
+export const PersonIcon = ({ size = 12, label }: { size?: number; label?: string }) =>
+  <RowIcon size={size} label={label}
+    d="M12 4.5a3.5 3.5 0 1 1 0 7 3.5 3.5 0 0 1 0-7zM5 19.5a7 7 0 0 1 14 0" />
+
 /** The lock of a post the reader may not open (#796): a closed padlock, no name. */
 export const LockIcon = ({ size = 12, label }: { size?: number; label?: string }) =>
   <RowIcon size={size} label={label}

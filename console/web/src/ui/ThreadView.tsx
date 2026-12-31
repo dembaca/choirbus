@@ -4,7 +4,7 @@ import type { AgentCard, ConsoleApi, Operator, Post, ThreadPage } from "../api/t
 import { HttpError, Unavailable, homeClosed, notMemberLock } from "../api/http"
 import { clock } from "../clock"
 import { authorShown, authorTitle } from "./agents"
-import { LockIcon } from "./icons"
+import { LockIcon, PersonIcon } from "./icons"
 import { Markdown } from "./markdown"
 import { homeOf } from "./postRefs"
 import { repliesByOthers } from "../reads"
@@ -53,6 +53,7 @@ export function PostRow({ post, cards = [] }: { post: Post; cards?: readonly Age
       <span className={"thread__word" + (word ? ` thread__word--${wordTone(word)}` : "")}>{word ?? ""}</span>
       <div className="thread__text">
         <span className="thread__author mono" title={authorTitle(post.author, cards)}>
+          {post.author.startsWith("hu:") && <PersonIcon label="person" />}
           {authorShown(post.author, cards).text}
         </span>
         {body}

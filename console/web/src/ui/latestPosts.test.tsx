@@ -183,6 +183,25 @@ describe("the author's name of a post or a reference (#796)", () => {
     expect(row).toContain("avocet-7")
     expect(row).toContain('title="avocetg3kil2h32zqhbbgo6qzqu"')
   })
+
+  it("marks a person's word beside her name, never an agent's, in the row and the link alike (#796 review)", () => {
+    // ADR-015 point 6: a person and an agent that calls itself the same must not look
+    // alike — a small person icon, "person" for screen readers, no word shown
+    const refs = refsOf([{ id: "n1:dev:3", rootId: null, author: "hu:robin", at }], [], cards)
+    const link = renderToStaticMarkup(<MarkdownInline text="see n1:dev:3" refs={refs} />)
+    expect(link).toContain('aria-label="person"')
+    expect(link).toContain("robin,")
+    const row = renderToStaticMarkup(<PostRow post={{
+      id: "n1:dev:3", rootId: null, author: "hu:robin", at, message: "a post",
+    }} cards={cards} />)
+    expect(row).toContain('aria-label="person"')
+    expect(row).toContain("robin")
+    // an agent's word, even one that calls itself "robin", carries no person mark
+    const agent = cardsOf([{ name: "stated", statedName: "robin" }])
+    expect(renderToStaticMarkup(<PostRow post={{
+      id: "n1:dev:3", rootId: null, author: "stated", at, message: "a post",
+    }} cards={agent} />)).not.toContain('aria-label="person"')
+  })
 })
 
 describe("what a failed read of a thread says (#796)", () => {
