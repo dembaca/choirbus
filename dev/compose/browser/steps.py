@@ -231,6 +231,21 @@ class Authenticator:
         got: dict[str, Any] = self._cdp.send("WebAuthn.getCredentials", {"authenticatorId": self._id})
         return sum(int(c.get("signCount", 0)) for c in got["credentials"])
 
+    def refuse(self, refuses: bool = True) -> None:
+        """From now on the person is not verified, and the page's question for a passkey fails with the error it also
+        gets when a person cancels (`NotAllowedError`: WebAuthn does not tell the two apart); `refuse(False)` ends it."""
+        self._cdp.send("WebAuthn.setUserVerified", {"authenticatorId": self._id, "isUserVerified": not refuses})
+
+    def share_with(self, other: Authenticator) -> None:
+        """Puts its passkeys into another browser's too, as a password manager that syncs them does. Their private keys
+        pass through here: none is returned or kept, and no error may quote one."""
+        try:
+            got: dict[str, Any] = self._cdp.send("WebAuthn.getCredentials", {"authenticatorId": self._id})
+            for passkey in got["credentials"]:
+                other._cdp.send("WebAuthn.addCredential", {"authenticatorId": other._id, "credential": passkey})
+        except Exception as exc:  # noqa: BLE001 - its text may quote what was sent
+            raise StepFailed(f"the passkeys did not get into the other browser ({type(exc).__name__})") from None
+
 
 # --- the pages, by role and label ---------------------------------------------------------
 
@@ -271,6 +286,19 @@ def passkey_listed(page: Page, device: str) -> None:
     except Error:
         said = keys.get_by_role("status").all_inner_texts()
         raise StepFailed(f"the page does not list the passkey {device!r}; it says {said}") from None
+
+
+def remove_passkey(page: Page, device: str) -> None:
+    """"Remove" on the passkey's badge, and yes to the browser's own question."""
+    keys = page.get_by_role("region", name="Your Passkeys", exact=True)
+    badge = keys.get_by_role("button", name=f"Remove {device}", exact=True)
+    page.once("dialog", lambda dialog: dialog.accept())
+    badge.click()
+    try:
+        badge.wait_for(state="detached")
+    except Error:
+        said = keys.get_by_role("status").all_inner_texts()
+        raise StepFailed(f"the passkey {device!r} is still listed; the page says {scrub(str(said))[:300]}") from None
 
 
 def home_row(page: Page, home: str) -> Locator:
@@ -347,10 +375,93 @@ def default_settings(page: Page) -> Locator:
     return page.get_by_role("region", name="Default Settings", exact=True)
 
 
+FOREIGN = "Accept foreign requests from"
+OWN_READING = "/v1/trust/own"       # the page's read of the person's own signed settings; its "Try again" adds /retry
+
+
 def foreign_level(page: Page, level: str) -> Locator:
-    """A level of "Accept foreign requests from" for all homes: "Nobody", "People I approve"."""
-    return default_settings(page).get_by_role("group", name="Accept foreign requests from", exact=True) \
-        .get_by_role("button", name=level, exact=True)
+    """A level of "Accept foreign requests from" for all homes: "Nobody", "People I approve", "Home members"."""
+    return default_settings(page).get_by_role("group", name=FOREIGN, exact=True).get_by_role("button", name=level, exact=True)
+
+
+def foreign_level_of(page: Page, home: str) -> Locator:
+    """The choice of the same for one own home, whose row must be open: "" (Default), "nobody", "approved", "members"."""
+    return home_row(page, home).get_by_label(f"{FOREIGN} in {home}", exact=True)
+
+
+def setting_says(page: Page, text: str) -> Locator:
+    """What the box of the default settings says of a setting's state, or of a signing."""
+    return default_settings(page).get_by_role("status").filter(has_text=re.compile(rf"^{re.escape(text)}$"))
+
+
+def start_over(page: Page) -> Locator:
+    """The way out where the page knows of a newer foreign requests' setting and cannot show it."""
+    return default_settings(page).get_by_role("button", name=f"Start over: {FOREIGN}", exact=True)
+
+
+def foreign_ready(page: Page) -> bool:
+    """Waits until a level can be picked. Where a test before signed the person's setting with a passkey that is gone
+    since, the page says "Changed elsewhere": then this starts over. Whether it did: the signature is asked about then."""
+    open_level = default_settings(page).get_by_role("group", name=FOREIGN, exact=True) \
+        .get_by_role("button", name="Nobody", exact=True, disabled=False)
+    left = start_over(page)
+    open_level.or_(left).first.wait_for(timeout=60_000)
+    if not left.is_visible():
+        return False
+    left.click()
+    return True
+
+
+def click_sign(page: Page, where: Locator, asks: bool, says: str = "") -> None:
+    """"Sign" in the box or in a home's row. `asks`: a question with a "Sign" of its own comes before the passkey's,
+    which it does where people or "Home members" are let in or something is lost; `says`: a line it must have."""
+    where.get_by_role("button", name="Sign", exact=True).first.click()
+    if not asks:
+        return
+    question = page.get_by_role("alertdialog", name="Sign 1 setting", exact=True)
+    if says:
+        question.get_by_text(says, exact=True).wait_for()
+    question.get_by_role("button", name="Sign", exact=True).click()
+
+
+def sign_picked(page: Page, where: Locator, asks: bool = False, says: str = "") -> None:
+    """The same to its end: "Sign" goes once the record is sent, else the page says why not."""
+    click_sign(page, where, asks, says)
+    try:
+        where.get_by_role("button", name="Sign", exact=True).first.wait_for(state="detached")
+    except Error:
+        said = where.get_by_role("status").all_inner_texts()
+        raise StepFailed(f"the setting was not signed; the page says {scrub(str(said))[:300]}") from None
+
+
+def count_sent(page: Page) -> Callable[[], int]:
+    """How many signed settings the page has sent since, to whatever home."""
+    sent: list[None] = []
+
+    def asked(request: Any) -> None:
+        if request.method == "POST" and urlsplit(request.url).path == "/v1/trust/send":
+            sent.append(None)
+
+    page.on("request", asked)
+    return lambda: len(sent)
+
+
+def fail_own_reading(page: Page) -> None:
+    """Each read of the person's own settings gets no answer in this page, as with a network that fails, until its
+    "Try again" is clicked. The console and the bus are sound: only the page is tested so."""
+    failing = [True]
+
+    def asked(request: Any) -> None:
+        if urlsplit(request.url).path == f"{OWN_READING}/retry":
+            failing.clear()
+
+    page.on("request", asked)
+    page.route(f"**{OWN_READING}", lambda route: route.abort() if failing else route.continue_())
+
+
+def try_again(page: Page) -> Locator:
+    """Where neither of the two settings could be read: one button for both."""
+    return default_settings(page).get_by_role("button", name="Try again: Default Settings", exact=True)
 
 
 def others_home(page: Page, home: str, owner: str) -> Locator:

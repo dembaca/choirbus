@@ -65,6 +65,23 @@ def test_any_other_refusal_is_a_fault(watch_module: ModuleType, status: int, met
         _answer(watch_module, status, method, url, home, state).check()
 
 
+@pytest.mark.parametrize(("status", "method", "url", "home", "state", "fault"), [
+    (403, "POST", SEND, "browser-17", "refused", False), (403, "POST", SEND, "lab", "refused", False),
+    (403, "POST", SEND, "browser-18", "refused", True), (403, "POST", SEND, None, "refused", True),
+    (403, "POST", SEND, "browser-17", "login_stale", True), (403, "GET", SEND, "browser-17", "refused", True),
+    (403, "POST", f"{CONSOLE}/v1/keys/act", "browser-17", "refused", True), (500, "POST", SEND, "browser-17", "refused", True)])
+def test_homes_of_other_tests_may_refuse_a_setting_only_where_the_test_said_so(
+        watch_module: ModuleType, status: int, method: str, url: str, home: str | None, state: str, fault: bool) -> None:
+    watch = watch_module.Watch(CONSOLE)
+    watch.agents_only_in("browser-18")
+    sent = None if home is None else json.dumps({"home": home, "envelope": FREE})
+    watch.answered(status, method, url, lambda: sent, lambda: json.dumps({"state": state}).encode())
+    if not fault:
+        return watch.check()
+    with pytest.raises(watch_module.PageFault, match=str(status)):
+        watch.check()
+
+
 def test_a_fault_shows_no_query_no_home_and_of_the_body_the_state_word(watch_module: ModuleType) -> None:
     with pytest.raises(watch_module.PageFault) as fault:
         _answer(watch_module, 403, "POST", f"{SEND}?code=abcdefgh", "browser-17", "refused").check()
@@ -420,3 +437,96 @@ def test_a_new_session_is_not_the_one_before(steps: ModuleType, monkeypatch: pyt
     monkeypatch.setattr(steps, "person_session", lambda user: asked.append(user in steps._sessions))
     steps.new_session("carol")
     assert asked == [False]
+
+
+PRIVATE = "the-private-" + "key-of-a-passkey"
+
+
+class _Cdp:
+    """A virtual authenticator's end of the browser's protocol."""
+
+    def __init__(self, passkeys: list[dict[str, Any]], quotes: bool = False) -> None:
+        self.passkeys, self.quotes, self.verified = passkeys, quotes, True
+
+    def send(self, what: str, how: dict[str, Any] | None = None) -> dict[str, Any]:
+        if what == "WebAuthn.addCredential":
+            assert how
+            if self.quotes:
+                raise RuntimeError(f"cannot add {how}")
+            self.passkeys.append(how["credential"])
+        elif what == "WebAuthn.setUserVerified":
+            assert how
+            self.verified = how["isUserVerified"]
+        return {"authenticatorId": "one", "credentials": self.passkeys}
+
+
+def _authenticator(steps: ModuleType, cdp: _Cdp) -> Any:
+    return steps.Authenticator(SimpleNamespace(context=SimpleNamespace(new_cdp_session=lambda _page: cdp)))
+
+
+def test_a_shared_passkey_is_in_both_browsers(steps: ModuleType) -> None:
+    passkey = {"credentialId": "a", "rpId": "localhost", "privateKey": PRIVATE, "signCount": 3}
+    second = _Cdp([])
+    other = _authenticator(steps, second)
+    assert _authenticator(steps, _Cdp([passkey])).share_with(other) is None, "nothing of it is returned"
+    assert second.passkeys == [passkey]
+    assert (other.relying_parties(), other.signatures()) == (["localhost"], 3)
+
+
+def test_a_passkey_that_cannot_be_shared_is_not_in_the_error(steps: ModuleType) -> None:
+    first = _authenticator(steps, _Cdp([{"credentialId": "a", "privateKey": PRIVATE}]))
+    with pytest.raises(steps.StepFailed) as failed:
+        first.share_with(_authenticator(steps, _Cdp([], quotes=True)))
+    assert str(failed.value) == "the passkeys did not get into the other browser (RuntimeError)"
+    # nor does pytest show the first error above it
+    assert failed.value.__cause__ is None and failed.value.__suppress_context__
+
+
+def test_a_refusing_person_is_asked_again_later(steps: ModuleType) -> None:
+    cdp = _Cdp([])
+    one = _authenticator(steps, cdp)
+    one.refuse()
+    assert cdp.verified is False
+    one.refuse(False)
+    assert cdp.verified is True
+
+
+class _Asking:
+    """A page whose requests go past what a test hung in."""
+
+    def __init__(self) -> None:
+        self.seen: list[Any] = []
+        self.answers: Any = None
+
+    def on(self, event: str, call: Any) -> None:
+        assert event == "request"
+        self.seen.append(call)
+
+    def route(self, _pattern: str, answers: Any) -> None:
+        self.answers = answers
+
+    def asks(self, method: str, path: str) -> str:
+        for call in self.seen:
+            call(SimpleNamespace(method=method, url=f"{CONSOLE}{path}"))
+        did: list[str] = []
+        if self.answers and path == "/v1/trust/own":
+            self.answers(SimpleNamespace(abort=lambda: did.append("fails"), continue_=lambda: did.append("goes on")))
+        return "".join(did)
+
+
+def test_the_own_settings_cannot_be_read_until_try_again(steps: ModuleType) -> None:
+    page = _Asking()
+    steps.fail_own_reading(page)
+    assert [page.asks("GET", path) for path in ("/v1/trust/own", "/v1/keys", "/v1/trust/own")] == ["fails", "", "fails"]
+    page.asks("POST", "/v1/trust/own/retry")
+    assert [page.asks("GET", "/v1/trust/own") for _ in range(2)] == ["goes on", "goes on"]
+
+
+def test_only_the_settings_a_page_sends_are_counted(steps: ModuleType) -> None:
+    page = _Asking()
+    sent = steps.count_sent(page)
+    for method, path in (("GET", "/v1/trust/own"), ("POST", "/v1/keys/act"), ("GET", "/v1/trust/send")):
+        page.asks(method, path)
+    assert sent() == 0
+    page.asks("POST", "/v1/trust/send")
+    assert sent() == 1

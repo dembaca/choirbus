@@ -24,7 +24,7 @@ WATCH: pytest.StashKey[Watch] = pytest.StashKey()       # and what went wrong in
 
 # run.sh stops all tests after 12 minutes, and then nothing of what they said is printed. So a test begins only when it
 # could use up its own limit, then PICTURE_SEC and TEARDOWN_SEC, and still end before that: the pictures (320 s) until
-# 5:00, any other (180 s) until 7:20. In run 52872328582 the pictures began after 2:40 and the last test after 4:35.
+# 5:00, one of 180 s until 7:20, one of 150 s until 7:50. In run 52872328582 the pictures began after 2:40 and the last test after 4:35.
 ALL_SEC = 710       # the 12 minutes, less what pytest needs to start
 PICTURE_SEC = 30
 TEARDOWN_SEC = 60
@@ -162,6 +162,12 @@ def new_context(chromium: Browser, request: pytest.FixtureRequest) -> Iterator[C
 @pytest.fixture
 def page(new_context: Callable[..., BrowserContext]) -> Page:
     return new_context().new_page()
+
+
+@pytest.fixture
+def agents_only_in(new_context: Callable[..., BrowserContext], request: pytest.FixtureRequest) -> Callable[[str], None]:
+    """`agents_only_in(home)`: the person has homes of other tests, whose agents ended with them (watch.py)."""
+    return request.node.stash[WATCH].agents_only_in
 
 
 @pytest.fixture(scope="session")

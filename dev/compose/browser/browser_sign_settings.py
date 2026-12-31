@@ -1,8 +1,8 @@
 """Settings made without a passkey, then signed with the first one through "Sign N settings" (#1595, RT-6.64).
 
-What this does not prove: a second browser, a gesture cancelled or refused on the way ("Continue", "Try again"), the
-pop-up of a login older than ten minutes, a setting's end, and what a followed task or a held request then does. The
-virtual authenticator answers by itself, so nothing here is about a person's touch."""
+What this does not prove: a gesture cancelled or refused on the way ("Continue", "Try again"), the pop-up of a login
+older than ten minutes, a setting's end, and what a followed task or a held request then does. The virtual authenticator
+answers by itself, so nothing here is about a person's touch."""
 
 from __future__ import annotations
 

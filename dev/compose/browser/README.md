@@ -10,22 +10,26 @@ MCP server is their agent on the bus.
 | `browser_coordinator.py` | "No coordinator" signed with the passkey: the agent's host checks the signature and has no crown, the switch stands after a reload and also without the browser's own memory of it; then back | how the switch looks; the 180 days' end |
 | `browser_closing_a_home.py` | one home closed on the open page: the next ask in the other home can be answered within 45 s, with no new credential, login or page load (#1803) | other people's open consoles |
 | `browser_full_card.py` | "go" is held back while the ask's class is not known and "no-go" is not (#1771); then a signed "go" reaches the agent | why a card would be late: the test puts `class_pending` into the server's answer itself, so that half checks the page alone |
-| `browser_sign_settings.py` | alice, who never had a passkey, saves "Accept foreign requests from" and "Accept tasks from" unsigned; her first passkey signs both through "Sign 2 settings", one signature each; her agent's host first counts the unsigned records, then the signed ones; nothing is "not signed" after a reload (RT-6.64) | another browser, a gesture cancelled on the way, a login older than ten minutes, what a followed task or a held request then does |
+| `browser_sign_settings.py` | alice, who never had a passkey, saves "Accept foreign requests from" and "Accept tasks from" unsigned; her first passkey signs both through "Sign 2 settings", one signature each; her agent's host first counts the unsigned records, then the signed ones; nothing is "not signed" after a reload (RT-6.64) | a gesture cancelled on the way, a login older than ten minutes, what a followed task or a held request then does |
+| `browser_two_browsers.py` | bob in two browsers (#1595, RT-6.52 step 1f). A setting signed in the first shows in a second one that never kept it; what the second changes, the first takes over without a reload, and its next signature keeps the change, at the agent's host too. In the other test a refused gesture signs and sends nothing and the setting can be signed after it; once the passkey that signed is replaced, both browsers say "Changed elsewhere", and only "Start over" and the new passkey sign again | why a read would fail: the test aborts the page's own request, so "Could not be read" and "Try again" are proven of the page alone; a person's own Cancel: the authenticator refuses in their place |
 | `browser_pictures.py` | every view opens with its content, for bob, an operator; a picture of each at 1280 and 390 px, light and dark | that a picture looks right: a person looks at them |
 
 The tests share one stack and depend on no order: each makes its own homes and agents, and those that need a passkey
 begin with an empty key list and leave one (`no_passkeys`). The exception is `browser_sign_settings.py`:
-only a person who never had a passkey can leave a setting unsigned, so alice belongs to it and it runs once per stack. Two things of the services show in them:
+only a person who never had a passkey can leave a setting unsigned, so alice belongs to it and it runs once per stack. Three things of the services show in them:
 
 - **A home made right after the bridge's start** may get no asks until another home comes (`first_home` in
   `conftest.py` says why, #1882): the run makes one home that nobody uses first. That steps round the gap, no test covers it.
 - **The login service takes ten requests of a person at once, then two a second**, the page's and the test's alike.
   A test waits `REFILL_MS` where a click right after a page load would be refused with a 429 (#1883).
+- **The login service holds eight logins of a person at once**, an ended one for 15 minutes more. Counted from the code,
+  carol's tests and bob's come to about seven each: a further test that signs in as one of them may be the ninth.
 
 **What fails a test beside its own steps** (`watch.py`): an uncaught error of a page, and any answer of the console's
 from 400 on, but for two. A 429 is allowed until #1883 is fixed, and the log says how many there were. A 403 `refused`
 of `POST /v1/trust/send` is allowed for a home the tests did not make: the page sends a setting to every home of the
-person and passes over one without an agent of theirs.
+person and passes over one without an agent of theirs. `browser_two_browsers.py` alone says `agents_only_in(home)`: for
+bob's homes of other tests, whose agents ended with them, it is allowed then too, never for the home of its own agent.
 
 **A test that hangs** ends by its own limit (`pytest.ini`), with its picture and its teardown, and what the others said
 is still printed. No test begins so late that `run.sh`'s limit for all of them could strike first (`conftest.py`).
@@ -40,8 +44,8 @@ seeds and throws away the default stack, and a browser does not start in the san
 | `install.sh` | downloads Chromium, with a second try, and shows that it starts |
 | `run.sh` | calls it, seeds the stack, runs the tests, throws the stack away also after a failure; prints how long each phase took and the memory in use once |
 | `browser_*.py` | the tests; no other pytest run collects files of that name (`pytest.ini`) |
-| `conftest.py` | the fixtures: `page`, `new_context(width=…)`, `home(person)`, `no_passkeys(person)`, `agent(person, home)`, `screenshot(page, name)` |
-| `steps.py` | signing in, the virtual authenticator (one per page, a pop-up needs its own), a person's home and keys, and every selector of a console page, by role and label |
+| `conftest.py` | the fixtures: `page`, `new_context(width=…)`, `home(person)`, `no_passkeys(person)`, `agent(person, home)`, `agents_only_in(home)`, `screenshot(page, name)` |
+| `steps.py` | signing in, the virtual authenticator (one per page, a pop-up needs its own; `share_with` puts its passkeys into another one), a person's home and keys, and every selector of a console page, by role and label |
 | `agents.py` | an agent on the bus: the smoke test's `Agent` in a thread of its own; its files stay out of `secrets/`, its server's log is never shown |
 | `watch.py` | what the browser saw go wrong beside a test's steps (above) |
 | `compose.runner.yml` | laid over `compose.yml`: the bus's services run as the runner's user, who owns `secrets/` |
