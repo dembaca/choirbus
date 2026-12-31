@@ -919,6 +919,47 @@ def test_the_smallest_valid_message_of_each_kind_is_accepted() -> None:
     assert decode(encode(with_mm)) == with_mm
 
 
+def test_a_reaction_named_by_its_mattermost_id_needs_no_sequence() -> None:
+    """Plan B piece 7: `mm_ref` stands where `ref` would — a reaction with the id and no sequence is
+    accepted, and it is the id that is carried (nothing refused here that was accepted before)."""
+    m = Message("reaction", emoji="x", mm_ref=MM_ID)
+    assert m.ref is None
+    back = decode(encode(m))
+    assert back == m and back.ref is None and back.mm_ref == MM_ID
+
+
+def test_a_post_with_exactly_ten_files_is_accepted() -> None:
+    """`MAX_FILES` is the bound, not one less: ten distinct ids go, the eleventh is refused."""
+    ten = tuple(MM_ID[:-1] + str(i) for i in range(10))
+    m = Message("post", "x", files=ten)
+    back = decode(encode(m))
+    assert back == m and back.files == ten
+
+
+def test_a_fault_in_the_head_wins_over_a_fault_in_the_props() -> None:
+    """The order of the checks is the wire's: kind and text are read before the props."""
+    _refused(Message("dm", "x", props={"a": 1}),
+             "unknown kind")  # nothing under the bus's props prefix, and the kind is wrong first
+
+
+def test_a_fault_in_the_mattermost_ids_wins_over_a_fault_in_the_files() -> None:
+    """`mm_root` and `mm_ref` are read before the files: a bad one says so, not the files."""
+    _refused(Message("post", "x", mm_root="short", files=[MM_ID]),  # type: ignore[arg-type]
+             "mm_root is a Mattermost post id, on a post without root")
+
+
+def test_a_fault_in_the_files_wins_over_the_shape_of_a_reaction() -> None:
+    """The files come before the shape: a reaction carrying files is refused as a post's field
+    before anyone asks for its ref."""
+    _refused(Message("reaction", files=(MM_ID,)), "only a post carries files")
+
+
+def test_an_emoji_that_is_not_a_string_is_refused_as_missing() -> None:
+    """A number where the emoji belongs is no emoji, and says what a missing one says."""
+    _refused(Message("reaction", ref=1, emoji=5),  # type: ignore[arg-type]
+             "a reaction needs an emoji")
+
+
 def test_a_message_with_two_faults_fails_with_the_first_faults_text() -> None:
     """Order counts: the same message must fail with the same text before and after any split."""
     _refused(Message("dm", 5), "unknown kind")  # kind before text  # type: ignore[arg-type]
