@@ -467,75 +467,11 @@ func (b *Bridge) catchUp(ctx context.Context, h *home, conn uint64) {
 		if !b.recordsRead() {
 			return errRecordsPending
 		}
-		if b.me == "" {
-			me, err := b.MM.Me(ctx)
-			if err != nil {
-				return err
-			}
-			b.me = me
-		}
-		// Every time, not only while no id is cached: ChannelID is the guard of ADR-016 decision 4
-		// (a home that is not public takes nothing from an open channel), kept for a short while.
-		cid, err := b.Homes.ChannelID(ctx, h.name)
-		if err != nil {
-			b.unbind(h)
+		lower, now, firstStart, err := b.catchUpWindow(ctx, h)
+		if err != nil || firstStart {
 			return err
 		}
-		if h.cid != cid {
-			b.unbind(h)
-			h.cid = cid
-			b.byCID[cid] = h
-		}
-		local := b.Now()
-		now, err := b.MM.ServerTime(ctx)
-		if err != nil {
-			return err
-		}
-		b.offset = now - local.UnixMilli()
-		wm, ok, err := b.Store.Watermark(ctx, h.name)
-		if err != nil {
-			return fmt.Errorf("BUS_BRIDGE: %w", err)
-		}
-		if !ok {
-			if err := b.Store.SetWatermark(ctx, h.name, now); err != nil {
-				return fmt.Errorf("BUS_BRIDGE: %w", err)
-			}
-			h.wm = now
-			b.Log.Info("inbound: first start of a home; nothing from before it is carried",
-				"home", h.name, "watermark", now)
-			return nil
-		}
-		h.wm = wm
-		lower := wm - b.Margin.Milliseconds()
-		if floor := now - b.Reach.Milliseconds(); lower < floor {
-			b.Log.Warn("inbound: a gap longer than the catch-up reaches; older posts are not carried",
-				"home", h.name, "watermark", wm, "from", floor)
-			lower = floor
-		}
-		posts, err := b.MM.PostsSince(ctx, h.cid, lower)
-		if err != nil {
-			return err
-		}
-		sort.SliceStable(posts, func(i, j int) bool {
-			if posts[i].CreateAt != posts[j].CreateAt {
-				return posts[i].CreateAt < posts[j].CreateAt
-			}
-			return posts[i].ID < posts[j].ID
-		})
-		for _, p := range posts {
-			if p.ChannelID != "" && p.ChannelID != h.cid {
-				continue
-			}
-			if p.CreateAt > lower {
-				if err := b.post(ctx, h, fromREST(p), true, lower); err != nil {
-					return err
-				}
-			}
-			if err := b.reactionsOf(ctx, h, p, lower); err != nil {
-				return err
-			}
-		}
-		return b.advance(ctx, h, now)
+		return b.catchUpCarry(ctx, h, lower, now)
 	}()
 	if err != nil {
 		b.guard(h, err)
@@ -546,6 +482,90 @@ func (b *Bridge) catchUp(ctx context.Context, h *home, conn uint64) {
 	}
 	h.stopped, h.caughtUp, h.loggedErr = false, conn, ""
 	b.signal(ctx, h)
+}
+
+// catchUpWindow is where the read starts: the bridge's own id, the home's
+// channel - every time, the guard of ADR-016 decision 4 - the server's clock,
+// the watermark and the bound, floored at what the catch-up reaches. firstStart
+// says the home was never read before: its watermark is set and nothing from
+// before it is carried.
+func (b *Bridge) catchUpWindow(ctx context.Context, h *home) (lower, now int64, firstStart bool, err error) {
+	if b.me == "" {
+		me, err := b.MM.Me(ctx)
+		if err != nil {
+			return 0, 0, false, err
+		}
+		b.me = me
+	}
+	// Every time, not only while no id is cached: ChannelID is the guard of ADR-016 decision 4
+	// (a home that is not public takes nothing from an open channel), kept for a short while.
+	cid, err := b.Homes.ChannelID(ctx, h.name)
+	if err != nil {
+		b.unbind(h)
+		return 0, 0, false, err
+	}
+	if h.cid != cid {
+		b.unbind(h)
+		h.cid = cid
+		b.byCID[cid] = h
+	}
+	local := b.Now()
+	now, err = b.MM.ServerTime(ctx)
+	if err != nil {
+		return 0, 0, false, err
+	}
+	b.offset = now - local.UnixMilli()
+	wm, ok, err := b.Store.Watermark(ctx, h.name)
+	if err != nil {
+		return 0, 0, false, fmt.Errorf("BUS_BRIDGE: %w", err)
+	}
+	if !ok {
+		if err := b.Store.SetWatermark(ctx, h.name, now); err != nil {
+			return 0, 0, false, fmt.Errorf("BUS_BRIDGE: %w", err)
+		}
+		h.wm = now
+		b.Log.Info("inbound: first start of a home; nothing from before it is carried",
+			"home", h.name, "watermark", now)
+		return 0, 0, true, nil
+	}
+	h.wm = wm
+	lower = wm - b.Margin.Milliseconds()
+	if floor := now - b.Reach.Milliseconds(); lower < floor {
+		b.Log.Warn("inbound: a gap longer than the catch-up reaches; older posts are not carried",
+			"home", h.name, "watermark", wm, "from", floor)
+		lower = floor
+	}
+	return lower, now, false, nil
+}
+
+// catchUpCarry carries what the read finds: the home's posts since the bound,
+// oldest first, a post as it is now and the reactions it says, then the
+// watermark moves to the server's clock.
+func (b *Bridge) catchUpCarry(ctx context.Context, h *home, lower, now int64) error {
+	posts, err := b.MM.PostsSince(ctx, h.cid, lower)
+	if err != nil {
+		return err
+	}
+	sort.SliceStable(posts, func(i, j int) bool {
+		if posts[i].CreateAt != posts[j].CreateAt {
+			return posts[i].CreateAt < posts[j].CreateAt
+		}
+		return posts[i].ID < posts[j].ID
+	})
+	for _, p := range posts {
+		if p.ChannelID != "" && p.ChannelID != h.cid {
+			continue
+		}
+		if p.CreateAt > lower {
+			if err := b.post(ctx, h, fromREST(p), true, lower); err != nil {
+				return err
+			}
+		}
+		if err := b.reactionsOf(ctx, h, p, lower); err != nil {
+			return err
+		}
+	}
+	return b.advance(ctx, h, now)
 }
 
 // reactionsOf carries what the read says changed in a post's reactions: a
