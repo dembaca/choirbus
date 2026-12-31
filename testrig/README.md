@@ -376,7 +376,7 @@ DM cannot be read again) and tells x once to write anew (RT-6.63 step 7). **14**
 from" Q's coordinator counts at a (P's agent; RT-6.64, RT-6.54 steps 2 to 4): q's `TASK` root and
 its reply in that thread arrive at a `followed` with the record's id and `followed_by` P, still
 `foreign` and never `from_trusted_human` (step 5), while a root that is no `TASK`, a reply under it,
-a `TASK` after the record ran out and a `TASK` with no record carry no follow mark. **8c**, the same process all along:
+a `TASK` after the record ran out and a `TASK` with no record carry no follow mark. **The crown moving between two sessions** (`test_lab_the_crown_moves_between_two_sessions`): x, the first session of the home, wears the crown and y, the second, does not beside x; x releases it with a HANDOVER naming y, y's take makes it the taker, and both `bus_info` views agree — with both crown logs naming the way it moved (x `lost` by `release`, y `gained` over `nats`, no `lapsed` of a silent holder). **An answer in the first seconds after a start** (`test_lab_an_answer_in_the_first_seconds_after_a_start`): a asks its person and ends; the person's yes goes onto the bus as the next process starts, before that process's first `wait_for_events`; it arrives once, counts as trusted, and the ask record names it chosen. **8c**, the same process all along:
 after a yes, the NATS connection is gone longer than the attestation holds (12 s, the server
 away 14 s); as it comes back the person answers the ask again (no), takes the yes back,
 writes in its thread, or answers a new ask (asked after the first was closed, with two
@@ -431,12 +431,12 @@ What the stand-ins leave out, beside the 8c differences above:
   the DM consumer is kept where the login service remakes it after what it delivered. No KEYS
   stream and no keys consumer (the key list records, RT-6.55): the attestation's `owner_key_list`
   is the only word on a person's keys.
-- **The lab round:** of its tests (#1810) this round runs 8 (with 8b and 8c), 9, 14 and 17, and of
+- **The lab round:** of its tests (#1810) this round runs 8 (with 8b and 8c), 9, 14, 17, the crown moving
+  between two sessions and an answer in the first seconds after a start, and of
   14 and 17 only the part with an unsigned setting (RT-6.64): a setting signed with a passkey needs
   the console in a browser. Not covered here: every test of the console in a browser (asks and
-  permission cards, passkeys, a member's view, the console after a NATS restart), the crown moving
-  between two sessions, an answer in the first seconds after a start, a real Claude Code, a real
-  Mattermost and its mobile app.
+  permission cards, passkeys, a member's view, the console after a NATS restart), a real Claude Code, a
+  real Mattermost and its mobile app.
 
 What the compose version adds: the real bridge's copies and history, the real login service's
 records, Mattermost people; the login service's `Lifetime` is a constant there, so 8b and 8c
