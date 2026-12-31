@@ -430,7 +430,8 @@ describe("RT-6.55 step 5 a mandate whose passkey was removed (#1768)", () => {
     expect(sign?.props).toMatchObject({ "aria-label": SIGN, disabled: true, title: NO_RIGHT_TIP })
   })
 
-  it.each([["an end", { coordinator: "", note: "" }], ["one past its end date", { until: NOW - 1 }]])("says nothing of %s", (_what, over) => {
+  it.each([["an end", { coordinator: "", note: "" }], ["one past its end date", { until: NOW - 1 }],
+    ["one that ends later today", { until: NOW - NOW % 86400 + 86399 }]])("says nothing of %s", (_what, over) => {
     kept(over)
     expect(page(undefined, undefined, undefined, lost).text()).not.toContain("passkey removed")
   })
