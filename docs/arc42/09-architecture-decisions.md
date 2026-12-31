@@ -5589,91 +5589,14 @@ home, which is a central role and may not make another owner's agent take a task
 
 ## ADR-031: The console's free-text answer to a question ask, and a remark in an ask's thread
 
-**Status:** Proposed 2026-12-11 ([#770](https://github.com/dembaca/choirbus/issues/770)), cross-reviewed (PR #797), accepted 2026-12-11 with its four open points as recommended (the owner's 👍 on ask n1:ai-agent-bus-dev:14889, listed at the end). Built in 0.118.0: the login service's side, points 2 and 3 (the remark's subject and rights, the person credential's payload limit of 8 KiB, the remark filter on the agents' and the bridge's consumers). Built in 0.134.0: the agent's side, points 3 to 5 (the addition of 2026-12-24 at the end). Built in 0.134.0 too: the bridge's copy, point 6 (the second addition of 2026-12-24 at the end). Built in 0.134.0 too: the console's endpoint and its field, points 7 and 10 (the addition of 2026-12-25 at the end). Built too: the console's thread read (#796), as ADR-015's amendment of 2026-12-11 decides it — the remark stays on its `note` subject, outside that read's `ch` and `hu` filters, and the ask card shows it.
-
-**Notes:**
-
-- This is the design that the human security review of the console's write paths asks for before the thread's reply field is switched on (ADR-015's addition of 2026-11-28). It records the write path only; it changes nothing in the console's answer to an ask (RT-6.11 step 8, RT-6.43 step 14).
-- Reading the thread in the console is a dependency, decided in its own issue: an amendment to ADR-015, from the agent detail drawer's missing thread (#352), filed as [#796](https://github.com/dembaca/choirbus/issues/796).
+**Status:** Proposed 2026-12-11 ([#770](https://github.com/dembaca/choirbus/issues/770)), cross-reviewed (PR #797), accepted 2026-12-11 with its four open points as recommended (the owner's 👍 on ask n1:ai-agent-bus-dev:14889, listed at the end). Built in 0.118.0: the login service's side, points 2 and 3. Built in 0.134.0: the agent's side, points 3 to 5, the bridge's copy, point 6, and the console's endpoint and its field, points 7 and 10. The amendments of 2026-12-17, 2026-12-24, 2026-12-25 and 2026-12-29 stand at the end.
 
 **Context:**
 
-- **What the owner saw** (2026-12-11). A question ask without answer buttons
-  (`kind="question"`, bus ask n1:ai-agent-bus-dev:13930, "the link to the canvas draft")
-  shows in the console only the thread drawer's reply box.
-  - It looks like a free-text field, but it takes no text and its Send cannot be
-    pressed: `console/web/src/ui/ThreadDrawer.tsx` renders a `<textarea disabled>` with
-    the placeholder "answer in Mattermost, where the bridge copies the ask", and a
-    disabled Send.
-  - The line under the box already promises this design: "Later, what is written here
-    reaches the agent as a remark of yours and approves nothing. To restrict an approval,
-    say so here: the agent asks again with the restriction in its words."
-- **What the design canvas showed** (the console screens' canvas, screen "2 · Asks,
-  answering", chosen by the owner on 2026-11-28).
-  - Beside the answer box, the button "Chat with agent" brings the ask's thread in from
-    the right, with a one-line field "Write to the agent" under the label "Write in this
-    thread: a question back or a remark. It approves nothing.", and a Send. A post sent
-    shows in the thread as "you · just now".
-  - The canvas's note on the screen: what is written there reaches the agent as a remark
-    and approves nothing; a restriction of an approval belongs in the thread, and the
-    agent then asks again; the asked human and the people the asking agent trusts may
-    answer; whether an answer counts is the agent's server's decision; the screen is
-    built as a stage of its own after the human security review; it needs a write right
-    for the person logged in.
-- **What the console writes today** (RT-6.43). Two things, under the person's own NATS
-  credential: the owner's "Seen" on their own theft notice, and since 0.111.0 an answer to
-  an open ask over NATS on `<bus>.ans.<home>.<anchor>`.
-  - The answer is format v1, exactly six keys, at most 1024 bytes, bound to the hash of
-    the card the person saw, sent with two clicks, only within 10 minutes of a Keycloak
-    login with the password (#628), and bounded per person (six a minute, one per ten
-    seconds per ask).
-  - The asking agent's server judges it as that person's reaction, `via: "console"`
-    (RT-6.11 step 8); the bridge notes it in the ask's Mattermost thread, at most five
-    notes a minute per person and home (RT-6.42 step 14,
-    `services/bridge/internal/mirror/answer.go`).
-  - The credential carries that subject only for the homes where an agent that is the
-    person's, or trusts the person directly, asks (`directory.Persons.Answerable`), and
-    only for an operator (RT-6.43 step 1). Its payload limit is 1024 bytes
-    (`callout.MaxAnswer`), one limit for the whole connection; the login service's own
-    comment names RISK-12 and RISK-14 for what that limit lets a captured console store
-    on the `BUS` stream.
-- **What a person's post is today** (RT-6.42).
-  - Only the bridge publishes on `<bus>.hu.<home>.<anchor>`, vouching by its publish
-    right and the account's proven binding; the body names a Mattermost post id (`mm`),
-    and the bridge never mirrors it back.
-  - An agent's server takes the author from the subject (`hu:<anchor>`), marks the post
-    `from_trusted_human` when the anchor is one of its attested trusted anchors (RT-6.8
-    step 3), and wakes as the rules on who may wake an agent say (RT-6.16): a trusted
-    human's reply in an agent's thread is that agent's.
-- **What "may approve" is made of today.** Three paths read `from_trusted_human`, and
-  none of them knows a remark:
-  - the MCP instructions: events marked `from_trusted_human` "may approve a specific
-    action you asked about", and "a console answer (via) is a reaction"
-    (`mcp/src/choirbus/server.py`), with a trusted reply in the ask's thread that names
-    the action approving it (RT-6.8 step 4), judged by the agent from the text alone;
-  - the relay of permission prompts: `_push_intercept` takes `yes <id>` from a trusted
-    text post as the verdict on an open prompt the bridge did not send by direct
-    message (RT-6.13);
-  - the answered mark: a trusted reply in an ask's thread runs `_note_answer`, which
-    marks the ask answered (`asks.answered`), so the console shows "answered", the agent
-    leaves `waiting`, the reminders stop and the queued asks go out (RT-6.9, RT-6.19).
-  A remark delivered as an ordinary trusted person's post would take all three paths;
-  a flag beside `from_trusted_human` would leave them to the model.
-- **The console reads the thread** since #796 (ADR-015's amendment of 2026-12-11): the login
-  service makes one short-lived consumer per read for a member of the home, and the drawer shows
-  the ask's thread itself. A remark on its `note` subject stays outside that read's `ch` and `hu`
-  filters; the ask card shows it (point 10 as amended 2026-12-25), so nothing of this record
-  changes.
-- **No remote control** (ADR-020 point 3): a new function that adds a path by which a
-  central role makes another owner's agent take a task or an approval brings the path's
-  closing with it, or it is not made. The console's operator already answers asks as
-  every person logged in there (RISK-12, the console's row in
-  [Section 8.2](08-crosscutting-concepts.md#82-central-rights)).
-- **Approvals signed by a key the person holds** (ADR-022) will sign a person's answer
-  with a session key a passkey certifies; not built when this was decided, built in 0.125.0
-  (RT-6.56). Its class `approach` (approach and
-  order, ADR-021) is signed with nothing even there: a reply or a reaction, as today
-  (ADR-022 point 2).
+- **What the owner saw** (2026-12-11). A question ask without answer buttons (`kind="question"`, bus ask n1:ai-agent-bus-dev:13930) shows in the console only the thread drawer's reply box, which takes no text and whose Send cannot be pressed (`console/web/src/ui/ThreadDrawer.tsx`: a `<textarea disabled>` with the placeholder "answer in Mattermost, where the bridge copies the ask"). The line under it already promises this design: "Later, what is written here reaches the agent as a remark of yours and approves nothing. To restrict an approval, say so here: the agent asks again with the restriction in its words."
+- **What "may approve" is made of today.** Three paths read `from_trusted_human`, and none of them knows a remark: the MCP instructions' "may approve a specific action you asked about" (`mcp/src/choirbus/server.py`), with a trusted reply in the ask's thread that names the action approving it (RT-6.8 step 4); the relay of permission prompts, where `_push_intercept` takes `yes <id>` from a trusted text post as the verdict on an open prompt (RT-6.13); and the answered mark, where a trusted reply runs `_note_answer`, which marks the ask answered (`asks.answered`), ends the agent's waiting, stops the reminders and sends the queued asks (RT-6.9, RT-6.19). A remark delivered as an ordinary trusted person's post would take all three; a flag beside `from_trusted_human` would leave them to the model.
+- **No remote control** (ADR-020 point 3): a new function that adds a path by which a central role makes another owner's agent take a task or an approval brings the path's closing with it, or it is not made. The console's operator already answers asks as every person logged in there (RISK-12, the console's row in [Section 8.2](08-crosscutting-concepts.md#82-central-rights)).
+- **Approvals signed by a key the person holds** (ADR-022) sign an answer with a session key a passkey certifies, built in 0.125.0 (RT-6.56). The class `approach` (approach and order, ADR-021) is signed with nothing even there: a reply or a reaction, as today (ADR-022 point 2).
 
 **Decision:**
 
@@ -5690,63 +5613,51 @@ home, which is a central role and may not make another owner's agent take a task
      nothing, so neither the card nor the 24 h bound it. Not on an ask the record no
      longer lists (resolved or forgotten), and in no other thread of the home. The
      agent's server holds the same line itself (point 3).
-   - Only within the window the answer has: 10 minutes after a Keycloak login with the
-     password (`answer_until`, #628). The remark rides the same credential as the answer,
-     so a captured console can write no more often than it can answer. (Since 0.127.0 the
-     answer has no window, #1167, ADR-015's addition of 2026-12-16.)
-   - **Addition of 2026-12-17: no window for a remark either** (the owner's decision in
-     the bus thread `n1:ai-agent-bus-dev:24800`: "Für remarks 10 min Fenster auch
-     rausnehmen. Keys bleibt.", built 0.127.0). The login service grants the remark
-     subject in the same homes as the answer, from any console login, for the
+   - **No fresh-login window** (the addition of 2026-12-17, built 0.127.0; the owner's
+     decision in the bus thread `n1:ai-agent-bus-dev:24800`). The login service grants the
+     remark subject in the same homes as the answer, from any console login, for the
      credential's life of 15 minutes, which the console renews while the Keycloak session
-     hands out tokens. The remark still rides the answer's credential, so a captured
-     console can still write no more often than it can answer; only the trust right
-     ("keys", RT-6.52 step 10a) keeps the window. What it costs: a stolen console session
-     remarks for as long as the Keycloak session lives, no longer only for 10 minutes
-     after a password login (the threat model below). A remark approves nothing and gives
-     no task beyond its ask (points 4 and 5), so what such a session gains is words in
-     the threads of open asks, as with a stolen Mattermost session's chat replies.
+     hands out tokens. A remark still rides the answer's credential, so a captured console
+     can write no more often than it can answer; only the trust right ("keys", RT-6.52
+     step 10a) keeps the window. What it costs: a stolen console session remarks for as
+     long as the Keycloak session lives. A remark approves
+     nothing and gives no task beyond its ask (points 4 and 5), so what such a session
+     gains is words in the threads of open asks, as with a stolen Mattermost session's
+     chat replies.
+
 2. **The wire: a subject of its own.**
-   - `<bus>.remark.<home>.<anchor>`, beside `<bus>.ans`, on the same credential and for
-     the same homes; each subject exact, in an allow list without a deny. Never the
+   - `<bus>.note.<home>.<anchor>` (the word `<bus>.remark` in this record's first draft,
+     moved by the addition of 2026-12-29), beside `<bus>.ans`, on the same credential and
+     for the same homes; each subject exact, in an allow list without a deny. Never the
      lobby, a guest channel, a public channel or a channel the person is only a member
-     of.
-   - The body, format v1: `{"v":1,"kind":"remark","ask":<n>,"text":<text>,"name":<display>}`,
-     exactly these keys, none twice, sent as UTF-8 without escaping beyond JSON's own
-     (`ensure_ascii=False`).
-     - `ask`: the ask's stream sequence in the subject's home, the thread's root.
-     - `text`: 1 to 3000 bytes in UTF-8 (about 3000 characters of Latin script, 1000 of
-       Chinese), well-formed, no control character but the line break, no direction
-       character. No files, no props.
-     - `name`: display only, at most 64 characters, checked and dropped, as in the
-       answer.
-     - The whole body at most 8 KiB. The bounds fit: in the worst case every byte of the
-       text escapes to two (6000 bytes), the name takes 256 and the keys under 100.
-   - The person credential's payload limit goes from 1024 bytes to 8 KiB, the limit that
-     signed approvals plan for the answer's format v2 (ADR-022 point 4). The answer's
-     decoders keep their own bound of 1024 bytes, but NATS holds one limit per
-     connection: a captured console can store answer and confirmation bodies of up to
-     8 KiB on the `BUS` stream, where it could store 1 KiB before. Named under RISK-14
-     (and RISK-12) with the build.
+     of. The body, its five keys and their bounds: [the protocol](../protocol.md#over-nats-a-persons-remark-from-the-operator-console).
    - It carries no card hash, no choice and no approval: nothing on this subject is ever
      decoded as an answer. The remark's own id is its stream sequence, `n1:<home>:<seq>`.
-   - Agents' credentials deny `<bus>.remark.>` as they deny `<bus>.ans.>`, and the
-     bridge's user gets the same explicit deny beside its deny of `<bus>.ans.>`
+   - The person credential's payload limit goes from 1024 bytes to 8 KiB, the limit the
+     signed approvals plan for the answer's format v2 (ADR-022 point 4). The answer's
+     decoders keep their own bound of 1024 bytes, but NATS holds one limit per connection:
+     a captured console can store answer and confirmation bodies of up to 8 KiB on the
+     `BUS` stream, where it could store 1 KiB before. Named under RISK-14 (and RISK-12)
+     with the build.
+   - Agents' credentials deny `<bus>.note.>` as they deny `<bus>.ans.>`, and the bridge's
+     user gets the same explicit deny beside its deny of `<bus>.ans.>`
      (`services/auth/internal/callout/bridge.go`, pinned by
      `internal/callout/testdata/bridge_rights.json`).
+
 3. **How each agent's server takes it.**
-   - The login service adds `<bus>.remark.<channel>.*` as a third filter to each agent's
+   - The login service adds `<bus>.note.<channel>.*` as a third filter to each agent's
      people consumer (`<agent>_hu_<channel>`), beside `<bus>.hu` and `<bus>.ans`, and as
      a fourth to the bridge's consumer of the home (`bridge_<home>`).
    - The server decodes it strictly: an unknown or missing key, a wrong type, a text or
      body over its bound, `-` or no anchor as the sender is dropped, logged with the
      reason and the home only, at most once a minute. The author is the subject's last
      token, the time the stream's.
-   - It takes a remark only under an ask that is still open: the asking session under
-     one of its own open asks (as `_own_open_ask` checks an answer, also after a
-     restart); another session of the home under an ask post its memory holds and has
-     seen no ✅ on. Any other root is dropped. Every session of the home may take it, as
-     every session reads a person's reply in the chat.
+   - It takes a remark only under an ask that is still open: the asking session under one
+     of its own open asks (as `_own_open_ask` checks an answer, also after a restart).
+     (The first draft also let another session of the home take it under an ask post its
+     memory holds; the addition of 2026-12-24 narrowed this to the asking session, and it
+     drops a sender the session does not trust.)
+
 4. **What the agent gets: a remark, never a trusted human's word.**
    - The event is a post of `kind` `remark`, author `hu:<anchor>`, in the ask's thread,
      with **`from_trusted_human: false`** and **no `via`**: neither of the two marks that
@@ -5759,71 +5670,65 @@ home, which is a central role and may not make another owner's agent take a task
      gated. No path that approves reads it. So no existing approval path can take a
      remark for an approval, whatever the model does:
      - the instructions' "may approve" keys on `from_trusted_human`, which is false;
-     - `_push_intercept` (RT-6.13) returns before it parses on a remark, beside its
-       existing return on `from_trusted_human` false, so no `yes <id>` in a remark is a
-       verdict on a permission prompt;
+     - `_push_intercept` (RT-6.13) returns before it parses on a remark, so no `yes <id>`
+       in a remark is a verdict on a permission prompt;
      - `/v1/ask-reactions` leaves it out; it has no `answer`, `choice` or `chosen`.
    - **A remark marks only a question answered.** By a trusted writer, it ends the wait
      of a question ask (`kind="question"`) as a trusted reply does: `_note_answer`, the
      console's "answered", the reminders and the queue behind it. On an approval ask it
      changes none of these: the ask stays open, unanswered and reminded until the go or
      no-go.
-   - Every delivery path carries the marks: `wait_for_events`, the hooks, and the
-     channel push, whose tag lists its keys one by one (`mcp/src/choirbus/channel.py`,
-     the tag and the digest line) and gains `remark_by_trusted`; the digest line says
-     "remark". The text arrives escaped (RT-6.16 step 6), with links that are not what
-     they show written out (RT-6.15 step 4); `get_thread` and the other reads return it
-     in the thread with the same marks.
-   - The runtime texts say what a remark is, in the sentence that names what approves:
-     the MCP instructions, `SKILL.md` and the hooks' texts.
+   - Every delivery path carries the marks: `wait_for_events`, the hooks, and the channel
+     push, whose tag lists its keys one by one (`mcp/src/choirbus/channel.py`, the tag and
+     the digest line) and gains `remark_by_trusted`; the digest line says "remark". The
+     text arrives escaped (RT-6.16 step 6), with links that are not what they show written
+     out (RT-6.15 step 4); `get_thread` and the other reads return it in the thread with
+     the same marks. The runtime texts say what a remark is, in the sentence that names
+     what approves: the MCP instructions, `SKILL.md` and the hooks' texts.
+
 5. **It approves nothing and gives no task beyond its ask.**
    - "yes", "go", "APPROVE", 👍 or the decision's own words in a remark change nothing.
-     Unlike a chat reply (RT-6.8 step 4), a console remark does not approve by its
-     words, also not from a trusted approver within 24 h; RT-6.8 step 4 names that
-     exception. The approval stays the card-bound go or no-go of the answer box (RT-6.11
-     step 8). The reasons:
-     - the console offers that bound answer in the same view;
-     - a text carries no card hash, so the person could approve wording they did not see;
-     - a second, weaker approval path from the console would widen RISK-12 without its
-       closing (ADR-020 point 3).
+     Unlike a chat reply (RT-6.8 step 4), a console remark does not approve by its words,
+     also not from a trusted approver within 24 h; RT-6.8 step 4 names that exception. The
+     approval stays the card-bound go or no-go of the answer box (RT-6.11 step 8). The
+     reasons: the console offers that bound answer in the same view; a text carries no
+     card hash, so the person could approve wording they did not see; and a second,
+     weaker approval path from the console would widen RISK-12 without its closing
+     (ADR-020 point 3).
    - A restriction of an approval belongs in a remark ("go, but not before Monday"): the
      agent resolves its ask and asks again with the restriction in its words, as the
      canvas says.
    - A remark is the person's word on that ask: it answers the agent's question, asks
      back, adds a fact or restricts an approval. Work it asks for beyond the ask is a
      request from that person, as a foreign agent's post is (RT-6.16 step 5): the agent
-     answers in the thread and takes the work up only after a yes on an ask of its own.
-     So the remark adds no path by which the console's operator makes an agent take a
-     task (ADR-020 point 3), until a person's key signs it (point 9).
+     answers in the thread and takes the work up only after a yes on an ask of its own. So
+     the remark adds no path by which the console's operator makes an agent take a task
+     (ADR-020 point 3), until a person's key signs it (point 9).
+
 6. **The bridge copies it into Mattermost.**
    - The thread stays complete for the people there, and the person learns that a remark
-     went out in their name.
-   - The bridge posts with its own bot in the ask's Mattermost thread (the copy of
-     `n1:<home>:<ask>` it mirrored): `@<username> wrote in the console at <yyyy-mm-dd
-     hh:mm:ss> UTC:`, then the text.
+     went out in their name. The bridge posts with its own bot in the ask's Mattermost
+     thread (the copy of `n1:<home>:<ask>` it mirrored): `@<username> wrote in the console
+     at <yyyy-mm-dd hh:mm:ss> UTC:`, then the text.
    - The text is neutralised as the answer's note neutralises the answer's text (RT-6.42
-     step 14: its links checked, its @-mentions defused, so no `@channel`, `@here`,
-     `@all` or `@<username>` in it notifies; no sender mark), and beyond the note, two
-     things new to the bridge: every line is quoted, so the text cannot forge a note line
-     of its own, and an image is shown as its source text. Whether Mattermost's mention
-     keywords or first-name mentions fire on a bot's post is not verified: the build
-     tests it in the lab's Mattermost before the endpoint ships, and defuses them too if
-     they do.
+     step 14: its links checked, its @-mentions defused, so no `@channel`, `@here`, `@all`
+     or `@<username>` in it notifies), and beyond the note every line is quoted, so the
+     text cannot forge a note line of its own, and an image is shown as its source text.
    - The username is the Mattermost account the login service's record binds the anchor
      to, never the body's `name`: a live mention on the person's first copy for that ask,
      defused on later ones, as for answers. The note's props carry only the remark's
      `nats_id`, and the bridge does not post a copy twice.
-   - **Its own bound:** at most five copies a minute per person and home, as for
-     answers (`AnswerNotesPerMinute`); the rest are kept and posted as one folded note
-     once the minute is over. The console's bounds (point 7) bind only the console; a
-     captured console or a person's own NATS client passes them, the bridge's does not.
-   - It is required before the console's endpoint ships, as the answer's note was.
+   - **Its own bound:** at most five copies a minute per person and home, as for answers
+     (`AnswerNotesPerMinute`); the rest are kept and posted as one folded note once the
+     minute is over. The console's bounds (point 7) bind only the console; a captured
+     console or a person's own NATS client passes them, the bridge's does not.
+
 7. **The console's endpoint and its bounds.**
    - `POST /v1/asks/remark` with `{"ask":"n1:<home>:<n>","text":…}`, JSON of at most
      10 KiB. It is checked as the answer is, in the same order, and publishes nothing when
      a check fails: the page's own fetch (`Origin` and `Sec-Fetch-Site`), an operator's
-     session, the body's form, the fresh login and `answer_until`, the ask listed as in
-     point 1, its agent reachable and on a release that reads remarks.
+     session, the body's form, the ask listed as in point 1, its agent reachable and on a
+     release that reads remarks.
    - Then the bounds, per person over all their logins (the token's `sub`), apart from the
      answers': six remarks a minute, thirty an hour, one per ten seconds per thread. The
      same text in the same thread within a minute returns the first result and publishes
@@ -5833,24 +5738,23 @@ home, which is a central role and may not make another owner's agent take a task
      reason on `/metrics`.
    - On the agent's side, one person's remarks wake a session at most twenty times an hour
      per home; further ones come as data in the digest, so a flood costs no model turns.
+
 8. **The thread read is a dependency, not part of this record.** "Chat with agent" needs
-   the ask's thread; how the console reads a home's
-   threads, which threads and from which channels is decided in its own issue (#796,
-   ADR-015's amendment of 2026-12-11, settled by the owner through the plan, built
-   as decided there). What is written here
-   reaches the agent as a remark on the bus, over its own `note` subject; the bridge's
-   copy into the ask's Mattermost thread (point 6) is for the people there, and the
-   console's thread read shows the thread itself — the remark stays outside it, and the
-   ask card shows it (point 10).
-9. **Signed later, not now.**
-   - The remark is not signed with the person's passkey or session key now, and a remark
-     approves nothing: signing it is a decision of its own. (ADR-022's signed approvals
-     are built since 0.125.0, RT-6.56; the remark is still unsigned.)
-   - Once ADR-022's session key exists, the console signs each remark with it, without a
-     gesture, and a host that pins the person's key (ADR-024) marks a signed remark as
-     such. Only then may a later decision let a signed remark carry a task as a chat reply
-     does (point 5).
-   - Until then the remark is part of the console's known deviation (RISK-12).
+   the ask's thread; how the console reads a home's threads is decided in its own issue
+   (#796, ADR-015's amendment of 2026-12-11). What is written here reaches the agent as a
+   remark on the bus, over its own `note` subject; the bridge's copy into the ask's
+   Mattermost thread (point 6) is for the people there, and the console's thread read
+   shows the thread itself — the remark stays outside it, and the ask card shows it
+   (point 10).
+
+9. **Signed later, not now.** The remark is not signed with the person's passkey or
+   session key, and a remark approves nothing: signing it is a decision of its own
+   (ADR-022's signed approvals are built since 0.125.0, RT-6.56; the remark is still
+   unsigned). Once ADR-022's session key is used for it, a host that pins the person's key
+   (ADR-024) marks a signed remark as such, and only then may a later decision let a
+   signed remark carry a task as a chat reply does (point 5). Until then the remark is
+   part of the console's known deviation (RISK-12).
+
 10. **The field on the ask's card** (amended 2026-12-25: the owner chose the card over the thread
     drawer, which point 10 first named beside `Asks.tsx`; the drawer's disabled box stays as it is).
     - The card of an open ask on the Asks page has a field "Write to the agent" and Send wherever
@@ -5864,103 +5768,17 @@ home, which is a central role and may not make another owner's agent take a task
     - That the copy shows in Mattermost stands in the
       [user guide](../guides/user-guide.md#day-to-day), not on the card.
 
-**Threat model:**
-
-| Threat | What bounds it | What is left |
-|--------|----------------|--------------|
-| A stolen console session (the cookie in another browser) | The Keycloak session's lifetime (since 0.127.0 no fresh-login window, the addition to point 1 of 2026-12-17): the console renews the credential only while that session hands out tokens, and a logout or the session's end at Keycloak stops it within 15 minutes; the rate bounds; the bridge's copy mentions the person on their first remark per ask | Remarks as that person, in the threads of open asks they may answer, for as long as the Keycloak session lives (until 0.127.0: 10 minutes after a password login); no approval, no task beyond the ask |
-| Script injected into the console's page | The page's Content Security Policy (`default-src 'self'`, `console_server/app.py`); every agent text and every remark rendered inert, never as HTML; the same bounds | As for a stolen session: a script in the page can send what the person can |
-| A captured console server (RISK-12) | The person's publish right (homes of agents that trust them, 8 KiB, while the Keycloak session lasts); the asking server's checks; points 4 and 5; the bridge's copy and its own bound | Remarks as every person with a live Keycloak session at the console, as its answers today (since 0.127.0 no longer only those logged in within the last 10 minutes); a known deviation until a person's key signs them (point 9) |
-| Free text steering a question's answer (RISK-12) | Only on an open ask the agent asked, by an agent that trusts the person; a remark answers within the question and approves no action: an action of class `effect` or `host` still needs the card-bound go (ADR-021, ADR-022) | More than a button: where a button picks among the agent's own options, a captured console can dictate an approach in its own words. That is class `approach`, which ADR-022 point 2 leaves unsigned for a chat reply too; it widens the console's row in Section 8.2's table in kind, and is named there |
-| A malicious member of the home who is not trusted | No remark subject: the right needs an agent that is theirs or trusts them directly; membership makes no one trusted (Section 8.2) | Their chat posts, gated as today (RT-6.16) |
-| A trusted person who misleads | Points 4 and 5: no approval, no task beyond the ask | What their chat reply can do already, less the approval |
-| A person not trusted by the session that reads it (another agent of the home) | `remark_by_trusted: false`, gated by RT-6.16, data only | The text in that agent's digest, marked as a remark of someone not trusted |
-| The model reading "yes" in a remark as an approval | `from_trusted_human: false`, no `via`: the instructions' approval rule never applies; the permission relay and the answered mark ignore it (point 4) | The language model following an ordinary message, out of the no-remote-control rule's scope (ADR-020 point 5); no server path counts it |
-| Flooding | Six a minute and thirty an hour per person at the console; five copies a minute per person and home at the bridge; 8 KiB per message; at most twenty wakes an hour per person and home at each host; the stream's own limits | Up to those bounds, data in the digest; older hosts log a warning per remark (below) |
-| Injection into the agent's context | The remark is data: the channel tag escaped (RT-6.16 step 6), odd links written out (RT-6.15 step 4), marked `remark`, never an approval; a task beyond the ask only after the agent's own ask | The language model, as above |
-| Impersonation | The author is the subject's anchor, and the credential publishes only its own (each subject exact); `name` display only and dropped; the bridge names the account bound to the anchor | None beyond the services that vouch today (ADR-020's table) |
-| A person's own NATS client with their bearer token (RISK-12) | Every agent's server takes the remark itself (point 3): its trust, the root an open ask of the home; the bridge's own bound | Remarks that skip the console's checks of point 7, which only reach the agents that trust that person anyway |
-| Replay | The remark's id is its stream sequence; a copy needs the publish right of that anchor; the console's repeat rule; direct get off on every stream (RT-6.42 step 10) | A person sending the same remark again after a minute: a new remark |
-| An agent or the bridge writing a remark | Their credentials deny `<bus>.remark.>` explicitly | None |
-
-**Tests per right** (as ADR-020's consequences ask: per central right, a test that tries
-to make another owner's agent take a task or an approval with that right in hand, and
-fails):
-
-- **The person's console credential** (the login service, against a live NATS server):
-  a remark on another anchor's subject, in a home the person may not answer, in the
-  lobby, a guest channel or a public channel, outside the fresh-login window, over
-  8 KiB: each refused by NATS.
-- **An agent's credential and the bridge's user:** a publish on `<bus>.remark.>` is
-  refused (`TestTheExampleServerConfiguration`, the agents' rights, and
-  `testdata/bridge_rights.json` for the bridge's explicit deny).
-- **The console's operator**, the endpoint standing in for a captured console: remarks
-  saying "go", "yes", "APPROVE", "👍", `yes <id>` of an open permission prompt and the
-  decision's own wording, from an attested approver within 24 h of an open approval ask:
-  - reach the asking agent as `kind` `remark` with `from_trusted_human: false`, no
-    `via`, `remark_by_trusted: true`, on every delivery path (`wait_for_events`, the
-    hooks, the channel tag and the digest);
-  - `/v1/ask-reactions` counts none, `_push_intercept` takes none as a verdict, and the
-    approval ask stays open, unanswered (`_note_answer` not run) and reminded;
-  - the same remark on a question ask marks it answered.
-- **The bridge:** a remark with `@channel`, a person's @-mention, an image, a forged note
-  line or the sender mark notifies nobody and forges nothing in the copy; the copy names
-  the bound account, never `name`; a sixth remark within a minute is folded, not posted.
-- **The decoders:** one vector file shared by the console, the bridge and the MCP server
-  (beside `tests/vectors/console-answer.json`): an unknown key, an author field, a card,
-  a choice, a text over 3000 bytes, a body over 8 KiB, control and direction characters
-  are dropped by all three alike, and no remark body decodes as an answer.
-- **A session that does not trust the writer:** `remark_by_trusted: false`, gated, no
-  wake.
-- **Older hosts:** a row in `mcp/tests/older_hosts.py`: a host before 0.118.0 whose
-  people consumer gets the filter drops a remark and logs a warning per message
-  (`_person_sender` has no once-a-minute limiter), approving and waking nothing.
-- **The runtime texts:** the MCP instructions and `SKILL.md` say that a remark approves
-  nothing.
-
-**What the build changes (named, not designed):**
-
-- **The login service** (`services/auth/internal/callout/person.go`, `perms.go`,
-  `bridge.go`, `internal/consumers`): the remark subject on the person's credential
-  beside the answer's, the payload limit of 8 KiB, the deny in agents' credentials and
-  the bridge's, the people consumer's third filter and the bridge consumer's fourth, the
-  example NATS configuration.
-- **The MCP server** (`natsbus.py`, `nats_port.py`, `server.py`, `channel.py`,
-  `asks.py`): the strict decoder; the remark as `kind` `remark` with
-  `from_trusted_human: false`, no `via` and `remark_by_trusted`; the wake rules reading
-  that key and its wake bound; `_push_intercept`'s early return; the answered mark for a
-  question ask only; the channel tag and the digest line; the reads; the instructions'
-  sentence. Whether the login service adds the filter only for hosts that read remarks,
-  to spare older hosts the warning, is the build's to check.
-- **The console's server** (`answers.py` or a module beside it, `app.py`, `fleet.py`):
-  `POST /v1/asks/remark` with its checks and bounds, `console_remark` in `/v1/asks`, the
-  refusals on `/metrics`.
-- **The console's page** (`ThreadDrawer.tsx`, `Asks.tsx`): the field, its result and the
-  line of text where it is disabled (point 10).
-- **The bridge** (`services/bridge/internal/mirror` and its reader): the fourth filter,
-  the copy in the ask's Mattermost thread with its quoting and its bound, the shared
-  vectors, the check of Mattermost's other mention kinds.
-- **The docs:** a step for the remark after RT-6.11 step 8; RT-6.8 step 4 (the
-  exception); RT-6.13 (no verdict from a remark); RT-6.16 (the wake by
-  `remark_by_trusted` and its bound); RT-6.19 (the reminders of a question ask only);
-  RT-6.42 steps 6, 8 and 14; RT-6.43 steps 2 and 6 and a step after 14;
-  `docs/protocol.md`; `SKILL.md`; the console's row in Section 8.2's table, RISK-12 and
-  RISK-14 (the larger payload); ADR-015's line "answering stays disabled until the human
-  security review"; the site's console feature and its Security Q&A; the CHANGELOG with
-  a `Needs:` line (the bridge before the console, hosts on 0.118.0 for remarks to reach
-  them).
-
 **Alternatives:**
 
 - **The person's post subject, `<bus>.hu`.** Refused: it is the bridge's subject, vouched
   for by the bridge alone; its body names a Mattermost post the console has none of; the
-  bridge never mirrors it back, so people in Mattermost would not see the remark; and two
-  services vouching on one subject would blur who vouched for what.
+  bridge never mirrors it back; and two services vouching on one subject would blur who
+  vouched for what.
 - **A kind `remark` in the answer's body, on `<bus>.ans`.** One subject, one filter
   fewer. Refused: a subject that carries approvals would carry free text, one decoder
-  bug away from a text counting as a reaction; the answer's decoder, the bridge's and
-  older hosts' decode exactly format v1 at 1024 bytes. A subject of its own makes "never
-  an approval" a matter of where it arrives, not of a key in the body.
+  bug away from a text counting as a reaction, and older hosts' decoders read exactly
+  format v1 at 1024 bytes. A subject of its own makes "never an approval" a matter of
+  where it arrives, not of a key in the body.
 - **A remark as a trusted person's post with a flag** (`from_trusted_human` by the
   agent's trust, `via: "console"`, `remark: true`; this record's first draft). Refused
   in the cross-review: it carries both marks that mean "may approve" today, and only
@@ -5981,15 +5799,14 @@ fails):
   writer in a person's name, needs Mattermost, and the console stands alone on the bus
   (ADR-015).
 - **Signed with ADR-022's keys now.** Refused: not built then (since 0.125.0 they are, RT-6.56);
-  it would hold the issue (#770)
-  behind signed approvals (ADR-022) and pinned trust (ADR-024), for a word that approves
-  nothing.
+  it would hold the issue (#770) behind signed approvals (ADR-022) and pinned trust
+  (ADR-024), for a word that approves nothing.
 
 **Consequences:**
 
 - **RISK-12 widens in kind, within the same reach:** a captured console writes remarks
   as well as answers, within the same homes, people and windows, and on a question ask
-  its own words steer more than a button (the threat model's row). It stays within class
+  its own words steer more than a button. It stays within class
   `approach`, which approves no action, and it is a known deviation until a person's key
   signs remarks. The console's row in Section 8.2's table names it.
 - **RISK-14 grows by the payload:** answers and confirmations may reach the `BUS` stream
@@ -5999,8 +5816,6 @@ fails):
   `remark_by_trusted`; the runtime texts carry them, and their tests pin them.
 - **People in Mattermost see every remark** as the bridge's copy, with the writer's name;
   a remark with no bridge carrying the home reaches the agents only.
-- **A person writes only within ten minutes of a password login**, as for answers; the
-  box says "Log in again" outside that window.
 - **Chat with agent shows the thread since #796** (ADR-015's amendment of 2026-12-11): what
   the person sends still reaches the agent in Mattermost; writing from the console waits for
   point 9's signature.
@@ -6012,7 +5827,7 @@ fails):
 
 1. The fresh-login window for remarks (recommended: yes, the answer's 10 minutes; the
    cross-review agrees), or remarks on every renewal of the credential, with a captured
-   console able to write at any time.
+   console able to write at any time. Since the addition of 2026-12-17 there is none.
 2. A task beyond the ask as a request (recommended, point 5), or a remark as a full
    trusted reply now.
 3. The bounds: 3000 bytes a remark; six a minute and thirty an hour per person at the
@@ -6021,99 +5836,13 @@ fails):
 4. Remarks on an ask older than 24 h while the agent still lists it (recommended: yes,
    point 1).
 
-**Addition of 2026-12-24: the agent's side as built (0.134.0, #770; RT-6.11 step 14).** It
-differs from the decision above in these points:
-
-- **Only the asking session takes a remark** (point 3 also gave it to another session of the home
-  under an ask post in its memory). One session answers one ask, and the others need no words of a
-  person in their context.
-- **A sender the session does not trust is dropped,** logged at most once a minute without the text
-  (points 3 and 4 delivered it with `remark_by_trusted: false`). The key stays in the event.
-- **A sender not yet judgeable is waited for:** while the session's own attestation is not there, as shortly
-  after a reconnect, a remark waits in its place among what people send, as an answer does (RT-6.42 step 9a).
-  Past 30 s it ends an earlier yes on its ask, as a written reply does: it may say "wait".
-- **An ask the server posted itself takes none** (a held foreign request, a login approval), as no
-  permission prompt does.
-- **The reads:** `get_thread` returns remarks in a field of their own, `remarks`, from the session's
-  memory; `list_recent` and the other reads do not (point 4 had every read return it). So no check
-  that reads a thread's replies can take a remark for one.
-- **After a restart** a remark is read back with the people's backlog as a reply to its ask
-  (RT-6.65), so only as far as that backlog reaches; where the backlog is not known to be whole it
-  comes `stale`, so the agent asks the person before acting on it.
-- **It is its person's last post in the thread** for the word `ANSWER` (RT-6.14 step 2, added 2026-12-28):
-  the agent's next reply there answers that person, and it approves nothing for that.
-
-**Addition of 2026-12-24: the bridge's copy as built (0.134.0, #770; RT-6.42 step 16).** It
-differs from the decision above in these points:
-
-- **Two places above are out of date.** The fresh-login window for a remark (point 1, the
-  consequences' "a person writes only within ten minutes of a password login", the tests per
-  right's "outside the fresh-login window") is gone since 0.127.0 (the addition to point 1). And
-  "every session of the home may take it" (point 3) does not hold: only the asking session does
-  (the addition above).
-- **Ten copies a minute** per person and home, not five (point 6, the threat model's row on
-  flooding), counted apart from the answers' notes and **by the stream's time,** not the bridge's
-  clock: a backlog after an outage is copied in full. Beyond the ten the texts are **not copied:**
-  one note names their asks, as the answers' list does, and says so.
-- **The copy claims no delivery.** It says who wrote and when. A text the hosts drop (a writer the
-  asking session does not trust, an ask already closed) is copied too; an ask whose copy the bridge
-  does not know gets a root post that starts with the ask's id.
-- **How it is defused:** every line quoted; links written out by the link guard; @-mentions
-  defused, **also in code** (point 6 has it as for the answer's note, which leaves code as
-  written); the sender mark replaced; an image's `![` written `!\[`, so its source shows;
-  every backtick shown as `｀` and a run of three or more tildes broken up, so the text has no code the bridge and Mattermost could read
-  differently; a zero-width space in every `]:`, so it defines no reference link; the `&` of a
-  character reference shown as `＆`. A bare address may still get Mattermost's own preview, as
-  in any post.
-- **The violet answer card** of the agent's reply after it (RT-6.36 step 10) names the remark's
-  person (added 2026-12-29): the bound account, else the body's `name` with the anchor behind it.
-  That is the one place the unchecked `name` is shown.
-- **Not tested:** whether Mattermost's mention keywords or first-name mentions fire on a bot's
-  post (point 6). No lab test has been made; it is due before the console's endpoint ships.
-
-**Addition of 2026-12-25: the console's endpoint and field as built (0.134.0, #770; RT-6.43
-step 14).** They differ from the decision above in these points:
-
-- **On the ask's card** (point 10 as amended). Point 8's line "the agent's reply shows in
-  Mattermost" is not on the card either.
-- **`sent` is as an answer's:** NATS refused nothing by the flush. There is no ack to wait for,
-  since the streams are made with `no_ack`. Where a refusal cannot be told apart or the flush
-  fails, the person reads "May not have been sent.", and a second try may store the text twice.
-- **The text is cleaned, not refused.** The console makes every line break a line feed and a tab a
-  space, and removes control, zero-width and direction characters, which the host refuses; that
-  also splits joined emoji. The page counts the bytes of the cleaned text.
-- **No card, choice or age.** The checks of an answer that bound an approval (24 h, the card's
-  whole wording and hash) are not made; an ask the agent's server posted itself (a held foreign
-  request, a login approval) takes no remark, as the host takes none.
-- **An expired ask takes one** until its agent ends it (confirmed 2026-12-29): the card still says "Expired" and
-  gets no answer button back. The rule stands in one place, `remarks.EXPIRED_TAKES_REMARK`.
-- **The refusals** are counted with the answers' on `/metrics`
-  (`choirbus_console_answers_refused_total`); members have no field and no right.
-- **Still not tested:** Mattermost's mention keywords and first-name mentions on the bridge's copy
-  (point 6), due before this endpoint ships.
-
-**Addition of 2026-12-29: remarks only go to hosts that can read them (0.134.0, #770).** It changes
-points 2 and 3 above, and replaces `<bus>.remark` wherever this decision names it:
-
-- **The subject is `<bus>.note.<home>.<anchor>`.** Only the word on the wire differs; the body keeps
-  `"kind":"remark"`, and code, events and docs say remark. The rights are the ones of points 1 and 2 under
-  the new word: an operator's console login publishes for the homes it may answer, agents and the bridge
-  are denied. No credential carries a right on `<bus>.remark`, and no agent's consumer its filter.
-- **A host says that it reads them:** its hello carries `"remarks": true`, and only then do its people
-  consumers have the filter `<bus>.note.<channel>.*`. A capability, not a version, so the login service
-  compares none. A host without the field gets no filter. The filter is added or taken away in place at
-  the login: the consumer, its position and what else waits stay.
-- **The bridge's consumer** (`bridge_<home>`) gets the filter always, beside those it has.
-- **The console sends none that would not arrive.** The login service states `"remarks": true` in the
-  attestation of a login whose consumers carry the filter (RT-6.41 step 3), and the console shows the field and
-  sends only with it. A filter that comes at a later login does not bring a remark behind the host's
-  cursor, so a host that logged in before the login service's update has no field until its next
-  credential, at most 15 minutes. Beside a login service before 0.134.0 there is no field at all.
-- **The update order** is in the upgrading guide
-  ([upgrading to 0.134.0](../guides/upgrading-guide.md#upgrading-to-01340-a-homes-consumer-gets-a-fourth-filter)).
-- **The answer card names only whom the host took.** The bridge copies a remark without knowing whether the
-  asking agent's server takes it; the server names the remark its reply follows in the prop
-  `<prefix>answers_remark` (RT-6.11 step 14), and only then does the card name the writer.
+**Where the build differs from the design:** the agent's side (2026-12-24, RT-6.11 step 14) takes a
+remark from the asking session only, and drops a sender the session does not trust, logged at most once
+a minute without the text. The bridge's copy (2026-12-24, RT-6.42 step 16) follows that, and the
+fresh-login window named in point 1 and in the consequences is gone since 0.127.0. The console
+(2026-12-25, RT-6.43 step 14) shows `sent` as an answer's, and the card carries nothing of point 8's
+Mattermost line. The word on the wire (2026-12-29) is `<bus>.note` (point 2); code, events and docs
+still say remark, and no credential carries a right on `<bus>.remark`.
 
 ## ADR-032: The core on NATS without Mattermost: plan B is the only plan
 
