@@ -332,6 +332,24 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     }
   })
 
+  it("checks the number also where the own state is in doubt and both switches were picked (RT-6.70)", async () => {
+    const doubt: OwnPatterns = { found: new Map([["alpha", { state: "doubt", why: "suspended", iat: fresh - 10 }]]), full: [] }
+    for (const [second, sends] of [[ownOf({ iat: fresh - 5 }), false], [doubt, true]] as const) {
+      forget()
+      for (const [k, v] of Object.entries(pageGlobals())) vi.stubGlobal(k, v)
+      const sent: TrustSend[] = []
+      const p = page([], sent, doubt, VIEW, async () => second)
+      p.pick("Coordinator", "No")
+      p.pick("Reviewers", "Yes")
+      p.click("Save with passkey")
+      if (sends) await vi.waitFor(() => { expect(sent).toHaveLength(1) })
+      else {
+        await vi.waitFor(() => { expect(p.shown()).toContain("Changed meanwhile") })
+        expect(sent).toEqual([])
+      }
+    }
+  })
+
   it("shows the way to the login where the session ended between the gesture and the send", async () => {
     const { SignedOutError } = await import("../api/http")
     const shown = ownOf({ pattern: "coordinator", iat: fresh - 10, until: fresh + 600 })

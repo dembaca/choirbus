@@ -110,7 +110,10 @@ export interface Unpicked { pattern?: Pattern; reviewers?: boolean; iat: number 
  * else the newest one read back from the bus; null where the read cannot tell. */
 function numberAt(saved: SavedPattern | null, own: OwnPatterns | undefined, home: string, now: number): number | null {
   const stands = readPattern(saved, own, home, now)
-  if (stands === undefined) return null
+  if (stands === undefined) { // in doubt the number still checks the second read (RT-6.70 step 8)
+    const found = own && patternOf(own, bare(home))
+    return found && found.state === "doubt" ? found.iat : null
+  }
   return stands !== null && stands === saved ? saved.iat : readNumber(own, home)
 }
 
@@ -157,7 +160,10 @@ async function stillStands(by: PatternBy, home: string, was: Unpicked): Promise<
   if (was.pattern === undefined && was.reviewers === undefined && was.iat === null) return
   const own = await reread(by)
   const now = own && readPattern(null, own, home, nowSec())
-  if (now === undefined || was.iat === null || readNumber(own, home) < was.iat) throw new PatternUnread()
+  const cosigned = was.pattern !== undefined || was.reviewers !== undefined // both picked: only the number counts
+  if (own === undefined || (now === undefined && cosigned) || was.iat === null || readNumber(own, home) < was.iat) {
+    throw new PatternUnread()
+  }
   if (readNumber(own, home) > was.iat) throw new PatternMoved()
   if (was.pattern !== undefined && (now?.pattern ?? "coordinator") !== was.pattern) throw new PatternMoved()
   if (was.reviewers !== undefined && (now?.reviewers === true) !== was.reviewers) throw new PatternMoved()
