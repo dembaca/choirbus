@@ -7,6 +7,7 @@ withhold every log. Nothing of its server's log is ever shown; that one has the 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import shutil
 import tempfile
 import threading
@@ -16,7 +17,7 @@ from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
-from scrub import scrub
+from scrub import no_ids
 from smoke_common import BRIDGE_SILENT, Agent, events_until
 from smoke_rows_signed import MERGE
 from steps import StepFailed
@@ -28,26 +29,35 @@ NO_WORD_YET = "no fresh word from the bridge"
 class _Elsewhere(Agent):
     """Its files in a folder of their own."""
 
-    def __init__(self, name: str, person: str, home: str) -> None:
-        super().__init__(name, approver=person, CB_AGENT_HOMES=home, CB_TRUSTED_HUMANS=person)
+    def __init__(self, name: str, person: str, home: str, **env: str) -> None:
+        super().__init__(name, approver=person, CB_AGENT_HOMES=home, CB_TRUSTED_HUMANS=person, **env)
         self.folder = Path(tempfile.mkdtemp(prefix="cb-"))
         self.home = self.folder / name
         self.work = self.home / "work"
         self.log_path = self.home / "server.log"
 
+    async def start_again(self, home: str) -> None:
+        """Its server ends and starts anew in another home, with the same files: the login that is kept there needs no
+        new approval. In the task that opened it."""
+        with contextlib.suppress(Exception):    # as at its end
+            await self._stack.aclose()
+        self._stack = contextlib.AsyncExitStack()
+        self.env_extra["CB_AGENT_HOMES"] = home
+        await self.connect()
+
 
 class BusAgent:
-    """An agent of `person`'s in `home`, on the bus once `start` returns."""
+    """An agent of `person`'s in `home`, on the bus once `start` returns; `env`: further settings of its host."""
 
-    def __init__(self, name: str, person: str, home: str) -> None:
+    def __init__(self, name: str, person: str, home: str, **env: str) -> None:
         self.person = person
         self.home = home
         self.name = ""      # its name on the bus
-        self._agent = _Elsewhere(name, person, home)
+        self._agent = _Elsewhere(name, person, home, **env)
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._loop.run_forever, name=f"agent {name}", daemon=True)
         self._up: Future[None] = Future()
-        self._leave = asyncio.Event()
+        self._orders: asyncio.Queue[tuple[str, Future[None]] | None] = asyncio.Queue()     # a home to go to, None: the end
         self._life: Future[None] | None = None
 
     # --- its life: opened and closed in one task, as the MCP client's scopes want it ---------
@@ -59,7 +69,7 @@ class BusAgent:
         return self
 
     def stop(self) -> None:
-        self._loop.call_soon_threadsafe(self._leave.set)
+        self._loop.call_soon_threadsafe(self._orders.put_nowait, None)
         try:
             if self._life is not None:
                 self._life.result(30)
@@ -73,11 +83,33 @@ class BusAgent:
             async with self._agent:
                 await self._arrive()
                 self._up.set_result(None)
-                await self._leave.wait()
+                while (order := await self._orders.get()) is not None:
+                    await self._go(*order)
         except Exception as exc:
             if self._up.done():
                 raise
             self._up.set_exception(exc)
+
+    def move(self, home: str, timeout: float = 120) -> None:
+        """The same agent in another home from now on: started there anew. The login service keeps one record of an agent,
+        with the home of its newest credential, so its person has no agent in the home it left at once. One that only
+        ends stays on their list for up to 15 minutes."""
+        moved: Future[None] = Future()
+        self._loop.call_soon_threadsafe(self._orders.put_nowait, (home, moved))
+        moved.result(timeout)
+        self.home = home
+
+    async def _go(self, home: str, moved: Future[None]) -> None:
+        try:
+            await self._agent.start_again(home)
+            info = await self._agent.on_bus()
+            if info.get("on_bus") is not True:
+                raise StepFailed(f"{self.person}'s agent is not on the bus in its new home")
+            if (await self._agent.call("get_me")).get("username") != self.name:
+                raise StepFailed(f"{self.person}'s agent came back as another one: the login service still lists the first")
+            moved.set_result(None)
+        except Exception as exc:  # noqa: BLE001 - raised where the test waits
+            moved.set_exception(exc)
 
     async def _arrive(self) -> None:
         """Logged in by its person, on the bus, and it hears the bridge (`_heard` of the smoke test)."""
@@ -112,7 +144,7 @@ class BusAgent:
         end = time.monotonic() + timeout
         while not done(got := self.info(part)):
             if time.monotonic() > end:
-                raise StepFailed(f"after {timeout:.0f} s the agent's bus_info.{part} is {scrub(str(got))[:300]}")
+                raise StepFailed(f"after {timeout:.0f} s the agent's bus_info.{part} is {no_ids(str(got))[:300]}")
             time.sleep(1)
         return got
 
@@ -132,7 +164,7 @@ class BusAgent:
             print(f"the agent could ask in its new home after {waited:.0f} s")
         ident = str(got.get("ask") or "") if isinstance(got, dict) else ""
         if not ident:
-            raise StepFailed(f"ask_human gave no ask: {scrub(str(got))[:300]}")
+            raise StepFailed(f"ask_human gave no ask: {no_ids(str(got))[:300]}")
         return ident
 
     def ask_to_merge(self, number: int) -> tuple[str, str]:

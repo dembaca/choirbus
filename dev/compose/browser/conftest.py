@@ -22,10 +22,13 @@ CONTEXTS: pytest.StashKey[list[BrowserContext]] = pytest.StashKey()     # the br
 WATCH: pytest.StashKey[Watch] = pytest.StashKey()       # and what went wrong in them
 
 
-# run.sh stops all tests after 12 minutes, and then nothing of what they said is printed. So a test begins only when it
+# run.sh stops all tests after 16 minutes, and then nothing of what they said is printed. So a test begins only when it
 # could use up its own limit, then PICTURE_SEC and TEARDOWN_SEC, and still end before that: the pictures (320 s) until
-# 5:00, one of 180 s until 7:20, one of 150 s until 7:50. In run 52872328582 the pictures began after 2:40 and the last test after 4:35.
-ALL_SEC = 710       # the 12 minutes, less what pytest needs to start
+# 9:00, the removed passkey (240 s) until 10:20, one of 180 s until 11:20, one of 150 s until 11:50. In the order they run,
+# by the 383 s of the eight and two estimates, not run yet, of 170 s for the removed passkey and 45 s more for the
+# coordinator of another home: the pictures begin after 3:25, the removed passkey after 5:20, the next of 180 s after 8:10,
+# the last, of 150 s, after 9:25, and all end after 10:00. That last one has 2:25 to spare.
+ALL_SEC = 950       # the 16 minutes, less what pytest needs to start
 PICTURE_SEC = 30
 TEARDOWN_SEC = 60
 BEGAN = time.monotonic()
@@ -170,6 +173,12 @@ def agents_only_in(new_context: Callable[..., BrowserContext], request: pytest.F
     return request.node.stash[WATCH].agents_only_in
 
 
+@pytest.fixture
+def one_refusal_in(new_context: Callable[..., BrowserContext], request: pytest.FixtureRequest) -> Callable[[str], None]:
+    """`one_refusal_in(home)`: the test answers one send to that home itself, with a refusal (watch.py)."""
+    return request.node.stash[WATCH].one_refusal_in
+
+
 @pytest.fixture(scope="session")
 def first_home(stack: None) -> None:
     """A home nobody uses, made before all others: the way round a gap of the bridge that these tests met
@@ -211,15 +220,16 @@ def no_passkeys(stack: None, request: pytest.FixtureRequest) -> Iterator[Callabl
 
 
 @pytest.fixture
-def agent(stack: None, request: pytest.FixtureRequest) -> Iterator[Callable[[str, str], BusAgent]]:
-    """`agent("carol", home)`: an agent of carol's in that home, on the bus until the test ends. Start it before the
-    person signs in in the browser: a login's rights in a home come with the credential made at the sign-in."""
+def agent(stack: None, request: pytest.FixtureRequest) -> Iterator[Callable[..., BusAgent]]:
+    """`agent("carol", home)`: an agent of carol's in that home, on the bus until the test ends; further settings of its
+    host by name. Start it before the person signs in in the browser: a login's rights in a home come with the credential
+    made at the sign-in. Only what a person who is no operator signs goes out under a credential of its own, made then."""
     from agents import BusAgent
 
     running: list[BusAgent] = []
 
-    def start(person: str, home: str) -> BusAgent:
-        running.append(BusAgent(f"browser-{len(running) + 1}", person, home))
+    def start(person: str, home: str, **env: str) -> BusAgent:
+        running.append(BusAgent(f"browser-{len(running) + 1}", person, home, **env))
         return running[-1].start()
 
     yield start

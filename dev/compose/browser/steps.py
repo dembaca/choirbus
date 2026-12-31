@@ -19,8 +19,8 @@ from urllib.parse import urlsplit
 import approve
 import logcheck
 import pictures
-from playwright.sync_api import Error, Locator, Page, expect
-from scrub import place, scrub
+from playwright.sync_api import BrowserContext, Error, Locator, Page, expect
+from scrub import home_of, place, scrub
 from smoke_common import CONSOLE, ISSUER, _owned, authd_log, console_browser, console_fetch, homes_act, homes_list
 
 SCREENSHOTS = Path(__file__).resolve().parent / "screenshots"
@@ -288,17 +288,115 @@ def passkey_listed(page: Page, device: str) -> None:
         raise StepFailed(f"the page does not list the passkey {device!r}; it says {said}") from None
 
 
-def remove_passkey(page: Page, device: str) -> None:
-    """"Remove" on the passkey's badge, and yes to the browser's own question."""
-    keys = page.get_by_role("region", name="Your Passkeys", exact=True)
-    badge = keys.get_by_role("button", name=f"Remove {device}", exact=True)
-    page.once("dialog", lambda dialog: dialog.accept())
-    badge.click()
+# --- the dialog before a passkey is removed (#1768, RemoveKeyDialog.tsx)
+
+# "Remove only" where a setting could be signed again first or its home takes no record, "Remove" where none ends,
+# "Remove anyway" where no passkey is left that counts for approvals. The last depends on the person's past: a key that
+# came onto an emptied list never counts.
+REMOVE_ONLY = re.compile(r"^Remove( only| anyway)?$")
+READING_SETTINGS = "Reading your settings…"
+
+
+def passkey_badge(page: Page, device: str) -> Locator:
+    """The "Remove" of a listed passkey."""
+    return page.get_by_role("region", name="Your Passkeys", exact=True) \
+        .get_by_role("button", name=f"Remove {device}", exact=True)
+
+
+def removal_dialog(page: Page, device: str) -> Locator:
+    """Its name ends with "Last passkey" where that is so."""
+    return page.get_by_role("alertdialog", name=re.compile(rf"^Remove “{re.escape(device)}”\?"))
+
+
+def removal_button(dialog: Locator, name: str | re.Pattern[str]) -> Locator:
+    return dialog.get_by_role("button", name=name, exact=True)
+
+
+def sign_and_remove(dialog: Locator, other: str) -> Locator:
+    """The button that signs with the other passkey first."""
+    return removal_button(dialog, f"Sign with “{other}” & remove")
+
+
+def open_removal(page: Page, device: str) -> Locator:
+    """The dialog, once it has read the person's settings. It opens with the focus on "Cancel", so that Enter removes
+    nothing."""
+    passkey_badge(page, device).click()
+    dialog = removal_dialog(page, device)
+    dialog.wait_for()
+    expect(removal_button(dialog, "Cancel")).to_be_focused()
+    expect(dialog.get_by_text(READING_SETTINGS, exact=True)).to_have_count(0, timeout=30_000)
+    return dialog
+
+
+def removal_row(dialog: Locator, home: str, now: str) -> Locator:
+    """The cells of a setting's row: the home, what holds now, what holds without the passkey."""
+    return dialog.get_by_role("row").filter(has_text=home).filter(has_text=now).get_by_role("cell")
+
+
+def removal_ended(page: Page, dialog: Locator, timeout: float = 45_000) -> None:
+    """The dialog closed by itself, which it does once the passkey is off the list."""
     try:
-        badge.wait_for(state="detached")
+        dialog.wait_for(state="detached", timeout=timeout)
     except Error:
-        said = keys.get_by_role("status").all_inner_texts()
-        raise StepFailed(f"the passkey {device!r} is still listed; the page says {scrub(str(said))[:300]}") from None
+        said = [*dialog.get_by_role("status").all_inner_texts(), *default_settings(page).get_by_role("status").all_inner_texts()]
+        raise StepFailed(f"the passkey was not removed; the page says {scrub(str(said))[:400]}") from None
+
+
+def remove_passkey(page: Page, device: str) -> None:
+    """"Remove" on the passkey's badge, and in the console's dialog the way that signs nothing: the settings that this
+    passkey signed end with it."""
+    dialog = open_removal(page, device)
+    removal_button(dialog, REMOVE_ONLY).click()
+    removal_ended(page, dialog)
+    passkey_badge(page, device).wait_for(state="detached")
+
+
+def sign_removed(page: Page) -> Locator:
+    """Beside "Passkey removed", where this browser still has the foreign requests' setting: signs it anew."""
+    return default_settings(page).get_by_role("button", name=f"Sign: {FOREIGN}", exact=True)
+
+
+def box_says(page: Page) -> list[str]:
+    """Every status in the box of the default settings, "Your Passkeys" in it included."""
+    return default_settings(page).get_by_role("status").all_inner_texts()
+
+
+# Looks on and passes the page's own call on as it is: the browser and its authenticator do the rest. `fetches`: what
+# the page asked of the console between the click and the passkey; `all`: since it was loaded.
+_WATCH_GESTURES = """() => {
+    const asked = [], get = CredentialsContainer.prototype.get, fetched = window.fetch
+    let clicked = null, fetches = 0, all = 0
+    addEventListener('click', (e) => { if (e.isTrusted) { clicked = performance.now(); fetches = 0 } }, true)
+    window.fetch = function (...how) { fetches += 1; all += 1; return fetched.apply(this, how) }
+    CredentialsContainer.prototype.get = function (...how) {
+        asked.push({ active: navigator.userActivation.isActive, fetches, all,
+                     ms: clicked === null ? null : Math.round(performance.now() - clicked) })
+        return get.apply(this, how)
+    }
+    Object.defineProperty(window, 'browserTestGestures', { value: asked })
+}"""
+
+
+def watch_gestures(page: Page) -> Callable[[], list[dict[str, Any]]]:
+    """From the page's next load on: each time it asks for a passkey, whether the browser holds the person as active
+    then (`navigator.userActivation`), how long after their last click and after how many requests. A page loaded anew
+    begins with none."""
+    page.add_init_script(f"({_WATCH_GESTURES})()")
+    return lambda: page.evaluate("window.browserTestGestures")
+
+
+SIGN_LOCK = "cb.sign."      # how the name of the lock begins that signing and removing take (trust/alone.ts)
+
+
+def wait_for_sign_locks(page: Page, held: int, waiting: int, timeout: float = 10) -> None:
+    """Until the browser itself says, for all its pages, that so many hold the lock and so many wait for it."""
+    end = time.monotonic() + timeout
+    while (got := page.evaluate("""async (name) => {
+            const all = await navigator.locks.query(), of = (l) => l.filter((one) => one.name.startsWith(name)).length
+            return [of(all.held), of(all.pending)] }""", SIGN_LOCK)) != [held, waiting]:
+        if time.monotonic() > end:
+            raise StepFailed(f"of the browser's lock for signing {got[0]} pages hold one and {got[1]} wait, not {held} and {waiting}")
+        page.wait_for_timeout(100)
 
 
 def home_row(page: Page, home: str) -> Locator:
@@ -367,6 +465,35 @@ def coordination(page: Page, home: str) -> Locator:
     return page.get_by_role("region", name=f"Coordination Settings of {home}", exact=True)
 
 
+def no_agent_note(page: Page, home: str) -> Locator:
+    """What an open home says where none of the person's own agents runs in it (#1812)."""
+    return home_row(page, home).get_by_role("note", name=f"No agent of yours in {home}", exact=True)
+
+
+def tasks_from(page: Page, home: str) -> Locator:
+    """"Accept tasks from" of an own home whose row is open: its value is the other home's name, "" for the home itself."""
+    return coordination(page, home).get_by_label(f"Whose coordinator gives tasks in {home}", exact=True)
+
+
+def save_tasks_button(page: Page, home: str) -> Locator:
+    return coordination(page, home).get_by_role("button", name=f"Save the mandate of {home} with the passkey", exact=True)
+
+
+def save_tasks_from(page: Page, home: str, other: str) -> None:
+    """Picks whose coordinator gives tasks in `home`, "" for its own, which ends the mandate, and signs that. The page sends
+    the signed record first and then the same choice to the login service: it says "Sent." only when both went through."""
+    tasks_from(page, home).select_option(other)
+    save_tasks_button(page, home).click()
+    question = page.get_by_role("dialog", name="After signing", exact=True)
+    expect(question).to_contain_text(f"of {other} until " if other else "This home's coordinator")
+    question.get_by_role("button", name="Sign", exact=True).click()
+    said = coordination(page, home).get_by_role("status")
+    try:
+        said.filter(has_text=re.compile(r"^Sent\. The hosts that pin your key ")).wait_for()
+    except Error:
+        raise StepFailed(f"whose tasks are accepted was not saved; the page says {scrub(str(said.all_inner_texts()))[:300]}") from None
+
+
 NOT_SIGNED = re.compile(r"\bnot signed\b")     # beside each setting that went out without a signature (RT-6.64)
 
 
@@ -401,7 +528,7 @@ def start_over(page: Page) -> Locator:
 
 def foreign_ready(page: Page) -> bool:
     """Waits until a level can be picked. Where a test before signed the person's setting with a passkey that is gone
-    since, the page says "Changed elsewhere": then this starts over. Whether it did: the signature is asked about then."""
+    since, the page says "Passkey removed": then this starts over. Whether it did: the signature is asked about then."""
     open_level = default_settings(page).get_by_role("group", name=FOREIGN, exact=True) \
         .get_by_role("button", name="Nobody", exact=True, disabled=False)
     left = start_over(page)
@@ -434,16 +561,73 @@ def sign_picked(page: Page, where: Locator, asks: bool = False, says: str = "") 
         raise StepFailed(f"the setting was not signed; the page says {scrub(str(said))[:300]}") from None
 
 
-def count_sent(page: Page) -> Callable[[], int]:
-    """How many signed settings the page has sent since, to whatever home."""
-    sent: list[None] = []
+SENDING = "/v1/trust/send"
+
+
+def _count(of: Page | BrowserContext, path: str, counts: Callable[[Any], bool] = lambda _request: True) -> Callable[[], int]:
+    found: list[None] = []
 
     def asked(request: Any) -> None:
-        if request.method == "POST" and urlsplit(request.url).path == "/v1/trust/send":
-            sent.append(None)
+        if request.method == "POST" and urlsplit(request.url).path == path and counts(request):
+            found.append(None)
 
-    page.on("request", asked)
-    return lambda: len(sent)
+    of.on("request", asked)
+    return lambda: len(found)
+
+
+def count_sent(page: Page) -> Callable[[], int]:
+    """How many signed settings the page has sent since, to whatever home."""
+    return _count(page, SENDING)
+
+
+def _removes(request: Any) -> bool:
+    try:
+        return json.loads(request.post_data or "").get("act") == "remove"
+    except (ValueError, AttributeError):
+        return False
+
+
+def count_removals(of: Page | BrowserContext) -> Callable[[], int]:
+    """How often the page, or any page of the browser, has asked since to remove a passkey."""
+    return _count(of, "/v1/keys/act", _removes)
+
+
+def refuse_one_send(page: Page, home: str) -> Callable[[], int]:
+    """The page's next send to `home` gets the refusal the console gives where the bus refuses one, and never reaches the
+    console. It proves the page alone. How often it did: 0 or 1."""
+    refused: list[None] = []
+
+    def asked(route: Any) -> None:
+        if refused or home_of(route.request.post_data) != home:
+            route.continue_()
+            return
+        refused.append(None)
+        route.fulfill(status=403, json={"state": "refused"})
+
+    page.route(f"**{SENDING}", asked)
+    return lambda: len(refused)
+
+
+def hold_sends(page: Page) -> Callable[[], int]:
+    """The page's sends wait on their way to the console until the answer is called, which lets them and all later ones
+    go on as they are; how many waited. The page gives a send up after 15 s."""
+    held: list[Any] = []
+    let_go: list[None] = []
+
+    def asked(route: Any) -> None:
+        if let_go:
+            route.continue_()
+        else:
+            held.append(route)
+
+    def release() -> int:
+        let_go.append(None)
+        for route in held:
+            route.continue_()
+        return len(held)
+
+    page.route(f"**{SENDING}", asked)
+    return release
 
 
 def fail_own_reading(page: Page) -> None:

@@ -82,6 +82,35 @@ def test_homes_of_other_tests_may_refuse_a_setting_only_where_the_test_said_so(
         watch.check()
 
 
+def _refusals(module: ModuleType, *answers: tuple[int, str, str, str | None, str]) -> int:
+    """How many of these answers are faults for a test that itself refuses one send to browser-18."""
+    watch, faults = module.Watch(CONSOLE), 0
+    watch.one_refusal_in("browser-18")
+    for status, method, url, home, state in answers:
+        sent = None if home is None else json.dumps({"home": home, "envelope": FREE})
+        body = json.dumps({"state": state}).encode()
+        watch.answered(status, method, url, lambda sent=sent: sent, lambda body=body: body)
+        try:
+            watch.check()
+        except module.PageFault:
+            faults += 1
+    return faults
+
+
+def test_the_refusal_a_test_makes_up_is_expected_once(watch_module: ModuleType) -> None:
+    made_up = (403, "POST", SEND, "browser-18", "refused")
+    assert _refusals(watch_module, made_up) == 0
+    assert _refusals(watch_module, made_up, made_up) == 1, "the second one is the console's own"
+
+
+@pytest.mark.parametrize("other", [
+    (403, "POST", SEND, "browser-17", "refused"), (403, "POST", SEND, None, "refused"),
+    (403, "POST", SEND, "browser-18", "login_stale"), (500, "POST", SEND, "browser-18", "refused"),
+    (403, "POST", f"{CONSOLE}/v1/keys/act", "browser-18", "refused")])
+def test_no_other_answer_passes_for_the_refusal_a_test_makes_up(watch_module: ModuleType, other: Any) -> None:
+    assert _refusals(watch_module, other, (403, "POST", SEND, "browser-18", "refused")) == 1
+
+
 def test_a_fault_shows_no_query_no_home_and_of_the_body_the_state_word(watch_module: ModuleType) -> None:
     with pytest.raises(watch_module.PageFault) as fault:
         _answer(watch_module, 403, "POST", f"{SEND}?code=abcdefgh", "browser-17", "refused").check()
@@ -335,7 +364,8 @@ def steps(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ModuleType:
         raise AssertionError("not in this test")
 
     stub("playwright")
-    stub("playwright.sync_api", Error=type("Error", (Exception,), {}), Locator=object, Page=object, expect=nothing)
+    stub("playwright.sync_api", Error=type("Error", (Exception,), {}), expect=nothing,
+         **dict.fromkeys(("BrowserContext", "Locator", "Page"), object))
     stub("approve")
     stub("smoke_common", CONSOLE=CONSOLE, ISSUER="http://localhost:8081/realms/x", **dict.fromkeys(
         ("_owned", "authd_log", "console_browser", "console_fetch", "homes_act", "homes_list"), nothing))
@@ -530,3 +560,166 @@ def test_only_the_settings_a_page_sends_are_counted(steps: ModuleType) -> None:
     assert sent() == 0
     page.asks("POST", "/v1/trust/send")
     assert sent() == 1
+
+
+# --- the dialog before a passkey is removed (#1768) ---------------------------------------
+
+class _Routing:
+    """A page whose sends go through what a test hung in, the newest first."""
+
+    def __init__(self) -> None:
+        self.seen: list[Any] = []
+        self.routes: list[Any] = []
+
+    def on(self, event: str, call: Any) -> None:
+        assert event == "request"
+        self.seen.append(call)
+
+    def route(self, pattern: str, answers: Any) -> None:
+        assert pattern == "**/v1/trust/send"
+        self.routes.append(answers)
+
+    def asks(self, path: str, body: str | None) -> list[str]:
+        """What became of the request; the list grows once a held one goes on."""
+        did: list[str] = []
+        request = SimpleNamespace(method="POST", url=f"{CONSOLE}{path}", post_data=body)
+        for call in self.seen:
+            call(request)
+        if self.routes and path == "/v1/trust/send":
+            self.routes[-1](SimpleNamespace(
+                request=request, continue_=lambda: did.append("goes on"),
+                fulfill=lambda status, json: did.append(f"{status} {json['state']}")))
+        return did
+
+    def sends(self, home: str) -> list[str]:
+        return self.asks("/v1/trust/send", json.dumps({"home": home, "envelope": FREE}))
+
+
+def test_one_send_to_one_home_is_refused(steps: ModuleType) -> None:
+    page = _Routing()
+    refused = steps.refuse_one_send(page, "browser-18")
+    assert (page.sends("browser-17"), refused()) == (["goes on"], 0)
+    assert (page.sends("browser-18"), refused()) == (["403 refused"], 1)
+    assert (page.sends("browser-18"), refused()) == (["goes on"], 1)
+
+
+def test_held_sends_go_on_as_they_are_once_released(steps: ModuleType) -> None:
+    page = _Routing()
+    release = steps.hold_sends(page)
+    first, second = page.sends("browser-17"), page.sends("browser-18")
+    assert (first, second) == ([], [])
+    assert release() == 2
+    assert (first, second, page.sends("browser-17")) == (["goes on"], ["goes on"], ["goes on"])
+
+
+def test_only_the_removal_of_a_passkey_is_counted(steps: ModuleType) -> None:
+    page = _Routing()
+    removals = steps.count_removals(page)
+    for path, body in (("/v1/keys/act", '{"act": "put"}'), ("/v1/homes/act", '{"act": "remove"}'),
+                       ("/v1/keys/act", None), ("/v1/keys/act", "[]"), ("/v1/keys/act", "no json")):
+        page.asks(path, body)
+    assert removals() == 0
+    page.asks("/v1/keys/act", '{"act": "remove", "credential_id": "a"}')
+    assert removals() == 1
+
+
+@pytest.mark.parametrize(("label", "removes"), [
+    ("Remove", True), ("Remove only", True), ("Remove anyway", True), ("Cancel", False), ("Remove first phone", False),
+    ("Sign with “second phone” & remove", False), ("Add a passkey first", False)])
+def test_the_way_out_that_signs_nothing(steps: ModuleType, label: str, removes: bool) -> None:
+    assert bool(steps.REMOVE_ONLY.search(label)) is removes
+
+
+def test_the_browser_s_locks_are_waited_for_and_told_as_numbers(steps: ModuleType) -> None:
+    says = iter([[0, 0], [1, 0], [1, 1]])
+    waited: list[int] = []
+    steps.wait_for_sign_locks(SimpleNamespace(evaluate=lambda _script, _name: next(says), wait_for_timeout=waited.append), 1, 1)
+    assert len(waited) == 2, "it looked again until both were there"
+    with pytest.raises(steps.StepFailed, match="0 pages hold one and 2 wait, not 1 and 1"):
+        steps.wait_for_sign_locks(SimpleNamespace(evaluate=lambda _script, _name: [0, 2]), 1, 1, timeout=-1)
+
+
+class _Server:
+    """The smoke test's `Agent`: a server in the home its environment names; `names`: what it is called at each start."""
+
+    names = ["one"]
+
+    def __init__(self, _name: str, approver: str, **env: str) -> None:
+        self.env_extra, self.approver, self.did = env, approver, []
+        self.starts = self.logins = 0
+        self._stack: Any = SimpleNamespace(aclose=self._ends)
+
+    async def __aenter__(self) -> Any:
+        await self.connect()
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        self.did.append("end")
+
+    async def _ends(self) -> None:
+        self.did.append("server ends")
+
+    async def connect(self) -> None:
+        self.starts += 1
+        self.did.append(f"start in {self.env_extra['CB_AGENT_HOMES']}")
+
+    async def approve(self) -> bool:
+        self.logins += 1
+        return True
+
+    async def on_bus(self) -> dict[str, Any]:
+        return {"on_bus": True}
+
+    async def call(self, _tool: str) -> dict[str, str]:
+        return {"username": self.names[min(self.starts, len(self.names)) - 1]}
+
+
+@pytest.fixture
+def agents(steps: ModuleType, monkeypatch: pytest.MonkeyPatch) -> ModuleType:
+    vars(sys.modules["smoke_common"]).update(Agent=_Server, BRIDGE_SILENT="silent", events_until=None)
+    signed = ModuleType("smoke_rows_signed")
+    vars(signed).update(MERGE={})
+    monkeypatch.setitem(sys.modules, "smoke_rows_signed", signed)
+    return _load("agents", monkeypatch)
+
+
+def test_an_agent_moves_to_another_home_without_a_new_login(agents: ModuleType) -> None:
+    one = agents.BusAgent("a", "dana", "browser-17").start()
+    try:
+        one.move("lab")
+        assert (one.home, one._agent.logins) == ("lab", 1)
+    finally:
+        one.stop()
+    assert one._agent.did == ["start in browser-17", "server ends", "start in lab", "end"]
+
+
+def test_an_agent_s_host_gets_the_settings_a_test_names(agents: ModuleType) -> None:
+    one = agents.BusAgent("a", "carol", "browser-17", CB_RECORDS_URL="http://127.0.0.1:1")
+    assert one._agent.env_extra == {"CB_AGENT_HOMES": "browser-17", "CB_TRUSTED_HUMANS": "carol",
+                                    "CB_RECORDS_URL": "http://127.0.0.1:1"}
+    one._loop.close()
+
+
+def test_what_an_agent_s_host_says_is_shown_without_ids(agents: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    person, chat = "a1b2c3d4" * 4, "kq7w" * 6
+    one = agents.BusAgent("a", "carol", "browser-17")
+    told = {"by": person, "post": "n1:some-home:70641", "holder": chat, "key": "Zm9v/YmFy+" * 3 + "==",
+            "role": "coordinator of ~browser-1798699018965", "why": "none signed"}
+    monkeypatch.setattr(one, "info", lambda part: told)
+    with pytest.raises(Exception) as failed:
+        one.info_until("mandate", lambda m: False, timeout=0)
+    one._loop.close()
+    text = str(failed.value)
+    assert "coordinator of ~browser-1798699018965" in text and "none signed" in text and text.count("(id)") == 4
+    assert not any(ident in text for ident in (person, chat, "70641", "Zm9v"))
+
+
+def test_an_agent_that_comes_back_as_another_one_has_not_moved(agents: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_Server, "names", ["one", "another"])
+    one = agents.BusAgent("a", "dana", "browser-17").start()
+    try:
+        with pytest.raises(agents.StepFailed, match="came back as another one"):
+            one.move("lab")
+        assert one.home == "browser-17"
+    finally:
+        one.stop()

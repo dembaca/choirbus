@@ -10,6 +10,8 @@ from urllib.parse import urlsplit
 _QUERY = re.compile(r"(https?://[^\s\"'?#<>]*)[?#][^\s\"'<>]*")
 _TYPED = re.compile(r"\b(fill|type|press_sequentially|insert_text)\([^\n]*")
 
+# a person's, a chat's or a key's id, and a post's on the bus; the homes that a test makes keep their names
+_IDENT = re.compile(r"\bn1:[\w-]+:\d+|(?!browser-(?:first-)?\d+\b)(?<![A-Za-z0-9_+/=-])[A-Za-z0-9_+/=-]{20,}")
 _STATE = re.compile(r"[a-z_]{1,20}")
 
 
@@ -21,6 +23,11 @@ def place(url: str) -> str:
 
 def scrub(text: str) -> str:
     return _TYPED.sub(r"\1(…)", _QUERY.sub(r"\1?…", text))
+
+
+def no_ids(text: str) -> str:
+    """What an agent's host says of itself, for a failure's message: `scrub`, and no id."""
+    return _IDENT.sub("(id)", scrub(text))
 
 
 def _field(body: str | bytes | None, name: str) -> str:

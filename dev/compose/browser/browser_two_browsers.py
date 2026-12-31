@@ -24,7 +24,7 @@ from smoke_common import CONSOLE
 from steps import (
     REFILL_MS, Authenticator, add_passkey, click_sign, count_sent, default_settings, fail_own_reading, foreign_level,
     foreign_level_of, foreign_ready, home_row, open_home, passkey_listed, remove_passkey, setting_says, sign_in,
-    sign_picked, start_over, try_again,
+    sign_picked, sign_removed, start_over, try_again,
 )
 
 if TYPE_CHECKING:
@@ -36,7 +36,7 @@ DEVICE = "synced passkey"
 NEXT_DEVICE = "next passkey"
 LEVELS = ("Nobody", "People I approve", "Home members")
 READ_MS = 75_000    # the page reads the settings every 30 s, and one read may be refused with a 429 (#1883)
-CHANGED = "Changed elsewhere"
+REMOVED = "Passkey removed"
 UNREAD = "Could not be read"
 CANCELLED = "The gesture was cancelled."
 DROPPED = "Approvals set in the other browser are dropped."
@@ -125,8 +125,9 @@ def test_after_the_passkey_is_gone_only_start_over_signs_anew(
         no_passkeys: Callable[[str], None], agent: Callable[[str, str], BusAgent],
         agents_only_in: Callable[[str], None]) -> None:
     """A gesture that fails first, then a passkey replaced by another as a person does it: the new one is signed in by
-    the old one, then the old one is removed. The newest setting on the bus is then one whose signature nobody can check
-    any more."""
+    the old one, then the old one is removed, with nothing signed again before it (that way is in
+    `browser_removing_a_passkey.py`). The newest setting on the bus is then one whose signature nobody can check any
+    more. The first browser still has it and may sign it anew, the second one never had it."""
     here = home(PERSON)
     agents_only_in(here)
     no_passkeys(PERSON)
@@ -149,6 +150,7 @@ def test_after_the_passkey_is_gone_only_start_over_signs_anew(
     passkey.refuse(False)
     sign_picked(page, default_settings(page), asks)     # what was picked is still picked
     assert passkey.signatures() == before + 1, "the passkey signed once"
+    assert sent() >= 1, "the page sent the setting where the test counts: so the 0 above says something"
     _stands(page, "Nobody")
     expect(setting_says(page, CANCELLED)).to_have_count(0)
     one.info_until("foreign_requests", lambda f: f.get("level") == "nobody")
@@ -159,8 +161,10 @@ def test_after_the_passkey_is_gone_only_start_over_signs_anew(
     one.info_until("trust", lambda t: any(NEXT_DEVICE in pin.get("keys", []) for pin in t.get("pins", [])))
     page.wait_for_timeout(REFILL_MS)
     remove_passkey(page, DEVICE)
-    expect(setting_says(page, CHANGED)).to_be_visible(timeout=READ_MS)
+    expect(setting_says(page, REMOVED)).to_be_visible(timeout=READ_MS)
     _locked(page)
+    expect(sign_removed(page)).to_be_enabled()
+    expect(start_over(page)).to_have_count(0)
 
     # the same in a browser that never had a copy
     second = new_context().new_page()
@@ -168,8 +172,9 @@ def test_after_the_passkey_is_gone_only_start_over_signs_anew(
     passkey.share_with(second_passkey)
     _manage(second)
     passkey_listed(second, NEXT_DEVICE)
-    expect(setting_says(second, CHANGED)).to_be_visible(timeout=READ_MS)
+    expect(setting_says(second, REMOVED)).to_be_visible(timeout=READ_MS)
     _locked(second)
+    expect(sign_removed(second)).to_have_count(0)
     start_over(second).click()
     for level in LEVELS:
         expect(foreign_level(second, level)).to_have_attribute("aria-pressed", "false")
@@ -178,5 +183,5 @@ def test_after_the_passkey_is_gone_only_start_over_signs_anew(
     sign_picked(second, default_settings(second), asks=True, says=DROPPED)
     assert second_passkey.signatures() == before + 1, "the passkey signed once in the second browser"
     _stands(second, "People I approve")
-    expect(setting_says(second, CHANGED)).to_have_count(0)
+    expect(setting_says(second, REMOVED)).to_have_count(0)
     one.info_until("foreign_requests", lambda f: f.get("level") == "approved")

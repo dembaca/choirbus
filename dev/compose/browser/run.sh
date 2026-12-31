@@ -33,8 +33,10 @@ show() { python3 "$HERE/logcheck.py" "$COMPOSE" "$@" || true; }
 # the MCP package's environment, which smoke_common needs, with Playwright
 TOOLS=(uv run --quiet --directory "$REPO/mcp" --locked --with "$PLAYWRIGHT")
 
-# The limits (3 + 8 + 12 + 2 minutes, and the logs of a failure) stay below the job's 30, so that the script and not
-# GitHub ends a run that hangs: only then its logs are shown.
+# The limits (install 3 + stack up 6 + tests 16 + stack down 2 = 27 minutes) stay below the job's 30, so that the script
+# and not GitHub ends a run that hangs: only then its logs are shown. The 3 minutes left are for the checkout and the
+# tools before it (20 s), the logs of a failure and the upload. Six runs of 2026-12-31: install 7 s, stack up about 175 to
+# 225 s, stack down 11 s.
 # phase <name> <minutes> <log> <command…>: the command within its time, its output in the log file, the time it took
 phase() {
     local name=$1 minutes=$2 log=$LOGS/$3 from=$SECONDS rc=0
@@ -87,13 +89,13 @@ phase "browser install" 3 install "$HERE/install.sh" "${TOOLS[@]}" ||
     { rc=$?; tail -n 80 "$LOGS/install"; exit "$rc"; }
 
 STACK=1
-phase "stack up" 8 seed "$COMPOSE/seed.sh" --up || { rc=$?; show "seed.sh" "$LOGS/seed" --tail 80; exit "$rc"; }
+phase "stack up" 6 seed "$COMPOSE/seed.sh" --up || { rc=$?; show "seed.sh" "$LOGS/seed" --tail 80; exit "$rc"; }
 
 say "memory with the stack up"
 free -m
 docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' || true
 
 rc=0
-phase "tests" 12 tests "${TOOLS[@]}" pytest -c "$HERE/pytest.ini" --rootdir "$HERE" "$HERE" || rc=$?
+phase "tests" 16 tests "${TOOLS[@]}" pytest -c "$HERE/pytest.ini" --rootdir "$HERE" "$HERE" || rc=$?
 show "pytest" "$LOGS/tests"
 exit "$rc"
