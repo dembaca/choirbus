@@ -1,23 +1,28 @@
 name: console in a browser
 
-# The trial run of the operator console's browser test (#1810) against the local stack of dev/compose, built from
-# this branch; nothing is pushed anywhere. What it does stands in dev/compose/browser/run.sh, so this file seldom
-# changes. The job log and the artifact are public: dev/compose/browser/README.md says what may go there.
+# The operator console's browser test (#1810) against the local stack of dev/compose, built from the branch it runs
+# on; nothing is pushed anywhere. It runs
+# - by dispatch: once a night on `dev` with the other workflows of the suite (scripts/nightly-dev.sh), and by hand
+#   (`gh workflow run browser.yml --ref <branch>`); GitHub offers that once this file is on `main`;
+# - for a push to test/1810-browser, where new tests are tried before they go to `dev`.
+# No pull request starts it. What it does stands in dev/compose/browser/run.sh, so this file seldom changes. The job
+# log and the artifact are public: dev/compose/browser/README.md says what may go there.
 on:
+  workflow_dispatch:
   push:
     branches: [test/1810-browser]
 
 permissions:
   contents: read
 
-# A new push stops the older run.
+# A new push stops the older run; a run by dispatch stops none and waits for its turn.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 
 jobs:
   browser:
-    name: sign in and add a passkey
+    name: the browser test
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
