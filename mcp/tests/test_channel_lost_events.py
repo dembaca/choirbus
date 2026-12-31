@@ -10,10 +10,20 @@ import pytest
 
 from choirbus import channel
 from choirbus.mmjson import post_of
-from choirbus.websocket_inbox import ClassifiedEvent
+from choirbus.websocket_inbox import ClassifiedEvent, WebSocketInbox
 
-from fakes import FakeChat
-from test_typing import _inbox
+from fakes import FakeChat, FakeEvents
+
+
+class _FakeClient:
+    async def view_channel(self, cid):
+        return None
+
+
+def _inbox() -> tuple[WebSocketInbox, FakeEvents]:
+    """A connected inbox over a fake event source."""
+    ws = FakeEvents()
+    return WebSocketInbox(client=_FakeClient(), source=ws), ws
 
 
 def _event(n: int, kind: str = "mention") -> ClassifiedEvent:
@@ -230,7 +240,6 @@ async def test_taken_events_are_unhandled_until_acknowledged_and_can_be_given_ba
     assert inbox.pending == 2 and inbox._out == []
     again = await inbox.wait_for_events(timeout_sec=1)
     assert [e.post.id for e in again] == ["p2", "p3"] and handled == ["p1", "p2", "p3"]
-    inbox.stop_typing()
 
 
 @pytest.mark.asyncio
@@ -253,7 +262,6 @@ async def test_the_watermark_does_not_pass_events_given_back(monkeypatch, tmp_pa
     assert [e.post.create_at for e in got] == [1000, 2000]
     # Handed over, now it passes them and m, handed over before them (RT-6.2 step 1, 0.86.4).
     assert watermark.at("u" * 26, "c" * 26) == 3000
-    inbox.stop_typing()
 
 
 @pytest.mark.asyncio
@@ -284,12 +292,11 @@ async def test_the_server_wires_ack_and_give_back(monkeypatch):
     assert inbox._out == [] and inbox.pending == 1
     back = await inbox.wait_for_events(timeout_sec=1)
     assert [e.post.id for e in back] == ["p2"]
-    inbox.stop_typing()
 
 
 @pytest.mark.asyncio
 async def test_bookkeeping_after_the_hand_over_never_ends_the_run(monkeypatch, caplog):
-    """An exception in typing, the sign-off or the stats must not abort the pusher after the item was acknowledged."""
+    """An exception in the sign-off or the stats must not abort the pusher after the item was acknowledged."""
     from choirbus import server
 
     inbox, _ = _inbox()
@@ -305,39 +312,10 @@ async def test_bookkeeping_after_the_hand_over_never_ends_the_run(monkeypatch, c
 
     monkeypatch.setattr(server, "_event_items", items)
     monkeypatch.setattr(server, "_note_delivered", boom)
-    monkeypatch.setattr(server, "_typing_for_task", boom)
     await inbox._queue.put(_event(1, kind="watched_channel"))
     got = await server._push_wait(1)
     await server._push_delivered(got[0])  # does not raise
     assert handled == ["p1"] and inbox._out == []
-
-
-@pytest.mark.asyncio
-async def test_a_batch_shows_typing_for_its_first_mention_only(monkeypatch):
-    from choirbus import server
-
-    inbox, _ = _inbox()
-    started: list[str] = []
-    inbox.start_typing = lambda cid, thread="": started.append(thread or cid)  # type: ignore[method-assign]
-    monkeypatch.setattr(server, "_get_inbox", lambda: inbox)
-    monkeypatch.setattr(server, "_get_client", lambda: FakeChat())
-
-    async def my_id(_client):
-        return "me"
-
-    async def items(events, raw=False):
-        return [_item(int(e.post.id[1:])) for e in events]
-
-    monkeypatch.setattr(server, "_my_id", my_id)
-    monkeypatch.setattr(server, "_event_items", items)
-    for n, root in ((1, "r1"), (2, "r2")):
-        await inbox._queue.put(ClassifiedEvent(kind="mention", post=post_of(
-            {"id": f"p{n}", "channel_id": "c1", "root_id": root, "create_at": n})))
-    got = await server._push_wait(1)
-    for item in got:
-        await server._push_delivered(item)
-    assert started == ["r1"]  # the first mention of the batch, as before the per-item hand-over
-    inbox.stop_typing()
 
 
 @pytest.mark.anyio
@@ -417,7 +395,6 @@ async def test_a_cancel_as_the_getter_finishes_does_not_lose_the_event():
     assert inbox._out == []
     again = await inbox.wait_for_events(timeout_sec=0.5)
     assert [e.post.id for e in again] == ["p1"]
-    inbox.stop_typing()
 
 
 @pytest.mark.asyncio
@@ -432,7 +409,6 @@ async def test_a_failing_hand_over_is_logged_never_raised_and_loses_nothing(monk
     monkeypatch.setattr(inbox, "_hand_over", boom)
     await inbox.ack(taken)  # does not raise
     assert inbox._out == [] and "hand-over of 1 event(s) failed" in caplog.text
-    inbox.stop_typing()
 
 
 @pytest.mark.anyio

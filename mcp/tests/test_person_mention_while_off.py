@@ -26,7 +26,8 @@ from fakes import WORK
 from test_nats_port import ALICE, ME
 from test_natsbus import FakeLogin, _unit_bus, attested
 from test_replay_after_outage import History
-from test_ask_over_nats import HUMAN, MM_COPY, MM_REPLY, P, _world
+from ask_world import HUMAN
+from test_ask_over_nats import MM_COPY, MM_REPLY, P, _world
 
 from choirbus import asks, backlog, channel, comeback, compose, identity, nats_port, natsbus, server, stats, watermark
 from choirbus.backlog import Backlog

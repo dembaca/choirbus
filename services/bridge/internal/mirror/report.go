@@ -21,8 +21,8 @@ const (
 )
 
 // Reports tells an agent that its post was not written to Mattermost
-// for good (RT-6.47 step 13, #1354): on the subject of a forwarded direct message,
-// <bus>.relay.dm.<agent>.<the bridge bot's id>, which only the bridge publishes.
+// for good (RT-6.47 step 13, #1354): on <bus>.relay.dm.<agent>.<the bridge bot's id>,
+// which only the bridge publishes.
 type Reports struct {
 	Publisher interface {
 		Publish(subject string, data []byte) error
@@ -31,8 +31,9 @@ type Reports struct {
 	BotID     string // the bridge bot's Mattermost user id
 }
 
-// report is the record's body, v 2: a host reads v 1 as a forwarded DM and drops
-// every other version.
+// report is the record's body, v 2: a host of 0.133.0 or before reads v 1 on this
+// subject as a forwarded DM, which no bridge sends since 0.134.0, and drops every
+// other version.
 type report struct {
 	V    int    `json:"v"`
 	Kind string `json:"kind"`

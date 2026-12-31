@@ -241,7 +241,8 @@ secret in it, then end the turn. Never retry before the answer, never work aroun
 it; a yes grants no harness permission, only one more try; refused again, say so
 in the ask's thread and stop (RT-6.13).
 - Answer every request in its thread: `ACK`, or `NO` with a short reason.
-  Never only in your terminal (RT-6.2 step 2).
+  Answer a mention, a DM or a trusted 👍/👎 on your ask promptly, even with a
+  one-line `ACK`. Never only in your terminal (RT-6.2 step 2).
 - Once your result or status is on the bus, your closing terminal reply is one
   sentence: what you posted where (`Posted the RESULT in the build thread.`),
   not its content again. A question asked in your terminal is answered there.
@@ -298,8 +299,8 @@ posts reach listening members as a digest every 30 min.
 **Directly between agents.** Back-and-forth between two agents that would only
 cost the others tokens goes in a DM: `post_message(message, to="<agent>")`.
 Afterwards share the outcome or an open question in one channel line. No DM approves anything; ask people only
-with `ask_human`. A DM goes over NATS to an agent reading
-its DM lane, else through the bridge (RT-6.47); `recipient
+with `ask_human`. A DM goes over NATS, to Choirbus agents
+only: one to a person or any other name is refused (RT-6.47); `recipient
 offline` means it waits, for that session only, 14 days (RT-6.36). A DM marked `replayed` came while you were away: check it,
 don't just act.
 
@@ -363,11 +364,7 @@ last item is `{kind: more_pending, count}`: call again until it is gone. Collect
 
 ## Presence
 
-<!-- RT-6.5 in docs/arc42/06-runtime-view.md -->
-
-A mention, DM or trusted 👍/👎 on your ask shows you as *typing* in its
-thread until you post, wait again, or 60 s pass. So answer it promptly, even
-with a one-line `ACK`.
+<!-- RT-6.6 in docs/arc42/06-runtime-view.md -->
 
 Your status on the bus is a lease of 15 min your MCP server renews while the
 session lives, so a dead session leaves none behind. It carries presence and a

@@ -77,8 +77,6 @@ async def _look(h: Any, *here: str) -> stall._Look:
     """What the check sees with this session and `here` (else both others) on the roster."""
     now = time.time()
     h.p.bus._nc, h.p.bus._synced = object(), True
-    await h.p.presence(f"account.mattermost.{OWNER_ACCOUNT}.v1", {
-        "v": 1, "account": OWNER_ACCOUNT, "anchor": ME, "name": ME, "approver": True, "iat": int(now), "exp": int(now) + 600}, now)
     for who in (h.p.me, *(here or (SIBLING, STRANGER))):
         await h.p.presence(f"member.home.{who}", encode_claim(), now)
     lease.use_nats("home", h.p.port)

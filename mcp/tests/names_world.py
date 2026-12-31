@@ -1,4 +1,4 @@
-"""The world of plan B piece 2 (RT-6.37, RT-6.44): a home over NATS whose roster, bot link and account records come from presence records."""
+"""The world of plan B piece 2 (RT-6.37, RT-6.44): a home over NATS whose roster and bot link come from presence records."""
 
 from __future__ import annotations
 
@@ -24,13 +24,6 @@ AGENT_B = "n" * 25
 def _bot_body(agent: str = AGENT_A, **over: Any) -> bytes:
     rec: dict[str, Any] = {"v": 1, "agent": agent, "bot": BOT_A, "username": "bb-" + agent,
                            "owner_account": ALICE, "iat": int(T0), "exp": int(T0) + 180}
-    rec.update(over)
-    return json.dumps(rec).encode()
-
-
-def _account_body(**over: Any) -> bytes:
-    rec: dict[str, Any] = {"v": 1, "account": ALICE, "anchor": "alice", "name": "alice", "approver": False,
-                           "token_iat": 1, "iat": 2, "exp": int(T0) + 900}
     rec.update(over)
     return json.dumps(rec).encode()
 
@@ -64,7 +57,7 @@ for _n in TRAPPED:
 async def _world(monkeypatch: pytest.MonkeyPatch, records: bool = True,
                  claims: tuple[str, ...] = (AGENT_A, AGENT_B), attested: bool = False) -> tuple[NatsPort, NatsBus, NoMattermost]:
     """A home `home` over NATS: agent-a (owner alice, a bridge bot, a card), agent-b (owner alice,
-    no bot), the bridge's signal naming the prefix `bb-`, alice's account record. `attested`: the
+    no bot), the bridge's signal naming the prefix `bb-`. `attested`: the
     login service's records of both agents and of this session, which the crown needs, since
     every owner comes from the login service (plan B piece 4, RT-6.38 step 1)."""
     inner = NoMattermost(FakeRegistrar())
@@ -93,7 +86,6 @@ async def _world(monkeypatch: pytest.MonkeyPatch, records: bool = True,
     await msg("presence.bridge.home.v1", json.dumps({"v": 1, "home": "home", "people": True, "iat": int(T0),
                                                      "exp": int(T0) + 180, "bot_prefix": "bb-"}).encode(), T0)
     if records:
-        await msg(f"presence.account.mattermost.{ALICE}.v1", _account_body(), T0)
         await msg(f"presence.bot.{AGENT_A}.v1", _bot_body(), T0)
     if attested:  # this session's own presence pins its anchor (no membership: no row of its own)
         await msg(f"presence.alice.{bus.name}", encode_presence("online"), T0)

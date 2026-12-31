@@ -769,23 +769,19 @@ async def test_only_a_push_that_went_out_is_a_hand_over(monkeypatch):
     from choirbus import channel
 
     class Inbox:
-        async def ack(self, events, typing=False):
-            pass
-
-        def start_typing(self, *a):
+        async def ack(self, events):
             pass
 
     async def nothing(*a, **kw):
         return None
 
     monkeypatch.setattr(server, "_get_inbox", lambda: Inbox())
-    for name in ("_note_delivered", "_note_unanswered", "_typing_for_task"):
+    for name in ("_note_delivered", "_note_unanswered"):
         monkeypatch.setattr(server, name, nothing)
 
     def item(pushed, **extra):
         it = server._PushItem({"kind": "mention", "from_trusted_human": True, "from_agent": False, **extra})
         it.event = _ev("mention", user_id="h")
-        it.batch = server._Batch([it.event])
         if pushed:
             it[channel.PUSHED] = True
         return it
@@ -956,7 +952,7 @@ async def test_wait_for_events_counts_the_poll_and_what_it_handed_in(monkeypatch
     monkeypatch.setattr(server, "_get_inbox", lambda: inbox)
     monkeypatch.setattr(server, "_event_items", event_items)
     monkeypatch.setattr(receipt, "delivered", lambda ids: None)
-    for name in ("_note_delivered", "_note_unanswered", "_typing_for_task", "_crown_events",
+    for name in ("_note_delivered", "_note_unanswered", "_crown_events",
                  "_compact_bystander"):
         monkeypatch.setattr(server, name, nothing)
     monkeypatch.setattr(server, "_confirmed", None)
@@ -1193,7 +1189,7 @@ async def test_a_counter_that_fails_never_fails_wait_for_events(monkeypatch):
 
     monkeypatch.setattr(server, "_get_inbox", lambda: Inbox())
     monkeypatch.setattr(server, "_event_items", no_items)
-    for name in ("_note_delivered", "_note_unanswered", "_typing_for_task", "_crown_events",
+    for name in ("_note_delivered", "_note_unanswered", "_crown_events",
                  "_compact_bystander"):
         monkeypatch.setattr(server, name, nothing)
     monkeypatch.setattr(server, "_confirmed", None)

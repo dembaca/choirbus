@@ -19,18 +19,17 @@ from .port import ChatPort
 
 log = logging.getLogger("choirbus.server")  # the logger these lines had in server.py
 
-_get_client: Callable[[], BusClient]  # the four the server hands over, set once at its import
+_get_client: Callable[[], BusClient]  # the three the server hands over, set once at its import
 _pusher: channel.Pusher
-_done_typing: Callable[[], None]
 _in_background: Callable[[Coroutine[Any, Any, None]], object]
 
 
-def hand_over(get_client: Callable[[], BusClient], pusher: channel.Pusher, done_typing: Callable[[], None],
+def hand_over(get_client: Callable[[], BusClient], pusher: channel.Pusher,
               in_background: Callable[[Coroutine[Any, Any, None]], object]) -> None:
-    """The server's client, the pusher a verdict goes out through, what ends the typing indicator and
-    what runs the closing lines without holding up an answer."""
-    global _get_client, _pusher, _done_typing, _in_background
-    _get_client, _pusher, _done_typing, _in_background = get_client, pusher, done_typing, in_background
+    """The server's client, the pusher a verdict goes out through and what runs the closing lines
+    without holding up an answer."""
+    global _get_client, _pusher, _in_background
+    _get_client, _pusher, _in_background = get_client, pusher, in_background
 
 
 _relay = permission.Relay()
@@ -471,7 +470,6 @@ async def _permission_sent(port: Any, rid: str, pending: permission.Pending, beh
     word = f"{a2a.symbol(Mark.ALLOWED)} allowed" if behavior == "allow" else f"{a2a.symbol(Mark.DENIED)} denied"
     await _closing_line(port, rid, pending, f"{word} by {who} · `{rid}` sent to Claude Code; it applies unless "
                                             "the terminal answered first.", permission.OUTCOMES[behavior])
-    _done_typing()
 
 
 # --- a permission prompt answered in the console (RT-6.13 step 11, ADR-022's amendment of 2026-12-23) ----

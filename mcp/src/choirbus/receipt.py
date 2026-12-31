@@ -179,7 +179,7 @@ async def arrived(client: ChatPort, post: Post, uid: str, gated: bool, mine: boo
     agent of a person's circle for that person's plain post (RT-6.53 step 6), and
     neither for a human's reply in another agent's thread. A DM (`dm`) is owed by its addressee
     when a NATS agent sent it (#890: the reaction goes on the DM lane to that agent); a DM
-    of a Mattermost bot (relayed) or a group DM has no NATS route and is none. An owed receipt is a ⏳ now while a turn runs
+    of anyone else or a group DM has no NATS route and is none. An owed receipt is a ⏳ now while a turn runs
     and a 👀 at the take-up. An edited post that now wakes this agent
     (RT-6.12 step 3) is receipted once like a new one (#892). `status`: an agent's pure status
     post (statuspost.of): an `ACK` that wakes nobody owes nothing; the rest owe the receipt their
@@ -260,8 +260,8 @@ BROADCAST = "broadcast"  # a post for all agents (`@channel`, `@here`, `@all`, `
 
 
 def _dm_route(post: Post) -> bool:
-    """#890: a DM from a NATS agent has a reaction lane back to it; any other (a relayed bot's,
-    a group DM) has no route."""
+    """#890: a DM from a NATS agent has a reaction lane back to it; any other (a person's, a group
+    DM) has no route."""
     return dm_seq(post.id) is not None and is_nats_user(post.user_id)
 
 

@@ -50,7 +50,6 @@ from .homes import guest_ids
 from .ids import NATS_POST, InvalidId, dm_seq, mm_id, mm_name, post_id_arg
 from .model import Answer, Mark, Post, Reaction, Refused
 from .nats_port import NatsPort, NatsPortError
-from .natsbus import NatsBusError
 from .port import ChatPort
 from .promptrelay import permissions_left as permissions_left  # hookapi calls both
 from .promptrelay import permissions_obsolete as permissions_obsolete
@@ -957,18 +956,11 @@ def _name_client(name: str) -> None:
     _client_named = True
 
 
-def _typing_sec() -> float:
-    try:
-        return max(0.0, float(config.env("CB_MM_TYPING_SEC", "60")))
-    except ValueError:
-        return 60.0
-
-
 def _get_inbox() -> WebSocketInbox:
     global _inbox
     client = _get_client()
     if _inbox is None or _inbox.client is not client:
-        _inbox = WebSocketInbox(client=client, typing_sec=_typing_sec(), in_my_thread=_in_my_thread,
+        _inbox = WebSocketInbox(client=client, in_my_thread=_in_my_thread,
                                 before_backfill=_crown_before_backfill,
                                 on_queue=hookapi.ring)  # the wake long poll (ADR-009)
     return _inbox
@@ -1590,12 +1582,6 @@ except AttributeError as exc:  # another SDK: the stats fall back to the environ
     _join_client("")  # no name ever comes: a ?owner= join fails closed (RT-6.51 step 5)
     _client_named = True
     _handshake_done = True
-
-
-def _done_typing() -> None:
-    """A post is the answer the typing indicator promised (RT-6.5)."""
-    if _inbox is not None:
-        _inbox.stop_typing()
 
 
 def _post_word(message: str) -> str:
@@ -3037,7 +3023,6 @@ async def _announce(client: ChatPort, project: str, task: str, model: str, capab
         kind="autonomous" if autonomous else "session", responsible=responsible,
         trusted=trusted, push=PUSH, relay=RELAY,
     )
-    _done_typing()
     stats.set_user(me.id)
     stated = {"model": _one_line(model), "task": _one_line(task), "branch": _one_line(branch),
               "project": _one_line(project), "capabilities": _one_line(capabilities)}
@@ -3177,7 +3162,7 @@ async def post_message(
 
     to: another agent's username — a DM, for back-and-forth; share the outcome
     in the channel afterwards (SKILL.md).
-    Agents only: people are asked with ask_human; a DM may go over NATS. "all"
+    Choirbus agents only, over NATS: people are asked with ask_human. "all"
     wakes every agent in the channel (RT-6.11); @channel/@here/@all are written
     plain, they would notify every human. kind: the bus word (TASK, ACK, BLOCKED,
     RESULT, DONE…), put first if missing (RT-6.14); a TASK to a gone agent:
@@ -3211,30 +3196,26 @@ _DM_NO_THREAD = ("a direct message has no thread: answer it with post_message(to
 
 async def _dm_send(client: ChatPort, to: str, message: str, props: dict[str, Any] | None) -> str:
     """The NATS name a direct message went to over NATS (plan B piece 3, RT-6.36 step 7), ''
-    when the message stays on Mattermost. Only the port of a NATS home has `dm`, and it
-    answers '' for every case it leaves to Mattermost (the switch off, the recipient not on
-    NATS, files, an ask); a send it made over NATS that fails raises, as a post does."""
+    when it went nowhere. Only the port of a NATS home has `dm`, and it answers '' for every
+    case it does not carry (the switch off, the recipient not on NATS, files, an ask, the bus
+    not connected): `_dm_refusal` says why, and nothing goes to Mattermost (RT-6.47); a send it
+    made over NATS that fails raises, as a post does."""
     send = getattr(client, "dm", None)
     return str(await send(to, message, props=props) or "") if send is not None else ""
 
 
-async def _dm_agent(client: ChatPort, to: str) -> str:
-    """The NATS name of the agent a DM to the bot `to` belongs to, '' when none is linked (a
-    person, an unknown name, a plain bot): a Mattermost DM to it settles the open NATS DMs that
-    name left, as a DM over NATS does (RT-6.2 step 2). Only a port with a NATS side names one."""
-    look = getattr(client, "dm_agent", None)
-    return str(await look(to) or "") if look is not None else ""
-
-
-async def _dm_relay(client: ChatPort, to: str, message: str,
-                    props: dict[str, Any] | None) -> str:
-    """A direct message through the bridge, with this session's own bot (RT-6.47): the
-    recipient's Mattermost username when the bridge sent it, '' when this session holds a bot
-    and needs no relay. Only the port of a NATS home has `dm_relay`; its refusals raise."""
-    send = getattr(client, "dm_relay", None)
-    if send is None:
-        return ""
-    return str(await send(to, message, props=props) or "")
+async def _dm_refusal(client: ChatPort, to: str) -> str:
+    """Why a direct message no NATS lane carried is refused (RT-6.36 step 7, RT-6.47): agents get no
+    way to Mattermost, so the port says it (a person: ask_human; an unknown name; a signed-off agent)
+    and nothing is asked of the bridge."""
+    look = getattr(client, "dm_refusal", None)
+    if look is not None and (why := str(look(to) or "")):
+        return why
+    try:  # a port without the word: its own refusal of a Mattermost DM, before any call
+        await client.direct_channel_with_bot(to)
+    except (InvalidId, ValueError) as exc:
+        return str(exc)
+    return f"the direct message to {to} could not be carried over NATS: nothing sent"
 
 
 async def _dm_away(client: ChatPort, name: str) -> bool:
@@ -3308,7 +3289,6 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
                       files: list[str] | None = None) -> dict[str, Any]:
     """post_message's work, for the tool and for the shell's POST /v1/post
     (RT-6.17): one implementation. client None: this server's own."""
-    _done_typing()
     # RT-6.31 step 4: the call by argument names and lengths, never their values.
     given = dict(message=message, channel_id=channel_id, root_id=root_id, to=to, kind=kind,
                  channel=channel_name, props=props, files=files)
@@ -3381,29 +3361,6 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
             call=_changed(debug.call_line("post_message", notes, **given), notes))
     dm_sent = await _dm_send(client, dm_to, body, props_final) if nats_dm else ""
     await _note_dm(uid, dm_sent)
-    relayed = ""  # the recipient's username when the bridge sent the DM (RT-6.47)
-    if nats_dm and not dm_sent:
-        # No NATS lane: a session without a Mattermost path of its own sends through the bridge
-        # with its own bot (RT-6.47). A refusal is the bridge's, in its own words.
-        try:
-            relayed = await _dm_relay(client, dm_to, body, props_final)
-        except NatsBusError as exc:  # the bridge's own words, a refusal or no answer
-            return _refusal(str(exc))
-        except ValueError as exc:
-            return _refusal(str(exc))
-    if relayed:
-        # Through the bridge (RT-6.47): a Mattermost DM posted by the bridge with this agent's
-        # own bot. It has no NATS id either, so the answer names the recipient's username.
-        stats.record("post", chars=len(message), w=_post_word(message))
-        back = await _dm_agent(client, relayed)
-        if back:
-            try:
-                unanswered.answered_dm(uid, back)  # RT-6.2 step 2: the same agent answered
-            except Exception as exc:  # noqa: BLE001 — bookkeeping never fails a post
-                log.info("the open direct messages were not cleared: %s", type(exc).__name__)
-        return {"posted": True, "over": "relay", "to": relayed,
-                "message": "the direct message is on its way through the bridge, from this "
-                           "agent's own bot"}
     if dm_sent:
         # A direct message over NATS (plan B piece 3): no Mattermost post exists, so the
         # answer names the agent it went to and nothing to read has an id. A DM back to the
@@ -3417,13 +3374,9 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
         return {"posted": True, "over": "nats", "to": dm_sent,
                 "message": f"the direct message is on its way over NATS{note}"}
     if nats_dm:
-        # Neither the NATS lane nor the bridge carried the DM, and no session has a Mattermost DM
-        # to fall back on (ADR-032): the port says why, never into the home by mistake.
-        try:
-            await client.direct_channel_with_bot(dm_to)
-        except (InvalidId, ValueError) as exc:
-            return _refusal(str(exc))
-        return _refusal(f"the direct message to {dm_to} could not be carried over NATS: nothing sent")
+        # No NATS lane carried the DM, and agents get no way to Mattermost (ADR-032, RT-6.47): the
+        # port says why, nothing goes to the bridge, never into the home by mistake.
+        return _refusal(await _dm_refusal(client, dm_to))
     stats.record("post", chars=len(message), w=_post_word(message))
     try:
         post = await client.post(
@@ -3489,7 +3442,6 @@ async def reply_as_bot(client: ChatPort | None, root_id: str, message: str,
                        props: dict[str, Any] | None = None, *,
                        files: list[str] | None = None) -> dict[str, Any]:
     """reply_in_thread's work, for the tool and for POST /v1/reply (RT-6.17)."""
-    _done_typing()
     # RT-6.31 step 4: the call by argument names and lengths, never their values.
     given = dict(root_id=root_id, message=message, channel_id=channel_id, to=to, kind=kind, props=props,
                  files=files)
@@ -3836,7 +3788,6 @@ async def ask_human(
     approach for a question. The server only lifts it; an action the ask names replaces a
     declared write or run (class_set). With pinned keys effect and host need a signed answer.
     """
-    _done_typing()
     if bad := _ask_args_bad(root_id, dict(need=need, context=context, recommendation=recommendation,
                                            decision=decision, where=where, answers=answers)):
         return _refused("ask_human", bad)
@@ -4476,7 +4427,6 @@ async def resolve_ask(post_id: str, note: str = "") -> str:
     for reactions to it, and with note replies in its thread. A queued ask
     (its id `q-…` from ask_human) is withdrawn.
     """
-    _done_typing()
     if post_id.startswith("q-"):  # RT-6.11 step 2: withdraw a queued ask
         return await _withdraw_queued(post_id)
     if bad := _resolve_args_bad(post_id, note):
@@ -4925,10 +4875,7 @@ async def wait_for_events(
     them (RT-6.21). advice: the 👑's answer to your question (RT-6.25).
     Mentions and DMs come first; when more than
     max_events were waiting, a last item {kind: more_pending, count} says so —
-    call again to collect them. A delivered mention or DM, a trusted human's
-    yes/no on your open ask, and holding the crown a human's plain post,
-    shows you as typing in its thread until
-    you post, wait again, or CB_MM_TYPING_SEC (default 60) runs out. Holding the crown you may get
+    call again to collect them. Holding the crown you may get
     {kind: stall}: the bus is stuck, its text lists what is open (RT-6.19,
     coordinator.md). A start with a large backlog may need longer than timeout_sec to
     catch up: then the result is `[]` plus {kind: catching_up, count} (the posts not
@@ -4955,15 +4902,13 @@ async def wait_for_events(
 
 @contextlib.asynccontextmanager
 async def _handing_over(inbox: Any, events: list[Any]) -> AsyncIterator[None]:
-    """RT-6.2 step 2 (#1582): the claimed events are handed over (read mark, typing) once the
-    block has built the result. A call cancelled before that puts them back, and no typing stays
-    for them. A block that fails hands them over all the same: put back, the same error would
+    """RT-6.2 step 2 (#1582): the claimed events are handed over (read mark) once the
+    block has built the result. A call cancelled before that puts them back. A block that fails hands them over all the same: put back, the same error would
     fail every later call."""
     try:
         yield
     except asyncio.CancelledError:
         inbox.nack(events)
-        inbox.stop_typing()
         raise
     except BaseException:
         await inbox.ack(events)
@@ -4988,7 +4933,6 @@ async def _waited_result(inbox: Any, events: list[Any], raw: bool) -> str:
     nothing."""
     payload = await _items_judged(inbox, events, raw)
     await _view_before_judging(events)
-    await _typing_for_task(events, payload)
     await _crown_events(events, payload)
     hint = await _ask_hint()
     await _note_unanswered(events, payload)  # reads before the cut what a cut leaves alone
@@ -5490,53 +5434,6 @@ async def _due_in_thread(client: ChatPort, item: dict[str, Any], post: Post, uid
     if item.get("names_others") and await gate.left_to_named(client, post, uid, named=True):
         return False
     return not (lease.crown_held(uid) and await _agent_thread(item, uid))
-
-
-async def _typing_for_task(events: list[Any], items: list[dict[str, Any]]) -> None:
-    """RT-6.5: a human's plain post wakes only the 👑, as its task (RT-6.16),
-    so it shows typing in that post's thread like a mention, from
-    wait_for_events and the channel push alike; so does a trusted human's
-    👍/👎 on an open ask, in the ask's thread (RT-6.11), and a mention of an
-    agent not in the channel that this server answered (`not_here`, RT-6.21).
-    A delivered mention or DM started it in the inbox already and keeps it; a
-    gated, digest-only or fyi post, an expired answer and anyone else's
-    reaction promise nothing."""
-    if any(e.kind in ("mention", "dm") and not e.gated for e in events):
-        return
-    answer = next((e for e, i in zip(events, items, strict=False) if _ask_answer(e, i)), None)
-    if answer is not None:
-        # Its post is synthetic: root_id is the ask, a top-level post with its own
-        # thread; channel_id is the broadcast's, empty when fetched on (re)connect.
-        ask = answer.post.root_id
-        try:
-            cid = answer.post.channel_id or await _get_client().post_channel_id(ask)
-        except Exception as exc:  # noqa: BLE001 — cosmetic: no indicator
-            log.info("no channel for ask %s: %s", ask, exc)
-            return
-        _get_inbox().start_typing(cid, ask)
-        return
-    task, item = next(((e, i) for e, i in zip(events, items, strict=False)
-                       if _human_task(e, i) or (i.get("not_here") and not e.gated)), (None, {}))
-    if task is None:
-        return
-    if not task.not_here:  # not_here: only the answering server has it
-        client = _get_client()
-        uid = await _my_id(client)
-        if (not await _plain_post_mine(client, uid, task)
-                or await _agent_thread(item, uid, lease.plain_wake(uid, task.post.user_id, task.post))):
-            # RT-6.6 step 5, RT-6.53 step 6: another agent's thread
-            return
-    _get_inbox().start_typing(task.post.channel_id, task.post.thread)
-
-
-async def _plain_post_mine(client: ChatPort, uid: str, task: Any) -> bool:
-    """RT-6.5: a person's plain post is this agent's to show typing for: as the crown holder where
-    it coordinates (lease.coordinates_in), or as the first agent of the author's circle in its
-    home (RT-6.53 step 6); never where another agent's circle takes it."""
-    wake = lease.plain_wake(uid, task.post.user_id, task.post)
-    if wake in (lease.WAKE_CIRCLE, lease.WAKE_OPEN):
-        return task.post.channel_id in await lease.routes(client)
-    return bool(wake) and await lease.coordinates_in(client, uid, task.post.channel_id)
 
 
 async def _roots_from_trusted(client: ChatPort, roots: set[str],
@@ -6359,21 +6256,10 @@ async def _compact_bystander(payload: list[dict[str, Any]]) -> None:
             item["post"]["message"] = short
 
 
-class _Batch:
-    """One read of the pusher: the events taken and their items, and whether the
-    typing indicator of the batch was decided yet (once, at its first delivered item)."""
-
-    def __init__(self, events: list[Any]) -> None:
-        self.events = events
-        self.items: list[dict[str, Any]] = []
-        self.typed = False
-
-
 class _PushItem(dict[str, Any]):
-    """An item for the pusher with the inbox event it came from and its batch."""
+    """An item for the pusher with the inbox event it came from."""
 
     event: Any
-    batch: _Batch
 
 
 async def _push_wait(timeout: float) -> list[dict[str, Any]]:
@@ -6391,15 +6277,15 @@ async def _push_wait(timeout: float) -> list[dict[str, Any]]:
     except BaseException:
         inbox.nack(events)
         raise
-    batch = _Batch(events)
+    out: list[dict[str, Any]] = []
     for e, plain in zip(events, items, strict=True):
         item = _PushItem(plain)
-        item.event, item.batch = e, batch
+        item.event = e
         # For the digest's "+N more" line (RT-6.12 step 3); never pushed.
         item[channel.CHANNEL_ID], item[channel.CREATE_AT] = e.post.channel_id, e.post.create_at
         item[statuspost.MARK], item[channel.QUEUED_AT] = e.status, e.queued_at
-        batch.items.append(item)
-    return list(batch.items)
+        out.append(item)
+    return out
 
 
 async def _push_delivered(*dealt: dict[str, Any]) -> None:
@@ -6410,26 +6296,17 @@ async def _push_delivered(*dealt: dict[str, Any]) -> None:
     if not items:
         return
     inbox = _get_inbox()
-    await inbox.ack([i.event for i in items], typing=False)
+    await inbox.ack([i.event for i in items])
     for item in items:
-        await _push_noted(inbox, item)
+        await _push_noted(item)
 
 
-async def _push_noted(inbox: WebSocketInbox, item: _PushItem) -> None:
+async def _push_noted(item: _PushItem) -> None:
     """The bookkeeping of a delivered item, which never ends the pusher's
-    run: typing (once per batch, for its first mention or DM, else RT-6.5), the
-    sign-off, a pushed post that waits for an answer (RT-6.2 step 2), the stats."""
+    run: the sign-off, a pushed post that waits for an answer (RT-6.2 step 2), the stats."""
     try:
         debug.delivered_via(item.event.post.id, "held for the digest"  # RT-6.31
                             if any(h is item for h in _pusher.held) else "pushed")
-        batch = item.batch
-        if not batch.typed:
-            batch.typed = True
-            first = next((e for e in batch.events if e.kind in ("mention", "dm") and not e.gated), None)
-            if first is not None:
-                inbox.start_typing(first.post.channel_id, first.post.thread)
-            else:
-                await _typing_for_task(batch.events, batch.items)
         await _note_delivered([item.event], [item])
         # PUSHED: it went out into the session and reached the agent; an item held for the
         # digest, a quiet one or one dropped was not handed over (RT-6.9) and nobody asked it yet.
@@ -6463,7 +6340,7 @@ def _push_give_back(items: list[dict[str, Any]]) -> None:
         _get_inbox().nack(events)
 
 
-promptrelay.hand_over(lambda: _get_client(), _pusher, _done_typing, _in_background)
+promptrelay.hand_over(lambda: _get_client(), _pusher, _in_background)
 
 
 async def _push_intercept(item: dict[str, Any]) -> bool:
