@@ -22,7 +22,6 @@ from steps import (
 
 if TYPE_CHECKING:
     from agents import BusAgent
-    from playwright.sync_api import BrowserContext
 
 # Unsigned settings are only for a person who never had a passkey, a removed one included. So alice gets one here for
 # the first time in the stack's life, no other test may give her one, and this test runs once per stack.
@@ -32,8 +31,7 @@ DEVICE = "first passkey"
 COUNTS_UNSIGNED = "not signed: no passkey yet"      # the host's words on a record that counts without a signature
 
 
-def test_the_first_passkey_signs_the_unsigned_settings(page: Page, new_context: Callable[..., BrowserContext],
-                                                       home: Callable[[str], str],
+def test_the_first_passkey_signs_the_unsigned_settings(page: Page, home: Callable[[str], str],
                                                        agent: Callable[[str, str], BusAgent]) -> None:
     here = home(OWNER)
     add_member(OWNER, here, PERSON)
@@ -67,8 +65,7 @@ def test_the_first_passkey_signs_the_unsigned_settings(page: Page, new_context: 
 
     # a second tab of hers: no dialog comes by itself, the settings are still due there, and its own "Sign" opens them
     page.wait_for_timeout(REFILL_MS)    # the login service takes few requests of one person in a short time (#1883)
-    again = new_context().new_page()
-    sign_in(again, PERSON)
+    again = page.context.new_page()     # a second tab of the same browser: no second login, and no new cookie
     again.goto(f"{CONSOLE}/?view=homes")
     foreign_level(again, "Nobody").wait_for(timeout=90_000)
     again.wait_for_timeout(2_000)       # "never by itself on a later visit" (useSignAll.ts)

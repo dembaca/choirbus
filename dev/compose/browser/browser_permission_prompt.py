@@ -13,7 +13,9 @@ person's passkey and signs once; a no carries none.
 What this does not prove: what a prompt looks like in the person's direct messages, a prompt for a subagent's call, an
 answer that loses the race with the terminal, and a login older than the proof's own window.
 
-bob: carol's logins are taken by her other tests (the login service holds eight logins of a person at once).
+frank: the person the roles come with, and the one with logins to spare — the login service holds eight of a person at
+once, bob stands at seven of his with the pictures, the two browsers and the sign-in settings, and alice must have no
+passkey of her own for `browser_sign_settings.py`. He is seeded by the branch the roles came in on, not by `c8e30ffd9`.
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ from steps import (
 if TYPE_CHECKING:
     from agents import BusAgent
 
-PERSON = "bob"
+PERSON = "frank"
 DEVICE = "prompt passkey"
 ALLOWED = "Allowed."
 DENIED = "Denied."
