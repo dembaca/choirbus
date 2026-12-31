@@ -1,0 +1,302 @@
+"""The units of `history_cache` the split of #1892 must not break (#1861, #1862, ADR-047).
+
+The known range's walk is read in `test_history_known_range.py`; these rows are the pieces a
+split turns into helpers, each read on its own: the reading window's floor (`floored`,
+`roots_back`), the page walk (`_pages`, `_step`), the live marks (`_refresh`), the pages below a
+range that ended early (`_below`) and the line an answer carries for a read that stopped early
+(`Reach.note`, `Reach.cards_note`, `late`). The rule under all of them: a read that stops early
+says so, and what it read before it stands.
+"""
+from __future__ import annotations
+
+import asyncio
+import time
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+
+from choirbus import history_cache
+from choirbus.history_cache import CAP, DONE, ERROR, TIME, Known, Reach, _Cancelled  # noqa: PLC2701
+
+
+def _id(i: int) -> str:
+    return f"{i:026d}"
+
+
+def _raw(i: int, **extra: Any) -> dict[str, Any]:
+    return {"id": _id(i), "create_at": 1_000_000 + i * 1000, "message": f"post {i}", **extra}
+
+
+@dataclass
+class Post:
+    """A post as the port hands it to `floored`: fields, a root and an author."""
+
+    id: str
+    create_at: int
+    user_id: str = "alice"
+    root_id: str = ""
+    kind: str = "DEFAULT"
+    props: dict[str, Any] = None  # type: ignore[assignment]
+    message: str = "a post"
+
+    def __post_init__(self) -> None:
+        self.props = {} if self.props is None else self.props
+
+
+def _at(raw: Any) -> int:
+    return int(raw["create_at"])
+
+
+# --- the reading window's floor: `floored` and `roots_back` ------------------------------
+
+def test_the_floor_keeps_a_thread_root_below_it_and_the_newest_card_of_each_author() -> None:
+    """`floored` (#1862, ADR-047): the posts from the floor on; below it only what they need —
+    the root of a reply inside the window (a thread read before), and per author the newest post
+    that carries their card (a HELLO: the roster's role and skills). Never anything else."""
+    floor = 1_000_000 + 5_000
+    old_root = Post(_id(1), 999_000, root_id="")
+    reply = Post(_id(2), floor, root_id=_id(1))                    # its root is below the floor
+    own_thread = Post(_id(3), floor + 10, root_id=None)            # a root of its own: kept
+    hello_new = Post(_id(4), 999_500, user_id="bob", kind="HELLO")
+    hello_old = Post(_id(5), 998_000, user_id="bob", kind="HELLO")  # an older card: out
+    carded = Post(_id(6), 999_900, user_id="carol", props={"agent_card": {"name": "carol"}})
+    plain_below = Post(_id(7), 999_000, user_id="dave")             # no thread, no card: out
+    got = history_cache.floored(
+        [old_root, reply, own_thread, hello_new, hello_old, carded, plain_below], floor)
+    assert [p.id for p in got] == [_id(1), _id(2), _id(3), _id(4), _id(6)]
+    assert [p.id for p in history_cache.floored([old_root, plain_below], None)] == [_id(1), _id(7)]
+
+
+def test_a_root_below_the_window_is_read_back_or_counted_missing() -> None:
+    """`roots_back` (#1862): the replies whose root is not among the posts get their thread read,
+    newest reply first, and the answer says how many roots stay missing — a failed read, a thread
+    that does not hold the root, a root past `ROOTS_MAX`, and every root after the deadline.
+    Nothing counts twice, and the posts come back by time."""
+    replies = [Post(_id(10), 2000, root_id=_id(90)), Post(_id(11), 3000, root_id=_id(91)),
+               Post(_id(12), 4000, root_id=_id(92)), Post(_id(13), 5000, root_id=_id(92))]
+
+    class Thread:
+        """A thread as the port reads it: its posts, and whether it holds the root."""
+
+        def __init__(self, posts: list[Any]) -> None:
+            self.posts = posts
+
+        def has_root(self) -> bool:
+            return bool(self.posts)
+
+    class Threads:
+        def __init__(self, fail: set[str] | None = None, empty: set[str] | None = None) -> None:
+            self.asked: list[str] = []
+            self.fail = fail or set()
+            self.empty = empty or set()
+
+        async def thread(self, root: str) -> Any:
+            self.asked.append(root)
+            if root in self.fail:
+                raise TimeoutError("the bridge did not answer")
+            if root in self.empty:
+                return Thread([])
+            return Thread([Post(root, 900)])
+
+    client = Threads(fail={_id(90)}, empty={_id(91)})
+    got, missing = asyncio.run(history_cache.roots_back(client, replies, 0))
+    assert client.asked == [_id(92), _id(91), _id(90)]       # newest reply's root first, distinct
+    assert [r.id for r in got] == [_id(92), _id(10), _id(11), _id(12), _id(13)]   # 92 only: 90 failed, 91 has no root
+    assert missing == 2                                       # the failed one and the empty one
+
+    class Stuck(Threads):
+        async def thread(self, root: str) -> Any:
+            self.asked.append(root)
+            return Thread([])
+
+    stuck = Stuck()
+    _got, missing = asyncio.run(
+        history_cache.roots_back(stuck, replies, 0, deadline=time.monotonic() - 1))
+    assert stuck.asked == [] and missing == 3                 # out of time: none read, all missing
+    many = [Post(_id(i), 2000 + i, root_id=_id(500 + i)) for i in range(history_cache.ROOTS_MAX + 3)]
+    never = Stuck()
+    _got, missing = asyncio.run(history_cache.roots_back(never, many, 0))
+    assert len(never.asked) == history_cache.ROOTS_MAX
+    assert missing == len(many)                               # past the cap they stay missing
+
+
+# --- the page walk: `_pages` and `_step` --------------------------------------------------
+
+def _channel(n: int, size: int = 2) -> Any:
+    """A newest-first read of `n` posts in pages of `size`, counting the requests."""
+    raws = [_raw(i) for i in range(n)]
+    asked: list[str] = []
+
+    async def read(before: str, timeout: float | None = None) -> tuple[dict[str, Any] | None, list[Any]]:
+        asked.append(before)
+        newest = sorted(raws, key=lambda r: -r["create_at"])
+        at = 0 if not before else next(i for i, r in enumerate(newest) if r["id"] == before) + 1
+        page = newest[at:at + size]
+        more = at + size < len(newest)
+        return ({"more": True, "before": page[-1]["id"]} if more else {}), page
+
+    read.asked = asked  # type: ignore[attr-defined]
+    return read
+
+
+def test_the_page_cap_stops_before_the_request_it_would_have_made() -> None:
+    """`_pages` (#1862): at the page budget the walk stops as `cap`, naming the cursor of the page
+    that was not read — no request is made for it — and everything read stands."""
+    read = _channel(10)
+    got = asyncio.run(history_cache._pages(read, "", 2, set(), set()))
+    assert len(read.asked) == 2 and got.used == 2
+    assert (got.ended, got.span) == (CAP, 2)
+    assert got.cursor == _id(6) and got.raws[-1]["id"] == _id(6)   # the page that was not read
+    assert [r["id"] for r in got.raws] == [_id(9), _id(8), _id(7), _id(6)]
+
+
+def test_a_page_below_the_reading_window_ends_at_the_cap_with_the_cursor_a_deeper_call_goes_on_from() -> None:
+    """`_pages` (#1862, ADR-047): a page that reaches below the floor ends the walk as `cap` at
+    the cursor of the next page — a deeper call reads on from there — and that page is not
+    announced to `on_page`, whose caller would walk into the reading window's cut."""
+    pages: list[str] = []
+
+    def on_page(_got: Any, nxt: str) -> None:
+        pages.append(nxt)
+
+    read = _channel(10)
+    floor = _at(_raw(5)) + 1                                   # the third page reaches below it
+    got = asyncio.run(history_cache._pages(read, "", 25, set(), set(), on_page=on_page,
+                                           floor=lambda page: any(_at(r) < floor for r in page)))
+    assert got.ended == CAP and got.cursor == _id(4)             # the page below the window's start
+    assert pages == [_id(8), _id(6)] and len(read.asked) == 3    # announced up to the page reached
+
+
+def test_a_walk_out_of_time_or_cancelled_keeps_what_it_read_and_says_why() -> None:
+    """`_pages` (#1862): the deadline ends the walk as an error of TIME without a request, a
+    cancellation carries the pages read so far out to the caller, and a failed request keeps
+    them too, with the bridge's own reason."""
+    late = _channel(10)
+    got = asyncio.run(history_cache._pages(late, "", 25, set(), set(),
+                                           deadline=time.monotonic() - 1))
+    assert (got.ended, got.reason) == (ERROR, TIME) and late.asked == [] and got.raws == []
+
+    def read(before: str, timeout: float | None = None) -> Any:
+        read.calls += 1                                          # type: ignore[attr-defined]
+        if read.calls > 1:                                       # type: ignore[attr-defined]
+            raise asyncio.CancelledError
+        return _one_page(before)
+
+    read.calls = 0                                               # type: ignore[attr-defined]
+    with pytest.raises(_Cancelled) as cancelled:
+        asyncio.run(history_cache._pages(read, "", 25, set(), set()))
+    assert [r["id"] for r in cancelled.value.got.raws] == [_id(9), _id(8)]
+
+    def failing(before: str, timeout: float | None = None) -> Any:
+        failing.calls += 1                                       # type: ignore[attr-defined]
+        if failing.calls > 1:                                    # type: ignore[attr-defined]
+            raise TimeoutError("the bridge did not answer within 35 s")
+        return _one_page(before)
+
+    failing.calls = 0                                            # type: ignore[attr-defined]
+    got = asyncio.run(history_cache._pages(failing, "", 25, set(), set()))
+    assert (got.ended, got.reason) == (ERROR, "the bridge did not answer within 35 s")
+    assert [r["id"] for r in got.raws] == [_id(9), _id(8)] and got.used == 1   # the failed one not counted
+
+
+def _one_page(before: str) -> Any:
+    """Two posts of the newest page, the cursor below them."""
+
+    async def answer() -> tuple[dict[str, Any] | None, list[Any]]:
+        return {"more": True, "before": _id(7)}, [_raw(9), _raw(8)]
+
+    return answer()
+
+
+def test_the_bridge_saying_more_with_no_cursor_is_an_error_not_a_silent_end() -> None:
+    """`_step`: a page that says `more` but names no cursor, or the cursor it was asked for, ends
+    the walk as an error — never as a quiet end at the cap, which would say the window is read."""
+    out = history_cache._Pages([])
+    assert history_cache._step(out, {"more": True}, [_raw(1)], _id(9), set(), set()) is None
+    assert (out.ended, out.reason) == (ERROR, "the bridge said more but named no cursor")
+    for bad in ({"more": True, "before": _id(9)}, {"more": True, "before": 7}):
+        out = history_cache._Pages([])
+        assert history_cache._step(out, bad, [_raw(1)], _id(9), set(), set()) is None
+        assert out.ended == ERROR
+    out = history_cache._Pages([])
+    assert history_cache._step(out, {"more": False}, [_raw(1)], "", set(), set()) is None
+    assert (out.ended, out.raws) == (history_cache.DONE, [_raw(1)])   # the window's end, no error
+
+
+# --- the live marks: `_refresh` -----------------------------------------------------------
+
+def test_a_touched_post_left_unread_by_the_deadline_stays_owed_and_a_gone_one_reads_the_range_anew() -> None:
+    """`_refresh` (#1862): past the deadline the threads left are unread and their marks stay owed
+    for the next call; a marked post missing from its own thread (deleted, or past the thread's
+    limit) reads the whole range anew — `None`, never a range short of a post."""
+    raws = [_raw(1), _raw(2)]
+    asked: list[str] = []
+
+    async def read_thread(pid: str, timeout: float | None = None) -> Any:
+        asked.append(pid)
+        return {}, [dict(r) for r in raws if r["id"] == pid]
+
+    out, unread = asyncio.run(history_cache._refresh(raws, {_id(1), _id(2)}, read_thread,
+                                                    deadline=time.monotonic() - 1))
+    assert asked == [] and unread == {_id(1), _id(2)}          # nothing read, both owed
+    assert out == raws
+
+    gone, marks = asyncio.run(history_cache._refresh([_raw(1), _raw(3)], {_id(3)}, read_thread))
+    assert (gone, marks) == (None, set())
+
+
+# --- the pages below a range that ended early: `_below` ----------------------------------
+
+def test_a_range_that_can_read_no_further_ends_at_the_cap_and_stops_saying_partial() -> None:
+    """`_below` (#1862): with no budget left, no cursor to go on from, the size bound or the
+    reading window's floor reached, nothing more is read below — and an earlier error no longer
+    stands for what is missing, so the range says `cap` and not `partial`."""
+    known = Known([_raw(2), _raw(1)], ERROR, TIME, _id(1), 0.0, 0, 1, time_of=_at)
+
+    def commit(_k: Known) -> None:
+        raise AssertionError("nothing is read: no commit")
+
+    for budget, floor in ((0, None), (25, _at(_raw(1)) + 1)):
+        got = asyncio.run(history_cache._below(_channel(4), known, 0, budget, commit,
+                                              floor=floor))
+        assert (got.ended, got.reason) == (CAP, "") and got.raws == known.raws
+    done = Known([_raw(1)], DONE, "", "", 0.0, 0, 1, time_of=_at)
+    assert asyncio.run(history_cache._below(_channel(4), done, 0, 25, commit)) is done
+
+
+# --- the line an answer carries for a read that stopped early -----------------------------
+
+def test_every_early_stop_says_so_in_the_line_the_tool_answer_carries() -> None:
+    """`Reach.note` and `Reach.cards_note` (#1862): an error is `partial` with the text of its
+    reason — the answer built too late, the newest page never read, the bridge's own failure —
+    and a read that stopped at the reading window's floor is `window`, the roster's line saying
+    an older HELLO leaves a role and its skills empty."""
+    late = history_cache.late()
+    assert (late.ended, late.newest_failed) == (ERROR, True)
+    assert late.note() == {"kind": "partial", "text": history_cache._LATE_TEXT}
+
+    newest_failed = Reach(0, ERROR, TIME, newest_failed=True)
+    assert newest_failed.note() == {"kind": "partial", "text": history_cache._TIME_NEWEST}
+    assert newest_failed.note()["text"] != Reach(0, ERROR, TIME).note()["text"]
+
+    failed = Reach(1_700_000_000_000, ERROR, "the bridge said 500")
+    assert failed.note()["text"].startswith("the bridge's history read failed (the bridge said 500)")
+    assert "reach back to 2023-11-14 22:13 UTC only" in failed.note()["text"]
+
+    floor = 1_700_000_000_000
+    whole = Reach(floor, DONE, floor_ms=floor)
+    assert whole.note() == {"kind": "window", "text": "read the whole 14-day window"}
+    assert whole.cards_note() is None                          # the whole window: every card read
+    cut = Reach(floor - 1, DONE, floor_ms=floor)
+    assert cut.note()["kind"] == "window"
+    assert cut.note()["text"].startswith("read the last ")
+    assert "open tasks and asks quiet for longer are not listed" in cut.note()["text"]
+    assert cut.cards_note() is None                            # the whole window: every card read
+    assert Reach(floor + 1, CAP, floor_ms=floor).cards_note() is None   # above the floor: cards read
+    at_floor = Reach(floor, CAP, floor_ms=floor)
+    assert at_floor.note() == {"kind": "window", "text": "read the whole 14-day window"}
+    assert at_floor.cards_note() is not None
+    assert "role and skills are empty where an agent's HELLO is older than" in at_floor.cards_note()["text"]
+    cap = Reach(1_700_000_000_000, CAP)
+    assert cap.note()["kind"] == "read_back_to" and cap.cards_note() is None
