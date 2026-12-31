@@ -187,15 +187,16 @@ def _checks_jobs() -> dict[str, str]:
 
 
 def _console_tags() -> set[str]:
-    """The release tags of console/server's rows: the strings in the decorators of
-    the tests that load a tag's fleet module (_fleet_at)."""
+    """The release tags of console/server's rows: every string that is a tag in a
+    function that loads a tag's code (_fleet_at) or asks for one (require_tag)."""
     named: set[str] = set()
     for path in (Path(__file__).parents[2] / "console" / "server" / "tests").glob("test_*.py"):
         for fn in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(fn, ast.FunctionDef) and any(
-                    isinstance(n, ast.Name) and n.id == "_fleet_at" for stmt in fn.body for n in ast.walk(stmt)):
-                named.update(n.value for d in fn.decorator_list for n in ast.walk(d)
-                             if isinstance(n, ast.Constant) and re.fullmatch(r"v\d+\.\d+\.\d+", str(n.value)))
+            if isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) and any(
+                    isinstance(n, ast.Name) and n.id in ("_fleet_at", "require_tag") for n in ast.walk(fn)):
+                named.update(n.value for n in ast.walk(fn)
+                             if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                             and re.fullmatch(r"v\d+\.\d+\.\d+", n.value))
     return named
 
 
@@ -203,7 +204,10 @@ def test_the_console_job_fetches_every_tag_its_rows_name() -> None:
     """#1897: the console-server job of checks.yml fetches the tags of its rows."""
     named = _console_tags()
     assert named
-    fetched = set().union(*map(_fetched, re.findall(r"git fetch[^\n]*", _checks_jobs()["console-server"])))
+    jobs = _checks_jobs()
+    assert "console-server" in jobs, ("checks.yml has no job console-server: if the job that runs console/server's "
+                                      "tests was renamed, rename it here too")
+    fetched = set().union(*map(_fetched, re.findall(r"git fetch[^\n]*", jobs["console-server"])))
     line = f"git fetch --depth=1 origin {' '.join(f'tag {t}' for t in sorted(named))} --no-tags"
     assert named <= fetched, f"the console-server job of checks.yml lacks the fetch line `{line}`"
 
