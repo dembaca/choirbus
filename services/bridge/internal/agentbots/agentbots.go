@@ -942,6 +942,7 @@ func (b *Bots) takeOver(ctx context.Context, name, user string, found *core.Agen
 // resume finishes what a sweep or a return cut off between two of its calls: a
 // disabled bot is enabled again, and the swept mark goes back to the plain one -
 // an enabled bot that still has it is one whose sweep or return was cut off.
+// bot is never nil here: takeOver refuses that case before it.
 func (b *Bots) resume(ctx context.Context, name, user string, found *core.Agent, bot *mattermost.Bot) error {
 	if bot.DeleteAt != 0 {
 		if err := b.Admin.EnableBot(ctx, found.ID); err != nil {

@@ -44,6 +44,7 @@ type fakeMM struct {
 	toggled     []string        // "disable <id>", "enable <id>"
 	failDisable string          // a bot id whose disable and enable fail
 	failPatch   string          // a bot id whose description cannot be changed
+	failAssign  string          // a bot id whose owner bind fails
 	private     map[string]bool // channels whose type is P
 	noChannel   map[string]bool // channels the team does not have (a 404 join)
 	failRevoke  bool            // token revocations answer 500
@@ -218,6 +219,10 @@ func (f *fakeMM) serve(w http.ResponseWriter, r *http.Request) {
 		f.toggled = append(f.toggled, p[2]+" "+p[1])
 		out(b)
 	case r.Method == "POST" && len(p) == 4 && p[0] == "bots" && p[2] == "assign":
+		if p[1] == f.failAssign {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		f.bots[p[1]]["owner_id"] = p[3]
 		out(f.bots[p[1]])
 	case (key == "POST users/tokens/revoke" || len(p) == 3 && p[0] == "users" && p[2] == "tokens" && r.Method == "GET") && f.count():
@@ -1705,7 +1710,7 @@ func TestARestartFinishesASweepThatWasCutOff(t *testing.T) {
 		name     string
 		disabled bool
 	}{{"the return cut off before the mark was put back", false},
-		{"the return cut off between the enable and the mark", true}} {
+		{"swept and disabled, the return never got to the enable", true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFake(t)
 			ctx := context.Background()
@@ -1734,6 +1739,177 @@ func TestARestartFinishesASweepThatWasCutOff(t *testing.T) {
 			if tc.disabled && !slices.Contains(toggled, "enable bot9") {
 				t.Fatalf("the bot was not enabled again: %v", toggled)
 			}
+		})
+	}
+}
+
+// #1892: every call of the join cycle that can fail leaves the bot as it was,
+// returns its error and mints no token; once the cause is gone, a run after the
+// backoff finishes the job. The enable comes before the mark goes back - a
+// failed enable must leave the swept mark, or the next run reads a plain-mark
+// disabled bot as an admin's doing and never finishes it.
+func TestAFailedCallLeavesTheBotAndMintsNoToken(t *testing.T) {
+	// cutShort is the bot a creation left before its bind: made by the bridge,
+	// owned by the admin account, never minted a token.
+	cutShort := func(f *fakeMM) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.users["bot9"] = map[string]any{"id": "bot9", "username": "bb-agent-a", "is_bot": true, "roles": "system_user"}
+		f.bots["bot9"] = map[string]any{"user_id": "bot9", "username": "bb-agent-a",
+			"description": Marker + "agent-a", "owner_id": "admin"}
+		f.team["bot9"] = true
+	}
+	own := func(f *fakeMM, description string, disabled bool) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.users["bot9"] = map[string]any{"id": "bot9", "username": "bb-agent-a", "is_bot": true, "roles": "system_user"}
+		f.bots["bot9"] = map[string]any{"user_id": "bot9", "username": "bb-agent-a",
+			"description": description, "owner_id": "alice"}
+		f.team["bot9"] = true
+		if disabled {
+			f.bots["bot9"]["delete_at"], f.users["bot9"]["delete_at"] = int64(1), int64(1)
+		}
+	}
+	owner := func(t *testing.T, f *fakeMM) string {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.bots["bot9"]["owner_id"].(string)
+	}
+	mark := func(t *testing.T, f *fakeMM) (string, bool) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		return f.bots["bot9"]["description"].(string), f.bots["bot9"]["delete_at"] != nil
+	}
+
+	for _, tc := range []struct {
+		name    string
+		prepare func(f *fakeMM)
+		fail    func(f *fakeMM)
+		clear   func(f *fakeMM)
+		want    string
+		after   func(t *testing.T, f *fakeMM) // the state the failing run leaves
+		done    func(t *testing.T, f *fakeMM) // the state the run after the backoff leaves
+	}{{
+		name:    "the token list of a cut-short creation fails",
+		prepare: cutShort,
+		fail:    func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failTokens = map[string]bool{"bot9": true} },
+		clear:   func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failTokens = nil },
+		want:    "the bot's tokens:",
+		after: func(t *testing.T, f *fakeMM) {
+			if got := owner(t, f); got != "admin" {
+				t.Fatalf("a failed token list bound the owner: %v", got)
+			}
+		},
+		done: func(t *testing.T, f *fakeMM) {
+			if got := owner(t, f); got != "alice" {
+				t.Fatalf("the owner after the backoff: %v", got)
+			}
+		},
+	}, {
+		name:    "the bind of a cut-short creation fails",
+		prepare: cutShort,
+		fail:    func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failAssign = "bot9" },
+		clear:   func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failAssign = "" },
+		want:    "bind the owner:",
+		after: func(t *testing.T, f *fakeMM) {
+			if got := owner(t, f); got != "admin" {
+				t.Fatalf("a failed bind left an owner behind: %v", got)
+			}
+		},
+		done: func(t *testing.T, f *fakeMM) {
+			if got := owner(t, f); got != "alice" {
+				t.Fatalf("the owner after the backoff: %v", got)
+			}
+		},
+	}, {
+		name: "revoking the earlier tokens fails",
+		prepare: func(f *fakeMM) {
+			own(f, Marker+"agent-a", false)
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.tokens["bot9"] = []map[string]any{{"id": "tid0", "token": "tok-old",
+				"description": TokenDescription, "is_active": true}}
+		},
+		fail:  func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failRevoke = true },
+		clear: func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failRevoke = false },
+		want:  "revoke the earlier tokens:",
+		after: func(t *testing.T, f *fakeMM) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if len(f.tokens["bot9"]) != 1 || f.tokens["bot9"][0]["is_active"] != true {
+				t.Fatalf("a failed revoke touched the earlier tokens: %v", f.tokens["bot9"])
+			}
+		},
+		done: func(t *testing.T, f *fakeMM) {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if len(f.tokens["bot9"]) != 2 || f.tokens["bot9"][0]["is_active"] != false {
+				t.Fatalf("after the backoff: %v", f.tokens["bot9"])
+			}
+		},
+	}, {
+		name:    "the enable of a swept bot fails",
+		prepare: func(f *fakeMM) { own(f, Marker+"agent-a"+SweptSuffix, true) },
+		fail:    func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failDisable = "bot9" },
+		clear:   func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failDisable = "" },
+		want:    "enable:",
+		after: func(t *testing.T, f *fakeMM) {
+			// the mark goes back only after the enable: a failed enable leaves the
+			// swept one, so the next run still knows this was a sweep
+			if got, disabled := mark(t, f); got != Marker+"agent-a"+SweptSuffix || !disabled {
+				t.Fatalf("after a failed enable: mark %v, disabled %v", got, disabled)
+			}
+		},
+		done: func(t *testing.T, f *fakeMM) {
+			if got, disabled := mark(t, f); got != Marker+"agent-a" || disabled {
+				t.Fatalf("after the backoff: mark %v, disabled %v", got, disabled)
+			}
+		},
+	}, {
+		name:    "putting the swept mark back fails",
+		prepare: func(f *fakeMM) { own(f, Marker+"agent-a"+SweptSuffix, false) },
+		fail:    func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failPatch = "bot9" },
+		clear:   func(f *fakeMM) { f.mu.Lock(); defer f.mu.Unlock(); f.failPatch = "" },
+		want:    "restore the mark:",
+		after: func(t *testing.T, f *fakeMM) {
+			if got, _ := mark(t, f); got != Marker+"agent-a"+SweptSuffix {
+				t.Fatalf("a failed mark change moved the mark: %v", got)
+			}
+		},
+		done: func(t *testing.T, f *fakeMM) {
+			if got, _ := mark(t, f); got != Marker+"agent-a" {
+				t.Fatalf("the mark after the backoff: %v", got)
+			}
+		},
+	}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			ctx := context.Background()
+			now := time.Unix(1000, 0)
+			tc.prepare(f)
+			tc.fail(f)
+			b := newBots(t, f, aliceAgent())
+			b.Now = func() time.Time { return now }
+			f.mu.Lock()
+			tokens := len(f.tokens["bot9"])
+			f.mu.Unlock()
+			if _, err := b.Client(ctx, "agent-a", "home"); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("the failing call: %v", err)
+			}
+			f.mu.Lock()
+			minted := len(f.tokens["bot9"])
+			f.mu.Unlock()
+			if minted != tokens {
+				t.Fatalf("a token was minted behind the failure: %d, then %d", tokens, minted)
+			}
+			tc.after(t, f)
+			// the cause is gone: a run after the backoff finishes the job
+			tc.clear(f)
+			now = now.Add(DefaultBackoff)
+			if c, err := b.Client(ctx, "agent-a", "home"); err != nil || c == nil {
+				t.Fatalf("after the backoff: %v %v", c, err)
+			}
+			tc.done(t, f)
 		})
 	}
 }
