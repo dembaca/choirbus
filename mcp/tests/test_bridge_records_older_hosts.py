@@ -438,7 +438,10 @@ PROVEN = {
         # merged PR #1894's head 67aff9820 (dev f1c410c90, #1753, #1746) into #1383 and #1812: both sides above,
         # recomputed: the tags pass
         # #1768 merged with PR #1890's head d7b0756cb (dev, #1894): both sides above, recomputed: the tags pass
-        "8cde9b185d1cbf14cccc2849153f5e4ac1385ab55b4d157ec5f913e542abede1",
+        # 0.135.0 (#1908's neighbour, presence decode order): `_take_presence` decodes the body before it
+        # notes the number, which this walk reaches through natsbus; no reader of a bridge record changed:
+        # the tags pass, only the digest moves (from 8cde9b18…)
+        "b75308248bcdf41f47c902538b5d636f8eca70bd8eb0d37d862b6adecb007a7c",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
