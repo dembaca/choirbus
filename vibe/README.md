@@ -64,7 +64,9 @@ console's context bar fills for Vibe too (#1906). Vibe hands no context number t
 hook reads the tokens and the window from Vibe's own session file (`projection-state.json`, an
 internal format), takes those two numbers and nothing else, and sends nothing when the file is
 missing, too large or reads differently — an update of Vibe can make the value disappear, and
-the console then shows no context, as before. A sub-agent's turn reports nothing.
+the console then shows no context, as before. A sub-agent's turn reports nothing: that guard
+rests on `parent_session_id` being in every payload Vibe hands the hook, so when Vibe updates,
+re-check the hook's field list (`hook_json.py`, `KEPT`) against the payloads it actually receives.
 
 ## Waking the agent: the loop sets itself up
 
