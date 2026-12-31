@@ -347,21 +347,52 @@ async def unreachable(client: ChatPort, message: str, me: str, channel_id: str,
         return [], []
     try:
         rows = await _members(client, channel_id)
-        why_not = {n: lease.not_reachable(rows.get(n)) for n in names}
-        # A channel's agents are read up to a page: one beyond it is no absent one.
-        for n in await _present(client, channel_id, [n for n in names if why_not[n] == "absent"]):
-            why_not[n] = ""
+        why_not = await _why_not(client, channel_id, names, rows)
         bad = [n for n in names if why_not[n]]
         if not bad:
             return [], []
-        work = channel_id == await client.work_channel_id()
-        left = [n for n in bad if why_not[n] in ("absent", "lease")]
-        departures = {d.username: d for d in await gone(client, left, rows)} if work and left else {}
-        away = {e.username: e for e in await elsewhere(
-            client, channel_id, [n for n in bad if n not in rows and n not in departures])}
+        departures, away = await _bad_reads(client, channel_id, rows, bad, why_not)
     except Exception as exc:  # noqa: BLE001 — fail open: no warning
         log.info("unreachable agents not read: %s", exc)
         return [], []
+    return _render(bad, why_not, rows, departures, away, me, own)
+
+
+async def _why_not(client: ChatPort, channel_id: str, names: list[str],
+                   rows: dict[str, dict[str, Any]]) -> dict[str, str]:
+    """Why each named agent is not reachable by the channel's roster (lease.not_reachable):
+    '' for one the roster's page does not show but that is a member after all (_present)."""
+    why_not = {n: lease.not_reachable(rows.get(n)) for n in names}
+    # A channel's agents are read up to a page: one beyond it is no absent one.
+    for n in await _present(client, channel_id, [n for n in names if why_not[n] == "absent"]):
+        why_not[n] = ""
+    return why_not
+
+
+def _left(bad: list[str], why_not: dict[str, str]) -> list[str]:
+    """The bad names `gone` is asked about: absent from the roster or a lease that ran out."""
+    return [n for n in bad if why_not[n] in ("absent", "lease")]
+
+
+async def _bad_reads(client: ChatPort, channel_id: str, rows: dict[str, dict[str, Any]],
+                     bad: list[str], why_not: dict[str, str]
+                     ) -> tuple[dict[str, Departure], dict[str, Elsewhere]]:
+    """Of the bad names, the gone ones (`gone`: only in the work channel, only those `left`)
+    and the ones that live in another channel (`elsewhere`), each by name."""
+    work = channel_id == await client.work_channel_id()
+    left = _left(bad, why_not)
+    departures = {d.username: d for d in await gone(client, left, rows)} if work and left else {}
+    away = {e.username: e for e in await elsewhere(
+        client, channel_id, [n for n in bad if n not in rows and n not in departures])}
+    return departures, away
+
+
+def _render(bad: list[str], why_not: dict[str, str], rows: dict[str, dict[str, Any]],
+            departures: dict[str, Departure], away: dict[str, Elsewhere],
+            me: str, own: Collection[str]) -> tuple[list[str], list[str]]:
+    """The answer's two lists: each bad name as `<name> (<why>)` (out), and each name no
+    agent of this bus has that I can see as `<name> (<hint>)`, with `did you mean @<name>?`
+    where a row is close (unknown, #402): those are not told as not reachable."""
     out, unknown = [], []
     for n in bad:
         d = departures.get(n)
