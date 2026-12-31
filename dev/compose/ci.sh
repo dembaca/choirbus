@@ -224,10 +224,21 @@ if [ "$PART" = scripted ]; then
     # The testrig's rows, not smoke.sh's: they take the stack as their lab (CB_STACK_LAB=1, dev/compose/stack_lab.py)
     # and bring their own nats-server only when it is no stack. Their results go through logcheck.py as the rows do.
     rc=0
-    # The testrig's own environment: `uv run` syncs it, as smoke.sh syncs mcp/.venv for the smoke rows.
+    # The interpreter is the MCP server's own environment, as it is for the smoke rows (smoke.sh:13-16):
+    # smoke_common imports the mcp SDK and approve.py beside it, and each agent is mcp/.venv/bin/choirbus-mcp,
+    # which this sync makes. The testrig's own environment has neither (testrig/pyproject.toml) and serves the
+    # rows on a laptop, where CB_STACK_LAB is not set. Its src goes on the path for bus_testrig, dev/compose for
+    # smoke_common and approve.
+    phase "mcp env" 6 mcpenv uv sync --locked --directory "$REPO/mcp" || {
+        rc=$?
+        show "uv sync, the MCP server's environment" "$LOGS/mcpenv" --tail 40
+        exit "$rc"
+    }
+    # Only the rows that take their lab as an argument run here: the others bring a lab of their own.
     phase "rows scripted" "$ROWS_LIMIT" rows \
-        env CB_STACK_LAB=1 uv run --directory "$REPO/testrig" --locked --group dev pytest -q \
-        tests/test_scripted_agent.py -k "lab8 or first_seconds" || rc=$?
+        env CB_STACK_LAB=1 PYTHONPATH="$COMPOSE:$REPO/testrig/src" \
+        uv run --directory "$REPO/mcp" --no-sync python -m pytest -q \
+        "$REPO/testrig/tests/test_scripted_agent.py" -k first_seconds || rc=$?
     scriptedcounts "$LOGS/rows"
     show "scripted rows, part $PART" "$LOGS/rows" --tail 120
     exit "$rc"
