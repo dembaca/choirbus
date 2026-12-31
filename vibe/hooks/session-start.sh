@@ -11,7 +11,9 @@
 # startup, or resume in a new app server) forgets the name that session kept, before
 # its own server reads it (session_start.py, #532): process numbers come round again
 # after a reboot. Only while no server holds the lock beside the name; /clear, /fork and
-# a /resume inside the session keep it.
+# a /resume inside the session keep it. A resume in a new process goes further: it hands the
+# name of the session it reopens on (#1908), holding the lock beside its own part while it
+# looks, so the server that settles reads the name the hook wrote.
 # Later: rebind the server to the new session id after /clear or /resume, as the
 # Claude Code plugin's rebind_session does. A waiting NATS login is the person's
 # /choirbus-join (RT-6.34 step 10): its answer, link and code included, is shown

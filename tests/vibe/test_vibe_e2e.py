@@ -407,15 +407,17 @@ class World:
         return run
 
     def run(self, main: list[Step], child: list[Step] | None = None, trust: bool = True,
-            on_model: Callable[[FakeModel], None] | None = None) -> Run:
-        """One `vibe -p` from start to end; what it and its hooks wrote is read and cleared."""
+            on_model: Callable[[FakeModel], None] | None = None,
+            args: tuple[str, ...] = ()) -> Run:
+        """One `vibe -p` from start to end; what it and its hooks wrote is read and cleared.
+        `args` go to Vibe's command line after the prompt (`--resume <id>`, `--continue`)."""
         with FakeModel({"main": main, "child": child or [text("no child was planned")]}) as model:
             threading.Thread(target=model.serve_forever, daemon=True).start()
             if on_model:
                 on_model(model)
             try:
                 (self.top / "vibe-home/config.toml").write_text(CONFIG.format(url=model.url))
-                status, stderr = self._vibe(model.url, trust)
+                status, stderr = self._vibe(model.url, trust, args)
             finally:
                 model.shutdown()
         messages = self._take("mcp.jsonl")
@@ -427,12 +429,12 @@ class World:
                    left_running=[m["pid"] for m in messages if "pid" in m and _end(m["pid"])],
                    log_modes=log_modes)
 
-    def _vibe(self, proxy: str, trust: bool) -> tuple[int, str]:
+    def _vibe(self, proxy: str, trust: bool, args: tuple[str, ...] = ()) -> tuple[int, str]:
         assert VIBE
         errors = self.top / "stderr.txt"
         with errors.open("w") as err, (self.top / "stdout.txt").open("w") as out:
             vibe = subprocess.Popen(
-                [VIBE, "-p", PROMPT, *(["--trust"] if trust else []), "--auto-approve", "--max-turns", "8",
+                [VIBE, "-p", PROMPT, *args, *(["--trust"] if trust else []), "--auto-approve", "--max-turns", "8",
                  "--time-limit", "60", "--output", "json"],
                 cwd=self.project, env=self.env(proxy), start_new_session=True,
                 stdin=subprocess.DEVNULL, stdout=out, stderr=err)

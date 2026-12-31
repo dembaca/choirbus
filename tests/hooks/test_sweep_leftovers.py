@@ -159,6 +159,21 @@ def test_a_vibe_sessions_leftovers_go_once_its_server_is_gone(run):
     assert not gone.exists() and not part.exists() and not part_lock.exists() and not report.exists()
 
 
+def test_a_vibe_sessions_process_record_goes_after_a_week(run):
+    """#1908: the record names the session a Vibe process runs, and a later `--resume` reads it, so
+    it is kept for a week — longer than its part's day. It has no lock of its own (the hook locks
+    only the part), and it is no session file: the sweep skips it quietly."""
+    d = run.state_dir
+    old = aged(d / f"session-vibe-{HEX}-{DEAD_PID}.env", 8, "CB_VIBE_SESSION=" + "a" * 16 + "\nCB_AT=1\n")
+    kept = aged(d / f"session-vibe-{HEX}-4242.env", 6, "CB_VIBE_SESSION=" + "b" * 16 + "\nCB_AT=1\n")
+    dry = run(SWEEP)
+    assert "would remove 1 process record(s) of Vibe sessions older than a week" in dry.stdout
+    r = run(SWEEP, "--apply")
+    assert "removed 1 process record(s) of Vibe sessions older than a week" in r.stderr
+    assert "skip" not in r.stderr
+    assert not old.exists() and kept.exists()
+
+
 def test_a_live_vibe_sessions_files_stay(run):
     """#532 review: while its server runs, none of a Vibe session's files goes — its endpoint file
     names a live CB_BUS_PID, and the lock beside the part is held for the server's whole run."""
