@@ -581,6 +581,7 @@ Every block carries two texts: the instruction for the agent (`reason`) and a on
 | 12 | The level cannot be asked as the ask goes out (no attested home, the carrier not read, the login store locked) | The ask goes out as one that needs a signature, with the console's link, and stays one |
 | 12 | The connection is lost, or the server starts anew, between the ask and the answer | An answer judged before the carrier is read to its end again needs a signature; its reaction is not judged a second time: the person signs, or gives the other yes emoji |
 | 12 | The `UNSIGNED=` line is missing or not exactly of its form | A signature is needed |
+| — | A reaction was the only answer before 0.25.0 | Nobody saw it: Mattermost raises no unread counter for reactions, and the inbox handled only `posted` |
 | 7 | The NATS send of an ask fails (the bus down, the message refused) | The tool fails with the cause; nothing is posted on Mattermost and no open ask is recorded |
 | 7 | The ask's texts are over 16 000 characters together, or its full card over 20 480 bytes (#667 part 2) | Refused before anything is posted or queued, with a hint to link the details instead |
 | 7 | No fresh signal of the bridge names piece 6 for the home (the bridge down, older, or its switch not read yet) | The tool fails with that reason; nothing is sent, no open ask is recorded |
