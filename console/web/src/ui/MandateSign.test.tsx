@@ -18,7 +18,12 @@ import { CLICK_AGAIN } from "./signRun"
 import { MANDATE_DAYS, mandateProblem, mandateSay, mandateUnsignedMark, mandateUntilSec } from "./MandateSign"
 
 const VIEW = { rp_id: "console.example", keys: [{ credential_id: "b2xk" }], removed: [] } as unknown as KeysView
-const STANDING: NonNullable<HomeAgents["mandate"]> = { home: "web", until: "2027-01-15", note: "release", by: "dion", at: "2026-12-01T00:00:00Z" }
+// off the clock: a fixed day ran out on 2026-12-31, 30 days after its fixed `at` (mandateEnd), and the page
+// then says "expired" instead of "not signed"
+const UNTIL = new Date(Date.now() + 20 * 86_400_000).toISOString().slice(0, 10)
+const STANDING: NonNullable<HomeAgents["mandate"]> = {
+  home: "web", until: UNTIL, note: "release", by: "dion", at: new Date(Date.now() - 86_400_000).toISOString(),
+}
 
 type Node = ReactElement<{ children?: ReactNode } & Record<string, unknown>>
 function all(node: ReactNode, out: Node[] = []): Node[] {
@@ -107,17 +112,17 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     expect(p.button("Save with passkey")).toBeDefined()
     ;(p.button("Save with passkey")?.props as { onClick: () => void }).onClick()
     expect(p.text()).toContain("After signing")
-    expect(p.text()).toContain("of web until 2027-01-15, release")
+    expect(p.text()).toContain(`of web until ${UNTIL}, release`)
     ;(p.button("Sign")?.props as { onClick: () => void }).onClick()
     await vi.waitFor(() => {
-      expect(p.acts).toEqual([{ act: "agents", home: "alpha", mandate: { home: "web", until: "2027-01-15", note: "release" } }])
+      expect(p.acts).toEqual([{ act: "agents", home: "alpha", mandate: { home: "web", until: UNTIL, note: "release" } }])
     })
     expect(p.sent.map((s) => s.home)).toEqual(["alpha"])
     const env = loads(new TextEncoder().encode(p.sent[0]?.envelope)) as { object: string }
     const [kind, obj] = parse(unb64u(env.object))
     expect(kind).toBe("mandate")
     expect(obj).toMatchObject({ signer: "hu-dion", home: "alpha", coordinator: "web", note: "release" })
-    expect(Number(obj.until)).toBe(Date.parse("2027-01-15T00:00:00Z") / 1000)
+    expect(Number(obj.until)).toBe(Date.parse(`${UNTIL}T00:00:00Z`) / 1000)
     expect(loadMandate("hu-dion", "alpha")?.coordinator).toBe("web")
     await vi.waitFor(() => { expect(p.text()).not.toContain("not signed") })
     expect(p.text()).toContain("Sent.")
@@ -167,7 +172,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     expect(tree().some((e) => textOf(e.props.children).includes("not signed"))).toBe(false)
     const save = tree().find((e) => e.type === "button" && e.props["aria-label"] === "Save the mandate of alpha")
     ;(save?.props as { onClick: () => void }).onClick()
-    expect(acts).toEqual([{ act: "agents", home: "alpha", mandate: { home: "web", until: "2027-01-15", note: "release" } }])
+    expect(acts).toEqual([{ act: "agents", home: "alpha", mandate: { home: "web", until: UNTIL, note: "release" } }])
     expect(sent).toEqual([])
   })
 
@@ -420,6 +425,6 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     const save = tree().find((e) => e.type === "button" && e.props["aria-label"] === "Save the mandate of alpha")
     ;(save?.props as { onClick: () => void }).onClick()
     expect(save?.props.disabled).toBe(false)
-    expect(acts).toEqual([{ act: "agents", home: "alpha", mandate: { home: "web", until: "2027-01-15", note: "release" } }])
+    expect(acts).toEqual([{ act: "agents", home: "alpha", mandate: { home: "web", until: UNTIL, note: "release" } }])
   })
 })
