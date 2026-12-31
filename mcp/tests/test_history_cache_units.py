@@ -300,3 +300,52 @@ def test_every_early_stop_says_so_in_the_line_the_tool_answer_carries() -> None:
     assert "role and skills are empty where an agent's HELLO is older than" in at_floor.cards_note()["text"]
     cap = Reach(1_700_000_000_000, CAP)
     assert cap.note()["kind"] == "read_back_to" and cap.cards_note() is None
+
+
+# --- the shared walk: `Flights.run` ------------------------------------------------------
+
+def test_a_walk_ended_by_another_callers_cancellation_is_no_answer() -> None:
+    """`Flights.run` (#1861, #1862): a walk that a cancelled caller ended is no answer for the
+    one still waiting — it never gets `None` and never an empty answer, it reads again."""
+    calls: list[int] = []
+    gate = asyncio.Event()
+    started = asyncio.Event()
+
+    async def start() -> Known:
+        calls.append(len(calls) + 1)
+        if len(calls) == 1:
+            started.set()
+            await gate.wait()                                  # ended from outside, not by its own read
+        return Known([_raw(1)], DONE, time_of=_at)
+
+    async def scenario() -> Any:
+        flights = history_cache.Flights()
+        waiter = asyncio.create_task(flights.run("home", start, deadline=time.monotonic() + 5))
+        await started.wait()
+        flights._by["home"].task.cancel()                       # the last other waiter went away
+        return await asyncio.wait_for(waiter, 5)
+
+    got = asyncio.run(scenario())
+    assert (got.ended, [r["id"] for r in got.raws]) == (DONE, [_id(1)])
+    assert len(calls) == 2                                     # the joiner walked again
+
+
+def test_a_waiter_that_leaves_before_the_first_page_says_partial_never_a_quiet_empty() -> None:
+    """`Flights.run` (#1862): a waiter whose deadline comes before the walk read anything gets an
+    empty answer that says it — `partial`, the newest pages never read — so that nothing is open
+    is never read out of a read that did not happen."""
+    gate = asyncio.Event()
+
+    async def start() -> Known:
+        await gate.wait()                                      # the walk reads nothing in time
+        return Known([], DONE)
+
+    async def scenario() -> Any:
+        return await history_cache.Flights().run("home", start, deadline=time.monotonic() + 0.05)
+
+    got = asyncio.run(scenario())
+    assert got.raws == []
+    assert (got.ended, got.reason) == (ERROR, TIME)
+    note = got.reach(0)
+    assert note.partial and note.newest_failed
+    assert note.note() == {"kind": "partial", "text": history_cache._TIME_NEWEST}
