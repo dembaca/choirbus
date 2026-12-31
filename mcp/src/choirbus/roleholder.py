@@ -676,6 +676,15 @@ def assign(agent: str, state: str, now: float | None = None) -> str:
     if why:
         return why
     _adopted.difference_update({p for p in _adopted if p[0] == agent})
+    _place(agent, state, now)
+    wish = _wish_for(agent, "reviewer", now)
+    if wish is not None and wish.wish.want == state:
+        _record_outcome(Outcome(agent, "reviewer", wish.wish.iat, "done"), wish.wish.until)
+    return ""
+
+
+def _place(agent: str, state: str, now: float) -> None:
+    """`assign`'s change of the list: `on` makes the entry `active` with a new `since`, `end` turns it `ending`."""
     rest = [r for r in _reviewers if r.agent != agent]
     old = next((r for r in _reviewers if r.agent == agent), None)
     gone = _oldest_gone() if state == "on" and old is None and len(rest) >= roles.MAX_REVIEWERS else None
@@ -687,10 +696,6 @@ def assign(agent: str, state: str, now: float | None = None) -> str:
         _reviewers[:] = [*rest, Reviewer(agent, since, "active")]
     elif old is not None:
         _reviewers[:] = [*rest, _ending(old, now)]
-    wish = _wish_for(agent, "reviewer", now)
-    if wish is not None and wish.wish.want == state:
-        _record_outcome(Outcome(agent, "reviewer", wish.wish.iat, "done"), wish.wish.until)
-    return ""
 
 
 def decline(agent: str, role: str, why: str, now: float | None = None) -> str:

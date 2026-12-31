@@ -150,6 +150,14 @@ async function reread(by: PatternBy): Promise<OwnPatterns | undefined> {
   }
 }
 
+/** The second read cannot tell: none, a number smaller than at the click, or in doubt where the page co-signs a
+ * switch nobody picked (with both picked only the number counts). */
+function unreadAgain(own: OwnPatterns | undefined, now: SavedPattern | null | undefined, home: string,
+  was: Unpicked, iat: number): boolean {
+  const cosigned = was.pattern !== undefined || was.reviewers !== undefined
+  return own === undefined || (now === undefined && cosigned) || readNumber(own, home) < iat
+}
+
 /** Reads the own record again, after the gesture: what the page co-signed must still stand, and the number, also
  * where both switches were picked (RT-6.70 step 8).
  * The number in force at the click is compared only with what the second read brings from the bus, never with
@@ -160,10 +168,7 @@ async function stillStands(by: PatternBy, home: string, was: Unpicked): Promise<
   if (was.pattern === undefined && was.reviewers === undefined && was.iat === null) return
   const own = await reread(by)
   const now = own && readPattern(null, own, home, nowSec())
-  const cosigned = was.pattern !== undefined || was.reviewers !== undefined // both picked: only the number counts
-  if (own === undefined || (now === undefined && cosigned) || was.iat === null || readNumber(own, home) < was.iat) {
-    throw new PatternUnread()
-  }
+  if (was.iat === null || unreadAgain(own, now, home, was, was.iat)) throw new PatternUnread()
   if (readNumber(own, home) > was.iat) throw new PatternMoved()
   if (was.pattern !== undefined && (now?.pattern ?? "coordinator") !== was.pattern) throw new PatternMoved()
   if (was.reviewers !== undefined && (now?.reviewers === true) !== was.reviewers) throw new PatternMoved()
