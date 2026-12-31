@@ -381,10 +381,11 @@ def due(g: Any, held: Held) -> bool:
     return False
 
 
-async def recall(g: Any, pid: str, event: Any, channel_type: str | None) -> Held | None:
+async def recall(g: Any, pid: str, event: Any, channel_type: str | None, came: Any = None) -> Held | None:
     """No open entry of `pid`, and none in the store: its waiting one may be displaced. With its event it is
     judged from the timer; without one, the entry this process waits for stands in, unless it handed the post on
-    (an edit since is judged all the same, `newer`)."""
+    (an edit since is judged all the same, `newer`). A held post is never lost silently (RT-6.65 step 7): without
+    an event nothing of it is let go, but the pins up to an older edit (`came`) whose newer one had its turn."""
     settled = foreignhandover.settled_here(foreignentry.key(g.me, pid)) or pid in foreignhold.held_for(g.me)
     if settled and not newer(g, event):
         g._waiting.pop(pid, None)
@@ -392,8 +393,8 @@ async def recall(g: Any, pid: str, event: Any, channel_type: str | None) -> Held
         return None
     if event is None:
         waiting: Held | None = g._waiting.get(pid)
-        if waiting is None:
-            g.let_go(pid)  # nothing of the post waits any more, but such an edit
+        if waiting is None and came is not None and came.mark is not None:
+            g.let_go_upto(pid, came.mark.seq)  # a newer edit's pin stays: that edit still comes
         return waiting
     await g._judge_again(event, channel_type)
     return None

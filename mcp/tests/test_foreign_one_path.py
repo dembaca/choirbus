@@ -994,6 +994,43 @@ async def test_an_edit_that_still_waits_keeps_the_position(one: One, entry: str)
     assert mark.held and position.passed == [] and one.post in one.g._timers
 
 
+async def test_a_held_post_is_never_lost_silently_when_its_entry_is_gone_and_its_timer_has_no_event(one: One) -> None:
+    """RT-6.65 step 7: the store drops the entry of a held post (its bound), and a timer judges the post again
+    without its event: nothing waits for it here, yet its pin stays, so a restart reads it back."""
+    await one.waits("mention")
+    one.cancel_timer()
+    position, mark = _pinned(one)
+    one.g._pin(one.event(mark=mark))
+    foreignhold.drop(one.key)  # as the store's bound does
+    one.g._waiting.clear()
+    await asyncio.wait_for(one.g.safely(one.post), 10)
+    assert mark.held and position.passed == []
+
+
+async def test_a_held_post_is_never_lost_silently_when_an_older_edit_comes_after_the_newer_one(one: One) -> None:
+    """RT-6.65 step 7: a newer edit is held and its entry dropped; the older edit's timer finds it had its turn:
+    the pins up to the older edit go, the newer edit's stays."""
+    await one.waits("mention")
+    one.cancel_timer()
+    position, mark = _pinned(one)
+    one.g._pin(one.event(mark=mark))
+    older = _edited(one, mark=backlog.Pin(position, "home", 6))  # type: ignore[arg-type]
+    one.g.behind(older, None)
+    one.cancel_timer()
+    now = one.memory[one.post]
+    one.memory[one.post] = dataclasses.replace(now, message=f"{now.message} at noon", edit_at=9)
+    newer = one.event(edited=True, mark=backlog.Pin(position, "home", 7))  # type: ignore[arg-type]
+    one.steps.verdicts = [""] * (one.steps.count["verdict"] + 4)
+    await one.p.inbox._classified(newer, None)
+    await _idle(one.g)
+    one.cancel_timer()
+    assert newer.mark.held and position.passed == []
+    foreignhold.drop(one.key)  # as the store's bound does
+    one.g._waiting.clear()
+    await asyncio.wait_for(one.g.safely(one.post, event=older, channel_type=None), 10)
+    assert newer.mark.held and newer.mark not in position.passed and {mark, older.mark} <= set(position.passed)
+
+
 async def test_a_new_process_tells_once_that_a_post_is_held_back(one: One) -> None:
     """The kept entry says that the post is held; a replay in the same process tells the agent no second time."""
     await one.waits("mention")
