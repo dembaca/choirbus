@@ -98,13 +98,18 @@ function sameNow({ latest, left, me, over, basis }: Signing): { last: SavedAppro
 /** Whether the signed record itself may still be sent. */
 const resendable = (last: SavedApprovals | null): last is SavedApprovals => last !== null && nowSec() < last.exp
 
+/** Nothing goes out once what the page showed at the click has changed. */
+function mustBeSame(props: Signing): void {
+  if (sameNow(props) === null) throw new Error(CHANGED_TEXT)
+}
+
 function start(props: Signing, wanted: Wanted, last: SavedApprovals | null): Promise<SignResult> | Note | null {
   if (wanted === "picked" || wanted === "off") return signNew(props, props.draft, last)
   if (last === null || standing(props, last) !== "known") return null // neither an old setting nor an old record goes out again
   if (wanted === "again" && resendable(last)) {
     return sendAgain({
       api: props.api, anchor: props.me.anchor ?? "", last, now: nowSec(), targets: targets(props), waiting: props.waiting,
-      check: () => { if (sameNow(props) === null) throw new Error(CHANGED_TEXT) },
+      check: () => { mustBeSame(props) },
     })
   }
   if (wanted === "again" && nowSec() >= last.until) return null // an ended setting goes out by "Renew" only
