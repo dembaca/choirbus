@@ -10,7 +10,8 @@ import { AnswerRefused, type ConsoleApi } from "../api/types"
 import { SignedOutError } from "../api/http"
 import css from "./Asks.css?raw"
 import { AskSigns } from "./AskSign"
-import { decisionParts, languageOf } from "./Decision"
+import { Decision, decisionParts, languageOf } from "./Decision"
+import type { ReactElement } from "react"
 import { gaps } from "./gaps"
 import { sourceText } from "../sourceText"
 import { shellTokens } from "./shell"
@@ -181,8 +182,10 @@ describe("Asks (#285)", () => {
     const decision = "Merge **PR 118** [into](https://a.example) main\n  - then `tag`\n```x\ny\n```"
     const html = unfolded({ ...base, decision })
     const box = html.slice(html.indexOf("This counts as your approval of:"))
-    expect(textOf(decisionBox(html))).toBe(decision)
-    expect(box).not.toMatch(/<strong>PR|<a |<code>|<pre>|<li>/)
+    // the one code span loses its two backticks (#1899); the fence's three stay the fence's
+    expect(textOf(decisionBox(html))).toBe(decision.replace("`tag`", "tag"))
+    expect(rawOf(html)).toBe(decision)
+    expect(box).not.toMatch(/<strong>PR|<a |<pre>|<li>/)
   })
 
   /** The decision's element with all it holds, to its own closing tag. */
@@ -231,6 +234,98 @@ describe("Asks (#285)", () => {
     expect(rawOf(html)).toBe(textOf(decisionBox(html)) === decision ? null : decision)
     expect(whole(decision)).toBe(decision)
     expect(decisionBox(html)).not.toMatch(/<(?!\/?(div|span)[\s>])/)
+  })
+
+  const spans = (html: string): string[] =>
+    [...decisionBox(html).matchAll(/<code>(.*?)<\/code>/gs)].map((m) => textOf(m[1]))
+
+  // [case, the decision, what each code span holds, what the normal view reads as]
+  it.each<[string, string, string[], string]>([
+    ["one pair", "Run `make release` now", ["make release"], "Run make release now"],
+    ["several pairs on several lines", "`a` and `b`\nthen `c`", ["a", "b", "c"], "a and b\nthen c"],
+    ["markdown inside", "`**x** [a](https://a.example)`", ["**x** [a](https://a.example)"], "**x** [a](https://a.example)"],
+    ["a lone backtick after a pair", "`a` and ` b", ["a"], "a and ` b"],
+    ["a double run within a pair", "`a``b`", ["a``b"], "a``b"],
+    ["a pair before a fenced block", "Set `x`:\n\n```\n`y`\n```", ["x"], "Set x:\n\n`y`\n"],
+  ])("the decision with %s: drawn as code, Raw exactly the decision (#1899)", (_, decision, inside, seen) => {
+    const html = unfolded({ ...base, decision })
+    expect(spans(html)).toEqual(inside)
+    expect(textOf(decisionBox(html))).toBe(seen)
+    expect(rawOf(html)).toBe(decision)
+  })
+
+  it.each<[string, string]>([
+    ["a backtick without a partner", "don`t merge"],
+    ["two backticks in a row", "``a``"],
+    ["three backticks within a line", "say ```a``` now"],
+    ["an empty pair", "a `` b"],
+    ["a pair of white space only", "a ` \t\u00a0\u3000` b"],
+    ["a pair across a line break", "a `b\nc` d"],
+    ["a pair across a line separator", "a `b\u2028c` d"],
+    ["a fence line that stays as written", "~~~ `a` approved\nls\n~~~"],
+    ["a fence never closed", "```\nrm `x`"],
+    ["look-alike backticks", "\uff40a\uff40 \u02cbb\u02cb"],
+  ])("the decision with %s stays as written (#1899)", (_, decision) => {
+    const html = unfolded({ ...base, decision })
+    expect(spans(html)).toEqual([])
+    // every backtick is still there; only a tidied fence's own lines leave the view
+    expect(textOf(decisionBox(html)).split("`").length).toBe(decision.split("`").length)
+  })
+
+  it("no two siblings share a key where a stretch begins with a span (#1899)", () => {
+    // the server renderer says nothing about a repeated key, so the tree is read
+    type El = ReactElement<{ children?: unknown; text?: string }>
+    const all = (node: unknown): El[] => Array.isArray(node) ? node.flatMap(all)
+      : node !== null && typeof node === "object" && "props" in node ? [node as El, ...all((node as El).props.children)] : []
+    const plain = all(Decision({ text: "`git push` to main `now`" })).find((el) => typeof el.props.text === "string")!
+    const drawn = (plain.type as (props: unknown) => El)(plain.props)
+    const keys = (drawn.props.children as unknown[]).flat().flatMap((el) => (el as El | "")  ? [(el as El).key] : [])
+    expect(keys.length).toBeGreaterThan(3)
+    expect(new Set(keys).size).toBe(keys.length)
+  })
+
+  it("keeps hidden, look-alike and long white space marked inside a code span, and counted (#1899)", () => {
+    const decision = "Run `p\u0430y\u200b \u202e" + " ".repeat(12) + "x` now"
+    const html = unfolded({ ...base, decision })
+    const span = decisionBox(html).match(/<code>(.*)<\/code>/s)![1]
+    expect(span).toContain('<span class="drawn__kept" data-cp="200B"><span class="asks__ch">\u200b</span></span>')
+    expect(span).toContain('data-cp="202E"')
+    expect(span).toContain('<span class="drawn__far" title="U+0430">\u0430</span>')
+    expect(span).toContain('data-gap="12 spaces"')
+    expect(textOf(span)).toBe(decision.slice(5, decision.lastIndexOf("`")))
+    expect(html.replaceAll("<!-- -->", "")).toContain("1 character from another character set")
+    expect(rawOf(html)).toBe(decision)
+  })
+
+  it("a backtick beside a hidden character still delimits, and the character stays marked (#1899)", () => {
+    const decision = "a `\u200b` b `\u0301x`"
+    const html = unfolded({ ...base, decision })
+    expect(spans(html)).toEqual(["\u200b", "\u0301x"])
+    expect(decisionBox(html)).toContain('data-cp="200B"')
+    expect(decisionBox(html)).toContain('data-cp="0301"')
+    expect(rawOf(html)).toBe(decision)
+  })
+
+  it("counts white space after a post id within a line as before a line's middle, not its start (#1899)", () => {
+    const refs = { posts: new Map(), locked: new Set<string>(), cards: [], onOpen: () => {} }
+    const html = renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...base, ...card,
+      decision: "n1:dev:3" + " ".repeat(12) + "x" }} fresh={0} onOpenThread={() => {}} onThread={() => {}} refs={refs} />)
+    expect(html).toContain('data-gap="12 spaces"')
+  })
+
+  it("keeps a post id in backticks word for word, and as its link (#1899, #796)", () => {
+    const refs = {
+      posts: new Map([["n1:dev:3", { id: "n1:dev:3", rootId: null, author: "hu:robin", at: 1765000800000 }]]),
+      locked: new Set<string>(["x"]), cards: [], onOpen: () => {},
+    }
+    const decision = "Delete `n1:dev:3`, keep `n1:x:13` and `post n1:dev:4`"
+    const html = renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...base, ...card, decision }}
+      fresh={0} onOpenThread={() => {}} onThread={() => {}} refs={refs} />)
+    expect(html).toMatch(/<code><button[^>]*class="md__post"[^>]*>n1:dev:3<\/button><\/code>/)
+    expect(html).toMatch(/<code><span class="md__post md__post--locked".*?n1:x:13<\/span><\/code>/)
+    // the lock stands with its space before the id it keeps
+    expect(textOf(decisionBox(html)).replace("  ", " ")).toBe(decision.replaceAll("`", ""))
+    expect(rawOf(html)).toBe(decision)
   })
 
   it("marks hidden and look-alike characters without changing them (#1691)", () => {

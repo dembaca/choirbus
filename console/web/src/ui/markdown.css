@@ -13,7 +13,7 @@
 .md blockquote { margin: 0; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
 .md ul, .md ol { margin: 0; padding-left: 1.4em; }
 .md.md li > * + * { margin-top: 2px; }
-.md code {
+.md code, .asks__decision code {
   font-family: var(--mono);
   font-size: .92em;
   padding: 0 3px;
@@ -64,6 +64,8 @@
   unicode-bidi: isolate-override;
 }
 .md pre code { padding: 0; background: none; }
+/* a code span of the decision (#1899): its letters in their written order, as in a box */
+.asks__decision code { direction: ltr; unicode-bidi: isolate-override; }
 .md a { color: var(--task); text-decoration: underline; }
 /* a link's label and its printed target, each isolated: no direction character
    in one can turn the other around (#519) */
