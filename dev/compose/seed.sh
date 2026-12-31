@@ -128,7 +128,7 @@ touch .env
 for v in DEV_MM_DB_PASSWORD KC_ADMIN_PASSWORD DEV_MM_ADMIN_PASSWORD DEV_MM_ALICE_PASSWORD \
          DEV_KC_ALICE_PASSWORD DEV_KC_MALLORY_PASSWORD DEV_MM_BOB_PASSWORD DEV_KC_BOB_PASSWORD \
          DEV_MM_CAROL_PASSWORD DEV_KC_CAROL_PASSWORD DEV_KC_ERIN_PASSWORD \
-         DEV_MM_DANA_PASSWORD DEV_KC_DANA_PASSWORD; do
+         DEV_MM_DANA_PASSWORD DEV_KC_DANA_PASSWORD DEV_MM_FRANK_PASSWORD DEV_KC_FRANK_PASSWORD; do
     if ! grep -q "^$v=" .env; then
         # Mattermost's password rules want a capital, a digit and a symbol.
         printf '%s=Aa1-%s\n' "$v" "$(openssl rand -hex 16)" >> .env
@@ -475,7 +475,7 @@ JSON
     fi
     uid=$(kc get users -r bus -q username=bob --fields id | jq -r '.[0].id')
     quiet kc update "users/$uid/groups/$gid" -r bus -n
-    # the bus's member group (CB_AUTH_MEMBER_GROUP): the realm has it; bob, carol and dana join it here
+    # the bus's member group (CB_AUTH_MEMBER_GROUP): the realm has it; bob, carol, dana and frank join it here
     local mid
     mid=$(kc get groups -r bus -q search=members --fields id,name | jq -r '.[] | select(.name == "members") | .id')
     quiet kc update "users/$uid/groups/$mid" -r bus -n
@@ -496,6 +496,14 @@ JSON
     fi
     uid=$(kc get users -r bus -q username=dana --fields id | jq -r '.[0].id')
     quiet kc update "users/$uid/groups/$mid" -r bus -n
+    # frank: as carol, for the browser test of the steering roles alone (browser/browser_roles.py)
+    if [ -z "$(kc get users -r bus -q username=frank --fields id | jq -r '.[0].id // empty')" ]; then
+        kc create users -r bus -s username=frank -s enabled=true -s emailVerified=true \
+            -s email=frank@example.test -s firstName=Frank -s lastName=Owner >/dev/null
+        kc set-password -r bus --username frank --new-password "$DEV_KC_FRANK_PASSWORD"
+    fi
+    uid=$(kc get users -r bus -q username=frank --fields id | jq -r '.[0].id')
+    quiet kc update "users/$uid/groups/$mid" -r bus -n
     # erin: a person of the realm in no group, so outside the bus's member group (row 5's outsider)
     if [ -z "$(kc get users -r bus -q username=erin --fields id | jq -r '.[0].id // empty')" ]; then
         kc create users -r bus -s username=erin -s enabled=true -s emailVerified=true \
@@ -506,7 +514,7 @@ JSON
     # device login before the login service sees her token, and the group would never be what refuses
     # her there (the console's path asks no role since #1191: the group alone refuses her)
     quiet kc add-roles -r bus --uusername erin --rolename offline_access
-    say "Keycloak: client choirbus-console, group ops with alice and bob, carol and dana in the members group only, erin in no group, device grants $life s"
+    say "Keycloak: client choirbus-console, group ops with alice and bob, carol, dana and frank in the members group only, erin in no group, device grants $life s"
 }
 
 # kc_sub <username>: the person's Keycloak id, the `sub` of every token of theirs.
@@ -520,7 +528,7 @@ kc_sub() { kc get users -r bus -q "username=$1" --fields id | jq -r '.[0].id'; }
 # bridge adds her to the channel of the home she makes (row 14).
 seed_accounts() {
     local u sub id
-    for u in alice bob carol dana; do
+    for u in alice bob carol dana frank; do
         sub=$(kc_sub "$u")
         [ -n "$sub" ] && [ "$sub" != null ] || { say "no Keycloak user $u"; return 1; }
         id=$(api GET "/users/username/$u" | jq -r .id)
@@ -528,7 +536,7 @@ seed_accounts() {
             api PUT "/users/$id/auth" "{\"auth_data\":\"$sub\",\"auth_service\":\"openid\",\"password\":\"\"}" >/dev/null
         fi
     done
-    say "Mattermost: the accounts of alice, bob, carol and dana are OpenID accounts bound to their Keycloak ids"
+    say "Mattermost: the accounts of alice, bob, carol, dana and frank are OpenID accounts bound to their Keycloak ids"
 }
 
 # The bridge's buckets and push consumers (README): the commands of
@@ -599,13 +607,15 @@ seed_stack() {
         --password "$DEV_MM_CAROL_PASSWORD"
     quiet mm user create --email dana@example.test --username dana \
         --password "$DEV_MM_DANA_PASSWORD"
+    quiet mm user create --email frank@example.test --username frank \
+        --password "$DEV_MM_FRANK_PASSWORD"
     quiet mm team create --name "$TEAM" --display-name Agents
     stale "$SECRETS/mm-admin.token"
     keep "$SECRETS/mm-admin.token" mm token generate admin "local stack" --json
     quiet api POST /bots "{\"username\":\"$bridge_bot\",\"display_name\":\"agent bus bridge\"}"
     local bot_id
     bot_id=$(api GET "/users/username/$bridge_bot" | jq -r .id)
-    quiet mm team users add "$TEAM" admin alice bob carol dana "$bridge_bot"
+    quiet mm team users add "$TEAM" admin alice bob carol dana frank "$bridge_bot"
     for c in "${CHANNELS[@]}"; do
         quiet mm channel create --team "$TEAM" --name "$c" --display-name "$c"
         quiet mm channel users add "$TEAM:$c" admin alice "$bridge_bot"
