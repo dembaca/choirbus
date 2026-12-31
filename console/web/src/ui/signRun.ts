@@ -2,7 +2,7 @@
 // The dialog's states and the run through its rows, without React and without the browser's passkey.
 import { TrustRefused } from "../api/types"
 import { PasskeyError } from "../trust/passkey"
-import { failureText } from "./TrustParts"
+import { failureText, RateStopped } from "./TrustParts"
 
 /** A setting without a signature: what it says, whether it holds now and until when, and the one gesture over it. */
 export interface SignItem {
@@ -128,6 +128,9 @@ async function signRow(run: SignRun, at: number, { byClick, clock, now }: Trying
       const read = reread(withRow(run, at, { item, state: "open" }), at, now)
       return { run: read.run, on: read.how === "gone" }
     }
+    // #1883: the act already sent this row's record once more after the wait a 429 named, and a 429 came again:
+    // the run stops at this row, which stays open, so the next click asks it — no second gesture by itself.
+    if (e instanceof RateStopped) return { run: withRow(run, at, { item, state: "open", why: failureText(e) }), on: false }
     const { stale = false, ...row } = failed(e, { byClick, ms: clock() - began })
     return { run: { ...withRow(run, at, { item, ...row }), stale }, on: row.state === "refused" && !(e instanceof RunStopped) }
   }

@@ -2849,6 +2849,14 @@ route that are under way at the same time share one request of the login service
 away, or an error, does not take the other callers with it, and any act on the console server ends the sharing: a read
 begun before it is never joined after it, nor one begun while it runs. Nothing is kept beyond the call: no answer
 outlives the request that made it.
+
+**Addition (2026-12-31, the second half):** the page waits as named. A read of the Manage page that a 429 refuses
+tries once more after the wait that answer names, and shows the placeholder it already has meanwhile; an act (a
+save, a signature, a removal) is sent once more after that wait, the same record and the same `iat`, so no row is
+signed twice and no second gesture is asked by itself. A 429 again stops the run of "Sign N settings" at that row,
+which stays open, so the next click asks it. Without the digit the refusal stands as it is, and the second answer
+stands: never a loop. The resend goes through the console server's shared request, not beside it, so two reads under
+way of one session still spend one request of the person's limit.
 Display only: no function or route is added or gated.
 
 **Note 2026-12-25 (#1598): a send under way is shown.** From the tap on a button that answers (an ask's "Send", a foreign

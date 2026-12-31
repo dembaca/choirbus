@@ -319,3 +319,59 @@ describe("#1812: /v1/my-agents with the trust state of the login", () => {
     expect(await http.httpApi("").myAgents()).toBeNull()
   })
 })
+
+describe("#1883: a 429 that names its wait is waited out, once", () => {
+  const answer = (status: number, body: unknown, retryAfter?: string): Response =>
+    new Response(JSON.stringify(body), { status, headers: retryAfter === undefined ? {} : { "Retry-After": retryAfter } })
+
+  it("a read that gets a 429 and then succeeds waits the named seconds and tries once more", async () => {
+    vi.useFakeTimers()
+    try {
+      const http = await fresh()
+      const given = [answer(429, { error: "too many requests" }, "2"), answer(200, { owned: [], offered: [], names: {}, join: {} })]
+      const fetch = vi.fn(async () => given.shift()!)
+      vi.stubGlobal("fetch", fetch)
+      const pending = http.httpApi("").homes()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(await pending).toEqual({ owned: [], offered: [], names: {}, join: {} })
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally { vi.useRealTimers() }
+  })
+
+  it("a second 429 stands: the read is never sent a third time", async () => {
+    vi.useFakeTimers()
+    try {
+      const http = await fresh()
+      const given = [answer(429, { error: "too many requests" }, "1"), answer(429, { error: "too many requests" })]
+      const fetch = vi.fn(async () => given.shift()!)
+      vi.stubGlobal("fetch", fetch)
+      const refused = http.httpApi("").homes().catch((e: unknown) => e)
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(await refused).toBeInstanceOf(Error)
+      expect(fetch).toHaveBeenCalledTimes(2)
+    } finally { vi.useRealTimers() }
+  })
+
+  it("an act without Retry-After is not sent again", async () => {
+    const http = await fresh()
+    const fetch = vi.fn(async () => answer(429, { error: "too many requests" }))
+    vi.stubGlobal("fetch", fetch)
+    await expect(http.httpApi("").homesAct({ act: "purpose", home: "dev", purpose: "p" })).rejects.toThrow()
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it("an act whose 429 names its wait is sent once more, the same body", async () => {
+    vi.useFakeTimers()
+    try {
+      const http = await fresh()
+      const given = [answer(429, { error: "too many requests" }, "3"), answer(200, {})]
+      const fetch = vi.fn(async (_url: string, _init?: RequestInit) => given.shift()!)
+      vi.stubGlobal("fetch", fetch)
+      const pending = http.httpApi("").homesAct({ act: "purpose", home: "dev", purpose: "p" })
+      await vi.advanceTimersByTimeAsync(3000)
+      await pending
+      expect(fetch).toHaveBeenCalledTimes(2)
+      expect(fetch.mock.calls[0][1]?.body).toBe(fetch.mock.calls[1][1]?.body)
+    } finally { vi.useRealTimers() }
+  })
+})
