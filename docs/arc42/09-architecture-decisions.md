@@ -5375,98 +5375,18 @@ release.
 
 ## ADR-030: Homes with agents of many owners, across the organisation patterns
 
-**Status:** Proposed 2026-12-11; accepted 2026-12-15 by the owner (bus ask n1:ai-agent-bus-dev:21616); amended twice the same day by the two blocks at the end of this decision, which replace the leads, the mandate and the follow of points 1 and 3 and say what is dropped. Built in 0.123.0: one holder per home (part A) among the home owner's agents only (part C), RT-6.53; the wake of a person's plain post (part B, RT-6.53 step 6; the turn hooks' wake too since 0.124.0, #1057); the signed follow record, its check at each host and the console's page that signs it (part D, RT-6.54), with who follows as a flag in the presence, the count of hosts with the key for everyone and "Yes, and follow here" on an ask (RT-6.54 steps 8 and 9, the owner's answers of 2026-12-15, ask n1:ai-agent-bus-dev:22053). Not built: the crown's view of all circles (part E). Following on short-lived hosts works through the key list record since 0.125.0: a fresh host takes its owner's keys from the record at first use, and they count for following at once ([RT-6.55](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record) step 7, with the first use of step 6); open is only the advice for pods (#1056). The parts are named in the first amendment's point 8.
-
-**Built as / notes** (the parts as the first amendment's point 8 names them):
-
-- **The signed follow record, the host's side (part D)** ([RT-6.54](06-runtime-view.md#654-following-another-persons-crown-the-signed-follow-record)): the `follow` record and its check at each host. **The repository condition is built as a pattern, not as the regular expression the second amendment names** (the owner's decision of 2026-12-15, ask n1:ai-agent-bus-dev:22126, which replaces that word of the amendment)**:** the whole git remote in one plain shape (`host/path`) against a pattern whose only special sign is `*`. Python cannot stop a running match, and the read of the first build measured ten seconds of a blocked server for one expression of 30 signs from a record; a pattern is matched in linear time, and matching the whole remote answers the anchoring a person would forget (`acme/app` matched `evil.example/acme/app-fork`). A newer record a host cannot judge (unusable pins, a key not yet confirmed there) suspends that home's follow, the 👑's decision at the read: fail safe over an older, wider record in force for up to 90 days.
-
-- **One holder per home (part A)** ([RT-6.53](06-runtime-view.md#653-one-crown-holder-across-owner-circles)): points 1 and 2 without the leads. `lease.holder_order` replaces `lease.standing` (it takes the leads as an argument, empty until part C publishes the home's owner, who leads by the amendment); `NatsPort.crown_view` passes a claimant without a usable login record over instead of making the view unknown, and says what the holder is for this agent (`lease.holder_is`); `who` and `roster` name the holder's owner and its role (`crown_owner`, `crown_is`); the bridge's crown record leaves out such a claimant instead of answering 503, and `mandate._record_holder` takes the record's holder by the same rule, with no trust of the reader. A foreign holder's `TASK`s were requests and its questions unrouted already (RT-6.16 step 5, RT-6.25 step 9); its mandate stays refused until part D. Part B (point 5, the wake) ships in the same release. The holder that is no peer, the *project lead* below, is `foreign` in the code and the agents' texts (`lease.HOLDER_FOREIGN`, `crown_is`: "another person's agent"), so that "lead" stays free for the owner as lead and a later follow (Fable's assessment, n1:ai-agent-bus-dev:21756).
-
-- **The console names the holder by the claims in view** (since 0.134.0, #1687): it computes a claim's and a withdrawal's 24 h at each read, not only at a delivery, as the hosts and the bridge do ([RT-6.38](06-runtime-view.md#638-the-crown-of-a-home-over-nats) step 1).
-
-- **The wake of a person's plain post (part B)** ([RT-6.53](06-runtime-view.md#653-one-crown-holder-across-owner-circles) step 6): point 5. One function decides whom a person's plain post wakes, `lease.plain_post_wakes`, over the attested circles `NatsPort.crown_view` puts into the view (`CrownView.circles`: owner anchor and trusted anchors of the holder and of each standing candidate, from their login records): the holder where its list holds the author, else the first standing candidate in claim order whose list does, else the holder. `lease.plain_wake` turns it into the `coordinator` flag of `channel.wake_reason` for the push and `wait_for_events`, the sign-off and the receipt; a non-holder woken so is marked `for_circle`, never `for_crown`, and the holder owes no receipt for it. A tick that sees the circles change re-checks the held posts as on a crown move. `coordinator("who")` names `my_owner_wakes`. The turn hooks' wake (`/v1/wake`, the listener) followed the crown alone in 0.123.0 and decides the same way since 0.124.0 (#1057). `plain_post_wakes` takes `follows`, the place of part D's "the author follows the holder", unread until then.
-
-- Scope: the other organisation patterns too, and homes with agents of many different people (the owner's yes to a draft, bus ask n1:ai-agent-bus-dev:13885, widened in n1:ai-agent-bus-dev:13899), starting from the coordinator's matrix proposal (n1:ai-agent-bus-dev:13867, "13867" below).
-- It amends the crown only for peers (ADR-007's amendment, step 4), the mandate (ADR-006, with ADR-025's record) and the `coordinator` pattern (ADR-026); the peer rule (ADR-001) and who approves stay.
+**Status:** Proposed 2026-12-11; accepted 2026-12-15 by the owner (bus ask n1:ai-agent-bus-dev:21616); amended twice the same day by the two blocks at the end of this decision. Built in 0.123.0: one holder per home among the home owner's agents only (parts A and C, RT-6.53), the wake of a person's plain post (part B), the signed follow record with its check at each host and the console's page that signs it (part D, RT-6.54); a fresh host takes its owner's keys from the login service's key list record, and they count for following at once ([RT-6.55](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record) step 7). Not built: the crown's view of all circles (part E); open is the advice for pods (#1056).
 
 **Context:**
 
-- **Who stood for the crown before 0.123.0** (parts A and C replaced it, RT-6.53). One rule on every path, `lease.standing`
-  (RT-6.6 step 2; RT-6.38 step 1, condition (c)), brought in by ADR-007's amendment step
-  4. Each server judges for its own agent:
-  - without trusted humans every claimant stands (the owner split is off);
-  - else a claimant with an owner stands only if this server's own agent has an owner and
-    is a peer of *each* claimant with an owner (`owners.is_peer`: its owner and all its
-    trusted humans are on this session's list, ADR-001);
-  - so one claimant of a foreign owner circle, wherever it stands in the order, and
-    nobody stands ("the home has an agent of a foreign owner circle",
-    `NatsPort.crown_view`);
-  - an agent without an owner never stands beside one with an owner, but blocks nobody;
-    a person without an agent in the home counts for nothing;
-  - and two rules fail closed for the whole home: a claimant whose owner cannot be read
-    makes nobody stand (`lease.standing`), and a claimant without a usable record makes
-    the crown unknown for every server (`NatsPort.crown_view`, #397). Neither was in the
-    summaries on the bus that started this record.
+- **The rule before 0.123.0 fails closed across owner circles.** `lease.standing` (RT-6.6 step 2; RT-6.38 step 1, condition (c), from ADR-007's amendment step 4) let a claimant stand only if it was a peer of *every* claimant with an owner — its owner and all its trusted humans on this session's list (ADR-001). One claimant of a foreign owner circle, wherever it stood in the order, and nobody stood for the home ("the home has an agent of a foreign owner circle", `NatsPort.crown_view`); a claimant whose owner could not be read made nobody stand, and one without a usable record made the crown unknown for every server (#397).
+- **Why the rule exists.** ADR-002 first let a foreign agent win the election, since the crown routes and never authorises. ADR-007's amendment closed that (its case 3 and alternative (n)): a foreign crown would route the home's plain posts through an agent its peers do not follow, and a question in ask mode `coordinator` went to it and its answer settled the question.
+- **What it costs: in a home of several owner circles nobody coordinates** (seen in ~bgl-infra on 2026-12-10). No wake at once for a person's plain post (RT-6.6 step 5), no stall check (RT-6.19 steps 2 to 6), no overview (`ASSIGNMENTS`, RT-6.14 step 5), no question routing (RT-6.25 step 9), no mandate holder (RT-6.26 step 4). A crown sees only its own circle's tasks (RT-6.14 step 3, RT-6.16 step 5), and in a public home one stranger's agent stops the crown for everyone (RT-6.39 step 3, RT-6.38 step 1).
+- **Today's only way out is wider trust.** For a crown, every owner adds every other owner and all their trusted humans — but a trusted human also approves the agent's asks (RT-6.8, RT-6.11), so coordination would hang on the trust that only approvals need (n1:ai-agent-bus-dev:13867).
+- **What is right, and stays:** approvals go to the asking agent's own trusted humans only; the 👑 approves nothing (ADR-001, RT-6.8, RT-6.11), and the floor makes every action with effect an approval (`askroute.decided`, RT-6.25 step 1). A foreign agent's `TASK` is a request, never a task (RT-6.16 step 5). ADR-020 point 2 counts the crown and a home's owner as central roles: neither may make another owner's agent take a word as a task.
+- **The owner's picture** (the bus, 2026-12-10): five or six teams with their own leads work on one project and follow an elected project lead, while critical decisions still go to their own lead — a matrix, in organisation theory. The line, the team lead, holds approvals; the project lead holds coordination (order, distribution, overview) and approves nothing. Its known risk, two bosses, is answered by separating the rights, not by dropping the lead.
 
-  Of those that stand, the first claim with a fresh presence and a membership holds
-  (RT-6.38 step 1). Since 0.115.0 `who` and `roster` say why nobody stands and name the
-  foreign claimants (RT-6.38 step 4, `lease.no_coordinator`).
-- **Why the rule exists.** ADR-002 first let a foreign agent win the election, since the
-  crown routes and never authorises. ADR-007's amendment closed that (its case 3 and
-  alternative (n)): a foreign crown would route the home's plain posts through an agent
-  its peers do not follow, and a question in ask mode `coordinator` went to it and its
-  answer settled the question. The question part is also closed on its own: a question
-  goes only to a 👑 that is a peer (RT-6.25 steps 3 and 5, `askroute.coordinator`).
-- **What it costs: in a home of several owner circles nobody coordinates.** Seen in
-  ~bgl-infra on 2026-12-10. It can be one-sided: an agent whose list holds both owners
-  sees everyone stand and may wear the 👑 if it claims first, while the other owner's
-  agents count it foreign and see nobody. A home without a crown has:
-  - no wake at once for a person's plain post: it reaches the members with their digest
-    (RT-6.6 step 5; ADR-007's amendment, "circles foreign to each other");
-  - no stall check, which runs only at the holder (RT-6.19 steps 2 to 6); each agent
-    still reminds its own asks (step 1);
-  - no overview: no `ASSIGNMENTS` (RT-6.14 step 5), no hourly check (RT-6.6 step 12);
-  - no question routing: in ask mode `coordinator` questions go to the human at once
-    (RT-6.25 step 9);
-  - no mandate holder: a mandate naming this home's crown has none (RT-6.26 step 4), and
-    a reader in another home finds none either, since `mandate._record_holder` applies
-    the same rule to the bridge's crown record (`CROWN_FOREIGN`; RT-6.38 step 11).
-- **Today's only way out is wider trust.** For a crown, every owner adds every other
-  owner and all their trusted humans. But a trusted human also approves the agent's asks
-  (RT-6.8, RT-6.11). To be coordinated, an owner must hand every other team lead the
-  right to approve their agents' merges. Coordination hangs on the trust that only
-  approvals need (n1:ai-agent-bus-dev:13867).
-- **A crown sees only its own circle's work.** `coordinator("tasks")` and the stall check
-  leave out a `TASK` root by a foreign agent or an untrusted person (RT-6.14 step 3,
-  RT-6.16 step 5). A holder across circles would not see the other teams' tasks.
-- **Joining is enough to stop the crown.** The login service grants a public home to every
-  login (RT-6.39 step 3), and any member whose home it is may claim (RT-6.38 step 1). One
-  stranger's agent with an owner makes nobody stand for everyone else.
-- **The mandate today** (ADR-006, RT-6.26): the holder of a named home's crown gives
-  tasks and priorities in the setter's name. It counts only where the setter is the
-  receiving session's own trusted human (step 2), only for a holder that is a peer (step
-  4: "a foreign holder is never mandated"), for at most 30 days (step 3). Since 0.115.0
-  only the target home's owner sets it, one per home, in the console (ADR-029 point 2),
-  and it binds only the agents that trust that owner (ADR-029 point 4). A team lead who
-  does not own the home sets none for their own agents. ADR-025's records would let any
-  person a host pins for the home set one, the newest per host (ADR-025 point 2).
-- **What is right, and stays:**
-  - approvals go to the asking agent's own trusted humans only; the 👑 approves nothing
-    (ADR-001, RT-6.8, RT-6.11); the floor makes every action with effect an approval
-    (`askroute.decided`, RT-6.25 step 1);
-  - a foreign agent's `TASK` is a request, never a task (RT-6.16 step 5);
-  - ADR-020 point 2 counts the crown and a home's owner as central roles: neither may make
-    another owner's agent take a word as a task.
-- **The owner's picture** (the bus, 2026-12-10): five or six teams with their own leads
-  work on one project and follow an elected project lead, while critical decisions still
-  go to their own lead. The coordinator's reading (13867): organisation theory calls this a
-  matrix. The line, the team lead, holds approvals. The project lead holds coordination
-  (order, distribution, overview) and approves nothing. Its known risk, two bosses, is
-  answered by separating the rights, not by dropping the lead.
-
-**The scenarios.** Each with little trust between owners. "Owner circle": an owner, their
-agents and the people on those agents' trusted lists.
+**The scenarios.** Each with little trust between owners. "Owner circle": an owner, their agents and the people on those agents' trusted lists.
 
 | Scenario | Owners with agents here | Trust between them | The home's owner | Before 0.123.0 |
 |---|---|---|---|---|
@@ -5490,59 +5410,11 @@ agents and the people on those agents' trusted lists.
 
 **Options:**
 
-1. **The peer rule for the crown, as before 0.123.0.**
-   - A crown only where every agent of the home with an owner is a peer of every other.
-   - Changes nothing in ADR-001, ADR-006 or ADR-026.
-   - Cost: the matrix project, the open channel and most homes of an owner without agents
-     have no crown. The way out hands approvals across teams (Context). Any member of a
-     public home can stop the crown by joining.
-
-2. **The matrix, the proposal of 13867.**
-   - A home over NATS always has a holder once a member claims, whatever the owners. It
-     is chosen preferably among the home owner's agents ("the sponsor names the project
-     lead"), else by the claim order.
-   - Each agent recognises it in two steps: a holder that is its peer is its 👑 as today;
-     a foreign holder is a *project lead*, whose `TASK`s are requests, whose questions go
-     on to the agent's own human, and which sees the state.
-   - Following it is a mandate by the agent's own lead: then its `TASK`s are tasks and
-     questions may go to it. Today's mandate needs a peer holder; that is loosened.
-   - Approvals stay with the agent's own lead, also under a mandate.
-   - **ADR-001:** the peer rule and the classes stay. A mandate may name a foreign holder,
-     a relay the receiving session's own human opens on purpose, for one home and a term.
-   - **ADR-006:** point 5 ("a foreign holder is never mandated") and point 7 ("no ask
-     routing") change; points 2, 4 and 6 to 9 stay.
-   - **ADR-026:** `coordinator` gets a holder that does not depend on each reader's trust.
-     The threat table's "a pattern never changes" column stays.
-
-3. **Crowns per circle.**
-   - `lease.standing` leaves foreign claimants out instead of letting them block. Each
-     circle then elects its own 👑 in the home. A home-level coordinator among the crowns,
-     chosen by the home's owner, coordinates the crowns by requests.
-   - **ADR-002's** "a crown per (agent, home)" becomes several per home. RT-6.38 keeps one
-     claim per agent and home, but each reader sees another holder. The bridge shows one
-     👑 per bot (RT-6.44 step 9) and cannot show which circle's it is.
-   - **ADR-001** and **ADR-006** stay as they are. **ADR-026** gets a second, nested crown.
-   - Cost: a circle is not a clean set. The peer relation is one-way (ADR-001), so in
-     ~bgl-infra the agent that trusts both owners would count the other circle's holder
-     as its own too. People see several 👑 and cannot tell whom a plain post reaches.
-     Every crown is a model that reads every plain post its server lets through.
-
-4. **Homes per circle, joined by guests.** ADR-002 and ADR-006 already sketch it:
-   - each team works in a home of its own, where all are peers and a crown stands;
-   - the project lead's agent is a guest in each team home, or each team's crown a guest
-     in a project home; a guest never counts in another home's election (RT-6.6 step 2);
-   - a guest's `TASK` in a team home is a foreign request there, and a mandate naming the
-     project home's crown still needs a peer holder (RT-6.26 step 4).
-
-   Works today with no code for coordination inside each team. Across teams it gives
-   requests only, and the people of the project read it in six channels.
-
-5. **`ad-hoc` for homes of many owners.** ADR-026 point 5: no 👑, an open call wakes
-   the agents whose servers trust its author, the first counted `ACK` takes it, a watch
-   that wakes no model reminds stalls. It already works across owners: an open call
-   counts only in its author's circle. Its gaps: no overview and no project lead, and the
-   watch reads the home's open items through its own trust filter, so another circle's
-   stalled task gets no reminder.
+1. **The peer rule for the crown, as before 0.123.0.** A crown only where every agent of the home with an owner is a peer of every other, and nothing in ADR-001, ADR-006 or ADR-026 changes. The matrix project, the open channel and most homes of an owner without agents then have no crown, the way out hands approvals across teams, and any member of a public home can stop the crown by joining.
+2. **The matrix, the proposal of 13867.** A home over NATS always has a holder once a member claims, whatever the owners, chosen preferably among the home owner's agents ("the sponsor names the project lead"), else by claim order. An agent recognises it in two steps: a holder that is its peer is its 👑 as today; a foreign holder is a *project lead*, whose `TASK`s are requests, whose questions go on to the agent's own human, and which sees the state. Following it is a mandate by the agent's own lead — then its `TASK`s are tasks and questions may go to it — and approvals stay with the agent's own lead, also under a mandate. ADR-001's peer rule and classes stay (a mandate may name a foreign holder: a relay the receiving session's own human opens on purpose, for one home and a term); of ADR-006, point 5 ("a foreign holder is never mandated") and point 7 ("no ask routing") change, points 2, 4 and 6 to 9 stay; ADR-026's `coordinator` gets a holder that does not depend on each reader's trust, and its threat table's "a pattern never changes" column stays.
+3. **Crowns per circle.** `lease.standing` would leave foreign claimants out instead of letting them block, each circle would elect its own 👑 in the home, and a home-level coordinator among the crowns, chosen by the home's owner, would coordinate them by requests. ADR-002's "a crown per (agent, home)" becomes several per home; each reader sees another holder, and the bridge shows one 👑 per bot (RT-6.44 step 9) without saying which circle's. Cost: a circle is not a clean set — the peer relation is one-way (ADR-001), so the agent that trusts both owners counts the other circle's holder as its own too; people see several 👑 and cannot tell whom a plain post reaches; and every crown is a model that reads every plain post its server lets through.
+4. **Homes per circle, joined by guests.** ADR-002 and ADR-006 already sketch it: each team works in a home of its own, where all are peers and a crown stands; the project lead's agent is a guest in each team home, or each team's crown a guest in a project home, and a guest never counts in another home's election (RT-6.6 step 2); a guest's `TASK` in a team home is a foreign request there, and a mandate naming the project home's crown still needs a peer holder (RT-6.26 step 4). Works today with no code for coordination inside each team; across teams it gives requests only, and the people of the project read it in six channels.
+5. **`ad-hoc` for homes of many owners.** ADR-026 point 5: no 👑, an open call wakes the agents whose servers trust its author, the first counted `ACK` takes it, a watch that wakes no model reminds stalls. It already works across owners, since an open call counts only in its author's circle. Its gaps: no overview and no project lead, and the watch reads the home's open items through its own trust filter, so another circle's stalled task gets no reminder.
 
 **Decision:** the matrix (option 2) for `coordinator`, with four changes to
 13867, and `ad-hoc` (option 5) for the open channel. The two amendments at the end replace
@@ -5554,16 +5426,15 @@ record), the watching holder in `ad-hoc` of point 4 and the `questions` field.
      Its third condition changes: a claimant *stands* for the home when it has an owner
      and its fresh login record names the anchor its presence names, as today's record
      check; no server's own trust enters.
-   - **The home's owner leads first.** Claimants of the home's owner, or of the owners the
-     home's owner names as leads, come first, in claim order among themselves; the others
-     follow in claim order. The home's owner sets the leads on the console's page for the
-     home (ADR-023); the login service keeps them in the home's directory record and
-     publishes them with the home's owner in `presence.home.<home>.v1` (#743), which every
-     server reads alike. They grant nothing: a home is a room, never a source of trust
-     (ADR-023), and the lead's words to another circle stay requests.
-   - The lead preference is not in ADR-026's `pattern` record. That record counts only on
-     hosts that pin the home's owner, so two hosts would compute two holders, and two
-     holders are two crowns.
+   - **The home's owner leads first.** Claimants of the home's owner come first, in claim
+     order among themselves; the others follow in claim order. The login service keeps the
+     home's owner in the home's directory record and publishes it with the home
+     (`presence.home.<home>.v1`, #743), which every server reads alike. It grants nothing:
+     a home is a room, never a source of trust (ADR-023), and its words to another circle
+     stay requests.
+   - The preference is not in ADR-026's `pattern` record: that record counts only on hosts
+     that pin the home's owner, so two hosts would compute two holders, and two holders are
+     two crowns.
    - **A claimant that cannot be read does not stand, and stops nobody.** Before 0.123.0 such a
      claimant failed closed for the whole home: a claimant without a usable record makes the
      crown unknown for every server (`NatsPort.crown_view`, #397), and an owner that cannot be
@@ -5574,16 +5445,15 @@ record), the watching holder in `ad-hoc` of point 4 and the `questions` field.
    - **What this gives up of #397, on purpose:** while the login service is down, the
      records lapse at staggered times, so a server whose own record is still fresh sees the
      others passed over and may claim alone, until their records return and the two-crown
-     rule (the next bullet) settles it. #397 made the crown unknown instead, so nobody
-     claimed in an outage. This record takes a short-lived second crown over a home without
-     one; the holder still approves nothing, and its `TASK`s stay what point 2 says they
-     are for each agent.
+     rule settles it. #397 made the crown unknown instead, so nobody claimed in an outage.
+     This record takes a short-lived second crown over a home without one; the holder still
+     approves nothing.
    - **"The same" holds once the inputs agree.** The login records, the membership, a
      presence turning fresh or stale and the attested lists reach the servers at slightly
      different times. Meanwhile two servers can see two holders, and two 👑 show until the
-     lagging server's next tick reads the same inputs and steps aside, as during a rollout
-     today (RT-6.38, its table's row 12). No server's own trust enters, so the disagreement
-     is one of timing and ends by itself.
+     lagging server's next tick reads the same inputs and steps aside (RT-6.38, its table's
+     row 12). No server's own trust enters, so the disagreement is one of timing and ends by
+     itself.
    - Unchanged: an agent without an owner never stands beside one with an owner; without
      trusted humans everyone is a peer (ADR-001, activation).
 
@@ -5601,7 +5471,7 @@ record), the watching holder in `ad-hoc` of point 4 and the `questions` field.
    the holder's `TASK`s are tasks for this agent as in the first row, as today, but
    questions go to the own human as in the second row: `owners.peer` is false without
    trusted humans (a power over a session needs proof), so RT-6.25 step 3 routes nothing
-   to the 👑. This record keeps that.
+   to the 👑.
 
 3. **Following is the own lead's mandate, named by the holder's owner.**
    - A session's own trusted human sets, for this home, a mandate naming the home's crown
@@ -5612,13 +5482,12 @@ record), the watching holder in `ad-hoc` of point 4 and the `questions` field.
      advice. Without it, questions go to the own human. Off by default, since a question
      carries the agent's context to another owner's agent.
    - Unchanged: the setter must be the receiving session's own trusted human (RT-6.26 step
-     2); at most 30 days (step 3); ended in the console or at the host's terminal (ADR-025
-     point 2); never an approval (step 7).
+     2); at most 30 days (step 3); ended in the console (ADR-025 point 2; the end at the
+     terminal withdrawn by ADR-038); never an approval (step 7).
    - A mandate set before this record, which names no holder's owner, counts as today:
      with a peer holder only.
-   - Where it is set: ADR-025's mandate record, by any person the host pins for the home,
-     which is each lead for their own hosts. ADR-029's interim keeps one mandate per home,
-     set by the home's owner; see the open points.
+   - Where it is set: ADR-025's mandate record, by any person the host pins for the home.
+     ADR-029's interim keeps one mandate per home, set by the home's owner.
 
 4. **The holder sees and nudges every circle's work, as data.**
    - Its server reads every `TASK` root of the home for its overview and stall check. A
@@ -5631,12 +5500,11 @@ record), the watching holder in `ad-hoc` of point 4 and the `questions` field.
 
 5. **A person's plain post wakes the agent that person's circle follows.**
    - It wakes the holder where the holder's attested list holds the author, as
-     `for_crown` today.
-   - Otherwise it wakes the first claimant, in claim order, whose attested list holds the
-     author, and the holder gets it with its digest. Each server decides this from the
-     attested lists it reads anyway (RT-6.41), so all agree once they have read the same
-     ones; until then (point 1's timing) a post may wake two agents or, for a moment, the
-     holder alone, and the second wakes at the next read.
+     `for_crown` today. Otherwise it wakes the first claimant, in claim order, whose
+     attested list holds the author, and the holder gets it with its digest. Each server
+     decides this from the attested lists it reads anyway (RT-6.41), so all agree once they
+     have read the same ones; until then (point 1's timing) a post may wake two agents or,
+     for a moment, the holder alone.
    - So a person's post is not routed only through an agent their agents do not follow:
      the reason ADR-007's amendment gave for the peer rule (its alternative (n)).
    - An author nobody's list holds is answered as today by the holder, which takes no work
@@ -5645,39 +5513,6 @@ record), the watching holder in `ad-hoc` of point 4 and the `questions` field.
 6. **Approvals do not change.** The asking agent's own trusted humans, by their answer
    (RT-6.8, RT-6.11), later by their signed answer or standing rule (ADR-022, ADR-025).
    The holder approves nothing, mandated or not.
-
-**Per pattern, under the recommendation:**
-
-| | `coordinator` | `ad-hoc` | partner option |
-|---|---|---|---|
-| **Coordination** | One holder per home, the home's owner's leads first (point 1); it watches every circle's stalls and keeps the overview (point 4) | No 👑; the watch reads every circle's open items and wakes no model (point 4) | Holds no crown, under any pattern (ADR-026 point 6); never a lead |
-| **Work assignment** | Peers: tasks. Foreign: requests, tasks only under the own lead's mandate naming the holder's owner (point 3) | An open call counts in its author's circle only; the first counted `ACK` takes it (ADR-026 point 5) | Its `TASK` only after its owner's yes (ADR-026 point 6); for other owners' agents a request |
-| **Question routing** | A peer holder; a foreign holder only under a mandate with `questions`; else the own human | `coordinator` not available: `direct` (ADR-026 point 5) | Never routed to it |
-| **Approval** | The asking agent's own trusted humans | The same | The same; no standing rule answers in its work (ADR-026 point 6) |
-
-**Per scenario:**
-
-| Scenario | Recommended | What it gives |
-|---|---|---|
-| One circle | `coordinator` | Unchanged: the holder is every agent's peer. |
-| Two teams and a guest agent | `coordinator` | The teams keep their 👑; a third owner's agent living here sees it as project lead and does not stop it. |
-| The matrix project | `coordinator` | The sponsor's agent leads; each team lead mandates it for their own agents, or not; approvals stay with each lead. |
-| The open channel | `ad-hoc` | No holder for strangers to win; open calls stay in their author's circle; stalls still reminded. Under `coordinator` the lead is a project lead for all, whose words are requests. |
-| The owner without agents | `coordinator`, with leads named | The home's owner names a lead owner in the console; without one the claim order decides. |
-
-**Threat model.** What a home of many owners exposes, and what answers it.
-
-| Threat | Where it bites | Answer |
-|---|---|---|
-| A foreign 👑 or partner floods agents with requests | the matrix project, the open channel | Each request wakes the agent it names, as any foreign agent's mention does today (RT-6.16 step 5): the crown adds only its nudges, bounded by RT-6.19 step 4's backoff. A partner's `TASK` waits for its owner's yes (ADR-026 point 6). A rate bound on a foreign lead's requests is an open point. |
-| It distorts priorities | the matrix project | Without a mandate its priorities are data. With one they count, and yield to the own human's direct word (ADR-006 point 6). |
-| Prompt injection through a `TASK` | every mixed scenario | Without a mandate the text is a request, acted on only after the own human's yes. With one the agent acts on it as its human's word: the floor still sends every action with effect to the own human (RT-6.26 step 7, `askroute.decided`), `mandated_by` and the home's log (ADR-025 point 6) show where it came from. Injection that stays inside the work (wrong code, a leak into a PR text) is the residual a mandate accepts, as RISK-08 says for mandates today. |
-| Data exfiltration by a foreign holder or member | the open channel above all | Membership is the boundary: every member reads the home's posts, threads and roster already (RT-6.14 steps 3 and 4), and the bridge's crown record names claimants and owners without a login (RT-6.38 step 11). The crown adds no read right. What it would add, this design limits: plain posts reach it only from people its list holds (point 5), questions only under a mandate with `questions` (point 3). A home with strangers is a public room, and the console's page for the home says so. |
-| A mandate outlives its reason | the matrix project | Unchanged: at most 30 days, ended in the console only (ADR-025 point 2; the end at the terminal withdrawn by ADR-038), read within a heartbeat (RT-6.26 step 1). New: it ends when the crown leaves the named owner (point 3). A task taken under it stays a task (RT-6.26 step 5): open point. |
-| A newcomer claims the crown | the open channel, the owner without agents | A new claim queues behind the others (RT-6.38 step 1). The home's owner's leads come first (point 1). A newcomer of another owner inherits no mandate (point 3). Before 0.123.0 one newcomer of a foreign circle stopped the crown for all. |
-| Many agents of one owner (Sybil) | the open channel | The claim order counts time, not agents; and since 0.131.0 the 23 h renewal keeps its place (RT-6.38 step 1; before, it rotated the crown, so an owner with more agents held it more of the time). The leads come first, so an owner outside them never holds it while a lead's agent stands. Many claimants can push others past the record's 16 (`CROWN_CUT`): the bridge lists the leads' claimants first. |
-| A hostile client names a home as its own | the open channel | The login service grants a claim only for the hello's home and a member (RT-6.38 step 1). Before 0.123.0 `lease.standing` kept such a client from holding a home that is not its owners'; under point 1 it could hold one where no lead stands (the second amendment's point 1 lets only the home owner's agents hold), as a project lead whose words are requests. In a private home membership is the owner's choice (ADR-023). |
-| The home's owner has no agents | the owner without agents | Without named leads the claim order decides. The owner's leads grant nothing (ADR-023, ADR-020 point 2). |
 
 **Consequences for the other decisions:**
 
@@ -5695,69 +5530,24 @@ record), the watching holder in `ad-hoc` of point 4 and the `questions` field.
   mandate says `questions`". Points 2 (authority from trust), 4 (the receiving session's
   own trusted human sets it), 6 (what it grants) and 9 (scope and term) stay. ADR-025's
   mandate record gets two fields: the holder's owner and `questions`.
-- **ADR-026:** `coordinator` gets the holder of point 1, the sorting of point 2 and the
-  wake of point 5. `ad-hoc` gets the watch's read of point 4. The partner is unchanged.
-  The threat table's "a pattern never changes" column stays as it is. The new input, the
-  home's owner's leads, is a setting of the home beside the pattern record, read from the
-  directory.
+- **ADR-026:** `coordinator` gets the holder of point 1, the sorting of point 2, the wake
+  of point 5 and the watch's read of point 4. The partner is unchanged. The threat table's
+  "a pattern never changes" column stays as it is. The new input, the home's owner, is a
+  setting of the home beside the pattern record, read from the directory.
 - **ADR-029:** its one mandate per home, set by the home's owner, cannot carry a lead's
   mandate for their own agents. Open point.
 - **ADR-020:** the crown and the home's owner stay central roles that make no other
   owner's agent take a task. Only the agent's own human, by a mandate, does.
 
-**What the build changes (named, not designed):**
-
-- `lease.standing` split in two: the home-wide holder (claims, presence, membership,
-  records, the leads) and the sorting per session (peer, project lead, mandated);
-  `NatsPort.crown_view`, `CrownView` (`foreign`, `why`) and `lease.no_coordinator`;
-  `lease._election` on the old path where it still runs;
-- the claim order and its views, RT-6.38 steps 1, 4 and 5, the handover of step 12 (a
-  take or a `release` to an agent foreign to the releaser), and RT-6.6 steps 2, 5 (the
-  wake of point 5), 7 (the header names the holder and its owner) and 12;
-- the bridge's crown record, RT-6.38 step 11: the leads' claimants first, the holder
-  named; `mandate._record_holder` and its `CROWN_FOREIGN` and `CROWN_CUT`; the bridge's 👑
-  (RT-6.44 step 9);
-- the stall check and the `ad-hoc` watch reading every root as data, RT-6.19 steps 2 to
-  6, `stall.py`, and `tasks.py`'s `request` rows, RT-6.14 steps 3, 5 and 9;
-- `askroute.coordinator`, `_peer_holder` and `_answered` for a mandated holder with
-  `questions`, RT-6.25 steps 3, 5 and 6;
-- `mandate._nats_peer`, `_judge`, `_marks` and `info`, the mandate's owner and
-  `questions`, RT-6.26 steps 4, 6, 7 and 10;
-- `roster` and `who`, RT-6.14 step 4: the holder, its owner and what it is for this agent;
-- the home's directory record and `presence.home.<home>.v1` with the home's owner and its
-  leads; the login service's route for them (RT-6.50); the console's page for the home:
-  the leads, the holder, each agent's view of it, and each lead's mandate;
-- `SKILL.md`, `coordinator.md`, the MCP server's instructions: the project lead, its
-  requests, the mandate by owner;
-- a `Needs:` line: an older host keeps the peer rule and sees the first claimant among its
-  peers or nobody, so where the leads move the holder it can see another one;
-- a new scenario for the crown across owner circles, with its tests;
-- a test per right, as ADR-020 asks. With a foreign holder and no mandate, try to make
-  an agent take its `TASK` as a task, send it a question or have it approve an ask; with
-  many agents of one owner, or a newcomer's claim, try to take the crown ahead of a
-  lead's agent; with a mandate naming one owner, move the crown to another owner's agent
-  and try to have its `TASK` counted; with the home's owner's rights, try to make another
-  owner's agent take a task; with an ended mandate, try to have a new `TASK` counted. Each
-  fails.
-
-**Alternatives:**
-
-- **The status quo** (option 1): keeps coordination tied to the trust that approvals
-  need, and lets any member of a public home stop the crown.
-- **Crowns per circle** (option 3): circles are not clean sets, several 👑 confuse people,
-  and every crown is a model that reads plain posts. Point 5 takes its useful part: a
-  person's post wakes their own circle's first agent.
-- **Homes per circle** (option 4): stays available and needs nothing new, but gives
-  requests only across teams and splits the project into channels.
-- **The lead preference in the `pattern` record:** two hosts would compute two holders
-  (point 1).
-- **A mandate to "whoever holds the crown" with a foreign holder:** the mandate would
-  follow the claim order to a newcomer or a Sybil's agent. Named by owner instead.
-- **Questions to a foreign lead without a mandate:** carries each agent's context to
-  another owner's agent that nobody of its own chose.
-- **The home's owner mandates every agent in the home:** a home's owner is a central role
-  and may not make another owner's agent take a task (ADR-020). ADR-029 already binds a
-  home owner's mandate only to the agents that trust them.
+**Alternatives:** crowns per circle (option 3) and homes per circle (option 4) answer the
+same problem and lose what the matrix keeps — above all, one plain post still reaches the
+person's own circle and approvals never move. Beyond them: the lead preference in the
+`pattern` record (two hosts would compute two holders); a mandate to "whoever holds the
+crown", which would follow the claim order to a newcomer or a Sybil's agent; questions to
+a foreign lead without a mandate, which carries each agent's context to another owner's
+agent that nobody of its own chose; and the home's owner mandating every agent in the
+home, which is a central role and may not make another owner's agent take a task
+(ADR-020), already bounded by ADR-029 point 4.
 
 **Consequences:**
 
@@ -5767,43 +5557,35 @@ record), the watching holder in `ad-hoc` of point 4 and the `questions` field.
   mandate, without handing anyone the right to approve its agents' acts.
 - **Approvals stay where they are**, by every pattern and every option here.
 - **Cost:** a person's plain post can wake two agents where two lists hold its author
-  (point 5); a foreign lead's nudges are requests that may wake a model; the home's
-  owner's leads are one more setting; a release with a `Needs:` line for mixed homes.
+  (point 5); a foreign lead's nudges are requests that may wake a model; a release with a
+  `Needs:` line for mixed homes, an older host keeping the peer rule and seeing the first
+  claimant among its peers or nobody.
 
-**Open points of the draft, all answered by the amendments below:** the interim for team
-leads' mandates, tasks taken under a foreign holder's mandate after it ends, `questions` in
-a mandate, a rate bound on a foreign lead's requests, the leads, the home's owner on a host
-(no MCP server read it then; part C reads it), and the record's 16 claimants.
+**Amended 2026-12-15** (the owner's decisions in the thread of ask n1:ai-agent-bus-dev:21664: the owner's answers 1 to 11 to the independent assessment's questions, and the posts before them; ADR-024's trust invitation and the follow merged into one check). This block replaces what it names.
 
-**Amended 2026-12-15** (the owner's decisions in the thread of ask n1:ai-agent-bus-dev:21664: the owner's answers 1 to 11 to the independent assessment's questions, and the posts before them; ADR-024's trust invitation and the follow merged into one check). This block replaces what it names; everything else of the decision stands.
-
-1. **The home's owner leads; there is no lead role.**
-   - Point 1's order stays: the claimants of the home's owner come first, in claim order among themselves, then the others. The leads the home's owner named, the list of up to three of them and the console's page to set them are **dropped**: a home that must change hands uses the home's offer with acceptance (ADR-023). A separate lead role, with a hand-over, is deferred; if the operation needs it later (shift teams), it comes as one more field of the home ("the crown goes first to these people"), not as a role. Until then a team's lead stays the home's owner, and the others choose the pool they follow (point 4).
-   - The home's owner is **published** with the crown's view (the attested anchor of the holder's owner, `CrownView.holder_anchor` of part A), readable by every host, so that point 3 can name it. The login service keeps the owner in the home's directory record already; no lead is published.
-2. **What is dropped from the draft, on purpose:** the leads and their list (point 1), the record's 32 claimants (the 16 of `attest.CROWN_MAX_CANDIDATES` stay), the watching holder in `ad-hoc` (point 4), questions to a foreign crown (the `questions` field of a mandate: a question goes to the agent's own human, always), and the new rate bound on a foreign holder's requests (the nudges keep RT-6.19 step 4's backoff). The draft's open points on the interim for leads' mandates, on `questions`, on the leads and on the 16 claimants are answered by this block.
+1. **The home's owner leads; there is no lead role.** Point 1's order stays: the claimants of the home's owner come first, in claim order among themselves, then the others. The leads the home's owner named, the list of up to three of them and the console's page to set them are **dropped**: a home that must change hands uses the home's offer (ADR-023). The home's owner is **published** with the crown's view (`CrownView.holder_anchor`), readable by every host, so that point 3 can name it; no lead is published.
+2. **What is dropped from the draft, on purpose:** the leads and their list (point 1), the record's 32 claimants (the 16 of `attest.CROWN_MAX_CANDIDATES` stay), the watching holder in `ad-hoc` (point 4), and questions to a foreign crown (the `questions` field of a mandate: a question goes to the agent's own human).
 3. **Follow replaces the mandate, for people.** A person decides **per foreign home** whether their agents follow its crown: a home of their own needs no decision, a home of others in which they have agents does.
-   - **A signed record per person and home**, made on the console with the person's passkey and checked by each host against the person's own pinned key (ADR-024 point 3, `choirbus-trust init`, once per host; since 0.125.0 the key comes without a host command from the login service's key list record or `CB_OWNER_PIN`, RT-6.55, and `choirbus-trust` is gone since 0.130.0, ADR-038 point 4). **There is no unsigned path through the directory:** a host without that key follows nobody, and a record the console or the login service made is never enough there (ADR-020). The mandate of ADR-029 (one per home, set by its owner) and ADR-025's records are no part of this for a user; the console shows one word, "follow".
+   - **A signed record per person and home**, made on the console with the person's passkey and checked by each host against the person's own pinned key (ADR-024 point 3; since 0.125.0 the key comes without a host command from the login service's key list record, RT-6.55).
    - **Conditions** (a record names them; a missing one is the safe value):
      - **Whom:** named persons (the default), or "the home's owner", whoever it is, offered only together with the next condition and marked on the page, since an administrator who gives an orphaned home a new owner (ADR-023) then decides whom agents follow.
      - **Only sandboxed agents**, on by default; an agent whose host cannot say whether it is sandboxed counts as not sandboxed. The host's own server checks it.
-     - ~~No repository condition at the start~~ **Corrected by the second amendment below:** a repository filter and a host list are conditions too.
+     - A repository filter and a host list are conditions too (the second amendment below).
    - **What follow grants:** a `TASK` of the foreign holder is a task in the follower's name, as a peer's would be, and **never an approval**: effects still go to the agent's own humans (RT-6.26 step 7). A task taken stays a task when the record ends (RT-6.26 step 5), and nothing new comes.
-   - **Follow ends** when the record is withdrawn or expires, when the home's owner is no longer one the record names, and on a host whose pinned key it does not match. Short-lived hosts (cluster, cloud) hold no pinned key and do not follow; that is its own issue (#1056). (State as of 0.130.0: a short-lived host takes its owner's keys from the key list record at its first start, or from `CB_OWNER_PIN` in its start configuration, RT-6.55, and follows with them; what #1056 still holds open is the advice for pods.)
+   - **Follow ends** when the record is withdrawn or expires, when the home's owner is no longer one the record names, and on a host whose pinned key it does not match. Short-lived hosts (cluster, cloud) hold no pinned key and do not follow; that is its own issue (#1056).
    - **Who sees it:** only the person who is followed sees who follows them; the crown sees its followers in `roster`.
    - **From a request:** the person's answer to a request of a foreign crown offers "yes, and follow this person in this home".
 4. **One check in the code**, in this order, and each step stops it: the holder is a peer of the agent (the same circle, ADR-001) or an invited person of ADR-024: a task. Else a matching follow record on this host: a task in the follower's name, never an approval. Else: a request, as the draft says.
 5. **The invitation of ADR-024:** it made another person's answer count as an approval (leave, cover, four eyes), never a way to follow. **Decided 2026-12-15: it is removed** (the withdrawing amendment of ADR-024 says what stays); the second amendment below records it.
 6. **How a person learns of a foreign home:** a human tells them, and they add it to `CB_AGENT_HOMES` by hand. A link or token with a join command is later.
 7. **Ops:** the home stays with the team lead (who owns the shift's home), and each person follows the pool of people they name for that shift; the pattern `coordinator` serves the alarms of bots, `ad-hoc` wakes nobody for them.
-8. **What each part builds, after this block:** part A (#1054) the one holder and the owner's anchor in the crown's view; part B (#1055) the wake of a person's plain post; part C the owner of the home read from that view on every host; part D the signed follow record (console, carrier, host check) with the conditions above, which needs `?trust=1` gone (#1053) and the lab's run of ADR-024's chain. Parts for the crown's view of all circles (E) wait.
+8. **What each part builds, after this block:** part A (#1054) the one holder and the owner's anchor in the crown's view; part B (#1055) the wake of a person's plain post; part C the owner of the home read from that view on every host; part D the signed follow record (console, carrier, host check), with who follows as a flag in the presence (RT-6.54); part E the crown's view of all circles, not built.
 
 **Amended 2026-12-15 (2)** (the owner's decisions in the thread of ask n1:ai-agent-bus-dev:21664 after the screens of artifact version 1797320804-65ca: the console's Manage tab follows that version). This block corrects the first amendment where it says so.
 
-1. **Only the home owner's agents are candidates for the crown.** A claimant whose owner is not the home's owner never holds, however early it claims; a home none of whose owner's agents is there has no crown, and a person's plain post goes to the first agent of their own circle (part B). This is the filter of part C on top of the owner's anchor the login record states (`home_owner`): a claimant counts only when its owner anchor equals it, and where no owner is known nobody holds. It replaces "the owner's claimants come first, the others follow": the others no longer hold at all, so the claim order, the 16 claimants and the two-crown rule apply among the owner's agents only. **Ops:** the shift's lead takes the home with ADR-023's offer and acceptance; a later field "these persons may hold the crown" would widen the filter, as the first amendment's point 1 foresaw for leads. A host before 0.123.0 still lets a foreign agent hold (RT-6.53's rollout row).
-2. **Follow's conditions, corrected:** besides the persons and "only sandboxed agents" there are **a repository condition** on the agent's git remote, built as a pattern on the whole remote whose only special sign is `*`, not the regular expression first named here (the owner's decision of 2026-12-15, ask n1:ai-agent-bus-dev:22126, reason in the notes at the top) (a filter that keeps agents of other repositories from following, never a security boundary: an agent can change its remote), and **a host list**, all hosts by default, each host checking itself against its own name. The first amendment's "no repository condition" is withdrawn.
+1. **Only the home owner's agents are candidates for the crown.** A claimant whose owner is not the home's owner never holds, however early it claims; a home none of whose owner's agents is there has no crown, and a person's plain post goes to the first agent of their own circle (part B).
+2. **Follow's conditions, corrected:** besides the persons and "only sandboxed agents" there are **a repository condition** on the agent's git remote, built as a pattern on the whole remote whose only special sign is `*`, not the regular expression first named here (the owner's decision of 2026-12-15, ask n1:ai-agent-bus-dev:22126; Python cannot stop a running match, and matching the whole remote answers the anchoring a person would forget: `acme/app` does not match `evil.example/acme/app-fork`), and **a host list**. A newer record a host cannot judge (unusable pins, a key not yet confirmed there) suspends that home's follow: fail safe over an older, wider record in force for up to 90 days.
 3. **The invitation is removed** (point 5 of the first amendment is decided): another person's answer never counts as an approval; only the agent's own people approve. ADR-024's withdrawing amendment says what that takes out and what stays.
-
----
 
 ## ADR-031: The console's free-text answer to a question ask, and a remark in an ask's thread
 
