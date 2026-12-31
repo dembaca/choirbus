@@ -1187,9 +1187,7 @@ class Fleet:
         t = subject.split(".")
         op = (headers or {}).get("KV-Operation", "")
         try:
-            if (len(t) != 4 or t[0] != "$KV" or t[1] != notices.BUCKET
-                    or not notices.HEX_RE.fullmatch(t[2]) or not notices.KEY_RE.fullmatch(t[3])):
-                raise ValueError("not a notice's subject")
+            _notice_subject(t)
             owner, key = t[2], t[3]
             if op in ("DEL", "PURGE"):
                 return self._notices.pop(key, None) is not None
@@ -1197,10 +1195,19 @@ class Fleet:
                 raise ValueError("an unknown operation")
             record = notices.decode_record(data, key)
         except ValueError:
-            if self.count is not None:
-                self.count()
-            log.warning("console: a theft notice dropped: not a record of the notices bucket")
-            return False
+            return self._notice_dropped()
+        return self._keep_notice(key, owner, record)
+
+    def _notice_dropped(self) -> bool:
+        """A record outside the rules: counted, warned, and no change (RT-6.34)."""
+        if self.count is not None:
+            self.count()
+        log.warning("console: a theft notice dropped: not a record of the notices bucket")
+        return False
+
+    def _keep_notice(self, key: str, owner: str, record: notices.NoticeRecord) -> bool:
+        """An open record kept until its exp or its owner's word; over the cap the oldest
+        ``iat`` goes (RT-6.34). ``True`` when the open notices changed."""
         if record.state != "open" or record.exp <= self.server_now:
             return self._notices.pop(key, None) is not None
         self._notices[key] = (owner, record)
@@ -1565,6 +1572,13 @@ class Fleet:
         """The release version an agent's presence states, "" for none."""
         return release.from_status(self._cards.get(agent, PresenceCard()).release or "").get(
             "version", "")
+
+
+def _notice_subject(t: list[str]) -> None:
+    """The subject's shape or ValueError: ``$KV.<bucket>.<owner hex>.<key>`` (RT-6.34)."""
+    if (len(t) != 4 or t[0] != "$KV" or t[1] != notices.BUCKET
+            or not notices.HEX_RE.fullmatch(t[2]) or not notices.KEY_RE.fullmatch(t[3])):
+        raise ValueError("not a notice's subject")
 
 
 def _card(ask: natsbus.OpenAsk, chosen: str | None = None) -> dict[str, Any]:
