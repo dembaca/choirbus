@@ -182,7 +182,8 @@ def user_entry(public_key: str, name: str, channel: str = HOME, owner: str = OWN
     here."""
     allow = [f"bus.ch.{channel}.{name}", f"presence.crown.{channel}.{name}",
              f"presence.ask.{channel}.{name}", f"presence.askhint.{channel}.{name}",
-             f"presence.askstate.{channel}.{name}", f"askcards.{channel}.{name}.*",
+             f"presence.askstate.{channel}.{name}", f"presence.role.{channel}.{name}",
+             f"askcards.{channel}.{name}.*",
              f"presence.member.{channel}.{name}",
              f"bus.dm.*.{name}", f"presence.{owner}.{name}", f"stats.{name}",
              f"req.*.{name}"]

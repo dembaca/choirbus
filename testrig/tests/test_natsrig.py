@@ -417,7 +417,7 @@ def test_presence_fresh_sec_is_read_from_the_bus():
 
 # perms.go's names for the rig's subjects (natsrig's defaults), to read its grants as subjects.
 _GO_NAMES = {"s.Prefix": "bus", "s.Presence": "presence", "s.AskCards": "askcards",
-             "s.Stats": "stats", "s.Req": "req", "DeliverPrefix": "deliver",
+             "s.Stats": "stats", "s.Req": "req", "DeliverPrefix": "deliver", "RoleToken": "role",
              "ch": "agents", "agent": "agent-x", "ownerToken(owner)": natsrig.OWNER}
 
 
@@ -436,7 +436,7 @@ def test_user_entry_grants_what_perms_go_grants():
     """perms.go is the original: a right added there and not here makes the rig's
     sessions fail on a refused publish. Every subject it grants for the home channel
     is the entry's, and the entry grants nothing more (0.131.0 added the ask hint and
-    the ask state, #1293, and the rig lacked them)."""
+    the ask state, #1293, and the rig lacked them; 0.134.0 the crown holder's role record, #1643)."""
     perms = (REPO / "services" / "auth" / "internal" / "callout" / "perms.go").read_text()
     body = perms[perms.index("func (s Subjects) permissions("):]
     body = body[:body.index("\n}\n")]
@@ -445,7 +445,7 @@ def test_user_entry_grants_what_perms_go_grants():
     sub = re.search(r"subscribe: \{allow: \[(.*?)\]\}", entry).group(1)
     assert set(re.findall(r'"([^"]+)"', pub)) == _grants(body, "Pub")
     assert set(re.findall(r'"([^"]+)"', sub)) == _grants(body, "Sub") == {"deliver.agent-x.>"}
-    assert len(_grants(body, "Pub")) == 11
+    assert len(_grants(body, "Pub")) == 12
 
 
 def test_consumer_specs_follow_since():
