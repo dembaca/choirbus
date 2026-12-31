@@ -5804,7 +5804,7 @@ chat account already has on that host.
    a record: they follow nobody and keep foreign requests "as today". Stricter, never looser.
 
 **Amendment 2026-12-30 (accepted by the owner, built for 0.134.0; [#1383](https://github.com/dembaca/choirbus/issues/1383)): the mandate is the owner's own signed record.**
-Status: Accepted 2026-12-30 by the owner (bus ask n1:ai-agent-bus-dev:65776, SIGNED at 13:04); built for 0.134.0: the host
+Status: Accepted 2026-12-30 by the owner ("ok, lgtm" at 12:01, a reply in the home's thread under the draft screen n1:ai-agent-bus-dev:65849, Mattermost post `8asgiis49i8gipqhfpgq8eainy`); built for 0.134.0: the host
 (`mandate.py`, [RT-6.26](06-runtime-view.md#626-mandate-for-a-role) step 1), the console's Homes page
 ([RT-6.50](06-runtime-view.md#650-a-persons-own-homes) step 10) and the shared vectors. For the
 mandate it **ends the amendment of 2026-12-23 above**: on a host that pins the owner's key — or where one of theirs was
