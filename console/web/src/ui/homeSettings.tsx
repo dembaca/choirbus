@@ -8,7 +8,8 @@ import { useFollows } from "./TrustFollow"
 import { loadKey, NoteLine } from "./TrustParts"
 import { useApprovals, type Note } from "./useApprovals"
 import { useForeign } from "./useForeign"
-import { agentIn, signGate, waitsIn, type Mine } from "./useMyAgents"
+import { agentIn, signGate, type Mine } from "./useMyAgents"
+import { mustTake } from "./removal"
 import { approvalHomes } from "./approvalsSign"
 import { changedHomes } from "./approvalsState"
 import { useSettingsSigning, type SettingsSigning } from "./useSettingsSigning"
@@ -73,8 +74,9 @@ export function useHomeSettings({ api, me, data, mine, open, onMe }: In) {
   const [listed, setListed] = useState("")
   const { read, ...own } = useOwnRead(api, anchor, listed)
   // the homes without an agent of hers where the login service gives her login the right: the two settings wait
-  // there for one (#1902). Also one the session's credential does not cover yet: a refusal there is shown, not passed over
-  const waits = (data === null ? [] : approvalHomes(data)).filter((h) => agentIn(mine, h) === false && waitsIn(mine, h) === true)
+  // there for one (#1902). Also one the session's credential does not cover yet, and one where the right is not
+  // known (`mustTake`, as before a passkey is removed): a refusal there is shown, not passed over
+  const waits = data === null ? [] : approvalHomes(data).filter((h) => agentIn(mine, h) === false && mustTake(data, mine, h))
   const approvals = useApprovals({ api, me, data, mine: mine.agents, waits, onMe, own: { ...own, side: read.approvals } })
   const foreign = useForeign({ api, me, data, mine: mine.agents, waits, view: approvals.view, onView: approvals.setView, onMe, own: { ...own, side: read.requests } })
   const word = keysWord(approvals.view)

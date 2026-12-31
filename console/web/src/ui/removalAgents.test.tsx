@@ -238,6 +238,28 @@ describe("RT-6.55 step 5 a home that takes no record now (#1768, #1812)", () => 
     expect(kept("ann")).toMatchObject({ took: ["garden", "shop", "meadow"], failed: [] })
   })
 
+  it.each([
+    ["approvals", approvals, loadApprovals],
+    ["foreign requests", requests, loadForeign],
+  ] as const)("a home without an agent while the console does not know the login service's list: a refusal there keeps the passkey: %s", async (_kind, raw, kept) => {
+    given.answer = came(...all(await raw(NOW - 9)))
+    given.api.myAgents = async () => ({ agents: [{ name: "a-garden", home: "garden", last_login: 0 }], trust: { left: 3600, covered: ["garden"], waits_known: false as const } })
+    await read()
+    expect(html()).not.toContain("not sent there")
+    expect(html()).not.toContain("No agent of yours runs")
+    person()
+    given.refuse = (home) => home === "meadow" ? refused() : null
+    await run(SIGN)
+    expect(html()).toContain("0 of 1 signed")
+    expect(given.order).toEqual(["gesture 1", "send garden", "send shop"])
+    expect(given.props.remove).not.toHaveBeenCalled()
+    given.refuse = () => null
+    click("Try again")
+    await closed()
+    expect([given.prompts, given.order.slice(3)]).toEqual([1, ["send meadow", "remove"]])
+    expect(kept("ann")).toMatchObject({ took: ["garden", "shop", "meadow"], failed: [] })
+  })
+
   it("only halted homes and a list of agents that is not read: the dialog names no home of an agent", async () => {
     given.answer = came(...all(await approvals(NOW - 9)))
     given.api.myAgents = async () => null

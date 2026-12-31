@@ -11,7 +11,7 @@ import { failureText, sender } from "./TrustParts"
 
 /** Where one record goes (point 10: once per home). `required`: an agent of theirs runs there, by the login
  * service's list, or the login may write the home without one (`waits`, #1902: the record waits there for an
- * agent); `other`: the further homes they own or belong to, where the login service refuses the publish (a
+ * agent), or nothing says that it may not (`useMyAgents.mayTake`); `other`: the further homes they own or belong to, where the login service refuses the publish (a
  * halted home, one beyond its bound, any home without an agent with a login service before 0.134.0). */
 export interface Targets { required: string[]; other: string[]; gone?: Gone }
 

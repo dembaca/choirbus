@@ -5240,10 +5240,12 @@ coordinator switch still go only where an agent of the person's runs. No screen
 says that a record waits: a home whose record is stored is simply not listed
 under "Not updated" (a state "written, no agent yet" was rejected: a screen
 explains itself with almost no text). The page learns the homes
-from the console's server (`trust.waits` of `GET /v1/my-agents`), which mirrors
-the rule above from the login service's own list of the person's homes; it
-tells a login service of 0.134.0 by the consumer of the person's own records,
-so with an older one nothing changes. "Send again" skips a home whose subject
+from the console's server (`trust.waits` of `GET /v1/my-agents`), which takes
+them from the login service's `trust_homes` above and works out no rule of its
+own; an older login service's answer has no such field, so with it nothing
+changes. Where the console does not know the list (`null` before any list was
+read), it says so (`trust.waits_known`), and the page then sends to a home
+without an agent and shows a refusal there. "Send again" skips a home whose subject
 holds the record already; what a subject with all 32 places in use costs is
 left to a later release ([#1903](https://github.com/dembaca/choirbus/issues/1903)).
 

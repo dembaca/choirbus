@@ -14,7 +14,7 @@ import { savePattern } from "../trust/patternStore"
 import { LIFE, unb64u, type Bytes } from "../trust/signedobj"
 import { held, homesFor, NOWHERE, sendRecord, targetsFor, type Delivery, type Targets } from "./approvalsSign"
 import { approvalsCopy, followCopy, requestsCopy } from "./ownRead"
-import { endsMore, endStands, isHalted, keptNumber, leftWithout, mayTake, planRemoval, reachesOther, type Again, type RemovalPlan, type Sent } from "./removal"
+import { endsMore, endStands, keptNumber, leftWithout, mustTake, planRemoval, reachesOther, type Again, type RemovalPlan, type Sent } from "./removal"
 import { RunStopped, StaleLogin, type SignItem } from "./signRun"
 import { CHANGED_TEXT } from "./standing"
 import { followSignerOf } from "./TrustFollow"
@@ -233,11 +233,11 @@ export function itemsOf(by: By): SignItem[] {
 
 /** Where a whole setting goes. A refusal counts in every home but a halted one and one known to have no agent of the
  * person's where the login is known not to write without one (a login service before 0.134.0, `waitsIn`): a record that
- * waits in a home for an agent would end with the key too (#1902), and so would one in a home without an agent whose
- * trust state is not read (`mayTake`). */
+ * waits in a home for an agent would end with the key too (#1902), and so would one in a home without an agent where
+ * the login's right is not known (`mustTake`, the rule of the page's Save too). */
 function targetsOfReading({ data, mine }: Judged, anchor: string): Targets {
   const { required, other, gone } = targetsFor(data, mine.agents, anchor)
   const all = [...required, ...other]
-  const must = (home: string): boolean => !isHalted(data, home) && mayTake(mine, home)
+  const must = (home: string): boolean => mustTake(data, mine, home)
   return { required: all.filter(must), other: all.filter((home) => !must(home)), gone }
 }

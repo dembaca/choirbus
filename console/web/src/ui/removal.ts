@@ -21,7 +21,7 @@ import { FOREIGN_LABEL, FOREIGN_NAMES, foreignNumbers, publicHome, readLevel, WI
 import { endedByRemoval, highest, listRead } from "./ownRead"
 import { NONE_FOUND, statedTop } from "./standing"
 import { FOLLOW_LABEL } from "./TrustFollow"
-import { agentIn, maySave, waitsIn, type Mine } from "./useMyAgents"
+import { agentIn, maySave, mayTake, waitsIn, type Mine } from "./useMyAgents"
 
 /** What holds where a setting stopped counting, in the hosts' own terms. */
 export const FALLBACK = { approvals: LEVEL_NAMES.all, requests: WITHOUT_RECORD, follow: "Off", pattern: "Coordinator", mandate: "This home's coordinator" } as const
@@ -100,16 +100,14 @@ type Whole = "chat-approvals" | "foreign-requests"
 type Kinds = Whole | HomeKind
 const isWhole = (kind: Kind): kind is Whole => kind === "chat-approvals" || kind === "foreign-requests"
 
-/** Whether a record of `kind` waits in `home` though no agent of the person's runs there (#1902): only the two whole
- * settings, and only where the login service gives the login the right without an agent (`waitsIn`). */
+/** Whether a record of `kind` waits in `home` though no agent of the person's runs there (#1902), or may: only the two
+ * whole settings, and not where the login service is known to give the login no right without an agent (`waitsIn`). */
 export const waitsThere = ({ mine, now }: Pick<RemovalFacts, "mine" | "now">, kind: Kind, home: string): boolean =>
-  isWhole(kind) && waitsIn(mine, home, now * 1000) === true
+  isWhole(kind) && waitsIn(mine, home, now * 1000) !== false
 
-/** Whether a record of a whole setting may get into `home`, as far as the page knows: not where no agent of the person's
- * runs and the login may not write without one. A home without an agent whose trust state is not read may take it:
- * nothing says that the publish is refused, so it is sent there and a refusal counts (`removalSign.targetsOfReading`). */
-export const mayTake = (mine: Mine, home: string, now = Date.now()): boolean =>
-  agentIn(mine, home, now) !== false || waitsIn(mine, home, now) !== false
+/** Where a refusal of a whole setting counts: every home but a halted one and one known to have no agent of the
+ * person's where the login is known not to write without one (`mayTake`). */
+export const mustTake = (data: HomesAnswer, mine: Mine, home: string): boolean => !isHalted(data, home) && mayTake(mine, home)
 
 /** By the rule of the page's Save buttons (`maySave`, for the two whole settings `mayWait`); null where a record may
  * go, and where that cannot be told. Where only the login's right is still to come an agent of the person's runs, whose

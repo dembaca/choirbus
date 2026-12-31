@@ -48,7 +48,7 @@ let keys: KeysView, cred: string
 let answer: TrustOwn | null | Error
 let mine: MyAgent[] | null
 /** The trust state `/v1/my-agents` says beside the agents (#1812); undefined: a server that says none. */
-let trust: { left: number; covered: string[]; waits?: string[] } | undefined
+let trust: { left: number; covered: string[]; waits?: string[]; waits_known?: false } | undefined
 /** The own home whose row is open. */
 let opened: string | null
 const trustSend = vi.fn(async (_: { home: string; envelope: string }) => {})
@@ -1915,5 +1915,81 @@ describe("RT-6.52 step 1b a home that waits for an agent and is not covered yet 
     expect(trustSend).not.toHaveBeenCalled()
     expect(page().approvals.note?.text).toBe(CHANGED_TEXT)
     expect(loadApprovals("ann")).toEqual(newer)
+  })
+})
+
+describe("RT-6.52 step 1b a home without an agent while nothing says whether the login may write it (#1902)", () => {
+  const refuseRecipes = (): void => {
+    trustSend.mockImplementation(async ({ home }) => { if (home === "recipes") throw new TrustRefused("refused", 403) })
+  }
+  const signApprovals = async (): Promise<void> => {
+    page().approvals.setView(keys)
+    page().approvals.pick("host")
+    page().settings.sign()
+    page().settings.gesture()
+    await vi.waitFor(() => { expect(loadApprovals("ann")).not.toBeNull() })
+  }
+  const signForeign = async (): Promise<void> => {
+    page().approvals.setView(keys)
+    page().foreign.pick("nobody")
+    expect(await page().foreign.sign("picked")).toBe(true)
+  }
+
+  it("the console does not know the login service's list: a refusal of the approvals there ends under \"Not updated\"", async () => {
+    mine = [{ name: "a", home: "garden", last_login: 0 }]
+    trust = { left: 300, covered: ["garden"], waits_known: false }
+    await settled()
+    refuseRecipes()
+    try {
+      await signApprovals()
+      expect(trustSend.mock.calls.map((c) => c[0].home).sort()).toEqual(["garden", "recipes"])
+      expect(loadApprovals("ann")).toMatchObject({ took: ["garden"], failed: ["recipes"] })
+      expect(html()).toContain("Not updated: recipes")
+      expect(html()).toContain(">Send again<")
+    } finally {
+      trustSend.mockImplementation(async () => {})
+    }
+  })
+
+  it("the console does not know the login service's list: a refusal of the foreign requests there is a failure too", async () => {
+    mine = [{ name: "a", home: "garden", last_login: 0 }]
+    trust = { left: 300, covered: ["garden"], waits_known: false }
+    await settled()
+    refuseRecipes()
+    try {
+      await signForeign()
+      expect(loadForeign("ann")).toMatchObject({ took: ["garden"], failed: ["recipes"] })
+      expect(page().foreign.missing).toEqual(["recipes"])
+    } finally {
+      trustSend.mockImplementation(async () => {})
+    }
+  })
+
+  it("no agent anywhere and the list not known: \"Sign\" is not held back", async () => {
+    mine = []
+    trust = { left: 300, covered: [], waits_known: false }
+    await settled()
+    page().approvals.setView(keys)
+    page().approvals.pick("host")
+    expect(page().settings.noRight).toBeUndefined()
+  })
+
+  it.each([
+    ["approvals", signApprovals, () => loadApprovals("ann")],
+    ["foreign requests", signForeign, () => loadForeign("ann")],
+  ] as const)("a login service before 0.134.0 names no list and nothing unknown: the refusal there is passed over as before: %s", async (_kind, sign, kept) => {
+    mine = [{ name: "a", home: "garden", last_login: 0 }]
+    trust = { left: 300, covered: ["garden"] }
+    await settled()
+    refuseRecipes()
+    try {
+      await sign()
+      expect(trustSend.mock.calls.map((c) => c[0].home).sort()).toEqual(["garden", "recipes"])
+      expect(kept()).toMatchObject({ took: ["garden"], failed: [] })
+      expect(html()).not.toContain("Not updated")
+      expect(page().foreign.missing).toEqual([])
+    } finally {
+      trustSend.mockImplementation(async () => {})
+    }
   })
 })

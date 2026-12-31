@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { ConsoleApi, MyAgents } from "../api/types"
 import { forget, leave, render } from "./hookTestHelper"
-import { maySave, mayWait, mineOf, NO_AGENT_TIP, signGate, useMyAgents, waitsIn } from "./useMyAgents"
+import { maySave, mayTake, mayWait, mineOf, NO_AGENT_TIP, signGate, useMyAgents, waitsIn } from "./useMyAgents"
 
 vi.mock("react", async (original) => (await import("./hookTestHelper")).hooksOver(await original()))
 
@@ -90,5 +90,18 @@ describe("RT-6.52 step 1b: a signed setting waits in a home without an agent of 
     expect([waitsIn(old, "lab", at), mayWait(old, "lab", at)]).toEqual([false, false])
     expect(signGate(old, [], at)).toBe(NO_AGENT_TIP)
     expect(waitsIn(mineOf({ agents: [] }), "lab")).toBeUndefined()   // a console server without the trust state
+    expect([mayTake(old, "lab", at), mayTake(mine, "ops", at), mayTake(mine, "lab", at), mayTake(mine, "dev", at)]).toEqual([false, false, true, true])
+  })
+
+  it("gates nothing in a home without an agent while the console does not know the login service's list", () => {
+    const unknown = { ...mineOf({ agents: [{ name: "agent-a", home: "dev", last_login: 0 }], trust: { left: 300, covered: ["dev"], waits_known: false } }), at }
+    expect([waitsIn(unknown, "lab", at), waitsIn(unknown, "dev", at)]).toEqual([undefined, undefined])
+    expect([mayWait(unknown, "lab", at), mayWait(unknown, "dev", at)]).toEqual([undefined, true])   // an agent's home is judged as ever
+    expect(mayWait({ ...unknown, trust: { ...unknown.trust!, covered: [] } }, "dev", at)).toBe(false)
+    expect(maySave(unknown, "lab", at)).toBe(false)               // a follow still needs an agent
+    expect([mayTake(unknown, "lab", at), mayTake(unknown, "dev", at)]).toEqual([true, true])   // a refusal there counts
+    expect(signGate(unknown, ["lab"], at)).toBeNull()
+    // no agent anywhere: "nowhere" is not known either
+    expect(signGate({ ...unknown, agents: [], trust: { left: 300, covered: [], waits_known: false } }, [], at)).toBeNull()
   })
 })
