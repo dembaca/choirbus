@@ -438,6 +438,19 @@ def test_an_answer_waiting_for_the_human_counts_in_the_part_they_come_back():
     assert two["saved_open_n"] == 0
 
 
+def test_an_ask_posted_while_the_terminal_was_busy_saves_nothing():
+    """RT-6.9 step 1: the human was at the terminal when the ask was posted (`busy`), so the answer
+    saved nothing — an answered idle ask would count a wait nobody waited (the `_not_idle` rule)."""
+    now = int(time.time())
+    _write_events(
+        {"k": "ask", "t": now - 900, "id": "q1", "busy": 1},
+        {"k": "answer", "t": now - 800, "id": "q1", "wait": 100, "at": now - 800},
+        {"k": "turn", "t": now - 500, "by": "human"},              # back later: a wait to count, were it idle
+    )
+    s = stats.summary("0.91.0")
+    assert (s["asks_answered"], s["asks_idle"], s["saved_n"]) == (1, 0, 0)
+
+
 def test_a_runtime_without_turn_hooks_sends_no_saved_waiting():
     """RT-6.9: without the human's turns idle cannot be told: absent, not zero."""
     now = int(time.time())
@@ -1741,3 +1754,54 @@ def test_the_split_of_all_zero_tokens_gives_no_shares():
     assert got["raw"] == {"task": 0, "overhead": 0, "coordination": 0}
     assert got["raw_pct"] == {"task": None, "overhead": None, "coordination": None}
     assert got["eq_pct"] == {"task": None, "overhead": None, "coordination": None}
+
+
+def test_a_turn_woken_by_several_hand_overs_counts_the_humans_too():
+    """RT-6.9: what woke a bus turn is read from every hand-over since the turn before it ended,
+    not from the first one — an agent's push and then a human's post is the human's."""
+    events = [
+        {"k": "turn", "t": 100.0, "by": "human"},
+        {"k": "turn_end", "t": 200.0},
+        {"k": "heard", "t": 210.0, "agent": True},
+        {"k": "heard", "t": 220.0, "human": True},
+        {"k": "turn", "t": 300.0, "by": "bus"},
+    ]
+    assert stats._woke(events, 4) == (True, True)
+
+
+def test_a_hand_over_only_in_a_later_turn_does_not_wake_this_one():
+    """The first hand-over is looked for up to the next turn, not past it: what came after a turn
+    ended woke that one, not this."""
+    events = [
+        {"k": "turn", "t": 100.0, "by": "bus"},
+        {"k": "turn_end", "t": 150.0},
+        {"k": "heard", "t": 200.0, "human": True},
+        {"k": "turn", "t": 300.0, "by": "bus"},
+    ]
+    assert stats._first_wake_after(events, 0) == []
+    assert stats._woke(events, 0) is None
+
+
+def test_the_advice_is_looked_for_in_all_events_not_only_the_counted_ones():
+    """RT-6.9 step 2: a question to the 👑 may be answered in a part that is not this one — the
+    advice is looked for in the whole session, the questions only in what this part counted."""
+    ask = {"k": "ask", "t": 100.0, "id": "p1", "coord": True}
+    figures = stats._questions_settled([ask], [{"k": "advice", "t": 50.0, "id": "p1"}, ask])
+    assert (figures["asks_crown"], figures["asks_crown_answered"], figures["asks_human"]) == (1, 1, 0)
+
+
+def test_the_first_closing_of_a_thread_decides_whether_a_human_was_in_it():
+    """A thread closed twice counts once, as it was closed first: the first `task_done` decides."""
+    counted = [
+        {"k": "task_done", "t": 100.0, "id": "th1"},
+        {"k": "task_done", "t": 200.0, "id": "th1", "human": True},
+    ]
+    figures = stats._tasks_settled(counted)
+    assert (figures["tasks_agent_only"], figures["tasks_with_human"]) == (1, 0)
+
+
+def test_a_negative_overhead_or_coordination_count_counts_zero():
+    """RT-6.9: the overhead is held to the total and the coordination to the rest, and neither may
+    come out negative — a forged negative counts as none, never as task work handed back."""
+    assert stats._split_type({"all": {"in": 10}, "ovh": {"in": -5}, "coord": {"in": 3}}, "in") == (10, 0, 3)
+    assert stats._split_type({"all": {"in": 10}, "ovh": {"in": 4}, "coord": {"in": -2}}, "in") == (10, 4, 0)
