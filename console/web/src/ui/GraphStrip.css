@@ -118,6 +118,12 @@ html.graph-full .stage__notices {
 }
 /* --gone-bg is a faint tint in dark: the surface under it, or the graph shows through the words */
 html.graph-full .stage__notices > .notice { background: linear-gradient(var(--gone-bg), var(--gone-bg)), var(--surface); }
+/* At a narrow window the notices stand over the fullscreen head's signs — the open asks and
+   today's posts — and hide the number of posts behind them (#1878 review). Below the head they
+   cover neither, and both stay visible; the width is where the centered notice meets the signs. */
+@media (max-width: 900px) {
+  html.graph-full .stage__notices { top: 64px; }
+}
 html.graph-full :is(.graph-strip--full, .drawer--detail) { visibility: visible; }
 .graph-strip.graph-strip--full:not(.graph-strip--folded) {
   position: fixed;
