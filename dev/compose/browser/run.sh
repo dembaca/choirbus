@@ -2,6 +2,13 @@
 # The browser test of the operator console (#1810), whole: tools, a fresh stack, the test, the stack thrown away.
 # .github/workflows/browser.yml calls it and uploads screenshots/*.png; what may change stands here, not there.
 #
+#   ./run.sh                    # the tests that share one stack
+#   ./run.sh browser-alone      # the ones that need the stack to themselves: the ninth login, the bus's outage
+#
+# dev/compose/ci.sh calls it by that name, one part per runner; a part brings its own stack up and takes it down. The
+# quick start profile's part comes with its test, and until then ci.sh skips it, since this script names no part of
+# that name.
+#
 # Only on a GitHub Actions runner: it seeds and throws away the default stack of dev/compose, and a browser does
 # not start in the sandboxes agents run in (README.md).
 #
@@ -13,6 +20,15 @@ if [ "${GITHUB_ACTIONS:-}" != true ]; then
     echo "browser/run.sh runs only on a GitHub Actions runner (README.md)" >&2
     exit 2
 fi
+
+PART=${1:-}
+case $PART in
+    "" | browser-alone) ;;
+    *)
+        echo "browser/run.sh takes no part or browser-alone (got '$PART')" >&2
+        exit 2
+        ;;
+esac
 
 cd "$(dirname "$0")"
 HERE=$PWD
@@ -95,7 +111,28 @@ say "memory with the stack up"
 free -m
 docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' || true
 
+# The files of each part, in one place. Without a part, the folder as before, less the files that have their own.
+ALONE=("$HERE/browser_ninth_sign_in.py" "$HERE/browser_bus_restart.py")
+case $PART in
+    browser-alone)
+        SELECT=("${ALONE[@]}")
+        TESTS_LIMIT=8
+        ;;
+    "")
+        SELECT=("$HERE")
+        for own in "${ALONE[@]}"; do
+            SELECT+=("--ignore=$own")
+        done
+        TESTS_LIMIT=19
+        ;;
+esac
+
 rc=0
-phase "tests" 19 tests "${TOOLS[@]}" pytest -c "$HERE/pytest.ini" --rootdir "$HERE" "$HERE" || rc=$?
+phase "tests" "$TESTS_LIMIT" tests "${TOOLS[@]}" pytest -c "$HERE/pytest.ini" --rootdir "$HERE" "${SELECT[@]}" || rc=$?
 show "pytest" "$LOGS/tests"
+# one line of counts for dev/compose/ci.sh's summary, in the shape it takes: numbers only, so no secret of a test's
+# text can reach it, and a run that stopped early says nothing
+COLLECTED=$(grep -Eo 'collected [0-9]+ item' "$LOGS/tests" | grep -Eo '[0-9]+' | tail -n 1 || true)
+PASSED=$(grep -Eo '[0-9]+ passed' "$LOGS/tests" | grep -Eo '[0-9]+' | tail -n 1 || true)
+[ -z "$COLLECTED$PASSED" ] || say "MEASURE browser_tests ${PASSED:-0} of ${COLLECTED:-0}"
 exit "$rc"

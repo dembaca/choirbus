@@ -30,8 +30,9 @@ WATCH: pytest.StashKey[Watch] = pytest.StashKey()       # and what went wrong in
 # (15 s more for the tab "Vibe"), the roles after 8:25, the next of 180 s after 11:25, the last, of 150 s, after 12:40,
 # and all end after 13:15. Should the roles use their whole 300 s, the three after them still begin, the last after 14:40.
 ALL_SEC = 1130      # the 19 minutes, less what pytest needs to start
-# The bus's own outage (`browser_bus_restart.py`, 150 s by its limit, about 100 s in practice) is not in this count
-# either: it has a stack of its own (`run.sh browser-alone`).
+# The two files that need the stack to themselves are not in this count: `run.sh browser-alone` runs them on a stack of
+# their own, with its own limit (8 minutes, run.sh), and `run.sh` without a part ignores them. The bus's own outage
+# (`browser_bus_restart.py`) is about 100 s of that, 150 s by its limit; the ninth sign-in is the other.
 PICTURE_SEC = 30    # for all pictures of a failed test together
 TEARDOWN_SEC = 60
 BEGAN = time.monotonic()
