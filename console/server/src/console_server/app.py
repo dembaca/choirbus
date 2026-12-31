@@ -2134,6 +2134,10 @@ class TrustHomes(NamedTuple):
     unknown: bool = False
 
 
+# an answer without the field: a login service before 0.134.0
+NO_TRUST_HOMES = TrustHomes()
+
+
 def _trust_homes(view: Any, doc: Any) -> TrustHomes:
     """The login service's `trust_homes` in its answer to `GET /v1/my-agents` (#1902, RT-6.50 step
     4): the homes a credential of the person names for the trust right, their agents' included;
@@ -2144,7 +2148,7 @@ def _trust_homes(view: Any, doc: Any) -> TrustHomes:
     is not known either, whatever was kept. The list is no right: `covered` is what the session's
     credential names."""
     if not isinstance(doc, dict) or "trust_homes" not in doc:
-        return TrustHomes()
+        return NO_TRUST_HOMES
     said = doc["trust_homes"]
     if isinstance(said, list):
         view.trust_homes = frozenset(h for h in said if isinstance(h, str) and h)
@@ -2173,7 +2177,7 @@ def _operator_reader(view: Any) -> bool:
 
 
 async def _trust_state(view: Any, rows: list[dict[str, Any]], person: "auth.Operator",
-                       trust_homes: TrustHomes = TrustHomes()) -> dict[str, Any] | None:
+                       trust_homes: TrustHomes = NO_TRUST_HOMES) -> dict[str, Any] | None:
     """`GET /v1/my-agents`'s `trust` (#1812): the seconds left of the login's trust window
     (RT-6.52 step 10a) and the homes of the person's own agents that the session's credential
     may write. A home is covered where one of its rows held a credential already when the
