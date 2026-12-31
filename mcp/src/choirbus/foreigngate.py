@@ -159,6 +159,15 @@ class Gate:
             mark.held = False
             mark.settle()
 
+    def let_go_upto(self, pid: str, seq: int) -> None:
+        """RT-6.65: the pins of `pid` up to `seq` go (an older edit's, and those before it); a newer one stays."""
+        pins = self._pins.pop(pid, [])
+        if stay := [m for m in pins if m.seq > seq]:
+            self._pins[pid] = stay
+        for mark in (m for m in pins if m.seq <= seq):
+            mark.held = False
+            mark.settle()
+
     def _let_go_answered(self, pid: str) -> None:
         """RT-6.65: a post answered with "No", or not there any more, waits for nothing; a released one does until it is
         queued (`pins_queued`), or asked about anew."""
@@ -476,7 +485,7 @@ class Gate:
         came, event = event, self._not_older(event)
         if came is not None and event is None:
             self._edits_turn(came)  # a newer edit had its turn: this one's pin goes with that
-        held = await self._to_judge(pid, event, channel_type)
+        held = await self._to_judge(pid, event, channel_type, came)
         if held is None:
             return ""  # lapsed: an older one never comes through, nor asks
         tries = SWEEP_TRIES if start else 1
@@ -491,10 +500,10 @@ class Gate:
             self._edits_turn(event)
         return await self._held_again(held, post, start)
 
-    async def _to_judge(self, pid: str, event: Any, channel_type: str | None) -> Held | None:
+    async def _to_judge(self, pid: str, event: Any, channel_type: str | None, came: Any = None) -> Held | None:
         """The entry of `pid` to judge now: the open one, or the one `foreignsweep.recall` stands in for or deals with;
         None where there is nothing to judge — no open entry, or one whose hold lapsed."""
-        held = _open_entry(self.me, pid) or await foreignsweep.recall(self, pid, event, channel_type)
+        held = _open_entry(self.me, pid) or await foreignsweep.recall(self, pid, event, channel_type, came)
         return held if held is not None and foreignsweep.due(self, held) else None
 
     async def _pending_again(self, held: Held, event: Any, channel_type: str | None, start: bool) -> str:

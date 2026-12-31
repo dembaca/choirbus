@@ -509,12 +509,13 @@ func (s *Service) answer(ctx context.Context, req *jwt.AuthorizationRequestClaim
 
 // ownFault: the service's own deadline or the chat not answering, not the
 // client's doing, or a verified login with no right to send (the person's own bucket counts it, not
-// the source). Such a refusal weighs one request, so an honest team behind
+// the source), or a granted home no longer open at issue (ErrHomeClosed). Such a refusal weighs one request, so an honest team behind
 // one address is not held after an outage. (A JWKS that cannot be fetched
 // shows as an unknown key, which a bad token shows too: that one weighs ten.)
 func ownFault(err error) bool {
 	return errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) ||
-		errors.Is(err, token.ErrDirectory) || errors.Is(err, ErrTooManySends) || errors.Is(err, errSenderRefused)
+		errors.Is(err, token.ErrDirectory) || errors.Is(err, ErrTooManySends) || errors.Is(err, errSenderRefused) ||
+		errors.Is(err, ErrHomeClosed)
 }
 
 // background counts the requests in work. Unlike a sync.WaitGroup it may be waited on while work is still
@@ -699,7 +700,8 @@ func (s *Service) authorize(ctx context.Context, req *jwt.AuthorizationRequestCl
 		return "", who, fmt.Errorf("user JWT invalid: %w", errs[0])
 	}
 	ctx, cuts := consumers.WithCuts(ctx) // the people channels whose start moved (RT-6.65)
-	if err := s.reconcile(consumers.ReadsRemarks(consumers.AfterLoss(ctx, hello.Lost), readsRemarks(hello.Remarks)), uc, agent, id.Owner, consumers.Identity{Anchor: anchor, Sub: id.Subject}, channels, home, hello.Since); err != nil {
+	// the consumers, then the memberships asked again before the credential is encoded (RT-6.50 step 8)
+	if err := s.agentConsumers(ctx, uc, agent, id, consumers.Identity{Anchor: anchor, Sub: id.Subject}, channels, home, hello); err != nil {
 		return "", who, err
 	}
 	// Encode stamps uc.IssuedAt anew from its own clock read, which can lie a

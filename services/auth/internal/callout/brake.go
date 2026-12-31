@@ -38,6 +38,9 @@ const (
 	ByAll    = "all"
 	BySub    = "sub"
 	ByAnchor = "anchor"
+	// ByUnreadable is a configured brake file that cannot be read: Cause
+	// names it apart from a line "*" (the admin API, RT-6.39 step 4).
+	ByUnreadable = "unreadable"
 )
 
 // Brake is the emergency brake: a file with one key per line, or a line "*"
@@ -114,6 +117,32 @@ func (b *Brake) Holds(sub, anchor string) string {
 		return BySub
 	case anchor != "" && b.anchors[strings.ToLower(anchor)]:
 		return ByAnchor
+	}
+	return ""
+}
+
+// Cause says why the brake holds an identity, the most specific reason first:
+// ByUnreadable for a configured file that cannot be read, then BySub, then
+// ByAnchor, then ByAll for a line "*"; "" when it does not hold it. An empty
+// argument is not compared. The admin API asks it (RT-6.39 step 4): a line "*"
+// leaves an administrator's bus client token through there, a key line of
+// theirs and an unreadable file do not.
+func (b *Brake) Cause(sub, anchor string) string {
+	if b == nil || b.path == "" {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.reload()
+	switch {
+	case b.readErr != nil:
+		return ByUnreadable
+	case sub != "" && b.subs[sub]:
+		return BySub
+	case anchor != "" && b.anchors[strings.ToLower(anchor)]:
+		return ByAnchor
+	case b.all:
+		return ByAll
 	}
 	return ""
 }

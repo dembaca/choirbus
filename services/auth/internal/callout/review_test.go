@@ -211,16 +211,26 @@ func (failingChannels) Memberships(context.Context, string, []string) (map[strin
 //
 // It fails rather than hangs when the service allows fewer than `want` at once
 // (MaxPending): the deadline ends the wait and the error names how many arrived.
+//
+// It counts only each login's first lookup: a login asks its memberships again after
+// its consumers are made (RT-6.50 step 8), which it reaches only once the barrier let
+// its first lookup go. Once released, the barrier stays open and lets every later
+// lookup through at once.
 type barrierChannels struct {
 	Channels
-	want  int
-	mu    sync.Mutex
-	start []chan struct{} // one per lookup inside
-	most  int
+	want     int
+	mu       sync.Mutex
+	start    []chan struct{} // one per lookup inside
+	most     int
+	released bool
 }
 
 func (b *barrierChannels) Memberships(ctx context.Context, u string, chs []string) (map[string]bool, error) {
 	b.mu.Lock()
+	if b.released {
+		b.mu.Unlock()
+		return b.Channels.Memberships(ctx, u, chs)
+	}
 	mine := make(chan struct{})
 	b.start = append(b.start, mine)
 	if len(b.start) > b.most {
@@ -228,6 +238,7 @@ func (b *barrierChannels) Memberships(ctx context.Context, u string, chs []strin
 	}
 	release := len(b.start) >= b.want
 	if release {
+		b.released = true
 		for _, c := range b.start {
 			close(c)
 		}

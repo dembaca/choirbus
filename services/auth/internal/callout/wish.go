@@ -8,6 +8,7 @@ package callout
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/nats-io/jwt/v2"
@@ -72,6 +73,38 @@ func (s *Service) wishRightOf(ctx context.Context, dir Persons, sub string) (wis
 		s.log.Info("auth callout", "event", "wish targets cut", "sub", sub, "cut", cut, "max", directory.WishTargetsMax)
 	}
 	return wishRight{prefix: s.cfg.Subjects.Presence, targets: targets}, nil
+}
+
+// homes are the homes of w's targets, each once, sorted.
+func (w wishRight) homes() []string {
+	hs := make([]string, 0, len(w.targets))
+	for _, t := range w.targets {
+		hs = append(hs, t.Home)
+	}
+	return slices.Compact(slices.Sorted(slices.Values(hs)))
+}
+
+// keep is w with only the targets whose home homes holds: a login sees only homes that are open
+// when its credential is issued (RT-6.50 step 8).
+func (w wishRight) keep(homes []string) wishRight {
+	w.targets = slices.DeleteFunc(slices.Clone(w.targets), func(t directory.WishTarget) bool {
+		return !slices.Contains(homes, t.Home)
+	})
+	return w
+}
+
+// wishAgain is the wish right's second read where the directory offers no HomesAgain: the targets
+// whose home the person's wish targets, read again, still hold. A read that fails is the error.
+func wishAgain(ctx context.Context, dir Persons, sub string, w wishRight) (wishRight, error) {
+	wd, ok := dir.(PersonWishTargets)
+	if len(w.targets) == 0 || !ok {
+		return w, nil
+	}
+	now, _, err := wd.WishTargets(ctx, sub)
+	if err != nil {
+		return w, fmt.Errorf("%w: wish targets: %v", token.ErrDirectory, err)
+	}
+	return w.keep(wishRight{targets: now}.homes()), nil
 }
 
 // allowWishes allows, for each target whose home is a channel token and whose agent an agent's

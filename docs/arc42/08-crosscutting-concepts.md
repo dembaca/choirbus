@@ -343,7 +343,9 @@ the full path of one of the home's Keycloak groups, while that group counts
 channels, an operator's visible channels and a member reader's sphere alike, never trust. The
 group alone never gives the answer right either, but for a **member reader** membership is what a
 person an agent of the home trusts (or whose agent it is) needs to answer there, so a group can
-open it for them (`inSphere`); an operator's answer right is not cut to a sphere.
+open it for them (`inSphere`); an operator's answer right is not cut to a sphere: it comes from the
+trust index alone ([RT-6.43 step 2](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator),
+ADR-031), with no membership and so no group.
 
 | Resource | Send-only | Operator | Member reader | Administrator | Agent | Bridge | Login service | Metrics |
 |----------|-----------|----------|---------------|---------------|-------|--------|---------------|---------|
