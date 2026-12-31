@@ -133,6 +133,14 @@ service_logs() {
     done
 }
 
+# seedlines <log>: the seed's own steps on a failure - it marks them with "== ", and a build's words, which are
+# full of digests, are left out: logcheck.py withholds a whole file that carries one, so the step that stopped
+# would vanish with them. The steps alone still go through logcheck.py, which fails closed as ever.
+seedlines() {
+    grep -E '^== ' "$1" | tail -n 40 > "$LOGS/seed-steps"
+    show "seed.sh, its own steps" "$LOGS/seed-steps" --tail 40
+}
+
 # The counts of a smoke run and the measures its rows printed, from the raw log - only these two forms, which
 # hold no secret. A run that stopped before its last line shows no counts, and that is that.
 counts() {
@@ -168,7 +176,7 @@ trap 'exit 143' TERM
 # seed.sh builds nk and authd, and needs uv for the MCP server's environment (the job installs both).
 STACK=1
 phase "stack up ($PART)" "$SEED_LIMIT" seed "$COMPOSE/seed.sh" "$SEED" ||
-    { rc=$?; show "seed.sh" "$LOGS/seed" --tail 80; exit "$rc"; }
+    { rc=$?; seedlines "$LOGS/seed"; show "seed.sh" "$LOGS/seed" --tail 80; exit "$rc"; }
 
 say "memory with the stack up"
 free -m || true
