@@ -163,9 +163,9 @@ type PersonAskCardsConsumers interface {
 
 // PersonTrustHomes is what a Persons offers beyond Persons to give a person the right to
 // publish trust objects (ADR-024, RT-6.52): the homes of the agents that are theirs, for the
-// person's own key at those agents' hosts. A membership of a home gives no such right since
-// 0.123.0 (inviting other persons is gone). A directory without it grants no trust right
-// (fail closed).
+// person's own key at those agents' hosts. From 0.134.0 the open homes the person owns or
+// belongs to count too, which a directory offers as GroupTrustHomes; one that offers only this
+// gives the agents' homes alone. A directory without it grants no trust right (fail closed).
 type PersonTrustHomes interface {
 	TrustHomes(ctx context.Context, sub string) (owned []string, err error)
 }
@@ -334,9 +334,10 @@ func (s *Service) trustOn() bool {
 	return ok && t.TrustOn()
 }
 
-// trustRight is the homes a person may publish trust objects in (ADR-024, RT-6.52): on their
-// own subject of each of owned (the homes of their own agents), prefix the stream's subject
-// prefix. No one publishes for a home they are only a member of, and <trust>.in.<home>.* is in
+// trustRight is the homes a person may publish trust objects in (ADR-024 and its amendment of
+// 2026-12-31, RT-6.52): on their own subject of each of owned, prefix the stream's subject
+// prefix. owned are the homes of their own agents and, from 0.134.0, the open homes they own or
+// belong to (trustHomesOf). Never another person's subject, and <trust>.in.<home>.* is in
 // no credential since 0.123.0. Empty when the Persons offers no PersonTrustHomes, the login is not
 // fresh, or the TRUST stream is off.
 type trustRight struct {
@@ -354,7 +355,7 @@ func (s *Service) trustRightOf(ctx context.Context, dir Persons, id token.Identi
 	if !ok || !trustOn {
 		return trustRight{}, exp, nil
 	}
-	owned, err := th.TrustHomes(ctx, id.Subject)
+	owned, cut, err := trustHomesOf(ctx, th, whoOf(id))
 	if err != nil {
 		return trustRight{}, exp, fmt.Errorf("%w: trust homes: %v", token.ErrDirectory, err)
 	}
@@ -365,6 +366,10 @@ func (s *Service) trustRightOf(ctx context.Context, dir Persons, id token.Identi
 	end, ok := s.loginWindow(id, now)
 	if !ok {
 		return trustRight{}, exp, nil
+	}
+	if cut {
+		s.log.Warn("auth callout", "event", "trust homes cut: the homes beyond the bound get no trust right",
+			"sub", id.Subject, "homes", len(owned))
 	}
 	return trustRight{prefix: s.cfg.Subjects.Trust, owned: owned}, min(exp, end.Unix()), nil
 }
@@ -388,7 +393,7 @@ func allowEach(list *jwt.StringList, homes []string, subject func(h string) stri
 // personPermissions: publish only the login's own confirmation subject
 // (RT-6.34), an answer under the person's own anchor in each of homes
 // (issue 285; channel tokens, no wildcard) and a remark in each of them
-// (#770, ADR-031 point 1), and a trust object in each of the person's own homes
+// (#770, ADR-031 point 1), and a trust object in each home of the trust right
 // (a fresh login's, RT-6.52); an allow list, so every other subject is refused, and no deny, which would win over it. Subscribe only on
 // the login's deliver subjects.
 func personPermissions(bus, tok, login string, r personRights) jwt.Permissions {
@@ -707,7 +712,7 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	// credential's life.
 	homes, exp, answerUntil := answerRight(homes, now)
 	// The right to publish trust objects (ADR-024, RT-6.52): a fresh login, the homes of the
-	// person's own agents; it may end the credential sooner, and the answer right with it.
+	// person's own agents and the open homes they own or belong to; it may end the credential sooner, and the answer right with it.
 	trust, exp, err := s.trustRightOf(ctx, h.dir, id, now, exp, s.trustOn())
 	if err != nil {
 		return "", who, err

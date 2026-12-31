@@ -31,7 +31,8 @@ const (
 	// console login reads those of its channels through its askcards consumer.
 	AskCardsStream = "ASKCARDS"
 	// TrustStream keeps a person's signed trust objects on <trust>.<home>.<anchor>
-	// (their own key at the hosts of their agents in that home), the carrier to an
+	// (their own word to the hosts of their agents in that home; from 0.134.0 also in an
+	// open home they own or belong to where no agent of theirs runs yet), the carrier to an
 	// agent's host (ADR-024, ADR-022 point 4): an agent reads those of its home
 	// through its trust consumer and publishes none, a person's console login their own
 	// alone, in every home (EnsurePersonTrust, #1595).
