@@ -19,6 +19,28 @@ and issue [#439](https://github.com/dembaca/ai-agent-bus/issues/439).
 `./seed.sh --up` builds and seeds the stack from nothing, `./smoke.sh` runs the
 rows; what fails or does not run, and why, is at the end of this file.
 
+**On Linux** the login service, the bridge and the console cannot read `secrets/` as
+`seed.sh` writes it: they run as their image's own user (uid 65532) and every file there
+is 0600 of yours. Docker Desktop hides that, so the stack has never failed on a Mac; a
+Linux machine needs the browser test's overlay for the run, as `ci.sh` does, in the shell
+that runs `./seed.sh` and `./smoke.sh`. The plain profile:
+
+```bash
+export BROWSER_RUN_AS="$(id -u):$(id -g)"
+export COMPOSE_FILE=compose.yml:browser/compose.runner.yml
+```
+
+The quick start profile, whose `COMPOSE_FILE` line stands in `.env` already, names all
+three files:
+
+```bash
+export COMPOSE_FILE=compose.yml:compose.quickstart.yml:browser/compose.runner.yml
+```
+
+The overlay runs those three services as you and changes nothing else; opening the files
+instead is no way, since the bridge refuses a signing key that others can read or own. It
+is proven on GitHub's runners only (`ci.sh`); a Mac needs none of it.
+
 ## Start
 
 ```bash
