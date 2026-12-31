@@ -186,6 +186,18 @@ def test_the_record_that_counts_says_whether_it_designates_reviewers() -> None:
     assert pattern.reviewers_state(AT) is None
 
 
+def test_the_switch_records_iat_counts_after_its_term_and_only_on_sure_ground() -> None:
+    """RT-6.70 step 8 (#1643): an owner's open `on` wish older than the switch record lapses; `switched_at` is its
+    `iat`, also after the record ran out, 0 without one or in doubt."""
+    assert pattern.switched_at(AT) == 0
+    offer(signed(rec("coordinator", 5, reviewers="designated")))
+    got = pattern.current(AT)[0]
+    assert got is not None and pattern.switched_at(AT) == got.iat
+    assert pattern.switched_at(NOW + 5 + 30 * DAY) == got.iat
+    pattern.bind(lambda: replace(OWN_ATT, home_owner=""))
+    assert pattern.switched_at(AT) == 0
+
+
 def test_reviewers_on_a_host_of_another_owner_are_not_known(monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.70 step 8 (#1643): Bob's host in Alice's home pins only Bob, so it never holds Alice's record; its
     "none" would not be sure, so reviewers_state is None there, also with a record of its own owner kept."""

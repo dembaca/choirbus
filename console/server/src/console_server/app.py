@@ -898,7 +898,8 @@ class Console:
         own agents coordinate or review, published under their own NATS credential. No fresh login is asked:
         the right does not depend on it, and a wish grants nothing. 404 `unknown` for an agent not in view,
         403 `owner` unless the login owns both the agent and the home (the attestation, then `/v1/homes`),
-        409 `no_coordinator` for a crown wish in a home without one, 429 `rate`; NATS refusing also the
+        409 `no_coordinator` for a crown `on` in a home without one (an `end` passes), 409 `no_reviewers` for a
+        reviewer `on` while the home's hosts state "Designated Reviewers: No", 429 `rate`; NATS refusing also the
         second publish on a fresh credential is 403 `refused`."""
         asked = self._wish_asked(headers)
         if isinstance(asked, httpd.Response):
@@ -913,8 +914,8 @@ class Console:
             return self._trust_refused("rate", 429)
         if no := await self._home_refused(headers, req.home):
             return no
-        if req.role == "crown" and req.home in view.fleet.ad_hoc_homes():
-            return self._trust_refused("no_coordinator", 409)
+        if switched := view.fleet.switched_off(req.home, req.role) if req.want == "on" else "":
+            return self._trust_refused(switched, 409)
         return await self._send_wish(view, req)
 
     async def _send_wish(self, view: View, req: wishes.Request) -> httpd.Response:

@@ -4,7 +4,7 @@ each role symbol gets. Pure: the fleet feeds it deliveries and asks it for one a
 
 A mark is ``None`` for a plain "off", else ``{"state", "until"?, "why"?, "note"?}``: ``state`` off,
 wanted, active or ending; ``until`` in ms; ``why`` a word the app puts into the tooltip
-(``declined``, ``expired``, ``no_holder``, ``agent_gone``, ``agent_idle``, ``old_host``), ``note`` the
+(``declined``, ``expired``, ``lapsed``, ``no_holder``, ``agent_gone``, ``agent_idle``, ``old_host``), ``note`` the
 holder's own reason for a decline. The values are read by ``choirbus.roles``."""
 from __future__ import annotations
 
@@ -50,6 +50,18 @@ class RoleBook:
     _answered: dict[str, dict[tuple[str, int], float]] = field(default_factory=dict)
     # agent -> role -> the last server time the console saw it held
     _held: dict[str, dict[str, float]] = field(default_factory=dict)
+    # home -> role -> the last server time the home's switch was seen off for it (no coordinator, no reviewers)
+    _switched: dict[str, dict[str, float]] = field(default_factory=dict)
+
+    def switched(self, ad_hoc: set[str], off: set[str], now: float) -> None:
+        """The homes seen without a coordinator and without designated reviewers now: an open `on` wish from
+        before lapses (RT-6.70 step 8)."""
+        for homes, role in ((ad_hoc, "crown"), (off, "reviewer")):
+            for home in homes:
+                self._switched.setdefault(home, {})[role] = now
+
+    def switched_at(self, home: str) -> dict[str, float]:
+        return dict(self._switched.get(home, {}))
 
     def held(self, agent: str, role: str, at: float) -> None:
         roles_held = self._held.setdefault(agent, {})
@@ -174,6 +186,12 @@ class Facts:
     reviewers_off: bool = False      # the home's hosts state "Designated Reviewers: No"
     held_at: dict[str, float] = field(default_factory=dict)        # RoleBook.history
     answered: set[tuple[str, int]] = field(default_factory=set)
+    switched: dict[str, float] = field(default_factory=dict)       # RoleBook.switched_at
+
+
+def _lapsed(f: Facts, role: str, wish: roles.Wish) -> bool:
+    """An `on` wish from before the home's switch was last seen off for the role (RT-6.70 step 8)."""
+    return wish.want == "on" and wish.iat <= f.switched.get(role, 0.0)
 
 
 def _outcome(f: Facts, role: str, wish: roles.Wish) -> roles.Outcome | None:
@@ -203,6 +221,8 @@ def _closed(f: Facts, role: str, wish: roles.Wish | None) -> Mark | None:
         return _mark("off", why="declined", note=out.why or "") if out.outcome == "declined" else None
     if (role, wish.iat) in f.answered or f.held_at.get(role, 0.0) >= wish.iat:
         return None                                  # it was held: ending it is no missed wish
+    if _lapsed(f, role, wish):
+        return _mark("off", why="lapsed")
     return _mark("off", why="expired") if f.now >= wish.until else None
 
 
@@ -210,8 +230,8 @@ def _pending(f: Facts, role: str, wish: roles.Wish | None) -> str:
     """"on" or "end" while the wish waits for the holder, else ""."""
     if wish is None or f.now >= wish.until or _outcome(f, role, wish) is not None:
         return ""
-    if role == "reviewer" and f.reviewers_off and wish.want == "on":
-        return ""                                    # "Designated Reviewers: No" takes no new one
+    if _lapsed(f, role, wish):
+        return ""                                    # the switch was off since: it takes no wish from before
     return wish.want
 
 

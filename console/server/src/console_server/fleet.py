@@ -333,6 +333,14 @@ class Fleet:
         """The homes that an agent whose statement counts says have no coordinator (RT-6.62 step 10)."""
         return {self.home_of(a) for a in self.agents() if self._pattern_marks(a, None)["pattern"] == "ad-hoc"}
 
+    def switched_off(self, home: str, role: str) -> str:
+        """Why the home's switches take no `on` wish for `role` now (RT-6.70 step 1): `no_coordinator`,
+        `no_reviewers`, or ""."""
+        ad_hoc, off = self._home_switches()
+        if role == "crown":
+            return "no_coordinator" if home in ad_hoc else ""
+        return "no_reviewers" if home in off else ""
+
     def _home_switches(self) -> tuple[set[str], set[str]]:
         """The homes without a coordinator, and those whose live agents state "Designated Reviewers: No"
         and none Yes, both from the statements that count."""
@@ -375,7 +383,8 @@ class Fleet:
         held, record = self._counting(home, owner, once)
         return roles_view.Facts(
             agent, self.server_now, self.state_of(agent), roles_view.old_host(stated.get("version", "")),
-            home in once.ad_hoc, held, record, home in once.off, *self._roles.history(agent))
+            home in once.ad_hoc, held, record, home in once.off, *self._roles.history(agent),
+            switched=self._roles.switched_at(home))
 
     def _role_marks(self, agent: str, wears: bool, once: _RolePass) -> dict[str, Any]:
         """The card's role symbols (RT-6.70 step 11): `mine` says the reader may click them."""
@@ -694,6 +703,7 @@ class Fleet:
             if holder:
                 crowns[holder] = channel
         ad_hoc, off = self._home_switches()
+        self._roles.switched(ad_hoc, off, self.server_now)
         once = _RolePass(anchor, ad_hoc, off)
         for agent in self.agents():
             out.append(self._card_row(agent, mine=mine, crowns=crowns, for_operator=for_operator)

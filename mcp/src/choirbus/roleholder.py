@@ -225,17 +225,47 @@ def _counts(held: HeldWish, home_owner: str, now: float) -> bool:
     return _owners(held, home_owner) and now < held.wish.until
 
 
+def _switched(now: float) -> int:
+    from . import pattern  # here: pattern imports follow, which imports lease
+
+    try:
+        return pattern.switched_at(now)
+    except Exception as exc:  # noqa: BLE001 — not read: no wish lapses by it
+        log.info("roles: the home's switch record not read (%s)", type(exc).__name__)
+        return 0
+
+
+def _lapsed(held: HeldWish, switched: int) -> bool:
+    """An open `on` wish older than the switch record in force no longer counts (step 8): only while it has not
+    become a role (a reviewer entry of the holder's, a crown wish worn); a role already running stays."""
+    if held.wish.want != "on" or held.wish.iat >= switched:
+        return False
+    if held.wish.role == "crown":
+        return held.key not in _worn and not _has_outcome(held, ("used",))
+    return all(r.agent != held.agent for r in _reviewers)
+
+
 def wishes(now: float | None = None) -> list[HeldWish]:
     """The wishes that count now for this session's home, oldest message first; none in doubt."""
     now = time.time() if now is None else now
     ground = _ground()
     if ground is None or not ground[1]:
         return []
-    return sorted((h for h in _wishes.values() if _counts(h, ground[1], now)), key=lambda h: (h.written, h.seq))
+    switched = _switched(now)
+    return sorted((h for h in _wishes.values() if _counts(h, ground[1], now) and not _lapsed(h, switched)),
+                  key=lambda h: (h.written, h.seq))
 
 
 def _wish_for(agent: str, role: str, now: float) -> HeldWish | None:
     return next((h for h in wishes(now) if h.agent == agent and h.wish.role == role), None)
+
+
+def carried_out(held: HeldWish, now: float) -> bool:
+    """The role record that counts lists the wish `done` (by `iat` equality): the coordinator carried it out."""
+    got = picked(None, None, now)
+    return got is not None and any((o.agent, o.role, o.iat, o.outcome) == (held.agent, held.wish.role,
+                                                                          held.wish.iat, "done")
+                                   for o in got.record.wishes)
 
 
 def own_wish(agent: str, now: float, role_since: int | None = None) -> HeldWish | None:

@@ -244,12 +244,23 @@ def by_wish(k: Kept, reviewers: str | None, now: float) -> Kept:
     if held is None or (held.wish.iat == k.wish_iat and k.wish_want in ("", held.wish.want)):
         return k
     k = replace(k, wish_iat=held.wish.iat, wish_want=held.wish.want)
+    if roleholder.carried_out(held, now):
+        return k  # the coordinator carried it out: it acts no second time
     if held.wish.want == "end":
         return _ended_here(k, now)
     k = replace(k, cut=0, cut_until=0)
     if k.state == "active":
         return replace(k, by_wish=True)  # a listed role wished as well: a coordinator back ends it softly
     return replace(k, state="active", since=int(now), until=0, by_wish=True)
+
+
+def _seen(before: Kept, new: Kept, now: float) -> Kept:
+    """A role that ends here (its `until`, the record dropping its entry) marks the owner's newest valid wish
+    for this agent as acted on, so a wish the coordinator carried out and ended is not taken again (step 7)."""
+    if not before.state or new.state or _bus is None:
+        return new
+    held = roleholder.own_wish(_bus.name, now)
+    return new if held is None else replace(new, wish_iat=held.wish.iat, wish_want=held.wish.want)
 
 
 def _entry(view: CrownView, now: float) -> tuple[roles.Reviewer | None, int]:
@@ -331,7 +342,7 @@ async def tick(view: CrownView | None, crownless: bool, now: float | None = None
             new = replace(k, state="", until=0, by_wish=False, no_holder=0 if wears else k.no_holder)
         else:
             new = await _role(k, view, crownless, now)
-        _store(_lapse(new, now), now)
+        _store(_seen(k, _lapse(new, now), now), now)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — the next tick tries again

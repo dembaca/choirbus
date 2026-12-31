@@ -30,7 +30,8 @@ class Home:
     """The home's pattern as this host reads it (monkeypatched pattern functions)."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        self.adhoc, self.sure, self.reviewers = False, True, pattern.DESIGNATED
+        self.adhoc, self.sure, self.reviewers, self.switched = False, True, pattern.DESIGNATED, 0
+        monkeypatch.setattr(pattern, "switched_at", lambda *_a: self.switched)
         monkeypatch.setattr(pattern, "no_crown", lambda *_a: self.adhoc)
         monkeypatch.setattr(pattern, "coordinator_sure", lambda *_a: self.sure and not self.adhoc)
         monkeypatch.setattr(pattern, "reviewers_state", lambda *_a: self.reviewers)
@@ -485,3 +486,47 @@ async def test_an_on_wish_past_its_until_starts_no_role(bus: ReviewerBus, home: 
     home.adhoc = True
     _offer(ME, "reviewer", iat=T0, at=T0, term=600)
     assert await _tick(T0 + 700, holder="") is None
+
+
+# --- an old `on` wish does not act again (RT-6.70 steps 7 and 8) --------------------------------------------
+
+async def test_a_wish_the_coordinator_carried_out_and_ended_is_not_taken_again_without_one(bus: ReviewerBus,
+                                                                                          home: Home) -> None:
+    _offer(ME, "reviewer", iat=T0, at=T0, term=EIGHT_H)
+    _record(_me(since=T0 + 10), at=T0 + 10, seq=1)                    # the holder assigns it
+    assert await _tick(T0 + 11) == {"state": "active"}
+    _record(_me("ending", since=T0 + 10, until=T0 + 200), at=T0 + 20, seq=2)   # and ends it
+    assert (await _tick(T0 + 21))["state"] == "ending"  # type: ignore[index]
+    assert await _tick(T0 + 200) is None
+    home.adhoc = True                                                 # "Designated Coordinator: No"
+    assert await _tick(T0 + 300, holder="") is None
+
+
+async def test_a_wish_the_record_lists_done_is_not_taken_again_without_a_coordinator(bus: ReviewerBus,
+                                                                                    home: Home) -> None:
+    _offer(ME, "reviewer", iat=T0, at=T0, term=EIGHT_H)
+    done = roles.Outcome(ME, "reviewer", T0, "done")
+    roleholder.offer_record("crown1", roles.encode_role_record([], [done]), T0 + 10, 1)
+    home.adhoc = True
+    assert await _tick(T0 + 20, holder="") is None
+
+
+async def test_a_new_switch_record_lapses_an_open_wish_from_before_it(bus: ReviewerBus, home: Home) -> None:
+    """"Designated Reviewers: No" and Yes again within the wish's 8 h: the wish from before does not act."""
+    home.adhoc = True
+    _offer(ME, "reviewer", iat=T0, at=T0, term=EIGHT_H)               # wished while Yes, host not ticked yet
+    home.reviewers, home.switched = pattern.NO_REVIEWERS, T0 + 1
+    assert await _tick(T0 + 1, holder="") is None
+    home.reviewers, home.switched = pattern.DESIGNATED, T0 + 2
+    assert await _tick(T0 + 3, holder="") is None
+    _offer(ME, "reviewer", iat=T0 + 4, at=T0 + 4, seq=2, term=EIGHT_H)  # a new click counts
+    assert await _tick(T0 + 5, holder="") == {"state": "active"}
+
+
+async def test_a_switch_record_signed_anew_ends_no_role_taken_from_a_wish(bus: ReviewerBus, home: Home) -> None:
+    """A switch record is signed anew also when a passkey is removed (#1768): it ends no running role."""
+    home.adhoc = True
+    _offer(ME, "reviewer", iat=T0, at=T0, term=EIGHT_H)
+    assert await _tick(T0 + 1, holder="") == {"state": "active"}
+    home.switched = T0 + 50
+    assert await _tick(T0 + 60, holder="") == {"state": "active"}

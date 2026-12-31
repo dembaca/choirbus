@@ -203,15 +203,18 @@ def test_the_crown_stays_as_ending_while_worn_without_a_coordinator() -> None:
     assert marks(f)["crown"] == {"state": "ending"}
 
 
-def test_designated_reviewers_no_leaves_no_wanted_or_declined_symbol() -> None:
+def test_designated_reviewers_no_leaves_no_wanted_or_declined_symbol_and_lapses_the_open_wish() -> None:
+    """RT-6.70 step 8: "Designated Reviewers: No" takes no wish; Yes again does not bring the wish from before
+    back as wanted: it shows as lapsed, a declined one as declined."""
     declined = roles.Outcome(A, "reviewer", int(NOW) - 60, "declined", "busy")
-    for rows in ((wish(),), (wish(), record(outcomes=(declined,)))):
+    for rows, after in (((wish(),), {"state": "off", "why": "lapsed"}),
+                        ((wish(), record(outcomes=(declined,))), {"state": "off", "why": "declined", "note": "busy"})):
         f, feed = fleet(*rows)
         assert marks(f)["reviewer"] is not None
         says_reviewers(feed, "none")
         assert marks(f)["reviewer"] is None
         says_reviewers(feed, "designated")
-        assert marks(f)["reviewer"] is not None
+        assert marks(f)["reviewer"] == after
 
 
 def test_a_role_that_was_held_does_not_end_as_expired_and_a_lapsed_end_says_so() -> None:
@@ -352,8 +355,10 @@ class Reader:
 
 
 def wired(monkeypatch: Any, console: Any, reader: Reader, owned: tuple[str, ...] = ("dev",),
-          **a: Any) -> None:
-    f, _ = fleet(**a)
+          reviewers: str | None = None, **a: Any) -> None:
+    f, feed = fleet(**a)
+    if reviewers is not None:
+        says_reviewers(feed, reviewers, **a)
     view, _other = view_of(f)
     view.reader = reader  # type: ignore[assignment]
 
@@ -401,7 +406,19 @@ async def test_the_route_refuses_before_it_publishes(console: Any, monkeypatch: 
     assert (await post(console, body())) == (403, {"state": "owner"})
     wired(monkeypatch, console, reader, pattern="ad-hoc")
     assert (await post(console, body(role="crown"))) == (409, {"state": "no_coordinator"})
+    wired(monkeypatch, console, reader, reviewers="none")
+    assert (await post(console, body())) == (409, {"state": "no_reviewers"})
     assert reader.sent == []
+
+
+async def test_an_end_wish_passes_whatever_the_switches_say(console: Any, monkeypatch: Any) -> None:
+    """RT-6.70 step 1: only an `on` is refused by the switches; the owner can always withdraw."""
+    reader = Reader()
+    wired(monkeypatch, console, reader, pattern="ad-hoc")
+    assert (await post(console, body(role="crown", want="end")))[0] == 200
+    wired(monkeypatch, console, reader, reviewers="none")
+    assert (await post(console, body(want="end")))[0] == 200
+    assert [sent["want"] for _subject, sent in reader.sent] == ["end", "end"]
 
 
 @pytest.mark.parametrize("outcomes,fresh,status,sends", [

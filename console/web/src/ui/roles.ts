@@ -5,11 +5,11 @@ import { clock } from "../clock"
 const HELD: Record<RoleName, string> = { crown: "coordinator", reviewer: "reviewer" }
 const NAME: Record<RoleName, string> = { crown: "Coordinator", reviewer: "Reviewer" }
 const WHY: Record<string, string> = {
-  expired: "expired", no_holder: "no coordinator holds the crown", agent_gone: "agent is gone",
+  expired: "expired", lapsed: "switched off since", no_holder: "no coordinator holds the crown", agent_gone: "agent is gone",
   agent_idle: "agent is idle", old_host: "host too old",
 }
 const SAID: Record<string, string> = {
-  owner: "Only the home's owner", no_coordinator: "No coordinator here", rate: "Too many clicks",
+  owner: "Only the home's owner", no_coordinator: "No coordinator here", no_reviewers: "No designated reviewers here", rate: "Too many clicks",
   refused: "The bus refused it",
 }
 

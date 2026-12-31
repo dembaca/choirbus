@@ -23,6 +23,7 @@ describe("the role symbols (RT-6.70 step 11, #1643)", () => {
       .toBe("Not assigned: no other agent free")
     expect(roleTitle("crown", { state: "wanted", why: "no_holder" })).toBe("Coordinator wanted · no coordinator holds the crown")
     expect(roleTitle("crown", { state: "active" })).toBe("coordinator")
+    expect(roleTitle("reviewer", { state: "off", why: "lapsed" })).toBe("Not assigned: switched off since")
   })
 
   it("wishes the end of a lit or dim symbol, the role else", () => {

@@ -454,6 +454,21 @@ def reviewers_state(now: float | None = None) -> str | None:
     return NO_REVIEWERS if _kept_gone(sure[0], sure[2], now) else None
 
 
+def switched_at(now: float | None = None) -> int:
+    """The `iat` of the switch record this host keeps for its home, also after it ran out (RT-6.70 step 8: an
+    owner's open `on` wish older than it lapses); 0 without one, in doubt, or on a host whose owner is not the
+    home's owner (it never holds the home owner's record)."""
+    now = time.time() if now is None else now
+    sure = _sure_ground()
+    if sure is None or sure[1].home_owner != sure[1].owner_anchor or (c := _kept.get(sure[0])) is None:
+        return 0
+    try:
+        rec = _record(c, sure[2], int(now))
+    except SignedObjectError:
+        return 0
+    return rec.iat if rec.signer == sure[1].home_owner else 0
+
+
 def _kept_gone(home: str, state: trust.State, now: float) -> bool:
     """`reviewers_state`'s last test: no record kept for `home`, or the kept one ran out."""
     c = _kept.get(home)
