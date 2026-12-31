@@ -77,6 +77,35 @@ func TestTheBrakeReadsSubsAndAnchors(t *testing.T) {
 	}
 }
 
+// Cause names the most specific reason (RT-6.39 step 4): a key line before a line
+// "*", an unreadable file before both; Holds keeps naming ByAll first.
+func TestTheBrakesCauseNamesTheKeyBeforeEveryone(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "brake")
+	setBrake(t, path, "*\nsub:sub-alice\nbob\n")
+	b := NewBrake(path, nil)
+	for _, c := range []struct{ sub, anchor, want string }{
+		{"sub-alice", "alice", BySub}, {"sub-bob", "bob", ByAnchor}, {"sub-carol", "carol", ByAll}, {"", "", ByAll},
+	} {
+		if by := b.Cause(c.sub, c.anchor); by != c.want {
+			t.Errorf("cause of %s/%s: %q, want %q", c.sub, c.anchor, by, c.want)
+		}
+	}
+	if by := b.Holds("sub-alice", "alice"); by != ByAll {
+		t.Errorf("Holds with a line \"*\": %q, want %q", by, ByAll)
+	}
+	setBrake(t, path, "sub:sub-alice\n")
+	if by := b.Cause("sub-carol", "carol"); by != "" {
+		t.Errorf("a person without a line: %q", by)
+	}
+	if off := NewBrake("", nil); off.Cause("x", "x") != "" {
+		t.Error("a brake without a file has a cause")
+	}
+	_ = os.Remove(path)
+	if by := b.Cause("sub-alice", "alice"); by != ByUnreadable {
+		t.Errorf("a missing brake file: %q, want %q", by, ByUnreadable)
+	}
+}
+
 // directoryLab is the lab with the channel directory as the app wires it.
 func directoryLab(t *testing.T) (*lab, *directory.Store) {
 	t.Helper()
