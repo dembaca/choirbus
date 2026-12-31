@@ -295,7 +295,9 @@ async def _row17_home() -> None:
             if not check(row, isinstance(info, dict) and MISSING not in json.dumps(info),
                          "bus_info names nothing missing", _names_holding(info, MISSING)):
                 # The red stays a red, and the row goes on: this only says where the text sits and whether it goes by
-                # itself, which tells a stale text from an answer read a moment too early. Names only, never a value.
+                # itself, which tells a stale text from an answer read a moment too early. Names only, never a value,
+                # and said here too: a public run drops a check's detail, so the red's own line would not carry them.
+                say(f"   named in: {_names_holding(info, MISSING)}")
                 for at, since in ((5, 0), (30, 5)):
                     await asyncio.sleep(at - since)
                     again = await a.call("bus_info")

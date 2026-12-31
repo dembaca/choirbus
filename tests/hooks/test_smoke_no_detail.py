@@ -285,6 +285,14 @@ def test_the_names_are_the_code_s_own_fields() -> None:
     assert all(name.isidentifier() and len(name) <= 20 for name in smoke_common.BUS_INFO_FIELDS)
 
 
+def test_row_17_says_the_field_names_outside_the_detail() -> None:
+    """CB_SMOKE_NO_DETAIL drops a check's detail, so a red's names have to be said on a line of their own, and the red
+    itself carries none of the value."""
+    source = (COMPOSE / "smoke_rows_console.py").read_text()
+    assert 'say(f"   named in: {_names_holding(info, MISSING)}")' in source
+    assert '"bus_info names nothing missing", _names_holding(info, MISSING)' in source
+
+
 def test_the_plain_rows_are_three_parts_and_the_workflow_offers_them() -> None:
     """30 minutes went by inside row 17 with 201 checks and none red: the rows are in three parts, and row 17 has one
     of its own, not one higher limit."""
