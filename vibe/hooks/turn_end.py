@@ -133,17 +133,22 @@ def last_end(payload: dict[str, Any] | None = None) -> Path:
     return Path(os.environ["PLUGIN_DATA"]) / f"last-end-vibe-{key}-{vibe_pid()}"
 
 
-#: Files of ended sessions are removed once untouched for this long: a container that shares the
-#: plugin folder but cannot see the process must not lose a running session's file.
+#: `turn-end/` files of ended sessions are removed once untouched for this long (7 days).
 SWEEP_AFTER_SEC = 7 * 86400
+#: `last-end` files wait longer (30 days): the files are tiny, one per session, and losing a wake
+#: without anyone noticing is worse than keeping a few more files for three weeks. Another
+#: container's process is not visible at all, so its pid reads dead — the age rule is what
+#: protects that session's file; a PermissionError (visible, but another user's) counts as alive.
+LAST_END_AFTER_SEC = 30 * 86400
 _LAST_END_NAME = re.compile(r"^last-end-vibe-[0-9a-f]{16}-(\d+)(\.tmp)?$")
 _TURN_NAME = re.compile(r"^[0-9a-f]{16}\.(json|tmp)$")
 
 
 def _pid_alive(pid: str) -> bool:
-    """Whether the Vibe process still lives. A PermissionError counts as alive: two containers can
-    share a plugin folder and not see each other's processes, and there a running session looks
-    dead. Any other OSError keeps the file too."""
+    """Whether the Vibe process still lives. Another container's process is not visible at all,
+    so its pid reads dead (ProcessLookupError) — the age rule is what protects that file; a
+    PermissionError (visible, but another user's) counts as alive as well. Any other OSError
+    keeps the file too."""
     try:
         os.kill(int(pid), 0)
     except ProcessLookupError:
@@ -153,10 +158,10 @@ def _pid_alive(pid: str) -> bool:
     return True
 
 
-def _untouched(path: Path, now: float) -> bool:
-    """Whether the file was not touched for SWEEP_AFTER_SEC; unreadable means keep."""
+def _untouched(path: Path, now: float, after: float) -> bool:
+    """Whether the file was not touched for `after` seconds; unreadable means keep."""
     try:
-        return now - path.lstat().st_mtime > SWEEP_AFTER_SEC
+        return now - path.lstat().st_mtime > after
     except OSError:
         return False
 
@@ -174,8 +179,9 @@ def _remove_file(path: Path) -> None:
 def sweep_ended(now: float | None = None) -> None:
     """Remove the files of sessions that are over, in the plugin's data folder: a
     `last-end-vibe-<folder key>-<pid>` whose Vibe process is dead AND that is untouched for
-    SWEEP_AFTER_SEC, and `turn-end/<session>.json` plus a crash-left `.tmp` of either kind by age
-    alone (a normal turn end removes its own already, `Turn.over`). Any OSError is swallowed."""
+    LAST_END_AFTER_SEC, and `turn-end/<session>.json` plus a crash-left `.tmp` by age alone
+    (SWEEP_AFTER_SEC for `turn-end/`, LAST_END_AFTER_SEC for a `last-end` `.tmp`; a normal turn
+    end removes its own already, `Turn.over`). Any OSError is swallowed."""
     now = time.time() if now is None else now
     data = os.environ.get("PLUGIN_DATA")
     if not data:
@@ -186,10 +192,10 @@ def sweep_ended(now: float | None = None) -> None:
             if not m:
                 continue
             if m.group(2) or not _pid_alive(m.group(1)):  # a crash .tmp: age alone; else dead pid
-                if _untouched(entry, now):
+                if _untouched(entry, now, LAST_END_AFTER_SEC):
                     _remove_file(entry)
         for entry in (Path(data) / "turn-end").iterdir():
-            if _TURN_NAME.match(entry.name) and _untouched(entry, now):
+            if _TURN_NAME.match(entry.name) and _untouched(entry, now, SWEEP_AFTER_SEC):
                 _remove_file(entry)
     except OSError:
         pass

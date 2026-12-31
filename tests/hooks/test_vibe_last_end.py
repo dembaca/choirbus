@@ -58,9 +58,9 @@ def _plant(data: Path, rel: str, age: float | None) -> Path:
 
 
 def test_sweep_removes_a_last_end_file_only_when_dead_and_untouched(tmp_path, monkeypatch):
-    """Dead AND untouched for 7 days, not only dead: two containers can share the plugin folder
-    and not see each other's processes, so a running session can look dead there, and a
-    PermissionError from os.kill means alive."""
+    """Dead AND untouched for 30 days, not only dead: another container's process is not visible
+    at all, so its pid reads dead and the age rule is what protects its file; a PermissionError
+    from os.kill (visible, but another user's) means alive as well."""
     turn_end = _hook("turn_end")
     project = tmp_path / "project"
     project.mkdir()
@@ -70,15 +70,16 @@ def test_sweep_removes_a_last_end_file_only_when_dead_and_untouched(tmp_path, mo
     monkeypatch.delenv("PLUGIN_ROOT", raising=False)
     monkeypatch.setenv("CB_VIBE_PID", "4242")
     key = hashlib.sha1(os.path.realpath(project).encode()).hexdigest()[:16]
-    old = time.time() - 8 * 86400
+    old = time.time() - 31 * 86400
     dead_old = _plant(data, f"last-end-vibe-{key}-9999", old)
+    dead_8days = _plant(data, f"last-end-vibe-{key}-9997", time.time() - 8 * 86400)
     dead_fresh = _plant(data, f"last-end-vibe-{key}-9998", None)
     live_old = _plant(data, f"last-end-vibe-{key}-4242", old)
     perm_old = _plant(data, f"last-end-vibe-{key}-7777", old)
     weird = _plant(data, "last-end-vibe-not-a-key-1", old)
 
     def fake_kill(pid: int, sig: int) -> None:
-        if pid in (9999, 9998):
+        if pid in (9999, 9998, 9997):
             raise ProcessLookupError(pid)
         if pid == 7777:
             raise PermissionError(pid)
@@ -86,7 +87,8 @@ def test_sweep_removes_a_last_end_file_only_when_dead_and_untouched(tmp_path, mo
 
     monkeypatch.setattr(os, "kill", fake_kill)
     turn_end.sweep_ended()
-    assert not dead_old.exists()  # dead and 8 days untouched: gone
+    assert not dead_old.exists()  # dead and 31 days untouched: gone
+    assert dead_8days.exists()  # dead but only 8 days untouched: the 30-day rule keeps it
     assert dead_fresh.exists()  # dead but fresh: kept
     assert live_old.exists()  # alive: kept
     assert perm_old.exists()  # PermissionError means alive: kept
@@ -94,8 +96,9 @@ def test_sweep_removes_a_last_end_file_only_when_dead_and_untouched(tmp_path, mo
 
 
 def test_sweep_takes_turn_end_state_and_crash_tmp_by_age_alone(tmp_path, monkeypatch):
-    """turn-end/<session>.json and a crash-left .tmp of either kind go by age alone: a normal turn
-    end removes its own already (Turn.over), so only broken-off turns leave one."""
+    """turn-end/<session>.json and a crash-left .tmp go by age alone (7 days for turn-end/, 30 for
+    a last-end .tmp): a normal turn end removes its own already (Turn.over), so only broken-off
+    turns leave one."""
     turn_end = _hook("turn_end")
     data = tmp_path / "data"
     (data / "turn-end").mkdir(parents=True)
@@ -108,10 +111,12 @@ def test_sweep_takes_turn_end_state_and_crash_tmp_by_age_alone(tmp_path, monkeyp
     fresh_json = _plant(data, f"turn-end/{'b' * 16}.json", None)
     old_turn_tmp = _plant(data, f"turn-end/{sess}.tmp", old)
     fresh_turn_tmp = _plant(data, f"turn-end/{'c' * 16}.tmp", None)
-    old_last_tmp = _plant(data, f"last-end-vibe-{'d' * 16}-4242.tmp", old)
+    old_last_tmp = _plant(data, f"last-end-vibe-{'d' * 16}-4242.tmp", time.time() - 31 * 86400)
+    young_last_tmp = _plant(data, f"last-end-vibe-{'f' * 16}-4242.tmp", old)
     fresh_last_tmp = _plant(data, f"last-end-vibe-{'e' * 16}-4242.tmp", None)
     turn_end.sweep_ended()
     assert not old_json.exists() and not old_turn_tmp.exists() and not old_last_tmp.exists()
+    assert young_last_tmp.exists()  # a last-end .tmp waits 30 days too
     assert fresh_json.exists() and fresh_turn_tmp.exists() and fresh_last_tmp.exists()
 
 
@@ -127,7 +132,7 @@ def test_sweep_never_disturbs_the_turn_end(tmp_path, monkeypatch):
     monkeypatch.delenv("PLUGIN_ROOT", raising=False)
     monkeypatch.setenv("CB_VIBE_PID", "4242")
     key = hashlib.sha1(os.path.realpath(project).encode()).hexdigest()[:16]
-    old = time.time() - 8 * 86400
+    old = time.time() - 31 * 86400
     folder = data / f"last-end-vibe-{key}-9999"
     folder.mkdir()
     os.utime(folder, (old, old))
