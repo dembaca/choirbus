@@ -138,7 +138,6 @@
   "services/bridge/internal/history/history.go::Piece": [26],
   "services/bridge/internal/history/history.go::parts": [30],
   "services/bridge/internal/history/history.go::threadRead": [20],
-  "services/bridge/internal/inbound/accounts.go::consume": [20],
   "services/bridge/internal/inbound/inbound.go::anonymous__0": [18],
   "services/bridge/internal/inbound/inbound.go::post": [19],
   "services/bridge/internal/inbound/inbound.go::reaction": [18],
