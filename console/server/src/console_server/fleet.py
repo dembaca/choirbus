@@ -1359,47 +1359,63 @@ class Fleet:
         `id` and `thread_id` its NATS post id `n1:<home>:<n>`, under the same rule (#380)."""
         me = anchor
         now = self.server_now
-        rows = []
+        rows: list[dict[str, Any]] = []
         for agent, row in sorted(self._asks.items()):
-            home = row[2]
-            if self._ask_exp(agent, row) <= now:
-                continue
-            att = self._answer_attestation(agent)
-            people = ([(att.owner_anchor, att.owner_name), *att.trusted] if att else [])
-            names = {owner_token(anchor): named for anchor, named in people}
-            gone = self.state_of(agent) == "offline"
-            repo, owner = self._ask_group(agent, att)
-            for ask in self._shown_asks(agent, row):
-                human = None if ask.human == natsbus.NO_OWNER else ask.human
-                rows.append({
-                    "id": ask.mm,
-                    "by": agent,
-                    "display_name": self.shown_name(agent),
-                    "alias": self.alias_of(agent),  # #522: "" for none
-                    "home": home,
-                    "repo": repo,
-                    "owner": owner,
-                    "kind": ask.kind,
-                    "human": names.get(human, human) if human else None,
-                    "need": card_text(ask.title, natsbus.ASK_TITLE_MAX) or "",
-                    "at": ask.asked * 1000,
-                    "end": ("answered" if ask.answered
-                            else "expired" if self._too_late(ask) else "open"),
-                    # the anchor must also be one the asking agent's attestation names
-                    "for_me": (human == me and me in names) if me else None,
-                    "may_answer": (me in names) if me else None,
-                    "agent_gone": gone,
-                    "thread_id": ask.mm,
-                    **self._unsigned_reaction(agent, ask.mm),  # #1265: only where there is one
-                })
-                # The card only for the asked human and those the asking agent trusts (the
-                # owner's decision of 2026-11-28, ADR-015): both need the operator's own
-                # anchor named by the agent's attestation; everyone else, and every reader
-                # before that anchor is known, gets the title alone and no `card` key.
-                if rows[-1]["for_me"] is True or rows[-1]["may_answer"] is True:
-                    rows[-1]["card"] = self._answer_card(agent, home, ask, rows[-1])
-                    self._foreign(agent, ask, rows[-1], me)
+            rows.extend(self._ask_rows_of(agent, row, me, now))
         return self._ranked(rows)
+
+    def _ask_rows_of(self, agent: str, row: tuple[int, float, str, AskRecord],
+                     me: str | None, now: float) -> list[dict[str, Any]]:
+        """The rows of one agent's ask record: none past its exp; each shown ask's row,
+        with the answer card and the foreign block only where the operator may answer."""
+        home = row[2]
+        if self._ask_exp(agent, row) <= now:
+            return []
+        att = self._answer_attestation(agent)
+        people = ([(att.owner_anchor, att.owner_name), *att.trusted] if att else [])
+        names = {owner_token(anchor): named for anchor, named in people}
+        gone = self.state_of(agent) == "offline"
+        repo, owner = self._ask_group(agent, att)
+        rows: list[dict[str, Any]] = []
+        for ask in self._shown_asks(agent, row):
+            rows.append(self._ask_row(agent, home, ask, names, me, gone, repo, owner))
+            # The card only for the asked human and those the asking agent trusts (the
+            # owner's decision of 2026-11-28, ADR-015): both need the operator's own
+            # anchor named by the agent's attestation; everyone else, and every reader
+            # before that anchor is known, gets the title alone and no `card` key.
+            if rows[-1]["for_me"] is True or rows[-1]["may_answer"] is True:
+                rows[-1]["card"] = self._answer_card(agent, home, ask, rows[-1])
+                self._foreign(agent, ask, rows[-1], me)
+        return rows
+
+    def _ask_row(self, agent: str, home: str, ask: natsbus.OpenAsk, names: dict[str, str],
+                 me: str | None, gone: bool, repo: str | None,
+                 owner: str | None) -> dict[str, Any]:
+        """One `/v1/asks` row (the ADR's spellings): the ask's id and kind, the asking
+        agent's names and home, the human it asks as the attestation names them, its
+        times and end word, and whether the operator's anchor is asked or may answer."""
+        human = None if ask.human == natsbus.NO_OWNER else ask.human
+        return {
+            "id": ask.mm,
+            "by": agent,
+            "display_name": self.shown_name(agent),
+            "alias": self.alias_of(agent),  # #522: "" for none
+            "home": home,
+            "repo": repo,
+            "owner": owner,
+            "kind": ask.kind,
+            "human": names.get(human, human) if human else None,
+            "need": card_text(ask.title, natsbus.ASK_TITLE_MAX) or "",
+            "at": ask.asked * 1000,
+            "end": ("answered" if ask.answered
+                    else "expired" if self._too_late(ask) else "open"),
+            # the anchor must also be one the asking agent's attestation names
+            "for_me": (human == me and me in names) if me else None,
+            "may_answer": (me in names) if me else None,
+            "agent_gone": gone,
+            "thread_id": ask.mm,
+            **self._unsigned_reaction(agent, ask.mm),  # #1265: only where there is one
+        }
 
     def _ranked(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """The rows as the page lists them, "for me" first and then by age, each with its `sent`."""
