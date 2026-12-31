@@ -481,11 +481,8 @@ def _step(out: _Pages, last: Mapping[str, Any] | None, page: list[Any], before: 
     """One page taken into `out`: the next page's cursor, None where the walk ends here."""
     if last is None:
         return None
-    for raw in page:
-        if (pid := _rid(raw)) and pid not in seen:
-            seen.add(pid)
-            out.raws.append(raw)
-    if stop and any(_rid(raw) in stop for raw in page):
+    _take_raws(out, page, seen)
+    if _joined(page, stop):
         out.joined = True
         return None
     if last.get("more") is not True:
@@ -495,6 +492,19 @@ def _step(out: _Pages, last: Mapping[str, Any] | None, page: list[Any], before: 
         out.ended, out.reason = ERROR, "the bridge said more but named no cursor"
         return None
     return nxt
+
+
+def _take_raws(out: _Pages, page: list[Any], seen: set[str]) -> None:
+    """The page's unseen posts appended to `out` and marked seen."""
+    for raw in page:
+        if (pid := _rid(raw)) and pid not in seen:
+            seen.add(pid)
+            out.raws.append(raw)
+
+
+def _joined(page: list[Any], stop: set[str]) -> bool:
+    """Whether the page holds a post of `stop`: the walk reached a thread it was reading."""
+    return bool(stop) and any(_rid(raw) in stop for raw in page)
 
 
 class _Cancelled(Exception):
