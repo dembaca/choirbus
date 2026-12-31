@@ -13,6 +13,9 @@ What each test holds:
 - two resumes at once: exactly one gets the name;
 - the old server still in its exit work: the hook waits for its lock, inside one deadline
   (DEADLINE_SEC, 5 s) that covers every wait of the run, and gives up on a lock nobody releases;
+- a server of this very number (an in-process `/resume`) holds the part's lock: `running` at once,
+  no wait, the part untouched;
+- a part that cannot be removed stops the move (`stuck`): one name, never two;
 - the number come round to the very session it ran before: the part stays, no forget, no search;
 - the old process alive: its name stays its own, this one gets a new one;
 - `/clear` or a reused process number with another session: no name moves;
@@ -30,12 +33,15 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 HOOK = ROOT / "vibe" / "hooks" / "session_start.py"
@@ -170,6 +176,39 @@ def test_the_number_come_round_to_its_own_session_keeps_its_part(tmp_path: Path)
     assert room.part("5555").read_text() == f"CB_SESSION_NONCE={NONCE}\n"
     at = int(re.search(r"CB_AT=(\d+)", room.record("5555").read_text()).group(1))
     assert abs(at - time.time()) <= 3  # the record is this run's, not the old one
+
+
+def test_a_server_of_this_very_number_answers_at_once(tmp_path: Path) -> None:
+    """42aq: a `/resume` inside a running Vibe comes as `source: resume`, and its own server holds
+    the part's lock for its whole run. The hook must not wait for it — the person's next message
+    would wait behind the hook — and the part stays as it is."""
+    room = Room(tmp_path)
+    room.ran("5555", "v-1")
+    fd = room.lock("5555")
+    try:
+        began = time.monotonic()
+        assert start(room, "5555", "resume", sid="v-1") == "running"
+        took = time.monotonic() - began
+    finally:
+        os.close(fd)
+    assert took < 2.0, took  # no deadline waited, just the run
+    assert room.part("5555").read_text() == f"CB_SESSION_NONCE={NONCE}\n"
+
+
+@pytest.mark.skipif(not hasattr(os, "chflags"), reason="no user file flags here (macOS)")
+def test_a_part_that_cannot_be_removed_stops_the_move(tmp_path: Path) -> None:
+    """42aq: a part that cannot be removed would stand beside this process's copy of the same
+    name. The move stops there (`stuck`) and the session gets a name of its own."""
+    room = Room(tmp_path)
+    room.ran("4321", "v-1")
+    part = room.part("4321")
+    os.chflags(part, stat.UF_IMMUTABLE)
+    try:
+        assert start(room, "5555", "resume") == "stuck"
+    finally:
+        os.chflags(part, 0)
+    assert not room.part("5555").exists()
+    assert part.read_text() == f"CB_SESSION_NONCE={NONCE}\n"
 
 
 def test_a_live_old_process_keeps_its_name(tmp_path: Path) -> None:

@@ -162,9 +162,9 @@ is_name_state_file() {
 # #532): also one set per process, and section 5 takes it by the lock beside it.
 NONCE_RE='^nonce-(vibe-[0-9a-f]{16}-[0-9]+|(sid-|opencode-|pi-)?[0-9a-f]{16})\.(env|lock)$'
 # The Vibe hook's record of the session a process runs (#1908: session-vibe-<folder key>-<pid>.env,
-# the first 16 hex of its session id's sha1 inside): no bot, no token, and a lock the hook holds
-# only while it runs. Section 5 takes both a week after they were written.
-RECORD_RE='^session-vibe-[0-9a-f]{16}-[0-9]+\.(env|lock)$'
+# the first 16 hex of its session id's sha1 inside): no bot, no token, and no lock of its own — the
+# hook locks only the part. Section 5 takes it a week after it was written.
+RECORD_RE='^session-vibe-[0-9a-f]{16}-[0-9]+\.env$'
 not_a_session() {
   is_state_file "$1" || [[ "$(basename "$1")" =~ $ENDPOINT_RE ]] || is_name_state_file "$1" \
     || [[ "$(basename "$1")" =~ $NONCE_RE ]] || [[ "$(basename "$1")" =~ $RECORD_RE ]]
@@ -516,13 +516,12 @@ sweep_old "start-stage lock(s) nobody holds, older than a day" 1440 SELF "$STATE
 # (cli/choirbus-login.sh).
 sweep_old "nonce file(s) of Vibe sessions no server holds, older than a day" 1440 "$STATE_DIR"/nonce-vibe-*.env
 sweep_old "nonce lock(s) of Vibe sessions no server holds, older than a day" 1440 SELF "$STATE_DIR"/nonce-vibe-*.lock
-# The record a Vibe session's session_start keeps of its process (#1908) goes with its lock a week
-# after it was written, not a day: the record is what a resume reads to find the part it hands on,
-# so it has to outlive the part of a crash, and nothing holds its lock past the hook's own run.
-# A session that runs longer than that keeps working; a resume of it after the record is gone
-# joins as a new agent, which is the span this accepts.
+# The record a Vibe session's session_start keeps of its process (#1908) goes a week after it was
+# written, not a day: the record is what a resume reads to find the part it hands on, so it has to
+# outlive the part of a crash. It has no lock of its own — the hook locks only the part — and a
+# session that runs longer than a week keeps working; a resume of it after the record is gone joins
+# as a new agent, which is the span this accepts.
 sweep_old "process record(s) of Vibe sessions older than a week" 10080 "$STATE_DIR"/session-vibe-*.env
-sweep_old "process record lock(s) of Vibe sessions older than a week" 10080 SELF "$STATE_DIR"/session-vibe-*.lock
 sweep_old "start stage report(s) of Vibe sessions older than 3 days" 4320 "$STATE_DIR"/start-stage-vibe-*.json
 shopt -u nullglob
 

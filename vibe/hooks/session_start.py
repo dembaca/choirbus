@@ -17,12 +17,14 @@ Two files per process, then:
 
 On `resume` the hook looks for a process file of this folder that names this session, and for
 one whose Vibe process is gone and whose part no server holds. It takes the lock beside **its
-own** part first and keeps it until the part is written: the settling server waits up to
+own** part first and keeps it until the part is written — without waiting for it, since a server
+of that very number holds it for its whole run — and the settling server waits up to
 session_file.NONCE_LOCK_WAIT_SEC (6 s) for that lock before it reads a part, so the order is the
-lock's and not Vibe's hook timing, and every wait of one run shares DEADLINE_SEC (5 s), so the
-hook is done before a server that waits gives up. Then: the part is read, the dead process's part
-and its process file are removed, and this process's part is written with the name — a crash in
-between costs the name, it never doubles it.
+lock's and not Vibe's hook timing. The waits the hook does make (a dying old process, the old
+part's lock) share DEADLINE_SEC (5 s), so it is done before a server that waits gives up. Then:
+the part is read, the dead process's part and its process file are removed, and this process's
+part is written with the name — a crash in between costs the name, it never doubles it, and a
+part that cannot be removed stops the move there, with the old name and not two.
 
 A new Vibe process in the same folder can also get the number an earlier one had — process
 numbers come round again after a reboot — and would then find that session's files. So `startup`
@@ -263,8 +265,10 @@ def _move(payload: dict[str, Any], own: Path, before: int, end: float) -> str:
                 return "gone"  # no part, or none the server would take: a name of its own
             try:
                 old.unlink()  # the dead process's part goes before this one's is written
+            except FileNotFoundError:
+                pass  # already gone: nothing to write beside
             except OSError:
-                pass
+                return "stuck"  # the old part stays where it is: one name, never two
             try:
                 record.unlink()  # and its record, so no later resume finds it twice
             except OSError:
@@ -279,12 +283,13 @@ def _move(payload: dict[str, Any], own: Path, before: int, end: float) -> str:
 def resume(payload: dict[str, Any], own: Path, before: int, prior: dict[str, str]) -> str:
     """A resume in a new process: keep the part when this number already ran this session (`prior`,
     read before this run's record was written), else forget what a dead session left under the
-    number and hand this session's part on (#1908). The lock beside `own` is taken first and held
-    until the part is written, so the settling server waits for this (session_file._hold_nonce),
-    and every wait of the run shares DEADLINE_SEC."""
+    number and hand this session's part on (#1908). The lock beside `own` is taken and held until
+    the part is written, so the settling server waits for this (session_file._hold_nonce); it is
+    taken without waiting, since a server of this very number holds it for its whole run (an
+    in-process `/resume`), and the deadline of the run covers the old process and the old part."""
     end = time.monotonic() + DEADLINE_SEC
     lock = own.with_suffix(".lock")
-    fd = _lock(lock, _left(end))
+    fd = _lock(lock, 0.0)
     if fd is None:
         return "running"  # a server of this very number runs: nothing here is ours
     try:

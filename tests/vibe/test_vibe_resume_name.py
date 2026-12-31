@@ -12,6 +12,11 @@ must hand the part on: the same nonce, the same name, the same open task and rea
     uv run --directory mcp pytest ../tests/vibe/test_vibe_resume_name.py -s
 
 Without `vibe` on the PATH it is SKIPPED, with that reason.
+
+What it does not prove: the part is planted and so is the process number (the copied
+`hook-lib.sh`'s `CB_TEST_VIBE_PID`, as in every test of this folder), so it shows the hook and the
+resume, not a real server's part. Nothing in the server removes a part at its end, so a real one
+stands there to be handed on.
 """
 
 from __future__ import annotations
