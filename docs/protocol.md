@@ -906,8 +906,10 @@ deletes it 10 s later under the person's lock, so nothing outlives the read. A
 latest read is the service's own search: it makes and drops consumers to bisect
 the stream for the agent's ten newest posts, so the page costs one read. 403
 `you are not a member of this home` is the page's lock, 404 a home that is not
-(the console's own 404 names a root the stream no longer holds), 429 the 31st
-read of a minute, 400 a read that is none of the three.
+(the console's own 404 names a root the stream no longer holds; an older login
+service's plain 404 of the read answers a 503, no verdict), 429 past the
+bucket — thirty reads at once, then thirty a minute — 400 a read that is none
+of the three.
 
 The console server answers the page. `GET /v1/threads/<id>?next=<cursor>`: one
 page of the root and its replies, `{"posts":[…],"next":"<cursor>"}`, at most 50

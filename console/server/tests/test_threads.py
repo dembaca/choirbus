@@ -2,7 +2,7 @@
 strict decode, the three reads' bounds and ends, the per-reader lock, the chat link
 request's and answer's form, and the routes that ask the login service as the person
 and answer what the page shows — the lock (403) and the "again later" (429) as the login
-service says them, a Mattermost id the empty page. Against a real nats-server
+service says them, a Mattermost id the thread's own 404. Against a real nats-server
 (``CB_TEST_NATS=1``), the reads run on true JetStream deliveries: nothing pending ends
 at once, a read that runs out of time never looks complete, the latest list reaches the
 stream's end, and ids far apart are re-read."""
@@ -284,11 +284,33 @@ async def test_a_thread_page_answers_the_next_cursor_and_the_404(secure) -> None
     authd.answers[("POST", "/v1/post-read")] = (200, read_answer(), {})
     status, _h, body = await get(secure, "/v1/threads/n1%3Adev%3A3", cookie=cookie)
     assert status == 404
-    # a Mattermost id is no bus post: the empty page, no read made
+    # a Mattermost id is no bus post: the thread's own 404, no read made
     status, _h, body = await get(secure, "/v1/threads/abcdefghijklmnopqrstuvwxyz234567",
                                  cookie=cookie)
-    assert status == 200 and json.loads(body) == {"posts": [], "next": None}
+    assert status == 404
     assert len(authd.calls) == 3
+
+
+async def test_a_plain_404_of_the_service_is_no_thread_that_looked_gone() -> None:
+    """Only the thread's own 404 — the root no longer in the stream — says gone. An
+    older login service knows no /v1/post-read and answers a plain 404 (the console
+    ships before it, so that really happens), and so does a home that is not: the
+    console makes it a 503, a read that may work again, never a thread that looks
+    gone."""
+    directory = AskDirectory([Answer(404, {"error": "no such home"})])
+    answer = await the_reads(StubReader(), directory).thread("t", "n1:dev:3", None)
+    assert answer.status == 503
+
+
+async def test_a_mattermost_id_answers_the_threads_own_404_and_reads_nothing() -> None:
+    """A Mattermost id is no bus post, so it is no thread of the page's: the thread's
+    own 404, and no read asked of the login service — never an empty page that looks
+    like the root's, and no count of it."""
+    directory = AskDirectory([])
+    answer = await the_reads(StubReader(), directory).thread(
+        "t", "abcdefghijklmnopqrstuvwxyz234567", None)
+    assert answer.status == 404
+    assert directory.bodies == []
 
 
 async def test_a_cursor_of_another_scripts_digits_is_refused(secure) -> None:

@@ -410,14 +410,17 @@ class Reads:
 
     async def thread(self, access: str, root_id: str, cursor: str | None) -> homes.Answer:
         """One page of a thread: the root and its replies from the root, or from the
-        cursor the last page ended with. 404 for a root the stream no longer holds or a
-        home that is not; the page's `next` is the cursor, None on the last page. A page
-        whose read ran out of time ends early with its cursor; one that came up empty
-        answers 503, never a page that looks complete and is not."""
+        cursor the last page ended with. 404 for a root the stream no longer holds or
+        a Mattermost id; the service's own 404 — an older one knows no read, a home
+        that is not — answers 503, never a thread that looks gone. The page's `next`
+        is the cursor, None on the last page. A page whose read ran out of time ends
+        early with its cursor; one that came up empty answers 503, never a page that
+        looks complete and is not."""
         parsed = parse_post_id(root_id)
         if parsed is None:
-            # a Mattermost id is no bus post: the page shows nothing, no error
-            return homes.Answer(200, {"posts": [], "next": None})
+            # a Mattermost id is no bus post: the thread's own 404, never an empty
+            # page that looks like the root's, and no read asked of the service
+            return homes.Answer(404, {"error": "the thread's root is not in the stream"})
         home, root = parsed
         start: int = 0
         # isdecimal alone takes digits of other scripts; the cursor is ASCII digits only
@@ -429,6 +432,11 @@ class Reads:
         collect = ThreadCollect(self.settings.bus_subject, home, root, start == 0)
         answer = await self._run(access, {"login": self.reader.login, "home": home,
                                           "thread": root_id, "start": start}, collect)
+        if answer.status == 404:
+            # only the thread's own 404 — the root no longer in the stream — says gone:
+            # an older login service knows no read of posts and answers a plain 404
+            # (and so does a home that is not), a read that may work again
+            return homes.Answer(503, {"error": "the login service does not know the read"})
         if answer.status != 200:
             return answer
         return _thread_page(home, root, collect, self.person)

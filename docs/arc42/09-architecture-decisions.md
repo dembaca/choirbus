@@ -2654,7 +2654,7 @@ subject, so no NATS filter selects one thread. Direct messages are read only by 
    after the ids the last read passed are done — found, or no longer in the stream — so a deleted id blocks no later
    one and costs one read, not all four. Pending 0 ends a read before it ran; on the root's page it answers 404. A
    read that runs out of time never looks complete: the thread answers its partial page with the cursor, latest and
-   ids 503. A root outside the stream answers 404, a Mattermost id the empty list. **The chat's link** beside a
+   ids 503. A root outside the stream answers 404, a Mattermost id the thread's own 404. **The chat's link** beside a
    thread is the bridge's answer to the console's own request (`req.chatlinks.<anchor>.<login>`): a permalink when
    the bridge holds one, none without — no bridge, no copy, no answer, no link that names a site other than the
    console's configured chat's (`CB_CONSOLE_CHAT_SITE`; unset, none is): no link and no error. The console asks no
