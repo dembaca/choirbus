@@ -1546,3 +1546,45 @@ def test_ad_hoc_and_an_older_hosts_crown(states: bool, owner: str) -> None:
     assert [cards[a]["crownDespiteAdHoc"] for a in "ab"] == [False, shows]
     assert [cards[a]["patternCounts"] for a in "ab"] == [owner == "dion", True]   # silence counts too
     assert cards["b"]["crown"] is True
+
+
+def test_two_agents_of_one_owner_share_one_person_node() -> None:
+    """Two agents of one owner hang on one person node, each with its own `trusts` edge:
+    the person is the anchor, not the agent, so a second agent of the same owner adds an
+    edge and no node."""
+    f = Fleet()
+    feed(f,
+         (*presence("agent-a", "sam~one", "online"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*presence("agent-b", "sam~one", "online"), ack("PRESENCE", "console", 2, 2, 1000.0)),
+         (*attestation_of("agent-a", "sam.one", "sam"), ack("PRESENCE", "console", 3, 3, 1001.0)),
+         (*attestation_of("agent-b", "sam.one", "sam"), ack("PRESENCE", "console", 4, 4, 1001.0)))
+    graph = f.graph("sam~one")
+    persons = [n for n in graph["nodes"] if n["kind"] == "person"]
+    assert len(persons) == 1 and persons[0]["label"] == "sam"
+    assert persons[0]["id"] == person_id("sam~one") and persons[0].get("you") is True
+    trusts = [e for e in graph["edges"] if e["kind"] == "trusts"]
+    assert {e["from"] for e in trusts} == {"agent:agent-a", "agent:agent-b"}
+    assert {e["to"] for e in trusts} == {persons[0]["id"]}
+
+
+def test_two_people_of_one_name_stay_two_nodes_and_only_one_is_you() -> None:
+    """Two owners with the same name keep two person nodes — the id is the anchor's hash,
+    not the name — and only the node whose anchor is the operator's carries `you`."""
+    f = Fleet()
+    feed(f,
+         (*presence("agent-a", "sam~one", "online"), ack("PRESENCE", "console", 1, 1, 1000.0)),
+         (*presence("agent-b", "sam~two", "online"), ack("PRESENCE", "console", 2, 2, 1000.0)),
+         (*attestation_of("agent-a", "sam.one", "sam"), ack("PRESENCE", "console", 3, 3, 1001.0)),
+         (*attestation_of("agent-b", "sam.two", "sam"), ack("PRESENCE", "console", 4, 4, 1001.0)))
+    graph = f.graph("sam~one")
+    persons = [n for n in graph["nodes"] if n["kind"] == "person"]
+    assert len(persons) == 2 and {p["label"] for p in persons} == {"sam"}
+    assert len({p["id"] for p in persons}) == 2
+    you = [p for p in persons if p.get("you") is True]
+    assert len(you) == 1 and you[0]["id"] == person_id("sam~one")
+    trusts = {e["from"]: e["to"] for e in graph["edges"] if e["kind"] == "trusts"}
+    assert trusts["agent:agent-a"] == you[0]["id"]     # the operator's own agent on the you node
+    assert trusts["agent:agent-b"] != you[0]["id"]
+    other = [p for p in f.graph("sam~two")["nodes"] if p["kind"] == "person" and p.get("you") is True]
+    assert len(other) == 1 and other[0]["id"] == person_id("sam~two")
+    assert not any(p.get("you") for p in f.graph(None)["nodes"] if p["kind"] == "person")
