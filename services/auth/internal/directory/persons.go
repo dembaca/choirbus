@@ -175,8 +175,10 @@ const TrustHomesMax = SphereHomesMax
 // with no agent of theirs there, so that a signed setting waits on the carrier for an agent that
 // starts later. Each part sorted, a home once. Open is homesOf's: neither halted nor retired; a
 // home offered for a handover stays its owner's and its members', while its groups give nobody
-// anything (GroupsOpen). At most TrustHomesMax: the homes of the agents are never cut before
-// the others, and cut says that some were left out, which get no right. Without an anchor in
+// anything (GroupsOpen). At most TrustHomesMax, which bounds only the homes without an agent:
+// the homes of the agents are never cut, also when they alone are more (they had the right
+// before 0.134.0, without a bound, and each has an answer subject in the credential anyway),
+// and cut says that some of the others were left out, which get no right. Without an anchor in
 // the directory there is no right at all, as in TrustHomes. Read at every issue, so a member
 // who was removed has no right in the next credential. Fails closed: a read that fails is an
 // error, no partial list.
@@ -204,8 +206,8 @@ func (p Persons) TrustHomesOf(ctx context.Context, who Who) (homes []string, cut
 			homes = append(homes, h)
 		}
 	}
-	if len(homes) > TrustHomesMax {
-		return homes[:TrustHomesMax], true, nil
+	if bound := max(TrustHomesMax, agents); len(homes) > bound {
+		return homes[:bound], true, nil
 	}
 	return homes, false, nil
 }

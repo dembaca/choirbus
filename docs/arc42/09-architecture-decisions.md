@@ -5152,7 +5152,7 @@ once.
 
 ### Amendment 2026-12-31: the carrier also takes a person's records for the open homes they own or belong to
 
-**Status:** Decided 2026-12-31 ([#1902](https://github.com/dembaca/choirbus/issues/1902)); the login service's part
+**Status:** Decided by the owner, 2026-12-31 (the proposal n1:ai-agent-bus-dev:71202 and the owner's answer, post `u4khywzn1fdguy7j35rgb8syyc`; [#1902](https://github.com/dembaca/choirbus/issues/1902)); the login service's part
 built for 0.134.0, the console's part not yet.
 
 Until 0.133.x the login service gave a person the right to publish on
@@ -5175,8 +5175,9 @@ retired. A home offered for a handover stays its owner's and its members' until
 the handover is accepted, while its groups give nobody anything in that time
 (ADR-043 point 4). The list is read at every issue of a credential and holds at
 most 64 homes, the bound of a member's sphere (ADR-035 point 2): the homes of
-the person's agents come first and are never cut before the others, the rest
-follow by name, and a home beyond the bound gets no right, which the login
+the person's agents come first and are never cut, also when they alone are more
+than 64 (they had the right before, without a bound), the rest follow by name
+while there is room, and a home beyond the bound gets no right, which the login
 service logs.
 
 **Why a membership gives the right now, though point 8 said it does not.** What
@@ -5212,8 +5213,8 @@ changes nothing at a host.
   2026-12-23, point 2). So a record waits for every installation that has run
   an agent of the person before, not for a brand-new one. An installation whose
   entry in the login store was lost looks like a new one.
-- **The bound of 64 homes.** A person with more gets no right for the rest, and
-  a setting does not reach them.
+- **The bound of 64 homes.** A person with more gets no right for the homes
+  beyond it in which no agent of theirs runs, and a setting does not reach them.
 
 **Consequences:** the stream's shared total (point 8) is open to every member
 of the bus who owns or belongs to an open home, no longer only to those with an
@@ -10710,7 +10711,9 @@ narrower than `view-users` reads a group's members.
    agent's trust list: trusted humans come from the host's own settings, attested by the login service
    (`callout.Service.attest`, [RT-6.16](06-runtime-view.md#616-who-may-wake-an-agent)), and a group changes no
    attestation. Their posts are not `from_trusted_human`, and they approve nothing
-   ([RT-6.11](06-runtime-view.md#611-asking-a-human)). Their answer right in the console stays ADR-035's:
+   ([RT-6.11](06-runtime-view.md#611-asking-a-human)). From 0.134.0 they may leave their own signed
+   settings for their own agents in the home (ADR-024's amendment of 2026-12-31); no other person's agent
+   trusts them by that. Their answer right in the console stays ADR-035's:
    only asks of agents that are theirs or trust them. The build adds tests that prove it: in
    `services/auth/internal/callout`, a person in a home only through a group is granted the home but is in no
    agent's attestation and gets no answer subject for an agent that does not trust them; and in `mcp/tests/`,

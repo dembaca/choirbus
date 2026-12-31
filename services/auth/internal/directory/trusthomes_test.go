@@ -192,3 +192,29 @@ func TestTheTrustHomesAreBoundedWithTheAgentsHomesFirst(t *testing.T) {
 		t.Fatalf("over the bound: %d homes, cut %v: %v", len(got), cut, got)
 	}
 }
+
+// A person with agents in more homes than the bound keeps every one of them, as before 0.134.0,
+// when the list had no bound: the bound leaves out only homes without an agent of theirs.
+func TestTheHomesOfThePersonsAgentsAreNeverCutByTheBound(t *testing.T) {
+	s, p := trustHomesLab(t)
+	exp := time.Now().Add(time.Hour).Unix()
+	agents := []string{"norecord", "xhome"}
+	for i := range TrustHomesMax + 3 {
+		h := "g" + strconv.Itoa(1000+i)
+		agents = append(agents, h)
+		must(t, s.PutAgentTrust(ctx(t), AgentTrust{Agent: "a-" + h, Owner: "sub-ann.k", Channels: []string{h}, Home: h, Exp: exp}))
+	}
+	slices.Sort(agents)
+	got, cut := trustHomesOf(t, p, Who{Sub: "sub-ann"})
+	if cut || !slices.Equal(got, agents) {
+		t.Fatalf("agents' homes alone: %d homes, cut %v: %v", len(got), cut, got)
+	}
+	own, err := p.TrustHomes(ctx(t), "sub-ann")
+	must(t, err)
+	want(t, slices.Equal(own, agents), "TrustHomes %v", own)
+	putHomes(t, s, Channel{Name: "a-owned-no-agent", Owner: "sub-ann"})
+	got, cut = trustHomesOf(t, p, Who{Sub: "sub-ann"})
+	if !cut || !slices.Equal(got, agents) {
+		t.Fatalf("with a home without an agent: %d homes, cut %v: %v", len(got), cut, got)
+	}
+}

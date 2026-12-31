@@ -3,7 +3,9 @@ package callout
 // A home's Keycloak groups at each credential (ADR-043 point 5, RT-6.61): an agent's channels,
 // a member's sphere and an operator's channels are granted from the group claim of the token
 // presented at that issue, never from stored state. A group member is a member and nothing more:
-// no attestation, no trust and no answer right of their own (ADR-043 point 8).
+// no attestation, no trust and no answer right of their own (ADR-043 point 8). The trust right
+// below (GroupTrustHomes) is no trust either: it lets them leave their own signed settings for
+// their own agents, and no other person's agent trusts them by it.
 
 import (
 	"context"
