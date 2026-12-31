@@ -313,6 +313,40 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     await vi.waitFor(() => { expect(sent).toHaveLength(1) })
   })
 
+  it("saves a second time in the same page before the next poll: the own copy is the number in force (RT-6.70)", async () => {
+    const sent: TrustSend[] = []
+    const box: { own?: OwnPatterns } = { own: ownOf({ iat: fresh - 1000, until: fresh + 5000, pattern: "coordinator" }) }
+    const p = page([], sent, box.own, VIEW, async () => box.own)
+    p.pick("Reviewers", "Yes")
+    p.click("Save with passkey")
+    await vi.waitFor(() => { expect(sent).toHaveLength(1) })
+    const kept = loadPattern("hu-dion", "alpha")!
+    box.own = ownOf({ iat: kept.iat, until: kept.until, pattern: kept.pattern, reviewers: "designated" } as never)
+    p.pick("Reviewers", "No")
+    p.click("Save with passkey")
+    await vi.waitFor(() => { expect(sent).toHaveLength(2) })
+    expect(p.shown()).not.toContain("Changed meanwhile")
+  })
+
+  it("compares the number in force at the click only with the bus's: equal sends, smaller is unread, larger moved (RT-6.70)", async () => {
+    const bus = ownOf({ pattern: "coordinator", iat: fresh - 50, until: fresh + 600 })
+    for (const [second, shown] of [[fresh - 40, ""], [fresh - 50, "Not sent: could not read the current setting."],
+      [fresh - 30, "Changed meanwhile"]] as const) {
+      forget()
+      for (const [k, v] of Object.entries(pageGlobals())) vi.stubGlobal(k, v)
+      savePattern("hu-dion", "alpha", { pattern: "coordinator", iat: fresh - 40, until: fresh + TERM_MAX })
+      const sent: TrustSend[] = []
+      const p = page([], sent, bus, VIEW, async () => ownOf({ pattern: "coordinator", iat: second, until: fresh + 600 }))
+      p.pick("Reviewers", "Yes")
+      p.click("Save with passkey")
+      if (shown === "") await vi.waitFor(() => { expect(sent).toHaveLength(1) })
+      else {
+        await vi.waitFor(() => { expect(p.shown()).toContain(shown) })
+        expect(sent).toEqual([])
+      }
+    }
+  })
+
   it("renews nothing while Reviewers is unknown", () => {
     expect(page([card({ pattern: "ad-hoc", patternCounts: true })]).renew()).toBeUndefined()
   })

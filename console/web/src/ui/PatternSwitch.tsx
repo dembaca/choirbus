@@ -101,8 +101,17 @@ export interface PatternBy {
 }
 
 /** What the page showed of the own record at the click: a switch nobody picked is signed with its value read
- * back (`readPattern`), never with a guess; `iat`: the number of the record read back. */
-export interface Unpicked { pattern?: Pattern; reviewers?: boolean; iat: number }
+ * back (`readPattern`), never with a guess; `iat`: the number in force at the click (`numberAt`), null where the
+ * page read nothing. */
+export interface Unpicked { pattern?: Pattern; reviewers?: boolean; iat: number | null }
+
+/** The number of the record in force: this browser's own copy where `readPattern` counts it (SETTLE_SEC),
+ * else the newest one read back from the bus; null where the read cannot tell. */
+function numberAt(saved: SavedPattern | null, own: OwnPatterns | undefined, home: string, now: number): number | null {
+  const stands = readPattern(saved, own, home, now)
+  if (stands === undefined) return null
+  return stands !== null && stands === saved ? saved.iat : readNumber(own, home)
+}
 
 /** Where the own record changed between the click and the send. */
 export class PatternMoved extends Error {
@@ -130,14 +139,16 @@ async function reread(by: PatternBy): Promise<OwnPatterns | undefined> {
   }
 }
 
-/** Reads the own record again, after the gesture: what the page co-signed must still stand (RT-6.70 step 8);
- * a read that fails, times out or cannot tell sends nothing either. */
+/** Reads the own record again, after the gesture: what the page co-signed must still stand (RT-6.70 step 8).
+ * The number in force at the click is compared only with what the second read brings from the bus, never with
+ * this browser's copy: a larger one changed meanwhile; a smaller one, or a read that fails, times out or cannot
+ * tell, sends nothing either. */
 async function stillStands(by: PatternBy, home: string, was: Unpicked): Promise<void> {
   if (was.pattern === undefined && was.reviewers === undefined) return // both picked: nothing co-signed
   const own = await reread(by)
-  const now = own && readPattern(loadPattern(by.anchor, home), own, home, nowSec())
-  if (now === undefined) throw new PatternUnread()
-  if (readNumber(own, home) !== was.iat) throw new PatternMoved()
+  const now = own && readPattern(null, own, home, nowSec())
+  if (now === undefined || was.iat === null || readNumber(own, home) < was.iat) throw new PatternUnread()
+  if (readNumber(own, home) > was.iat) throw new PatternMoved()
   if (was.pattern !== undefined && (now?.pattern ?? "coordinator") !== was.pattern) throw new PatternMoved()
   if (was.reviewers !== undefined && (now?.reviewers === true) !== was.reviewers) throw new PatternMoved()
 }
@@ -225,11 +236,11 @@ interface Signs { pattern: Pattern | null; reviewers: boolean | null; unpicked: 
 /** What a save signs: the person's pick, else the value read back (`readPattern`); null where it must be picked.
  * `unpicked`: what of it the person did not pick, checked again after the gesture. */
 function toSign(picked: Pattern | null, pickedReviewers: boolean | null, stands: SavedPattern | null | undefined,
-  own: OwnPatterns | undefined, home: string): Signs {
+  iat: number | null): Signs {
   const known = stands !== undefined
   const pattern = picked ?? (known ? stands?.pattern ?? "coordinator" : null)
   const reviewers = pickedReviewers ?? (known ? stands?.reviewers === true : null)
-  const unpicked: Unpicked = { iat: readNumber(own, home), ...(picked === null && pattern !== null ? { pattern } : {}),
+  const unpicked: Unpicked = { iat, ...(picked === null && pattern !== null ? { pattern } : {}),
     ...(pickedReviewers === null && reviewers !== null ? { reviewers } : {}) }
   return { pattern, reviewers, unpicked, hint: { pattern: picked === null && !known, reviewers: pickedReviewers === null && !known } }
 }
@@ -250,7 +261,8 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
   const stands = readPattern(saved, by.own, home, nowSec())
   const shown = picked ?? stated
   const reviewers = pickedReviewers ?? reviewersStand
-  const { pattern: signs, reviewers: signsReviewers, unpicked, hint } = toSign(picked, pickedReviewers, stands, by.own, home)
+  const { pattern: signs, reviewers: signsReviewers, unpicked, hint } = toSign(picked, pickedReviewers, stands,
+    numberAt(saved, by.own, home, nowSec()))
   const none = shown === "ad-hoc"
   const term = none || reviewers === true // the record ends what it says after its term
   const switched = shown !== stated || reviewers !== reviewersStand
