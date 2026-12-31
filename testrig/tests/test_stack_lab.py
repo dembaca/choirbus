@@ -9,6 +9,7 @@ resume is the same session. (The stack's own `smoke_common.Agent` clears the hom
 from __future__ import annotations
 
 import importlib.util
+import re
 import sys
 import types
 from pathlib import Path
@@ -47,11 +48,14 @@ class _Agent:
     async def approve(self) -> bool:
         return True
 
-    async def on_bus(self) -> dict[str, Any]:
-        return {"on_bus": True}
+    def log(self) -> str:
+        """The server's stderr, as `smoke_common.Agent.log` reads it: empty, so no login link is asked for."""
+        return ""
 
     async def call(self, tool: str, **_args: Any) -> Any:
-        return {"id": f"nats-{self.name}"} if tool == "get_me" else {}
+        if tool == "get_me":
+            return {"id": f"nats-{self.name}"}
+        return {"on_bus": True} if tool == "bus_info" else {}
 
 
 @pytest.fixture
@@ -62,6 +66,7 @@ def lab(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     stub.HOME_CH = "web-app"
     stub.RUN = tmp_path / "run"
     stub.Agent = _Agent
+    stub.LINK = re.compile(r"open (http\S+), log in as yourself and type the code (\S+)")
     monkeypatch.setitem(sys.modules, "smoke_common", stub)
     spec = importlib.util.spec_from_file_location("stack_lab_under_test", STACK_LAB)
     assert spec is not None and spec.loader is not None

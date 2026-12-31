@@ -86,13 +86,9 @@ class StackSession(ScriptedAgent):
         if self._client is not None:
             raise RuntimeError(f"{self.label}: process {self.processes} still runs")
         client = _StackAgent(self.label, self.home, fresh=self.processes == 0)
-        client.fresh = self.processes == 0
         await client.__aenter__()
         try:
-            if not await client.approve():  # the device login answered as alice; its link is never read out
-                raise RuntimeError(f"{self.label}: the login link was not answered")
-            print("STEP login approved", flush=True)  # fixed words for a red run's log (7dw7, 76549)
-            info = await client.on_bus()
+            info = await self._up(client)
             if not info.get("on_bus"):
                 # `bus_info` carries the login's link and code while the login waits: a runner's log is public,
                 # so its field names alone may stand here (jm53, n1:ai-agent-bus-dev:76376)
@@ -106,6 +102,29 @@ class StackSession(ScriptedAgent):
         self.processes += 1
         me = await client.call("get_me")
         self.name = str(me.get("id") or "") if isinstance(me, dict) else ""
+
+    async def _up(self, client: _StackAgent, timeout: float = 120.0) -> dict[str, Any]:
+        """`bus_info` once the process is on the bus; a login is answered where the process asks for one.
+
+        Only a session's first process logs in: a resumed one finds the credential its predecessor left in the
+        home and prints no link, so waiting for a link there is waiting for something that never comes - the
+        second run of the scripted part failed exactly so (run 53022336799, `STEP agent ended` then the login).
+        """
+        end = time.monotonic() + timeout
+        asked = False
+        info: Any = {}
+        while True:
+            info = await client.call("bus_info")
+            if isinstance(info, dict) and info.get("on_bus"):
+                return info
+            if not asked and stack.LINK.search(client.log()):
+                asked = True
+                if not await client.approve():  # the device login answered as alice; its link is never read out
+                    raise RuntimeError(f"{self.label}: the login link was not answered")
+                print("STEP login approved", flush=True)  # fixed words for a red run's log (7dw7, 76549)
+            if time.monotonic() >= end:
+                return info if isinstance(info, dict) else {}
+            await asyncio.sleep(0.5)
 
     async def end(self) -> None:
         client, self._client, self.proc = self._client, None, None
