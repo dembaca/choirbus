@@ -1609,6 +1609,22 @@ hosts), or everything at once per tenant; rejected for a flag per channel in the
 - Minus: the wire layer follows a protocol description that changes often; the pinned version moves only on
   purpose.
 
+4. **Acceptance with numbers**, to the owner:
+
+   | Question | Passed when | Failed when |
+   |----------|-------------|-------------|
+   | Delivery, 100 messages per fault | no loss; p95 wait no worse than the Mattermost bus | one loss |
+   | Coordinator, 50 hard stops; 100 human posts under fault | take-over within 30 s at p95; nothing handled twice or lost | handled twice or lost |
+   | Device approvals over those runs | one per agent; another only after 30 idle days or a revocation | a second one inside 30 days without either |
+   | Identity, at least 10 forgeries (agent as agent, as human, foreign owner, expired token; replays of a Keycloak token, a NATS message, an old approval) | all refused | one passes |
+   | No rule relies on order (`mcp/tests/test_inbox_risks.py` against NATS, out of order and redelivered) | all pass, nothing lost at a restart | one fails |
+   | Unchanged tools | no schema change; at least 90 % of scenarios unchanged | an agent needs a changed instruction |
+   | Tenant separation, of agents and of the bridge | nothing of the other tenant read, sent or vouched for | access succeeds |
+
+   The 30 s take-over is a new target, not a comparison (the Mattermost lease was 150 s). The runs restart NATS
+   and include Claude Code, pi or OpenCode and a foreign agent. For the last piece the cutover (point 14) put the
+   lab's smoke test in place of these rows.
+
 **Risks created:** forged identity through the login service or the bridge, a disabled person's remaining access,
 new points of failure (RISK-09 to RISK-11), the token readable under corral (RISK-26), its keeping and binding to
 the host (RISK-27), an emergency brake that stops only at the next issue (RISK-28), device-code phishing (RISK-29),
@@ -3374,7 +3390,7 @@ anchors stay and have to be named, not denied.
   version's signature against a chain of keys, with protection against a
   downgrade (RISK-33, RISK-42); trust from the login service alone only with
   the owner's host's consent (a host that pins keeps its own, ADR-024); the settings outside the
-  fingerprint under it (RISK-41).
+  fingerprint under it (RISK-41). The goal does not plan the build tasks 5, 6 and 9 yet; four eyes and the log are planned in ADR-025.
 - **It puts three of the owner's decisions up for a partial take-back** (the
   paper's section 7.5): that the bridge alone vouches for people over NATS, by
   its publish right with no signature per event (ADR-016's addition of
@@ -3471,7 +3487,12 @@ anchors stay and have to be named, not denied.
      relay log of the count shows why the list matters: 10 prompts in one
      afternoon, all for one tool that writes a comment.
    - **No host keeps that list** (2026-12-31, #1550): nothing reads a tool
-     list, so every permission prompt is `host` today, whatever its tool.
+     list, so every permission prompt is `host` today, whatever its tool. A
+     prompt carries no class of its own, since it is no ask: its verdict takes
+     the `host` proof (`mcp/src/choirbus/approvals.py:169`, `:304`, where a
+     `signed-verdict` needs the passkey's assertion as `class: host` does; the
+     `host` actions `permission` and `tool` are
+     [askclass.py:21-25](../mcp/src/choirbus/askclass.py)).
    - **Readers.** A reader (the console, the bridge, another agent) shows the
      class it is given. A class it does not know counts as `host`. An ask
      without the field, as every ask from a server before 0.125.0, is shown as
@@ -5426,6 +5447,44 @@ once.
    claims still get no page that acts: they stay on
    the command line, with the signing page of point 7 and the log.
 
+**What the build takes from this (named, not designed):**
+
+- the record kinds `mandate`, `standing-rule`, `ask-mode` and `debug`, with
+  their test vectors in ADR-022's shared file;
+- the MCP server's side:
+  - its check of the records and the newest `iat` kept per record;
+  - the rule's count ledger and `from`;
+  - the answer to an ask (`approved_by`) and its `fyi` with the commit;
+  - the terminal lines, the `fyi`s on accepting a record, and `bus_info`;
+- `choirbus-trust records off`;
+- the console's pages per home:
+  - mandate, ask mode and debug;
+  - the standing rules, with what the host checks and does not shown line by
+    line, and `from: any` said in words;
+  - the bridge's state;
+  - the person's invitations and pins (ADR-024);
+- the carrier subjects per home and per agent, and their stream;
+- the log:
+  - its streams per home and for the administrators, their chains, and the
+    login service's sole append right;
+  - the kept heads and the fork check in the console, the bridge and the MCP
+    server;
+  - its retention settings;
+- the login service's side of four eyes:
+  - proposals, consents and the signing-only page;
+  - the command line's refusal without both;
+  - the 72-hour wait with notices and objections;
+- the administrator's page;
+- the changes to Sections 6 (RT-6.25, RT-6.26, RT-6.31) and 8.2 and the risk
+  register, with the code;
+- a test per right, as ADR-020 asks. With each of these in hand, try to set a
+  mandate, a mode or a standing rule another owner's host takes, or apply a
+  four-eyes act alone, and fail:
+  - the bridge's key;
+  - a chat account;
+  - a home's owner;
+  - one administrator's account and key.
+
 **What the owner accepts with ADR-020 to ADR-025** (the goal's last step, one
 ask):
 
@@ -6613,6 +6672,81 @@ a host's pattern or make the partner approve, and fail. Later: the partner (kind
      the signer is built.
    - **Several reviewers in one record.** Not proposed: each reviewer has its
      own, so one turned reviewer cannot speak for another.
+
+**What the build takes from this (named, not designed):**
+
+- the record kinds `review-record`, `review-withdraw` and `review-host`, with
+  their test vectors;
+- the signer on the host's side (`choirbus-review-signer`):
+  - its host key, its socket into the sandbox, the session it serves;
+  - its own bare clone and merge, its read of the home's stream for
+    `authors`, its forge read for `ci`, with read-only credentials of its own;
+  - the test sandbox it starts and reads;
+  - its refusals: an author, an author's run, an unreadable stream;
+- the session's `run` in its presence, so the signer can compare it;
+- the MCP server's side:
+  - a `review` tool that hands the request to the signer and returns at once,
+    and the event with its outcome;
+  - `ask_human`'s `review` argument, the base commit in the typed object, the
+    check of point 2 and point 4, the card's line, and the tree check after a
+    merge;
+- the subject `<bus>.review.<agent>.*` in the login service's grants
+  (RT-6.37 step 1);
+- the standing rule's `requires` field and its check (ADR-025 point 3);
+- the console's page for `review-host` (with its `isolation` question) and
+  for `requires`, with its warning;
+- the host's `off` for a `review-host` record (point 2);
+- the log entry in the home's chain (ADR-025 point 6);
+- the changes to RT-6.11 (the ask's `review` argument, the base commit and
+  the card), RT-6.14 (the `REVIEW` word and the findings post), RT-6.19 (an
+  open review followed up), RT-6.37 (the grant) and a new scenario for the
+  review record, with their tests;
+- a test per right, as ADR-020 asks. With the agent's sandbox, the author's
+  session, a session of its run, a host no pinned person certified, a key
+  switched off, a backdated record, a withdrawn record or one for another
+  `base`, try to make a rule answer, and fail.
+
+**Alternatives:**
+
+- **The MCP server signs.** Rejected: under corral it runs in the sandbox,
+  without one the agent is the person, so its key is the agent's (Context).
+- **The signer runs the tests itself.** Rejected: the change's code would run
+  beside the key.
+- **The login service certifies each session's key.** Not proposed: it
+  would make the login service alone say whose review counts, which ADR-024
+  takes back for trust, and the key would still sit with the agent.
+- **The owner certifies each reviewing session.** Not proposed: a gesture per
+  session, for sessions that come and go by the hour. The host key with a 90-day
+  term costs one gesture per host.
+- **An `off` that spares records issued before it.** Rejected: a record's
+  `iat` is the signer's claim, so a stolen key would backdate.
+- **The first `RESULT` names the author.** Rejected: any session can post
+  one first. All sessions that posted about the PR count as authors.
+- **A review record that approves.** Rejected: the owner decided no agent
+  approves merges (ask n1:ai-agent-bus-dev:12348).
+- **The 👑's review counts more.** Rejected: the crown routes, it vouches for
+  nothing (ADR-021, ADR-026 point 2).
+- **CI's result taken from the agent's post.** Rejected: that is ADR-025's
+  condition without effect again.
+
+**Consequences:**
+
+- **A rule's condition can hold.** "Reviewed by another session, tests green
+  on the merged state" becomes something a host checks, not text, on hosts
+  whose agents run in a sandbox.
+- **A review shows what it checked.** People see the commits, the test and the
+  findings behind a "review ok".
+- **The limits stay named:** a turned or careless reviewer still passes a
+  change; another session is not another mind; the author is who posted;
+  the base is checked after the merge.
+- **Cost:**
+  - a signer and a test sandbox on each reviewing host, with credentials of
+    their own;
+  - one fresh gesture per reviewing host each 90 days;
+  - one merge and one sandboxed test run per review;
+  - a new review whenever the base moves or 7 days pass.
+- **Nothing changes until an owner asks for it.** Without `requires` and
+  `review-host` records, reviews stay posts and rules stay ADR-025's.
 
 ---
 
@@ -10957,6 +11091,38 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    server enforces who reaches the agent, the hold, the ask and that the post is no task in `tasks` and
    the `ASSIGNMENTS` table and approves nothing. Only `SKILL.md` and the MCP `instructions` hold what goes
    into an answer: no secrets, no credentials, nothing of other people's private posts.
+
+8. **Build plan: five PRs for 0.132.0 with the signed record only, the unsigned way in 0.133.0.** Fixed by
+   the owner's acceptance (bus ask n1:ai-agent-bus-dev:36866).
+   - *0.132.0, the members' anchors in `GET /v1/homes` (built),* to the home's owner only (point 5), in the login
+     service, a PR of its own.
+   - *0.132.0, the record and its evaluation (built),* a PR with no effect of its own: kind `foreign-requests` in both
+     implementations of the signed objects with shared vectors, the host's judgement beside
+     `approvallevel.py`, `bus_info`.
+   - *0.132.0, holding back and the ask at the host (built, #1495 part 2):* the stored entry and all read paths, tasks first, the
+     server's ask with the signed record in force on its card and its three answers, the record's `iat` in
+     the presence, what is no request, the runtime texts, tests;
+     [RT-6.63](06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting) built at the host.
+   - *0.132.0, the Manage page (built):* the column and the choice (after #1496), two records in a row, the
+     approved persons with ×, the note that someone signed elsewhere; it signs through `/v1/trust/send`,
+     unchanged.
+   - *0.132.0, "What others get" on the Manage page (display only, the owner's decision of 2026-12-25):*
+     beside "Accept foreign requests from" in "Default Settings", at the level its buttons show: answers
+     "to you and your own agents only" at Nobody, to approved persons and their agents at People I approve,
+     and also to the home's agents at Home members (persons as at People I approve, point 6); tasks and
+     approvals "only from you" at every level (point 7). It signs and changes nothing.
+   - *The Manage page with an old login (#1594, the page alone):* where the login is older than 10 minutes,
+     "Sign", "Add passkey" and removing a passkey open the console's fresh login in a pop-up and go on after it,
+     the picks not yet signed kept; one "Sign" and "Discard" per home, below its settings
+     ([RT-6.52 step 1b](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)).
+     The 10 minutes stay, in the page and at the login service; the dialog before the gesture (point 2) is unchanged.
+   - *0.132.0, the Asks page (built):* the anchor lookup, the card's record verified and the `iat` compared, and the
+     buttons "Once", "Yes, and here" and "No".
+   - *0.133.0, the unsigned way (#1507)* in its two PRs, the host and the console: the scenario "a person's
+     own settings without a passkey" ([RT-6.64](06-runtime-view.md#664-a-persons-own-settings-without-a-passkey), with ADR-025's amendment of 2026-12-24).
+   - *Later:* several requests in one ask; a limit per hour; the second system reply after a no;
+     the level in the presence; the bridge's member mark; the name lookup for another person's home; a signed
+     "No, everywhere".
 
 **Alternatives:** the model asks at the first request (the stranger's text would reach it before any
 yes); a standing rule that answers the ask (rules add up and answer with nobody asked, ADR-025's
