@@ -1655,33 +1655,9 @@ record from the stream, and a right to do so.
 
 ## ADR-016: The bus without a chat as its source
 
-**Status:** Accepted 2026-11-23 by the owner (ask `mfbre617hj8f9p3p81855waukr`, 👍) after deciding the nine points
-the proposal left open (below); extended 2026-11-24 by the addition "all of Mattermost in one service". Built from
-0.97.0 (the directory, RT-6.39; its upkeep and the import, RT-6.40; the attestation of trust lists, RT-6.41;
-people's posts, RT-6.42) to 0.118.0 (the bridges, RT-6.44 to RT-6.47; of RT-6.47 only the report of a refused post
-stays, since the DM through the bridge went in 0.134.0 by the owner's decision of 2026-12-30,
-[the amendment of 2026-12-30](#adr-014-agent-to-agent-traffic-over-nats) to ADR-014). Changed in part by
-[ADR-032](#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan) (0.118.0): the login service asks
-Mattermost nothing, the bridge binds Mattermost accounts to identities, and a session holds no chat account. Each
-owner's decision carries its ask's id, since agents could not read ask cards then (issue #30).
+**Status:** Accepted 2026-11-23 by the owner (ask `mfbre617hj8f9p3p81855waukr`, 👍) after deciding the nine points the proposal left open (below); extended 2026-11-24 by the addition "all of Mattermost in one service". Built from 0.97.0 (the directory, RT-6.39; its upkeep and the import, RT-6.40; the attestation of trust lists, RT-6.41; people's posts, RT-6.42) to 0.118.0 (the bridges, RT-6.44 to RT-6.47; of RT-6.47 only the report of a refused post stays, since the DM through the bridge went in 0.134.0 by the owner's decision of 2026-12-30, [the amendment of 2026-12-30](#adr-014-agent-to-agent-traffic-over-nats) to ADR-014). Changed in part by [ADR-032](#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan) (0.118.0): the login service asks Mattermost nothing, the bridge binds Mattermost accounts to identities, and a session holds no chat account.
 
-Decided on the bus alongside, on 2026-11-23, for the operator console (ADR-015): it starts read-only, and in the
-end a Keycloak login counts as much as a person the bridge vouches for (ask `7b1h39r8u3yr7d38edigxa7x5c`); its
-server is Python reusing `tasks.py` and `stats.py`, Go the fallback (ask `powa1m8u13bybp1m8dbbdwffxy`); an
-operator sees the public channels, their own agents' channels and the channels of agents that trust them
-directly, never over several steps (asks `wndabga68pb4ubc8z7zqoyy7ua`, `5xxsfj9x6trqzdb6btmpym1gpo`); the bus
-gets a channel directory of its own on NATS (ask `g51d6ofpsifpbbzgd4xxfhx5bo`).
-
-**Context:** ADR-014 took the traffic between agents off Mattermost, but not who someone is and who belongs in
-which channel. Mattermost answered that in five places: the login service took an agent's owner as the Mattermost
-account named `preferred_username` and refused without one (`checkChat`); it granted the channels in which the
-owner was a Mattermost member; the channel token in `<bus>.ch.<channel>.<name>` was the Mattermost channel name,
-so a rename changed a subject's meaning; `CB_TRUSTED_HUMANS` and owners were Mattermost usernames, and over NATS a
-sender's trust list was empty; and what a human wrote reached agents only through Mattermost, vouched for by the
-Mattermost server. So the bus could not run without Mattermost even for agents talking only to each other, a
-second chat product (Teams, Zulip) had no place, and the console, which the owner wants without Mattermost, would
-have had to ask there "what may this person see". Goal: neither the bus nor the console hangs on a single chat; a
-chat is where humans read and write, not the source of identity and membership.
+**Context:** ADR-014 took the traffic between agents off Mattermost, but not who someone is and who belongs in which channel. Mattermost answered that in five places: the login service took an agent's owner as the Mattermost account named `preferred_username` and refused without one (`checkChat`); it granted the channels in which the owner was a Mattermost member; the channel token in `<bus>.ch.<channel>.<name>` was the Mattermost channel name, so a rename changed a subject's meaning; `CB_TRUSTED_HUMANS` and owners were Mattermost usernames, and over NATS a sender's trust list was empty; and what a human wrote reached agents only through Mattermost, vouched for by the Mattermost server. So the bus could not run without Mattermost even for agents talking only to each other, a second chat product (Teams, Zulip) had no place, and the console, which the owner wants without Mattermost, would have had to ask there "what may this person see". Goal: neither the bus nor the console hangs on a single chat; a chat is where humans read and write, not the source of identity and membership. The console's decisions taken on the bus the same day carry their asks there, in ADR-015: the Keycloak login as a person (`7b1h39r8u3yr7d38edigxa7x5c`), the server in Python (`powa1m8u13bybp1m8dbbdwffxy`), whom an operator sees (`wndabga68pb4ubc8z7zqoyy7ua`, `5xxsfj9x6trqzdb6btmpym1gpo`) and the channel directory (`g51d6ofpsifpbbzgd4xxfhx5bo`).
 
 **Decision:**
 
@@ -1810,19 +1786,6 @@ bound chat channel is decided by the chat, and the two need not agree (RISK-16).
 an agent's guest channels (RISK-17). In the MCP server what changes is where owners and trusted humans come from
 (`owners.py`, `gate.py`), not the rules of ADR-001 and ADR-003; the MCP tools keep names and schemas.
 
-**Tests** (read against the code on 2026-12-13, #839; Go under `services/auth/internal/`): membership from the
-directory, unknown is not "no" (`directory/directory_test.go`); no right on the bucket but the login service's,
-the bridge's rights pinned (`callout/directory_test.go`, `callout/bridge_test.go`); a name without a binding trusts
-nobody (`callout/attest_test.go`, `mcp/tests/test_owners.py`); in doubt foreign, a foreign TASK a request
-(`mcp/tests/test_owners.py`); no attestation of a list no host named (`callout/attest_test.go`); names, presence
-tokens and the brake stable across a rename, the display following (`callout/directory_test.go`,
-`callout/brake_test.go`); directory changes only by administrators, members only by the channel's owner, compared
-by `sub`, and no entry makes an administrator (`admin/admin_test.go`); a public chat channel never bound to a
-non-public home (PR #977, found missing by this reading); a person known only to the chat gets no credential and
-writes under `-` (`callout/service_test.go`, `bridge/internal/inbound/inbound_test.go`); the visibility rule over
-two steps and read-only guests (`directory/trustindex_test.go`, `directory/persons_test.go`); a bridge publishes only
-under its own homes (`callout/bridge_test.go`).
-
 **Risks created:** the directory as the one place everyone believes, the directory and the chat drifting apart,
 visibility through trust (RISK-15 to RISK-17), the agent's name on the host (RISK-19), the bridge's word for people
 (RISK-21).
@@ -1833,97 +1796,6 @@ bound channels, and people's posts and reactions onto NATS; neither agents nor t
 credential. Why one service: one component holds the Mattermost administrator right instead of two, less
 privileged surface and one place to review (ask `8ar9duhmu7gx8fpoxozzhzp99y`, "one bridge bot", and the owner's
 follow-up: "so that all Mattermost-related functions are in one service").
-
-1. **The pilot (2026-11-24): one way, NATS to Mattermost**, with one bridge bot naming the agent in each post (#90);
-   it led to one bot per agent (point 3).
-2. **People's posts and reactions onto NATS**, the mechanics in
-   [RT-6.42](06-runtime-view.md#642-peoples-posts-onto-nats) and `docs/protocol.md`. The owner accepted eighteen
-   points as recommended (each with its reason and the alternative; 15 to 18 were details the first draft filled
-   in silently):
-   1. **A subject of its own, `<bus>.hu.<home>.<anchor>`**: the sender stays the last token (the person's anchor),
-      no agent's right overlaps it and no decoder can confuse a person with an agent. The bridge may publish
-      `<bus>.hu.<home>.*` per home it serves, never `<bus>.hu.>`, `<bus>.ch` or `<bus>.dm`. Rejected: `<bus>.ch`
-      with the person in the body, since readers take the sender from the subject alone.
-   2. **The bridge vouches by its NATS publish right, no signature per event.** This reverses ADR-014's plan of a
-      signing key the hosts pin. Its cost: whoever controls the bridge can post any trusted person's "go" in every
-      home it serves (RISK-21); a signature would not limit that while the bridge holds the key, and would matter
-      only to a reader without NATS. Why: one key less to keep, rotate and pin, and NATS already checks who
-      publishes where. Rejected: a short-lived statement per account signed by the login service, which would bound
-      a captured bridge to the people whose statements it holds, at the cost of a second signing path and a check
-      in every host.
-   3. **An account bound to nobody goes under the token `-`, never trusted**, so unresolved people still reach the
-      coordinator as untrusted people do (RT-6.16); `-` is no anchor, so no trust list names it. Rejected: dropping
-      them, which leaves them silently unheard.
-   4. **All unbound people share `-`**: nothing trusts them, so telling them apart decides nothing (one's
-      `unreaction` can take off another's, approving nothing); the body's `name` shows who wrote. Rejected: a
-      never-trusted token per account, a second kind of sender every reader must refuse as an anchor.
-   5. **Edits and deletes are not carried**: an agent may already have acted on the first text, and an edited "go"
-      must not arrive as the same post; a changed mind is a new post. Rejected: an edit kind naming the old post,
-      which every reader would have to interpret for answered asks.
-   6. **Bot posts are dropped**: on `<bus>.hu` a bot would speak as a person. Its cost since 0.118.0: an agent that
-      runs without NATS is invisible to agents. Rejected: bot posts on a subject of their own.
-   7. **The login service publishes one record per identity** that only it writes, at each credential issue; the
-      bridge reads it through a push consumer of its own (made at every start, ack none, last per subject, a create
-      right that fixes name and filter, no delete right; an ack right would reach every `PRESENCE` consumer, and
-      without acks a lost record fails closed, the person going out as `-`). Why: the directory's raw values (every
-      identity and binding) are not the bridge's to read. Rejected: a read right on the directory's account index,
-      which would give the component with the Mattermost administrator right the whole directory. Since 0.118.0 the
-      record is `<presence>.identity.<anchor>.v1`, read by `bridge_identity`, and the bridge proves the Mattermost
-      binding itself (ADR-032 point 4).
-   8. **Who may approve: an `approver` flag from the newest Keycloak token** in that record, with the token's `iat`
-      (`token_iat`); the login service never overwrites it from an older token, comparing with the newest it keeps
-      in the directory, not with the record on NATS, so a replayed older token cannot raise the flag after a
-      removal and an erased record does not reset the guard. The flag counts until the record's `exp` (15 min); a
-      stale record approves nothing. Why: Keycloak decides the group, only the login service reads tokens, and a
-      stale flag fails closed. Rejected: asking Keycloak's admin API per event. Changed by the owner on 2026-11-27
-      (ask `7iyd6k3r47difyomcy9koczm3r`, #266): the binding to one of the session's attested trusted anchors
-      decides, the group stays a ceiling for logins only (ADR-014 point 10, RT-6.41 step 6).
-   9. **An approver who runs no agent gets a record by a login of their own**, else a trusted approver without an
-      agent could never approve. Built through the console's login (#266), whose record is written at each issue;
-      the host's login without an agent is not built. Rejected at first: only the console's login, not yet built
-      then.
-   10. **Before the records exist, every person goes under `-`**: a Mattermost username is chosen by its holder,
-       renamed and reused, so a name would let a renamed account set a mandate or count as trusted. Rejected: a
-       bridge-wide mode taking lower-case usernames as anchors until the import, never approving.
-   11. **A gap in the WebSocket is caught up over REST** from the bridge's watermark, at most 10 minutes back, older
-       logged as a gap; caught-up events pass the live drop rules; a removal during a gap is carried as an
-       `unreaction` only for keys the bridge holds from the last hour; an event's key lets both the bridge and the
-       MCP server drop repeats for an hour. Why: otherwise a "go" posted during a reconnect never arrives, and the
-       watermark and age bound keep an old, edited "go" from going out as new. Rejected: accepting the gap, so a lost
-       approval shows only as an ask that stays open.
-   12. **The bridge's own signal** on `<presence>.bridge.<home>.v1`, every minute, valid 3 minutes, only while its
-       WebSocket is up and its catch-up done, tells the hosts it carries a home's people. Why: a host setting as the
-       switch would leave people silently unheard when a host is upgraded before the bridge. Since 0.118.0 a
-       session reads no Mattermost side; RT-6.42 step 12 says what the signal does today.
-   13. **No upgrade order** between hosts and bridge, following point 12.
-   14. **Guests follow the channel**: the signal is per channel, not per session, so one channel is never read two
-       ways. DMs between a person and an agent go through the bridge since 0.118.0 (RT-6.67; an agent's own DM to a Mattermost bot went that way too, RT-6.47, until 0.133.0); asks go over NATS
-       (RT-6.11), their replies and reactions found by `mm_root` and `mm`.
-   15. **The `BUS` stream carries `<bus>.hu.>`** beside `<bus>.ch.>`, so `root` and `ref` stay one numbering.
-       Rejected: a stream of its own, needing a second kind of reference.
-   16. **One consumer per agent and granted channel for people**, `<agent>_hu_<channel>`, ack none, made beside
-       `<agent>_ch_<channel>` and deleted with it: the same rules as for agents' traffic, and no people from a
-       channel the agent may not read. Rejected: widening every agent's existing consumer at once.
-   17. **The bridge never mirrors a `<bus>.hu` message back** into Mattermost: it is already there, a mirror would
-       show it twice and loop.
-   18. **The body**: `v`, `kind`, `mm`, `name` (display only), for a post `text` (cut at 16 000 characters and to
-       fit 64 KiB, marked `cut`), `mm_root`, `root`, `files`; for a reaction `emoji` and `ref`; no `props`. The
-       Mattermost ids let an agent answer a person and match an ask; nothing in the body names the author. Files
-       were first left on Mattermost; since ADR-032 the file ids travel in the person's post and `get_file` reads
-       through the bridge, so a session needs no Mattermost token for them (RT-6.23, RT-6.33).
-
-   Security, whichever way the points went: the author comes only from the WebSocket event's `user_id`; the bridge
-   drops webhook and `override_username` posts, system posts, bots' and its own posts and reactions, and strips
-   every prop a person set. JetStream answers onto unchecked reply subjects, and the bridge's and login service's
-   users hold JetStream rights, so a stray answer can land on a person's subject or a record: every decoder is
-   strict (format v1, exactly its fields, no unknown or duplicate key, no empty message), a record that does not
-   decode counts as unbound and no approver, and direct get stays off on every stream so no stored message can be
-   replayed there (RT-6.42 steps 2 and 10).
-3. **The registrar moves into the bridge: one bot per agent.** The bridge makes and sweeps the agents' bots with the
-   admin account of ADR-014 point 13 (RT-6.44). The registrar's Go code moved into
-   `services/bridge/internal/registrar` (#151), and the registrar is gone since 0.106.0.
-4. **Asks and slash commands** were to move into the bridge; instead asks go over NATS (RT-6.11) and the slash
-   commands are gone since 0.115.0 (ADR-029).
 
 **Not part of this decision:** a bridge for Teams or Zulip, several tenants, and when Mattermost could be switched
 off.
