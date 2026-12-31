@@ -117,6 +117,7 @@ def _reviewer(page: Page, holder: BusAgent, other: BusAgent, look: Callable[[], 
     _told_of(holder, other, "reviewer", "end")
     _assigns(holder, other, "end")
     other.event("role", lambda e: e.get("state") == "ending")
+    _card(page, other)      # loaded anew: until the card says otherwise, the page shows "ending" from its own click
     _says(button, "Reviewer ending", pressed=False)
 
 
