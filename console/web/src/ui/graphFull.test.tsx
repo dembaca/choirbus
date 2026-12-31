@@ -25,8 +25,11 @@ type Heard = (event: { key?: string }) => void
 function page(request: undefined | (() => Promise<void>)) {
   const heard = new Map<string, Heard>()
   const classes = new Set<string>()
+  // the toggle the mode is entered with, as the focus knows it: its class, and a blur that lets it go
+  const toggle = { classList: { contains: (c: string) => c === "graph-strip__full" }, blur: vi.fn(() => { doc.activeElement = null }) }
   const doc = {
     fullscreenElement: null as object | null,
+    activeElement: null as null | typeof toggle | { classList: { contains: () => boolean }; blur: () => void },
     documentElement: {
       classList: { add: (c: string) => { classes.add(c) }, remove: (c: string) => { classes.delete(c) } },
       requestFullscreen: request,
@@ -37,7 +40,7 @@ function page(request: undefined | (() => Promise<void>)) {
   }
   vi.stubGlobal("document", doc)
   vi.stubGlobal("window", doc)
-  return { doc, classes, fire: (name: string, key?: string) => { heard.get(name)?.({ key }) } }
+  return { doc, classes, toggle, fire: (name: string, key?: string) => { heard.get(name)?.({ key }) } }
 }
 
 describe("the fullscreen mode (#1878)", () => {
@@ -91,6 +94,24 @@ describe("the fullscreen mode (#1878)", () => {
       expect(now().on).toBe(false)
       expect(p.classes.has("graph-full")).toBe(false)
     })
+
+  it("takes the focus off the fullscreen toggle when Esc leaves, and leaves another focus alone", () => {
+    const p = page(() => Promise.resolve())
+    now().toggle()
+    expect(now().on).toBe(true)
+    p.doc.activeElement = p.toggle   // the click on the strip's toggle left the focus on it
+    p.fire("keydown", "Escape")
+    expect(now().on).toBe(false)
+    expect(document.activeElement).not.toBe(p.toggle)   // where a page puts it: nowhere, on its body
+    expect(p.toggle.blur).toHaveBeenCalledTimes(1)
+    // a focus somewhere else is not the mode's to take
+    now().toggle()
+    expect(now().on).toBe(true)
+    p.doc.activeElement = { classList: { contains: () => false }, blur: vi.fn() }
+    p.fire("keydown", "Escape")
+    expect(now().on).toBe(false)
+    expect(p.toggle.blur).toHaveBeenCalledTimes(1)
+  })
 
   it("is left when the Agents page goes, and does not come back with it", () => {
     page(undefined)

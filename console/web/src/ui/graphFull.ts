@@ -12,6 +12,16 @@ export function escapeLeaves(key: string, nativeFullscreen: boolean, detailOpen:
 
 const exit = () => { void document.exitFullscreen?.()?.catch(() => {}) }
 
+/** The focus the mode's end leaves behind: the click that entered it left the focus on the toggle, which then
+ * keeps the strip's focus frame (GraphStrip.css) over a graph the operator has gone back to, where a Space would
+ * go straight in again. The graph cannot take it (its fullscreen canvas goes with the mode, the strip's one is
+ * hidden until the next render), so the focus goes to the document: the next Tab starts at the page's own first
+ * stop, and nothing is drawn around a button the operator has left. */
+function leaveToggleFocus(): void {
+  const active = document.activeElement as (Element & { blur: () => void }) | null
+  if (active?.classList.contains("graph-strip__full")) active.blur()
+}
+
 /** The mode itself: what it sets up while on, and the way back. `left` is called when the browser or Esc ends it. */
 function hold(detailOpen: () => boolean, left: () => void): () => void {
   const root = document.documentElement
@@ -19,10 +29,11 @@ function hold(detailOpen: () => boolean, left: () => void): () => void {
   root.classList.add("graph-full")
   // refused: the window stays filled
   root.requestFullscreen?.()?.then(() => { if (gone) exit() }, () => {})
-  const changed = () => { if (!document.fullscreenElement) left() }
+  const leave = () => { leaveToggleFocus(); left() }
+  const changed = () => { if (!document.fullscreenElement) leave() }
   // capture: before App's handler closes the detail, so one Esc does one thing
   const key = (event: KeyboardEvent) => {
-    if (escapeLeaves(event.key, !!document.fullscreenElement, detailOpen())) left()
+    if (escapeLeaves(event.key, !!document.fullscreenElement, detailOpen())) leave()
   }
   document.addEventListener("fullscreenchange", changed)
   window.addEventListener("keydown", key, true)
