@@ -6298,10 +6298,10 @@ async def _push_delivered(*dealt: dict[str, Any]) -> None:
     inbox = _get_inbox()
     await inbox.ack([i.event for i in items])
     for item in items:
-        await _push_noted(inbox, item)
+        await _push_noted(item)
 
 
-async def _push_noted(inbox: WebSocketInbox, item: _PushItem) -> None:
+async def _push_noted(item: _PushItem) -> None:
     """The bookkeeping of a delivered item, which never ends the pusher's
     run: the sign-off, a pushed post that waits for an answer (RT-6.2 step 2), the stats."""
     try:
