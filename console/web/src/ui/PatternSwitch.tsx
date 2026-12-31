@@ -38,6 +38,12 @@ export const olderHosts = (cards: AgentCard[] | undefined, home: string): AgentC
  * read it and state it. */
 const SETTLE_SEC = 300
 
+/** This browser's own copy counts before the read: newer than what was read back, still in term, and within the
+ * settle. */
+function ownCopyCounts(saved: SavedPattern | null, own: OwnPatterns, home: string, now: number): boolean {
+  return saved !== null && saved.iat > readNumber(own, home) && now < saved.until && now - saved.iat < SETTLE_SEC
+}
+
 /** What the person's own record read back from the bus says (RT-6.52 step 10a): the record that counts, this
  * browser's own for SETTLE_SEC where that is newer than what was read; null where there is none or it ran out
  * (Coordinator Yes, Reviewers No); undefined where the read cannot tell (not yet, unreadable, in doubt). */
@@ -47,7 +53,7 @@ export function readPattern(saved: SavedPattern | null, own: OwnPatterns | undef
   const found = patternOf(own, bare(home))
   if (found.state === "doubt" || found.state === "unknown") return undefined
   const read = found.state === "in-force" && found.record.until > now ? found.record : null
-  if (saved && saved.iat > readNumber(own, home) && now < saved.until && now - saved.iat < SETTLE_SEC) return saved
+  if (ownCopyCounts(saved, own, home, now)) return saved
   if (!read) return null
   return { pattern: read.pattern, iat: read.iat, until: read.until, ...(read.reviewers ? { reviewers: true } : {}) }
 }
