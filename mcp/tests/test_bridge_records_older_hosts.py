@@ -710,7 +710,7 @@ async def test_an_older_host_drops_the_refusal_report_and_moves_past_it(
     if host == "today":
         got = nb.decode_refusal(_raw("mirror_refused.json"))
         assert (got.post_id, got.why) == ("n1:home:9", "too_large")
-    elif host == "v0.133.0":
+    elif from_tag and host == "v0.133.0":
         got = nb.decode_relay_or_refusal(_raw("mirror_refused.json"), BOT, "@dm", 7, float(NOW))
         assert (got.post_id, got.why) == ("n1:home:9", "too_large")
     elif from_tag:
