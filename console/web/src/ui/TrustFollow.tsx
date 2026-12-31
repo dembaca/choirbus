@@ -220,6 +220,17 @@ const sentText = (on: boolean): string => on
   : "Sent. Your agents no longer accept tasks from this coordinator."
 
 /** The follow's sending: the signer from the key list, one passkey request at a time, the outcome as a line. */
+/** The answer a failed send gets, in the old order: a changed key list is taken, then the gesture's text —
+ * a refusal that carries a fresh login's link shows it as a note with nothing in the state, else the text
+ * stands as the state. */
+function answerFailure(e: unknown, byClick: boolean, began: number, changed: (view: KeysView | null) => void,
+  setState: (s: string | null) => void, setNote: (n: Note | null) => void): void {
+  if (e instanceof KeysChanged) changed(e.view)
+  const text = gestureText(e, { byClick, ms: Date.now() - began })
+  // a login that ran out during the gesture: the refusal carries the fresh one's link
+  if (e instanceof TrustRefused && e.login !== null) { setState(null); setNote({ text, login: e.login }) } else setState(text)
+}
+
 export function useFollowSave(to: FollowTo) {
   const { api, anchor, home, keys, view = null, reads = false, lost, onSaved, onKeys } = to
   const left = useLeft(), latest = useRef(to)
@@ -267,10 +278,7 @@ export function useFollowSave(to: FollowTo) {
       drawn.current = kept()
       setState(sentText(c.on))
     } catch (e: unknown) {
-      if (e instanceof KeysChanged) changed(e.view)
-      const text = gestureText(e, { byClick, ms: Date.now() - began })
-      // a login that ran out during the gesture: the refusal carries the fresh one's link
-      if (e instanceof TrustRefused && e.login !== null) { setState(null); setNote({ text, login: e.login }) } else setState(text)
+      answerFailure(e, byClick, began, changed, setState, setNote)
     }
     setBusy(false)
     return holds || changedNow()
