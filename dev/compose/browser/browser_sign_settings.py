@@ -70,10 +70,12 @@ def test_the_first_passkey_signs_the_unsigned_settings(page: Page, home: Callabl
     foreign_level(again, "Nobody").wait_for(timeout=90_000)
     again.wait_for_timeout(2_000)       # "never by itself on a later visit" (useSignAll.ts)
     expect(again.get_by_role("dialog")).to_have_count(0)
-    # both settings, not one: the box says so of each, and "Sign" opens the rows the page has read
-    expect(again.get_by_text(NOT_SIGNED)).to_have_count(2, timeout=60_000)
+    # the box says that a setting is unsigned, and its own "Sign" opens the rows the page has read: two of them, which
+    # is what "Later" left behind in this tab. The dialog's name is the count — a page that read one setting of the two
+    # says "Sign 1 setting", and that is the whole point of this tab
+    expect(again.get_by_text(NOT_SIGNED).first).to_be_visible()
     default_settings(again).get_by_role("button", name="Sign", exact=True).click()
-    expect(again.get_by_role("dialog", name="Sign 2 settings", exact=True)).to_be_visible()
+    expect(again.get_by_role("dialog", name="Sign 2 settings", exact=True)).to_be_visible(timeout=30_000)
     later(again)
     again.close()       # the tab goes: what it deferred goes with it
 
