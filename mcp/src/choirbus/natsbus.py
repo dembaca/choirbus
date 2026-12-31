@@ -678,10 +678,24 @@ class PresenceCard:
     # None for an older server and while the number is not known for sure; 0 is a number.
     posts: int | None = None
     post_curve: str | None = None
+    # The pull request the last announce named (#201), its number only, and the `owner/repo` of
+    # the workspace's GitHub remote at that announce: the console builds the one link it shows
+    # from these two, never from a URL an agent sends. `pr_repo` None: the number is text only.
+    pr: int | None = None
+    pr_repo: str | None = None
+    # Since when the oldest push waits that no turn or tool call took up (#201, life.untaken_since),
+    # epoch seconds, stated only once it has waited UNTAKEN_SHOWN_SEC (the console's "no
+    # response"). Beside `silent`, which also holds with nothing waiting and stays the roster's
+    # and the crown's. None for an older server.
+    untaken: int | None = None
     # "ad-hoc" while the home's pattern `ad-hoc` counts at the agent's host (RT-6.62 step 10), else None.
     pattern: str | None = None
 
 
+CARD_PR_MAX = 9_999_999
+# owner/repo as GitHub names them: an owner of letters, digits and inner hyphens, 39 at most; a
+# repository of letters, digits and `._-`, 100 at most, not `.` or `..`.
+PR_REPO_RE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})/(?!\.\.?$)[A-Za-z0-9._-]{1,100}")
 CARD_POSTS_MAX = 9999
 CARD_CURVE_RE = re.compile(r"[0-9a-z]{12}")
 CARD_USAGE_MAX = 80
@@ -829,6 +843,18 @@ def card_posts(v: object) -> int | None:
     return min(v, CARD_POSTS_MAX)
 
 
+def card_pr(v: object) -> int | None:
+    """An int from 1 to CARD_PR_MAX; None for anything else (dropped, never repaired)."""
+    if isinstance(v, bool) or not isinstance(v, int):
+        return None
+    return v if 1 <= v <= CARD_PR_MAX else None
+
+
+def card_pr_repo(v: object) -> str | None:
+    """An `owner/repo` as PR_REPO_RE allows; None for anything else (a URL included)."""
+    return v if isinstance(v, str) and PR_REPO_RE.fullmatch(v) else None
+
+
 def card_curve(v: object) -> str | None:
     """Twelve base-36 digits; None for anything else (dropped, never repaired)."""
     return v if isinstance(v, str) and CARD_CURVE_RE.fullmatch(v) else None
@@ -889,17 +915,20 @@ def clean_card(card: PresenceCard) -> PresenceCard:
                         capabilities=card_text(card.capabilities, CARD_CAPABILITIES_MAX) or None,
                         silent=card_epoch(card.silent) or None,
                         posts=card_posts(card.posts), post_curve=card_curve(card.post_curve),
+                        pr=card_pr(card.pr),
+                        pr_repo=card_pr_repo(card.pr_repo) if card_pr(card.pr) else None,
+                        untaken=card_epoch(card.untaken) or None,
                         pattern=PATTERN_AD_HOC if card.pattern == PATTERN_AD_HOC else None)
 
 
 _CARD_KEYS = ("harness", "model", "task", "branch", "asks", "last_post", "usage", "release",
               "state", "project", "since", "background", "hello", "capabilities", "silent", "posts", "post_curve",
-              "pattern")
+              "pr", "pr_repo", "untaken", "pattern")
 # What the encoder makes at most, as ASK_BODY_MAX: the stream's 4096 with a margin for headers a
 # client library may add. Past it the card's text fields go, least needed first (#352); the
 # status, the names, the switches, the counts and the times always stay.
 PRESENCE_BODY_MAX = 3840
-_CARD_SHED = ("posts", "post_curve", "capabilities", "usage", "release", "project", "task", "model", "branch")
+_CARD_SHED = ("posts", "post_curve", "pr_repo", "pr", "capabilities", "usage", "release", "project", "task", "model", "branch")
 
 
 async def _adhoc_counts() -> bool:

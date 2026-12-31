@@ -13,13 +13,13 @@ import type { ApprovalLevel } from "../trust/signedobj"
 
 /** An agent's state as the console server reads it (ADR-015 point 5,
  * `Fleet.state_of`), the first that holds: `offline` at a bye or no fresh
- * presence; `waiting` while one of its asks waits on a human; the state word
+ * presence; `waiting` while one of its asks waits on a human; `silent` while it did not take up
+ * what waits for it (#201, "no response"); the state word
  * its presence states, `working`, `listening`, `idle` or `bus` (shown as "on the
  * bus": reachable and in no turn, also a server that never ran one, such as those
  * an OpenCode background service keeps alive); else `online` (or `away`) from an
  * MCP server before 0.105.0, which states no word. The agent's own claim, display
- * only. `silent` is an older word of the Mattermost status text; a state the
- * console does not know shows as
+ * only. A state the console does not know shows as
  * "other". WAITING, BLOCKED and BYE are also words of posts; `waiting` here is
  * an open ask, not a post. */
 export type AgentState =
@@ -301,6 +301,9 @@ export interface AgentCard {
    * apart from the home edge. Empty when it has none. */
   guests: string[]
   state: AgentState
+  /** Since when a push waits that an agent in state `silent` did not take up, ms (#201, "no
+   * response"); null in every other state, absent from an older server. */
+  untakenSince?: number | null
   /** The crown is a mark on the card, not a column (ADR-015 point 6). */
   crown: boolean
   /** Which machine the agent runs on, as its record states it (#1623): `null`
@@ -339,7 +342,9 @@ export interface AgentCard {
   project: string
   /** null: not stated (n/a); "": the agent stated no branch. */
   branch: string | null
-  pr: { number: number; url: string } | null
+  /** The pull request the agent named (#201): `url` is the server's own link to it on GitHub,
+   * null when the repository is not known there: then the number is text. */
+  pr: { number: number; url: string | null } | null
   /** Percent, or null when the bus does not carry it yet: unknown, never 0. */
   ctx: number | null
   /** The limits or the cost, when the card carries it. */
@@ -372,26 +377,6 @@ export interface AgentCard {
   background: { subagents: number; jobs: number } | null
   /** The post id of its HELLO: opens the HELLO thread in the detail. */
   helloPostId: string
-  /** The task rows it holds, shown in the detail only (point 6): the card
-   * carries them; the API has no endpoint of its own. */
-  tasks: TaskRow[]
-}
-
-/** The task rows the agent holds, in the detail only (coordinator("tasks")). */
-export interface TaskRow {
-  id: string
-  title: string
-  by: string
-  /** The holder's short name, where the server sends one. */
-  displayName?: string
-  /** The agent that holds it, when one does. */
-  agent: string | null
-  status: string
-  state: string
-  spec: string | null
-  pr: string | null
-  branch: string | null
-  at: number
 }
 
 /** What `GET /v1/fleet` streams after the cards: the changes. */

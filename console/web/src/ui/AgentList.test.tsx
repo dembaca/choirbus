@@ -140,6 +140,18 @@ describe("the agents list (#283)", () => {
     expect(asks.length).toBeGreaterThan(0)
   })
 
+  it("leaves the reachable count out of a group that holds only guests (#311)", async () => {
+    const { cards } = await fleet()
+    const channel = cards.flatMap((c) => c.guests).find((ch) => !cards.some((c) => c.home === ch))
+    const visitor = cards.find((c) => channel !== undefined && c.guests.includes(channel))
+    if (channel === undefined || visitor === undefined) throw new Error("the fixture has no visited-only channel")
+    const html = await list({ scope: "everyone", prefs: { folded: { [`home:${channel}`]: false } } })
+    // the channel's own count is 0 of 0: nothing says it above the guest that visits it
+    expect(html).not.toContain("0 of 0 reachable")
+    expect(html).toContain(`title="${channel}">${channel}</span>`)          // its header stays
+    expect(html).toContain(`guest, home ${visitor.home}`)                   // with the visiting row
+  })
+
   it("orders the groups with an ask for the operator first", async () => {
     const { cards, asks } = await fleet()
     const moved = cards.map((c, i) => (i === 0 ? c : { ...c, home: "~aaa-other" }))
@@ -193,6 +205,14 @@ describe("the agents list (#283)", () => {
     expect(html).toContain('class="agents__quiet" aria-expanded="false"')
   })
 
+  it("never folds a home whose agents do not respond into the quiet row (#201)", async () => {
+    const { cards } = await fleet()
+    const unanswering = cards.map((c, i) => (i < 2 ? c : { ...c, state: "silent" as const, home: `~quiet-${i}`, guests: [] }))
+    const html = await list({ cards: unanswering, asks: [], scope: "everyone" })
+    expect(html).not.toMatch(/\d+ quiet /)
+    expect(html).toContain("~quiet-2")
+  })
+
   it("names the quiet row by the grouping, only in Everyone and only by home, repo or owner", async () => {
     const { cards } = await fleet()
     const gone = cards.map((c, i) => (i < 2 ? c : { ...c, state: "offline" as const,
@@ -235,7 +255,9 @@ describe("the agents list (#283)", () => {
     const none = await list({ scope: "everyone", by: "home", patch: (a) => ({ ...a,
       groups: a.groups.map((g) => ({ ...g, tokens: null, tokensAgents: 0, tokensEq: null, tokensEqAgents: 0, tokensEqRaw: null })) }) })
     expect(none).not.toMatch(/\d\S* (raw )?tokens today</)
-    expect(none).toContain("No agent you may see numbers of (own or trusted) states tokens today")
+    // nothing at all at the header's right: no lone dash, and no title to explain it (#311 point 11)
+    expect(none).not.toContain("group__tokens")
+    expect(none).not.toContain("No agent you may see numbers of (own or trusted) states tokens today")
     expect(none).not.toContain("raw tokens")
   })
 
@@ -322,7 +344,7 @@ describe("the agents list (#283)", () => {
     expect(html).toContain("ctx__track")
     expect(html).toContain("14.7k today")
     expect(html).toContain('title="14.7k input-token equivalents in the last 24 hours (raw: 92.1k tokens)"')
-    expect(html).toContain('<span class="chip chip--pr">#84</span>')
+    expect(html).toContain('<a class="chip chip--pr" href="https://github.com/dion/shop-api/pull/84"')
   })
 
   it("carries no explaining text block under the list", async () => {
@@ -410,7 +432,7 @@ describe("the detail", () => {
 
 describe("the state bar and the waiting pill (ADR-015 point 5)", () => {
   it("draws waiting first, in the server's order of the status groups", () => {
-    expect(STATE_ORDER).toEqual(["waiting", "working", "listening", "idle", "offline", "other"])
+    expect(STATE_ORDER).toEqual(["waiting", "silent", "working", "listening", "idle", "offline", "other"])
     const html = renderToStaticMarkup(
       <StateBar states={{ offline: 1, working: 2, waiting: 1, idle: 1 }} total={5} />)
     const at = (k: string) => html.indexOf(`statebar__seg--${k}`)

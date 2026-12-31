@@ -591,7 +591,29 @@ def _presence_card(home: str = "") -> natsbus.PresenceCard:
                                 hello=hello_post,
                                 capabilities=hello.get("capabilities") or None,
                                 silent=lease.silent_sign(me) if me else None,
-                                posts=posts, post_curve=curve)
+                                posts=posts, post_curve=curve,
+                                pr=_pr_number(hello.get("pr", "")), pr_repo=hello.get("pr_repo") or None,
+                                untaken=lease.untaken_sign())
+
+
+def _pr_number(value: str | int) -> int | None:
+    """A pull request's number from `48` or `#48`, 0 (none) from `0`; None for anything else
+    (a URL included)."""
+    m = re.fullmatch(r"#?(0|[1-9][0-9]{0,6})", str(value).strip())
+    return int(m[1]) if m else None
+
+
+def _stated_pr(number: int | None, branch: str, project: str) -> dict[str, str]:
+    """The card's `pr` and `pr_repo` after an announce (#201): a number it names, with the
+    workspace's GitHub repository; 0 takes it off; without one the last stays only while branch
+    and project do."""
+    if number == 0:
+        return {"pr": "", "pr_repo": ""}
+    if number:
+        return {"pr": str(number), "pr_repo": workspace_project.github_repo(workspace_project.remote_url())}
+    if (_hello.get("branch", ""), _hello.get("project", "")) != (branch, project):
+        return {"pr": "", "pr_repo": ""}
+    return {"pr": _hello.get("pr", ""), "pr_repo": _hello.get("pr_repo", "")}
 
 
 def _background_pair() -> tuple[int, int] | None:
@@ -2956,24 +2978,28 @@ async def announce(
     capabilities: str = "",
     branch: str = "",
     role: str = "member",
+    pr: int | str = "",
 ) -> str:
     """Post your HELLO in the work channel, in the one format every agent reads.
 
     You give what only you know: task (one line; customers as placeholders), model
     ("Claude Code · Opus 5.5"), capabilities (always, names: "review, python, go"),
-    branch or PR, role ("coordinator" or "member"); project counts only without a git
-    remote. The server adds for and trusts. Again: a reply in your HELLO thread, the
+    branch, pr (0: none), role ("coordinator"
+    or "member"); project counts only without a git remote. The server adds for and trusts. Again: a reply in your HELLO thread, the
     card updated; an ACK to a TASK sets the card's task.
     """
     if role not in ("coordinator", "member"):
         return _refused("announce", 'role must be "coordinator" or "member"')
+    number = _pr_number(pr)
+    if str(pr).strip() and number is None:
+        return _refused("announce", "pr is the pull request's number, like 48, never a URL")
     if away := lease.home_away():
         return _refused("announce", away)  # RT-6.10 step 8; an auto-HELLO follows once the home is back
     global _announce_called
     _announce_called = True  # before any await: an auto-HELLO that wakes now posts none (RT-6.14 step 12)
     client = _get_client()
     async with _hello_lock():  # one root HELLO: the second of announce and auto-HELLO replies in its thread
-        out = await _announce(client, project, task, model, capabilities, branch, role)
+        out = await _announce(client, project, task, model, capabilities, branch, role, number)
     warning = await _foreign_coordinator(client, (await identity.self_me(client)).id)
     if warning:
         out["warning"] = warning
@@ -2983,7 +3009,7 @@ async def announce(
 
 
 async def _announce(client: ChatPort, project: str, task: str, model: str, capabilities: str,
-                    branch: str, role: str) -> dict[str, Any]:
+                    branch: str, role: str, pr: int | None = None) -> dict[str, Any]:
     """announce's HELLO (or its reply in the HELLO thread, #688) and the card it keeps; the
     post, slim. The auto-HELLO (RT-6.14 step 12) posts through here too."""
     # RT-6.37 step 6: one name for a repository on every card, from its git remote; the
@@ -3017,6 +3043,7 @@ async def _announce(client: ChatPort, project: str, task: str, model: str, capab
               "project": _one_line(project), "capabilities": _one_line(capabilities)}
     if not _hello:  # a restarted server: what the session's last announce kept (#352, #688)
         _hello.update(ownpost.hello_card(me.id, await client.work_channel_id()))
+    stated.update(_stated_pr(pr, stated["branch"], stated["project"]))
     post = await _hello_post(client, me.id, lines, card, stated)
     # the card's data for the next presence of a NATS home (RT-6.37), once the HELLO is out
     _hello.update(stated)

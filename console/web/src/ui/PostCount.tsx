@@ -33,6 +33,16 @@ export function homePosts(cards: readonly AgentCard[]): ReadonlyMap<string, Post
   return homes
 }
 
+/** The posts of all homes together, for the fullscreen graph's head (#1878); null where no home states any. */
+export function allPosts(cards: readonly AgentCard[]): Posts | null {
+  const homes = [...homePosts(cards).values()]
+  if (homes.length === 0) return null
+  return homes.reduce((sum, home) => ({
+    posts: sum.posts + home.posts, known: sum.known + home.known, of: sum.of + home.of,
+    curve: Array.from({ length: Math.max(sum.curve.length, home.curve.length) }, (_, i) => (sum.curve[i] ?? 0) + (home.curve[i] ?? 0)),
+  }))
+}
+
 /** The points of the curve in a box of 62 by 18, the highest value at the top. */
 export function points(curve: readonly number[]): [number, number][] {
   const top = Math.max(1, ...curve)

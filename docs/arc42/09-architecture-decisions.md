@@ -1944,10 +1944,12 @@ that front end: it is the operators' view of the bus itself.
    (RT-6.43 step 7) and the goal record (RT-6.46). A field the presence does not state is left out, never invented.
    - **The state** (`Fleet.state_of`, the owner's observation of 2026-12-04), the first that holds: `offline` (a
      `bye`, or no presence fresher than 90 s); `waiting` while the agent's ask record holds an ask no trusted human
-     answered; `working`; `listening`; `bus`, shown as "on the bus" (reachable and in no turn); `idle`; else the
+     answered; `silent`, shown as "no response · <time it has waited>", while the presence
+     states `untaken` (since 0.134.0, #201, RT-6.6 step 1: a push the agent has not taken up for three minutes), in
+     place of the last state and gone with the first presence without it; `working`; `listening`; `bus`, shown as "on the bus" (reachable and in no turn); `idle`; else the
      presence's own `online` or `away` from a host before 0.105.0, which states no word: nothing is guessed. Lists,
      bars and groups follow that order, offline last. The state word is the agent's own claim, display only, never
-     used for routing or trust; `silent` is not shown as a state. The crown is a mark on the row, not a state.
+     used for routing or trust. An agent in "no response" counts as not reachable. The crown is a mark on the row, not a state.
      `WAITING`, `BLOCKED` and `BYE` are words of posts, not states. The harness logo follows the card's harness:
      Claude Code, OpenCode, Cursor, Codex, pi, else "other".
 
@@ -1976,8 +1978,8 @@ that front end: it is the operators' view of the bus itself.
    - **The search** narrows by any word of home, agent, person, repo, branch, task, harness, model or PR, and since
      0.120.0 by terms (`version<=0.119.0`, `harness:claude`, `model:sonnet*`); its hits unfold without touching the
      remembered folds.
-   - **The status groups:** working (`working`), listening (`listening`, `online`, `bus`), idle (`idle`, `away`,
-     `silent`), offline, and other: a state the console does not know is never guessed into a group.
+   - **The status groups:** working (`working`), listening (`listening`, `online`, `bus`), idle (`idle`, `away`),
+     no response (`silent`, between waiting and working), offline, and other: a state the console does not know is never guessed into a group.
    - **Remembered per person in this browser:** the panel, the grouping, the folded groups and the scope.
    - **The name** (#199): the username the presence states; one that another card states too, or that is another
      agent's name on the bus, carries a "shared name" mark wherever it is named, never shown as confirmed. The NATS
@@ -1987,9 +1989,12 @@ that front end: it is the operators' view of the bus itself.
      shows only for own or trusted agents, so no agent looks silent for it.
    - **The row and the detail** (RT-6.43 step 11): the row shows name, crown and "waits on you", harness and model,
      the context bar and today's tokens, the state and the last post, the background work that outlives a turn as
-     counts only (#664, RT-6.6 step 14), and repo, branch, PR and task; the detail adds the full card, the task rows,
+     counts only (#664, RT-6.6 step 14), and repo, branch, PR and task; the detail adds the full card,
      the session's age from the `since` its presence states (never later than that presence's server time, n/a from
      an older server, #367), its HELLO thread and the threads of its open asks.
+     Since 0.134.0 (#201) there are no task rows (the card never carried one), and the PR is a link to
+     `https://github.com/<owner>/<repo>/pull/<n>`, which the console server builds from the presence's two checked
+     fields, the number as text where it states no repository; no URL from an agent is ever followed.
    - **Not shown until the bus carries it:** effort, sub-agents' own work, a running turn's length, the time in the
      current state (the presence stream keeps one message per subject, so no history; point 9).
 
@@ -1998,6 +2003,12 @@ that front end: it is the operators' view of the bus itself.
    step 12). A narrow strip at the right edge of Agents, folded at the start, unfolds the people, channels and
    agents of the list's scope and search; a click on an agent opens the same drawer. Since 0.120.0 the strip fills
    the window to its bottom and a handle changes its height, kept per person (the owner's wish of 2026-12-13).
+   - **Fullscreen** (#1878, the owner's wish): a symbol button in the graph's head shows the graph alone, for a large
+     screen, in a layout of its own without dagre: one area per home with its agents, the homes in a grid, their
+     people between them. The browser's fullscreen takes the whole document, so the detail drawer is drawn there
+     too; where it is missing or refused, the graph fills the window
+     ([RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 12). The same data, no new read,
+     nothing stored.
    - **The server filters by the scope:** `GET /v1/graph?scope=…` takes the scope by the same function as
      `/v1/groups`, from the login's own record's anchor, and answers only the agents of that scope, their owners and
      their channels, so the graph names no more of another owner's agents than the list does.
@@ -10759,7 +10770,7 @@ each also keeps the time and reason of its last change of state.
 | Tile | Numbers | From |
 | --- | --- | --- |
 | Login service | logins and refusals in the last hour | the increments of `choirbus_auth_logins_total`, also kept in a one-hour window in the service (about 30 lines) |
-| NATS | response time; agents reachable | what the console knows itself: the time its check of NATS takes (to be measured) and the agents of its fleet view that are not offline; "since when" means since the console has been connected |
+| NATS | response time; agents reachable | what the console knows itself: the time its check of NATS takes (to be measured) and the agents of its fleet view that are neither offline nor in "no response" (#201); "since when" means since the console has been connected |
 | Bridge | age of the oldest undelivered post; stuck homes | `choirbus_bridge_oldest_undelivered_seconds` and `choirbus_bridge_homes_stuck` |
 | Console | age of its data | the last delivery to the viewing session's reader (not recorded yet, about 5 lines) |
 

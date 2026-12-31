@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from choirbus.natsbus import (
-    MAX_AGE_SEC, NAME_HASH_LEN, PRESENCE_FRESH_SEC, PresenceCard, crown_candidates, encode_claim,
+    MAX_AGE_SEC, NAME_HASH_LEN, PRESENCE_FRESH_SEC, OpenAsk, PresenceCard, crown_candidates, encode_ask_record, encode_claim,
     encode_machine, encode_presence,
 )
 from console_server.fleet import LAST_POST_SKEW_SEC, Fleet, last_post_at, person_id, short_name
@@ -1287,6 +1287,71 @@ def test_the_card_states_why_an_offline_agent_is_gone() -> None:
     feed(f2, (*presence("closer", "dion", "bye"),
               ack("PRESENCE", "console", 1, 1, 1000.0, pending=1)))  # the read is not through
     assert f2.card("closer")["left"] == "unknown"
+
+
+def test_an_untaken_push_says_no_response_and_is_not_reachable() -> None:
+    """#201: `untaken` of the presence card replaces the state until a presence without it; an
+    offline agent stays offline, and the card's `silent` alone says nothing here."""
+    from console_server import groups
+
+    f = Fleet()
+    f.last_sync_at = 1763980000.0
+
+    def shown(seq: int, card: PresenceCard, status: str = "online") -> dict[str, Any]:
+        _, data = presence_with(AGENT_A, card)
+        if status == "bye":
+            data = encode_presence("bye", "", "", card)
+        feed(f, (f"presence.dion.{AGENT_A}", data, ack("PRESENCE", "console", seq, seq, 1763980000.0 + seq)))
+        [got] = f.cards()
+        return got
+
+    quiet = shown(2, PresenceCard(state="working", untaken=1763979300))
+    assert (quiet["state"], quiet["untakenSince"]) == ("silent", 1763979300000)
+    answer = groups.groups([quiet], [], [], by="status", scope="everyone", own=set(), own_or_trusted=set())
+    [group] = answer["groups"]
+    assert (group["key"], group["label"], group["reachable"]) == ("silent", "No response", 0)
+    back = shown(3, PresenceCard(state="working", silent=1763979300))
+    assert (back["state"], back["untakenSince"]) == ("working", None)
+    gone = shown(4, PresenceCard(untaken=1763979300), status="bye")
+    assert (gone["state"], gone["untakenSince"]) == ("offline", None)
+
+
+def test_waiting_on_a_human_goes_before_no_response() -> None:
+    f = Fleet()
+    f.last_sync_at = 1763980000.0
+    feed(f, (*presence_with(AGENT_A, PresenceCard(untaken=1763979300)),
+             ack("PRESENCE", "console", 1, 1, 1763980000.0)))
+    record = encode_ask_record([OpenAsk(mm="a" * 26, kind="question", human="-", title="x",
+                                        asked=1763979900)], 1763980000)
+    feed(f, (f"presence.ask.dev.{AGENT_A}", record, ack("PRESENCE", "console", 2, 2, 1763980000.0)))
+    [got] = f.cards()
+    assert (got["state"], got["untakenSince"]) == ("waiting", None)
+
+
+@pytest.mark.parametrize(("ahead", "shown"), [(5, 0), (LAST_POST_SKEW_SEC + 6, None)])
+def test_the_times_of_a_card_are_at_most_its_presences(ahead: int, shown: int | None) -> None:
+    """A host's clock runs ahead: `untakenSince` and `helloAt` are at most the presence's time,
+    unknown beyond the skew."""
+    f = Fleet()
+    f.last_sync_at = 1763980000.0
+    feed(f, (*presence_with(AGENT_A, PresenceCard(untaken=1763980000 + ahead, since=1763980000 + ahead)),
+             ack("PRESENCE", "console", 1, 1, 1763980000.0)))
+    [got] = f.cards()
+    at = None if shown is None else 1763980000000
+    assert (got["state"], got["untakenSince"], got["helloAt"]) == ("silent", at, at)
+
+
+@pytest.mark.parametrize(("card", "shown"), [
+    (PresenceCard(), None),
+    (PresenceCard(pr=48), {"number": 48, "url": None}),
+    (PresenceCard(pr=48, pr_repo="acme/atlas"), {"number": 48, "url": "https://github.com/acme/atlas/pull/48"}),
+    (PresenceCard(pr=48, pr_repo="https://evil.example"), {"number": 48, "url": None}),
+])
+def test_the_pull_requests_link_is_built_from_checked_parts(card: PresenceCard, shown: object) -> None:
+    f = Fleet()
+    feed(f, (*presence_with(AGENT_A, card), ack("PRESENCE", "console", 1, 1, 1000.0)))
+    [got] = f.cards()
+    assert got["pr"] == shown and "tasks" not in got
 
 
 @pytest.mark.parametrize(("states", "owner"), [(True, "dion"), (False, "dion"), (True, "ann")])

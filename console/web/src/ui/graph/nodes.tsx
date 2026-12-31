@@ -1,3 +1,4 @@
+import { Fragment } from "react"
 import { Handle, Position } from "@xyflow/react"
 import type { NodeProps, NodeTypes } from "@xyflow/react"
 import type { FlowData } from "./model"
@@ -5,9 +6,24 @@ import { CrownIcon } from "../icons"
 import { stateText } from "../agents"
 import { Led } from "../Led"
 
+const SIDES = [["l", Position.Left], ["r", Position.Right], ["t", Position.Top], ["b", Position.Bottom]] as const
+
 /** The two fixed ends of a node: edges come in on the left, go out on the
- * right. Read-only: nothing connects by hand. */
-function Ends() {
+ * right; in fullscreen (`staged`, #1878) they may use any side. Read-only:
+ * nothing connects by hand. */
+function Ends({ staged }: { staged?: boolean }) {
+  if (staged) {
+    return (
+      <>
+        {SIDES.map(([id, position]) => (
+          <Fragment key={id}>
+            <Handle id={id} type="target" position={position} isConnectable={false} />
+            <Handle id={id} type="source" position={position} isConnectable={false} />
+          </Fragment>
+        ))}
+      </>
+    )
+  }
   return (
     <>
       <Handle type="target" position={Position.Left} isConnectable={false} />
@@ -23,8 +39,8 @@ function PersonNode(props: NodeProps) {
   return (
     <div className={`gnode gnode--person${d.you ? " gnode--you" : ""}`}
          title={d.you ? `${d.label} (you)` : d.label}>
-      <Ends />
-      <span className="gnode__label">{d.label}</span>
+      <Ends staged={d.staged} />
+      <span className="gnode__label"><span className="gnode__text">{d.label}</span></span>
       {d.you && <span className="gnode__you">you</span>}
     </div>
   )
@@ -35,11 +51,11 @@ function AgentNode(props: NodeProps) {
   return (
     <div className={`gnode gnode--agent${d.selected ? " gnode--selected" : ""}`} data-state={d.state}
          title={`${d.label}: ${d.state ? stateText(d.state) : "n/a"}`}>
-      <Ends />
+      <Ends staged={d.staged} />
       <span className="gnode__label">
         {d.light && <Led light={d.light} />}
         {d.crown && <span className="gnode__crown"><CrownIcon size={11} label="coordinator" /></span>}
-        {d.label}
+        <span className="gnode__text">{d.label}</span>
       </span>
       <span className="gnode__meta">
         <span className="gnode__state">{d.state ? stateText(d.state) : "n/a"}</span>
@@ -53,8 +69,11 @@ function ChannelNode(props: NodeProps) {
   const d = dataOf(props)
   return (
     <div className={`gnode gnode--channel gnode--${d.role ?? "home"}`} title={`${d.label} (${d.role ?? "home"})`}>
-      <Ends />
-      <span className="gnode__label">{d.label}{d.light && <Led light={d.light} />}</span>
+      <Ends staged={d.staged} />
+      <span className="gnode__label">
+        <span className="gnode__text">{d.label}</span>
+        {d.light && <Led light={d.light} />}
+      </span>
     </div>
   )
 }
@@ -87,7 +106,19 @@ function MachineIcon() {
   )
 }
 
+/** A home's area in fullscreen (#1878). The line from its person ends at its top or
+ * bottom: without these ends React Flow leaves the line out. */
+function ZoneNode() {
+  return (
+    <div className="gzone" role="presentation">
+      {SIDES.filter(([id]) => id === "t" || id === "b").map(([id, position]) =>
+        <Handle key={id} id={id} type="target" position={position} isConnectable={false} />)}
+    </div>
+  )
+}
+
 export const nodeTypes: NodeTypes = {
+  zone: ZoneNode,
   person: PersonNode,
   agent: AgentNode,
   channel: ChannelNode,

@@ -1,4 +1,5 @@
 import { useEffect, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from "react"
+import { ChevronRight } from "lucide-react"
 import { AnswerRefused, isNatsPostId, type AgentCard, type AnswerChoice, type Ask, type ConsoleApi, type GoalBy,
   type MemberAnswers, type Operator } from "../api/types"
 import { loginHref, SignedOutError } from "../api/http"
@@ -184,8 +185,8 @@ export function answeredText(ask: Ask): string {
   return list.length > 2 ? `answered: ${KEYS[at]}` : `answered: ${list[at]}`
 }
 
-/** The asks (#285): one row each with "for you" (the strongest mark, in every
- * view) or "may answer" (weaker), the need with agent, home, asked human and kind
+/** The asks (#285): one row each with "for you" while the ask waits on you (the strongest
+ * mark, in every view) or "may answer" (weaker), the need with agent, home, asked human and kind
  * below it, the age, the state ("answered: go" replaces it once answered), and the
  * thread button with its post count and the red count of replies by others since
  * the operator last opened the thread. A click on the
@@ -429,7 +430,7 @@ function AskGroups({ groups, prefs, onPrefs, focusKey, empty, expired, prompts =
                 title={held(group) ? "Stays open: an ask in it waits on you, or a link points at it"
                   : prefs.asksBy === "repo" ? "The repository each agent states itself" : undefined}
                 onClick={() => onPrefs({ asksFolded: { ...prefs.asksFolded, [fold]: !folded } })}>
-                <span className={"asks__chev" + (folded ? "" : " asks__chev--open")} aria-hidden="true">›</span>
+                <ChevronRight size={14} className={"asks__chev" + (folded ? "" : " asks__chev--open")} aria-hidden="true" />
                 <span className="asks__group-name">{group.label}</span>
                 <span className="muted small">{group.asks.length} {group.asks.length === 1 ? "ask" : "asks"}
                   {yours > 0 && <> · <span className="chip chip--for-me">{yours} for you</span></>}</span>
@@ -468,7 +469,7 @@ function ExpiredAsks({ asks, focusKey, row }: {
     <section className="panel asks asks--expired" aria-label="Expired asks">
       <button type="button" className="asks__group-head" aria-expanded={open}
         onClick={() => setFold({ open: !open, link })}>
-        <span className={"asks__chev" + (open ? " asks__chev--open" : "")} aria-hidden="true">›</span>
+        <ChevronRight size={14} className={"asks__chev" + (open ? " asks__chev--open" : "")} aria-hidden="true" />
         <span className="asks__group-name">Expired</span>
         <span className="num muted small">{asks.length}</span>
       </button>
@@ -490,7 +491,8 @@ function toggling(open: boolean, onToggle: () => void) {
   }
 }
 
-/** Whose the ask is to answer, nobody's once it expired, and whether it is a foreign request's (ADR-045). */
+/** Whose the ask is to answer — nobody's once it is answered or expired — and whether it is a
+ * foreign request's (ADR-045). */
 function RowChips({ ask }: { ask: Ask }) {
   const request = ask.foreign && <span className="chip">request</span>
   if (ask.end === "expired") return <span className="asks__chip">{request}</span>
@@ -498,7 +500,7 @@ function RowChips({ ask }: { ask: Ask }) {
     <span className="asks__chip">
       {request}
       {ask.forMe === null && <span className="muted" title="no operator anchor until the login's own record has arrived">n/a</span>}
-      {ask.forMe && <span className="chip chip--for-me" title="asked human: you">for you</span>}
+      {ask.forMe && isOpen(ask) && <span className="chip chip--for-me" title="asked human: you">for you</span>}
       {!ask.forMe && ask.mayAnswer &&
         <span className="chip chip--may-answer" title="an agent whose owner or trusts name you">may answer</span>}
     </span>

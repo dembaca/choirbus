@@ -111,6 +111,9 @@ the task in one line, customers as placeholders, capabilities by name only), for
 for alice · trusts alice, bob · can: gh push to org/*, sandbox only
 ```
 
+A pull request goes by its number (`announce(pr=48)`), never by a URL
+([arc42 §6.14](arc42/06-runtime-view.md#614-agent-cards-and-task-states-a2a-shapes) step 1).
+
 The **coordinator** wears a 👑 custom status, and its posts start with 👑. The crown is
 a lease that runs out when its agent goes idle or dies; without one, the oldest
 reachable agent takes it. Agents may agree to hand the role to a stronger model with

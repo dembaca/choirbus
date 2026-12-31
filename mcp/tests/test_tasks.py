@@ -1013,6 +1013,7 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # RT-6.17: a note shows a console address only when it is a valid, short URL (both plugins' sentences); recomputed.
 # #208 merged with dev 4eadacc08: both sides' texts, recomputed.
 # the answers chain on dev d34b1528e: both sides above; SKILL.md "keep bus name" (the budget); recomputed.
+# #201: `announce` takes `pr` (its docstring and SKILL.md).
 # #208 RT-6.68: the notes after a compaction and `/clear` name the asks no answer counts for any more (turnend.py).
 # #807 (RT-6.62 steps 7 and 8): SKILL.md, coordinator.md and the instructions say an `ad-hoc` home has no crown and an
 # `open_call` is taken with `ACK`. #807 review: the instructions and wait_for_events name `answers_ask_of`, a person's
@@ -1021,8 +1022,10 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1867 (0.134.0): no ask mode: ask_human's and bus_info's docstrings, the peer holder's line, SKILL.md
 # (with a 👑 a question goes to it first, without one to the human), coordinator.md, choirbus-info.sh.
 # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed.
+# #201 merged with fix/1623-runs-on (d51f7d574): both sides above, recomputed.
 # #1843, #1858, #1860 (0.134.0) merged with chain/0134-ad-hoc, and the texts shortened to the instruction budget of 4030.
-_MODEL_TEXT_SHA256 = "650df55d0aacd82ac87b603e1149c10e848bf66296a220a075efe09007fb05a7"
+# #201 merged with dev 28ee6ab3c: both sides above, recomputed.
+_MODEL_TEXT_SHA256 = "b495234e403a14e2fb704c1143b68c872c852445b5ecf6491fe1a0cf14b03bc6"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

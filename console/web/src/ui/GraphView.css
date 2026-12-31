@@ -80,6 +80,12 @@
   gap: 5px;
   font-weight: 600;
   white-space: nowrap;
+  min-width: 0;
+}
+
+/* only the name is cut off, so neither the lamp is pushed out nor its glow clipped (#1878) */
+.gnode__text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -143,6 +149,7 @@
 .gnode--agent[data-state="away"]      { border-left-color: var(--state-idle); }
 .gnode--agent[data-state="online"]    .gnode__state { color: var(--state-listening); }
 .gnode--agent[data-state="waiting"]   .gnode__state { color: var(--state-waiting); }
+.gnode--agent[data-state="silent"]    .gnode__state { color: var(--state-silent); }
 .gnode--agent[data-state="working"]   .gnode__state { color: var(--state-working); }
 .gnode--agent[data-state="listening"] .gnode__state { color: var(--state-listening); }
 .gnode--agent[data-state="bus"]       .gnode__state { color: var(--state-bus); }
@@ -190,3 +197,19 @@
 .gframe--grey { border-color: color-mix(in srgb, var(--muted) 90%, transparent); }
 .gframe--red { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 6%, transparent); }
 .gframe--red .gframe__label { color: var(--danger); }
+
+/* Fullscreen (#1878): each home's area, its nodes filling their boxes, and the dot on a lit line. */
+.graph__canvas[hidden] { display: none; }
+.graph__canvas--full { border-radius: 0; }
+.graph__canvas--full .gnode { box-sizing: border-box; width: 100%; height: 100%; align-content: center; }
+.graph__canvas--full .gnode--person,
+.graph__canvas--full .gnode--channel { justify-content: center; }
+.graph__canvas--full .react-flow__handle { opacity: 0; }
+.gzone {
+  width: 100%;
+  height: 100%;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+.graph__dot { fill: #fff; filter: drop-shadow(0 0 4px var(--blip)); stroke: var(--blip); stroke-width: 1; }
