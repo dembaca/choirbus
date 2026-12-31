@@ -404,8 +404,11 @@ the owner.
 **Run it inside the login service's pod** (from 0.130.0, with `auth.admin.enabled`): the chart
 sets `CB_AUTHD_DIR_API` to `https://localhost:<auth.admin.port>`, the realm and the bus's client,
 and `CB_AUTHD_DIR_CA_FILE` to the admin certificate's CA (its `ca.crt` with
-`auth.admin.certManager`, whose certificate names `localhost`; with your own certificate, name
-`localhost` in it and set `auth.admin.ca`; without a CA the chart sets neither name). No port-forward, no address of the admin API from
+`auth.admin.certManager`, whose certificate names `<release>-auth`, `<release>-auth.<namespace>.svc`
+and `localhost`; with your own certificate, name all three and set `auth.admin.ca`; without a CA
+the chart sets neither name). The console dials the admin API at the host of
+`console.directoryApi` and checks this certificate against it, so a certificate without that name
+answers 502 on Manage. No port-forward, no address of the admin API from
 outside, and the network policy is not in the way:
 
 ```bash
@@ -437,7 +440,9 @@ and `CB_AUTHD_DIR_CA_FILE`, or use `kubectl port-forward` to the admin port.
    `CB_AUTH_HOMES_PER_PERSON` (default `3`, `0` turns it off), `CB_AUTH_HOMES_RETIRED_TERM`
    (default `48h` since 0.131.0, `720h` before) through `auth.extraEnv`; `auth.homes.bridges` (`CB_AUTH_HOMES_BRIDGES`,
    from 0.130.0 `[mattermost]` by default) lets them bind a home to the bridge. Emptied, a home
-   with a binding is refused (400) and people's homes live on NATS alone.
+   with a binding is refused (400) and people's homes live on NATS alone. An offered home they
+   accept counts against the limit too, and at it the offer's Accept answers 403 "home limit
+   reached".
 5. **A home's agent settings** (mandate, debug categories,
    [ADR-029](arc42/09-architecture-decisions.md#adr-029-the-console-sets-a-homes-ask-mode-mandate-and-debug-until-adr-025s-records-exist)):
    its owner sets them in the console (the Manage page, a home's "Edit": the mandate as "Accept tasks from", only
@@ -468,8 +473,10 @@ your services sign.
    the same Keycloak. A password account proves nothing by its name: its first login leaves a
    claim that a directory administrator confirms (`authd dir pending`, `authd dir confirm
    <name>`).
-2. **Their membership.** The home's owner adds them, by username once the person has logged
-   in once, or by Keycloak id:
+2. **Their membership, as the home's owner.** In the console, on the home's **Edit → Members**: a
+   username, then **Add**; a username resolves once that person has logged in once, and the
+   Keycloak id does always. `authd dir members add` makes the same call, and answers 403 to anyone
+   but the home's owner:
 
    ```bash
    authd dir members add payments-dev alice bob          # by username
@@ -514,8 +521,9 @@ that is depends on the harness ([checked values](join.md#checked-values)).
 ### Short-lived pods
 
 For agents in a short-lived pod to follow the crown, the login service's key list is enough; set
-no `CB_OWNER_PIN`. The person registers a passkey on the console's page "Manage", under "Your Passkeys"; each
-start of a pod without a kept volume is a first use of the list, and its keys count for following
+no `CB_OWNER_PIN`. The person registers a passkey on the console's page "Manage", under "Your
+Passkeys", within ten minutes of signing in; each start of a pod without a kept volume is a first
+use of the list, and its keys count for following
 at once ([RT-6.55 steps 6 and 7](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record);
 what following itself needs: [RT-6.54](arc42/06-runtime-view.md#654-following-another-persons-crown-the-signed-follow-record)).
 The price: such a pod trusts the server side (login service, console, Keycloak) at every start
