@@ -1,10 +1,12 @@
 """A failed smoke check on a public runner names itself and keeps its detail (#1810): the detail is a tail of the
 server's own log or an object a row was given, and ci.sh sets CB_SMOKE_NO_DETAIL so that none of it is printed.
-On a machine, without the variable, the detail stays. No stack, no browser.
+A row also says when it starts and how long it took, so a part stopped at its limit names the row it died in.
+On a machine, without the variable, the detail stays and no row line is added. No stack, no browser.
 """
 
 from __future__ import annotations
 
+import re
 import sys
 from pathlib import Path
 
@@ -25,10 +27,18 @@ def results() -> list[tuple[str, str, str]]:
     smoke_common.results[:] = before
 
 
-def test_a_public_run_keeps_the_words_and_drops_the_detail(
-        monkeypatch: pytest.MonkeyPatch, results: list[tuple[str, str, str]],
-        capsys: pytest.CaptureFixture[str]) -> None:
+@pytest.fixture
+def public(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv(smoke_common.NO_DETAIL, "1")
+
+
+@pytest.fixture
+def machine(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(smoke_common.NO_DETAIL, raising=False)
+
+
+def test_a_public_run_keeps_the_words_and_drops_the_detail(
+        public: None, results: list[tuple[str, str, str]], capsys: pytest.CaptureFixture[str]) -> None:
     assert smoke_common.check("13", False, "the row is fine", DETAIL) is False
     row, verdict, said = results[-1]
     assert (row, verdict, said) == ("13", "FAIL", "the row is fine")
@@ -37,14 +47,37 @@ def test_a_public_run_keeps_the_words_and_drops_the_detail(
 
 
 def test_a_machine_keeps_the_detail(
-        monkeypatch: pytest.MonkeyPatch, results: list[tuple[str, str, str]]) -> None:
-    monkeypatch.delenv(smoke_common.NO_DETAIL, raising=False)
+        machine: None, results: list[tuple[str, str, str]]) -> None:
     smoke_common.check("13", False, "the row is fine", DETAIL)
     assert results[-1][2] == f"the row is fine: {DETAIL}"
 
 
 def test_a_green_check_is_the_same_either_way(
-        monkeypatch: pytest.MonkeyPatch, results: list[tuple[str, str, str]]) -> None:
-    monkeypatch.setenv(smoke_common.NO_DETAIL, "1")
+        public: None, results: list[tuple[str, str, str]]) -> None:
     assert smoke_common.check("13", True, "the row is fine", DETAIL) is True
     assert results[-1] == ("13", "PASS", "the row is fine")
+
+
+def test_a_crash_on_a_public_run_names_its_type_only(public: None) -> None:
+    """The text of an exception can carry a login link, a code or an object a row was given."""
+    said = smoke_common.crash(RuntimeError(f"bus_info said {DETAIL}"))
+    assert said == "row crashed: RuntimeError"
+
+
+def test_a_crash_on_a_machine_keeps_its_text(machine: None) -> None:
+    said = smoke_common.crash(RuntimeError("bus_info said nothing"))
+    assert said == "row crashed: RuntimeError: bus_info said nothing"
+
+
+def test_a_public_run_names_each_row_as_it_starts_and_ends(
+        public: None, capsys: pytest.CaptureFixture[str]) -> None:
+    smoke_common.progress("13", "start")
+    smoke_common.progress("13", "412 s")
+    assert capsys.readouterr().out.splitlines() == ["row 13 start", "row 13 412 s"]
+
+
+def test_a_machine_says_nothing_of_its_rows(
+        machine: None, capsys: pytest.CaptureFixture[str]) -> None:
+    smoke_common.progress("13", "start")
+    assert capsys.readouterr().out == ""
+

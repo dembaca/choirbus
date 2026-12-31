@@ -127,6 +127,21 @@ def check(row: str, cond: bool, what: str, detail: object = "") -> bool:
     return cond
 
 
+def crash(exc: BaseException) -> str:
+    """A row that crashed, as its line: the type always, the exception's text only when the log is not public."""
+    return f"row crashed: {type(exc).__name__}{_detail(exc)}"
+
+
+def progress(row: str, what: str) -> None:
+    """Where a row stands, on a public runner only: its number and one word or the seconds it took.
+
+    A check prints when it has finished, so a row that hangs says nothing; this line, one at its start and one at
+    its end, names it to a part that is stopped at its limit.
+    """
+    if os.environ.get(NO_DETAIL) == "1":
+        say(f"row {row} {what}")
+
+
 # --- Mattermost as people ---------------------------------------------------
 
 def _token(name: str) -> str:
