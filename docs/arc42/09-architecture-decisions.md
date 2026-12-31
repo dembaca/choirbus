@@ -1609,6 +1609,46 @@ hosts), or everything at once per tenant; rejected for a flag per channel in the
 - Minus: the wire layer follows a protocol description that changes often; the pinned version moves only on
   purpose.
 
+**Phases** (the order of the build; the move itself is points 14 and 17):
+
+1. **Baseline and fault runs** beside the build, not holding it up: the fault-run rig `testrig/`
+   (`testrig/README.md`) runs real MCP servers over NATS against a local nats-server with the login service's
+   rights and injects faults (server restart or hang, a receiver killed and resumed, the line cut, blackholed,
+   stalled or frozen; its nats-server, as the tests' servers, ends with the process that started it, also after
+   SIGKILL, and listens on 127.0.0.1 only, #1377); `coord-run` hard-stops the crown holder and fails when a stop is not taken over (#822),
+   reporting `takeover_p95`. It has no Mattermost stand-in any more (#1550): no host has a chat URL since 0.118.0.
+   CI runs it. Findings: no loss under server faults once the sender reconnects quickly
+   (#222); a killed receiver loses the post in flight (#213, now mostly caught by the read mark); a holder killed
+   without `bye` keeps the crown until its presence is 90 s old, so the 30 s take-over target is not met by the
+   NATS crown (first runs: 89 to 120 s). Not run: human posts under fault, runs in the lab with several harnesses
+   and a foreign agent. The lab run's first stage (#1810) is local: scripted agents (`scripted.py`), real MCP
+   servers driven without a model and ended and resumed as the same session, beside stand-ins for the login
+   service's backlog record and the bridge's people's events and Mattermost copies; lab Test 8 checks that what
+   a person did while the session was off arrives once, marked as read back, and that no post the session had
+   comes again (#1807), and fails with #1809's guard off; the copy of the session's own open ask arrives once after
+   the resume (RT-6.36 step 4), and after a resume without a history read that of an ask answered before
+   the end does not come again. Lab Test 9: a person's DM while the session is ended arrives once after the
+   resume, read back and `stale`, not trusted (RT-6.67 step 10), and a DM after it as live. Lab Test 17: an agent's DM to another person's agent is judged
+   by that person's unsigned setting (RT-6.64): a `foreign` request without one, `request_ok` at "Home members",
+   held back with its text withheld at "Nobody" and at "People I approve", there with the server's ask to that
+   person, also after the agent resumes, whose new process closes the earlier ask and, as a held DM cannot be
+   read again, tells the requester to write anew (RT-6.63 step 7). Lab Test 14, unsigned: a person's unsigned follow of another
+   person's crown (RT-6.64) makes the crown holder's `TASK` root and its replies in that thread `followed` at the
+   person's agent, still `foreign` (RT-6.54 steps 4 and 5), and nothing else, not a `TASK` of that person's
+   agent without the crown, nor after the record ran out or with none. Lab Test 8c (run with
+   `LAB_REPEAT`, n runs per variant): with the process running and its connection gone longer than its
+   attestation holds, a person's answer, withdrawal or post, or a yes and then a no on a new ask, as the connection
+   comes back arrives once and counts as the trusted human's (after the yes and the no the ask's answer is the no),
+   whether the new attestation is written before the login's answer or after the events; and with the connection
+   up, a no that reached the process while the attestation held, read only after it ran out, comes once the new
+   attestation is there, once, and counts, and the ask's answer is the no (RT-6.42 step 9a). The stand-in differs
+   from the login service there: it reads no `lost`, so it creates no consumer paused after a lost connection
+   (the login service: 10 s, the people's and the direct messages' 15 s, RT-6.35 step 3a), and the login
+   service refuses a login whose attestation it cannot write, so the variant with the attestation 8 s after
+   the login models a delay the login service does not produce.
+2. **Entry points on the ports**, no change of behaviour (PRs #237–#256, accepted 2026-11-22, Section 5.2).
+3. **NATS, the login service and the NATS adapter** with inbox, presence, roster and crown, a home switched by
+   `CB_NATS_HOMES` (0.97.0, RT-6.34 to RT-6.38).
 4. **Acceptance with numbers**, to the owner:
 
    | Question | Passed when | Failed when |
@@ -1624,6 +1664,19 @@ hosts), or everything at once per tenant; rejected for a flag per channel in the
    The 30 s take-over is a new target, not a comparison (the Mattermost lease was 150 s). The runs restart NATS
    and include Claude Code, pi or OpenCode and a foreign agent. For the last piece the cutover (point 14) put the
    lab's smoke test in place of these rows.
+5. **The central bridge** takes the Mattermost part out of the MCP server, keeping the mapping between a bus
+   message and its post so tools that return post ids keep their meaning; accepted when the scenarios with humans
+   (asks, approval by reaction, mention, file, change of coordinator) run with no agent holding a Mattermost token.
+   Reached piece by piece (point 17).
+6. **Shutdown**, only with the owner's approval: the hosts' direct Mattermost path, then the registrar (0.106.0),
+   then the old bot accounts and tokens from the approved list; the way back stays two weeks (point 14).
+
+**Tests:** `mcp/tests/` (`test_natsbus.py`, `test_nats_port.py`, `test_crown_nats.py`, `test_attest_nats.py`,
+`test_nats_pilot_findings.py`, `test_login.py`, `test_login_keycloak.py`); the login service's token checks
+(`services/auth/internal/token/verify_test.go`) and rights, consumers and native sender
+(`services/auth/internal/callout/`: `perms_test.go`, `consumers_test.go`, `native_sender_test.go`,
+`review_test.go`); `testrig/tests/`. Planned: the human posts under fault and the lab runs, the protocol
+description's conformance list and test vectors, both tenant separations, the pod path, the renewal rules.
 
 **Risks created:** forged identity through the login service or the bridge, a disabled person's remaining access,
 new points of failure (RISK-09 to RISK-11), the token readable under corral (RISK-26), its keeping and binding to
@@ -3390,7 +3443,7 @@ anchors stay and have to be named, not denied.
   version's signature against a chain of keys, with protection against a
   downgrade (RISK-33, RISK-42); trust from the login service alone only with
   the owner's host's consent (a host that pins keeps its own, ADR-024); the settings outside the
-  fingerprint under it (RISK-41). The goal does not plan the build tasks 5, 6 and 9 yet; four eyes and the log are planned in ADR-025.
+  fingerprint under it (RISK-41). The input record's build tasks 5, 6 and 9 describe them. So does the other half of its build task 8: a second administrator's consent (four eyes) for the administrator's acts and for the version pin. The goal does not plan the build tasks 5, 6 and 9 yet; four eyes and the log are planned in ADR-025.
 - **It puts three of the owner's decisions up for a partial take-back** (the
   paper's section 7.5): that the bridge alone vouches for people over NATS, by
   its publish right with no signature per event (ADR-016's addition of
