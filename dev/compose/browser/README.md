@@ -22,6 +22,14 @@ only a person who never had a passkey can leave a setting unsigned, so alice bel
 - **The login service takes ten requests of a person at once, then two a second**, the page's and the test's alike.
   A test waits `REFILL_MS` where a click right after a page load would be refused with a 429 (#1883).
 
+**What fails a test beside its own steps** (`watch.py`): an uncaught error of a page, and any answer of the console's
+from 400 on, but for two. A 429 is allowed until #1883 is fixed, and the log says how many there were. A 403 `refused`
+of `POST /v1/trust/send` is allowed for a home the tests did not make: the page sends a setting to every home of the
+person and passes over one without an agent of theirs.
+
+**A test that hangs** ends by its own limit (`pytest.ini`), with its picture and its teardown, and what the others said
+is still printed. No test begins so late that `run.sh`'s limit for all of them could strike first (`conftest.py`).
+
 **It runs only on a GitHub Actions runner.** `run.sh` and the tests refuse to start anywhere else: the script
 seeds and throws away the default stack, and a browser does not start in the sandboxes agents run in.
 [`browser.yml`](../../../.github/workflows/browser.yml) calls it for a push to `test/1810-browser` and uploads
@@ -29,11 +37,13 @@ the screenshots; everything that may change is here, not in the workflow.
 
 | File | What it is |
 | --- | --- |
-| `run.sh` | installs Chromium, seeds the stack, runs the tests, throws the stack away also after a failure; prints how long each phase took and the memory in use once |
+| `install.sh` | downloads Chromium, with a second try, and shows that it starts |
+| `run.sh` | calls it, seeds the stack, runs the tests, throws the stack away also after a failure; prints how long each phase took and the memory in use once |
 | `browser_*.py` | the tests; no other pytest run collects files of that name (`pytest.ini`) |
 | `conftest.py` | the fixtures: `page`, `new_context(width=…)`, `home(person)`, `no_passkeys(person)`, `agent(person, home)`, `screenshot(page, name)` |
 | `steps.py` | signing in, the virtual authenticator (one per page, a pop-up needs its own), a person's home and keys, and every selector of a console page, by role and label |
 | `agents.py` | an agent on the bus: the smoke test's `Agent` in a thread of its own; its files stay out of `secrets/`, its server's log is never shown |
+| `watch.py` | what the browser saw go wrong beside a test's steps (above) |
 | `compose.runner.yml` | laid over `compose.yml`: the bus's services run as the runner's user, who owns `secrets/` |
 | `logcheck.py`, `scrub.py`, `logfields.py`, `pictures.py` | what may reach the job log and the artifact (below) |
 
@@ -50,21 +60,22 @@ uv run --directory mcp --locked --with playwright==1.66.1 \
 The repository, its job logs and its artifacts are public.
 
 - **The artifact** holds `screenshots/*.png` and nothing else: no trace, video or page source.
-  `steps.screenshot` takes only pages of the console without a password field. A failed test leaves a picture of each
-  page it had open, `failure-<test>-<n>.png`, or a line in the log that says why there is none: only a page at the
-  console's address, and none where the address, the text or a field has what `logcheck.py` looks for, a login link or
-  a code (`pictures.py`). In doubt there is no picture.
+  Only a page at the console's address without a password field is pictured, and none where the address, the text or a
+  field has what `logcheck.py` looks for, a login link or a code (`pictures.py`), looked at before and after the
+  picture. In doubt there is no picture: `steps.screenshot` then fails the test and names the kind. A failed test
+  leaves a picture of each page it had open, `failure-<test>-<n>.png`, or a line in the log that says why there is none.
 - **The job log.** What `seed.sh`, the tests and the containers say goes to files. `logcheck.py` prints a file
   only when it finds none of the stack's own secrets in it (`.env`, `secrets/`) and nothing in the form of one
   made while the stack ran (a JWT, a bearer or cookie header, NATS credentials, a login's `code=` or `state=`, a
-  long random word); else it prints that the file was withheld and which kinds it found. It fails closed. A
+  device login's code, a long random word); else it prints that the file was withheld and which kinds it found. It fails closed. A
   Mattermost id has the form of a Mattermost token, so Mattermost's log is as good as always withheld.
 - **A test's error** loses what was typed into a field and the query of every address first (`scrub.py`).
 
-The containers' logs are shown only after a failure. Of Keycloak's, the console's, the login service's, the bridge's
-and Mattermost's only JSON lines count, and of these only the time, the level and, for the login service, the `event`
-(`logfields.py`), before `logcheck.py` checks what is left; Keycloak and the console log plain text here, so of theirs
-only the number of lines is told. The tests of all this need no stack:
+The containers' logs are shown only after a failure, and no service's log ever as free text: of each line the time, the
+level and, for the login service, the `event` (`logfields.py`), before `logcheck.py` checks what is left. Of lines in
+another form, and of every service `logfields.py` has no form for (the two Caddy proxies `loopback` and `gateway`, and
+any added later), only the number is told; Keycloak and the console log plain text here, so theirs are counted too. The
+tests of all this need no stack: [`test_browser_watch.py`](../../../tests/hooks/test_browser_watch.py),
 [`test_browser_logcheck.py`](../../../tests/hooks/test_browser_logcheck.py) and
 [`test_browser_failure_output.py`](../../../tests/hooks/test_browser_failure_output.py).
 
