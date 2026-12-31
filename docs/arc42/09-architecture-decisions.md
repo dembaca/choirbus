@@ -3549,6 +3549,12 @@ anchors stay and have to be named, not denied.
      step 9). Whatever the server set in place of the declared class or
      action, the person reads it in the ask before answering, and so they do
      a delete the ask asks for beside its one typed action.
+   - **A permission prompt is classed by its tool and input.** A prompt for a
+     tool the owner listed at the host as a write outside (a comment in an
+     issue tracker, say) is `effect`. Every other prompt is `host`: a shell
+     command, a write outside the workspace, a tool not on the list. The
+     relay log of the count shows why the list matters: 10 prompts in one
+     afternoon, all for one tool that writes a comment.
    - **No host keeps that list** (2026-12-31, #1550): nothing reads a tool
      list, so every permission prompt is `host` today, whatever its tool.
    - **Readers.** A reader (the console, the bridge, another agent) shows the
