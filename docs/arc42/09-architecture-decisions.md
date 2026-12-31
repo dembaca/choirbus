@@ -2310,7 +2310,7 @@ anchors stay and have to be named, not denied.
      command, a write outside the workspace, a tool not on the list. The
      relay log of the count shows why the list matters: 10 prompts in one
      afternoon, all for one tool that writes a comment.
-   - **No host keeps that list** (2026-12-31, #1883): nothing reads a tool
+   - **No host keeps that list** (2026-12-31, #1550): nothing reads a tool
      list, so every permission prompt is `host` today, whatever its tool.
    - **Readers.** A reader (the console, the bridge, another agent) shows the
      class it is given. A class it does not know counts as `host`. An ask
