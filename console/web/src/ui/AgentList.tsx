@@ -486,6 +486,8 @@ function AgentRow({ card, by, stats, light, waits, panelFolded, selected, onOpen
   const row = stats?.get(card.name) ?? null
   const today = rowTokensToday(row)
   const repo = by === "repo" ? "" : card.project
+  /** Beside a branch, a clipped repo says less than the title already does (#1893). */
+  const place = card.branch || repo
   return (
     <li className={"agents__row" + (state === "offline" ? " agents__row--offline" : "")
         + (selected ? " agents__row--selected" : "") + (panelFolded ? " agents__row--wide" : "")}
@@ -517,8 +519,7 @@ function AgentRow({ card, by, stats, light, waits, panelFolded, selected, onOpen
         {(repo || card.branch || card.pr) && (
           <span className="agents__where mono small muted"
             title={[repo, card.branch, card.pr ? `#${card.pr.number}` : ""].filter(Boolean).join(" · ")}>
-            {repo && <span className="agents__clip">{repo}</span>}
-            {card.branch && <span className="agents__clip">{card.branch}</span>}
+            {place && <span className="agents__clip">{place}</span>}
             {card.pr && <PrChip pr={card.pr} />}
           </span>
         )}
