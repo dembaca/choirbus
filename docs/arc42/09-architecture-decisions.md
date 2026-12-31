@@ -6327,7 +6327,7 @@ a host's pattern or make the partner approve, and fail. Later: the partner (kind
   context to its own pattern.
 
 **Amendment 2026-12-30 (proposed; [#1643](https://github.com/dembaca/choirbus/issues/1643)): steering roles, the reviewer and the crown, by the owner's wish.**
-Status: Proposed 2026-12-30 (#1643), decided in substance by the owner and the coordinator; planned for 0.134.0. Built so far: the crown holder's side (`roleholder.py`), the reviewer's host (`reviewhost.py`: the echo `review`, the hour without a holder, the owner's wish at once without a coordinator), the `coordinator` tool's two actions and the wake events `role_wish` and `role` (`rolewake.py`); not yet the console and the login service's rights. The scenario is
+Status: Proposed 2026-12-30 (#1643), decided in substance by the owner and the coordinator; planned for 0.134.0. Built so far: the crown holder's side (`roleholder.py`), the reviewer's host (`reviewhost.py`: the echo `review`, the hour without a holder, the owner's wish at once without a coordinator), the `coordinator` tool's two actions and the wake events `role_wish` and `role` (`rolewake.py`), the login service's rights and filters (`wishRightOf`, `allowWishes`, `Persons.WishTargets`) and the console's wish and role symbols (`wishes.py`, `roles_view.py`, `RoleMarks.tsx`); not yet tried end to end in the lab. The scenario is
 [RT-6.70](06-runtime-view.md#670-steering-roles-the-owners-wish-the-reviewer-and-the-crown).
 
 *Context.* A home's owner wants to say which agent coordinates and which agents review, from the
