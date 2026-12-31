@@ -54,7 +54,7 @@ MAX_WISH_BYTES = 256
 MAX_ROLE_RECORD_BYTES = 3840  # the body; PRESENCE's max_msg_size is 4096 (presenceMaxMsgSize), the rest for headers
 MAX_WHY = 120  # characters of a declined wish's reason
 MAX_WHY_BYTES = 240  # its UTF-8 bytes; whichever bound is hit first refuses
-MARKS_MAX = 3  # combining marks in a row in a reason (machine.py's rule)
+MARKS_MAX = 3  # combining marks in a row in a reason (machine.MARKS_MAX)
 
 ROLES = ("crown", "reviewer")
 WANTS = ("on", "end")
@@ -62,7 +62,13 @@ STATES = ("active", "ending")
 OUTCOMES = ("done", "declined", "used")
 _TERM = {"crown": CROWN_WISH_SEC, "reviewer": REVIEWER_WISH_SEC}
 
-# Characters str.isprintable counts but that show as nothing (machine.INVISIBLE_RE's set).
+# A reason's characters follow machine.py's rule for machine names (origin/dev, #1623): every one
+# printable (str.isprintable), none of INVISIBLE_RE's set (characters str.isprintable counts but that
+# show as nothing), at most MARKS_MAX combining marks in a row. The set and the limit are machine's,
+# character for character; once dev is merged, import machine.INVISIBLE_RE and machine.MARKS_MAX
+# instead of these copies. Two points stay stricter here on purpose: a reason is not stripped (machine
+# strips a name first, so a newline at its end passes there), and _stacked counts every mark
+# category, spacing marks (Mc) too, where machine counts Mn and Me only.
 INVISIBLE_RE = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0f\uffa0"
                           "\U000e0100-\U000e01ef]")
 
@@ -188,6 +194,8 @@ def _agent(value: object) -> str:
 
 
 def _stacked(text: str) -> bool:
+    """Whether more than MARKS_MAX combining marks stand in a row, of any mark category (Mn, Mc,
+    Me): stricter than machine._stacked, which lets a spacing mark (Mc) through and restart the run."""
     run = 0
     for ch in text:
         run = run + 1 if unicodedata.category(ch).startswith("M") else 0
