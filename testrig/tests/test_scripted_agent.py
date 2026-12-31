@@ -1356,7 +1356,10 @@ async def test_lab_an_answer_in_the_first_seconds_after_a_start(lab_provider: An
         _step("agent resumed")
         await bridge.react(ask, "+1")
         _step("person reacted")
-        got = await a.drain(quiet_sec=5)
+        # the real bridge carries a person's reaction on its own time, so the drain waits for the yes itself
+        # (at most its 60 s), not only for the quiet: the lab's answer comes at once and is unchanged
+        is_yes = _ask_answer(ask, home=lab.home)
+        got = await a.drain(quiet_sec=5, until=lambda g: any(is_yes(x) for x in g))
         _step("answer drained")
         yes = _one(got, "the person's yes after the start", _ask_answer(ask, home=lab.home))
         assert not _not_counted(yes, "yes"), _not_counted(yes, "yes")

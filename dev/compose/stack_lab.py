@@ -195,6 +195,12 @@ class StackLab:
         self.console: Any = None
 
     async def __aenter__(self) -> StackLab:
+        # The bridge binds a Mattermost account to its person only after a first login (as smoke_rows_persondm.py
+        # says, "the bridge binds an account to its person only after a first login"): without it the person's
+        # reaction on an ask is no answer the bridge carries, and the row waits for one that never comes.
+        # One login per lab, as the person herself would make it.
+        await asyncio.to_thread(stack.console_browser, self.bridge.user)
+        print("STEP person logged in", flush=True)  # fixed words for a red run's log (7dw7, 76549)
         return self
 
     async def __aexit__(self, *_exc: Any) -> None:
