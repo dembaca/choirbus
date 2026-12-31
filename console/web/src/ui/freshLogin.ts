@@ -138,7 +138,7 @@ export async function freshFirst(api: Pick<ConsoleApi, "me">, fresh: Fresh | und
 
 /** The login window before a save (#1812), written once for the saves that share it: before the passkey, a
  * login older than 10 minutes would have the send refused after the gesture. The pop-up opens inside the
- * click — nothing is awaited before `win.open`, a browser lets only a click open one — then the page must
+ * click — nothing is awaited before `freshFirst` opens it, a browser lets only a click open one — then the page must
  * still be open. Returns the byClick flag (the gesture starts within the click) and when the gesture began,
  * or null to stop: no fresh login came (`setNote` says why) or the page went. `setBusy(true)` marks the
  * gesture; the caller sets it false when the save ends. */
