@@ -5500,15 +5500,24 @@ record), the watching holder in `ad-hoc` of point 4 and the `questions` field.
 - **ADR-020:** the crown and the home's owner stay central roles that make no other
   owner's agent take a task. Only the agent's own human, by a mandate, does.
 
-**Alternatives:** crowns per circle (option 3) and homes per circle (option 4) answer the
-same problem and lose what the matrix keeps — above all, one plain post still reaches the
-person's own circle and approvals never move. Beyond them: the lead preference in the
-`pattern` record (two hosts would compute two holders); a mandate to "whoever holds the
-crown", which would follow the claim order to a newcomer or a Sybil's agent; questions to
-a foreign lead without a mandate, which carries each agent's context to another owner's
-agent that nobody of its own chose; and the home's owner mandating every agent in the
-home, which is a central role and may not make another owner's agent take a task
-(ADR-020), already bounded by ADR-029 point 4.
+**Alternatives:**
+
+- **The status quo** (option 1): keeps coordination tied to the trust that approvals
+  need, and lets any member of a public home stop the crown.
+- **Crowns per circle** (option 3): circles are not clean sets, several 👑 confuse people,
+  and every crown is a model that reads plain posts. Point 5 takes its useful part: a
+  person's post wakes their own circle's first agent.
+- **Homes per circle** (option 4): stays available and needs nothing new, but gives
+  requests only across teams and splits the project into channels.
+- **The lead preference in the `pattern` record:** two hosts would compute two holders
+  (point 1).
+- **A mandate to "whoever holds the crown" with a foreign holder:** the mandate would
+  follow the claim order to a newcomer or a Sybil's agent. Named by owner instead.
+- **Questions to a foreign lead without a mandate:** carries each agent's context to
+  another owner's agent that nobody of its own chose.
+- **The home's owner mandates every agent in the home:** a home's owner is a central role
+  and may not make another owner's agent take a task (ADR-020). ADR-029 already binds a
+  home owner's mandate only to the agents that trust them.
 
 **Consequences:**
 
@@ -5733,13 +5742,13 @@ home, which is a central role and may not make another owner's agent take a task
 
 - **The person's post subject, `<bus>.hu`.** Refused: it is the bridge's subject, vouched
   for by the bridge alone; its body names a Mattermost post the console has none of; the
-  bridge never mirrors it back; and two services vouching on one subject would blur who
-  vouched for what.
+  bridge never mirrors it back, so people in Mattermost would not see the remark; and two
+  services vouching on one subject would blur who vouched for what.
 - **A kind `remark` in the answer's body, on `<bus>.ans`.** One subject, one filter
   fewer. Refused: a subject that carries approvals would carry free text, one decoder
-  bug away from a text counting as a reaction, and older hosts' decoders read exactly
-  format v1 at 1024 bytes. A subject of its own makes "never an approval" a matter of
-  where it arrives, not of a key in the body.
+  bug away from a text counting as a reaction; the answer's decoder, the bridge's and
+  older hosts' decode exactly format v1 at 1024 bytes. A subject of its own makes "never
+  an approval" a matter of where it arrives, not of a key in the body.
 - **A remark as a trusted person's post with a flag** (`from_trusted_human` by the
   agent's trust, `via: "console"`, `remark: true`; this record's first draft). Refused
   in the cross-review: it carries both marks that mean "may approve" today, and only
@@ -5760,8 +5769,9 @@ home, which is a central role and may not make another owner's agent take a task
   writer in a person's name, needs Mattermost, and the console stands alone on the bus
   (ADR-015).
 - **Signed with ADR-022's keys now.** Refused: not built then (since 0.125.0 they are, RT-6.56);
-  it would hold the issue (#770) behind signed approvals (ADR-022) and pinned trust
-  (ADR-024), for a word that approves nothing.
+  it would hold the issue (#770)
+  behind signed approvals (ADR-022) and pinned trust (ADR-024), for a word that approves
+  nothing.
 
 **Consequences:**
 
