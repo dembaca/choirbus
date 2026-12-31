@@ -762,6 +762,71 @@ whole, so its owner would see no prompt at all until the console is updated.
 Every row of the first table is a case of [`tests/vectors/permission-prompt.json`](../tests/vectors/permission-prompt.json),
 which the host's, the bridge's and the console's pages' tests read alike.
 
+## The console's page and its server
+
+The console's server answers its own page over HTTPS, and the browser reaches nothing else; one direction of push is
+enough, so server-sent events and no WebSocket, and a stream holds one of the session's four slots until it ends,
+released at once when the browser closes it (#367). The session's own rules — one `HttpOnly` cookie, no CORS,
+side-effect-free GETs, every POST checked by `Origin` and Fetch Metadata — are ADR-015 point 4's. Every route, what
+it gives and the rule it follows:
+
+| Call | Gives | Same rule as |
+|------|-------|--------------|
+| `GET /v1/fleet`, then server-sent events | agents with state, crown, card, numbers; then changes | `coordinator("roster")` across the operator's channels |
+| `GET /v1/me` | the person: name, groups, the reading's state, the login's freshness | the session and the login's own record |
+| `GET /v1/groups`, `GET /v1/graph` | the list's groups and panel; the graph strip (points 6 and 7) | the scopes |
+| `GET /v1/asks` | open asks, `for_me` and `may_answer` marked, the card only to those two, `console_answer` | the ask rows of `coordinator("tasks")` |
+| `GET /v1/goals` | the Progress page (the block "The Progress view" below) | the home's goal record |
+| `GET /v1/stats`, `GET /v1/agent-stats` | the reports over a range; the per-agent rows (point 8) | `stats_report` |
+| `GET /v1/notices`, `GET /v1/prompts` | the owner's theft notices and permission prompts (blocks below) | the person's own anchor |
+| `GET /v1/threads/<post id>` | one thread, page by page (`?next=` the cursor); the latest list (`GET /v1/latest/<home>/<agent>`), the posts behind the ids an ask names (`GET /v1/posts?ids=`) and the chat's link (`GET /v1/chat-link/<id>`) beside it — the amendment of 2026-12-11 | the bus's thread |
+| `POST /v1/asks/answer`, `POST /v1/notices/confirm`, `POST /v1/notices/confirm-all` | the answer to an ask; the "Seen" (blocks below) | RT-6.11 step 8, RT-6.43 step 14; RT-6.34 |
+| `GET /metrics` | the console's own counts, behind the operator's login | RT-6.43 step 10 |
+| the unattended metrics page (#158) | installation-wide totals with no name, owner or home, on a listener of its own behind a scrape token, read with the console's own service account (a service nkey) | RT-6.43 step 10; RISK-32 |
+
+### The permission prompt's rows and its answer
+
+`GET /v1/prompts` lists the prompts of the record and those of the text messages, each prompt once. A row keeps today's keys and gains these, always present:
+
+| Key | Value |
+|-----|-------|
+| `text`, `cut` | As today, from the record; `""` and `false` for a prompt the record does not list (it names 8, an agent may have 16 open) |
+| `state` | `open` while a text message says so, whatever the record says; `closed` once a `closed` message does; without either the record's `open`, `answered` or `expired` |
+| `asked`, `closed` | As today, from the record; for a prompt it does not list, `asked` from the text message, and once closed the time it closed. `closed` is that time as the `closed` message has it |
+| `doubt` | A boolean (added for #1696): a doubt message says this open prompt may already be answered at the terminal ([RT-6.43](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) step 15). A hint for the card; no state, no verdict |
+| `tool`, `allow` | From the text message; `null` without one, for a `closed` prompt and where two parts differ in it, `tool` also when the bridge left it out |
+| `salt`, `call`, `description` | Texts, unchanged, never through `prompts.visible`, when the messages are whole; else all three `null` |
+| `answerable` | `true` when the row is `open` and whole, `allow` is `signed`, the call is not `{}`, and the agent is reachable and states release 0.132.0 or later. Both buttons need it. A hint: the route checks again |
+| `last` | `"refused"` after a refused signature, else `null` |
+| `outcome` | `allowed`, `denied`, `lapsed` or `terminal`; `null` while open, and for a prompt closed without one |
+
+`POST /v1/prompts/answer` takes `{"agent","request","behavior"}` with a `proof` for `allow` and a `prompt_ref` for `deny`: at most 512 bytes for a no; for a yes at most 7680 characters of proof in 8192 bytes.
+The server adds `v` and `kind`, publishes the rest unchanged, and takes the home from the agent's attestation and the person from the login. It never judges a proof. It checks from top to bottom; the first that fails is the answer:
+
+| Status | `state` | When |
+|--------|---------|------|
+| 403 | `cross_site` | Not the page's own fetch |
+| 401 | — | No session |
+| 403 | `not_operator` | A session that may answer nothing, as for an ask |
+| 415 | `media_type` | Not `application/json` |
+| 409 | `proof` | An `allow` without the key `proof`, or a `deny` with it, whatever else is wrong with the keys |
+| 413, 400 | `body` | Over its bound; every other fault of form: `proof` `null`, empty or no strict base64url, an `allow` with a `prompt_ref`, a `deny` without one, an unknown key |
+| the first's | the first's | The same answer came within a minute: its result again, nothing published |
+| 404 | `unknown` | No open prompt with this id for this person, or the `prompt_ref` is another prompt's. One answer for gone, never was and not yours |
+| 409 | `not_offered` | The row is not whole, `allow` is not `signed`, or the call is `{}` |
+| 409 | `agent_gone`, `agent_release` | The agent is not reachable; its release is older than 0.132.0 or unknown |
+| 403 | `login_stale`, `no_right` | `login_stale`: the login's answer right ended, with `login`, the path of a new login. `no_right`: it has none at all (a member's), without `login`; or NATS refuses the publish while the right holds, with `login`, as for an ask |
+| 429 | `rate` | More than six a minute for each person and `behavior`; or one in ten seconds, a yes for each `proof`, a no for each person and prompt. So a new gesture after `refused` goes at once, and a no never waits for a yes |
+| 503 | `unavailable` | Nothing reached the agent, or that cannot be told; try again |
+| 200 | `confirmed` | The prompt closed within 5 seconds, with its `outcome` (`null` for none), which may be another's answer |
+| 200 | `refused` | The host refused the signature within 5 seconds: a text message newer than the publish carries `last` |
+| 202 | `sent` | Neither came: "sent, not confirmed" |
+
+- **Before `proof`** come only a body of more than 8192 bytes (413) and one that is no strict JSON object (400), a doubled key at any depth among them: its keys cannot be read.
+- **The same answer** is the same body by its keys and values, `proof` included. It gets the first result also when the prompt is gone by then.
+- **A try that reached nobody** (503, or 403 from NATS) is no repeat, but it counts for both limits, as for an ask: the same body goes again after ten seconds.
+- **A late `refused`** of an earlier try may show for a moment as the result of the new one: the messages name no try.
+
 ## Over NATS: the bridge's bot record
 
 Which Mattermost bot the central bridge made for an agent
@@ -1003,7 +1068,7 @@ Built in the login service (`services/auth/internal/admin/read.go`,
 `GET /v1/latest/<home>/<agent>`, `GET /v1/posts?ids=`, `GET /v1/chat-link/<id>`)
 and the bridge (`services/bridge/internal/chatlinks/chatlinks.go`,
 `services/bridge/internal/requests/requests.go`;
-[ADR-015's amendment of 2026-12-11](arc42/09-architecture-decisions.md#adr-015-the-bus-for-coding-agents),
+[ADR-015's amendment of 2026-12-11](arc42/09-architecture-decisions.md#adr-015-operator-web-console),
 [arc42 §6.43 step 18](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)).
 
 Every member of a home — its owner and everyone in its membership list, the same
