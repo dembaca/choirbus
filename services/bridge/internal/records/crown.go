@@ -10,11 +10,12 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/registrar/core"
 )
 
-// errNotYet is a record the bridge cannot say yet (503): the crown claims, the
-// memberships, the attestations or the plan B records are not read to their end
-// since the start, a claimant's login record is missing or expired while the
-// home has records on (#400), the bridge's NATS connection is down, or a home's
-// channel id is not resolved.
+// errNotYet is a record the bridge cannot say yet (503): the crown claims or the
+// memberships were not read to their end since the start, or the snapshot has
+// no server time, the bridge's NATS connection is down, a home's channel id is
+// not resolved, or the home a mode, mandate or debug record is about cannot be
+// checked yet. A claimant whose login record is missing or expired is none of
+// these: it is left out of the list and blocks nobody (#400, RT-6.53 step 1).
 var errNotYet = errors.New("not known yet")
 
 // CrownSource is the bridge's view of the crowns of the homes it bridges over
