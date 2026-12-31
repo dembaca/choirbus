@@ -574,6 +574,21 @@ export function useFollows(anchor: string) {
   return [saved, setSaved] as const
 }
 
+/** The notices of the follows that ended, above the list of homes. */
+function EndedNotices({ ended, names, show, leave }: {
+  ended: MemberHome[]; names: Record<string, string>
+  show: (m: MemberHome, name: string | null) => void; leave: (m: MemberHome) => void
+}) {
+  return (
+    <>
+      {ended.map((m) => (
+        <EndedNotice key={m.name} home={m.name} owner={names[m.owner] ?? "the new owner"}
+          onFollow={() => { show(m, m.name) }} onLeave={() => { leave(m) }} />
+      ))}
+    </>
+  )
+}
+
 function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, noRight, noAgent, approvals, keys, view, reads, onKeys, onMe, lost }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now: number
   agents?: readonly MyAgent[] | null; first?: string; onAddAgent?: (home: string) => void
@@ -601,10 +616,7 @@ function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, 
       <div className="homes-card__head">
         <div className="homes-card__title"><h2>Homes of other people</h2></div>
       </div>
-      {ended.map((m) => (
-        <EndedNotice key={m.name} home={m.name} owner={names[m.owner] ?? "the new owner"}
-          onFollow={() => { show(m, m.name) }} onLeave={() => { leave(m) }} />
-      ))}
+      <EndedNotices ended={ended} names={names} show={show} leave={leave} />
       <ul className="homes-list">
         {member.map((m) => (
           <MemberRow key={m.name} m={m} owner={names[m.owner] ?? "unknown"} stated={can ? agentsText(agents, m.name) : null} followed={followsIn(agents, m.name)}
