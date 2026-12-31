@@ -30,7 +30,7 @@ WATCH: pytest.StashKey[Watch] = pytest.StashKey()       # and what went wrong in
 # (15 s more for the tab "Vibe"), the roles after 8:25, the next of 180 s after 11:25, the last, of 150 s, after 12:40,
 # and all end after 13:15. Should the roles use their whole 300 s, the three after them still begin, the last after 14:40.
 ALL_SEC = 1130      # the 19 minutes, less what pytest needs to start
-PICTURE_SEC = 30
+PICTURE_SEC = 30    # for all pictures of a failed test together
 TEARDOWN_SEC = 60
 BEGAN = time.monotonic()
 
@@ -98,10 +98,10 @@ def pytest_runtest_makereport(item: pytest.Item) -> Iterator[None]:
 
 def _pictures(item: pytest.Item) -> None:
     pages = [page for context in item.stash.get(CONTEXTS, []) for page in context.pages]
+    _limit(item, PICTURE_SEC)       # the test's own would strike here, outside of any test
     for number, page in enumerate(pages, 1):
         from steps import picture_of_failure
 
-        _limit(item, PICTURE_SEC)       # the test's own would strike here, outside of any test
         try:
             print(picture_of_failure(page, f"failure-{item.name}-{number}"))
         except pytest.fail.Exception:
@@ -248,7 +248,8 @@ def new_agent(stack: None, request: pytest.FixtureRequest) -> Iterator[Callable[
         return running[-1]
 
     yield make
-    _end_all(request.node, [one.stop for one in running])
+    # all told first: they end side by side, so that several that hang still fit into TEARDOWN_SEC
+    _end_all(request.node, [one.end for one in running] + [one.stop for one in running])
 
 
 @pytest.fixture

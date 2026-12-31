@@ -27,7 +27,7 @@ if TYPE_CHECKING:
 
 PERSON = "carol"
 DEVICE = "coordinator test"
-AGENTS_MS = 45_000  # the page reads the person's agents every 30 s
+AGENTS_MS = 75_000  # the page reads the person's agents every 30 s, and one read may be refused with a 429 (#1883)
 STATED_MS = 90_000  # an agent states its home's pattern with its presence, about once a minute
 
 
@@ -72,6 +72,8 @@ def _tasks_from_another_home(page: Page, home: str, other: str, one: BusAgent, a
     _stands(page, home, coordinator=True)
     expect(tasks_from(page, home)).to_have_value(other)
     expect(coordination(page, home).get_by_text(NOT_SIGNED)).to_have_count(0)
+    said = one.info_until("mandate", lambda m: m.get("source") == "person")     # the load has not changed what counts
+    assert said.get("role") == f"coordinator of ~{other}", "the host still takes tasks from the signed home after the load"
 
     page.wait_for_timeout(REFILL_MS)
     save_tasks_from(page, home, "")

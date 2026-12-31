@@ -68,7 +68,10 @@ def test_an_ask_can_be_answered_after_another_home_was_closed(page: Page, home: 
     item = unfold_ask(page, need)
     go = answer_button(item, "go")
     expect(go).to_be_enabled(timeout=max(1.0, GO_WITHIN_SEC - (time.monotonic() - asked)) * 1000)
-    print(f"after the other home was closed, go was enabled {time.monotonic() - asked:.1f} s after the ask")
+    took = time.monotonic() - asked
+    print(f"after the other home was closed, go was enabled {took:.1f} s after the ask")
+    # the wait above is never under a second, also once unfolding the ask has used up the time
+    assert took <= GO_WITHIN_SEC, "go was offered later than GO_WITHIN_SEC after the ask"
     expect(terminal_line(item)).to_have_count(0)
     came = new_logins(closed, PERSON, others)
     assert came == 0, "no new credential meanwhile: it would have brought the card too"

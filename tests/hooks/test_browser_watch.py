@@ -4,12 +4,14 @@ runs in a pytest of its own with a made-up browser, steps.py with a made-up page
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import json
 import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -172,6 +174,8 @@ dropped = []
 def picture_of_failure(page, name):
     if "picture hangs" in os.environ["WRONG"]:
         time.sleep(60)
+    if "slow pictures" in os.environ["WRONG"]:
+        time.sleep(1.5)
     return f"picture {name}"
 
 def drop_passkeys(user):
@@ -188,6 +192,8 @@ class BusAgent:
         self.name = name
     def start(self):
         return self
+    def end(self):
+        print(f"{self.name} told to end")
     def stop(self):
         print(f"{self.name} stopped")
         if self.name in os.environ["WRONG"]:
@@ -305,6 +311,18 @@ def test_a_test_that_hangs_ends_by_its_limit_and_the_others_reasons_are_told(tmp
     assert ("no picture of the page: it took too long" in run.stdout) is ("picture" in wrong)
     assert "Stack of Thread" in run.stdout, "the case is that pytest-timeout shows the other threads"
     assert TYPED not in run.stdout + run.stderr
+
+
+def test_all_agents_are_told_to_end_before_one_is_waited_for(tmp_path: Path) -> None:
+    said = _run(tmp_path, "nothing early").stdout
+    assert said.index("browser-2 told to end") < said.index("browser-1 stopped")
+
+
+def test_the_pictures_of_a_failed_test_share_one_limit(tmp_path: Path) -> None:
+    """Two pages whose pictures take 1.5 s each, under a limit of 2 s: the second one is cut off."""
+    run = _run(tmp_path, "error early slow pictures", PICTURE_SEC=2)
+    assert "picture failure-test_it-1" in run.stdout and "picture failure-test_it-2" not in run.stdout, run.stdout
+    assert "no picture of the page: it took too long" in run.stdout and _all_ended(run.stdout)
 
 
 def test_no_test_begins_when_its_limit_would_end_after_run_sh_s(tmp_path: Path) -> None:
@@ -645,6 +663,7 @@ class _Server:
 
     names = ["one"]
     shown = ["bot-one"]
+    hangs = False       # its server does not end
 
     def __init__(self, _name: str, approver: str, **env: str) -> None:
         self.env_extra, self.approver, self.did = env, approver, []
@@ -656,6 +675,8 @@ class _Server:
         return self
 
     async def __aexit__(self, *_exc: object) -> None:
+        if self.hangs:
+            await asyncio.sleep(60)
         self.did.append("end")
 
     async def _ends(self) -> None:
@@ -693,6 +714,54 @@ def test_an_agent_moves_to_another_home_without_a_new_login(agents: ModuleType) 
     finally:
         one.stop()
     assert one._agent.did == ["start in browser-17", "server ends", "start in lab", "end"]
+
+
+def test_agents_that_hang_end_within_one_time_and_not_one_after_another(
+        agents: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
+    conftest = (BROWSER / "conftest.py").read_text()
+    teardown = re.search(r"^TEARDOWN_SEC = (\d+)", conftest, re.MULTILINE)
+    assert teardown and agents.END_SEC + agents.JOIN_SEC < int(teardown[1])
+    monkeypatch.setattr(agents, "END_SEC", 1)
+    monkeypatch.setattr(agents, "JOIN_SEC", 0)
+    monkeypatch.setattr(_Server, "hangs", True)
+    three = [agents.BusAgent(f"a{number}", "carol", "browser-17").start() for number in range(3)]
+    began = time.monotonic()
+    for one in three:
+        one.end()
+    for one in three:
+        with pytest.raises(TimeoutError):
+            one.stop()
+    assert time.monotonic() - began < 2.5, "one after another they would take 3 s and more"
+    assert not any(one._thread.is_alive() for one in three)
+
+
+@pytest.mark.parametrize(("file", "name"), [("browser_coordinator.py", "AGENTS_MS"), ("browser_full_card.py", "NEXT_READ_MS")])
+def test_a_wait_for_what_the_page_reads_outlasts_one_refused_read(file: str, name: str) -> None:
+    """The page reads every 30 s: after a read that the login service refuses, the next comes 60 s after the last."""
+    wait = re.search(rf"^{name} = ([\d_]+)", (BROWSER / file).read_text(), re.MULTILINE)
+    assert wait and int(wait[1]) >= 75_000
+
+
+class _Themed:
+    """A page that follows the system's theme, or the pick it keeps."""
+
+    def __init__(self, pick: str | None = None) -> None:
+        self.pick, self.system = pick, "light"
+
+    def emulate_media(self, color_scheme: str) -> None:
+        self.system = color_scheme
+
+    def wait_for_timeout(self, _ms: float) -> None:
+        pass
+
+    def evaluate(self, _script: str) -> str:
+        return self.pick or self.system
+
+
+def test_a_picture_s_theme_is_the_one_the_page_shows(steps: ModuleType) -> None:
+    steps.show_theme(_Themed(), "dark")
+    with pytest.raises(steps.StepFailed, match="not shown in the dark theme"):
+        steps.show_theme(_Themed(pick="light"), "dark")
 
 
 def test_an_agent_s_host_gets_the_settings_a_test_names(agents: ModuleType) -> None:

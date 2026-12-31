@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 PERSON = "carol"
 ASKS = "**/v1/asks"
 CLASS_KEYS = ("class", "action", "object", "scope", "agent")    # what a full card adds
-NEXT_READ_MS = 45_000   # the page reads the asks every 30 s
+NEXT_READ_MS = 75_000   # the page reads the asks every 30 s, and one read may be refused with a 429 (#1883)
 
 
 def _without_class(route: Route) -> None:

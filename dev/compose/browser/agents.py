@@ -25,6 +25,8 @@ from steps import StepFailed
 
 NO_WORD_YET = "no fresh word from the bridge"
 FIRST_LOOK_SEC = 2      # past the second in which a host first looked for a signed setting
+END_SEC = 30            # for an agent's server to end, from when it is told to
+JOIN_SEC = 10           # and then for its thread
 
 
 class _Elsewhere(Agent):
@@ -61,6 +63,7 @@ class BusAgent:
         self._up: Future[None] = Future()
         self._orders: asyncio.Queue[tuple[str, Future[None]] | None] = asyncio.Queue()     # a home to go to, None: the end
         self._life: Future[None] | None = None
+        self._told: float | None = None     # when it was told to end
 
     # --- its life: opened and closed in one task, as the MCP client's scopes want it ---------
 
@@ -77,14 +80,22 @@ class BusAgent:
         self._up.result(timeout)
         return self
 
+    def end(self) -> None:
+        """Tells it to end and does not wait: several agents told at once share one time to end in."""
+        if self._told is None:
+            self._told = time.monotonic()
+            self._loop.call_soon_threadsafe(self._orders.put_nowait, None)
+
     def stop(self) -> None:
-        self._loop.call_soon_threadsafe(self._orders.put_nowait, None)
+        self.end()
+        assert self._told is not None
+        ends_by = self._told + END_SEC
         try:
             if self._life is not None:
-                self._life.result(30)
+                self._life.result(max(0.0, ends_by - time.monotonic()))
         finally:
             self._loop.call_soon_threadsafe(self._loop.stop)
-            self._thread.join(10)
+            self._thread.join(max(1.0, ends_by + JOIN_SEC - time.monotonic()))
             shutil.rmtree(self._agent.folder, ignore_errors=True)
 
     async def _live(self) -> None:
