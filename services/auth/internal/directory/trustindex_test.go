@@ -381,6 +381,8 @@ func TestAnEndedAgentsHomeTakesAnswersForADayAndOpensNothingElse(t *testing.T) {
 	wantSame(t, "an hour past expiry ann answers in", []string{"annhome", "bobhome"})(p.Answerable(ctx(t), "sub-ann"))
 	wantSame(t, "an hour past expiry ann sees", nil)(p.Visible(ctx(t), "sub-ann"))
 	wantSame(t, "an hour past expiry ann sends trust objects to", nil)(p.TrustHomes(ctx(t), "sub-ann"))
+	homes, _, err := p.TrustHomesOf(ctx(t), Who{Sub: "sub-ann"}) // nor by the wider list: she owns and belongs to no home
+	wantSame(t, "an hour past expiry ann's trust right covers", nil)(homes, err)
 	own, err := s.AgentsOf(ctx(t), "ann.k", now)
 	wantNoAgents(t, "her running agents", own, err)
 	in, err := s.AgentsIn(ctx(t), []string{"annhome", "bobhome"}, now)

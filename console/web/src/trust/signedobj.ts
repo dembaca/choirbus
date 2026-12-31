@@ -20,13 +20,17 @@ export const MAX_OBJECT_BYTES = 8 * 1024
 export const ALGS = ["ES256", "EdDSA", "RS256"] as const
 export type Alg = (typeof ALGS)[number]
 export const CLASSES = ["approach", "effect", "host"] as const
-export const KINDS = ["owner-key", "key-added", "key-removed", "follow", "chat-approvals", "foreign-requests", "pattern"] as const
+export const KINDS = ["owner-key", "key-added", "key-removed", "follow", "chat-approvals", "foreign-requests", "pattern", "mandate"] as const
 export type Kind = (typeof KINDS)[number]
 
 // Longest lives, in seconds (ADR-024 points 3, 5 and 6).
 export const OWNER_KEY_LIFE = 10 * 60
 export const KEY_ADDED_LIFE = 7 * 24 * 3600
 export const TERM_MAX = 90 * 24 * 3600
+// A mandate's longest term (ADR-025's amendment of 2026-12-30, #1383): 30 days, as the console's
+// date field allows today; a note at most as the bridge's record takes one.
+export const MANDATE_TERM = 30 * 24 * 3600
+export const MANDATE_NOTE_MAX = 200
 
 export const OWNER_CODE_LEN = 16 // characters of base32: 80 bits (ADR-024 point 3)
 
@@ -313,14 +317,16 @@ const isEnum = (...values: string[]): Check => (v) => {
 
 type Schema = Record<string, Check>
 
-function fit(v: unknown, schema: Schema): void {
+/** `v` holds exactly the keys of `schema`, and of `optional` those it has, each passing its check. */
+function fit(v: unknown, schema: Schema, optional: Schema = {}): void {
   if (typeof v !== "object" || v === null || Array.isArray(v)) throw bad("an object is needed")
   const have = Object.keys(v)
-  const extra = have.filter((k) => !Object.hasOwn(schema, k)).sort()
+  const extra = have.filter((k) => !Object.hasOwn(schema, k) && !Object.hasOwn(optional, k)).sort()
   if (extra.length > 0) throw bad(`a key the kind does not have: ${extra[0]}`)
   const missing = Object.keys(schema).filter((k) => !have.includes(k)).sort()
   if (missing.length > 0) throw bad(`a key is missing: ${missing[0]}`)
   for (const [k, check] of Object.entries(schema)) check((v as Record<string, unknown>)[k])
+  for (const [k, check] of Object.entries(optional)) if (have.includes(k)) check((v as Record<string, unknown>)[k])
 }
 
 const isObj = (schema: Schema): Check => (v) => fit(v, schema)
@@ -369,11 +375,21 @@ const PERSON: Check = (v) => {
     throw bad("an anchor is needed: lower case letters, digits and ._-, at most 64")
   }
 }
+// A mandate record's `coordinator` (#1383): the name of the home whose crown gives the tasks, or ''
+// to end the mandate — "this home's coordinator" — as a follow that names nobody ends the follow.
+// Never a person: the crown resolves whoever holds it then.
+const COORDINATOR: Check = (v) => {
+  if (v === "") return
+  HOME(v)
+}
 // A home's organisation pattern (ADR-026 points 1 and 3; #807): today's crown, or none. Read by value, not by
 // shape: a record with a pattern this release does not know is refused whole.
 export const PATTERNS = ["coordinator", "ad-hoc"] as const
 export type Pattern = (typeof PATTERNS)[number]
 export const PARTNERS = ["allowed", "none"] as const // whether the home allows the owner's conversation partner
+// Whether the home has designated reviewers (ADR-026's amendment of 2026-12-30, point 3; RT-6.70, #1643): an
+// optional key with this one value; absent means none. Any other value, "none" included, refuses the record whole.
+export const REVIEWERS = ["designated"] as const
 // A key as a pin holds it (ADR-024 point 1): the credential's id, its public key as SPKI, the
 // algorithm and the device label.
 const KEY = isObj({ cred: isBytes(undefined, 1024), pub: isBytes(undefined, 1024),
@@ -406,13 +422,23 @@ export const SCHEMAS: Record<Kind, Schema> = {
   // owner's conversation partner; `until` at most 90 days after `iat`. Any other key refuses it whole.
   pattern: { signer: ANCHOR, signer_key: SIGNER_KEY, home: HOME, pattern: isEnum(...PATTERNS),
     partners: isEnum(...PARTNERS), until: isInt(), ...TIMES },
+  // ADR-025's amendment of 2026-12-30 (#1383): whose crown's tasks the home's agents accept. `home`:
+  // the home itself, as the carrier's subject names it (follow._suspend's rule); `coordinator`:
+  // the name of the home whose crown gives the tasks, '' ending the mandate ("this home's
+  // coordinator"); `until` at most 30 days after `iat`; `note` at most 200 characters, '' at the end.
+  mandate: { signer: ANCHOR, signer_key: SIGNER_KEY, home: HOME, coordinator: COORDINATOR,
+    until: isInt(), note: isStr(MANDATE_NOTE_MAX, 0), ...TIMES },
 }
+
+/** The keys a kind may leave out, beside SCHEMAS' (which it must hold); any key in neither refuses the object.
+ * `pattern`'s `reviewers` (ADR-026's amendment of 2026-12-30, point 3): absent, the home has none. */
+export const OPTIONAL: Partial<Record<Kind, Schema>> = { pattern: { reviewers: isEnum(...REVIEWERS) } }
 
 /** The longest life of each kind's `exp` after its `iat` (points 3 and 5). */
 export const LIFE: Record<Kind, number> = {
   "owner-key": OWNER_KEY_LIFE, "key-added": KEY_ADDED_LIFE, "key-removed": KEY_ADDED_LIFE,
   follow: KEY_ADDED_LIFE, "chat-approvals": KEY_ADDED_LIFE, "foreign-requests": KEY_ADDED_LIFE,
-  pattern: KEY_ADDED_LIFE,
+  pattern: KEY_ADDED_LIFE, mandate: KEY_ADDED_LIFE,
 }
 
 export type SignedObject = { v: 1; kind: Kind; iat: number; exp: number; nonce: string } & Record<string, Json>
@@ -442,6 +468,17 @@ const KIND_RULES: Partial<Record<Kind, (o: Record<string, unknown>) => void>> = 
     if (bytesOf(write(o as Json)).length > FOREIGN_OBJECT_MAX) throw bad(`a record over ${FOREIGN_OBJECT_MAX} bytes`)
   },
   pattern: (o) => checkTerm(o),
+  mandate: (o) => {
+    const iat = o.iat as number
+    const until = o.until as number
+    if (!(iat < until && until <= iat + MANDATE_TERM)) {
+      throw new SignedObjectError("term", "until must be after iat and at most 30 days after it")
+    }
+    if (o.coordinator === o.home) {
+      throw bad("a mandate of the home's own coordinator is the end: leave coordinator empty")
+    }
+    if (o.coordinator === "" && o.note !== "") throw bad("an end carries no note")
+  },
 }
 
 function checkHomes(o: Record<string, unknown>): void {
@@ -459,7 +496,7 @@ export function checkObject(obj: unknown): Kind {
   const kind = o.kind
   if (typeof kind !== "string" || !Object.hasOwn(SCHEMAS, kind)) throw new SignedObjectError("kind", "an unknown kind")
   const body = Object.fromEntries(Object.entries(o).filter(([k]) => k !== "v" && k !== "kind"))
-  fit(body, SCHEMAS[kind as Kind])
+  fit(body, SCHEMAS[kind as Kind], OPTIONAL[kind as Kind])
   const iat = o.iat as number
   const exp = o.exp as number
   if (exp <= iat || exp - iat > LIFE[kind as Kind]) {

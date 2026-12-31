@@ -32,18 +32,18 @@ import httpx
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple, TypeVar
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from choirbus import approvallevel, ids, pinning, signedobj
 from choirbus.natsbus import NO_OWNER, OpenAsk
 from choirbus.served import Refused
 
-from . import (answers, askcards, auth, early, keys, prompts, remark_send, remarks, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, owntrust, pin,
-               served, service_health, stats_view, telemetry, trustsend, verdicts)
+from . import (answers, askcards, auth, early, keys, prompts, remark_send, remarks, wishes, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, owntrust, pin,
+               served, service_health, stats_view, telemetry, threads, trustsend, verdicts)
 from .metrics_service import MetricsService
 from .auth import Endpoints
 from .fleet import Fleet
-from .nats_read import PersonReader, SendOnly, View, reachable, tls_context
+from .nats_read import NoConnection, PersonReader, SendOnly, View, reachable, tls_context
 
 log = logging.getLogger("console")
 
@@ -83,7 +83,7 @@ KEYS_PATH = "/v1/keys"                # a person's own passkeys (RT-6.55 step 4)
 KEYS_ACT_PATH = "/v1/keys/act"
 POST_PATHS = ("/logout", "/v1/notices/confirm", "/v1/notices/confirm-all", "/v1/asks/answer", HOMES_ACT_PATH,
               KEYS_ACT_PATH, trustsend.PATH, owntrust.RETRY_PATH, joinpending.PATH, verdicts.PATH,
-              remarks.PATH)
+              remarks.PATH, wishes.PATH)
 T = TypeVar("T")
 # a refusal's status before the publish, else 409
 _REFUSAL_STATUS = {"unknown": 404, "expired": 410, "unavailable": 503}
@@ -96,6 +96,9 @@ FRESH_LOGIN = "/login?fresh=1"      # login_stale's way out: Keycloak asks for t
 CONFIRM_BURST = 5                   # "Seen" per session within the window
 CONFIRM_WINDOW_SEC = 5.0
 CONFIRM_SESSIONS_MAX = 1024         # sessions whose "Seen" times are kept
+LINK_BURST = 5                      # chat-link requests per session within the window
+LINK_WINDOW_SEC = 5.0               # (each waits up to the bridge's answer)
+LINK_RUNNING_MAX = 2                # chat-link reads running at once per session
 STATIC_TYPES = {".html": "text/html; charset=utf-8",
                 ".js": "text/javascript; charset=utf-8",
                 ".css": "text/css; charset=utf-8",
@@ -215,6 +218,7 @@ class Console:
         self.telemetry.build = self.build
         self.standin = View(settings.presence_subject, settings.stats_subject,
                             count=self.telemetry.note_event)
+        self.standin.fleet.wishes = bool(settings.directory_api)   # the wish route needs it (RT-6.70 step 1)
         # the unattended metrics page (#158): the console's own reading on
         # the service nkey, and the scrape token that gates it; both or
         # neither, the settings check pairs them
@@ -228,6 +232,8 @@ class Console:
         self._pending: dict[str, _Login] = {}  # state → its login (#526)
         self._state_rate: deque[float] = deque()  # when states were made
         self._confirm_rate: dict[str, deque[float]] = {}  # session → its "Seen" times (RT-6.34)
+        self._link_rate: dict[str, deque[float]] = {}  # session → its chat-link times (#796)
+        self._link_running: dict[str, int] = {}  # session → its chat-link reads running (#796)
         self._http: httpd.Httpd | None = None
         self._discovery: asyncio.Task | None = None  # type: ignore[type-arg]
         self._streams: dict[str, int] = {}  # session token → open streams
@@ -253,7 +259,7 @@ class Console:
             "/v1/notices/confirm-all": self._confirm_all_notices, ANSWER_PATH: self._answer,
             trustsend.PATH: self._trust_send, owntrust.PATH: self._own_trust,
             owntrust.RETRY_PATH: self._own_trust_retry, verdicts.PATH: self._verdict,
-            remarks.PATH: self._remark,
+            remarks.PATH: self._remark, wishes.PATH: self._wish,
             served.PATH: self._settings, marketplace.MARKETPLACE_PATH: self._marketplace,
             HOMES_PATH: self._homes_list, HOMES_ACT_PATH: self._homes_act,
             MY_AGENTS_PATH: self._my_agents, KEYS_PATH: self._keys_list, KEYS_ACT_PATH: self._keys_act,
@@ -265,6 +271,7 @@ class Console:
         self.verdict_bounds = {b: answers.Bounds() for b in verdicts.BEHAVIORS}
         self.early_limits = early.Limits()  # early renewals of all sessions (#1349)
         self.trust_bounds = trustsend.Bounds()  # RT-6.52 step 6: per person
+        self.wish_bounds = trustsend.Bounds()  # RT-6.70: per person
         self.join_pending = joinpending.Entries()  # RT-6.51 step 12: the logins that wait, in memory only
         # the Manage page's calls to the login service as the person (RT-6.50); off
         # without its address
@@ -315,7 +322,8 @@ class Console:
                                               # an answer with a signed approval (RT-6.56)
                                               ANSWER_PATH: answers.REQUEST_PROOF_MAX,
                                               verdicts.PATH: verdicts.ALLOW_MAX,
-                                              remarks.PATH: remarks.REQUEST_MAX},
+                                              remarks.PATH: remarks.REQUEST_MAX,
+                                              wishes.PATH: wishes.REQUEST_MAX},
                                  host=self.settings.listen_host,
                                  port=self.settings.listen_port)
         await self._http.start()
@@ -853,6 +861,11 @@ class Console:
             return None
         if record.get("home") != req.home or record.get("signer") != view.anchor():
             return self._trust_refused("owner", 403)
+        return await self._home_refused(headers, req.home)
+
+    async def _home_refused(self, headers: dict[str, str], home: str) -> httpd.Response | None:
+        """None when the login service's `GET /v1/homes`, asked anew, lists `home` as the person's own and
+        not retired; else 403 `owner`, or 503 when it gives no list."""
         got = await self._as_person(headers)
         if isinstance(got, httpd.Response):
             return got
@@ -860,13 +873,65 @@ class Console:
         try:
             answer = await self.directory.list(got[1])
         except homes.Unreachable as exc:
-            log.warning("console trust: the homes: %s", exc)
+            log.warning("console: the homes: %s", exc)
             return self._trust_refused("unavailable", 503)
         if answer.status != 200 or not isinstance(answer.doc, dict):
             return self._trust_refused("unavailable", 503)
-        if req.home not in _live_homes(answer.doc.get("owned")):
+        if home not in _live_homes(answer.doc.get("owned")):
             return self._trust_refused("owner", 403)
         return None
+
+    def _wish_asked(self, headers: dict[str, str]
+                    ) -> tuple[auth.Operator, wishes.Request] | httpd.Response:
+        """Who wishes, and what: the page's own fetch, a session, a body as it must be; or the refusal."""
+        if not self._same_origin(headers):
+            return self._trust_refused("cross_site", 403)
+        person = self._operator(headers)
+        if person is None:
+            return _unauthorized()
+        if headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+            return self._trust_refused("media_type", 415)
+        raw = headers.get(":body", "").encode("latin-1")
+        if len(raw) > wishes.REQUEST_MAX:
+            return self._trust_refused("body", 413)
+        try:
+            return person, wishes.decode_request(raw)
+        except wishes.BadRequest as exc:
+            return httpd.Response.json({"state": "body", "why": str(exc)}, status=400, headers=API_HEADERS)
+
+    async def _wish(self, query: dict[str, str], headers: dict[str, str]) -> httpd.Response:
+        """`POST /v1/fleet/wish` (RT-6.70 step 1, #1643): the home owner's unsigned wish that one of their
+        own agents coordinate or review, published under their own NATS credential. No fresh login is asked:
+        the right does not depend on it, and a wish grants nothing. 404 `unknown` for an agent not in view,
+        403 `owner` unless the login owns both the agent and the home (the attestation, then `/v1/homes`),
+        409 `no_coordinator` for a crown `on` in a home without one (an `end` passes), 409 `no_reviewers` for a
+        reviewer `on` while the home's hosts state "Designated Reviewers: No", 429 `rate`; NATS refusing also the
+        second publish on a fresh credential is 403 `refused`."""
+        asked = self._wish_asked(headers)
+        if isinstance(asked, httpd.Response):
+            return asked
+        person, req = asked
+        view = self._view(self._session_token(headers))
+        if req.agent not in view.fleet.agents():
+            return self._trust_refused("unknown", 404)
+        if not view.fleet.owns(req.agent, req.home, view.anchor()):
+            return self._trust_refused("owner", 403)
+        if not self.wish_bounds.take(person.sub or person.username):    # before the login service is asked
+            return self._trust_refused("rate", 429)
+        if no := await self._home_refused(headers, req.home):
+            return no
+        if switched := view.fleet.switched_off(req.home, req.role) if req.want == "on" else "":
+            return self._trust_refused(switched, 409)
+        return await self._send_wish(view, req)
+
+    async def _send_wish(self, view: View, req: wishes.Request) -> httpd.Response:
+        wish = req.wish(int(time.time()))
+        sent = await wishes.send(view, req, wish)
+        if sent != "sent":
+            return self._trust_refused(sent, 403 if sent == "refused" else 503)
+        log.info("console wish: home %s agent %s %s %s by %s", req.home, req.agent, req.role, req.want,
+                 view.anchor())
+        return httpd.Response.json({"state": "sent", "until": wish.until * 1000}, headers=API_HEADERS)
 
     async def _trust_send(self, query: dict[str, str],
                           headers: dict[str, str]) -> httpd.Response:
@@ -1109,6 +1174,117 @@ class Console:
 
         view.sender_homes = (names("owned"), names("member"))
 
+    # --- the console's reads of a home's posts (#796, ADR-015's amendment) -----------------
+
+    async def _reads(self, headers: dict[str, str]
+                     ) -> tuple[threads.Reads, str] | httpd.Response:
+        """The session's reads of a home's posts and the person's own access token, or
+        the refusal: a reader's session (an operator's or a member's, ADR-035), the login
+        service's address (a read is its route the page asks, the bounds its own) and a
+        live reader of the session's own. The member's right the service checks at every
+        read; its refusal is the page's lock."""
+        if refused := self._not_reader(headers):
+            return refused
+        got = await self._as_person(headers)
+        if isinstance(got, httpd.Response):
+            return got
+        person, access = got
+        view = self._view(self._session_token(headers))
+        if view.reader is None:
+            return httpd.Response.json({"error": "the session reads no bus"}, 503,
+                                       API_HEADERS)
+        assert self.directory is not None      # _as_person answers 501 without it
+        return (threads.Reads(self.settings, self.directory, view.reader,
+                              person.sub), access)
+
+    async def _read_answer(self, run) -> httpd.Response:
+        """One read's answer as the page's response: the login service's statuses as
+        they come — its 403 the lock, its 429 the page's "again later" — and 502/503 when
+        neither it nor the reader could be reached."""
+        try:
+            answer = await run
+        except homes.Unreachable:
+            return httpd.Response.json({"error": "the login service did not answer"}, 502,
+                                       API_HEADERS)
+        except (NoConnection, threads.Refused):
+            return httpd.Response.json({"error": "the read could not run"}, 503, API_HEADERS)
+        return httpd.Response.json(answer.doc, answer.status, API_HEADERS)
+
+    async def _read_route(self, path: str, query: dict[str, str],
+                          headers: dict[str, str]) -> httpd.Response:
+        """One of the four read routes of a home's posts (#796): a thread's page, an
+        agent's latest posts, the posts behind the ids an ask names, or the chat's link
+        of one post."""
+        if path.startswith("/v1/threads/"):
+            return await self._thread_page(path, query, headers)
+        if path.startswith("/v1/latest/"):
+            return await self._latest_list(path, headers)
+        if path.startswith("/v1/chat-link/"):
+            return await self._chat_link(path, headers)
+        return await self._ask_posts(query, headers)
+
+    async def _thread_page(self, path: str, query: dict[str, str],
+                           headers: dict[str, str]) -> httpd.Response:
+        """`GET /v1/threads/<id>[?next=<cursor>]`: one page of the thread whose root the
+        id names (`n1:<home>:<seq>`, a Mattermost id the thread's own 404); the root and its
+        replies alone, at most fifty posts a page, ending with the next page's cursor or
+        None. 404 for a root the stream no longer holds."""
+        got = await self._reads(headers)
+        if isinstance(got, httpd.Response):
+            return got
+        reads, access = got
+        root_id = unquote(path.removeprefix("/v1/threads/"))
+        if not root_id or "/" in root_id:
+            return httpd.Response.text("the thread is named by one post's id", 400)
+        return await self._read_answer(reads.thread(access, root_id, query.get("next")))
+
+    async def _latest_list(self, path: str, headers: dict[str, str]) -> httpd.Response:
+        """`GET /v1/latest/<home>/<agent>`: the agent's ten latest posts in its home, one
+        read whose search the login service makes itself."""
+        got = await self._reads(headers)
+        if isinstance(got, httpd.Response):
+            return got
+        reads, access = got
+        named = unquote(path.removeprefix("/v1/latest/")).split("/")
+        if len(named) != 2 or not named[0] or not named[1]:
+            return httpd.Response.text("the latest posts are named by a home and an agent", 400)
+        return await self._read_answer(reads.latest(access, named[0], named[1]))
+
+    async def _chat_link(self, path: str, headers: dict[str, str]) -> httpd.Response:
+        """`GET /v1/chat-link/<id>`: the chat's absolute https link of the post the id
+        names, the bridge's answer to the session's own request; null without one — no
+        bridge, no copy of the post, no answer in time. Never an error: the page's
+        button is simply not there; but one session's requests are bounded the
+        confirmations' way — behind the session's own check, so a request without a
+        login consumes none of it — past the bound the answer is 429, and at most two
+        of its link reads run at once: each holds the reader's wait for the bridge's
+        answer, and a page's own burst must not run many together."""
+        got = await self._reads(headers)
+        if isinstance(got, httpd.Response):
+            return got
+        reads, _access = got
+        token = self._session_token(headers) or ""
+        if not self._link_allowed(token) or not self._link_enter(token):
+            return httpd.Response.json({"error": "too many requests"}, 429, API_HEADERS)
+        try:
+            post_id = unquote(path.removeprefix("/v1/chat-link/"))
+            if not post_id or "/" in post_id:
+                return httpd.Response.text("the chat link is named by one post's id", 400)
+            return httpd.Response.json(
+                {"link": (await reads.chat_link(post_id) or {}).get(post_id)}, headers=API_HEADERS)
+        finally:
+            self._link_leave(token)
+
+    async def _ask_posts(self, query: dict[str, str], headers: dict[str, str]) -> httpd.Response:
+        """`GET /v1/posts?ids=<id>,…`: the posts behind the ids an ask names, their
+        author and time alone, in one read per home (at most sixteen ids in all)."""
+        got = await self._reads(headers)
+        if isinstance(got, httpd.Response):
+            return got
+        reads, access = got
+        named = [post_id for post_id in query.get("ids", "").split(",") if post_id]
+        return await self._read_answer(reads.ask_ids(access, named))
+
     async def _may_send_home(self, view: View, access: str, req: trustsend.Request) -> bool:
         """Only for a home the login service lists as the person's own or as one they belong to (their
         agents may run in either): any other is refused before a connection is made (the review of #985
@@ -1155,7 +1331,8 @@ class Console:
         (`alias`, from 0.121.0, left out when it has none or is not of an alias's form), home,
         last credential and, from its presence, the two follow flags (RT-6.54 step 8) and the
         level of signed approvals (RT-6.52 step 13) and the number of the foreign-requests record
-        (#1495) of each, whatever else the answer holds. The
+        (#1495) of each, whatever else the answer holds. The login service's `trust_homes` (#1902)
+        is read for the trust state (`_trust_homes`) and not passed on: the page gets `trust`. The
         page is open to a person outside the operators group; the filter is the login service's, never a parameter."""
         got = await self._as_person(headers)
         if isinstance(got, httpd.Response):
@@ -1169,14 +1346,17 @@ class Console:
             return httpd.Response.json({"error": "the login service did not answer"}, 502,
                                        API_HEADERS)
         doc: Any = answer.doc
+        view = self._view(self._session_token(headers))
         if answer.status == 200:
             rows = doc.get("agents") if isinstance(doc, dict) else None
-            doc = {"agents": [
+            kept = [
                 {"name": r["name"], "home": r.get("home", ""), "last_login": r.get("last_login", 0),
                  **_alias_field(r.get("alias")), **_follow_fields(r), **_approvals_field(r),
                  **_foreign_requests_field(r)}
                 for r in (rows if isinstance(rows, list) else [])
-                if isinstance(r, dict) and isinstance(r.get("name"), str)]}
+                if isinstance(r, dict) and isinstance(r.get("name"), str)]
+            trust = await _trust_state(view, kept, _person, _trust_homes(view, doc))
+            doc = {"agents": kept, **({"trust": trust} if trust is not None else {})}
         return httpd.Response.json(doc, answer.status, API_HEADERS)
 
     def _home_joins(self, lists: tuple[Any, ...], username: str) -> dict[str, Any]:
@@ -1342,6 +1522,38 @@ class Console:
             return False
         seen.append(now)
         return True
+
+    def _link_allowed(self, token: str) -> bool:
+        """One session's chat-link requests, bounded the confirmations' way: each holds
+        the reader's wait for the bridge's answer, so a page's own bursts stay fine and
+        a loop cannot hold them all."""
+        now = time.monotonic()
+        if token not in self._link_rate and len(self._link_rate) >= CONFIRM_SESSIONS_MAX:
+            self._link_rate.clear()
+        seen = self._link_rate.setdefault(token, deque())
+        while seen and now - seen[0] > LINK_WINDOW_SEC:
+            seen.popleft()
+        if len(seen) >= LINK_BURST:
+            return False
+        seen.append(now)
+        return True
+
+    def _link_enter(self, token: str) -> bool:
+        """One more of the session's chat-link reads running, or False past two: each
+        holds the reader's wait for the bridge's answer, so the bound of requests does
+        not stop many from running together. `_link_leave` gives the place back."""
+        running = self._link_running.get(token, 0)
+        if running >= LINK_RUNNING_MAX:
+            return False
+        self._link_running[token] = running + 1
+        return True
+
+    def _link_leave(self, token: str) -> None:
+        running = self._link_running.get(token, 1) - 1
+        if running > 0:
+            self._link_running[token] = running
+        else:
+            self._link_running.pop(token, None)
 
     def _data_of(self, path: str) -> Path | None:
         """A file of the built app inside web_dir, or None. No traversal."""
@@ -1599,11 +1811,12 @@ class Console:
                                       self._view(self._session_token(headers))).encode(),
                                   content_type="text/plain; version=0.0.4; charset=utf-8",
                                   headers=API_HEADERS)
-        if path.startswith("/v1/threads/"):
-            if refused := self._not_operator(headers):
-                return refused
-            return httpd.Response.json({"posts": [], "next": None},
-                                       headers=API_HEADERS)
+        if (path.startswith(("/v1/threads/", "/v1/latest/", "/v1/chat-link/"))
+                or path == "/v1/posts"):
+            # the reads of a home's posts (#796): the session's own read under the login
+            # service's bounds; the member's right is the service's to check at every
+            # read, and its refusal is the page's lock
+            return await self._read_route(path, query, headers)
         if path == "/logout":
             own = urlsplit(s.public_url)
             want = f"{own.scheme}://{own.netloc}"
@@ -1963,6 +2176,7 @@ class Console:
         s = self.settings
         view = View(s.presence_subject, s.stats_subject,
                     count=self.telemetry.note_event)
+        view.fleet.wishes = bool(s.directory_api)   # without it the wish route answers 501: no card offers one
         sub, in_group = operator.sub, operator.operator
 
         async def renew(refresh: str) -> auth.Tokens:
@@ -2060,6 +2274,39 @@ def _live_homes(rows: Any) -> list[str]:
             and not r.get("retired") and r.get("state") != "retired"]
 
 
+class TrustHomes(NamedTuple):
+    """What one answer of the login service's `GET /v1/my-agents` says of the homes of the person's
+    trust right (#1902). `listed`: the homes, None where the answer names none; `unknown`: the
+    login service has the list but this console does not know it, which an answer without the
+    field (a login service before 0.134.0, where nothing waits) is not."""
+    listed: frozenset[str] | None = None
+    unknown: bool = False
+
+
+# an answer without the field: a login service before 0.134.0
+NO_TRUST_HOMES = TrustHomes()
+
+
+def _trust_homes(view: Any, doc: Any) -> TrustHomes:
+    """The login service's `trust_homes` in its answer to `GET /v1/my-agents` (#1902, RT-6.50 step
+    4): the homes a credential of the person names for the trust right, their agents' included;
+    it works that list out, this console never does. Four cases. No such key: a login service
+    before 0.134.0, no list, and none is kept for it. A list: kept for the session
+    (`View.trust_homes`), only its strings. null: the login service could not read it just now,
+    so the list the session read last stands, and with none yet nothing is known. Anything else
+    is not known either, whatever was kept. The list is no right: `covered` is what the session's
+    credential names."""
+    if not isinstance(doc, dict) or "trust_homes" not in doc:
+        return NO_TRUST_HOMES
+    said = doc["trust_homes"]
+    if isinstance(said, list):
+        view.trust_homes = frozenset(h for h in said if isinstance(h, str) and h)
+    elif said is not None:
+        return TrustHomes(unknown=True)
+    kept: frozenset[str] | None = view.trust_homes
+    return TrustHomes(kept, unknown=kept is None)
+
+
 def _b64u_cookie() -> str:
     import base64
     return base64.urlsafe_b64encode(secrets.token_bytes(24)).rstrip(b"=").decode()
@@ -2076,6 +2323,72 @@ def _operator_reader(view: Any) -> bool:
     anchor and homes as a session without a reader did (RT-6.52 step 10a)."""
     reader = getattr(view, "reader", None)
     return reader is not None and not getattr(reader, "member", False)
+
+
+async def _trust_state(view: Any, rows: list[dict[str, Any]], person: "auth.Operator",
+                       trust_homes: TrustHomes = NO_TRUST_HOMES) -> dict[str, Any] | None:
+    """`GET /v1/my-agents`'s `trust` (#1812): the seconds left of the login's trust window
+    (RT-6.52 step 10a) and the homes of the person's own agents that the session's credential
+    may write. A home is covered where one of its rows held a credential already when the
+    credential was issued (`last_login`, the login service's own clock: it read the trust
+    index at the issue) — but `last_login` names the issue of each agent's *current*
+    credential, renewed at least every 15 minutes, so a home once covered stays it for the
+    session while the login service lists it (`early.Trigger.right_homes`); the comparison
+    decides only for a home new in the list. Such a home gets one early renewal, once per
+    home whatever came of it (early's own bookkeeping: no loop, also not when the right
+    stays away); a session that sends per signature, a member's or a send-only one, has its
+    credential made at the send, so it covers every agent home. None right after the login,
+    while the session's own record has not come: nothing is known of its credential yet, and
+    the page gates nothing then. Nobody is granted a right: NATS still refuses the publish.
+
+    From 0.134.0 also `waits` (#1902), left out while empty: the open homes without an agent of
+    theirs where the login service gives the right as well, by its own list (`trust_homes`, less
+    the homes of these rows), whatever the credential of this moment holds; `covered` has those
+    of them it does hold (`early.Trigger.open_covered`), and one that is not gets its one early
+    renewal like an agent's home. `waits_known: false`, only where the login service has such a
+    list and this console does not know it: the page then cannot tell a home that waits from one
+    that takes nothing. With a login service before 0.134.0 neither field is there."""
+    homes = {r.get("home", "") for r in rows} - {""}
+    # None, not an empty set: nothing is known of them, which the session's memory of the homes it
+    # saw must not take for a list without any
+    known = None if trust_homes.listed is None else set(trust_homes.listed) - homes
+    waits = known or set()
+    left = answers.login_fresh_sec(person.auth_time)
+    reader = getattr(view, "reader", None)
+    trigger = getattr(reader, "early", None) if _operator_reader(view) else None
+
+    def state(covered: set[str]) -> dict[str, Any]:
+        return {"left": left, "covered": sorted(covered), **({"waits": sorted(waits)} if waits else {}),
+                **({"waits_known": False} if trust_homes.unknown else {})}
+
+    if trigger is None:
+        return state(homes | waits)
+
+    def covered(at: int) -> set[str]:
+        return {h for h in homes
+                if any(r.get("home") == h and r.get("last_login", 0) <= at for r in rows)}
+
+    def open_covered() -> set[str]:
+        # only a list that is known counts as seen: the first one's homes are older than the credential
+        return trigger.open_covered(known) if known is not None else set()
+
+    listed = homes | waits
+    # a home that left this list drops from the memory, before any wait; while the open homes are
+    # not known, those of the last known list stay in it, unnamed in this answer
+    trigger.right_homes &= listed if known is not None else listed | trigger.open_seen
+    got = set(trigger.right_homes)
+    iat = trigger.credential_iat
+    if iat is None:
+        return None
+    got |= covered(iat) | open_covered()
+    # the first home not tried yet: one that had its renewal must not stand before the others
+    ask = trigger.right_untried(listed - got) if left > 0 else None
+    if ask is not None and await early.renew_for_right(reader, ask):
+        got |= covered(trigger.credential_iat or iat) | open_covered()
+    # only added, never replaced: a slower ask of the same session (two tabs) holds an older list
+    # and must not delete what a faster one asked for in the meantime
+    trigger.right_homes |= got
+    return state(trigger.right_homes & listed)
 
 
 def _unauthorized() -> httpd.Response:

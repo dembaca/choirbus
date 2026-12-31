@@ -6,8 +6,8 @@
 // envelope its reader judges again from its bytes. From 0.130.0 the page builds no `owner-key` and no
 // `key-removed` (ADR-038): no host takes a key from its carrier, and a key leaves the list on "Your Passkeys".
 import {
-  MAX_OBJECT_BYTES, OWNER_KEY_LIFE, V, b64u, canonical, KEY_ADDED_LIFE, checkObject,
-  SignedObjectError, type Bytes, type Json, type Pattern,
+  LIFE, MAX_OBJECT_BYTES, OWNER_KEY_LIFE, V, b64u, canonical, KEY_ADDED_LIFE, checkObject,
+  SignedObjectError, type Bytes, type Json, type Kind, type Pattern,
 } from "./signedobj"
 import { sign, type PinKey } from "./passkey"
 import { checkUnsigned, NO_KEY, UNSIGNED, type SignerKey, type UnsignedKind } from "./unsigned"
@@ -49,6 +49,12 @@ async function signed(kind: string, obj: Record<string, Json>, rp: string, cred:
   const full = { ...obj, kind }
   checkObject(full)
   return envelope(full, { assertion: await sign(rp, cred, canonical(full)) })
+}
+
+/** A record of the person's signed once more by another key of theirs (RT-6.55 step 5, #1768): every field stays as
+ * it is, its `until` too, but the times of the signature itself, the nonce and the key. */
+export function signedAgain(kind: Kind, record: Record<string, Json>, by: { signerKey: string; now: number; rp: string }): Promise<Bytes> {
+  return signed(kind, { ...record, signer_key: by.signerKey, iat: by.now, exp: by.now + LIFE[kind], nonce: nonce() }, by.rp, by.signerKey)
 }
 
 /** An envelope without a signature: the empty `signer_key` and empty proofs together, all else checked as in the
@@ -94,12 +100,29 @@ export function followEnvelope(i: FollowIn): Promise<Bytes> {
 
 export type PatternIn = {
   signer: string; signerKey: string; home: string; pattern: Pattern; now: number; until: number; rp: string
+  /** "Designated Reviewers: Yes" (RT-6.70 step 8); the key is left out for No. */
+  reviewers?: boolean
 }
 
 /** A `pattern` (ADR-026 point 3, #807): the organisation pattern a home's owner sets for it, signed by their own
  * passkey. `partners` is `none`, the safer value: nobody reads it yet. */
 export function patternEnvelope(i: PatternIn): Promise<Bytes> {
-  return signed("pattern", { ...owner(i), home: i.home, pattern: i.pattern, partners: "none", until: i.until }, i.rp, i.signerKey)
+  return signed("pattern", { ...owner(i), home: i.home, pattern: i.pattern, partners: "none", until: i.until,
+    ...(i.reviewers ? { reviewers: "designated" } : {}) }, i.rp, i.signerKey)
+}
+
+export type MandateIn = {
+  signer: string; signerKey: string; home: string; coordinator: string; note: string
+  now: number; until: number; rp: string
+}
+
+/** A `mandate` (ADR-025's amendment of 2026-12-30, #1383): whose crown's tasks the home's agents accept —
+ * `coordinator`, the name of that home, '' ending the mandate ("this home's coordinator"). Signed by the
+ * home owner's own passkey alone: a person without one keeps setting it over the login service, unsigned. */
+export function mandateEnvelope(i: MandateIn): Promise<Bytes> {
+  return signed("mandate", {
+    ...owner(i), home: i.home, coordinator: i.coordinator, note: i.note, until: i.until,
+  }, i.rp, i.signerKey)
 }
 
 export type ChatApprovalsIn = {

@@ -3,7 +3,7 @@
  * (PatternSwitch.patternNow). */
 import type { Pattern } from "./signedobj"
 
-export interface SavedPattern { pattern: Pattern; iat: number; until: number }
+export interface SavedPattern { pattern: Pattern; iat: number; until: number; reviewers?: boolean }
 
 const KEY = (anchor: string): string => `cb.trust.pattern.${anchor}`
 
@@ -17,7 +17,7 @@ function loadAll(anchor: string): Record<string, unknown> {
 export function loadPattern(anchor: string, home: string): SavedPattern | null {
   const s = (loadAll(anchor)[home] ?? {}) as Partial<SavedPattern>
   return (s.pattern === "coordinator" || s.pattern === "ad-hoc") && typeof s.iat === "number" && typeof s.until === "number"
-    ? { pattern: s.pattern, iat: s.iat, until: s.until } : null
+    ? { pattern: s.pattern, iat: s.iat, until: s.until, ...(s.reviewers === true ? { reviewers: true } : {}) } : null
 }
 
 const readers = new Set<() => void>()
@@ -28,7 +28,9 @@ export function onPatterns(read: () => void): () => void {
   return () => { readers.delete(read) }
 }
 
+/** Keeps `s`, unless this browser has meanwhile kept a newer record for the home (another tab). */
 export function savePattern(anchor: string, home: string, s: SavedPattern): void {
+  if ((loadPattern(anchor, home)?.iat ?? 0) > s.iat) return
   try { localStorage.setItem(KEY(anchor), JSON.stringify({ ...loadAll(anchor), [home]: s })) } catch { /* private mode */ }
   for (const read of readers) read()
 }

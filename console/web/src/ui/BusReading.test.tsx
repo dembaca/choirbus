@@ -120,7 +120,7 @@ describe("a page while nothing is read", () => {
   })
 
   it("Asks says neither 0 open nor that no ask is open", () => {
-    const page = (loaded: boolean) => renderToStaticMarkup(<Asks api={mockApi()} asks={[]} onThread={() => {}} loaded={loaded} />)
+    const page = (loaded: boolean) => renderToStaticMarkup(<Asks api={mockApi()} asks={[]} onOpenThread={() => {}} onThread={() => {}} loaded={loaded} />)
     for (const said of ["No ask is open.", "0 open", 'aria-label="Asks"']) {
       expect(page(true)).toContain(said)
       expect(page(false)).not.toContain(said)

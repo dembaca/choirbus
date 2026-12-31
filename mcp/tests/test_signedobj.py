@@ -100,6 +100,33 @@ def test_a_pattern_names_exactly_the_patterns_and_partners_adr_026_gives() -> No
                                           "nonce"}
 
 
+def test_a_pattern_may_designate_reviewers_and_says_nothing_else_there() -> None:
+    """RT-6.70 step 8 (#1643, ADR-026's amendment of 2026-12-30, point 3): `reviewers` is optional, its one value
+    `designated`; absent is none. The vectors hold a record with it and records without it."""
+    assert so.REVIEWERS == ("designated",) and set(so.OPTIONAL) == {"pattern"}
+    assert set(so.OPTIONAL["pattern"]) == {"reviewers"}
+    good = [json.loads(c["bytes"]) for c in VECTORS["objects"] if c["kind"] == "pattern"]
+    assert {o.get("reviewers", "") for o in good} == {"", "designated"}
+    refused = [json.loads(c["raw"])["reviewers"] for c in VECTORS["bad_objects"] if '"reviewers"' in c["raw"]]
+    assert all(r in refused for r in ("yes", True, "none", None, "Designated", ["designated"]))
+
+
+@pytest.mark.parametrize("case", VECTORS["pattern_ties"], ids=lambda c: c["why"])
+def test_of_two_patterns_of_one_second_the_vectors_name_the_one_kept(case: dict[str, Any]) -> None:
+    """RT-6.70 step 8: of the same second reviewers none goes before `designated`, after the pattern and the partner
+    (pattern._newer, the host's one order); the digest decides only last."""
+    from types import SimpleNamespace
+
+    from choirbus import pattern
+
+    first, second = (SimpleNamespace(obj=so.parse(case[k].encode())[1], digest=so.digest(case[k].encode()))
+                     for k in ("first", "second"))
+    assert first.obj["iat"] == second.obj["iat"]
+    winner = first if case["wins"] == "first" else second
+    loser = second if winner is first else first
+    assert pattern._newer(winner, loser) and not pattern._newer(loser, winner)  # type: ignore[arg-type]
+
+
 def test_a_pattern_never_comes_unsigned() -> None:
     """Only the passkey sets a pattern (ADR-026 point 2): RT-6.64's unsigned form refuses the kind."""
     from choirbus import pinning, unsigned
@@ -110,6 +137,19 @@ def test_a_pattern_never_comes_unsigned() -> None:
     with pytest.raises(so.SignedObjectError) as e:
         unsigned.parse(pinning.make_envelope(obj, {}))
     assert e.value.rule == "kind"
+
+
+def test_a_mandate_names_the_home_the_coordinator_the_end_and_the_note() -> None:
+    """ADR-025's amendment of 2026-12-30 (#1383): `home` is the home itself (as the carrier's
+    subject names it), `coordinator` the name of the home whose crown gives the tasks — never a
+    person — or '' for the end ("this home's coordinator", as a follow that names nobody ends
+    the follow), never the home's own coordinator, and an end with no note."""
+    assert set(so.SCHEMAS["mandate"]) == {"signer", "signer_key", "home", "coordinator", "until", "note",
+                                          "iat", "exp", "nonce"}
+    good = [json.loads(c["bytes"]) for c in VECTORS["objects"] if c["kind"] == "mandate"]
+    assert {not o["coordinator"] for o in good} == {True, False}  # a mandate and its end
+    assert max(o["until"] - o["iat"] for o in good) == so.MANDATE_TERM
+    assert not next(o for o in good if not o["coordinator"])["note"]
 
 
 def test_every_kind_has_a_vector_and_every_vector_a_kind() -> None:
@@ -213,9 +253,9 @@ def test_the_five_kinds_that_left_with_0_123_0_are_refused_as_unknown() -> None:
         assert e.value.rule == "kind", c["why"]
     # the person's own key (ADR-024), the follow record (ADR-030, RT-6.54) and which approvals need a
     # signature (#1379), whose foreign requests the agents answer (ADR-045, #1495), a home owner's organisation
-    # pattern (ADR-026, #807): nothing that invites
+    # pattern (ADR-026, #807), whose crown's tasks a home accepts (ADR-025's amendment, #1383): nothing that invites
     assert set(so.KINDS) == {"owner-key", "key-added", "key-removed", "follow", "chat-approvals", "foreign-requests",
-                             "pattern"}
+                             "pattern", "mandate"}
 
 
 def test_a_raw_number_is_not_read_as_a_boolean() -> None:

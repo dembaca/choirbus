@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url"
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
+import { listing } from "./hookTestHelper"
 import type { HomesAnswer, MyAgent, Operator } from "../api/types"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { foreignRequestLevel, loads, normalAnchor, parse, unb64u, type ForeignRequests } from "../trust/signedobj"
@@ -121,7 +122,7 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     storage()
     const trustSend = vi.fn(async () => {})
     const got = await signForeign({
-      api: { ...mockApi(), trustSend }, anchor: "ann", signerKey: "a2V5", rp: "console.example", now: NOW,
+      api: { ...mockApi(), ...listing("a2V5"), trustSend }, anchor: "ann", signerKey: "a2V5", rp: "console.example", now: NOW,
       targets: { required: ["shop"], other: [] }, last: saved({ iat: NOW + 7 }), setting: settingOfRecord(saved()),
     })
     const env = loads(new TextEncoder().encode(got.saved?.envelope ?? "")) as { object: string }
@@ -207,7 +208,7 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     expect(foreignElsewhere(saved(), [agent(NOW + 51)], NOW + 50)).toBe(true)
     expect(statedForeign([agent(NOW + 50), agent(NOW + 4000)], NOW)).toBe(NOW + 50)
     const got = await signForeign({
-      api: { ...mockApi(), trustSend: vi.fn(async () => {}) }, anchor: "ann", signerKey: "a2V5", rp: "console.example",
+      api: { ...mockApi(), ...listing("a2V5"), trustSend: vi.fn(async () => {}) }, anchor: "ann", signerKey: "a2V5", rp: "console.example",
       now: NOW, targets: { required: ["shop"], other: [] }, last: saved(), stated: NOW + 50,
       setting: foreignBox(null, picks({ def: "approved" })).draft,
     })

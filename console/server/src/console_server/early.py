@@ -11,8 +11,10 @@ The login service tells no reader which homes a credential holds, so a home coun
 when the console knew it at the moment the credential's own record came. Only the login
 service's attestation names a home here, never what an agent states about itself.
 
-A home gets one early renewal until the next scheduled one, whatever came of it (no loop),
-and all sessions of the process share two limits (``Limits``), one for the home-triggered
+A home gets one early renewal per right until the next scheduled one, whatever came of it
+(no loop): one for the answer right, and one of its own for the trust right of a home of the
+person's own agents (#1812, ``Trigger.renew_right``), which what the answer right tried does
+not use up. All sessions of the process share two limits (``Limits``), one for the home-triggered
 renewals and one for the safety net's, so an agent that trusts many people cannot use up what
 an answer needs: the login service takes logins at 1 a second, 30 at once, per source address,
 and the console's server is one address.
@@ -107,6 +109,21 @@ def renewal_pending(reader: Any, home: str) -> bool:
     return trigger is not None and trigger.pending(home)
 
 
+WISH_GAP_SEC = 8.0          # the refused wishes' own limit (RT-6.70), half of each other one
+WISH_BURST = 3
+
+
+async def renew_for_right(reader: Any, home: str) -> bool:
+    """The session's credential names no trust right in `home` (#1812), a home of the person's
+    own agents: renew early, once per home. True when a newer credential stands — the login
+    service read the trust index at its issue, so it carries the right; whether it does the
+    caller reads from the login service's word of the person's agents against its issue time."""
+    trigger: Trigger | None = getattr(reader, "early", None)
+    if trigger is None:
+        return False
+    return await trigger.renew_right(home)
+
+
 class Limit:
     """Early renewals of all sessions, spread in time: BURST at once, then one every
     GAP_SEC: a quarter of the login service's refill and a sixth of its burst at most."""
@@ -131,11 +148,14 @@ class Limits:
     """The process's two limits, shared by all sessions: ``home`` for the renewals an
     attestation asks for, ``answer`` for the safety net's. Both together stay at half the
     login service's refill and a third of its burst, the rest for logins and scheduled
-    renewals."""
+    renewals. ``wish``, for a refused role wish (RT-6.70), is apart: WISH_BURST (3) at once, then one
+    every WISH_GAP_SEC (8 s)."""
 
-    def __init__(self, home: Limit | None = None, answer: Limit | None = None) -> None:
+    def __init__(self, home: Limit | None = None, answer: Limit | None = None,
+                 wish: Limit | None = None) -> None:
         self.home = home or Limit()
         self.answer = answer or Limit()
+        self.wish = wish or Limit(WISH_GAP_SEC, WISH_BURST)   # apart, so wishes take no answer's slot
 
 
 class Trigger:
@@ -154,6 +174,17 @@ class Trigger:
         self._credential: tuple[int, int] | None = None   # (iat, exp) of the record last taken
         self._covered: set[str] | None = None              # None: no record yet
         self._tried: dict[str, int] = {}                   # home: the connect its renewal is
+        self._wished: dict[tuple[str, str], int] = {}      # (home, agent) a wish renewed for: the connect
+        # the same for the trust right (#1812), a list of its own: a home whose answer right
+        # had its renewal, or got none, may still be renewed once for the trust right
+        self._tried_right: dict[str, int] = {}
+        # the homes seen covered by the trust right (#1812): once covered, a home stays it
+        # while the login service lists it, for `last_login` names each renewal of an agent's
+        # credential, so comparing it anew would wrongly unset a long-granted home
+        self.right_homes: set[str] = set()
+        # the open homes without an agent of the person's (#1902), each with the connect that stood
+        # when the session first saw it; None: no list was seen yet
+        self._open_seen: dict[str, int] | None = None
         self._last = -math.inf
         self._task: asyncio.Task[None] | None = None
 
@@ -179,6 +210,8 @@ class Trigger:
     def scheduled(self) -> None:
         """A renewal in its time: every home may trigger again."""
         self._tried.clear()
+        self._wished.clear()
+        self._tried_right.clear()
 
     async def hold(self, closed: "asyncio.Future[None]", rest: float) -> bool:
         """Wait at most `rest` seconds, the time to the scheduled renewal, for the connection's
@@ -256,6 +289,80 @@ class Trigger:
             if wait is None:
                 return False
             dial = self._tried[home] = self.dials + 1
+            # not awaited: a caller that goes away leaves the renewal asked for
+            asyncio.get_running_loop().call_later(wait, self._fire, dial)
+        elif self.standing >= dial:
+            return False         # its renewal came and did not bring the right
+        return await self._until_standing(dial, deadline)
+
+    async def renew_for_wish(self, home: str, agent: str, since: int) -> bool:
+        """A wish for `agent` found no right on the connect `since` (the agent may have started after
+        it, RT-6.70): True once a newer credential stands. At most one renewal per (home, agent) until
+        the next scheduled one, under the wishes' own limit."""
+        if home not in self._homes():
+            return False
+        if self.standing > since:
+            return True
+        deadline = time.monotonic() + ANSWER_WAIT_SEC
+        asked = self._wished.get((home, agent))
+        if asked is not None:   # a second wish waits for the renewal the first asked for, as `renew_for` does
+            return False if self.standing >= asked else await self._until_standing(asked, deadline)
+        wait = self.limits.wish.reserve(ANSWER_WAIT_SEC)
+        if wait is None:
+            return False
+        dial = self._wished[(home, agent)] = self.dials + 1
+        asyncio.get_running_loop().call_later(wait, self._fire, dial)
+        return await self._until_standing(dial, deadline)
+
+    @property
+    def credential_iat(self) -> int | None:
+        """When the login's own record that stands was issued (#1812): the caller compares it
+        with the login service's word of the person's agents, both its own clock."""
+        return self._credential[0] if self._credential is not None else None
+
+    def open_covered(self, homes: set[str]) -> set[str]:
+        """Those of `homes`, the open homes without an agent of the person's that the login service
+        gives the trust right for (#1902), which this session's credential names. Nothing tells when
+        a person came to a home, so the homes of the first list the session saw count as older than
+        its credential (it reads them right after the login), and one seen later is covered once a
+        newer credential stands. Wrong only for a home that came between the login and that first
+        read: NATS refuses the publish there, which the page shows as it is."""
+        first = self._open_seen is None
+        seen = self._open_seen = {h: d for h, d in (self._open_seen or {}).items() if h in homes}
+        for home in homes - seen.keys():
+            seen[home] = -1 if first else self.dials
+        return {h for h in homes if self.standing > seen[h]}
+
+    @property
+    def open_seen(self) -> set[str]:
+        """The homes of the last list `open_covered` was asked with (#1902): the caller keeps
+        what it remembers of them while it knows no list."""
+        return set(self._open_seen or ())
+
+    def right_untried(self, homes: set[str]) -> str | None:
+        """The first of `homes` no renewal for the trust right was asked for yet (#1812), else
+        the first whose renewal is still to stand, so its caller waits for that one; None
+        where every one had its renewal."""
+        fresh = sorted(homes - self._tried_right.keys())
+        if fresh:
+            return fresh[0]
+        coming = sorted(h for h in homes if self.standing < self._tried_right[h])
+        return coming[0] if coming else None
+
+    async def renew_right(self, home: str) -> bool:
+        """The trust right in `home` (#1812), a home of the person's own agents the caller
+        names: as ``renew_for``, but no attested answer home is asked for. True once a newer
+        credential stands; False when `home` had its renewal already, finds no slot or is not
+        there within ANSWER_WAIT_SEC. One renewal per home until the next scheduled one,
+        whatever came of it: no loop, also not when the right stays away. Its list is its
+        own: what the answer right tried for a home does not count here."""
+        deadline = time.monotonic() + ANSWER_WAIT_SEC
+        dial = self._tried_right.get(home)
+        if dial is None:
+            wait = self.limits.answer.reserve(ANSWER_WAIT_SEC)
+            if wait is None:
+                return False
+            dial = self._tried_right[home] = self.dials + 1
             # not awaited: a caller that goes away leaves the renewal asked for
             asyncio.get_running_loop().call_later(wait, self._fire, dial)
         elif self.standing >= dial:

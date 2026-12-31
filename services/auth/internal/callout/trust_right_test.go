@@ -1,9 +1,11 @@
 package callout
 
 // The right to publish trust objects (ADR-024, RT-6.52): a person's console login publishes
-// <trust>.<home>.<own anchor> in the homes of its own agents, only from a fresh login, nowhere
-// else: not in a home it is only a member of, and never on <trust>.in.<home>.* (an invited
-// person's subject to 0.122.0, in no credential since 0.123.0);
+// <trust>.<home>.<own anchor> in the homes of its own agents and, from 0.134.0 (the amendment of
+// 2026-12-31 to ADR-024), in the open homes the person owns or belongs to with no agent there;
+// only from a fresh login, nowhere else: not in a halted or retired home, not in another person's
+// home, and never on <trust>.in.<home>.* (an invited person's subject to 0.122.0, in no
+// credential since 0.123.0);
 // no agent, no administrator's login and not the bridge publishes there. Through the real server.
 
 import (
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	natsjwt "github.com/nats-io/jwt/v2"
 
 	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
@@ -60,14 +63,63 @@ func (c *cl) publishedTrust(t *testing.T, a *agent, subject string) bool {
 	return true
 }
 
-func TestAPersonPublishesTrustObjectsOnlyInTheHomesOfTheirOwnAgents(t *testing.T) {
-	c, _ := trustLab(t)
+// widerTrustLab is trustLab with: an agent of ann's in xhome, which is sub-x's and names her
+// nowhere, and one in haltedagent, her own halted home; annowned, her own home with no agent;
+// retiredhome, a retired home she is a member of, and retiredowned, her own retired home.
+func widerTrustLab(t *testing.T) (*cl, *directory.Store) {
+	t.Helper()
+	c, dir := trustLab(t)
+	exp := time.Now().Add(Lifetime).Unix()
+	for agent, home := range map[string]string{"agent-ann2": "xhome", "agent-ann3": "haltedagent"} {
+		if err := dir.PutAgentTrust(ctx5(t), directory.AgentTrust{Agent: agent, Owner: "ann.k",
+			Channels: []string{home}, Home: home, Exp: exp}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, ch := range []directory.Channel{
+		{Name: "xhome", Owner: "sub-x", Members: []string{"sub-x"}},
+		{Name: "annowned", Owner: "sub-ann"},
+		{Name: "haltedagent", Owner: "sub-ann", Halt: &directory.Halt{By: "sub-ann", At: time.Now()}},
+		{Name: "retiredhome", Owner: "sub-x", Members: []string{"sub-ann"}, Retired: &directory.Retired{By: "sub-x", At: time.Now()}},
+		{Name: "retiredowned", Owner: "sub-ann", Retired: &directory.Retired{By: "sub-ann", At: time.Now()}},
+	} {
+		if _, err := dir.PutChannel(ctx5(t), ch, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return c, dir
+}
+
+// trustSubjects are the trust subjects of a credential, sorted.
+func trustSubjects(uc *natsjwt.UserClaims) []string {
+	var out []string
+	for _, s := range uc.Permissions.Pub.Allow {
+		if strings.HasPrefix(s, "trust.") {
+			out = append(out, s)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// RT-6.52 step 10a. Until 0.133.x this test was "…OnlyInTheHomesOfTheirOwnAgents" and expected a
+// refusal for trust.memberhome.ann~k; that line changed on purpose (issue 1902): a home the person
+// owns or is a member of gives the right with no agent of theirs there.
+func TestAPersonPublishesTrustObjectsInTheHomesOfTheirAgentsAndTheOpenHomesTheyOwnOrBelongTo(t *testing.T) {
+	c, _ := widerTrustLab(t)
 	key := newHost()
 	a, err := c.operator(c.consoleToken("ann", nil), key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range []string{"trust.annhome.ann~k"} {
+	allowed := []string{
+		"trust.annhome.ann~k",    // her agent's home, as before
+		"trust.xhome.ann~k",      // her agent in another owner's home that names her nowhere, as before
+		"trust.annowned.ann~k",   // her own home, no agent of hers there
+		"trust.memberhome.ann~k", // a member, no agent of hers there
+		"trust.pubmember.ann~k",  // a member of a public home, which is a membership like any other
+	}
+	for _, s := range allowed {
 		if !c.publishedTrust(t, a, s) {
 			t.Fatalf("publish %s was refused", s)
 		}
@@ -76,11 +128,16 @@ func TestAPersonPublishesTrustObjectsOnlyInTheHomesOfTheirOwnAgents(t *testing.T
 		"trust.in.memberhome.ann~k", // a member's subject: gone with the invitation of other persons
 		"trust.annhome.bob~k",       // another's anchor
 		"trust.in.memberhome.bob~k", // another's anchor
-		"trust.bobhome.ann~k",       // a home that is another owner's: no owner right
+		"trust.bobhome.ann~k",       // a home that is another owner's, where an agent only trusts her
 		"trust.in.bobhome.ann~k",    // not a member there
-		"trust.memberhome.ann~k",    // a member has no owner's subject
+		"trust.memberhome.bob~k",    // her member home, another's anchor
+		"trust.haltedagent.ann~k",   // her own halted home, with an agent of hers
+		"trust.retiredhome.ann~k",   // a retired home she is a member of
+		"trust.retiredowned.ann~k",  // her own retired home
+		"trust.open.ann~k",          // a public channel nobody named her a member of
+		"trust.cathome.ann~k",       // another person's agent's home
 		"trust.in.annhome.ann~k",    // an owner is no member there by that: no member subject
-		"trust.halted.ann~k",        // a halted home
+		"trust.halted.ann~k",        // a halted home she is a member of
 		"trust.in.halted.ann~k",     // a halted home
 		"trust.in.open.ann~k",       // a public channel nobody named her a member of
 		"trust.in.pubmember.ann~k",  // a public channel is no membership, even with her in Members
@@ -95,10 +152,9 @@ func TestAPersonPublishesTrustObjectsOnlyInTheHomesOfTheirOwnAgents(t *testing.T
 		}
 	}
 	uc := c.personClaims(t, key)
-	for _, want := range []string{"trust.annhome.ann~k"} {
-		if !slices.Contains(uc.Permissions.Pub.Allow, want) {
-			t.Errorf("credential lacks %s: %v", want, uc.Permissions.Pub.Allow)
-		}
+	slices.Sort(allowed)
+	if got := trustSubjects(uc); !slices.Equal(got, allowed) {
+		t.Errorf("the credential's trust subjects %v, want %v", got, allowed)
 	}
 	for _, s := range uc.Permissions.Pub.Allow {
 		if strings.Contains(s, ".in.") {
@@ -113,10 +169,11 @@ func TestAPersonPublishesTrustObjectsOnlyInTheHomesOfTheirOwnAgents(t *testing.T
 	}
 }
 
-// A foreign person: bob publishes in neither of ann's homes and a person with no home at all
-// has no trust right.
+// A foreign person: bob, who neither owns nor belongs to any home of ann's, publishes in none of
+// them, with or without an agent of ann's there, and never under her anchor; his credential holds
+// his own home alone.
 func TestAForeignPersonHasNoTrustRightInAnotherOwnersHome(t *testing.T) {
-	c, dir := trustLab(t)
+	c, dir := widerTrustLab(t)
 	if _, err := dir.Login(ctx5(t), "sub-bob", "bob.k", "bob.k"); err != nil {
 		t.Fatal(err)
 	}
@@ -127,15 +184,15 @@ func TestAForeignPersonHasNoTrustRightInAnotherOwnersHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, s := range []string{"trust.annhome.bob~k", "trust.in.annhome.bob~k", "trust.in.memberhome.bob~k", "trust.annhome.ann~k",
-		"trust.in.memberhome.ann~k", "trust.memberhome.bob~k"} {
+		"trust.in.memberhome.ann~k", "trust.memberhome.bob~k", "trust.annowned.bob~k", "trust.annowned.ann~k",
+		"trust.xhome.bob~k", "trust.pubmember.bob~k", "trust.open.bob~k", "trust.memberhome.ann~k"} {
 		if c.publishedTrust(t, a, s) {
 			t.Errorf("bob published %s", s)
 		}
 	}
-	for _, s := range c.personClaimsAt(t, key, tok, time.Now()).Permissions.Pub.Allow {
-		if strings.HasPrefix(s, "trust.") && !strings.Contains(s, "bobhome") { // bob's own home is his
-			t.Errorf("bob's credential holds %s", s)
-		}
+	// bob's own home is his: he owns it, and his agent runs there
+	if got := trustSubjects(c.personClaimsAt(t, key, tok, time.Now())); !slices.Equal(got, []string{"trust.bobhome.bob~k"}) {
+		t.Errorf("bob's credential holds %v", got)
 	}
 }
 
@@ -167,8 +224,11 @@ func TestTheTrustRightComesOnlyFromAFreshLogin(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got := c.publishedTrust(t, a, "trust.annhome.ann~k"); got != x.right {
-				t.Fatalf("published %v, want %v", got, x.right)
+			// her agent's home and a home she is only a member of: both from a fresh login alone
+			for _, s := range []string{"trust.annhome.ann~k", "trust.memberhome.ann~k"} {
+				if got := c.publishedTrust(t, a, s); got != x.right {
+					t.Fatalf("published %s: %v, want %v", s, got, x.right)
+				}
 			}
 			uc := c.personClaimsAt(t, key, tok, time.Now())
 			has := slices.ContainsFunc(uc.Permissions.Pub.Allow, func(s string) bool { return strings.HasPrefix(s, "trust.") })

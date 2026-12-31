@@ -35,7 +35,7 @@ export const AGENT_STATES: readonly AgentState[] = [
 /** The card's harness decides the logo: these, else "other" (ADR-015 point 6). */
 // Held equal to natsbus.HARNESSES and stats.RUNTIMES by mcp/tests/test_console_records.py.
 export type Harness =
-  | "claude-code" | "opencode" | "cursor" | "codex" | "pi" | "other"
+  | "claude-code" | "opencode" | "cursor" | "codex" | "pi" | "vibe" | "other"
 
 export const HARNESS_LABEL: Record<Harness, string> = {
   "claude-code": "Claude Code",
@@ -43,6 +43,7 @@ export const HARNESS_LABEL: Record<Harness, string> = {
   cursor: "Cursor",
   codex: "Codex",
   pi: "pi",
+  vibe: "Mistral Vibe",
   other: "other",
 }
 
@@ -205,6 +206,20 @@ export interface MyAgent {
   foreign_requests?: { iat: number }
 }
 
+/** `GET /v1/my-agents`'s answer (#927): her own agents that hold a credential now, and from 0.134.0 the
+ * trust state of her login (#1812): `left`, the seconds left of the login's ten-minute window, and
+ * `covered`, the homes its credential may write. `waits` (#1902): the open homes without an agent of
+ * hers where the login service gives the right too, so that a signed setting waits there for an agent;
+ * absent for none, and with a login service before 0.134.0. `waits_known: false`: the login service has
+ * such a list and the console does not know it just now, so `waits` says nothing; absent otherwise, with a
+ * login service before 0.134.0 too, where none waits. The state says what the page may
+ * keep off, never a grant: the console server renews the right early, but NATS still refuses a
+ * publish it does not carry. Absent from an older console server: the page gates nothing then. */
+export interface MyAgents {
+  agents: MyAgent[]
+  trust?: { left: number; covered: string[]; waits?: string[]; waits_known?: false }
+}
+
 /** What an agent says about signed approvals in its home: to show, never to sign from (a steered agent can
  * state anything about itself). */
 export interface AgentApprovals {
@@ -279,6 +294,15 @@ export interface BuildInfo {
 
 /** An agent's card (ADR-015 point 6): what the agents list and the detail
  * page show of it. */
+export type RoleName = "crown" | "reviewer"
+/** A role symbol's state (RT-6.70 step 11), `why` a word for the tooltip, `note` the coordinator's reason for a
+ * decline; `until`, `at` in ms: the end, and for `lapsed` when the home's switch was first seen off after the wish. */
+export interface RoleMark { state: "off" | "wanted" | "active" | "ending"; until?: number; why?: string; note?: string; at?: number }
+/** `mine`: the reader may click the symbols (their own agent in a home they own). */
+export interface CardRoles { mine: boolean; crown: RoleMark | null; reviewer: RoleMark | null }
+/** `POST /v1/fleet/wish`: the owner's wish for one of their own agents. */
+export interface RoleWish { home: string; agent: string; role: RoleName; want: "on" | "end" }
+
 export interface AgentCard {
   /** The agent's name on the bus: the stable key (on NATS a 25-character
    * hash without a prefix, the subject's last token, #274). */
@@ -326,6 +350,11 @@ export interface AgentCard {
   patternCounts?: boolean
   /** It wears the crown of an `ad-hoc` home of its owner and states no pattern (an older host). */
   crownDespiteAdHoc?: boolean
+  /** "Designated Reviewers" as its host states it (RT-6.70 step 8), only where it counts; null or absent:
+   * not stated, which is not No. */
+  reviewers?: boolean | null
+  /** The role symbols (RT-6.70). Absent from an older console. */
+  roles?: CardRoles
   /** null: not on the wire (an older MCP server states no card's data in its
    * presence). Harness, model, task, branch and open asks are self-stated
    * (RT-6.37): shown as text, never trusted. */
@@ -613,6 +642,32 @@ export interface ThreadPage {
   posts: Post[]
   /** The next page's cursor, null on the last page. */
   next: string | null
+}
+
+/** The author and time behind one post id an ask names (#796): all the page
+ * shows of a post it may not read; a lock stands for the rest. `rootId` names
+ * the thread a reference opens: the root's when the post is a reply, its own
+ * id when it stands at the head of one. */
+export interface PostInfo {
+  id: string
+  rootId: string | null
+  author: string
+  at: number
+}
+
+/** `GET /v1/posts?ids=…` (#796, #1624): the posts found behind the ids an ask names,
+ * and the homes the login service refused to read (their ids show the lock). */
+export interface PostIdsAnswer {
+  posts: PostInfo[]
+  locked: string[]
+}
+
+/** An agent's latest posts as the latest read answered them (#796): the posts, and
+ * whether the read's window began at the stream's own first message — fewer than ten
+ * posts without it may be missing older ones, and the list says so. */
+export interface LatestAnswer {
+  posts: Post[]
+  beginning: boolean
 }
 
 /** How the agents list groups its rows (#283): the server groups and counts. */
@@ -963,11 +1018,22 @@ export interface ConsoleApi {
   /** `GET /v1/services`: the four service tiles of the Stats page (ADR-044), operators only. */
   services(): Promise<ServicesAnswer>
   thread(rootId: string, next?: string | null): Promise<ThreadPage>
+  /** `GET /v1/latest/<home>/<agent>` (#796): the agent's ten latest posts in its home,
+   * newest last; an empty list when it posted nothing the stream holds. */
+  latest(home: string, agent: string): Promise<LatestAnswer>
+  /** `GET /v1/chat-link/<id>` (#796): the chat's absolute https link of one post, the
+   * bridge's alone to give; null without one — no chat, no copy, no bridge. */
+  chatLink(postId: string): Promise<string | null>
+  /** `GET /v1/posts?ids=…` (#796, #1624): the author and time behind the post ids an
+   * ask names (at most sixteen), and the homes the login service refused to read —
+   * their ids show the lock; ids the answer leaves out show as plain text. */
+  postInfos(ids: string[]): Promise<PostIdsAnswer>
   /** `GET /v1/homes`: the person's homes, the offers to them and the join texts. */
   homes(): Promise<HomesAnswer>
-  /** `GET /v1/my-agents` (#927): her own agents that hold a credential now; null when the login
-   * service has no such route yet (an older one: the list is unavailable, no error). */
-  myAgents(): Promise<MyAgent[] | null>
+  /** `GET /v1/my-agents` (#927): her own agents that hold a credential now, with the trust state
+   * of her login from 0.134.0 (#1812); null when the login service has no such route yet
+   * (an older one: the list is unavailable, no error). */
+  myAgents(): Promise<MyAgents | null>
   /** `GET /v1/join-pending` (ADR-040 point 3.3): the logins that wait for her; null from a
    * console before 0.131.0 (no route: no row, no error). */
   joinPending(): Promise<JoinPending | null>
@@ -976,6 +1042,8 @@ export interface ConsoleApi {
   /** `POST /v1/trust/send` (RT-6.52 step 10c): one signed envelope to a home's trust subject,
    * published under the person's own login; throws TrustRefused when nothing was sent. */
   trustSend(body: TrustSend): Promise<void>
+  /** `POST /v1/fleet/wish` (RT-6.70 step 1): the wish's `until` in ms; a refusal is an AnswerRefused with the server's `state`. */
+  wish(wish: RoleWish): Promise<number>
   /** `GET /v1/trust/own` (RT-6.52 step 10d): the person's own signed settings as the bus holds them, not judged;
    * null from a console before 0.134.0 (no route). */
   trustOwn(): Promise<TrustOwn | null>

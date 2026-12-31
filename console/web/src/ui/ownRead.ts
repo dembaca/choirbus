@@ -2,12 +2,13 @@
 // judged here (trust/ownSettings.ts), and kept in this browser where they are newer than its own copy, so every part
 // of the page works from one copy and an older record never takes its place again.
 import { useCallback, useEffect, useRef, useState } from "react"
+import { SignedOutError } from "../api/http"
 import type { ConsoleApi, KeysView, TrustOwn } from "../api/types"
 import { loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
-import { loadFollows, saveFollow, type SavedFollow } from "../trust/followStore"
+import { followNumber, loadFollows, saveFollow, type SavedFollow } from "../trust/followStore"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
-import { checkSigner, parseEnvelope } from "../trust/envelope"
-import { ownSettings, type Delivered, type FollowRecord, type Found, type OwnSettings } from "../trust/ownSettings"
+import { checkSigner, listUsable, parseEnvelope } from "../trust/envelope"
+import { ownSettings, patternsOf, requestsAt, type ApprovalsRecord, type Delivered, type FollowRecord, type Found, type HomeKind, type OwnPatterns, type OwnSettings, type RequestsRecord } from "../trust/ownSettings"
 import {
   APPROVAL_HOMES_MAX, APPROVAL_LEVELS, b64u, FOREIGN_LEVELS, LIFE, normalAnchor, SignedObjectError, TERM_MAX, unb64u, type ApprovalLevel, type ForeignLevel,
 } from "../trust/signedobj"
@@ -17,8 +18,12 @@ import { NUMBER_AHEAD_SEC } from "./approvalsState"
 import { READING, sideAfter, UNREAD, type Side } from "./standing"
 import { loadKey, nowSec } from "./TrustParts"
 
-/** What was read of the two whole settings. The follows are only kept. */
-export interface OwnRead { approvals: Side; requests: Side }
+/** The homes whose newest record is by a key the person removed since, each with its number: nothing holds there. */
+export type LostHomes = ReadonlyMap<string, number>
+
+/** What was read of the two whole settings. The follows are only kept; `lost`: of the follows, the patterns and the mandates;
+ * no `patterns`: not read; `patternsAt`: when this browser read them (s, `remember`). */
+export interface OwnRead { approvals: Side; requests: Side; lost?: Record<HomeKind, LostHomes>; patterns?: OwnPatterns; patternsAt?: number }
 export const ALL_READING: OwnRead = { approvals: READING, requests: READING }
 export const ALL_UNREAD: OwnRead = { approvals: UNREAD, requests: UNREAD }
 
@@ -43,7 +48,7 @@ const signed = (copy: Copy): copy is NonNullable<Copy> => copy !== null && !copy
 
 type Numbered = { at: number; iat: number }
 
-const highest = (of: readonly Numbered[]): number => Math.max(0, ...of.map((o) => o.iat))
+export const highest = (of: readonly Numbered[]): number => Math.max(0, ...of.map((o) => o.iat))
 
 /** The same where one of `others`, which the page cannot show, is newer. */
 function raised(side: Side, others: readonly Numbered[], got: TrustOwn): Side {
@@ -52,14 +57,21 @@ function raised(side: Side, others: readonly Numbered[], got: TrustOwn): Side {
   return { ...side, above, from: others.filter((o) => o.iat === above).map((o) => got.records[o.at].envelope) }
 }
 
-type WholeKind = "chat-approvals" | "foreign-requests"
+export type WholeKind = "chat-approvals" | "foreign-requests"
 
 /** The records of a kind that a key of the person's signed which they removed since. A host that saw one remembers its
  * number, so no older record holds there (`approvallevel._unlike`), and none is shown here. Nothing but the key's id
  * tells that it was theirs: one numbered after the removal is not. The removal's time is the login service's, not this
  * browser's, whose clock may be slow; the next number goes above every such record (`Side.ended`). */
-const endedByRemoval = (own: OwnSettings, kind: WholeKind): Numbered[] => own.refused.flatMap(({ at, iat, gone, kind: of }) =>
-  of === kind && iat !== null && gone !== undefined && iat <= gone + NUMBER_AHEAD_SEC ? [{ at, iat }] : [])
+export const endedByRemoval = (own: OwnSettings, kind: WholeKind | HomeKind): (Numbered & { home: string })[] => own.refused.flatMap(({ at, home, iat, gone, kind: of }) =>
+  of === kind && iat !== null && gone !== undefined && iat <= gone + NUMBER_AHEAD_SEC ? [{ at, home, iat }] : [])
+
+/** The homes where such a record of a follow, a pattern or a mandate sets every older one aside. */
+const lostHomes = (own: OwnSettings, kind: HomeKind): LostHomes => {
+  const gone = endedByRemoval(own, kind)
+  return new Map([...own[kind]].flatMap(([home, found]) =>
+    found.state === "doubt" && highest(gone.filter((g) => g.home === home)) >= found.iat ? [[home, found.iat] as const] : []))
+}
 
 /** The highest number of the refused records of a kind, where none of it counts; nothing where none came. */
 function refusedOf(own: OwnSettings, kind: WholeKind, found: Whole): { refused?: number } {
@@ -72,6 +84,7 @@ function refusedOf(own: OwnSettings, kind: WholeKind, found: Whole): { refused?:
  * to check (RT-6.64). Its envelope where it does not, null where it counts, undefined where that cannot be told. */
 async function lostOf(copy: Copy, anchor: string, keys: KeysView): Promise<Side["lost"]> {
   if (!signed(copy)) return null
+  if (!listUsable(keys)) return undefined
   try {
     await checkSigner(parseEnvelope(new TextEncoder().encode(copy.envelope)), anchor, keys)
     return null
@@ -100,42 +113,52 @@ const newer = (r: { iat: number }, last: { iat: number } | null, side: Side): bo
 function keepApprovals(anchor: string, records: Delivered[], found: OwnSettings["approvals"], side: Side): void {
   if (!("record" in found)) return
   const { record: r, at } = found, last = loadApprovals(anchor)
-  if (!newer(r, last, side) || !levels(APPROVAL_LEVELS, r) || r.homes.length > APPROVAL_HOMES_MAX) return
-  saveApprovals(anchor, {
-    default: r.default as ApprovalLevel, homes: r.homes as SavedApprovals["homes"], until: r.until,
-    ...delivery(records, at, last, r.iat, LIFE["chat-approvals"]),
-  })
+  if (!newer(r, last, side)) return
+  const copy = approvalsCopy(r, delivery(records, at, last, r.iat, LIFE["chat-approvals"]))
+  if (copy !== null) saveApprovals(anchor, copy)
 }
+
+/** A record as this browser keeps it; null for one with a level this release does not know. */
+export const approvalsCopy = (r: ApprovalsRecord, d: Omit<Delivery, "until">): SavedApprovals | null =>
+  !levels(APPROVAL_LEVELS, r) || r.homes.length > APPROVAL_HOMES_MAX ? null
+    : { default: r.default as ApprovalLevel, homes: r.homes as SavedApprovals["homes"], until: r.until, ...d }
 
 /** The same for the foreign requests. The record does not say which homes have a level of their own: one that differs
  * from the default, or that stands there for nobody, has. */
 function keepRequests(anchor: string, records: Delivered[], found: OwnSettings["requests"], side: Side): void {
   if (!("record" in found)) return
   const { record: r, at } = found, last = loadForeign(anchor)
-  if (!newer(r, last, side) || !levels(FOREIGN_LEVELS, r)) return
+  if (!newer(r, last, side)) return
+  const copy = requestsCopy(r, delivery(records, at, last, r.iat, LIFE["foreign-requests"]))
+  if (copy !== null) saveForeign(anchor, copy)
+}
+
+/** The same for the foreign requests. */
+export function requestsCopy(r: RequestsRecord, d: Omit<Delivery, "until">): SavedForeign | null {
+  if (!levels(FOREIGN_LEVELS, r)) return null
   const homes: SavedForeign["homes"] = r.homes.map((h) => ({ home: h.home, level: h.level as ForeignLevel, people: h.people.map(normalAnchor) }))
-  saveForeign(anchor, {
+  return {
     default: r.default as ForeignLevel, homes, until: r.until,
-    own: homes.filter((h) => h.level !== r.default || h.people.length === 0).map((h) => h.home),
-    ...delivery(records, at, last, r.iat, LIFE["foreign-requests"]),
-  })
+    own: homes.filter((h) => h.level !== r.default || h.people.length === 0).map((h) => h.home), ...d,
+  }
 }
 
 /** A follow as this browser keeps one; null for one that no page made, which the form could not show. */
-function followOf(r: FollowRecord): SavedFollow | null {
-  if (r.persons.length > 1 || r.until - r.iat !== TERM_MAX) return null
+export function followCopy(r: FollowRecord): SavedFollow | null {
+  if (r.persons.length > 1) return null
   const any = r.owner === "any"
   return {
     on: any || r.persons.length > 0, whose: any ? "any" : "owner", sandboxed: r.sandboxed === "yes", repo: r.repo,
     hosts: r.hosts.join(", "), until: r.until, owner: r.persons[0] ?? "",
+    ...(r.until - r.iat === TERM_MAX ? {} : { iat: r.iat }),
   }
 }
 
 function keepFollows(anchor: string, follow: OwnSettings["follow"]): void {
   const here = loadFollows(anchor)
   for (const [home, found] of follow) {
-    const s = "record" in found ? followOf(found.record) : null
-    if (s !== null && s.until > (here[home]?.until ?? 0)) saveFollow(anchor, home, s)
+    const s = "record" in found ? followCopy(found.record) : null
+    if (s !== null && followNumber(s) > followNumber(here[home])) saveFollow(anchor, home, s)
   }
 }
 
@@ -143,8 +166,10 @@ interface Copies { approvals: Copy; requests: Copy }
 
 const REMOVED_AHEAD_SEC = 86_400
 
-/** A removal's time far in the future counts as not read (RT-6.52 step 1f). A day leaves room for a slow clock here. */
-function timesRead(keys: KeysView): void {
+/** A list with keys, or with removed ones, that does not say what they were made for judges nothing: it counts as not
+ * read. So does a removal's time far in the future (RT-6.52 step 1f); a day leaves room for a slow clock here. */
+export function listRead(keys: KeysView): void {
+  if (!listUsable(keys) && keys.keys.length + keys.removed.length > 0) throw new Error("the list does not say what its keys were made for")
   if (keys.removed.some((k) => k.at > nowSec() + REMOVED_AHEAD_SEC)) throw new Error("a removal's time is far in the future")
 }
 
@@ -152,7 +177,7 @@ function timesRead(keys: KeysView): void {
  * setting without a signature holds (RT-6.64): one sent in another browser is not shown, but it is not "nothing set"
  * either. Throws where a record cannot be judged: nothing is known then. */
 async function judged(anchor: string, got: TrustOwn, keys: KeysView, copies: Copies): Promise<OwnRead> {
-  timesRead(keys)
+  listRead(keys)
   const records = got.records.map((r) => ({ home: r.home, raw: unb64u(r.envelope) }))
   const own = await ownSettings(records, anchor, keys, nowSec())
   // one without a signature holds only while there never was a passkey
@@ -164,23 +189,47 @@ async function judged(anchor: string, got: TrustOwn, keys: KeysView, copies: Cop
   keepRequests(anchor, records, own.requests, requests)
   keepFollows(anchor, own.follow)
   return {
+    patterns: patternsOf(own),
     approvals: { ...approvals, ended: highest(gone.approvals), ...refusedOf(own, "chat-approvals", own.approvals) },
-    requests: { ...requests, ended: highest(gone.requests), ...refusedOf(own, "foreign-requests", own.requests) },
+    requests: { ...requests, ended: highest(gone.requests), ...refusedOf(own, "foreign-requests", own.requests),
+      nobody: records.some((r) => requestsAt(own, r.home)[0] === "nobody") },
+    lost: { follow: lostHomes(own, "follow"), pattern: lostHomes(own, "pattern"), mandate: lostHomes(own, "mandate") },
   }
 }
 
 /** What each person's readings gave so far, for the page's life: `api` lives as long as the page. */
-const known = new WeakMap<ConsoleApi, Map<string, OwnRead>>()
+const known = new WeakMap<ConsoleApi, Map<string, { read: OwnRead; turn: number }>>()
+let asked = 0
 
-function remember(api: ConsoleApi, anchor: string, got: OwnRead, came: ReadonlySet<string>): OwnRead {
-  const people = known.get(api) ?? new Map<string, OwnRead>()
+function remember(api: ConsoleApi, anchor: string, got: OwnRead, came: ReadonlySet<string>, turn: number): OwnRead {
+  const people = known.get(api) ?? new Map<string, { read: OwnRead; turn: number }>()
   known.set(api, people)
-  const was = people.get(anchor) ?? ALL_READING
+  const kept = people.get(anchor)
+  if (kept && kept.turn > turn) return kept.read // an older, slower answer replaces no newer one
+  const was = kept?.read ?? ALL_READING
   const next = {
     approvals: sideAfter(was.approvals, got.approvals, came), requests: sideAfter(was.requests, got.requests, came),
+    lost: got.lost ?? was.lost,
+    patterns: got.approvals.state === "reading" ? was.patterns : got.patterns, // kept while it reads anew
+    patternsAt: got.approvals.state === "reading" ? was.patternsAt : nowSec(),
   }
-  people.set(anchor, next)
+  people.set(anchor, { read: next, turn })
+  for (const heard of hearing) heard()
   return next
+}
+
+const hearing = new Set<() => void>()
+
+/** What the page's readings of this person gave so far (`remember`), drawn anew with each one; it asks for nothing
+ * itself: undefined until the Manage page, or another view that reads, has read once. */
+export function useKnownOwn(api: ConsoleApi, anchor: string): OwnRead | undefined {
+  const [, setHeard] = useState(0)
+  useEffect(() => {
+    const heard = (): void => { setHeard((n) => n + 1) }
+    hearing.add(heard)
+    return () => { hearing.delete(heard) }
+  }, [])
+  return known.get(api)?.get(anchor)?.read
 }
 
 /** One reading, with what the earlier ones of this person gave. Whatever fails, in the server's answer or here, is
@@ -189,20 +238,35 @@ export async function readOwn(api: ConsoleApi, anchor: string): Promise<OwnRead>
   return (await looked(api, anchor)).read
 }
 
-/** The same; `reads`: the server still reads. */
-async function looked(api: ConsoleApi, anchor: string): Promise<{ read: OwnRead; reads: boolean }> {
-  const answer = await api.trustOwn().catch(() => null)
+/** The own `pattern` records of this very reading only (the switch's second read, RT-6.70 step 8): judged from a
+ * complete answer to this call, undefined where the server still reads, the read failed or could not be judged,
+ * never what an earlier reading gave. `keys`: the key list the caller read after the gesture, which judges it instead
+ * of a list read anew (the switch reads it once, `PatternSwitch.afterGesture`). Throws SignedOutError where the
+ * console session ended. */
+export async function readOwnPatterns(api: ConsoleApi, anchor: string, keys?: KeysView | null): Promise<OwnPatterns | undefined> {
+  const got = await looked(api, anchor, keys)
+  if (got.signedOut) throw new SignedOutError()
+  return got.fresh
+}
+
+/** The same; `reads`: the server still reads; `fresh`: this call's own patterns (`readOwnPatterns`); `signedOut`:
+ * the console session ended; `given`: a key list read already. */
+async function looked(api: ConsoleApi, anchor: string, given?: KeysView | null): Promise<{ read: OwnRead; reads: boolean; fresh?: OwnPatterns; signedOut: boolean }> {
+  const turn = ++asked
+  let signedOut = false
+  const answer = await api.trustOwn().catch((e: unknown) => { signedOut = e instanceof SignedOutError; return null })
   // before the list is asked for: a copy signed meanwhile may be by a key that this list does not hold yet
   const copies = { approvals: loadApprovals(anchor), requests: loadForeign(anchor) }
   const wanted = answer?.state === "complete" || signed(copies.approvals) || signed(copies.requests)
-  const keys = wanted ? await api.keysList().catch(() => null) : null
+  const keys = !wanted ? null : given !== undefined ? given : await api.keysList().catch(() => null)
   // whatever became of the records; without the list nothing is said of a copy
   const lost = keys && { approvals: await lostOf(copies.approvals, anchor, keys), requests: await lostOf(copies.requests, anchor, keys) }
   const { got, came } = await recordsOf(anchor, answer, keys, copies)
   const next = {
-    approvals: { ...got.approvals, lost: lost?.approvals }, requests: { ...got.requests, lost: lost?.requests },
+    approvals: { ...got.approvals, lost: lost?.approvals }, requests: { ...got.requests, lost: lost?.requests }, lost: got.lost,
+    patterns: got.patterns,
   }
-  return { read: remember(api, anchor, next, new Set(came)), reads: got === ALL_READING }
+  return { read: remember(api, anchor, next, new Set(came), turn), reads: got === ALL_READING, fresh: got.patterns, signedOut }
 }
 
 /** What the server's answer says of the records; `came`: those that were judged. */

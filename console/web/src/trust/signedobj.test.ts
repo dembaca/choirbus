@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
 import {
-  type Bytes, type ChatApprovals, type ForeignRequests, ALGS, FOREIGN_LEVELS, PARTNERS, PATTERNS, TERM_MAX, foreignRequestLevel, normalAnchor, APPROVAL_LEVELS, KINDS, LIFE, SCHEMAS, SignedObjectError, b64u, canonical, chatApprovalLevel, checkSignedTimes, checkWindow,
+  type Bytes, type ChatApprovals, type ForeignRequests, ALGS, FOREIGN_LEVELS, OPTIONAL, PARTNERS, PATTERNS, REVIEWERS, TERM_MAX, foreignRequestLevel, normalAnchor, APPROVAL_LEVELS, KINDS, LIFE, SCHEMAS, SignedObjectError, b64u, canonical, chatApprovalLevel, checkSignedTimes, checkWindow,
   digest, encode, fromHex, ownerKeyMac, parse, unb64u, verifyAssertion, verifyOwnerKeyMac,
 } from "./signedobj"
 
@@ -84,7 +84,7 @@ describe("the objects", () => {
     expect(new Set(Object.keys(LIFE))).toEqual(new Set(KINDS))
   })
   it("knows the three kinds of a person's own key and the follow record, and none that invited another person", () => {
-    expect([...KINDS].sort()).toEqual(["chat-approvals", "follow", "foreign-requests", "key-added", "key-removed", "owner-key", "pattern"])
+    expect([...KINDS].sort()).toEqual(["chat-approvals", "follow", "foreign-requests", "key-added", "key-removed", "mandate", "owner-key", "pattern"])
     const gone = VECTORS.bad_objects.filter((c) => String(c.why).endsWith("no kind since 0.123.0"))
     expect(gone).toHaveLength(5)
     for (const c of gone) expect(() => parse(text(c.raw))).toThrow(/kind/)
@@ -219,4 +219,17 @@ describe("the pattern record (ADR-026 point 3, #807)", () => {
     expect(Object.keys(SCHEMAS.pattern).sort()).toEqual(
       ["exp", "home", "iat", "nonce", "partners", "pattern", "signer", "signer_key", "until"])
   })
+  it("may designate reviewers, its one optional key (RT-6.70 step 8, #1643)", () => {
+    expect([...REVIEWERS]).toEqual(["designated"])
+    expect(Object.keys(OPTIONAL)).toEqual(["pattern"])
+    expect(Object.keys(OPTIONAL.pattern ?? {})).toEqual(["reviewers"])
+    const good = VECTORS.objects.filter((c) => c.kind === "pattern").map((c) => JSON.parse(String(c.bytes)))
+    expect(new Set(good.map((o) => o.reviewers ?? ""))).toEqual(new Set(["", "designated"]))
+  })
+  for (const c of VECTORS.pattern_ties) {
+    it(`takes both records of a same-second tie: ${c.why}`, () => {
+      // The browser keeps no newest record; the host's order (pattern._newer) decides the tie.
+      for (const raw of [c.first, c.second]) expect(parse(text(String(raw)))[0]).toBe("pattern")
+    })
+  }
 })

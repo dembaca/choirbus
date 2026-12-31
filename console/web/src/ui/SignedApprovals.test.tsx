@@ -2,10 +2,11 @@ import { renderToStaticMarkup } from "react-dom/server"
 import type { ReactNode } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
+import { listing } from "./hookTestHelper"
 import { TrustRefused, type HomesAnswer, type MyAgent, type Operator } from "../api/types"
 import { lacking, loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
-import { chatApprovalLevel, loads, parse, unb64u } from "../trust/signedobj"
-import { approvalHomes, sendAgain, signApprovals, targetsOf } from "./approvalsSign"
+import { b64u, chatApprovalLevel, loads, parse, unb64u } from "../trust/signedobj"
+import { approvalHomes, holdersOf, sendAgain, settled, signApprovals, targetsOf } from "./approvalsSign"
 import { ApprovalsCell, ApprovalsSelect, memberApprovals } from "./ApprovalsHome"
 import { boxState, holding, levelShown, approvalNumbers, NO_PICKS, pairHome, NUMBER_AHEAD_SEC, statedNumber, statedText, type Picks } from "./approvalsState"
 import { OffDialog, OFF_QUESTION, OFF_WARNING, SignedApprovals } from "./SignedApprovals"
@@ -215,7 +216,7 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     }
   })
 
-  const api = (refuse: Record<string, string> = {}) => ({ ...mockApi(), trustSend: vi.fn(async ({ home }: { home: string; envelope: string }) => {
+  const api = (refuse: Record<string, string> = {}) => ({ ...mockApi(), ...listing("a2V5"), trustSend: vi.fn(async ({ home }: { home: string; envelope: string }) => {
     const state = refuse[home]
     if (state !== undefined) throw new TrustRefused(state, 403, state === "login_stale" ? "/login?fresh=1" : null)
   }) })
@@ -293,6 +294,74 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     expect(back.trustSend.mock.calls).toEqual([[{ home: "shop", envelope: third?.envelope }]])
     expect(lacking(sent.saved as SavedApprovals, NOW + 2)).toEqual([])
     expect(box(NOW + 2)).not.toContain("Not updated")
+  })
+
+  it("a save reaches a home without an agent where the login may write it, and a refusal there is a failure (#1902)", async () => {
+    storage()
+    const waiting = targetsOf(["shop", "acme"], [agent("shop")], ["acme"])
+    expect(waiting).toEqual({ required: ["shop", "acme"], other: [] })
+    const a = api()
+    const got = await run(a, { targets: waiting })
+    expect(a.trustSend.mock.calls.map((c) => c[0].home)).toEqual(["shop", "acme"])
+    expect(got).toMatchObject({ problem: null, saved: { took: ["shop", "acme"], failed: [], old: {} } })
+    expect(box()).not.toContain("Not updated")
+    // the bus refuses there though the login should have the right: listed, and the other homes have the record
+    const no = await run(api({ acme: "refused" }), { targets: waiting, last: got.saved })
+    expect(no.saved).toMatchObject({ took: ["shop"], failed: ["acme"] })
+    expect(box(NOW + 1)).toContain("Not updated: acme")
+  })
+
+  it("with a login service before 0.134.0 a refusal in a home without an agent fails no save, and the home stays listed while it runs an older record (#1902)", async () => {
+    storage()
+    const older = targetsOf(["shop", "acme"], [agent("shop")])          // the trust state names no home that waits
+    expect(older).toEqual({ required: ["shop"], other: ["acme"] })
+    const first = await run(api({ acme: "refused" }), { targets: older })
+    expect(first).toMatchObject({ problem: null, login: null, saved: { took: ["shop"], failed: [] } })
+    expect(box()).not.toContain("Not updated")
+    const next = await run(api({ acme: "refused" }), { targets: older, last: saved({ took: ["shop", "acme"], until: NOW + 500 }) })
+    expect(next).toMatchObject({ problem: null, saved: { took: ["shop"], failed: [], old: { acme: NOW + 500 } } })
+    expect(box(NOW + 2)).toContain("Not updated: acme")
+  })
+
+  it("\"Send again\" skips a home that holds the record already, and sends where the bus cannot say (#1902)", async () => {
+    storage()
+    const last = saved({ envelope: "{\"signed\":1}", took: ["shop"], failed: ["acme"], old: { lab: NOW + 50 } })
+    const has = (...homes: string[]) => ({ state: "complete" as const, records: [
+      ...homes.map((home) => ({ home, envelope: b64u(new TextEncoder().encode(last.envelope)) })),
+      { home: "lab", envelope: b64u(new TextEncoder().encode("{\"older\":1}")) }] })
+    const targets = { required: ["shop", "acme", "lab"], other: [] }
+    const a = { ...api(), trustOwn: vi.fn(async () => has("shop", "acme")) }
+    expect(await holdersOf(a, last.envelope)).toEqual(["shop", "acme"])
+    const got = await sendAgain({ api: a, anchor: "ann", last, now: NOW + 1, targets })
+    expect(a.trustSend.mock.calls.map((c) => c[0].home)).toEqual(["lab"])   // acme has it: one of its 32 places saved
+    expect(got).toMatchObject({ problem: null, saved: { took: ["shop", "acme", "lab"], failed: [], old: {} } })
+    expect(box(NOW + 1)).not.toContain("Not updated")
+    // nothing to send at all: the copy is put right without a send
+    const all = { ...api(), trustOwn: vi.fn(async () => has("acme", "lab")) }
+    expect((await sendAgain({ api: all, anchor: "ann", last, now: NOW + 1, targets })).saved).toMatchObject({ failed: [], old: {} })
+    expect(all.trustSend).not.toHaveBeenCalled()
+    // a reading that is not complete, none (an older login service) or one that fails holds nothing back
+    for (const own of [async () => ({ state: "reading" as const, records: [] }), async () => null, async () => { throw new Error("down") }]) {
+      const b = { ...api(), trustOwn: vi.fn(own) }
+      await sendAgain({ api: b as never, anchor: "ann", last, now: NOW + 1, targets })
+      expect(b.trustSend.mock.calls.map((c) => c[0].home)).toEqual(["acme", "lab"])
+    }
+    expect(settled(last, [])).toBe(last)
+  })
+
+  it("\"Send again\" asks who holds the record first and checks after: what changed meanwhile sends and keeps nothing", async () => {
+    storage()
+    const last = saved({ envelope: "{\"signed\":1}", took: ["shop"], failed: ["acme"] })
+    const targets = { required: ["shop", "acme"], other: [] }, order: string[] = []
+    const a = { ...api(), trustOwn: vi.fn(async () => { order.push("holders"); return null }) }
+    a.trustSend.mockImplementation(async ({ home }) => { order.push(`send ${home}`) })
+    await sendAgain({ api: a, anchor: "ann", last, now: NOW + 1, targets, check: () => { order.push("check") } })
+    expect(order).toEqual(["holders", "check", "send acme"])
+    storage()
+    const b = { ...api(), trustOwn: vi.fn(async () => null) }
+    await expect(sendAgain({ api: b, anchor: "ann", last, now: NOW + 1, targets, check: () => { throw new Error("changed") } })).rejects.toThrow("changed")
+    expect(b.trustSend).not.toHaveBeenCalled()
+    expect(loadApprovals("ann")).toBeNull()
   })
 
   it("still names the home that missed a partly sent record after a reload", async () => {

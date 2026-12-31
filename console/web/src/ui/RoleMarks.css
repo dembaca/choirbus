@@ -1,0 +1,16 @@
+.role-mark { display: inline-flex; color: var(--accent); }
+.role-mark--off { color: var(--muted); }
+.role-mark--wanted { opacity: .4; }
+.role-mark--ending { padding: 2px; border-radius: 50%; animation: role-ending 2.4s ease-in-out infinite; }
+@keyframes role-ending {
+  0%, 100% { box-shadow: 0 0 0 1px var(--accent); }
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 25%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .role-mark--ending { animation: none; box-shadow: 0 0 0 2px var(--accent); }
+}
+.role-button { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: var(--ink); font: inherit; cursor: pointer; }
+.role-button--active, .role-button--ending { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.role-button--off { color: var(--muted); }
+.role-button--active { color: var(--accent); }
+.role-said { color: var(--muted); font-size: .85em; }

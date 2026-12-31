@@ -18,9 +18,9 @@ export interface Waiting {
 
 /** Waits once. False where nothing more is to be sent: the page was left, or the wait would end past the login's
  * 10 minutes or the record's `exp` (seconds). */
-export function pause(w: Waiting, exp: number): Promise<boolean> {
+export function pause(w: Waiting, exp: number, ms = RATE_WAIT_MS): Promise<boolean> {
   const end = Math.min(w.freshUntil ?? Infinity, exp * 1000)
-  if (w.left.aborted || Date.now() + RATE_WAIT_MS >= end) return Promise.resolve(false)
+  if (w.left.aborted || Date.now() + ms >= end) return Promise.resolve(false)
   w.say(true)
   return new Promise((done) => {
     const finish = (again: boolean): void => {
@@ -30,7 +30,7 @@ export function pause(w: Waiting, exp: number): Promise<boolean> {
       done(again)
     }
     const leave = (): void => { finish(false) }
-    const timer = setTimeout(() => { finish(true) }, RATE_WAIT_MS)
+    const timer = setTimeout(() => { finish(true) }, ms)
     w.left.addEventListener("abort", leave)
   })
 }

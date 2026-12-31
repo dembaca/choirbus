@@ -115,8 +115,11 @@ func TestAMembersReaderReadsTheirSphereAndNothingElse(t *testing.T) {
 		"presence.x~k.agent-x1", "presence.attest.agent-x1.v1",
 		"presence.x~k.agent-ended", "presence.attest.agent-ended.v1",
 		"presence.crown.annown.*", "presence.member.annown.*", "presence.ask.annown.*", "presence.askhint.annown.*",
+		"presence.wish.annown.>", "presence.role.annown.*", // the steering roles (RT-6.70 step 3)
 		"presence.crown.memberhome.*", "presence.member.memberhome.*", "presence.ask.memberhome.*", "presence.askhint.memberhome.*",
-		"presence.crown.pubmember.*", "presence.member.pubmember.*", "presence.ask.pubmember.*", "presence.askhint.pubmember.*"}
+		"presence.wish.memberhome.>", "presence.role.memberhome.*",
+		"presence.crown.pubmember.*", "presence.member.pubmember.*", "presence.ask.pubmember.*", "presence.askhint.pubmember.*",
+		"presence.wish.pubmember.>", "presence.role.pubmember.*"}
 	if !slices.Equal(ci.Config.FilterSubjects, want) || ci.Config.DeliverSubject != "deliver.person."+login+".presence" ||
 		ci.Config.DeliverPolicy != nats.DeliverLastPerSubjectPolicy || ci.Config.AckPolicy != nats.AckNonePolicy ||
 		ci.Config.InactiveThreshold != 15*time.Minute {

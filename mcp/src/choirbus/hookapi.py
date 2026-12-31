@@ -122,7 +122,7 @@ from urllib.parse import parse_qs, urlsplit
 from . import config
 from . import (
     a2a, asklapse, asks, attach, channel, consoleid, contextreset, ctxhandover, denials, files, foreignview, gate, hellocard, homeaccess, identity, joined, lease, life, model, opencall, owners, ownpost, promptorigin,
-    rebind, release,
+    rebind, release, rolewake,
     session_file, stall, startstage, stats, statuspost, tasks, turnend, unanswered, unread, usage,
 )
 from .homes import watched_channel_ids
@@ -969,11 +969,14 @@ async def pending(client: ChatPort, query: Mapping[str, str], body: Mapping[str,
     # A stall the server noticed waits in the inbox like a message (RT-6.19).
     waits = 1 if stall.waiting() else 0
     ctx_waits = 1 if ctxhandover.waiting() else 0  # the holder's context reminder (RT-6.6 step 16)
-    result: dict[str, Any] = {"count": sum(r.waiting for r in rows) + waits + ctx_waits + _home_waits()}
+    role_waits = 1 if rolewake.waiting() else 0  # a role or the owner's wish (RT-6.70 steps 4 and 6)
+    result: dict[str, Any] = {"count": sum(r.waiting for r in rows) + waits + ctx_waits + role_waits + _home_waits()}
     if waits:
         result["stall"] = waits
     if ctx_waits:
         result["crown_ctx"] = ctx_waits
+    if role_waits:
+        result["role"] = role_waits
     if rows and query.get("detail") == "1":
         result["channels"] = await unread.detail(client, rows)
     return 200, result
@@ -1923,12 +1926,15 @@ async def wake(client: ChatPort, query: Mapping[str, str], body: Mapping[str, An
     judged = await judge_waiting()
     waits = 1 if stall.waiting() else 0  # a stall event for the coordinator (RT-6.19)
     ctx_waits = 1 if ctxhandover.waiting() else 0  # the holder's context reminder (RT-6.6 step 16)
-    if pending_now := await _wake_messages(client, judged, waits + ctx_waits):
+    role_waits = 1 if rolewake.waiting() else 0  # a role or the owner's wish (RT-6.70 steps 4 and 6)
+    if pending_now := await _wake_messages(client, judged, waits + ctx_waits + role_waits):
         return 200, pending_now
     if waits:
         return 200, turnend.wake_stall()
     if ctx_waits:
         return 200, turnend.wake_crown_ctx()
+    if role_waits:
+        return 200, turnend.wake_role()
     if back_waits():
         return 200, turnend.wake_back()
     _, fresh = await ask_reactions(client, query, body)

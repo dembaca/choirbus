@@ -54,13 +54,20 @@ PROVEN = {
     # `post_curve`, keys an older reader ignores: the tags pass again. RT-6.42 step 1, RT-6.13 step 7: PersonMessage
     # gained `edit_at` and `mm_at`, filled from the bridge's headers outside `decode_person`; the body is unchanged
     # and the tags pass again. RT-6.65 step 4: `decode_console_answer` joined them, likewise (both sides, recomputed)
-    # merged with chain/0134-ad-hoc (#807, #1867): both sides, recomputed
+    # merged with chain/0134-ad-hoc (#807, #1867): both sides, recomputed. RT-6.70 step 8 (#1643): the card gained
+    # `reviewers`, a key an older reader ignores: the tags pass again. #1643: the card's `reviewers` takes "none"
+    # too (clean_card); no reader of a bridge record changed: the tags pass again. RT-6.70 step 6 (#1643): the card
+    # decodes `review` at the presence's server time (a key an older reader ignores): the tags pass again
     # card_pr split its condition for CodeScene, the same values pass: the tags pass, only the digest moves
     # #1746 (0.134.0, RT-6.47): the DM relay went; `decode_refusal` (the report of a refused post) takes
     # `decode_relay`'s place among the readers, and the bridge writes no `dm_relay.json` any more
+    # merged dev 0197136ad into #1643: both sides above, recomputed
+    # #1906 (0.134.0): the card's harness list gained `vibe` (`HARNESSES`), which `decode_presence_card`
+    # reaches through `card_harness`; no reader of a bridge record changed: the tags pass again
+    # merged fix/1906-vibe-harness into #1643: both sides above, recomputed
     ("natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_refusal+decode_goal"
      "+decode_presence_card+decode_console_answer"):
-        "c4035881f17507a4cba351d9bce2c92f2986d525c6ff8fe2cfcd932d5bb1e8e6",
+        "b1a64162573a4071947b769598c0fb1dcc30c46c37eae0cb3edbb1673adb556e",
     # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
     # which this walk reaches; no reader of a bridge record changed: the tags pass again
     # #1400 (0.134.0): `ownerkeys.info`, which the walk reaches from here, names the other consoles
@@ -401,6 +408,45 @@ PROVEN = {
         # #1867 (0.134.0): no ask mode on the host (askroute, config's `UNREAD`, the records' readers), as far
         # as this walk reaches them; no reader of a bridge record changed: the tags pass again
         # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed: the tags pass
+        # RT-6.70 step 8 (#1643): the walk reaches the presence card's `reviewers` and the pattern record's optional
+        # key; no reader of a bridge record changed: the tags pass again
+        # #1643: the walk reaches pattern.reviewers_state (a sure "none", else not known); no reader of a bridge
+        # record changed: the tags pass again
+        # RT-6.70 (#1643, the holder): natsbus routes the owner's wish and the role record to roleholder
+        # (`_person_record`, `_CHANNEL_RECORDS`), and reviewers_state is not known on another owner's host; the
+        # walk reaches both, no reader of a bridge record changed: the tags pass again
+        # RT-6.70 (#1643, the reviewer's host): the presence states the key `review` (reviewhost.stated), and natsbus
+        # binds the reviewer's host; the walk reaches both, no reader of a bridge record changed: the tags pass again
+        # RT-6.70 (#1643, review): reviewhost's hour, cut and wish edges and roleholder.written_of, which the walk
+        # reaches; no reader of a bridge record changed: the tags pass again; #1643 (RT-6.70 steps 5 to 7): the
+        # card decodes `review`, NatsBus.presence_at, the state file's `listed` and `wish_want`, which this walk
+        # reaches: the tags pass again; #1643 (RT-6.70 steps 5, 7 and 8, the second review round): the trust
+        # carrier hands a record's server time to pattern.offer, the switch off per role, server_clock for an
+        # `until`, an end's rule at the reviewer's host, which this walk reaches: the tags pass again; #1643 (RT-6.70
+        # steps 5 and 8, the third review round): an `ending` until lowered once the server's time is known
+        # (roles.held_down) and the switch off known in doubt, which this walk reaches: the tags pass again; #1643
+        # (the fourth review round): natsbus pulls the roles' tick forward on a new wish or record (lease.role_soon)
+        # and roles reads an unreadable record as none, which this walk reaches: the tags pass again; #1643 (the
+        # fifth round): the holder counts an entry gone only after GONE_SEC on the bus and looks again after a
+        # re-read (roleholder), which this walk reaches: the tags pass again; #1643 (the sixth round): while the
+        # holder looks the roles' tick comes every 15 s, and a login record pulls it forward (lease, roleholder,
+        # natsbus `_login_came`), which this walk reaches: the tags pass again
+        # #1383 (0.134.0): the trust handler names the subject's home to the mandate's reader
+        # (`_trust_home`, mandate.offer's `home`), which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again; merged dev 1c2b88f27, recomputed;
+        # #1383's second round: everpinned's `standing` gained the mandate's checks, and
+        # `_trust_home` takes the second-last token, recomputed; a record before the key
+        # list is kept and judged once the keys are read, recomputed; the third round keeps
+        # them per home and signer, recomputed; the fourth drops another member's records
+        # once the list is read, recomputed; the fifth splits `_person` (its ground, the
+        # sweep and the kept record's judgement) out of mandate.py, no reader's behaviour:
+        # recomputed; its review remembers the reading of the carrier an entry fell in
+        # (`_person_evicted`, follow.reading) instead of clearing on the unread-to-read
+        # change, no reader's behaviour: recomputed
+        # #1768 (0.134.0): the trust handler hands every record to removedkeys.py too, for bus_info alone; merged with
+        # #1383: both sides, recomputed: the tags pass
+        # #1768 (0.134.0): removedkeys.py names the mandate too: the tags pass again
+        # #1768 merged with #1383's sixth round: both sides, recomputed: the tags pass
         # #1623 (0.134.0): natsbus states the machine record (`decode_machine`'s bound is
         # machine.whole now, and the module gained MACHINE_RENEW_SEC), which this walk reaches;
         # no reader of a bridge record changed: the tags pass again; its review (MAX 80, the invisible
@@ -419,7 +465,15 @@ PROVEN = {
         # relayed DM (RT-6.47), as far as this walk reaches them; no reader of a bridge record changed: the tags pass again
         # #1746: the relay subject's handler logs an older bridge's relayed DM as such (`_older_relay`), which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
-        "4ffd280340ecafeb400e1e4836029aabf16369bf9132d43b7c313dd824dee660",
+        # merged PR #1894's head 67aff9820 (dev f1c410c90, #1753, #1746) into #1383 and #1812: both sides above,
+        # recomputed: the tags pass
+        # #1768 merged with PR #1890's head d7b0756cb (dev, #1894): both sides above, recomputed: the tags pass
+        # merged dev 0197136ad into #1643 (#1643's wish routing beside dev's `_anchor_record`): both sides above,
+        # recomputed: the tags pass
+        # #1906 (0.134.0): natsbus's card harness list gained `vibe`, which this walk reaches from
+        # `decode_presence_card`; no reader of a bridge record changed: the tags pass again
+        # merged fix/1906-vibe-harness into #1643: both sides above, recomputed: the tags pass
+        "bee2a34b3ce442a05e991cdc42fe9b24c7914ce330b63d6e06396857c272ff28",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

@@ -304,7 +304,8 @@ def _isolate_bus_env(monkeypatch, tmp_path, request):
     # The home crown_held compares CROWN_HOME with (ADR-002, #258).
     monkeypatch.setattr(lease, "_home", [""])
     # What the mandate reader keeps per process (RT-6.26).
-    for kept in (mandate._reads, mandate._fetched, mandate._judged, mandate._noted, mandate._crowns):
+    for kept in (mandate._reads, mandate._fetched, mandate._judged, mandate._noted, mandate._crowns,
+                mandate._bridge, mandate._person_kept, mandate._person_evicted):
         kept.clear()
     # The version segment of the status text (RT-6.30) only where a test asks
     # for it (test_release.py): the others compare whole status texts.
@@ -388,15 +389,19 @@ TEST_INSTALLATION = ("https://kc.example.test/realms/bus", "agent-bus")
 @pytest.fixture(autouse=True)
 def _signed_approvals_forgotten() -> Iterator[None]:
     """The signed approvals records and the bound home of one test never reach the next (RT-6.52 step 12)."""
-    from choirbus import approvallevel, foreignrecord, pattern
+    from choirbus import approvallevel, foreignrecord, pattern, reviewhost, roleholder
 
     approvallevel.reset()
     foreignrecord.reset()
     pattern.reset()  # the pattern records, the bound attestation and the start's wait (ADR-026 point 3)
+    roleholder.reset()  # the wishes, role records and the holder's tenure (RT-6.70)
+    reviewhost.reset()  # the reviewer's role held in memory (RT-6.70 step 6)
     yield
     approvallevel.reset()
     foreignrecord.reset()
     pattern.reset()
+    roleholder.reset()
+    reviewhost.reset()
 
 
 @pytest.fixture(autouse=True)

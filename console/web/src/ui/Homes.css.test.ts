@@ -14,3 +14,14 @@ describe("the member's Manage page rows (#927)", () => {
     expect(css).toMatch(/\.page-head \.homes-primary\s*\{[^}]*height/)
   })
 })
+
+describe("the segment control colours (#1383)", () => {
+  it("scopes the --seg colours to the approvals row and the pattern switch alike", () => {
+    const rules = css.split("}").filter((rule) => rule.includes("--seg:"))
+    expect(rules.length).toBe(3) // the canvas, the dark media query, the dark setting
+    for (const rule of rules) {
+      expect(rule).toMatch(/\.approvals/)
+      expect(rule).toMatch(/\.homes-pattern/)
+    }
+  })
+})

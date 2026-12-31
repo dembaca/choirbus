@@ -1,18 +1,22 @@
+import { alone } from "../trust/alone"
 import { TrustRefused, type ConsoleApi, type HomesAnswer, type MyAgent } from "../api/types"
 import { APPROVALS_TERM, lacking, loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { chatApprovalsEnvelope } from "../trust/build"
 import { loadRetired, noteRetired } from "../trust/retiredStore"
-import { LIFE } from "../trust/signedobj"
+import { NoAnswer, within } from "../trust/limit"
+import { b64u, LIFE } from "../trust/signedobj"
 import { pause, RATE_TRIES, type Waiting } from "./rateWait"
+import { stillListed } from "./stillListed"
 import { failureText, sender } from "./TrustParts"
 
-/** Where one record goes (point 10: once per home of the person's agents). `required`: an agent of theirs
- * runs there, by the login service's list; `other`: the further homes they own or belong to, where the
- * login service refuses the publish if no agent of theirs runs. */
+/** Where one record goes (point 10: once per home). `required`: an agent of theirs runs there, by the login
+ * service's list, or the login may write the home without one (`waits`, #1902: the record waits there for an
+ * agent), or nothing says that it may not (`useMyAgents.mayTake`); `other`: the further homes they own or belong to, where the login service refuses the publish (a
+ * halted home, one beyond its bound, any home without an agent with a login service before 0.134.0). */
 export interface Targets { required: string[]; other: string[]; gone?: Gone }
 
-export function targetsOf(homes: string[], mine: readonly MyAgent[] | null): Targets {
-  const required = [...new Set((mine ?? []).map((a) => a.home))].filter((h) => homes.includes(h))
+export function targetsOf(homes: string[], mine: readonly MyAgent[] | null, waits: readonly string[] = []): Targets {
+  const required = [...new Set([...(mine ?? []).map((a) => a.home), ...waits])].filter((h) => homes.includes(h))
   return { required, other: homes.filter((h) => !required.includes(h)) }
 }
 
@@ -53,9 +57,9 @@ export function goneHomes(data: HomesAnswer | null, anchor: string): Gone {
   return (home) => retired.has(home) || (seen.has(home) && !live.has(home))
 }
 
-/** Where the next record of either kind goes. */
-export function targetsFor(data: HomesAnswer | null, mine: readonly MyAgent[] | null | undefined, anchor: string): Targets {
-  return { ...targetsOf(data === null ? [] : approvalHomes(data), mine ?? null), gone: goneHomes(data, anchor) }
+/** Where the next record of either kind goes. `waits`: the homes without an agent that the login may write. */
+export function targetsFor(data: HomesAnswer | null, mine: readonly MyAgent[] | null | undefined, anchor: string, waits: readonly string[] = []): Targets {
+  return { ...targetsOf(data === null ? [] : approvalHomes(data), mine ?? null, waits), gone: goneHomes(data, anchor) }
 }
 
 /** The record's targets, then every other home that still runs an earlier one and is not gone. */
@@ -71,12 +75,12 @@ export function stillLacking(s: Parameters<typeof lacking>[0], now: number, gone
 
 export type SignResult = Sent<SavedApprovals>
 
-const NOWHERE = "Nothing was sent: no agent of yours runs in any of your homes."
+export const NOWHERE = "Nothing was sent: no agent of yours runs in any of your homes."
 
 /** One send: null where the home took it, else what refused it. */
 async function refusalOf(send: ReturnType<typeof sender>, home: string, raw: Uint8Array) {
   try { await send(home, raw); return null } catch (e: unknown) {
-    const state = e instanceof TrustRefused ? e.state : ""
+    const state = e instanceof TrustRefused ? e.state : e instanceof NoAnswer ? "no-answer" : ""
     return { state, why: failureText(e), login: state === "login_stale" ? (e as TrustRefused).login : null }
   }
 }
@@ -108,8 +112,12 @@ interface Patience<R> { waiting: Waiting; keep: (r: R) => void; latest: () => De
 /** Who has the record and who does not, as a round goes. */
 interface Tally { took: Set<string>; failed: Set<string>; old: Record<string, number>; why: string | null; login: string | null }
 
-/** Notes one home's answer. True: the round ends here, at an old login or a limit not waited out. A refusal from a
- * home without an agent of theirs is no failure; such a home stays listed only while it runs an earlier record. */
+/** The round ends at these: an old login, a limit not waited out, a console that does not answer. */
+const ENDS: ReadonlySet<string> = new Set(["login_stale", "rate", "no-answer"])
+
+/** Notes one home's answer. True: the round ends here. A refusal from a home that is not `required` (no agent of
+ * theirs, and no right of the login without one) is no failure; such a home stays listed only while it runs an
+ * earlier record. */
 function count(t: Tally, home: string, no: Awaited<ReturnType<typeof refusalOf>>, required: string[]): boolean {
   if (no === null) {
     t.took.add(home)
@@ -120,7 +128,7 @@ function count(t: Tally, home: string, no: Awaited<ReturnType<typeof refusalOf>>
   t.failed.add(home)
   t.why = no.why
   if (no.state === "login_stale") t.login = no.login
-  return no.state === "login_stale" || no.state === "rate"
+  return ENDS.has(no.state)
 }
 
 /** Another signature took this record's place in the browser's storage. None kept is no replacement (a browser
@@ -204,24 +212,54 @@ export async function signApprovals(i: {
   const raw = await chatApprovalsEnvelope({
     signer: i.anchor, signerKey: i.signerKey, default: i.level, homes: i.homes, now: iat, until, rp: i.rp,
   })
-  i.check?.()
-  const record: SavedApprovals = {
-    default: i.level, homes: i.homes, until, iat, envelope: new TextDecoder().decode(raw),
-    exp: iat + LIFE["chat-approvals"], took: [], old: held(i.last, i.now), failed: [],
-  }
-  const homes = homesFor(i.targets, record.old)
-  return sendRecord({
-    api: i.api, record, homes, required: i.targets.required, keep: keepApprovals(i.anchor),
-    patient: patientApprovals(i.anchor, i.waiting),
+  return alone(i.anchor, async () => {
+    await stillListed(i.api, i.signerKey)
+    i.check?.()
+    const record: SavedApprovals = {
+      default: i.level, homes: i.homes, until, iat, envelope: new TextDecoder().decode(raw),
+      exp: iat + LIFE["chat-approvals"], took: [], old: held(i.last, i.now), failed: [],
+    }
+    const homes = homesFor(i.targets, record.old)
+    return sendRecord({
+      api: i.api, record, homes, required: i.targets.required, keep: keepApprovals(i.anchor),
+      patient: patientApprovals(i.anchor, i.waiting),
+    })
   })
 }
 
-/** Sends the record signed last, as it is, to the homes that lack it: no new gesture. */
-export function sendAgain(i: {
-  api: ConsoleApi; anchor: string; last: SavedApprovals; now: number; targets: Targets; waiting?: Waiting
+/** How long "Send again" waits for the bus's word of who has the record already. */
+export const HOLDERS_MS = 5_000
+
+/** The homes whose subject holds this very record, as the bus says now (RT-6.52 step 10d): a subject keeps 32 records
+ * of all kinds, so one a home has is not sent there once more (#1902). None where that cannot be read (an older login
+ * service, a reading not complete, no answer in time), so a send is never held back by it. */
+export async function holdersOf(api: ConsoleApi, envelope: string): Promise<string[]> {
+  try {
+    const own = await within(HOLDERS_MS, api.trustOwn())
+    if (own?.state !== "complete") return []
+    const text = b64u(new TextEncoder().encode(envelope))
+    return [...new Set(own.records.filter((r) => r.envelope === text).map((r) => r.home))]
+  } catch { return [] }
+}
+
+/** `record` with the homes that `have` it noted as such: none of them lacks it any more. */
+export function settled<R extends Delivery>(record: R, have: readonly string[]): R {
+  if (have.length === 0) return record
+  const old = Object.fromEntries(Object.entries(record.old).filter(([home]) => !have.includes(home)))
+  return { ...record, took: [...new Set([...record.took, ...have])], failed: record.failed.filter((h) => !have.includes(h)), old }
+}
+
+/** Sends the record signed last, as it is, to the homes that lack it: no new gesture. A home that holds it already
+ * is skipped. `check`: once the bus said who holds it, before anything is sent or kept; throws where nothing may go
+ * out any more. */
+export async function sendAgain(i: {
+  api: ConsoleApi; anchor: string; last: SavedApprovals; now: number; targets: Targets; waiting?: Waiting; check?: () => void
 }): Promise<SignResult> {
+  // asked first, so nothing waits after the check
+  const last = settled(i.last, await holdersOf(i.api, i.last.envelope))
+  i.check?.()
   return sendRecord({
-    api: i.api, record: i.last, homes: stillLacking(i.last, i.now, i.targets.gone), required: i.targets.required, keep: keepApprovals(i.anchor),
+    api: i.api, record: last, homes: stillLacking(last, i.now, i.targets.gone), required: i.targets.required, keep: keepApprovals(i.anchor),
     patient: patientApprovals(i.anchor, i.waiting),
   })
 }

@@ -13,6 +13,16 @@ from choirbus.model import Refused
 
 from fakes import BOT, WORK, FakeChat
 
+
+@pytest.fixture(autouse=True)
+def _no_key_ever(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The host of these tests pins no key of the owner's, and none ever was: the bridge's
+    record counts as before (the standing's own tests live in test_mandate_person.py)."""
+    async def never(now: float) -> bool:
+        return False
+
+    monkeypatch.setattr(mandate, "_person_side", never)
+
 HUMAN = "h" * 26
 SWITCH = "s" * 26
 CROWN = "\U0001F451"

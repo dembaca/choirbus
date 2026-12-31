@@ -632,6 +632,7 @@ async def check(client: ChatPort, uid: str, now: float | None = None) -> float |
     Times in the state are whole: QUIET in ms as Mattermost gives them. One
     event for all channels that are due; each keeps its own quiet period."""
     now = now or time.time()
+    await term_notice(client)  # "Designated Reviewers: Yes" ends with its record (RT-6.70 step 8)
     frm = _read(uid)["FROM"]
     looks = [lk for lk in [await _look(client, uid, now, frm=frm)] if lk is not None]
     try:
@@ -870,10 +871,18 @@ def watch_text(item: Mapping[str, Any], n: int) -> str:
 _noticed: set[int] = set()  # the `until`s whose notice this server found standing or posted
 
 
+def _what_ends(rec: pattern.Record) -> str:
+    if rec.reviewers:
+        return f"Pattern {rec.pattern} and designated reviewers of this home end" if rec.pattern == pattern.AD_HOC \
+            else "Designated reviewers of this home end"
+    return f"Pattern {rec.pattern} of this home ends"
+
+
 def term_text(rec: pattern.Record) -> str:
-    """The owner's notice before `until` (RT-6.62 step 11): the pattern, the date, who renews it where."""
+    """The owner's notice before `until` (RT-6.62 step 11, RT-6.70 step 8): what ends (the pattern `ad-hoc`,
+    the designated reviewers, or both), the date, who renews it where."""
     day = time.strftime("%Y-%m-%d", time.gmtime(rec.until))
-    return _unmentioned(f"{a2a.symbol(Mark.REMINDER)} Pattern {rec.pattern} of this home ends {day} (UTC): "
+    return _unmentioned(f"{a2a.symbol(Mark.REMINDER)} {_what_ends(rec)} {day} (UTC): "
                         f"{rec.by or 'its owner'} renews it in the console (RT-6.62)")[:LINE]
 
 

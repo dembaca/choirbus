@@ -39,7 +39,7 @@ TAG_PKG = "mattermost_ai_agent_bus"  # the old name, on purpose
 SRC = Path(__file__).resolve().parents[1] / "src" / PKG
 TESTDATA = Path(__file__).parent / "testdata"
 FETCH = ("git fetch origin tag v0.108.0 tag v0.109.0 tag v0.111.0 tag v0.112.0 tag v0.114.0 tag v0.117.0 "
-         "--no-tags")
+         "tag v0.120.0 tag v0.123.0 tag v0.125.0 tag v0.130.0 tag v0.131.0 tag v0.132.0 tag v0.133.0 --no-tags")
 
 
 def tag_pkg(tag: str) -> str:

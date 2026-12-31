@@ -27,6 +27,7 @@ type Config struct {
 	MMPlainHTTP   bool     // derived: http to a host that is not loopback, allowed by MMAllowHTTP; the token goes in clear text
 	MMToken       string   // CB_BRIDGE_MM_TOKEN_FILE
 	MMTeam        string   // CB_BRIDGE_MM_TEAM
+	MMSite        string   // CB_BRIDGE_MM_SITE as its origin (netloc.ConsoleOrigin): the Mattermost site people open, https or http to loopback; the console's chat links (#796); \"\" none
 	ConsoleURL    string   // CB_BRIDGE_CONSOLE_URL as its origin (netloc.ConsoleOrigin): the header's link (RT-6.6 step 7) and the asks' (RT-6.11 steps 7, 11); "" none
 	Homes         []string // CB_BRIDGE_HOMES: pins the homes to carry (the changeover, #318); empty: the directory's records decide
 	Prefix        string   // CB_BRIDGE_PROPS_PREFIX, the homes' MM_PROPS_PREFIX (CB_PROPS_PREFIX from 0.103.0)
@@ -138,6 +139,7 @@ func Load(env *Env) (Config, error) {
 		MMURL:         strings.TrimRight(strings.TrimSpace(get("CB_BRIDGE_MM_URL", "BRIDGE_MM_URL")), "/"),
 		MMToken:       strings.TrimSpace(get("CB_BRIDGE_MM_TOKEN_FILE", "BRIDGE_MM_TOKEN_FILE")),
 		MMTeam:        strings.TrimSpace(get("CB_BRIDGE_MM_TEAM", "BRIDGE_MM_TEAM")),
+		MMSite:        strings.TrimRight(strings.TrimSpace(get("CB_BRIDGE_MM_SITE", "")), "/"),
 		Prefix:        strings.TrimSpace(get("CB_BRIDGE_PROPS_PREFIX", "BRIDGE_PROPS_PREFIX")),
 		KVBucket:      strings.TrimSpace(get("CB_BRIDGE_KV_BUCKET", "BRIDGE_KV_BUCKET")),
 		SeenBucket:    strings.TrimSpace(get("CB_BRIDGE_SEEN_BUCKET", "BRIDGE_SEEN_BUCKET")),
@@ -312,6 +314,15 @@ func (c *Config) checkLast(consoleURL string) error {
 	}
 	if err := c.checkRelease(); err != nil {
 		return err
+	}
+	// the chat links' site: the Mattermost site people open, never the API's address (which
+	// may be an internal one); https, or http to a loopback host, like the console address
+	if c.MMSite != "" {
+		site, err := netloc.ConsoleOrigin(c.MMSite)
+		if err != nil {
+			return fmt.Errorf("CB_BRIDGE_MM_SITE is no site address for the chat links: %w", err)
+		}
+		c.MMSite = site
 	}
 	if consoleURL == "" {
 		return nil

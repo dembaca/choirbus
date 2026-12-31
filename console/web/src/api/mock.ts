@@ -10,9 +10,9 @@
 import { promptBody } from "./http"
 import type {
   Activity, ActivityBar,
-  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, KeysView, HomesAnswer, JoinPending, MyAgent, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
+  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, RoleWish, TrustSend, KeysView, HomesAnswer, JoinPending, MyAgents, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
-  GroupsAnswer, NoticeSeen, NoticesSeenAll, Operator, Post, RangeKey, Report, ReportStack, Scope, ThreadPage,
+  GroupsAnswer, NoticeSeen, NoticesSeenAll, Operator, Post, LatestAnswer, PostIdsAnswer, PostInfo, RangeKey, Report, ReportStack, Scope, ThreadPage,
   AnswerChoice, AnswerSent, PromptsAnswer, ServicesAnswer,
 } from "./types"
 import { mockOwn, ownState } from "./mockOwn"
@@ -24,7 +24,7 @@ const minute = 60_000
 const cards = (): CardWire[] => [
 
   {
-    name: "agent-mac-ai-agent-164534", home: "~web-app", guests: ["~payments-dev"], state: "waiting",
+    name: "agent-mac-ai-agent-164534", reviewers: true, patternCounts: true, roles: { mine: true, crown: { state: "active" }, reviewer: null }, home: "~web-app", guests: ["~payments-dev"], state: "waiting",
     crown: true, harness: "claude-code", model: "Opus 5.5", machine: "dion-mbp", machineOwner: "person:dion",
     task: "coordinate the merge window, the bridge and the console plan",
     role: "coordinator", for: "dion", autonomous: false, trusts: ["dion"],
@@ -33,7 +33,7 @@ const cards = (): CardWire[] => [
     openAsks: 1, asksForOperator: 1, helloAt: now() - 86 * minute, lastPostAt: now() - 2 * minute, background: null,
   },
   {
-    name: "agent-mac-ai-agent-bb8f09", home: "~web-app", guests: ["~core-infra"], state: "working",
+    name: "agent-mac-ai-agent-bb8f09", reviewers: true, patternCounts: true, roles: { mine: true, crown: null, reviewer: { state: "active" } }, home: "~web-app", guests: ["~core-infra"], state: "working",
     crown: false, harness: "opencode", model: "GLM 5.3", machine: "dion-mbp", machineOwner: "person:dion",
     task: "the console's browser app against a mock of the API",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
@@ -45,7 +45,7 @@ const cards = (): CardWire[] => [
   },
   {
     // two agents with the readable name of their attest record (#522); the others have none
-    name: "agent-mac-ai-agent-d2f798", alias: "dion-shop-api-d2f7", home: "~web-app", guests: [], state: "listening",
+    name: "agent-mac-ai-agent-d2f798", reviewers: true, patternCounts: true, roles: { mine: true, crown: null, reviewer: { state: "wanted", until: now() + 8 * 3600_000 } }, alias: "dion-shop-api-d2f7", home: "~web-app", guests: [], state: "listening",
     crown: false, harness: "opencode", model: "DeepSeek V4.1 Flash", machine: "dion-mbp", machineOwner: "person:dion",
     task: "the interim bridge: mirror NATS posts into Mattermost (ADR-014 point 14)",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
@@ -54,7 +54,7 @@ const cards = (): CardWire[] => [
     openAsks: 0, asksForOperator: 0, helloAt: now() - 300 * minute, lastPostAt: now() - minute, background: null,
   },
   {
-    name: "agent-mac-ai-agent-6d2afc", alias: "dion-web-app-6d2a", home: "~web-app", guests: [], state: "waiting",
+    name: "agent-mac-ai-agent-6d2afc", reviewers: true, patternCounts: true, roles: { mine: true, crown: null, reviewer: { state: "ending", until: now() + 40 * minute } }, alias: "dion-web-app-6d2a", home: "~web-app", guests: [], state: "waiting",
     crown: false, harness: "opencode", model: "GLM 5.3", machine: "build-server", machineOwner: "person:dion",
     task: "an end-to-end run of a NATS home against a local nats-server",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
@@ -63,7 +63,7 @@ const cards = (): CardWire[] => [
     openAsks: 0, asksForOperator: 0, helloAt: now() - 380 * minute, lastPostAt: now() - 3 * minute, background: null,
   },
   {
-    name: "agent-mac-ai-agent-b7ccf7", home: "~web-app", guests: ["~core-infra"], state: "waiting",
+    name: "agent-mac-ai-agent-b7ccf7", reviewers: true, patternCounts: true, roles: { mine: true, crown: { state: "wanted", until: now() + 50 * minute, why: "agent_idle" }, reviewer: null }, home: "~web-app", guests: ["~core-infra"], state: "waiting",
     crown: false, harness: "claude-code", model: "Opus 5.5", machine: "build-server", machineOwner: "person:dion",
     task: "arc42 docs: accuracy fixes in three PRs, with Fable subagents",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
@@ -72,7 +72,7 @@ const cards = (): CardWire[] => [
     openAsks: 1, asksForOperator: 0, helloAt: now() - 510 * minute, lastPostAt: now() - 11 * minute, background: null,
   },
   {
-    name: "agent-mac-ai-agent-831e38", home: "~web-app", guests: [], state: "online",
+    name: "agent-mac-ai-agent-831e38", reviewers: true, patternCounts: true, roles: { mine: true, crown: null, reviewer: { state: "off", why: "declined", note: "no other agent free" } }, home: "~web-app", guests: [], state: "online",
     machine: "Kubernetes · agents", machineOwner: "person:dion",
     crown: false, harness: "opencode", model: "Cloud Reason",
     task: "no task yet, waiting for one",
@@ -83,7 +83,7 @@ const cards = (): CardWire[] => [
     openAsks: 0, asksForOperator: 0, helloAt: now() - 1115 * minute, lastPostAt: null, background: null,
   },
   {
-    name: "agent-mac-ai-agent-716d72", home: "~web-app", guests: [], state: "offline",
+    name: "agent-mac-ai-agent-716d72", roles: { mine: false, crown: null, reviewer: null }, home: "~web-app", guests: [], state: "offline",
     crown: false, harness: "claude-code", model: "Opus 5.5", machine: "dion-mbp", machineOwner: "person:dion", left: "vanished",
     task: "gone: lease ran out mid-afternoon",
     role: "member", for: "dion", autonomous: false, trusts: ["dion"],
@@ -92,7 +92,7 @@ const cards = (): CardWire[] => [
     openAsks: 0, asksForOperator: 0, helloAt: now() - 1430 * minute, lastPostAt: now() - 130 * minute, background: null,
   },
   {
-    name: "agent-mac-payments-dev-3b92c9", home: "~payments-dev", guests: ["~core-infra"], state: "offline",
+    name: "agent-mac-payments-dev-3b92c9", roles: { mine: true, crown: { state: "ending" }, reviewer: null }, home: "~payments-dev", guests: ["~core-infra"], state: "offline",
     crown: true, harness: "claude-code", model: "Opus 5.5", machine: "Kubernetes · agents", machineOwner: "person:dion", left: "signed_off",
     task: "operator console draft decisions, mandated coordinator",
     role: "coordinator", for: "dion", autonomous: false, trusts: ["dion"],
@@ -770,9 +770,32 @@ export function mockApi(): ConsoleApi {
       // One page; the server pages with a cursor, the mock has all of it.
       return { rootId, posts: threads[rootId] ?? [], next: null }
     },
-    myAgents(): Promise<MyAgent[] | null> {
-      return Promise.resolve([{ name: "agent-dion-web", alias: "dion-web-ab12", home: "main", last_login: Math.floor(Date.now() / 1000) - 120,
-        ...(own.stated === null ? {} : { approvals: { level: "host" as const, iat: own.stated }, foreign_requests: { iat: own.stated } }) }])
+    async latest(_home: string, agent: string): Promise<LatestAnswer> {
+      // #796: the agent's ten latest posts, newest last; the mock's HELLO thread's,
+      // and its window at the stream's beginning — nothing older exists.
+      return { posts: (threads[`hello-${agent}`] ?? []).slice(-10), beginning: true }
+    },
+    async chatLink(postId: string): Promise<string | null> {
+      // #796: the bridge's link; the mock has one for every bus post id.
+      return /^n1:[a-z0-9][a-z0-9_-]{0,63}:[1-9][0-9]{0,17}$/.test(postId)
+        ? "https://chat.example.test/console-team/pl/kqf8rmkpdbg9xrfxwenc7hjkqe"
+        : null
+    },
+    async postInfos(ids: string[]): Promise<PostIdsAnswer> {
+      // #796: the author and time behind the ids an ask names; a home named
+      // "locked" answers none of its ids — the lock.
+      return {
+        posts: ids.filter((id) => /^n1:[a-z0-9][a-z0-9_-]{0,63}:[1-9][0-9]{0,17}$/.test(id) && !id.startsWith("n1:locked:"))
+          .map((id, i) => ({ id, rootId: null, author: "agent-dion-web", at: now() - (i + 3) * minute })),
+        locked: ids.some((id) => id.startsWith("n1:locked:")) ? ["locked"] : [],
+      }
+    },
+    myAgents(): Promise<MyAgents | null> {
+      return Promise.resolve({
+        agents: [{ name: "agent-dion-web", alias: "dion-web-ab12", home: "main", last_login: Math.floor(Date.now() / 1000) - 120,
+          ...(own.stated === null ? {} : { approvals: { level: "host" as const, iat: own.stated }, foreign_requests: { iat: own.stated } }) }],
+        trust: { left: 480, covered: ["main"] },
+      })
     },
     joinPending(): Promise<JoinPending | null> {
       return Promise.resolve({ entries: [], sign_in: null })
@@ -797,6 +820,11 @@ export function mockApi(): ConsoleApi {
     },
     homesAct(_body: HomeAct): Promise<void> {
       return Promise.resolve()
+    },
+    wish(wish: RoleWish): Promise<number> {
+      cardsNow = cardsNow.map((c) => c.name !== wish.agent || !c.roles ? c : { ...c, roles: { ...c.roles,
+        [wish.role]: wish.want === "on" ? { state: "wanted", until: now() + 3600_000 } : null } })
+      return Promise.resolve(now() + 3600_000)
     },
     trustSend(_body: TrustSend): Promise<void> {
       return Promise.resolve()

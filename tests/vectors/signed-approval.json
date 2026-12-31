@@ -198,6 +198,30 @@
    "kind": "pattern",
    "bytes": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"ad-hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1807776000,\"v\":1}",
    "digest": "7b6d81b3a9da04f15947a0f0ee5eda4a11b6995d55228d8165f2267c05d703a9"
+  },
+  {
+   "why": "a valid pattern: coordinator with reviewers designated",
+   "kind": "pattern",
+   "bytes": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"coordinator\",\"reviewers\":\"designated\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "digest": "237804f84721d4b19b810b238305f70316e50593296998cf0c7427475d6bdcca"
+  },
+  {
+   "why": "a valid pattern: ad-hoc with reviewers designated",
+   "kind": "pattern",
+   "bytes": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"ad-hoc\",\"reviewers\":\"designated\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "digest": "32848d097f8cca392e62d326b4ae5adcd6469d46c2320e983def07b8302a0b1b"
+  },
+  {
+   "why": "a valid mandate that names a home's coordinator",
+   "kind": "mandate",
+   "bytes": "{\"coordinator\":\"harbor\",\"exp\":1800000600,\"home\":\"atlas\",\"iat\":1800000000,\"kind\":\"mandate\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"note\":\"release\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "digest": "fbf1f9d032fca92eabd2d299b3960790a5eaa78729bcbe9b49f370feb200b74c"
+  },
+  {
+   "why": "the end of a mandate",
+   "kind": "mandate",
+   "bytes": "{\"coordinator\":\"\",\"exp\":1800000600,\"home\":\"atlas\",\"iat\":1800000000,\"kind\":\"mandate\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"note\":\"\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "digest": "cdb73cde519e9b81cac132fe22930d3ed97699f1d403b12b40596e0ecfafb2d5"
   }
  ],
  "bad_objects": [
@@ -805,7 +829,82 @@
    "why": "a pattern with an empty signer_key",
    "rule": "schema",
    "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"ad-hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"\",\"until\":1802592000,\"v\":1}"
-  }
+  },
+  {
+   "why": "a pattern with reviewers yes",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"coordinator\",\"reviewers\":\"yes\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a pattern with reviewers as true",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"coordinator\",\"reviewers\":true,\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a pattern with reviewers none, which only the absent key says",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"coordinator\",\"reviewers\":\"none\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a pattern with reviewers in upper case",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"coordinator\",\"reviewers\":\"Designated\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a pattern with reviewers as null",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"coordinator\",\"reviewers\":null,\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a pattern with reviewers as a list",
+   "rule": "schema",
+   "raw": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"coordinator\",\"reviewers\":[\"designated\"],\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a mandate of the home's own coordinator",
+   "rule": "schema",
+   "raw": "{\"coordinator\":\"atlas\",\"exp\":1800000600,\"home\":\"atlas\",\"iat\":1800000000,\"kind\":\"mandate\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"note\":\"release\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a mandate whose term is over 30 days",
+   "rule": "term",
+   "raw": "{\"coordinator\":\"harbor\",\"exp\":1800000600,\"home\":\"atlas\",\"iat\":1800000000,\"kind\":\"mandate\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"note\":\"release\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592001,\"v\":1}"
+  },
+  {
+   "why": "the end of a mandate with a note",
+   "rule": "schema",
+   "raw": "{\"coordinator\":\"\",\"exp\":1800000600,\"home\":\"atlas\",\"iat\":1800000000,\"kind\":\"mandate\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"note\":\"release\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a mandate with an unknown field",
+   "rule": "schema",
+   "raw": "{\"coordinator\":\"harbor\",\"exp\":1800000600,\"home\":\"atlas\",\"iat\":1800000000,\"kind\":\"mandate\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"note\":\"release\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1,\"who\":\"harbor\"}"
+  },
+  {
+   "why": "a mandate whose end is at its start",
+   "rule": "term",
+   "raw": "{\"coordinator\":\"harbor\",\"exp\":1800000600,\"home\":\"atlas\",\"iat\":1800000000,\"kind\":\"mandate\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"note\":\"release\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1800000000,\"v\":1}"
+  },
+  {
+   "why": "a mandate note of 201 characters",
+   "rule": "schema",
+   "raw": "{\"coordinator\":\"harbor\",\"exp\":1800000600,\"home\":\"atlas\",\"iat\":1800000000,\"kind\":\"mandate\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"note\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a mandate note with a control character",
+   "rule": "schema",
+   "raw": "{\"coordinator\":\"harbor\",\"exp\":1800000600,\"home\":\"atlas\",\"iat\":1800000000,\"kind\":\"mandate\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"note\":\"a\\u0001b\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a mandate that names a person as the coordinator",
+   "rule": "schema",
+   "raw": "{\"coordinator\":\"hu:ann\",\"exp\":1800000600,\"home\":\"atlas\",\"iat\":1800000000,\"kind\":\"mandate\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"note\":\"release\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+  },
+  {
+   "why": "a mandate whose coordinator is no home's name",
+   "rule": "schema",
+   "raw": "{\"coordinator\":\"~harbor\",\"exp\":1800000600,\"home\":\"atlas\",\"iat\":1800000000,\"kind\":\"mandate\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"note\":\"release\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}"
+ }
  ],
  "assertions": [
   {
@@ -1770,6 +1869,20 @@
    "home": "projekt-x",
    "level": "some",
    "people": []
+  }
+ ],
+ "pattern_ties": [
+  {
+   "why": "of the same second, reviewers none (no key) wins over designated, though designated has the lower digest",
+   "first": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"coordinator\",\"reviewers\":\"designated\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "second": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"coordinator\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "wins": "second"
+  },
+  {
+   "why": "of the same second, coordinator wins over ad-hoc before reviewers are looked at",
+   "first": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"coordinator\",\"reviewers\":\"designated\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "second": "{\"exp\":1800000600,\"home\":\"projekt-x\",\"iat\":1800000000,\"kind\":\"pattern\",\"nonce\":\"AAECAwQFBgcICQoLDA0ODw\",\"partners\":\"none\",\"pattern\":\"ad-hoc\",\"signer\":\"hu:ann\",\"signer_key\":\"Y3JlZC1FZERTQQ\",\"until\":1802592000,\"v\":1}",
+   "wins": "first"
   }
  ]
 }

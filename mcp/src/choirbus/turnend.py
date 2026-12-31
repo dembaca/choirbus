@@ -332,6 +332,14 @@ def wake_crown_ctx() -> dict[str, Any]:
                     "(a handover), and finish your turn."}
 
 
+def wake_role() -> dict[str, Any]:
+    """A steering role changed, or the owner's wish waits for the holder (RT-6.70 steps 4 and 6)."""
+    return {"wake": True, "reason": "role", "count": 1,
+            "text": "Bus: your role in the home changed, or the owner's wish waits for your decision. "
+                    "Collect it with wait_for_events(timeout_sec=1), act on it (RT-6.70), "
+                    "and finish your turn."}
+
+
 def wake_back() -> dict[str, Any]:
     """`/choirbus:join` signed the session on again (RT-6.59 step 4)."""
     return {"wake": True, "reason": "session_back", "count": 1,

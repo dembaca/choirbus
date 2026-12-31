@@ -17,16 +17,20 @@ import {
 } from "./types"
 import type { WireAsk, WireMe } from "./http"
 import fixture from "../../../fixtures/console-api.json"
+// A card as the JSON import widens it: the role marks' words too
+type WideMarks = { mine: boolean; crown: { state: string } | null; reviewer: { state: string } | null }
+type WideCard = Omit<AgentCard, "state" | "harness" | "role" | "roles">
+  & { state: string; harness: string | null; role: string; roles?: WideMarks }
+
 // The fixture's envelope, widened where the JSON import widens it
 type FixtureEvShape = {
   snapshot: { type: string, cards: AgentCard[] }
-  card: { type: string, card: Omit<AgentCard, "state" | "harness" | "role">
-          & { state: string; harness: string | null; role: string } }
+  card: { type: string, card: WideCard }
   drop: { type: string, name: string }
 }
 
 let shapes: {
-  card: Omit<AgentCard, "state" | "harness" | "role"> & { state: string; harness: string | null; role: string },
+  card: WideCard,
   page: ThreadPage, events: FixtureEvShape,
   ask: Omit<WireAsk, "end" | "kind"> & { end: string; kind: string }
   askForMe: Omit<WireAsk, "end" | "kind"> & { end: string; kind: string }
@@ -55,9 +59,7 @@ type ReportShape = Omit<Report, "fields" | "stacks" | "activity">
       activity?: Omit<NonNullable<Report["activity"]>, "bucket"> & { bucket: string } }
 
 if (!import.meta.env.PROD) {
-  type CardShape = Omit<AgentCard, "state" | "harness" | "role">
-    & { state: string; harness: string | null; role: string }
-  const card = fixture.card satisfies CardShape
+  const card = fixture.card satisfies WideCard
   const firstPost = fixture.page.posts[0] satisfies Post
   const page = { rootId: fixture.page.rootId, posts: [firstPost], next: fixture.page.next } satisfies ThreadPage
   const events = fixture.events satisfies FixtureEvShape

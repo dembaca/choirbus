@@ -17,7 +17,7 @@ import { TrustRefused, type HomesAnswer, type KeysView, type Operator } from "..
 import { loadFollows, saveFollow, type SavedFollow } from "../trust/followStore"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { sign } from "../trust/passkey"
-import { loads, unb64u } from "../trust/signedobj"
+import { b64u, loads, unb64u } from "../trust/signedobj"
 import { KEYS_UNREAD, NEEDS_KEY, parseUnsigned, UNSIGNED } from "../trust/unsigned"
 import { ForeignCell, ForeignDefault } from "./ForeignRequests"
 import { GestureDialog } from "./GestureDialog"
@@ -92,6 +92,7 @@ describe("RT-6.64 step 1: \"Accept tasks from\" without a passkey", () => {
   it("numbers each record above the last one for that home, a signed one too, and a signed one is no longer marked", async () => {
     await send()
     await send({ choice: { ...choice, on: false } })
+    listed = LISTED
     const signed = await send({ signerKey: "b2xk" })
     expect([parseUnsigned(sentAt(1))[1].iat, signedAt(2).obj.iat]).toEqual([NOW + 1, NOW + 2])
     expect(signedAt(2).proofs).toEqual(["assertion"])
@@ -176,6 +177,21 @@ describe("RT-6.64 step 1: \"Accept foreign requests from\" without a passkey", (
     expect(loadForeign("ann")?.iat).toBe(NOW)
   })
 
+  it("\"Send again\" skips a home whose subject holds the record already (#1902)", async () => {
+    const last = record({ took: [], failed: ["garden", "recipes"] })
+    saveForeign("ann", last)
+    const was = api.trustOwn
+    api.trustOwn = async () => ({ state: "complete", records: [{ home: "garden", envelope: b64u(new TextEncoder().encode(last.envelope)) }] })
+    try {
+      page(NONE).f.again()
+      await idle(NONE)
+      await vi.waitFor(() => { expect(loadForeign("ann")?.failed).toEqual([]) })
+    } finally { api.trustOwn = was }
+    expect(trustSend.mock.calls.map((c) => c[0].home)).toEqual(["recipes"])
+    expect(loadForeign("ann")).toMatchObject({ took: ["garden", "recipes"], failed: [] })
+    expect(page(NONE).f.missing).toEqual([])
+  })
+
   const again = async (v: ReturnType<typeof page>): Promise<unknown> => { v.f.again(); return undefined }
   it.each([
     ["Save", (v: ReturnType<typeof page>) => v.f.sign("renew"), record()],
@@ -212,6 +228,7 @@ describe("RT-6.64 step 1: \"Accept foreign requests from\" without a passkey", (
   it("is signed whole after the first passkey, above its number, and what is picked stays picked", async () => {
     saveForeign("ann", record({ iat: NOW + 40 }))
     page(LISTED).f.pick("members")
+    listed = LISTED
     const got = await page(LISTED).f.signLast()
     expect(got.saved?.unsigned).toBeUndefined()
     const { proofs, obj } = signedAt(0)
@@ -293,7 +310,7 @@ describe("RT-6.64 step 1: Save with a login older than 10 minutes (RT-6.52 step 
 })
 
 describe("RT-6.64 step 8: the box after the first passkey", () => {
-  const settings = () => render(() => useHomeSettings({ api, me, data, mine: null, open: null }))
+  const settings = () => render(() => useHomeSettings({ api, me, data, mine: { agents: null }, open: null }))
   const box = () => {
     const { approvals, foreign, settings: s, signAll } = settings()
     const all = { ...signAll, run: null }
@@ -321,7 +338,7 @@ describe("RT-6.64 step 8: the box after the first passkey", () => {
 
 describe("RT-6.64 step 1: the pair below a home's settings (#1594)", () => {
   it("says Save while the foreign requests go out without a signature, else Sign", () => {
-    const at = () => render(() => useHomeSettings({ api, me, data, mine: null, open: "garden" }))
+    const at = () => render(() => useHomeSettings({ api, me, data, mine: { agents: null }, open: "garden" }))
     const pair = (view: KeysView) => {
       at().approvals.setView(view)
       return renderToStaticMarkup(<>{at().pair("garden")}</>)

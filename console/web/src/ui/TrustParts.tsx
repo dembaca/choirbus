@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { TrustRefused, type ConsoleApi } from "../api/types"
+import { SEND_MS, within } from "../trust/limit"
 import { PasskeyError } from "../trust/passkey"
 import { SignedObjectError } from "../trust/signedobj"
 import { KEYS_UNREAD, NEEDS_KEY } from "../trust/unsigned"
@@ -8,7 +9,7 @@ import type { Note } from "./useApprovals"
 /** The server's reasons in words; the last two are those against a setting without a signature (RT-6.64). */
 const REFUSED = new Map([
   ["login_stale", "Your login is older than 10 minutes: sign in again, then send."],
-  ["refused", "The bus refused it: you have no right to send for this home (no agent of yours runs there)."],
+  ["refused", "The bus refused it: you have no right to send for this home (no agent of yours runs there, or the right is not there yet)."],
   ["not_operator", "Only an operator may send."],
   ["rate", "Too many at once. Send again in a minute."],
   ["owner", "Only the home's owner can change this."],
@@ -52,7 +53,7 @@ export function NoteLine({ note }: { note: Note | null }) {
 
 /** Sends one envelope to a home's trust subject under the person's own login. */
 export const sender = (api: ConsoleApi) => (home: string, raw: Uint8Array): Promise<void> =>
-  api.trustSend({ home, envelope: new TextDecoder().decode(raw) })
+  within(SEND_MS, api.trustSend({ home, envelope: new TextDecoder().decode(raw) }))
 
 export const nowSec = (): number => Math.floor(Date.now() / 1000)
 

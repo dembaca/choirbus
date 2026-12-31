@@ -50,6 +50,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import ssl
 import time
 from collections import deque
@@ -57,6 +58,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from typing import Any, NamedTuple, Protocol, TypeVar
 from urllib.parse import urlsplit
 
+import httpx
 import nkeys  # type: ignore[import-untyped]
 from nats.aio.client import Client as NatsClient
 from nats.errors import Error as NatsError
@@ -67,8 +69,8 @@ from choirbus import natsbus, signedobj
 from choirbus.natsbus import NO_OWNER
 from choirbus.natsbus import connect_reason as _connect_reason
 
-from . import answers, askcards, config, early, goals, groups, notices, owntrust, prompt_answer, prompts, reading, service_health, trustsend, verdicts
-from .auth import Refused, Tokens
+from . import answers, askcards, config, early, goals, groups, notices, owntrust, prompt_answer, prompts, reading, service_health, threads, trustsend, verdicts
+from .auth import AuthError, Refused, Tokens
 from .dedupe import Dedupe
 from .fleet import ASK_EXPIRED_SEC, Fleet, Sent
 from .stats_view import StatsBook
@@ -140,6 +142,11 @@ _OPTIONAL_DENIED = re.compile(r'permissions violation for subscription to "deliv
 
 class Ended(Exception):
     """The session's reading ends; its text is the state the browser sees."""
+
+
+class NoConnection(Exception):
+    """A read or a request of a login whose connection is not live (ADR-015's amendment
+    of 2026-12-11: the page says the read could not run, never that it was empty)."""
 
 
 Renew = Callable[[str], Awaitable[Tokens]]   # the refresh token → fresh tokens
@@ -333,6 +340,9 @@ class View:
         self.sender_homes: tuple[frozenset[str], frozenset[str]] | None = None
         self.directory_read_at: float | None = None
         self.directory_down = False       # the login service did not answer its last read: a send is 503, not "no right"
+        # the homes of the person's trust right as the login service last listed them (`trust_homes` of its
+        # `GET /v1/my-agents`, #1902), the agents' homes among them; None while the session read no list
+        self.trust_homes: frozenset[str] | None = None
         # the session's tokens (auth.Keys): the reader's renewals and the calls to
         # the login service as the person (RT-6.50); dropped with the session
         self.keys: Any = None
@@ -709,12 +719,13 @@ class View:
 
     async def own_trust_retry(self) -> str:
         """"Try again" on the Manage page: `waiting` waits anew for a heartbeat; where some came and name more records
-        than this reader got, only a new login's consumer reads from the start again: `replaced`, or `failed` with the
-        reader kept; `later` once REPLACE_MAX readers were replaced in REPLACE_WINDOW_SEC."""
+        than this reader got, only a new login's consumer reads from the start again, and where all came but the login's
+        own record, only a new login gets one: `replaced`, or `failed` with the reader kept; `later` once REPLACE_MAX readers were replaced in REPLACE_WINDOW_SEC."""
         old = self.reader
-        if old is None or self._replacing or old.own_trust.state() != "unreadable":
+        if old is None or self._replacing or old.own_trust.state_for(old.anchor) != "unreadable":
             return "waiting"                      # nothing failed (yet): what runs goes on
-        if not old.own_trust.gap:
+        nobodys = old.own_trust.state() == "complete"
+        if not (old.own_trust.gap or nobodys):
             old.own_trust.wait_again()
             return "waiting"
         if not self._replaced.allowed():
@@ -729,10 +740,11 @@ class View:
         """A second reader of the same person beside `old`, with a key of its own; it takes `old`'s place only once its
         own record came, so the page always has one that reads. Both feed the session's books meanwhile, which order
         what comes by the stream's own time and sequence. One that does not get there is stopped, and its end never
-        ends the session."""
+        ends the session. No access token, whether refused or because nothing was reached (`OSError`, `TimeoutError`
+        too), is no login tried and uses up none of the limit."""
         try:
             access = await self.keys.access()
-        except Exception as exc:  # noqa: BLE001 - refused, or the realm or the network: no login was tried
+        except (AuthError, httpx.HTTPError, OSError, TimeoutError) as exc:   # refused, or not reached: no login was tried
             log.warning("console: no access token to read a person's settings anew (%s)", type(exc).__name__)
             self._replaced.not_used()
             return False
@@ -1155,6 +1167,16 @@ class PersonReader(_Publisher):
         # the login's prompts consumer (RT-6.43, the permission prompts, read only)
         self.deliver_prompts = f"{base}.prompts"
         self.deliver_notices = f"{base}.notices"
+        # the answers of the console's requests (#796): one wildcard under the login's own
+        # deliver right, not one subscription per request — with the login's consumers
+        # (and the trust consumer, #1595) and this wildcard an operator holds eight
+        # deliver subjects, and the thread reads' own come on top (maxPersonSubs ten)
+        self.deliver_req = f"{base}.req.>"
+        # the login's reads run one at a time (#796): the login service makes one consumer
+        # per login, so a second read's would delete the first's mid-delivery
+        self.read_lock = asyncio.Lock()
+        # the chat link requests waiting for their answer, by request id
+        self._req_answers: dict[str, asyncio.Future[bytes]] = {}
         # from 0.134.0 the login's trust consumer: what the person signed, read back (#1595, RT-6.52 step 10d)
         self.deliver_trust = f"{base}.trust"
         self.own_trust = owntrust.OwnTrust(settings.trust_subject)
@@ -1563,6 +1585,14 @@ class PersonReader(_Publisher):
                                                  msg.reply, consumer, self._notices.anew):
                 view.fire()
 
+        async def req_answer(msg: Any) -> None:
+            # an answer to one of the console's requests (#796): the subject's last token
+            # is the request id, and the answer is the waiter's alone
+            rid = msg.subject.rsplit(".", 1)[-1]
+            waiter = self._req_answers.get(rid)
+            if waiter is not None and not waiter.done():
+                waiter.set_result(msg.data)
+
         async def trust_record(msg: Any) -> None:
             # raw: the page judges it; a heartbeat has no reply and is read too
             self.own_trust.take(msg.subject, msg.data, msg.headers, msg.reply, conn)
@@ -1584,6 +1614,10 @@ class PersonReader(_Publisher):
             if not self._prompts_logged:
                 self._prompts_logged = True
                 log.warning("console: no prompts subscription (%s): no permission prompts shown", exc)
+        try:
+            await nc.subscribe(self.deliver_req, cb=req_answer)
+        except Exception as exc:   # a login service before the requests: none are answered
+            log.warning("console: no request answers subscription (%s)", exc)
         await nc.subscribe(self.deliver_notices, cb=notice)
         # silent with a login service before 0.134.0, refused by one that could not make the consumer
         await nc.subscribe(self.deliver_trust, cb=trust_record)
@@ -1629,6 +1663,15 @@ class PersonReader(_Publisher):
                 return "unavailable"
             return await self._publish(nc, subject, body, f"login {self.login[:10]}…", what)
 
+    async def send_wish(self, home: str, agent: str, subject: str, body: Callable[[], bytes]) -> str:
+        """Publish a role wish (RT-6.70), with ``answer``'s outcomes; a refused one goes out once more
+        when a fresh credential stands (``early.Trigger.renew_for_wish``)."""
+        since = self.early.standing
+        out = await self._send(subject, body, "the wish")
+        if out == "refused" and await self.early.renew_for_wish(home, agent, since):
+            out = await self._send(subject, body, "the wish")
+        return out
+
     async def answer(self, req: answers.Request, name: str) -> str:
         """Publish the operator's answer (RT-6.43 step 14, RT-6.11 step 8) on
         ``<bus>.ans.<home>.<anchor>``, the anchor from the login's own record, never from the
@@ -1657,3 +1700,108 @@ class PersonReader(_Publisher):
         if out == "refused" and await self.early.renew_for(home, since):
             out = await self._send(subject, body, what)
         return out
+
+    # --- the console's reads of a home's posts (#796) -----------------------------
+
+    async def run_read(self, deliver: str, collect: Any, wait: float) -> None:
+        """One read's deliveries (ADR-015's amendment of 2026-12-11, point 2): subscribe
+        the read's deliver subject on the connection in use, hand each delivery to
+        ``collect.take`` until the read is done — the count, a bound or ``wait`` seconds —
+        then leave the subject again: a read never outlives its page. The consumer is the
+        login service's, which it deletes after ten seconds whatever this does; a renewal
+        that replaced the connection meanwhile ends the read at ``wait`` with what came.
+        A delivery the collector refuses is its own word; an error here says the read
+        could not run (no connection, a subscribe refused)."""
+        nc = self._nc
+        if nc is None or nc.is_closed:
+            raise NoConnection(self.login)
+        done = asyncio.Event()
+        sub = await self._read_sub(nc, deliver, collect, done)
+        try:
+            await self._read_wait(nc, collect, done, wait)
+        finally:
+            try:
+                await sub.unsubscribe()
+            except Exception:  # noqa: BLE001 - the connection may already be gone
+                pass
+
+    async def _read_sub(self, nc: Conn, deliver: str, collect: Any,
+                        done: asyncio.Event) -> Any:
+        """The read's subscription: each delivery goes to the collector, and the read's
+        end wakes the wait. No subscription — or a connection gone with it — is
+        ``NoConnection``: the read cannot run."""
+        async def delivery(msg: Any) -> None:
+            try:
+                collect.take(msg.subject, msg.data, msg.reply)
+            except Exception:  # noqa: BLE001 - a bad delivery never fails the read
+                log.warning("console: login %.10s…: a read's delivery was not taken", self.login)
+                return
+            if collect.done:
+                done.set()
+
+        try:
+            return await nc.subscribe(deliver, cb=delivery)
+        except Exception:  # noqa: BLE001 - no subscription: the read cannot run
+            raise NoConnection(self.login) from None
+
+    async def _read_wait(self, nc: Conn, collect: Any, done: asyncio.Event,
+                         wait: float) -> None:
+        """The read's wait: the subscription made, its first flush says the connection
+        answers — gone is ``NoConnection`` — and the read ends with the collector's own
+        word or when ``wait`` seconds pass, whichever comes first."""
+        try:
+            await nc.flush()
+        except Exception:  # noqa: BLE001 - the connection is gone: the read cannot run
+            raise NoConnection(self.login) from None
+        if not collect.done:
+            try:
+                await asyncio.wait_for(done.wait(), wait)
+            except asyncio.TimeoutError:
+                pass
+
+    def _link_ready(self, anchor: str, post_ids: list[str]) -> Conn | None:
+        """The connection to ask the bridge on, or None when no link is asked: no ids
+        or too many, an anchor that is not the person's own, no connection in use."""
+        if not post_ids or len(post_ids) > 16:
+            return None
+        if anchor == NO_OWNER or not notices.TOKEN_RE.fullmatch(anchor):
+            return None
+        nc = self._nc
+        if nc is None or nc.is_closed:
+            return None
+        return nc
+
+    async def chat_links(self, post_ids: list[str], wait: float = 5.0) -> dict[str, str] | None:
+        """The chat's https links of the posts named (#796): one request to the bridge on
+        ``<req>.chatlinks.<anchor>.<login>`` — the asker is the person's login under the
+        anchor the login's own record states, which the credential's right fixes, and the
+        bridge checks against the home's owner and members — with the answer on
+        ``deliver.person.<login>.req.<request id>``, which the login's wildcard
+        subscription takes. The reply is set before the publish, so an answer that
+        outruns the flush is kept; the publish is not checked (a bridge without the site
+        answers nothing): a request without an answer in ``wait`` seconds is None, and
+        the page shows no link. The payload and the answer are read strictly."""
+        anchor = self.anchor or ""
+        nc = self._link_ready(anchor, post_ids)
+        if nc is None:
+            return None
+        rid = secrets.token_hex(8)
+        reply = f"deliver.{PERSON}.{self.login}.req.{rid}"
+        loop = asyncio.get_running_loop()
+        waiter: asyncio.Future[bytes] = loop.create_future()
+        self._req_answers[rid] = waiter
+        try:
+            # the bridge's scaffold wants the request's envelope (requests.go, `Request`),
+            # not the payload alone, and its answer carries the links in `result`
+            await nc.publish(f"{self.settings.req_subject}.chatlinks.{anchor}.{self.login}",
+                             threads.chat_link_body(rid, post_ids), reply=reply)
+            await nc.flush()
+            body = await asyncio.wait_for(asyncio.shield(waiter), wait)
+        except Exception:  # noqa: BLE001 - no answer in time is no link
+            return None
+        finally:
+            self._req_answers.pop(rid, None)
+        links = threads.chat_link_links(rid, body)
+        if links is None:
+            log.warning("console: login %.10s…: a chat link answer was dropped", self.login)
+        return links

@@ -154,6 +154,7 @@
 .homes-mandate-setting input[type="text"] { width: 112px; }
 .homes-pattern { flex-basis: 100%; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .homes-pattern__line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; min-width: 0; }
+.homes-pattern__label { min-width: 13rem; }
 .homes-pattern__save { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .homes-pattern__save .homes-primary { margin-left: auto; }
 .homes-older { display: flex; align-items: flex-start; gap: 8px; color: var(--ask-text); }
@@ -196,10 +197,10 @@
 /* #1337: the pin line takes the box's width; one long word, so it breaks anywhere */
 .homes-pin textarea { display: block; box-sizing: border-box; width: 100%; resize: vertical; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); font-family: var(--font-mono); word-break: break-all; }
 
-/* "Default Settings" (#1379), the level selector in the canvas's colours */
-.approvals { position: relative; --seg: var(--line); --seg-on: var(--surface); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .approvals { --seg: var(--bg); --seg-on: #45556c; } }
-:root[data-theme="dark"] .approvals { --seg: var(--bg); --seg-on: #45556c; }
+/* "Default Settings" (#1379), the level selector in the canvas's colours; #1383: the pattern switch takes the same segment colours */
+:is(.approvals, .homes-pattern) { position: relative; --seg: var(--line); --seg-on: var(--surface); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) :is(.approvals, .homes-pattern) { --seg: var(--bg); --seg-on: #45556c; } }
+:root[data-theme="dark"] :is(.approvals, .homes-pattern) { --seg: var(--bg); --seg-on: #45556c; }
 .approvals-body { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 16px 40px; padding: 16px; border-top: 1px solid var(--line); }
 /* a heading above what it names; the two stand side by side where they fit */
 .approvals-row { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
@@ -284,6 +285,33 @@
 .sign__count { display: inline-flex; align-items: center; gap: 5px; margin-right: auto; color: var(--muted); font-size: 12px; }
 .sign__foot .homes-primary { display: inline-flex; align-items: center; gap: 7px; }
 
+/* "Remove <key>?" (#1768): what ends with a passkey, home by home */
+.homes .removal { max-width: 640px; }
+.homes .removal h3 { padding: 20px 20px 12px; }
+.removal__last { margin-left: 10px; padding: 2px 9px; border-color: transparent; border-radius: 999px; background: var(--gone-bg); vertical-align: middle; }
+.removal__scroll { max-height: 55vh; padding: 0 20px; overflow: auto; }
+.removal__table { width: 100%; table-layout: fixed; border-collapse: collapse; }
+.removal__table td, .removal__table th { padding: 6px 12px 6px 0; text-align: left; vertical-align: top; }
+.removal__table tbody td { border-top: 1px solid var(--line); }
+.removal__table thead td { width: 28%; }
+.removal__table thead th:nth-child(2) { width: 25%; }
+.removal__table thead th, .removal__table .removal__part { color: var(--muted); font-size: 11px; font-weight: 500; letter-spacing: .06em; text-transform: uppercase; }
+.removal__table .removal__part { padding-top: 16px; }
+.removal__homes { font-family: var(--mono); overflow-wrap: anywhere; }
+.removal__less { color: var(--ask-text); font-weight: 600; }
+.removal__lost { color: var(--gone); font-weight: 600; }
+.removal__note { margin: 0; padding: 0 20px 12px; }
+.removal__scroll + .removal__note { padding-top: 12px; }
+.removal .sign__foot { padding: 16px 20px 20px; border-top: 0; }
+.removal__outcomes { margin: 12px 20px 0; padding: 10px 0 0; border-top: 1px solid var(--line); list-style: none; }
+.removal__outcomes li[data-state="cancelled"], .removal__outcomes li[data-state="refused"] { color: var(--ask-text); }
+
 /* A home's "Sign" and "Discard", once, below its settings, with what the signing said beside them (#1594). */
 .homes-sign { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; padding-top: 8px; }
 .homes-sign .homes-card__note { padding: 0; }
+
+/* The note of an open home where no agent of the person's own runs (#1812), with the "Add agent"
+ * beside it, above the first field. */
+.homes-noagent { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0 0 12px; font-size: 13px; }
+.homes-noagent__mark { padding: 3px 9px; border-radius: 6px; color: var(--ask-text); background: var(--ask-bg); font-weight: 500; }
+.homes-noagent .homes-primary { display: inline-flex; align-items: center; gap: 7px; }
