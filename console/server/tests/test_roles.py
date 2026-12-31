@@ -203,11 +203,17 @@ def test_the_crown_stays_as_ending_while_worn_without_a_coordinator() -> None:
     assert marks(f)["crown"] == {"state": "ending"}
 
 
+def lapsed_at(at: float) -> dict[str, Any]:
+    """A lapsed mark seen off at `at`: the server time's monotonic floor (`Fleet.server_now`) may add a few ms
+    between the feed and the sighting."""
+    return {"state": "off", "why": "lapsed", "at": pytest.approx(int(at * 1000), abs=500)}
+
+
 def test_designated_reviewers_no_leaves_no_wanted_or_declined_symbol_and_lapses_the_open_wish() -> None:
     """RT-6.70 step 8: "Designated Reviewers: No" takes no wish; Yes again does not bring the wish from before
     back as wanted: it shows as lapsed, a declined one as declined."""
     declined = roles.Outcome(A, "reviewer", int(NOW) - 60, "declined", "busy")
-    for rows, after in (((wish(),), {"state": "off", "why": "lapsed", "at": int(NOW * 1000)}),
+    for rows, after in (((wish(),), lapsed_at(NOW)),
                         ((wish(), record(outcomes=(declined,))), {"state": "off", "why": "declined", "note": "busy"})):
         f, feed = fleet(*rows)
         assert marks(f)["reviewer"] is not None
@@ -226,9 +232,31 @@ def test_the_lapse_compares_the_wish_messages_server_time_never_its_iat() -> Non
     says_reviewers(feed, "none")
     marks(f)
     says_reviewers(feed, "designated")
-    assert marks(f)["reviewer"] == {"state": "off", "why": "lapsed", "at": int(NOW * 1000)}
+    assert marks(f)["reviewer"] == lapsed_at(NOW)
     feed(*wish(iat=int(NOW) - 100), at=NOW + 10)            # written after the switch was off, its console behind
     assert marks(f)["reviewer"]["state"] == "wanted"
+
+
+def test_the_lapsed_mark_names_the_first_sighting_off_and_a_wish_within_the_off_period_lapses() -> None:
+    """RT-6.70 step 8: a wish at 10:00, "Reviewers: No" seen at 10:05 and again at 10:20, "Yes" at 10:30: the
+    tooltip's time is 10:05, the off period's first sighting, not its last. A wish written at 10:10, within that
+    off period, lapses too (off was seen after it) and names the last sighting."""
+    subject, data = presence(A)
+    off = json.dumps({**json.loads(data), "reviewers": "none"}).encode()
+    for wish_at, at in ((NOW - 1800, NOW - 1500), (NOW - 1200, NOW - 600)):
+        f = Fleet()
+        feed = Feed(f)
+        for row in (presence(A), presence(B), att(A), att(B), member(A), member(B),
+                    (f"presence.crown.dev.{B}", encode_claim())):
+            feed(*row, at=NOW - 1800)
+        for seen in (NOW - 1800, NOW - 1500, NOW - 1200, NOW - 600):
+            if seen == wish_at:
+                feed(*wish(iat=int(wish_at)), at=wish_at)
+            if seen != NOW - 1800:
+                feed(subject, off, at=seen)
+                marks(f)
+        says_reviewers(feed, "designated")
+        assert marks(f)["reviewer"] == lapsed_at(at)
 
 
 def test_a_role_that_was_held_does_not_end_as_expired_and_a_lapsed_end_says_so() -> None:

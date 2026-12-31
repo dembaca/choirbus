@@ -50,17 +50,23 @@ class RoleBook:
     _answered: dict[str, dict[tuple[str, int], float]] = field(default_factory=dict)
     # agent -> role -> the last server time the console saw it held
     _held: dict[str, dict[str, float]] = field(default_factory=dict)
-    # home -> role -> the last server time the home's switch was seen off for it (no coordinator, no reviewers)
-    _switched: dict[str, dict[str, float]] = field(default_factory=dict)
+    # home -> role -> (first, last) server time the home's switch was seen off for it in its latest off period
+    # (no coordinator, no reviewers): the last lapses a wish from before it, the first is the card's "at"
+    _switched: dict[str, dict[str, tuple[float, float]]] = field(default_factory=dict)
+    # (home, role) the previous `switched` saw off: a sighting that continues one keeps its first time
+    _off_seen: set[tuple[str, str]] = field(default_factory=set)
 
     def switched(self, ad_hoc: set[str], off: set[str], now: float) -> None:
         """The homes seen without a coordinator and without designated reviewers now: an open `on` wish from
         before lapses (RT-6.70 step 8)."""
-        for homes, role in ((ad_hoc, "crown"), (off, "reviewer")):
-            for home in homes:
-                self._switched.setdefault(home, {})[role] = now
+        seen = {(home, role) for homes, role in ((ad_hoc, "crown"), (off, "reviewer")) for home in homes}
+        for home, role in seen:
+            by_role = self._switched.setdefault(home, {})
+            first = by_role[role][0] if (home, role) in self._off_seen and role in by_role else now
+            by_role[role] = (first, now)
+        self._off_seen = seen
 
-    def switched_at(self, home: str) -> dict[str, float]:
+    def switched_at(self, home: str) -> dict[str, tuple[float, float]]:
         return dict(self._switched.get(home, {}))
 
     def held(self, agent: str, role: str, at: float) -> None:
@@ -191,7 +197,7 @@ class Facts:
     reviewers_off: bool = False      # the home's hosts state "Designated Reviewers: No"
     held_at: dict[str, float] = field(default_factory=dict)        # RoleBook.history
     answered: set[tuple[str, int]] = field(default_factory=set)
-    switched: dict[str, float] = field(default_factory=dict)       # RoleBook.switched_at
+    switched: dict[str, tuple[float, float]] = field(default_factory=dict)   # RoleBook.switched_at
     wished: dict[str, float] = field(default_factory=dict)         # role -> the wish message's server time
 
 
@@ -199,7 +205,14 @@ def _lapsed(f: Facts, role: str, wish: roles.Wish) -> bool:
     """An `on` wish written before the home's switch was last seen off for the role (RT-6.70 step 8), by server
     times only: the console's own of that sight against the wish message's, never the wish's `iat`."""
     written = f.wished.get(role, 0.0)
-    return wish.want == "on" and 0.0 < written < f.switched.get(role, 0.0)
+    return wish.want == "on" and 0.0 < written < f.switched.get(role, (0.0, 0.0))[1]
+
+
+def _switched_off_at(f: Facts, role: str) -> float:
+    """When the switch was first seen off after the wish: its off period's first sighting, or for a wish written
+    within that period its last one."""
+    first, last = f.switched.get(role, (0.0, 0.0))
+    return first if f.wished.get(role, 0.0) < first else last
 
 
 def _outcome(f: Facts, role: str, wish: roles.Wish) -> roles.Outcome | None:
@@ -210,7 +223,7 @@ def _outcome(f: Facts, role: str, wish: roles.Wish) -> roles.Outcome | None:
 
 
 def _mark(state: str, until: int | None = None, why: str = "", note: str = "", at: float | None = None) -> Mark:
-    """A symbol's mark; times in ms: `until` its end, `at` when the switch was last seen off (`lapsed`)."""
+    """A symbol's mark; times in ms: `until` its end, `at` when the switch was first seen off after the wish (`lapsed`)."""
     out: Mark = {"state": state}
     if until is not None:
         out["until"] = until * 1000
@@ -233,7 +246,7 @@ def _closed(f: Facts, role: str, wish: roles.Wish | None) -> Mark | None:
     if (role, wish.iat) in f.answered or f.held_at.get(role, 0.0) >= wish.iat:
         return None                                  # it was held: ending it is no missed wish
     if _lapsed(f, role, wish):
-        return _mark("off", why="lapsed", at=f.switched.get(role))
+        return _mark("off", why="lapsed", at=_switched_off_at(f, role))
     return _mark("off", why="expired") if f.now >= wish.until else None
 
 
