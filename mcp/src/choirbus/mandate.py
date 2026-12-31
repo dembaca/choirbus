@@ -827,28 +827,60 @@ async def held(client: ChatPort, now: float | None = None) -> tuple[list[dict[st
     unsure: set[str] = set()
     only = switches(client)
     for cid in ids:
-        if cid == home_id:
-            continue
-        if only is None:  # step 10: the switches not known: no guest is judged, each is kept
+        got, kept = await _judged_guest(client, cid, home_id, mine, only, now)
+        if kept:
             unsure.add(cid)
-            continue
-        try:
-            fetched = _fetched.get(cid)
-            if fetched is None or now - fetched >= REFRESH_SEC:
-                await refresh(client, now, cid)
-            got = _reads.get(cid)
-            if got is None or (got.mandate is not None and got.mandate.source == SIGNED
-                               and now - got.at > STALE_PERIODS * REFRESH_SEC):
-                unsure.add(cid)  # never read, or the registrar's record gone stale
-                continue
-            m, _ = await current(client, now, cid)
-            if m is None or not (m.home_id == home_id or (not m.home_id and m.home.lower() == mine)):
-                continue
-            out.append({"id": cid, "name": (await client.get_channel(cid)).name or cid})
-        except Exception as exc:  # noqa: BLE001 — that guest is not judged this time
-            log.info("mandate: guest %s not judged: %s", cid, exc)
-            unsure.add(cid)
+        elif got is not None:
+            out.append(got)
     return out, unsure
+
+
+async def _judged_guest(client: ChatPort, cid: str, home_id: str, mine: str, only: bool | None,
+                        now: float) -> tuple[dict[str, str] | None, bool]:
+    """One guest of `held`: the dict to append ({id, name}) where its mandate names this
+    session's own home, (None, True) where the guest is not judged this time (the caller keeps
+    what it knows of it), (None, False) where it is judged and left out — the own channel, a
+    mandate of another home or none. Moved out of `held` only — same conditions, order and
+    texts; the refresh, the staleness test and the name check are `_refresh_due`, `_stale` and
+    `_names_own_home`, called at the same points."""
+    if cid == home_id:
+        return None, False
+    if only is None:  # step 10: the switches not known: no guest is judged, each is kept
+        return None, True
+    try:
+        await _refresh_due(client, cid, now)
+        got = _reads.get(cid)
+        if _stale(got, now):
+            return None, True  # never read, or the registrar's record gone stale
+        m, _ = await current(client, now, cid)
+        if not _names_own_home(m, home_id, mine):
+            return None, False
+        return {"id": cid, "name": (await client.get_channel(cid)).name or cid}, False
+    except Exception as exc:  # noqa: BLE001 — that guest is not judged this time
+        log.info("mandate: guest %s not judged: %s", cid, exc)
+        return None, True
+
+
+async def _refresh_due(client: ChatPort, cid: str, now: float) -> None:
+    """The guest's record read again where it is due (REFRESH_SEC apart), writing `_fetched` and
+    `_reads` — before the staleness test reads them, as in `held`. Moved out of `_judged_guest`
+    only — same conditions, order and texts."""
+    fetched = _fetched.get(cid)
+    if fetched is None or now - fetched >= REFRESH_SEC:
+        await refresh(client, now, cid)
+
+
+def _stale(got: _Read | None, now: float) -> bool:
+    """The guest's read never happened, or the registrar's record in it gone stale. Moved out of
+    `_judged_guest` only — same conditions, order and texts."""
+    return got is None or (got.mandate is not None and got.mandate.source == SIGNED
+                           and now - got.at > STALE_PERIODS * REFRESH_SEC)
+
+
+def _names_own_home(m: Mandate | None, home_id: str, mine: str) -> bool:
+    """The mandate names this session's own home — by its channel id, or, where it names no id,
+    by its name. Moved out of `_judged_guest` only — same conditions, order and texts."""
+    return m is not None and (m.home_id == home_id or (not m.home_id and m.home.lower() == mine))
 
 
 async def holder(client: ChatPort, m: Mandate, only: bool | None = None,

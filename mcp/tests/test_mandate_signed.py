@@ -439,3 +439,27 @@ async def test_the_trusted_gate_runs_before_the_replay_guard(chat):
     chat.mandate_records[WORK] = record(by=OTHER, name="visitor", set_at=NOW_MS - 120_000)
     got = await mandate._signed(chat, WORK, mandate._Read(kept, "", at=NOW), NOW + 200)
     assert got is not None and got.mandate is None and "not a trusted human" in got.why
+
+
+async def test_a_stale_guest_is_kept_without_current_being_called(chat, monkeypatch):
+    """#1892 (A3 order pin, written against the old code): per guest the refresh comes first,
+    then the staleness test, then `current` — a guest whose kept read is stale is kept (unsure)
+    WITHOUT `current` being called for it. Swapping the staleness test with `current` passes the
+    rest of this file unnoticed."""
+    called = []
+
+    async def current_stub(client, now, cid):
+        called.append(cid)
+        return None, ""
+
+    _guests(chat, GUEST)
+    monkeypatch.setattr(mandate, "current", current_stub)
+    monkeypatch.setitem(mandate._fetched, GUEST, NOW)          # read recently: no refresh due
+    monkeypatch.setitem(mandate._reads, GUEST, mandate._Read(
+        mandate.Mandate(post="p", home=HUB, home_id=WORK, by=HUMAN, by_id=HUMAN,
+                        at_ms=NOW_MS - 60_000, until_ms=NOW_MS + 7 * 86_400_000,
+                        source=mandate.SIGNED),
+        "", at=NOW - (mandate.STALE_PERIODS * mandate.REFRESH_SEC + 1)))
+    out, unsure = await mandate.held(chat, NOW)
+    assert out == [] and unsure == {GUEST}
+    assert called == []
