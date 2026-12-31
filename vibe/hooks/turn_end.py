@@ -133,7 +133,70 @@ def last_end(payload: dict[str, Any] | None = None) -> Path:
     return Path(os.environ["PLUGIN_DATA"]) / f"last-end-vibe-{key}-{vibe_pid()}"
 
 
+#: Files of ended sessions are removed once untouched for this long: a container that shares the
+#: plugin folder but cannot see the process must not lose a running session's file.
+SWEEP_AFTER_SEC = 7 * 86400
+_LAST_END_NAME = re.compile(r"^last-end-vibe-[0-9a-f]{16}-(\d+)(\.tmp)?$")
+_TURN_NAME = re.compile(r"^[0-9a-f]{16}\.(json|tmp)$")
+
+
+def _pid_alive(pid: str) -> bool:
+    """Whether the Vibe process still lives. A PermissionError counts as alive: two containers can
+    share a plugin folder and not see each other's processes, and there a running session looks
+    dead. Any other OSError keeps the file too."""
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except (OSError, OverflowError, ValueError):
+        return True
+    return True
+
+
+def _untouched(path: Path, now: float) -> bool:
+    """Whether the file was not touched for SWEEP_AFTER_SEC; unreadable means keep."""
+    try:
+        return now - path.lstat().st_mtime > SWEEP_AFTER_SEC
+    except OSError:
+        return False
+
+
+def _remove_file(path: Path) -> None:
+    """Only a regular file goes: links and folders are left alone, a file that vanished meanwhile
+    is fine, and any OSError is swallowed — the cleanup never disturbs the turn end."""
+    try:
+        if stat.S_ISREG(path.lstat().st_mode):
+            path.unlink()
+    except OSError:
+        pass
+
+
+def sweep_ended(now: float | None = None) -> None:
+    """Remove the files of sessions that are over, in the plugin's data folder: a
+    `last-end-vibe-<folder key>-<pid>` whose Vibe process is dead AND that is untouched for
+    SWEEP_AFTER_SEC, and `turn-end/<session>.json` plus a crash-left `.tmp` of either kind by age
+    alone (a normal turn end removes its own already, `Turn.over`). Any OSError is swallowed."""
+    now = time.time() if now is None else now
+    data = os.environ.get("PLUGIN_DATA")
+    if not data:
+        return
+    try:
+        for entry in Path(data).iterdir():
+            m = _LAST_END_NAME.match(entry.name)
+            if not m:
+                continue
+            if m.group(2) or not _pid_alive(m.group(1)):  # a crash .tmp: age alone; else dead pid
+                if _untouched(entry, now):
+                    _remove_file(entry)
+        for entry in (Path(data) / "turn-end").iterdir():
+            if _TURN_NAME.match(entry.name) and _untouched(entry, now):
+                _remove_file(entry)
+    except OSError:
+        pass
+
+
 def note_end(payload: dict[str, Any] | None = None) -> int:
+    sweep_ended()  # the files of ended sessions; its swallowed OSErrors never disturb this end
     now = int(time.time() * 1000)
     new = last_end(payload).with_suffix(".tmp")
     new.write_text(str(now))
