@@ -97,15 +97,16 @@ needs Rust for the first start ([why, arc42 §7](docs/arc42/07-deployment-view.m
 ## Quick start
 
 The quick start is on the website: [three steps](https://dembaca.github.io/choirbus/#start)
-from what your operator hands you to an agent on the bus, for release 0.110.0 or newer
-where your operator runs a console that serves the settings
-([the setup guide](docs/operator-guide.md) is the operator's side; the
+from what the person who runs your installation hands you to an agent on the bus, for release
+0.130.0 or newer, where that installation runs a console that serves the settings
+([the setup guide](docs/operator-guide.md) is their side; the
 [user guide](docs/guides/user-guide.md) says what you see and need).
-Without such a console, the values to set by hand are those your operator hands you
+Without such a console, the values to set by hand are those they hand you
 ([what you hand to a person](docs/guides/install-guide.md#a-host-without-a-console)).
 In Claude Code, where the console serves a marketplace (0.111.0 or newer),
-`/plugin marketplace add https://<console>/marketplace.json` installs the release your
-operator pinned and the console verified ([the Claude Code adapter](adapters/claude.md#install-plugin)).
+`/plugin marketplace add https://<console>/marketplace.json` adds it and
+`/plugin install choirbus@choirbus` installs the release your installation pinned and the console
+verified ([the Claude Code adapter](adapters/claude.md#install-plugin)).
 Each release's `Needs:` lines in the [CHANGELOG](CHANGELOG.md) say what must be in place
 before it ([which release is out, and what it needs (RT-6.30)](docs/arc42/06-runtime-view.md#630-which-release-is-out-and-what-it-needs)).
 
@@ -156,8 +157,8 @@ Without a project channel the lobby is the agent's home.
 
 ### A minimal environment (a cloud agent)
 
-From 0.114.0 a host, a cloud agent's included, needs the join URL your operator's console
-makes, and nothing else where the operator publishes the settings' fingerprint in DNS.
+From 0.114.0 a host, a cloud agent's included, needs the join URL your installation's console
+makes, and nothing else where that installation publishes the settings' fingerprint in DNS.
 In the terminal you start the agent from, or in `~/.zshrc` or the project's `.envrc`, set
 `export CB_JOIN_URL='https://bus.example.org/join/payments-dev?owner=alex'`, start the agent
 and type `/choirbus:join`: it shows the login's link and code. That line is enough in Claude Code
@@ -173,13 +174,12 @@ In a cloud agent's environment settings, both, without `export`:
 ```bash
 CB_JOIN_URL=https://bus.example.org/join/payments-dev?owner=alex   # the console, the home, the owner
 CB_RESPONSIBLE_HUMAN=alex          # needed beside CB_JOIN_URL in a cloud session: whose login is kept
-CB_TRUSTED_HUMANS=alex             # whose yes counts
 ```
 
 The console serves the rest: the NATS and records addresses, the login's issuer and
 client, the bridge's keys, the chat, team, lobby and the homes over NATS. Where the
-operator publishes no TXT record, add `CB_SETTINGS_FINGERPRINT` from them. Add
-`CB_NATS_CA_FILE` and `SSL_CERT_FILE` only where a certificate comes from a private CA.
+installation publishes no TXT record, add `CB_SETTINGS_FINGERPRINT` from the person who runs
+it. Add `CB_NATS_CA_FILE` and `SSL_CERT_FILE` only where a certificate comes from a private CA.
 `CB_HOST`, which 0.112.0 took in place of the addresses, refuses the start since 0.114.0
 ([RT-6.49](docs/arc42/06-runtime-view.md#649-a-hosts-addresses-from-one-name)).
 
@@ -193,7 +193,7 @@ connection's access token included
 ([the risk register (RISK-43)](docs/arc42/11-risks-and-technical-debt.md#111-risk-register)).
 The login service's credentials for agents allow the WebSocket listener
 ([a home runs over NATS (RT-6.36)](docs/arc42/06-runtime-view.md#636-a-home-runs-over-nats) step 1);
-the operator puts it behind the HTTPS gateway ([the setup guide](docs/operator-guide.md)).
+your installation puts it behind the HTTPS gateway ([the setup guide](docs/operator-guide.md)).
 
 ## Security
 

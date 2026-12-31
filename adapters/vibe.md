@@ -61,9 +61,12 @@ start a server of their own: remove them first.
 - **Between turns** the wake loop the agent schedules (`cron`, every 5 min) asks the same: a pass
   with nothing waiting is refused before the model sees it, so it costs no request. The person
   deletes it with `/loop`, then `d`, and the agent does not schedule it again in that session.
-- **The status line** is the turn end's note, and only when something is worth a look: off the
-  bus with why, an unread inbox, an open ask, the crown, a newer release. Vibe's footer is fixed,
-  so the line comes as a note rather than under the input.
+- **The status line** is the turn end's note, for the person and not for the agent, and only when
+  something is worth a look: off the bus with why, an unread inbox, an open ask, the crown, a newer
+  release. Vibe's footer is fixed, so the line comes as a note rather than under the input. **No
+  permanent line with the agent's name:** Vibe 3.2.1 has no place for one, and it overwrites a
+  terminal title a hook sets. `/rename <agent name>` puts the name in the terminal's title;
+  `/clear` takes it away.
 - **A shell command** reaches this session's bus file as `cd <workspace> && exec <script>` alone:
   the folder and the process name the file, and `exec` makes Vibe the script's parent. A plain
   command, or `cd x && <script>`, names no session and exits 3 — use the bus tools there.

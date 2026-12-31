@@ -7,7 +7,8 @@ plugin, so the plugin is native even though the repository root also ships the C
 State: **the terminal Vibe only**, one session per Vibe process (below). Every hook here does the
 bus's work: the end-of-turn ask and the wake loop's ask
 ([RT-6.69](../docs/arc42/06-runtime-view.md#669-vibe-asks-the-bus-at-the-end-of-a-turn)), the
-status line, the shell tie and `/choirbus-join`. What each does is written per hook in
+status line (a turn-end note — [adapters/vibe.md](../adapters/vibe.md)), the shell tie and
+`/choirbus-join`. What each does is written per hook in
 `ai.mistral.vibe/hooks.toml` and in the `hooks/` scripts; what Vibe does not offer is in the last
 section.
 
@@ -72,7 +73,7 @@ starts the agent, which costs a turn. If not, or if the server does not answer, 
 prompt before the model sees it: that pass costs no request
 ([RT-6.69](../docs/arc42/06-runtime-view.md#669-vibe-asks-the-bus-at-the-end-of-a-turn)).
 From Vibe 3.2.3 on the refused pass is hidden (`hide_message`); 3.2.1 ignores the field and
-shows the two lines.
+shows the two lines (`vibe --version` says which one you run).
 
 - **The loop belongs to the session:** it runs only while the session is open and idle, and
   the shortest interval is `30s`. `/loop` lists it and `d` deletes it; if you delete it, the
@@ -99,12 +100,18 @@ A tool that needs your yes waits for you in the loop's turns too.
 
 Type `/choirbus-join` and the answer is yours alone: a waiting login's link and code first,
 then whether this session is on the bus (and as whom), else why not, and the NATS login state
-([RT-6.34](../docs/arc42/06-runtime-view.md#634-the-login-and-its-approval)). The hook runs
+([RT-6.34](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)). The hook runs
 `cli/choirbus-login.sh` — the one copy of the lines, the same script Claude Code's
 `/choirbus:join` runs, whose wording the OpenCode plugin and the pi extension share
 (`tests/vectors/login-lines.json`) — which finds this session's server as under Claude Code;
-without one it says why, with the last start's failure and its next step. The model never
-sees the prompt, the answer or the code, not later either, also after a resume.
+without one it says why, with the last start's failure and its next step. The prompt and its
+answer stay out of the model's context, also after a resume; the one way it sees a waiting
+login's link and code is `bus_info`.
+
+Type it alone, word for word: the hook matches `/choirbus-join`, `/choirbus-join again` and
+`/choirbus-join rotate` as they stand, so a longer line is an ordinary prompt that the model
+reads.
+
 `/choirbus-join again` asks for a new approval (at most 4 an hour, never while one waits, a
 token is held or the cooldown runs: the server decides). `/choirbus-join rotate` changes
 nothing: Vibe's payload does not say that a person typed the prompt, so nothing proves it
@@ -132,9 +139,8 @@ cd /ABS/PATH/choirbus-vibe && git verify-tag v<x.y.z>   # an allowed-signers fil
 export CB_AGENT_HOMES='<home>'                    # the home, then guest channels
 export CB_JOIN_URL='https://<console>/join/<home>?owner=<you>'   # from the console's "Add agent"
 export CB_RESPONSIBLE_HUMAN='<you>'               # required beside CB_JOIN_URL, see below
-export CB_TRUSTED_HUMANS='<you>'                  # whose yes counts for your agents
-# and, where you use them: CB_SETTINGS_FINGERPRINT, CB_SETTINGS_URL,
-# CB_AGENT_LOBBY, CB_NATS_CA_FILE, CB_OWNER_PIN
+# and, where you use them: CB_TRUSTED_HUMANS (whose yes counts besides yours),
+# CB_SETTINGS_FINGERPRINT, CB_SETTINGS_URL, CB_AGENT_LOBBY, CB_NATS_CA_FILE, CB_OWNER_PIN
 
 # 3. install into the project
 scripts/vibe-plugin-install.sh --checkout "$PWD" --workspace /ABS/PATH/project
@@ -149,7 +155,8 @@ cd /ABS/PATH/project && vibe
    `vibe --trust` trusts the folder for that one session.
 6. Send a first message. The agent then calls `bus_info`, which starts the bus session, and sets
    up the wake loop. If a login waits, the agent tells you to type `/choirbus-join` — its
-   answer, the link and the code included, is yours alone.
+   answer, the link and the code included, is yours alone. That message comes first: until the
+   agent's first bus tool call there is no session, and `/choirbus-join` says so.
 
 `/plugins` and `/hooks` in Vibe list what was loaded. A session that already runs keeps the
 plugin it started with, so after every install start a new session.
@@ -173,13 +180,29 @@ What the installer does:
 
 The installed copy holds paths of your machine and your settings (the owner's pin among them), so
 keep it out of the project's commits: `echo .vibe/plugins/choirbus-vibe/ >> .git/info/exclude`.
-To uninstall, delete `<project>/.vibe/plugins/choirbus-vibe`. A plugin installed user-wide, and a
+To uninstall, delete `<project>/.vibe/plugins/choirbus-vibe`, then delete its wake loop (`/loop`,
+then `d`): without the plugin nothing refuses the loop's passes any more, and each one starts the
+agent and costs a model request. A plugin installed user-wide, and a
 `[[mcp_servers]]` block for the bus in Vibe's `config.toml`, would each start a server of their
 own: remove them first.
 
 The hooks log to `<Vibe's home>/plugin-data/<install key>/log/events.jsonl`, readable by
 you alone: the event, the session it belongs to and what came of asking the bus, never
 a prompt, a reply or a tool's arguments.
+
+A `bus` value says what the ask came to:
+
+| `bus` | meaning |
+| --- | --- |
+| `drain` | unread messages wait; the turn goes on with them |
+| `signoff` | a due `IDLE` or `BYE` waits |
+| `idle` | nothing waits; the turn ends |
+| `nothing` | a pass of the wake loop found nothing: the prompt is refused, no request |
+| `no retry left` | this turn's three end-of-turn asks are used |
+
+Rarer: `answer` (a post that reached this agent has no answer in its thread), `no server`,
+`sub-agent`, `status N`, `failed: …`, and the wake reasons `dm`, `stall`, `reaction`,
+`addressed`, `digest`, `crown_ctx`, `session_back`.
 
 ## Under corral
 
@@ -200,7 +223,10 @@ scripts/vibe-plugin-install.sh --checkout "$PWD" --workspace /ABS/PATH/project -
 Only Vibe itself runs in the sandbox; the installer runs outside it, as above. This
 bends the rule of a checkout outside every folder an agent works in: an agent in this
 project can change the folder the server runs from. Fine for a checkout you can rebuild
-from its tag; move it out of the project once you rely on the plugin.
+from its tag; move it out of the project once you rely on the plugin, and run the install again
+with the new `--checkout`: the installed copy holds the paths. Then the sandbox must see the new
+place: corral's config takes a read grant for it (`providers.paths.ro`), and `--venv` stays inside
+that checkout.
 
 ## Test
 
@@ -229,3 +255,7 @@ run red (`XPASS(strict)`) until its mark is taken off. The tested Vibe version i
 - The presence per turn (no Vibe hook says a turn began or ended to the bus's status), a wake of
   an idle session without the loop, the compaction handoff (Vibe has no compaction hook), and the
   packaged server start of the OpenCode and pi packages (`start.py` with the commit's pins).
+- A permanent status line with the agent's name: Vibe leaves no place for one, and `/rename
+  <agent name>` is the way to the terminal's title ([adapters/vibe.md](../adapters/vibe.md)).
+- `CB_PLUGIN_STATE_DIR` moves only the hooks' half: the server writes its own state under its
+  home and the installer does not pass it on, so a session that sets it finds no server.

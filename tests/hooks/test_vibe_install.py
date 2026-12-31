@@ -171,6 +171,30 @@ def test_a_join_url_needs_the_person_named_beside_it(machine: Machine, human: di
     assert not (machine.project / ".vibe").exists()
 
 
+#: `CORRAL_SANDBOX` set: the sandbox's `$HOME` is not the person's, so a venv built there is
+#: invisible to a Vibe outside the sandbox (README, *Under corral*).
+CORRAL = {"CORRAL_SANDBOX": "1"}
+
+
+def test_under_corral_it_stops_before_anything_is_written(machine: Machine) -> None:
+    """#532: the corral note came after the install; the run stops before the first write now."""
+    got = machine.install(settings=CORRAL)
+    assert got.returncode == 1
+    assert "runs under corral" in got.stderr
+    assert "--venv" in got.stderr
+    assert "Nothing was installed." in got.stderr
+    assert not (machine.project / ".vibe").exists()
+    assert not (machine.top / "home/uv-calls").exists()
+
+
+def test_under_corral_a_named_environment_installs_and_keeps_the_note(machine: Machine) -> None:
+    venv = machine.project / "mcp/.venv"
+    got = machine.install("--venv", str(venv), settings=CORRAL)
+    assert got.returncode == 0, got.stderr
+    assert machine.server_env()["UV_PROJECT_ENVIRONMENT"] == str(venv)
+    assert "ran under corral" in got.stdout
+
+
 def test_a_flag_sets_no_setting(machine: Machine) -> None:
     got = machine.install("--agent-homes", "lab")
     assert got.returncode == 2 and "unknown option" in got.stderr

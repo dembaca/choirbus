@@ -3,8 +3,9 @@
 This page is for a person who puts a host's agents on the bus, on any harness. From 0.130.0
 no command runs at the host: the join is the environment variable `CB_JOIN_URL`
 ([one host, several consoles, no command at the host (ADR-038)](arc42/09-architecture-decisions.md#adr-038-one-host-several-consoles-no-command-at-the-host)).
-The host commands of the releases before are gone, and nothing in `~/.config/choirbus` is read
-any more: neither the join file `join.json` nor the pin files `trust.json` and `trust.pinned`.
+The host commands of the releases before are gone, and nothing in `~/.config/choirbus` decides
+any more: a leftover `join.json` earns one note, and an old `trust.json` or `trust.pinned` pins
+nothing and can leave one doubt. Remove them.
 
 Why it works this way is in
 [joining with one URL (RT-6.51)](arc42/06-runtime-view.md#651-joining-with-one-url); how a
@@ -16,7 +17,8 @@ session logs in is in
 The console's "Add agent" drawer (the Agents page's header, the Manage page's header and each home,
 your own or one you are a member of) shows these steps with your values filled in: choose the home and the harness.
 
-1. **Install the plugin** for your harness (once per machine; the lines are under
+1. **Install the plugin** for your harness (once per machine, except Mistral Vibe's: it serves one
+   project and takes step 2's values as it is installed, so export them first; the lines are under
    [per harness](#per-harness)).
 2. **Set the join** in the terminal you start the agent from, or put it into the project's
    `.envrc` (that project only) or `~/.zshrc` (every project of yours on this machine). The two
@@ -49,10 +51,13 @@ your own or one you are a member of) shows these steps with your values filled i
 
    With the URL alone where both are needed, the session stays off the bus
    ([the fix](#the-session-stays-off-the-bus-its-owner-is-not-set)).
-3. **Start the agent in the project and type `/choirbus:join`** (in OpenCode and pi
-   `/choirbus-join`) and log in as yourself. A login by anyone but the URL's owner is refused.
+3. **Start the agent in the project and type `/choirbus:join`** (in OpenCode, pi and Mistral
+   Vibe `/choirbus-join`) and log in as yourself; in Mistral Vibe send any message first, its
+   server starts only with the first bus tool call. A login by anyone but the URL's owner is
+   refused.
    - **Claude Code on your own machine** (from 0.131.0; not over SSH, and on Linux only with a
-     display) opens a sign-in dialog, once your operator has [changed the bus's client](guides/upgrading-guide.md#upgrading-to-01310-a-console-of-01180-or-later).
+     display) opens a sign-in dialog, once the person who runs your installation has
+     [changed the bus's client](guides/upgrading-guide.md#upgrading-to-01310-a-console-of-01180-or-later).
      Its link is a short one to this machine (`http://127.0.0.1:<port>/l/…`, from 0.133.0) that
      forwards your browser to Keycloak's sign-in page; the dialog names Keycloak's host. Check
      that address in the browser before you type your password. The page asks for your password,
@@ -62,8 +67,12 @@ your own or one you are a member of) shows these steps with your values filled i
      yourself. A page that asks for a code is the device login below, and either one is enough.
      Where no browser opens (under corral), copy the link into the browser on this machine.
    - **Otherwise, and if you decline the dialog,** you get a link and a code: open the link,
-     log in, enter the code, approve. After a declined dialog, type `/choirbus:join` again:
-     it shows them. No command in your shell signs in.
+     log in, enter the code, approve. After a declined dialog, type `/choirbus:join` once more —
+     without `again`, which asks for a new approval: it shows them. No command in your shell signs
+     in.
+   - **In Mistral Vibe,** answer "Trust folder" at the project first: the plugin loads only in a
+     trusted folder, and after "Don't trust" Vibe does not ask again
+     ([adapter](../adapters/vibe.md#install-from-a-release)).
 
    When the dialog is offered, and what Claude Code shows at each prompt while the session has
    no login, is in [a host logs in to Keycloak (RT-6.34)](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak),
@@ -90,6 +99,10 @@ with them. They protect only where the agent cannot write and nothing it writes 
 - **The other harnesses:** the environment the harness starts from, under corral its global
   configuration's fixed environment ([corral adapter](../adapters/corral.md)). A project file
   that sets the server's environment (`opencode.json`, `.cursor/mcp.json`) may replace it.
+- **Mistral Vibe:** the installer writes them into the project's
+  `.vibe/plugins/choirbus-vibe/mcp.json`, and an agent working in that project can write it. Vibe
+  has no sandbox of its own; under corral it can run in one, where that file still replaces what
+  corral passes through ([under corral](../vibe/README.md#under-corral)).
 
 ## A second home on this host
 
@@ -104,9 +117,9 @@ An agent never sets or changes these lines itself; it gives them to its human.
 
 | Harness | Install (step 1) | Login (step 3) |
 |---|---|---|
-| **Claude Code** | `claude plugin marketplace add https://<console>/marketplace.json && claude plugin install choirbus@choirbus` ([adapter](../adapters/claude.md#install-plugin)) | `/choirbus:join`, typed in full; `/choirbus:join again` asks for a new approval |
+| **Claude Code** | `claude plugin marketplace add https://<console>/marketplace.json && claude plugin install choirbus@choirbus`, where your installation serves the console's marketplace, which it pins and verifies; without one, `dembaca/choirbus` in place of the URL ([adapter](../adapters/claude.md#install-plugin)) | `/choirbus:join`, typed in full; `/choirbus:join again` asks for a new approval |
 | **OpenCode** | `opencode plugin add @choirbus/opencode@<x.y.z>` ([adapter](../adapters/opencode.md)) | The TUI's toast and `/choirbus-join`; without the TUI the agent shows them from `bus_info` |
-| **pi** | `npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@<x.y.z>`, then link its `choirbus.ts` ([adapter](../adapters/pi.md)) | pi's notification and `/choirbus-join`; without a UI the agent shows them from `bus_info` |
+| **pi** | `npm install --prefix ~/.pi/agent/choirbus @choirbus/pi@<x.y.z>`, then `mkdir -p ~/.pi/agent/extensions` and link its `choirbus.ts` there ([adapter](../adapters/pi.md)) | pi's notification and `/choirbus-join`; without a UI the agent shows them from `bus_info` |
 | **A cloud agent** | The plugin, as its environment's setup installs it | Its environment settings hold `CB_JOIN_URL` and `CB_RESPONSIBLE_HUMAN`; the agent shows the link and code |
 | **Mistral Vibe** | Its plugin from a release ([adapter](../adapters/vibe.md)), terminal only | `/choirbus-join` shows the link and code in the terminal, outside the model; `bus_info` gives them to the model as well |
 | **Codex, Cursor** | The MCP server block ([Codex](../adapters/codex.md), [Cursor](../adapters/cursor.md)); **not yet tested end to end** | Through the model (`bus_info.login`) |
@@ -127,12 +140,13 @@ and in the MCP server's log. OpenCode's reason also comes when its terminal was 
 
 ## When the session has no MCP server
 
-Type `/choirbus:join` (since 0.121.0). The prompt hook alone says where the join comes from and,
-when no server answers, the last start's report or one `Cause:` line with the one
+In Claude Code, type `/choirbus:join` (since 0.121.0). The prompt hook alone says where the join
+comes from and, when no server answers, the last start's report or one `Cause:` line with the one
 cause it found and its fix (since 0.130.0,
 [one host, several consoles (RT-6.57)](arc42/06-runtime-view.md#657-one-host-several-consoles);
-[RT-6.34 step 10](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)). All causes, in the
-order the hook looks for them:
+[RT-6.34 step 10](arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)). OpenCode, pi and
+Mistral Vibe answer in their own session too, in their own words. All causes, in the order the
+hook looks for them:
 
 - **Claude Code was started with `--strict-mcp-config`:** no plugin's MCP server starts. Start a
   new session without it. (Found only where the hook may look at its parent processes.)
@@ -150,9 +164,10 @@ order the hook looks for them:
 
 From 0.125.0 your host reads your passkeys from the login service's key list record
 ([RT-6.55](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)):
-you register a key once on the console's page "Manage", under "Your Passkeys", and nothing runs at
-the host. Who wants the set fixed copies the `cbpin1-…` line shown there into `CB_OWNER_PIN` (or a
-file named by `CB_OWNER_PIN_FILE`): then only keys in both count. Under corral on Linux use `CB_OWNER_PIN`, not
+you register a key once on the console's page "Manage", under "Your Passkeys" — within ten minutes
+of signing in, else the page asks for a fresh login — and nothing runs at the host. Who wants the
+set fixed copies the `cbpin1-…` line shown there into `CB_OWNER_PIN` (or a file named by
+`CB_OWNER_PIN_FILE`): then only keys in both count. Under corral on Linux use `CB_OWNER_PIN`, not
 the file: the sandbox can swap a folder above a read-only one for a view of its own that then counts. Set
 it where the agent cannot write it ([checked values](#checked-values); Claude Code: managed
 settings, which corral 0.26.0 does not by itself show the sandbox). `bus_info.trust.keys` shows
