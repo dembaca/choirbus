@@ -197,10 +197,10 @@ def test_a_server_that_does_not_answer_says_so() -> None:
 def test_the_plain_rows_are_two_parts_and_the_workflow_offers_them() -> None:
     """30 minutes went by inside row 17 with 201 checks and none red: the rows are in two parts, not one higher limit."""
     ci = (COMPOSE / "ci.sh").read_text()
-    assert "plain-a | plain-b)" in ci and "ROWS=(1 2 3 4 5 6 7 8 9 10 11 12)" in ci
-    assert "ROWS=(15 16 17 18 19 20 25)" in ci
+    assert "plain-a | plain-b | plain-c)" in ci and "plain-a) ROWS=(1 2 3 4 5 6 7 8 9 10 11 12)" in ci
+    assert "plain-b) ROWS=(15 16 18 19 20 25)" in ci and "plain-c) ROWS=(17)" in ci
     workflow = (COMPOSE.parents[1] / ".github" / "workflows" / "testrig.yml").read_text()
-    assert "options: [all, plain-a, plain-b, long" in workflow and '"plain-a", "plain-b"' in workflow
+    assert "options: [all, plain-a, plain-b, plain-c, long" in workflow and '"plain-a", "plain-b", "plain-c"' in workflow
 
 
 def test_the_run_loop_uses_both_lines_and_the_old_host_is_out_of_secrets() -> None:

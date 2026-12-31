@@ -3,8 +3,9 @@
 # part's rows, the stack thrown away again, and the counts into the run's summary. The `compose` job of
 # .github/workflows/testrig.yml calls it once per part; what may change stands here, not there.
 #
-#   ./ci.sh plain-a              # rows 1-12: what a person checks in the lab, first half, no profile
-#   ./ci.sh plain-b              # rows 15-20 and 25: the same, second half
+#   ./ci.sh plain-a              # rows 1-12: what a person checks in the lab, first third, no profile
+#   ./ci.sh plain-b              # rows 15, 16, 18, 19, 20 and 25: the same, second third
+#   ./ci.sh plain-c              # row 17 alone: its own waits run into the quarters of an hour
 #   ./ci.sh long                 # rows 22, 23, 24 and 26: the ones that take minutes each
 #   ./ci.sh quickstart           # rows 13, 14 and 21: the quick start profile, its own stack
 #   ./ci.sh scripted            # the testrig's scripted rows on the stack (#1810: the same lab, real services)
@@ -27,9 +28,9 @@ fi
 
 PART=${1:-}
 case $PART in
-    plain-a | plain-b | long | quickstart | scripted | browser-alone | browser-quickstart) ;;
+    plain-a | plain-b | plain-c | long | quickstart | scripted | browser-alone | browser-quickstart) ;;
     *)
-        echo "ci.sh takes a part: plain-a, plain-b, long, quickstart, scripted, browser-alone, browser-quickstart (got '${PART:-}')" >&2
+        echo "ci.sh takes a part: plain-a, plain-b, plain-c, long, quickstart, scripted, browser-alone, browser-quickstart (got '${PART:-}')" >&2
         exit 2
         ;;
 esac
@@ -100,13 +101,18 @@ export CB_SMOKE_NO_DETAIL=1
 export CB_SMOKE_RESULTS="$LOGS/results"
 
 case $PART in
-    plain-a | plain-b)
+    plain-a | plain-b | plain-c)
         # Row 6 is in the list and skips itself (gone since 0.118.0): without it this part's summary says "0 not
         # run" where ./smoke.sh says "1 not run", and the parts' union is then exactly 1 to 26.
-        # The rows are in two parts, not one with a higher limit: 30 minutes went by inside row 17 with 201 checks
-        # and none red (run 53026140029 of 2026-12-31), and the record now keeps one line at each row's start and
-        # end, so the next runs say which row takes what.
-        if [ "$PART" = plain-a ]; then ROWS=(1 2 3 4 5 6 7 8 9 10 11 12); else ROWS=(15 16 17 18 19 20 25); fi
+        # The rows are in three parts, not one with a higher limit: 30 minutes went by inside row 17 (run
+        # 53026140029), and with the record's row lines the split is measured now - plain-a 248 s for rows 1 to 12,
+        # rows 15 and 16 in 14 s, and row 17 alone past 20 minutes because it waits up to 16 minutes per grant
+        # (GRANT_SEC 300 s, LOSS_SEC 960 s in smoke_rows_console.py).
+        case $PART in
+            plain-a) ROWS=(1 2 3 4 5 6 7 8 9 10 11 12) ;;
+            plain-b) ROWS=(15 16 18 19 20 25) ;;
+            plain-c) ROWS=(17) ;;
+        esac
         SEED=--up
         ;;
     long)
@@ -125,13 +131,14 @@ esac
 
 # The limits are guesses, and stand beside the phase they bound: only a few rows have a measured time (24 about
 # 22 min, 26 about 10), a warm seed.sh --up was 39 s and a cold runner adds the first pull and the three builds: a
-# seeded stack takes 161 to 220 s on a runner of today. Each half of the plain rows gets 20 minutes, until the record's
-# row lines say how long each row really takes.
+# seeded stack takes 161 to 220 s on a runner of today. The plain rows are three parts of 20, 20 and 40 minutes, the
+# last one row 17 alone, whose waits go into the quarters of an hour by their own numbers.
 # Each part's sum stays below the job's 90 minutes (.github/workflows/testrig.yml), so that this script and not
 # GitHub ends a run that hangs - only then its logs are shown.
 case $PART in
     plain-a) SEED_LIMIT=12 ROWS_LIMIT=20 ;;
     plain-b) SEED_LIMIT=12 ROWS_LIMIT=20 ;;
+    plain-c) SEED_LIMIT=12 ROWS_LIMIT=40 ;;
     long) SEED_LIMIT=10 ROWS_LIMIT=60 ;;
     quickstart) SEED_LIMIT=12 ROWS_LIMIT=30 ;;
     scripted) SEED_LIMIT=12 ROWS_LIMIT=30 ;;
