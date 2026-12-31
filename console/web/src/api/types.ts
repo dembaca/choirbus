@@ -35,7 +35,7 @@ export const AGENT_STATES: readonly AgentState[] = [
 /** The card's harness decides the logo: these, else "other" (ADR-015 point 6). */
 // Held equal to natsbus.HARNESSES and stats.RUNTIMES by mcp/tests/test_console_records.py.
 export type Harness =
-  | "claude-code" | "opencode" | "cursor" | "codex" | "pi" | "other"
+  | "claude-code" | "opencode" | "cursor" | "codex" | "pi" | "vibe" | "other"
 
 export const HARNESS_LABEL: Record<Harness, string> = {
   "claude-code": "Claude Code",
@@ -43,6 +43,7 @@ export const HARNESS_LABEL: Record<Harness, string> = {
   cursor: "Cursor",
   codex: "Codex",
   pi: "pi",
+  vibe: "Mistral Vibe",
   other: "other",
 }
 

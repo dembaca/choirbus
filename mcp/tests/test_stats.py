@@ -295,14 +295,33 @@ def test_the_asks_summary_adds_the_wait_buckets_of_the_lines_that_carry_them():
 ])
 def test_the_harness_is_named_after_the_mcp_client(client, label, monkeypatch):
     monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.delenv("CB_VIBE_PID", raising=False)
     assert stats.harness(client) == label
 
 
 def test_without_a_client_name_the_environment_decides(monkeypatch):
     monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.delenv("CB_VIBE_PID", raising=False)
     assert stats.harness("") == "other"
     monkeypatch.setenv("CLAUDECODE", "1")
     assert stats.harness("") == "claude-code"
+
+
+def test_a_vibe_process_names_the_harness_vibe(monkeypatch):
+    """#1906: Vibe's MCP client introduces itself only as "mcp"; the process this server
+    serves names it (CB_VIBE_PID, #532), before the environment decides. A client that
+    gives its own name keeps it."""
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.delenv("CB_VIBE_PID", raising=False)
+    assert stats.harness("mcp") == "mcp"
+    assert stats.harness("") == "other"
+    monkeypatch.setenv("CB_VIBE_PID", "4242")
+    assert stats.harness("mcp") == "vibe"
+    assert stats.harness("") == "vibe"
+    assert stats.harness("pixel") == "pixel"
+    assert stats.harness("  Some Client  ") == "some client"
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert stats.harness("") == "vibe"
 
 
 @pytest.mark.asyncio
