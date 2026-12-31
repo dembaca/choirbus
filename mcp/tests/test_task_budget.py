@@ -456,6 +456,10 @@ async def test_busy_is_asked_again_within_the_deadline(rig: Rig, monkeypatch: py
             with pytest.raises(RequestError, match="busy"):  # a thread read, as at delivery
                 await port._history(HOME, thread="z" * 26)
             assert len(fake.asked) == first + 1
+            busy[0], first = 1, len(fake.asked)
+            with pytest.raises(RequestError, match="busy"):  # a thread read within a deadline neither (rugy)
+                await port._history(HOME, thread="z" * 26, timeout=2.0)
+            assert len(fake.asked) == first + 1
     finally:
         await port.stop()
 
@@ -659,5 +663,82 @@ async def test_the_bridge_request_keeps_since_and_the_floor_stays_local(
             assert wreach is not None and wreach.ended == DONE and len(whole) == 40
             fortnight = time.time() * 1000 - 14 * 86_400_000  # tasks.WINDOW_DAYS: the bridge's bound
             assert all(abs(a["since"] - fortnight) < 60_000 for a in fake.asked)
+    finally:
+        await port.stop()
+
+
+# --- rugy's review of 070b7998d ------------------------------------------------------------------
+
+
+async def test_an_older_bridges_forward_walk_says_when_it_was_cut(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1862 review, RT-6.14 step 3: an older bridge reads the window oldest first. Its walk to the
+    page cap with posts left, and a failed page, are `partial` through the one note (never a whole
+    or an empty window); a walk to the end is the whole window."""
+    from bridge_rig import P2, Refused
+
+    port, _inner = await _setup(rig, monkeypatch)
+    mode = ["endless"]
+
+    def older(payload: dict[str, Any]) -> Any:
+        if "newest" in payload:
+            return 'the history read\'s payload: json: unknown field "newest"'
+        if mode[0] == "fails":
+            return Refused("the bridge's Mattermost did not answer")
+        at = payload["since"] + 1
+        return _result([_post(P2, anchor="", create_at=at)], more=mode[0] == "endless", next_ms=at + 1)
+
+    try:
+        async with Bridge(rig, older):
+            got, reach = await port.posts_after_reach(0, channel_id=WORK, max_pages=3)
+            assert reach is not None and reach.partial and reach.reason == history_cache.FORWARD
+            assert "older bridge" in server._reach_note(reach)["read"]["text"] and server._cut_short([reach])
+            mode[0] = "fails"
+            got, reach = await port.posts_after_reach(0, channel_id=WORK, max_pages=3)
+            assert got == [] and reach is not None and reach.partial and server._cut_short([reach])
+            mode[0] = "whole"
+            got, reach = await port.posts_after_reach(0, channel_id=WORK, max_pages=3)
+            assert reach is not None and reach.ended == DONE and not server._cut_short([reach])
+    finally:
+        await port.stop()
+
+
+async def test_a_walk_without_a_deadline_is_bounded_all_the_same(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1862 review: the stall check's, ASSIGNMENTS' and the hand-over's walks have no caller's
+    deadline; with slow (or busy) pages they still end by WALK_MAX_SEC, partial as TIME, and the
+    next call goes on at the cursor."""
+    monkeypatch.setattr(history_cache, "WALK_MAX_SEC", 0.5)
+    port, _inner = await _setup(rig, monkeypatch)
+    try:
+        async with Bridge(rig, _pages_of(_window(40), 4, 0.15)):
+            began = time.monotonic()
+            got, reach = await port.posts_after_reach(0, channel_id=WORK)
+            assert time.monotonic() - began < 1.2
+            assert reach is not None and reach.partial and reach.reason == TIME and 0 < len(got) < 40
+    finally:
+        await port.stop()
+
+
+async def test_the_whole_answer_through_the_real_port_comes_within_the_budget(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1862 review, end to end: coordinator("tasks") on the real port, slow pages from the bridge
+    and a slow lookup after the read (the names): the answer comes within READ_BUDGET_SEC and a small
+    margin, and says it is not complete."""
+    monkeypatch.setattr(history_cache, "READ_BUDGET_SEC", 1.0)
+    port, _inner = await _setup(rig, monkeypatch)
+    monkeypatch.setattr(server, "_get_client", lambda: port)
+    monkeypatch.setattr(server, "_inbox", None)
+    monkeypatch.setattr(server, "_my_threads", set())
+
+    async def slow(*_a: Any, **_kw: Any) -> dict[str, str]:
+        await asyncio.sleep(10)
+        return {}
+
+    try:
+        async with Bridge(rig, _pages_of(_window(40), 4, 0.2)):
+            monkeypatch.setattr(port, "usernames", slow)
+            began = time.monotonic()
+            out = json.loads(await server.coordinator("tasks"))
+            assert time.monotonic() - began < 1.5, out
+            assert out["read"]["kind"] == "partial", out
     finally:
         await port.stop()

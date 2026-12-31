@@ -5971,10 +5971,10 @@ class NatsPort:
         a second read). A failed or malformed answer raises, which the reads turn into nothing:
         never Mattermost for a channel whose people are on the bus. `timeout` (#1862: the time a
         deadline leaves) bounds the wait for the lock and the request, at most HISTORY_SEC, and
-        within it a `busy` answer is asked again every HISTORY_BUSY_RETRY_SEC: a read cut at its
-        deadline still runs on the bridge, which refuses the next one while it does. `retry_busy`
-        (the window walk's pages only, never a thread read at delivery): without a `timeout` too,
-        for HISTORY_SEC at most, so a caller without a deadline after a cut one still reads whole.
+        with `retry_busy` (the window walk's pages only, never a thread read) a `busy` answer is
+        asked again every HISTORY_BUSY_RETRY_SEC, within it, else for HISTORY_SEC at most: a read cut
+        at its deadline still runs on the bridge, which refuses the next one while it does, and a
+        caller without a deadline after a cut one still reads whole.
         """
         bus = self._live()
         if bus is None or getattr(bus, "_nc", None) is None:
@@ -6127,9 +6127,10 @@ class NatsPort:
     async def _history_ask(self, bus: NatsBus, payload: Mapping[str, Any], timeout: float | None,
                            retry_busy: bool = False) -> Any:
         """`_history`'s request; a `busy` answer is asked again while time is left (#1862): within
-        a `timeout`, else with `retry_busy` for HISTORY_SEC."""
+        a `timeout`, else for HISTORY_SEC; only with `retry_busy` (the window walk's pages)."""
         end = None if timeout is None else time.monotonic() + timeout
-        retry_end = end if end is not None or not retry_busy else time.monotonic() + bridge_requests.HISTORY_SEC
+        # only with `retry_busy` (the window walk's pages, #1862 review): a thread read is never asked again
+        retry_end = None if not retry_busy else end if end is not None else time.monotonic() + bridge_requests.HISTORY_SEC
         while True:
             wait = None if end is None else min(bridge_requests.HISTORY_SEC, max(0.0, end - time.monotonic()))
             try:
@@ -6955,7 +6956,8 @@ class NatsPort:
                                 deadline: float | None = None,
                                 floor_ms: int | None = None) -> tuple[list[Post], history_cache.Reach | None]:
         """`posts_after` with how far this very read of people's posts reached and why it ended
-        (#1861, RT-6.14 step 3): None without a NATS home and for an older bridge's forward walk.
+        (#1861, RT-6.14 step 3): None without a NATS home; an older bridge's forward walk says its
+        own (`_forward_reach`).
         `deadline` (monotonic, #1862, the coordinator's): the read answers by then, cut as an error
         of TIME; an older bridge's forward walk keeps no deadline. `floor_ms` (#1862, ADR-047, the
         coordinator's reading window): the walk stops below it and the answer is
@@ -6965,15 +6967,31 @@ class NatsPort:
         name = await self.nats_name(cid)
         if name is None:
             return [], None  # no NATS home: no Mattermost to read
-        # the whole window, newest first (#457); an older bridge: forward, as before
+        # the whole window, newest first (#457); an older bridge: forward, as before. A walk without a
+        # caller's deadline (the stall check, ASSIGNMENTS, the hand-over) is bounded all the same
+        # (#1862 review): the busy retries of 25 pages could take many minutes.
+        deadline = deadline if deadline is not None else time.monotonic() + history_cache.WALK_MAX_SEC
         got = await self._history_back(name, since_ms=since_ms, pages=max(0, max_pages), deadline=deadline,
                                        floor_ms=floor_ms)
-        reach = got[1] if got is not None else None
-        mm = got[0] if got is not None else await self._history_posts(
-            name, since_ms=since_ms, per_page=None, pages=max(0, max_pages))
+        mm, reach = got if got is not None else await self._forward_reach(name, since_ms, max(0, max_pages))
         mm = await self._unmirrored(name, mm)  # the bridge's copies: NATS has them (RT-6.36 step 4)
         posts = self._merged(name, mm, lambda p: p.create_at >= since_ms)  # since, as Mattermost's
         return history_cache.floored(self._rehung(posts, {p.id for p in mm}), floor_ms), reach
+
+    async def _forward_reach(self, channel: str, since_ms: int, pages: int) -> tuple[list[Post], history_cache.Reach]:
+        """An older bridge's forward walk with how far it reached (#1862, rugy's review), so the one
+        note says a cut: a failed or malformed page is `partial` with its reason (nothing read, never
+        an empty window), the page cap with posts left `partial` too (`history_cache.FORWARD`: the
+        oldest posts were read, the newest may be missing), a walk to the end the whole window."""
+        now = self._history_now_ms()
+        try:
+            posts, more = await self._history_walk(channel, since_ms=since_ms, per_page=None, pages=pages,
+                                                   strict=True)
+        except Exception as exc:  # noqa: BLE001 — nothing read, said so
+            return [], history_cache.Reach(now, history_cache.ERROR, _why(exc), newest_failed=True)
+        if more:
+            return posts, history_cache.Reach(now, history_cache.ERROR, history_cache.FORWARD, newest_failed=True)
+        return posts, history_cache.Reach(self._history_since(since_ms), history_cache.DONE)
 
     def _rehung(self, posts: list[Post], mm_ids: set[str]) -> list[Post]:
         """The work channel's read for tasks and the stall check (RT-6.14 step 3): an agent's

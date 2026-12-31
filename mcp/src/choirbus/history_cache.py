@@ -31,6 +31,7 @@ from collections.abc import Awaitable, Callable, Coroutine, Iterable, Mapping, S
 from types import MappingProxyType
 from typing import Any
 
+from . import a2a
 from .ids import _ID
 
 log = logging.getLogger(__name__)
@@ -47,6 +48,8 @@ TIME = "time"  # an error's reason: the caller's deadline came before the read w
 READ_BUDGET_SEC = 40.0  # the time a coordinator answer may take, all of it (#1862), as list_recent's
 WALK_SHARE = 0.75  # the share of it the walk may spend: the rest builds the answer (names, trust, asks)
 LATE = "late"  # an error's reason: the read was through, the answer built from it was not (#1862)
+FORWARD = "forward"  # an error's reason: an older bridge's oldest-first walk stopped with posts left (#1862)
+WALK_MAX_SEC = 120.0  # the bound of a walk whose caller has no deadline (the stall check, ASSIGNMENTS, #1862)
 RANGE_MAX_SEC = 1800.0  # a range is renewed by older pages only this long after its first read (#1862)
 _clock = time.monotonic  # the walks' clock (a test sets it)
 _SLACK = 0.05  # a timer may fire this early: a request that failed this close to the deadline ran out of time
@@ -107,8 +110,8 @@ def floored(posts: Sequence[Any], floor_ms: int | None) -> list[Any]:
 
 
 def _card(p: Any) -> bool:
-    """Whether `p` may carry its author's card (a2a.card_of: the props' card, or a HELLO)."""
-    return p.kind == "HELLO" or "agent_card" in p.props
+    """Whether `p` carries its author's card (a2a.card_of: the props' card, or a HELLO's text)."""
+    return p.kind == "HELLO" or a2a.card_of(p) is not None
 
 
 async def roots_back(client: Any, posts: Sequence[Any], since_ms: int,
@@ -169,20 +172,26 @@ class Reach:
         """The line a tool answer carries for it: `partial` on an error, `window` for a read that
         covers its reading window (#1862: no cut), `read_back_to` at the cap."""
         when = _utc(self.back_to_ms)
-        if self.ended == ERROR and self.reason == LATE:
-            return {"kind": "partial", "text": _LATE_TEXT}
-        if self.ended == ERROR and self.reason == TIME:
-            return {"kind": "partial", "text": _TIME_NEWEST if self.newest_failed else
-                    f"the read ran out of time: people's posts reach back to {when} only; ask again"}
         if self.ended == ERROR:
-            return {"kind": "partial", "text": f"the bridge's history read failed ({self.reason}): "
-                    f"people's posts reach back to {when} only; ask again"}
+            return {"kind": "partial", "text": self._partial(when)}
         if self.floor_ms is not None and (self.ended == DONE or self.back_to_ms <= self.floor_ms):
             return {"kind": WINDOW, "text": _window_text(self.floor_ms, self.floor_ms <= self.back_to_ms)}
         if self.ended == CAP:
             return {"kind": "read_back_to", "text": f"people's posts read back to {when}; "
                     "older ones of the 14-day window are left out"}
         return None
+
+
+    def _partial(self, when: str) -> str:
+        """The text of a partial read's note, by its reason."""
+        if self.reason == LATE:
+            return _LATE_TEXT
+        if self.reason == FORWARD:
+            return _FORWARD_TEXT
+        if self.reason == TIME:
+            return _TIME_NEWEST if self.newest_failed else (
+                f"the read ran out of time: people's posts reach back to {when} only; ask again")
+        return f"the bridge's history read failed ({self.reason}): people's posts reach back to {when} only; ask again"
 
 
 def _utc(ms: int) -> str:
@@ -204,6 +213,8 @@ def late() -> Reach:
     return Reach(int(time.time() * 1000), ERROR, LATE, newest_failed=True)
 
 
+_FORWARD_TEXT = ("an older bridge reads the window oldest first and stopped at its page cap: the newest "
+                 "people's posts may be missing; ask again after the bridge is updated")
 _LATE_TEXT = ("the answer ran out of time after the read: it is not complete and may be empty for that "
               "alone, never a sign that nothing is open; ask again")
 _TIME_NEWEST = ("the read ran out of time before even the newest posts were read: this answer is not "
