@@ -480,8 +480,8 @@ whose host is in doubt. A configured brake file that cannot be read answers
 503 `the emergency brake cannot be read` to everyone who gets that far (a
 console person the directory does not know yet is refused 403 by the login
 rule first). The API reads the caller's anchor only when the brake has a
-line; a directory that cannot be asked answers 503. Each hold is logged (`emergency brake`, `event` `held`, `by`,
-`sub`, `anchor`, the route).
+line; a directory that cannot be asked answers 503. Each hold is logged
+(`emergency brake`, `event` `held`, `by`, `sub`, `anchor`, the route).
 
 **Audit.** One JSON log line per issue and per refusal (`event` `issued` or
 `refused`) with the server id, the client's address, the connection's user
