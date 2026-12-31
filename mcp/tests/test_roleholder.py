@@ -775,6 +775,24 @@ async def test_a_later_record_whose_writer_is_not_known_yet_is_adopted_once_it_i
     assert [r.agent for r in roleholder.reviewers()] == ["rev2"]
 
 
+async def test_a_tick_only_one_beat_after_the_look_began_still_adopts_the_record_of_a_writer_known_since(
+        bus: FakeBus) -> None:
+    """RT-6.70 step 5: crown0's login record came 5 s after the first tick, and no early tick ran: the next tick, a
+    full beat later and past LOOK_SEC, looks once more before it counts crown0's record as known, so the holder
+    adopts it instead of writing its old list."""
+    await _hold_with(bus, "rev1")
+    _echo(bus, "crown1", T0, 2)
+    del bus.owners["crown0"]
+    roleholder.offer_record("crown0", roles.encode_role_record(
+        [roles.Reviewer("rev2", T0 + 400, "active")], []), T0 + 400, 3)
+    await roleholder.hold(_view(), T0 + 3600)    # woke; crown0's login record is not here yet
+    assert roleholder.looking(T0 + 3600)
+    bus.owners["crown0"] = OWNER                 # 5 s later
+    await roleholder.hold(_view(), T0 + 3600 + 300)
+    assert [r.agent for r in roleholder.reviewers()] == ["rev2"]
+    assert [r["agent"] for r in _last(bus)["reviewers"]] == ["rev2"]
+
+
 @pytest.mark.parametrize(("presence_at", "kept"), [(T0 - 800 + 600, False), (T0 - 800 + 599, True)],
                          ids=["ended by its host", "just appointed, its echo not come yet"])
 async def test_an_adopted_active_entry_whose_host_states_no_review_long_after_the_record_is_left_out(
@@ -989,3 +1007,63 @@ async def test_a_new_wish_or_record_pulls_the_roles_tick_forward_once_never_besi
     await full
     await asyncio.sleep(0.2)
     assert runs == [client, client] and most == 1
+
+
+def _early_ticks(monkeypatch: pytest.MonkeyPatch, part: Any) -> None:
+    monkeypatch.setattr(lease, "_role_tick", part)
+    monkeypatch.setattr(lease, "ROLE_SOON_SEC", 0.02)
+    monkeypatch.setattr(lease, "LOOK_TICK_SEC", 0.03, raising=False)
+    monkeypatch.setattr(lease, "_role_client", None)
+    monkeypatch.setattr(lease, "_role_soon", None)
+    monkeypatch.setattr(lease, "_role_again", False, raising=False)
+
+
+async def test_while_the_holder_looks_early_ticks_follow_until_the_writer_is_known(
+        bus: FakeBus, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.70 step 5: after a gap the holder looks; the early ticks come every LOOK_TICK_SEC (lease.role_soon), not
+    one look per beat, so crown0's login record, which came only after the first early tick, is known at the next
+    one, which adopts crown0's record; then the early ticks stop."""
+    await _hold_with(bus, "rev1")
+    _echo(bus, "crown1", T0, 2)
+    del bus.owners["crown0"]
+    roleholder.offer_record("crown0", roles.encode_role_record(
+        [roles.Reviewer("rev2", T0 + 400, "active")], []), T0 + 400, 3)
+    clock, runs = [float(T0 + 3600)], []        # woke after a gap
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+
+    async def part(_client: object) -> None:
+        runs.append(clock[0])
+        await roleholder.hold(_view(), clock[0])
+        if len(runs) == 2:                       # after the first early tick: crown0's login record is here
+            bus.owners["crown0"] = OWNER
+        clock[0] += 15
+
+    _early_ticks(monkeypatch, part)
+    await lease.role_tick(object())  # type: ignore[arg-type]   # the full tick: crown0 not known, it looks
+    assert roleholder.looking(clock[0])
+    for _ in range(50):
+        await asyncio.sleep(0.02)
+        if not roleholder.looking(clock[0]):
+            break
+    await asyncio.sleep(0.15)
+    assert len(runs) == 3                        # the full tick and two early ones in a row, then none
+    assert [r.agent for r in roleholder.reviewers()] == ["rev2"]
+    assert [r["agent"] for r in _last(bus)["reviewers"]] == ["rev2"]
+
+
+async def test_a_wish_that_comes_while_an_early_tick_runs_gets_one_more(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.70 step 4: a wish or record that arrives while an early tick runs is not left for the next beat."""
+    runs: list[object] = []
+
+    async def part(client: object) -> None:
+        runs.append(client)
+        if len(runs) == 2:
+            lease.role_soon()                    # came during the first early tick
+        await asyncio.sleep(0.01)
+
+    _early_ticks(monkeypatch, part)
+    client = object()
+    await lease.role_tick(client)  # type: ignore[arg-type]
+    lease.role_soon()
+    await asyncio.sleep(0.3)
+    assert runs == [client, client, client]

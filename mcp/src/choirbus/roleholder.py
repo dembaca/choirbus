@@ -613,11 +613,22 @@ def _look(me: str, now: float) -> None:
         _restart_watch(now)
         _look_until, _look_gap = now + LOOK_SEC, not reread
     if now >= _look_until:
+        if _look_until:
+            _catch_up(me, now)  # the look's last chance, before its writers count as known: a tick came late
         _look_until, _known_at = 0.0, max(_known_at, _known_writers())
         return
     found = _catch_up(me, now)
     if found == "adopted" or (found == "none" and not _look_gap):
         _look_until = 0.0
+
+
+def offer_login(agent: str) -> None:
+    """A login record of `agent` came: while the holder looks and keeps a role record of that agent, whose writer
+    may have been unknown until now, the roles' part runs early (lease.role_soon, RT-6.70 step 5)."""
+    if agent in _records and looking(time.time()):
+        from . import lease  # here: lease imports roleholder
+
+        lease.role_soon()
 
 
 def looking(now: float) -> bool:

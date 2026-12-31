@@ -3458,7 +3458,10 @@ async def _wish_step_aside(client: ChatPort, source: NatsSource, uid: str, name:
 _ROLE_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
 _role_client: ChatPort | None = None  # the client of the last full tick, for an early one
 _role_soon: asyncio.Task[None] | None = None
+_role_again = False  # a wish or record came while the early tick ran or waited: it runs once more
+_role_nudge: asyncio.Event | None = None  # set by such a one while an early tick waits for its LOOK_TICK_SEC
 ROLE_SOON_SEC = 2.0  # an early tick collects the wishes and records that come within this long
+LOOK_TICK_SEC = 15.0  # while the holder looks for a record written while it was away, it ticks this often
 
 
 def _role_lock() -> asyncio.Lock:
@@ -3469,31 +3472,75 @@ def _role_lock() -> asyncio.Lock:
     return lock
 
 
-def role_soon() -> None:
+def role_soon(delay: float | None = None) -> None:
     """A wish or a role record of this home newly arrived (natsbus): the roles' part of the tick runs about
     ROLE_SOON_SEC later instead of at the next beat (RT-6.70 step 4), once for all that come meanwhile, and never at
-    the same time as the full tick (`role_tick`'s lock). Nothing before the first full tick named the client."""
-    global _role_soon
-    if _role_client is None or (_role_soon is not None and not _role_soon.done()):
+    the same time as the full tick (`role_tick`'s lock). Nothing before the first full tick named the client. One
+    that comes while an early tick waits or runs makes that early tick run once more (`_role_again`)."""
+    global _role_soon, _role_again
+    if _role_client is None:
+        return
+    if _role_soon is not None and not _role_soon.done():
+        _role_again = True
+        if _role_nudge is not None:
+            _role_nudge.set()
         return
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
-    _role_soon = loop.create_task(_role_early(_role_client))
+    _role_again = False
+    _role_soon = loop.create_task(_role_early(_role_client, ROLE_SOON_SEC if delay is None else delay))
 
 
-async def _role_early(client: ChatPort) -> None:
+def _looking() -> bool:
+    from . import roleholder
+
+    return roleholder.looking(time.time())
+
+
+async def _role_early(client: ChatPort, delay: float) -> None:
+    """The early ticks: one after `delay`, again after ROLE_SOON_SEC while something came meanwhile, and every
+    LOOK_TICK_SEC while the holder looks for a record written while it was away (RT-6.70 step 5), so its 2 minutes
+    are ticks, not one look per beat. Bounded by the look's end; each tick under the lock, the sleeps outside it."""
+    global _role_again
+    while True:
+        await _nap(delay)
+        _role_again = False
+        await _role_locked(client)
+        if _role_again:
+            delay = ROLE_SOON_SEC
+        elif _looking():
+            delay = LOOK_TICK_SEC
+        else:
+            return
+
+
+async def _nap(delay: float) -> None:
+    """Waits `delay`; a wish or record that comes meanwhile (`role_soon`) cuts it to ROLE_SOON_SEC from then."""
+    global _role_nudge
+    nudge = _role_nudge = asyncio.Event()
+    try:
+        await asyncio.wait_for(nudge.wait(), delay)
+    except TimeoutError:
+        return
+    finally:
+        _role_nudge = None
     await asyncio.sleep(ROLE_SOON_SEC)
-    await role_tick(client)
 
 
 async def role_tick(client: ChatPort) -> None:
     """After the crown's tick (lease.heartbeat's watch, server.py), or early after a new wish or record
     (`role_soon`): the roles' part (`_role_tick`), one at a time, since both share the holder's and the reviewer's
-    state; never raises."""
+    state; never raises. While the holder looks after it, the early ticks follow every LOOK_TICK_SEC."""
     global _role_client
     _role_client = client
+    await _role_locked(client)
+    if _looking() and (_role_soon is None or _role_soon.done()):
+        role_soon(LOOK_TICK_SEC)
+
+
+async def _role_locked(client: ChatPort) -> None:
     async with _role_lock():
         await _role_tick(client)
 

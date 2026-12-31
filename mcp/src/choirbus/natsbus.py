@@ -469,6 +469,13 @@ def _roles_soon() -> None:
     lease.role_soon()
 
 
+def _login_came(agent: str) -> None:
+    """A login record came: a holder looking for that agent's record may know its writer now (roleholder)."""
+    from . import roleholder
+
+    roleholder.offer_login(agent)
+
+
 def _wellformed(s: str) -> bool:
     """False for a string with a lone surrogate: it has no UTF-8 form."""
     try:
@@ -7489,6 +7496,7 @@ class NatsBus:
                 self._records_on = True
                 self._latch_alias(t[2], att)  # #413: the own record's readable name
                 self._heed_key_list(t[2], att)
+                _login_came(t[2])
             else:
                 log.warning("nats bus: dropped a presence message with an unexpected subject")
         except MessageError as exc:
