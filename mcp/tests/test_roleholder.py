@@ -589,6 +589,22 @@ async def test_after_the_bounded_wait_of_a_reconnect_the_holder_looks_for_a_late
     assert [r.agent for r in roleholder.reviewers()] == ["rev2"]
 
 
+@pytest.mark.parametrize(("presence_at", "kept"), [(T0 - 800 + 600, False), (T0 - 800 + 599, True)],
+                         ids=["ended by its host", "just appointed, its echo not come yet"])
+async def test_an_adopted_active_entry_whose_host_states_no_review_long_after_the_record_is_left_out(
+        bus: FakeBus, presence_at: int, kept: bool) -> None:
+    """RT-6.70 step 5: the reviewer's host ended the role itself (the record still says `active`, no until); a new
+    holder leaves it out when the agent is reachable, its host states `reviewers` and no `review`, and that presence
+    is 10 minutes or more newer than the record. A reviewer just appointed, whose echo has not come yet, stays."""
+    roleholder.offer_record("crown0", roles.encode_role_record([roles.Reviewer("rev1", T0 - 900, "active")], []),
+                            T0 - 800, 1)
+    bus.cards["rev1"] = PresenceCard(reviewers="designated")
+    bus.presence["rev1"] = presence_at
+    bus.now = T0 - 800 + 600 + 30
+    await roleholder.hold(_view(), bus.now)
+    assert [r.agent for r in roleholder.reviewers()] == (["rev1"] if kept else [])
+
+
 async def test_no_tenure_before_the_holders_claim_is_in_view(bus: FakeBus) -> None:
     bus.places["crown1"] = None  # type: ignore[assignment]
     await roleholder.hold(_view(), T0)

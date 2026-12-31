@@ -331,6 +331,32 @@ def _adopt(record: roles.RoleRecord | None) -> None:
     _outcomes[:] = [HeldOutcome(o, _until_of(o)) for o in (record.wishes if record is not None else ())]
 
 
+ECHO_GAP_SEC = 600  # a presence this much newer than the adopted record that names no `review`: the role ended
+
+
+def _ended_by_host(entry: Reviewer, written: int, now: float) -> bool:
+    """Step 5: an adopted `active` entry whose role its reviewer's host has already ended (by the hour without a
+    holder, the switch or its `until`; the record kept no until): the agent is reachable (a fresh presence), its host
+    knows roles (it states `reviewers`), that presence names no `review` and the server wrote it ECHO_GAP_SEC or more
+    after the adopted record, so a reviewer just appointed, whose echo has not come yet, keeps its role."""
+    from .natsbus import PRESENCE_FRESH_SEC
+
+    if entry.state != "active" or _bus is None:
+        return False
+    card, at = _bus.card_of(entry.agent), _bus.presence_at(entry.agent)
+    clock = _bus.server_clock() or now
+    return at is not None and clock - at < PRESENCE_FRESH_SEC and card.reviewers is not None \
+        and card.review is None and at >= written + ECHO_GAP_SEC
+
+
+def _drop_ended(written: int, now: float) -> None:
+    gone = [r for r in _reviewers if _ended_by_host(r, written, now)]
+    for entry in gone:
+        log.info("roles: %s's host ended its role before this adoption: left out (RT-6.70 step 5)", entry.agent)
+    _reviewers[:] = [r for r in _reviewers if r not in gone]
+    _adopted.difference_update((r.agent, r.since) for r in gone)
+
+
 def _until_of(outcome: Outcome) -> int:
     held = _wishes.get((outcome.agent, outcome.role))
     return held.wish.until if held is not None and held.wish.iat == outcome.iat else 0
@@ -531,6 +557,7 @@ def _catch_up(me: str, now: float) -> None:
                  "step 5)", got.agent)
         _adopt(got.record)
         _adopted_at = written_of(got.agent)
+        _drop_ended(_adopted_at, now)
 
 
 async def hold(view: CrownView, now: float | None = None) -> None:
@@ -545,6 +572,7 @@ async def hold(view: CrownView, now: float | None = None) -> None:
         got = picked(view.me, int(place), now)  # an error here takes no tenure up: no empty list is written
         _adopt(got.record if got is not None else None)
         _adopted_at = written_of(got.agent) if got is not None else 0
+        _drop_ended(_adopted_at, now)
         _tenure = int(place)
     elif _away(now):
         _catch_up(view.me, now)
