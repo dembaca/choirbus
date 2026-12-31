@@ -254,6 +254,30 @@ function mandateAnswer(signed: string | null, refused: unknown, second: string |
   else setLine({ text: mandateSentText(end), login: null })
 }
 
+/** The line after a save: what each step did, with the refusal's own login link where it has one. */
+function MandateLine({ line }: { line: { text: string; login: string | null } | null }) {
+  if (line === null) return null
+  return (
+    <p className="homes-note homes-follow__line" role="status">
+      {line.text}{line.login !== null && <> <a href={line.login}>Sign in again</a></>}
+    </p>
+  )
+}
+
+/** "Save with passkey": off where there is nothing to save, the record's rules refuse the choice, a save runs,
+ * or the home may not be saved now. */
+function MandateSaveButton({ h, mandate, problem, busy, off, onClick }: {
+  h: string; mandate: { home: string; until?: string; note?: string } | null | undefined
+  problem: string | null; busy: boolean; off: boolean; onClick: () => void
+}) {
+  return (
+    <button type="button" className="homes-primary" disabled={mandate === undefined || problem !== null || busy || off}
+      title={off ? NO_RIGHT_TIP : undefined}
+      aria-label={`Save the mandate of ${h} with the passkey`}
+      onClick={onClick}>Save with passkey</button>
+  )
+}
+
 /** "Save with passkey" and what follows it (#1383): the confirm dialog, then the two steps — the signed
  * record to the home's trust subject first, then the same choice over the login service, as hosts without the
  * key, older hosts and the mandate holder's side read that entry. Both steps are awaited and the line says
@@ -319,16 +343,10 @@ function MandatePasskey({ h, by, choice, mandate, quiet, onAct, noRight, fields 
   return (
     <>
       {fields(busy)}
-      <button type="button" className="homes-primary" disabled={mandate === undefined || problem !== null || busy || off}
-        title={off ? NO_RIGHT_TIP : undefined}
-        aria-label={`Save the mandate of ${h} with the passkey`}
-        onClick={() => { setLine(null); setAsk(true) }}>Save with passkey</button>
+      <MandateSaveButton h={h} mandate={mandate} problem={problem} busy={busy} off={off}
+        onClick={() => { setLine(null); setAsk(true) }} />
       {!quiet && problem !== null && <p className="homes-note homes-follow__line" role="alert">{problem}</p>}
-      {line !== null && (
-        <p className="homes-note homes-follow__line" role="status">
-          {line.text}{line.login !== null && <> <a href={line.login}>Sign in again</a></>}
-        </p>
-      )}
+      <MandateLine line={line} />
       {ask && <MandateAsk h={h} {...mandateSay(choice, nowSec())} busy={busy} onSign={() => { void save() }} onCancel={() => { setAsk(false) }} />}
     </>
   )
