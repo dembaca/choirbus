@@ -84,11 +84,13 @@ def say(*a: object) -> None:
 
 def ok(row: str, what: str) -> None:
     results.append((row, "PASS", what))
+    _record(row, True)
     say(f"   PASS {what}")
 
 
 def bad(row: str, what: str) -> None:
     results.append((row, "FAIL", what))
+    _record(row, False)
     say(f"   FAIL {what}")
 
 
@@ -123,9 +125,10 @@ def _detail(detail: object) -> str:
     return ": " + str(detail)[:300]
 
 
-# The run's own record, for a part whose log is withheld: the row, the check's place in it and whether it passed,
+# The run's own record, for a part whose log is withheld: the row, the result's place in it and whether it passed,
 # and where each row stands with its seconds. Numbers and a boolean, no text at all, so that a part can print the
-# record whatever its log holds.
+# record whatever its log holds. It is written by `ok` and `bad`, so a row that crashes without a failed check -
+# `long` ended with 902 results and not one red - is in it all the same.
 RECORD = "CB_SMOKE_RESULTS"
 _places: dict[str, int] = {}
 _started = time.monotonic()
@@ -152,14 +155,13 @@ def _number(row: str) -> int | None:
 
 
 def _record(row: str, passed: bool) -> None:
-    """A check of a row, at its place in it."""
+    """A result of a row, at its place in it: the checks and what a row says on its own, a crash included."""
     _places[row] = _places.get(row, 0) + 1
     if (number := _number(row)) is not None:
         _keep({"row": number, "check": _places[row], "ok": passed})
 
 
 def check(row: str, cond: bool, what: str, detail: object = "") -> bool:
-    _record(row, cond)
     if cond:
         ok(row, what)
     else:

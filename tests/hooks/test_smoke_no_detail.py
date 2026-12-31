@@ -103,6 +103,18 @@ def test_the_record_of_a_run_holds_numbers_and_a_boolean_only(
     assert not any(isinstance(value, str) for line in said for value in line.values())
 
 
+def test_a_crash_is_in_the_record_though_no_check_failed(
+        public: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A row can end in a crash the rows call `bad` with, and `long` then read 902 results and not one red."""
+    record = tmp_path / "results"
+    monkeypatch.setenv(smoke_common.RECORD, str(record))
+    smoke_common.progress("22", "start")
+    smoke_common.check("22", True, "the row is fine")
+    smoke_common.bad("22", smoke_common.crash(RuntimeError("boom")))
+    said = [json.loads(line) for line in record.read_text().splitlines() if "check" in line]
+    assert said == [{"row": 22, "check": 1, "ok": True}, {"row": 22, "check": 2, "ok": False}]
+
+
 def test_a_run_without_a_record_writes_nothing(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.delenv(smoke_common.RECORD, raising=False)
