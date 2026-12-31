@@ -134,19 +134,30 @@ async def roots_back(client: Any, posts: Sequence[Any], since_ms: int,
     (#1862); with how many roots are still missing (a failed read, past the limit or the deadline,
     or a root older than the 14-day window, which no read of the window holds)."""
     have = {p.id for p in posts}
-    want = list(dict.fromkeys(p.root_id for p in sorted(posts, key=lambda p: p.create_at, reverse=True)
-                              if p.root_id and p.root_id not in have))
+    want = _missing_roots(posts, have)
     out = list(posts)
     for root in want[:ROOTS_MAX]:
         if _out_of_time(deadline):
             break
-        for p in await _thread_of(client, root, deadline):
-            if p.id not in have and p.create_at >= since_ms:
-                have.add(p.id)
-                out.append(p)
+        await _take_root_replies(client, root, deadline, since_ms, have, out)
     if len(out) > len(posts):
         out.sort(key=lambda p: p.create_at)
     return out, sum(1 for r in want if r not in have)
+
+
+def _missing_roots(posts: Sequence[Any], have: set[Any]) -> list[Any]:
+    """The root ids of `posts` not among them, newest post first, each id once."""
+    return list(dict.fromkeys(p.root_id for p in sorted(posts, key=lambda p: p.create_at, reverse=True)
+                              if p.root_id and p.root_id not in have))
+
+
+async def _take_root_replies(client: Any, root: Any, deadline: float | None, since_ms: int,
+                             have: set[Any], out: list[Any]) -> None:
+    """The replies of `root`'s thread that are new and not older than `since_ms`, added to `out`."""
+    for p in await _thread_of(client, root, deadline):
+        if p.id not in have and p.create_at >= since_ms:
+            have.add(p.id)
+            out.append(p)
 
 
 async def _thread_of(client: Any, root: str, deadline: float | None) -> Sequence[Any]:
