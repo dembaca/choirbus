@@ -264,6 +264,7 @@ export function useFollowSave(to: FollowTo) {
     setState(null)
     setNote(null)
     // before the passkey (#1812): a login older than 10 minutes would have the send refused after the gesture
+    // own window block, not `loginWindow`: `same()` is checked before and after the pop-up, and a change stops with changedNow()'s words (#1892)
     const byClick = !popsUp(latest.current.fresh)
     if (!await freshFirst(api, latest.current.fresh, { setBusy, setNote })) return true
     if (!same()) return changedNow()
