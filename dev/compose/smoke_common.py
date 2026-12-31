@@ -262,6 +262,23 @@ def authd_log(since: str) -> str:
 LOGIN_STATES = frozenset({"token", "waiting", "cooling", "error", "starting", "none"})
 
 
+# The closed words of `bus_info.settings` (hostsettings.info): where the values came from, and from what the
+# fingerprint is. The gate that stops a login says "the console's served settings are not confirmed" and nothing
+# else; these two words are the why, and neither can carry a value.
+SETTINGS_SOURCES = frozenset({"hand", "none", "console", "cache"})
+FINGERPRINT_SOURCES = frozenset({"hand", "tls-only", "none"})
+
+
+def _settings_words(settings: object) -> str:
+    """Where the console's served settings stand, in their own closed words."""
+    if not isinstance(settings, dict):
+        return "settings unknown"
+    source, fingerprint = settings.get("source"), settings.get("fingerprint_source")
+    return ("settings source " + (source if isinstance(source, str) and source in SETTINGS_SOURCES else "other")
+            + ", fingerprint " + (fingerprint if isinstance(fingerprint, str) and fingerprint in FINGERPRINT_SOURCES
+                                  else "other"))
+
+
 def _login_words(state: object, took: int) -> str:
     """Where a login stands, in fixed words: one of the known states, and the whole seconds `bus_info` took."""
     word = state if isinstance(state, str) and state in LOGIN_STATES else "other"
@@ -402,7 +419,8 @@ class Agent:
             return "bus_info did not answer"
         took = int(time.monotonic() - from_)
         login = info.get("login") if isinstance(info, dict) else None
-        return _login_words(login.get("state") if isinstance(login, dict) else None, took)
+        said = _login_words(login.get("state") if isinstance(login, dict) else None, took)
+        return said + ", " + _settings_words(info.get("settings") if isinstance(info, dict) else None)
 
     async def on_bus(self, timeout: float = 90) -> dict:
         end = time.monotonic() + timeout

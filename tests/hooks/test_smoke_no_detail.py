@@ -133,6 +133,7 @@ def test_a_login_that_does_not_happen_says_why_in_fixed_words(
 
 
 ID = "k3j9x7w5k3j9x7w5k3j9x7w5q1"
+GATED = "no NATS login starts: the console's served settings are not confirmed"
 
 
 def test_a_public_run_prints_a_mattermost_id_as_id(
@@ -167,6 +168,19 @@ def test_the_login_state_is_one_fixed_word_with_the_seconds() -> None:
     said = asyncio.run(server.login_words())
     assert said.startswith("login state waiting, bus_info answered after ")
     assert "bus.example" not in said and "ABCD" not in said and "why" not in said
+
+
+def test_the_settings_of_a_gated_login_are_named_in_their_own_words() -> None:
+    """The gate that stops a login says only that the console's settings are not confirmed: these two words are why."""
+    server = _Answered({"login": {"state": "none", "reason": GATED},
+                        "settings": {"source": "cache", "fingerprint_source": "tls-only",
+                                     "console": "https://console.example/x", "pin": "abcdef"}})
+    said = asyncio.run(server.login_words())
+    assert said.endswith(", settings source cache, fingerprint tls-only")
+    assert "console.example" not in said and "abcdef" not in said
+    assert smoke_common._settings_words({"source": "surprise"}) == \
+        "settings source other, fingerprint other"
+    assert smoke_common._settings_words(None) == "settings unknown"
 
 
 def test_an_unknown_login_state_is_the_word_other() -> None:
