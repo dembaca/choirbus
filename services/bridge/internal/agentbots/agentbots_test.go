@@ -1627,3 +1627,113 @@ func TestThePostingPathStoresItsMarkBeforeTheJoin(t *testing.T) {
 		t.Fatal("the join was asked for before its mark was stored")
 	}
 }
+
+// #1892: after the creation the bot is whole - the bridge mark, the agent
+// account as its owner, the readable name, one token - and the creation runs
+// in the order that leaves no bot without an owner; a second run writes
+// nothing at all, and a restart finds the same bot instead of making one.
+func TestACreatedBotIsWholeAndASecondRunWritesNothing(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	var mu sync.Mutex
+	var keys []string
+	f.onKey = func(k string) {
+		mu.Lock()
+		defer mu.Unlock()
+		keys = append(keys, k)
+	}
+	b := newBots(t, f, aliceAgent())
+	if b.Bot(ctx, "agent-a", "home") == nil {
+		t.Fatal("the first run")
+	}
+	f.mu.Lock()
+	n := len(f.bots)
+	mark, owner, shown := f.bots["bot1"]["description"], f.bots["bot1"]["owner_id"], f.bots["bot1"]["display_name"]
+	tokens := len(f.tokens["bot1"])
+	f.mu.Unlock()
+	if n != 1 || mark != Marker+"agent-a" || owner != "alice" || shown != "agent-a" || tokens != 1 {
+		t.Fatalf("after the creation: %d bots, mark %v, owner %v, shown %v, tokens %d",
+			n, mark, owner, shown, tokens)
+	}
+	mu.Lock()
+	created := slices.Index(keys, "POST bots")
+	bound := -1
+	for i, k := range keys {
+		if strings.HasPrefix(k, "POST bots/") && strings.Contains(k, "/assign/") {
+			bound = i
+		}
+	}
+	mu.Unlock()
+	if created < 0 || bound < 0 || bound < created {
+		t.Fatalf("the bot was bound before it was made: create at %d, bind at %d", created, bound)
+	}
+	// the second run: the warm client answers, Mattermost is asked nothing
+	mu.Lock()
+	keys = nil
+	mu.Unlock()
+	f.mu.Lock()
+	calls := f.calls
+	f.mu.Unlock()
+	if b.Bot(ctx, "agent-a", "home") == nil {
+		t.Fatal("the second run")
+	}
+	f.mu.Lock()
+	after := f.calls
+	f.mu.Unlock()
+	if after != calls {
+		t.Fatalf("the second run asked Mattermost %d times", after-calls)
+	}
+	// a restart: the same bot, found, never made again
+	r := newBots(t, f, aliceAgent())
+	if r.Bot(ctx, "agent-a", "home") == nil {
+		t.Fatal("the restart")
+	}
+	f.mu.Lock()
+	again, bots := f.created, len(f.bots)
+	f.mu.Unlock()
+	if again != 1 || bots != 1 {
+		t.Fatalf("the restart made a bot: created %d, bots %d", again, bots)
+	}
+}
+
+// #1892: a sweep or a return cut off between two of its calls leaves a swept
+// mark behind, disabled or not; the next run finishes the job - plain mark back,
+// enabled again - and the bot is usable. A restart, so nothing of this run
+// remembers the sweep.
+func TestARestartFinishesASweepThatWasCutOff(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		disabled bool
+	}{{"the return cut off before the mark was put back", false},
+		{"the return cut off between the enable and the mark", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			ctx := context.Background()
+			f.mu.Lock()
+			f.users["bot9"] = map[string]any{"id": "bot9", "username": "bb-agent-a", "is_bot": true, "roles": "system_user"}
+			f.bots["bot9"] = map[string]any{"user_id": "bot9", "username": "bb-agent-a",
+				"description": Marker + "agent-a" + SweptSuffix, "owner_id": "alice"}
+			if tc.disabled {
+				f.bots["bot9"]["delete_at"], f.users["bot9"]["delete_at"] = int64(1), int64(1)
+			}
+			f.mu.Unlock()
+			if newBots(t, f, aliceAgent()).Bot(ctx, "agent-a", "home") == nil {
+				t.Fatal("a bot left swept is not usable")
+			}
+			f.mu.Lock()
+			mark := f.bots["bot9"]["description"]
+			disabled := f.bots["bot9"]["delete_at"] != nil
+			toggled := append([]string{}, f.toggled...)
+			f.mu.Unlock()
+			if mark != Marker+"agent-a" {
+				t.Fatalf("the mark is %v, the sweep is not finished", mark)
+			}
+			if disabled {
+				t.Fatal("the bot stays disabled")
+			}
+			if tc.disabled && !slices.Contains(toggled, "enable bot9") {
+				t.Fatalf("the bot was not enabled again: %v", toggled)
+			}
+		})
+	}
+}
