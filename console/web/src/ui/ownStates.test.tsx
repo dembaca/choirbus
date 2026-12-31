@@ -1861,7 +1861,7 @@ describe("the Manage page as a whole: what it hands to its homes (#1812)", () =>
 describe("RT-6.52 step 1b a home that waits for an agent and is not covered yet (#1902)", () => {
   it("is a target of the save all the same: a refusal there ends under \"Not updated\", with \"Send again\"", async () => {
     mine = [{ name: "a", home: "garden", last_login: 0 }]
-    trust = { left: 300, covered: ["garden"], waits: ["recipes"] } // recipes waits for the session's renewal
+    trust = { left: 300, covered: ["garden"], waits: ["recipes"] } // waits: the open homes without an agent of hers where the login service gives the right; covered: the homes the session's credential names
     await settled()
     page().approvals.setView(keys)
     page().approvals.pick("host")
@@ -1892,6 +1892,7 @@ describe("RT-6.52 step 1b a home that waits for an agent and is not covered yet 
       expect(trustSend.mock.calls.map((c) => c[0].home).sort()).toEqual(["garden", "recipes"])
       expect(loadForeign("ann")).toMatchObject({ took: ["garden"], failed: ["recipes"] })
       expect(page().foreign.missing).toEqual(["recipes"])
+      expect(html()).toContain("Accept foreign requests from, not updated: recipes")
     } finally {
       trustSend.mockImplementation(async () => {})
     }
@@ -1960,6 +1961,7 @@ describe("RT-6.52 step 1b a home without an agent while nothing says whether the
       await signForeign()
       expect(loadForeign("ann")).toMatchObject({ took: ["garden"], failed: ["recipes"] })
       expect(page().foreign.missing).toEqual(["recipes"])
+      expect(html()).toContain("Accept foreign requests from, not updated: recipes")
     } finally {
       trustSend.mockImplementation(async () => {})
     }

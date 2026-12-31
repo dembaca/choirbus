@@ -260,14 +260,29 @@ describe("RT-6.55 step 5 a home that takes no record now (#1768, #1812)", () => 
     expect(kept("ann")).toMatchObject({ took: ["garden", "shop", "meadow"], failed: [] })
   })
 
-  it("only halted homes and a list of agents that is not read: the dialog names no home of an agent", async () => {
+  it.each([
+    ["the list of agents is not read", () => { given.api.myAgents = async () => null }],
+    ["the list names no agent there", () => { agentsIn([]) }],
+    ["the list names an agent there", () => { agentsIn(["garden"]) }],
+  ] as const)("only halted homes: the dialog says that they are halted, and nothing of agents it cannot know: %s", async (_what, list) => {
     given.answer = came(...all(await approvals(NOW - 9)))
-    given.api.myAgents = async () => null
+    list()
     await halt("meadow", "garden", "shop")
     await read()
-    expect(html()).not.toContain("The homes of your agents are halted")
+    expect(html()).toContain("The homes of your agents are halted: not signed again.")
+    expect(html()).not.toContain("No agent of yours runs")
     expect(words()).toEqual(["Cancel", "Remove only"])
-    expect((await plan()).parts[0]).toMatchObject({ nowhere: "agent", signs: [] })
+    expect((await plan()).parts[0]).toMatchObject({ nowhere: "halted", signs: [] })
+  })
+
+  it("a halted home beside open ones and a list of agents that is not read: nothing says that no home takes the setting", async () => {
+    given.answer = came(...all(await approvals(NOW - 9)))
+    given.api.myAgents = async () => null
+    await halt("garden")
+    await read()
+    expect(html()).not.toContain("The homes of your agents are halted")
+    expect(html()).not.toContain("No agent of yours runs in any home")
+    expect((await plan()).parts[0]?.nowhere).toBeUndefined()
   })
 
   it("signs what a home takes, then removes; the others end", async () => {

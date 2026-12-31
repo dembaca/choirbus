@@ -169,12 +169,14 @@ function setsOf(j: Judged, kind: Whole, record: RecordOf, { now, by }: Values): 
   })
 }
 
-/** Why no home takes a whole setting, undefined where one may. "halted" only where an agent of the person's surely
- * runs in a halted home: a list that is not read names no home of their agents. */
+/** Why no home takes a whole setting, undefined where one may. "halted" where every home is halted, which the page can
+ * say without the list of agents; beside other homes only where an agent of the person's surely runs in a halted one. */
 function nowhereOf(j: Judged, kind: Whole): Bar | undefined {
   const bars = j.live.map((home) => barOf(j, home, kind))
   if (bars.includes(null)) return undefined
-  return j.live.some((home) => isHalted(j.data, home) && agentIn(j.mine, home, j.now * 1000) === true) ? "halted" : "agent"
+  const halted = j.live.filter((home) => isHalted(j.data, home))
+  const all = halted.length > 0 && halted.length === j.live.length
+  return all || halted.some((home) => agentIn(j.mine, home, j.now * 1000) === true) ? "halted" : "agent"
 }
 
 /** The part of a whole setting whose `rows` end. Signed again is the person's newest record, whoever of their keys signed
