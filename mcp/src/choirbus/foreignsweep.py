@@ -389,15 +389,24 @@ async def recall(g: Any, pid: str, event: Any, channel_type: str | None, came: A
     settled = foreignhandover.settled_here(foreignentry.key(g.me, pid)) or pid in foreignhold.held_for(g.me)
     if settled and not newer(g, event):
         g._waiting.pop(pid, None)
-        g.let_go(pid, edits=event is not None)  # an edit with a timer of its own (`behind`) keeps its pin
+        _let_go(g, pid, event, came)
         return None
     if event is None:
         waiting: Held | None = g._waiting.get(pid)
-        if waiting is None and came is not None and came.mark is not None:
-            g.let_go_upto(pid, came.mark.seq)  # a newer edit's pin stays: that edit still comes
+        if waiting is None:
+            _let_go(g, pid, event, came)
         return waiting
     await g._judge_again(event, channel_type)
     return None
+
+
+def _let_go(g: Any, pid: str, event: Any, came: Any) -> None:
+    """With its event the post's pins go, an edit's with a timer of its own (`behind`) too; without one only those
+    up to an older edit (`came`) whose newer one had its turn: the newer edit's pin stays, that edit still comes."""
+    if event is not None:
+        g.let_go(pid, edits=True)
+    elif came is not None and came.mark is not None:
+        g.let_go_upto(pid, came.mark.seq)
 
 
 def _displaced(me: str, kept: Held) -> bool:
