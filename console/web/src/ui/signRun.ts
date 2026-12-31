@@ -34,6 +34,9 @@ export class StaleLogin extends Error {
   }
 }
 
+/** Ends the run at its row: the rows after it are not asked for. */
+export class RunStopped extends Error {}
+
 /** The setting was changed, stopped or signed elsewhere while its gesture was made: nothing was sent. */
 class SettingChanged extends Error {}
 
@@ -110,8 +113,8 @@ function nextRow(from: SignRun, now: Now, show: Show): { run: SignRun; at: numbe
   return { run, at: -1 }
 }
 
-/** One gesture over the row `at`. `on`: the next one starts by itself, after a signature, a refusal or a row that
- * left the list; never after one that was cancelled, that the browser wants a click for, or that the login was too old
+/** One gesture over the row `at`. `on`: the next one starts by itself, after a signature, a refusal (but `RunStopped`)
+ * or a row that left the list; never after one that was cancelled, that the browser wants a click for, or that the login was too old
  * for. */
 async function signRow(run: SignRun, at: number, { byClick, clock, now }: Trying): Promise<{ run: SignRun; on: boolean }> {
   const { item } = run.rows[at]
@@ -126,7 +129,7 @@ async function signRow(run: SignRun, at: number, { byClick, clock, now }: Trying
       return { run: read.run, on: read.how === "gone" }
     }
     const { stale = false, ...row } = failed(e, { byClick, ms: clock() - began })
-    return { run: { ...withRow(run, at, { item, ...row }), stale }, on: row.state === "refused" }
+    return { run: { ...withRow(run, at, { item, ...row }), stale }, on: row.state === "refused" && !(e instanceof RunStopped) }
   }
 }
 

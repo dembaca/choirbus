@@ -5883,7 +5883,9 @@ host cannot judge suspends the home, as a follow's does. *The console* signs it 
 signed record to the home's trust subject first, then the same choice through the login service, which hosts without the key,
 older hosts and the mandate holder's side still read (RT-6.50's page). An end whose signed record did not arrive is
 remembered by the browser that tried it, per anchor and home for 30 days, and can be signed again from there, also where no
-entry stands any more.
+entry stands any more. Once the passkey that signed the mandate is removed, the mandate has ended: while the home's newest
+record is by that passkey and no newer one is kept in that browser, it asks for no end and does not offer to sign the mandate
+anew (RT-6.55 step 5); the note itself lasts its 30 days.
 
 ## ADR-026: Organisation patterns per home, and what a pattern may not change
 
@@ -10985,6 +10987,11 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
      (`CB_OWNER_PIN`), the end of the published key list, the highest number a host has seen, a doubt a host
      has after more than eight records of one setting, and records the stream dropped by age or by its
      total size. So it shows what the person signed, never what a host holds.
+     A home's `pattern` (ADR-026) and `mandate` (ADR-025's amendment of 2026-12-30, #1383) are read back by the
+     same rules, per home as a follow (#1768); a mandate by a key off the list is chosen among the others by its
+     number, as a host does, and none holds where it is the newest. The dialog
+     before a passkey is removed names both among what ends, and offers to sign all of it again with another
+     passkey before the removal ([RT-6.55 step 5](06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
    - **The record on the full card** names the approved persons of every home of the record to whoever
      reads the card; that adds no reader, since every agent of the home reads the record from the trust
      carrier already (its filter `<trust>.<home>.*`).

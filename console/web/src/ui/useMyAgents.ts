@@ -15,6 +15,10 @@ export interface Mine {
   at?: number
 }
 
+/** An answer of `GET /v1/my-agents` as the page keeps it. */
+export const mineOf = (got: MyAgents | null): Mine => got === null ? { agents: null }
+  : { agents: got.agents, ...(got.trust ? { trust: got.trust } : {}), at: Date.now() }
+
 export function useMyAgents(api: ConsoleApi, on: boolean): Mine {
   const [mine, setMine] = useState<Mine>({ agents: undefined })
   // each read has its number: an answer that took longer than the next read never replaces a newer one
@@ -26,9 +30,7 @@ export function useMyAgents(api: ConsoleApi, on: boolean): Mine {
       api.myAgents().then((got) => {
         if (n < shown.current) return
         shown.current = n
-        setMine(got === null ? { agents: null } : {
-          agents: got.agents, ...(got.trust ? { trust: got.trust } : {}), at: Date.now(),
-        })
+        setMine(mineOf(got))
       }).catch(() => {}) // the last answer stands, its window counted down from `at`
     }
     read()

@@ -46,8 +46,10 @@ export function noteEnd(anchor: string, home: string, at: number | null): void {
   for (const read of readers) read()
 }
 
-/** Whether such an end is noted for the home and still counts: for the mandate's longest term, 30 days. */
-export function endNoted(anchor: string, home: string, now: number): boolean {
+/** When such an end was noted for the home, null for none that still counts: for the mandate's longest term, 30 days. */
+export function endNotedAt(anchor: string, home: string, now: number): number | null {
   const at = loadAll(anchor, END_KEY)[home]
-  return typeof at === "number" && now < at + MANDATE_TERM
+  return typeof at === "number" && now < at + MANDATE_TERM ? at : null
 }
+
+export const endNoted = (anchor: string, home: string, now: number): boolean => endNotedAt(anchor, home, now) !== null

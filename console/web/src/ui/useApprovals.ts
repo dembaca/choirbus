@@ -4,13 +4,14 @@ import { loadApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import type { ApprovalLevel } from "../trust/signedobj"
 import { goneHomes, sendAgain, signApprovals, stillLacking, targetsFor, type Gone, type SignResult } from "./approvalsSign"
 import { boxState, approvalNumbers, endedOf, NO_PICKS, pairHome, settingOf, statedNumber, turnsOff, type Picks, type Setting } from "./approvalsState"
-import { followSignerOf } from "./TrustFollow"
+import { KeysChanged } from "../trust/unsigned"
+import { approvalsSignerOf } from "./TrustFollow"
 import { useWaiting, type Waiting } from "./rateWait"
 import { failureText, loadKey } from "./TrustParts"
 import { useLeft } from "./useLeft"
 import { loginOld, thenFresh } from "./freshLogin"
 import type { Own } from "./ownRead"
-import { basisOf, CHANGED_TEXT, copyOf, locked, newestKnown, standingOf, statedTop, undecided, type Standing } from "./standing"
+import { basisOf, CHANGED_TEXT, copyOf, keyRemoved, locked, newestKnown, standingOf, statedTop, undecided, type Standing } from "./standing"
 
 export interface ApprovalsIn {
   api: ConsoleApi; me: Operator; data: HomesAnswer | null
@@ -57,7 +58,7 @@ function useSaved(anchor: string, turn: number): [SavedApprovals | null, (s: Sav
 
 /** The passkey to sign with, or why none can. */
 export function signerNow(me: Operator, view: KeysView | null): { key: string; rp: string } | Note {
-  const signer = followSignerOf(view, loadKey(me.anchor ?? "")?.cred ?? null, location.hostname)
+  const signer = approvalsSignerOf(view, loadKey(me.anchor ?? "")?.cred ?? null, location.hostname)
   return signer.key === null ? { text: signer.why ?? "", login: null } : { key: signer.key, rp: signer.rp }
 }
 
@@ -133,7 +134,7 @@ function begin(clicked: Signing, wanted: Wanted, { run, done, setSaved, setNote 
 
 /** One signing or sending at a time. Read from storage at the click, so a tab that was left open never signs
  * what another has replaced. */
-function useSigning(setSaved: (s: SavedApprovals | null) => void, reread: () => void, done: () => void) {
+function useSigning(setSaved: (s: SavedApprovals | null) => void, reread: () => void, done: () => void, onView: (view: KeysView) => void) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
   const waiting = useWaiting(setNote)
@@ -147,7 +148,12 @@ function useSigning(setSaved: (s: SavedApprovals | null) => void, reread: () => 
       if (got.saved) { setSaved(got.saved); settled() }
       setNote(got.problem === null ? null : { text: got.problem, login: got.login })
       return got.saved !== null
-    } catch (e: unknown) { reread(); setNote({ text: failureText(e), login: null }); return false }
+    } catch (e: unknown) {
+      if (e instanceof KeysChanged && e.view !== null) onView(e.view)
+      reread()
+      setNote({ text: failureText(e), login: null })
+      return false
+    }
     finally { setBusy(false) }
   }
   /** Whether a record was signed or sent and kept. A login older than 10 minutes first gets a fresh one in a
@@ -161,10 +167,11 @@ function useSigning(setSaved: (s: SavedApprovals | null) => void, reread: () => 
 }
 
 /** The level drawn as chosen: none while nothing is known, and after a setting's end or "Start over" until one is
- * picked. */
-function pressedOf(standing: Standing, over: boolean, { draft, pending }: ReturnType<typeof boxState>): ApprovalLevel | null {
-  if (locked(standing) || undecided({ standing, pending })) return null
-  return over && !pending ? null : draft.def
+ * picked; "All" where the passkey that signed the setting was removed, for that holds then. */
+function pressedOf(s: { standing: Standing; ended: boolean; removed: boolean }, { draft, pending }: ReturnType<typeof boxState>): ApprovalLevel | null {
+  if (s.removed) return "all"
+  if (locked(s.standing) || undecided({ standing: s.standing, pending })) return null
+  return s.ended && !pending ? null : draft.def
 }
 
 /** What this browser signed, against what the agents state: the state shown, and what may be sent again. */
@@ -176,9 +183,10 @@ function shown(saved: SavedApprovals | null, picks: Picks, input: ApprovalsIn & 
   // until the agents' list was read, nothing tells whether a newer record exists: no Renew, no Send again
   const sure = mine !== undefined && stands === "known"
   const running = state.held ?? ended
+  const removed = keyRemoved(stands, { stated: stated(input, now), side: input.own.side }, saved)
   return {
-    ...state, standing: stands, locked: closed, ended, basis: basisOf(me, stands, saved),
-    pressed: pressedOf(stands, ended !== null, state),
+    ...state, standing: stands, locked: closed, ended, removed, basis: basisOf(me, stands, saved),
+    pressed: pressedOf({ standing: stands, ended: ended !== null, removed: removed !== null }, state),
     /** What "Renew" signs, and whether that turns signing off anew. */
     renews: running === null ? state.base : settingOf(running),
     renewsOff: ended !== null && turnsOff(state.base, settingOf(ended)),
@@ -197,7 +205,7 @@ export function useApprovals(input: ApprovalsIn) {
   const [asking, setAsking] = useState<string | null>(null) // the basis of the question before "Off"
   const [view, setView] = useState<KeysView | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
-  const signing = useSigning(setSaved, () => { setSaved(loadApprovals(anchor)) }, useCallback(() => { setPicks(NO_PICKS); setOver(null) }, []))
+  const signing = useSigning(setSaved, () => { setSaved(loadApprovals(anchor)) }, useCallback(() => { setPicks(NO_PICKS); setOver(null) }, []), setView)
   const now = Math.floor((input.now ?? Date.now()) / 1000)
   const state = shown(saved, picks, { ...input, over }, now)
   const left = useLeft()
@@ -222,6 +230,13 @@ export function useApprovals(input: ApprovalsIn) {
     discard: () => { setOver(null); pick(() => NO_PICKS) },
     /** Picks replace whatever was signed elsewhere, from here on. */
     startOver: () => { setOver(newestKnown({ stated: stated(input, now), side: input.own.side })); pick(() => NO_PICKS) },
+    /** Picks what the removed passkey had signed, to be signed anew (#1768). */
+    signRemoved: () => {
+      if (saved === null || !state.removed?.signs) return
+      const { def, homes } = settingOf(saved)
+      setOver(newestKnown({ stated: stated(input, now), side: input.own.side }))
+      pick(() => ({ def, homes }))
+    },
     sign: () => { if (state.asks) setAsking(state.basis); else void go("picked") },
     confirmOff: () => { setAsking(null); void go("off") },
     cancelOff: () => { setAsking(null) },

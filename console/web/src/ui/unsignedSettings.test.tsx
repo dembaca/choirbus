@@ -92,6 +92,7 @@ describe("RT-6.64 step 1: \"Accept tasks from\" without a passkey", () => {
   it("numbers each record above the last one for that home, a signed one too, and a signed one is no longer marked", async () => {
     await send()
     await send({ choice: { ...choice, on: false } })
+    listed = LISTED
     const signed = await send({ signerKey: "b2xk" })
     expect([parseUnsigned(sentAt(1))[1].iat, signedAt(2).obj.iat]).toEqual([NOW + 1, NOW + 2])
     expect(signedAt(2).proofs).toEqual(["assertion"])
@@ -212,6 +213,7 @@ describe("RT-6.64 step 1: \"Accept foreign requests from\" without a passkey", (
   it("is signed whole after the first passkey, above its number, and what is picked stays picked", async () => {
     saveForeign("ann", record({ iat: NOW + 40 }))
     page(LISTED).f.pick("members")
+    listed = LISTED
     const got = await page(LISTED).f.signLast()
     expect(got.saved?.unsigned).toBeUndefined()
     const { proofs, obj } = signedAt(0)

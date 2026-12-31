@@ -245,9 +245,10 @@ def reset() -> None:
         _mem_only.clear()
         _shown.clear()
         _resolved = None
-    from . import everpinned  # it imports this module
+    from . import everpinned, removedkeys  # the first imports this module
 
     everpinned.reset()
+    removedkeys.reset()
 
 
 def standing(now: float | None = None, checks: tuple[Callable[[str, float], "Said | None"], ...] | None = None) -> Standing:
@@ -832,7 +833,10 @@ def _resolve(file_state: trust.State, who: tuple[str, str], rec: Record | None, 
 
 def info(now: float | None = None) -> dict[str, Any]:
     """What `bus_info.trust.keys` shows: where the keys come from, which count (by label and the
-    start of the credential id), what changed lately, the record's age. Never a key's bytes."""
+    start of the credential id), which were removed and what ended with them (removedkeys.py), what
+    changed lately, the record's age. Never a key's bytes."""
+    from . import removedkeys
+
     at = int(time.time() if now is None else now)
     with _lock:
         shown = dict(_shown)
@@ -840,6 +844,8 @@ def info(now: float | None = None) -> dict[str, Any]:
         rec = _records.get(owner) if owner else None
         out = {**shown, **({"changes": [c.text for c in _changes]} if _changes else {})}
     if rec is not None:
+        if rec.removed:
+            out["removed"] = removedkeys.shown(owner, rec.removed)
         out["record_age_sec"] = max(0, at - rec.iat)
         if at - rec.iat > STALE_SEC:
             out["warning"] = "the newest key list record is over two days old: the login service may not be writing it"

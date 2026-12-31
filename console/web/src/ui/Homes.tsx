@@ -8,14 +8,15 @@ import { useHomeSettings } from "./homeSettings"
 import { OtherHomes, followSignerOf } from "./TrustFollow"
 import { NotSigned } from "./NotSigned"
 import { NoAgentHere } from "./NoAgentHere"
-import { gestureCancelled, MandateChoice, MandateBy, MANDATE_END_PENDING, mandateBothFailedText, mandateEndFailedText, mandateEndPending, mandateHalfText, mandateProblem, mandateSaved, mandateSay, mandateSentText, mandateUnsignedMark, signMandate } from "./MandateSign"
-import { patternNow, PatternSwitch, type PatternBy } from "./PatternSwitch"
-import { loadPattern, onPatterns } from "../trust/patternStore"
+import { gestureCancelled, MandateChoice, MandateBy, MANDATE_END_PENDING, mandateBothFailedText, mandateEndFailedText, mandateEndPending, mandateHalfText, mandateKept, mandateProblem, mandateRemoved, mandateSay, mandateSentText, mandateUnsignedMark, signMandate } from "./MandateSign"
+import type { OwnRead } from "./ownRead"
+import { patternKept, patternNow, PatternSwitch, type PatternBy } from "./PatternSwitch"
+import { onPatterns } from "../trust/patternStore"
 import { noteEnd, onMandates, type SavedMandate } from "../trust/mandateStore"
 import { keyState, type KeyState } from "../trust/unsigned"
 import { failureText, loadKey, nowSec, useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
-import { useMyAgents, agentIn, maySave, NO_RIGHT_TIP, type Mine } from "./useMyAgents"
+import { useMyAgents, agentIn, gated, maySave, NO_RIGHT_TIP, type Mine } from "./useMyAgents"
 import { freshFirst, popsUp } from "./freshLogin"
 import { gestureText } from "./signRun"
 import { useLeft } from "./useLeft"
@@ -334,6 +335,7 @@ function MandateSetting({ h, a, d, set, onAct, now, homes, by, noRight }: Settin
   return (
     <div className="homes-field homes-mandate-setting">
       <MandateLabel a={a} now={now} mark={mark} saved={savedLive ? saved : null} pending={pending} />
+      {a?.mandate === undefined && d.mHome === undefined && <MandateRemoved h={h} by={by} set={set} ready={ready} noRight={noRight} />}
       {ready && by !== undefined ? (
         <MandatePasskey h={h} by={by} choice={choice} mandate={mandate} fields={fields}
           quiet={d.mHome === undefined && d.until === undefined} onAct={onAct} noRight={noRight} />
@@ -375,7 +377,7 @@ function mandateKeys(by: MandateBy | undefined) {
 /** What stands for the home: the mandate this browser signed, whether it still runs, the mark beside the
  * label, and whether an end is noted here as still to sign (`pending`). */
 function mandateStands(a: HomeAgents | undefined, by: MandateBy | undefined, h: string, ready: boolean, now: number) {
-  const saved = mandateSaved(by, h) // what this browser signed, kept per anchor and home
+  const saved = mandateKept(by, h) // what this browser signed, kept per anchor and home
   const savedLive = saved !== null && saved.coordinator !== "" && nowSec() < saved.until
   const look = a?.mandate !== undefined ? mandateLook(a.mandate, now) : null
   // no "not signed" beside "expired" (#1383): what stands is over, not unsiged
@@ -402,6 +404,21 @@ function MandateLabel({ a, now, mark, saved, pending }: { a: HomeAgents | undefi
       )}
       {pending && <span className="home-row__note">{MANDATE_END_PENDING}</span>}
     </>
+  )
+}
+
+/** Where none stands since the passkey that signed it was removed (#1768). "Sign" puts it back into the fields, for
+ * "Save with passkey": to the same end date, never a later one. */
+function MandateRemoved({ h, by, set, ready, noRight }: Pick<SettingProps, "h" | "set"> & { by?: MandateBy; ready: boolean; noRight?: boolean }) {
+  const was = mandateRemoved(by, h, nowSec())
+  if (was === null) return null
+  const again = { mHome: was.coordinator, until: new Date(was.until * 1000).toISOString().slice(0, 10), note: was.note }
+  return (
+    <span className="approvals-buttons">
+      <span className="approvals-ends"><Crown /> of {was.coordinator}: passkey removed</span>
+      {ready && <button type="button" className="homes-primary" aria-label={`Sign: the mandate of ${h}`} {...gated(noRight === true, false)}
+        onClick={() => { set(again) }}>Sign</button>}
+    </span>
   )
 }
 
@@ -1179,6 +1196,9 @@ function usePersonTurn(me: Operator | null): number {
   return turn.current
 }
 
+/** The homes whose follow or pattern went with its passkey (#1768), none while they are not read. */
+const lostIn = (lost: OwnRead["lost"]): Partial<NonNullable<OwnRead["lost"]>> => lost ?? {}
+
 /** `other`: another person was signed in on this page before. */
 function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
   other: boolean; api: ConsoleApi; me: Operator; cards?: AgentCard[]; onAddAgent?: (home: string) => void; follow?: string
@@ -1229,8 +1249,9 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
   usePatternsKept()
   useMandatesKept()
   const openHome = useOpenHome(data, drafts, agentsDrafts, now)
-  const { approvals, foreign, settings, signAll, keys, reads, inRow, notesInRow, cells, selects, pair, memberParts } =
+  const { approvals, foreign, settings, signAll, keys, reads, lost: gone, inRow, notesInRow, cells, selects, pair, memberParts } =
     useHomeSettings({ api, me, data, mine, open: openHome.open, onMe })
+  const lost = lostIn(gone)
 
   const count = agentCounts(cards)
   return (
@@ -1255,11 +1276,11 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
               onMattermost={setMattermost} onAct={act} />}>
             <OwnedRows data={data} row={(home, d) => (
               <HomeRow key={home.name} home={home} names={d.names} agents={count?.(home.name)} adHoc={adHocOf(cards, home.name)}
-                noCoordinator={patternNow(loadPattern(me.anchor ?? "", home.name), cards, home.name, nowSec()) === "ad-hoc"} chat={d.chat_people?.[home.name]}
+                noCoordinator={patternNow(patternKept(me.anchor ?? "", home.name, lost.pattern), cards, home.name, nowSec()) === "ad-hoc"} chat={d.chat_people?.[home.name]}
                 open={openHome.open === home.name} onEdit={() => { openHome.toggle(home.name) }}
                 onAct={act} confirm={confirm} onAddAgent={noteAdds(mine, home, openHome.open) ? undefined : onAddAgent} retiredTermSec={d.retired_term_sec} now={now}
                 approvals={cells(home.name, home.public)}>
-                <HomeForms home={home} by={{ api, anchor: me.anchor ?? "", view: approvals.view, cards, fresh: { me, onMe } }} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
+                <HomeForms home={home} by={{ api, anchor: me.anchor ?? "", view: approvals.view, cards, lost: lost.pattern, lostMandate: lost.mandate, fresh: { me, onMe }, onKeys: approvals.setView }} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
                   signing={selects(home.name, home.public)} pair={pair(home.name)}
                   noAgent={agentIn(mine, home.name) === false} noRight={maySave(mine, home.name) === false} onAddAgent={onAddAgent}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }}
@@ -1269,7 +1290,7 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
           </YourHomes>
           {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine.agents} open={follow} onAddAgent={onAddAgent}
             noRight={(h) => maySave(mine, h) === false} noAgent={(h) => agentIn(mine, h) === false} onMe={onMe}
-            approvals={memberParts} keys={keys} reads={reads} onKeys={approvals.setView} />}
+            approvals={memberParts} keys={keys} view={approvals.view} reads={reads} lost={lost.follow} onKeys={approvals.setView} />}
         </div>
       )}
     </>

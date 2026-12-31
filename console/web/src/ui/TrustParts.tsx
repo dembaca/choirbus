@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { TrustRefused, type ConsoleApi } from "../api/types"
+import { SEND_MS, within } from "../trust/limit"
 import { PasskeyError } from "../trust/passkey"
 import { SignedObjectError } from "../trust/signedobj"
 import { KEYS_UNREAD, NEEDS_KEY } from "../trust/unsigned"
@@ -52,7 +53,7 @@ export function NoteLine({ note }: { note: Note | null }) {
 
 /** Sends one envelope to a home's trust subject under the person's own login. */
 export const sender = (api: ConsoleApi) => (home: string, raw: Uint8Array): Promise<void> =>
-  api.trustSend({ home, envelope: new TextDecoder().decode(raw) })
+  within(SEND_MS, api.trustSend({ home, envelope: new TextDecoder().decode(raw) }))
 
 export const nowSec = (): number => Math.floor(Date.now() / 1000)
 

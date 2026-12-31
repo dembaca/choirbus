@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
+import { listing } from "./hookTestHelper"
 import { sourceText } from "../sourceText"
 import { TrustRefused } from "../api/types"
 import { NO_RIGHT_TIP } from "./ApprovalsHome"
@@ -8,7 +9,7 @@ import { loads, parse, unb64u } from "../trust/signedobj"
 import type { Operator } from "../api/types"
 import {
   conditionsSet,
-  FOLLOW_DEFAULT, followEnded, followSignerOf, LIST_UNREAD, NO_PASSKEY, readFollowSigner, followProblem, followLook, hostsOf, loadFollows, OtherHomes, repoOf, saveFollow, saveLabel, signFollow, type SavedFollow,
+  FOLLOW_DEFAULT, followEnded, approvalsSignerOf, followSignerOf, LIST_UNREAD, NO_PASSKEY, readFollowSigner, followProblem, followLook, hostsOf, loadFollows, OtherHomes, repoOf, saveFollow, saveLabel, signFollow, type SavedFollow,
 } from "./TrustFollow"
 
 vi.mock("../trust/passkey", async (orig) => ({
@@ -155,7 +156,7 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
 
   it("saving names the owner's anchor exactly as the login service gave it, dotted, and folds repo and hosts", async () => {
     storage()
-    const api = { ...mockApi(), trustSend: vi.fn(async () => {}) }
+    const api = { ...mockApi(), ...listing("b2xk"), trustSend: vi.fn(async () => {}) }
     const home = { ...HOME, owner_anchor: "a.dembach" }   // a dot stays a dot: the hosts compare it as it is
     const choice = { on: true, whose: "owner" as const, sandboxed: true, repo: " GitHub.com/Acme/* ", hosts: "Mac-Studio, nuc mac-studio" }
     const s = await signFollow({ api, anchor: "ann", signerKey: "b2xk", home, choice, now: NOW, rp: "console.example" })
@@ -172,7 +173,7 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
 
   it("switched off, saving signs the record that names nobody and no condition, and the button says so", async () => {
     storage()
-    const api = { ...mockApi(), trustSend: vi.fn(async () => {}) }
+    const api = { ...mockApi(), ...listing("b2xk"), trustSend: vi.fn(async () => {}) }
     const choice = { on: false, whose: "any" as const, sandboxed: true, repo: "github.com/acme/*", hosts: "nuc" }
     await signFollow({ api, anchor: "ann", signerKey: "b2xk", home: HOME, choice, now: NOW, rp: "console.example" })
     expect(sent(api).obj).toMatchObject({ persons: [], owner: "named", sandboxed: "no", repo: "", hosts: [] })
@@ -207,14 +208,27 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     expect((await readFollowSigner(down, "ann", "page.example")).why).toBe(LIST_UNREAD)
   })
 
+  it("an approvals setting prefers a key that counts for approvals, and takes any where none is known to (#1768)", () => {
+    const key = (id: string, by?: string) => ({ credential_id: id, added: 1, ...(by ? { key_added: by } : {}) })
+    const view = { rp_id: "console.example", keys: [key("Zmlyc3Q"), key("aGVyZQ"), key("aW4", "x")], removed: [] as object[] }
+    const by = (stored: string | null) => approvalsSignerOf(view as never, stored, "page.example").key
+    expect([by("aGVyZQ"), by("aW4"), by(null)]).toEqual(["Zmlyc3Q", "Zmlyc3Q", "Zmlyc3Q"]) // "aW4" may count: its signer cannot be read
+    view.keys.shift()
+    view.removed = [{ credential_id: "b2xk", at: 1 }] // begun anew: the one that was signed in goes before the one that was not
+    expect(by("aGVyZQ")).toBe("aW4")
+    view.keys.pop()
+    expect(by("aGVyZQ")).toBe("aGVyZQ")
+    expect(approvalsSignerOf(null, "aGVyZQ", "page.example")).toEqual({ key: "aGVyZQ", rp: "page.example", why: null })
+  })
+
   it("keeps nothing when the gesture is cancelled or the send is refused", async () => {
     storage()
     const choice = { ...FOLLOW_DEFAULT, on: true }
     const args = { anchor: "ann", signerKey: "b2xk", home: HOME, choice, now: NOW, rp: "console.example" }
-    const refused = { ...mockApi(), trustSend: vi.fn(async () => { throw new TrustRefused("login_stale", 403) }) }
+    const refused = { ...mockApi(), ...listing("b2xk"), trustSend: vi.fn(async () => { throw new TrustRefused("login_stale", 403) }) }
     await expect(signFollow({ ...args, api: refused })).rejects.toThrow(TrustRefused)
     expect(loadFollows("ann")).toEqual({})
-    const api = { ...mockApi(), trustSend: vi.fn(async () => {}) }
+    const api = { ...mockApi(), ...listing("b2xk"), trustSend: vi.fn(async () => {}) }
     vi.mocked(sign).mockRejectedValueOnce(new DOMException("cancelled", "NotAllowedError"))
     await expect(signFollow({ ...args, api })).rejects.toThrow()
     expect(api.trustSend).not.toHaveBeenCalled()

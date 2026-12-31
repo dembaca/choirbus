@@ -11,7 +11,7 @@ import { NO_RIGHT_TIP } from "./useMyAgents"
 import type { AgentCard, ConsoleApi, KeysView, Operator, TrustSend } from "../api/types"
 import { loads, parse, TERM_MAX, unb64u } from "../trust/signedobj"
 import { loadPattern, onPatterns, savePattern } from "../trust/patternStore"
-import { forget, leave, pageGlobals, render } from "./hookTestHelper"
+import { forget, leave, pageGlobals, render, listing } from "./hookTestHelper"
 import { CLICK_AGAIN } from "./signRun"
 import { olderHosts, patternNow, PatternSwitch, tooOld, type PatternBy } from "./PatternSwitch"
 
@@ -33,7 +33,7 @@ const text = (node: ReactNode): string => Array.isArray(node) ? node.map(text).j
 
 function page(cards: AgentCard[] = [], sent: TrustSend[] = [], view: KeysView | null = VIEW, noRight?: boolean, fresh?: PatternBy["fresh"],
               me?: () => Promise<Operator>) {
-  const by: PatternBy = { api: { trustSend: async (b: TrustSend) => { sent.push(b) }, me } as unknown as ConsoleApi, anchor: "hu-dion", view, cards,
+  const by: PatternBy = { api: { ...listing("b2xk"), trustSend: async (b: TrustSend) => { sent.push(b) }, me } as unknown as ConsoleApi, anchor: "hu-dion", view, cards,
     ...(fresh ? { fresh } : {}) }
   const tree = () => all(render(() => PatternSwitch({ home: "alpha", by, tasks: <span id="tasks">Accept tasks from</span>, noRight })))
   const button = (label: string) => tree().find((e) => e.type === "button" && text(e.props.children).includes(label))

@@ -73,10 +73,10 @@ export async function stillNever(api: Pick<ConsoleApi, "keysList">, stored: stri
   if (now !== "never") throw new KeysChanged(view)
 }
 
-/** Nothing went out unsigned, since the key list says something else now, or nothing. */
+/** Nothing went out, since the key list says something else now, or, for a record without a signature, nothing. */
 export class KeysChanged extends Error {
-  constructor(readonly view: KeysView | null) {
-    super(view === null ? KEYS_UNREAD : NEEDS_KEY)
+  constructor(readonly view: KeysView | null, text = view === null ? KEYS_UNREAD : NEEDS_KEY) {
+    super(text)
     this.name = "KeysChanged"
   }
 }

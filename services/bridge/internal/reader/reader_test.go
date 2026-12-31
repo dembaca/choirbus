@@ -280,6 +280,7 @@ func TestARestartNeitherRepeatsNorLoses(t *testing.T) {
 	}
 	// while the bridge is down a post arrives, and the old one is not repeated
 	mustPublish(t, nc, "bus.ch.home.agent-a", `{"v":1,"kind":"post","text":"two"}`)
+	waitStored(t, nc, "BUS", 2)
 	cancel2, _ := start(t, nc, js, kv, s)
 	defer cancel2()
 	got := until(t, s, mirror.SenderMark+"**agent-a**\n\ntwo")
@@ -290,6 +291,33 @@ func TestARestartNeitherRepeatsNorLoses(t *testing.T) {
 	case again := <-s.got:
 		t.Fatalf("a post was repeated after the restart: %+v", again)
 	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// waitStored waits until stream has stored its message of sequence last: Flush only says that
+// the server has a publish, not that the stream holds it (#1898). The last sequence, not the
+// message count: a stream that keeps one message per subject counts fewer.
+func waitStored(t *testing.T, nc *nats.Conn, stream string, last uint64) {
+	t.Helper()
+	js, err := jetstream.New(nc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	for {
+		s, err := js.Stream(ctx, stream)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := s.CachedInfo().State.LastSeq
+		if got >= last {
+			return
+		}
+		if ctx.Err() != nil {
+			t.Fatalf("%s holds up to sequence %d, want %d", stream, got, last)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 

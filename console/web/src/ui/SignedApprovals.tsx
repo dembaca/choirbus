@@ -4,7 +4,7 @@ import { ClockIcon, RenewIcon, SignIcon } from "./icons"
 import { endsSoon, shortDay } from "./term"
 import { SignPair } from "./ApprovalsHome"
 import { approvalHomes } from "./approvalsSign"
-import { LEVEL_NAMES } from "./approvalsState"
+import { DEFAULT_LABEL, LEVEL_NAMES } from "./approvalsState"
 import { TrustPanel } from "./Trust"
 import { NoteLine } from "./TrustParts"
 import type { Approvals } from "./useApprovals"
@@ -19,9 +19,9 @@ import { undecided } from "./standing"
 import { SignAllDialog } from "./SignAllDialog"
 import type { SignAll } from "./useSignAll"
 
-// The box's title and the selector's label, each here alone.
+// The box's title.
 export const BOX_TITLE = "Default Settings"
-export const DEFAULT_LABEL = "Require Signed Approvals"
+export { DEFAULT_LABEL }
 
 /** The three approval classes and the levels at which each needs a signature (the amendment's table). */
 const CLASSES: { name: string; example: string; signed: readonly ApprovalLevel[] }[] = [
@@ -108,7 +108,7 @@ function Setting({ a, told }: { a: Approvals; told: boolean }) {
             <button key={l} type="button" aria-pressed={a.pressed === l} onClick={() => { a.pick(l) }}>{LEVEL_NAMES[l]}</button>
           ))}
         </fieldset>
-        {a.pending && a.draft.def !== a.base.def && <span className="approvals-moves">{a.standing === "started" ? "—" : LEVEL_NAMES[a.base.def]} → {LEVEL_NAMES[a.draft.def]}</span>}
+        {a.pending && (a.standing === "started" || a.draft.def !== a.base.def) && <span className="approvals-moves">{a.standing === "started" ? "—" : LEVEL_NAMES[a.base.def]} → {LEVEL_NAMES[a.draft.def]}</span>}
         <SettingState s={a} label={DEFAULT_LABEL} told={told} />
       </div>
       {!a.locked && !undecided(a) && <Classes level={a.draft.def} />}

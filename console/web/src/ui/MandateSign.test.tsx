@@ -14,7 +14,10 @@ import { SignedOutError } from "../api/http"
 import type { ConsoleApi, HomeAct, HomeAgents, HomeRecord, KeysView, Operator, TrustSend } from "../api/types"
 import { loads, MANDATE_TERM, parse, unb64u } from "../trust/signedobj"
 import { endNoted, loadMandate, noteEnd, onMandates, saveMandate, type SavedMandate } from "../trust/mandateStore"
-import { forget, leave, pageGlobals, render } from "./hookTestHelper"
+import { loadPattern } from "../trust/patternStore"
+import { KEYS_UNREAD } from "../trust/unsigned"
+import { CHANGED_TEXT } from "./standing"
+import { forget, leave, pageGlobals, render, listing } from "./hookTestHelper"
 import { CLICK_AGAIN } from "./signRun"
 import { MANDATE_DAYS, MANDATE_END_PENDING, mandateProblem, mandateSay, mandateUnsignedMark, mandateUntilSec } from "./MandateSign"
 
@@ -45,19 +48,20 @@ const textOf = (node: ReactNode): string => {
 }
 
 /** The setting on its page, with a passkey of the person's listed; `net.refuse` makes the send fail. */
-function page(agents?: HomeAgents, net: { refuse: boolean } = { refuse: false }, noRight?: boolean) {
+function page(agents?: HomeAgents, net: { refuse: boolean; left?: KeysView; unread?: boolean } = { refuse: false }, noRight?: boolean, lostMandate?: Map<string, number>) {
   const sent: TrustSend[] = []
   const acts: HomeAct[] = []
-  const api = { trustSend: async (b: TrustSend) => { if (net.refuse) throw new Error("the login service refused"); sent.push(b) } } as unknown as ConsoleApi
+  const seen: KeysView[] = []
+  const api = { ...listing("b2xk"), ...(net.left ? { keysList: async () => net.left } : {}), ...("unread" in net ? { keysList: async () => { if (net.unread) throw new Error("down"); return listing("b2xk").keysList() } } : {}), trustSend: async (b: TrustSend) => { if (net.refuse) throw new Error("the login service refused"); sent.push(b) } } as unknown as ConsoleApi
   const home: HomeRecord = { name: "alpha", owner: "dion", public: true, ...(agents ? { agents } : {}) }
   let draft: AgentsDraft = {}
   const setDraft = (patch: Partial<AgentsDraft>): void => { draft = { ...draft, ...patch } }
   const tree = () => all(render(() => CoordinationSettings({
     home, draft, setDraft, onAct: (b) => { acts.push(b) },
-    by: { api, anchor: "hu-dion", view: VIEW }, homes: { own: ["web"], member: [] }, noRight,
+    by: { api, anchor: "hu-dion", view: VIEW, lostMandate, onKeys: (v) => { seen.push(v) } }, homes: { own: ["web"], member: [] }, noRight,
   })))
   return {
-    sent, acts,
+    sent, acts, seen,
     text: () => tree().map((e) => textOf(e)).join("|"),
     button: (word: string) => tree().find((e) => e.type === "button" && textOf(e.props.children).includes(word)),
     pick: (value: string) => {
@@ -163,7 +167,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     const bare = { rp_id: "", keys: [], removed: [] } as unknown as KeysView
     const sent: TrustSend[] = []
     const acts: HomeAct[] = []
-    const api = { trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi
+    const api = { ...listing("b2xk"), trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi
     const home: HomeRecord = { name: "alpha", owner: "dion", public: true, agents: { mandate: STANDING } }
     const tree = () => all(render(() => CoordinationSettings({
       home, draft: {}, setDraft: () => {}, onAct: (b) => { acts.push(b) },
@@ -226,7 +230,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
     vi.stubGlobal("window", { open: () => null, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
     const sent: TrustSend[] = []
-    const api = { trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi
+    const api = { ...listing("b2xk"), trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi
     const home: HomeRecord = { name: "alpha", owner: "dion", public: true }
     let draft: AgentsDraft = {}
     const tree = () => all(render(() => CoordinationSettings({
@@ -254,7 +258,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     vi.stubGlobal("window", { open: () => pop, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
     const sent: TrustSend[] = []
     let who = stale
-    const api = { trustSend: async (b: TrustSend) => { sent.push(b) }, me: async () => who } as unknown as ConsoleApi
+    const api = { ...listing("b2xk"), trustSend: async (b: TrustSend) => { sent.push(b) }, me: async () => who } as unknown as ConsoleApi
     let draft: AgentsDraft = {}
     const tree = () => all(render(() => CoordinationSettings({
       home: { name: "alpha", owner: "dion", public: true }, draft,
@@ -295,7 +299,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     vi.stubGlobal("window", { open: () => ({ closed: true }), addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
     const sent: TrustSend[] = [], acts: HomeAct[] = []
     const open = (me: () => Promise<Operator>) => {
-      const api = { trustSend: async (b: TrustSend) => { sent.push(b) }, me } as unknown as ConsoleApi
+      const api = { ...listing("b2xk"), trustSend: async (b: TrustSend) => { sent.push(b) }, me } as unknown as ConsoleApi
       let draft: AgentsDraft = {}
       const tree = () => all(render(() => CoordinationSettings({
         home: { name: "alpha", owner: "dion", public: true }, draft,
@@ -462,7 +466,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     expect(actFailure(new Error("the console is down"))).toBe("the console is down")
     for (const [agents, pickHome, word] of [[{ mandate: STANDING }, "", "could not be ended"], [undefined, "web", "failed"]] as const) {
       forget()
-      const api = { trustSend: async () => {} } as unknown as ConsoleApi
+      const api = { ...listing("b2xk"), trustSend: async () => {} } as unknown as ConsoleApi
       const home: HomeRecord = { name: "alpha", owner: "dion", public: true, ...(agents ? { agents } : {}) }
       let draft: AgentsDraft = {}
       const tree = () => all(render(() => CoordinationSettings({
@@ -481,7 +485,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
   })
 
   it("says the entry was not ended either where both steps of an end fail (#1383)", async () => {
-    const api = { trustSend: async () => { throw new Error("the login service refused") } } as unknown as ConsoleApi
+    const api = { ...listing("b2xk"), trustSend: async () => { throw new Error("the login service refused") } } as unknown as ConsoleApi
     const home: HomeRecord = { name: "alpha", owner: "dion", public: true, agents: { mandate: STANDING } }
     let draft: AgentsDraft = {}
     const tree = () => all(render(() => CoordinationSettings({
@@ -528,7 +532,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     // without a passkey the setting goes over the login service as today: the owner's right, never gated
     const acts: HomeAct[] = []
     const bare = { rp_id: "", keys: [], removed: [] } as unknown as KeysView
-    const api = { trustSend: async () => {} } as unknown as ConsoleApi
+    const api = { ...listing("b2xk"), trustSend: async () => {} } as unknown as ConsoleApi
     const tree = () => all(render(() => CoordinationSettings({
       home: { name: "alpha", owner: "dion", public: true, agents: { mandate: STANDING } },
       draft: {}, setDraft: () => {}, onAct: (b) => { acts.push(b) },
@@ -538,5 +542,149 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     ;(save?.props as { onClick: () => void }).onClick()
     expect(save?.props.disabled).toBe(false)
     expect(acts).toEqual([{ act: "agents", home: "alpha", mandate: { home: "web", until: UNTIL, note: "release" } }])
+  })
+})
+
+describe("RT-6.55 step 5 a passkey removed in another tab during the gesture, another one is left (#1768)", () => {
+  const left = { ...VIEW, keys: [{ credential_id: "c2Vjb25k" }], removed: [{ credential_id: "b2xk", at: 1 }] } as unknown as KeysView
+  const click = (p: ReturnType<typeof page>, word: string): void => { (p.button(word)?.props as { onClick: () => void }).onClick() }
+
+  it("the mandate: nothing is sent or kept, and the page gets the new list", async () => {
+    const p = page(undefined, { refuse: false, left })
+    p.pick("web")
+    click(p, "Save with passkey")
+    click(p, "Sign")
+    await vi.waitFor(() => { expect(p.text()).toContain(CHANGED_TEXT) })
+    expect([p.sent, p.acts, p.seen, loadMandate("hu-dion", "alpha")]).toEqual([[], [], [left], null])
+  })
+
+  it("the coordinator switch does the same", async () => {
+    const p = page(undefined, { refuse: false, left })
+    click(p, "No coordinator")
+    click(p, "Save with passkey")
+    await vi.waitFor(() => { expect(p.text()).toContain(CHANGED_TEXT) })
+    expect([p.sent, p.seen, loadPattern("hu-dion", "alpha")]).toEqual([[], [left], null])
+  })
+})
+
+describe("RT-6.55 step 5 the key list cannot be read after the gesture (#1768)", () => {
+  const click = (p: ReturnType<typeof page>, word: string): void => { (p.button(word)?.props as { onClick: () => void }).onClick() }
+  const nowS = (): number => Math.floor(Date.now() / 1000)
+
+  it("a mandate: nothing is sent, kept, noted or passed on to the login service, and a second click sends what was picked", async () => {
+    const net = { refuse: false, unread: true }, p = page(undefined, net)
+    p.pick("web")
+    click(p, "Save with passkey")
+    click(p, "Sign")
+    await vi.waitFor(() => { expect(p.text()).toContain(KEYS_UNREAD) })
+    expect([p.sent, p.acts, p.seen, loadMandate("hu-dion", "alpha"), endNoted("hu-dion", "alpha", nowS())]).toEqual([[], [], [], null, false])
+    expect(p.text()).not.toContain(MANDATE_END_PENDING)
+    net.unread = false
+    click(p, "Save with passkey")
+    click(p, "Sign")
+    await vi.waitFor(() => { expect(p.acts).toHaveLength(1) })
+    expect([p.sent.length, loadMandate("hu-dion", "alpha")?.coordinator]).toEqual([1, "web"])
+  })
+
+  it("the end of a mandate goes both ways", async () => {
+    saveMandate("hu-dion", "alpha", { coordinator: "web", until: nowS() + 5 * 86400, note: "", iat: nowS() - 5 })
+    const p = page(undefined, { refuse: false, unread: true })
+    click(p, "Save with passkey")
+    click(p, "Sign")
+    await vi.waitFor(() => { expect(p.acts).toHaveLength(1) })
+    expect([p.sent.length, loadMandate("hu-dion", "alpha")?.coordinator, endNoted("hu-dion", "alpha", nowS())]).toEqual([1, "", false])
+  })
+
+  it("the coordinator switch keeps what is picked, and a second click sends it", async () => {
+    const net = { refuse: false, unread: true }, p = page(undefined, net)
+    click(p, "No coordinator")
+    click(p, "Save with passkey")
+    await vi.waitFor(() => { expect(p.text()).toContain(KEYS_UNREAD) })
+    expect([p.sent, p.seen, loadPattern("hu-dion", "alpha")]).toEqual([[], [], null])
+    net.unread = false
+    click(p, "Save with passkey")
+    await vi.waitFor(() => { expect(loadPattern("hu-dion", "alpha")?.pattern).toBe("ad-hoc") })
+    expect(p.sent).toHaveLength(1)
+  })
+})
+
+describe("RT-6.55 step 5 a mandate whose passkey was removed (#1768)", () => {
+  const NOW = Math.floor(Date.now() / 1000), at = NOW + 40 // above this browser's clock
+  const day = new Date((NOW + 9 * 86400) * 1000).toISOString().slice(0, 10), until = Date.parse(`${day}T00:00:00Z`) / 1000
+  const lost = new Map([["alpha", at]])
+  const SIGN = "Sign: the mandate of alpha"
+  const kept = (over: Partial<SavedMandate> = {}): void => { saveMandate("hu-dion", "alpha", { coordinator: "web", until, note: "release", iat: at, ...over }) }
+  const click = (p: ReturnType<typeof page>, word: string): void => { (p.button(word)?.props as { onClick: () => void }).onClick() }
+
+  it("says so instead of the signed one, and \"Sign\" fills the fields to sign it anew to the same end date", async () => {
+    kept()
+    expect(page().text()).toContain("signed: ")
+    const p = page(undefined, undefined, undefined, lost)
+    expect(p.text()).not.toContain("signed: ")
+    expect(p.text()).toContain("of web: passkey removed")
+    expect(p.button("Save with passkey")?.props.disabled).toBe(true) // nothing stands that could be ended
+    click(p, "Sign")
+    expect(p.text()).not.toContain("passkey removed")
+    click(p, "Save with passkey")
+    click(p, "Sign")
+    await vi.waitFor(() => { expect(p.acts).toEqual([{ act: "agents", home: "alpha", mandate: { home: "web", until: day, note: "release" } }]) })
+    expect(loadMandate("hu-dion", "alpha")).toEqual({ coordinator: "web", until, note: "release", iat: at + 1 })
+    expect(page(undefined, undefined, undefined, lost).text()).toContain("signed: ")
+  })
+
+  it("the next number is above the removed one's, also where this browser keeps no copy", async () => {
+    const p = page({ mandate: { ...STANDING, until: day } }, undefined, undefined, lost)
+    click(p, "Save with passkey")
+    click(p, "Sign")
+    await vi.waitFor(() => { expect(loadMandate("hu-dion", "alpha")?.iat).toBe(at + 1) })
+  })
+
+  it("a standing entry is \"not signed\" then, and its own fields sign it", () => {
+    kept()
+    const standing = { mandate: { ...STANDING, until: day } }
+    expect(page(standing).text()).not.toContain("not signed")
+    const p = page(standing, undefined, undefined, lost)
+    expect(p.text()).toContain("not signed")
+    expect(p.text()).not.toContain("passkey removed")
+  })
+
+  it("\"Sign\" stays off while the home may not be saved", () => {
+    kept()
+    const sign = all(page(undefined, undefined, true, lost).button("Sign"))[0]
+    expect(sign?.props).toMatchObject({ "aria-label": SIGN, disabled: true, title: NO_RIGHT_TIP })
+  })
+
+  it("offers no new signature for one that the person ended here, and asks for no end of it any more", () => {
+    kept()
+    noteEnd("hu-dion", "alpha", at)
+    expect(page().text()).toContain(MANDATE_END_PENDING) // while its passkey counts
+    const p = page(undefined, undefined, undefined, lost)
+    expect(p.text()).not.toContain("passkey removed")
+    expect(p.text()).not.toContain(MANDATE_END_PENDING)
+    expect(p.button("Save with passkey")?.props.disabled).toBe(true)
+  })
+
+  it.each([
+    ["another passkey signed the newest one", new Map([["beta", at]])], ["the own records were not read", undefined],
+  ])("goes on asking for the end where %s", (_why, which) => {
+    kept()
+    noteEnd("hu-dion", "alpha", at)
+    const p = page(undefined, undefined, undefined, which)
+    expect(p.text()).toContain(MANDATE_END_PENDING)
+    expect(p.button("Save with passkey")?.props.disabled).toBe(false)
+  })
+
+  it("asks for the end of a mandate signed here after the removed one", () => {
+    kept({ iat: at + 1 })
+    noteEnd("hu-dion", "alpha", at + 1)
+    expect(page(undefined, undefined, undefined, lost).text()).toContain(MANDATE_END_PENDING)
+  })
+
+  it.each([["an end", { coordinator: "", note: "" }], ["a copy of an older record", { iat: at - 1 }], ["one past its end date", { until: NOW - 1 }],
+    ["one that ends later today", { until: NOW - NOW % 86400 + 86399 }]])("says nothing of %s", (_what, over) => {
+    kept(over)
+    const text = page(undefined, undefined, undefined, lost).text()
+    expect(text).not.toContain("passkey removed")
+    expect(text).not.toContain("signed: ")
   })
 })

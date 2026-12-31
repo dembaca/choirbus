@@ -413,6 +413,10 @@ PROVEN = {
         # recomputed; its review remembers the reading of the carrier an entry fell in
         # (`_person_evicted`, follow.reading) instead of clearing on the unread-to-read
         # change, no reader's behaviour: recomputed
+        # #1768 (0.134.0): the trust handler hands every record to removedkeys.py too, for bus_info alone; merged with
+        # #1383: both sides, recomputed: the tags pass
+        # #1768 (0.134.0): removedkeys.py names the mandate too: the tags pass again
+        # #1768 merged with #1383's sixth round: both sides, recomputed: the tags pass
         # #1623 (0.134.0): natsbus states the machine record (`decode_machine`'s bound is
         # machine.whole now, and the module gained MACHINE_RENEW_SEC), which this walk reaches;
         # no reader of a bridge record changed: the tags pass again; its review (MAX 80, the invisible
@@ -433,7 +437,8 @@ PROVEN = {
         # walk reaches; no reader of a bridge record changed: the tags pass again
         # merged PR #1894's head 67aff9820 (dev f1c410c90, #1753, #1746) into #1383 and #1812: both sides above,
         # recomputed: the tags pass
-        "2e8e570901d7d54171cfcfa7a1eb23ed7904533cae19ff9acf58cad6082e6746",
+        # #1768 merged with PR #1890's head d7b0756cb (dev, #1894): both sides above, recomputed: the tags pass
+        "8cde9b185d1cbf14cccc2849153f5e4ac1385ab55b4d157ec5f913e542abede1",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

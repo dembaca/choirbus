@@ -1,8 +1,10 @@
+import { alone } from "../trust/alone"
 import { useState, type ReactNode } from "react"
 import { TrustRefused, type AgentCard, type ConsoleApi, type KeysView } from "../api/types"
 import { patternEnvelope } from "../trust/build"
 import { loadPattern, savePattern, type SavedPattern } from "../trust/patternStore"
 import { TERM_MAX, type Pattern } from "../trust/signedobj"
+import type { LostHomes } from "./ownRead"
 import { followSignerOf } from "./TrustFollow"
 import { gated } from "./useMyAgents"
 import { loadKey, NoteLine, nowSec, sender } from "./TrustParts"
@@ -10,6 +12,7 @@ import { Crown, RenewIcon, WarnIcon } from "./icons"
 import type { Note } from "./useApprovals"
 import { freshFirst, popsUp, type Fresh } from "./freshLogin"
 import { gestureText } from "./signRun"
+import { stillListed } from "./stillListed"
 import { useLeft } from "./useLeft"
 
 /** The first release whose hosts count a home's pattern. */
@@ -52,22 +55,45 @@ const dayText = (sec: number): string => {
 
 /** What the switch signs with. */
 export interface PatternBy { api: ConsoleApi; anchor: string; view: KeysView | null; cards?: AgentCard[]
+  /** The homes whose newest pattern is by a passkey removed since (#1768). */
+  lost?: LostHomes
+  /** The same of "Accept tasks from", on the switch's line. */
+  lostMandate?: LostHomes
   /** The login the records go under: where it is older than the 10 minutes, the fresh login's pop-up comes
    * before the passkey is asked for (#1383, #1812). */
-  fresh?: Fresh }
+  fresh?: Fresh
+  /** Takes the key list where the passkey that signed is not on it any more. */
+  onKeys?: (view: KeysView) => void
+}
+
+/** What this browser signed for a home, null where the passkey that signed it was removed: that counts nowhere. */
+export function patternKept(anchor: string, home: string, lost: LostHomes | undefined): SavedPattern | null {
+  const saved = loadPattern(anchor, home)
+  return saved !== null && saved.iat <= (lost?.get(home) ?? 0) ? null : saved
+}
+
+/** Whether "No coordinator" ended in the home with the passkey that signed it, before its end: it can be signed anew.
+ * Only by a copy of that very record: an older one does not say what ended. */
+function endedWithKey({ anchor, lost }: PatternBy, home: string): boolean {
+  const saved = loadPattern(anchor, home)
+  return saved?.pattern === "ad-hoc" && saved.iat === lost?.get(home) && nowSec() < saved.until
+}
 
 /** Has the passkey sign the record, sends it and only then keeps it in this browser. */
 export async function signPattern(by: PatternBy, home: string, pattern: Pattern, now: number): Promise<SavedPattern> {
   const signer = followSignerOf(by.view, loadKey(by.anchor)?.cred ?? null, location.hostname)
   // a pattern has no form without a signature
   if (signer.key === null || signer.unsigned || by.anchor === "") throw new Error(signer.why ?? "This needs your passkey.")
-  const iat = Math.max(now, (loadPattern(by.anchor, home)?.iat ?? 0) + 1), until = iat + TERM_MAX
+  const iat = Math.max(now, (loadPattern(by.anchor, home)?.iat ?? 0) + 1, (by.lost?.get(home) ?? 0) + 1), until = iat + TERM_MAX
   // nothing is awaited before the gesture: the browser asks for the passkey only right after a click
   const raw = await patternEnvelope({ signer: by.anchor, signerKey: signer.key, home, pattern, now: iat, until, rp: signer.rp })
-  await sender(by.api)(home, raw)
-  const saved = { pattern, iat, until }
-  savePattern(by.anchor, home, saved)
-  return saved
+  return alone(by.anchor, async () => {
+    await stillListed(by.api, signer.key as string, { onKeys: by.onKeys })
+    await sender(by.api)(home, raw)
+    const saved = { pattern, iat, until }
+    savePattern(by.anchor, home, saved)
+    return saved
+  })
 }
 
 function OlderHosts({ hosts }: { hosts: AgentCard[] }) {
@@ -79,6 +105,18 @@ function OlderHosts({ hosts }: { hosts: AgentCard[] }) {
         {hosts.map((c) => <li key={c.name} className="homes-person"><span>{c.displayName}</span><span>{c.version}</span></li>)}
       </ul>
     </div>
+  )
+}
+
+/** Beside "Coordinator", which holds since the passkey that signed "No coordinator" was removed. `picked`: another
+ * choice than what stands is to be saved. */
+function SignRemoved({ home, by, picked, off, busy, sign }: { home: string; by: PatternBy; picked: boolean; off: boolean; busy: boolean; sign: () => void }) {
+  if (picked || !endedWithKey(by, home)) return null
+  return (
+    <span className="approvals-buttons">
+      <span className="approvals-ends">No coordinator: passkey removed</span>
+      <button type="button" className="homes-primary" aria-label={`Sign: No coordinator in ${home}`} {...gated(off, busy)} onClick={sign}>Sign</button>
+    </span>
   )
 }
 
@@ -94,13 +132,13 @@ export function PatternSwitch({ home, by, tasks, noRight }: { home: string; by: 
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
   const left = useLeft()
-  const saved = loadPattern(by.anchor, home)
+  const saved = patternKept(by.anchor, home, by.lost)
   const stands = patternNow(saved, by.cards, home, nowSec())
   const shown = picked ?? stands
   const none = shown === "ad-hoc"
   const off = noRight === true // "No coordinator" is not set or renewed; the way back is not disabled (#1812)
   const ends = saved?.pattern === "ad-hoc" && nowSec() < saved.until ? saved.until : null
-  const save = async (): Promise<void> => {
+  const save = async (pattern = shown): Promise<void> => {
     if (busy) return
     setNote(null)
     const byClick = !popsUp(by.fresh)
@@ -108,7 +146,7 @@ export function PatternSwitch({ home, by, tasks, noRight }: { home: string; by: 
     setBusy(true)
     const began = Date.now()
     try {
-      await signPattern(by, home, shown, nowSec())
+      await signPattern(by, home, pattern, nowSec())
       setPicked(null)
     } catch (e: unknown) {
       setNote({ text: gestureText(e, { byClick, ms: Date.now() - began }), login: e instanceof TrustRefused ? e.login : null })
@@ -129,6 +167,7 @@ export function PatternSwitch({ home, by, tasks, noRight }: { home: string; by: 
           <button type="button" className="homes-icon" aria-label="Renew"
             {...gated(off, busy, ends === null ? "Renew" : `until ${dayText(ends)}`)} onClick={() => { void save() }}><RenewIcon /></button>
         )}
+        <SignRemoved home={home} by={by} picked={shown !== stands} off={off} busy={busy} sign={() => { void save("ad-hoc") }} />
         {!none && tasks}
       </div>
       {none && <OlderHosts hosts={olderHosts(by.cards, home)} />}
