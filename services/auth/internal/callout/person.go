@@ -745,6 +745,7 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	}
 	person, login := s.cfg.Console.PersonPrefix+tok, loginOf(key)
 	who = append(who, "person", person, "login", login)
+	ctx, noRecord := directory.WithNoRecord(ctx) // for the second read (RT-6.50 step 8)
 	channels, readable, err := visibleAndReadable(ctx, h.dir, whoOf(id))
 	if err != nil {
 		return "", who, err
@@ -762,7 +763,9 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
 	uc.Expires = exp
-	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login, rights)
+	g := personGrant{channels: channels, readable: readable, rights: rights, answerUntil: answerUntil,
+		noRecord: noRecord.Homes()}
+	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login, g.rights)
 	uc.Limits.Subs = maxPersonSubs
 	// It publishes a confirmation of at most notices.MaxRequest bytes, an
 	// answer of at most MaxAnswer or a remark of at most MaxPersonPayload
@@ -777,8 +780,9 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Limits.Payload = MaxPersonPayload
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
 	uc.Tags.Add("person")
-	if err := s.personConsumers(ctx, uc, person, consumers.Identity{Anchor: anchor, Sub: id.Subject}, login,
-		channels, readable); err != nil {
+	// the consumers, then the homes read again before the credential is encoded (RT-6.50 step 8)
+	if g, err = s.personIssue(ctx, uc, h.dir, id, personLogin{person, login, tok, consumers.Identity{Anchor: anchor, Sub: id.Subject}},
+		g); err != nil {
 		return "", who, err
 	}
 	vr := jwt.CreateValidationResults()
@@ -791,7 +795,7 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	if err != nil {
 		return "", who, err
 	}
-	if err := s.writePersonRecords(ctx, id, person, tok, login, anchor, now, uc.Expires, answerUntil); err != nil {
+	if err := s.writePersonRecords(ctx, id, person, tok, login, anchor, now, uc.Expires, g.answerUntil); err != nil {
 		return "", who, err
 	}
 	return userJWT, who, nil
@@ -871,6 +875,7 @@ func (s *Service) authorizeSender(ctx context.Context, req *jwt.AuthorizationReq
 		return "", who, errNoSendRight
 	}
 	// the right before anything is written (enrolPerson writes the directory entry)
+	ctx, noRecord := directory.WithNoRecord(ctx) // for the second read (RT-6.50 step 8)
 	tr, exp, err := s.trustRightOf(ctx, dir, id, now, now.Add(Lifetime).Unix(), true)
 	if err != nil {
 		return "", who, chargedToPerson{err}
@@ -883,6 +888,13 @@ func (s *Service) authorizeSender(ctx context.Context, req *jwt.AuthorizationReq
 		// the brake, the member group, a held name, an unbound anchor: all after the verified token and the
 		// person's bucket, so the person's to bear and never the console gateway's address's
 		return "", append(who, "anchor", anchor), chargedToPerson{err}
+	}
+	// the homes read again before the credential is encoded (RT-6.50 step 8)
+	if tr.owned, err = trustAgain(ctx, dir, id, tr.owned, noRecord.Homes()); err != nil {
+		return "", append(who, "anchor", anchor), chargedToPerson{err}
+	}
+	if len(tr.owned) == 0 {
+		return "", append(who, "anchor", anchor), errNoSendRight
 	}
 	who = append(who, "path", "person-send", "anchor", anchor, "trust_owned", tr.owned)
 	exp = min(exp, now.Add(SendCredentialLife).Unix())
@@ -997,7 +1009,12 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Limits.Payload = MaxPersonPayload
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
 	uc.Tags.Add("person-member")
-	if err := s.memberConsumers(ctx, mc, uc, person, consumers.Identity{Anchor: anchor, Sub: id.Subject}, login, sp); err != nil {
+	pl := personLogin{person, login, tok, consumers.Identity{Anchor: anchor, Sub: id.Subject}}
+	if err := s.memberConsumers(ctx, mc, uc, person, pl.id, login, sp); err != nil {
+		return "", who, chargedToPerson{err}
+	}
+	// the sphere read again before the credential is encoded (RT-6.50 step 8)
+	if ans, err = s.memberAtIssue(ctx, uc, memberDir{sd, dir}, whoOf(id), now, pl, sp, ans, wish); err != nil {
 		return "", who, chargedToPerson{err}
 	}
 	vr := jwt.CreateValidationResults()

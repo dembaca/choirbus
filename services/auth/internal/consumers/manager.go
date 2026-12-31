@@ -1358,22 +1358,11 @@ func (m *Manager) SweepChannel(ctx context.Context, channel string) error {
 	if !channelRE.MatchString(channel) {
 		return fmt.Errorf("consumers: channel %q is not valid", channel)
 	}
-	// Exactly the filters EnsureAgent and the person consumers build, so a
-	// match is a whole token: "dev" never matches "devops".
-	named := map[string]bool{
-		m.cfg.Bus + ".ch." + channel + ".*":     true,
-		m.cfg.Bus + ".hu." + channel + ".*":     true,
-		m.cfg.Bus + ".ans." + channel + ".*":    true,
-		m.remarkFilter(channel):                 true,
-		m.cfg.Goals + "." + channel + ".v1":     true,
-		m.cfg.AskCards + "." + channel + ".*.*": true,
-		m.cfg.Trust + "." + channel + ".*":      true,
-	}
 	// By filter only, never by name: a channel name may hold `_`, so the
 	// consumer of home `a_ch_dev` also ends in `_ch_dev` (review
 	// n1:ai-agent-bus-dev:12607). Every `_ch_` and `_hu_` consumer carries its
-	// channel's exact filter, which `named` holds.
-	home := closing{channel: channel, named: named}
+	// channel's exact filter, which closingOf names.
+	home := m.closingOf(channel)
 	trims := trimming{m: m, home: home}
 	var errs []error
 	for _, st := range m.sweptStreams() {
@@ -1420,6 +1409,21 @@ func (m *Manager) closedRead(ctx context.Context, ci *nats.ConsumerInfo, channel
 			"reason", closedReason, "by", "metadata")
 	}
 	return ""
+}
+
+// closingOf is a closed home with exactly the filters EnsureAgent and the person consumers build
+// on BUS, GOALS, ASKCARDS and TRUST for it, so a match is a whole token: "dev" never matches
+// "devops".
+func (m *Manager) closingOf(channel string) closing {
+	return closing{channel: channel, named: map[string]bool{
+		m.cfg.Bus + ".ch." + channel + ".*":     true,
+		m.cfg.Bus + ".hu." + channel + ".*":     true,
+		m.cfg.Bus + ".ans." + channel + ".*":    true,
+		m.remarkFilter(channel):                 true,
+		m.cfg.Goals + "." + channel + ".v1":     true,
+		m.cfg.AskCards + "." + channel + ".*.*": true,
+		m.cfg.Trust + "." + channel + ".*":      true,
+	}}
 }
 
 // sweep deletes the consumers this service made whose metadata choose names
