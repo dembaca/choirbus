@@ -49,6 +49,9 @@ CHANGELOG = ROOT / "CHANGELOG.md"
 CHANGELOG_ARCHIVE = ROOT / "CHANGELOG-archive.md"
 PYPROJECT = ROOT / "mcp" / "pyproject.toml"
 PKG_INIT = ROOT / "mcp" / "src" / "choirbus" / "__init__.py"
+# The Vibe plugin is a package of its own, installed per project (#532): its version is the
+# release's, and a bump that forgets it would ship a plugin that says another number.
+VIBE_PLUGIN = ROOT / "vibe" / "plugin.json"
 
 # Files that may mention RT ids without being a reference (the checker itself).
 RT_SCAN_EXCLUDE = ("scripts/doc-check.py",)
@@ -559,6 +562,10 @@ def check_versions() -> None:
     m = re.search(r'^__version__ = "([^"]+)"', PKG_INIT.read_text(), re.MULTILINE)
     if not m or m.group(1) != version:
         error(PKG_INIT, None, f"__version__ {m.group(1) if m else 'missing'}, plugin is {version}")
+    if VIBE_PLUGIN.is_file():
+        vibe = json.loads(VIBE_PLUGIN.read_text())["version"]
+        if vibe != version:
+            error(VIBE_PLUGIN, None, f"version {vibe}, plugin is {version}")
 
 
 # --- conflicts --------------------------------------------------------------

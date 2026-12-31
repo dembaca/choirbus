@@ -1,9 +1,7 @@
 // Package directdm opens a bot's direct channel to a Mattermost user one call
 // at a time per (bot, user), and posts into a channel just opened with one
-// retry after a 403 (RT-6.13 step 7, RT-6.47, #1740). The user is a person for
-// a permission prompt (RT-6.13 step 7) and another agent's bot for a relayed
-// DM (RT-6.47): the DM relay carries a bot-less session's DMs to agents' bots,
-// never to people.
+// retry after a 403 (RT-6.13 step 7, #1740). The user is a person, for a
+// permission prompt (RT-6.13 step 7).
 //
 // Two concurrent POST /api/v4/channels/direct for a pair with no channel yet
 // race inside Mattermost; a post into the channel right after the losing call
@@ -32,9 +30,8 @@ type Opener interface {
 
 // Wait bounds how long a call waits for another call to the same pair before
 // it goes ahead unserialized: a hung Mattermost call holds the others to that
-// user this long at most. With RetryAfter it stays well inside the 5 s a host
-// waits for a relayed DM's answer (REQUEST_SEC in the MCP server), and the 35 s
-// for a permission prompt's (PROMPT_SEC).
+// user this long at most. With RetryAfter it stays well inside the 35 s a host
+// waits for a permission prompt's answer (PROMPT_SEC in the MCP server).
 const Wait = 2 * time.Second
 
 // RetryAfter is the pause before the one retry of a post refused with 403.
@@ -63,8 +60,8 @@ type Locks struct {
 
 var shared Locks
 
-// Open is DirectChannel through the locks the permission prompts and the DM
-// relay share: one lock per (bot, user), whichever of the two opens it.
+// Open is DirectChannel through the locks the permission prompts share: one
+// lock per (bot, user), whichever prompt opens it.
 func Open(ctx context.Context, bot Opener, user string) (string, error) {
 	return shared.Open(ctx, bot, user)
 }

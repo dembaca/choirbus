@@ -1103,7 +1103,7 @@ func TestHomeListNamesTheCallersOwnAnchor(t *testing.T) {
 	if _, err := e.store.Login(ctx(t), "sub-firstlast", "first.last", "first.last"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.store.ClaimAccount(ctx(t), "sub-firstlast", "mattermost", "first.last"); err != nil {
+	if _, err := e.store.ClaimFreeAccount(ctx(t), "sub-firstlast", "mattermost", "first.last"); err != nil {
 		t.Fatal(err)
 	}
 	dotted := e.realm.Token("first.last", func(c jwt.MapClaims) {
@@ -1181,7 +1181,7 @@ func TestMyAgentsSayWhatTheirPresenceStatesAboutTheFollow(t *testing.T) {
 	if _, err := e.store.Login(ctx(t), "sub-firstlast", "first.last", "first.last"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.store.ClaimAccount(ctx(t), "sub-firstlast", "mattermost", "first.last"); err != nil {
+	if _, err := e.store.ClaimFreeAccount(ctx(t), "sub-firstlast", "mattermost", "first.last"); err != nil {
 		t.Fatal(err)
 	}
 	dotted := e.realm.Token("first.last", func(c jwt.MapClaims) {

@@ -182,6 +182,7 @@ OTHER = frozenset({
     "CB_AGENT_MACHINE",  # #1623: the machine's own name for its record, display only (machine.py)
     "CB_AGENT_PROJECT",  # #413 (ADR-018): the hello's project word, the human's way out
     "CB_NATS_EXTERNAL_URL",  # #1280: only served by a console, never read from the environment
+    "CB_VIBE_PID",  # #532: the Vibe process a session runs in, set by the plugin for its children
     "CB_TIE", "CB_WORKSPACE_KEY", "CB_INSTALL", "CB_TAKEN_BY", "CB_TAKING", "CB_MOVING", "CB_APPENDING", "CB_APPENDED", "CB_ANSWER",
     "CB_AUTO_FILE", "CB_AUTO_LOG", "CB_CREDS_FROM_FD", "CB_CROWN", "CB_CROWN_UNTIL",
     "CB_HOLD_FILE",
@@ -318,8 +319,10 @@ HOOK_WRITTEN = frozenset({
 # its home, the lobby and the guests by name and the login service's channel record, never by a
 # Mattermost id. CB_NATS_HOMES joined them in 0.132.0 (#1326): every channel runs over NATS.
 # CB_ASK_ROUTE joined them in 0.134.0 (#1867): no ask mode, the home's pattern decides (RT-6.25).
+# CB_MM_TYPING_SEC joined them in 0.134.0 (#1746): no typing indicator goes out over NATS.
 UNREAD = frozenset({"CB_RELEASE_SIGNERS", "CB_RELEASE_URL", "CB_MM_TEAM_ID", "CB_MM_BOT_TOKEN_FD",
-                    "CB_MM_CHANNEL_ID", "CB_MM_PROJECT_CHANNEL_ID", "CB_NATS_HOMES", "CB_ASK_ROUTE"})
+                    "CB_MM_CHANNEL_ID", "CB_MM_PROJECT_CHANNEL_ID", "CB_NATS_HOMES", "CB_ASK_ROUTE",
+                    "CB_MM_TYPING_SEC"})
 
 
 def refusal(old: str, new: str, environ: Mapping[str, str] | None = None) -> str:

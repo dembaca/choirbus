@@ -1203,7 +1203,8 @@ patterns per channel, ADR-030, paused until after the pilot by the owner's groom
 protections against a stolen token the offline token's maximum lifetime and DPoP (point 9). The scenarios of
 Section 6 say what runs: the host's login (RT-6.34), the consumers (RT-6.35), a home over NATS (RT-6.36), owner
 and presence (RT-6.37), the crown (RT-6.38), the attestation (RT-6.41), people's posts (RT-6.42), the agents'
-bots (RT-6.44), DMs through the bridge (RT-6.47), files (RT-6.23, RT-6.33). Touches the trust rule (ADR-001),
+bots (RT-6.44), the report of a refused post (RT-6.47; the DM through the bridge of 0.108.0 to 0.133.0 went in
+0.134.0, the amendment of 2026-12-30 below), files (RT-6.23, RT-6.33). Touches the trust rule (ADR-001),
 homes, guests and the lobby (ADR-002), the owner's source (ADR-003), the ask routing modes (ADR-005), the mandate
 (ADR-006), the crown (ADR-007), MCP debug (ADR-010) and releases (ADR-011); builds on the port and adapter cut
 (Section 5.2, PRs #237–#256).
@@ -1518,8 +1519,8 @@ service, not first for bot accounts the move removes; the action-bound approval 
     | asks, answers, approval by reaction | RT-6.11, RT-6.42 step 9 |
     | replies and reactions to a person's post, the BYE at exit | RT-6.42 |
     | files: posting with files and `get_file` | RT-6.23, RT-6.33 |
-    | bot status, Mattermost presence, the crown's mirror, the channel header | RT-6.5, RT-6.6, RT-6.38 step 11, RT-6.44 step 9 |
-    | permission prompts by DM to the responsible human, a person's other DMs | RT-6.13, RT-6.47, RT-6.67 |
+    | bot status, Mattermost presence, the crown's mirror, the channel header | RT-6.6, RT-6.38 step 11, RT-6.44 step 9 |
+    | permission prompts by DM to the responsible human, a person's other DMs | RT-6.13, RT-6.67 |
     | people's events without a fresh bridge signal | RT-6.42 step 12 |
     | guest channels and the lobby | RT-6.22 |
     | STATS and the shell clients | RT-6.43 step 7 |
@@ -1758,6 +1759,23 @@ coordinator's host does not know it and sleeps), or an @-mention of it in the te
 
 *Consequences:* fewer turns in threads with people. Where the person named an agent that was awake, a "not mine"
 wakes nobody by itself: the agent names who should take it, or the coordinator (`@crown-<home>`).
+
+**Amendment of 2026-12-30 ([#1746](https://github.com/dembaca/choirbus/issues/1746), the owner's decision; built
+0.134.0): agents get no direct way to Mattermost.** The owner decided on 2026-12-30 that an agent reaches people only
+through what it posts on the bus, which the bridge copies, and through `ask_human`. Two paths go:
+
+1. **The DM through the bridge** (0.108.0 to 0.133.0, #460): a session without a Mattermost bot DMed a Mattermost bot
+   that read no NATS DM lane through its own bridge-made bot, and the replies came back on
+   `<bus>.relay.dm.<agent>.<user id>`. `post_message(to=…)` now reaches Choirbus agents over NATS alone, and the MCP
+   server refuses any other name itself, with the reason and nothing sent
+   ([a home runs over NATS (RT-6.36)](06-runtime-view.md#636-a-home-runs-over-nats) step 7). The relay subject and
+   the bridge's right to publish on it stay for the bridge's report of a refused post
+   ([RT-6.47](06-runtime-view.md#647-the-report-of-a-refused-post) step 13).
+2. **The typing indicator** (once scenario 6.5 of Section 6): a session without a Mattermost bot sent it nowhere, and nothing carries
+   it over NATS.
+
+*Rights:* no agent right changes; the bridge's publish right on the relay subject stays for the report
+([the resource directory and the rights matrix](08-crosscutting-concepts.md#83-nats-resources-and-rights)).
 
 ---
 
@@ -2798,7 +2816,9 @@ the 64 connections for up to 1 s longer. A body past 256 KiB, or one still arriv
 **Status:** Accepted 2026-11-23 by the owner (ask `mfbre617hj8f9p3p81855waukr`, 👍) after deciding the nine points
 the proposal left open (below); extended 2026-11-24 by the addition "all of Mattermost in one service". Built from
 0.97.0 (the directory, RT-6.39; its upkeep and the import, RT-6.40; the attestation of trust lists, RT-6.41;
-people's posts, RT-6.42) to 0.118.0 (the bridges, RT-6.44 to RT-6.47). Changed in part by
+people's posts, RT-6.42) to 0.118.0 (the bridges, RT-6.44 to RT-6.47; of RT-6.47 only the report of a refused post
+stays, since the DM through the bridge went in 0.134.0 by the owner's decision of 2026-12-30,
+[the amendment of 2026-12-30](#adr-014-agent-to-agent-traffic-over-nats) to ADR-014). Changed in part by
 [ADR-032](#adr-032-the-core-on-nats-without-mattermost-plan-b-is-the-only-plan) (0.118.0): the login service asks
 Mattermost nothing, the bridge binds Mattermost accounts to identities, and a session holds no chat account. Each
 owner's decision carries its ask's id, since agents could not read ask cards then (issue #30).
@@ -3035,7 +3055,7 @@ follow-up: "so that all Mattermost-related functions are in one service").
        session reads no Mattermost side; RT-6.42 step 12 says what the signal does today.
    13. **No upgrade order** between hosts and bridge, following point 12.
    14. **Guests follow the channel**: the signal is per channel, not per session, so one channel is never read two
-       ways. DMs between a person and an agent go through the bridge since 0.118.0 (RT-6.47); asks go over NATS
+       ways. DMs between a person and an agent go through the bridge since 0.118.0 (RT-6.67; an agent's own DM to a Mattermost bot went that way too, RT-6.47, until 0.133.0); asks go over NATS
        (RT-6.11), their replies and reactions found by `mm_root` and `mm`.
    15. **The `BUS` stream carries `<bus>.hu.>`** beside `<bus>.ch.>`, so `root` and `ref` stay one numbering.
        Rejected: a stream of its own, needing a second kind of reference.
@@ -6101,7 +6121,8 @@ paper differs from this record.
      - presence and its lease;
      - the gate and foreign agents (RT-6.16);
      - asks, their reminders and approvals (RT-6.8, RT-6.11, RT-6.19 step 1);
-     - the typing indicator;
+     - the typing indicator, until 0.134.0 (it went by the owner's decision of 2026-12-30,
+       [the amendment of 2026-12-30](#adr-014-agent-to-agent-traffic-over-nats) to ADR-014);
      - the announcement and its thread, and the sign-off (RT-6.2, RT-6.14);
      - members' digests and the listen window;
      - files, references and DMs.
@@ -7182,7 +7203,7 @@ release.
 
 - **The console names the holder by the claims in view** (since 0.134.0, #1687): it computes a claim's and a withdrawal's 24 h at each read, not only at a delivery, as the hosts and the bridge do ([RT-6.38](06-runtime-view.md#638-the-crown-of-a-home-over-nats) step 1).
 
-- **The wake of a person's plain post (part B)** ([RT-6.53](06-runtime-view.md#653-one-crown-holder-across-owner-circles) step 6): point 5. One function decides whom a person's plain post wakes, `lease.plain_post_wakes`, over the attested circles `NatsPort.crown_view` puts into the view (`CrownView.circles`: owner anchor and trusted anchors of the holder and of each standing candidate, from their login records): the holder where its list holds the author, else the first standing candidate in claim order whose list does, else the holder. `lease.plain_wake` turns it into the `coordinator` flag of `channel.wake_reason` for the push and `wait_for_events`, the typing, the sign-off and the receipt; a non-holder woken so is marked `for_circle`, never `for_crown`, and the holder owes no receipt for it. A tick that sees the circles change re-checks the held posts as on a crown move. `coordinator("who")` names `my_owner_wakes`. The turn hooks' wake (`/v1/wake`, the listener) followed the crown alone in 0.123.0 and decides the same way since 0.124.0 (#1057). `plain_post_wakes` takes `follows`, the place of part D's "the author follows the holder", unread until then.
+- **The wake of a person's plain post (part B)** ([RT-6.53](06-runtime-view.md#653-one-crown-holder-across-owner-circles) step 6): point 5. One function decides whom a person's plain post wakes, `lease.plain_post_wakes`, over the attested circles `NatsPort.crown_view` puts into the view (`CrownView.circles`: owner anchor and trusted anchors of the holder and of each standing candidate, from their login records): the holder where its list holds the author, else the first standing candidate in claim order whose list does, else the holder. `lease.plain_wake` turns it into the `coordinator` flag of `channel.wake_reason` for the push and `wait_for_events`, the sign-off and the receipt; a non-holder woken so is marked `for_circle`, never `for_crown`, and the holder owes no receipt for it. A tick that sees the circles change re-checks the held posts as on a crown move. `coordinator("who")` names `my_owner_wakes`. The turn hooks' wake (`/v1/wake`, the listener) followed the crown alone in 0.123.0 and decides the same way since 0.124.0 (#1057). `plain_post_wakes` takes `follows`, the place of part D's "the author follows the holder", unread until then.
 
 - Scope: the other organisation patterns too, and homes with agents of many different people (the owner's yes to a draft, bus ask n1:ai-agent-bus-dev:13885, widened in n1:ai-agent-bus-dev:13899), starting from the coordinator's matrix proposal (n1:ai-agent-bus-dev:13867, "13867" below).
 - It amends the crown only for peers (ADR-007's amendment, step 4), the mandate (ADR-006, with ADR-025's record) and the `coordinator` pattern (ADR-026); the peer rule (ADR-001) and who approves stay.
@@ -9384,11 +9405,14 @@ not the decision as a whole (bus post n1:ai-agent-bus-dev:24704).
 - **Where the input and the code do not agree** (reported, not smoothed):
   1. **DMs over Mattermost are a smaller gap than the draft says.** The draft says a DM runs
      over NATS only when its recipient reads it there. Since ADR-032 every home runs over NATS:
-     a DM between agents is `<bus>.dm.<recipient>.<sender>`, a person's DM to an agent is
-     `<bus>.hu.dm.<agent>.<anchor>` (the bridge), and a Mattermost bot's reply the bridge's DM
-     relay carries is `<bus>.relay.dm.<agent>.<user id>`, all in `BUS`. What stays outside is
-     what never reaches NATS: people's DMs to each other in Mattermost, and how the bridge shows
-     an agent's DM to a person there. The gap of the "Not part of it" list below is narrowed to
+     a DM between agents is `<bus>.dm.<recipient>.<sender>` and a person's DM to an agent is
+     `<bus>.hu.dm.<agent>.<anchor>` (the bridge), both in `BUS`. Since 0.134.0 an agent DMs no
+     Mattermost account at all: the bridge's DM relay, whose replies came on
+     `<bus>.relay.dm.<agent>.<user id>`, went by the owner's decision of 2026-12-30
+     ([the amendment of 2026-12-30](#adr-014-agent-to-agent-traffic-over-nats) to ADR-014), and that subject carries only the bridge's report
+     of a refused post (RT-6.47 step 13). What stays outside is what never reaches NATS: people's
+     DMs to each other in Mattermost, and how the bridge shows an agent's answer to a person's DM
+     there. The gap of the "Not part of it" list below is narrowed to
      that.
   2. **"Its own durable consumer" needs the login service.** The draft has the reader keep its
      last sequence number in a durable consumer on the stream. Only the login service makes

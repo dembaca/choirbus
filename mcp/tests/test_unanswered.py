@@ -177,10 +177,7 @@ async def test_only_a_pushed_post_waits(delivered, monkeypatch):
     from choirbus import channel
 
     class Inbox:
-        async def ack(self, events, typing=False):
-            pass
-
-        def start_typing(self, *a):
+        async def ack(self, events):
             pass
 
     async def nothing(*a):
@@ -191,7 +188,7 @@ async def test_only_a_pushed_post_waits(delivered, monkeypatch):
     for pid in ("a", "b"):
         e = ev("mention", pid)
         it = server._PushItem(item("mention"))
-        it.event, it.batch = e, server._Batch([e])
+        it.event = e
         if pid == "b":
             it[channel.PUSHED] = True
         await server._push_delivered(it)
@@ -224,7 +221,7 @@ async def test_a_held_post_pushed_when_the_crown_returns_waits(delivered):
     pushed at once."""
     e = ev("watched_channel", "c")
     it = server._PushItem(item("watched_channel", for_crown=True))
-    it.event, it.batch = e, server._Batch([e])
+    it.event = e
     await server._pushed_later(it)
     assert [r.post_id[:1] for r in unanswered.read(UID)] == ["c"]
 

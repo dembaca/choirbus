@@ -24,7 +24,7 @@ func TestAConfiguredPresencePrefixIsWhatTheCredentialGets(t *testing.T) {
 	if len(p.Pub.Allow) != 12 || len(p.Sub.Allow) != 1 || !p.Sub.Allow.Contains("deliver.agent-x.>") || len(p.Sub.Deny) != 0 ||
 		len(p.Pub.Deny) != 3 || !p.Pub.Deny.Contains("bus.ans.>") || // the console's answers (issue 285)
 		!p.Pub.Deny.Contains("bus.note.>") || // the console's remarks (#770)
-		!p.Pub.Deny.Contains("bus.relay.>") { // the DM relay's replies (#460, RT-6.47)
+		!p.Pub.Deny.Contains("bus.relay.>") { // the bridge's report of a refused post (RT-6.47 step 13)
 		t.Errorf("pub %v, sub %v", p.Pub, p.Sub)
 	}
 }
@@ -428,8 +428,8 @@ func TestAnAgentMaySendADirectMessageToAnyAgentAndReadOnlyItsOwn(t *testing.T) {
 	}
 }
 
-// #460, RT-6.47: the DM relay's replies come on <bus>.relay.dm.<agent>.<user id>,
-// which only the bridge's credential publishes. No agent right matches one,
+// RT-6.47 step 13: the bridge's report of a refused post comes on
+// <bus>.relay.dm.<agent>.<the bridge bot's id>, which only the bridge's credential publishes. No agent right matches one,
 // under any owner, home, guest or agent name - "relay" and "dm" included - and
 // every credential denies <bus>.relay.> besides, so a later allow cannot open it.
 func TestNoAgentMayPublishARelayedReply(t *testing.T) {

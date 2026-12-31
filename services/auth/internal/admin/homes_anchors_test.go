@@ -42,7 +42,7 @@ func TestHomeListGivesTheOwnerTheMembersAnchors(t *testing.T) {
 	// a dotted anchor, which stays as the identity record holds it; sub-erin was never on the bus
 	_, err := e.store.Login(ctx(t), "sub-firstlast", "first.last", "first.last")
 	noErr(t, err)
-	_, err = e.store.ClaimAccount(ctx(t), "sub-firstlast", "mattermost", "first.last")
+	_, err = e.store.ClaimFreeAccount(ctx(t), "sub-firstlast", "mattermost", "first.last")
 	noErr(t, err)
 	carol, bob, dave := e.console("carol", false), e.console("bob", false), e.console("dave", false)
 	admin := e.console("alice", true)
