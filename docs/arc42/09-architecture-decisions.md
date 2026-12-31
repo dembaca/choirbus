@@ -4373,27 +4373,11 @@ a host's pattern or make the partner approve, and fail. Later: the partner (kind
 
 **Context:**
 
-- **Today a review is a post.** An agent, often the 👑, writes "review ok at
-  7dec5d9c" in a thread (RT-6.14). Nobody can tell from it:
-  - whether that agent read the change, or which commit it read;
-  - whether it ran the tests, and on what;
-  - whether it is a session other than the author's. A sub-agent of the
-    author's session posts under the author's name (the skill's
-    *Sub-agents*), and one person's sessions all show that person as owner.
-- **ADR-025 left the conditions of a standing rule without effect.** "After
-  the 👑's review ok naming the head and green CI" is shown with the rule, but
-  the host approves the same when no review happened: a review is an agent's
-  post and the agent reports CI itself. ADR-025's alternatives name the way
-  out: a signed review or a CI attestation, as later work.
-- **A key the MCP server can read, its agent can read.** Under corral the
-  server runs in the sandbox, with the agent; what lies on the host's side is
-  mounted read-only (ADR-024 point 2). Without a sandbox the agent runs as the
-  person. So a record signed by the server proves only what the agent says.
-- **The change under review is code.** Its tests and its build run what the
-  author wrote, and an injected agent runs what it is told.
-- **No agent approves a merge** (the owner's answer, ask
-  n1:ai-agent-bus-dev:12348; ADR-020, ADR-021). A review record must never
-  become the approval that answer rules out.
+- **Today a review is a post.** An agent, often the 👑, writes "review ok at 7dec5d9c" in a thread (RT-6.14), and nobody can tell from it whether that agent read the change, or which commit it read; whether it ran the tests, and on what; whether it is a session other than the author's — a sub-agent of the author's session posts under the author's name (the skill's *Sub-agents*), and one person's sessions all show that person as owner.
+- **ADR-025 left the conditions of a standing rule without effect.** "After the 👑's review ok naming the head and green CI" is shown with the rule, but the host approves the same when no review happened: a review is an agent's post and the agent reports CI itself. ADR-025's alternatives name the way out: a signed review or a CI attestation, as later work.
+- **A key the MCP server can read, its agent can read.** Under corral the server runs in the sandbox, with the agent; what lies on the host's side is mounted read-only (ADR-024 point 2). Without a sandbox the agent runs as the person. So a record signed by the server proves only what the agent says.
+- **The change under review is code.** Its tests and its build run what the author wrote, and an injected agent runs what it is told.
+- **No agent approves a merge** (the owner's answer, ask n1:ai-agent-bus-dev:12348; ADR-020, ADR-021). A review record must never become the approval that answer rules out.
 
 **Decision:**
 
@@ -4649,39 +4633,6 @@ a host's pattern or make the partner approve, and fail. Later: the partner (kind
      the signer is built.
    - **Several reviewers in one record.** Not proposed: each reviewer has its
      own, so one turned reviewer cannot speak for another.
-
-**What the build takes from this (named, not designed):**
-
-- the record kinds `review-record`, `review-withdraw` and `review-host`, with
-  their test vectors;
-- the signer on the host's side (`choirbus-review-signer`):
-  - its host key, its socket into the sandbox, the session it serves;
-  - its own bare clone and merge, its read of the home's stream for
-    `authors`, its forge read for `ci`, with read-only credentials of its own;
-  - the test sandbox it starts and reads;
-  - its refusals: an author, an author's run, an unreadable stream;
-- the session's `run` in its presence, so the signer can compare it;
-- the MCP server's side:
-  - a `review` tool that hands the request to the signer and returns at once,
-    and the event with its outcome;
-  - `ask_human`'s `review` argument, the base commit in the typed object, the
-    check of point 2 and point 4, the card's line, and the tree check after a
-    merge;
-- the subject `<bus>.review.<agent>.*` in the login service's grants
-  (RT-6.37 step 1);
-- the standing rule's `requires` field and its check (ADR-025 point 3);
-- the console's page for `review-host` (with its `isolation` question) and
-  for `requires`, with its warning;
-- the host's `off` for a `review-host` record (point 2);
-- the log entry in the home's chain (ADR-025 point 6);
-- the changes to RT-6.11 (the ask's `review` argument, the base commit and
-  the card), RT-6.14 (the `REVIEW` word and the findings post), RT-6.19 (an
-  open review followed up), RT-6.37 (the grant) and a new scenario for the
-  review record, with their tests;
-- a test per right, as ADR-020 asks. With the agent's sandbox, the author's
-  session, a session of its run, a host no pinned person certified, a key
-  switched off, a backdated record, a withdrawn record or one for another
-  `base`, try to make a rule answer, and fail.
 
 **Alternatives:**
 
