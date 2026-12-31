@@ -239,6 +239,15 @@ def _ended_here(k: Kept, now: float) -> Kept:
     return replace(new, cut=k.listed, cut_until=new.until)
 
 
+def _new_wish(k: Kept, designated: bool, started: int | None, now: float) -> roleholder.HeldWish | None:
+    """The owner's valid wish for this agent on a sure `designated` (`roleholder.own_wish`), None for none or one
+    already acted on (by its `iat` and `want`; an older file's empty `want` compares the `iat` alone)."""
+    held = roleholder.own_wish(_bus.name, now, started) if _bus is not None and designated else None
+    if held is None or (held.wish.iat == k.wish_iat and k.wish_want in ("", held.wish.want)):
+        return None
+    return held
+
+
 def by_wish(k: Kept, reviewers: str | None, now: float) -> Kept:
     """Without a coordinator (step 7): the owner's valid wish for this agent, once per wish, on a sure
     `designated`; a sure `none` turns the role `ending` (step 8); in doubt nothing changes. The owner's last word
@@ -249,9 +258,8 @@ def by_wish(k: Kept, reviewers: str | None, now: float) -> Kept:
     if reviewers == pattern.NO_REVIEWERS:
         return _ended_here(k, now)
     started = (k.wish_iat if k.by_wish else k.since) if k.state else None  # a late `end` only for a newer one
-    held = roleholder.own_wish(_bus.name, now, started) if _bus is not None and reviewers == pattern.DESIGNATED \
-        else None
-    if held is None or (held.wish.iat == k.wish_iat and k.wish_want in ("", held.wish.want)):
+    held = _new_wish(k, reviewers == pattern.DESIGNATED, started, now)
+    if held is None:
         return k
     newer = started is not None and (held.wish.iat > started or (k.by_wish and held.wish.iat == started))
     k = replace(k, wish_iat=held.wish.iat, wish_want=held.wish.want)
