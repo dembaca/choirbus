@@ -793,3 +793,38 @@ def test_a_member_is_added_and_taken_out_by_name(steps: ModuleType, monkeypatch:
     steps.drop_member("frank", "browser-17", "dana")
     assert acts == [{"act": "members", "home": "browser-17", "add_names": ["dana"]},
                     {"act": "members", "home": "browser-17", "remove_names": ["dana"]}]
+
+
+# --- the tab "Vibe" under "Add agent" (#1905) -------------------------------------------------
+
+REAL_JOIN = f"{CONSOLE}/join/browser-17?owner=bob"
+
+
+def _answers_with(steps: ModuleType, path: str, doc: Any, ok: bool = True) -> Any:
+    """What the page gets for that request instead of the console's `doc`; `doc` itself when it is passed on."""
+    routes: dict[str, Any] = {}
+    steps.made_up_join(SimpleNamespace(route=lambda where, handle: routes.update({where: handle})))
+    got: list[Any] = []
+    answer = SimpleNamespace(ok=ok, json=lambda: doc)
+    routes[f"**{path}"](SimpleNamespace(fetch=lambda: answer, fulfill=lambda response, json=doc: got.append(json)))
+    return got[0]
+
+
+def test_no_real_join_link_reaches_the_page(steps: ModuleType) -> None:
+    real = {"url": REAL_JOIN, "record": None, "commands": [f"export CB_JOIN_URL='{REAL_JOIN}'"]}
+    me = _answers_with(steps, "/v1/me", {"username": "bob", "join": real | {"base": REAL_JOIN}})
+    homes = _answers_with(steps, "/v1/homes", {
+        "owned": [{"name": "browser-17"}, {"name": "old", "retired": True}], "join": {"browser-17": real, "lab": real}})
+    assert me["username"] == "bob" and list(homes["join"]) == ["browser-17"]
+    assert "/join" not in json.dumps([me, homes])
+    assert _answers_with(steps, "/v1/me", {"username": "bob", "join": None})["join"]["url"] == steps.MADE_UP_JOIN
+    assert _answers_with(steps, "/v1/me", {"state": "login"}, ok=False) == {"state": "login"}
+
+
+def test_a_picture_may_show_the_made_up_address_and_never_a_join_link(steps: ModuleType) -> None:
+    def shows(url: str) -> _Page:
+        return _Page(f"export CB_AGENT_HOMES='browser-17'\nexport CB_JOIN_URL='{url}'\nexport CB_RESPONSIBLE_HUMAN='bob'")
+
+    assert steps.screenshot(shows(steps.MADE_UP_JOIN), "vibe").exists()
+    with pytest.raises(steps.StepFailed, match="it may show a login link or a code"):
+        steps.screenshot(shows(REAL_JOIN), "real")

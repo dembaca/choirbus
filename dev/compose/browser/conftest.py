@@ -23,11 +23,12 @@ WATCH: pytest.StashKey[Watch] = pytest.StashKey()       # and what went wrong in
 
 
 # run.sh stops all tests after 18 minutes, and then nothing of what they said is printed. So a test begins only when it
-# could use up its own limit, then PICTURE_SEC and TEARDOWN_SEC, and still end before that: the pictures (320 s) until
-# 11:00, one of 240 s until 12:20, one of 180 s until 13:20, one of 150 s until 13:50. The nine tests before the steering
+# could use up its own limit, then PICTURE_SEC and TEARDOWN_SEC, and still end before that: the pictures (355 s) until
+# 10:25, one of 240 s until 12:20, one of 180 s until 13:20, one of 150 s until 13:50. The nine tests before the steering
 # roles took about 506 s together, 95 s less than reckoned one by one. By the higher reckoning and an estimate, not run
-# yet, of 180 s for the roles: the pictures begin after 3:25, the removed passkey after 5:20, the roles after 8:10, the next
-# of 180 s after 11:10, the last, of 150 s, after 12:25, and all end after 13:00. That last one has 1:25 to spare.
+# yet, of 180 s for the roles: the pictures begin after 3:25, the removed passkey after 5:35 (15 s more for the tab "Vibe"), the
+# roles after 8:25, the next of 180 s after 11:25, the last, of 150 s, after 12:40, and all end after 13:15. That last one
+# has 1:10 to spare.
 ALL_SEC = 1070      # the 18 minutes, less what pytest needs to start
 PICTURE_SEC = 30
 TEARDOWN_SEC = 60

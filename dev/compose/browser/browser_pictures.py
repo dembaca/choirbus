@@ -15,11 +15,12 @@ import pytest
 from playwright.sync_api import Page
 from smoke_common import CONSOLE
 from steps import (
-    StepFailed, agent_row, agent_title, answer_button, ask_item, asks_card, coordinator_option, goal, home_row,
-    open_home, save_button, send_answer, show_asks, show_range, show_view, sign_in, unfold_ask, view_heading,
+    MADE_UP_JOIN, StepFailed, agent_row, agent_title, answer_button, ask_item, asks_card, coordinator_option, goal,
+    home_row, made_up_join, open_home, save_button, send_answer, show_add_agent, show_asks, show_range, show_view, sign_in,
+    unfold_ask, view_heading,
 )
 
-PICTURES_SEC = 320      # twice what the nine views took, each loaded twice and pictured four times
+PICTURES_SEC = 355      # twice what ten views take by the time of the first nine, each loaded twice and pictured four times
 
 if TYPE_CHECKING:
     from agents import BusAgent
@@ -97,6 +98,12 @@ def test_every_view_has_its_picture(page: Page, home: Callable[[str], str], agen
         # the picture holds the whole page: scrolled, the header that stays on top would stand in its middle
         page.evaluate("window.scrollTo(0, 0)")
 
+    def add_agent_vibe() -> None:
+        """The tab "Vibe" (#1905). The page's own join links never reach it: `made_up_join`."""
+        drawer = show_add_agent(page, here, "Vibe")
+        drawer.get_by_text(f"export CB_JOIN_URL='{MADE_UP_JOIN}'").wait_for()
+        drawer.get_by_text("scripts/vibe-plugin-install.sh").wait_for()
+
     # the picture's name: the view, the rest of its address, and what must be there
     pictures: dict[str, tuple[str, str, Callable[[], None]]] = {
         "agents": ("agents", "", agents_view),
@@ -108,8 +115,11 @@ def test_every_view_has_its_picture(page: Page, home: Callable[[str], str], agen
         "stats-24h": ("stats", "", last_day),
         "homes": ("homes", "", homes),
         "homes-coordinator": ("homes", "", coordinator),
+        "add-agent-vibe": ("agents", "", add_agent_vibe),
     }
     for name, (view, more, ready) in pictures.items():
+        if name == "add-agent-vibe":    # the last: from here on the page is told of no real join link
+            made_up_join(page)
         for width in WIDTHS:
             page.set_viewport_size({"width": width, "height": 900})
             page.goto(f"{CONSOLE}/?view={view}{more}")  # loaded anew: a narrow window starts with the panel folded

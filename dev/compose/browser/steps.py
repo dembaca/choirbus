@@ -810,6 +810,49 @@ def agent_title(page: Page, name: str) -> Locator:
         .and_(page.get_by_title(name, exact=True))
 
 
+MADE_UP_JOIN = "https://console.example/your-home"
+
+
+def made_up_join(page: Page) -> None:
+    """From the page's next load on, "Add agent" shows this made-up address in the place of the console's join links, for
+    the default home and for each of the person's own: a picture may show no such link (`pictures.LOGIN_LINK`), and the
+    local stack's console, on plain http, may have none to give. All else of the two answers stays the console's."""
+    entry = {"url": MADE_UP_JOIN, "record": None, "commands": []}
+
+    def me(route: Any) -> None:
+        answer = route.fetch()
+        said = answer.json() if answer.ok else None
+        if not isinstance(said, dict):
+            return route.fulfill(response=answer)
+        plain = {"base": MADE_UP_JOIN, "owner": "", "release": None, "marketplace_name": "", "marketplace": None}
+        return route.fulfill(response=answer, json={**said, "join": plain | entry})
+
+    def homes(route: Any) -> None:
+        answer = route.fetch()
+        said = answer.json() if answer.ok else None
+        if not isinstance(said, dict):
+            return route.fulfill(response=answer)
+        names = [h.get("name") for h in said.get("owned", []) if not h.get("retired")]
+        return route.fulfill(response=answer, json={**said, "join": dict.fromkeys(names, entry)})
+
+    page.route("**/v1/me", me)
+    page.route("**/v1/homes", homes)
+
+
+def show_add_agent(page: Page, home: str, harness: str) -> Locator:
+    """The drawer "Add an agent", opened on the Agents page, with this home and this harness's tab."""
+    page.get_by_role("button", name="Add agent", exact=True).first.click()
+    drawer = page.get_by_role("dialog", name="Add an agent", exact=True)
+    # it draws itself anew once it has read the homes, and a tab picked before that is lost
+    where = drawer.get_by_role("combobox")
+    where.locator("option", has_text=home).wait_for(state="attached")
+    where.select_option(home)
+    tab = drawer.get_by_role("tab", name=harness, exact=True)
+    tab.click()
+    expect(tab).to_have_attribute("aria-selected", "true")
+    return drawer
+
+
 def goal(page: Page, title: str) -> Locator:
     return page.get_by_role("region", name=title, exact=True)
 
