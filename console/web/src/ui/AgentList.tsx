@@ -6,10 +6,11 @@ import { since } from "../clock"
 import { termHolds } from "./agentSearch"
 import { DEFAULT_PREFS, isFolded, type Prefs } from "../prefs"
 import {
-  NO_LAST_POST, agentName, harnessAndModel, harnessLabel, isOpen, readableName, rowTokensToday,
-  stateClass, stateLabel, stateText, todayText, tokenCount, tokensToday,
+  NO_LAST_POST, agentName, harnessAndModel, harnessLabel, isOpen, nameTitle, readableName,
+  rowTokensToday, stateClass, stateLabel, stateText, todayText, tokenCount, tokensToday,
   type ShownName,
 } from "./agents"
+export { nameTitle }
 import { CrownIcon, GuestIcon, SearchIcon } from "./icons"
 import { LiveContext, stopped, useReading } from "./BusReading"
 import { Led } from "./Led"
@@ -529,15 +530,6 @@ function AgentRow({ card, by, stats, light, waits, panelFolded, selected, onOpen
       <TodayCell card={card} row={row} wide={panelFolded} owner={by !== "owner"} />
     </li>
   )
-}
-
-/** The title of an agent's name: the technical id on the bus, and why a
- * shared name is not confirmed. */
-export function nameTitle(card: Pick<AgentCard, "name" | "displayName" | "statedName" | "nameShared" | "alias">): string {
-  const n = agentName(card)
-  return n.shared
-    ? `${n.id} · another agent states this name too: not confirmed`
-    : n.id
 }
 
 /** An agent's name with its "shared name" mark, the bus id in the title:

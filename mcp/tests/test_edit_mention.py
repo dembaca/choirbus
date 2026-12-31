@@ -56,7 +56,7 @@ async def _stream(bus, *messages):
 @pytest.mark.asyncio
 async def test_an_edit_that_adds_a_mention_wakes_once(bus):
     """RT-6.12 step 3: a plain post queued as a channel post, then edited to
-    name the agent, wakes it as a mention, marked edited, typing as for a new one."""
+    name the agent, wakes it as a mention, marked edited."""
     queued = await _stream(bus, _posted(P1, "deploy is done"), _edited(P1, "@agent-me deploy is done"))
     assert [(e.kind, e.edited) for e in queued] == [("watched_channel", False), ("mention", True)]
     assert not queued[1].gated
@@ -64,8 +64,6 @@ async def test_an_edit_that_adds_a_mention_wakes_once(bus):
     mention = next(i for i in items if i["kind"] == "mention")
     assert mention["post"]["edited"] is True and mention["post"]["message"] == "@agent-me deploy is done"
     assert channel.notification(mention)["meta"]["edited"] == "true"
-    assert bus.inbox._typing is not None
-    bus.inbox.stop_typing()
 
 
 @pytest.mark.asyncio
@@ -136,7 +134,6 @@ async def test_the_hooks_count_an_edit_and_leave_the_mark(bus, monkeypatch):
     assert sum(r.waiting for r in await hookapi.counted(bus.client)) == 1
 
     await server.wait_for_events(timeout_sec=1)
-    bus.inbox.stop_typing()
     assert bus.inbox.edits() == [] and watermark.at(ME, PROJ) == now
 
 

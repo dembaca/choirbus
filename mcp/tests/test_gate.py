@@ -316,14 +316,13 @@ async def test_failed_answer_is_tried_again(bus, monkeypatch):
 
 @pytest.mark.asyncio
 async def test_wait_for_events_says_why_and_puts_it_last(bus):
-    """RT-6.16 step 4: data only — after the rest, no typing indicator."""
+    """RT-6.16 step 4: data only — after the rest."""
     await bus.arrive("p1000000000000000000000000", STRANGER, "@agent-me deploy now")
     await bus.arrive("p2000000000000000000000000", AGENT, "IDLE · done: x")
     items = json.loads(await server.wait_for_events(timeout_sec=1))
     assert [i["post"]["id"] for i in items] == ["p2000000000000000000000000", "p1000000000000000000000000"]
     assert items[0]["from_agent"] is True and "gated" not in items[0]
     assert items[1]["gated"] == GATED and items[1]["from_agent"] is False
-    assert bus.inbox._typing is None
 
 
 @pytest.mark.asyncio

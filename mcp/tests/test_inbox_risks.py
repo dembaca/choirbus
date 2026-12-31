@@ -219,9 +219,6 @@ class SocketEvents:
     def events(self) -> Any:
         return _Frames(self)
 
-    async def typing(self, channel_id: str, parent_id: str) -> None:
-        return None
-
     async def close(self) -> None:
         ws, self._ws = self._ws, None
         if ws is not None:

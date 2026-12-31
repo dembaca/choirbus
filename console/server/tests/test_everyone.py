@@ -130,7 +130,8 @@ async def test_a_person_outside_the_group_logs_in_with_a_members_reader(console:
     conn = dialer.conns[0]
     assert reader.deliver_stats not in conn.subs
     assert set(conn.subs) == {reader.deliver_presence, reader.deliver_goals, reader.deliver_askcards,
-                              reader.deliver_prompts, reader.deliver_trust, reader.deliver_notices}
+                              reader.deliver_prompts, reader.deliver_trust, reader.deliver_notices,
+                              reader.deliver_req}   # #796: the request answers' wildcard
     await conn.subs[reader.deliver_presence](record(reader, 1))
     status, _h, body = await get(console, "/v1/me", cookie=cookie)
     me = json.loads(body)
@@ -141,11 +142,15 @@ async def test_a_person_outside_the_group_logs_in_with_a_members_reader(console:
                  "/v1/goals", "/v1/graph?scope=everyone"):
         status, _h, _b = await get(console, path, cookie=cookie)
         assert status == 200, path
-    # the stats, the metrics, the threads stay the operators'
-    for path in ("/v1/stats", "/v1/agent-stats", "/v1/services", "/metrics", "/v1/threads/x"):
+    # the stats, the metrics and the services stay the operators'; a member's thread
+    # read is the login service's to check at every read (#796), and this console names
+    # no login service: 501, not the operators' refusal
+    for path in ("/v1/stats", "/v1/agent-stats", "/v1/services", "/metrics"):
         status, _h, body = await get(console, path, cookie=cookie)
         assert status == 403, path
         assert json.loads(body) == {"error": "the operators group's view"}, path
+    status, _h, body = await get(console, "/v1/threads/x", cookie=cookie)
+    assert status == 501 and "off" in json.loads(body)["error"]
     # #1341: her session may answer (an empty body: 400, nothing sent), her credential decides
     # where; this one's record names none; the "Seen" is hers (an unknown key: 404, nothing sent)
     assert me["member_answers"] == "none"
@@ -364,14 +369,18 @@ async def test_a_person_reads_her_own_agents_as_the_login_service_lists_them(sec
         {"home": "dev"}, "junk"]}, {})
     status, _h, body = await get(secure, "/v1/my-agents?owner=someone-else", cookie=cookie)
     assert status == 200
-    # an alias of the login service's form passes (0.121.0); one that is not, or absent, is left out
+    # an alias of the login service's form passes (0.121.0); one that is not, or absent, is left out;
+    # #1812: the member's credential is made per send, so it covers every agent home, and a token
+    # without an auth_time has no window left
+    assert json.loads(body)["trust"] == {"left": 0, "covered": ["dev"]}
     assert json.loads(body) == {"agents": [
         # RT-6.54 step 8: the two follow flags pass as two booleans, both or neither
         {"name": "agent-a", "home": "dev", "last_login": 1790000000, "alias": "pat-bus-ab12",
          "follows": False, "pinned": True,
          "approvals": {"level": "host", "until": 1790500000, "iat": 1790000000, "asks": ["n1:dev:7"]},  # RT-6.52 step 13
          "foreign_requests": {"iat": 1790000001}},  # RT-6.52 step 13, #1495
-        {"name": "agent-b", "home": "", "last_login": 0}, {"name": "agent-c", "home": "", "last_login": 0}]}
+        {"name": "agent-b", "home": "", "last_login": 0}, {"name": "agent-c", "home": "", "last_login": 0}],
+        "trust": {"left": 0, "covered": ["dev"]}}
     method, path, bearer, _m, _b = authd.calls[-1]
     assert (method, path) == ("GET", "/v1/my-agents") and bearer.startswith("Bearer ")
     assert "someone-else" not in repr(authd.calls)  # no query reaches the login service

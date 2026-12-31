@@ -152,7 +152,8 @@ func (s *Service) bridgeHomes(ctx context.Context) ([]string, error) {
 // Fixed: its buckets, its presences consumer's acks, the pinned consumers it
 // makes on PRESENCE (crowns, identities, plan B, memberships, attestations, the
 // homes), a person's DM to one agent and the DM relay's replies, the request
-// answers on deliver.<agent>.req.<id>, the agents' bot records, its two
+// answers on deliver.<agent>.req.<id> and a person's on
+// deliver.person.<login>.req.<id> (#796), the agents' bot records, its two
 // requests to the login service, its own status record (RT-6.66); subscribe its own inbox, its deliveries and
 // the agents' requests. Per home: the people's subject, its signal, its goal
 // record, the acks and the info of its bridge_<home>. Never the console's
@@ -175,7 +176,7 @@ func (s Subjects) bridgePermissions(carried []string) jwt.Permissions {
 		p.Pub.Allow.Add("$JS.API.CONSUMER.CREATE." + consumers.PresenceStream + "." + c[0] + "." + c[1])
 	}
 	p.Pub.Allow.Add(s.Prefix+".hu.dm.*.*", s.Prefix+"."+RelayToken+".dm.*.*",
-		DeliverPrefix+".*.req.*", pres+".bot.*.v1",
+		DeliverPrefix+".*.req.*", DeliverPrefix+".person.*.req.*", pres+".bot.*.v1",
 		homes.MembersSubject+".*", homes.ChatIDSubject+".*",
 		// its own status record, never the login service's (RT-6.66)
 		consumers.ServiceStatusSubject(pres, bridgeName))

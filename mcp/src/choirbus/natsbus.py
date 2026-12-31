@@ -254,15 +254,11 @@ def _jumped(last: int, seq: int) -> bool:
     return bool(last) and seq > last + 1
 
 
-def _person_record(p: str, t: list[str]) -> tuple[str, str] | None:
-    """("anchor", anchor) for `<presence>.anchor.<token>.v1` (ADR-032 point 4), ("account", id)
-    for `<presence>.account.mattermost.<id>.v1` (before 0.118.0), None for any other subject."""
-    if len(t) == 4 and t[0] == p and t[1] == "anchor" and t[3] == "v1" and owner_of_token(t[2]):
-        return "anchor", owner_of_token(t[2])
-    if len(t) == 5 and t[0] == p and t[1:3] == ["account", "mattermost"] and t[4] == "v1" \
-            and BOT_RE.fullmatch(t[3]):
-        return "account", t[3]
-    return None
+def _anchor_record(p: str, t: list[str]) -> str:
+    """The anchor of `<presence>.anchor.<token>.v1` (ADR-032 point 4), "" for any other subject."""
+    if len(t) == 4 and t[0] == p and t[1] == "anchor" and t[3] == "v1":
+        return owner_of_token(t[2])
+    return ""
 
 _PUBLISH_DENIED_RE = re.compile(r'permissions violation for publish to "([^"]*)"', re.IGNORECASE)
 _SUBSCRIBE_DENIED_RE = re.compile(r'permissions violation for subscription to "([^"]*)"', re.IGNORECASE)
@@ -271,13 +267,26 @@ _SUBSCRIBE_DENIED_RE = re.compile(r'permissions violation for subscription to "(
 _HOME_FEEDS = {"goals": "goal record", "trust": "trust object"}
 
 
-def _take_trust_object(data: bytes, sender: str) -> bool:
-    """A record of the trust carrier to the module of its kind; False when neither takes it."""
-    from . import approvallevel, follow, foreignrecord, pattern, unsigned  # as in NatsBus._on_trust_msg
+def _trust_home(subject: str) -> str:
+    """The home a trust carrier subject names (`<trust>.<home>.<anchor>`, a member's
+    `<trust>.in.<home>.<anchor>`): the second-last token — the prefix is a setting, the last
+    token is the publisher's anchor — '' where the subject names no home: a mandate record is
+    refused then (mandate.offer, #1383)."""
+    t = subject.split(".")
+    return t[-2] if len(t) > 2 else ""
 
+
+def _take_trust_object(data: bytes, sender: str, home: str = "") -> bool:
+    """A record of the trust carrier to the module of its kind; False when neither takes it.
+    `home`: the home the subject names, for the mandate's own check (#1383)."""
+    from . import approvallevel, follow, foreignrecord, mandate, pattern, removedkeys, unsigned  # as in NatsBus._on_trust_msg
+
+    removedkeys.saw(data, sender=sender)  # for bus_info alone; every kind goes on to its module
     return (follow.offer(data, sender=sender) or pattern.offer(data, sender=sender)
             or approvallevel.offer(data, sender=sender)
-            or foreignrecord.offer(data, sender=sender) or unsigned.offer(data, sender=sender))
+            or foreignrecord.offer(data, sender=sender)
+            or mandate.offer(data, sender=sender, home=home)
+            or unsigned.offer(data, sender=sender))
 
 
 def feed_refused(text: str, name: str) -> str:
@@ -1182,73 +1191,27 @@ def decode_presence_dm_lane(data: bytes) -> bool:
 
 
 
-RELAY_TEXT_MAX = 16383  # Mattermost's post limit; the bridge cuts at 48 KiB and says `cut`
-RELAY_DESCRIPTION_MAX = 1024  # the bot description as the registrar bound it (ADR-003)
-
-
-def _relay_owner_anchor(obj: dict[str, Any]) -> tuple[str, str]:
-    """A relayed DM's `owner` and `owner_anchor`: the owner the bridge checked, a
-    username or '' beside its anchor, from the login service's account record (#472),
-    '' for none; anything else raises MessageError, and an anchor without an owner
-    does too (its checked owner is the only thing an anchor may name)."""
-    owner, anchor = obj.get("owner", ""), obj.get("owner_anchor", "")
-    if not isinstance(owner, str) or (owner and not USERNAME_RE.fullmatch(owner.lower())):
-        raise MessageError("owner is not a username")
-    if not isinstance(anchor, str) or (anchor and not OWNER_RE.fullmatch(anchor)):
-        raise MessageError("owner_anchor is not an anchor")
-    if anchor and not owner:
-        raise MessageError("owner_anchor without an owner")
-    return owner.lower(), anchor
-
-
-def decode_relay(data: bytes, bot: str, where: str, stream_seq: int, time: float) -> RelayEvent:
-    """The bridge's relayed DM (RT-6.47 step 4), strict: `v` 1, `mm` a Mattermost post id, `text`
-    a string within Mattermost's limit (the bridge cuts longer text and says `cut`), `files` a
-    count, `at` the post's create time in ms, `from` a username and `description` a bot
-    description within its bound, both optional (an older bridge states none, and the agent then
-    knows no name), and `owner` the owner the bridge checked, a username or '' (an older bridge
-    states none: the agent is foreign), beside it `owner_anchor` the checked owner's anchor
-    from the login service's account record (#472), '' when none binds (the agent is foreign
-    under piece 4). Anything else raises MessageError, whose text never holds
-    the content."""
-    obj = _obj(data)
-    if obj.get("v") != 1:
-        raise MessageError("not a relayed direct message of format v1")
-    mm, text = obj.get("mm"), obj.get("text", "")
-    files, at = obj.get("files", 0), obj.get("at", 0)
-    name, description = obj.get("from", ""), obj.get("description", "")
-    owner, anchor = _relay_owner_anchor(obj)
-    if not (isinstance(mm, str) and BOT_RE.fullmatch(mm)):
-        raise MessageError("mm is not a Mattermost post id")
-    if not isinstance(text, str) or len(text) > RELAY_TEXT_MAX or not _wellformed(text):
-        raise MessageError("text is not a well-formed post")
-    if not (isinstance(files, int) and not isinstance(files, bool) and 0 <= files <= MAX_FILES):
-        raise MessageError("files is not a count of files")
-    if not (isinstance(at, int) and not isinstance(at, bool) and at >= 0):
-        raise MessageError("at is not a time")
-    if not isinstance(name, str) or (name and not USERNAME_RE.fullmatch(name)):
-        raise MessageError("from is not a username")
-    if not isinstance(description, str) or len(description) > RELAY_DESCRIPTION_MAX:
-        raise MessageError("description is too long")
-    return RelayEvent(where, bot, name, description, mm, text, files, at,
-                      obj.get("cut") is True, stream_seq, time, owner, anchor)
-
-
-def decode_relay_or_refusal(data: bytes, bot: str, where: str, stream_seq: int,
-                            time: float) -> RelayEvent | refusals.Refusal:
-    """What the relay subject carries: a forwarded DM (`decode_relay`, `v` 1), or the bridge's
-    report of a refused post (`v` 2, RT-6.47 step 13). A DM's words are only ever its `text`, so
-    a DM that spells out a report stays a DM. Anything else raises as `decode_relay` does."""
-    try:
-        return decode_relay(data, bot, where, stream_seq, time)
-    except MessageError:
-        report = _report(data)
-        if report is None:
-            raise
+def decode_refusal(data: bytes) -> refusals.Refusal:
+    """What the relay subject carries since the DM relay went (0.134.0, #1746): the bridge's report of a
+    refused post (`v` 2, RT-6.47 step 13). Anything else raises MessageError, whose text never holds the
+    content: a forwarded DM of a bridge up to 0.133.0 (`v` 1) is dropped, as any malformed body is."""
+    report = _report(data)
+    if report is None:
+        raise MessageError("not a report of a refused post")
     try:
         return refusals.parse(report)
     except ValueError as exc:
         raise MessageError(str(exc)) from None
+
+
+def _older_relay(data: bytes) -> bool:
+    """Whether the body is a DM a bridge up to 0.133.0 relayed (`v` 1 on the relay subject): no DM goes through the
+    bridge since 0.134.0 (#1746), so the log names it as such, not as malformed."""
+    try:
+        obj = json.loads(data.decode("utf-8")) if len(data) <= MAX_BODY else None
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(obj, dict) and type(obj.get("v")) is int and obj["v"] == 1
 
 
 def _report(data: bytes) -> dict[str, Any] | None:
@@ -1967,21 +1930,20 @@ def decode_claim_since(data: bytes) -> float:
 # The central bridge publishes a person's post or reaction in a bound Mattermost channel
 # on `<bus>.hu.<channel>.<anchor>`; the anchor (the subject's last token, "." as "~") is
 # the person, UNBOUND an account bound to nobody. The login service writes one record per
-# bound Mattermost account (`<presence>.account.mattermost.<user id>.v1`), the bridge its
-# signal per channel (`<presence>.bridge.<channel>.v1`). Every decoder here is strict:
+# person (`<presence>.anchor.<anchor>.v1`, ADR-032 point 4), the bridge its signal per
+# channel (`<presence>.bridge.<channel>.v1`). Every decoder here is strict:
 # format v1 with exactly its fields, no unknown or duplicate key; an empty message is no
 # JSON and refused (a JetStream answer routed onto one of these subjects, ADR-016 step 2).
 
 UNBOUND = "-"  # the sender token of an account bound to nobody: never an anchor (OWNER_RE)
 PEOPLE_TEXT_MAX = 16000  # the bridge cuts a person's text there (characters)
 SIGNAL_MAX_SEC = 180.0  # a bridge signal counts at most this long after it was published
-ACCOUNT_MAX_SEC = 900.0  # an account record's approver flag at most this long after its write
+ACCOUNT_MAX_SEC = 900.0  # a person's record's approver flag at most this long after its write
 _PEOPLE_KEYS = {
     "post": ({"v", "kind", "text", "name", "mm"}, {"mm_root", "root", "files", "cut"}),
     "reaction": ({"v", "kind", "emoji", "name", "mm"}, {"ref"}),
     "unreaction": ({"v", "kind", "emoji", "name", "mm"}, {"ref"}),
 }
-_ACCOUNT_KEYS = {"v", "account", "anchor", "name", "approver", "token_iat", "iat", "exp"}
 # ADR-032 point 4 (#842): the login service's record of a person for the hosts, without `sub`,
 # LDAP id or any Mattermost id (`<presence>.anchor.<anchor token>.v1`).
 _ANCHOR_KEYS = {"v", "anchor", "approver", "token_iat", "iat", "exp"}
@@ -2333,37 +2295,6 @@ def decode_console_verdict(data: bytes) -> ConsoleVerdict:
     if obj["behavior"] not in ("allow", "deny"):
         raise MessageError("behavior is neither allow nor deny")
     return ConsoleVerdict(obj["agent"], obj["request"], obj["behavior"], _verdict_proof(obj), _verdict_ref(obj))
-
-
-@dataclass(frozen=True)
-class AccountRecord:
-    """The login service's record of a Mattermost account (RT-6.42 step 3): the person it is
-    bound to (`anchor`, None once unbound), whether the Keycloak token behind it placed the
-    person in the approvers' group, and until when that counts (`exp`, server time)."""
-
-    account: str
-    anchor: str | None
-    name: str | None
-    approver: bool
-    exp: float
-
-
-def decode_account(data: bytes, account: str) -> AccountRecord:
-    """Strict: exactly the fields of a v1 record of `account`; anything else raises."""
-    obj = _obj(data)
-    _exact(obj, _ACCOUNT_KEYS)
-    if obj["account"] != account:
-        raise MessageError("record of another account")
-    anchor, name = obj["anchor"], obj["name"]
-    if anchor is not None and (not isinstance(anchor, str) or not OWNER_RE.fullmatch(anchor)):
-        raise MessageError("anchor is not an anchor")
-    if name is not None and (not isinstance(name, str) or not USERNAME_RE.fullmatch(name)):
-        raise MessageError("name is not a username")
-    if not isinstance(obj["approver"], bool):
-        raise MessageError("approver is not a boolean")
-    _int(obj, "token_iat")
-    _int(obj, "iat")
-    return AccountRecord(account, anchor, name, obj["approver"], float(_int(obj, "exp")))
 
 
 @dataclass(frozen=True)
@@ -3144,9 +3075,6 @@ class Event:
     stream_seq: int
     time: float  # the server's timestamp, seconds since the epoch
     message: Message
-    # RT-6.47: this DM was relayed by the bridge from a Mattermost bot, so `sender` is that
-    # bot's Mattermost user id, not a NATS name (only a relayed DM ever sets this).
-    relay: bool = False
 
 
 @dataclass(frozen=True)
@@ -3203,32 +3131,6 @@ class VerdictEvent:
     verdict: ConsoleVerdict
 
 
-@dataclass(frozen=True)
-class RelayEvent:
-    """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47), from
-    `<bus>.relay.dm.<name>.<Mattermost user id>`: the sender is that bot (a Mattermost user id,
-    never a NATS name), named for the agent to answer it. The body is the bridge's own
-    (RT-6.47: `{"v":1,"mm","root","text","files","at","from","description","owner","owner_anchor"}`)."""
-
-    where: str  # DM_SINCE: a relayed DM has no channel either
-    bot: str  # the sender's Mattermost user id (the subject's last token)
-    name: str  # `from`: its username, as the bridge states it
-    description: str  # its bot description as the registrar bound it, for the owner's rule
-    post: str  # `mm`: the Mattermost post id of the DM
-    text: str
-    files: int  # how many files the post has (a session without a bot reads none)
-    at: int  # `at`: the post's Mattermost create time, ms
-    cut: bool  # the bridge cut the text at 48 KiB
-    stream_seq: int
-    time: float  # the server's timestamp, seconds since the epoch
-    # the owner the bridge checked against the one Mattermost keeps (RT-6.47 step 6); '' for
-    # none, an older bridge's included: the agent is then foreign
-    owner: str = ""
-    # the checked owner's anchor, from the login service's account record that binds their
-    # Mattermost account (#472); '' when none binds, so the agent is foreign under piece 4
-    owner_anchor: str = ""
-
-
 class LoginLike(Protocol):
     async def access_token(self) -> str: ...
     def nkey(self) -> NKey: ...
@@ -3253,7 +3155,6 @@ class Notice:
 
 EventCallback = Callable[[Event], Awaitable[None] | None]
 PersonCallback = Callable[[PersonEvent], Awaitable[None] | None]
-RelayCallback = Callable[["RelayEvent"], Awaitable[None] | None]
 AnswerCallback = Callable[[AnswerEvent], Awaitable[None] | None]
 VerdictCallback = Callable[[VerdictEvent], None]  # nothing to await: a signature's check must not hold up the people
 NoticeCallback = Callable[[Notice], Awaitable[None] | None]
@@ -3453,9 +3354,6 @@ class NatsBus:
         # RT-6.67 step 9: whoever reads that lane makes a person's direct message the agent's event `dm`; the
         # presence says so (`person_dm`). The port sets it; a bus without one states nothing.
         self.person_dm = False
-        # A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):
-        # `where` is DM_SINCE and the sender is that bot, not a NATS name.
-        self.on_relay_dm: RelayCallback | None = None
         # RT-6.47 step 13: the bridge says it did not write a post of this agent to Mattermost.
         self.on_mirror_refused: Callable[[refusals.Refusal], None] | None = None
         # A person's answer from the console on the people consumer (RT-6.11 step 8).
@@ -3668,9 +3566,6 @@ class NatsBus:
         self._own_echo = time.monotonic()  # when this agent's own presence last came back (monotonic, never server time)
         self._own_echo_wall = time.time()  # the same moment by the wall clock, which runs on through a sleep (#539)
         self._open_wall = self._own_echo_wall  # when the current connection was set up (#1363)
-        # RT-6.42: account -> (stream sequence, server time, record); None: a message there that
-        # does not decode (a stray answer erased it): unbound and no approver, fail closed.
-        self._accounts: dict[str, tuple[int, float, AccountRecord | None]] = {}
         # ADR-032 point 4: anchor -> (stream sequence, server time, record); None: a message there
         # that does not decode: no approver, fail closed.
         self._anchors: dict[str, tuple[int, float, AnchorRecord | None]] = {}
@@ -3708,7 +3603,6 @@ class NatsBus:
         # ids; None before the first. Judged with the home, so the port never sees one without the other.
         self.other_grants: dict[str, str] | None = None
         self.on_other_grants: Callable[[], None] | None = None  # they changed (the port)
-        self._last_anchor: dict[str, str] = {}  # account -> the anchor of its last record that decoded
 
     def __repr__(self) -> str:
         return f"NatsBus(name={self._name!r}, connected={self._connected})"
@@ -6021,8 +5915,9 @@ class NatsBus:
         sent) is dropped with a debug line: from 0.130.0 no command at the host takes it (ADR-038).
         A `chat-approvals` is judged and remembered (approvallevel.offer, RT-6.52 step 12), a
         `foreign-requests` kept (foreignrecord.offer, RT-6.52 step 1d), a `pattern` judged and kept, whose
-        `ad-hoc` ends the crown (pattern.offer, RT-6.62 step 6), an unsigned record of the two kinds
-        that may be one apart from them (unsigned.offer, RT-6.64).
+        `ad-hoc` ends the crown (pattern.offer, RT-6.62 step 6), a `mandate` kept, the owner's own record
+        of whose crown's tasks this home accepts (mandate.offer, ADR-025's amendment, #1383), an unsigned
+        record of the two kinds that may be one apart from them (unsigned.offer, RT-6.64).
         A message that is not the TRUST consumer's is dropped."""
         from . import follow, pattern  # follow imports the crown's view (lease), which this module must not
 
@@ -6036,8 +5931,10 @@ class NatsBus:
         data = bytes(msg.data)
         try:
             # the subject's last token is the publisher's own anchor (the login service grants no other)
-            sender = owner_of_token(str(msg.subject).rpartition(".")[2])
-            taken = len(data) <= TRUST_MAX_BYTES and await asyncio.to_thread(_take_trust_object, data, sender)
+            subject = str(msg.subject)
+            sender = owner_of_token(subject.rpartition(".")[2])
+            taken = len(data) <= TRUST_MAX_BYTES and await asyncio.to_thread(
+                _take_trust_object, data, sender, _trust_home(subject))
         finally:
             # after the record itself: the last one of a replay counts with it
             follow.delivered(ack.pending, first=ack.consumer_seq == 1, since=since)
@@ -6338,73 +6235,19 @@ class NatsBus:
         """The agents that announced their membership of `channel` within 24 h, sorted."""
         return sorted(self._members.get(channel, {}))
 
-    def account_person(self, account: str) -> tuple[str, str] | None:
-        """(anchor, name) of a Mattermost account the login service's FRESH record binds to a
-        person with a name (RT-6.42 step 3); None for no record, a stale one, an unbound one
-        or one without a name."""
-        got = self._accounts.get(account)
-        rec = got[2] if got is not None else None
-        if rec is None or not rec.anchor or not rec.name or rec.exp <= self._server_now:
-            return None
-        return rec.anchor, rec.name
-
-    def accounts_of(self, anchor: str) -> list[str]:
-        """The accounts whose fresh record binds `anchor`, sorted (RT-6.44 step 2)."""
-        if not anchor or anchor == UNBOUND:
-            return []
-        return sorted(a for a, (_, _, rec) in self._accounts.items()
-                      if rec is not None and rec.anchor == anchor and rec.exp > self._server_now)
-
-    def anchor_of_account(self, account: str) -> str:
-        """The person a Mattermost account is bound to by the login service's record, as the
-        sender token the bridge publishes it under: the anchor, UNBOUND for none (no record,
-        one that did not decode, or `anchor` null). A stale record still names the anchor."""
-        got = self._accounts.get(account)
-        if got is not None and got[2] is None:
-            # Erased by a message that does not decode: the anchor last read, for the
-            # keys only (the bridge may still hold it); it binds no trust (approver).
-            return self._last_anchor.get(account, UNBOUND)
-        rec = got[2] if got is not None else None
-        return rec.anchor if rec is not None and rec.anchor else UNBOUND
-
-    def bound_accounts(self) -> dict[str, str]:
-        """Mattermost account -> anchor, for each account a record of the login service that
-        decodes binds to a person (RT-6.42 step 3), a stale one too: a stale record still names
-        the person, only its `approver` needs it fresh (as the bridge reads it). A record erased
-        by a message that does not decode, and `anchor` null, bind none. Plan B piece 4 judges a
-        Mattermost account's trust and approval by it (RT-6.41 step 6): the login service writes a
-        record only for a binding it proved (OpenID or LDAP) and keeps it, from its directory,
-        only while Mattermost shows the account so (#266)."""
-        return {account: rec.anchor for account, (_, _, rec) in self._accounts.items()
-                if rec is not None and rec.anchor}
-
     def approver(self, anchor: str) -> bool:
-        """A fresh record (exp after the server's now) binds an account to `anchor` and says
-        `approver` (RT-6.42 step 9, ADR-016 step 2 point 8); never for UNBOUND."""
+        """The login service's fresh anchor record of `anchor` (exp after the server's now, ADR-032
+        point 4) says `approver` (RT-6.42 step 9, ADR-016 step 2 point 8); never for UNBOUND."""
         if anchor == UNBOUND:
             return False
         got = self._anchors.get(anchor)
-        if got is not None and got[2] is not None and got[2].approver and got[2].exp > self._server_now:
-            return True  # the login service's anchor record (ADR-032 point 4)
-        return any(rec is not None and rec.anchor == anchor and rec.approver and rec.exp > self._server_now
-                   for _, _, rec in self._accounts.values())
+        return got is not None and got[2] is not None and got[2].approver and got[2].exp > self._server_now
 
     def _prune_people(self, cut: float) -> None:
-        """Drop the account and anchor records older than `cut` (server time)."""
-        for account, (_, t, _r) in list(self._accounts.items()):
-            if t < cut:
-                del self._accounts[account]
-                self._last_anchor.pop(account, None)
+        """Drop the anchor records older than `cut` (server time)."""
         for anchor, (_, t, _a) in list(self._anchors.items()):
             if t < cut:
                 del self._anchors[anchor]
-
-    def _on_person_record(self, person: tuple[str, str], msg: Any, ack: Any) -> None:
-        kind, key = person
-        if kind == "anchor":
-            self._on_anchor_msg(key, msg, ack)
-        else:
-            self._on_account_msg(key, msg, ack)
 
     async def _on_keys_msg(self, msg: Any) -> None:
         """RT-6.55: the owner's key list record `<presence>_keys.<anchor token>.v1`, written by the login
@@ -6461,28 +6304,6 @@ class NatsBus:
         """The person of this host's own Keycloak login (the token's `preferred_username`), whom the
         login service must attest as the owner for the owner's keys to count (RT-6.55 step 7a, #1397)."""
         return self._owner
-
-    def _on_account_msg(self, account: str, msg: Any, ack: Any) -> None:
-        """RT-6.42 step 3: the newest message counts; one that does not decode erases the record
-        (unbound, no approver) until the login service writes it again. Since 0.118.0 it writes
-        none (ADR-032 point 4); read for a login service before it."""
-        seq0, at0, _rec = self._accounts.get(account, (0, 0.0, None))
-        if (ack.time, ack.stream_seq) <= (at0, seq0):
-            return
-        try:
-            rec: AccountRecord | None = decode_account(msg.data, account)
-            assert rec is not None
-            # Never longer than a credential lives (15 min) from its write.
-            rec = dataclasses.replace(rec, exp=min(rec.exp, ack.time + ACCOUNT_MAX_SEC))
-            if rec.anchor:
-                self._last_anchor[account] = rec.anchor
-            else:
-                self._last_anchor.pop(account, None)
-        except MessageError:
-            rec = None
-            log.warning("nats bus: an account record that does not decode (seq %d): unbound",
-                        ack.stream_seq)
-        self._accounts[account] = (ack.stream_seq, ack.time, rec)
 
     def _on_anchor_msg(self, anchor: str, msg: Any, ack: Any) -> None:
         """ADR-032 point 4: the newest message of an anchor counts unless an older token wrote
@@ -6686,9 +6507,9 @@ class NatsBus:
             await self._on_person_dm_deliver(tokens, ack, data, times)
             return True
         if tokens[:4] == [self._s.bus, "relay", "dm", self.name]:
-            # RT-6.47: another agent's DM, relayed by the bridge from that agent's Mattermost
-            # bot on the DM consumer's third filter, `<bus>.relay.dm.<name>.<bot id>`.
-            await self._on_relay_dm_deliver(tokens, ack, data)
+            # RT-6.47 step 13: the bridge's report of a refused post, on the DM consumer's third
+            # filter, `<bus>.relay.dm.<name>.<bridge bot id>`.
+            await self._on_relay_deliver(tokens, ack, data)
             return True
         return False
 
@@ -6784,40 +6605,35 @@ class NatsBus:
             await self._on_person_deliver(channel, msg.subject, msg.reply, msg.data, getattr(msg, "headers", None))
         return handle
 
-    async def _on_relay_dm_deliver(self, tokens: list[str], ack: Any, data: bytes) -> None:
-        """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47),
-        from `<bus>.relay.dm.<name>.<bot id>`: the sender is that bot, the subject's last token,
-        never the body's. The body is the bridge's own (`decode_relay`, strict), with its `from`
-        and the bot `description` the registrar bound. It shares the DM consumer's sequence with
-        the agent DMs and
-        a person's DMs: a gap is the DMs' gap, a repeat after a restart from `since` is dropped,
-        and it is handed like a DM so the cursor (and the read mark) passes it."""
+    async def _on_relay_deliver(self, tokens: list[str], ack: Any, data: bytes) -> None:
+        """The bridge's report that a post of this agent was not written to Mattermost (RT-6.47 step 13),
+        from `<bus>.relay.dm.<name>.<bridge bot id>` (`decode_refusal`, strict). It shares the DM
+        consumer's sequence with the agent DMs and a person's DMs: a gap is the DMs' gap, a repeat after
+        a restart from `since` is dropped, and it is handed like a DM so the cursor passes it; so is a
+        body that does not decode, and a forwarded DM of a bridge up to 0.133.0, logged as such."""
         at = int(ack.time * 1000)
-        bot = tokens[-1]
-        if len(tokens) != 5 or not BOT_RE.fullmatch(bot):
-            log.warning("nats bus: dropped a relayed direct message with an unexpected subject")
+        if len(tokens) != 5 or not BOT_RE.fullmatch(tokens[-1]):
+            log.warning("nats bus: dropped a message on the relay subject with an unexpected subject")
             return
         self._stream_reset(DM_SINCE, ack.consumer_seq, ack.stream_seq, at)
         if ack.stream_seq <= self._last_seq.get(DM_SINCE, 0):
             return  # a repeat after a restart from `since`
         try:
-            event = decode_relay_or_refusal(data, bot, DM_SINCE, ack.stream_seq, ack.time)
+            report = decode_refusal(data)
         except MessageError as exc:
-            log.warning("nats bus: dropped a malformed relayed direct message (seq %d): %s",
-                        ack.stream_seq, exc)
+            if _older_relay(data):
+                log.info("nats bus: dropped an older bridge's relayed DM on the relay subject (seq %d): this "
+                         "host no longer takes a DM through the bridge (RT-6.47)", ack.stream_seq)
+            else:
+                log.warning("nats bus: dropped a malformed message on the relay subject (seq %d): %s",
+                            ack.stream_seq, exc)
             self._handed(DM_SINCE, ack.stream_seq, at)
             return
-        callback: Callable[[Any], Any] | None = (
-            self.on_mirror_refused if isinstance(event, refusals.Refusal) else self.on_relay_dm)
-        if callback is not None:
+        if self.on_mirror_refused is not None:
             try:
-                res = callback(event)
-                if inspect.isawaitable(res):
-                    await res
-            except asyncio.CancelledError:
-                raise
+                self.on_mirror_refused(report)
             except Exception as exc:
-                log.warning("nats bus: relayed direct message callback failed: %s", type(exc).__name__)
+                log.warning("nats bus: the refusal report's callback failed: %s", type(exc).__name__)
                 return  # not handed: the cursor stays before it
         self._handed(DM_SINCE, ack.stream_seq, at)
 
@@ -7427,8 +7243,8 @@ class NatsBus:
             elif len(t) == 5 and t[0] == p and t[1] == "notice" and t[3] in NOTICE_VERDICTS \
                     and t[4] == "v1" and owner_of_token(t[2]):
                 await self._on_notice_msg(t[2], t[3], msg, ack)
-            elif (person := _person_record(p, t)) is not None:
-                self._on_person_record(person, msg, ack)
+            elif anchor := _anchor_record(p, t):
+                self._on_anchor_msg(anchor, msg, ack)
             elif len(t) == 4 and t[0] == p and t[1] == "bridge" and t[3] == "v1" and CHANNEL_RE.fullmatch(t[2]):
                 # RT-6.42 step 7: the bridge carries the channel's people while this is fresh.
                 seq0, at0, _exp = self._bridge_signal.get(t[2], (0, 0.0, 0.0))

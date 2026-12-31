@@ -10,9 +10,9 @@
 import { promptBody } from "./http"
 import type {
   Activity, ActivityBar,
-  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, KeysView, HomesAnswer, JoinPending, MyAgent, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
+  AgentCard, AgentState, AgentStatsRow, Ask, ConnState, ConsoleApi, HomeAct, TrustSend, KeysView, HomesAnswer, JoinPending, MyAgents, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, FleetEvent, GraphData, GraphEdge, GraphNode,
   GoalBy, GoalsAnswer, Group, GroupBy, GroupNumbers,
-  GroupsAnswer, NoticeSeen, NoticesSeenAll, Operator, Post, RangeKey, Report, ReportStack, Scope, ThreadPage,
+  GroupsAnswer, NoticeSeen, NoticesSeenAll, Operator, Post, LatestAnswer, PostIdsAnswer, PostInfo, RangeKey, Report, ReportStack, Scope, ThreadPage,
   AnswerChoice, AnswerSent, PromptsAnswer, ServicesAnswer,
 } from "./types"
 import { mockOwn, ownState } from "./mockOwn"
@@ -770,9 +770,32 @@ export function mockApi(): ConsoleApi {
       // One page; the server pages with a cursor, the mock has all of it.
       return { rootId, posts: threads[rootId] ?? [], next: null }
     },
-    myAgents(): Promise<MyAgent[] | null> {
-      return Promise.resolve([{ name: "agent-dion-web", alias: "dion-web-ab12", home: "main", last_login: Math.floor(Date.now() / 1000) - 120,
-        ...(own.stated === null ? {} : { approvals: { level: "host" as const, iat: own.stated }, foreign_requests: { iat: own.stated } }) }])
+    async latest(_home: string, agent: string): Promise<LatestAnswer> {
+      // #796: the agent's ten latest posts, newest last; the mock's HELLO thread's,
+      // and its window at the stream's beginning — nothing older exists.
+      return { posts: (threads[`hello-${agent}`] ?? []).slice(-10), beginning: true }
+    },
+    async chatLink(postId: string): Promise<string | null> {
+      // #796: the bridge's link; the mock has one for every bus post id.
+      return /^n1:[a-z0-9][a-z0-9_-]{0,63}:[1-9][0-9]{0,17}$/.test(postId)
+        ? "https://chat.example.test/console-team/pl/kqf8rmkpdbg9xrfxwenc7hjkqe"
+        : null
+    },
+    async postInfos(ids: string[]): Promise<PostIdsAnswer> {
+      // #796: the author and time behind the ids an ask names; a home named
+      // "locked" answers none of its ids — the lock.
+      return {
+        posts: ids.filter((id) => /^n1:[a-z0-9][a-z0-9_-]{0,63}:[1-9][0-9]{0,17}$/.test(id) && !id.startsWith("n1:locked:"))
+          .map((id, i) => ({ id, rootId: null, author: "agent-dion-web", at: now() - (i + 3) * minute })),
+        locked: ids.some((id) => id.startsWith("n1:locked:")) ? ["locked"] : [],
+      }
+    },
+    myAgents(): Promise<MyAgents | null> {
+      return Promise.resolve({
+        agents: [{ name: "agent-dion-web", alias: "dion-web-ab12", home: "main", last_login: Math.floor(Date.now() / 1000) - 120,
+          ...(own.stated === null ? {} : { approvals: { level: "host" as const, iat: own.stated }, foreign_requests: { iat: own.stated } }) }],
+        trust: { left: 480, covered: ["main"] },
+      })
     },
     joinPending(): Promise<JoinPending | null> {
       return Promise.resolve({ entries: [], sign_in: null })

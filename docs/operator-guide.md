@@ -330,7 +330,8 @@ running from a release you checked.
    | `auth.admin.enabled: true`, its certificate, `networkPolicy.adminFrom` | the directory's admin API, reached from your administrators' network (the VPN's addresses) |
    | `auth.admin.expose.type: LoadBalancer` (optional; default `None`) | the admin API from outside the cluster: a Service `<release>-auth-admin` with the admin port alone, `externalTrafficPolicy: Local`, on `expose.port` (443); `expose.annotations`, `.labels`, `.loadBalancerSourceRanges`. Refused unless the sources are restricted ([the admin API from outside](#the-admin-api-from-outside-the-cluster)) |
    | `bridge.natsUrl`, `bridge.mattermost.url`, `.team` | the bridge's NATS and Mattermost |
-   | `console.enabled`, `.publicUrl`, `.issuer`, `.clientId`, `.operatorGroup`, `.natsUrl`, `.directoryApi` | the console |
+   | `bridge.mattermost.site` | the Mattermost site people open, for the console's chat links (#796): https, or http to a loopback host; empty: the console shows no chat link |
+   | `console.enabled`, `.publicUrl`, `.issuer`, `.clientId`, `.operatorGroup`, `.natsUrl`, `.directoryApi`, `.chatSite` | the console; the last names the one chat site its chat links may lead to (empty: no link) |
    | `auth.consoleClientId`, `auth.operatorGroup`, `auth.consoleRpId`, `auth.consoleOrigin` | the login service's side of the console; the last two are the console's host name and origin, for passkeys |
    | `console.ingress.*` or `console.route.*`, `console.trustedProxies`, `bridge.trustedProxies` | one host name: `/register/v1/` to the bridge, the rest to the console, by an Ingress or a Gateway API `HTTPRoute`. The proxies' addresses are required, or every client shares one rate-limit bucket |
    | `networkPolicy.ingressController.from`, `.dns`, `.egress.keycloak`, `.egress.mattermost` | where your Ingress controller, DNS, Keycloak and Mattermost are |
@@ -387,6 +388,15 @@ running from a release you checked.
    `the channel's id reported to the login service` means nobody could be added: check
    step 5. The report needs login service and bridge of 0.130.0; before that the page says
    "not known yet".
+7. **The console's "Open in chat" needs both sites named:** the bridge builds each post's
+   permalink from `CB_BRIDGE_MM_SITE` (the Mattermost site's own address, the one people
+   open), and the console shows a link only when it names its own `CB_CONSOLE_CHAT_SITE`
+   (`https://`, a host, no user and no path; the same host, whatever case and port it is
+   written in). Either one unset: a thread's posts show no button, no error. The console
+   asks a link only once a thread's first page came; the bridge gives none for a closed
+   home, for it knows only the homes that are active and connected to the chat. A
+   session asks at most five in five seconds, and at most two of its link reads run at
+   once.
 
 ## Set up the directory and the first home
 
@@ -827,7 +837,9 @@ one. A host accepts the current and the next one for the time of the change.
 
 ### A person's lost passkey
 
-The person removes a lost passkey on the console's page "Manage", under "Your Passkeys"; the login service
+The person removes a lost passkey on the console's page "Manage", under "Your Passkeys". From 0.134.0 a dialog
+first shows which settings end with it and offers to sign them again with another passkey
+([RT-6.55 step 5](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)); the login service
 then drops it from their key list record, and their hosts stop counting it
 ([the key list record (RT-6.55)](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
 Nothing at the host bounds that in time: a console or login service that holds the removal back
@@ -836,11 +848,18 @@ Whoever does not want to rely on that sets `CB_OWNER_PIN` on the host to a pin l
 lost key and restarts the session; the key then no longer counts there, whatever the record
 says (RT-6.55 step 8). With `CB_OWNER_PIN_FILE` already set, a new line in that file is enough,
 no restart. **Check:** in `bus_info.trust.keys` the lost key must not be under `keys`; while the record
-still lists it, its label is under `unpinned`.
+still lists it, its label is under `unpinned`. From 0.134.0 `removed` names it by the first 8 characters of its
+credential id and the day, with the settings that stopped counting because it had signed them
+(`stopped_counting`): the person signs those again on "Manage".
 
 **Replacing a passkey:** add the new one and sign it with the old one, wait until every host lists it
-under `bus_info.trust.keys.approvals` (the first 8 characters of its credential id), sign the settings
-again with it, and only then remove the old one. A host that already remembers the person's keys and
+under `bus_info.trust.keys.approvals` (the first 8 characters of its credential id), and only then remove the
+old one with "Sign with <new key> & remove", which signs the settings again first (before 0.134.0: sign them
+again by hand, then remove). That keeps "Require Signed Approvals" and "Accept foreign requests from" on every host where
+that key counts for approvals; the console offers only a key that does by its list, and says so where some hosts may not count it.
+**A host with a fixed pin (`CB_OWNER_PIN`) does not count a key added later, whatever the dialog shows, also with "Remove only".** **On a host that does not list the remaining passkey under `approvals`, the
+person can approve nothing any more once the old one is removed**, so check first, then remove; the console
+cannot see it. A host that already remembers the person's keys and
 only sees the new key once the one that signed it is gone takes no approval from it; another
 remaining passkey does not help. A host with a fixed pin shows no `approvals`: there the person first
 puts the console's new pin line in place (as below) and checks that the new key's label stands under

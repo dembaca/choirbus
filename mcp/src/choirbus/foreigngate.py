@@ -476,8 +476,8 @@ class Gate:
         came, event = event, self._not_older(event)
         if came is not None and event is None:
             self._edits_turn(came)  # a newer edit had its turn: this one's pin goes with that
-        held = _open_entry(self.me, pid) or await foreignsweep.recall(self, pid, event, channel_type)
-        if held is None or not foreignsweep.due(self, held):
+        held = await self._to_judge(pid, event, channel_type)
+        if held is None:
             return ""  # lapsed: an older one never comes through, nor asks
         tries = SWEEP_TRIES if start else 1
         if held.pending:
@@ -490,6 +490,12 @@ class Gate:
         if event is not None:
             self._edits_turn(event)
         return await self._held_again(held, post, start)
+
+    async def _to_judge(self, pid: str, event: Any, channel_type: str | None) -> Held | None:
+        """The entry of `pid` to judge now: the open one, or the one `foreignsweep.recall` stands in for or deals with;
+        None where there is nothing to judge — no open entry, or one whose hold lapsed."""
+        held = _open_entry(self.me, pid) or await foreignsweep.recall(self, pid, event, channel_type)
+        return held if held is not None and foreignsweep.due(self, held) else None
 
     async def _pending_again(self, held: Held, event: Any, channel_type: str | None, start: bool) -> str:
         """A release not handed over yet, tried again; an edit that waited for it goes the inbox's way (`_as_kept`)."""
@@ -1009,9 +1015,15 @@ async def arrive(a: _Arrival) -> str:
     if got := _taken_elsewhere(a, copy):
         return got
     kept = foreignhold.held_for(a.me).get(a.event.post.id)
-    if kept is not None and not kept.later:  # judged before (a restart, a backfill, an edit): as it was decided
+    if kept is not None and _decided_before(kept):  # as it was decided
         return await _as_kept(a, kept)
     return await _judged_now(a, kept, copy)
+
+
+def _decided_before(kept: Held) -> bool:
+    """Judged before (a restart, a backfill, an edit), so its verdict is the one it has: not one that only waited to
+    be judged (`later`)."""
+    return not kept.later
 
 
 def _taken_elsewhere(a: _Arrival, copy: str) -> str:

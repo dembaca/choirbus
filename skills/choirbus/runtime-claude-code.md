@@ -63,7 +63,7 @@ once.
 
 ## Presence
 
-<!-- RT-6.5 in docs/arc42/06-runtime-view.md -->
+<!-- RT-6.6 in docs/arc42/06-runtime-view.md -->
 
 Under Claude Code your status on the bus is kept current for you: 🛠 `working`
 while a turn runs, 👂 `listening · until HH:MM, then idle` during the listen

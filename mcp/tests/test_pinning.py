@@ -23,7 +23,6 @@ from choirbus.signedobj import b64u
 RP, ORIGIN = "console.example.org", "https://console.example.org"
 NOW = 1_800_000_000
 DAY = 86400
-CODE = "ABCDEFGHIJKLMNOP"  # the owner-key's code, 16 characters
 OWNER = "hu.owner"  # in the form a carrier's subject can name (natsbus.owner_token)
 ANN, BOB = "hu:ann", "hu:bob"
 
@@ -123,7 +122,7 @@ def test_the_proofs_are_those_of_the_own_keys_kinds_and_the_follow_record_and_no
     assert pinning.PROOFS == {"owner-key": {"assertion", "mac"}, "key-added": {"assertion", "new_key_assertion"},
                               "key-removed": {"assertion"}, "follow": {"assertion"},
                               "chat-approvals": {"assertion"}, "foreign-requests": {"assertion"},
-                              "pattern": {"assertion"}}
+                              "pattern": {"assertion"}, "mandate": {"assertion"}}
     assert set(pinning.PROOFS) == set(signedobj.KINDS)  # a kind without its proofs would be a KeyError
 
 
@@ -149,7 +148,7 @@ def _owner_key(dev: Dev = OWN, **kw: Any) -> pinning.Checked:
     obj = {"v": 1, "kind": "owner-key", "anchor": OWNER, "host": "host-1", "key": dev.key, "rp": RP,
            "origin": ORIGIN, **_times(life=600)} | kw
     raw = signedobj.canonical(obj)
-    return _wrap(obj, assertion=dev.assertion(raw), mac=b64u(signedobj.owner_key_mac(CODE, raw)))
+    return _wrap(obj, assertion=dev.assertion(raw), mac=b64u(bytes(32)))  # parsed, never checked
 
 
 def test_the_host_without_pins_takes_no_object() -> None:

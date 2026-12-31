@@ -205,6 +205,16 @@ export interface MyAgent {
   foreign_requests?: { iat: number }
 }
 
+/** `GET /v1/my-agents`'s answer (#927): her own agents that hold a credential now, and from 0.134.0 the
+ * trust state of her login (#1812): `left`, the seconds left of the login's ten-minute window, and
+ * `covered`, the homes of her own agents its credential may write. The state says what the page may
+ * keep off, never a grant: the console server renews the right early, but NATS still refuses a
+ * publish it does not carry. Absent from an older console server: the page gates nothing then. */
+export interface MyAgents {
+  agents: MyAgent[]
+  trust?: { left: number; covered: string[] }
+}
+
 /** What an agent says about signed approvals in its home: to show, never to sign from (a steered agent can
  * state anything about itself). */
 export interface AgentApprovals {
@@ -615,6 +625,32 @@ export interface ThreadPage {
   next: string | null
 }
 
+/** The author and time behind one post id an ask names (#796): all the page
+ * shows of a post it may not read; a lock stands for the rest. `rootId` names
+ * the thread a reference opens: the root's when the post is a reply, its own
+ * id when it stands at the head of one. */
+export interface PostInfo {
+  id: string
+  rootId: string | null
+  author: string
+  at: number
+}
+
+/** `GET /v1/posts?ids=…` (#796, #1624): the posts found behind the ids an ask names,
+ * and the homes the login service refused to read (their ids show the lock). */
+export interface PostIdsAnswer {
+  posts: PostInfo[]
+  locked: string[]
+}
+
+/** An agent's latest posts as the latest read answered them (#796): the posts, and
+ * whether the read's window began at the stream's own first message — fewer than ten
+ * posts without it may be missing older ones, and the list says so. */
+export interface LatestAnswer {
+  posts: Post[]
+  beginning: boolean
+}
+
 /** How the agents list groups its rows (#283): the server groups and counts. */
 export type GroupBy = "home" | "repo" | "owner" | "status" | "version" | "none"
 
@@ -963,11 +999,22 @@ export interface ConsoleApi {
   /** `GET /v1/services`: the four service tiles of the Stats page (ADR-044), operators only. */
   services(): Promise<ServicesAnswer>
   thread(rootId: string, next?: string | null): Promise<ThreadPage>
+  /** `GET /v1/latest/<home>/<agent>` (#796): the agent's ten latest posts in its home,
+   * newest last; an empty list when it posted nothing the stream holds. */
+  latest(home: string, agent: string): Promise<LatestAnswer>
+  /** `GET /v1/chat-link/<id>` (#796): the chat's absolute https link of one post, the
+   * bridge's alone to give; null without one — no chat, no copy, no bridge. */
+  chatLink(postId: string): Promise<string | null>
+  /** `GET /v1/posts?ids=…` (#796, #1624): the author and time behind the post ids an
+   * ask names (at most sixteen), and the homes the login service refused to read —
+   * their ids show the lock; ids the answer leaves out show as plain text. */
+  postInfos(ids: string[]): Promise<PostIdsAnswer>
   /** `GET /v1/homes`: the person's homes, the offers to them and the join texts. */
   homes(): Promise<HomesAnswer>
-  /** `GET /v1/my-agents` (#927): her own agents that hold a credential now; null when the login
-   * service has no such route yet (an older one: the list is unavailable, no error). */
-  myAgents(): Promise<MyAgent[] | null>
+  /** `GET /v1/my-agents` (#927): her own agents that hold a credential now, with the trust state
+   * of her login from 0.134.0 (#1812); null when the login service has no such route yet
+   * (an older one: the list is unavailable, no error). */
+  myAgents(): Promise<MyAgents | null>
   /** `GET /v1/join-pending` (ADR-040 point 3.3): the logins that wait for her; null from a
    * console before 0.131.0 (no route: no row, no error). */
   joinPending(): Promise<JoinPending | null>

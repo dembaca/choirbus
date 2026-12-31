@@ -82,7 +82,7 @@ def test_a_held_back_event_the_digest_drops_as_stale_lets_the_durable_position_p
         taken = await i.take(timeout_sec=0.05)
         assert [e.held_back for e in taken] == [True]
         pusher.held.append({"kind": taken[0].kind, "event": taken[0]})
-        await i.ack(taken, typing=False)                 # held for the digest: dealt with
+        await i.ack(taken)                 # held for the digest: dealt with
         assert await i._foreign.for_model(held.ask, OWNER_ID, "two") is False   # "Once": released
         await pusher._send_digest()
         assert backlog.load_marks(b.path).seq.get("home", 0) < SEQ   # released, and not with the agent yet

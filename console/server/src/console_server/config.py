@@ -117,6 +117,10 @@ class Settings:
     # the trust carrier's prefix (the login service's CB_AUTH_TRUST_PREFIX): a person's signed
     # object goes out on <trust>.<home>.<anchor> (RT-6.52 step 10c)
     trust_subject: str = "trust"
+    # the request scaffold's prefix (the login service's CB_AUTH_REQ_PREFIX): the console's
+    # chat link request goes out on <req>.chatlinks.<login> and is answered on the login's
+    # own deliver subject (#796)
+    req_subject: str = "req"
     # the bot username prefixes the agent list strips for its short names (#467);
     # none by default: names are shown whole
     name_prefixes: tuple[str, ...] = ()
@@ -161,6 +165,9 @@ class Settings:
     directory_ca_file: str = ""
     # the dashboard the Stats page's service tiles link to (ADR-044); "": no link
     grafana_url: str = ""
+    # the one chat site the bridge's chat links may lead to (#796); "": no chat link
+    # is shown — a link to any other site is never taken
+    chat_site: str = ""
 
 
 def find() -> Settings:
@@ -229,6 +236,7 @@ def find() -> Settings:
         stats_stream=given_or("CB_CONSOLE_STATS_STREAM", "STATS"),
         bus_subject=given_or("CB_CONSOLE_BUS_SUBJECT", "bus"),
         trust_subject=given_or("CB_CONSOLE_TRUST_SUBJECT", "trust"),
+        req_subject=given_or("CB_CONSOLE_REQ_PREFIX", "req"),
         name_prefixes=_listed(given("CB_CONSOLE_NAME_PREFIXES")),
         web_dir=given("CB_CONSOLE_WEB_DIR"),
         metrics_nkey_file=given("CB_CONSOLE_METRICS_NKEY_SEED_FILE"),
@@ -246,6 +254,7 @@ def find() -> Settings:
         directory_api=given("CB_CONSOLE_DIRECTORY_API").rstrip("/"),
         directory_ca_file=given("CB_CONSOLE_DIRECTORY_CA_FILE"),
         grafana_url=given("CB_CONSOLE_GRAFANA_URL"),
+        chat_site=given("CB_CONSOLE_CHAT_SITE"),
     )
     check_pin(settings)
     if bool(settings.metrics_nkey_file) != bool(settings.metrics_token_file):
@@ -493,6 +502,7 @@ def _check(s: Settings) -> None:
     _check_operator_group(s)
     _check_directory(s)
     _check_grafana(s)
+    _check_chat_site(s)
     if s.login_off and s.listen_host not in ("127.0.0.1", "::1", "localhost"):
         raise ConfigError("CB_CONSOLE_LOGIN_OFF=1 refuses a non-loopback"
                           " CB_CONSOLE_ADDR: it would serve without a login")
@@ -556,13 +566,30 @@ def _check_grafana(s: Settings) -> None:
         raise ConfigError("CB_CONSOLE_GRAFANA_URL: an https:// or http:// URL with a host and no user")
 
 
+def _check_chat_site(s: Settings) -> None:
+    """CB_CONSOLE_CHAT_SITE names the one chat site the bridge's chat links may lead to:
+    an https URL with a host, no user and no path; unset, no chat link is shown."""
+    if not s.chat_site:
+        return
+    try:
+        parts = urlsplit(s.chat_site)
+        _ = parts.port
+    except ValueError:
+        raise ConfigError("CB_CONSOLE_CHAT_SITE: not a URL") from None
+    if (parts.scheme != "https" or not parts.hostname or "@" in parts.netloc
+            or parts.path not in ("", "/") or parts.query or parts.fragment):
+        raise ConfigError("CB_CONSOLE_CHAT_SITE: an https:// URL with a host,"
+                          " no user and no path")
+
+
 def _check_subjects(s: Settings) -> None:
     """The subject prefixes and stream names: each one plain token; the STATS and the bus
     prefixes none of the others (the bus prefix carries a person's answer, RT-6.43 step 14)."""
     for names, what in (((s.presence_subject, s.presence_stream), "CB_CONSOLE_PRESENCE_SUBJECT/STREAM"),
                         ((s.stats_subject, s.stats_stream), "CB_CONSOLE_STATS_SUBJECT/STREAM"),
                         ((s.bus_subject,), "CB_CONSOLE_BUS_SUBJECT"),
-                        ((s.trust_subject,), "CB_CONSOLE_TRUST_SUBJECT")):
+                        ((s.trust_subject,), "CB_CONSOLE_TRUST_SUBJECT"),
+                        ((s.req_subject,), "CB_CONSOLE_REQ_PREFIX")):
         if any(not name or any(c in name for c in ". *>") for name in names):
             raise ConfigError(f"{what}: one plain token")
     if s.stats_subject in (s.presence_subject, "deliver"):
@@ -572,6 +599,10 @@ def _check_subjects(s: Settings) -> None:
                           " not deliver or notice")
     if s.trust_subject in (s.presence_subject, s.stats_subject, s.bus_subject, "deliver", "notice"):
         raise ConfigError("CB_CONSOLE_TRUST_SUBJECT: not the presence, stats or bus prefix,"
+                          " not deliver or notice")
+    if s.req_subject in (s.presence_subject, s.stats_subject, s.bus_subject, s.trust_subject,
+                         "deliver", "notice"):
+        raise ConfigError("CB_CONSOLE_REQ_PREFIX: not the presence, stats, bus or trust prefix,"
                           " not deliver or notice")
 
 

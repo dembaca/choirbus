@@ -239,3 +239,14 @@ def test_a_grafana_address_that_is_no_plain_link_stops_the_start(url: str) -> No
     with pytest.raises(config.ConfigError, match="CB_CONSOLE_GRAFANA_URL"):
         config._check_grafana(dataclasses.replace(SETTINGS, grafana_url=url))
     config._check_grafana(dataclasses.replace(SETTINGS, grafana_url="https://g.example.org/d/x?orgId=1"))
+
+
+@pytest.mark.parametrize("url", ["javascript:alert(1)", "http://chat.example",
+                                 "https://user:pw@chat.example", "chat.example",
+                                 "https://:x", "https://chat.example/team"])
+def test_a_chat_site_that_is_no_plain_https_address_stops_the_start(url: str) -> None:
+    with pytest.raises(config.ConfigError, match="CB_CONSOLE_CHAT_SITE"):
+        config._check_chat_site(dataclasses.replace(SETTINGS, chat_site=url))
+    # unset, no chat link is shown; the chat's own address, with or without its slash
+    config._check_chat_site(dataclasses.replace(SETTINGS, chat_site=""))
+    config._check_chat_site(dataclasses.replace(SETTINGS, chat_site="https://chat.example/"))

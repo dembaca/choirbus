@@ -35,7 +35,7 @@ from choirbus.nats_port import (
 )
 from choirbus.natsbus import NatsSettings, PersonMessage
 from choirbus.websocket_inbox import WebSocketInbox
-from ask_world import HUMAN, MM_COPY, P, Recording, _person, _world
+from ask_world import MM_COPY, P, Recording, _person, _world
 
 MM_REPLY = "r" * 26
 
@@ -108,7 +108,6 @@ async def test_on_humans_among_comes_from_the_sessions_attested_people(monkeypat
     """ADR-032 point 4: no account record names a person any more; the people of this
     session's own fresh attestation are people, without a Mattermost read."""
     port, inner, fake = _world(monkeypatch)
-    fake.stale.add(HUMAN)  # no account record names anybody
     assert await port.humans_among({"dembaca", "bob", "agent-x"}) == {"dembaca"}
     del fake.attestations[ME]  # without a fresh own attestation: nobody
     assert await port.humans_among({"dembaca"}) == set()

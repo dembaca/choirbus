@@ -319,3 +319,44 @@ func TestAStarLineHoldsEveryRouteOfTheAPI(t *testing.T) {
 		t.Fatalf("found %d routes, the pattern no longer matches the registrations", n)
 	}
 }
+
+// The console's read of posts runs on the brake as every route does: a person a key line holds,
+// everyone under a line "*" (an administrator's console token too) and everyone under a brake
+// file that cannot be read are refused, and no read reaches the consumers manager.
+func TestTheBrakeHoldsTheReadOfPostsAndMakesNoConsumer(t *testing.T) {
+	body := `{"login":"` + readLogin + `","home":"devhome","ids":["n1:devhome:3"]}`
+	for _, c := range []struct {
+		name  string
+		lines []string
+		code  int
+		toks  func(e *homesEnv) []string
+	}{
+		{"a sub line", []string{"sub:sub-bob"}, 403, func(e *homesEnv) []string { return []string{e.console("bob", false)} }},
+		// the homes setup's anchor of bob is his sub
+		{"an anchor line", []string{"sub-bob"}, 403, func(e *homesEnv) []string { return []string{e.console("bob", false)} }},
+		{"a line *", []string{"*"}, 403, func(e *homesEnv) []string {
+			return []string{e.console("bob", false), e.console("alice", true)}
+		}},
+		{"an unreadable brake file", nil, 503, func(e *homesEnv) []string { return []string{e.console("bob", false)} }},
+	} {
+		rec := &readRec{}
+		e := setupHomes(t, Config{PersonPrefix: "person-", Reads: rec, Brake: brakeOn(t, c.lines...)})
+		if anchor := anchorOfSub(t, e, "sub-bob"); anchor != "sub-bob" {
+			t.Fatalf("bob's anchor: %s", anchor)
+		}
+		if _, err := e.store.PutChannel(ctx(t), directory.Channel{Name: "devhome", Owner: "sub-carol", Members: []string{"sub-bob"}}, 0); err != nil {
+			t.Fatal(err)
+		}
+		for _, tok := range c.toks(e) {
+			code, out, _ := e.do(t, "POST", "/v1/post-read", tok, body)
+			if c.code == 403 {
+				wantHeld(t, c.name, code, out)
+			} else {
+				want(t, c.name, code, c.code, out)
+			}
+		}
+		if n := len(rec.calls()); n != 0 {
+			t.Fatalf("%s: %d reads reached the consumers manager", c.name, n)
+		}
+	}
+}

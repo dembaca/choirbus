@@ -92,6 +92,7 @@ describe("RT-6.64 step 1: \"Accept tasks from\" without a passkey", () => {
   it("numbers each record above the last one for that home, a signed one too, and a signed one is no longer marked", async () => {
     await send()
     await send({ choice: { ...choice, on: false } })
+    listed = LISTED
     const signed = await send({ signerKey: "b2xk" })
     expect([parseUnsigned(sentAt(1))[1].iat, signedAt(2).obj.iat]).toEqual([NOW + 1, NOW + 2])
     expect(signedAt(2).proofs).toEqual(["assertion"])
@@ -212,6 +213,7 @@ describe("RT-6.64 step 1: \"Accept foreign requests from\" without a passkey", (
   it("is signed whole after the first passkey, above its number, and what is picked stays picked", async () => {
     saveForeign("ann", record({ iat: NOW + 40 }))
     page(LISTED).f.pick("members")
+    listed = LISTED
     const got = await page(LISTED).f.signLast()
     expect(got.saved?.unsigned).toBeUndefined()
     const { proofs, obj } = signedAt(0)
@@ -293,7 +295,7 @@ describe("RT-6.64 step 1: Save with a login older than 10 minutes (RT-6.52 step 
 })
 
 describe("RT-6.64 step 8: the box after the first passkey", () => {
-  const settings = () => render(() => useHomeSettings({ api, me, data, mine: null, open: null }))
+  const settings = () => render(() => useHomeSettings({ api, me, data, mine: { agents: null }, open: null }))
   const box = () => {
     const { approvals, foreign, settings: s, signAll } = settings()
     const all = { ...signAll, run: null }
@@ -321,7 +323,7 @@ describe("RT-6.64 step 8: the box after the first passkey", () => {
 
 describe("RT-6.64 step 1: the pair below a home's settings (#1594)", () => {
   it("says Save while the foreign requests go out without a signature, else Sign", () => {
-    const at = () => render(() => useHomeSettings({ api, me, data, mine: null, open: "garden" }))
+    const at = () => render(() => useHomeSettings({ api, me, data, mine: { agents: null }, open: "garden" }))
     const pair = (view: KeysView) => {
       at().approvals.setView(view)
       return renderToStaticMarkup(<>{at().pair("garden")}</>)

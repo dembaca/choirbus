@@ -1,13 +1,15 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
+import { listing } from "./hookTestHelper"
 import { sourceText } from "../sourceText"
 import { TrustRefused } from "../api/types"
+import { NO_RIGHT_TIP } from "./ApprovalsHome"
 import { loads, parse, unb64u } from "../trust/signedobj"
 import type { Operator } from "../api/types"
 import {
   conditionsSet,
-  FOLLOW_DEFAULT, followEnded, followSignerOf, LIST_UNREAD, NO_PASSKEY, readFollowSigner, followProblem, followLook, hostsOf, loadFollows, OtherHomes, repoOf, saveFollow, saveLabel, signFollow, type SavedFollow,
+  FOLLOW_DEFAULT, followEnded, approvalsSignerOf, followSignerOf, LIST_UNREAD, NO_PASSKEY, readFollowSigner, followProblem, followLook, hostsOf, loadFollows, OtherHomes, repoOf, saveFollow, saveLabel, signFollow, type SavedFollow,
 } from "./TrustFollow"
 
 vi.mock("../trust/passkey", async (orig) => ({
@@ -103,6 +105,48 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     expect(renderToStaticMarkup(<OtherHomes member={rows} names={{}} />)).not.toContain("Add agent")
   })
 
+  it("says in an open home of another person that no agent of hers runs there, above the first field (#1812)", () => {
+    storage()
+    const rows = [HOME, { name: "paused", owner: "sub-bob", state: "halted" as const }]
+    // the page says where it knows that none runs (`agentIn`): never from the list alone, which may be old
+    const page = (noAgent: ((home: string) => boolean) | undefined, open = HOME.name) =>
+      renderToStaticMarkup(<OtherHomes api={mockApi()} me={me} names={{ "sub-alice": "alice" }} member={rows}
+        agents={[]} open={open} noAgent={noAgent} onAddAgent={() => {}} />)
+    const none = page(() => true)
+    expect(none).toContain("No agent of yours here")
+    // below the heading, above the first field, with the one "Add agent" of the open row inside it
+    expect(none.indexOf("Coordination Settings")).toBeLessThan(none.indexOf("No agent of yours here"))
+    expect(none.indexOf("No agent of yours here")).toBeLessThan(none.indexOf('aria-label="Accept tasks from in projekt-x"'))
+    expect(none.split('aria-label="Add agent to projekt-x"').length - 1).toBe(1)
+    expect(none.indexOf('aria-label="No agent of yours in projekt-x"')).toBeLessThan(none.indexOf('aria-label="Add agent to projekt-x"'))
+    expect(none).toContain('aria-label="Add agent to paused"')           // a closed row keeps its own
+    // an agent of hers there, a list not read, an older login service: nothing is said
+    for (const known of [() => false, undefined])
+      expect(page(known)).not.toContain("No agent of yours here")
+    expect(page(() => true, "paused")).not.toContain("No agent of yours here")   // a halted home says nothing
+    expect(page(() => true, "")).not.toContain("No agent of yours here")         // nor a closed row
+  })
+
+  it("keeps a gated home's follow Save off and says why (#1812)", () => {
+    storage()
+    // an agent of hers there states it follows, so the form offers its Save
+    const agents = [{ name: "agent-a", home: "projekt-x", last_login: 0, follows: true }]
+    const page = (noRight?: (home: string) => boolean | undefined) => renderToStaticMarkup(
+      <OtherHomes api={mockApi()} me={me} names={{ "sub-alice": "alice" }} member={[HOME]}
+        agents={agents} open={HOME.name} noRight={noRight} />)
+    expect(page()).toContain('aria-label="Stop with passkey for projekt-x"')
+    expect(page()).not.toContain(NO_RIGHT_TIP)
+    // the end of a follow is never kept off: only setting one is
+    const end = /<button[^>]*aria-label="Stop with passkey for projekt-x"[^>]*>/.exec(page(() => true))?.[0] ?? ""
+    expect(end).not.toBe("")
+    expect(end).not.toContain("title=") // (static markup reads no key list, so the button is off for that alone)
+    expect(page(() => true)).not.toContain(NO_RIGHT_TIP.replace(/'/g, "&#x27;"))
+    saveFollow("ann", "projekt-x", { ...FOLLOW_DEFAULT, on: true, until: NOW * 10, owner: "alice" })
+    const set = /<button[^>]*aria-label="[^"]* for projekt-x"[^>]*>/.exec(page(() => true))?.[0] ?? ""
+    expect(set).toContain('disabled=""')
+    expect(set).toContain(NO_RIGHT_TIP.replace(/'/g, "&#x27;"))
+  })
+
   /** What `signFollow` sent: the home and the record inside the envelope. */
   const sent = (api: { trustSend: ReturnType<typeof vi.fn> }, n = 0) => {
     const body = api.trustSend.mock.calls[n][0] as { home: string; envelope: string }
@@ -112,7 +156,7 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
 
   it("saving names the owner's anchor exactly as the login service gave it, dotted, and folds repo and hosts", async () => {
     storage()
-    const api = { ...mockApi(), trustSend: vi.fn(async () => {}) }
+    const api = { ...mockApi(), ...listing("b2xk"), trustSend: vi.fn(async () => {}) }
     const home = { ...HOME, owner_anchor: "a.dembach" }   // a dot stays a dot: the hosts compare it as it is
     const choice = { on: true, whose: "owner" as const, sandboxed: true, repo: " GitHub.com/Acme/* ", hosts: "Mac-Studio, nuc mac-studio" }
     const s = await signFollow({ api, anchor: "ann", signerKey: "b2xk", home, choice, now: NOW, rp: "console.example" })
@@ -129,7 +173,7 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
 
   it("switched off, saving signs the record that names nobody and no condition, and the button says so", async () => {
     storage()
-    const api = { ...mockApi(), trustSend: vi.fn(async () => {}) }
+    const api = { ...mockApi(), ...listing("b2xk"), trustSend: vi.fn(async () => {}) }
     const choice = { on: false, whose: "any" as const, sandboxed: true, repo: "github.com/acme/*", hosts: "nuc" }
     await signFollow({ api, anchor: "ann", signerKey: "b2xk", home: HOME, choice, now: NOW, rp: "console.example" })
     expect(sent(api).obj).toMatchObject({ persons: [], owner: "named", sandboxed: "no", repo: "", hosts: [] })
@@ -164,14 +208,27 @@ describe("RT-6.54 the Manage page's follow of another person's crown", () => {
     expect((await readFollowSigner(down, "ann", "page.example")).why).toBe(LIST_UNREAD)
   })
 
+  it("an approvals setting prefers a key that counts for approvals, and takes any where none is known to (#1768)", () => {
+    const key = (id: string, by?: string) => ({ credential_id: id, added: 1, ...(by ? { key_added: by } : {}) })
+    const view = { rp_id: "console.example", keys: [key("Zmlyc3Q"), key("aGVyZQ"), key("aW4", "x")], removed: [] as object[] }
+    const by = (stored: string | null) => approvalsSignerOf(view as never, stored, "page.example").key
+    expect([by("aGVyZQ"), by("aW4"), by(null)]).toEqual(["Zmlyc3Q", "Zmlyc3Q", "Zmlyc3Q"]) // "aW4" may count: its signer cannot be read
+    view.keys.shift()
+    view.removed = [{ credential_id: "b2xk", at: 1 }] // begun anew: the one that was signed in goes before the one that was not
+    expect(by("aGVyZQ")).toBe("aW4")
+    view.keys.pop()
+    expect(by("aGVyZQ")).toBe("aGVyZQ")
+    expect(approvalsSignerOf(null, "aGVyZQ", "page.example")).toEqual({ key: "aGVyZQ", rp: "page.example", why: null })
+  })
+
   it("keeps nothing when the gesture is cancelled or the send is refused", async () => {
     storage()
     const choice = { ...FOLLOW_DEFAULT, on: true }
     const args = { anchor: "ann", signerKey: "b2xk", home: HOME, choice, now: NOW, rp: "console.example" }
-    const refused = { ...mockApi(), trustSend: vi.fn(async () => { throw new TrustRefused("login_stale", 403) }) }
+    const refused = { ...mockApi(), ...listing("b2xk"), trustSend: vi.fn(async () => { throw new TrustRefused("login_stale", 403) }) }
     await expect(signFollow({ ...args, api: refused })).rejects.toThrow(TrustRefused)
     expect(loadFollows("ann")).toEqual({})
-    const api = { ...mockApi(), trustSend: vi.fn(async () => {}) }
+    const api = { ...mockApi(), ...listing("b2xk"), trustSend: vi.fn(async () => {}) }
     vi.mocked(sign).mockRejectedValueOnce(new DOMException("cancelled", "NotAllowedError"))
     await expect(signFollow({ ...args, api })).rejects.toThrow()
     expect(api.trustSend).not.toHaveBeenCalled()
