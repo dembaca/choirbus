@@ -99,31 +99,59 @@ func readLogin(t *testing.T, nc *nats.Conn, person string) string {
 	body := `{"v":1,"name":"` + person + `","anchor":"ann.k","iat":` +
 		strconv.FormatInt(time.Now().Unix(), 10) + `,"exp":` +
 		strconv.FormatInt(time.Now().Add(15*time.Minute).Unix(), 10) + `}`
-	if err := nc.Publish(PersonRecordSubject("presence", login), []byte(body)); err != nil {
+	js, err := nc.JetStream()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := nc.Flush(); err != nil {
-		t.Fatal(err)
-	}
+	subject := PersonRecordSubject("presence", login)
+	storedAfter(t, js, PresenceStream, subject, func() {
+		if err := nc.Publish(subject, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	})
 	return login
+}
+
+// storedAfter publishes with publish and waits until the stream holds a message on the subject
+// past the stream's last one before, and answers that message's number: its own, also when
+// another message reaches the stream meanwhile. The streams take no acks ("no_ack"), and a
+// flush says only that the server took a message: the stream stores it a moment later.
+func storedAfter(t *testing.T, js nats.JetStreamContext, stream, subject string, publish func()) uint64 {
+	t.Helper()
+	si, err := js.StreamInfo(stream)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := si.State.LastSeq
+	publish()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		m, err := js.GetLastMsg(stream, subject)
+		if err == nil && m.Sequence > before {
+			return m.Sequence
+		}
+		if err != nil && !errors.Is(err, nats.ErrMsgNotFound) {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the message on %s never reached %s", subject, stream)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 }
 
 // readOf makes the login's one read consumer of the home it names, with a post to read.
 func readOf(t *testing.T, nc *nats.Conn, m *Manager, person, login, home, kind, agent string) string {
 	t.Helper()
-	if err := nc.Publish("bus.ch."+home+"."+agent, []byte(`{"v":1}`)); err != nil {
-		t.Fatal(err)
-	}
-	if err := nc.Flush(); err != nil {
-		t.Fatal(err)
-	}
-	want := ReadWant{Kind: kind, Home: home, Agent: agent}
-	if kind == ReadThread {
-		si, err := m.js.StreamInfo(BusStream)
-		if err != nil {
+	subject := "bus.ch." + home + "." + agent
+	root := storedAfter(t, m.js, BusStream, subject, func() {
+		if err := nc.Publish(subject, []byte(`{"v":1}`)); err != nil {
 			t.Fatal(err)
 		}
-		want.Root = si.State.LastSeq
+	})
+	want := ReadWant{Kind: kind, Home: home, Agent: agent}
+	if kind == ReadThread {
+		want.Root = root
 	}
 	if _, err := m.EnsureRead(ctx20(t), person, login, Identity{Anchor: "ann.k", Sub: "sub-ann"},
 		want); err != nil {

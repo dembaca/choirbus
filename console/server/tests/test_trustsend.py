@@ -193,6 +193,24 @@ async def test_a_refusal_by_nats_is_refused_or_login_stale_and_no_connection_503
     assert reader.sent == []
 
 
+async def test_a_home_without_an_agent_of_the_person_is_sent_to_like_any_other(console, monkeypatch) -> None:
+    """#1902 (RT-6.52 step 10c): the route asks for no agent in the home. An operator's reader
+    publishes for any home, a person outside the operators for a home the login service lists as
+    theirs or as one they belong to; NATS decides, and its refusal (a login service before
+    0.134.0, a halted home, one beyond the bound) is 403 `refused`, never `sent`."""
+    console.directory = None              # no list of the person's agents can be asked for
+    _view, reader = wired(console, monkeypatch)
+    assert await post(console, body(home="lab")) == (200, {"sent": True})
+    assert [r.home for r in reader.sent] == ["lab"]
+    reader.out = "refused"
+    assert await post(console, body(home="lab")) == (403, {"state": "refused"})
+    _view, sender = outsider(console, monkeypatch)
+    assert await post(console, body(home="web")) == (200, {"sent": True})   # a member of web, no agent there
+    assert [c[1].home for c in sender.calls] == ["web"]
+    sender.out = "refused"
+    assert await post(console, body(home="web")) == (403, {"state": "refused"})
+
+
 async def test_two_signatures_to_16_homes_go_through_and_the_61st_send_is_refused(
         console, monkeypatch) -> None:
     """RT-6.52 step 10c, #1602: a signature is one send per home, sixty a minute per person."""

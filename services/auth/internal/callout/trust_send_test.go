@@ -4,8 +4,9 @@ package callout
 // n1:ai-agent-bus-dev:17824): a member of the bus who is no operator gets a credential that
 // publishes the person's own trust subjects and nothing else, and subscribes to nothing. Since
 // 0.123.0 those are the subjects of the person's own key alone, <trust>.<home>.<own anchor> in the
-// homes of their own agents: it is how a person outside the operators' group pins their key
-// (RT-6.52). Through the real server.
+// homes of their own agents and, from 0.134.0, in the open homes they own or belong to: it is how
+// a person outside the operators' group sends their own signed records (RT-6.52). Through the real
+// server.
 
 import (
 	"encoding/base64"
@@ -42,15 +43,16 @@ func TestANonOperatorMemberGetsACredentialThatPublishesOnlyTheirOwnTrustSubjects
 	if err != nil {
 		t.Fatalf("a member without the operators' group was refused: %v", err)
 	}
-	for _, s := range []string{"trust.annhome.ann~k"} {
+	// her agent's home, and from 0.134.0 the homes she is a member of with no agent there
+	for _, s := range []string{"trust.annhome.ann~k", "trust.memberhome.ann~k", "trust.pubmember.ann~k"} {
 		if !c.publishedTrust(t, a, s) {
 			t.Errorf("publish %s was refused", s)
 		}
 	}
 	for _, s := range []string{
 		"trust.in.memberhome.ann~k", "trust.in.annhome.ann~k", "trust.in.>", // no member's subject any more
-		"trust.annhome.bob~k", "trust.in.memberhome.bob~k", // another's anchor
-		"trust.bobhome.ann~k", "trust.in.bobhome.ann~k", "trust.memberhome.ann~k", // another's home, a member's owner subject
+		"trust.annhome.bob~k", "trust.in.memberhome.bob~k", "trust.memberhome.bob~k", // another's anchor
+		"trust.bobhome.ann~k", "trust.in.bobhome.ann~k", "trust.halted.ann~k", "trust.open.ann~k", // another's home, a halted one, a public one
 		"trust.>", "trust.annhome.*", // a wildcard
 		"bus.ans.annhome.ann~k", "bus.note.annhome.ann~k", // the operators' answer and remark
 		"notice.confirm.ann~k.x",                                     // the login's confirmation
@@ -74,7 +76,7 @@ func TestTheSendOnlyCredentialHoldsExactlyTheTrustSubjectsAndLastsNoLongerThanTh
 	tok := c.sendTok("ann", nil)
 	now := time.Now()
 	uc := c.personClaimsAt(t, key, tok, now)
-	want := map[string]bool{"trust.annhome.ann~k": true}
+	want := map[string]bool{"trust.annhome.ann~k": true, "trust.memberhome.ann~k": true, "trust.pubmember.ann~k": true}
 	if len(uc.Permissions.Pub.Allow) != len(want) {
 		t.Fatalf("publish %v", uc.Permissions.Pub.Allow)
 	}
@@ -283,6 +285,47 @@ func TestABrakedMembersRefusedSendsAreNotChargedToTheSource(t *testing.T) {
 	}
 	if n := admits(c.svc.limit, host, now); n < 20 {
 		t.Errorf("the source has %d tokens left of 30 after %d braked sends: they were charged to it", n, DefaultSendBurst)
+	}
+}
+
+// RT-6.52 step 10a from 0.134.0: a member of the bus with no agent anywhere, who is a member of
+// one open home, has a home to send to, so the send-only login is theirs: exactly that subject.
+// Removed from the home, the next login is refused as before.
+func TestAMemberOfAHomeWithNoAgentGetsTheSendOnlyCredentialForIt(t *testing.T) {
+	c, dir := trustLab(t)
+	if _, err := dir.Login(ctx5(t), "sub-carol", "carol.k", "carol.k"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.operator(c.sendTok("carol", nil), newHost()); err == nil {
+		t.Fatal("a member of no home connected")
+	}
+	rev, err := dir.PutChannel(ctx5(t), directory.Channel{Name: "carolmember", Owner: "sub-x", Members: []string{"sub-x", "sub-carol"}}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := newHost()
+	tok := c.sendTok("carol", nil)
+	a, err := c.operator(tok, key)
+	if err != nil {
+		t.Fatalf("a member of an open home was refused: %v", err)
+	}
+	if !c.publishedTrust(t, a, "trust.carolmember.carol~k") {
+		t.Error("publish in her member home was refused")
+	}
+	for _, s := range []string{"trust.carolmember.ann~k", "trust.annhome.carol~k", "trust.memberhome.carol~k", "trust.carolmember.*"} {
+		if c.publishedTrust(t, a, s) {
+			t.Errorf("publish %s allowed", s)
+		}
+	}
+	uc := c.personClaimsAt(t, key, tok, time.Now())
+	if got := uc.Permissions.Pub.Allow; len(got) != 1 || got[0] != "trust.carolmember.carol~k" || !uc.Tags.Contains("person-send") {
+		t.Errorf("publish %v, tags %v", got, uc.Tags)
+	}
+	if _, err := dir.PutChannel(ctx5(t), directory.Channel{Name: "carolmember", Owner: "sub-x", Members: []string{"sub-x"}}, rev); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.operator(c.sendTok("carol", nil), newHost()); err == nil {
+		t.Error("removed from her only home, she still got a send-only credential")
 	}
 }
 

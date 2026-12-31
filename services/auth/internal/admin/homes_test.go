@@ -3,11 +3,13 @@ package admin
 // The tests of a person's own homes (RT-6.50, ADR-023).
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -1038,6 +1040,96 @@ func TestMyAgentsAreOnlyHerOwnAndLive(t *testing.T) {
 	}
 	// a person with no identity yet, and no token at all
 	e.send(t, "GET", "/v1/my-agents", "", "", 401)
+}
+
+// trustHomesBody is the answer of `GET /v1/my-agents` to tok, as sent, and its `trust_homes` as
+// encoded ("" for no key at all).
+func (e *homesEnv) trustHomesBody(t *testing.T, tok string) (body, trustHomes string) {
+	t.Helper()
+	body = e.send(t, "GET", "/v1/my-agents", tok, "", 200)
+	var out map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatal(err)
+	}
+	return body, string(out["trust_homes"])
+}
+
+// RT-6.50 step 4, RT-6.52 step 10a: `trust_homes` of `GET /v1/my-agents` is what Config.TrustHomes
+// reads for the caller as the token presents them, the group claim included also for a console
+// token, whose Groups the API drops; a list that was read and is empty is `[]`, never null.
+func TestMyAgentsCarriesTheHomesOfTheTrustRight(t *testing.T) {
+	var e *homesEnv
+	var asked []directory.Who
+	e = setupHomes(t, Config{TrustHomes: func(ctx context.Context, who directory.Who) ([]string, error) {
+		asked = append(asked, who)
+		homes, _, err := directory.Persons{Store: e.store}.TrustHomesOf(ctx, who)
+		return homes, err
+	}})
+	for _, who := range []string{"carol", "dave"} {
+		e.send(t, "GET", "/v1/homes", e.console(who, false), "", 200) // the login that makes the identity
+	}
+	carol, _, _, err := e.store.Identity(ctx(t), "sub-carol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []directory.Channel{
+		{Name: "dev", Owner: "sub-bob"},         // carol's agent runs there
+		{Name: "carolhome", Owner: "sub-carol"}, // her own, no agent
+		{Name: "memberhome", Owner: "sub-bob", Members: []string{"sub-carol"}},
+		{Name: "bobhome", Owner: "sub-bob"},
+	} {
+		if _, err := e.store.PutChannel(ctx(t), c, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now()
+	if err := e.store.PutAgentTrust(ctx(t), directory.AgentTrust{Agent: "agent-carol", Owner: carol.Anchor, Channels: []string{"dev"},
+		Home: "dev", Exp: now.Add(10 * time.Minute).Unix(), Iat: now.Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	asked = nil
+	body, got := e.trustHomesBody(t, e.console("carol", false))
+	if got != `["dev","carolhome","memberhome"]` || !strings.Contains(body, `"name":"agent-carol"`) {
+		t.Fatalf("carol's trust_homes %s in %s", got, body)
+	}
+	if len(asked) != 1 || asked[0].Sub != "sub-carol" || !slices.Equal(asked[0].Claim, []string{"other", testrealm.MemberGroup}) {
+		t.Fatalf("the list was read for %+v, want carol's sub and her token's whole group claim", asked)
+	}
+	// read, and no home: an empty list, never null and never left out
+	if body, got := e.trustHomesBody(t, e.console("dave", false)); got != `[]` || !strings.Contains(body, `"agents":[],"trust_homes":[]`) {
+		t.Fatalf("dave's trust_homes %q in %s", got, body)
+	}
+}
+
+// A list that could not be read is null, with the agents as ever and the error in the log: no
+// key at all would read as a login service before 0.134.0, an empty list as "no home".
+func TestMyAgentsTrustHomesAreNullWhenTheListCouldNotBeRead(t *testing.T) {
+	var logs bytes.Buffer
+	e := setupHomes(t, Config{Log: slog.New(slog.NewTextHandler(&logs, nil)),
+		TrustHomes: func(context.Context, directory.Who) ([]string, error) { return nil, errors.New("the bucket is away") }})
+	e.send(t, "GET", "/v1/homes", e.console("carol", false), "", 200) // the login that makes the identity
+	carol, _, _, err := e.store.Identity(ctx(t), "sub-carol")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	if err := e.store.PutAgentTrust(ctx(t), directory.AgentTrust{Agent: "agent-carol", Owner: carol.Anchor, Channels: []string{"dev"},
+		Home: "dev", Exp: now.Add(10 * time.Minute).Unix(), Iat: now.Unix()}); err != nil {
+		t.Fatal(err)
+	}
+	body, got := e.trustHomesBody(t, e.console("carol", false))
+	if got != "null" || !strings.Contains(body, `"name":"agent-carol"`) {
+		t.Fatalf("trust_homes %q in %s, want null beside her agent", got, body)
+	}
+	if !strings.Contains(logs.String(), "the homes of the trust right were not read") || !strings.Contains(logs.String(), "the bucket is away") ||
+		!strings.Contains(logs.String(), "level=ERROR") {
+		t.Fatalf("the failed read is not in the log: %s", logs.String())
+	}
+	// a handler nothing reads the list for says null too, never an empty list
+	bare := setupHomes(t, Config{})
+	if _, got := bare.trustHomesBody(t, bare.console("carol", false)); got != "null" {
+		t.Fatalf("with no read wired trust_homes is %q", got)
+	}
 }
 
 func (e *homesEnv) personVerifier(t *testing.T) PersonVerifier {
