@@ -230,6 +230,14 @@ def test_a_reason_that_holds_an_address_says_only_its_kind() -> None:
         assert word not in said
 
 
+def test_the_fingerprint_sources_are_the_four_the_start_can_name() -> None:
+    """hostsettings.State.fingerprint_source: hand, dns, tls-only, none. A TXT record is a source of its own, and a run
+    that printed it as "other" hid which half of the gate it stood at."""
+    assert smoke_common.FINGERPRINT_SOURCES == {"hand", "dns", "tls-only", "none"}
+    assert smoke_common._settings_words({"source": "none", "fingerprint_source": "dns"}).startswith(
+        "settings source none, fingerprint dns, ")
+
+
 def test_both_reasons_are_in_the_settings_words() -> None:
     said = smoke_common._settings_words({"source": "console", "fingerprint_source": "hand",
                                          "reason": "HTTP 404", "join": {"reason": ""}})

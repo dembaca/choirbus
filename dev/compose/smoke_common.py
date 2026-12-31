@@ -266,7 +266,7 @@ LOGIN_STATES = frozenset({"token", "waiting", "cooling", "error", "starting", "n
 # fingerprint is. The gate that stops a login says "the console's served settings are not confirmed" and nothing
 # else; these two words are the why, and neither can carry a value.
 SETTINGS_SOURCES = frozenset({"hand", "none", "console", "cache"})
-FINGERPRINT_SOURCES = frozenset({"hand", "tls-only", "none"})
+FINGERPRINT_SOURCES = frozenset({"hand", "dns", "tls-only", "none"})  # hostsettings.State.fingerprint_source
 
 # What a reason of `bus_info.settings` or of its `join` is about, in fixed words. The reason itself names an address,
 # a computed or given fingerprint or a person, so it stays out of a public log and only its kind is printed.
