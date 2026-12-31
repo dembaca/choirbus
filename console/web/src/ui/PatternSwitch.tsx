@@ -178,6 +178,13 @@ function unreadAgain(own: OwnPatterns | undefined, now: SavedPattern | null | un
   return own === undefined || (now === undefined && cosigned) || readNumber(own, home) < iat
 }
 
+/** What the page co-signed must still stand in the second read: the pattern against the read's own default, the
+ * reviewers against its own. */
+function coSignedMoved(now: SavedPattern | null | undefined, was: Unpicked): boolean {
+  return (was.pattern !== undefined && (now?.pattern ?? "coordinator") !== was.pattern)
+    || (was.reviewers !== undefined && (now?.reviewers === true) !== was.reviewers)
+}
+
 /** Reads the own record again, after the gesture, with the key list read then (`afterGesture`): what the page
  * co-signed must still stand, and the number, also where both switches were picked (RT-6.70 step 8).
  * The number in force at the click is compared only with what the second read brings from the bus, never with
@@ -190,8 +197,7 @@ async function stillStands(by: PatternBy, home: string, was: Unpicked, keys: Key
   const now = own && readPattern(null, own, home, nowSec())
   if (was.iat === null || unreadAgain(own, now, home, was, was.iat)) throw new PatternUnread()
   if (readNumber(own, home) > was.iat) throw new PatternMoved()
-  if (was.pattern !== undefined && (now?.pattern ?? "coordinator") !== was.pattern) throw new PatternMoved()
-  if (was.reviewers !== undefined && (now?.reviewers === true) !== was.reviewers) throw new PatternMoved()
+  if (coSignedMoved(now, was)) throw new PatternMoved()
 }
 
 /** Between the gesture and the send the key list is read once, a 429 waited out (`listNow`): the passkey that
