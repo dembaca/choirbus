@@ -12,7 +12,7 @@ from test_reviewhost import ReviewerBus, _me, _record, _tick
 from test_roleholder import T0, FakeBus, _offer, _view
 
 from choirbus import lease, pattern, reviewhost, roleholder, roles, rolewake, server, stats, turnend
-from choirbus.natsbus import PresenceCard, decode_presence_card
+from choirbus.natsbus import PresenceCard, PublishRefused, decode_presence_card
 
 EIGHT_H = roles.ENDING_MAX_SEC
 
@@ -168,3 +168,16 @@ async def test_the_coordinator_tool_assigns_ends_and_declines(hbus: FakeBus) -> 
     assert {(o.role, o.outcome, o.why) for o in roleholder.outcomes()} == {("reviewer", "declined", "busy"),
                                                                              ("crown", "declined", "busy")}
     assert (await call("decline", agent="rev2")).get("refused")
+
+
+@pytest.mark.parametrize("failure,why", [(TimeoutError(), roleholder.UNWRITTEN),
+                                         (PublishRefused("older login service"), roleholder.REFUSED)])
+async def test_the_coordinator_tool_answers_held_while_the_record_is_not_on_the_bus(
+        hbus: FakeBus, failure: Exception, why: str) -> None:
+    """RT-6.70 step 4: "recorded" only once the record is written; else "held", and why says whether it is
+    retried by itself."""
+    await roleholder.hold(_view(), T0)
+    hbus.refuse = failure
+    out = json.loads(await server.coordinator("reviewer", agent="rev1", state="on"))
+    assert out == {"action": "reviewer", "agent": "rev1", "state": "on", "result": "held", "why": why}
+    assert [r.agent for r in roleholder.reviewers()] == ["rev1"]  # held in memory

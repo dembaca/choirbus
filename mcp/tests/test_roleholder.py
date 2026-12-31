@@ -510,3 +510,28 @@ async def test_a_new_switch_record_lapses_open_wishes_but_not_a_role_they_became
     assert [(r.agent, r.state) for r in roleholder.reviewers()] == [("rev1", "active")]
     _offer("rev3", "reviewer", "end", iat=T0, at=T0)                  # an end does not lapse
     assert [h.agent for h in roleholder.wishes(T0 + 6)] == ["rev1", "rev3"]
+
+
+# --- the bounded wait ends no tenure (RT-6.70 step 4) ------------------------------------------------------
+
+async def test_the_bounded_wait_after_a_reconnect_keeps_the_tenure_and_its_held_change(bus: FakeBus) -> None:
+    await roleholder.hold(_view(), T0)
+    bus.refuse = TimeoutError()
+    assert roleholder.assign("rev1", "on", T0 + 1) == ""
+    assert await roleholder.flush(T0 + 1) == roleholder.UNWRITTEN    # held in memory only
+    await roleholder.tick(_view(), False, _never, now=T0 + 5, waits=True)   # the trust carrier's wait runs
+    assert roleholder.holding()
+    bus.refuse = None
+    await roleholder.tick(_view(), False, _never, now=T0 + 40)
+    assert [r["agent"] for r in _last(bus)["reviewers"]] == ["rev1"]
+    assert await roleholder.flush(T0 + 41) == ""
+
+
+async def test_a_refusing_login_service_is_tried_again_only_at_the_hourly_check(bus: FakeBus) -> None:
+    bus.refuse = PublishRefused("older login service")
+    await roleholder.hold(_view(), T0)
+    bus.refuse = None
+    assert roleholder.assign("rev1", "on", T0 + 1) == ""
+    assert await roleholder.flush(T0 + 1) == roleholder.REFUSED and bus.written == []
+    assert await roleholder.flush(T0 + roleholder.ROLE_REWRITE_SEC) == ""
+    assert [r["agent"] for r in _last(bus)["reviewers"]] == ["rev1"]

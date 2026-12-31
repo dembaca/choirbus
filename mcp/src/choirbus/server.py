@@ -4704,15 +4704,17 @@ def _role_call_bad(action: str, scope: str, to: str, agent: str, state: str, why
 async def _role_call(action: str, scope: str, to: str, agent: str, state: str, why: str) -> str:
     """The holder's two actions of steering roles (RT-6.70 step 4): a reviewer's role on or ended
     (roleholder.assign), or the owner's open wishes for an agent declined with a reason
-    (roleholder.decline_open). The host checks them; the record is written at once."""
+    (roleholder.decline_open). The host checks them; the record is written at once: "recorded" once it is on
+    the bus, else "held" with why (in memory; retried at the next tick, or for a login service that refuses
+    role records only at the hourly check)."""
     if bad := _role_call_bad(action, scope, to, agent, state, why):
         return _refused("coordinator", bad)
     bad = roleholder.assign(agent, state) if action == "reviewer" else roleholder.decline_open(agent, why.strip())
     if bad:
         return _refused("coordinator", bad)
-    await roleholder.flush()
+    held = await roleholder.flush()
     return _out("coordinator", {"action": action, "agent": agent, **({"state": state} if state else {}),
-                                "result": "recorded"})
+                                "result": "held" if held else "recorded", **({"why": held} if held else {})})
 
 
 async def _coordinator_all(action: str) -> str:

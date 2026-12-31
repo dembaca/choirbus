@@ -27,7 +27,8 @@ What the holder does (`tick`, after each crown tick, lease.heartbeat's watch in 
   `ending` and its `until` (`_echoed`, step 5): a new holder neither restarts nor extends it. Adopted means
   remembered at the adoption (agent, `since`), never compared with the tenure; an assignment forgets the agent's.
 - `assign`, `decline` and `flush` ask the crown at the moment of the call (`_holder_refusal`, lease.nats_state):
-  in doubt or not held, a refusal and nothing written; the tenure ends only at a tick.
+  in doubt or not held, a refusal and nothing written; the tenure ends only at a tick, never in the trust
+  carrier's bounded wait. `flush` says whether the record is on the bus; a change not written is held.
 - On a sure `none` (`pattern.reviewers_state`) every `active` reviewer turns `ending`, `until` ENDING_MAX_SEC on;
   in doubt (None: right after a start, a lost connection) nothing changes (step 8). A reviewer that holds the
   crown leaves the list (step 9).
@@ -126,6 +127,7 @@ _written: bytes | None = None  # the last body written in this tenure
 _written_at = 0.0
 _too_large: tuple[Any, ...] | None = None  # the state last logged as not fitting
 _refused = False  # an older login service refused the publish: logged once
+_refused_at = 0.0  # when it last refused: tried again at the hourly check only
 
 # The crown wish on every host.
 _first_holder: dict[tuple[str, int], str] = {}
@@ -141,12 +143,12 @@ def bind(bus: Bus | None) -> None:
 
 def reset() -> None:
     """Forget everything (tests; a server that starts anew reads `PRESENCE` again)."""
-    global _bus, _refused
+    global _bus, _refused, _refused_at
     _bus = None
     _wishes.clear()
     _records.clear()
     _noted.clear()
-    _refused = False
+    _refused, _refused_at = False, 0.0
     _end_tenure()
     _first_holder.clear()
     _stepped.clear()
@@ -400,26 +402,39 @@ def _body(now: float) -> bytes | None:
     return raw
 
 
-async def _write(now: float) -> None:
-    """Writes the record when it changed or the hourly check is due; a publish that fails is tried at the next
-    tick, one an older login service refuses is taken quietly (step 5's error table)."""
-    global _written, _written_at, _refused
+UNWRITTEN = "not written yet: retried at the next tick by itself"
+REFUSED = "the login service refuses role records: not written, retried only at the hourly check"
+NO_FIT = "the record does not fit: not written, the last one keeps counting"
+
+
+async def _write(now: float) -> str:
+    """Writes the record when it changed or the hourly check is due: '' when the record as it stands is on the
+    bus, else why not. A publish that fails is tried at the next tick; one an older login service refuses is
+    taken quietly and tried again only at the hourly check (step 5's error table)."""
+    global _written, _written_at, _refused, _refused_at
     raw = _body(now)
-    if raw is None or _bus is None or (raw == _written and now - _written_at < ROLE_REWRITE_SEC):
-        return
+    if raw is None:
+        return NO_FIT
+    if _bus is None:
+        return UNWRITTEN
+    if raw == _written and now - _written_at < ROLE_REWRITE_SEC:
+        return ""
+    if _refused and now - _refused_at < ROLE_REWRITE_SEC:
+        return REFUSED
     from .natsbus import PublishRefused
 
     try:
         await _bus.publish_role(raw)
     except PublishRefused:
         if not _refused:
-            _refused = True
             log.info("roles: the login service refused the role record (an older one?): taken quietly")
-        return
+        _refused, _refused_at = True, now
+        return REFUSED
     except Exception as exc:  # noqa: BLE001 — the bus gone or a timeout: the next tick tries again
         log.info("roles: the role record not written (%s): tried again at the next tick", type(exc).__name__)
-        return
-    _written, _written_at = raw, now
+        return UNWRITTEN
+    _written, _written_at, _refused = raw, now, False
+    return ""
 
 
 async def _reviewers_state() -> str | None:
@@ -449,7 +464,7 @@ async def hold(view: CrownView, now: float | None = None) -> None:
     _tidy(view.me, await _reviewers_state(), now)
     _worn_by_me(view.me, now)
     _tell_wishes(view.me, now)
-    await _write(now)
+    await _write(now)  # one not written is tried at the next tick
 
 
 def holding() -> bool:
@@ -577,11 +592,13 @@ def decline_open(agent: str, why: str, now: float | None = None) -> str:
     return ""
 
 
-async def flush(now: float | None = None) -> None:
+async def flush(now: float | None = None) -> str:
     """Writes the holder's record now when it changed (after `assign` or `decline`), only while it holds the crown
-    at this moment (`_holder_refusal`)."""
-    if not _holder_refusal():
-        await _write(time.time() if now is None else now)
+    at this moment (`_holder_refusal`): '' when the record as it stands is on the bus, else why not (the change
+    is held in memory)."""
+    if why := _holder_refusal():
+        return why
+    return await _write(time.time() if now is None else now)
 
 
 # --- the crown wish on every host (step 10) ----------------------------------------------------------------
@@ -644,11 +661,14 @@ def stepped(held: HeldWish) -> None:
 
 
 async def tick(view: CrownView | None, crownless: bool, step_aside: Callable[[str], Any],
-               asleep: frozenset[str] = frozenset(), now: float | None = None) -> None:
-    """After each crown tick (RT-6.70): no crown wish acts and nobody holds a role record while no crown counts
-    (`crownless`: `ad-hoc`, or the bounded wait); otherwise the crown wish's step aside and, wearing the crown,
-    the holder's part. `step_aside(agent)` claims again behind the wished agent and returns True once out."""
+               asleep: frozenset[str] = frozenset(), now: float | None = None, *, waits: bool = False) -> None:
+    """After each crown tick (RT-6.70): during the trust carrier's bounded wait (`waits`) nothing, and the tenure
+    stays (doubt ends no tenure, step 4); no crown wish acts and nobody holds a role record while no crown
+    counts (`crownless`: `ad-hoc`); otherwise the crown wish's step aside and, wearing the crown, the holder's
+    part. `step_aside(agent)` claims again behind the wished agent and returns True once out."""
     now = time.time() if now is None else now
+    if waits:
+        return
     if view is None or crownless:
         _end_tenure()
         return

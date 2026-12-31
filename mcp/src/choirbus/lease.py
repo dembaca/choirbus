@@ -3471,9 +3471,11 @@ async def role_tick(client: ChatPort) -> None:
             async with _lock():
                 return await _wish_step_aside(client, source, uid, name, view)
 
-        crownless = await _crownless()
-        await roleholder.tick(view, crownless, step_aside, asleep_names())
-        await reviewhost.tick(view, crownless)
+        from . import pattern
+
+        waits, no_crown = pattern.waits(), await _no_crown()   # the wait keeps the holder's tenure (step 4)
+        await roleholder.tick(view, no_crown, step_aside, asleep_names(), waits=waits)
+        await reviewhost.tick(view, waits or no_crown)
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # noqa: BLE001 — the next tick tries again

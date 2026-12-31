@@ -21,7 +21,8 @@ itself: SKILL.md (*Coordinator*).
   yours open; the HANDOVER carries the state: assignments, merge queue, open
   asks, the hourly check. No such agent: ask your human for a fresh session.
   `role_wish`: the owner's wish, yours to decide (RT-6.70): `coordinator("reviewer",
-  agent=…, state="on"|"end")`, a handover, or `coordinator("decline", agent=…, why=…)`;
+  agent=…, state="on"|"end")`, a handover, or `coordinator("decline", agent=…, why=…)`
+  (`"result": "held"`: not on the bus yet, its `why` says whether it is retried by itself);
   assign up to three of the owner's awake agents yourself, never the author.
   In a NATS home (RT-6.38) the crown goes to the one agent your HANDOVER
   names, once its take is marked; stay on the bus until it shows the crown.
