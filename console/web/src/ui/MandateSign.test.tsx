@@ -11,6 +11,7 @@ import { NO_RIGHT_TIP } from "./useMyAgents"
 import type { AgentsDraft } from "./Homes"
 import { actFailure, CoordinationSettings, SIGNED_OUT } from "./Homes"
 import { SignedOutError } from "../api/http"
+import { TrustRefused } from "../api/types"
 import type { ConsoleApi, HomeAct, HomeAgents, HomeRecord, KeysView, Operator, TrustSend } from "../api/types"
 import { loads, MANDATE_TERM, parse, unb64u } from "../trust/signedobj"
 import { endNoted, loadMandate, noteEnd, onMandates, saveMandate, type SavedMandate } from "../trust/mandateStore"
@@ -172,6 +173,7 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     const click = (word: string): void => { (p.button(word)?.props as { onClick: () => void }).onClick() }
     click("Save with passkey"); click("Sign") // the first save starts and hangs in the gesture
     await vi.waitFor(() => { expect(vi.mocked(sign)).toHaveBeenCalledTimes(1) })
+    expect((p.button("Save with passkey")?.props as { disabled: boolean }).disabled).toBe(true) // the locked look, not only the guard
     click("Save with passkey"); click("Sign") // a second click while the first still runs
     expect(vi.mocked(sign)).toHaveBeenCalledTimes(1) // no second gesture was asked for
     release()
@@ -251,6 +253,48 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
       expect(p.text()).toContain("The record could not be signed: the login service refused")
       expect(p.text()).toContain("was ended anyway")
     })
+  })
+
+  it("shows the refusal's own login link where the send is refused: a failed end, and both steps failed (#1812)", async () => {
+    const refused = new TrustRefused("refused", 403, "/login?fresh=1")
+    const build = (second: string | null) => {
+      const acts: HomeAct[] = []
+      const api = { ...listing("b2xk"), trustSend: async () => { throw refused } } as unknown as ConsoleApi
+      const home: HomeRecord = { name: "alpha", owner: "dion", public: true, agents: { mandate: STANDING } }
+      let draft: AgentsDraft = {}
+      const tree = () => all(render(() => CoordinationSettings({
+        home, draft, setDraft: (patch: Partial<AgentsDraft>) => { draft = { ...draft, ...patch } },
+        onAct: async (b: HomeAct) => { acts.push(b); return second },
+        by: { api, anchor: "hu-dion", view: VIEW }, homes: { own: ["web"], member: [] },
+      })))
+      const link = () => tree().find((e) => e.type === "a" && e.props.href === "/login?fresh=1")
+      const words = () => tree().map((e) => textOf(e.props.children)).join("|")
+      const pick = (value: string) => {
+        const el = tree().find((e) => e.type === "select" && e.props["aria-label"] === "Whose coordinator gives tasks in alpha")
+        ;((el as unknown as { props: { onChange: (e: { target: { value: string } }) => void } })?.props.onChange)({ target: { value } })
+      }
+      const click = (word: string): void => { (tree().find((e) => e.type === "button" && textOf(e.props.children).includes(word))?.props as { onClick: () => void }).onClick() }
+      return { acts, link, words, pick, click }
+    }
+    // a failed end: the record could not be signed, the entry is ended anyway, and the link shows
+    const end = build(null)
+    end.pick("")
+    end.click("Save with passkey")
+    end.click("Sign")
+    await vi.waitFor(() => { expect(end.acts).toEqual([{ act: "agents", home: "alpha", mandate: null }]) })
+    expect(end.link()).toBeDefined()
+    expect(textOf(end.link()?.props.children)).toBe("Sign in again")
+    expect(end.words()).toContain("The record could not be signed")
+    expect(end.words()).toContain("was ended anyway")
+    // both steps failed: the link shows there too
+    const both = build("the login service refused")
+    both.pick("")
+    both.click("Save with passkey")
+    both.click("Sign")
+    await vi.waitFor(() => { expect(both.acts).toHaveLength(1) })
+    expect(both.link()).toBeDefined()
+    expect(textOf(both.link()?.props.children)).toBe("Sign in again")
+    expect(both.words()).toContain("Nothing was ended")
   })
 
   it("shows no working button while the key list is not read, and the old ones only where no key ever was", () => {

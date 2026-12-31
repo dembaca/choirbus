@@ -1253,7 +1253,7 @@ function PageHead({ on, operator, tab, onTab, onAddAgent }: {
 
 /** The page's error, where one stands. */
 function ErrorNote({ error }: { error: string | null }) {
-  if (error === null) return null
+  if (!error) return null
   return <div className="notice" role="alert"><span>{error}</span></div>
 }
 
