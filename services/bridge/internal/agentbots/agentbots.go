@@ -864,12 +864,9 @@ func (b *Bots) setUp(ctx context.Context, name, ownerID string) (core.Agent, err
 	if !username.MatchString(user) {
 		return core.Agent{}, fmt.Errorf("%q is no Mattermost username", user)
 	}
-	owner, err := b.Admin.HumanByID(ctx, ownerID)
+	owner, err := b.accountOf(ctx, ownerID)
 	if err != nil {
-		return core.Agent{}, fmt.Errorf("owner: %w", err)
-	}
-	if owner == nil {
-		return core.Agent{}, errors.New("the owner's account is no active person in Mattermost")
+		return core.Agent{}, err
 	}
 	found, err := b.Admin.FindAgent(ctx, user)
 	if err != nil {
@@ -878,21 +875,49 @@ func (b *Bots) setUp(ctx context.Context, name, ownerID string) (core.Agent, err
 	if found == nil {
 		return b.createBot(ctx, user, name, owner)
 	}
-	// disabled too: the sweep (sweep.go) disables the bots of idle agents
-	// with the swept mark, and one that comes back gets its bot enabled again
-	// below; a disabled bot with the plain mark was an admin's doing
 	bot, err := b.Admin.BotOfAny(ctx, found.ID)
 	if err != nil {
 		return core.Agent{}, err
 	}
+	if err := b.takeOver(ctx, name, user, found, bot, owner); err != nil {
+		return core.Agent{}, err
+	}
+	if err := b.resume(ctx, name, user, found, bot); err != nil {
+		return core.Agent{}, err
+	}
+	b.showAlias(ctx, *found, bot.DisplayName, name)
+	b.remember(ctx, name, user) // #525: a readable bot made before the list
+	return *found, nil
+}
+
+// accountOf is the person the account record names: the owner the bot is bound
+// to, and the account every other owner of a bot is measured against.
+func (b *Bots) accountOf(ctx context.Context, ownerID string) (*core.Human, error) {
+	owner, err := b.Admin.HumanByID(ctx, ownerID)
+	if err != nil {
+		return nil, fmt.Errorf("owner: %w", err)
+	}
+	if owner == nil {
+		return nil, errors.New("the owner's account is no active person in Mattermost")
+	}
+	return owner, nil
+}
+
+// takeOver refuses a bot that is not the bridge's for this agent, and finishes
+// the bind of one whose creation was cut short before it.
+func (b *Bots) takeOver(ctx context.Context, name, user string, found *core.Agent,
+	bot *mattermost.Bot, owner *core.Human) error {
 	mark, swept := Marker+name, Marker+name+SweptSuffix
+	// disabled too: the sweep (sweep.go) disables the bots of idle agents
+	// with the swept mark, and one that comes back gets its bot enabled again
+	// (resume); a disabled bot with the plain mark was an admin's doing
 	switch {
 	case bot == nil:
-		return core.Agent{}, fmt.Errorf("%s is no bot", user)
+		return fmt.Errorf("%s is no bot", user)
 	case bot.Description != mark && bot.Description != swept:
-		return core.Agent{}, fmt.Errorf("%s is not the bridge's bot", user)
+		return fmt.Errorf("%s is not the bridge's bot", user)
 	case bot.DeleteAt != 0 && bot.Description == mark:
-		return core.Agent{}, errAdminDisabled
+		return errAdminDisabled
 	case bot.OwnerID == b.adminID && b.adminID != "" && bot.OwnerID != owner.ID:
 		// created by the bridge, but its owner was never bound: a creation cut
 		// short before BindOwner, so the bridge never minted it a token. One
@@ -900,33 +925,36 @@ func (b *Bots) setUp(ctx context.Context, name, ownerID string) (core.Agent, err
 		// it now by someone's hand: another owner's, as below
 		issued, err := b.Admin.Issued(ctx, *found)
 		if err != nil {
-			return core.Agent{}, fmt.Errorf("the bot's tokens: %w", err)
+			return fmt.Errorf("the bot's tokens: %w", err)
 		}
 		if issued {
-			return core.Agent{}, fmt.Errorf("%s has another owner than the agent's account record names", user)
+			return fmt.Errorf("%s has another owner than the agent's account record names", user)
 		}
 		if err := b.Admin.BindOwner(ctx, *found, *owner); err != nil {
-			return core.Agent{}, fmt.Errorf("bind the owner: %w", err)
+			return fmt.Errorf("bind the owner: %w", err)
 		}
 	case bot.OwnerID != owner.ID:
-		return core.Agent{}, fmt.Errorf("%s has another owner than the agent's account record names", user)
+		return fmt.Errorf("%s has another owner than the agent's account record names", user)
 	}
+	return nil
+}
+
+// resume finishes what a sweep or a return cut off between two of its calls: a
+// disabled bot is enabled again, and the swept mark goes back to the plain one -
+// an enabled bot that still has it is one whose sweep or return was cut off.
+func (b *Bots) resume(ctx context.Context, name, user string, found *core.Agent, bot *mattermost.Bot) error {
 	if bot.DeleteAt != 0 {
 		if err := b.Admin.EnableBot(ctx, found.ID); err != nil {
-			return core.Agent{}, fmt.Errorf("enable: %w", err)
+			return fmt.Errorf("enable: %w", err)
 		}
 		b.Log.Info("agentbots: enabled again", "agent", name, "bot", user)
 	}
-	// the swept mark goes back to the plain one; an enabled bot that still
-	// has it is one whose sweep or return was cut off between two calls
-	if bot.Description == swept {
-		if err := b.Admin.UpdateBotDescription(ctx, found.ID, mark); err != nil {
-			return core.Agent{}, fmt.Errorf("restore the mark: %w", err)
+	if bot.Description == Marker+name+SweptSuffix {
+		if err := b.Admin.UpdateBotDescription(ctx, found.ID, Marker+name); err != nil {
+			return fmt.Errorf("restore the mark: %w", err)
 		}
 	}
-	b.showAlias(ctx, *found, bot.DisplayName, name)
-	b.remember(ctx, name, user) // #525: a readable bot made before the list
-	return *found, nil
+	return nil
 }
 
 // mint revokes the bot's earlier bridge tokens and mints a new one.
