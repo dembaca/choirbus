@@ -19,6 +19,7 @@ import (
 	"github.com/nats-io/nats.go"
 	"github.com/nats-io/nats.go/jetstream"
 
+	"github.com/dembaca/choirbus/services/auth/internal/callout"
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
@@ -62,6 +63,13 @@ func newStore(t *testing.T) *directory.Store {
 	return s
 }
 
+// withBrake gives a test's config a brake that holds nobody when it names none.
+func withBrake(cfg *Config) {
+	if cfg.Brake == nil {
+		cfg.Brake = callout.NewBrake("", nil)
+	}
+}
+
 // storeJS is each test store's JetStream, for a test that puts a raw value into its bucket.
 var storeJS sync.Map
 
@@ -86,6 +94,7 @@ func setupWith(t *testing.T, cfg Config, chat *testrealm.Chat) *env {
 	store := newStore(t)
 	cfg.AdminGroup = testrealm.Group
 	cfg.MemberGroup = testrealm.MemberGroup
+	withBrake(&cfg)
 	h, err := New(cfg, v, store)
 	if err != nil {
 		t.Fatal(err)
@@ -670,4 +679,11 @@ func TestAnAdminMarksTheDirectoryOnce(t *testing.T) {
 	}
 	code, body, _ = e.do(t, "POST", "/v1/directory/init", e.admin, "")
 	want(t, "second init", code, 409, body)
+}
+
+func TestNewNeedsTheEmergencyBrake(t *testing.T) {
+	_, err := New(Config{AdminGroup: testrealm.Group, MemberGroup: testrealm.MemberGroup}, testrealm.New(t).Verifier(), newStore(t))
+	if err == nil || !strings.Contains(err.Error(), "emergency brake") {
+		t.Fatalf("a handler without a brake: %v", err)
+	}
 }

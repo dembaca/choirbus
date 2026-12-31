@@ -75,6 +75,7 @@ func setupHomes(t *testing.T, cfg Config) *homesEnv {
 		t.Fatal(err)
 	}
 	cfg.MemberGroup = testrealm.MemberGroup
+	withBrake(&cfg)
 	h, err := New(cfg, realm.Verifier(), store)
 	if err != nil {
 		t.Fatal(err)

@@ -362,9 +362,15 @@ func withRealm(c *admin.Config, rc *realm.Client) {
 	}
 }
 
-// newAdmin builds the admin handler, with the orphan check when the realm client rc is set.
-func newAdmin(acfg admin.Config, rc *realm.Client, v admin.Verifier, dir *directory.Store) (http.Handler, error) {
+// newAdmin builds the admin handler, with the orphan check when the realm client rc is set, on the
+// login service's own emergency brake (RT-6.39 step 4): the one the callout asks, never a second
+// reading of the file. A nil brake is an error here, since a typed nil in admin.Brake would hold nobody.
+func newAdmin(acfg admin.Config, rc *realm.Client, brake *callout.Brake, v admin.Verifier, dir *directory.Store) (http.Handler, error) {
+	if brake == nil {
+		return nil, errors.New("admin: the emergency brake is required")
+	}
 	withRealm(&acfg, rc)
+	acfg.Brake = brake
 	return admin.New(acfg, v, dir)
 }
 
@@ -790,7 +796,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 		acfg.KeysChanged = svc.KeysRecordFor // RT-6.55 step 4: the record follows each change of a key list
 		acfg.Relying = s.ConsoleRelying
 		withPerson(&acfg, pv, s.Callout.Console.ClientID, svc.EnrolMember)
-		h, err := newAdmin(acfg, rc, v, dir)
+		h, err := newAdmin(acfg, rc, brake, v, dir)
 		if err != nil {
 			return fmt.Errorf("%w: %v", ErrConfig, err)
 		}

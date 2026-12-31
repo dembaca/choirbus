@@ -1,0 +1,197 @@
+package admin
+
+// The emergency brake holds the admin API as it holds a login (RT-6.39 step 4): a person a key
+// line holds is refused on every route kind, administrators included; a line "*" refuses
+// everyone except an administrator with the bus client's token, who keeps the API to clean up;
+// a configured brake file that cannot be read refuses everyone with 503.
+
+import (
+	"bytes"
+	"log/slog"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/nats-io/nats.go"
+
+	"github.com/dembaca/choirbus/services/auth/internal/callout"
+	"github.com/dembaca/choirbus/services/auth/internal/directory"
+	"github.com/dembaca/choirbus/services/auth/internal/testrealm"
+)
+
+// brakeOn is a brake on a file with these lines; nil lines: a configured file that is missing.
+func brakeOn(t *testing.T, lines ...string) *callout.Brake {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "brake")
+	if lines != nil {
+		if err := os.WriteFile(path, []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return callout.NewBrake(path, nil)
+}
+
+// sameStore is a second handler over e's realm and store with cfg, as setupWith builds it.
+func sameStore(t *testing.T, e *env, cfg Config) *env {
+	t.Helper()
+	cfg.AdminGroup, cfg.MemberGroup, cfg.Burst = testrealm.Group, testrealm.MemberGroup, 1000
+	h, err := New(cfg, e.realm.Verifier(), e.store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	return &env{realm: e.realm, store: e.store, srv: srv, admin: e.admin, bob: e.bob, carol: e.carol}
+}
+
+// wantHeld checks a 403 of the brake.
+func wantHeld(t *testing.T, what string, code int, body string) {
+	t.Helper()
+	want(t, what, code, 403, body)
+	if !strings.Contains(body, "stopped by the emergency brake") {
+		t.Fatalf("%s: not the brake's refusal: %s", what, body)
+	}
+}
+
+// closeStore ends the store's connection: every read of the directory fails from here.
+func closeStore(t *testing.T, e *env) {
+	t.Helper()
+	js, ok := storeJS.Load(e.store)
+	if !ok {
+		t.Fatal("no JetStream for the store")
+	}
+	js.(interface{ Conn() *nats.Conn }).Conn().Close()
+}
+
+func TestTheBrakeHoldsAPersonBySubOnAnyPersonRoutes(t *testing.T) {
+	var logs bytes.Buffer
+	e := byName(t, Config{Brake: brakeOn(t, "sub:sub-bob"), Log: slog.New(slog.NewTextHandler(&logs, nil))}, "bob")
+	code, body, _ := e.do(t, "GET", "/v1/directory/channels", e.bob, "")
+	wantHeld(t, "bob lists channels", code, body)
+	code, body, _ = e.do(t, "GET", "/v1/directory/channels", e.carol, "")
+	want(t, "carol lists channels", code, 200, body)
+	for _, w := range []string{`msg="emergency brake"`, "event=held", "by=sub", "sub=sub-bob", "anchor=sub-bob"} {
+		if !strings.Contains(logs.String(), w) {
+			t.Fatalf("the log lacks %q: %s", w, logs.String())
+		}
+	}
+}
+
+func TestTheBrakeHoldsAPersonBySubOnConsolePersonRoutes(t *testing.T) {
+	e := setupHomes(t, Config{Brake: brakeOn(t, "sub:sub-bob")})
+	code, body, _ := e.do(t, "GET", "/v1/me/keys", e.console("bob", false), "")
+	wantHeld(t, "bob reads his keys", code, body)
+	code, body, _ = e.do(t, "GET", "/v1/me/keys", e.console("carol", false), "")
+	want(t, "carol reads her keys", code, 200, body)
+}
+
+func TestTheBrakeHoldsAnAdministratorBySubOnAdminRoutes(t *testing.T) {
+	e := setup(t, Config{Brake: brakeOn(t, "sub:sub-alice")})
+	code, body, _ := e.do(t, "GET", "/v1/directory/pending", e.admin, "")
+	wantHeld(t, "alice lists the pending claims", code, body)
+}
+
+func TestTheBrakeHoldsAPersonByTheAnchorTheDirectoryHolds(t *testing.T) {
+	e := byName(t, Config{}, "bob")
+	if _, err := e.store.Login(ctx(t), "sub-alice", "alice", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	// the anchor is the directory's, not today's name: bob's is his sub (person writes none)
+	for _, c := range []struct{ line, path, tok string }{
+		{"Alice", "/v1/directory/pending", e.admin},
+		{"sub-bob", "/v1/directory/channels", e.bob},
+	} {
+		f := sameStore(t, e, Config{Brake: brakeOn(t, c.line)})
+		code, body, _ := f.do(t, "GET", c.path, c.tok, "")
+		wantHeld(t, "held by the anchor line "+c.line, code, body)
+	}
+	f := sameStore(t, e, Config{Brake: brakeOn(t, "bob")}) // today's name is no key
+	code, body, _ := f.do(t, "GET", "/v1/directory/channels", e.bob, "")
+	want(t, "bob by today's name", code, 200, body)
+}
+
+func TestAStarLineHoldsEveryPersonButLeavesAnAdministratorsBusTokenThrough(t *testing.T) {
+	e := setupHomes(t, Config{Brake: brakeOn(t, "*")})
+	code, body, _ := e.do(t, "GET", "/v1/directory/channels", e.bob, "")
+	wantHeld(t, "bob on an anyPerson route", code, body)
+	code, body, _ = e.do(t, "GET", "/v1/me/keys", e.console("bob", false), "")
+	wantHeld(t, "bob on a consolePerson route", code, body)
+	code, body, _ = e.do(t, "GET", "/v1/directory/channels", e.console("alice", true), "")
+	wantHeld(t, "an administrator's console token", code, body)
+	code, body, _ = e.do(t, "GET", "/v1/directory/pending", e.admin, "")
+	want(t, "an administrator on an adminOnly route", code, 200, body)
+	code, body, _ = e.do(t, "GET", "/v1/directory/channels", e.admin, "")
+	want(t, "an administrator on an anyPerson route", code, 200, body)
+}
+
+// `authd dir members rm` is the members PATCH, an anyPerson route that takes the home's owner:
+// with a line "*" an administrator removes a member of a home they own, a plain owner is held.
+func TestAStarLineLeavesMembersRmToAnAdministratorOnly(t *testing.T) {
+	e := byName(t, Config{}, "bob")
+	if _, err := e.store.PutChannel(ctx(t), directory.Channel{Name: "office", Owner: "sub-alice", Members: []string{"sub-bob"}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := e.patch(t, e.carol, `{"add_names":["bob"]}`); code != 200 {
+		t.Fatalf("add bob: %d %s", code, body)
+	}
+	f := sameStore(t, e, Config{Brake: brakeOn(t, "*")})
+	rm := func(tok, home string) (int, string) {
+		_, rev, _, err := e.store.Channel(ctx(t), home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		code, body, _ := f.do(t, "PATCH", "/v1/directory/channels/"+home+"/members", tok, `{"remove_names":["bob"]}`, "If-Match", etag(rev))
+		return code, body
+	}
+	code, body := rm(e.carol, "home")
+	wantHeld(t, "a plain member removes bob from her home", code, body)
+	code, body = rm(e.admin, "office")
+	want(t, "an administrator removes bob from her home", code, 200, body)
+	if c, _, _, _ := e.store.Channel(ctx(t), "office"); len(c.Members) != 0 {
+		t.Fatalf("office's members after the removal: %v", c.Members)
+	}
+	if m := e.members(t); len(m) != 1 {
+		t.Fatalf("home's members: %v", m)
+	}
+}
+
+func TestAKeyLineHoldsAnAdministratorDespiteAStarLine(t *testing.T) {
+	e := setup(t, Config{})
+	if _, err := e.store.Login(ctx(t), "sub-alice", "alice", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range []string{"sub:sub-alice", "alice"} {
+		f := sameStore(t, e, Config{Brake: brakeOn(t, "*", line)})
+		code, body, _ := f.do(t, "GET", "/v1/directory/pending", e.admin, "")
+		wantHeld(t, "alice by "+line+" beside *", code, body)
+	}
+}
+
+func TestAnUnreadableBrakeFileRefusesEveryoneWith503(t *testing.T) {
+	e := setup(t, Config{Brake: brakeOn(t)})
+	for _, c := range []struct{ name, path, tok string }{
+		{"an administrator", "/v1/directory/pending", e.admin}, {"bob", "/v1/directory/channels", e.bob},
+	} {
+		code, body, _ := e.do(t, "GET", c.path, c.tok, "")
+		want(t, c.name, code, 503, body)
+		if !strings.Contains(body, "the emergency brake cannot be read") {
+			t.Fatalf("%s: %s", c.name, body)
+		}
+	}
+}
+
+// A request that fails before the handler reads the store (428) tells whether the brake read it.
+func TestTheBrakeReadsTheAnchorOnlyWithALineAndAFailedReadIs503(t *testing.T) {
+	e := setup(t, Config{Brake: brakeOn(t, "# no line")})
+	closeStore(t, e)
+	code, body, _ := e.do(t, "PUT", "/v1/directory/channels/x", e.admin, "{}")
+	want(t, "a brake without a line", code, 428, body)
+	f := sameStore(t, e, Config{Brake: brakeOn(t, "sub:sub-someone")})
+	code, body, _ = f.do(t, "PUT", "/v1/directory/channels/x", e.admin, "{}")
+	want(t, "a brake with a line and no directory", code, 503, body)
+	if !strings.Contains(body, "the directory could not be asked") {
+		t.Fatalf("not the directory's 503: %s", body)
+	}
+}

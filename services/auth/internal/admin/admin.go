@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/time/rate"
 
+	"github.com/dembaca/choirbus/services/auth/internal/callout"
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/passkeys"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
@@ -45,9 +46,20 @@ type Persons interface {
 	Self(ctx context.Context) error
 }
 
+// Brake is the emergency brake as the admin API asks it (callout.Brake, RT-6.39 step 4): Keyed
+// says whether it may hold anyone, Cause why it holds an identity (callout.ByUnreadable,
+// callout.BySub, callout.ByAnchor, callout.ByAll or "").
+type Brake interface {
+	Keyed() bool
+	Cause(sub, anchor string) string
+}
+
 // Config configures the handler.
 type Config struct {
 	AdminGroup string // the token group that makes an admin; required
+	// Brake is the login service's emergency brake (RT-6.39 step 4); required: every route asks
+	// it after the token and the rate limit per identity (unbraked).
+	Brake Brake
 	// MemberGroup is the token group of the bus's members (CB_AUTH_MEMBER_GROUP); required:
 	// a console person outside it is outside the login rule (outsideRule).
 	MemberGroup string
@@ -166,6 +178,9 @@ func New(cfg Config, verifier Verifier, store *directory.Store) (http.Handler, e
 	if verifier == nil || store == nil {
 		return nil, errors.New("admin: verifier and store are required")
 	}
+	if cfg.Brake == nil {
+		return nil, errors.New("admin: the emergency brake is required")
+	}
 	h := &handler{cfg: cfg, verifier: verifier, store: store, byAddr: map[string]*rate.Limiter{}, bySub: map[string]*rate.Limiter{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/directory/channels", h.auth(anyPerson, h.listChannels))
@@ -276,12 +291,47 @@ func (h *handler) auth(kind routeKind, next authed) http.HandlerFunc {
 		if h.viaPerson(raw) && !h.underRule(w, r, id) {
 			return
 		}
+		if !h.unbraked(w, r, id, h.viaPerson(raw)) {
+			return
+		}
 		if kind == adminOnly && !h.isAdmin(id) {
 			h.refuse(w, r, http.StatusForbidden, "admin group required", "not in the admin group", &id)
 			return
 		}
 		next(w, r, id)
 	}
+}
+
+// unbraked answers and returns false when the emergency brake holds the caller (RT-6.39 step 4),
+// on every route kind: a key line of theirs (`sub:` or the anchor the directory holds for them)
+// 403, administrators included; a line "*" 403 too, except for an administrator with the bus
+// client's token (a console token carries no groups), who keeps the API to clean up during a
+// bus-wide stop; a configured brake file that cannot be read 503 for everyone. The directory is
+// read only when the brake has a line, and a read that fails answers 503, never a yes.
+func (h *handler) unbraked(w http.ResponseWriter, r *http.Request, id token.Identity, viaPerson bool) bool {
+	if !h.cfg.Brake.Keyed() {
+		return true
+	}
+	anchor, err := h.anchorRaw(r.Context(), id.Subject)
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, "the directory could not be asked; try again later")
+		return false
+	}
+	by := h.cfg.Brake.Cause(id.Subject, anchor)
+	switch {
+	case by == "":
+		return true
+	case by == callout.ByAll && !viaPerson && h.isAdmin(id):
+		h.cfg.Log.Info("emergency brake", "event", "administrator passes", "by", by, "owner", id.Owner, "sub", id.Subject, "anchor", anchor, "route", r.Pattern)
+		return true
+	}
+	h.cfg.Log.Warn("emergency brake", "event", "held", "by", by, "owner", id.Owner, "sub", id.Subject, "anchor", anchor, "route", r.Pattern)
+	if by == callout.ByUnreadable {
+		fail(w, http.StatusServiceUnavailable, "the emergency brake cannot be read")
+		return false
+	}
+	h.refuse(w, r, http.StatusForbidden, callout.ErrStopped.Error(), "emergency brake: "+by, &id)
+	return false
 }
 
 // verify checks the token with the verifier of its client. An identity that
