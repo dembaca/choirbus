@@ -273,7 +273,8 @@ nats:
 
 # --- the bridge (services/bridge) --------------------------------------------------------
 # One replica: two bridges would carry every post twice. The buckets BUS_BRIDGE and
-# BUS_BRIDGE_SEEN and its consumers are made by the operator (ADR-033, point 3; NOTES).
+# BUS_BRIDGE_SEEN and its consumers are made by the login service at its start (ADR-033,
+# point 3; NOTES).
 bridge:
   image:
     repository: ghcr.io/dembaca/choirbus-bridge
