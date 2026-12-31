@@ -940,6 +940,24 @@ describe("RT-6.52 step 1b a gesture signs what the page showed at the click, or 
       await form().save(on)
       expect(form().state).toBe("The gesture was cancelled.")
     })
+
+    it("a second click while a save runs starts no second passkey request", async () => {
+      const form = await ready()
+      login = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator // fresh: no pop-up, straight to the passkey
+      form()
+      const get = signs()
+      const real = soft.credentials.get
+      let release: () => void = () => {}
+      get.mockImplementationOnce(async (o) => { await new Promise<void>((ok) => { release = ok }); return real(o) })
+      const first = form().save(on)
+      await vi.waitFor(() => { expect(form().busy).toBe(true) })
+      await vi.waitFor(() => { expect(get.mock.calls.length).toBe(1) }) // the gesture is asked for
+      expect(await form().save(on)).toBe(true) // the second click: one save runs, it starts nothing anew
+      expect(get.mock.calls.length).toBe(1) // no second passkey request
+      release()
+      await first
+      expect(trustSend).toHaveBeenCalledTimes(1) // one send, from the first click
+    })
   })
 
   it("a follow form saves nothing over a newer follow than it was drawn from", async () => {
