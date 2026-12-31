@@ -736,8 +736,11 @@ async def test_the_chat_link_is_the_bridges_word_of_the_sites_address(secure) ->
 def test_the_sites_own_link_alone_is_taken() -> None:
     """`_same_site` names the configured chat site: the same host, whatever case it is
     written in, and the same port, 443 when none is named — never a host that merely
-    begins with the site's, never another port. It says nothing of https: the strict
-    parser (`chat_link_links`) refuses a link that is not https before it."""
+    begins with the site's, never another port, and never a link that carries a
+    backslash, white space, a control character or a user part before its host:
+    `https://evil.example\\@chat.example/x` names evil.example, not the chat's host.
+    It says nothing of https: the strict parser (`chat_link_links`) refuses a link
+    that is not https before it."""
     assert threads._same_site("https://chat.example/team/pl/abc", "https://chat.example")
     assert threads._same_site("https://Chat.Example:443/x", "https://chat.example")
     assert threads._same_site("https://chat.example/x", "https://Chat.Example")
@@ -746,6 +749,11 @@ def test_the_sites_own_link_alone_is_taken() -> None:
     assert not threads._same_site("https://elsewhere.example/x", "https://chat.example")
     assert not threads._same_site("https://chat.example/x", "")
     assert threads._same_site("http://chat.example/x", "https://chat.example")
+    assert not threads._same_site("https://evil.example\\@chat.example/x",
+                                  "https://chat.example")
+    assert not threads._same_site("https://user@chat.example/x", "https://chat.example")
+    assert not threads._same_site("https://chat.example/a b", "https://chat.example")
+    assert not threads._same_site("https://chat.example/x\x01", "https://chat.example")
 
 
 async def test_a_request_without_a_session_hears_the_login_not_the_bound(secure) -> None:

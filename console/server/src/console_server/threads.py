@@ -559,12 +559,18 @@ class Reads:
 def _same_site(link: str, site: str) -> bool:
     """A link the bridge answered names the configured chat site: the same host, whatever
     case it is written in, and the same port, 443 when none is named — never a host that
-    merely begins with the site's. It says nothing of https: the strict parser
+    merely begins with the site's, and never a link that carries a backslash, white
+    space, a control character or a user part before its host: `https://evil.example\\@…`
+    names evil.example, not the chat's host. It says nothing of https: the strict parser
     (`chat_link_links`) refuses a link that is not https before it."""
+    if any(c.isspace() or ord(c) < 0x20 or c == "\x7f" or c == "\\" for c in link):
+        return False
     try:
         got, want = urlsplit(link), urlsplit(site)
         _ = got.port, want.port
     except ValueError:
+        return False
+    if got.username is not None or got.password is not None:
         return False
     return (got.hostname or "").lower() == (want.hostname or "").lower() \
         and (got.port or 443) == (want.port or 443)
