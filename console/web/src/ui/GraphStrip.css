@@ -93,3 +93,52 @@
   cursor: pointer;
 }
 .graph-strip__runs input { accent-color: var(--accent); margin: 0; }
+
+/* Fullscreen (#1878): the strip fills the window over the page, which is hidden (also from the keyboard); the
+   detail drawer stays and the graph makes room for it. The same with and without the browser's fullscreen. */
+.graph-strip__head .graph-strip__full { margin-left: auto; }
+.graph-strip__runs + .graph-strip__full { margin-left: 0; }
+html.graph-full { overflow: hidden; --graph-drawer: clamp(340px, 24vw, 460px); }
+html.graph-full .app { visibility: hidden; }
+/* The page's notices stay, over the graph and the drawer: a session that ended or a bus
+   that is not read must not look like a live graph. In the page they keep their places. */
+.stage__notices { display: contents; }
+html.graph-full .stage__notices {
+  visibility: visible;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  position: fixed;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  z-index: 31;
+}
+/* --gone-bg is a faint tint in dark: the surface under it, or the graph shows through the words */
+html.graph-full .stage__notices > .notice { background: linear-gradient(var(--gone-bg), var(--gone-bg)), var(--surface); }
+html.graph-full :is(.graph-strip--full, .drawer--detail) { visibility: visible; }
+.graph-strip.graph-strip--full:not(.graph-strip--folded) {
+  position: fixed;
+  inset: 0;
+  z-index: 25;  /* under the drawer (30) */
+  width: auto;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.graph-strip--full .graph-strip__head { height: 58px; padding: 0 16px; flex: none; }
+.graph-strip--full .graph-strip__full { width: 34px; height: 34px; border: 1px solid var(--line); }
+.graph-strip.graph-strip--full .graph-strip__body { flex: 1 1 0; height: auto !important; min-height: 0; }
+.graph-strip__signs { display: flex; align-items: center; gap: 18px; font-size: 14px; }
+.graph-strip__asks b { padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-2); }
+.graph-strip__asks b.is-open { background: var(--ask-fill); color: #141b2b; }
+html.graph-full .drawer--detail { top: 58px; }
+@media (min-width: 800px) {
+  html.graph-full .drawer--detail { width: var(--graph-drawer); min-width: 0; }
+  html.graph-full:has(.drawer--detail) .graph-strip--full .graph-strip__body { margin-right: var(--graph-drawer); }
+}

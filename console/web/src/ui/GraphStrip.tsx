@@ -1,10 +1,12 @@
-import { lazy, Suspense, useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent } from "react"
-import { ChevronRight } from "lucide-react"
+import { lazy, Suspense, useLayoutEffect, useRef, type KeyboardEvent, type PointerEvent, type ReactNode } from "react"
+import { ChevronRight, Maximize2, Minimize2 } from "lucide-react"
 import type { AgentCard, GroupsAnswer } from "../api/types"
 import { matches } from "./AgentList"
 import { GRAPH_HEIGHT, graphHeightOf, type Prefs } from "../prefs"
 import type { GraphProps } from "./GraphView"
 import { GraphIcon } from "./icons"
+import { unknownYet, useReading } from "./BusReading"
+import { allPosts, PostCount } from "./PostCount"
 import "./GraphStrip.css"
 
 /** The graph and its drawing libraries (React Flow, dagre) as a chunk of their
@@ -77,13 +79,175 @@ function HeightNow() {
   return <i ref={mark} hidden aria-hidden="true" />
 }
 
+/** The fullscreen mode (#1878) as the strip needs it: App holds it (useGraphFull). */
+export type FullMode = {
+  on: boolean
+  onToggle: () => void
+  /** A click on empty space: the detail closes. */
+  onEmpty: () => void
+  openAsks: number
+  asksLoaded: boolean
+}
+
+function FullButton({ full }: { full?: FullMode }) {
+  if (!full) return null
+  const label = full.on ? "Leave fullscreen" : "Fullscreen"
+  return (
+    <button type="button" className="graph-strip__toggle graph-strip__full" aria-label={label} title={label}
+      onClick={full.onToggle}>
+      {full.on ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
+    </button>
+  )
+}
+
+/** The live signs at the top left in fullscreen: the open asks and today's posts, and while the bus is not read,
+ * that it is not. */
+function FullSigns({ full, cards }: { full: FullMode; cards: readonly AgentCard[] }) {
+  const reading = useReading()
+  return (
+    <div className="graph-strip__signs">
+      {full.asksLoaded && (
+        <span className="graph-strip__asks">Asks <b className={full.openAsks > 0 ? "is-open" : undefined}>{full.openAsks}</b></span>
+      )}
+      <PostCount of={allPosts(cards)} />
+      {reading !== "yes" && <span className="hint">{unknownYet(reading, "reading the bus…")}</span>}
+    </div>
+  )
+}
+
+const stripClass = (height: number | null, full: boolean): string =>
+  ["graph-strip", height !== null && "graph-strip--sized", full && "graph-strip--full"].filter(Boolean).join(" ")
+
+/** The height a key on the height handle asks for, from the height now; undefined for any other key. */
+function keyedHeight(key: string, shift: boolean, now: number): number | undefined {
+  const step = shift ? GRAPH_STEP.shift : GRAPH_STEP.key
+  const to = new Map<string, number>([
+    ["ArrowDown", now + step], ["ArrowUp", now - step],
+    ["PageDown", now + GRAPH_STEP.page], ["PageUp", now - GRAPH_STEP.page],
+    ["Home", GRAPH_HEIGHT.min], ["End", GRAPH_HEIGHT.max],
+  ]).get(key)
+  return to === undefined ? undefined : clampGraphHeight(to)
+}
+
+// The drag works on the elements themselves, not on state: the page does not re-render
+// at every pointer move, and the prefs get the height once, when the drag ends.
+const bodyOf = (grip: HTMLElement): HTMLElement | null => grip.previousElementSibling as HTMLElement | null
+const stripOf = (grip: HTMLElement): HTMLElement | null => grip.closest(".graph-strip")
+
+function startDrag(e: PointerEvent<HTMLDivElement>) {
+  const body = bodyOf(e.currentTarget)
+  if (!body) return
+  e.currentTarget.setPointerCapture(e.pointerId)
+  e.currentTarget.dataset.drag = `${e.clientY}:${body.getBoundingClientRect().height}`
+  delete e.currentTarget.dataset.height
+  stripOf(e.currentTarget)?.classList.add("graph-strip--sized")
+}
+
+function moveDrag(e: PointerEvent<HTMLDivElement>) {
+  const [from, base] = (e.currentTarget.dataset.drag ?? "").split(":").map(Number)
+  const body = bodyOf(e.currentTarget)
+  if (from === undefined || base === undefined || Number.isNaN(from) || !body) return
+  const px = clampGraphHeight(base + e.clientY - from)
+  body.style.height = `${px}px`
+  e.currentTarget.dataset.height = String(px)
+}
+
+/** The handle under the graph that sets its height, by drag, keys or a double click. */
+function HeightGrip({ shown, onHeight }: { shown: number | null; onHeight: (px: number | null) => void }) {
+  const endDrag = (e: PointerEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.dataset.drag) return
+    const px = Number(e.currentTarget.dataset.height)
+    delete e.currentTarget.dataset.drag
+    delete e.currentTarget.dataset.height
+    if (Number.isFinite(px) && px > 0) onHeight(px)
+    else if (shown === null) stripOf(e.currentTarget)?.classList.remove("graph-strip--sized")
+  }
+  const fill = (grip: HTMLElement) => {   // back to filling the window
+    const body = bodyOf(grip)
+    if (body) body.style.height = ""
+    stripOf(grip)?.classList.remove("graph-strip--sized")
+    onHeight(null)
+  }
+  const keyed = (e: KeyboardEvent<HTMLDivElement>) => {
+    const body = bodyOf(e.currentTarget)
+    if (!body) return
+    const px = keyedHeight(e.key, e.shiftKey, shown ?? body.getBoundingClientRect().height)
+    if (px !== undefined) onHeight(px)
+    else if (e.key === "Escape") fill(e.currentTarget)
+    else return
+    e.preventDefault()
+  }
+  return (
+    <div className="graph-strip__grip" role="separator" aria-orientation="horizontal" tabIndex={0}
+      aria-label="Graph height" aria-valuemin={GRAPH_HEIGHT.min} aria-valuemax={GRAPH_HEIGHT.max}
+      aria-valuenow={shown ?? undefined}
+      title="Drag to change the height; arrow and Page keys too, Home the smallest, End the tallest; a double click or Escape fills the window"
+      onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
+      onKeyDown={keyed} onDoubleClick={(e) => fill(e.currentTarget)} />
+  )
+}
+
+// Plain functions, not components: their buttons stand in GraphStrip's own element tree,
+// and the folded strip stays the same <aside> element when it unfolds.
+function foldedStrip(onUnfold: () => void) {
+  return (
+    <aside className="graph-strip graph-strip--folded" aria-label="Graph, folded">
+      <button type="button" className="graph-strip__toggle" aria-expanded={false}
+        aria-label="Unfold the graph" title="Graph" onClick={onUnfold}>
+        <GraphIcon />
+      </button>
+    </aside>
+  )
+}
+
+/** #1623: the "Runs on" frames, off at start; the switch is not there at
+ * all when no shown agent states a machine (a member who may see none). */
+function RunsOnSwitch({ cards, names, query, on, onChange }: {
+  cards: readonly AgentCard[]
+  names?: ReadonlySet<string>
+  query: string
+  on: boolean
+  onChange?: (on: boolean) => void
+}) {
+  if (!hasMachine(cards, names, query)) return null
+  return (
+    <label className="graph-strip__runs" title="Group the graph by the machine each agent runs on">
+      <input type="checkbox" checked={on} onChange={(e) => onChange?.(e.target.checked)} />
+      Runs on
+    </label>
+  )
+}
+
+function foldButton(onFold: () => void) {
+  return (
+    <button type="button" className="graph-strip__toggle" aria-expanded={true}
+      aria-label="Fold the graph" title="Fold the graph" onClick={onFold}>
+      <ChevronRight size={15} aria-hidden="true" />
+    </button>
+  )
+}
+
+/** The open strip's head; `runs` is the "Runs on" switch, not there in fullscreen, which draws no frames (#1878). */
+function stripHead(fullscreen: FullMode | undefined, cards: readonly AgentCard[], onFold: () => void, runs: ReactNode) {
+  const inFull = fullscreen?.on === true
+  return (
+    <div className="graph-strip__head">
+      {inFull ? <FullSigns full={fullscreen!} cards={cards} /> : <h2>Graph</h2>}
+      {!inFull && runs}
+      <FullButton full={fullscreen} />
+      {!inFull && foldButton(onFold)}
+    </div>
+  )
+}
+
 /** The graph as a strip at the right edge of the Agents page (#353, the owner's
  * design note of 2026-11-28): folded, a narrow unlabeled strip with one icon;
  * a click unfolds the graph from the right, 400 to 460 px wide, with the
  * people, channels and agents of the list's scope and search. A click on an
  * agent opens the detail drawer, which lies over the graph. Not in the menu:
  * the strip belongs to the Agents page. */
-export function GraphStrip({ open, onToggle, height = null, onHeight, runsOn, onRunsOn, names, cards, ...graph }: GraphProps & {
+export function GraphStrip({ open, onToggle, height = null, onHeight, runsOn, onRunsOn, names, cards, fullscreen, ...graph }: GraphProps & {
+  fullscreen?: FullMode
   open: boolean
   onToggle: (open: boolean) => void
   /** The height the operator dragged the graph to (px, null: it fills the window's height). */
@@ -98,100 +262,25 @@ export function GraphStrip({ open, onToggle, height = null, onHeight, runsOn, on
   /** The pick to remember after a click on the "Runs on" switch. */
   onRunsOn?: (on: boolean) => void
 }) {
-  const shown = height
-  // The drag works on the elements themselves, not on state: the page does not re-render
-  // at every pointer move, and the prefs get the height once, when the drag ends.
-  const bodyOf = (grip: HTMLElement): HTMLElement | null => grip.previousElementSibling as HTMLElement | null
-  const stripOf = (grip: HTMLElement): HTMLElement | null => grip.closest(".graph-strip")
-  const startDrag = (e: PointerEvent<HTMLDivElement>) => {
-    const body = bodyOf(e.currentTarget)
-    if (!onHeight || !body) return
-    e.currentTarget.setPointerCapture(e.pointerId)
-    e.currentTarget.dataset.drag = `${e.clientY}:${body.getBoundingClientRect().height}`
-    delete e.currentTarget.dataset.height
-    stripOf(e.currentTarget)?.classList.add("graph-strip--sized")
-  }
-  const moveDrag = (e: PointerEvent<HTMLDivElement>) => {
-    const [from, base] = (e.currentTarget.dataset.drag ?? "").split(":").map(Number)
-    const body = bodyOf(e.currentTarget)
-    if (from === undefined || base === undefined || Number.isNaN(from) || !body) return
-    const px = clampGraphHeight(base + e.clientY - from)
-    body.style.height = `${px}px`
-    e.currentTarget.dataset.height = String(px)
-  }
-  const endDrag = (e: PointerEvent<HTMLDivElement>) => {
-    if (!e.currentTarget.dataset.drag) return
-    const px = Number(e.currentTarget.dataset.height)
-    delete e.currentTarget.dataset.drag
-    delete e.currentTarget.dataset.height
-    if (Number.isFinite(px) && px > 0) onHeight?.(px)
-    else if (shown === null) stripOf(e.currentTarget)?.classList.remove("graph-strip--sized")
-  }
-  const fill = (grip: HTMLElement) => {   // back to filling the window
-    const body = bodyOf(grip)
-    if (body) body.style.height = ""
-    stripOf(grip)?.classList.remove("graph-strip--sized")
-    onHeight?.(null)
-  }
-  const keyed = (e: KeyboardEvent<HTMLDivElement>) => {
-    const body = bodyOf(e.currentTarget)
-    if (!onHeight || !body) return
-    const step = e.shiftKey ? GRAPH_STEP.shift : GRAPH_STEP.key
-    const now = shown ?? body.getBoundingClientRect().height
-    if (e.key === "ArrowDown") onHeight(clampGraphHeight(now + step))
-    else if (e.key === "ArrowUp") onHeight(clampGraphHeight(now - step))
-    else if (e.key === "PageDown") onHeight(clampGraphHeight(now + GRAPH_STEP.page))
-    else if (e.key === "PageUp") onHeight(clampGraphHeight(now - GRAPH_STEP.page))
-    else if (e.key === "Home") onHeight(GRAPH_HEIGHT.min)
-    else if (e.key === "End") onHeight(GRAPH_HEIGHT.max)
-    else if (e.key === "Escape") fill(e.currentTarget)
-    else return
-    e.preventDefault()
-  }
-  if (!open) {
-    return (
-      <aside className="graph-strip graph-strip--folded" aria-label="Graph, folded">
-        <button type="button" className="graph-strip__toggle" aria-expanded={false}
-          aria-label="Unfold the graph" title="Graph" onClick={() => onToggle(true)}>
-          <GraphIcon />
-        </button>
-      </aside>
-    )
-  }
+  const inFull = fullscreen?.on === true
+  const shown = inFull ? null : height
+  if (!open) return foldedStrip(() => onToggle(true))
   return (
-    <aside className={"graph-strip" + (shown !== null ? " graph-strip--sized" : "")} aria-label="Graph">
-      <div className="graph-strip__head">
-        <h2>Graph</h2>
-        {/* #1623: the "Runs on" frames, off at start; the switch is not there at
-            all when no shown agent states a machine (a member who may see none) */}
-        {hasMachine(cards, names, graph.query) && (
-          <label className="graph-strip__runs" title="Group the graph by the machine each agent runs on">
-            <input type="checkbox" checked={runsOn === true} onChange={(e) => onRunsOn?.(e.target.checked)} />
-            Runs on
-          </label>
-        )}
-        <button type="button" className="graph-strip__toggle" aria-expanded={true}
-          aria-label="Fold the graph" title="Fold the graph" onClick={() => onToggle(false)}>
-          <ChevronRight size={15} aria-hidden="true" />
-        </button>
-      </div>
-      <p className="hint graph-strip__hint">
-        People, homes and agents of the list beside it. A click on an agent opens its detail.
-      </p>
+    <aside className={stripClass(shown, inFull)} aria-label="Graph">
+      {stripHead(fullscreen, cards, () => onToggle(false),
+        <RunsOnSwitch cards={cards} names={names} query={graph.query} on={runsOn === true} onChange={onRunsOn} />)}
+      {!inFull && (
+        <p className="hint graph-strip__hint">
+          People, homes and agents of the list beside it. A click on an agent opens its detail.
+        </p>
+      )}
       <HeightNow />
       <div className="graph-strip__body" style={shown !== null ? { height: shown } : undefined}>
         <Suspense fallback={<p className="hint">loading the graph…</p>}>
-          <GraphView {...graph} cards={cards} runsOn={runsOn} />
+          <GraphView {...graph} cards={cards} runsOn={runsOn} full={inFull} onEmpty={fullscreen?.onEmpty} />
         </Suspense>
       </div>
-      {onHeight && (
-        <div className="graph-strip__grip" role="separator" aria-orientation="horizontal" tabIndex={0}
-          aria-label="Graph height" aria-valuemin={GRAPH_HEIGHT.min} aria-valuemax={GRAPH_HEIGHT.max}
-          aria-valuenow={shown ?? undefined}
-          title="Drag to change the height; arrow and Page keys too, Home the smallest, End the tallest; a double click or Escape fills the window"
-          onPointerDown={startDrag} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}
-          onKeyDown={keyed} onDoubleClick={(e) => fill(e.currentTarget)} />
-      )}
+      {onHeight && !inFull && <HeightGrip shown={shown} onHeight={onHeight} />}
     </aside>
   )
 }

@@ -46,6 +46,8 @@ READERS = {
 }
 JWS = ("bridge-crown.jws", "bridge-debug.jws", "bridge-mandate.jws", "bridge-mode.jws")
 PROVEN = {
+    # #201 merged with fix/1623-runs-on (d51f7d574): both sides above, recomputed: the tags pass
+    # #201 (0.134.0): the presence card gained `pr`, `pr_repo` and `untaken`, keys an older reader ignores: the tags pass again
     # RT-6.62 step 10 (#807): the card gained `pattern`, a key an older reader ignores: the tags pass again
     # RT-6.67 (#1756): `decode_presence_card` joined the readers (the presence that states `person_dm`); the
     # tags pass with it, v0.131.0 and v0.132.0 too. RT-6.37 step 6 (#1644): the card gained `posts` and
@@ -53,9 +55,10 @@ PROVEN = {
     # gained `edit_at` and `mm_at`, filled from the bridge's headers outside `decode_person`; the body is unchanged
     # and the tags pass again. RT-6.65 step 4: `decode_console_answer` joined them, likewise (both sides, recomputed)
     # merged with chain/0134-ad-hoc (#807, #1867): both sides, recomputed
+    # card_pr split its condition for CodeScene, the same values pass: the tags pass, only the digest moves
     ("natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_relay+decode_goal+decode_presence_card"
      "+decode_console_answer"):
-        "112d3d46ceedd5929624c46d1199821aa1adc0daa21577c55bc357c082a66883",
+        "b35a53fcdbd3f00d4f20a73d2ce49927a0146974ac39f5b3fba2eca2b1de9eea",
     # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
     # which this walk reaches; no reader of a bridge record changed: the tags pass again
     # #1400 (0.134.0): `ownerkeys.info`, which the walk reaches from here, names the other consoles
@@ -405,10 +408,12 @@ PROVEN = {
         # #1843 (0.134.0): the marks file's ids with their hand-over time (`told_ids`), which this walk reaches; no
         # reader of a bridge record changed: the tags pass again
         # merged dev 17e94f200 (#1595, #1877) into #1623: both sides above, recomputed: the tags pass
+        # #201 merged with dev 28ee6ab3c: both sides above, recomputed: the tags pass
         # merged PR #1884's head 05f6921c9 (dev 17e94f200) into #1400: both sides above, recomputed: the tags pass
         # #1400 review: `knownconsoles.address` split into helpers, the same outputs, which this walk reaches; no
         # reader of a bridge record changed: the tags pass again
-        "676b5823a196875102cdc66c565202d9a688ab92c048b75235b0fa3377193e0f",
+        # merged dev 105998124 into feat/1878-graph-fullscreen: both sides above, recomputed: the tags pass
+        "2628ccd7f47e25e7a1f3491159ed9e282cea3eb6cf9bf678802a3ec6a34edff5",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

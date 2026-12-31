@@ -23,16 +23,17 @@ SCOPES = ("mine", "trusting", "everyone")
 # The state words by status group (the card's word is Fleet.state_of's, ADR-015 point 5):
 # `waiting` an agent with an ask no human answered yet; an MCP server before 0.105.0
 # states no word, so its card says the presence's online/away; `bus`, on the bus and in no
-# turn, is reachable but not working, so it counts with listening; `silent` is a word of the
-# Mattermost status text, kept so an older word still lands in its group.
+# turn, is reachable but not working, so it counts with listening; `silent` did not take up what
+# waits for it (#201, "no response"): neither reachable nor offline, a group of its own.
 STATUS_GROUPS: dict[str, tuple[str, ...]] = {
     "waiting": ("waiting",),
+    "silent": ("silent",),
     "working": ("working",),
     "listening": ("listening", "online", "bus"),
-    "idle": ("idle", "away", "silent"),
+    "idle": ("idle", "away"),
     "offline": ("offline",),
 }
-STATUS_ORDER = ("waiting", "working", "listening", "idle", "offline", "other")
+STATUS_ORDER = ("waiting", "silent", "working", "listening", "idle", "offline", "other")
 
 
 def status_of(state: str) -> str:
@@ -71,7 +72,7 @@ def _numbers(cards: list[dict[str, Any]], open_asks: list[dict[str, Any]],
     return {
         "total": len(cards),
         "states": states,
-        "reachable": len(cards) - states["offline"],
+        "reachable": len(cards) - states["offline"] - states["silent"],
         "working": states["working"],
         "asksOpen": len(mine),
         "asksForYou": sum(1 for a in mine if a.get("for_me") is True),
@@ -145,7 +146,7 @@ def _key(card: dict[str, Any], by: str) -> tuple[str, str]:
         return v, f"v{v}" if v else "Version unknown"
     if by == "status":
         g = status_of(card["state"])
-        return g, g.capitalize()
+        return g, "No response" if g == "silent" else g.capitalize()
     return "all", "All agents"
 
 

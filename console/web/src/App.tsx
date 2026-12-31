@@ -24,6 +24,7 @@ import { loadReads, saveReads, type Reads } from "./reads"
 import { Glance } from "./ui/Glance"
 import { GraphStrip, graphHeightPatch, graphPatch, listedMark, listedNames, runsOnPatch } from "./ui/GraphStrip"
 import { Stats } from "./ui/Stats"
+import { useGraphFull } from "./ui/graphFull"
 import { useServices } from "./ui/Services"
 import { Progress } from "./ui/Progress"
 import { Homes } from "./ui/Homes"
@@ -423,27 +424,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   const onVisible = useCallback((names: string[]) => { order.current = names }, [])
   const threadRow = threadAsk ? asks.find((a) => a.id === threadAsk) ?? null : null
   const detail = agent !== null || askRow !== null || threadRow !== null
-  // Esc closes the drawer; arrow up and down move to the next agent of the list
-  // — never while the keys belong to a field.
-  useEffect(() => {
-    if (!detail) return
-    const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        closeDetail()
-      } else if ((event.key === "ArrowDown" || event.key === "ArrowUp")
-                 && !event.metaKey && !event.ctrlKey && !event.altKey && view === "agents") {
-        const el = event.target instanceof Element ? event.target : null
-        if (el?.closest("input, textarea, select, [contenteditable]")) return
-        const next = neighbour(order.current, agent?.name ?? null, event.key === "ArrowDown" ? 1 : -1)
-        if (next) {
-          event.preventDefault()
-          go({ view, agent: next })
-        }
-      }
-    }
-    window.addEventListener("keydown", key)
-    return () => { window.removeEventListener("keydown", key) }
-  }, [detail, agent, view, closeDetail, go])
+  const graphFull = useGraphFull(view, prefs.graph, detail)
+  useDrawerKeys({ detail, agent, view, order, closeDetail, go })
 
   // the permission prompts count beside the asks: they wait on the operator too
   const waitingPrompts = openPrompts(prompts).length
@@ -460,12 +442,15 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
         services={services} theme={theme} onToggleTheme={toggle}
       />
       <main className="stage">
-        <SignedOutNotice />
-        <BusNotice reading={reading} on={readsOn} />
-        <PageNotice notice={notice} onDismiss={() => setNotice(null)} />
-        {/* RT-6.34: a warning about the operator's own login key on every page;
-            the Asks page lists it under its heading, with "Seen" */}
-        {view !== "asks" && <NoticeBanner notices={notices} onShow={() => setView("asks")} />}
+        {/* #1878: together, so the fullscreen graph can show them over itself */}
+        <div className="stage__notices">
+          <SignedOutNotice />
+          <BusNotice reading={reading} on={readsOn} />
+          <PageNotice notice={notice} onDismiss={() => setNotice(null)} />
+          {/* RT-6.34: a warning about the operator's own login key on every page;
+              the Asks page lists it under its heading, with "Seen" */}
+          {view !== "asks" && <NoticeBanner notices={notices} onShow={() => setView("asks")} />}
+        </div>
         <div className="solo">
           <div className="view">
             {view === "agents" && (
@@ -487,7 +472,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                   runsOn={prefs.runsOn === "on"} onRunsOn={(on) => setPrefs(runsOnPatch(on))}
                   api={api} scope={prefs.scope} query={listQuery} listed={listedMark(answer)} names={listedNames(answer)}
                   cards={cards} fleetSeen={fleetSeen}
-                  selected={agent?.name ?? null} lit={lit} theme={theme} onOpenAgent={openAgent} onFail={fail} />
+                  selected={agent?.name ?? null} lit={lit} theme={theme} onOpenAgent={openAgent} onFail={fail}
+                  fullscreen={{ on: graphFull.on, onToggle: graphFull.toggle, onEmpty: closeDetail, openAsks: open, asksLoaded }} />
               </div>
             )}
             {view === "asks" && <Asks api={api} asks={asks} cards={cards} reads={reads} operator={me}
@@ -517,6 +503,37 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
       <Footer build={me?.build ?? null} />
     </div></LiveContext.Provider></ReadingContext.Provider>
   )
+}
+
+/** Esc closes the drawer; arrow up and down move to the next agent of the list
+ * — never while the keys belong to a field. */
+function useDrawerKeys({ detail, agent, view, order, closeDetail, go }: {
+  detail: boolean
+  agent: AgentCard | null
+  view: View
+  order: { readonly current: string[] }
+  closeDetail: () => void
+  go: (next: Place) => void
+}): void {
+  useEffect(() => {
+    if (!detail) return
+    const key = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        closeDetail()
+      } else if ((event.key === "ArrowDown" || event.key === "ArrowUp")
+                 && !event.metaKey && !event.ctrlKey && !event.altKey && view === "agents") {
+        const el = event.target instanceof Element ? event.target : null
+        if (el?.closest("input, textarea, select, [contenteditable]")) return
+        const next = neighbour(order.current, agent?.name ?? null, event.key === "ArrowDown" ? 1 : -1)
+        if (next) {
+          event.preventDefault()
+          go({ view, agent: next })
+        }
+      }
+    }
+    window.addEventListener("keydown", key)
+    return () => { window.removeEventListener("keydown", key) }
+  }, [detail, agent, view, order, closeDetail, go])
 }
 
 /** `unread`: no agent came and the bus is not read, so the server's counts are zeros that say nothing: no

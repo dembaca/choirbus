@@ -154,7 +154,7 @@ describe("the Runs on switch (#1623)", () => {
     task: "t", role: "member", for: "dion", autonomous: false, trusts: [], capabilities: [],
     project: "p", branch: null, pr: null, ctx: null, limits: null, version: "0",
     openAsks: 0, asksForOperator: 0, helloAt: 0, lastPostAt: null, background: null,
-    helloPostId: "h", tasks: [], machine: "dion-mbp" } as AgentCard
+    helloPostId: "h", machine: "dion-mbp" } as AgentCard
 
   it("is not there at all when no shown card states a machine", () => {
     const html = renderToStaticMarkup(<GraphStrip open onToggle={() => {}} {...props} />)

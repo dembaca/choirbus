@@ -4,13 +4,14 @@ import type { AgentCard, AgentStatsRow, Ask, ConsoleApi, Post, ThreadPage } from
 import { clock, since } from "../clock"
 import {
   NO_LAST_POST, STATS_ROWS_NOTE, agentName, askerName, equivalentsFact, harnessAndModel, type Fact, isOpen,
-  missingNumbers, rowTokensToday, stateClass, stateText, tokenCount,
+  missingNumbers, rowTokensToday, stateClass, stateLabel, tokenCount,
 } from "./agents"
 import { AgentLabel, Context, NameSub, SharedMark, nameTitle } from "./AgentList"
 import { AskLink } from "./AskLink"
 import { CrownIcon } from "./icons"
 import { Led } from "./Led"
 import { PostCount, agentPosts } from "./PostCount"
+import { PrChip } from "./PrChip"
 import type { Light } from "../live"
 import { running } from "./gaps"
 import { Markdown, MarkdownInline } from "./markdown"
@@ -62,7 +63,7 @@ function TitleLed({ light }: { light?: Light }) {
 }
 
 /** An agent's detail, the content of the drawer from the right (#283; ADR-015
- * points 3 and 6): the full card, the task rows it holds, the session's age,
+ * points 3 and 6): the full card, the session's age,
  * the time since its last post, its HELLO thread and the threads of its
  * unanswered asks. An ask opened from a list shows on top of its agent's detail, or alone
  * when its agent is gone. Read-only: no answer button (stage 1). The cross
@@ -107,7 +108,7 @@ export function Detail({ api, card, ask, asks, stats = null, light, onClose, onF
           <h1 className="mono" title={card ? nameTitle(card) : named?.id}>{title}</h1>
           <NameSub name={named} />
           {named?.shared && <SharedMark />}
-          {card && <span className={`pill pill--${stateClass(card.state)}`}>{stateText(card.state)}</span>}
+          {card && <span className={`pill pill--${stateClass(card.state)}`}>{stateLabel(card)}</span>}
           {card?.crown && (
             <span className="pill pill--bus pill--plain detail__crown">
               <CrownIcon size={12} /> coordinator of {card.home}
@@ -137,32 +138,8 @@ export function Detail({ api, card, ask, asks, stats = null, light, onClose, onF
               <div className="detail__task-meta">
                 <span>Project <span className="ink">{card.project || "n/a"}</span></span>
                 <span>Branch <span className="mono ink">{card.branch === null ? "n/a" : card.branch || "–"}</span></span>
-                {card.pr && <span>PR <span className="chip chip--pr">#{card.pr.number}</span></span>}
+                {card.pr && <span>PR <PrChip pr={card.pr} /></span>}
                 <span className="detail__ctx">Context <Context ctx={card.ctx} /></span>
-              </div>
-            </section>
-          )}
-
-          {card && card.tasks.length > 0 && (
-            <section className="panel detail__rows-panel" aria-label="Its task rows">
-              <div className="panel__head"><h2>Its task rows</h2></div>
-              <div className="detail__rows-wrap">
-              <table className="detail__rows">
-                <thead>
-                  <tr><th>Title</th><th>State</th><th>Status</th><th>By</th><th className="num">At</th></tr>
-                </thead>
-                <tbody>
-                  {card.tasks.map((row) => (
-                    <tr key={row.id}>
-                      <td>{row.title}{row.pr && <> <span className="chip chip--pr">#{row.pr}</span></>}</td>
-                      <td>{row.state}</td>
-                      <td>{row.status}</td>
-                      <td title={row.by}>{row.displayName ?? row.by}</td>
-                      <td className="num">{clock(row.at)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
               </div>
             </section>
           )}
@@ -294,10 +271,11 @@ function Facts({ card }: { card: AgentCard }) {
   )
 }
 
-/** Whose an ask that has not expired is to answer: yours, or one you may answer. */
+/** Whose an ask that has not expired is to answer, as its row on the Asks page says it (#311):
+ * yours while it waits on you, or one you may answer. */
 function WhoseChip({ ask }: { ask: Ask }) {
-  if (ask.forMe) return <span className="chip chip--for-me">for you</span>
-  return ask.mayAnswer ? <span className="chip chip--may-answer">may answer</span> : null
+  if (ask.forMe && isOpen(ask)) return <span className="chip chip--for-me">for you</span>
+  return !ask.forMe && ask.mayAnswer ? <span className="chip chip--may-answer">may answer</span> : null
 }
 
 /** One ask on the page: its title, kind, who asked whom. Read-only: it is

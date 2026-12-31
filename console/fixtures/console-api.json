@@ -11,6 +11,7 @@
       "core-infra"
     ],
     "state": "working",
+    "untakenSince": null,
     "crown": true,
     "machine": "Kubernetes · agents",
     "machineOwner": "person:5f2b9c0d41e7a3b86c10",
@@ -56,8 +57,7 @@
       1
     ],
     "background": null,
-    "helloPostId": "",
-    "tasks": []
+    "helloPostId": ""
   },
   "events": {
     "snapshot": {
@@ -77,6 +77,7 @@
           "core-infra"
         ],
         "state": "working",
+        "untakenSince": null,
         "crown": true,
         "machine": "Kubernetes · agents",
         "machineOwner": "person:5f2b9c0d41e7a3b86c10",
@@ -122,8 +123,7 @@
           1
         ],
         "background": null,
-        "helloPostId": "",
-        "tasks": []
+        "helloPostId": ""
       }
     },
     "drop": {
@@ -961,6 +961,7 @@
           "working": 0,
           "listening": 0,
           "idle": 0,
+          "silent": 0,
           "offline": 0,
           "other": 0
         },
@@ -989,6 +990,7 @@
           "working": 1,
           "listening": 0,
           "idle": 0,
+          "silent": 0,
           "offline": 0,
           "other": 0
         },
@@ -1013,6 +1015,7 @@
           "working": 1,
           "listening": 0,
           "idle": 0,
+          "silent": 0,
           "offline": 0,
           "other": 0
         },
@@ -1035,6 +1038,7 @@
           "working": 1,
           "listening": 0,
           "idle": 0,
+          "silent": 0,
           "offline": 0,
           "other": 0
         },
