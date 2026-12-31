@@ -74,16 +74,17 @@ DEV_STACK=b DEV_PORT_OFFSET=100 ./seed.sh --up     # project choirbus-dev-b, eve
   follow it) and its console client are made for them. `seed.sh` refuses another name or
   offset until `./seed.sh --down`.
 
-People: Mattermost's `admin` (system admin), `alice`, `bob`, `carol` and `dana`; Keycloak's `alice` and
+People: Mattermost's `admin` (system admin), `alice`, `bob`, `carol`, `dana` and `frank`; Keycloak's `alice` and
 `mallory`, from the test realm (`mcp/tests/keycloak/realm.json`) with this stack's
-own passwords, and `bob`, `carol` and `dana`, made by `seed.sh` in the realm: it generates every password into
-`.env` (`DEV_KC_ALICE_PASSWORD`, `DEV_KC_MALLORY_PASSWORD`, `DEV_KC_BOB_PASSWORD`, `DEV_KC_CAROL_PASSWORD`, `DEV_KC_DANA_PASSWORD`, `DEV_KC_ERIN_PASSWORD`
+own passwords, and `bob`, `carol`, `dana` and `frank`, made by `seed.sh` in the realm: it generates every password into
+`.env` (`DEV_KC_ALICE_PASSWORD`, `DEV_KC_MALLORY_PASSWORD`, `DEV_KC_BOB_PASSWORD`, `DEV_KC_CAROL_PASSWORD`, `DEV_KC_DANA_PASSWORD`, `DEV_KC_ERIN_PASSWORD`, `DEV_KC_FRANK_PASSWORD`
 among them, git-ignored) and renders the realm with them into `secrets/realm.json`, which Keycloak
 imports. alice is in `approvers` (approves devices, administers the directory) and `/ops`
 (operates the console); bob is in `/ops` only: a second operator. mallory has no Mattermost
 account and is no operator (row 5 needs her so), and is in the `members` group (row 10). carol is no operator and a member of the `members` group only (`CB_AUTH_MEMBER_GROUP`, ADR-032 point 3):
 she makes her own homes on the console's Homes page (row 14). dana is as carol, for rows 22 to 24 alone: she registers a
-passkey there, and once she has, each host of hers trusts nobody while she has none (RT-6.55), so no other row may use her. erin is a realm user in no group: she gets no
+passkey there, and once she has, each host of hers trusts nobody while she has none (RT-6.55), so no other row may use her. frank is as carol, for the
+browser test of the steering roles alone ([`browser/browser_roles.py`](browser/browser_roles.py)). erin is a realm user in no group: she gets no
 credential, as an agent or at the console (row 5).
 
 The Homes page is on (RT-6.50 step 10): the console calls the login service's admin API at
@@ -92,7 +93,7 @@ stack's CA), and the login service offers Mattermost as a home's bridge (`CB_AUT
 allows 50 homes per person (`CB_AUTH_HOMES_PER_PERSON`; each run of row 14
 retires one of carol's, which counts for the retired term).
 
-The Mattermost accounts of alice, bob, carol and dana are OpenID accounts bound to their Keycloak ids
+The Mattermost accounts of alice, bob, carol, dana and frank are OpenID accounts bound to their Keycloak ids
 (`seed_accounts`: `PUT /users/{id}/auth`, which Team Edition accepts): the bridge binds a
 Mattermost account to a person only when its OpenID `auth_data` is the person's Keycloak `sub`
 (ADR-032 point 4), and an agent of alice's is a peer of her other agents, not `foreign`.
@@ -195,6 +196,8 @@ containers: the smoke test starts real MCP servers on the host, as a session doe
 - `dir.sh <authd dir command>` runs `authd dir` from this checkout against the
   admin API, its login answered as alice: `./dir.sh ls`, `./dir.sh show agents`.
 - `seed.sh --stack` is the second phase alone, on a running stack.
+- [`browser/`](browser/README.md) tests the console in a real browser with a passkey and an agent, on a
+  GitHub runner only (#1810).
 
 ## The smoke test
 
@@ -335,7 +338,8 @@ Still open:
    reads the bridge's signed record in a session.
 3. **The console's unattended metrics page**: the scrape token is not seeded. The stats
    channel is gone from the stack with ADR-032: stats go on NATS alone.
-4. **CI.** A workflow (`testrig.yml` or its own) needs the image builds, an amd64
+4. **CI.** Only the browser test ([`browser/`](browser/README.md)) starts this stack on a GitHub
+   runner; the smoke rows run in no workflow. One (`testrig.yml` or its own) needs the image builds, an amd64
    runner for Mattermost and a timeout that fits a cold `seed.sh --up`: 39 s
    here with the images pulled and built, several minutes more for the first
    pull and the three builds; `smoke.sh` takes about four minutes (each row's
