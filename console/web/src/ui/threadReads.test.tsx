@@ -252,6 +252,20 @@ describe("the one thread view (#285, #796): read once, failures named, pages kep
     }
   })
 
+  it("tells a lock, a closed home and a gone thread in the box alone, no page notice (#796 review)", async () => {
+    for (const error of [new HttpError(403, "you are not a member of this home"),
+                         new HttpError(403, "the home is closed"),
+                         new HttpError(404, "the thread's root is not in the stream")]) {
+      const api = { thread: vi.fn(async () => { throw error }),
+                   chatLink: async () => null } as unknown as ConsoleApi
+      const view = drawn(api, "n1:dev:3")
+      await flushed()
+      expect(notes(view.again()).length).toBe(1)   // the box says it
+      expect(onFail).not.toHaveBeenCalled()        // the page's notice stays empty
+      expect(buttons(view.again())).toEqual([])    // and no retry is offered
+    }
+  })
+
   it("names the lock and the gone thread as the page knows them", async () => {
     const lock = { thread: vi.fn(async () => { throw new HttpError(403, "you are not a member of this home") }),
                    chatLink: async () => null } as unknown as ConsoleApi

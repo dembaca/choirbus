@@ -409,7 +409,9 @@ export function threadFailureOf(error: unknown): "gone" | "locked" | "closed" | 
  * read, and what a later page of an earlier thread or reader shows lands
  * nowhere; the pages that came stay when one behind them fails. A 503 of the
  * thread is the thread's own failure: the page does not go to "syncing" for
- * it, or a re-read of the operator would ask for the thread again and again.
+ * it, or a re-read of the operator would ask for the thread again and again;
+ * a lock, a closed home and a gone thread are the box's own words alone, and
+ * the page's notice is for a read that may work again alone.
  * The chat's link is asked once the first page came — no page, no ask. The
  * ask's drawer passes its ask: the replies by others its pages hold are
  * marked read over every page, also from a Try again behind pages that came,
@@ -472,9 +474,11 @@ export function ThreadView({ api, threadId, cards = [], askId = null, operator =
       }
     } catch (error: unknown) {
       if (mine !== now.current) return
-      // a 503 is the thread's own failure: the whole page does not go to "syncing" for it
-      if (!(error instanceof Unavailable)) onFail("thread", error)
       const kind = threadFailureOf(error)
+      // a 503 is the thread's own failure, and a lock, a closed home and a gone
+      // thread the box's own words: the page's notice is for a read that may work
+      // again alone
+      if (kind === "failed" && !(error instanceof Unavailable)) onFail("thread", error)
       setFailed(kind)
       if (kind === "later") {
         // the budget refills: the Try again stays, but held, and the hold ends by itself
