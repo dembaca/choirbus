@@ -535,3 +535,26 @@ async def test_a_refusing_login_service_is_tried_again_only_at_the_hourly_check(
     assert await roleholder.flush(T0 + 1) == roleholder.REFUSED and bus.written == []
     assert await roleholder.flush(T0 + roleholder.ROLE_REWRITE_SEC) == ""
     assert [r["agent"] for r in _last(bus)["reviewers"]] == ["rev1"]
+
+
+# --- another person's coordinator assigns nothing (RT-6.70 step 4) ------------------------------------------
+
+async def test_another_persons_coordinator_declines_each_wish_itself_without_waking_its_agent(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    b = FakeBus(me="foreign")
+    roleholder.bind(b)
+    view = _view(me="foreign", holder="foreign", candidates=("foreign",))
+    monkeypatch.setattr(lease, "nats_state", lambda: lease.NatsState("ok", view))
+    told: list[tuple[str, ...]] = []
+    monkeypatch.setattr(roleholder.rolewake, "wish", lambda *a: told.append(a))
+    adopted = roles.encode_role_record([roles.Reviewer("rev1", T0 - 50, "active")], [])
+    roleholder.offer_record("crown0", adopted, T0 - 40, 3)
+    _offer("rev2", "reviewer", iat=T0, at=T0)
+    _offer("next", "crown", iat=T0, at=T0, seq=2)
+    await roleholder.hold(view, T0 + 1)
+    assert told == []
+    body = _last(b)
+    assert {(w["agent"], w["role"], w["outcome"], w["why"]) for w in body["wishes"]} == {
+        ("rev2", "reviewer", "declined", roleholder.FOREIGN), ("next", "crown", "declined", roleholder.FOREIGN)}
+    assert [(r["agent"], r["state"]) for r in body["reviewers"]] == [("rev1", "ending")]
+    assert roleholder.assign("rev2", "on", T0 + 2) == roleholder.FOREIGN

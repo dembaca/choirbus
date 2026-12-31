@@ -17,6 +17,8 @@ What the holder does (`tick`, after each crown tick, lease.heartbeat's watch in 
   never the renewal message's time) and adopts its entries as they are, extending no `until` (step 5). It writes
   its own record, `<presence>.role.<home>.<holder>`, whenever it changed and at least every ROLE_REWRITE_SEC,
   measured first (`roles.fit_role_record`); one that does not fit is not written and logged once per state.
+- The holder of another person (not an agent of the home's owner) assigns nothing: its host declines each open
+  wish itself with FOREIGN, without waking its agent, and turns every entry `ending` (`_foreign`).
 - It moves no role on a wish by itself (step 4): `assign` and `decline` are what `coordinator("reviewer")` and
   `coordinator("decline")` call. `assign` gives a role only on a sure `designated`, only to an agent of the home's
   owner, at most AUTO_REVIEWERS by its own choice and up to MAX_REVIEWERS by the owner's wishes, and not while
@@ -336,13 +338,32 @@ def _ending(entry: Reviewer, now: float) -> Reviewer:
     return replace(entry, state="ending", until=int(now) + roles.ENDING_MAX_SEC)
 
 
-def _tidy(me: str, reviewers_state: str | None, now: float) -> None:
+FOREIGN = "another person's coordinator: only a coordinator of the home's owner assigns"
+
+
+def _foreign() -> bool:
+    """This holder is not an agent of the home's owner (another person's coordinator, RT-6.53): it assigns
+    nothing (step 4)."""
+    ground = _ground()
+    return _bus is not None and ground is not None and bool(ground[1]) and _owner_of(_bus.name) != ground[1]
+
+
+def _tidy(me: str, reviewers_state: str | None, now: float, foreign: bool = False) -> None:
     """Each tick: an `ending` entry past its until goes, a reviewer that holds the crown leaves the list (step
-    9), and on a sure `none` every reviewer turns `ending` (step 8); in doubt nothing turns."""
+    9), and on a sure `none` every reviewer turns `ending` (step 8), as on the host of another person's
+    coordinator, whose record lists no `active` one (step 4); in doubt nothing turns."""
     kept = [r for r in _reviewers if r.agent != me and (r.until is None or r.until > now)]
-    if reviewers_state == "none":
+    if reviewers_state == "none" or foreign:
         kept = [_ending(r, now) for r in kept]
     _reviewers[:] = kept
+
+
+def _decline_foreign(now: float) -> None:
+    """Step 4: the host of another person's coordinator declines every open wish itself, with FOREIGN, without
+    waking its agent, so the owner sees why at once."""
+    for held in wishes(now):
+        if not _has_outcome(held, roles.OUTCOMES):
+            _record_outcome(Outcome(held.agent, held.wish.role, held.wish.iat, "declined", FOREIGN), held.wish.until)
 
 
 def _echoed(entry: Reviewer, now: float) -> Reviewer:
@@ -461,9 +482,13 @@ async def hold(view: CrownView, now: float | None = None) -> None:
         _adopt(got.record if got is not None else None)
         _adopted_at = written_of(got.agent) if got is not None else 0
     _reviewers[:] = [_echoed(r, now) for r in _reviewers]
-    _tidy(view.me, await _reviewers_state(), now)
-    _worn_by_me(view.me, now)
-    _tell_wishes(view.me, now)
+    foreign = _foreign()
+    _tidy(view.me, await _reviewers_state(), now, foreign)
+    if foreign:
+        _decline_foreign(now)
+    else:
+        _worn_by_me(view.me, now)
+        _tell_wishes(view.me, now)
     await _write(now)  # one not written is tried at the next tick
 
 
@@ -506,6 +531,8 @@ def _assign_refusal(agent: str, state: str, now: float) -> str:
     ground = _ground()
     if ground is None or _bus is None:
         return "not the crown holder"
+    if _foreign():
+        return FOREIGN
     if state == "on" and pattern.reviewers_state(now) != pattern.DESIGNATED:
         return "the home has no designated reviewers now, or it is not sure"
     if agent == _bus.name or _owner_of(agent) != ground[1] or not ground[1]:
