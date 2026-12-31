@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -201,6 +202,36 @@ def test_the_plain_rows_are_two_parts_and_the_workflow_offers_them() -> None:
     assert "plain-b) ROWS=(15 16 18 19 20 25)" in ci and "plain-c) ROWS=(17)" in ci
     workflow = (COMPOSE.parents[1] / ".github" / "workflows" / "testrig.yml").read_text()
     assert "options: [all, plain-a, plain-b, plain-c, long" in workflow and '"plain-a", "plain-b", "plain-c"' in workflow
+
+
+def test_the_old_release_is_fetched_when_the_clone_holds_no_tags(
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A runner's checkout is one commit without tags: `git archive v0.132.0` fails there, and row 26 crashed on it."""
+    import smoke_rows_persondm
+
+    tag = smoke_rows_persondm.OLD_HOST
+    origin = tmp_path / "origin"
+    origin.mkdir()
+
+    def git(*args: str, cwd: Path = origin) -> None:
+        done = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, check=False)
+        assert done.returncode == 0, done.stderr
+
+    git("init", "-q", "-b", "main")
+    git("config", "user.email", "smoke@example.invalid")
+    git("config", "user.name", "smoke")
+    (origin / "marker.txt").write_text("a release\n")
+    git("add", "marker.txt")
+    git("commit", "-q", "-m", "a release")
+    git("tag", tag)
+
+    clone = tmp_path / "clone"
+    git("clone", "-q", "--depth", "1", "--no-tags", f"file://{origin}", str(clone), cwd=tmp_path)
+    assert subprocess.run(["git", "archive", tag], cwd=str(clone), capture_output=True, check=False).returncode != 0
+
+    monkeypatch.setattr(smoke_rows_persondm, "REPO", clone)
+    tree = smoke_rows_persondm._release_tree()
+    assert b"a release" in tree
 
 
 def test_the_run_loop_uses_both_lines_and_the_old_host_is_out_of_secrets() -> None:

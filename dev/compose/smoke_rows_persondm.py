@@ -365,6 +365,23 @@ async def _current_host() -> None:
         await lead.__aexit__()
 
 
+def _release_tree() -> bytes:
+    """The tree of the release tag, fetched first where the clone holds no tags: a runner's checkout is one commit.
+
+    `actions/checkout` brings a single commit and no tags, so `git archive v0.132.0` fails there with the tag alone
+    missing - which is what row 26 found on a runner (`row crashed: CalledProcessError`). The tag is fetched from the
+    remote when it is not there, and a clone that cannot get it says so in fixed words.
+    """
+    for attempt in (1, 2):
+        got = subprocess.run(["git", "archive", OLD_HOST], cwd=REPO, capture_output=True, check=False)
+        if got.returncode == 0:
+            return got.stdout
+        if attempt == 1:
+            subprocess.run(["git", "fetch", "--depth", "1", "origin", f"+refs/tags/{OLD_HOST}:refs/tags/{OLD_HOST}"],
+                           cwd=REPO, capture_output=True, check=False)
+    raise RuntimeError(f"the tag {OLD_HOST} is not in this clone and could not be fetched")
+
+
 _OLD_SERVER: Path | None = None
 
 
@@ -382,10 +399,13 @@ def _old_server() -> Path:
         return _OLD_SERVER
     root = Path(tempfile.mkdtemp(prefix=f"choirbus-old-{OLD_HOST}-"))
     server = root / "mcp" / ".venv" / "bin" / "choirbus-mcp"
-    tree = subprocess.run(["git", "archive", OLD_HOST], cwd=REPO, capture_output=True, check=True).stdout
+    tree = _release_tree()
+    say("   the older release: the tree is here")
     with tarfile.open(fileobj=io.BytesIO(tree)) as tar:
         tar.extractall(root, filter="data")
+    say("   the older release: unpacked, building")
     subprocess.run(["uv", "sync", "--locked", "--directory", str(root / "mcp")], check=True, timeout=600)
+    say("   the older release: built")
     _OLD_SERVER = server
     return server
 
