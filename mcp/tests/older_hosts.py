@@ -1,12 +1,14 @@
 """The older hosts' own readers in today's tests (#559, #566).
 
 With the release tags at hand (a full clone) a test loads an older host's module
-from git and runs its own code. A checkout without them (CI's shallow one) cannot,
-so it relies on the last run that could: a test's PROVEN holds the digests of
+from git and runs its own code. In CI a release tag that is missing fails the row
+(#1897): CI's shallow checkout fetches the tags the rows name (FETCH, and the same
+list in .github/workflows/checks.yml; test_older_hosts.py compares them). Outside
+CI a checkout without them relies on the last run that could: a test's PROVEN holds the digests of
 today's reader code and of the fixtures as they were when the older readers last
 passed with the tags. While every digest still holds, that proof stands and
 today's code stands in; when one changed, the proof must be made again with the
-tags, and CI fails until it is (outside CI: a skip).
+tags (outside CI: a skip).
 
 Two digests: ``file_digest`` takes a whole file (a fixture, or a reader module
 proven whole, as #559's attest.py and release.py are), ``reader_digest`` takes
@@ -57,25 +59,50 @@ def reprove(test: str) -> str:
             "and, once the older readers pass, update PROVEN to the digests it names")
 
 
+def in_ci(environ: Mapping[str, str]) -> bool:
+    return environ.get("CI", "").strip().lower() not in ("", "0", "false")
+
+
 def older_source(have_tags: bool, proven: bool, environ: Mapping[str, str]) -> str:
     """Where the older readers come from: `tag` (the tags' own code), `current`
     (today's code, the files unchanged since the older readers last passed),
-    else `fail` in CI and `skip` outside it: the guard never goes quiet in CI."""
+    else `fail` in CI and `skip` outside it: the guard never goes quiet in CI.
+    A release tag that is missing in CI has failed before this (tag_source)."""
     if have_tags:
         return "tag"
     if proven:
         return "current"
-    return "fail" if environ.get("CI", "").strip().lower() not in ("", "0", "false") else "skip"
+    return "fail" if in_ci(environ) else "skip"
 
 
-def tag_source(tag: str, name: str) -> str | None:
-    """The source of the package's module `name` at `tag`, None without the tag."""
+def _git(*args: str) -> str | None:
+    """git's output here, None when it fails."""
     try:
-        out = subprocess.run(["git", "show", f"{tag}:mcp/src/{tag_pkg(tag)}/{name}.py"], cwd=Path(__file__).parent,
+        out = subprocess.run(["git", *args], cwd=Path(__file__).parent,
                              capture_output=True, text=True, timeout=30, check=False)
     except (OSError, subprocess.SubprocessError):
         return None
-    return out.stdout if out.returncode == 0 and out.stdout else None
+    return out.stdout if out.returncode == 0 else None
+
+
+def require_tag(tag: str) -> None:
+    """In CI a missing release tag fails the test (#1897); outside CI, and for a
+    commit named by its hash, nothing happens. console/server's tests use it too."""
+    if tag.startswith("v") and in_ci(os.environ) and _git("rev-parse", "--verify", f"refs/tags/{tag}^{{commit}}") is None:
+        pytest.fail(f"the release tag {tag} is not in this checkout, and CI does not stand today's code in for it: "
+                    f"fetch it with `git fetch origin tag {tag} --no-tags`; the job's fetch line in "
+                    ".github/workflows/checks.yml must name it, and for the MCP suite FETCH in mcp/tests/older_hosts.py")
+
+
+def tag_source(tag: str, name: str) -> str | None:
+    """The source of the package's module `name` at `tag`, None without the tag or
+    the module. In CI a missing release tag fails the test instead (require_tag);
+    a module the tag does not have does not."""
+    source = _git("show", f"{tag}:mcp/src/{tag_pkg(tag)}/{name}.py")
+    if source:
+        return source
+    require_tag(tag)
+    return None
 
 
 def load(tag: str, name: str, source: str, monkeypatch: pytest.MonkeyPatch) -> ModuleType:

@@ -27,8 +27,9 @@ choirbus = { path = "../../mcp", editable = true }
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-# bus_testrig.natsproc, which starts the tests' nats-servers (#1377).
-pythonpath = ["../../testrig/src"]
+# bus_testrig.natsproc, which starts the tests' nats-servers (#1377);
+# mcp/tests/older_hosts.py, for the rows that load a release tag's code (#1897).
+pythonpath = ["../../testrig/src", "../../mcp/tests"]
 
 [dependency-groups]
 dev = [

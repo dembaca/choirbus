@@ -1,9 +1,9 @@
 """The signed kind `pattern` (ADR-026 point 3, #807) against older hosts, with their own readers from git
 (older_hosts.py): a host of 0.131.0, of 0.132.0 and of the state before it (0.133.0, `dev`'s commit this kind was
 added on) refuses the unknown kind, drops the record on the trust carrier and keeps its signed follow, with nothing
-suspended. Today's host takes it in `pattern.offer` and keeps its follow, with nothing suspended. Without the tags (CI's
-shallow checkout) the older rows are skipped: no reader of today changed for them, so there is nothing a digest
-could prove."""
+suspended. Today's host takes it in `pattern.offer` and keeps its follow, with nothing suspended. Without the tags the
+older rows are skipped, in CI a missing release tag fails (#1897): no reader of today changed for them, so there
+is nothing a digest could prove."""
 from __future__ import annotations
 
 import asyncio

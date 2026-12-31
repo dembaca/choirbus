@@ -9,11 +9,13 @@ code outside the package (the standard library, nats).
 
 from __future__ import annotations
 
+import ast
+import re
 from pathlib import Path
 from types import ModuleType
 
 import pytest
-from older_hosts import SRC, check_proven, older, reached, reader_digest
+from older_hosts import FETCH, OLDER_HOSTS, SRC, check_proven, older, reached, reader_digest, tag_source
 
 READER = '''\
 import re
@@ -113,9 +115,9 @@ def test_the_digest_moves_with_what_the_reader_reaches(tmp_path: Path, module: s
 
 def test_an_edit_of_a_reader_voids_the_proof(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The guard end to end: PROVEN made before a reader changed. A checkout
-    without the tags (CI's) then fails rather than standing in today's code, and
-    the run with the tags names the new digest to prove; unchanged, the proof
-    stands in."""
+    without the tags then skips rather than standing in today's code, and the run
+    with the tags names the new digest to prove; unchanged, the proof stands in
+    (outside CI; in CI the missing tag fails, below)."""
     (tmp_path / "a").mkdir()
     (tmp_path / "b").mkdir()
     key = "rd.py reader+late"
@@ -124,14 +126,99 @@ def test_an_edit_of_a_reader_voids_the_proof(tmp_path: Path, monkeypatch: pytest
     now = {key: reader_digest(edited, "rd", ("reader", "late"))}
     assert now != proven
     today = {"rd": ModuleType("rd")}
-    monkeypatch.setenv("CI", "true")
-    with pytest.raises(pytest.fail.Exception, match="not in this checkout; the older readers' proof is out of date"):
+    monkeypatch.setenv("CI", "")
+    with pytest.raises(pytest.skip.Exception, match="not in this checkout; the older readers' proof is out of date"):
         older("v0.0.0-no-such-tag", today, proven, lambda: now, monkeypatch, "tests/test_older_hosts.py")
     with pytest.raises(pytest.fail.Exception, match=f"set PROVEN to .*{now[key]}"):
         check_proven(True, lambda: now, proven)
     assert older("v0.0.0-no-such-tag", today, proven, lambda: dict(proven), monkeypatch,
                  "tests/test_older_hosts.py") == (today, False)
     check_proven(True, lambda: dict(proven), proven)
+
+
+def test_a_missing_release_tag_fails_in_ci_and_names_the_fetch_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1897: in CI today's code never stands in for a missing tag, proof or not."""
+    tag = "v0.0.0-no-such-tag"
+    proven = {"rd": "x"}
+    hint = f"release tag {tag} is not in this checkout.*`git fetch origin tag {tag} --no-tags`.*checks.yml"
+    monkeypatch.setenv("CI", "true")
+    with pytest.raises(pytest.fail.Exception, match=hint):
+        older(tag, {"rd": ModuleType("rd")}, proven, lambda: dict(proven), monkeypatch, "tests/test_older_hosts.py")
+    with pytest.raises(pytest.fail.Exception, match=hint):
+        tag_source(tag, "natsbus")  # the rows that load a module themselves
+    monkeypatch.setenv("CI", "false")
+    assert tag_source(tag, "natsbus") is None
+
+
+def test_a_module_a_fetched_tag_does_not_have_is_no_missing_tag(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CI", "")
+    if tag_source(OLDER_HOSTS[0], "__init__") is None:
+        pytest.skip(f"{OLDER_HOSTS[0]} is not in this checkout")
+    monkeypatch.setenv("CI", "true")
+    assert tag_source(OLDER_HOSTS[0], "no_such_module") is None
+
+
+def _named_tags() -> set[str]:
+    """The release tags the rows name: every string that is a tag, in the modules
+    that use older_hosts. A record's `withdrawn=` names versions, not rows."""
+    named: set[str] = set()
+    for path in Path(__file__).parent.glob("*.py"):
+        text = path.read_text(encoding="utf-8")
+        if path.name != "older_hosts.py" and "from older_hosts import" not in text:
+            continue
+        tree = ast.parse(text)
+        withdrawn = {id(n) for kw in ast.walk(tree) if isinstance(kw, ast.keyword) and kw.arg == "withdrawn"
+                     for n in ast.walk(kw.value)}
+        named.update(n.value for n in ast.walk(tree)
+                     if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in withdrawn
+                     and re.fullmatch(r"v\d+\.\d+\.\d+", n.value))
+    return named
+
+
+def _fetched(line: str) -> set[str]:
+    return set(re.findall(r"\btag (v[\d.]+)", line))
+
+
+def _checks_jobs() -> dict[str, str]:
+    """checks.yml's jobs, by name."""
+    workflow = (Path(__file__).parents[2] / ".github" / "workflows" / "checks.yml").read_text(encoding="utf-8")
+    parts = re.split(r"(?m)^  ([\w-]+):\n", workflow)
+    return dict(zip(parts[1::2], parts[2::2], strict=True))
+
+
+def _console_tags() -> set[str]:
+    """The release tags of console/server's rows: the strings in the decorators of
+    the tests that load a tag's fleet module (_fleet_at)."""
+    named: set[str] = set()
+    for path in (Path(__file__).parents[2] / "console" / "server" / "tests").glob("test_*.py"):
+        for fn in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(fn, ast.FunctionDef) and any(
+                    isinstance(n, ast.Name) and n.id == "_fleet_at" for stmt in fn.body for n in ast.walk(stmt)):
+                named.update(n.value for d in fn.decorator_list for n in ast.walk(d)
+                             if isinstance(n, ast.Constant) and re.fullmatch(r"v\d+\.\d+\.\d+", str(n.value)))
+    return named
+
+
+def test_the_console_job_fetches_every_tag_its_rows_name() -> None:
+    """#1897: the console-server job of checks.yml fetches the tags of its rows."""
+    named = _console_tags()
+    assert named
+    fetched = set().union(*map(_fetched, re.findall(r"git fetch[^\n]*", _checks_jobs()["console-server"])))
+    line = f"git fetch --depth=1 origin {' '.join(f'tag {t}' for t in sorted(named))} --no-tags"
+    assert named <= fetched, f"the console-server job of checks.yml lacks the fetch line `{line}`"
+
+
+def test_ci_fetches_every_tag_the_rows_name() -> None:
+    """#1897: each job that runs the MCP suite fetches what FETCH names, and that is
+    every tag a row names."""
+    jobs = {name: job for name, job in _checks_jobs().items()
+            if re.search(r"--directory mcp [^\n]*pytest -q(?! \.\./)", job)}
+    assert jobs
+    for name, job in jobs.items():
+        lines = re.findall(r"git fetch[^\n]*", job)
+        assert [_fetched(line) for line in lines] == [_fetched(FETCH)], f"job {name} and FETCH differ"
+    missing = sorted(_named_tags() - _fetched(FETCH), key=lambda t: tuple(map(int, t[1:].split("."))))
+    assert not missing, f"rows name tags that FETCH and checks.yml do not fetch: {', '.join(missing)}"
 
 
 def test_the_walk_reaches_what_it_names(tmp_path: Path) -> None:

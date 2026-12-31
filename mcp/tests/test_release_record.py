@@ -78,9 +78,9 @@ def test_a_withdrawn_claim_added_after_signing_is_refused() -> None:
 
 
 # The older hosts' readers (older_hosts.py, #559): with the tags their own code
-# runs; without them (CI's shallow checkout) PROVEN, the sha256 of today's reader
-# files and of the bridge's fixtures as they were when the older readers last
-# passed with the tags, lets today's code stand in, and CI fails once one changed.
+# runs; without them PROVEN, the sha256 of today's reader files and of the bridge's
+# fixtures as they were when the older readers last passed with the tags, lets
+# today's code stand in outside CI; in CI a missing tag fails (#1897).
 # attest.py and release.py are proven whole, as #559 did. ADR-030 part A (0.123.0):
 # CrownRecord's docstring names the home-wide holder rule; the tags pass again.
 # 0.130.0: release.newer, the status line's newer version (RT-6.10 step 3); the tags pass again.

@@ -2,8 +2,8 @@
 trust carrier is dropped as a message that is no envelope, and what they hold signed stays in force. The hosts before
 0.120.0 read no trust carrier; 0.120.0 to 0.122.0 keep each message as a file for a command of their person's, whose
 reader refuses it; from 0.123.0 the server reads follow records; 0.132.0 has no tag yet, so its state is `dev`'s commit
-before 0.133.0's first change. Without the tags (CI's shallow checkout) each row is skipped: no reader of today changed
-for them, so there is nothing a digest could prove."""
+before 0.133.0's first change. Without the tags each row is skipped, in CI a missing release tag fails (#1897):
+no reader of today changed for them, so there is nothing a digest could prove."""
 from __future__ import annotations
 
 import asyncio

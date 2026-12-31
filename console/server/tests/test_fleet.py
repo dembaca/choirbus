@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from older_hosts import require_tag
 
 from choirbus.natsbus import (
     MAX_AGE_SEC, NAME_HASH_LEN, PRESENCE_FRESH_SEC, OpenAsk, PresenceCard, crown_candidates, encode_ask_record, encode_claim,
@@ -1097,7 +1098,8 @@ def test_a_withdrawal_is_kept_a_day_on_the_console() -> None:
 
 
 def _fleet_at(tag: str, monkeypatch: pytest.MonkeyPatch) -> Any:
-    """The console's fleet module at a release tag, loaded beside today's package; None without it."""
+    """The console's fleet module at a release tag, loaded beside today's package; None without it,
+    and in CI a missing tag fails instead (#1897)."""
     import subprocess
     import sys
     import types
@@ -1105,6 +1107,7 @@ def _fleet_at(tag: str, monkeypatch: pytest.MonkeyPatch) -> Any:
     out = subprocess.run(["git", "show", f"{tag}:console/server/src/console_server/fleet.py"],
                          cwd=Path(__file__).parent, capture_output=True, text=True, timeout=30, check=False)
     if out.returncode != 0 or not out.stdout:
+        require_tag(tag)
         return None
     mod = types.ModuleType(f"console_server._at_{tag.replace('.', '_')}_fleet")
     mod.__package__ = "console_server"

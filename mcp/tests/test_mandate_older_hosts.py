@@ -2,8 +2,8 @@
 their own readers from git (older_hosts.py): a host of 0.133.0, the state before this kind, refuses
 it as unknown, drops the record on the trust carrier and keeps the bridge's record — that is the
 compatibility statement, nothing changes for it. Today's host takes it in `mandate.offer` and keeps
-its follow. Without the tags (CI's shallow checkout) the older row is skipped: no reader of today
-changed for it, so there is nothing a digest could prove."""
+its follow. Without the tags the older row is skipped, in CI a missing tag fails (#1897): no reader of
+today changed for it, so there is nothing a digest could prove."""
 
 from __future__ import annotations
 
