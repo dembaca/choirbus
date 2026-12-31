@@ -31,7 +31,7 @@ class Home:
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.adhoc, self.sure, self.reviewers, self.switched = False, True, pattern.DESIGNATED, 0
-        monkeypatch.setattr(pattern, "switched_at", lambda *_a: self.switched)
+        monkeypatch.setattr(pattern, "switched_off", lambda role: self.switched if role == "reviewer" else 0)
         monkeypatch.setattr(pattern, "no_crown", lambda *_a: self.adhoc)
         monkeypatch.setattr(pattern, "coordinator_sure", lambda *_a: self.sure and not self.adhoc)
         monkeypatch.setattr(pattern, "reviewers_state", lambda *_a: self.reviewers)
@@ -527,8 +527,8 @@ async def test_a_wish_the_record_lists_done_is_not_taken_again_without_a_coordin
     assert await _tick(T0 + 20, holder="") is None
 
 
-async def test_a_new_switch_record_lapses_an_open_wish_from_before_it(bus: ReviewerBus, home: Home) -> None:
-    """"Designated Reviewers: No" and Yes again within the wish's 8 h: the wish from before does not act."""
+async def test_reviewers_no_after_an_open_wish_lapses_it(bus: ReviewerBus, home: Home) -> None:
+    """"Designated Reviewers: No" and Yes again within the wish's 8 h: the wish written before does not act."""
     home.adhoc = True
     _offer(ME, "reviewer", iat=T0, at=T0, term=EIGHT_H)               # wished while Yes, host not ticked yet
     home.reviewers, home.switched = pattern.NO_REVIEWERS, T0 + 1
@@ -539,8 +539,9 @@ async def test_a_new_switch_record_lapses_an_open_wish_from_before_it(bus: Revie
     assert await _tick(T0 + 5, holder="") == {"state": "active"}
 
 
-async def test_a_switch_record_signed_anew_ends_no_role_taken_from_a_wish(bus: ReviewerBus, home: Home) -> None:
-    """A switch record is signed anew also when a passkey is removed (#1768): it ends no running role."""
+async def test_a_wish_lapsing_after_it_became_a_role_ends_no_role(bus: ReviewerBus, home: Home) -> None:
+    """A running role taken from a wish stays when that wish lapses later (step 8); a switch record signed anew
+    with the same value (#1768) lapses nothing at all (test_pattern)."""
     home.adhoc = True
     _offer(ME, "reviewer", iat=T0, at=T0, term=EIGHT_H)
     assert await _tick(T0 + 1, holder="") == {"state": "active"}

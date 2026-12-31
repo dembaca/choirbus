@@ -281,11 +281,12 @@ _SUBSCRIBE_DENIED_RE = re.compile(r'permissions violation for subscription to "(
 _HOME_FEEDS = {"goals": "goal record", "trust": "trust object"}
 
 
-def _take_trust_object(data: bytes, sender: str) -> bool:
-    """A record of the trust carrier to the module of its kind; False when neither takes it."""
+def _take_trust_object(data: bytes, sender: str, written: float = 0.0) -> bool:
+    """A record of the trust carrier to the module of its kind; False when neither takes it. `written`: the
+    server's time of its message (pattern.switched_off)."""
     from . import approvallevel, follow, foreignrecord, pattern, unsigned  # as in NatsBus._on_trust_msg
 
-    return (follow.offer(data, sender=sender) or pattern.offer(data, sender=sender)
+    return (follow.offer(data, sender=sender) or pattern.offer(data, sender=sender, written=written)
             or approvallevel.offer(data, sender=sender)
             or foreignrecord.offer(data, sender=sender) or unsigned.offer(data, sender=sender))
 
@@ -5984,7 +5985,8 @@ class NatsBus:
         try:
             # the subject's last token is the publisher's own anchor (the login service grants no other)
             sender = owner_of_token(str(msg.subject).rpartition(".")[2])
-            taken = len(data) <= TRUST_MAX_BYTES and await asyncio.to_thread(_take_trust_object, data, sender)
+            taken = len(data) <= TRUST_MAX_BYTES and await asyncio.to_thread(_take_trust_object, data, sender,
+                                                                                   ack.time)
         finally:
             # after the record itself: the last one of a replay counts with it
             follow.delivered(ack.pending, first=ack.consumer_seq == 1, since=since)

@@ -229,20 +229,24 @@ def _counts(held: HeldWish, home_owner: str, now: float) -> bool:
     return _owners(held, home_owner) and now < held.wish.until
 
 
-def _switched(now: float) -> int:
+def _switched() -> dict[str, int]:
+    """Per role, the server's time of the message that last switched it off (pattern.switched_off)."""
     from . import pattern  # here: pattern imports follow, which imports lease
 
     try:
-        return pattern.switched_at(now)
+        return {role: pattern.switched_off(role) for role in ("crown", "reviewer")}
     except Exception as exc:  # noqa: BLE001 — not read: no wish lapses by it
         log.info("roles: the home's switch record not read (%s)", type(exc).__name__)
-        return 0
+        return {}
 
 
-def _lapsed(held: HeldWish, switched: int) -> bool:
-    """An open `on` wish older than the switch record in force no longer counts (step 8): only while it has not
-    become a role (a reviewer entry of the holder's, a crown wish worn); a role already running stays."""
-    if held.wish.want != "on" or held.wish.iat >= switched:
+def _lapsed(held: HeldWish, switched: Mapping[str, int]) -> bool:
+    """An open `on` wish no longer counts once the switch for its role was off after it (step 8): "Designated
+    Coordinator: No" for the crown, "Designated Reviewers: No" for a reviewer, by the server's time of the
+    switch record's message against the wish message's (`written`); a record signed anew with the same value
+    lapses nothing. Only while it has not become a role (a reviewer entry of the holder's, a crown wish worn); a
+    role already running stays."""
+    if held.wish.want != "on" or switched.get(held.wish.role, 0) <= held.written:
         return False
     if held.wish.role == "crown":
         return held.key not in _worn and not _has_outcome(held, ("used",))
@@ -255,7 +259,7 @@ def wishes(now: float | None = None) -> list[HeldWish]:
     ground = _ground()
     if ground is None or not ground[1]:
         return []
-    switched = _switched(now)
+    switched = _switched()
     return sorted((h for h in _wishes.values() if _counts(h, ground[1], now) and not _lapsed(h, switched)),
                   key=lambda h: (h.written, h.seq))
 

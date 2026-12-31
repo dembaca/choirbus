@@ -526,8 +526,8 @@ def test_while_the_last_message_is_taken_the_answer_is_still_unsure_and_the_next
     during: list[rec.Setting] = []
     real = natsbus._take_trust_object
 
-    def take(data: bytes, sender: str) -> bool:
-        got = real(data, sender)
+    def take(data: bytes, sender: str, *rest: float) -> bool:
+        got = real(data, sender, *rest)
         during.append(rec._holds(AT, 0.0))
         return got
     monkeypatch.setattr(natsbus, "_take_trust_object", take)

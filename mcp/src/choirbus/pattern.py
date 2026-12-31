@@ -67,6 +67,8 @@ class Record:
 
 _kept: dict[str, pinning.Checked] = {}       # home -> the newest envelope that verified when it came
 _suspended: dict[str, tuple[int, str]] = {}  # home -> (iat, why) of a newer record this host could not judge
+# (home, role) -> (the server's time of the message whose record in force switched `role` off, its signer)
+_off: dict[tuple[str, str], tuple[int, str]] = {}
 _noted: dict[tuple[str, ...], None] = {}     # insertion order = age
 _own: Callable[[], Attestation | None] = lambda: None  # noqa: E731 — until NatsBus binds it
 _opened: float | None = None  # monotonic time the wait started: the opening after the last interrupted reading
@@ -89,6 +91,7 @@ def reset() -> None:
     global _own, _opened, _reading, _stood, _ready
     _kept.clear()
     _suspended.clear()
+    _off.clear()
     _noted.clear()
     _own = lambda: None  # noqa: E731
     _opened, _reading, _stood, _ready = None, None, False, False
@@ -141,13 +144,14 @@ def carrier_moved() -> None:
     _changed()
 
 
-def offer(raw: bytes, now: float | None = None, *, sender: str = "") -> bool:
+def offer(raw: bytes, now: float | None = None, *, sender: str = "", written: float = 0.0) -> bool:
     """An envelope from the carrier, told to `on_change` by `carrier_moved`. True when it is a pattern record, kept
     or not; False for anything else.
     `sender` is the anchor the carrier's subject names, '' when it names none: a record is taken only where it is its
     `signer`, and a suspension asks for it too. Compared as they are: the login service's directory admits only
     anchors in the form the subject carries (`anchorRE`, services/auth/internal/directory/directory.go, "Exactly
-    callout's ownerRE"), and only such an anchor can be the session's `owner_anchor` (natsbus._person)."""
+    callout's ownerRE"), and only such an anchor can be the session's `owner_anchor` (natsbus._person).
+    `written`: the server's time of the record's message, for `switched_off` (0: not known, nothing noted)."""
     try:
         c = pinning.parse_envelope(raw)
     except SignedObjectError:
@@ -157,25 +161,58 @@ def offer(raw: bytes, now: float | None = None, *, sender: str = "") -> bool:
     if not sender or sender != c.obj["signer"]:
         return True  # not on its signer's own subject: dropped without a word, as another signer's record
     state = trust.load()
+    at = int(time.time() if now is None else now)
     try:
-        rec = _record(c, state, int(time.time() if now is None else now))
+        rec = _record(c, state, at)
     except SignedObjectError as exc:
         _refused(c, exc, sender, state)
         return True
-    _keep(c, rec)
+    held = _kept.get(rec.home)
+    was = _in_force(held, state, at)
+    if _keep(c, rec) and written and (held is not None or follow.carrier_state().caught_up):
+        _note_off(rec, _roles_off(was), _roles_off(rec if rec.until > at else None), int(written))
     return True
 
 
-def _keep(c: pinning.Checked, rec: Record) -> None:
+def _in_force(c: pinning.Checked | None, state: trust.State, now: int) -> Record | None:
+    try:
+        rec = _record(c, state, now) if c is not None else None
+    except SignedObjectError:
+        return None
+    return rec if rec is not None and rec.until > now else None
+
+
+def _roles_off(rec: Record | None) -> frozenset[str]:
+    """The roles a record in force switches off (RT-6.70 step 8); without one: today's, a coordinator and no
+    designated reviewers."""
+    if rec is None:
+        return frozenset({"reviewer"})
+    return frozenset(({"crown"} if rec.pattern == AD_HOC else set()) | (set() if rec.reviewers else {"reviewer"}))
+
+
+def _note_off(rec: Record, was: frozenset[str], now: frozenset[str], written: int) -> None:
+    """A role the new record switches off that the one before left on: when, by the server's time of its message.
+    A record signed anew with the same value (Renew, a passkey removed, only the other switch changed) notes
+    nothing. A first record at a start, before the carrier was read to its end, is no switch this host saw."""
+    for role in now - was:
+        _off[(rec.home, role)] = (written, rec.signer)
+
+
+def _keep(c: pinning.Checked, rec: Record) -> bool:
+    """Keeps `c` where it is newer than the one held; True when it was."""
     held = _kept.get(rec.home)
     if held is not None and not _newer(c, held):
-        return  # the same again, or an older one replayed: the newer one stays
+        return False  # the same again, or an older one replayed: the newer one stays
     _kept[rec.home] = c
     if rec.home in _suspended and _suspended[rec.home][0] <= rec.iat:
         del _suspended[rec.home]  # a record at least as new as the one this host could not judge
     while len(_kept) > HOMES_MAX:
-        _kept.pop(min(_kept, key=lambda h: _kept[h].obj["iat"]))
+        gone = min(_kept, key=lambda h: _kept[h].obj["iat"])
+        _kept.pop(gone)
+        for key in [k for k in _off if k[0] == gone]:
+            del _off[key]
     log.info("pattern: a record for ~%s kept (%s, until %d)", rec.home, rec.pattern, rec.until)
+    return True
 
 
 def _rank(c: pinning.Checked) -> tuple[int, bool, bool, bool]:
@@ -456,19 +493,18 @@ def reviewers_state(now: float | None = None) -> str | None:
     return NO_REVIEWERS if _kept_gone(sure[0], sure[2], now) else None
 
 
-def switched_at(now: float | None = None) -> int:
-    """The `iat` of the switch record this host keeps for its home, also after it ran out (RT-6.70 step 8: an
-    owner's open `on` wish older than it lapses); 0 without one, in doubt, or on a host whose owner is not the
-    home's owner (it never holds the home owner's record)."""
-    now = time.time() if now is None else now
+def switched_off(role: str) -> int:
+    """The server's time of the NATS message that brought in force the record which last switched `role` off for
+    this session's home ("crown": "Designated Coordinator: No", `ad-hoc`; "reviewer": "Designated Reviewers: No"),
+    as this host saw it change from on (RT-6.70 step 8: an owner's open `on` wish written before it lapses). A
+    record signed anew with the same value moves it not. 0 when this host saw no such switch (also after a restart
+    or while it was not connected: a known limit), in doubt, or on a host whose owner is not the home's owner (it
+    never holds the home owner's record)."""
     sure = _sure_ground()
-    if sure is None or sure[1].home_owner != sure[1].owner_anchor or (c := _kept.get(sure[0])) is None:
+    if sure is None or sure[1].home_owner != sure[1].owner_anchor:
         return 0
-    try:
-        rec = _record(c, sure[2], int(now))
-    except SignedObjectError:
-        return 0
-    return rec.iat if rec.signer == sure[1].home_owner else 0
+    at, signer = _off.get((sure[0], role), (0, ""))
+    return at if signer == sure[1].home_owner else 0
 
 
 def _kept_gone(home: str, state: trust.State, now: float) -> bool:

@@ -493,9 +493,9 @@ async def test_the_bus_names_the_claims_place_through_a_renewal() -> None:
     assert nb.claim_place("nobody") is None
 
 
-# --- a new switch record lapses open wishes (RT-6.70 step 8) ------------------------------------------------
+# --- the switch for a role off after a wish lapses it (RT-6.70 step 8) -------------------------------------
 
-async def test_a_new_switch_record_lapses_open_wishes_but_not_a_role_they_became(
+async def test_the_switch_off_after_them_lapses_open_wishes_but_not_a_role_they_became(
         bus: FakeBus, monkeypatch: pytest.MonkeyPatch) -> None:
     told: list[tuple[str, ...]] = []
     monkeypatch.setattr(roleholder.rolewake, "wish", lambda *a: told.append(a))
@@ -503,13 +503,24 @@ async def test_a_new_switch_record_lapses_open_wishes_but_not_a_role_they_became
     _offer("rev1", "reviewer", iat=T0, at=T0)
     _offer("rev2", "reviewer", iat=T0, at=T0)
     assert roleholder.assign("rev1", "on", T0 + 1) == ""             # rev1's wish became a role
-    monkeypatch.setattr(pattern, "switched_at", lambda *_a: T0 + 5)   # the owner signs the switches anew
+    monkeypatch.setattr(pattern, "switched_off", lambda role: T0 + 5 if role == "reviewer" else 0)  # Reviewers No
     assert [h.agent for h in roleholder.wishes(T0 + 6)] == ["rev1"]
     await roleholder.hold(_view(), T0 + 6)
     assert told == []                         # rev1's is answered (`done`), rev2's lapsed: it wakes nobody
     assert [(r.agent, r.state) for r in roleholder.reviewers()] == [("rev1", "active")]
     _offer("rev3", "reviewer", "end", iat=T0, at=T0)                  # an end does not lapse
     assert [h.agent for h in roleholder.wishes(T0 + 6)] == ["rev1", "rev3"]
+
+
+async def test_a_switch_off_lapses_only_the_wishes_of_its_role_written_before_it(
+        bus: FakeBus, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.70 step 8: "Designated Reviewers: No" lapses no crown wish, and a wish written after the switch was
+    off (by the messages' server times, never `iat`) stays; a re-sign with the same value moves nothing."""
+    monkeypatch.setattr(pattern, "switched_off", lambda role: T0 + 5 if role == "reviewer" else 0)
+    _offer("rev1", "reviewer", iat=T0 + 50, at=T0)        # the console's clock ahead: written before the switch
+    _offer("rev2", "reviewer", iat=T0, at=T0 + 6)         # written after it
+    _offer("rev3", "crown", iat=T0, at=T0)
+    assert sorted(h.agent for h in roleholder.wishes(T0 + 7)) == ["rev2", "rev3"]
 
 
 # --- the bounded wait ends no tenure (RT-6.70 step 4) ------------------------------------------------------

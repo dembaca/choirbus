@@ -41,8 +41,8 @@ def alices_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     follow.reset()
 
 
-def offer(raw: bytes, sender: str = ALICE, now: int = AT) -> bool:
-    return pattern.offer(raw, now, sender=sender)
+def offer(raw: bytes, sender: str = ALICE, now: int = AT, written: float = 0.0) -> bool:
+    return pattern.offer(raw, now, sender=sender, written=written)
 
 
 def counts(now: int = AT) -> tuple[str, str]:
@@ -186,16 +186,37 @@ def test_the_record_that_counts_says_whether_it_designates_reviewers() -> None:
     assert pattern.reviewers_state(AT) is None
 
 
-def test_the_switch_records_iat_counts_after_its_term_and_only_on_sure_ground() -> None:
-    """RT-6.70 step 8 (#1643): an owner's open `on` wish older than the switch record lapses; `switched_at` is its
-    `iat`, also after the record ran out, 0 without one or in doubt."""
-    assert pattern.switched_at(AT) == 0
-    offer(signed(rec("coordinator", 5, reviewers="designated")))
-    got = pattern.current(AT)[0]
-    assert got is not None and pattern.switched_at(AT) == got.iat
-    assert pattern.switched_at(NOW + 5 + 30 * DAY) == got.iat
+def test_a_switch_off_notes_its_messages_server_time_per_role_and_a_re_sign_moves_nothing() -> None:
+    """RT-6.70 step 8 (#1643): an owner's open `on` wish lapses only when the switch for its role was off after
+    it; `switched_off` is the server's time of the message that brought that record in force. Renew, a passkey
+    removed or only the other switch changed move nothing."""
+    assert pattern.switched_off("reviewer") == pattern.switched_off("crown") == 0
+    offer(signed(rec("coordinator", 5, reviewers="designated")), written=AT + 1)   # Reviewers Yes: nothing off
+    offer(signed(rec("coordinator", 6, reviewers="designated")), written=AT + 2)   # Renew
+    assert pattern.switched_off("reviewer") == pattern.switched_off("crown") == 0
+    offer(signed(rec("coordinator", 7)), written=AT + 3)                           # Reviewers No
+    assert (pattern.switched_off("reviewer"), pattern.switched_off("crown")) == (AT + 3, 0)
+    offer(signed(rec("ad-hoc", 8)), written=AT + 4)                                # Coordinator No only
+    offer(signed(rec("ad-hoc", 9)), written=AT + 5)                                # signed anew (#1768)
+    assert (pattern.switched_off("reviewer"), pattern.switched_off("crown")) == (AT + 3, AT + 4)
     pattern.bind(lambda: replace(OWN_ATT, home_owner=""))
-    assert pattern.switched_at(AT) == 0
+    assert pattern.switched_off("reviewer") == 0
+
+
+def test_a_first_record_read_at_the_start_is_no_switch_this_host_saw() -> None:
+    """RT-6.70 step 8, a known limit: a host that did not see the "No" (a restart) lets the wish count until it
+    expires; a record that comes live with none before switches off from today's coordinator."""
+    follow.reset()
+    offer(signed(rec("ad-hoc", 5)), written=AT + 1)       # the replay at the start, the carrier not read to its end
+    follow.delivered(0, first=True)
+    assert pattern.switched_off("crown") == 0
+    offer(signed(rec("coordinator", 6)), written=AT + 2)
+    offer(signed(rec("ad-hoc", 7)), written=AT + 3)
+    assert pattern.switched_off("crown") == AT + 3
+    pattern.reset()
+    pattern.bind(lambda: OWN_ATT)
+    offer(signed(rec("ad-hoc", 8)), written=AT + 4)       # live, none kept before: off from today's coordinator
+    assert pattern.switched_off("crown") == AT + 4
 
 
 def test_reviewers_on_a_host_of_another_owner_are_not_known(monkeypatch: pytest.MonkeyPatch) -> None:
