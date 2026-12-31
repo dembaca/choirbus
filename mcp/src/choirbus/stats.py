@@ -1500,30 +1500,60 @@ def _split_of(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
     rows = [r for r in rows if isinstance(r.get("tok"), dict) and r["tok"].get("m") == overhead.METHOD]
     if not rows:
         return None
-    types = {c: dict.fromkeys(overhead.KEYS, 0) for c in SPLIT_CATEGORIES}
-    for r in rows:
-        tok = r["tok"]
-        for k in overhead.KEYS:
-            a = (tok.get("all") or {}).get(k) or 0
-            o = min(max((tok.get("ovh") or {}).get(k) or 0, 0), a)
-            c = min(max((tok.get("coord") or {}).get(k) or 0, 0), a - o)
-            types[OVERHEAD][k] += o
-            types[COORDINATION][k] += c
-            types[TASK][k] += a - o - c
-    raw = {c: sum(types[c].values()) for c in SPLIT_CATEGORIES}
-    eq = {c: _eq(types[c]) for c in SPLIT_CATEGORIES}
-    raw_all, eq_all = sum(raw.values()), sum(eq.values())
+    types = _split_types(rows)
+    raw, eq, raw_all, eq_all = _split_totals(types)
     return {
         "estimated": True, "method": overhead.METHOD, "lines": len(rows), "of": total,
-        "harnesses": sorted({str(r["rt"]) if r.get("rt") is not None else "other" for r in rows}),
-        "req": _sum(rows, lambda r: r["tok"].get("req")),
-        "req_ovh": _sum(rows, lambda r: r["tok"].get("req_ovh")),
-        "req_coord": _sum(rows, lambda r: r["tok"].get("req_coord")),
+        **_split_coverage(rows),
         "raw": raw, "eq": {c: _round(v) for c, v in eq.items()},
         "raw_pct": {c: _pct(v, raw_all) for c, v in raw.items()},
         "eq_pct": {c: _pct(v, eq_all) for c, v in eq.items()},
         "types": types,
     }
+
+
+def _split_coverage(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """The harnesses named and the requests summed, in the line's key order."""
+    return {
+        "harnesses": sorted({str(r["rt"]) if r.get("rt") is not None else "other" for r in rows}),
+        "req": _sum(rows, lambda r: r["tok"].get("req")),
+        "req_ovh": _sum(rows, lambda r: r["tok"].get("req_ovh")),
+        "req_coord": _sum(rows, lambda r: r["tok"].get("req_coord")),
+    }
+
+
+def _split_totals(types: dict[str, dict[str, int]]) -> tuple[dict[str, int], dict[str, float], int, float]:
+    """The raw and input-token-equivalent totals per category and over all."""
+    raw = {c: sum(types[c].values()) for c in SPLIT_CATEGORIES}
+    eq = {c: _eq(types[c]) for c in SPLIT_CATEGORIES}
+    return raw, eq, sum(raw.values()), sum(eq.values())
+
+
+def _split_types(rows: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    """Per token type, summed over the rows: the overhead held to its total,
+    the coordination to the rest, the task work the remainder."""
+    types = {c: dict.fromkeys(overhead.KEYS, 0) for c in SPLIT_CATEGORIES}
+    for r in rows:
+        _split_row(types, r["tok"])
+    return types
+
+
+def _split_row(types: dict[str, dict[str, int]], tok: dict[str, Any]) -> None:
+    """One row's tokens by category, per token type, in place."""
+    for k in overhead.KEYS:
+        a, o, c = _split_type(tok, k)
+        types[OVERHEAD][k] += o
+        types[COORDINATION][k] += c
+        types[TASK][k] += a - o - c
+
+
+def _split_type(tok: dict[str, Any], k: str) -> tuple[int, int, int]:
+    """One token type of one row: the total, the overhead held to it, the
+    coordination to the rest."""
+    a = (tok.get("all") or {}).get(k) or 0
+    o = min(max((tok.get("ovh") or {}).get(k) or 0, 0), a)
+    c = min(max((tok.get("coord") or {}).get(k) or 0, 0), a - o)
+    return a, o, c
 
 
 def _pairs(rows: list[dict[str, Any]], key: str) -> dict[str, list[int]]:
