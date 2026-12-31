@@ -32,6 +32,12 @@ The bridge here is `scripted.BridgeStandIn`: it carries the person's events onto
 bridge does and answers the history read with copies of the home's NATS posts under each
 agent's bridge bot. The compose version (`dev/compose`) runs the same rows against the real
 bridge and Mattermost: real copies, real people's posts, the bridge's own `since` handling.
+The rows that take their lab as an argument (`lab_provider`) run there too: with `CB_STACK_LAB=1`
+their lab is `dev/compose/stack_lab.py`, and `dev/compose/ci.sh` names them (`-k first_seconds`).
+Lab Test 8 is not among them: it rests on two things only the stand-ins answer - `person_handled`,
+the file a process notes the person's events in (`natsserver.observe_people`), and `_answered`, the
+bridge's history answer, which is what the row shows - and its second half SIGKILLs a process, which a
+stack session keeps no pid for. The kill and those two waits stay with the lab.
 
 The live tests need a nats-server (CB_NATS_SERVER or PATH) and `uv sync --directory mcp`.
 """
