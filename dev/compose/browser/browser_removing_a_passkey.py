@@ -138,8 +138,11 @@ def _host_counts_the_new_signature(one: BusAgent, until: object) -> None:
 
 
 def _the_switches_say_what_ended(page: Page, here: str) -> None:
-    """In the home's open row: its record ended with the passkey. Nothing can be read back, so neither side is pressed,
-    and it can be signed anew only once an agent of hers runs there."""
+    """In the home's row: its record ended with the passkey. Nothing can be read back, so neither side is pressed,
+    and it can be signed anew only once an agent of hers runs there. "Remove" stands outside the row, so that click
+    closed it (RT-6.50 step 10): it is opened again."""
+    page.wait_for_timeout(REFILL_MS)
+    open_home(page, here)
     expect(ended_pattern(page, here, NO_COORDINATOR)).to_be_visible(timeout=READ_MS)
     expect(sign_ended_pattern(page, here, NO_COORDINATOR)).to_be_disabled(timeout=READ_MS)
     for option in (coordinator_option, reviewers_option):

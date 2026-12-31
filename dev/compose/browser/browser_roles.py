@@ -142,16 +142,30 @@ def _coordinator(page: Page, holder: BusAgent, other: BusAgent) -> None:
     _says(role_button(page, REVIEWER), REVIEWER, pressed=False)
 
 
+def _everyones_rows(page: Page, home: str) -> None:
+    """The list starts on "Mine", which holds no agent of another person, and under "Everyone" the groups start folded.
+    The open card goes first: it lies over the right of the page."""
+    page.get_by_role("complementary", name="Detail").get_by_role("button", name="Close the detail", exact=True).click()
+    page.get_by_role("group", name="Scope", exact=True).get_by_role("button", name="Everyone", exact=True).click()
+    head = page.get_by_role("region", name="Agents", exact=True).get_by_role("button") \
+        .filter(has=page.get_by_title(re.compile(rf"^~?{re.escape(home)}$")))
+    head.wait_for(timeout=READ_MS)
+    if head.get_attribute("aria-expanded") != "true":
+        head.click()
+
+
 def _member_only_sees(page: Page, home: str, holder: BusAgent, other: BusAgent) -> None:
     """Of another person's home: who coordinates and who reviews, and nothing to click or to switch."""
     sign_in(page, MEMBER)
     _card(page, other)
-    expect(role_symbol(page, other.ident, REVIEWS)).to_be_visible(timeout=READ_MS)
-    expect(role_symbol(page, holder.ident, WEARS_CROWN)).to_be_visible()
-    # in the open card too, beside its name
-    expect(page.get_by_role("complementary", name="Detail").get_by_role("img", name=REVIEWS, exact=True)).to_be_visible()
+    # in the open card, beside its name
+    expect(page.get_by_role("complementary", name="Detail").get_by_role("img", name=REVIEWS, exact=True)) \
+        .to_be_visible(timeout=READ_MS)
     for role in (COORDINATOR, REVIEWER):
         expect(role_button(page, role)).to_have_count(0)
+    _everyones_rows(page, home)
+    expect(role_symbol(page, other.ident, REVIEWS)).to_be_visible(timeout=READ_MS)
+    expect(role_symbol(page, holder.ident, WEARS_CROWN)).to_be_visible()
     agent_row(page, holder.ident).click()
     agent_title(page, holder.ident).wait_for()
     expect(crown_pill(page, home)).to_be_visible()
