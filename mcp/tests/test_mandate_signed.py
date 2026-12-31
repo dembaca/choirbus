@@ -426,3 +426,16 @@ async def test_bus_info_names_the_held_guests_only_with_the_crown(chat, monkeypa
     assert await mandate.holds(chat, BOT, NOW) == []
     monkeypatch.setattr(lease, "crown_held", lambda uid: True)
     assert await mandate.holds(chat, BOT, NOW) == ["~proj-b"]
+
+
+async def test_the_trusted_gate_runs_before_the_replay_guard(chat):
+    """#1892 (A2 order pin, written against the old code): the trusted-humans gate runs BEFORE
+    the replay guard — a record that is both older than the kept read and set by no trusted
+    human is refused as untrusted (verdict and note), not silently kept as a replay. Swapping
+    the two checks passes the rest of this file unnoticed."""
+    kept = mandate.Mandate(post="p", home=HUB, home_id=WORK, by=HUMAN, by_id=HUMAN,
+                           at_ms=NOW_MS - 60_000, until_ms=NOW_MS + 7 * 86_400_000,
+                           source=mandate.SIGNED)
+    chat.mandate_records[WORK] = record(by=OTHER, name="visitor", set_at=NOW_MS - 120_000)
+    got = await mandate._signed(chat, WORK, mandate._Read(kept, "", at=NOW), NOW + 200)
+    assert got is not None and got.mandate is None and "not a trusted human" in got.why

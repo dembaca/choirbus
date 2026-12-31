@@ -401,25 +401,66 @@ async def _signed(client: ChatPort, home: str, old: _Read | None, now: float,
     keys. A record set by a trusted human of this session (by id: authority from
     trust, ADR-001) is the mandate; none set (404, also after `off`) means none;
     one set by someone else, none. None keeps the last good read: a failed fetch,
-    a record that does not verify, one older than the kept."""
+    a record that does not verify, one older than the kept. The stages are
+    `_posted_record`, `_verified`, `_set_by_trusted`, `_home_name` and `_built`,
+    called in the old order — same conditions, order and texts."""
     origin = "bridge" if release.records_configured() else ""  # where this read goes (gate 6)
+    token, verdict = await _posted_record(client, home, now)
+    if token is None:
+        return verdict
+    record = _verified(token, home)
+    if record is None:
+        return None
+    refused = await _set_by_trusted(record, client, home, now)
+    if refused is not None:
+        return refused
+    if (old is not None and old.mandate is not None and old.mandate.source == SIGNED
+            and old.mandate.at_ms > record.set_at_ms):
+        return None  # older than the kept record: a replay (it does not renew the kept one)
+    end = until_ms(record.set_at_ms, record.until)
+    if end is None:  # the record's shape allows a date that is none, `2026-13-01`
+        _note(("until", home, record.until), "mandate record: until %r is no date", record.until)
+        return _Read(None, f"mandate record: until {record.until!r} is no date", at=now)
+    name = await _home_name(client, record, own, only)
+    return _built(record, name, end, origin, now)
+
+
+async def _posted_record(client: ChatPort, home: str, now: float) -> tuple[str | None, _Read | None]:
+    """Stage 1 of `_signed`: the fetch. (token, None) on a read, (None, None) where the last good
+    read holds (no endpoint, a failed fetch), (None, verdict) where none is set. Moved out of
+    `_signed` only — same conditions, order and texts."""
     try:
         token = await client.mandate_record(home)
     except NoMandateEndpoint:
         _note(("endpoint", home), "mandate: %s has no mandate endpoint (a 404 without `no mandate "
               "set`: older than 0.6.0?): the last record holds for a while", release.records_signer())
-        return None
+        return None, None
     except Exception as exc:  # noqa: BLE001 — the last good read holds, for a while
         log.info("mandate: %s's record not read: %s", release.records_signer(), exc)
-        return None
+        return None, None
     if token is None:
-        return _Read(None, "none set in the console (the registrar's keys are pinned: "
-                           "a pinned post mandates nothing)", at=now)
+        return None, _Read(None, "none set in the console (the registrar's keys are pinned: "
+                               "a pinned post mandates nothing)", at=now)
+    return token, None
+
+
+def _verified(token: str, home: str) -> attest.MandateRecord | None:
+    """Stage 2 of `_signed`: the record verified against the pinned keys, None where refused (the
+    note fired). Moved out of `_signed` only — same conditions, order and texts."""
     record, why = attest.verify_mandate(token, attest.pinned(), channel_id=home)
     if record is None:
         _note(("refused", home, why), "mandate: %s's record for %s refused: %s", release.records_signer(), home,
               why)
         return None
+    return record
+
+
+async def _set_by_trusted(record: attest.MandateRecord, client: ChatPort, home: str,
+                         now: float) -> _Read | None:
+    """Stage 3 of `_signed`: the trusted-humans gate — a verdict where the setter is no trusted
+    human of this session (or there are none), None where the record passes. It runs before the
+    replay guard, as in `_signed`. Moved out of `_signed` only — same conditions, order and
+    texts."""
     trusted = await client.trusted_humans()
     if not trusted:
         return _Read(None, "no trusted humans: no mandate counts", at=now)
@@ -428,24 +469,28 @@ async def _signed(client: ChatPort, home: str, old: _Read | None, now: float,
               "mandate by %s ignored: not a trusted human of this session", record.set_by)
         return _Read(None, f"set by {record.set_by}, not a trusted human of this session",
                      at=now)
-    if (old is not None and old.mandate is not None and old.mandate.source == SIGNED
-            and old.mandate.at_ms > record.set_at_ms):
-        return None  # older than the kept record: a replay (it does not renew the kept one)
-    end = until_ms(record.set_at_ms, record.until)
-    if end is None:  # the record's shape allows a date that is none, `2026-13-01`
-        _note(("until", home, record.until), "mandate record: until %r is no date", record.until)
-        return _Read(None, f"mandate record: until {record.until!r} is no date", at=now)
+    return None
+
+
+async def _home_name(client: ChatPort, record: attest.MandateRecord, own: str, only: bool) -> str:
+    """Stage 4 of `_signed`: the home's name for the mandate — step 10 reads no channel (this
+    session's own home by its name, another by its id), else the channel read, the id where it
+    fails. Moved out of `_signed` only — same conditions, order and texts."""
     if only:
         # Step 10: no channel read; this session's own home by its name, another by its id.
-        name = (client.work_channel_name.strip().lstrip("~").lower()
+        return (client.work_channel_name.strip().lstrip("~").lower()
                 if own and record.home == own else record.home_name or record.home)
-    else:
-        try:
-            name = (await client.get_channel(record.home)).name
-        except Exception as exc:  # noqa: BLE001 — not readable: the id names it
-            _note(("home", record.home), "mandate: the home %s not read: %s",
-                  record.home, exc)
-            name = record.home
+    try:
+        return (await client.get_channel(record.home)).name
+    except Exception as exc:  # noqa: BLE001 — not readable: the id names it
+        _note(("home", record.home), "mandate: the home %s not read: %s",
+              record.home, exc)
+        return record.home
+
+
+def _built(record: attest.MandateRecord, name: str, end: int, origin: str, now: float) -> _Read:
+    """Stage 5 of `_signed`: the dataclass build. Moved out of `_signed` only — same conditions,
+    order and texts."""
     return _Read(Mandate(post=f"registrar-{record.set_at_ms}", home=name,
                          home_id=record.home, by=record.set_by, by_id=record.set_by_id,
                          at_ms=record.set_at_ms, until_ms=end, source=SIGNED,
