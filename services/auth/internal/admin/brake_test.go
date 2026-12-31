@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -276,5 +277,45 @@ func TestABrakedConsolePersonIsRefusedBeforeTheyAreEnrolled(t *testing.T) {
 		if len(enrolled) != 0 {
 			t.Fatalf("newbie by %s: enrolled %v", line, enrolled)
 		}
+	}
+}
+
+// Every route of the API runs through the brake: with a line "*" each pattern this package
+// registers answers 403 to a person's bus client token and console token, and the brake's
+// refusal to the one its route takes. A route added later without `auth` fails here.
+func TestAStarLineHoldsEveryRouteOfTheAPI(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	registered := regexp.MustCompile(`mux\.HandleFunc\("([A-Z]+) ([^"]+)"`)
+	e := setupHomes(t, Config{Brake: brakeOn(t, "*"), PreAuthBurst: 1000})
+	n := 0
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range registered.FindAllStringSubmatch(string(src), -1) {
+			n++
+			path := regexp.MustCompile(`\{[a-z_]+\}`).ReplaceAllString(m[2], "home")
+			held := false
+			for _, tok := range []string{e.bob, e.console("bob", false)} {
+				code, body, _ := e.do(t, m[1], path, tok, "{}")
+				if code != 403 {
+					t.Fatalf("%s %s under a line *: %d %s", m[1], m[2], code, body)
+				}
+				held = held || strings.Contains(body, "stopped by the emergency brake")
+			}
+			if !held {
+				t.Fatalf("%s %s: the brake never answered", m[1], m[2])
+			}
+		}
+	}
+	if n < 30 {
+		t.Fatalf("found %d routes, the pattern no longer matches the registrations", n)
 	}
 }
