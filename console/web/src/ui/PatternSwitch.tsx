@@ -95,6 +95,18 @@ export function patternStated(saved: SavedPattern | null, cards: AgentCard[] | u
   return hostsWord(tellingHosts(cards, home), kept)
 }
 
+/** The home's live agents on hosts that know patterns whose statement counts and states the reviewers switch at
+ * all: unlike `tellingHosts`, a host that says nothing of reviewers states nothing here. */
+function statingReviewers(cards: AgentCard[] | undefined, home: string): AgentCard[] {
+  return (cards ?? []).filter((c) => bare(c.home) === bare(home) && c.state !== "offline" && !tooOld(c.version)
+    && c.patternCounts && typeof c.reviewers === "boolean")
+}
+
+/** This browser's own copy within the settle says the reviewers switch; null where it does not count. */
+function ownReviewersNow(saved: SavedPattern | null, now: number): boolean | null {
+  return saved !== null && now < saved.until && now - saved.iat < SETTLE_SEC ? saved.reviewers === true : null
+}
+
 /** What stands for "Designated Reviewers", by the rule of `patternNow`: this browser's own record for
  * SETTLE_SEC; then what the home's live agents state, those whose statement counts: one that says Yes wins, as
  * one `ad-hoc` does. null while none states it (none running, or all older): unknown, never No. */
@@ -102,9 +114,9 @@ export function reviewersNow(saved: SavedPattern | null, cards: AgentCard[] | un
   now: number, own?: OwnPatterns): boolean | null {
   const read = readPattern(saved, own, home, now)
   if (read !== undefined) return read?.reviewers === true
-  if (saved && now < saved.until && now - saved.iat < SETTLE_SEC) return saved.reviewers === true
-  const stated = (cards ?? []).filter((c) => bare(c.home) === bare(home) && c.state !== "offline" && !tooOld(c.version)
-    && c.patternCounts && typeof c.reviewers === "boolean")
+  const copied = ownReviewersNow(saved, now)
+  if (copied !== null) return copied
+  const stated = statingReviewers(cards, home)
   return stated.length === 0 ? null : stated.some((c) => c.reviewers === true)
 }
 
