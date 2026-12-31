@@ -202,13 +202,10 @@ func (m *Manager) searchLatest(ctx context.Context, person, login string, id Ide
 	filters := []string{m.cfg.Bus + ".ch." + want.Home + "." + want.Agent}
 	gap := uint64(ReadLatestGap)
 	var tooFew, tooMany uint64 // the widest gap with too few waiting, the narrowest with too many
-	var bestGap, bestStart uint64
+	var best bestWindow
 	var made ReadMade
 	for try := 0; ; try++ {
-		start := state.First
-		if state.Last > gap {
-			start = max(state.Last-gap+1, state.First)
-		}
+		start := startOf(state, gap)
 		if err := m.dropPersonConsumer(ctx, BusStream, name, person); err != nil {
 			return m.halfwayRead(person, name, made, err)
 		}
@@ -217,21 +214,18 @@ func (m *Manager) searchLatest(ctx context.Context, person, login string, id Ide
 			return m.halfwayRead(person, name, made, err)
 		}
 		made = ReadMade{Read: read, Deliver: deliver, Pending: ci.NumPending}
-		if ci.NumPending >= ReadLatestWant && (bestGap == 0 || gap < bestGap) {
-			bestGap, bestStart = gap, start // the smallest gap with at least ten
-		}
+		best.take(gap, start, ci.NumPending)
 		switch {
-		case ci.NumPending >= ReadLatestWant && ci.NumPending <= ReadLatestMost:
+		case windowHolds(ci.NumPending):
 			m.dropReadLater(person, name, deliver)
 			return made, nil // the window holds them
 		case ci.NumPending > ReadLatestMost:
 			tooMany = gap
 			gap = narrowsTo(gap, tooFew)
+		case start <= state.First:
+			m.dropReadLater(person, name, deliver)
+			return made, nil // the beginning is reached
 		default:
-			if start <= state.First {
-				m.dropReadLater(person, name, deliver)
-				return made, nil // the beginning is reached
-			}
 			tooFew = gap
 			gap = widensTo(gap, tooFew, tooMany)
 		}
@@ -241,8 +235,8 @@ func (m *Manager) searchLatest(ctx context.Context, person, login string, id Ide
 	}
 	// the attempts ran out: the smallest gap that held at least ten wins, and the last
 	// attempt may be a narrow one without them
-	if bestGap != 0 {
-		remade, err := m.remakeBest(ctx, person, login, id, want, filters, name, bestStart)
+	if best.gap != 0 {
+		remade, err := m.remakeBest(ctx, person, login, id, want, filters, name, best.start)
 		if err != nil {
 			return m.halfwayRead(person, name, made, err)
 		}
@@ -250,6 +244,35 @@ func (m *Manager) searchLatest(ctx context.Context, person, login string, id Ide
 	}
 	m.dropReadLater(person, name, made.Deliver)
 	return made, nil
+}
+
+// bestWindow is the search's smallest gap that held at least ReadLatestWant and
+// where it started: the window the attempts fall back to when none held them.
+type bestWindow struct {
+	gap, start uint64
+}
+
+// take keeps the window a try read when it held at least ReadLatestWant and is the
+// smallest such gap so far.
+func (b *bestWindow) take(gap, start, pending uint64) {
+	if pending >= ReadLatestWant && (b.gap == 0 || gap < b.gap) {
+		b.gap, b.start = gap, start // the smallest gap with at least ten
+	}
+}
+
+// windowHolds says the window holds the posts to show: at least ReadLatestWant wait
+// on it, no more than ReadLatestMost.
+func windowHolds(pending uint64) bool {
+	return pending >= ReadLatestWant && pending <= ReadLatestMost
+}
+
+// startOf is where a window of the gap starts: this many sequences before the
+// stream's end, never before its first.
+func startOf(state busState, gap uint64) uint64 {
+	if state.Last > gap {
+		return max(state.Last-gap+1, state.First)
+	}
+	return state.First
 }
 
 // narrowsTo is the search's next gap once a window held too many: half between the
@@ -354,13 +377,11 @@ func (m *Manager) SweepReads(ctx context.Context) error {
 
 // dropReadSwept deletes a read consumer a sweep has chosen, under its person's lock:
 // it reads the consumer again — the login's next read may have re-made the name — and
-// deletes it only when it is still the one the sweep saw: the reads' own sweep knows
-// it by its deliver subject, a closed home's by the home in its metadata (the channel
-// it names). When past is true, it also takes only a consumer past its read's life —
-// ReadLife and readSweepGrace after it was made, both ends of the age from the same
-// answer, the server's clock alone — so a read still running keeps its consumer,
-// whatever this process's clock says. It answers whether the consumer was deleted; the
-// sweep goes on to the next one when it was not.
+// deletes it only when it is still the one the sweep saw (stillTheRead) and, when
+// past is true, only when it has stood past its read's life (pastItsRead), so a read
+// still running keeps its consumer, whatever this process's clock says. It answers
+// whether the consumer was deleted; the sweep goes on to the next one when it was
+// not.
 func (m *Manager) dropReadSwept(ctx context.Context, ci *nats.ConsumerInfo, past bool, channel string) (bool, error) {
 	person := ci.Config.Metadata[metaPerson]
 	unlock, err := m.lockCtx(ctx, "person\x00"+person)
@@ -372,22 +393,34 @@ func (m *Manager) dropReadSwept(ctx context.Context, ci *nats.ConsumerInfo, past
 	if err != nil || again == nil {
 		return false, err // gone
 	}
-	if channel != "" {
-		// a closed home's sweep: the next read of the name may be another home's,
-		// and what this sweep saw must not end it
-		if again.Config.Metadata[metaChannels] != channel {
-			return false, nil
-		}
-	} else if again.Config.DeliverSubject != ci.Config.DeliverSubject {
-		return false, nil // the login's next read's own
+	if !stillTheRead(again, ci, channel) {
+		return false, nil // the login's next read's own, or another home's
 	}
-	if past && again.Ts.Sub(again.Created) < ReadLife+readSweepGrace {
+	if past && !pastItsRead(again) {
 		return false, nil // its read may still run; the timer after ReadLife ends it
 	}
 	if err := m.dropPersonConsumer(ctx, BusStream, ci.Name, person); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// stillTheRead says the consumer read again is still the one the sweep chose: a
+// closed home's sweep knows it by the home in its metadata — the next read of the
+// name may be another home's, and what the sweep saw must not end it — the reads'
+// own by its deliver subject.
+func stillTheRead(again *consumerInfo, ci *nats.ConsumerInfo, channel string) bool {
+	if channel != "" {
+		return again.Config.Metadata[metaChannels] == channel
+	}
+	return again.Config.DeliverSubject == ci.Config.DeliverSubject
+}
+
+// pastItsRead says the consumer has stood past its read's life: older than ReadLife
+// and readSweepGrace after it was made, both ends of the age from the same answer,
+// the server's clock alone.
+func pastItsRead(again *consumerInfo) bool {
+	return again.Ts.Sub(again.Created) >= ReadLife+readSweepGrace
 }
 
 // readWant checks what the read asks for and answers where it starts and what it filters: a
