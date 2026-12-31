@@ -1067,3 +1067,37 @@ async def test_a_wish_that_comes_while_an_early_tick_runs_gets_one_more(monkeypa
     lease.role_soon()
     await asyncio.sleep(0.3)
     assert runs == [client, client, client]
+
+
+# --- a login record while the holder looks brings the early tick (step 5) -----------------------------------------
+
+async def _login_record_of(agent: str, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """`agent`'s login record as `PRESENCE` delivers it (natsbus's attestation path, `_login_came`); the early
+    ticks it asks for (lease.role_soon) are recorded."""
+    soon: list[str] = []
+    monkeypatch.setattr(lease, "role_soon", lambda: soon.append(agent))
+    body = json.dumps({"v": 1, "agent": agent, "home": HOME, "home_owner": OWNER,
+                       "owner": {"anchor": OWNER, "name": OWNER}, "trusted": [], "cut": False,
+                       "iat": T0, "exp": T0 + 900}).encode()
+    nb, _ = _unit_bus()
+    await nb._on_presence_msg(FakeMsg(f"presence.attest.{agent}.v1", _presence_reply(nb, 9, 9, T0 + 9), body))
+    return soon
+
+
+async def test_a_login_record_while_the_holder_looks_brings_the_early_tick(monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.70 step 5: the holder looks and keeps a role record of crown0, whose writer it did not know; crown0's
+    login record comes, so the roles' part runs early instead of waiting for the next beat."""
+    roleholder.offer_record("crown0", roles.encode_role_record([roles.Reviewer("rev2", T0, "active")], []), T0, 1)
+    monkeypatch.setattr(roleholder, "_look_until", time.time() + roleholder.LOOK_SEC)
+    assert await _login_record_of("crown0", monkeypatch) == ["crown0"]
+
+
+@pytest.mark.parametrize("looks", [False, True], ids=["not looking", "looking, no record of that agent"])
+async def test_a_login_record_brings_no_early_tick_unless_the_holder_looks_for_that_agent(
+        monkeypatch: pytest.MonkeyPatch, looks: bool) -> None:
+    """RT-6.70 step 5: when the holder is not looking (or keeps no role record of the agent), nothing happens."""
+    roleholder.offer_record("crown0", roles.encode_role_record([roles.Reviewer("rev2", T0, "active")], []), T0, 1)
+    if looks:
+        monkeypatch.setattr(roleholder, "_look_until", time.time() + roleholder.LOOK_SEC)
+    assert roleholder.looking(time.time()) == looks
+    assert await _login_record_of("crown9" if looks else "crown0", monkeypatch) == []
