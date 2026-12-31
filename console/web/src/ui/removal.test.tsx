@@ -4,9 +4,9 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 
 vi.mock("react", async (orig) => (await import("./hookTestHelper")).hooksOver(await orig<object>()))
-import type { KeysView, PersonKey } from "../api/types"
+import type { KeysView, Operator, PersonKey } from "../api/types"
 import { saveApprovals } from "../trust/approvalsStore"
-import { followNumber, saveFollow } from "../trust/followStore"
+import { followNumber, loadFollows, saveFollow } from "../trust/followStore"
 import { loadPattern, savePattern } from "../trust/patternStore"
 import { softPasskey } from "../trust/softPasskey"
 import { forget, render } from "./hookTestHelper"
@@ -17,7 +17,7 @@ import {
   all, approvals, came, click, DAY, everything, flat, follow, given, html, laptopFirst, newKey, NOW, ORIGIN, pattern,
   plan, read, removalPage, requests, type Row, SIGN, signedIn, table, words,
 } from "./removalTestHelper"
-import { followLook, removedLook } from "./TrustFollow"
+import { followLook, OtherHomes, removedLook } from "./TrustFollow"
 
 removalPage(softPasskey(ORIGIN))
 
@@ -350,14 +350,40 @@ describe("RT-6.55 step 5 a setting whose passkey was removed (#1768)", () => {
     const s = { on: true, whose: "owner", sandboxed: true, repo: "", hosts: "", owner: "erin", until: NOW + 80 * DAY } as const
     const look = followLook(s, "erin", NOW), at = followNumber(s)
     expect(removedLook(look, s, at)).toEqual({ value: "Off", to: "Coordinator", why: "passkey removed", removed: true })
+    expect(removedLook(look, s, at + 1)).toEqual({ value: "Off", why: "passkey removed" }) // another record than this copy
     expect(removedLook(look, s, at - 1)).toBe(look)
     expect(removedLook(look, s, undefined)).toBe(look)
     expect(removedLook({ value: "Off" }, undefined, at)).toEqual({ value: "Off" })
   })
 
+  it.each([["the ended record itself", 0, true], ["an older one", 1, false]])("the form starts from this browser's copy only where that is %s", (_what, above, own) => {
+    saveFollow("ann", "shop", { on: true, whose: "any", sandboxed: true, repo: "github.com/acme/*", hosts: "", owner: "erin", until: NOW + 80 * DAY })
+    const lost = new Map([["shop", followNumber(loadFollows("ann").shop) + above]])
+    const shop = { name: "shop", owner: "s-erin", owner_anchor: "erin", state: "active" } as const
+    const drawn = renderToStaticMarkup(<OtherHomes api={given.api} me={{ anchor: "ann" } as Operator} names={{}} member={[shop]} open="shop" lost={lost} keys="key" />)
+    expect(drawn).toContain("passkey removed")
+    expect(drawn.includes("github.com/acme/*\"")).toBe(own)
+    expect(drawn.includes("Sign: Accept tasks from in shop")).toBe(own)
+    expect(/(Save|Stop) with passkey/.test(drawn)).toBe(own)
+  })
+
+  it("a form that stands open lets go of an older copy's values once the ended record is known", () => {
+    saveFollow("ann", "shop", { on: true, whose: "any", sandboxed: true, repo: "github.com/acme/*", hosts: "", owner: "erin", until: NOW + 80 * DAY })
+    const shop = { name: "shop", owner: "s-erin", owner_anchor: "erin", state: "active" } as const
+    const at = followNumber(loadFollows("ann").shop)
+    const picked = (lost?: number) => render(() => flat(OtherHomes({
+      api: given.api, me: { anchor: "ann" } as Operator, names: {}, member: [shop], open: "shop", keys: "key", ...(lost ? { lost: new Map([["shop", lost]]) } : {}) })))
+      .find((e) => e.props["aria-label"] === "Accept tasks from in shop")?.props.value
+    expect(picked()).toBe("on")
+    picked(at)
+    expect(picked(at)).toBe("on") // the ended record itself
+    picked(at + 1)
+    expect(picked(at + 1)).toBe("off")
+  })
+
   it("a home without a coordinator says Coordinator, and \"Sign\" beside it signs \"No coordinator\" anew", async () => {
     const at = NOW + 40 // above this browser's clock
-    savePattern("ann", "garden", { pattern: "ad-hoc", iat: NOW - 9, until: NOW + DAY })
+    savePattern("ann", "garden", { pattern: "ad-hoc", iat: at, until: NOW + DAY })
     const lost = new Map([["garden", at]])
     expect(patternKept("ann", "garden", lost)).toBeNull()
     expect(patternKept("ann", "garden", undefined)?.pattern).toBe("ad-hoc")
@@ -372,4 +398,14 @@ describe("RT-6.55 step 5 a setting whose passkey was removed (#1768)", () => {
     await vi.waitFor(() => { expect(loadPattern("ann", "garden")).toMatchObject({ pattern: "ad-hoc", iat: at + 1 }) })
     expect(renderToStaticMarkup(draw(left))).not.toContain("passkey removed")
   })
+
+  it.each([["the copy is of an older record", NOW - 9, NOW + DAY], ["its end is over", NOW, NOW - 1], ["it said Coordinator", NOW, NOW + DAY, "coordinator"]] as [string, number, number, ("ad-hoc" | "coordinator")?][])(
+    "a home whose own record ended says Coordinator alone where %s", (_why, iat, until, pattern = "ad-hoc") => {
+      savePattern("ann", "garden", { pattern, iat, until })
+      const drawn = renderToStaticMarkup(render(() => PatternSwitch({
+        home: "garden", by: { api: given.api, anchor: "ann", view: given.keys, lost: new Map([["garden", NOW]]) }, tasks: null })))
+      expect(drawn).toMatch(/aria-pressed="true"[^>]*>.*Coordinator<\/button>/)
+      expect(drawn).not.toContain("passkey removed")
+      expect(drawn).not.toContain("Sign: No coordinator")
+    })
 })

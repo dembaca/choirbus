@@ -79,10 +79,16 @@ export function unsignedLook(look: FollowLook, s: SavedFollow | undefined, keys:
 }
 
 /** The same where the home's newest record, number `lost`, is by a passkey the person removed since (#1768): the hosts
- * follow nobody there until one is signed anew. A copy kept since is by another one. */
-export const removedLook = (look: FollowLook, s: SavedFollow | undefined, lost: number | undefined): FollowLook =>
-  look.value !== "Coordinator" || lost === undefined || followNumber(s) > lost ? look
-    : { value: "Off", to: "Coordinator", why: "passkey removed", removed: true }
+ * follow nobody there until one is signed anew. A copy kept since is by another one; an older copy does not say what
+ * ended, so nothing of it is offered. */
+export function removedLook(look: FollowLook, s: SavedFollow | undefined, lost: number | undefined): FollowLook {
+  if (look.value !== "Coordinator" || lost === undefined || followNumber(s) > lost) return look
+  const off = { value: "Off", why: "passkey removed" } as const
+  return isOlder(s, lost) ? off : { ...off, to: "Coordinator", removed: true }
+}
+
+/** Whether a kept follow is older than the home's newest one, number `lost`, by a passkey removed since. */
+const isOlder = (s: SavedFollow | undefined, lost: number | undefined): boolean => s !== undefined && followNumber(s) < (lost ?? 0)
 
 export const REPO_NOTE = "The repo pattern is compared with the whole git remote as host/path (github.com/acme/* for every repo of acme, github.com/acme/app for one); * stands for any run of characters. A filter, not a boundary: an agent can change its git remote. \"Sandboxed only\" and the hosts are what your host's own server states."
 
@@ -322,7 +328,10 @@ function FollowForm({ to, ownerName, saved, now, followed, noRight }: {
   noRight?: boolean
 }) {
   const home = to.home
-  const [c, setC] = useState<FollowChoice>(saved ?? FOLLOW_DEFAULT)
+  const start = (s: SavedFollow | undefined): FollowChoice => s === undefined || isOlder(s, to.lost) ? FOLLOW_DEFAULT : s
+  const [c, setC] = useState<FollowChoice>(start(saved))
+  const older = isOlder(saved, to.lost), [was, setWas] = useState(older)
+  if (older !== was) { setWas(older); if (older) setC(FOLLOW_DEFAULT) } // the form stood open while that became known
   const set = (patch: Partial<FollowChoice>): void => { setC((was) => ({ ...was, ...patch })) }
   const { state, note, busy, save: send, ready, unsigned, why } = useFollowSave(to)
   const off = noRight === true && c.on // an end is not disabled (#1812); the bus may still refuse it
@@ -330,9 +339,9 @@ function FollowForm({ to, ownerName, saved, now, followed, noRight }: {
   const h = home.name
   const held = !ready || problem !== null || busy
   const save = async (): Promise<void> => {
-    if (problem === null && !await send(c)) setC(loadFollows(to.anchor)[home.name] ?? FOLLOW_DEFAULT)
+    if (problem === null && !await send(c)) setC(start(loadFollows(to.anchor)[home.name]))
   }
-  const offers = offersSave(c, saved, followed)
+  const offers = offersSave(c, older ? undefined : saved, followed)
   const label = saveLabel(c, unsigned)
   return (
     <>

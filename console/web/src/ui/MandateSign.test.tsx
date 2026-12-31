@@ -613,9 +613,11 @@ describe("RT-6.55 step 5 a mandate whose passkey was removed (#1768)", () => {
     expect(page(undefined, undefined, undefined, lost).text()).toContain(MANDATE_END_PENDING)
   })
 
-  it.each([["an end", { coordinator: "", note: "" }], ["one past its end date", { until: NOW - 1 }],
+  it.each([["an end", { coordinator: "", note: "" }], ["a copy of an older record", { iat: at - 1 }], ["one past its end date", { until: NOW - 1 }],
     ["one that ends later today", { until: NOW - NOW % 86400 + 86399 }]])("says nothing of %s", (_what, over) => {
     kept(over)
-    expect(page(undefined, undefined, undefined, lost).text()).not.toContain("passkey removed")
+    const text = page(undefined, undefined, undefined, lost).text()
+    expect(text).not.toContain("passkey removed")
+    expect(text).not.toContain("signed: ")
   })
 })

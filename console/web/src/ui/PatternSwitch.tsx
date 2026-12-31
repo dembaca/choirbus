@@ -69,9 +69,12 @@ export function patternKept(anchor: string, home: string, lost: LostHomes | unde
   return saved !== null && saved.iat <= (lost?.get(home) ?? 0) ? null : saved
 }
 
-/** Whether "No coordinator" ended in the home with the passkey that signed it: it can be signed anew. */
-const endedWithKey = ({ anchor, lost }: PatternBy, home: string): boolean =>
-  lost?.has(home) === true && patternKept(anchor, home, lost) === null && loadPattern(anchor, home)?.pattern === "ad-hoc"
+/** Whether "No coordinator" ended in the home with the passkey that signed it, before its end: it can be signed anew.
+ * Only by a copy of that very record: an older one does not say what ended. */
+function endedWithKey({ anchor, lost }: PatternBy, home: string): boolean {
+  const saved = loadPattern(anchor, home)
+  return saved?.pattern === "ad-hoc" && saved.iat === lost?.get(home) && nowSec() < saved.until
+}
 
 /** Has the passkey sign the record, sends it and only then keeps it in this browser. */
 export async function signPattern(by: PatternBy, home: string, pattern: Pattern, now: number): Promise<SavedPattern> {
