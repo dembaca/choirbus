@@ -2161,7 +2161,7 @@ def _open_homes(doc: Any) -> frozenset[str] | None:
 TRUST_HOMES_MAX = 64
 
 
-def _waiting_homes(view: Any, homes: set[str]) -> set[str]:
+def _waiting_homes(view: Any, homes: set[str]) -> set[str] | None:
     """The open homes without an agent of the person's in which, from 0.134.0, the login service
     still gives their login the trust right (#1902, RT-6.52 step 10a): a signed setting waits there
     for an agent. Its rule, mirrored from the list it answered itself (`View.open_homes`): the
@@ -2169,11 +2169,12 @@ def _waiting_homes(view: Any, homes: set[str]) -> set[str]:
     which release the login service is, but the consumer of the person's own records does: it
     makes that one from 0.134.0 too, so only a session whose reader heard it names such a home.
     With an older login service, or before the homes were read, there is none: the state is the
-    one of #1812, and the page sends as it did."""
+    one of #1812, and the page sends as it did. None then, not an empty set: nothing is known of
+    them, which the session's memory of the homes it saw must not take for a list without any."""
     listed = getattr(view, "open_homes", None)
     own = getattr(getattr(view, "reader", None), "own_trust", None)
     if listed is None or own is None or not own.heard:
-        return set()
+        return None
     return set(sorted(set(listed) - homes)[:max(TRUST_HOMES_MAX - len(homes), 0)])
 
 
@@ -2217,7 +2218,8 @@ async def _trust_state(view: Any, rows: list[dict[str, Any]],
     (`early.Trigger.open_covered`), and one that is not gets its one early renewal like an
     agent's home."""
     homes = {r.get("home", "") for r in rows} - {""}
-    waits = _waiting_homes(view, homes)
+    known = _waiting_homes(view, homes)
+    waits = known or set()
     left = answers.login_fresh_sec(person.auth_time)
     reader = getattr(view, "reader", None)
     trigger = getattr(reader, "early", None) if _operator_reader(view) else None
@@ -2232,17 +2234,23 @@ async def _trust_state(view: Any, rows: list[dict[str, Any]],
         return {h for h in homes
                 if any(r.get("home") == h and r.get("last_login", 0) <= at for r in rows)}
 
+    def open_covered() -> set[str]:
+        # only a list that is known counts as seen: the first one's homes are older than the credential
+        return trigger.open_covered(known) if known is not None else set()
+
     listed = homes | waits
-    trigger.right_homes &= listed   # a home that left this list drops from the memory, before any wait
+    # a home that left this list drops from the memory, before any wait; while the open homes are
+    # not known, those of the last known list stay in it, unnamed in this answer
+    trigger.right_homes &= listed if known is not None else listed | trigger.open_seen
     got = set(trigger.right_homes)
     iat = trigger.credential_iat
     if iat is None:
         return None
-    got |= covered(iat) | trigger.open_covered(waits)
+    got |= covered(iat) | open_covered()
     # the first home not tried yet: one that had its renewal must not stand before the others
     ask = trigger.right_untried(listed - got) if left > 0 else None
     if ask is not None and await early.renew_for_right(reader, ask):
-        got |= covered(trigger.credential_iat or iat) | trigger.open_covered(waits)
+        got |= covered(trigger.credential_iat or iat) | open_covered()
     # only added, never replaced: a slower ask of the same session (two tabs) holds an older list
     # and must not delete what a faster one asked for in the meantime
     trigger.right_homes |= got

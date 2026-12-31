@@ -26,7 +26,7 @@ import { loginOld, otherPerson, thenFresh } from "./freshLogin"
 export interface ForeignIn {
   api: ConsoleApi; me: Operator; data: HomesAnswer | null
   mine?: readonly MyAgent[] | null
-  /** The homes without an agent of theirs that the login may write (#1902, `mayWait`): the record waits there. */
+  /** The homes without an agent of theirs where the login service gives the login the right (#1902, `waitsIn`): the record waits there. */
   waits?: readonly string[]
   view: KeysView | null
   /** What was read back from the bus (RT-6.52 step 1f). */

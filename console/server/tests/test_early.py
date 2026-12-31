@@ -892,3 +892,61 @@ def test_the_consumer_of_the_own_records_is_heard_from_its_first_heartbeat() -> 
     own.take("deliver", b"", {"Status": "100", "Nats-Last-Consumer": "0"}, None, 1, now=1.0)
     assert own.heard is True
 
+
+
+async def test_a_list_not_known_yet_is_no_empty_one() -> None:
+    """#1902: before the person's homes are read, or the consumer of their own records is heard,
+    nothing is known of the open homes: the first list that is known is the session's first, so
+    its homes count as older than the credential and no renewal is asked for them."""
+    person = _fresh_person()
+    for unknown in (lambda t: waiting_view_of(t, None), lambda t: waiting_view_of(t, {"dev", "lab"}, heard=False)):
+        t = trigger_of(Fleet(), "dion")
+        renewed(t, 200)
+        rows = [{"home": "dev", "last_login": 100}]
+        got = await app._trust_state(unknown(t), rows, person)
+        assert got == {"left": got["left"], "covered": ["dev"]}
+        got = await app._trust_state(waiting_view_of(t, {"dev", "lab", "ops"}), rows, person)
+        assert got["covered"] == ["dev", "lab", "ops"] and got["waits"] == ["lab", "ops"]
+        assert t.dials == 1 and not t._tried_right        # no renewal was asked for
+
+
+async def test_a_failed_read_of_the_homes_forgets_no_home_seen() -> None:
+    """#1902: an answer of `GET /v1/homes` that is none drops the session's list until the next
+    read; the homes seen before it are no later ones after it, and one known to be empty stays a
+    first list: a home that comes after it waits for its renewal."""
+    person = _fresh_person()
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    await app._trust_state(waiting_view_of(t, {"lab"}), [], person)
+    got = await app._trust_state(waiting_view_of(t, None), [], person)
+    assert got == {"left": got["left"], "covered": []}
+    got = await app._trust_state(waiting_view_of(t, {"lab"}), [], person)
+    assert got["covered"] == ["lab"] and t.dials == 1 and not t._tried_right
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    got = await app._trust_state(waiting_view_of(t, set()), [], person)    # known, and empty
+    assert got == {"left": got["left"], "covered": []}
+    asyncio.get_running_loop().call_later(0.0, lambda: renewed(t, 400))
+    got = await app._trust_state(waiting_view_of(t, {"new"}), [], person)
+    assert got["covered"] == ["new"] and list(t._tried_right) == ["new"]
+
+
+async def test_a_list_unknown_for_a_while_keeps_the_waiting_homes_covered() -> None:
+    """#1902: a home whose agent ended stays covered as a waiting one by the session's memory
+    alone. A state made while the list is unknown names no waiting home, and takes none from
+    that memory: the home is covered again with the next known list, without a renewal."""
+    person = _fresh_person()
+    for unknown in (lambda t: waiting_view_of(t, None), lambda t: waiting_view_of(t, {"dev", "lab"}, heard=False)):
+        t = trigger_of(Fleet(), "dion")
+        renewed(t, 200)
+        await app._trust_state(waiting_view_of(t, {"dev", "lab"}), [{"home": "dev", "last_login": 100}], person)
+        got = await app._trust_state(waiting_view_of(t, {"dev", "lab"}), [], person)   # the agent ended
+        assert got["covered"] == ["dev", "lab"] and got["waits"] == ["dev", "lab"]
+        got = await app._trust_state(unknown(t), [], person)
+        assert got == {"left": got["left"], "covered": []}
+        got = await app._trust_state(waiting_view_of(t, {"dev", "lab"}), [], person)
+        assert got["covered"] == ["dev", "lab"] and got["waits"] == ["dev", "lab"]
+        assert t.dials == 1 and not t._tried_right        # no renewal was asked for
+        # a home that left a known list is forgotten as before
+        got = await app._trust_state(waiting_view_of(t, {"lab"}), [], person)
+        assert got["covered"] == ["lab"] and t.right_homes == {"lab"}

@@ -48,7 +48,7 @@ let keys: KeysView, cred: string
 let answer: TrustOwn | null | Error
 let mine: MyAgent[] | null
 /** The trust state `/v1/my-agents` says beside the agents (#1812); undefined: a server that says none. */
-let trust: { left: number; covered: string[] } | undefined
+let trust: { left: number; covered: string[]; waits?: string[] } | undefined
 /** The own home whose row is open. */
 let opened: string | null
 const trustSend = vi.fn(async (_: { home: string; envelope: string }) => {})
@@ -1855,5 +1855,28 @@ describe("the Manage page as a whole: what it hands to its homes (#1812)", () =>
     who = fresh
     click(button("Save with passkey"))
     await vi.waitFor(() => { expect(onMe).toHaveBeenCalled() }, 3000)
+  })
+})
+
+describe("RT-6.52 step 1b a home that waits for an agent and is not covered yet (#1902)", () => {
+  it("is a target of the save all the same: a refusal there ends under \"Not updated\", with \"Send again\"", async () => {
+    mine = [{ name: "a", home: "garden", last_login: 0 }]
+    trust = { left: 300, covered: ["garden"], waits: ["recipes"] } // recipes waits for the session's renewal
+    await settled()
+    page().approvals.setView(keys)
+    page().approvals.pick("host")
+    expect(page().settings.noRight).toBeUndefined() // the default still reaches garden
+    trustSend.mockImplementation(async ({ home }) => { if (home === "recipes") throw new TrustRefused("refused", 403) })
+    try {
+      page().settings.sign()
+      page().settings.gesture()
+      await vi.waitFor(() => { expect(loadApprovals("ann")).not.toBeNull() })
+      expect(trustSend.mock.calls.map((c) => c[0].home).sort()).toEqual(["garden", "recipes"])
+      expect(loadApprovals("ann")).toMatchObject({ took: ["garden"], failed: ["recipes"] })
+      expect(html()).toContain("Not updated: recipes")
+      expect(html()).toContain(">Send again<")
+    } finally {
+      trustSend.mockImplementation(async () => {})
+    }
   })
 })

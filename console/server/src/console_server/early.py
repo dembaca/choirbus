@@ -333,6 +333,12 @@ class Trigger:
             seen[home] = -1 if first else self.dials
         return {h for h in homes if self.standing > seen[h]}
 
+    @property
+    def open_seen(self) -> set[str]:
+        """The homes of the last list `open_covered` was asked with (#1902): the caller keeps
+        what it remembers of them while it knows no list."""
+        return set(self._open_seen or ())
+
     def right_untried(self, homes: set[str]) -> str | None:
         """The first of `homes` no renewal for the trust right was asked for yet (#1812), else
         the first whose renewal is still to stand, so its caller waits for that one; None

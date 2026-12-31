@@ -18,7 +18,7 @@ export interface ApprovalsIn {
   /** The person's own agents signed in now (`GET /v1/my-agents`): their homes must take the record, and what
    * they state shows in the rows. Undefined until it was read, null where the service has no such list. */
   mine?: readonly MyAgent[] | null
-  /** The homes without an agent of theirs that the login may write (#1902, `mayWait`): the record waits there. */
+  /** The homes without an agent of theirs where the login service gives the login the right (#1902, `waitsIn`): the record waits there. */
   waits?: readonly string[]
   /** What was read back from the bus (RT-6.52 step 1f). */
   own: Own
