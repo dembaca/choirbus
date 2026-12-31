@@ -315,6 +315,9 @@ bridge:
   mattermost:
     url: ""
     team: ""
+    # CB_BRIDGE_MM_SITE (optional): the site's own address for the console's chat links
+    # (#796), https or loopback http; empty: the console shows no chat link.
+    site: ""
     # Dedicated admin account for the agents' own bots (optional) and the bots' prefix.
     botPrefix: ""
     botKeep: ""
@@ -394,6 +397,8 @@ console:
   directoryCa: {}
   # The dashboard the service tiles on the Stats page link to (CB_CONSOLE_GRAFANA_URL); empty: no link.
   grafanaUrl: ""
+  # The one chat site the bridge's chat links may lead to (CB_CONSOLE_CHAT_SITE); empty: no link.
+  chatSite: ""
   trustedProxies: ""
   # The unattended metrics page (both secrets or neither): the metrics user's seed and the scrape token.
   metrics:

@@ -34,7 +34,7 @@ from urllib.parse import urlsplit
 
 from mcp_types import ElicitRequest, ElicitRequestURLParams, InputRequiredResult
 
-from . import codeflow, hostjoin, login, owners, stats
+from . import codeflow, hostjoin, knownconsoles, login, owners, stats
 
 log = logging.getLogger(__name__)
 
@@ -208,14 +208,14 @@ def _dialog_refusal(call: Round, environ: Mapping[str, str]) -> str:
     return ""
 
 
-def _message(flow: codeflow.Flow) -> str:
+def _message(flow: codeflow.Flow, notice: str = "") -> str:
     """The dialog's text (#1618): the console and the person it signs in, and Keycloak's host,
     which the person checks in the browser, since the link itself is the listener's short one."""
     joined = hostjoin.state().url
     where = urlsplit(joined.console).hostname if joined is not None else ""
     owner = owners.responsible_human()
     keycloak = urlsplit(flow.authorize).hostname or "Keycloak"
-    return (f"Sign in to the agent bus{f' of {where}' if where else ''}"
+    return (f"{notice}{' ' if notice else ''}Sign in to the agent bus{f' of {where}' if where else ''}"
             f"{f' as {owner}' if owner else ''}: the link opens the sign-in at {keycloak} in your "
             "browser. Check that address before you type your password, then choose \"I'm done\". "
             "Where no browser opens (a sandbox), copy the link into the browser on this machine. A "
@@ -255,7 +255,7 @@ async def _ask(call: Round, key: str, flow: codeflow.Flow, task: asyncio.Task[st
     whose answer is round 2 at once (#1302)."""
     if _before(call.protocol, PROTOCOL) and call.elicit is not None:
         return await _ask_itself(call.elicit, key, flow, task)
-    ask = ElicitRequest(params=ElicitRequestURLParams(message=_message(flow), url=flow.link, elicitation_id=key))
+    ask = ElicitRequest(params=ElicitRequestURLParams(message=_message(flow, await knownconsoles.read()), url=flow.link, elicitation_id=key))
     return InputRequiredResult(input_requests={KEY: ask}, request_state=key)
 
 
@@ -267,7 +267,7 @@ async def _ask_itself(elicit: Callable[[str, str, str], Awaitable[Any]], key: st
     withdrawn, so a dialog nobody answers never holds the tool call past the listener's
     codeflow.WAIT_SEC. A second /choirbus:join while it is open sends the same dialog again (the
     same elicitation id), raced against the same sign-in."""
-    dialog = asyncio.ensure_future(elicit(_message(flow), flow.link, key))
+    dialog = asyncio.ensure_future(elicit(_message(flow, await knownconsoles.read()), flow.link, key))
     try:
         await asyncio.wait({dialog, task}, timeout=codeflow.WAIT_SEC + DIALOG_GRACE_SEC,
                            return_when=asyncio.FIRST_COMPLETED)

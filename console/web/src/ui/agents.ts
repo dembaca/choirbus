@@ -1,4 +1,5 @@
 import { AGENT_STATES, HARNESS_LABEL, type AgentCard, type AgentStatsRow, type Ask } from "../api/types"
+import { since } from "../clock"
 
 // The shared words of the agents list and the detail (the groups themselves are
 // the server's, #283: `GET /v1/groups`).
@@ -8,10 +9,17 @@ export function stateClass(state: string): string {
   return (AGENT_STATES as readonly string[]).includes(state) ? state : "other"
 }
 
-/** The state's words for people: `bus` is "on the bus" (reachable, in no turn), every
- * other word as the server sends it. */
+/** The state's words for people: `bus` is "on the bus" (reachable, in no turn), `silent` is
+ * "no response", every other word as the server sends it. */
 export function stateText(state: string): string {
+  if (state === "silent") return "no response"
   return state === "bus" ? "on the bus" : state
+}
+
+/** The pill's words for one card: a silent agent's say for how long (#201). */
+export function stateLabel(card: Pick<AgentCard, "state" | "untakenSince">): string {
+  const word = stateText(card.state)
+  return card.state === "silent" && card.untakenSince ? `${word} · ${since(card.untakenSince)}` : word
 }
 
 /** How a name shows: `text`, marked `shared` when not confirmed (#199); `id` the
@@ -56,6 +64,31 @@ export function agentName(card: Pick<AgentCard, "name" | "displayName" | "stated
     : { text: card.displayName || card.name, shared: false, id: card.name }
   // beside a readable name the server's name, which is never a contested one
   return withAlias(card.alias, plain, card.displayName || card.name)
+}
+
+/** The title of an agent's name: the technical id on the bus, and why a
+ * shared name is not confirmed. */
+export function nameTitle(card: Pick<AgentCard, "name" | "displayName" | "statedName" | "nameShared" | "alias">): string {
+  const n = agentName(card)
+  return n.shared
+    ? `${n.id} · another agent states this name too: not confirmed`
+    : n.id
+}
+
+/** The name a post's author shows (#796): its card's readable name when the
+ * console holds one, else the bus's own short name for it; a person's without
+ * the `hu:` the bus names her by. `id` is the full author token, for a tooltip. */
+export function authorShown(author: string, cards: readonly AgentCard[]): ShownName {
+  if (author.startsWith("hu:")) return { text: author.slice(3), shared: false, id: author }
+  const card = cards.find((c) => c.name === author)
+  return card ? agentName(card) : { text: author, shared: false, id: author }
+}
+
+/** The tooltip of a post author's shown name (#796): the bus's full name for
+ * it, with the shared-name note as nameTitle has it. */
+export function authorTitle(author: string, cards: readonly AgentCard[]): string {
+  const card = cards.find((c) => c.name === author)
+  return card ? nameTitle(card) : author
 }
 
 /** The name an ask's agent shows: its card's when the console holds it,

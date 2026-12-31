@@ -260,3 +260,62 @@ describe("#1767: an ask whose class is not known yet", () => {
     expect(read.classPending).toBeUndefined()
   })
 })
+
+describe("#796: a refused read carries its status and the server's own word", () => {
+  const refuseWith = (status: number, error: string) =>
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error }), { status })))
+
+  it("throws the member lock's 403 with the server's text, so the page can show the lock", async () => {
+    const http = await fresh()
+    refuseWith(403, "you are not a member of this home")
+    const refused = await http.httpApi("").latest("dev", "agent-a").catch((e: unknown) => e)
+    expect(refused).toBeInstanceOf(http.HttpError)
+    expect(refused).toMatchObject({ status: 403, message: "you are not a member of this home" })
+    expect(http.notMemberLock(refused)).toBe(true)
+  })
+
+  it("keeps a halted home's 403 and a gone thread's 404 apart from the lock", async () => {
+    const http = await fresh()
+    refuseWith(403, "this home is halted")
+    const halted = await http.httpApi("").latest("dev", "agent-a").catch((e: unknown) => e)
+    expect(halted).toMatchObject({ status: 403 })
+    expect(http.notMemberLock(halted)).toBe(false)   // a refusal the page reports, no lock
+    refuseWith(404, "the thread's root is not in the stream")
+    const gone = await http.httpApi("").thread("n1:dev:3").catch((e: unknown) => e)
+    expect(gone).toMatchObject({ status: 404, message: "the thread's root is not in the stream" })
+    expect(http.notMemberLock(gone)).toBe(false)
+    expect(http.notMemberLock(new Error("not a member of this home"))).toBe(false)  // no status, no lock
+  })
+
+  it("names a closed home's 403, so no retry is offered for it (#796 review)", async () => {
+    const http = await fresh()
+    refuseWith(403, "the home is closed")
+    const closed = await http.httpApi("").latest("dev", "agent-a").catch((e: unknown) => e)
+    expect(http.homeClosed(closed)).toBe(true)
+    expect(http.notMemberLock(closed)).toBe(false)   // the lock is the member's 403 alone
+    refuseWith(403, "you are not a member of this home")
+    const refused = await http.httpApi("").latest("dev", "agent-a").catch((e: unknown) => e)
+    expect(http.homeClosed(refused)).toBe(false)
+  })
+})
+
+describe("#1812: /v1/my-agents with the trust state of the login", () => {
+  const answers = (status: number, body: unknown): void => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status })))
+  }
+
+  it("hands the agents and the trust state on, and leaves it out where the server says none", async () => {
+    const http = await fresh()
+    const agents = [{ name: "agent-a", home: "dev", last_login: 7 }]
+    answers(200, { agents, trust: { left: 480, covered: ["dev"] } })
+    expect(await http.httpApi("").myAgents()).toEqual({ agents, trust: { left: 480, covered: ["dev"] } })
+    answers(200, { agents }) // a console server before 0.134.0, or right after the login
+    const bare = await http.httpApi("").myAgents()
+    expect(bare).toEqual({ agents })
+    expect(bare !== null && "trust" in bare).toBe(false)
+    answers(200, {})
+    expect(await http.httpApi("").myAgents()).toEqual({ agents: [] })
+    answers(404, {}) // a login service without the route
+    expect(await http.httpApi("").myAgents()).toBeNull()
+  })
+})

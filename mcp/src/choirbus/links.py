@@ -109,7 +109,7 @@ _BACKSLASHED = re.compile(r"(?i)(?:https?:|(?=[/\\]{2}|www\.))/*+(?:[^/?#\\]++)?
 _ADDRESS = re.compile(r"://|^www\.|^[\w-]+(?:\.[\w-]+)+/", re.I)
 # A label that names a host (RT-6.15 step 4): dotted, its last part a
 # top-level domain (starts with a letter, `xn--` too), or an IPv4 address.
-# `RT-6.5`, `0.65.6` and `v1.2` name none.
+# `RT-6.6`, `0.65.6` and `v1.2` name none.
 _NAME = re.compile(r"[\w-]+(?:\.[\w-]+)*\.[^\W\d_][\w-]*|[0-9]{1,3}(?:\.[0-9]{1,3}){3}")
 _SAFE = "/?#[]@!$&'()*+,;=:%~"
 # What a label may wear around the host without hiding it: code and emphasis

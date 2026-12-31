@@ -112,6 +112,16 @@ def test_never_only_with_every_input_certain_and_the_question_leaves_no_trace(ho
     assert _now().kind == NEVER
 
 
+def test_the_mandate_s_ground_needs_no_carrier(host: Path) -> None:
+    """#1383's blocker: the carrier check waits for a trust stream that an empty one
+    never delivers — a host without any passkey would stay unsure forever and lose its mandate.
+    The mandate's ground leaves that check out; the attestation alone says whether the owner
+    ever had a key list."""
+    follow.reset()  # nothing delivered: the carrier is unread, and an empty stream never will
+    assert _now().kind == UNSURE                                             # the whole standing waits for it
+    assert ownerkeys.standing(AT, everpinned.MANDATE_CHECKS).kind == NEVER   # the mandate's ground does not
+
+
 # --- once --------------------------------------------------------------------------------------
 
 def _pin(monkeypatch: pytest.MonkeyPatch, line: str, name: str = "CB_OWNER_PIN") -> None:

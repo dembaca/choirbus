@@ -81,7 +81,7 @@ async def _reconnect(monkeypatch, inbox: WebSocketInbox) -> list[dict]:
     inbox.watched_channel_ids = {WORK}
     try:
         await inbox.connect()
-        events = await inbox.wait_for_events(timeout_sec=0.2, agent=False)
+        events = await inbox.wait_for_events(timeout_sec=0.2)
         return await server._event_items(events)
     finally:
         await inbox.close()

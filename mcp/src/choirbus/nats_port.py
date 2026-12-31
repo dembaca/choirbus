@@ -237,12 +237,12 @@ BRIDGE_TTL_SEC = 300.0  # how long "CB_MM_BRIDGE_BOT is no bot account" holds be
 GAP_NOTE_SEC = 86400.0  # how long bus_info names posts that may be missing after a restart (RT-6.35 step 3a)
 COPY_READ_CAP = 1000  # Mattermost's most posts in one read after a time: a read this long may be cut
 COPY_SETTLE_SEC = 5.0  # a copy younger than this is not passed by the count (a replica may lag)
+COPY_WORDS_MAX = 4096  # the bridge's words on its own posts a port keeps (ADR-046): the oldest goes first
 ASK_AT_SLACK_SEC = 2.0  # an open ask's time against its post's in the memory (plan B piece 6)
 ASK_PIECE = 6  # plan B's piece of asks to humans and their answers (RT-6.11 step 7)
 REPLY_PIECE = 7  # plan B's piece of replies and reactions to a person's post (RT-6.42 step 13)
 FILES_PIECE = 8  # plan B's piece of files over the bridge (RT-6.23, RT-6.33)
 MM_WHERE_MAX = 10_000  # Mattermost posts whose channel the session remembers (plan B piece 7)
-RELAY_NAMES_MAX = 1000  # bot ids whose username a relayed DM stated (RT-6.47)
 MM_REACTORS_MAX = 1000  # senders per channel of reactions on Mattermost posts (plan B piece 7)
 MM_REACTS_MAX = 2000  # Mattermost posts whose agents' reactions the session keeps for its reads (_mm_reacts)
 MM_REACTS_SEC = 86_400  # how long such a post's reactions are kept after its newest one (the watch's day)
@@ -547,11 +547,7 @@ class BusLike(Protocol):
 
     async def wait_channel_ids(self, timeout: float) -> dict[str, str] | None: ...
 
-    def anchor_of_account(self, account: str) -> str: ...
-
     def approver(self, anchor: str) -> bool: ...
-
-    def bound_accounts(self) -> dict[str, str]: ...
 
 
     def bot_of(self, agent: str) -> str: ...
@@ -565,10 +561,6 @@ class BusLike(Protocol):
     def card_of(self, agent: str) -> natsbus.PresenceCard: ...
 
     def member_names(self, channel: str) -> list[str]: ...
-
-    def account_person(self, account: str) -> tuple[str, str] | None: ...
-
-    def accounts_of(self, anchor: str) -> list[str]: ...
 
     @property
     def synced(self) -> bool: ...
@@ -657,6 +649,78 @@ def parse_post_id(value: str) -> tuple[str, int] | None:
     return (m["channel"], int(m["seq"])) if m else None
 
 
+class BridgeWord(NamedTuple):
+    """The bridge's word on one of its own Mattermost posts, from a history answer's `copies` or `notes`
+    (ADR-046, RT-6.42 step 11): the bus id `of` the post it copies, with that post's NATS `sender` and the
+    stream's timestamp `at` of the original in nanoseconds ("" and 0 where the bridge's id map names
+    none: such a word proves no copy); or, with `note`, the post a note line of the bridge is about."""
+
+    of: str
+    home: str
+    seq: int
+    sender: str = ""
+    at: int = 0
+    note: bool = False
+
+    @property
+    def at_ms(self) -> int:
+        """`at` as the milliseconds this host holds for the original (`stream_ms`); 0 for no time."""
+        return stream_ms(self.at) if self.at else 0
+
+
+def stream_ms(ns: int) -> int:
+    """The milliseconds this host holds for a post whose stream timestamp is `ns` nanoseconds: the
+    delivery's seconds (`natsbus.parse_ack`) times 1000, cut, as `_on_post` sets a post's `create_at`.
+    The bridge's `at` (ADR-046) is compared through it, so both sides hold the same number."""
+    return int(ns / 1e9 * 1000)
+
+
+def _word_seq(channel: str, of: Any) -> int | None:
+    """The sequence of a bus id of `channel` in a bridge's word, None for anything else."""
+    got = parse_post_id(of) if isinstance(of, str) else None
+    return got[1] if got is not None and got[0] == channel else None
+
+
+def _copy_word(channel: str, mm_id: Any, entry: Any) -> BridgeWord | None:
+    """One entry of a history answer's `copies`, read strictly: a Mattermost id, `of` a bus id of the asked
+    channel, `sender` "" or a NATS name, `at` a whole number of nanoseconds below 2**63 (absent: 0). None for any other."""
+    if not isinstance(mm_id, str) or not _ID.fullmatch(mm_id) or not isinstance(entry, Mapping):
+        return None
+    seq, sender, at = _word_seq(channel, entry.get("of")), entry.get("sender", ""), entry.get("at", 0)
+    if seq is None or not isinstance(sender, str) or isinstance(at, bool) or not isinstance(at, int):
+        return None
+    if not 0 <= at < 2 ** 63:  # a time the stream can give
+        return None
+    if sender and not is_nats_user(sender):
+        return None
+    return BridgeWord(post_id(channel, seq), channel, seq, sender, at)
+
+
+def _note_word(channel: str, mm_id: Any, of: Any) -> BridgeWord | None:
+    """One entry of a history answer's `notes`, read strictly; None for any other."""
+    seq = _word_seq(channel, of)
+    if seq is None or not isinstance(mm_id, str) or not _ID.fullmatch(mm_id):
+        return None
+    return BridgeWord(post_id(channel, seq), channel, seq, note=True)
+
+
+def _with_copies(last: Mapping[str, Any] | None, parts: Sequence[Mapping[str, Any]]) -> Mapping[str, Any] | None:
+    """A history answer's last result with the `copies` of all its parts (ADR-046), where a part carried the key."""
+    said = [c for c in (part.get("copies") for part in parts) if isinstance(c, Mapping)]
+    if not said or last is None:
+        return last
+    return {**last, "copies": {i: e for c in said for i, e in c.items()}}
+
+
+def _named(ch: str, raw: Mapping[str, Any], bus_id: str | None, said: Mapping[str, Any] | None) -> bool:
+    """Whether a history answer's `copies` (`said`) names the post `raw` the copy of `bus_id`; yes for an answer
+    without the key (None), from a bridge that proves no copies."""
+    if said is None:
+        return True
+    word = _copy_word(ch, _text(raw, "id"), said.get(_text(raw, "id")))
+    return word is not None and word.of == bus_id
+
+
 def _copy_bus_id(ch: str, raw: Mapping[str, Any], props_prefix: str) -> str | None:
     """#1629: the bus id of `ch` a bridge copy in a history answer carries in its
     `<props_prefix>nats_id`, None for a post that is no bot's or names no post of `ch`."""
@@ -742,6 +806,17 @@ def console_emoji(choice: str, answers: int) -> str | None:
 
 def is_person(user_id: str) -> bool:
     return user_id.startswith(PERSON)
+
+
+def _loading_refusal(to: str) -> str:
+    """A DM refused while the presences are not read yet (RT-6.36 step 7, #1640): the name may be an agent's not
+    read yet, so nothing is said of it."""
+    return f"the list of agents is still loading: nothing sent to {to}; try again in a moment"
+
+
+def _person_refusal(to: str) -> str:
+    """A DM to a person is refused (RT-6.36 step 7, RT-6.47): people are asked with ask_human."""
+    return f"{to} is a person: ask people with ask_human; nothing sent"
 
 
 def _remember(keys: OrderedDict[tuple[str, ...], float], key: tuple[str, ...]) -> None:
@@ -1254,6 +1329,10 @@ class NatsPort:
         self._keys = _Keys()
         self._person_names: dict[str, str] = {}  # person id -> the name the bridge last showed
         self._mm_post_channel: OrderedDict[str, str] = OrderedDict()  # Mattermost post id -> channel name
+        # ADR-046: what the bridge's history answers said of its own posts, by Mattermost id (`_take_words`)
+        self._bridge_words: OrderedDict[str, BridgeWord] = OrderedDict()
+        self._proving: set[str] = set()  # the channels whose bridge answered `copies`: it proves its copies
+        self._shown_words: OrderedDict[str, str] = OrderedDict()  # a shown copy's bus id -> its Mattermost id
         # Plan B piece 6: people's replies in the thread of a NATS post (an ask's), by Mattermost id
         self._person_replies: OrderedDict[str, Post] = OrderedDict()
         # Those on their way to the agent, trusted as ever (not `stale`), by id: the root and the person (`told`)
@@ -1273,16 +1352,10 @@ class NatsPort:
         # (channel, Mattermost post id) -> {(emoji, author id): ms}: agents' reactions on a person's post as
         # they came over NATS, for the reads of that very channel (the bridge's history has no bot's, #845)
         self._mm_reacts: OrderedDict[tuple[str, str], dict[tuple[str, str], int]] = OrderedDict()
-        # RT-6.47: the bot ids a relayed DM named, so a bot-less session can show and answer it,
-        # and the bot description the bridge stated, for the owner's rule
-        self._relay_names: dict[str, str] = {}
         # bot id -> NATS name, from every fresh bot record this session read (_bots2), newest last,
         # kept after the record expires: only for the task rows' authors (bot_agents), never for
         # rights, owners or approvals (RT-6.14 step 3, #1586)
         self._seen_bots: dict[str, str] = {}
-        self._relay_descriptions: dict[str, str] = {}
-        self._relay_owners: dict[str, str] = {}  # bot id -> the owner the bridge checked (RT-6.47)
-        self._relay_anchors: dict[str, str] = {}  # bot id -> the checked owner's anchor (#472)
         self._people_ids: dict[str, str] = {}  # channel name -> Mattermost id, for the bus's channels
         self._people_miss: dict[str, float] = {}  # channel name -> monotonic time its id was not readable
         self._switched: set[str] = set()  # channels whose people came over NATS at the last look
@@ -1344,9 +1417,6 @@ class NatsPort:
         # RT-6.65 step 4: the nonce a console answer spent and that answer, when its hand-over failed after it
         self._claimed: tuple[str, approvals.Binding | None] | None = None
         self._claim_lock = threading.Lock()  # `_spend`: a cancelled claim ends before the next one looks
-        # ... and those judged with one: plan B piece 4 judges every other event of a bound
-        # Mattermost account at the read, by that account's record then (`unapproved`)
-        self._approved: OrderedDict[tuple[str, ...], float] = OrderedDict()
         self._watch: asyncio.Task[None] | None = None
         self._homes_task: asyncio.Task[None] | None = None  # #825: the grant check after the start
         # The HELLO card's data the presence carries (RT-6.37, ADR-015); the MCP server sets
@@ -1555,7 +1625,6 @@ class NatsPort:
                 bus.on_gap, bus.on_gap_over = self._gap_kept, self._gap_ended  # RT-6.35 step 3a: on disk
                 bus.on_person_dm = self._on_person_dm  # plan B piece 10 (RT-6.13 step 7)
                 bus.person_dm = True  # RT-6.67 step 9: stated in every presence
-                bus.on_relay_dm = self._on_relay_dm  # RT-6.47: a DM the bridge relayed
                 refusals.reports.keyed(key)
                 bus.on_mirror_refused = refusals.reports.report  # RT-6.47 step 13
                 bus.on_answer = self._on_console_answer  # a person's answer from the console (RT-6.11 step 8)
@@ -2572,28 +2641,50 @@ class NatsPort:
         bridge's bot of it (bridge_name: the record bound to the name's owner; since #991 also
         foreign_bridge_name, the same record for an agent of another home). Never a name a
         presence states of itself. '' for none, and for a `to` that would name two."""
+        found = self._fresh_named(to)
+        return next(iter(found)) if len(found) == 1 else ""
+
+    def _fresh_named(self, to: str) -> set[str]:
+        """Every fresh NATS name `to` names the ways `named` reads (#402, #413): more than one
+        only where two agents' records state one readable name (never honestly), which `named`
+        then leaves unnamed, no guess, and `dm_refusal` calls ambiguous."""
         bus = self._live()
         want = to.strip().lstrip("@").lower()
         if bus is None or not want:
-            return ""
+            return set()
         fresh = [n for n in bus.presence_snapshot() if bus.presence_of(n) != "offline"]
         found = {n for n in fresh if n.lower() == want and is_nats_user(n)}
-        # #413: the bare readable name, only from the fresh records — two agents'
-        # records naming one (never honestly) leave it unnamed, no guess.
-        found |= {n for n in fresh if self.alias_of(n).lower() == want}
+        found |= {n for n in fresh if self.alias_of(n).lower() == want}  # #413: only the fresh records
         found |= self._named_by_bot(fresh, want)
-        return next(iter(found)) if len(found) == 1 else ""
+        return found
 
     def _kept_hits(self, bus: BusLike, want: str) -> tuple[list[str], bool]:
         """(the kept, not fresh names `want` names, whether a fresh agent names it too): by the
         NATS name itself or by the readable name of any record the bus kept (attestations_of,
-        24 h; alias_of knows the fresh one only), RT-6.36 step 7 (#1640)."""
+        24 h; alias_of knows the fresh one only), RT-6.36 step 7 (#1640); either also as the
+        bridge's bot of it, the `shown_as` a post showed (_kept_forms, #1746)."""
         snap = bus.presence_snapshot()
+        wants = self._kept_forms(bus, want)
         named = [n for n in snap
-                 if (n.lower() == want and is_nats_user(n))
-                 or any((a.alias or "").lower() == want for a in bus.attestations_of(n))]
+                 if (n.lower() in wants and is_nats_user(n))
+                 or any((a.alias or "").lower() in wants for a in bus.attestations_of(n))]
         fresh = any(bus.presence_of(n) != "offline" for n in named)
         return [n for n in named if bus.presence_of(n) == "offline" and bus.dm_lane_of(n)], fresh
+
+    def _kept_forms(self, bus: BusLike, want: str) -> set[str]:
+        """`want` and the name it stands for as the bridge's bot of a kept agent (#1746): the rest
+        after a home's bridge prefix (the NATS name or the readable name), and the agent whose
+        bridge bot record, fresh or stale, names the bot `want` (recorded_bot: a home whose prefix
+        this session does not know). The bridge alone names its bots so, and the DM goes to the
+        NATS name, which only that session reads: it decides no trust."""
+        forms = {want}
+        for home in self._homes:
+            prefix = bus.bridge_prefix(home).lower()
+            if prefix and len(want) > len(prefix) and want.startswith(prefix):
+                forms.add(want[len(prefix):])
+        if agent := bus.recorded_bot(want):
+            forms.add(agent.lower())
+        return forms
 
     def named_signed_off(self, to: str) -> str:
         """The one signed-off or lapsed NATS name `to` names (RT-6.36 step 7, #1640): a kept
@@ -2622,15 +2713,14 @@ class NatsPort:
             return ""
         loading = not getattr(bus, "synced", True)  # the presences are not read yet (start, reconnect)
         if loading and self._waits_for_presences(hits, want):
-            return (f"the list of agents is still loading: nothing sent to {want}; "
-                    "try again in a moment")
+            return _loading_refusal(want)
         if len(hits) > 1:
             return (f"{to.strip()} is ambiguous: it names {len(hits)} signed-off agents "
                     f"({', '.join(sorted(hits))}); nothing sent: address one by its NATS name")
         if hits:  # exactly one: `named_signed_off` sends it over NATS, nothing to say
             return ""
         snap = bus.presence_snapshot()
-        if not self._is_agent_name(want):  # a bridge bot is dm_relay's to judge
+        if not self._is_agent_name(want):  # a bridge bot or another username: dm_refusal's to judge
             return ""
         if want not in snap:
             return f"no agent of that name is known: nothing sent to {want}"
@@ -2662,11 +2752,61 @@ class NatsPort:
     async def direct_channel_with_bot(self, username: str) -> str:
         """No Mattermost DM channel for a session without a bot (RT-6.36 step 7, #402, ADR-032):
         refused before any Mattermost call, with the NATS name to mention instead when `username`
-        is one."""
+        is one, and `ask_human` for a person this session knows (`_person_named`)."""
         to = username.strip().lstrip("@")
+        if self._person_named(to):
+            raise ValueError(_person_refusal(to))
         name = self.named(username)
         raise ValueError(f"this session has no bot to DM from: nothing sent to {to}; mention it "
                          f"in its home{f' (@{name})' if name else ''}")
+
+    def dm_refusal(self, username: str) -> str:
+        """Why a DM that went over no NATS lane is refused (RT-6.36 step 7): agents get no way to
+        Mattermost (#1746, RT-6.47), so whatever `dm` did not carry is refused here, by this server,
+        and nothing is asked of the bridge. A session without a channel says why (`alone`); a
+        signed-off or unknown agent's name, `dm_unreachable`'s word; a person this session knows,
+        `ask_human`; an agent of this bus without a DM lane now, to mention it in its home; a name two
+        running agents carry, ambiguous, with the NATS names to use; any other name (a Mattermost bot
+        that is no Choirbus agent, a person this session does not know) is no agent it knows, or, while
+        the presences are not read yet, not known yet. While the bus is not connected, no name is
+        judged: what it reads of the agents may be old, so that is the reason, and the sender tries
+        again later."""
+        to = username.strip().lstrip("@")
+        if why := self.alone():
+            return f"nothing sent: {why}"
+        if self._fatal is not None:
+            return f"nothing sent: {self._fatal}"
+        if self._bus is None or not self._bus.connected:
+            return f"the bus is not connected right now: nothing sent to {to}; try again later"
+        if why := self.dm_unreachable(to.lower()):
+            return why
+        if self._person_named(to):
+            return _person_refusal(to)
+        if name := self.named(username):
+            return (f"{name} reads no direct message over NATS now: nothing sent to {to}; mention it in its "
+                    f"home (@{name})")
+        if len(many := self._fresh_named(to)) > 1:
+            return (f"{to} is ambiguous: it names {len(many)} agents ({', '.join(sorted(many))}); nothing sent: "
+                    "address one by its NATS name")
+        if not getattr(self._bus, "synced", True):  # an agent of the name may not be read yet
+            return _loading_refusal(to)
+        return f"no agent of that name is known: nothing sent to {to}; a person is asked with ask_human"
+
+    def _person_named(self, to: str) -> bool:
+        """Whether `to` names a person this session knows: a person's NATS id (`hu:<anchor>`), a name the
+        bridge showed a person's post or DM under, or the owner or a trusted human its own attestation
+        names. Display names only: it decides no trust, only the words of a refusal."""
+        want = to.strip().lstrip("@").lower()
+        if not want:
+            return False
+        if is_person(want):
+            return True
+        names = {n.lower() for n in self._person_names.values()}
+        bus = self._live()
+        att = bus.attestation_of(bus.name) if bus is not None else None
+        if att is not None:
+            names |= {att.owner_name.lower(), *(n.lower() for _, n in att.trusted)}
+        return want in names - {""}
 
     # --- a home's signed records over HTTP, from the bridge (records.py; RT-6.26, RT-6.31) ---
     async def mandate_record(self, channel_id: str) -> str | None:
@@ -2843,18 +2983,6 @@ class NatsPort:
         """CB_MM_BRIDGE_BOT, the bridge bot's username; "" when none is set."""
         return self._bridge_bot
 
-    async def _bridge(self) -> str:
-        """The bridge bot's Mattermost id: always "", no session has a token to read it with
-        (#457, ADR-032); the bridge's copies are told by the bots' records."""
-        return ""
-
-    async def _in_home(self, channel_id: str) -> bool:
-        try:
-            return await self.is_nats_channel(channel_id)
-        except Exception as exc:  # noqa: BLE001 — not known: kept
-            log.debug("nats: the homes are not known (%s): a copy is kept", type(exc).__name__)
-            return False
-
     def bot_prefix_of(self, home: str) -> str:
         """The bridge's bot prefix for the home ("" none known), for the mention rule
         (tasks.is_agent_name, RT-6.6 step 5)."""
@@ -2888,13 +3016,12 @@ class NatsPort:
         bots on, the mirror posts this session's own post under the session's own bot, so
         that bot is the copy's author for this session's own NATS name (#429 point 5).
 
-        Plan B piece 2 (RT-6.37 step 6): an id the bridge's fresh bot record or the login
-        service's account record knows (_known2) is judged by them alone, with no Mattermost
-        read. A session without a bot has no other way to tell a copy (#457): it asks no
+        Plan B piece 2 (RT-6.37 step 6): an id the bridge's fresh bot record knows (_known2) is
+        judged by it alone, with no Mattermost read. A session without a bot has no other way to tell a copy (#457): it asks no
         Mattermost, and for an id no fresh record knows it takes the bridge's record of that bot
         id even when stale, or not owned_link's (`recorded_agent`; the bus keeps every record
-        natsbus.MAX_AGE_SEC): the copies of an agent that left, or whose owner's account record
-        is missing, stay copies, and such a record grants nothing else."""
+        natsbus.MAX_AGE_SEC): the copies of an agent that left stay copies, and such a record
+        grants nothing else."""
         bus = self._live()
         if bus is not None and user_id and senders and bus.name in senders:
             mine = identity.key_now(self)
@@ -2947,21 +3074,34 @@ class NatsPort:
             return None
         if home is None or got[0] != home:
             return None
-        return got[1] if await self._bridge_author(home, got[1], post.user_id) else None
+        return got[1] if await self._bridge_author(home, got[1], post.user_id, post.id, post.create_at) else None
 
-    async def _bridge_author(self, home: str, seq: int, user_id: str) -> bool:
+    async def _bridge_author(self, home: str, seq: int, user_id: str, mm_post: str = "", made: int = 0) -> bool:
         """Whether `user_id` is the author the bridge copies a NATS post of `home` under: the
-        bridge bot, or the bot `<bot prefix><sender>` of that post's own NATS sender (one the
-        session has). The one author check the live path uses (`_copy_of`), shared by history.
+        bot `<bot prefix><sender>` of that post's own NATS sender (one the session has; no session
+        can read the bridge bot's own id, #457, ADR-032). The one author check the live path uses
+        (`_copy_of`), shared by history.
+
+        A second proof beside the bots' records (ADR-046, RT-6.42 step 11): the bridge named the
+        Mattermost post `mm_post` the copy of exactly this post in a history answer (`_said_copy`),
+        whichever bot it stands under: the bridge's shared one, or one whose record is gone. Either
+        proof is enough. A number used again is another post: where the bridge's word names a time for the copy
+        that is not the one this host holds for the post, the bot's record does not make it this post's copy
+        (`_said_another`). A copy is never older than its original: one made (`made`, the Mattermost
+        post's `create_at`) before the time this host holds for the post is no copy of it by either proof
+        (`_older_than_original`).
 
         After a restart the memory may have fallen out, so the sender of a copy is unknown.
         The session's own bot is still the copy's author for a sequence that is an open ask of
         this session (`_asks`, RT-6.11 step 7), and only for one: any other unknown sequence
         names no sender and is no copy.
         """
-        bridge = await self._bridge()
-        if bridge and user_id == bridge:
+        if self._older_than_original(home, seq, made):
+            return False  # a copy is never older than its original
+        if mm_post and self._said_copy(home, seq, mm_post):
             return True
+        if mm_post and self._said_another(home, seq, mm_post):
+            return False  # a number used again is another post
         sender = self._sender_of(home, seq)
         if sender is not None:
             return await self._agent_bot(user_id, home, {sender})
@@ -3093,18 +3233,14 @@ class NatsPort:
             seq <= self._highest.get(home, -1) and not watermark.within(missing, seq))
 
     async def mirrored_reaction(self, reaction: Reaction, channel_id: str) -> bool:
-        """A reaction in this session's NATS home of the bridge bot, or of the bot
+        """A reaction in this session's NATS home of the bot
         `<bot prefix><sender>` of a NATS sender of the home the session has a post or reaction
         of: the copy of a NATS reaction (the bridge reacts on its own copies only, and a
         reaction has no props)."""
-        bridge = await self._bridge()
-        mine = bool(bridge) and reaction.user_id == bridge
-        if not mine and not any(self._bot_prefix(h) for h in self._channels()):
+        if not any(self._bot_prefix(h) for h in self._channels()):
             return False
         if not channel_id:
             return False  # no Mattermost to ask which channel the post is in: not known, kept
-        if mine:
-            return await self._in_home(channel_id)
         try:
             home = await self.nats_name(channel_id)
         except Exception:  # noqa: BLE001 — not known: kept
@@ -3121,9 +3257,10 @@ class NatsPort:
         return {s for s in got if is_nats_user(s)}
 
     async def _copiers(self, home: str) -> bool:
-        """Whether the home can have the bridge's copies: the bridge bot is a bot account, or
-        the bridge's signal named a bot prefix (one read for a batch)."""
-        return bool(self._bot_prefix(home)) or (bool(self._bridge_bot) and bool(await self._bridge()))
+        """Whether the home can have the bridge's copies:
+        the bridge's signal named a bot prefix (one read for a batch), or the home's bridge proves
+        its copies in its history answers (ADR-046)."""
+        return bool(self._bot_prefix(home)) or home in self._proving
 
     async def _unmirrored(self, home: str, posts: list[Post], *, after_mark: bool = False) -> list[Post]:
         """Mattermost's posts of the NATS home without the bridge's copies; `after_mark` (a read of what came
@@ -3169,7 +3306,6 @@ class NatsPort:
             return True
         if await self._person_on_mattermost(event):
             return True
-        self._judge_on_mattermost(event)  # plan B piece 4
         self._note_mattermost(event)
         if isinstance(event, PostEvent) and self._ids is not None:
             # plan B piece 7: a reaction on a post of a channel not over NATS stays on Mattermost
@@ -3294,20 +3430,14 @@ class NatsPort:
         return token, bus
 
     def _file_author(self, answer: Mapping[str, Any]) -> dict[str, Any]:
-        """The fetched file's author, judged by the rule a Mattermost account
-        approves by (_account_approves, RT-6.41 step 6): a bot account is an
-        agent's; a person's file is trusted only when the login service's
-        record binds the posting person's account to one of this session's
-        attested trusted anchors; without a fresh own attestation, or unsure,
-        it stays not trusted (RT-6.16), and a foreign owner is not told apart
-        here."""
+        """The fetched file's author: a bot account is an agent's; a Mattermost
+        account approves nothing (may_approve), so a person's file stays not
+        trusted (RT-6.16), and a foreign owner is not told apart here."""
         out: dict[str, Any] = {"author": str(answer.get("author_name") or answer.get("author") or ""),
                               "from_trusted_human": False, "from_agent": False}
         if answer.get("bot"):
             out["from_agent"] = True
             return out
-        uid = str(answer.get("author") or "")
-        out["from_trusted_human"] = bool(uid) and self._account_approves(uid)
         return out
 
 
@@ -3541,25 +3671,22 @@ class NatsPort:
                  file_ids: Sequence[str] = ()) -> str:
         """A direct message to another agent (plan B piece 3, ADR-014 phase 5): its answer is
         the NATS name of the recipient the message went to over the bus's own subject
-        `<bus>.dm.<recipient>.<sender>`, and '' when the caller keeps the Mattermost DM.
+        `<bus>.dm.<recipient>.<sender>`, and '' when it went nowhere.
 
-        Over NATS when this home runs agent DMs over NATS (the switch always on (ADR-032)) and
-        the recipient names that too in its presence, or (RT-6.36 step 7) when this sender has
-        no Mattermost path of its own - no bot here, or none the recipient's presence names -
-        and the recipient says it reads its DM lane. The two are linked either way: the username
-        `to` is a Mattermost bot whose status carries the tag of a fresh NATS name whose presence
-        names that very bot (RT-6.37, the one test of a link). A person, an unknown name, an
-        unlinked or absent recipient, a recipient whose flags are off or not stated, files, an
-        ask and a reply (a DM has no thread) all give '': the caller sends the Mattermost DM as
-        before, the relay through the bridge (`dm_relay`), or refuses it (RT-6.36 step 7). A
-        send that was made over NATS and fails raises: nothing falls back to Mattermost, as for
-        a post."""
+        Over NATS when `to` names one agent (`_dm_linked`: its NATS name, its readable name or
+        the bridge's bot of either; a fresh one, else one signed-off or lapsed whose presence is
+        kept) and that agent's presence states that its home runs agent DMs over NATS (the switch
+        always on, ADR-032) or that it reads its DM lane (RT-6.36 step 7). A person, an unknown
+        name, a recipient whose flags are off or not stated, files, an ask, a reply (a DM has no
+        thread), a session without a channel and a bus that is not connected all give '': the
+        caller refuses it (`dm_refusal`, RT-6.36 step 7); there is no other way, nothing goes to
+        the bridge (RT-6.47). A send that was made over NATS and fails raises, as a post does."""
         if not to.strip() or root_id or file_ids:
             return ""
         if a2a.kind_of({"props": props or {}, "message": message}) == a2a.ASK:
             return ""  # an ask is for people: Mattermost
         if self.alone():
-            return ""  # dm_relay refuses it with the reason
+            return ""  # dm_refusal says why
         bus = self._bus if self._fatal is None else None
         if bus is None or not bus.connected:
             return ""
@@ -3568,17 +3695,6 @@ class NatsPort:
             return ""
         await bus.dm(recipient, for_people(message), props=wire_props(props, self._s.props_prefix))
         return recipient
-
-    async def dm_agent(self, to: str) -> str:
-        """The NATS name linked to the bot username `to`, '' when none is (RT-6.37's one test
-        of a link, read as `_dm_linked` does): the agent a DM to `to` belongs to, whether or not
-        its home runs agent DMs over NATS. A Mattermost DM to it settles the open DMs that name
-        left, as a DM over NATS does (RT-6.2 step 2, RT-6.36 step 7). A bot whose presence is
-        not linked (a person's, another agent's bot) names nobody."""
-        bus = self._bus if self._fatal is None else None
-        if bus is None or not bus.connected:
-            return ""
-        return await self._dm_linked(bus, to)
 
     async def dm_away(self, name: str) -> bool:
         """Whether the NATS agent `name` is offline right now (RT-6.36 step 7): a DM sent to it
@@ -3600,57 +3716,11 @@ class NatsPort:
             return ""
         return f"{'signed off' if seen[1] == 'bye' else 'not seen'} since {_clock_of(seen[0], bus.server_now or time.time())}"
 
-    async def dm_relay(self, to: str, message: str, *, props: dict[str, Any] | None = None) -> str:
-        """A direct message through the bridge with this session's own bot (RT-6.36 step 7,
-        #460): for a session with no Mattermost path of its own, the bridge posts into the DM
-        with the bot `to` names, under the agent's own bridge bot. Its answer is the
-        recipient's Mattermost username, '' when this session holds a bot and sends as before.
-
-        The request is `<req>.dm.<agent>` with exactly `to`, `text` and the prefixed props (the
-        bridge refuses any other key); the bridge refuses a person (`ask people with
-        ask_human`), the bridge bot and its own agent bots. Before asking, an ask is refused
-        here (it is for a person, RT-6.36 step 7), and so is a bridge agent bot, whose agent is
-        on NATS without a DM lane (an older release). A bridge without the kind answers `not
-        built`, said as `no DM relay on this bridge yet`. Its answer names the post and the
-        direct channel it wrote (`{"post": <id>, "channel": <id>}`), not the recipient, so the
-        caller's answer repeats the name it gave. Answers '' without a bus or a connected one;
-        a refusal raises ValueError in plain words, a bridge that did not answer RequestError:
-        nothing falls back to Mattermost. A session without any channel sends none (`alone`)."""
-        if why := self.alone():
-            raise ValueError(f"nothing sent: {why}")
-        bus = self._bus if self._fatal is None else None
-        if bus is None or not bus.connected:
-            return ""
-        from . import requests
-
-        username = to.strip().lstrip("@").lower()
-        if a2a.kind_of({"props": props or {}, "message": message}) == a2a.ASK:
-            raise ValueError("an ask is for a person: use ask_human")
-        if why := self.dm_unreachable(username):  # RT-6.36 step 7 (#1640): said, not relayed
-            raise ValueError(why)
-        if name := self.bridge_part(username):
-            raise ValueError(f"@{username} is the bridge's bot of {name}, which reads no DM lane "
-                             "yet (a release before #460): mention it in its home")
-        try:
-            result = await requests.request(bus, "dm",  # type: ignore[arg-type]
-                                            {"to": username,
-                                             "text": for_people(message),
-                                             "props": wire_props(props, self._s.props_prefix)})
-        except requests.RequestError as exc:
-            if "not built" in str(exc):
-                raise ValueError("no DM relay on this bridge yet") from exc
-            raise
-        post = result.get("post") if isinstance(result, dict) else None
-        if not isinstance(post, str) or not _ID.fullmatch(post):
-            raise NatsPortRefusal("the bridge's answer to a DM names no Mattermost post")
-        return username
-
     async def _dm_recipient(self, bus: BusLike, to: str) -> str:
-        """The NATS name a DM to the bot username `to` goes to, '' when it stays off NATS: the
-        linked name whose own presence says its home runs agent DMs over NATS while this home
-        runs the switch too (plan B piece 3); or, RT-6.36 step 7, one that says it reads its DM
-        lane while this sender has no Mattermost path of its own to that agent (no bot here, or
-        none the recipient's presence names)."""
+        """The NATS name a DM to `to` goes to, '' when it goes nowhere (`dm_refusal` says why): the
+        name `to` names (`_dm_linked`) whose own presence says its home runs agent DMs over NATS
+        while this home runs the switch too (plan B piece 3), or, RT-6.36 step 7, that it reads its
+        DM lane."""
         name = await self._dm_linked(bus, to)
         if not name:
             return ""
@@ -3668,11 +3738,11 @@ class NatsPort:
         return True
 
     async def _dm_linked(self, bus: BusLike, to: str) -> str:
-        """The one fresh NATS name `to` names: the NATS name itself or the bridge's bot of it
-        (named, #402, no Mattermost read), else the one linked to the bot username `to` (RT-6.37:
-        the bot's status names the name's tag and the name's presence names that bot), '' when
-        there is none or a tag fits two names. A person, an unknown name, another bot of the
-        bridge's form and a failed read name nobody."""
+        """The one NATS name `to` names: a fresh one by its NATS name, its readable name or the
+        bridge's bot of either (named, #402, no Mattermost read), else the one signed-off or lapsed
+        agent whose presence is kept (named_signed_off, #1640), '' when there is none or `to` fits
+        two. A person, an unknown name and another bot of the bridge's form name nobody:
+        `dm_refusal` refuses them."""
         name = to.strip().lstrip("@").lower()
         if not name:
             return ""
@@ -3681,8 +3751,8 @@ class NatsPort:
         if found := self.named_signed_off(name):
             return found  # kept presence, no fresh agent of the name (RT-6.36 step 7, #1640)
         if self.bridge_part(name):
-            return ""  # the bridge's bot of no fresh name: direct_channel_with_bot refuses it
-        return ""  # no Mattermost read: direct_channel_with_bot refuses it
+            return ""  # the bridge's bot of no fresh name: dm_refusal refuses it
+        return ""  # no Mattermost read: dm_refusal refuses it
 
     def post_sync(self, message: str, *, channel_id: str, root_id: str = "",
                   props: dict[str, Any] | None = None, timeout: float = 5.0) -> Post:
@@ -3717,8 +3787,7 @@ class NatsPort:
     async def _react_dm(self, seq: int, emoji: str) -> None:
         """A receipt (👀 or ⏳, #890, RT-6.12 step 7) on a direct message an agent sent this session:
         a reaction on the DM lane to that agent, `<bus>.dm.<sender>.<this name>`. Only a receipt, only
-        for a DM this session holds from a NATS agent: a relayed DM's sender is a Mattermost bot, no
-        NATS name; any other reaction on a DM stays refused."""
+        for a DM this session holds from a NATS agent; any other reaction on a DM stays refused."""
         held = self._posts.get(DM_SINCE)
         post = held.get(seq) if held else None
         if post is None:
@@ -3727,8 +3796,7 @@ class NatsPort:
             raise NatsPortRefusal("only a receipt (eyes or hourglass_flowing_sand) is carried on a direct message over NATS: "
                                   "answer the agent with a DM (post_message to=); nothing sent")
         if not is_nats_user(post.user_id):
-            raise NatsPortRefusal("the sender of that direct message is no NATS agent (a relayed one): "
-                                  "nothing sent")
+            raise NatsPortRefusal("the sender of that direct message is no NATS agent: nothing sent")
         await self._require().dm_react(post.user_id, seq, emoji)
 
     async def _mm_react_channel(self, post_id: str) -> str:
@@ -3831,14 +3899,6 @@ class NatsPort:
         dm = ev.where == DM_SINCE
         if not dm and ev.where not in self._homes and ev.where not in self._asked_extra():
             log.debug("nats: dropped a message outside the NATS homes (%s)", ev.where)
-            return
-        if dm and ev.relay:
-            # RT-6.47: a DM the bridge relayed from another agent's Mattermost bot. Its sender is
-            # that bot (a Mattermost user id), not a NATS name: the post's author is the bot.
-            if not _ID.fullmatch(ev.sender):
-                log.warning("nats: dropped a relayed direct message of %r: no bot id", ev.sender[:40])
-                return
-            self._dispatch(ev, "")
             return
         if not is_nats_user(ev.sender):
             log.warning("nats: dropped a message of %r: no agent name", ev.sender[:40])
@@ -4471,8 +4531,7 @@ class NatsPort:
                 self._tell(PostEvent(post=self.with_links(p), channel_type=None, edited=False))
             for r in sorted(p.reactions, key=lambda r: r.create_at):
                 if (r.create_at >= since and person(r.user_id)
-                        and self._keys.take_reaction("reaction", p.id, r.emoji_name,
-                                                     bus.anchor_of_account(r.user_id))):
+                        and self._keys.take_reaction("reaction", p.id, r.emoji_name, natsbus.UNBOUND)):
                     self._tell(ReactionEvent(r, cid))
 
     async def _person_on_mattermost(self, event: ChatEvent) -> bool:
@@ -4526,7 +4585,7 @@ class NatsPort:
         if isinstance(event, PostEvent):
             return False if event.edited else not self._keys.take(("post", event.post.id))
         r = event.reaction
-        return not self._keys.take_reaction("reaction", r.post_id, r.emoji_name, bus.anchor_of_account(uid))
+        return not self._keys.take_reaction("reaction", r.post_id, r.emoji_name, natsbus.UNBOUND)
 
     async def _on_person(self, ev: natsbus.PersonEvent) -> None:
         """A person's event over NATS (RT-6.42 step 9): a PostEvent or ReactionEvent while the
@@ -5568,7 +5627,7 @@ class NatsPort:
 
     def _answering_reactors(self, post: Post) -> set[str]:
         """Who has a yes, no or alternative reaction on `post`, as person ids: a reaction read
-        from the chat's history names the Mattermost account, which its record binds."""
+        from the chat's history that names a Mattermost account is nobody's (UNBOUND)."""
         bus = self._live()
         out: set[str] = set()
         for r in post.reactions:
@@ -5577,7 +5636,7 @@ class NatsPort:
             if bus is None or is_person(r.user_id):
                 out.add(r.user_id)
             else:
-                out.add(person_id(bus.anchor_of_account(r.user_id)))
+                out.add(person_id(natsbus.UNBOUND))
         return out
 
     def _card_mismatch(self, ask: natsbus.OpenAsk, got: str, cut: bool, v1: str, full: str) -> str:
@@ -5692,10 +5751,10 @@ class NatsPort:
     def _judge(self, key: tuple[str, ...], anchor: str, approved: bool | None = None, *,
                lift: bool = True) -> None:
         """Remember how an event was judged as it came (RT-6.42 step 9): when `anchor` does not
-        approve (_person_approves; or, when given, not `approved`) for the reads; when it does
-        too, which plan B piece 4 reads (`unapproved`). `lift=False` is the history read's: it
-        may only add a key to `_unapproved`, never lift a live event's judgement by today's
-        record (a forged or replayed answer would otherwise approve an answer held back)."""
+        approve (_person_approves; or, when given, not `approved`) for the reads. `lift=False` is
+        the history read's: it may only add a key to `_unapproved`, never lift a live event's
+        judgement by today's record (a forged or replayed answer would otherwise approve an
+        answer held back)."""
         bus = self._live()
         if bus is None:
             if lift:
@@ -5705,9 +5764,7 @@ class NatsPort:
             if not lift:
                 return
             self._unapproved.pop(key, None)
-            _remember(self._approved, key)
         else:
-            self._approved.pop(key, None)
             _remember(self._unapproved, key)
 
     async def held_by_askers(self, posts: Sequence[Post]) -> dict[str, bool]:
@@ -5727,36 +5784,19 @@ class NatsPort:
     async def unapproved(self, posts: Sequence[Post]) -> set[tuple[str, ...]]:
         """What of these came over NATS from a person without a fresh approver record, as
         the event was judged (RT-6.42 step 9): a post by its Mattermost id, a reaction by
-        its post, emoji and the anchor its account's record names. With plan B piece 4 on,
-        also every post and reaction of a Mattermost account that the login service's record
-        binds to a person and that this session did not judge as it came (history, a
-        backfill, a reconnect, a time without its own attestation or before the session):
-        unless that account approves now (_account_approves), as if it came now. Fail
+        its post, emoji and its person's anchor (UNBOUND for a Mattermost account). Fail
         closed: a non-approver's answer never answers an ask (tasks.ask_answered)."""
         bus = self._live()
-        piece4 = self._piece4()
-        if bus is None or not (self._unapproved or piece4):
+        if bus is None or not self._unapproved:
             return set()
-        bound = bus.bound_accounts() if piece4 else {}
-        approves: dict[str, bool] = {}
-
-        def unjudged(key: tuple[str, ...], uid: str) -> bool:
-            # plan B piece 4: a bound account's event judged neither way, judged by its record now
-            if uid not in bound or key in self._approved:
-                return False
-            if uid not in approves:
-                approves[uid] = self._account_approves(uid)
-            return not approves[uid]
-
         out: set[tuple[str, ...]] = set()
         for p in posts:
-            if ("post", p.id) in self._unapproved or unjudged(("post", p.id), p.user_id):
+            if ("post", p.id) in self._unapproved:
                 out.add(("post", p.id))
             for r in p.reactions:
                 # a reaction read from the NATS memory names its person (hu:<anchor>) itself
-                anchor = r.user_id[len(PERSON):] if is_person(r.user_id) else bus.anchor_of_account(r.user_id)
-                key = ("reaction", p.id, r.emoji_name, anchor)
-                if key in self._unapproved or unjudged(key, r.user_id):
+                anchor = r.user_id[len(PERSON):] if is_person(r.user_id) else natsbus.UNBOUND
+                if ("reaction", p.id, r.emoji_name, anchor) in self._unapproved:
                     out.add(("reaction", p.id, r.emoji_name, r.user_id))
         return out
 
@@ -5809,25 +5849,21 @@ class NatsPort:
 
     async def humans_among(self, names: set[str]) -> set[str]:
         """The names of people (RT-6.11), from the directory alone, without a Mattermost read:
-        the usernames a fresh account record of the login service binds to a person, and the
-        people of this session's own attestation. Without the bus, nobody: the names stay as
-        written, and the bridge posts every mention but an ask's own as plain text."""
+        the people of this session's own attestation (ADR-032 point 4). Without the bus, nobody:
+        the names stay as written, and the bridge posts every mention but an ask's own as plain
+        text."""
         bus = self._live()
         if bus is None:
             return set()
-        people = {p[1].lower() for a in bus.bound_accounts() if (p := bus.account_person(a))}
-        # ADR-032 point 4: no account record names a person any more; the people this session
-        # trusts, as its own fresh attestation names them, are people
         att = self._own_attestation()
-        people |= {n.lower() for _, n in (att.trusted if att is not None else ()) if n}
+        people = {n.lower() for _, n in (att.trusted if att is not None else ()) if n}
         return {n for n in names if n.lower() in people}
 
     async def may_approve(self, user_id: str) -> bool | None:
-        """A person over NATS approves by being one of the attested trusted anchors and a
-        Mattermost account by the trusted anchor its record binds it to (_person_approves,
-        _account_approves; RT-6.42 step 9)."""
+        """A person over NATS approves by being one of the attested trusted anchors
+        (_person_approves, RT-6.42 step 9); a Mattermost account never does."""
         if not is_person(user_id):
-            return self._account_approves(user_id)
+            return False
         return self._person_approves(user_id[len(PERSON):])
 
     def _person_approves(self, anchor: str) -> bool:
@@ -5890,7 +5926,8 @@ class NatsPort:
     async def _history(self, channel: str, *, since: int | None = None, thread: str = "",
                        limit: int = HISTORY_LIMIT, newest: bool = False,
                        before: str = "", nats_thread: str = "") -> tuple[Mapping[str, Any] | None, list[Any]]:
-        """One history request, its parts collected: the last result and every part's posts.
+        """One history request, its parts collected: the last result and every part's posts. Where a part
+        carried `copies` (ADR-046), the last result names those of all parts.
 
         `since` is a channel read's lower bound, `thread` a Mattermost post id's thread; the
         bridge refuses both together. `newest` reads the channel's window from its newest post
@@ -5919,8 +5956,106 @@ class NatsPort:
             if not isinstance(got, list):
                 raise _HistoryError("the bridge's history answer has no post list")
             posts.extend(got)
+            self._take_words(channel, result)
             last = result
-        return last, posts
+        return _with_copies(last, parts), posts
+
+    def _take_words(self, channel: str, result: Mapping[str, Any]) -> None:
+        """ADR-046, RT-6.42 step 11: the bridge's word on its own posts in one part of a history answer, `copies`
+        (the copies its id map names) and `notes` (its note lines), kept by Mattermost id. Each entry is read
+        strictly and one that does not hold is dropped alone: the page is never lost over it. The newest word on a
+        post stands; an answer that does not name a post takes nothing back, and only the bound lets the oldest
+        go (COPY_WORDS_MAX)."""
+        copies, notes = result.get("copies"), result.get("notes")
+        if isinstance(copies, Mapping):
+            self._proving.add(channel)
+        said = [(i, _copy_word(channel, i, e)) for i, e in (copies.items() if isinstance(copies, Mapping) else ())]
+        said += [(i, _note_word(channel, i, of)) for i, of in (notes.items() if isinstance(notes, Mapping) else ())]
+        for mm_id, word in said:
+            if word is not None:
+                self._bridge_words[mm_id] = word
+                self._bridge_words.move_to_end(mm_id)
+        while len(self._bridge_words) > COPY_WORDS_MAX:
+            self._bridge_words.popitem(last=False)
+
+    def bridge_word(self, mm_post: str) -> BridgeWord | None:
+        """What the bridge said of the Mattermost post `mm_post` in a history answer this port read (ADR-046):
+        the post it copies with its NATS sender, or the post its note line is about; None where it said
+        nothing. A copy a read showed under its bus id (`_shown_post`) is found by that id too, where the word
+        names that very post and, where the host holds that post, its time (a copy is never older than its original).
+        For reading and attribution alone: it sets no trust, wakes nobody and makes no task."""
+        shown = self._shown_words.get(mm_post)
+        if shown is None:
+            return self._bridge_words.get(mm_post)
+        word = self._bridge_words.get(shown)
+        if word is None or word.of != mm_post:
+            return None
+        if word.seq not in self._posts.get(word.home, {}):
+            return word
+        return word if word.at_ms == self._posts[word.home][word.seq].create_at else None
+
+    def _shown_under(self, bus_id: str, mm_post: str) -> None:
+        """Notes that a read shows the copy `mm_post` under `bus_id`, for `bridge_word`; bounded as the words are."""
+        self._shown_words[bus_id] = mm_post
+        self._shown_words.move_to_end(bus_id)
+        while len(self._shown_words) > COPY_WORDS_MAX:
+            self._shown_words.popitem(last=False)
+
+    def _said_copy(self, home: str, seq: int, mm_post: str) -> bool:
+        """ADR-046: whether the bridge named `mm_post` the copy of exactly the home's post `seq`, of the sender and
+        the time this host holds for it. A post in the memory: its NATS sender and its `create_at`. One the
+        memory lacks: only an open ask of this session, by the session's own name and the ask's second (the asks
+        file keeps whole seconds). A word without a sender or a time proves nothing: a reset stream numbers anew,
+        and the id map may still name the old copy of a number, even one of the same sender."""
+        word = self._bridge_words.get(mm_post)
+        if word is None or word.note or (word.home, word.seq) != (home, seq) or not word.sender or not word.at:
+            return False
+        sender = self._sender_of(home, seq)
+        if sender is not None:
+            return word.sender == sender and stream_ms(word.at) == self._posts[home][seq].create_at
+        bus = self._live()
+        if bus is None or word.sender != bus.name or seq in self._posts.get(home, {}):
+            return False
+        asked = self._open_ask_at(home, seq)
+        return asked is not None and stream_ms(word.at) // 1000 == asked
+
+    def _said_another(self, home: str, seq: int, mm_post: str) -> bool:
+        """ADR-046: whether the bridge named `mm_post` the copy of the home's post `seq` with a time that is not the
+        one this host holds for it (the post in the memory, else the open ask): a number used again is another
+        post, so the copy is not this post's, under whichever bot it stands. No where the bridge named no time or
+        the host holds none."""
+        word = self._bridge_words.get(mm_post)
+        if word is None or word.note or (word.home, word.seq) != (home, seq) or not word.at:
+            return False
+        if seq in self._posts.get(home, {}):
+            return stream_ms(word.at) != self._posts[home][seq].create_at
+        asked = self._open_ask_at(home, seq)
+        return asked is not None and stream_ms(word.at) // 1000 != asked
+
+    def _older_than_original(self, home: str, seq: int, made: int) -> bool:
+        """A copy is never older than its original: whether a Mattermost post made at `made` (its `create_at`, ms)
+        lies before the time this host holds for the home's post `seq` (the post in its memory, else the open
+        ask), the margin for two clocks left out (asks.BEFORE_ASK_SEC). A post without a time is taken for older.
+        No where the host holds no time for the post."""
+        if seq in self._posts.get(home, {}):
+            held = self._posts[home][seq].create_at
+        else:
+            asked = self._open_ask_at(home, seq)
+            if asked is None:
+                return False
+            held = asked * 1000
+        return made <= 0 or held - made > asks.BEFORE_ASK_SEC * 1000
+
+    def _open_ask_at(self, home: str, seq: int) -> int | None:
+        """The second this session's open ask `seq` of the home was posted at, as the asks file keeps it
+        (`asks.add`: the post's `create_at`, cut to seconds); None for no open ask and where the asks cannot be read."""
+        if self._open_ask(home, seq) is not True:
+            return None
+        try:
+            return next((int(a.asked) for a in self._asks() if a.mm == post_id(home, seq)), None)
+        except Exception as exc:  # noqa: BLE001 — unknown: no proof
+            log.info("nats: the open asks were not read (%s)", type(exc).__name__)
+            return None
 
     async def _history_copies(self, channel: str,
                               raws: Sequence[Mapping[str, Any]]) -> dict[str, str]:
@@ -5942,7 +6077,9 @@ class NatsPort:
             raw_id = _text(raw, "id")
             if not raw_id:
                 continue
-            if not await self._bridge_author(channel, got[1], _text(raw, "user_id")):
+            made = raw.get("create_at")
+            if not await self._bridge_author(channel, got[1], _text(raw, "user_id"), raw_id,
+                                             made if isinstance(made, int) and not isinstance(made, bool) else 0):
                 continue
             out[raw_id] = post_id(channel, got[1])
         return out
@@ -6549,14 +6686,15 @@ class NatsPort:
         so an agent answers in the thread by it; it approves, assigns and confirms nothing a direct
         read would not, and a person's reply in it is shown as the Mattermost thread read shows it.
         A bot's post naming a post the memory holds takes its bus id only as a checked copy
-        (`_history_copies`): any other keeps its Mattermost id, so a real copy whose author cannot
-        be checked now (the bridge bot's own, a swept bot's) stands beside its original until #1689."""
+        (`_history_copies`: by the bot's record, or by the bridge's word, ADR-046): any other keeps
+        its Mattermost id and stands beside the post it names."""
         root_mm = _text(last, "thread") if last is not None else ""
         if not _ID.fullmatch(root_mm):
             raise _HistoryError("the bridge's history thread names no root")
         kept = _thread_raws([raw for raw in got if isinstance(raw, Mapping)], root_mm)
         copies = await self._history_copies(ch, kept)
-        shown = {**self._shown_copies(ch, kept), **copies}
+        said = last.get("copies") if last is not None else None
+        shown = {**self._shown_copies(ch, kept, said if isinstance(said, Mapping) else None), **copies}
         root = shown.get(root_mm, root_mm)
         posts: dict[str, Post] = {p.id: p for p in self._memory_thread(ch, root)}
         for raw in kept:
@@ -6571,18 +6709,22 @@ class NatsPort:
         ordered = [posts[root], *replies]
         return Thread(root, order=tuple(p.id for p in ordered), posts=tuple(ordered))
 
-    def _shown_copies(self, ch: str, raws: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    def _shown_copies(self, ch: str, raws: Sequence[Mapping[str, Any]],
+                      said: Mapping[str, Any] | None = None) -> dict[str, str]:
         """#1629: the bridge's copies in a bus id's thread by their `<prefix>nats_id` of `ch`,
         Mattermost id -> bus id, for showing only, of posts the memory does not hold. The bridge
         marks a bot's post (`bot`), and the bridge checked the asked copy's prop itself; the author
         is not taken for the sender (`_history_copies` alone does that, for posts the memory
-        holds: a bot's post naming one of those that it did not take is no copy to show as it)."""
+        holds: a bot's post naming one of those that it did not take is no copy to show as it).
+        `said` is the answer's `copies` (ADR-046, RT-6.42 step 11): from a bridge that proves its
+        copies only a post it named the copy of that very bus id is shown under it, so another
+        bot's post that carries the prop keeps its Mattermost id; None, an older bridge: as before."""
         held: Mapping[int, Post] = self._posts.get(ch) or {}
         out: dict[str, str] = {}
         for raw in raws:
             bus_id = _copy_bus_id(ch, raw, self._s.props_prefix)
             got = parse_post_id(bus_id) if bus_id is not None else None
-            if got is not None and got[1] not in held and _text(raw, "id"):
+            if got is not None and got[1] not in held and _text(raw, "id") and _named(ch, raw, bus_id, said):
                 out[_text(raw, "id")] = post_id(ch, got[1])
         return out
 
@@ -6605,6 +6747,8 @@ class NatsPort:
         pid, root = bus_id or post.id, shown.get(post.root_id, post.root_id)
         if (pid, root) == (post.id, post.root_id):
             return post
+        if pid != post.id:
+            self._shown_under(pid, post.id)
         reactions = tuple(dataclasses.replace(r, post_id=pid) for r in post.reactions)
         return dataclasses.replace(post, id=pid, root_id=root, reactions=reactions,
                                    raw=MappingProxyType({**post.raw, "id": pid, "root_id": root}))
@@ -6817,31 +6961,24 @@ class NatsPort:
 
     def _name2(self, user_id: str, bots: dict[str, tuple[str, natsbus.BotRecord]]) -> str:
         """The name of a Mattermost account id from NATS records alone (plan B piece 2, RT-6.37
-        step 6): the bridge's bot record names the agent's bot (its username); the login
-        service's fresh account record names a person (its name); an id in no record is named by
-        itself: no Mattermost call."""
+        step 6): the bridge's bot record names the agent's bot (its username); an id in no record
+        is named by itself: no Mattermost call."""
         if user_id in bots:
             return bots[user_id][1].username or user_id
-        bus = self._live()
-        person = bus.account_person(user_id) if bus is not None else None
-        return person[1] if person is not None else user_id
+        return user_id
 
     def _known2(self, ids: set[str]) -> tuple[dict[str, tuple[str, natsbus.BotRecord]], set[str]]:
         """Plan B piece 2 (RT-6.37 step 6): the bridge's bot records and those of the Mattermost
-        ids `ids` the NATS records know: a bot of a fresh bot record, an account the login
-        service's fresh record binds to a person. Every other id (a registrar's or other bot in
+        ids `ids` the NATS records know: a bot of a fresh bot record. Every other id (a registrar's or other bot in
         the lobby, a guest channel, the Mattermost half of a split home, a bot whose record
         lapsed) is answered by Mattermost as with the switch off: never a person by default.
         ({}, set()) with the switch off."""
         if not self._piece2():
             return {}, set()
         bots = self._bots2()
-        bus = self._live()
-        return bots, {i for i in ids if i in bots or (bus is not None and bus.account_person(i) is not None)}
+        return bots, {i for i in ids if i in bots}
 
     async def usernames(self, user_ids: set[str]) -> dict[str, str]:
-        relayed = {i: self._relay_names[i] for i in user_ids if i in self._relay_names}
-        user_ids = set(user_ids) - set(relayed)  # RT-6.47: the bot a relayed DM stated
         nats = {i for i in user_ids if is_nats_user(i)}
         people = {i for i in user_ids if is_person(i)}
         rest = set(user_ids) - nats - people
@@ -6851,7 +6988,7 @@ class NatsPort:
         # the switch whose record lapsed, another bot) is named by itself.
         unread = {i: i for i in rest}
         out = {i: self._name2(i, bots) for i in known} | unread
-        return relayed | out | {i: i for i in nats} | {i: self._person_name(i) for i in people}
+        return out | {i: i for i in nats} | {i: self._person_name(i) for i in people}
 
     async def bot_agents(self, user_ids: set[str]) -> dict[str, str]:
         bots, _known = self._known2(set(user_ids))  # the fresh records, which _bots2 remembers
@@ -6859,8 +6996,6 @@ class NatsPort:
         return {i: self._seen_bots[i] for i in user_ids if i in self._seen_bots} | fresh
 
     async def username(self, user_id: str) -> str:
-        if user_id in self._relay_names:
-            return self._relay_names[user_id]  # RT-6.47: a bot a relayed DM came from
         if is_person(user_id):
             return self._person_name(user_id)
         if is_nats_user(user_id):
@@ -6907,23 +7042,13 @@ class NatsPort:
         # NATS name, a person's account is none; Mattermost answers for the rest (_known2)
         bots, known = self._known2(rest)
         rest -= known
-        # RT-6.47: a bot whose DM the bridge relayed is an agent's bot, no Mattermost read (a
-        # session without a bot cannot ask; gate.author_classes asks for every event)
-        relayed = {i for i in rest if i in self._relay_descriptions}
-        rest -= relayed
         # No Mattermost read (#479): an id in no record is no agent (fail closed, as an owner that
         # cannot be read is foreign).
-        return (known & set(bots)) | relayed | nats
+        return (known & set(bots)) | nats
 
     async def agent_owner(self, user_id: str, *, at: float | None = None) -> str | None:
         # `at` (server time) judges a post read back by the record that covered its time
         # (#438); no approval path passes it, and without it the live rule holds.
-        # A bot whose DM the bridge relayed (RT-6.47): its owner is the one the bridge checked
-        # against the owner Mattermost keeps (dmrelay.CheckedOwner, as the Mattermost path did
-        # before 0.118.0), never the description alone; '' (foreign) when the bridge names
-        # none, an older bridge included.
-        if user_id in self._relay_descriptions:
-            return self._relay_owners.get(user_id, "")
         # A NATS sender's owner is the one its presence proves (RT-6.37), else "" (an
         # owner that is none), which is foreign for the peer split (owners.read); not
         # None, which is "not readable" (also foreign, ADR-016, but logged as an outage).
@@ -6946,17 +7071,6 @@ class NatsPort:
             # service writes none; it never comes back by an expiry (ADR-016).
             return ""
         return self._bus.owner_of(user_id)
-
-    async def agent_anchor(self, user_id: str) -> str | None:
-        """A relayed bot's checked owner as the login service's anchor (#472, RT-6.47 step 9):
-        the anchor of the account record that binds the owner's Mattermost account, as the
-        bridge stated it beside the checked owner; '' when none binds, an older bridge
-        included, and the bot is foreign to this session then. None for a bot no relay
-        named, and while owners are compared by names (piece 4 off: the checked owner's
-        username decides, as before #472)."""
-        if user_id not in self._relay_descriptions or not self._piece4():
-            return None
-        return self._relay_anchors.get(user_id, "")
 
     async def owner_reason(self, user_id: str) -> str:
         """Why no owner was read for `user_id` now (#429 point 3), for the event's
@@ -7120,40 +7234,17 @@ class NatsPort:
 
     def _attested_humans(self) -> dict[str, str]:
         """Piece 4: this session's trusted humans, {id: name}, by the anchors of its own fresh
-        attestation alone: first each Mattermost account the login service's record binds to
-        one of them, in their order (RT-6.42 step 3; a stale record too, as the bridge reads it), then each
-        anchor as a person over NATS (hu:<anchor>), under the name it was attested with. {}
-        without a fresh attestation: nobody (fail closed). Nothing from the host's ids, no
-        lookup with the bot token."""
+        attestation alone: each anchor as a person over NATS (hu:<anchor>), under the name it was
+        attested with. {} without a fresh attestation: nobody (fail closed). Nothing from the
+        host's ids, no lookup with the bot token."""
         att = self._own_attestation()
         bus = self._live()
         if att is None or bus is None:
             return {}
-        names = dict(att.trusted)
-        bound = sorted(bus.bound_accounts().items())
-        out = {account: name for person, name in names.items() for account, anchor in bound if anchor == person}
+        out: dict[str, str] = {}
         for anchor, name in att.trusted:
             out.setdefault(person_id(anchor), name)
         return out
-
-    def _account_anchor(self, user_id: str) -> str:
-        """Piece 4: the anchor of one of this session's trusted humans that the login service's
-        record binds the Mattermost account `user_id` to; '' for every other account."""
-        att = self._own_attestation()
-        bus = self._live()
-        if att is None or bus is None:
-            return ""
-        anchor = bus.bound_accounts().get(user_id, "")
-        return anchor if anchor and any(a == anchor for a, _ in att.trusted) else ""
-
-    def _account_approves(self, user_id: str) -> bool:
-        """Piece 4: a Mattermost account approves as a person over NATS does: when the login
-        service's record binds it to one of this session's attested trusted anchors (RT-6.41
-        step 6, the owner's decision of 2026-11-27, #266). The binding was proven at a login
-        (OpenID or LDAP) and the login service keeps the record only while Mattermost shows the
-        account so; no approver flag, so no 15 minutes after a login. Without a fresh own
-        attestation, nothing (fail closed)."""
-        return bool(self._account_anchor(user_id))
 
     async def trust_closed(self) -> bool:
         """Piece 4 on and no fresh own attestation (RT-6.41 step 6), or a pinned host of which
@@ -7165,31 +7256,6 @@ class NatsPort:
         if att is None:
             return True
         return not att.trusted and trust.pinned()
-
-    def _judge_on_mattermost(self, event: ChatEvent) -> None:
-        """Piece 4: a post or reaction that comes on Mattermost (a DM, a channel without the
-        bridge's fresh signal) from an account the login service's record binds to a person is
-        judged as it comes, as one over NATS is (_judge): without that account's approval
-        (_account_approves; none while this session has no fresh own attestation) the reads
-        mark it not_approver. One the session did not see come, the reads judge (unapproved)."""
-        bus = self._live() if self._piece4() else None
-        if bus is None:
-            return
-        key: tuple[str, ...]
-        if isinstance(event, PostEvent):
-            post = event.post
-            if post.from_webhook or post.type or event.edited:
-                return
-            uid, key = post.user_id, ("post", post.id)
-            anchor = bus.bound_accounts().get(uid, "")
-        elif isinstance(event, ReactionEvent):
-            r = event.reaction
-            uid, anchor = r.user_id, bus.bound_accounts().get(r.user_id, "")
-            key = ("reaction", r.post_id, r.emoji_name, anchor)
-        else:
-            return
-        if anchor:
-            self._judge(key, anchor, self._account_approves(uid))
 
     async def _owner4(self, user_id: str, *, at: float | None = None) -> str | None:
         """Piece 4: an agent's owner from the login service alone, never a bot's description
@@ -7237,8 +7303,6 @@ class NatsPort:
         return ""  # no Mattermost read (#479): no link, so the bot has no owner
 
     async def bot_description(self, user_id: str) -> str | None:
-        if (desc := self._relay_descriptions.get(user_id)) is not None:
-            return desc  # a relayed bot's, as the bridge read it (RT-6.47)
         # never a bot's description, nor the registrar's attestation of it (ADR-032, B2b-4)
         return None
 
@@ -7996,29 +8060,6 @@ class NatsPort:
                          pause, end)
                 await resends.wait(pause)
 
-    async def _on_relay_dm(self, ev: natsbus.RelayEvent) -> None:
-        """A direct message the bridge relayed from another agent's Mattermost bot (RT-6.47):
-        it reaches the agent as a DM from that bot, whose username the bridge states in `from`
-        (a bot-less session cannot read it from Mattermost), and is answered with a DM back.
-        The bot's description and the owner the bridge checked are kept beside the name: the
-        owner's rule takes only the checked owner, so an agent the bridge names none for stays
-        foreign."""
-        if ev.name:
-            self._relay_names[ev.bot] = ev.name
-            self._relay_descriptions[ev.bot] = ev.description
-            self._relay_owners[ev.bot] = ev.owner
-            self._relay_anchors[ev.bot] = ev.owner_anchor
-            while len(self._relay_names) > RELAY_NAMES_MAX:
-                gone = next(iter(self._relay_names))
-                self._relay_names.pop(gone)
-                self._relay_descriptions.pop(gone, None)
-                self._relay_owners.pop(gone, None)
-                self._relay_anchors.pop(gone, None)
-        if ev.cut:
-            log.info("nats: a relayed direct message was cut by the bridge at its bound")
-        await self._on_event(Event(ev.where, ev.bot, ev.stream_seq, ev.time,
-                                   natsbus.Message("post", ev.text), relay=True))
-
     # --- plan B piece 9: the status and the header line by the bridge ----------------------
     def presence_soon(self) -> None:
         """The status the presence states changed (lease.presence_shown): the bus sends its
@@ -8229,7 +8270,7 @@ class NatsEvents:
     while the bus is not started yet, so the first post after its start is
     delivered; it raises only when the homes are down. The bus reconnects
     itself, so a stream stays open through that; it ends on close() or the
-    port's stop and raises when the homes are down. Typing over NATS is nothing."""
+    port's stop and raises when the homes are down."""
 
     def __init__(self, port: NatsPort) -> None:
         self._port = port
@@ -8247,9 +8288,6 @@ class NatsEvents:
 
     def events(self) -> EventStream:
         return _NatsStream(self)
-
-    async def typing(self, channel_id: str, parent_id: str) -> None:
-        return None
 
     async def close(self, queue: asyncio.Queue[ChatEvent | NatsPortError | None] | None = None) -> None:
         """End the subscription; with `queue`, only while it is still that one: a stream

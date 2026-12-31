@@ -13,13 +13,13 @@ import type { ApprovalLevel } from "../trust/signedobj"
 
 /** An agent's state as the console server reads it (ADR-015 point 5,
  * `Fleet.state_of`), the first that holds: `offline` at a bye or no fresh
- * presence; `waiting` while one of its asks waits on a human; the state word
+ * presence; `waiting` while one of its asks waits on a human; `silent` while it did not take up
+ * what waits for it (#201, "no response"); the state word
  * its presence states, `working`, `listening`, `idle` or `bus` (shown as "on the
  * bus": reachable and in no turn, also a server that never ran one, such as those
  * an OpenCode background service keeps alive); else `online` (or `away`) from an
  * MCP server before 0.105.0, which states no word. The agent's own claim, display
- * only. `silent` is an older word of the Mattermost status text; a state the
- * console does not know shows as
+ * only. A state the console does not know shows as
  * "other". WAITING, BLOCKED and BYE are also words of posts; `waiting` here is
  * an open ask, not a post. */
 export type AgentState =
@@ -205,6 +205,16 @@ export interface MyAgent {
   foreign_requests?: { iat: number }
 }
 
+/** `GET /v1/my-agents`'s answer (#927): her own agents that hold a credential now, and from 0.134.0 the
+ * trust state of her login (#1812): `left`, the seconds left of the login's ten-minute window, and
+ * `covered`, the homes of her own agents its credential may write. The state says what the page may
+ * keep off, never a grant: the console server renews the right early, but NATS still refuses a
+ * publish it does not carry. Absent from an older console server: the page gates nothing then. */
+export interface MyAgents {
+  agents: MyAgent[]
+  trust?: { left: number; covered: string[] }
+}
+
 /** What an agent says about signed approvals in its home: to show, never to sign from (a steered agent can
  * state anything about itself). */
 export interface AgentApprovals {
@@ -301,8 +311,25 @@ export interface AgentCard {
    * apart from the home edge. Empty when it has none. */
   guests: string[]
   state: AgentState
+  /** Since when a push waits that an agent in state `silent` did not take up, ms (#201, "no
+   * response"); null in every other state, absent from an older server. */
+  untakenSince?: number | null
   /** The crown is a mark on the card, not a column (ADR-015 point 6). */
   crown: boolean
+  /** Which machine the agent runs on, as its record states it (#1623): `null`
+   * when an older MCP server sent none (unknown, never a guess). Absent from
+   * an older server, and where the viewer may not see it (a member on another's
+   * agent). */
+  machine?: string | null
+  /** The opaque id of the person the machine record is proven to be of (#1623):
+   * the frames' key, never the display name; `null` when nothing proves it.
+   * Sent with `machine`. */
+  machineOwner?: string | null
+  /** Why the agent is gone, when it is offline (#1623): `signed_off` (its
+   * presence said bye), `vanished` (one that never did went stale) or
+   * `unknown` (nothing states a reason). `null` while it runs; absent from an
+   * older server. The graph's frames read it for grey and red. */
+  left?: "signed_off" | "vanished" | "unknown" | null
   /** RT-6.62 step 10: "ad-hoc" while the agent's host counts its home's pattern. */
   pattern?: "ad-hoc" | null
   /** A pattern its host states would count: the home's owner is its owner. Absent from an older console. */
@@ -325,7 +352,9 @@ export interface AgentCard {
   project: string
   /** null: not stated (n/a); "": the agent stated no branch. */
   branch: string | null
-  pr: { number: number; url: string } | null
+  /** The pull request the agent named (#201): `url` is the server's own link to it on GitHub,
+   * null when the repository is not known there: then the number is text. */
+  pr: { number: number; url: string | null } | null
   /** Percent, or null when the bus does not carry it yet: unknown, never 0. */
   ctx: number | null
   /** The limits or the cost, when the card carries it. */
@@ -358,26 +387,6 @@ export interface AgentCard {
   background: { subagents: number; jobs: number } | null
   /** The post id of its HELLO: opens the HELLO thread in the detail. */
   helloPostId: string
-  /** The task rows it holds, shown in the detail only (point 6): the card
-   * carries them; the API has no endpoint of its own. */
-  tasks: TaskRow[]
-}
-
-/** The task rows the agent holds, in the detail only (coordinator("tasks")). */
-export interface TaskRow {
-  id: string
-  title: string
-  by: string
-  /** The holder's short name, where the server sends one. */
-  displayName?: string
-  /** The agent that holds it, when one does. */
-  agent: string | null
-  status: string
-  state: string
-  spec: string | null
-  pr: string | null
-  branch: string | null
-  at: number
 }
 
 /** What `GET /v1/fleet` streams after the cards: the changes. */
@@ -614,6 +623,32 @@ export interface ThreadPage {
   posts: Post[]
   /** The next page's cursor, null on the last page. */
   next: string | null
+}
+
+/** The author and time behind one post id an ask names (#796): all the page
+ * shows of a post it may not read; a lock stands for the rest. `rootId` names
+ * the thread a reference opens: the root's when the post is a reply, its own
+ * id when it stands at the head of one. */
+export interface PostInfo {
+  id: string
+  rootId: string | null
+  author: string
+  at: number
+}
+
+/** `GET /v1/posts?ids=…` (#796, #1624): the posts found behind the ids an ask names,
+ * and the homes the login service refused to read (their ids show the lock). */
+export interface PostIdsAnswer {
+  posts: PostInfo[]
+  locked: string[]
+}
+
+/** An agent's latest posts as the latest read answered them (#796): the posts, and
+ * whether the read's window began at the stream's own first message — fewer than ten
+ * posts without it may be missing older ones, and the list says so. */
+export interface LatestAnswer {
+  posts: Post[]
+  beginning: boolean
 }
 
 /** How the agents list groups its rows (#283): the server groups and counts. */
@@ -964,11 +999,22 @@ export interface ConsoleApi {
   /** `GET /v1/services`: the four service tiles of the Stats page (ADR-044), operators only. */
   services(): Promise<ServicesAnswer>
   thread(rootId: string, next?: string | null): Promise<ThreadPage>
+  /** `GET /v1/latest/<home>/<agent>` (#796): the agent's ten latest posts in its home,
+   * newest last; an empty list when it posted nothing the stream holds. */
+  latest(home: string, agent: string): Promise<LatestAnswer>
+  /** `GET /v1/chat-link/<id>` (#796): the chat's absolute https link of one post, the
+   * bridge's alone to give; null without one — no chat, no copy, no bridge. */
+  chatLink(postId: string): Promise<string | null>
+  /** `GET /v1/posts?ids=…` (#796, #1624): the author and time behind the post ids an
+   * ask names (at most sixteen), and the homes the login service refused to read —
+   * their ids show the lock; ids the answer leaves out show as plain text. */
+  postInfos(ids: string[]): Promise<PostIdsAnswer>
   /** `GET /v1/homes`: the person's homes, the offers to them and the join texts. */
   homes(): Promise<HomesAnswer>
-  /** `GET /v1/my-agents` (#927): her own agents that hold a credential now; null when the login
-   * service has no such route yet (an older one: the list is unavailable, no error). */
-  myAgents(): Promise<MyAgent[] | null>
+  /** `GET /v1/my-agents` (#927): her own agents that hold a credential now, with the trust state
+   * of her login from 0.134.0 (#1812); null when the login service has no such route yet
+   * (an older one: the list is unavailable, no error). */
+  myAgents(): Promise<MyAgents | null>
   /** `GET /v1/join-pending` (ADR-040 point 3.3): the logins that wait for her; null from a
    * console before 0.131.0 (no route: no row, no error). */
   joinPending(): Promise<JoinPending | null>

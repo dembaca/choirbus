@@ -437,24 +437,6 @@ async def test_a_nats_agent_elsewhere_is_told_once_per_thread(bus):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("gated", ["", "untrusted"])
-async def test_the_answering_crown_types_in_the_thread_for_a_nats_agent(bus, monkeypatch, gated):
-    """RT-6.21 step 5, RT-6.5: the post is now the coordinator's task, so it shows typing in that
-    thread; a gated post is no task."""
-    _crown()
-    bus.client.where = {NATS_FAR: "elsewhere"}
-    bus.events.connected = True
-    monkeypatch.setattr(server, "_get_inbox", lambda: bus.inbox)
-    e = await bus.arrive("r" * 26, f"@{NATS_FAR} wäre das", root="q" * 26)
-    e.gated = gated
-    await server._typing_for_task([e], await server._event_items([e]))
-    await asyncio.sleep(0)
-    bus.inbox.stop_typing()
-    assert bus.events.typed[:2] == ([] if gated else [{"channel_id": PROJ, "parent_id": "q" * 26},
-                                                      {"channel_id": PROJ, "parent_id": ""}])
-
-
-@pytest.mark.asyncio
 async def test_a_post_that_names_an_absent_agent_gets_the_no_agent_mark(bus):
     """#893 (RT-6.21): the answering server marks the post (the ghost) besides the note, also one
     in a thread told before; a server that does not answer sets none; a failed mark never raises."""

@@ -55,6 +55,7 @@ class OwnTrust:
         self._carried = False                        # and whether the reading was complete before it
         self._since = time.monotonic() if now is None else now   # since when the reading is not complete
         self._denied = False
+        self._first_beat: float | None = None        # the reader's first heartbeat: over renewals and a new consumer
         self._clear()
 
     def _clear(self) -> None:
@@ -106,6 +107,8 @@ class OwnTrust:
         if self._order.anew:
             self._made_anew(now)
         self._told = max(count, self._told or 0)
+        if self._first_beat is None:
+            self._first_beat = now
         if conn == self._conn:
             self._alive, self._denied = now, False
         return True
@@ -171,6 +174,15 @@ class OwnTrust:
             return "complete"
         return "reading" if at - self._since < WAIT_SEC else "unreadable"
 
+    def state_for(self, anchor: str | None, now: float | None = None) -> str:
+        """`state` as the page is told it: without the login's own record nobody knows whose the records are. It has
+        WAIT_SEC from the first heartbeat on, however often the connection is renewed."""
+        at = _clock(now)
+        state = self.state(at)
+        if state != "complete" or anchor is not None:
+            return state
+        return "reading" if self._first_beat is not None and at - self._first_beat < WAIT_SEC else "unreadable"
+
     def wait_again(self, now: float | None = None) -> None:
         """"Try again" without a gap: another WAIT_SEC for a heartbeat."""
         self._since, self._denied, self._carried = _clock(now), False, False
@@ -214,7 +226,5 @@ def answer(reader: Any, reads: str, replacing: bool) -> dict[str, Any]:
         return {"state": "reading", "records": []}
     if reader is None or reads in ("ended", "no"):
         return {"state": "unreadable", "records": []}
-    state = reader.own_trust.state()
-    if state == "complete" and reader.anchor is None:
-        state = "reading"                            # whose they are is not known yet
+    state = reader.own_trust.state_for(reader.anchor)
     return {"state": state, "records": reader.own_trust.records(reader.anchor) if state == "complete" else []}

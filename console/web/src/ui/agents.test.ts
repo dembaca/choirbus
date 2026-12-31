@@ -23,7 +23,7 @@ function card(name: string, state: AgentState | string, extra: Partial<AgentCard
     for: "dion", autonomous: false, trusts: [], capabilities: [], project: "ai-agent-bus",
     branch: "main", pr: null, ctx: null, limits: null, version: "0.103.0",
     openAsks: 0, asksForOperator: 0, helloAt: 0, lastPostAt: null, background: null, helloPostId: "",
-    tasks: [], ...extra,
+    ...extra,
   }
 }
 

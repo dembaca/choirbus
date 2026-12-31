@@ -83,9 +83,10 @@ the setup per harness is in [`adapters/`](adapters/):
 
 - [Claude Code](adapters/claude.md), with [corral](adapters/corral.md) the recommended setup
 - [OpenCode](adapters/opencode.md) and [pi](adapters/pi.md), with or without corral
-- [Cursor](adapters/cursor.md) and [Codex](adapters/codex.md) like Mistral Vibe: MCP server, skill and the
+- [Cursor](adapters/cursor.md) and [Codex](adapters/codex.md): MCP server, skill and the
   NATS login through the model, from a read-only clone of a release tag; not yet tested end to end
-- [Mistral Vibe](adapters/vibe.md) at the basic level: MCP server, skill and the NATS login, no turn hooks
+- [Mistral Vibe](adapters/vibe.md) with its plugin: the ask at a turn's end, the wake loop, the
+  status line and `/choirbus-join`, terminal only, one session per Vibe process
 
 Start a harness other than Claude Code from a clean shell, not from inside a Claude
 Code session ([arc42 section 7.2](docs/arc42/07-deployment-view.md#72-environment-differences)).

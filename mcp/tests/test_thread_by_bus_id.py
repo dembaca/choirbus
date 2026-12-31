@@ -7,6 +7,7 @@ Only the tool reads that way (`shown_thread`): the checks that decide by a threa
 Against a fake bridge on a real nats-server (the rig of test_natsbus.py, CB_TEST_NATS=1).
 """
 
+import dataclasses
 from typing import Any
 
 import pytest
@@ -246,6 +247,84 @@ async def test_a_reply_to_the_bridges_copy_of_an_open_ask_is_kept_in_its_thread(
     try:
         await _open_ask_thread(rig, port, monkeypatch, BOT)
         assert [p.id for p in port._person_replies.values() if p.root_id == "n1:home:5"] == [P2]
+    finally:
+        await port.stop()
+
+
+def _said(result: dict[str, Any], copies: dict[str, str]) -> dict[str, Any]:
+    """The result as a bridge that proves its copies answers it (ADR-046): `copies` names each given post."""
+    return result | {"copies": {mm: {"of": of, "sender": "", "at": 0} for mm, of in copies.items()}}
+
+
+async def test_a_bridge_that_proves_its_copies_lends_a_bus_id_only_to_the_posts_it_names(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-046, RT-6.42 step 11 (#1689): from a bridge whose answer carries `copies`, a post the memory lacks is
+    shown under its bus id only where the answer names it the copy of that id. A bot's post that carries the
+    prop of this session's open ask, which the memory lost, keeps its Mattermost id, and so does one the answer
+    names for another id; an answer without the key shows them as before (the tests above)."""
+    port, _inner = await _setup(rig, monkeypatch)
+    _pieces(port, monkeypatch, 6, 7, 13)
+    port.ask_source = lambda: [natsbus.OpenAsk(mm="n1:home:5", kind="approval", human="alice",
+                                               title="t", asked=0)]
+    rows = _thread(port, _now() * 1000)
+    rows[0]["user_id"] = OTHER_BOT
+    try:
+        for copies, shown in (({ROOT_MM: "n1:home:5", REPLY_MM: "n1:home:6"}, ["n1:home:5", P2, "n1:home:6"]),
+                              ({REPLY_MM: "n1:home:6"}, [ROOT_MM, P2, "n1:home:6"]),
+                              ({ROOT_MM: "n1:home:4", REPLY_MM: "n1:home:6"}, [ROOT_MM, P2, "n1:home:6"]),
+                              ({}, [ROOT_MM, P2, REPLY_MM])):
+            async with Bridge(rig, lambda _p, c=copies: _said(_result(rows, thread=ROOT_MM), c)):
+                got = await port.shown_thread("n1:home:6")
+            assert [p.id for p in got.posts] == shown, copies
+            assert got.posts[1].root_id == shown[0] and got.posts[2].root_id == shown[0], copies
+        assert port._memory_thread(HOME, "n1:home:5") == []  # shown only: nothing kept under the ask
+    finally:
+        await port.stop()
+
+
+async def test_the_copies_of_every_part_of_an_answer_count_for_what_is_shown(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-046: each part names the copies among its own posts; a thread in two parts shows both under their ids."""
+    port, _inner = await _setup(rig, monkeypatch)
+    _pieces(port, monkeypatch, 6, 7, 13)
+    rows = _thread(port, _now() * 1000)
+    parts = {"parts": [_said(_result(rows[:1], thread=ROOT_MM), {ROOT_MM: "n1:home:5"}),
+                       _said(_result(rows[1:], thread=ROOT_MM), {REPLY_MM: "n1:home:6"})]}
+    try:
+        async with Bridge(rig, lambda _p: parts):
+            got = await port.shown_thread("n1:home:6")
+        assert [p.id for p in got.posts] == ["n1:home:5", P2, "n1:home:6"]
+    finally:
+        await port.stop()
+
+
+async def test_a_copy_shown_under_its_bus_id_keeps_the_bridges_word(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1642, RT-6.63 step 5: the read shows the copy under its bus id, and the sender the bridge named for it is
+    read by that id too, so `get_thread` by a bus id reads back the copy of an agent without a bot of its own. A
+    post the bridge did not name has no word under any id."""
+    from choirbus import foreignview
+
+    port, _inner = await _setup(rig, monkeypatch)
+    _pieces(port, monkeypatch, 6, 7, 13)
+    rows, me = _thread(port, _now() * 1000), rig.names["alice"]
+    result = _result(rows, thread=ROOT_MM)
+    result["copies"] = {REPLY_MM: {"of": "n1:home:6", "sender": me, "at": 1_700_000_000_000_000_000}}
+    try:
+        async with Bridge(rig, lambda _p: result):
+            got = await port.shown_thread("n1:home:6")
+        by_id = {p.id: p for p in got.posts}
+        assert set(by_id) == {ROOT_MM, P2, "n1:home:6"}
+        assert foreignview._said_sender(port, by_id["n1:home:6"]) == me
+        assert port.bridge_word("n1:home:6") == port.bridge_word(REPLY_MM) is not None
+        assert port.bridge_word("n1:home:5") is None and port.bridge_word(ROOT_MM) is None
+        # a copy is never older than its original: once the host holds the post, the word's time must be its time
+        word = port.bridge_word(REPLY_MM)
+        assert word is not None
+        _hold(port, 6, me, "the reply")
+        assert port.bridge_word("n1:home:6") is None and port.bridge_word(REPLY_MM) == word
+        port._posts[HOME][6] = dataclasses.replace(port._posts[HOME][6], create_at=word.at_ms)  # type: ignore[index]
+        assert port.bridge_word("n1:home:6") == word
     finally:
         await port.stop()
 

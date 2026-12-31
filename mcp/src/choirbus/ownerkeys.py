@@ -55,7 +55,7 @@ from . import keystore, ownerpin, ownertakeover, pinning, signedobj, trust
 from .signedobj import SignedObjectError
 
 if TYPE_CHECKING:
-    from .everpinned import Standing
+    from .everpinned import Said, Standing
 
 # The one memory every installation on a store shared before 0.131.0 (#1330). From 0.131.0 a host
 # never writes it: each installation keeps its own (`keystore.owner_keys_entry`), and this one is
@@ -245,18 +245,20 @@ def reset() -> None:
         _mem_only.clear()
         _shown.clear()
         _resolved = None
-    from . import everpinned  # it imports this module
+    from . import everpinned, removedkeys  # the first imports this module
 
     everpinned.reset()
+    removedkeys.reset()
 
 
-def standing(now: float | None = None) -> Standing:
+def standing(now: float | None = None, checks: tuple[Callable[[str, float], "Said | None"], ...] | None = None) -> Standing:
     """Whether a key of the owner was ever pinned at this host: `never`, `unsure` or `once` (everpinned.py,
-    #1494). Ask it at every use; in doubt it is not `never`. Never raises. It reads files and waits up to
+    #1494). Ask it at every use; in doubt it is not `never`. Never raises. `checks`: the mandate's ground
+    passes `MANDATE_CHECKS` (#1383). It reads files and waits up to
     0.25 s while a memory's lock is held: a caller on the event loop uses a thread (`asyncio.to_thread`)."""
     from . import everpinned  # it imports this module
 
-    return everpinned.standing(now)
+    return everpinned.standing(now, checks)
 
 
 def offer(raw: bytes, anchor: str, seq: int = 0, now: float | None = None) -> Record:
@@ -831,7 +833,10 @@ def _resolve(file_state: trust.State, who: tuple[str, str], rec: Record | None, 
 
 def info(now: float | None = None) -> dict[str, Any]:
     """What `bus_info.trust.keys` shows: where the keys come from, which count (by label and the
-    start of the credential id), what changed lately, the record's age. Never a key's bytes."""
+    start of the credential id), which were removed and what ended with them (removedkeys.py), what
+    changed lately, the record's age. Never a key's bytes."""
+    from . import removedkeys
+
     at = int(time.time() if now is None else now)
     with _lock:
         shown = dict(_shown)
@@ -839,9 +844,20 @@ def info(now: float | None = None) -> dict[str, Any]:
         rec = _records.get(owner) if owner else None
         out = {**shown, **({"changes": [c.text for c in _changes]} if _changes else {})}
     if rec is not None:
+        if rec.removed:
+            out["removed"] = removedkeys.shown(owner, rec.removed)
         out["record_age_sec"] = max(0, at - rec.iat)
         if at - rec.iat > STALE_SEC:
             out["warning"] = "the newest key list record is over two days old: the login service may not be writing it"
         if at >= rec.exp:
             out["warning"] = "the newest key list record has run out: nothing counts until a new one arrives"
+    return _with_others(out, rec)
+
+
+def _with_others(out: dict[str, Any], rec: Record | None) -> dict[str, Any]:
+    """`out` naming the other consoles this computer knows passkeys from (#1400), display only."""
+    from . import knownconsoles  # it imports this module
+
+    if other := knownconsoles.others(knownconsoles.console(), rec.origin if rec else ""):
+        out["other_consoles"] = other
     return out

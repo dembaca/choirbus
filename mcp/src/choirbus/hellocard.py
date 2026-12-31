@@ -99,8 +99,12 @@ def changes(stated: Mapping[str, str]) -> list[str]:
     """What a new announce changes against the card, as `<field>: <old> → <new>` (or `<field>:
     <new>` where the card stated none), in a fixed order; [] when nothing changed."""
     out = []
-    for name in ("task", "model", "branch", "project", "capabilities"):
+    for name in ("task", "model", "branch", "project", "capabilities", "pr"):
         new, old = stated.get(name, ""), CARD.get(name, "")
+        if name == "pr":
+            new, old = (f"#{new}" if new else "–"), (f"#{old}" if old else "")
+            if new == "–" and not old:
+                continue
         if new != old:
             out.append(f"{name}: {old} → {new}" if old else f"{name}: {new}")
     return out

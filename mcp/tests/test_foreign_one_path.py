@@ -213,7 +213,7 @@ class One:
         got = []
         while events := await self.p.inbox.claim(timeout_sec=0.05):
             got += [_state(e) for e in events if e.post.id == self.post]
-            await self.p.inbox.ack(events, typing=False)
+            await self.p.inbox.ack(events)
         await until(lambda: not any(not t.done() for t in self.g._tasks), 10, "the collection is written")
         return got
 
@@ -769,7 +769,7 @@ async def test_the_position_waits_for_the_release_whenever_the_held_back_is_read
     if read == "put back":
         one.p.inbox.nack(taken)
     elif taken:
-        await one.p.inbox.ack(taken, typing=False)
+        await one.p.inbox.ack(taken)
     assert position.passed == []
     assert await one.gets() == ["request ok"] and position.passed == [mark] and one.g._pins == {}
 
@@ -2016,7 +2016,7 @@ async def test_a_bridge_s_copy_and_its_post_give_one_event_and_one_ask(one: One,
     post = one.memory[one.post]
     copy = dataclasses.replace(post, id="m" * 26, user_id="b" * 26, files=(),
                                props={f"{a2a.user_prefix()}nats_id": one.post})
-    assert foreignview.mirrored(one.g.client, copy) == one.post
+    assert foreignview.claimed(one.g.client, copy) == one.post
     at = one.steps.stop("verdict" if first == "the post" else "copy_verdict")
     paths = [one.path("timer"), one.p.inbox._classified(ClassifiedEvent(kind="mention", post=copy), None)]
     if first == "the copy":

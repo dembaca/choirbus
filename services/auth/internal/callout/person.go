@@ -55,9 +55,16 @@ const DefaultPersonPrefix = "person-"
 // separate sessions); each holds its consumers, at most one of a kind, until 15 minutes after it ends.
 const DefaultMaxLogins = 8
 
-// maxPersonSubs: an operator's seven deliver subjects (presence, stats, notices, goals, askcards,
-// prompts, trust), a member's six (no stats), and one to spare.
-const maxPersonSubs = 8
+// maxPersonSubs: the login's subscriptions — the deliver subjects of an
+// operator's seven consumers (presence, stats, notices, goals, askcards,
+// prompts, trust, #1595; a member's six have no stats), the answers of the
+// console's requests (deliver.person.<login>.req.>, #796) and the one thread
+// read's own (deliver.person.<login>.thread.<read>, #796) — the reads run one
+// at a time (the reader's lock), so an operator's worst is nine, a member's
+// eight, and the tenth is a spare; the server counts them per connection, so
+// a reconnect holds the same ten again (pinned by
+// TestAPersonsSubscriptionsFitTheConsolesConsumersThroughAReconnect).
+const maxPersonSubs = 10
 
 // Console is the console's path in the configuration.
 type Console struct {
@@ -237,10 +244,15 @@ const AnswerToken = "ans"
 // last token, the person's anchor.
 const RemarkToken = consumers.RemarkToken
 
-// RelayToken is the second token of the DM relay's replies,
-// <prefix>.relay.dm.<agent>.<user id> (#460, RT-6.47): the bridge's credential
-// publishes them, and every agent's credential denies them.
+// RelayToken is the second token of the bridge's report of an agent's refused
+// post, <prefix>.relay.dm.<agent>.<the bridge bot's id> (RT-6.47 step 13): the
+// bridge's credential publishes it, and every agent's credential denies it.
 const RelayToken = "relay"
+
+// MachineToken is the second token of the machine record's subject,
+// <presence>.machine.<owner token>.<agent> (#1623): the agent's own statement
+// of which machine it runs on, display only.
+const MachineToken = consumers.MachineToken
 
 // MaxAnswer is a person's payload limit: an answer is at most 1024 bytes
 // (the MCP server's decode_console_answer refuses more, RT-6.11, PR #392),
@@ -365,10 +377,12 @@ func (s *Service) trustRightOf(ctx context.Context, dir Persons, id token.Identi
 }
 
 // personRights is what a person's credential may publish in which homes: answers and
-// remarks in homes, trust objects (a fresh login's) in trust's (personPermissions).
+// remarks in homes, trust objects (a fresh login's) in trust's, and the chat link
+// request of this login (#796) (personPermissions).
 type personRights struct {
 	homes []string
 	trust trustRight
+	req   string // the request subjects' prefix, for the chat link request
 }
 
 // allowEach allows subject(h) for each home h that is a channel token.
@@ -393,6 +407,14 @@ func personPermissions(bus, tok, login string, r personRights) jwt.Permissions {
 	allowEach(&p.Pub.Allow, r.homes, func(h string) string { return RemarkSubject(bus, h, tok) })
 	for _, h := range r.trust.owned {
 		p.Pub.Allow.Add(TrustSubject(r.trust.prefix, h, tok))
+	}
+	if r.req != "" {
+		// the console's read of a home's posts asks the bridge for the chat links of the
+		// ids it shows (#796): one request subject of this login's own, under the person's
+		// anchor — the credential fixes it, and the bridge checks it against the home's
+		// owner and members — answered on deliver.person.<login>.req.<request id>,
+		// which the login already subscribes.
+		p.Pub.Allow.Add(r.req + ".chatlinks." + tok + "." + login)
 	}
 	p.Sub.Allow.Add(DeliverPrefix + "." + consumers.PersonDeliverToken + "." + login + ".>")
 	return p
@@ -716,7 +738,8 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
 	uc.Expires = exp
-	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login, personRights{homes: homes, trust: trust})
+	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login,
+		personRights{homes: homes, trust: trust, req: s.cfg.Subjects.Req})
 	uc.Limits.Subs = maxPersonSubs
 	// It publishes a confirmation of at most notices.MaxRequest bytes, an
 	// answer of at most MaxAnswer or a remark of at most MaxPersonPayload
@@ -941,7 +964,7 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
 	uc.Expires = ans.exp
-	uc.Permissions = memberPermissions(s.cfg.Subjects.Prefix, tok, login, ans)
+	uc.Permissions = memberPermissions(s.cfg.Subjects.Prefix, tok, login, ans, s.cfg.Subjects.Req)
 	uc.Limits.Subs = maxPersonSubs
 	uc.Limits.Payload = MaxPersonPayload
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)
@@ -969,7 +992,7 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 // sphere's homes, the homes the person owns or belongs to. stats is always denied.
 func (s *Service) memberConsumers(ctx context.Context, mc MemberConsumers, uc *jwt.UserClaims, person string,
 	id consumers.Identity, login string, sp directory.Sphere) error {
-	if err := mc.EnsureMember(ctx, person, id, login, memberSphere(sp), s.cfg.Console.MaxLogins); err != nil {
+	if err := mc.EnsureMember(ctx, person, id, login, memberSphere(sp, id.Anchor), s.cfg.Console.MaxLogins); err != nil {
 		return fmt.Errorf("consumers could not be made: %w", err)
 	}
 	uc.Permissions.Sub.Deny.Add(consumers.PersonDeliver(login, "stats"))
@@ -977,9 +1000,10 @@ func (s *Service) memberConsumers(ctx context.Context, mc MemberConsumers, uc *j
 }
 
 // memberSphere is a directory sphere as the consumers read it: the running agents and the ended
-// ones (#1547) apart.
-func memberSphere(sp directory.Sphere) consumers.MemberSphere {
-	return consumers.MemberSphere{Homes: sp.Homes, Agents: memberAgents(sp.Agents), Ended: memberAgents(sp.Ended)}
+// ones (#1547) apart. Anchor is the member's own anchor: their reader takes the machine records
+// of their own agents alone (#1623).
+func memberSphere(sp directory.Sphere, anchor string) consumers.MemberSphere {
+	return consumers.MemberSphere{Homes: sp.Homes, Agents: memberAgents(sp.Agents), Ended: memberAgents(sp.Ended), Anchor: anchor}
 }
 
 // memberAgents is a list of a sphere's agents as the consumers read it.

@@ -101,10 +101,16 @@ def _nats_post(user: str = HOLDER_NAME, text: str = "TASK · fix login · @agent
 
 @pytest.fixture
 def chat(monkeypatch):
-    """This home's signed mandate record names its own crown, held over NATS by HOLDER_NAME."""
+    """This home's signed mandate record names its own crown, held over NATS by HOLDER_NAME.
+    The owner's key situation is the one the registrar's record counts on: none ever was
+    (the standing's own tests live in test_mandate_person.py)."""
     from test_ask_mode_signed import _key, _x
     from test_mandate_signed import record
 
+    async def _never(now: float) -> bool:
+        return False
+
+    monkeypatch.setattr(mandate, "_person_side", _never)
     monkeypatch.setenv(attest.KEYS_ENV, _x(_key()))
     c = _Homes()
     c._agents |= {HOLDER_NAME, OTHER_NAME}

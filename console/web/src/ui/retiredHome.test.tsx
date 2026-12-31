@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
+import { listing } from "./hookTestHelper"
 import type { HomesAnswer, Operator } from "../api/types"
 import { loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
@@ -49,7 +50,7 @@ function storage(): void {
 afterEach(() => { vi.unstubAllGlobals() })
 
 function api() {
-  return { ...mockApi(), trustSend: vi.fn(async (_to: { home: string; envelope: string }) => {}) }
+  return { ...mockApi(), ...listing("a2V5"), trustSend: vi.fn(async (_to: { home: string; envelope: string }) => {}) }
 }
 const sentTo = (a: ReturnType<typeof api>): string[] => a.trustSend.mock.calls.map(([to]) => to.home).sort()
 

@@ -23,12 +23,15 @@ func collide(a, b string) bool {
 
 // ADR-035 point 3: a member's presence filters are exact for every agent, one per home record kind,
 // never a wildcard that reads a whole stream; an owner or agent that is no subject token is left
-// out; no two filters overlap, whatever the owner tokens are named.
+// out; no two filters overlap, whatever the owner tokens are named. #1623: of the agents the
+// member owns alone (the sphere's Anchor) also the machine record, never of the sphere's other
+// agents, whatever their owners are named.
 func TestAMembersPresenceFiltersAreExactAndNeverOverlap(t *testing.T) {
 	m := &Manager{cfg: Config{Bus: "bus", Presence: "presence"}}
 	login := "u" + strings.Repeat("a", 55)
 	sp := MemberSphere{
-		Homes: []string{"home", "home", "Bad.Home", "crown"},
+		Anchor: "ann.k",
+		Homes:  []string{"home", "home", "Bad.Home", "crown"},
 		Agents: []MemberAgent{
 			{Name: "a1", Owner: "ann.k"}, {Name: "a1", Owner: "ann.k"},
 			{Name: "a2", Owner: "crown"}, {Name: "a3", Owner: "attest"}, {Name: "a4", Owner: "person"},
@@ -38,7 +41,7 @@ func TestAMembersPresenceFiltersAreExactAndNeverOverlap(t *testing.T) {
 	}
 	f := m.memberFilters(login, sp)
 	want := []string{"presence.person." + login + ".v1",
-		"presence.ann~k.a1", "presence.attest.a1.v1",
+		"presence.ann~k.a1", "presence.machine.ann~k.a1", "presence.attest.a1.v1",
 		"presence.crown.a2", "presence.attest.a2.v1",
 		"presence.attest.a3", "presence.attest.a3.v1",
 		"presence.person.a4", "presence.attest.a4.v1",

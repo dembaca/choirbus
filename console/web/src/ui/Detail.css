@@ -7,7 +7,7 @@
 .detail { display: flex; flex-direction: column; gap: 14px; padding: 0 18px 20px; }
 .detail .panel { --md-bg: var(--bg); background: var(--bg); box-shadow: none; border-radius: var(--radius); }
 .detail .panel__head { padding: 0 0 8px; border-bottom: 0; }
-.detail .detail__rows-panel, .detail .thread { padding: 12px 14px; }
+.detail .thread { padding: 12px 14px; }
 
 /* the header row: what it is, and the close button */
 .detail__kicker {
@@ -52,7 +52,6 @@
 .detail__main > .detail__ask, .detail__side > .detail__ask { order: 2; }
 .detail__main > .detail__asks, .detail__side > .detail__asks { order: 3; }
 .detail__side > .detail__facts { grid-column: auto; order: 4; }
-.detail__main > .detail__rows-panel, .detail__side > .detail__rows-panel { order: 5; }
 .detail__main > .thread, .detail__side > .thread { order: 6; }
 
 .ink { color: var(--ink); }
@@ -63,22 +62,6 @@
 .detail__task-text { font-size: 16px; font-weight: 600; letter-spacing: -.01em; overflow-wrap: anywhere; }
 .detail__task-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; color: var(--muted); }
 .detail__ctx { display: inline-flex; align-items: center; gap: 8px; }
-
-/* the table scrolls inside its container, never the page (owner review, 390 px) */
-.detail__rows-wrap { overflow-x: auto; max-width: 100%; }
-.detail__rows { width: 100%; min-width: 460px; border-collapse: collapse; }
-.detail__rows th {
-  text-align: left;
-  padding: 7px 10px;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: .05em;
-}
-.detail__rows td { padding: 6px 10px; border-top: 1px solid var(--line); vertical-align: top; }
-.detail__rows th:first-child, .detail__rows td:first-child { padding-left: 0; }
-.detail__rows th:last-child, .detail__rows td:last-child { padding-right: 0; }
 
 /* the ask: the orange tint, read-only */
 .detail__ask {
@@ -154,6 +137,7 @@
 .thread__word--done { color: var(--done); background: var(--done-bg); }
 .thread__text { grid-column: 3; min-width: 0; display: flex; flex-direction: column; }
 .thread__author { color: var(--muted); font-size: 12px; }
+.thread__author svg { margin-right: 4px; vertical-align: -1px; }   /* a person's mark, never an agent's */
 .thread__message { min-width: 0; overflow-wrap: anywhere; }
 .thread__cut { align-self: flex-start; color: var(--muted); font-size: 12px; }
 
@@ -163,3 +147,91 @@
   .thread__word:empty { display: none; }
   .thread__text { grid-column: 2; }
 }
+
+/* the chat's permalink in a thread's head (#796): the panel head's space-between
+ * puts it after the title; the muted post count keeps its place on the right */
+.thread__chat { margin-right: auto; font-size: 12px; color: var(--accent); text-decoration: none; white-space: nowrap; }
+.thread__chat:hover { text-decoration: underline; }
+
+/* the thread a click opened (#796): the back arrow under the header row, above
+ * the box, as the approved picture draws it; the posts, a More button for the
+ * pages behind the first five, the chat's button below */
+.thread__top { padding: 0 0 8px; }
+.detail > .thread__back { align-self: flex-start; }
+.thread__back {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  cursor: pointer;
+}
+.thread__back:hover { text-decoration: underline; }
+/* the note's icon (the lock of a home the reader is no member of) sits beside its words */
+.thread__note { display: flex; align-items: baseline; gap: 6px; margin: 0; padding: 8px 0; }
+/* the chat's button stands below the box and carries its symbol for other
+ * sites after its words */
+.thread__chat-btn svg { margin-left: 6px; vertical-align: -2px; }
+.thread__more {
+  margin-top: 8px;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.thread__chat-btn {
+  display: inline-block;
+  margin-top: 10px;
+  padding: 6px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.thread__chat-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+/* the latest posts' rows (#796): a full-width button, so a click anywhere opens
+ * the post's thread; time and bus word stay narrow, the line takes the rest,
+ * the arrow closes it */
+.latest__posts { list-style: none; margin: 0; padding: 0; }
+.latest__row {
+  display: grid;
+  grid-template-columns: 44px 80px minmax(0, 1fr) 12px;
+  gap: 10px;
+  align-items: baseline;
+  width: 100%;
+  padding: 7px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.latest__posts li:first-child .latest__row { border-top: 0; }
+.latest__row:hover .latest__go { color: var(--accent); }
+.latest__time { color: var(--muted); font-size: 12px; }
+.latest__word {
+  justify-self: start;
+  padding: 0 6px;
+  border-radius: var(--radius);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: var(--muted);
+  background: var(--idle-bg);
+}
+.latest__line { min-width: 0; overflow-wrap: anywhere; }
+.latest__go { color: var(--muted); font-weight: 600; }
+.latest__word--ask { color: var(--ask-text); background: var(--ask-bg); }
+.latest__word--task { color: var(--task); background: var(--task-bg); }
+.latest__word--done { color: var(--done); background: var(--done-bg); }
+.latest__note { display: flex; align-items: baseline; gap: 6px; margin: 0; padding: 8px 0; }

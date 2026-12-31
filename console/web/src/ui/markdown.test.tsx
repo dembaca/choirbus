@@ -528,3 +528,15 @@ describe("blank lines that hold characters (#1692)", () => {
     expect(md("a\n  \n\t\n\nb")).toBe(md("a\n\nb"))
   })
 })
+
+describe("a reference is always underlined (#796 review)", () => {
+  it("the link carries its line, the lock none", () => {
+    expect(css).toMatch(/\.md__post\s*\{[^}]*text-decoration: underline/s)
+    expect(css).toMatch(/\.md__post--locked\s*\{[^}]*text-decoration: none/s)
+    expect(css).not.toMatch(/\.md__post:hover\s*\{ text-decoration: underline; \}/)
+  })
+
+  it("is isolated like a link's label: a name with direction marks turns no text around it", () => {
+    expect(css).toMatch(/\.md__post\s*\{[^}]*unicode-bidi: isolate/s)
+  })
+})

@@ -1,16 +1,18 @@
-import { useEffect, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from "react"
+import { useCallback, useEffect, useReducer, useRef, useState, type KeyboardEvent, type MouseEvent, type MutableRefObject, type ReactNode } from "react"
+import { ChevronRight } from "lucide-react"
 import { AnswerRefused, isNatsPostId, type AgentCard, type AnswerChoice, type Ask, type ConsoleApi, type GoalBy,
   type MemberAnswers, type Operator } from "../api/types"
 import { loginHref, SignedOutError } from "../api/http"
 import { askerName, isOpen } from "./agents"
 import { AgentLabel } from "./AgentList"
-import { loadThread } from "./threadPosts"
+import { threadPart } from "./threadPosts"
 import { answerDisabled, overNats } from "./ThreadDrawer"
 import { since } from "../clock"
 import { repliesByOthers, unread, type Reads } from "../reads"
 import { SpeechBubbleIcon, ClockIcon } from "./icons"
 import { running } from "./gaps"
-import { Markdown } from "./markdown"
+import { Markdown, TextWithRefs } from "./markdown"
+import { usePostRefs, type PostRefs } from "./postRefs"
 import { Decision } from "./Decision"
 import { DEFAULT_PREFS, type AskState, type Prefs } from "../prefs"
 import { GOAL_BY_LABEL } from "./Progress"
@@ -90,8 +92,6 @@ export function askGroupFolded(prefs: Prefs, group: AskGroup, focusKey: string |
   return prefs.asksFolded[askFoldKey(prefs.asksBy, group.key)] ?? false
 }
 
-const MAX_COUNTED = 50
-
 /** A row's key and the key of its state (counts, unfolded): the asking agent and the
  * ask's id, since two agents' records may list the same id. Agent names hold no `/`. */
 export function askKey(ask: Pick<Ask, "by" | "id">): string {
@@ -105,36 +105,48 @@ export function toggled(was: ReadonlySet<string>, key: string): ReadonlySet<stri
   return next
 }
 
-/** What the console counts of an ask's thread: all its posts (the small button's
- * number) and the replies by others (the red number's base). */
-interface Counts { total: number; others: number }
+/** What the console counts of an ask's thread: the posts of its first page (the
+ * small button's number, what was read with a "+" when a page follows) and the
+ * replies by others (the red number's base). */
+interface Counts { total: number; others: number; more: boolean }
 
-const NO_ASKS: Ask[] = []
-
-/** A member's own view reads asks without threads (ADR-035 point 5): no thread counted, no
- * thread opened. Whether she answers is `/v1/me`'s word (`memberAnswers`, ``Unfolded``). */
-export function readOnlyOf(operator: Operator | null, asks: Ask[], onThread: (ask: Ask) => void): {
-  counted: Ask[]; thread: ((ask: Ask) => void) | null
-} {
-  return operator?.memberView === true ? { counted: NO_ASKS, thread: null } : { counted: asks, thread: onThread }
+/** The count of an ask's thread as the thread button shows it: no number before
+ * one was read, what was read with a "+" while a page follows ("50+" once the
+ * page is full), else the posts the page holds. */
+export function countOf(row: Counts | undefined): number | string | undefined {
+  return row === undefined ? undefined : row.more ? `${row.total}+` : row.total
 }
 
-/** The posts of each ask's thread, read from the API (GET /v1/threads/<id>), again
- * whenever the asks are read again. An ask whose thread cannot be read has no entry:
- * no count, never a guessed 0. */
-function useCounts(api: ConsoleApi, asks: Ask[], operator: Operator | null): Record<string, Counts> {
+/** The posts of an ask's thread, its first page alone: read once when its row
+ * unfolds, and kept afterwards — never again at every read of the asks (#796).
+ * A read that fails is tried again only when the row unfolds anew: the asks
+ * are read again and again, and an unfolded row whose thread will not come
+ * must not spend the login service's thirty reads of a minute on every render.
+ * An ask whose thread cannot be read has no count: no number, never a guessed 0. */
+export function useUnfoldedCounts(api: ConsoleApi, operator: Operator | null,
+                                  all: readonly Ask[], unfolded: ReadonlySet<string>): Record<string, Counts> {
   const [counts, setCounts] = useState<Record<string, Counts>>({})
+  const asked = useRef(new Set<string>())   // what a read was made for, so once is once
+  const failed = useRef(new Set<string>())   // reads that came to nothing: a row's next unfold tries again
+  const open = useRef<ReadonlySet<string>>(new Set())
   useEffect(() => {
-    let gone = false
-    for (const ask of asks.slice(0, MAX_COUNTED)) {
-      loadThread(api, ask.threadId).then((posts) => {
-        if (gone) return
-        const row = { total: posts.length, others: repliesByOthers(posts, ask.threadId, operator) }
-        setCounts((was) => ({ ...was, [askKey(ask)]: row }))
-      }).catch(() => { /* no count for this ask until the next read */ })
+    // a row that unfolds anew may try a failed read again; one that stays open reads nothing further
+    const newly = [...unfolded].filter((key) => !open.current.has(key))
+    open.current = unfolded
+    for (const key of newly) {
+      if (!failed.current.delete(key)) continue
+      asked.current.delete(key)
     }
-    return () => { gone = true }
-  }, [api, asks, operator])
+    for (const ask of all) {
+      const key = askKey(ask)
+      if (!unfolded.has(key) || asked.current.has(key)) continue
+      asked.current.add(key)
+      threadPart(api, ask.threadId, null, 1).then(({ posts, next }) => {
+        setCounts((was) => ({ ...was, [key]: { total: posts.length, more: next !== null,
+          others: repliesByOthers(posts, ask.threadId, operator) } }))
+      }).catch(() => { failed.current.add(key) })   // no count; the row's next unfold tries again
+    }
+  }, [api, operator, all, unfolded])
   return counts
 }
 
@@ -184,8 +196,8 @@ export function answeredText(ask: Ask): string {
   return list.length > 2 ? `answered: ${KEYS[at]}` : `answered: ${list[at]}`
 }
 
-/** The asks (#285): one row each with "for you" (the strongest mark, in every
- * view) or "may answer" (weaker), the need with agent, home, asked human and kind
+/** The asks (#285): one row each with "for you" while the ask waits on you (the strongest
+ * mark, in every view) or "may answer" (weaker), the need with agent, home, asked human and kind
  * below it, the age, the state ("answered: go" replaces it once answered), and the
  * thread button with its post count and the red count of replies by others since
  * the operator last opened the thread. A click on the
@@ -194,10 +206,10 @@ export function answeredText(ask: Ask): string {
  * (ExpiredAsks); those of an agent without fresh presence are "away" (RT-6.43 step 6). The answer buttons send (RT-6.43 step 14) only where the server
  * says the console may answer (`consoleAnswer`: an ask over NATS, whole, open, of a
  * reachable agent on 0.111.0 or later); elsewhere they are disabled and say where to
- * answer (whyNotHere). The need is plain text, never markup. */
-export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThread, notices = null,
-  onAnswered = () => {}, focus = null, loaded = true, onClearFocus = () => {}, prefs = DEFAULT_PREFS,
-  onPrefs = () => {}, onFollow, onManage, waitingPrompts }: {
+ * answer (whyNotHere). */
+export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThread, onOpenThread,
+  notices = null, onAnswered = () => {}, focus = null, loaded = true, onClearFocus = () => {},
+  prefs = DEFAULT_PREFS, onPrefs = () => {}, onFollow, onManage, waitingPrompts }: {
   api: ConsoleApi
   /** Open a home's follow form on the Manage page (RT-6.54 step 9); without it no ask offers
    * "Yes, and accept tasks from <owner> here". */
@@ -230,13 +242,11 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   /** Who is looking: their own posts in a thread never count as new. */
   operator?: Operator | null
   onThread: (ask: Ask) => void
+  /** A click on a post id an ask's texts name: open that post's thread (#1624). */
+  onOpenThread: (postId: string) => void
 }) {
   const all = [...asks].sort((a, b) =>
     Number(b.forMe) - Number(a.forMe) || a.at - b.at)
-  // a member reads her sphere's asks without threads and without answers (ADR-035 point 5):
-  // GET /v1/threads and the answer stay the operators'
-  const { counted, thread } = readOnlyOf(operator, asks, onThread)
-  const counts = useCounts(api, counted, operator)
   const offers = useFollowOffers(api, operator, onFollow)
   const signer = useSigner(api, operator, asks)
   const waived = useWaived(api, asks)
@@ -264,22 +274,19 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
     return () => { window.cancelAnimationFrame(frame); shown.current = null }
   }, [focusKey])
   const missing = focus !== null && loaded && focused === null
+  // a row that unfolds reads its thread's first page once, and keeps its count (#796)
+  const counts = useUnfoldedCounts(api, operator, all, unfolded)
   const row = (ask: Ask) => {
     const key = askKey(ask)
-    const count = counts[key]
-    const fresh = freshOf(count, reads, ask.id)
+    const fresh = freshOf(counts[key], reads, ask.id)
     return (
-      <AskRow {...foreignRow({ ask, api, cards, me: operator, data: foreign, threads: thread !== null,
-        onAnswered, onLoginStale: loginStale })} key={key} ask={ask} cards={cards} open={unfolded.has(key)} onToggle={() => toggle(key)}
-        waived={waived(ask)}
-        onManage={onManage}
-        onThread={thread}
-        total={count?.total} fresh={fresh} item={itemProps(key === focusKey, focusRow)}>
-        <Unfolded api={api} ask={ask} fresh={fresh}
-          onThread={thread} onAnswered={onAnswered} who={operator?.username ?? null}
-          memberAnswers={operator?.memberAnswers}
-          login={login} onLoginStale={loginStale} />
-      </AskRow>
+      <AskItem key={key} api={api} ask={ask} cards={cards} open={unfolded.has(key)} onToggle={() => toggle(key)}
+        waived={waived(ask)} onManage={onManage} onThread={onThread} onOpenThread={onOpenThread}
+        total={countOf(counts[key])} fresh={fresh} item={itemProps(key === focusKey, focusRow)}
+        {...foreignRow({ ask, api, cards, me: operator, data: foreign, threads: true,
+          onAnswered, onLoginStale: loginStale })}
+        unfolded={{ onAnswered, who: operator?.username ?? null, memberAnswers: memberRight(operator),
+          login, onLoginStale: loginStale }} />
     )
   }
   return (
@@ -301,6 +308,13 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   )
 }
 
+/** The answer right `/v1/me` states, as far as an ask's box counts it (#1341): a member's
+ * (her `memberView`) alone — the server names `memberAnswers` for an operator too, and hers
+ * may still say "none" while her answer right builds up; her view answers where it has the
+ * thread, which since #796 every view has, so a "none" must not take her box away. */
+const memberRight = (me: Operator | null): MemberAnswers | undefined =>
+  me?.memberView === true ? me.memberAnswers : undefined
+
 /** A marked ask's row (ADR-045): its title, only with a looked-up name, and the box that stands open on it
  * where the person can answer here. Nothing for any other ask. */
 function foreignRow({ ask, api, cards, me, data, threads, onAnswered, onLoginStale }: {
@@ -311,7 +325,7 @@ function foreignRow({ ask, api, cards, me, data, threads, onAnswered, onLoginSta
   if (!info) return {}
   const title = foreignTitle(info, foreignWho(info, me, data), askerName(ask, cards).text,
     askerName({ by: info.who, displayName: "" }, cards))
-  if (me === null || !canAnswer(ask) || !mayType(ask, threads, me.memberAnswers)) return { title }
+  if (me === null || !canAnswer(ask) || !mayType(ask, threads, memberRight(me))) return { title }
   return { title, box: <ForeignBox key={`${askKey(ask)} ${info.iat} ${me.anchor ?? ""}`} api={api} ask={{ ...ask, foreign: info }}
     me={me} data={data} onAnswered={onAnswered} answer={(at) => sendForeign(api, ask, at, onLoginStale)} /> }
 }
@@ -429,7 +443,7 @@ function AskGroups({ groups, prefs, onPrefs, focusKey, empty, expired, prompts =
                 title={held(group) ? "Stays open: an ask in it waits on you, or a link points at it"
                   : prefs.asksBy === "repo" ? "The repository each agent states itself" : undefined}
                 onClick={() => onPrefs({ asksFolded: { ...prefs.asksFolded, [fold]: !folded } })}>
-                <span className={"asks__chev" + (folded ? "" : " asks__chev--open")} aria-hidden="true">›</span>
+                <ChevronRight size={14} className={"asks__chev" + (folded ? "" : " asks__chev--open")} aria-hidden="true" />
                 <span className="asks__group-name">{group.label}</span>
                 <span className="muted small">{group.asks.length} {group.asks.length === 1 ? "ask" : "asks"}
                   {yours > 0 && <> · <span className="chip chip--for-me">{yours} for you</span></>}</span>
@@ -468,7 +482,7 @@ function ExpiredAsks({ asks, focusKey, row }: {
     <section className="panel asks asks--expired" aria-label="Expired asks">
       <button type="button" className="asks__group-head" aria-expanded={open}
         onClick={() => setFold({ open: !open, link })}>
-        <span className={"asks__chev" + (open ? " asks__chev--open" : "")} aria-hidden="true">›</span>
+        <ChevronRight size={14} className={"asks__chev" + (open ? " asks__chev--open" : "")} aria-hidden="true" />
         <span className="asks__group-name">Expired</span>
         <span className="num muted small">{asks.length}</span>
       </button>
@@ -490,7 +504,8 @@ function toggling(open: boolean, onToggle: () => void) {
   }
 }
 
-/** Whose the ask is to answer, nobody's once it expired, and whether it is a foreign request's (ADR-045). */
+/** Whose the ask is to answer — nobody's once it is answered or expired — and whether it is a
+ * foreign request's (ADR-045). */
 function RowChips({ ask }: { ask: Ask }) {
   const request = ask.foreign && <span className="chip">request</span>
   if (ask.end === "expired") return <span className="asks__chip">{request}</span>
@@ -498,28 +513,69 @@ function RowChips({ ask }: { ask: Ask }) {
     <span className="asks__chip">
       {request}
       {ask.forMe === null && <span className="muted" title="no operator anchor until the login's own record has arrived">n/a</span>}
-      {ask.forMe && <span className="chip chip--for-me" title="asked human: you">for you</span>}
+      {ask.forMe && isOpen(ask) && <span className="chip chip--for-me" title="asked human: you">for you</span>}
       {!ask.forMe && ask.mayAnswer &&
         <span className="chip chip--may-answer" title="an agent whose owner or trusts name you">may answer</span>}
     </span>
   )
 }
 
-/** One ask's row and, unfolded, its detail (the children). */
-function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, children, waived, onManage, title, box }: {
+/** One ask's row and, unfolded, its detail: the ids the need, the card's texts
+ * and the decision name resolve through one read, made when the row unfolds
+ * and kept for both, the row and the card alike (#1624, #796). */
+function AskItem({ api, ask, cards, open, onToggle, onThread, onOpenThread, total, fresh, item,
+  waived, onManage, title, box, unfolded }: {
   ask: Ask
+  api: ConsoleApi
+  cards: readonly AgentCard[]
   waived: Waived | null
   onManage?: () => void
   /** In place of the ask's need. */
   title?: string
   /** Stands open under the row, which then unfolds nothing. */
   box?: ReactNode
-  /** null: no thread here (a member's read-only view, ADR-035). */
-  onThread: ((ask: Ask) => void) | null
-  cards: readonly AgentCard[]
+  onThread: (ask: Ask) => void
+  onOpenThread: (postId: string) => void
   open: boolean
   onToggle: () => void
-  total: number | undefined
+  total: number | string | undefined
+  fresh: number
+  item: ReturnType<typeof itemProps>
+  /** What the unfolded detail needs beyond the row: the answer's paths. */
+  unfolded: { onAnswered: () => void; who: string | null; memberAnswers: MemberAnswers | undefined
+    login: LoginGate; onLoginStale: (href: string | null) => void }
+}) {
+  const texts = [ask.need, ...CARD_PARTS.map(([, key]) => ask[key] ?? ""), ask.decision ?? ""]
+  const refs = usePostRefs(api, texts, onOpenThread, cards, open)
+  return (
+    <AskRow ask={ask} cards={cards} open={open} onToggle={onToggle} onThread={onThread} total={total} fresh={fresh}
+      item={item} waived={waived} onManage={onManage} refs={refs} title={title} box={box}>
+      <Unfolded api={api} ask={ask} fresh={fresh} refs={refs} onThread={onThread}
+        onAnswered={unfolded.onAnswered} who={unfolded.who} memberAnswers={unfolded.memberAnswers}
+        onOpenThread={onOpenThread} login={unfolded.login} onLoginStale={unfolded.onLoginStale} />
+    </AskRow>
+  )
+}
+
+/** One ask's row alone: the need as text, only the ids it names become links
+ * (#1624) — no other markup, as the row always was; the thread button's number
+ * only once the row's unfold read the thread's first page (#796). */
+function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, children,
+  waived, onManage, title, box, refs = null }: {
+  ask: Ask
+  cards: readonly AgentCard[]
+  waived: Waived | null
+  onManage?: () => void
+  /** In place of the ask's need. */
+  title?: string
+  /** Stands open under the row, which then unfolds nothing. */
+  box?: ReactNode
+  /** The ids the need names, resolved by the row's unfold (#796). */
+  refs?: PostRefs | null
+  onThread: (ask: Ask) => void
+  open: boolean
+  onToggle: () => void
+  total: number | string | undefined
   fresh: number
   item: ReturnType<typeof itemProps>
   children: ReactNode
@@ -529,7 +585,7 @@ function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, chil
       <div className="asks__row" {...(box ? {} : toggling(open, onToggle))}>
         <RowChips ask={ask} />
         <span className="asks__main">
-          <span className="asks__need">{running(title ?? ask.need)}</span>
+          <span className="asks__need"><TextWithRefs text={title ?? ask.need} refs={refs} /></span>
           <span className="asks__meta small muted">
             <AgentLabel name={askerName(ask, cards)} /> · {ask.home} · asked{" "}
             {ask.human ?? "no listed human"} · {ask.kind}
@@ -548,7 +604,7 @@ function AskRow({ ask, cards, open, onToggle, onThread, total, fresh, item, chil
           aria-label={`Thread, ${total ?? "n/a"} posts, ${fresh} new`}
           onClick={(e) => { e.stopPropagation(); onThread(ask) }}>
           <SpeechBubbleIcon />
-          <span className="num">{total ?? "–"}</span>
+          {total !== undefined && <span className="num">{total}</span>}
           <NewBadge n={fresh} />
         </button>}
       </div>
@@ -595,12 +651,16 @@ const CARD_PARTS = [["Context", "context"], ["Recommendation", "recommendation"]
  * (LoginAgain).
  * "Chat with agent" comes last, below the card, at its left edge. */
 export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered = () => {}, who = null,
-  login = FRESH_GATE, onLoginStale = () => {} }: {
+  onOpenThread, login = FRESH_GATE, onLoginStale = () => {}, refs = null }: {
   api: ConsoleApi
   ask: Ask
   fresh: number
-  /** null: a member's view (ADR-035): no chat; an answer box only with `memberAnswers` "yes". */
-  onThread: ((ask: Ask) => void) | null
+  onThread: (ask: Ask) => void
+  /** A click on a post id the card's texts name: open that post's thread (#1624). */
+  onOpenThread: (postId: string) => void
+  /** The ids the need, the card's texts and the decision name, resolved once for
+   * the row and the card alike by the row's unfold (#796). */
+  refs?: PostRefs | null
   /** A member's right to answer here (#1341); absent for an operator. */
   memberAnswers?: MemberAnswers
   onAnswered?: () => void
@@ -611,7 +671,7 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
   /** The server refused an answer as `login_stale`, with the path of a fresh login. */
   onLoginStale?: (href: string | null) => void
 }) {
-  const mine = mayType(ask, onThread !== null, memberAnswers)
+  const mine = mayType(ask, true, memberAnswers)
   const answered = ask.end === "answered"
   const list = answersOf(ask)
   const remark = remarkField(api, ask, mine, onThread, who)
@@ -625,15 +685,15 @@ export function Unfolded({ api, ask, fresh, onThread, memberAnswers, onAnswered 
           return text ? (
             <div key={key} className="asks__part">
               <p className="small muted asks__caption">{caption}</p>
-              <Markdown className="asks__text" text={text} />
+              <Markdown className="asks__text" text={text} refs={refs} />
             </div>
           ) : null
         })}
         {mine && !answered && <AnswerBox api={api} ask={ask} answers={list} onAnswered={onAnswered} who={who}
-          login={login} onLoginStale={onLoginStale} threads={onThread !== null} remark={remark} />}
+          login={login} onLoginStale={onLoginStale} threads={onThread !== null} remark={remark} refs={refs} />}
         {(!mine || answered) && list.length > 0 && <AnswersText ask={ask} answers={list} />}
         {answered && <Answered ask={ask} remark={remark} />}
-        <ReaderNote reads={onThread === null} mine={mine} member={memberAnswers} ask={ask} />
+        <ReaderNote mine={mine} member={memberAnswers} ask={ask} />
       </div>
       <ChatButton ask={ask} fresh={fresh} onThread={onThread} />
     </div>
@@ -660,9 +720,13 @@ function Answered({ ask, remark }: { ask: Ask; remark: ReactNode }) {
 }
 
 /** Whether the answer box stands under an ask: it is for the person or they may answer it,
- * and their view answers at all, an operator's (it has threads) or a member's with the right. */
+ * and their view answers at all — a member's (her `memberView`, #1341) where her
+ * `memberAnswers` says so (memberRight gates it), any other view where it has the thread. */
 function mayType(ask: Ask, threads: boolean, member: MemberAnswers | undefined): boolean {
-  return (threads || member === "yes") && (ask.forMe === true || ask.mayAnswer === true)
+  // a member answers where `/v1/me` says so (#1341); an operator where the view has
+  // the thread — which since #796 every view has, so the operator's word is `threads`
+  const may = member === undefined ? threads : member === "yes"
+  return may && (ask.forMe === true || ask.mayAnswer === true)
 }
 
 /** What a member reads under an ask of hers without an answer box (#1341): the chat counts
@@ -675,14 +739,17 @@ function memberNote(ask: Ask): string {
   return `This ask is ${ask.human ? `${ask.human}'s` : "not yours"} to answer; you read it.`
 }
 
-/** Under an unfolded ask without an answer box: whom it is for, or for a member why not here. */
-function ReaderNote({ reads, mine, member, ask }: {
-  reads: boolean; mine: boolean; member?: MemberAnswers; ask: Ask
+/** Under an unfolded ask without an answer box: for a member whose it is or why hers
+ * cannot be answered here (#1341), for an ask not the reader's to answer that word,
+ * for anyone else the chat. */
+function ReaderNote({ mine, member, ask }: {
+  mine: boolean; member?: MemberAnswers; ask: Ask
 }) {
   if (mine) return null
-  if (!reads) return <p className="muted">This ask is not meant for you; you read it.</p>
-  return <p className="muted">{member ? memberNote(ask)
-    : "You read this ask here; answer it in the chat, where its agent posted it."}</p>
+  if (member) return <p className="muted">{memberNote(ask)}</p>
+  if (ask.forMe !== true && ask.mayAnswer !== true)
+    return <p className="muted">This ask is not meant for you; you read it.</p>
+  return <p className="muted">You read this ask here; answer it in the chat, where its agent posted it.</p>
 }
 
 /** "Chat with agent", none in a member's read-only view. */
@@ -700,7 +767,7 @@ function ChatButton({ ask, fresh, onThread }: { ask: Ask; fresh: number; onThrea
  * that send (AnswerHere) where the console may answer, else disabled with the reason. Where
  * they would send but the server refused an answer as `login_stale`, "Log in again" stands
  * in their place. */
-function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, threads, remark }: {
+function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, threads, remark, refs = null }: {
   api: ConsoleApi
   ask: Ask
   answers: string[]
@@ -712,6 +779,8 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, th
   threads: boolean
   /** The free-text field under the answers, null where it cannot reach the agent. */
   remark: ReactNode
+  /** The ids the decision names, resolved once for the whole ask (#796). */
+  refs?: PostRefs | null
 }) {
   const expired = ask.end === "expired"
   const decision = ask.decision?.trim() ?? ""
@@ -722,7 +791,7 @@ function AnswerBox({ api, ask, answers, onAnswered, who, login, onLoginStale, th
       {ask.kind === "approval" && (decision
         ? <div className="asks__counts">
             <p>{approvalHeading(expired)}</p>
-            <Decision text={ask.decision ?? ""} />
+            <Decision text={ask.decision ?? ""} refs={refs} />
           </div>
         : <p className="asks__counts muted">The ask states no decision of its own; read {threads ? "its thread" : "it in the chat"} before you answer.</p>
       )}

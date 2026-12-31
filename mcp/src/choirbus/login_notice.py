@@ -82,7 +82,8 @@ class Shown:
         from .login import NotifyError
         link = grant.verification_uri  # the plain link: the person types the code there
         try:
-            self._say(STDERR_TEXT.format(link=link, code=grant.user_code, span=span_text(grant.expires_in)))
+            text = STDERR_TEXT.format(link=link, code=grant.user_code, span=span_text(grant.expires_in))
+            self._say(f"{text} {grant.notice}".rstrip())
         except (OSError, ValueError):
             raise NotifyError("stderr did not show the approval") from None
 

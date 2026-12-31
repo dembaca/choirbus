@@ -27,7 +27,7 @@ function card(extra: Partial<AgentCard> = {}): AgentCard {
     for: "dion", autonomous: false, trusts: [], capabilities: [], project: "ai-agent-bus",
     branch: "main", pr: null, ctx: null, limits: null, version: "0.112.0",
     openAsks: 1, asksForOperator: 1, helloAt: null, lastPostAt: null, background: null, helloPostId: "",
-    tasks: [], ...extra,
+    ...extra,
   }
 }
 
@@ -115,7 +115,7 @@ describe("a click on an ask leads to the Asks page (#669)", () => {
 
 describe("the Asks page opened on one ask (#669)", () => {
   const page = (focus: { id: string; by?: string } | null, loaded = true) => renderToStaticMarkup(
-    <Asks api={mockApi()} asks={[other, ask]} onThread={() => {}} focus={focus} loaded={loaded} />)
+    <Asks api={mockApi()} asks={[other, ask]} onOpenThread={() => {}} onThread={() => {}} focus={focus} loaded={loaded} />)
 
   it("unfolds and marks that ask alone", () => {
     const html = page({ id: ask.id, by: "agent-a" })

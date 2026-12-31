@@ -784,6 +784,10 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 			HomesPerPerson: s.HomesPerPerson, HomesRetiredTerm: s.HomesRetiredTerm,
 			HomesBridges: s.HomesBridges,
 			Rooms:        mgr, // mgr is never nil here, so no typed nil in the interface
+			// the console's read of a home's posts (#796): one short-lived consumer per read,
+			// and the person's NATS name is the prefix and the anchor's token
+			Reads:        mgr,
+			PersonPrefix: s.Callout.Console.PersonPrefix,
 			// RT-6.54 step 8: what a person's own agents say about the follow, for her list
 			Presence: callout.PresenceFlags{Reads: callout.NATSAttester{NC: jsnc, Stream: consumers.PresenceStream},
 				Presence: s.Callout.Subjects.Presence}}
@@ -1105,9 +1109,10 @@ func personVerifier(ctx context.Context, s Settings, bus token.Config) (*token.V
 // whose `aud` names the bus's client or the bus's audience is refused.
 func personTokenConfig(s Settings, bus token.Config) token.Config {
 	pc := bus
-	// The approvers' group stays: a console login writes the account record of
-	// a proven Mattermost account too (RT-6.42 step 3), with the flag its own
-	// token gives; a console client without the group mapper gives false.
+	// The approvers' group stays: a console login writes the identity and
+	// anchor records as an agent's login does (RT-6.42 step 3), with the flag
+	// its own token gives; a console token that says nothing about the group
+	// keeps the flag of the newest token's record.
 	pc.ClientID, pc.Audience = s.Callout.Console.ClientID, ""
 	pc.OtherClients = []string{bus.ClientID}
 	if bus.Audience != "" && bus.Audience != bus.ClientID {

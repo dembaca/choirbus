@@ -283,9 +283,10 @@ reason for the rule and its tests name each of them:
   `CB_ENV_UNREAD` in the shell lib, one set, which since 0.125.0 also holds
   `CB_MM_TEAM_ID` and `CB_MM_BOT_TOKEN_FD`, read by nothing since the bot went in
   0.118.0, #828, and since 0.131.0 `CB_MM_CHANNEL_ID` and `CB_MM_PROJECT_CHANNEL_ID`,
-  #1130, since 0.132.0 `CB_NATS_HOMES`, #1326, and since 0.134.0 `CB_ASK_ROUTE`, #1867), the refusal for `MM_RELEASE_SIGNERS`,
+  #1130, since 0.132.0 `CB_NATS_HOMES`, #1326, and since 0.134.0 `CB_ASK_ROUTE`, #1867, and
+  `CB_MM_TYPING_SEC`, #1746), the refusal for `MM_RELEASE_SIGNERS`,
   `MM_RELEASE_URL`, `MM_TEAM_ID`, `MM_BOT_TOKEN_FD`, `MM_CHANNEL_ID`, `MM_PROJECT_CHANNEL_ID`,
-  `MM_NATS_HOMES` and `MM_ASK_ROUTE` reads `<OLD> is no longer read since 0.106.0, and nothing
+  `MM_NATS_HOMES`, `MM_ASK_ROUTE` and `MM_TYPING_SEC` reads `<OLD> is no longer read since 0.106.0, and nothing
   on a host replaces it: remove it` instead of naming the new name. `MM_BOT_TOKEN_FD` was an
   internal value read quietly until 0.124.0, so its line says since 0.125.0
   (`config.REMOVED_SINCE`, `cb_env_removed_since`).
@@ -418,7 +419,7 @@ directory in the first two tables are in `mcp/src/choirbus/`.
 A name read by several components appears in each component's table, since
 each component's pull request renames its own reads.
 
-### The MCP server and the plugin (66)
+### The MCP server and the plugin (67)
 
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
@@ -474,8 +475,9 @@ each component's pull request renames its own reads.
 | `MM_TEAM` | `CB_MM_TEAM` | yes | `session_file.py`; `cli/choirbus-lib.sh`, `cli/choirbus-poll.sh`, `testrig/src/bus_testrig/bus.py` | |
 | `MM_TRUSTED_HUMAN_USER_IDS` | `CB_MM_TRUSTED_HUMAN_USER_IDS` | yes | `owners.py`, `permission.py`; | Mattermost user ids |
 | `MM_TRUSTED_HUMANS` | `CB_TRUSTED_HUMANS` | no | `attest.py`, `compose.py`, `login.py`, `natsbus.py`, `owners.py`, `permission.py`, `server.py`; `cli/choirbus-lib.sh`, `services/auth/internal/callout/service.go`, `services/auth/internal/directory/directory.go` | human names; the NATS side reads them too |
-| `MM_TYPING_SEC` | `CB_MM_TYPING_SEC` | yes | `server.py` | Mattermost's typing indicator |
+| `MM_TYPING_SEC` | `CB_MM_TYPING_SEC` | yes | `config.py` (`UNREAD`); `cli/choirbus-lib.sh` (`CB_ENV_UNREAD`) | Read by nothing since 0.134.0 (#1746): no typing indicator goes out; the old name set alone refuses with "remove it". Until 0.133.0 the length of Mattermost's typing indicator, which over NATS sent nothing |
 | `MM_WORKSPACE` | `CB_WORKSPACE` | no | `hookapi.py`, `session_file.py`; `cli/choirbus-lib.sh` | |
+| `CB_AGENT_MACHINE` | `CB_AGENT_MACHINE` | no | `machine.py`, `compose.py` | new with 0.134.0 (#1623): no old spelling; the machine's own name for the record that states where its agent runs, display only — else "Kubernetes" and the pod's namespace in Kubernetes, else "Cloud" in a Claude Code cloud session, else the short host name, nothing when it is an IP address or looks like a container id; at most 80 printable characters, none that shows as nothing, at most 3 combining marks on a letter, else nothing |
 | `CB_AGENT_PROJECT` | `CB_AGENT_PROJECT` | no | `natsbus.py` | #413 (ADR-018): the hello's project word of the readable name — another word than the workspace's directory name, or empty for none; host-stated, unverified (the agent may write its own session's settings where the sandbox allows), and readable by every reader of the records |
 | `MM_RELEASE_SIGNERS` | `CB_RELEASE_SIGNERS` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | also in the hooks table |
 | `MM_RELEASE_URL` | `CB_RELEASE_URL` | no | read by nothing since 0.106.0; refused as an old name (`config.py`, `cli/choirbus-lib.sh`) | also in the hooks table |
@@ -507,7 +509,7 @@ Mattermost. Once a home can exist without Mattermost, the two channel
 settings need a `CB_` name that is not about Mattermost; that is a change of
 its own, not part of this rename.
 
-### Hooks and scripts (16)
+### Hooks and scripts (17)
 
 These live in `cli/` and `hooks/`. The scripts also read most names of the table
 above; those are renamed there (the corral host hooks' rows went with the hooks, plan B
@@ -518,6 +520,7 @@ piece 14d step 4a).
 | `CB_HOOK_SESSION_ID` | `CB_HOOK_SESSION_ID` | no | `cli/choirbus-lib.sh` | new with release 0.130.0, no old spelling; internal: the hook input's `session_id`, kept beside `CLAUDE_CODE_SESSION_ID` by `cb_read_hook_input`, so `cb_bus_file` tries both (RT-6.57) |
 | `CB_LOGIN_ROTATE_NONCE` | `CB_LOGIN_ROTATE_NONCE` | no | `cli/choirbus-login.sh` | new with release 0.131.0, no old spelling; internal: the one-time nonce `hooks/join-command.sh` wrote for the person's typed `/choirbus:join rotate`, handed to the script, which sends it to `POST /v1/login/rotate`; without it the script makes no rotation (RT-6.34 step 10) |
 | `CB_WORKSPACE_KEY` | `CB_WORKSPACE_KEY` | no | `hookapi.py`, `session_file.py`; `cli/choirbus-lib.sh` | new with release 0.130.0, no old spelling; in the endpoint file, the first 16 hex of sha1 of the workspace the server serves, as `keyed_path` hashes it: a hook whose session ids name no file finds a live Claude Code server of its workspace by it, for the cause line only, never to speak through it (RT-6.57) |
+| `CB_VIBE_PID` | `CB_VIBE_PID` | no | `session_file.py`; `cli/choirbus-lib.sh`; `vibe/server.sh`, `vibe/hooks/` | new with #532, no old spelling; the pid of the Vibe app server a session runs in, taken from `$PPID` of the process Vibe started (never from the environment it inherits): one Vibe process is one session, so two sessions in one folder key their files apart. In the file names and, hashed with the workspace, in `CB_TIE` (RT-6.10, RT-6.17 step 2, RT-6.69) |
 | `CB_BUS_CONSOLE` | `CB_BUS_CONSOLE` | no | `hookapi.py`; `cli/choirbus-lib.sh` | new with release 0.132.0 (#1335), no old spelling; in the endpoint file and the clash file, the console the server follows (scheme, host and port of `CB_JOIN_URL`, else `CB_SETTINGS_URL`; never the URL's path or query): a shell that names another console refuses the file (RT-6.17) |
 | `CB_INSTALL` | `CB_INSTALL` | no | `session_file.py`, `hookapi.py` | no old spelling; in the latch's markers and, since 0.132.0 (#1335), the endpoint and clash files: the first 16 hex of the sha256 of the login's issuer and client, one Choirbus installation (RT-6.17) |
 | `MM_AGENT_SESSION_FILE` | `CB_AGENT_SESSION_FILE` | no | `cli/choirbus-lib.sh` | |
@@ -684,7 +687,7 @@ server's setting, listed with it above, which the login service no longer reads
 `services/auth/nats-server.example.conf` names several of them in comments;
 it changes with the service.
 
-### The bridge (40)
+### The bridge (41)
 
 All in `services/bridge/`, read in `internal/config/config.go`. The last
 three renames come with the bridge's agent bots
@@ -709,6 +712,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 | `CB_BRIDGE_METRICS_LISTEN_ADDR` | `CB_BRIDGE_METRICS_LISTEN_ADDR` | no | `internal/config/config.go`, `cmd/bridged/metrics.go` | new with 0.133.0: no old spelling; the metrics page's listener (ADR-044), empty = off |
 | `BRIDGE_MM_ALLOW_HTTP` | `CB_BRIDGE_MM_ALLOW_HTTP` | yes | `internal/config/config.go`, `cmd/bridged/main.go`, `internal/mmws/mmws.go`, `internal/registrar/mattermost/adapter.go` | |
 | `BRIDGE_MM_TEAM` | `CB_BRIDGE_MM_TEAM` | yes | `internal/config/config.go` | |
+| `CB_BRIDGE_MM_SITE` | `CB_BRIDGE_MM_SITE` | yes | `internal/config/config.go`, `cmd/bridged/requests.go` | new with 0.134.0: no old spelling; the Mattermost site's own address, the one people open, for the console's chat links (#796), https or http to a loopback host; empty = the bridge answers no chat link request |
 | `BRIDGE_MM_TOKEN_FILE` | `CB_BRIDGE_MM_TOKEN_FILE` | yes | `internal/config/config.go` | |
 | `BRIDGE_MM_URL` | `CB_BRIDGE_MM_URL` | yes | `internal/config/config.go`, `cmd/bridged/main.go` | |
 | `BRIDGE_NATS_SEED_FILE` | `CB_BRIDGE_NATS_SEED_FILE` | no | `internal/config/config.go`, `cmd/bridged/main.go` | |
@@ -741,7 +745,7 @@ Mattermost; the column says whether the setting itself is about Mattermost.
 have no `MM` in their names; the rename gives them one, as the rule says:
 `CB_BRIDGE_MM_BOT_PREFIX` and `CB_BRIDGE_MM_HIDE_BOT_DM`.
 
-### The console (46)
+### The console (48)
 | Old name | New name | Mattermost | Where it appears | Note |
 |---|---|---|---|---|
 | `CONSOLE_ADDR` | `CB_CONSOLE_ADDR` | no | `console/server/src/console_server/config.py` | |
@@ -763,6 +767,7 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CONSOLE_STATS_SUBJECT` | `CB_CONSOLE_STATS_SUBJECT` | no | same | |
 | `CB_CONSOLE_BUS_SUBJECT` | `CB_CONSOLE_BUS_SUBJECT` | no | same | new with #285 (RT-6.43 step 14): no old spelling; the bus's subject prefix for a person's answer, the login service's `CB_AUTH_SUBJECT_PREFIX`, default `bus` |
 | `CB_CONSOLE_TRUST_SUBJECT` | `CB_CONSOLE_TRUST_SUBJECT` | no | same | new with #817 slice 5 (RT-6.52 step 10c): no old spelling; the trust carrier's subject prefix for a person's signed object, the login service's `CB_AUTH_TRUST_PREFIX`, which it must equal (another one makes every send a `refused` one), default `trust` |
+| `CB_CONSOLE_REQ_PREFIX` | `CB_CONSOLE_REQ_PREFIX` | no | same | new with #796: no old spelling; the request scaffold's subject prefix for the console's chat link request, the login service's `CB_AUTH_REQ_PREFIX`, default `req` |
 | `CB_CONSOLE_NAME_PREFIXES` | `CB_CONSOLE_NAME_PREFIXES` | no | same, `fleet.py` | new with #467: no old spelling; the bot username prefixes the agent list strips |
 | `CONSOLE_TOKEN_ALGS` | `CB_CONSOLE_TOKEN_ALGS` | no | same | |
 | `CB_CONSOLE_SERVE_LOGIN_ISSUER` | `CB_CONSOLE_SERVE_LOGIN_ISSUER` | no | `console/server/src/console_server/config.py` | new with 0.110.0 (RT-6.48): no old spelling; served as `CB_LOGIN_ISSUER`; `https://` with a host, no user, query or fragment; never the console's own issuer, client or NATS address, no blank, backslash, control, format (a bidi mark, a zero-width space) or lone surrogate character in any served value |
@@ -787,6 +792,7 @@ have no `MM` in their names; the rename gives them one, as the rule says:
 | `CB_CONSOLE_DIRECTORY_API` | `CB_CONSOLE_DIRECTORY_API` | no | same, `config.py`, `homes.py` | new with 0.114.0 (RT-6.50 step 10): the login service's admin API, `https://` or `http://` on loopback, no path; the Manage page's calls go there as the person; unset: the page is off (501) |
 | `CB_CONSOLE_DIRECTORY_CA_FILE` | `CB_CONSOLE_DIRECTORY_CA_FILE` | no | same | new with 0.114.0: the admin listener's CA; only beside `CB_CONSOLE_DIRECTORY_API` |
 | `CB_CONSOLE_GRAFANA_URL` | `CB_CONSOLE_GRAFANA_URL` | no | same, `config.py` | new with 0.133.0 (ADR-044): the dashboard the Stats page's service tiles link to, `https://` or `http://` with a host and no user, else the start fails; unset: no link |
+| `CB_CONSOLE_CHAT_SITE` | `CB_CONSOLE_CHAT_SITE` | no | same, `config.py`, `threads.py` | new with 0.134.0 (#796): the one chat site the bridge's chat links may lead to, `https://` with a host, no user and no path, else the start fails; a link to any other site is never shown; unset: no chat link |
 | `CB_CONSOLE_NATS_TLS_NAME` | `CB_CONSOLE_NATS_TLS_NAME` | no | same; `nats_read.py`, `metrics_service.py` | new with 0.127.0: the name the NATS server's certificate is checked against and sent as SNI, in the readers, the metrics reading and the readiness check, so the console can dial the cluster's internal address of a server whose certificate names only its public name; empty: the URL's host; only beside a `tls://` `CB_CONSOLE_NATS_URL` |
 | `CONSOLE_WEB_DIR` | `CB_CONSOLE_WEB_DIR` | no | same, `app.py`; `console/server/Dockerfile` | |
 | `VITE_CONSOLE_API` | `VITE_CB_CONSOLE_API` | no | `console/web/src/main.tsx`, `console/web/src/api/http.ts`, `console/web/vite.config.ts`; `console/server/Dockerfile` | build time only; Vite passes only `VITE_` names to the page, so `VITE_` stays in front; since 0.106.0 the app reads the new name only, and `vite.config.ts` refuses the build when the old name is set alone or to a different value, and warns when both are equal (0.103.0 to 0.105.0: the new name first, else the old one) |
@@ -883,6 +889,8 @@ they point to, two weeks after the registrar's shutdown (the same decision).
 Not renamed, because they are not our environment variables. Each name with
 its reason; `scripts/doc-check.py` reads this table as the guard's exclusion
 list, so a name here is one the guard accepts in the code without a mapping.
+The Vibe plugin's own three are here too: the bus's MCP server reads none of them, so a
+mapping table would make the server's unknown-name warning call them settings (#532).
 
 | Name | Why it is not renamed |
 |---|---|
@@ -945,6 +953,9 @@ list, so a name here is one the guard accepts in the code without a mapping.
 | `MM_KEPT` | a name stem in patterns and comments |
 | `MM_REL` | a name stem in patterns and comments |
 | `MM_RR` | a name stem in patterns and comments |
+| `CB_PLUGIN_STATE_DIR` | the Vibe plugin's own (`vibe/hooks/statusline.sh`, `vibe/hooks/turn_end.py`, #532): another state directory for its status line, its turn-end check and its wake loop than the session's own; the server reads it nowhere, goes with the plugin |
+| `CB_PLUGIN_PYTHON` | the Vibe plugin's own (`vibe/hooks/hook-lib.sh`, #532): the Python its hooks run, written into the installed copy's `hooks/plugin-env.sh` by `scripts/vibe-plugin-install.sh`; nobody sets it, the server reads it nowhere, goes with the plugin |
+| `CB_LOGIN_SCRIPT` | the Vibe plugin's own (`vibe/hooks/join.py`, #532): `cli/choirbus-login.sh` of the checkout, the one copy of `/choirbus-join`'s lines, exported from `hooks/plugin-env.sh` for the hook's child process; nobody sets it, the server reads it nowhere, goes with the plugin |
 
 Script locals in upper case (`STATE_DIR`, `ROOT`, `LISTEN_UNTIL` and so on) are
 set and read inside one script; they are covered by

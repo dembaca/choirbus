@@ -29,8 +29,8 @@ export default defineConfig(({ mode }) => {
   }
   return {
     plugins: [react()],
-    // the Asks test reads Asks.css as text: vitest blanks stylesheets unless told
-    test: { css: { include: [/Asks\.css/] } },
+    // the Asks and graph stage tests read their stylesheets as text: vitest blanks them unless told
+    test: { css: { include: [/Asks\.css/, /GraphView\.css/] } },
     build: {
       outDir: "dist",
       emptyOutDir: true,

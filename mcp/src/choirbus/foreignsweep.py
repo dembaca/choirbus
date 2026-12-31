@@ -150,7 +150,7 @@ async def hand_on_again(g: Any, out: Held) -> None:
     nor on its way there (`Gate.flying`: a hand-on, or a replay that came first): handed on again, once in this
     process. Past HELD_SEC from the hold it lapses; a post not there to read goes after RELEASE_TRIES sweeps, as a
     release does (the requester asked to write anew)."""
-    if foreignhandover.settled_here(out.key) or g.flying(out.key):
+    if _gone(g, out):
         return
     try:
         if not out.releasable(time.time()):
@@ -164,10 +164,16 @@ async def hand_on_again(g: Any, out: Held) -> None:
             await lost(g.client, out)
             return
         g._unfound.pop(out.key, None)
-        if not (foreignhandover.settled_here(out.key) or g.flying(out.key)):  # none came first while it was read
+        if not _gone(g, out):  # none came first while it was read
             await g._hand_on(out, post)
     except Exception as exc:  # noqa: BLE001 — at the next sweep
         log.info("foreign request %s not handed on again: %s", out.post, type(exc).__name__)
+
+
+def _gone(g: Any, out: Held) -> bool:
+    """The post is in the agent's queue (`foreignhandover.settled_here`) or on its way there (`Gate.flying`): nothing to
+    hand on, or to hand on again."""
+    return foreignhandover.settled_here(out.key) or g.flying(out.key)
 
 
 def _given_up(g: Any, out: Held) -> bool:

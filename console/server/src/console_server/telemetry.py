@@ -40,7 +40,7 @@ WEEK_SEC = 7 * 86400
 # The bounded label sets (every label value comes from one of these): the
 # agents' presence state words (the columns the view adds among them), and
 # the session readers' own connection states (the word before a ": ..." tail).
-STATES = ("waiting", "online", "away", "idle", "listening", "working", "bus", "offline")
+STATES = ("waiting", "online", "away", "idle", "listening", "working", "bus", "silent", "offline")
 READER_STATES = ("connecting", "reading", "waiting", "ended")
 UNKNOWN = "other"
 
@@ -56,7 +56,8 @@ _ROUTES = ("/", "/livez", "/login", "/callback", "/logout", "/metrics",
            "/v1/me", "/v1/fleet", "/v1/asks", "/v1/asks/answer", "/v1/asks/remark", "/v1/notices",
            "/v1/notices/confirm", "/v1/trust/send", "/v1/trust/own", "/v1/trust/own/retry", "/v1/keys", "/v1/keys/act", "/v1/stats",
            "/v1/agent-stats", "/v1/groups", "/v1/graph", "/v1/goals",
-           "/v1/threads", "/settings/v1", "/join/v1/pending", "/v1/join-pending", "health", "static")
+           "/v1/threads", "/v1/latest", "/v1/chat-link", "/v1/posts",
+           "/settings/v1", "/join/v1/pending", "/v1/join-pending", "health", "static")
 
 
 def route_bucket(path: str, health: str = "") -> str:
@@ -68,6 +69,10 @@ def route_bucket(path: str, health: str = "") -> str:
         return path
     if path.startswith("/v1/threads/"):
         return "/v1/threads"
+    if path.startswith("/v1/latest/"):
+        return "/v1/latest"
+    if path.startswith("/v1/chat-link/"):
+        return "/v1/chat-link"
     if path == "/favicon.svg" or path.startswith("/assets/"):
         return "static"
     return "other"

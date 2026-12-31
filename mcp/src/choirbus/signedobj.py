@@ -20,8 +20,8 @@ console's twin of the encoding (`console/web/src/trust/`; #817). It holds
   judged by `foreignrecord.py`; and `pattern`, a home owner's organisation pattern for that home (ADR-026
   point 3, #807), judged and kept by `pattern.py` and shown in `bus_info.pattern`; in `ad-hoc` the home has no crown;
 - the **checks of a signature** (ADR-022 point 5): a passkey's WebAuthn assertion (ES256,
-  EdDSA, RS256) against a public key the host pinned, the owner-key's MAC, the time window by
-  the host's own clock.
+  EdDSA, RS256) against a public key the host pinned, the time window by the host's own clock.
+  An `owner-key`'s MAC is parsed (`pinning.py`), never checked: from 0.130.0 no host acts on one.
 
 `tests/vectors/signed-approval.json` is the file the Python, Go and TypeScript implementations
 share (ADR-022 point 3); `mcp/tests/test_signedobj.py` runs it.
@@ -51,20 +51,22 @@ MAX_OBJECT_BYTES = 8 * 1024  # ADR-022 point 4's limit of a signed answer, an ob
 
 ALGS = ("ES256", "EdDSA", "RS256")
 CLASSES = ("approach", "effect", "host")  # ADR-021
-KINDS = ("owner-key", "key-added", "key-removed", "follow", "chat-approvals", "foreign-requests", "pattern")
+KINDS = ("owner-key", "key-added", "key-removed", "follow", "chat-approvals", "foreign-requests", "pattern", "mandate")
 
 # Longest lives, in seconds (ADR-024 points 3, 5 and 6).
 OWNER_KEY_LIFE = 10 * 60
 KEY_ADDED_LIFE = 7 * 24 * 3600
 TERM_MAX = 90 * 24 * 3600
+# A mandate's longest term (ADR-025's amendment of 2026-12-30, #1383): 30 days, as the console's
+# date field allows today (mandate.MAX_DAYS); a note at most as the bridge's record takes one.
+MANDATE_TERM = 30 * 24 * 3600
+MANDATE_NOTE_MAX = 200
 APPROVAL_LIFE = 10 * 60  # ADR-022 point 3, for the kinds ADR-022 adds
 
 # A permission prompt as a person signs it (ADR-022's amendment of 2026-12-23, points 1 and 2).
 PROMPT_SALT_BYTES = 16  # exactly
 PROMPT_MAX_BYTES = 4096  # the call and the description together, in UTF-8
 _PROMPT_REF = b"choirbus.permission.prompt_ref.v1:"
-
-OWNER_CODE_LEN = 16  # characters of base32: 80 bits (ADR-024 point 3)
 
 
 class SignedObjectError(ValueError):
@@ -344,6 +346,14 @@ def _PERSON(v: Any) -> None:  # noqa: N802 — a check like _HOME
         raise _bad("an anchor is needed: lower case letters, digits and ._-, at most 64")
 
 
+def _COORDINATOR(v: Any) -> None:  # noqa: N802 — a check like _HOME
+    """A mandate record's `coordinator` (#1383): the name of the home whose crown gives the
+    tasks, or '' to end the mandate — "this home's coordinator" — as a follow that names nobody
+    ends the follow. Never a person: the crown resolves whoever holds it then."""
+    if v != "":
+        _HOME(v)
+
+
 def _LEVEL(v: Any) -> None:  # noqa: N802 — a check like _HOME
     """A level by its shape only: a later release may add one, and a host that does not know it reads
     `all` (`chat_approval_level`) instead of refusing the whole record."""
@@ -400,6 +410,12 @@ SCHEMAS: dict[str, dict[str, Check]] = {
     # any other is refused whole (point 2). A newer record replaces the one before.
     "pattern": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), "home": _HOME, "pattern": _enum(*PATTERNS),
                 "partners": _enum(*PARTNERS), "until": _int(), **_TIMES},
+    # ADR-025's amendment of 2026-12-30 (#1383): whose crown's tasks the home's agents accept. `home`:
+    # the home itself, as the carrier's subject names it (follow._suspend's rule); `coordinator`:
+    # the name of the home whose crown gives the tasks, '' ending the mandate ("this home's
+    # coordinator"); `until` at most 30 days after `iat`; `note` at most 200 characters, '' at the end.
+    "mandate": {"signer": _ANCHOR, "signer_key": _bytes(maxlen=1024), "home": _HOME,
+                "coordinator": _COORDINATOR, "until": _int(), "note": _str(MANDATE_NOTE_MAX, 0), **_TIMES},
 }
 # Exactly these kinds `parse` takes: a test holds the two lists together.
 assert set(SCHEMAS) == set(KINDS)
@@ -479,7 +495,7 @@ def parse_approval(raw: bytes) -> tuple[str, dict[str, Any]]:
 LIFE: dict[str, int] = {
     "owner-key": OWNER_KEY_LIFE, "key-added": KEY_ADDED_LIFE, "key-removed": KEY_ADDED_LIFE,
     "follow": KEY_ADDED_LIFE, "chat-approvals": KEY_ADDED_LIFE, "foreign-requests": KEY_ADDED_LIFE,
-    "pattern": KEY_ADDED_LIFE,
+    "pattern": KEY_ADDED_LIFE, "mandate": KEY_ADDED_LIFE,
 }
 
 
@@ -537,9 +553,22 @@ def _check_foreign_requests(obj: Mapping[str, Any]) -> None:
         raise _bad(f"a record over {FOREIGN_OBJECT_MAX} bytes")
 
 
+def _check_mandate(obj: Mapping[str, Any]) -> None:
+    """What a `mandate` record holds whatever the clock says (#1383): a term of at most 30 days,
+    never the home's own coordinator (that is the end: `coordinator` empty), and an end with
+    no note."""
+    if not obj["iat"] < obj["until"] <= obj["iat"] + MANDATE_TERM:
+        raise SignedObjectError("term", "until must be after iat and at most 30 days after it")
+    if obj["coordinator"] == obj["home"]:
+        raise _bad("a mandate of the home's own coordinator is the end: leave coordinator empty")
+    if not obj["coordinator"] and obj["note"]:
+        raise _bad("an end carries no note")
+
+
 # What a kind holds beyond its keys, their types and its life.
 _KIND_RULES: dict[str, Check] = {"follow": _check_follow, "chat-approvals": _check_chat_approvals,
-                                 "foreign-requests": _check_foreign_requests, "pattern": _check_term}
+                                 "foreign-requests": _check_foreign_requests, "pattern": _check_term,
+                                 "mandate": _check_mandate}
 
 
 def chat_approval_level(record: Mapping[str, Any], home: str) -> str:
@@ -602,32 +631,6 @@ def check_window(obj: Mapping[str, Any], now: int, *, skew: int = SKEW_SEC) -> N
         raise SignedObjectError("expired", "expired")
     if obj["exp"] > now + LIFE[obj["kind"]] + skew:
         raise SignedObjectError("life", "valid longer than this kind may be")
-
-
-# --- the code and the owner-key's MAC ----------------------------------------------------
-
-_BASE32 = re.compile(r"[A-Z2-7]+\Z")
-
-
-def normalise_code(code: str, length: int) -> str:
-    """A code as the person typed it: spaces and hyphens dropped, upper case. A SignedObjectError
-    for another length or character."""
-    text = re.sub(r"[\s-]", "", code).upper()
-    if len(text) != length or not _BASE32.match(text):
-        raise SignedObjectError("code", f"{length} characters of A-Z and 2-7 are needed")
-    return text
-
-
-def owner_key_mac(code: str, message: bytes) -> bytes:
-    """HMAC-SHA-256 over the canonical bytes of an `owner-key`, keyed by the one-time code
-    (ADR-024 point 3.2): it proves the code was known without carrying it."""
-    return hmac.new(normalise_code(code, OWNER_CODE_LEN).encode("ascii"), message,
-                    hashlib.sha256).digest()
-
-
-def verify_owner_key_mac(code: str, message: bytes, mac: bytes) -> None:
-    if not hmac.compare_digest(owner_key_mac(code, message), mac):
-        raise SignedObjectError("mac", "the MAC does not match the code")
 
 
 # --- a passkey's assertion ---------------------------------------------------------------

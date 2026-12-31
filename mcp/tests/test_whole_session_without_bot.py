@@ -69,8 +69,7 @@ async def _records(rig: Any, name: str) -> None:
 def _session(rig: Any, monkeypatch: pytest.MonkeyPatch, who: str = "alice") -> Any:
     async def before(name: str) -> None:
         await _records(rig, name)
-    return switched(rig, monkeypatch, who=who, owner=OWNERS[who], before_start=before,
-                    filters=("presence.account.mattermost.*.v1",))  # the attestations are in the specs since #399
+    return switched(rig, monkeypatch, who=who, owner=OWNERS[who], before_start=before)
 
 
 @pytest.fixture
