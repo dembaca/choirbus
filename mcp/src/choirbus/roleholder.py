@@ -333,9 +333,12 @@ def _has_outcome(held: HeldWish, kinds: Sequence[str]) -> bool:
 
 
 def _ending(entry: Reviewer, now: float) -> Reviewer:
+    """An entry turns `ending`, `until` ENDING_MAX_SEC on by the server's clock where this host's runs ahead
+    (`server_based`): every reader holds `until` to 8 h after the record's server time (step 5)."""
     if entry.state == "ending":
         return entry
-    return replace(entry, state="ending", until=int(now) + roles.ENDING_MAX_SEC)
+    return replace(entry, state="ending", until=roles.server_based(now, _bus.server_now if _bus else 0.0)
+                   + roles.ENDING_MAX_SEC)
 
 
 FOREIGN = "another person's coordinator: only a coordinator of the home's owner assigns"

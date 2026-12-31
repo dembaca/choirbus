@@ -31,7 +31,7 @@ class FakeBus:
         self.owners = {me: OWNER, "rev1": OWNER, "rev2": OWNER, "rev3": OWNER, "rev4": OWNER, "rev5": OWNER,
                        "next": OWNER, "crown0": OWNER, "foreign": OTHER, **(owners or {})}
         self.ground: tuple[str, str] | None = (HOME, OWNER)
-        self.now = float(T0)
+        self.now = 0.0  # the server's newest time; 0.0: none seen yet, this host's clock counts
         self.written: list[bytes] = []
         self.refuse: Exception | None = None
         self.places: dict[str, float] = {}
@@ -558,3 +558,17 @@ async def test_another_persons_coordinator_declines_each_wish_itself_without_wak
         ("rev2", "reviewer", "declined", roleholder.FOREIGN), ("next", "crown", "declined", roleholder.FOREIGN)}
     assert [(r["agent"], r["state"]) for r in body["reviewers"]] == [("rev1", "ending")]
     assert roleholder.assign("rev2", "on", T0 + 2) == roleholder.FOREIGN
+
+
+# --- an `ending` until by the server's clock (RT-6.70 step 5) -----------------------------------------------
+
+async def test_a_holder_whose_clock_runs_ahead_writes_an_ending_every_reader_keeps(bus: FakeBus) -> None:
+    bus.now = float(T0)                       # the server's time
+    local = T0 + 120                          # this host's clock runs two minutes ahead
+    await roleholder.hold(_view(), local)
+    assert roleholder.assign("rev1", "on", local) == ""
+    assert roleholder.assign("rev1", "end", local + 1) == ""
+    assert await roleholder.flush(local + 1) == ""
+    got = roles.decode_role_record(bus.written[-1], T0, T0)   # written at the server's T0
+    assert not isinstance(got, roles.Refused), got
+    assert got.reviewers[0].until == T0 + roles.ENDING_MAX_SEC

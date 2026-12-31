@@ -70,6 +70,11 @@ class Bus(Protocol):
 
     def claim_place(self, agent: str) -> float | None: ...
 
+    @property
+    def server_now(self) -> float:
+        """The newest server timestamp seen, 0.0 before any (natsbus.NatsBus.server_now)."""
+        ...
+
     def presence_soon(self) -> None: ...
 
 
@@ -209,7 +214,8 @@ def _ending(k: Kept, now: float) -> Kept:
     """An `active` role turns `ending`, ENDING_SEC on; an `ending` one keeps its `until`."""
     if k.state != "active":
         return k
-    return replace(k, state="ending", until=int(now) + ENDING_SEC)
+    base = roles.server_based(now, _bus.server_now if _bus is not None else 0.0)  # readers hold it to 8 h (step 5)
+    return replace(k, state="ending", until=base + ENDING_SEC)
 
 
 def _lapse(k: Kept, now: float) -> Kept:

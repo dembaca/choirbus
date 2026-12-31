@@ -530,3 +530,20 @@ async def test_a_switch_record_signed_anew_ends_no_role_taken_from_a_wish(bus: R
     assert await _tick(T0 + 1, holder="") == {"state": "active"}
     home.switched = T0 + 50
     assert await _tick(T0 + 60, holder="") == {"state": "active"}
+
+
+
+async def test_a_reviewer_whose_clock_runs_ahead_echoes_an_ending_every_reader_keeps(bus: ReviewerBus,
+                                                                                    home: Home) -> None:
+    """RT-6.70 step 5: the echo's `until` is held to 8 h after its presence's server time, so it is stamped by
+    the server's clock where this host's runs ahead."""
+    home.adhoc = True
+    bus.now = float(T0)
+    local = T0 + 120
+    _offer(ME, "reviewer", iat=T0, at=T0)
+    await _tick(local, holder="")
+    _offer(ME, "reviewer", "end", iat=T0 + 1, at=T0 + 1, seq=2)
+    bus.now = float(T0 + 1)
+    echo = await _tick(local + 1, holder="")
+    assert echo == {"state": "ending", "until": T0 + 1 + EIGHT_H}
+    assert not isinstance(roles.decode_review(echo, T0 + 1, T0 + 1), roles.Refused)

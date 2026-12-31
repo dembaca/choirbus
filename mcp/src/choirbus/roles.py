@@ -56,6 +56,15 @@ MAX_WHY = 120  # characters of a declined wish's reason
 MAX_WHY_BYTES = 240  # its UTF-8 bytes; whichever bound is hit first refuses
 MARKS_MAX = 3  # combining marks in a row in a reason (machine.MARKS_MAX)
 
+
+
+def server_based(now: float, server_now: float) -> int:
+    """The base of an `ending` role's `until` (RT-6.70 step 5): this host's clock, or the server's newest time
+    where this host's runs ahead of it, since every reader holds `until` to ENDING_MAX_SEC (+ SKEW_SEC) after
+    the record's server time; `server_now` 0.0: not known yet."""
+    return int(min(now, server_now) if server_now else now)
+
+
 ROLES = ("crown", "reviewer")
 WANTS = ("on", "end")
 STATES = ("active", "ending")
