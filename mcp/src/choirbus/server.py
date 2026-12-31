@@ -5925,7 +5925,8 @@ def _mine_in(posts: Sequence[Post], root: str, uid: str) -> bool | None:
     """Whether this bot posted in the thread `root` of `posts` (a post of the watch's, a2a.of_watch, does not
     count; its other system posts do), noted for the next read; a bridge's copy counts
     by the NATS post it mirrors and its author (foreignview.original, RT-6.63 step 5): after a restart the history
-    gives a copy under the bridge's bot. None where a copy's NATS post is not known: unsure."""
+    gives a copy under the bridge's bot. None where a copy's NATS post is not known: unsure. The posts of the
+    thread this session holds itself count too (`_held_in`): they need no proof."""
     client, unsure = _get_client(), False
     for p in posts:
         got = foreignview.original(client, p, posts)
@@ -5936,9 +5937,21 @@ def _mine_in(posts: Sequence[Post], root: str, uid: str) -> bool | None:
             ownpost.keep_thread(uid, root, p.id == root)  # RT-6.2 step 4: kept over a restart (#1858)
             if p.id == root:
                 _my_roots.add(root)
+    if root not in _my_threads and any(p.user_id == uid and not a2a.of_watch(p) for p in _held_in(client, root)):
+        _my_threads.add(root)
     if root in _my_threads:
         return True
     return None if unsure else False
+
+
+def _held_in(client: Any, root: str) -> Sequence[Post]:
+    """The posts of the thread `root` this session's own memory holds (NatsPort.thread_in_memory), none where the
+    client keeps none or the read fails."""
+    held = getattr(client, "thread_in_memory", None)
+    try:
+        return list(held(root)) if callable(held) else ()
+    except Exception:  # noqa: BLE001 — not known: none
+        return ()
 
 
 async def _thread_to_wake(item: dict[str, Any], uid: str, root: str) -> tuple[bool | None, bool]:

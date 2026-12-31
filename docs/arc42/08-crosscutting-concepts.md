@@ -14,7 +14,7 @@ bridge writes is also read by hosts of older releases, each with the strict read
 of its own release. Each plain-JSON record has a fixture in
 `mcp/tests/testdata/bridge_records/` that its Go writer's test compares byte for
 byte (`go test ./internal/agentbots ./internal/inbound ./internal/dmrelay
-./internal/goal ./internal/requests -run HostFixture -update-bridge-records`
+./internal/goal ./internal/requests ./internal/history -run HostFixture -update-bridge-records`
 rewrites them). The MCP server's rows
 ([`test_bridge_records_older_hosts.py`](../../mcp/tests/test_bridge_records_older_hosts.py),
 [#566](https://github.com/dembaca/choirbus/issues/566)) run every fixture
@@ -47,6 +47,7 @@ tags (`mcp/tests/older_hosts.py`).
 | The presence with `person_dm` (RT-6.67), from 0.133.0; built, the host's PR (#1756) | the host: `natsbus`, `encode_presence` (read by the bridge and by other hosts) | JSON on the agent's presence subject | `natsbus.decode_presence_card` | the readers of the other rows | read by all (unknown keys pass) |
 | The presence with `pattern` (RT-6.62 step 10, #807), from 0.134.0 | the host: `natsbus`, `encode_presence` (read by hosts, bridge, login service and console) | JSON on the agent's presence subject, the key `pattern`, `"ad-hoc"` or absent | `natsbus.decode_presence_card`; the bridge's and the login service's own decoders take the keys they know | 0.108.0, 0.109.0, 0.111.0, 0.112.0, 0.132.0, 0.133.0, each host's own `_on_presence_msg` | read by all as before, the key unused ([`test_presence_pattern_older_hosts.py`](../../mcp/tests/test_presence_pattern_older_hosts.py)); no `Needs:` line |
 | A home owner's organisation pattern (kind `pattern`, ADR-026 point 3, #807), from 0.134.0 | the console's Manage page (the switch of an own home, `trust/build.ts` `patternEnvelope`); the form is the host's `signedobj.SCHEMAS["pattern"]` (vectors in `tests/vectors/signed-approval.json`) | a signed envelope (`proofs`: `assertion`) on `<trust>.<home>.<anchor>` | today's host from 0.134.0: `pattern.offer` judges and keeps it, `pattern.current` checks it against the session's own attestation, `bus_info.pattern` shows it, and while `ad-hoc` counts the host claims no crown and withdraws its claim (ADR-026 point 3, RT-6.62 step 6); `follow.offer`, `approvallevel.offer`, `foreignrecord.offer` and `unsigned.offer` take no `pattern` | 0.131.0, 0.132.0, `dev` before 0.134.0, each host's own `pinning.parse_envelope`, `follow.offer` and `_on_trust_msg`; from 0.132.0 also `approvallevel.offer`, `foreignrecord.offer` | **dropped by all** as an unknown kind, the follow they hold stays in force whether it came before the record or after it, and nothing is suspended ([`test_pattern_older_hosts.py`](../../mcp/tests/test_pattern_older_hosts.py)); such an older host of the owner keeps claiming the crown and may hold it (RT-6.62 step 6's error row), so the switch's release names the host version in its `Needs:` line |
+| The history answer's result with `copies` and `notes` (RT-6.42 step 11, ADR-046), from 0.134.0 | `history`, `parts` (fixture `bridge_records/history_answer_copies.json`, `-update-bridge-records`) | JSON, the `result` of a request's answer on `deliver.<agent>.req.<request id>` | `NatsPort._history`, `_take_words` | 0.108.0, 0.109.0, 0.111.0, 0.112.0, 0.132.0, 0.133.0, each host's own `NatsPort._history` | read by all: today's host keeps the bridge's words, the older ones pass the two keys by and read the posts as before; the release's `Needs:` line is for a 0.134.0 host at an older bridge (ADR-046 point 8) |
 
 What a 0.108.0 host loses with the refused bot record: it links the bot to no
 agent, so that agent's posts carry no `shown_as`, and neither `@<prefix><name>`
@@ -77,8 +78,9 @@ keeps it.
   record (`presence.account.mattermost.<account>`, `decode_account`) and the notices
   (`presence.notice.<owner anchor>.<verdict>.v1`, `decode_notice`). The login
   service writes them, not the bridge.
-- **A request answer's result per kind** (a history read, a file, a goal): the
-  answer's envelope has its row, the readers of each kind's result do not.
+- **A request answer's result per kind** (a file, a goal): the answer's envelope
+  has its row, and so has the history read's result; the readers of the other
+  kinds' results do not.
 
 Out of scope: the keys of the bridge's own bucket (`BUS_BRIDGE`: the `j.` join
 keys, the post map, the watermarks, the `u.` usernames), which only the bridge

@@ -1,7 +1,9 @@
 package store
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -485,5 +487,45 @@ func TestTheAnswersAndTheCountedOnes(t *testing.T) {
 	}
 	if err := kv.SetFolds(ctx, "home", map[string]mirror.Fold{"bob": big}); !errors.Is(err, mirror.ErrFoldsTooBig) {
 		t.Fatalf("a write beyond the payload limit: %v", err)
+	}
+}
+
+// postBefore0134 is the id map's entry as the bridge of 0.133.0 reads it
+// (mirror.Post at the tag v0.133.0), with the same plain json.Unmarshal.
+type postBefore0134 struct {
+	ID       string   `json:"id"`
+	RootID   string   `json:"root,omitempty"`
+	Reaction bool     `json:"reaction,omitempty"`
+	Answers  []string `json:"answers,omitempty"`
+	Asker    string   `json:"asker,omitempty"`
+}
+
+// ADR-046: a rollback reads the id map this release wrote. An entry with `sender`
+// and `at` decodes on the type of 0.133.0 as it did, the two fields passed by.
+func TestAnEntryWithSenderAndAtReadsOnTheOlderType(t *testing.T) {
+	kv, _ := open(t)
+	ctx := context.Background()
+	want := mirror.Post{ID: "copy", RootID: "root", Answers: []string{"yes", "no"}, Asker: "agent-a",
+		Sender: "agent-a", At: 1700000000123456789}
+	if err := kv.Save(ctx, "home", 7, want); err != nil {
+		t.Fatal(err)
+	}
+	e, err := kv.kv.Get(ctx, postKey("home", 7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(e.Value(), []byte(`"sender":"agent-a","at":1700000000123456789`)) {
+		t.Fatalf("the entry: %s", e.Value())
+	}
+	var old postBefore0134
+	if err := json.Unmarshal(e.Value(), &old); err != nil {
+		t.Fatalf("the older type refuses the entry: %v", err)
+	}
+	if old.ID != "copy" || old.RootID != "root" || old.Asker != "agent-a" || len(old.Answers) != 2 || old.Reaction {
+		t.Fatalf("the older type reads %+v", old)
+	}
+	got, ok, err := kv.Post(ctx, "home", 7)
+	if err != nil || !ok || got.Sender != "agent-a" || got.At != want.At {
+		t.Fatalf("today's read: %+v %v %v", got, ok, err)
 	}
 }

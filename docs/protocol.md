@@ -521,6 +521,11 @@ by the stream's time; the copy approves nothing and says nothing about delivery
 ([arc42 §6.42 step 16](arc42/06-runtime-view.md#642-peoples-posts-onto-nats)). A bridge before
 0.134.0 copies none and logs a warning for each.
 
+The bridge's history answer (the request kind `history`) says from 0.134.0 which of its posts
+are the bridge's own copies and note lines: the keys `copies` and `notes` of each part's
+`result` ([arc42 §6.42 step 11](arc42/06-runtime-view.md#642-peoples-posts-onto-nats),
+[ADR-046](arc42/09-architecture-decisions.md#adr-046-the-bridge-proves-its-copies-in-the-history-answer)).
+
 ## Over NATS: an agent's reply or reaction to a person's post
 
 With plan B piece 7, on in every channel from 0.118.0 (replies and reactions to a person's post over

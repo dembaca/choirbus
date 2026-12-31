@@ -246,6 +246,23 @@ func TestAPostAReplyAndAReactionOverARealServer(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
+	// ADR-046: the copy's entry names its sender and the stream's own timestamp of the
+	// original, in nanoseconds; a reaction's names neither.
+	stream, err := js.Stream(context.Background(), "BUS")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original, err := stream.GetMsg(context.Background(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, _, err := kv.Post(context.Background(), "home", 1)
+	if err != nil || entry.Sender != "agent-a" || entry.At != original.Time.UnixNano() || entry.At == 0 {
+		t.Fatalf("the copy's entry %+v (%v), the stream's time %d", entry, err, original.Time.UnixNano())
+	}
+	if re, _, err := kv.Post(context.Background(), "home", 3); err != nil || re.Sender != "" || re.At != 0 {
+		t.Fatalf("a reaction's entry %+v (%v)", re, err)
+	}
 }
 
 func TestARestartNeitherRepeatsNorLoses(t *testing.T) {

@@ -896,16 +896,27 @@ async def test_the_push_holds_a_call_passed_on_while_the_turn_runs_and_a_gone_na
 class _Remembers(Chat):
     """A chat whose NATS memory still holds the originals of the bridge's copies (NatsPort.known_post)."""
 
-    def __init__(self, posts: tuple[Post, ...], known: tuple[Post, ...]) -> None:
+    def __init__(self, posts: tuple[Post, ...], known: tuple[Post, ...], proof: str = "word") -> None:
+        """`proof` of the copies' origin: the bridge's `word` in its history answer (ADR-046), the bot's `record`
+        ("bridgebot" an agent's bot), or "" for none."""
+        from test_foreigngate import proven
+
         super().__init__(posts=posts)
         self.known = {p.id: p for p in known}
+        self.proof = proof
+        if proof == "word":
+            proven(self, *(p for p in posts if p.props), of=known)
+
+    def agent_of_bot(self, uid: str) -> str:
+        return "an-agent" if self.proof == "record" and uid == "bridgebot" else ""
 
     def known_post(self, post_id: str) -> Post | None:
         return self.known.get(post_id)
 
 
-@pytest.mark.parametrize("memory", ["known", "after-restart"])
-async def test_a_bridge_copy_of_an_agents_post_counts_as_that_agent_where_known(three: World, memory: str) -> None:
+@pytest.mark.parametrize("memory, proof", [("known", "word"), ("known", "record"), ("after-restart", "word")])
+async def test_a_bridge_copy_of_an_agents_post_counts_as_that_agent_where_known(
+        three: World, memory: str, proof: str) -> None:
     """RT-6.62 step 7, #807: in a person's thread read through the bridge, agent-b's reply stands as the bridge's
     copy. Where the session knows its original (foreignview.original) the thread is agent-b's: the owner's reply is
     no call, and agent-b's copied ACK takes a call; after a restart the copy is nobody's (a known limit)."""
@@ -916,13 +927,38 @@ async def test_a_bridge_copy_of_an_agents_post_counts_as_that_agent_where_known(
     copy = Post(id="mmcopy0000000000000000000a", root_id=root.id, channel_id="work", user_id="bridgebot",
                 message="ACK", create_at=1_000_100, props={f"{a2a.user_prefix()}nats_id": original.id})
     reply = _reply(root)
-    chat = _Remembers((root, copy, reply), (original,) if memory == "known" else ())
+    chat = _Remembers((root, copy, reply), (original,) if memory == "known" else (), proof)
     _as(three, NAME_A)
     await opencall.judge(chat, reply, {"work"})
     assert (lease.plain_wake(NAME_A, reply.user_id, reply) == "") == (memory == "known")
     opencall.reset()
     late = Post(**{**vars(reply), "create_at": 1_000_000})
     assert await opencall.taken(chat, late) == (memory == "known")
+
+
+async def test_a_copy_counts_for_an_open_call_only_when_its_origin_is_proven(three: World) -> None:
+    """RT-6.62 step 7: a post that names agent-b's known ACK in its `nats_id`, with neither the bridge's word nor a
+    bot's record for it, is nobody's sign. So it is with a bridge that names no copies (before 0.134.0) for a copy
+    under the bridge's shared bot: the thread is not agent-b's and its ACK takes no call."""
+    root = Post(id="mmroot0000000000000000000d", channel_id="work", user_id=OWNER_POST, message="the build",
+                create_at=999_000)
+    original = Post(id=f"n1:{HOME}:23", root_id=root.id, channel_id="work", user_id=NAME_B, kind="ACK",
+                    message="ACK", create_at=1_000_100)
+    copy = Post(id="mmcopy0000000000000000000d", root_id=root.id, channel_id="work", user_id="bridgebot",
+                message="ACK", create_at=1_000_100, props={f"{a2a.user_prefix()}nats_id": original.id})
+    reply = _reply(root)
+    chat = _Remembers((root, copy, reply), (original,), proof="")
+    _as(three, NAME_A)
+    await opencall.judge(chat, reply, {"work"})
+    assert lease.plain_wake(NAME_A, reply.user_id, reply) != ""
+    opencall.reset()
+    assert not await opencall.taken(chat, Post(**{**vars(reply), "create_at": 1_000_000}))
+    server._my_tasks.discard(root.id)
+    mine = Post(**{**vars(original), "user_id": NAME_ME})
+    got = await server._claimed(_Remembers((root, copy), (mine,), proof=""), root.id, "RESULT: done", NAME_ME, {})
+    assert "taken_by" not in got and root.id not in server._my_tasks
+    got = await server._claimed(_Remembers((root, copy), (original,), proof=""), root.id, "RESULT: done", NAME_ME, {})
+    assert "taken_by" not in got
 
 
 @pytest.mark.parametrize("sign", ["eyes", "nothing"])
@@ -1114,8 +1150,10 @@ async def test_the_watchs_answer_is_not_repeated(three: World) -> None:
     assert len(chat.sent) == 1
 
 
+@pytest.mark.parametrize("proof", ["word", "record"])
 @pytest.mark.parametrize("taker", [NAME_A, NAME_ME])
-async def test_a_bridge_copy_of_a_counted_ack_takes_the_call_in_a_persons_thread(three: World, taker: str) -> None:
+async def test_a_bridge_copy_of_a_counted_ack_takes_the_call_in_a_persons_thread(
+        three: World, taker: str, proof: str) -> None:
     """RT-6.62 step 8 over the bridge: in a person's thread read through the bridge, an agent's `ACK` stands as the
     bridge's copy. Where the session knows its original (foreignview.original) the copy counts as that agent's
     take: another agent's gives `taken_by`, this agent's own makes the task its own."""
@@ -1126,7 +1164,7 @@ async def test_a_bridge_copy_of_a_counted_ack_takes_the_call_in_a_persons_thread
     copy = Post(id="mmcopy0000000000000000000b", root_id=root.id, channel_id="work", user_id="bridgebot",
                 message="ACK", create_at=1_000_100, props={f"{a2a.user_prefix()}nats_id": original.id})
     server._my_tasks.discard(root.id)
-    got = await server._claimed(_Remembers((root, copy), (original,)), root.id, "RESULT: done", NAME_ME, {})
+    got = await server._claimed(_Remembers((root, copy), (original,), proof), root.id, "RESULT: done", NAME_ME, {})
     if taker == NAME_ME:
         assert "taken_by" not in got and root.id in server._my_tasks
     else:
