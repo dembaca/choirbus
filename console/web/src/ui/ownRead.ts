@@ -194,8 +194,15 @@ export async function readOwn(api: ConsoleApi, anchor: string): Promise<OwnRead>
   return (await looked(api, anchor)).read
 }
 
-/** The same; `reads`: the server still reads. */
-async function looked(api: ConsoleApi, anchor: string): Promise<{ read: OwnRead; reads: boolean }> {
+/** The own `pattern` records of this very reading only (the switch's second read, RT-6.70 step 8): judged from a
+ * complete answer to this call, undefined where the server still reads, the read failed or could not be judged,
+ * never what an earlier reading gave. */
+export async function readOwnPatterns(api: ConsoleApi, anchor: string): Promise<OwnPatterns | undefined> {
+  return (await looked(api, anchor)).fresh
+}
+
+/** The same; `reads`: the server still reads; `fresh`: this call's own patterns (`readOwnPatterns`). */
+async function looked(api: ConsoleApi, anchor: string): Promise<{ read: OwnRead; reads: boolean; fresh?: OwnPatterns }> {
   const turn = ++asked
   const answer = await api.trustOwn().catch(() => null)
   // before the list is asked for: a copy signed meanwhile may be by a key that this list does not hold yet
@@ -209,7 +216,7 @@ async function looked(api: ConsoleApi, anchor: string): Promise<{ read: OwnRead;
     approvals: { ...got.approvals, lost: lost?.approvals }, requests: { ...got.requests, lost: lost?.requests },
     patterns: got.patterns,
   }
-  return { read: remember(api, anchor, next, new Set(came), turn), reads: got === ALL_READING }
+  return { read: remember(api, anchor, next, new Set(came), turn), reads: got === ALL_READING, fresh: got.patterns }
 }
 
 /** What the server's answer says of the records; `came`: those that were judged. */

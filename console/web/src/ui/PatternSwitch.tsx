@@ -3,7 +3,7 @@ import { TrustRefused, type AgentCard, type ConsoleApi, type KeysView } from "..
 import { patternEnvelope } from "../trust/build"
 import { loadPattern, savePattern, type SavedPattern } from "../trust/patternStore"
 import { patternOf, type OwnPatterns } from "../trust/ownSettings"
-import { readOwn } from "./ownRead"
+import { readOwnPatterns } from "./ownRead"
 import { TERM_MAX, type Pattern } from "../trust/signedobj"
 import { followSignerOf } from "./TrustFollow"
 import { failureText, loadKey, NoteLine, nowSec, sender } from "./TrustParts"
@@ -94,7 +94,7 @@ const dayText = (sec: number): string => {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()] ?? ""} ${d.getUTCFullYear()}`
 }
 
-/** What the switch signs with; `reread`: reads the own records anew (tests), else `readOwn`. */
+/** What the switch signs with; `reread`: reads the own records anew (tests), else `readOwnPatterns`. */
 export interface PatternBy {
   api: ConsoleApi; anchor: string; view: KeysView | null; cards?: AgentCard[]; own?: OwnPatterns
   reread?: () => Promise<OwnPatterns | undefined>
@@ -127,7 +127,7 @@ export class PatternUnread extends Error {
 const REREAD_MS = 10_000
 
 async function reread(by: PatternBy): Promise<OwnPatterns | undefined> {
-  const read = by.reread ?? (async () => (await readOwn(by.api, by.anchor)).patterns)
+  const read = by.reread ?? (async () => await readOwnPatterns(by.api, by.anchor)) // this call's complete answer only
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<never>((_ok, no) => { timer = setTimeout(() => { no(new PatternUnread()) }, REREAD_MS) })
   try {

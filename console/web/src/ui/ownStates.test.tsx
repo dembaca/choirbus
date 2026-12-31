@@ -22,7 +22,7 @@ import { GestureDialog } from "./GestureDialog"
 import { useForeignAnswer, useForeignData, prepare, signRecord, WHY, type Plan } from "./ForeignAsk"
 import { forget, leave, pageGlobals, render } from "./hookTestHelper"
 import { HomeRow, Homes } from "./Homes"
-import { PatternSwitch, type PatternBy } from "./PatternSwitch"
+import { PatternSwitch, signPattern, type PatternBy } from "./PatternSwitch"
 import { useHomeSettings } from "./homeSettings"
 import { LATER_TEXT, readOwn } from "./ownRead"
 import { seenAny } from "./ownInTest"
@@ -1247,6 +1247,21 @@ describe("the own `pattern` record, from the console's answer to the switch (RT-
       reopen()
       answer = came(["garden", raw])
       expect(await garden()).toEqual({ noCoordinator: false, pressed: shown })
+    }
+  })
+
+  it("takes for the second read after the gesture only this call's complete answer, never an earlier one's", async () => {
+    const raw = await record() // signed at NOW - 900, Reviewers Yes
+    answer = came(["garden", raw])
+    const own = (await readOwn(api, "ann")).patterns
+    const given: PatternBy = { api, anchor: "ann", view: keys, own }
+    for (const [second, sends] of [[{ state: "reading", records: [] } as TrustOwn, false], [FAILED, false], [came(["garden", raw]), true]] as const) {
+      trustSend.mockClear()
+      answer = second
+      const signing = signPattern(given, "garden", "coordinator", NOW, true, { pattern: undefined, reviewers: true, iat: NOW - 900 })
+      if (sends) await signing
+      else await expect(signing).rejects.toThrow("Not sent: could not read the current setting.")
+      expect(trustSend).toHaveBeenCalledTimes(sends ? 1 : 0)
     }
   })
 
