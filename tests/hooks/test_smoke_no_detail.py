@@ -104,6 +104,15 @@ def test_a_run_without_a_record_writes_nothing(
     assert list(tmp_path.iterdir()) == []
 
 
+def test_a_login_that_does_not_happen_says_why_in_fixed_words(
+        capsys: pytest.CaptureFixture[str]) -> None:
+    """A quick start logs an agent in over TLS and the approval can fail twice over: no link, or the approver's no.
+    Which of the two is one line of fixed words - never the approver's output, which carries link, code and password."""
+    assert smoke_common._why_login(False, None) == "no link on the stderr"
+    assert smoke_common._why_login(True, 1) == "approve.py exit 1"
+    assert smoke_common._why_login(True, None) == "no link on the stderr"
+
+
 def test_the_run_loop_uses_both_lines_and_the_old_host_is_out_of_secrets() -> None:
     """The row lines come from the loop `smoke.py` runs, and a checkout copy under `secrets/` would withhold the
     whole log of `long`: both are the wiring that no unit test of the two functions can see."""

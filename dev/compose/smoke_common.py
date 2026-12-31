@@ -229,6 +229,11 @@ def authd_log(since: str) -> str:
     return out.stdout + out.stderr
 
 
+def _why_login(link_seen: bool, code: int | None) -> str:
+    """Why a login was not approved, in fixed words: the link never came, or the approver said no (its exit code)."""
+    return "approve.py exit %d" % code if link_seen and code is not None else "no link on the stderr"
+
+
 # --- an agent: a real MCP server ----------------------------------------------
 
 def agent_env(home: Path, **extra: str) -> dict[str, str]:
@@ -326,7 +331,11 @@ class Agent:
         return val
 
     async def approve(self, timeout: float = 60) -> bool:
-        """Wait for the login link on the server's stderr and answer it."""
+        """Wait for the login link on the server's stderr and answer it.
+
+        A login that does not happen says in one line of fixed words why: no link on the stderr, or the exit code of
+        the approver - the approver's own output stays in its capture, where a link, a code and a password live.
+        """
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             m = LINK.search(self.log())
@@ -337,8 +346,12 @@ class Agent:
                 r = subprocess.run([sys.executable, str(HERE / "approve.py"), m.group(1), self.approver, *deny,
                                     "--code", m.group(2)],
                                    capture_output=True, text=True, check=False)
-                return r.returncode == 0
+                if r.returncode == 0:
+                    return True
+                say(f"   login not approved: {_why_login(True, r.returncode)}")
+                return False
             await asyncio.sleep(0.5)
+        say(f"   login not approved: {_why_login(False, None)}")
         return False
 
     async def on_bus(self, timeout: float = 90) -> dict:
