@@ -657,8 +657,13 @@ async def test_the_handover_tells_of_a_clear_only(monkeypatch, came, cleared):
 
     monkeypatch.setattr(server, "_bus_client", client)
     monkeypatch.setattr(server, "_context_cleared", done)
-    for read in ("_rebind_hello", "_rebind_asks", "_rebind_posts", "_rebind_tasks"):
+    for read in ("_rebind_hello", "_rebind_asks", "_rebind_posts"):
         monkeypatch.setattr(server, read, none)
+
+    async def no_tasks(*_a, **_kw):
+        return None, False  # not read (#1861: and not cut short)
+
+    monkeypatch.setattr(server, "_rebind_tasks", no_tasks)
     monkeypatch.setattr(server.lease, "hello_line", none)
     await server._rebind_handover(came, at_prompt=False)
     assert len(seen) == cleared

@@ -463,7 +463,7 @@ def _own_name(client: ChatPort) -> str:
 
 
 async def _person_side(now: float) -> bool:
-    """Whether only the owner's own signed record can count for this home (#1383, 7ihd's first
+    """Whether only the owner's own signed record can count for this home (#1383, a review
     finding): this host pins their key, or a key of theirs was ever pinned (`ownerkeys.standing`,
     the same word an unsigned follow record goes by, #1494) — the bridge's record never stands
     in for theirs then, not even where none of the person's can be read. False when it counts as
@@ -491,7 +491,7 @@ _bridge: dict[str, tuple[float, attest.MandateRecord | None, str]] = {}
 
 
 async def _own_bridge_record(client: ChatPort, now: float) -> tuple[attest.MandateRecord | None, str]:
-    """The bridge's own mandate record of this home (#1383, 7dw7's first point): where the channel
+    """The bridge's own mandate record of this home (#1383, from its review): where the channel
     directory knows the coordinator home not, only its id is taken from it, and only where the home
     it names is the signed coordinator. Read and verified as `_signed` reads it, cached as a crown
     record is; raises follow._Unsure while it cannot be read, so the mandate is judged again.
@@ -658,7 +658,7 @@ async def refresh(client: ChatPort, now: float | None = None, channel: str = "")
     key pinned their own signed record for this home (#1383), else the registrar's record with
     keys pinned, else none. Whether the read went through; never raises: a failed one keeps the
     last good result, which still ends at its expiry. A person's read is never kept as read
-    (7ihd's first finding): it is judged at every use, and a stale one must not outlive its
+    (#1383, a review finding): it is judged at every use, and a stale one must not outlive its
     judgement, nor stand in for the bridge's once the pins fall."""
     now = time.time() if now is None else now
     only = switches(client)
@@ -727,7 +727,7 @@ async def _kept(client: ChatPort, now: float | None, channel: str,
         # #1383: the owner's own record is judged at every use, not as last kept: an end, a key
         # removed since, a newer record — each counts at once (follow.current, the comment above).
         # The bridge's record counts nothing beside it, whatever a kept read says: the pins, or a
-        # key of the owner's once pinned, bar it (7ihd's first finding).
+        # key of the owner's once pinned, bar it (#1383, a review finding).
         return _holds(await _person(client, now), now, only)
     if home not in _fetched:
         await refresh(client, now, channel)

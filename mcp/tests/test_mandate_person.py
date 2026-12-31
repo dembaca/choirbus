@@ -119,7 +119,7 @@ def test_of_two_records_of_one_second_the_end_wins(pinned: None) -> None:
 
 
 def test_a_record_counts_only_on_its_own_home_s_subject(pinned: None) -> None:
-    """The carrier's subject names the home (`<trust>.<home>.<anchor>`, 7ihd's fourth finding):
+    """The carrier's subject names the home (`<trust>.<home>.<anchor>`, a review finding of #1383):
     a record that names another is taken but not kept — whatever its signer, it suspends nothing.
     On its own subject it is kept, and one that names no home (the reader's word, #1383) is
     refused too."""
@@ -166,7 +166,7 @@ def test_the_carrier_s_handler_hands_the_record_its_subject_s_home(
 
 
 async def test_a_member_s_host_does_not_take_the_home_owner_s_mandate(pinned: None) -> None:
-    """Per person it stays (7dw7's second decision): a host that pins the member's key takes only
+    """Per person it stays (a decision on #1383): a host that pins the member's key takes only
     a record the member signed; the home owner's mandate, signed with a key this host never
     pinned, mandates nothing there — the owner cannot change that by signing."""
     owner = mandate_obj(signer=w.FRIEND, signer_key=_PHONE.cred, note="by the owner")
@@ -481,7 +481,7 @@ async def test_a_home_the_directory_does_not_know_and_the_bridge_names_none_is_n
         pinned: None) -> None:
     """The named home's id comes from the channel directory, as work_channel_id reads it; where
     that knows the home not, only the id is taken from the bridge's own record of this home
-    (7dw7's first point) — and where that names none, the mandate is none and names why."""
+    (#1383) — and where that names none, the mandate is none and names why."""
     mandate.offer(w.signed(mandate_obj(coordinator="nowhere")), w.AT, sender=w.ALICE, home=w.HOME)
     mandate._bridge.clear()  # another test's read of this home counts no longer here
     await _refresh()
@@ -650,7 +650,7 @@ async def test_the_foreign_crown_s_task_carries_the_mark_and_the_end_takes_it(wh
     assert "mandated" not in next_one
 
 
-# --- over a real nats-server: the foreign home's id (7dw7's first point) ---------------------
+# --- over a real nats-server: the foreign home's id (#1383) ------------------------------------
 
 async def test_over_nats_the_foreign_home_s_id_comes_from_the_bridge_s_record(
         rig: object, pinned: None, registrar: None, monkeypatch: pytest.MonkeyPatch) -> None:

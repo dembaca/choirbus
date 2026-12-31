@@ -708,7 +708,7 @@ def test_static_budget():
     # + RT-6.14 step 9: scope="all", the overview across homes (#141)
     # + 70: release's `to` and its rule, the crown_moved event (ADR-007 amendment 2 points 2 and 3)
     # + 110: the holder's two actions of steering roles, "reviewer" and "decline" (RT-6.70 step 4, #1643)
-    assert len(inspect.cleandoc(server.coordinator.__doc__)) <= 425 + 90 + 80 + 70 + 110
+    assert len(inspect.cleandoc(server.coordinator.__doc__)) <= 425 + 90 + 80 + 70 + 18 + 110  # + 18: `read` (#1861)
 
 
 # The MCP instructions per variant: (host-managed, hosted, unavailable) ×
@@ -1067,7 +1067,15 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # #1643 (RT-6.70): coordinator.md gives every review to a reviewer (a designated one, else another agent), never
 # the author or the 👑 itself.
 # #1643 (RT-6.70 step 9): the 👑 reviews only when nobody else is there, as in a home of two.
-_MODEL_TEXT_SHA256 = "aa4a97ea26eac74df65eb98e8a6c0c8e8d5fc6e3f161848140b078c0d57bdd62"
+# #1861 on dev ddd3f7360: the coordinator docstring folds `read` into its tasks line; recomputed.
+# #1861 on dev 5ea35bd86: SKILL.md says the /clear hand-over names when its TASK list may be incomplete; recomputed.
+# #1862 on fix/1861-on-dev 274b1e739: the coordinator tool doc names `older` and "all_tasks" (other words
+# shortened), coordinator.md names ("all_tasks") in a shortened line, the read notes say a read cut by time; recomputed.
+# #1862 (ADR-047): the coordinator tool doc names `days` and the window by role instead of `older` and "all_tasks",
+# coordinator.md and SKILL.md name the window and `days`; recomputed.
+# #1862 review: SKILL.md names the 👑's day beside the member's 6 h; recomputed.
+# merged PR #1912's head 1fde792ab (dev with the steering roles, #1643) into #1862: both sides above, recomputed.
+_MODEL_TEXT_SHA256 = "fedca6cbba47bfbd958758cd977320fd877dce82852a4b5996f2513169a91a9a"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

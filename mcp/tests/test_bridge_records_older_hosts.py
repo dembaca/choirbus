@@ -473,7 +473,10 @@ PROVEN = {
         # #1906 (0.134.0): natsbus's card harness list gained `vibe`, which this walk reaches from
         # `decode_presence_card`; no reader of a bridge record changed: the tags pass again
         # merged fix/1906-vibe-harness into #1643: both sides above, recomputed: the tags pass
-        "bee2a34b3ce442a05e991cdc42fe9b24c7914ce330b63d6e06396857c272ff28",
+        # #1862 (ADR-047) merged with #1643: history_cache's reading window and the steering roles together
+        # in the modules this walk reaches, and mandate's docstrings name no agent; no reader of a bridge
+        # record changed: the tags pass again
+        "374434d44142d53fa474691ba8e0ef76add1ec8d37faffda65cc7142b0095ebf",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
