@@ -294,7 +294,8 @@ function linkAndCode(r: any): string[] {
   const link = loginField(r, "link")
   const code = loginField(r, "code")
   if (!/^https:\/\/\S+$/.test(link) || !/^[A-Za-z0-9]{4,10}(-[A-Za-z0-9]{4,10})?$/.test(code)) return []
-  return [`Link: ${link}`, `Code: ${code}`, "To approve: open the link, log in and type the code."]
+  const notice = loginField(r, "notice") // another console's passkeys are known here (#1400)
+  return [...(notice ? [notice] : []), `Link: ${link}`, `Code: ${code}`, "To approve: open the link, log in and type the code."]
 }
 
 // A waiting approval (#1260): where to approve, the link and the code, how long.

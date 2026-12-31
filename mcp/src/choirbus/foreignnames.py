@@ -181,7 +181,7 @@ def unsure(a: foreignarrival._Arrival, v: foreignarrival._Verdict) -> foreignarr
 def copy_of(a: foreignarrival._Arrival) -> str:
     from . import foreignview  # late: it reads this module
 
-    return foreignview.mirrored(a.client, a.event.post)
+    return foreignview.claimed(a.client, a.event.post)
 
 
 async def copy_verdict(a: foreignarrival._Arrival) -> foreignarrival._Verdict:

@@ -61,6 +61,8 @@ PROVEN = {
         "b35a53fcdbd3f00d4f20a73d2ce49927a0146974ac39f5b3fba2eca2b1de9eea",
     # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
     # which this walk reaches; no reader of a bridge record changed: the tags pass again
+    # #1400 (0.134.0): `ownerkeys.info`, which the walk reaches from here, names the other consoles
+    # (`knownconsoles`); no reader of a bridge record changed: the tags pass again
     "requests.py _decode_answer":
         # #352: natsbus's presence card gained `hello` and `capabilities`, which the walk reaches
         # from here; the older readers pass with the tags, so only the digest moves. #831: planb.py
@@ -407,7 +409,11 @@ PROVEN = {
         # reader of a bridge record changed: the tags pass again
         # merged dev 17e94f200 (#1595, #1877) into #1623: both sides above, recomputed: the tags pass
         # #201 merged with dev 28ee6ab3c: both sides above, recomputed: the tags pass
-        "9e70741e2c1c79a5e1176da7c300f8bfaf0de80ea9efec02792a33dfa86966b6",
+        # merged PR #1884's head 05f6921c9 (dev 17e94f200) into #1400: both sides above, recomputed: the tags pass
+        # #1400 review: `knownconsoles.address` split into helpers, the same outputs, which this walk reaches; no
+        # reader of a bridge record changed: the tags pass again
+        # merged dev 105998124 into feat/1878-graph-fullscreen: both sides above, recomputed: the tags pass
+        "2628ccd7f47e25e7a1f3491159ed9e282cea3eb6cf9bf678802a3ec6a34edff5",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
@@ -436,6 +442,9 @@ PROVEN = {
         "b5a0a05931705f281646c49e16def4a1cf33754e4130d756cb119c81cace32b7",
     "bridge_records/goal_record.json":
         "b13bcd08329ad449dbb7589c88bfaeec94a92012b26b7069ca8c66d844fed368",
+    # ADR-046: the history answer's result with `copies` and `notes`; its rows are test_history_answer_older_hosts.py's
+    "bridge_records/history_answer_copies.json":
+        "ee2694668796bd60988a76f97029207f10d220f6ee142fe33e00db0d4fad731a",
     "bridge_records/mirror_refused.json":
         "ff8360c67bd76aec5d7e5eeece5bc964cb81564537e1a4776ae4c43c9192581f",
     "bridge_records/person_post.json":

@@ -18,6 +18,7 @@ from test_foreign_waiting_kind import Client, _inbox, env  # noqa: F401
 from test_foreigngate import AGENT, OWNER_ID, _setting, gatehost  # noqa: F401
 from test_foreigngate_release import _person_post
 from test_foreignrequests_judge import _offer, _record, host  # noqa: F401
+from test_natsbus import until
 
 from choirbus import asks, channel, foreignhandover, foreignhold, server
 from choirbus.websocket_inbox import WebSocketInbox, _lane
@@ -168,7 +169,7 @@ def test_a_dropped_event_never_collects_the_release(env: Any, monkeypatch: pytes
         assert [p.waiting for p in i.queued()] == [1]    # the request_ok still counts as waiting
         assert i._first_waiting(lane) is None  # ... and holds no read mark: its entry brings it back
         await i.ack(out, typing=False)                   # once it is handed over, it is collected
-        await asyncio.sleep(0.01)
+        await until(lambda: not foreignhold.held_for(AGENT)[post.id].pending, 10, "the release collected")
         assert not foreignhold.held_for(AGENT)[post.id].pending
     asyncio.run(run())
 
