@@ -85,7 +85,8 @@ def test_a_machine_says_nothing_of_its_rows(
 
 def test_the_record_of_a_run_holds_numbers_and_a_boolean_only(
         public: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """A part prints this record whatever its log holds: the row, the check's place and ok or not, no text."""
+    """A part prints this record whatever its log holds: the row, the check's place and ok or not, no text - and
+    where each row stands with its seconds, which names a slow row even when the log stays withheld."""
     record = tmp_path / "results"
     monkeypatch.setenv(smoke_common.RECORD, str(record))
     smoke_common.progress("13", "start")
@@ -93,8 +94,13 @@ def test_the_record_of_a_run_holds_numbers_and_a_boolean_only(
     smoke_common.check("13", False, "another one", DETAIL)
     smoke_common.progress("13", "412 s")
     said = [json.loads(line) for line in record.read_text().splitlines()]
-    assert said == [{"row": 13, "check": 1, "ok": True}, {"row": 13, "check": 2, "ok": False}]
-    assert set().union(*(line.keys() for line in said)) == {"row", "check", "ok"}
+    assert [line for line in said if "check" in line] == [
+        {"row": 13, "check": 1, "ok": True}, {"row": 13, "check": 2, "ok": False}]
+    marks = [line for line in said if "start" in line]
+    assert [mark["start"] for mark in marks] == [True, False]
+    assert all(mark["row"] == 13 and isinstance(mark["at"], int) for mark in marks)
+    assert set().union(*(line.keys() for line in said)) == {"row", "check", "ok", "at", "start"}
+    assert not any(isinstance(value, str) for line in said for value in line.values())
 
 
 def test_a_run_without_a_record_writes_nothing(

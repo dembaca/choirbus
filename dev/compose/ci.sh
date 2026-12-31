@@ -198,18 +198,24 @@ try:
     lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
 except OSError:
     sys.exit(0)
-kept = reds = 0
+checks = reds = 0
 for line in lines:
     try:
         one = json.loads(line)
-        row, check, ok = one["row"], one["check"], one["ok"]
-    except (ValueError, KeyError, TypeError):
+    except ValueError:
         continue
-    if isinstance(row, int) and isinstance(check, int) and isinstance(ok, bool):
-        kept += 1
-        reds += not ok
-        print(f"   {'ok' if ok else 'RED'} row {row} check {check}")
-print(f"== checks: {kept} recorded, {reds} red")
+    if not isinstance(one, dict):
+        continue
+    row = one.get("row")
+    if not isinstance(row, int):
+        continue
+    if isinstance(one.get("check"), int) and isinstance(one.get("ok"), bool):
+        checks += 1
+        reds += not one["ok"]
+        print(f"   {'ok' if one['ok'] else 'RED'} row {row} check {one['check']}")
+    elif isinstance(one.get("at"), int) and isinstance(one.get("start"), bool):
+        print(f"   {'start' if one['start'] else 'end'} row {row} at {one['at']} s")
+print(f"== checks: {checks} recorded, {reds} red")
 PY
 }
 

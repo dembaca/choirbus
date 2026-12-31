@@ -123,23 +123,39 @@ def _detail(detail: object) -> str:
     return ": " + str(detail)[:300]
 
 
-# The run's own record of its checks, for a part whose log is withheld: the row, the check's place in it and whether
-# it passed. Numbers and a boolean, no text at all, so that a part can print the record whatever its log holds.
+# The run's own record, for a part whose log is withheld: the row, the check's place in it and whether it passed,
+# and where each row stands with its seconds. Numbers and a boolean, no text at all, so that a part can print the
+# record whatever its log holds.
 RECORD = "CB_SMOKE_RESULTS"
 _places: dict[str, int] = {}
+_started = time.monotonic()
 
 
-def _record(row: str, passed: bool) -> None:
+def _keep(fields: dict[str, Any]) -> None:
     """One line of the run's record, when the run keeps one."""
     path = os.environ.get(RECORD)
     if not path:
         return
-    _places[row] = _places.get(row, 0) + 1
     try:
         with open(path, "a", encoding="utf-8") as out:
-            out.write(json.dumps({"row": int(row), "check": _places[row], "ok": passed}) + "\n")
-    except (OSError, ValueError):
-        _places.pop(row, None)     # a record that cannot be kept is no reason for a row to fail
+            out.write(json.dumps(fields) + "\n")
+    except OSError:
+        pass     # a record that cannot be kept is no reason for a row to fail
+
+
+def _number(row: str) -> int | None:
+    """The row as a number, or nothing at all: a record keeps numbers and no words."""
+    try:
+        return int(row)
+    except ValueError:
+        return None
+
+
+def _record(row: str, passed: bool) -> None:
+    """A check of a row, at its place in it."""
+    _places[row] = _places.get(row, 0) + 1
+    if (number := _number(row)) is not None:
+        _keep({"row": number, "check": _places[row], "ok": passed})
 
 
 def check(row: str, cond: bool, what: str, detail: object = "") -> bool:
@@ -164,6 +180,8 @@ def progress(row: str, what: str) -> None:
     """
     if what == "start":
         _places.pop(row, None)     # a row asked for twice counts its checks from one again
+    if (number := _number(row)) is not None:
+        _keep({"row": number, "at": int(time.monotonic() - _started), "start": what == "start"})
     if os.environ.get(NO_DETAIL) == "1":
         say(f"row {row} {what}")
 
