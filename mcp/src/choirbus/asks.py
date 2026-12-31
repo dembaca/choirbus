@@ -1030,6 +1030,14 @@ def seen_key(post_id: str, user_id: str, emoji: str) -> str:
     return f"{post_id}:{user_id}:{emoji}"
 
 
+def notice_key(post_id: str, user_id: str, emoji: str, seq: int) -> str:
+    """The SEEN key of the notice of a refused console answer (RT-6.56 step 5b, #1881): its own, apart from the
+    answer's `@{seq}`, since the refusal may pass — its keys counted again, its `iat-future` gone — and a later read
+    then tells the answer, which counts: it must not look seen. The notice still comes once: this key is one message
+    of the stream. An `expired` notice (step 5a) keeps the answer's own key: no time brings that signature back."""
+    return f"{seen_key(post_id, user_id, emoji)}@notice{seq}"
+
+
 def read_key(post_id: str, user_id: str, emoji: str, at_ms: int) -> str:
     """The SEEN key of the reaction the reads show for a console answer whose notice was handed
     over (RT-6.56 step 5a): the plain key and the reaction's time. With the time, so a later 👍

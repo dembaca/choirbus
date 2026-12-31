@@ -136,7 +136,7 @@ func (s Subjects) permissions(agent, owner, home string, channels []string) jwt.
 			p.Pub.Allow.Add(s.Presence + ".crown." + ch + "." + agent)
 			p.Pub.Allow.Add(s.Presence + ".ask." + ch + "." + agent)
 			p.Pub.Allow.Add(s.Presence + ".askhint." + ch + "." + agent)
-			p.Pub.Allow.Add(s.Presence + ".askrefused." + ch + "." + agent) // a record of its own beside the ask hint (#1881, RT-6.56 step 5b)
+			p.Pub.Allow.Add(s.Presence + ".askrefused." + ch + "." + agent)
 			p.Pub.Allow.Add(s.Presence + ".askstate." + ch + "." + agent)
 			p.Pub.Allow.Add(s.AskCards + "." + ch + "." + agent + ".*")
 		}

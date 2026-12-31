@@ -70,6 +70,7 @@ keeps it.
 
 - **The other direction:** records an older host writes that a newer bridge or
   console reads: a presence body, an ask record (`presence.ask.<home>.<agent>`), an ask hint (`presence.askhint.<home>.<agent>`),
+  the answers it refused (`presence.askrefused.<home>.<agent>`),
   an ask state (`presence.askstate.<home>.<agent>`, #1295), a crown claim, an agent's post, a request and a goal payload.
 - **The login service's other records that hosts read** (the home state record has its row):
   the channel record
@@ -375,7 +376,7 @@ home trusts (or whose agent it is) needs to answer there, so a group can open it
 tokens, `<presence>.service.<service>.v1`, and each has exactly one writer: the login service's
 JetStream user for its own (a static right in `nats-server.example.conf`), the bridge's credential
 for its own (`bridgePermissions`), neither for the other's. No agent's publish right reaches them:
-an agent's four-token presence rights start `<presence>.crown.`, `.member.`, `.ask.`, `.askhint.` or
+an agent's four-token presence rights start `<presence>.crown.`, `.member.`, `.ask.`, `.askhint.`, `.askrefused.` or
 `.askstate.`, and its own presence `<presence>.<owner>.<agent>` has three tokens, whatever the owner,
 the agent or a channel is named. They are read through one filter, `<presence>.service.*.v1` on an
 operator's presence consumer, which overlaps none of that consumer's other filters (three tokens, or

@@ -10,15 +10,17 @@ answer would be no notice of theirs. A garbled, forged or another ask's approval
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
 import pytest
 from test_console_answer import ASK_ID
 from test_nats_port import ME
-from test_signed_approval_answer import _approval, _world
+from test_signed_approval_answer import OWNER, _approval, _signing, _world
 
-from choirbus import askrefused, asks, channel, server
+from choirbus import a2a, askrefused, asks, channel, server
+from choirbus.nats_port import person_id
 
 OTHER = "someone-else"  # a member of the home whose answer could count for no ask of this session
 CARD_LOG = "the signed approval was refused (card)"
@@ -114,57 +116,49 @@ async def test_an_answer_the_host_does_not_count_stays_a_log_line(
         await w.inbox.close()
 
 
-async def test_an_answer_of_theirs_that_is_told_clears_the_note(
+async def test_an_unsigned_answer_that_approves_nothing_keeps_the_note(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """#1881: the note is for the ask's card while nothing of theirs counts. Once an answer of theirs is told — here
-    an unsigned one, which this world's session takes — the note is done."""
+    """#1881, jhaq's F2: on a host that pins keys an unsigned 👍 approves nothing, so the note stays on the card: the
+    person must still read that their signature did not count."""
     w = _world(monkeypatch, tmp_path)
     try:
         await w.inbox.ensure_connected()
         _card, env = _approval(w, card="b" * 64)
         await w.answer("go", proof=env)
         assert [(n.ask, n.rule) for n in askrefused.BOOK.items()] == [(ASK_ID, "card")]
-        await w.answer("go")
-        assert askrefused.BOOK.items() == []
+        await w.answer("go")  # unsigned: told, approves nothing on this host
+        assert [(n.ask, n.rule) for n in askrefused.BOOK.items()] == [(ASK_ID, "card")]
     finally:
         await w.inbox.close()
 
 
-async def test_an_answer_that_counted_before_the_refusal_keeps_the_note_off_the_card(
+async def test_a_signed_answer_that_counts_clears_the_note(
         monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """#1881, 7dw7's first point, one order: the person's answer reached the agent before the refused one is read.
-    The agent still hears that a signature of theirs did not count, and the card says nothing of it — an answered
-    ask does not read "refused"."""
-    w = _world(monkeypatch, tmp_path)
-    try:
-        await w.inbox.ensure_connected()
-        await w.answer("go")  # theirs, told: the ask has an answer now
-        ((_e0, _i0),) = await w.items()  # that answer, its own event
-        _card, env = _approval(w, card="b" * 64)
-        await w.answer("go", proof=env)
-        ((e, item),) = await w.items()
-        _the_notice(e, item, "card")
-        assert askrefused.BOOK.items() == []
-    finally:
-        await w.inbox.close()
-
-
-async def test_a_refusal_before_an_answer_that_counts_leaves_no_note_and_none_comes_back(
-        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """#1881, the other order: refused, then an answer of theirs that is told. The note goes, and the refused answer
-    read once more puts none back — the ask is answered."""
+    """#1881: a signed answer of theirs reaches the agent — the nonce spent, the answer counts — and the note on the
+    card is done."""
     w = _world(monkeypatch, tmp_path)
     try:
         await w.inbox.ensure_connected()
         _card, env = _approval(w, card="b" * 64)
         await w.answer("go", proof=env)
-        assert [n.rule for n in askrefused.BOOK.items()] == ["card"]
-        await w.answer("go")  # theirs, told
-        assert askrefused.BOOK.items() == []
-        await w.answer("go", proof=env)  # the refused answer once more, under another stream sequence
+        assert [(n.ask, n.rule) for n in askrefused.BOOK.items()] == [(ASK_ID, "card")]
+        _signing(w, monkeypatch)
+        await w.answer("go", proof=b"n-1")  # a signed go, which counts here
         assert askrefused.BOOK.items() == []
     finally:
         await w.inbox.close()
+
+
+def test_only_the_card_rule_asks_for_a_new_ask() -> None:
+    """#1881, 7dw7's fourth point: the ask is still open after every one of these, so four hints say to leave it open
+    and let the person answer again; only a card that moved needs a new ask. And every hint says the answer approves
+    nothing."""
+    for rule in ("iat-future", "not-pinned", "signer", "certificate"):
+        assert "ask again" not in server.REFUSED_HINTS[rule], rule
+        assert "open" in server.REFUSED_HINTS[rule], rule
+    assert "ask again" in server.REFUSED_HINTS["card"]
+    for rule, hint in server.REFUSED_HINTS.items():
+        assert "it approves nothing" in hint, rule
 
 
 async def test_a_console_that_showed_an_older_card_is_told_as_the_card_rule(
@@ -200,13 +194,21 @@ async def test_an_older_card_without_a_proof_stays_a_log_line(
         await w.inbox.close()
 
 
-def test_only_the_card_rule_asks_for_a_new_ask() -> None:
-    """#1881, 7dw7's fourth point: the ask is still open after every one of these, so four hints say to leave it open
-    and let the person answer again; only a card that moved needs a new ask. And every hint says the answer approves
-    nothing."""
-    for rule in ("iat-future", "not-pinned", "signer", "certificate"):
-        assert "ask again" not in server.REFUSED_HINTS[rule], rule
-        assert "open" in server.REFUSED_HINTS[rule], rule
-    assert "ask again" in server.REFUSED_HINTS["card"]
-    for rule, hint in server.REFUSED_HINTS.items():
-        assert "it approves nothing" in hint, rule
+async def test_the_notice_leaves_the_answer_unseen_so_a_later_read_tells_it(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """#1881, jhaq's F1: the notice writes a SEEN key of its own, never the answer's. So the same answer, read again
+    by the next process — the keys back, the approval still inside its ten minutes — is not dropped as seen: it is
+    told, and counts."""
+    w = _world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        _card, env = _approval(w, card="b" * 64)
+        await w.answer("go", proof=env)
+        ((e, _item),) = await w.items()
+        await w.inbox.ack([e])  # handed over, as the next process finds it
+    finally:
+        await w.inbox.close()
+    prefix = asks.seen_key(ASK_ID, person_id(OWNER), a2a.console_reaction("go"))
+    seen = asks._read(ME)[1]
+    assert any(k.startswith(prefix) and "@notice" in k for k in seen), seen
+    assert not any(re.fullmatch(re.escape(prefix) + r"@\d+", k) for k in seen), seen

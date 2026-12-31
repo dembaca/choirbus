@@ -1061,7 +1061,9 @@ class WebSocketInbox:
         if not await self._foreign.for_model(r.post_id, r.user_id, r.emoji_name, again):
             return  # not an open ask of the agent's; RT-6.63 step 7: the server's own ask takes its answers
         key = asks.seen_key(r.post_id, r.user_id, r.emoji_name)
-        if event.via and event.answer_seq:
+        if event.refused and event.answer_seq:  # #1881: a refused answer's notice, under a key of its own
+            key = asks.notice_key(r.post_id, r.user_id, r.emoji_name, event.answer_seq)
+        elif event.via and event.answer_seq:
             # a console answer is one message of its own (RT-6.11 step 8): keyed by its stream
             # sequence, so the same person's change back to an earlier answer is told
             key = f"{key}@{event.answer_seq}"

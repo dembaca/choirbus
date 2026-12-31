@@ -5457,9 +5457,10 @@ class NatsPort:
     def _card_and_choice(self, ev: natsbus.AnswerEvent, ask: natsbus.OpenAsk, got: natsbus.ConsoleAnswer,
                          cid: str) -> tuple[str, str, str]:
         """The card and the choice a console answer carries: (why it does not count, "", "") or ("", the emoji its
-        choice stands for, the ask's full card hash, which a proof must name). #1881: a console that showed an older card sends that hash in the answer and in the approval
-        alike, so the `card` rule's real case ends at `_card_mismatch` — told as step 5b's notice where a proof came
-        and the person's answer could count. An answer without a proof, and a cut card, keep the log line."""
+        choice stands for, the ask's full card hash, which a proof must name). #1881: a console that showed an older
+        card sends that hash in the answer and in the approval alike, so the `card` rule's real case ends at
+        `_card_mismatch` — told as step 5b's notice where a proof came and the person's answer could count. An answer
+        without a proof, and a cut card, keep the log line."""
         try:
             shown, card = natsbus.clean_ask(ask), natsbus.ask_card_sha256(ask)
             full = natsbus.ask_card_sha256_v3(ask) if ask.cls else natsbus.ask_card_sha256_v2(ask)
@@ -5471,6 +5472,12 @@ class NatsPort:
                 return self._tell_notice(ev, ask, emoji, cid, CARD), "", ""
             return why, "", ""
         return ("", emoji, full) if emoji is not None else ("the choice is none of the ask's answers", "", "")
+
+    @staticmethod
+    def _answer_counts(signed: bool, approves: bool) -> bool:
+        """Whether an answer of a person to an open ask approves it (RT-6.52, RT-6.56): a signed one does, an unsigned
+        one only where this host pins no key, and neither does one of a person who does not approve now."""
+        return approves and (signed or not trust.pinned())
 
     def _refusal(self, ev: natsbus.AnswerEvent, ask: natsbus.OpenAsk, emoji: str, cid: str, rule: str) -> str:
         """RT-6.56 step 5b (#1881): a refusal is told only where the person's answer could count for this ask
@@ -5495,7 +5502,10 @@ class NatsPort:
         too (`askrefused.BOOK`): the person reads there what to do next, and the console shows it once this host
         published the record."""
         # #1656: the agent already has that person's signed answer, the same one — the notice would be wrong
-        answered = self._held_answer(ask, ev.anchor) is not None
+        held = self._held_answer(ask, ev.anchor)
+        # #1881: only an answer that counts keeps the note off the card: an unsigned 👍 approves nothing on a host
+        # that pins keys, and the person must still read that their signature did not count
+        answered = held is not None and self._answer_counts(held[2], self._person_approves(ev.anchor))
         # #1881: a note for the person also where the agent heard this one before (a repeat, a restart), but never
         # on an ask one of their answers reached: the card would say "refused" on an ask that is answered
         if notice != EXPIRED and not answered:
@@ -5660,8 +5670,10 @@ class NatsPort:
         was cancelled after it leaves the answer's nonce as spent for it (`_claimed`), for its next try alone."""
         before = self._held_answer(ask, anchor)
         handover.undo(partial(self._forget_answer, ask, anchor, before))
-        askrefused.BOOK.drop(ask.mm)  # #1881: an answer of theirs counts now, so the card's note is done
-        if not self._new_answer(ask, anchor, emoji, CONSOLE, self._person_approves(anchor), nonce is not None):
+        approves = self._person_approves(anchor)
+        if self._answer_counts(nonce is not None, approves):  # #1881: theirs counts now, the card's note is done
+            askrefused.BOOK.drop(ask.mm)
+        if not self._new_answer(ask, anchor, emoji, CONSOLE, approves, nonce is not None):
             return REPEAT
         if nonce is None:
             return ""

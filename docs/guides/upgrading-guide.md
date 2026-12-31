@@ -31,8 +31,8 @@ a refusal is a console matter.
 1. With a NATS of your own, add the two rights from
    [Section 8.3](../arc42/08-crosscutting-concepts.md#83-nats-resources-and-rights) first.
 2. Update the login service (it grants the host its subject and the person's consumer one filter more), then the
-   console, then the hosts. The console's person credential reads one subject more, and `maxPersonSubs` bounds how
-   many a consumer takes: update the login service before the console, or the console waits for its consumer.
+   console, then the hosts. The person's consumer takes one filter more per home, so a console that asks for it
+   before the login service grants it waits for its consumer: update the login service first.
 
 Out of order nothing breaks and no approval changes, there is just no note: a console before this release does not
 subscribe to the subject at all and loses nothing it had, which is why the notes are a record of their own and not
