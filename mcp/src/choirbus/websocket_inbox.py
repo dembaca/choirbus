@@ -704,7 +704,10 @@ class WebSocketInbox:
 
     async def close(self) -> None:
         self._closes += 1
-        self._ended = True  # #1879: a push under way still moves the read mark of this inbox
+        # #1879: a push under way still moves the read mark of this inbox — but only one whose source was there
+        # when it closed: with the connection already gone, what came in the gap is the next backfill's to judge,
+        # and settling here could pass its mark over that post.
+        self._ended = self._live()
         self._foreign.ended()  # RT-6.63 step 7: the next session hands over again what this one did not collect
         if self._connect_task is not None and not self._connect_task.done():
             self._connect_task.cancel()

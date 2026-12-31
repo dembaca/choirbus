@@ -935,7 +935,7 @@ class Pusher:
             self._hold(item)
 
     async def _hand_over(self, *items: dict[str, Any]) -> None:
-        """The push is out: `delivered` hands it over (the read mark), and a leave waits for this (`settle`)."""
+        """The push is out: `delivered` hands it over (the read mark), and a leave waits for this (`settled`)."""
         if self._delivered is None:
             return
         self._settling += 1
