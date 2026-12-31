@@ -57,7 +57,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, asklapse, asks, debug, gate, lease, mandate, owners, pattern, remind, session_file, stats, tasks
+from . import a2a, asklapse, asks, debug, gate, history_cache, lease, mandate, owners, pattern, remind, session_file, stats, tasks
 from .model import Mark, Post
 
 if TYPE_CHECKING:
@@ -77,6 +77,7 @@ NOBODY_TOOK = "nobody: assign it"  # items' `next` for an open task nobody took
 LINE = 200
 TITLE = 60
 MAX_TEXT = 2000
+RETRY_SEC = 120.0  # #1861: after a failed history read the next look comes this soon
 
 # Set by server.py: queue an event for the agent (False: no inbox yet, try
 # again at the next tick), and whether one still waits to be collected.
@@ -473,13 +474,15 @@ def _list_key(found: Sequence[Mapping[str, Any]]) -> int:
     return zlib.crc32("\n".join(sorted(f"{i['what']} {i['id']}" for i in found if not i.get("reminded"))).encode())
 
 
-def _due(st: Mapping[str, float], key: int, quiet: int) -> tuple[int, float]:
+def _due(st: Mapping[str, float], key: int, quiet: int, keep: bool = False) -> tuple[int, float]:
     """(wakes so far, epoch of the next one) in the backoff (RT-6.19 step 4). Activity since the last wake
     (SEEN) starts it over only with another list than that wake's (LIST); over the same list it moves the
     next wake to CB_STALL_SEC after it at least. Judged anew at each look and not saved, so an item that
     comes and goes between two wakes leaves the backoff as it was."""
     wakes, soonest = int(st["WAKES"]), quiet / 1000 + stall_sec()
-    if wakes and (key == st["LIST"] or quiet <= st["SEEN"]):
+    # `keep`: a look on a failed history read (#1861) sees a smaller list, which says nothing about
+    # a change: the backoff goes on from the saved wake.
+    if wakes and (keep or key == st["LIST"] or quiet <= st["SEEN"]):
         return wakes, max(st["NEXT"], soonest)
     return 0, soonest
 
@@ -491,18 +494,28 @@ class _Look:
     the quiet period (RT-6.19 steps 2 to 4); `posts` the posts it read."""
 
     def __init__(self, uid: str, chan: str, name: str, found: list[dict[str, Any]],
-                 quiet: int, wakes: int, nxt: float, posts: Sequence[Post] = ()) -> None:
+                 quiet: int, wakes: int, nxt: float, posts: Sequence[Post] = (), failed: str = "") -> None:
         self.uid, self.chan, self.name, self.found = uid, chan, name, found
         self.quiet, self.wakes, self.nxt, self.posts = quiet, wakes, nxt, posts
+        # #1861: the history read failed (PARTIAL: judged on the range read; BLIND: not even the
+        # newest page, nothing judged); the next look comes within RETRY_SEC
+        self.failed = failed
 
     def save(self) -> None:
-        """No wake at this look: what the last one left stays."""
-        _save(self.uid, self.chan, QUIET=self.quiet)
+        """No wake at this look: what the last one left stays. After a failed history read not
+        even the quiet period is written (#1861): the state stays exactly as the last whole read left it."""
+        if not self.failed:
+            _save(self.uid, self.chan, QUIET=self.quiet)
 
     def woke(self, now: float) -> float:
         """The agent is woken for this channel: the gap until the next wake."""
         self.wakes += 1
         gap = backoff(self.wakes)
+        if self.failed:  # #1861: only the backoff moves on (never down); what the last whole read left stays
+            self.wakes = max(self.wakes, int(_read(self.uid, self.chan)["WAKES"]) + 1)
+            gap = backoff(self.wakes)
+            _save(self.uid, self.chan, WAKES=self.wakes, NEXT=now + gap)
+            return gap
         _save(self.uid, self.chan, QUIET=self.quiet, WAKES=self.wakes, NEXT=now + gap,
               LIST=_list_key(self.found), SEEN=self.quiet)
         return gap
@@ -528,8 +541,8 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     now_ms = int(now * 1000)
     roster = lease.guest_roster(name) if chan else await lease.roster(client)
     st = _read(uid, chan)
-    posts = await (client.posts_after(tasks.since_ms(now), channel_id=chan) if chan
-                   else client.posts_after(tasks.since_ms(now)))
+    posts, reach = await history_cache.posts_with_reach(client, tasks.since_ms(now), chan or None)
+    roots, failed = _in_reach(reach, posts)
     from . import foreignview  # late: it reads the inbox's judgement
 
     posts = await foreignview.shown(client, posts, uid)  # RT-6.63 step 5: a held stranger's post is no item
@@ -568,6 +581,7 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
                          over_nats=await lease.channel_over_nats(client, chan),
                          held={**await client.held_by_askers(posts), **asks.held_asks(uid)}, keep_sec=keep_sec),
                    posts, names, now_ms)
+    found = _items_in_reach(found, posts, roots)
     if chan:
         for i in found:
             i["channel"] = name
@@ -575,10 +589,40 @@ async def _look(client: ChatPort, uid: str, now: float, chan: str = "", name: st
     if not quiet:  # nothing that counts in the window: the saved start, else the oldest open item
         quiet = int(st["QUIET"]) or min((i["at"] for i in found if i["at"]), default=now_ms)
     quiet = max(quiet, int(st["QUIET"]))
-    wakes, nxt = _due(st, _list_key(found), quiet)
+    wakes, nxt = _due(st, _list_key(found), quiet, keep=bool(failed))
     # Own posts and a fresh crown only push the next wake out; the backoff goes on.
     nxt = max(nxt, own / 1000 + stall_sec() if own else 0.0, frm)
-    return _Look(uid, chan, name, found, quiet, wakes, nxt, posts)
+    return _Look(uid, chan, name, found, quiet, wakes, nxt, posts, failed)
+
+
+PARTIAL, BLIND = "partial", "blind"  # #1861: how a look's history read failed
+
+
+def _in_reach(reach: Any, posts: Sequence[Post]) -> tuple[set[str] | None, str]:
+    """#1861 (RT-6.19 step 2): after a failed history read (`reach`, this very read's) the roots of
+    the threads that lie inside the range read (None after a read that did not fail), and PARTIAL,
+    or BLIND when not even the newest page was read ("" for a read that did not fail)."""
+    if reach is None or not getattr(reach, "partial", False):
+        return None, ""
+    roots = {p.id for p in posts if not p.root_id and p.create_at >= reach.back_to_ms}
+    return roots, BLIND if getattr(reach, "newest_failed", False) else PARTIAL
+
+
+def _items_in_reach(found: list[dict[str, Any]], posts: Sequence[Post],
+                    roots: set[str] | None) -> list[dict[str, Any]]:
+    """#1861: after a failed history read only the items whose thread's root lies inside the range
+    read; a thread whose root is older or missing is not judged at all (no guess). The quiet time
+    is the whole read's: only the items are cut."""
+    if roots is None:
+        return found
+    thread_of = {p.id: p.root_id or p.id for p in posts}
+    return [i for i in found if thread_of.get(i["id"], i["id"]) in roots]
+
+
+def _read_whole(looks: list[_Look]) -> tuple[list[_Look], list[float]]:
+    """#1861: the looks to judge, and a wait of RETRY_SEC after a failed history read. A look that
+    read not even the newest page wakes nobody and saves nothing; it is read again soon."""
+    return [lk for lk in looks if lk.failed != BLIND], [RETRY_SEC] if any(lk.failed for lk in looks) else []
 
 
 async def check(client: ChatPort, uid: str, now: float | None = None) -> float | None:
@@ -605,7 +649,7 @@ async def check(client: ChatPort, uid: str, now: float | None = None) -> float |
                 looks.append(lk)
         except Exception as exc:  # noqa: BLE001 — that guest is left out, its state kept
             log.info("stall: ~%s not read: %s", g["name"], exc)
-    waits: list[float] = []
+    looks, waits = _read_whole(looks)
     due: list[_Look] = []
     for lk in looks:
         if all(i.get("reminded") for i in lk.found):
@@ -877,6 +921,8 @@ async def watch_check(client: ChatPort, uid: str, now: float | None = None) -> f
                      adjust=lambda found, posts, names, now_ms: _adhoc_items(found, posts, names, now_ms, client))
     if lk is None:
         return None
+    if lk.failed:
+        return RETRY_SEC  # #1861: no reminder judged on a failed history read; it is read again soon
     lk.save()  # the watch keeps no backoff of its own: each item's is in the home
     if lk.nxt > now:
         return lk.nxt - now

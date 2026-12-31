@@ -197,7 +197,7 @@ func TestRT613AReplacedCloseOverwritesEveryChunk(t *testing.T) {
 }
 
 // wholeNumber takes integers of at most 2^53 - 1 in size, on both sides of zero: -2^63 must not
-// pass through the overflow of its negation (57wv's finding on #1502).
+// pass through the overflow of its negation (a review finding on #1502).
 func TestRT613WholeNumberBoundsBothSides(t *testing.T) {
 	for in, want := range map[string]bool{
 		"0":                    true,

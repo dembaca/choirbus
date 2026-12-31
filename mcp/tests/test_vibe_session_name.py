@@ -121,7 +121,7 @@ def test_a_resume_in_a_new_process_keeps_the_name(tmp_path: Path) -> None:
 
 
 def test_two_resumes_at_once_hand_the_name_to_exactly_one(tmp_path: Path) -> None:
-    """42aq's race: both new processes find the same record. The old part's lock decides, so one
+    """#532 review, the race: both new processes find the same record. The old part's lock decides, so one
     keeps the name and the other gets a new one — never both the same."""
     room = Room(tmp_path)
     room.ran("4321", "v-1")
@@ -141,7 +141,7 @@ def test_two_resumes_at_once_hand_the_name_to_exactly_one(tmp_path: Path) -> Non
 
 def test_a_lock_still_held_is_waited_for(tmp_path: Path) -> None:
     """The old server's exit work holds the lock: the hook waits for it, so a quick quit and
-    resume keeps the name (42aq's first change)."""
+    resume keeps the name (#532 review)."""
     room = Room(tmp_path)
     room.ran("4321", "v-1")
     fd = room.lock("4321")
@@ -151,7 +151,7 @@ def test_a_lock_still_held_is_waited_for(tmp_path: Path) -> None:
 
 
 def test_the_whole_wait_has_one_deadline(tmp_path: Path) -> None:
-    """42aq's second correction: every wait of one run shares DEADLINE_SEC (5 s), so the hook is
+    """#532 review: every wait of one run shares DEADLINE_SEC (5 s), so the hook is
     done before the settling server gives up on its lock (session_file's 6 s) and runs under a
     name that is not kept. A lock nobody releases is given up on, not waited for twice."""
     room = Room(tmp_path)
@@ -168,7 +168,7 @@ def test_the_whole_wait_has_one_deadline(tmp_path: Path) -> None:
 
 
 def test_the_number_come_round_to_its_own_session_keeps_its_part(tmp_path: Path) -> None:
-    """42aq's first correction: if the record that stood at this very number already named this
+    """#532 review: if the record that stood at this very number already named this
     session, the part is this session's and stays — no forget, no search."""
     room = Room(tmp_path)
     room.ran("5555", "v-1")
@@ -179,7 +179,7 @@ def test_the_number_come_round_to_its_own_session_keeps_its_part(tmp_path: Path)
 
 
 def test_a_server_of_this_very_number_answers_at_once(tmp_path: Path) -> None:
-    """42aq: a `/resume` inside a running Vibe comes as `source: resume`, and its own server holds
+    """#532 review: a `/resume` inside a running Vibe comes as `source: resume`, and its own server holds
     the part's lock for its whole run. The hook must not wait for it — the person's next message
     would wait behind the hook — and the part stays as it is."""
     room = Room(tmp_path)
@@ -197,7 +197,7 @@ def test_a_server_of_this_very_number_answers_at_once(tmp_path: Path) -> None:
 
 @pytest.mark.skipif(not hasattr(os, "chflags"), reason="no user file flags here (macOS)")
 def test_a_part_that_cannot_be_removed_stops_the_move(tmp_path: Path) -> None:
-    """42aq: a part that cannot be removed would stand beside this process's copy of the same
+    """#532 review: a part that cannot be removed would stand beside this process's copy of the same
     name. The move stops there (`stuck`) and the session gets a name of its own."""
     room = Room(tmp_path)
     room.ran("4321", "v-1")
@@ -213,7 +213,7 @@ def test_a_part_that_cannot_be_removed_stops_the_move(tmp_path: Path) -> None:
 
 def test_a_live_old_process_keeps_its_name(tmp_path: Path) -> None:
     """A second terminal on the same session: the old Vibe process still runs, so its name stays
-    its own and this one gets a new one (42aq's second change)."""
+    its own and this one gets a new one (#532 review)."""
     room = Room(tmp_path)
     room.ran(str(os.getpid()), "v-1")
     assert start(room, "5555", "resume") == "alive"
@@ -241,7 +241,7 @@ def test_a_reused_process_number_with_another_session_moves_no_name(tmp_path: Pa
 
 
 def test_the_process_file_holds_only_a_hash_and_is_rewritten(tmp_path: Path) -> None:
-    """42aq's fourth change: one file per process, deleted first, rewritten at every
+    """#532 review: one file per process, deleted first, rewritten at every
     session_start, and the id never stands in it."""
     room = Room(tmp_path)
     start(room, "4321", "startup", sid="v-1")

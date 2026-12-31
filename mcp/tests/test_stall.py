@@ -1322,3 +1322,128 @@ def _held_for(held):
     async def held_by_askers(posts):
         return dict(held)
     return held_by_askers
+
+
+async def test_a_history_read_blind_at_its_newest_page_wakes_nobody_and_looks_again_soon(bus):
+    """#1861, RT-6.19 step 2 (RT-6.14 step 3): when not even the newest page was read the look
+    judges nothing, wakes nobody and saves nothing, and the next look comes within
+    stall.RETRY_SEC, not after the backoff; the cap is no failure."""
+    from choirbus.history_cache import CAP, ERROR, Reach
+
+    _open(bus, "task")  # a task of an hour ago, quiet since 50 min: a stall when read whole
+    reach = {"r": Reach(int(NOW * 1000), ERROR, "timed out", newest_failed=True)}
+
+    orig = bus.posts_after
+
+    async def posts_after_reach(since_ms, channel_id=None):
+        posts = await (orig(since_ms, channel_id=channel_id) if channel_id else orig(since_ms))
+        return posts, reach["r"]
+
+    bus.posts_after_reach = posts_after_reach
+    wait = await look(bus)
+    assert bus.woken == [] and wait is not None and wait <= stall.RETRY_SEC
+    assert stall._read(ME)["QUIET"] == 0  # nothing saved
+    reach["r"] = Reach(int((NOW - 30 * 60) * 1000), CAP)  # the cap is no failure: judged as read
+    await look(bus)
+    assert bus.woken
+
+
+def _two_tasks(bus) -> None:
+    """An old task (its root an hour ago, a reply 25 min ago) and a new one (20 min ago)."""
+    bus.posts += [post(1, ME, "TASK · Fix the parser · @agent-bob", 60),
+                  post(2, BOB, "ACK · on it", 25, root=1),
+                  post(3, ME, "TASK · Write the docs · @agent-eve", 20),
+                  post(4, EVE, "ACK · on it", 19, root=3)]
+
+
+async def test_a_failed_deep_page_still_alarms_inside_its_range_and_judges_nothing_older(bus):
+    """#1861, RT-6.19 step 2: an error at a deep page: the task whose root lies inside the range
+    read still wakes; a thread whose root is older is not judged at all (its reply inside the
+    range too), and the look comes again within stall.RETRY_SEC."""
+    from choirbus.history_cache import ERROR, Reach
+
+    _two_tasks(bus)
+
+    orig = bus.posts_after
+
+    async def posts_after_reach(since_ms, channel_id=None):
+        posts = await (orig(since_ms, channel_id=channel_id) if channel_id else orig(since_ms))
+        return posts, Reach(int((NOW - 30 * 60) * 1000), ERROR, "timed out")
+
+    bus.posts_after_reach = posts_after_reach
+    wait = await look(bus)
+    assert len(bus.woken) == 1 and "Write the docs" in bus.woken[0] and "Fix the parser" not in bus.woken[0]
+    assert wait is not None and wait <= stall.RETRY_SEC
+
+
+async def test_an_alarm_sent_before_a_failed_deep_read_does_not_fire_again_after_a_whole_read(bus):
+    """#1861, RT-6.19 steps 2 and 4: a failed read writes none of the state the last whole read
+    left, so the whole read after it finds the backoff as it was: no second alarm."""
+    from choirbus.history_cache import DONE, ERROR, Reach
+
+    _two_tasks(bus)
+    reach = {"r": Reach(0, DONE)}
+
+    orig = bus.posts_after
+
+    async def posts_after_reach(since_ms, channel_id=None):
+        posts = await (orig(since_ms, channel_id=channel_id) if channel_id else orig(since_ms))
+        return posts, reach["r"]
+
+    bus.posts_after_reach = posts_after_reach
+    await look(bus)
+    assert len(bus.woken) == 1  # the alarm, on a whole read
+    before = stall._raw(ME)
+    reach["r"] = Reach(int((NOW - 30 * 60) * 1000), ERROR, "timed out")
+    await look(bus, after_min=1)
+    assert stall._raw(ME) == before  # nothing rewritten, nothing deleted
+    reach["r"] = Reach(0, DONE)
+    await look(bus, after_min=2)
+    assert len(bus.woken) == 1
+
+
+async def test_a_partial_look_with_a_smaller_list_keeps_the_backoff(bus):
+    """#1861, RT-6.19 steps 2 and 4: after a wake, activity, then quiet again, a look on a failed
+    deep read sees fewer items than the wake did; that says nothing about a change, so the backoff
+    goes on from the saved wake (no wake at once), and the quiet time is the whole read's."""
+    from choirbus.history_cache import DONE, ERROR, Reach
+
+    _two_tasks(bus)
+    reach = {"r": Reach(0, DONE)}
+
+    orig = bus.posts_after
+
+    async def posts_after_reach(since_ms, channel_id=None):
+        posts = await (orig(since_ms, channel_id=channel_id) if channel_id else orig(since_ms))
+        return posts, reach["r"]
+
+    bus.posts_after_reach = posts_after_reach
+    await look(bus)
+    assert len(bus.woken) == 1
+    wakes = stall._read(ME)["WAKES"]
+    bus.posts.append(post(5, EVE, "PROGRESS · still reading", -1))  # activity after the wake
+    reach["r"] = Reach(int((NOW - 30 * 60) * 1000), ERROR, "timed out")  # the old task drops out
+    await look(bus, after_min=12)  # quiet again for 11 min: CB_STALL_SEC passed, the backoff's 20 not
+    assert len(bus.woken) == 1 and stall._read(ME)["WAKES"] == wakes
+
+
+async def test_a_read_cut_by_time_is_partial_for_the_stall_look_which_passes_no_deadline(bus):
+    """#1862, RT-6.19 step 2: the stall look reads without a deadline, and a read cut by a
+    coordinator's deadline (an error of TIME) is judged as cut: only the task whose root lies in
+    the range read wakes, as after any failed read; the cap is not that."""
+    from choirbus.history_cache import ERROR, TIME, Reach
+
+    _two_tasks(bus)
+    orig = bus.posts_after
+    seen: list[dict] = []
+
+    async def posts_after_reach(since_ms, channel_id=None, **kw):
+        seen.append(kw)
+        posts = await (orig(since_ms, channel_id=channel_id) if channel_id else orig(since_ms))
+        return posts, Reach(int((NOW - 30 * 60) * 1000), ERROR, TIME)
+
+    bus.posts_after_reach = posts_after_reach
+    wait = await look(bus)
+    assert seen and all("deadline" not in kw for kw in seen)
+    assert len(bus.woken) == 1 and "Write the docs" in bus.woken[0] and "Fix the parser" not in bus.woken[0]
+    assert wait is not None and wait <= stall.RETRY_SEC
