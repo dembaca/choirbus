@@ -356,8 +356,9 @@ home trusts (or whose agent it is) needs to answer there, so a group can open it
 | `<askcards>.<home>.<agent>.<ask seq>` | — | reads, channels it sees | reads, its homes | — | pub own name, its home only | — | — | — |
 | `<trust>.<home>.<anchor>` | pub own anchor, homes of its own agents (not halted or retired), login under 10 min, stream there | as send-only | — | — | reads its home, only when this login made or checked the consumer | — | — | — |
 | `<prompt>.<owner>.<agent>`, `<prompt>.<owner>.<agent>~<request id>~<part>`, `…~<request id>~doubt` | — | reads, its own anchor's | reads, its own anchor's | — | — | pub `<prompt>.*.*` | — | — |
-| `<req>.<kind>.<agent>` | — | pub `req.chatlinks.<anchor>.<login>`, the console's chat link request (#796) | pub `req.chatlinks.<anchor>.<login>`, the console's chat link request (#796) | — | pub own name | sub `<req>.>` | — | — |
+| `<req>.<kind>.<agent>` | — | — | — | — | pub own name | sub `<req>.>` | — | — |
 | `deliver.<agent>.req.<id>` | — | — | — | — | sub (its deliver subjects) | pub `deliver.*.req.*` | — | — |
+| `<req>.chatlinks.<anchor>.<login>` | — | pub its own, the console's chat link request (#796) | pub its own, the console's chat link request (#796) | — | — | sub (the scaffold's `<req>.>`) | — | — |
 | `deliver.person.<login>.req.<id>` | — | sub (its deliver subjects) | sub (its deliver subjects) | — | — | pub `deliver.person.*.req.*` (#796) | — | — |
 | `notice.confirm.<anchor>.<login>` | — | pub its own | pub its own | — | — | — | sub | — |
 | `bridge.members.…`, `bridge.chatid.…` | — | — | — | — | — | pub; sub `_INBOX_bridge.>` | sub; pub `_INBOX_bridge.>` | — |
