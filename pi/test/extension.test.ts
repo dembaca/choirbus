@@ -1414,3 +1414,38 @@ for (const [how, tie, id] of [["the workspace's", "workspace:0123456789abcdef", 
     }
   })
 }
+
+test("RT-6.2 step 2: an answer whose posts cannot be marked does not block the turn", async () => {
+  const f = await started()
+  await f.emit("input", { text: "build it", source: "interactive" })
+  await f.emit("agent_start")
+  answers["/v1/turn-end"] = { action: "answer", reason: "A post that reached you …", banner: "bus: answer", posts: ["p1"],
+    listen_since: nowSec(), listen_until: nowSec() + 5400 }
+  answers["/v1/reminded"] = undefined   // 503: the server cannot mark it
+  await f.emit("agent_settled", { aborted: false })
+  await until(() => calls.filter((c) => c.path === "/v1/reminded").length === 1, "the mark was tried")
+  await until(() => bodies("/v1/presence").length === 2, "the turn settled")
+  assert.deepEqual(bodies("/v1/reminded"), [{ post_ids: ["p1"] }], "named before the block")
+  assert.equal(f.sent.length, 0, "an answer that cannot be marked does not block")
+  assert.deepEqual(f.box.notes, [])
+  assert.ok(bodies("/v1/stat").some((b: any) => b.k === "turn_end"), "the turn end is booked")
+  assert.deepEqual(bodies("/v1/presence").at(-1), { state: "bus", label: "ws" })
+})
+
+test("RT-6.2 step 3: a failed turn-end check changes nothing about the window and books no turn end", async () => {
+  const f = await started()
+  await f.emit("input", { text: "x", source: "interactive" })
+  await f.emit("agent_start")
+  await f.emit("agent_settled", { aborted: false })
+  await until(() => bodies("/v1/presence").length === 2, "on the bus between turns")
+  assert.deepEqual(bodies("/v1/presence").at(-1), { state: "bus", label: "ws" })
+  const booked = bodies("/v1/stat").filter((b: any) => b.k === "turn_end").length
+  // The next check fails: no turn end booked, the window the server opened stays.
+  answers["/v1/turn-end"] = undefined
+  await f.emit("agent_start")
+  await f.emit("agent_settled", { aborted: false })
+  await until(() => calls.filter((c) => c.path.startsWith("/v1/turn-end")).length === 2, "the failing check")
+  await settle(150)  // the failing check ran to its end
+  assert.equal(bodies("/v1/stat").filter((b: any) => b.k === "turn_end").length, booked, "no turn end booked")
+  assert.deepEqual(bodies("/v1/presence").at(-1), { state: "bus", label: "ws" })
+})
