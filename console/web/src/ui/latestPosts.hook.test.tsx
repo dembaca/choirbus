@@ -178,4 +178,27 @@ describe("the latest posts of an agent's drawer (#796 review)", () => {
       vi.useRealTimers()
     }
   })
+
+  it("keys the latest list by agent and home, so a switch never shows the old agent's posts", () => {
+    /** The LatestPosts element of the drawn drawer: the rig draws one component at a
+     * time, so the element itself carries the key. */
+    const keyed = (of: AgentCard): string | null => {
+      const found: (string | null)[] = []
+      const walk = (tree: unknown): void => {
+        if (Array.isArray(tree)) { tree.forEach(walk); return }
+        if (tree === null || typeof tree !== "object" || !("type" in tree)) return
+        const el = tree as { type: unknown; key?: string | null; props?: Props }
+        if (typeof el.type === "function" && (el.type as { name?: string }).name === "LatestPosts") {
+          found.push(el.key ?? null)
+          return
+        }
+        walk(el.props?.children)
+      }
+      walk(drawer(of))
+      expect(found).toHaveLength(1)
+      return found[0]
+    }
+    expect(keyed(card("agent-a"))).toBe("agent-a/~bus-dev")
+    expect(keyed(card("agent-b"))).toBe("agent-b/~bus-dev")   // another agent: the list is remounted and read anew
+  })
 })

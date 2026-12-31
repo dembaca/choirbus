@@ -173,7 +173,8 @@ export function Detail({ api, card, ask, asks, cards = [], stats = null, light, 
             </section>
           )}
 
-          {card && <LatestPosts api={api} card={card} onOpen={setOpen} onFail={onFail} />}
+          {card && <LatestPosts key={`${card.name}/${card.home}`} api={api} card={card}
+            onOpen={setOpen} onFail={onFail} />}
         </div>
 
         <aside className="detail__side">
