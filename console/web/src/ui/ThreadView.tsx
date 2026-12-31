@@ -348,9 +348,32 @@ function latestNotes(posts: Post[] | null, beginning: boolean, locked: boolean, 
         && <p className="muted latest__note">loading…</p>}
       {locked && <p className="muted latest__note"><LockIcon /> Members of {home}</p>}
       {closed && <p className="muted latest__note">This home is closed</p>}
+      {latestListNotes(posts, beginning, locked, closed, failed, later)}
+      {latestRetryNotes(failed, later, held, retry)}
+    </>
+  )
+}
+
+/** What the list itself says about the posts the read brought (#796): nothing
+ * at all when the beginning says no post was cut away, and a word under a
+ * short list, so the reader knows older posts were simply not read. */
+function latestListNotes(posts: Post[] | null, beginning: boolean, locked: boolean,
+                         closed: boolean, failed: boolean, later: boolean) {
+  return (
+    <>
       {posts !== null && posts.length === 0 && !locked && beginning && <p className="muted latest__note">No posts</p>}
       {posts !== null && posts.length < 10 && !beginning && !locked && !closed && !failed && !later
         && <p className="muted latest__note">Fewer than ten: older posts were not read.</p>}
+    </>
+  )
+}
+
+/** The two failures that keep their Try again in the box (#796): a read that
+ * failed outright, and one the read budget refused — its Try again waits out
+ * the five seconds the budget takes to refill. */
+function latestRetryNotes(failed: boolean, later: boolean, held: boolean, retry: () => void) {
+  return (
+    <>
       {failed && (
         <p className="muted latest__note">
           The latest posts did not come.

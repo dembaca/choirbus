@@ -293,28 +293,29 @@ func TestTheLatestReadSearchesForTheAgentsLatestPosts(t *testing.T) {
 		}
 	})
 	// an agent that posted much and fell silent: its posts lie far before the gap, past
-	// thousands of another's — the search widens fourfold until its window asks for
-	// ReadLatestWant again, then halves between the widest gap that was too small and the
-	// narrowest that was too large, and the smallest window that holds at least that
-	// wins: the posts it delivers end at the stream's end, so their last ten are the
-	// agent's true ten latest, the older ones before them cut away
+	// thousands of another's — the search widens fourfold until its window reaches the
+	// stream's beginning and finds more waiting than the bound allows, then halves between
+	// the widest gap that held too few and the narrowest that held too many, and the
+	// smallest window that holds at least ReadLatestWant wins: the posts it delivers end
+	// at the stream's end, so their last ten are the agent's true ten latest, the older
+	// ones before them cut away
 	t.Run("a once-busy agent wins the smallest window", func(t *testing.T) {
 		c, _, _ := readLab(t)
 		_, login := c.readLogin(t, readPerson, time.Now().Add(15*time.Minute))
-		c.publishN("bus.ch.dev.agent-a", 300)
+		c.publishN("bus.ch.dev.agent-a", 600)
 		c.publishN("bus.ch.dev.agent-b", 50000)
 		made, err := c.mgr.EnsureRead(ctx5(t), readPerson, login, identity, latest())
 		if err != nil {
 			t.Fatalf("the once-busy latest read: %v", err)
 		}
-		// the window begins at the stream's own first message, the agent's first post:
-		// nothing older exists, and all three hundred of its messages ask for the wanted
-		// count without running past the bound
-		if made.Pending != 300 || made.First != 0 || made.Last != 0 || !made.Beginning {
+		// the twelfth window is the smallest that holds at least ReadLatestWant: it
+		// begins inside the stream, past the agent's first posts, and the three hundred
+		// and seventy-five of its messages that wait are under the bound
+		if made.Pending != 375 || made.First != 0 || made.Last != 0 || made.Beginning {
 			t.Fatalf("the once-busy latest read's answer: %+v", made)
 		}
 		if ci := c.info("BUS", consumers.PersonReadName(readPerson, login)); ci == nil ||
-			ci.Config.OptStartSeq != 1 || ci.Config.DeliverSubject != made.Deliver ||
+			ci.Config.OptStartSeq != 226 || ci.Config.DeliverSubject != made.Deliver ||
 			!strings.EqualFold(strings.Join(ci.Config.FilterSubjects, ","), "bus.ch.dev.agent-a") {
 			t.Fatalf("the once-busy latest read's consumer: %+v", ci.Config)
 		}
