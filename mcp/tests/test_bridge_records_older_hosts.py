@@ -408,7 +408,7 @@ PROVEN = {
         # reaches; no reader of a bridge record changed: the tags pass again; #1643 (RT-6.70 steps 5 to 7): the
         # card decodes `review`, NatsBus.presence_at, the state file's `listed` and `wish_want`, which this walk
         # reaches: the tags pass again
-        "59e880a03a3e917f189b300aece1279285168ced7bb06d9182f58981755a73a6",
+        "b524708f8e05baf594ee50291cdf445efa8d16e433988c123a5477bc648ac536",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
