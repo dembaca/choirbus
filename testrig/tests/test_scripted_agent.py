@@ -114,6 +114,12 @@ def _live() -> None:
         pytest.skip(str(exc))
 
 
+def _step(name: str) -> None:
+    """A fixed word for a point a row reached: where a row of the stack fails, its log is read by people, and
+    pytest shows this capture with the failure. The word carries no value (7dw7, n1:ai-agent-bus-dev:76549)."""
+    print(f"STEP {name}", flush=True)
+
+
 # --- the block, without a server -----------------------------------------------------------
 
 
@@ -1335,18 +1341,25 @@ async def test_lab_an_answer_in_the_first_seconds_after_a_start(lab_provider: An
         a, bridge = lab.agent("a"), lab.bridge
         assert bridge is not None
         await a.start()
+        _step("agent up")
         await a.call("wait_for_events", timeout_sec=0.5)  # the inbox opens: from here a reads
         asked = await a.call("ask_human", need="lab the first seconds?", context="lab, first seconds",
                              answers=GO_HOLD)
         ask = _seq(asked["id"])
+        _step("ask posted")
         await a.end()  # a clean end: `bye`
+        _step("agent ended")
         # the person's events are pushed once nothing holds the ended process's interest (#213)
         await lab.unbound(a.name, [f"hu_{lab.home}"])
         # the yes goes out right after the new process's start, before its first read
         await a.start()
+        _step("agent resumed")
         await bridge.react(ask, "+1")
+        _step("person reacted")
         got = await a.drain(quiet_sec=5)
+        _step("answer drained")
         yes = _one(got, "the person's yes after the start", _ask_answer(ask, home=lab.home))
         assert not _not_counted(yes, "yes"), _not_counted(yes, "yes")
         entry = await _chosen_after(lab, a.name, ask, GO_HOLD[0])
+        _step("chosen read")
         assert entry.get("answered") is True and entry.get("chosen") == GO_HOLD[0], entry

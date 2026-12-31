@@ -91,6 +91,7 @@ class StackSession(ScriptedAgent):
         try:
             if not await client.approve():  # the device login answered as alice; its link is never read out
                 raise RuntimeError(f"{self.label}: the login link was not answered")
+            print("STEP login approved", flush=True)  # fixed words for a red run's log (7dw7, 76549)
             info = await client.on_bus()
             if not info.get("on_bus"):
                 # `bus_info` carries the login's link and code while the login waits: a runner's log is public,
@@ -139,6 +140,7 @@ class StackBridge:
             since = int((time.time() - 600) * 1000)
             for post in stack.mm_posts(HOME, since):
                 if wanted in str((post.get("props") or {}).get("x_nats_id") or ""):
+                    print("STEP copy found", flush=True)  # fixed words for a red run's log (7dw7, 76549)
                     return post
             if time.monotonic() >= end:
                 raise AssertionError(f"the bridge's copy of {wanted} did not come within {wait_sec:.0f} s")
