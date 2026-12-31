@@ -136,6 +136,20 @@ export async function freshFirst(api: Pick<ConsoleApi, "me">, fresh: Fresh | und
   return thenFresh({ api, me: fresh.me, onMe: fresh.onMe }, signing, () => Promise.resolve(true))
 }
 
+/** The login window before a save (#1812), written once for the saves that share it: before the passkey, a
+ * login older than 10 minutes would have the send refused after the gesture. The pop-up opens inside the
+ * click — nothing is awaited before `win.open`, a browser lets only a click open one — then the page must
+ * still be open. Returns the byClick flag (the gesture starts within the click) and when the gesture began,
+ * or null to stop: no fresh login came (`setNote` says why) or the page went. `setBusy(true)` marks the
+ * gesture; the caller sets it false when the save ends. */
+export async function loginWindow(api: Pick<ConsoleApi, "me">, fresh: Fresh | undefined, left: () => boolean,
+                                  signing: { setBusy: (b: boolean) => void; setNote: (n: Note | null) => void }): Promise<{ byClick: boolean; began: number } | null> {
+  const byClick = !popsUp(fresh)
+  if (!await freshFirst(api, fresh, signing) || left()) return null
+  signing.setBusy(true) // one gesture at a time: a second click starts no second passkey request
+  return { byClick, began: Date.now() }
+}
+
 /** For the signing hooks: busy while the pop-up is open, the note where none came, else `again` with the fresh
  * login. `force` as in `freshLogin`. */
 export async function thenFresh(
