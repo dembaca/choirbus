@@ -120,7 +120,11 @@ class Gate:
             await self.inbox._gate(event, channel_type)
             if event.unread:
                 await self.wait(event, channel_type)
-                self._judged_later(event)
+                if _too_old(event.post):  # `wait` sets no timer for it, and it is no release: judged beside the inbox
+                    self._pin(event)
+                    self._wait_unkept(event, channel_type)
+                else:
+                    self._judged_later(event)
                 return False
         elif event.held_back:
             self.inbox.handled(event.post)  # held: it wakes nobody and holds no mark

@@ -180,6 +180,49 @@ async def test_an_account_nobody_trusts_is_gated_by_its_thread_once_that_is_read
     assert w.states(post) == ["gated"]
 
 
+@pytest.mark.parametrize("hours", [1, 48])
+@pytest.mark.parametrize("mine", [True, False], ids=["in the agent's thread", "in another's"])
+@pytest.mark.parametrize(("setting", "author"), [(True, STRANGER), (True, MATTERMOST), (False, MATTERMOST)],
+                         ids=["a setting, a stranger's agent", "a setting, an account nobody trusts",
+                              "no setting, an account nobody trusts"])
+async def test_a_reply_of_any_age_is_judged_once_its_thread_is_read(
+        world: Callable[..., Any], setting: bool, author: str, mine: bool, hours: int) -> None:
+    w = await world(setting=setting)
+    w.mine = mine
+    post = w.comes(600, author, root_id=_root(0), create_at=w.at - hours * 3_600_000,
+                   **({"id": "m" * 26} if author == MATTERMOST else {}))
+    w.comes(700, f"hu:{ME}", f"@{w.p.me} stop")
+    await w.there("n1:home:700", LONG)  # the inbox does not wait for the thread
+    assert w.states(post) == []
+    w.go.set()
+    await w.there(post)
+    await asyncio.sleep(6 * foreignsweep.RETRY_SEC)
+    held = setting and author == STRANGER  # the setting judges the bus's authors
+    assert w.states(post) == [("held back" if held else "gated") if mine else "as today"]
+
+
+@pytest.mark.parametrize("setting", [True, False], ids=["a setting", "no setting"])
+async def test_a_new_process_judges_an_old_reply_from_what_the_store_keeps(
+        world: Callable[..., Any], start: Callable[[], Process], setting: bool,  # noqa: F811
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    w = await world(setting=setting)
+    old = {"id": "m" * 26, "root_id": _root(0), "create_at": w.at - 48 * 3_600_000}
+    post = w.comes(600, MATTERMOST, **old)
+    await until(lambda: w.p.kept(post) is not None and w.p.kept(post).later, 10, "it waits at the gate")
+    await w.p.end()
+    threadread.stop()
+    assert w.states(post) == []
+    w2 = World(start(), monkeypatch)
+    w2.mine = True
+    w2.go.set()
+    await w2.p.replayed(time.time(), *([w.record] if setting else []))
+    await w2.p.inbox.ensure_connected()
+    w2.comes(600, MATTERMOST, **old)
+    await w2.there(post)
+    await asyncio.sleep(6 * foreignsweep.RETRY_SEC)
+    assert w2.states(post) == ["gated"]
+
+
 async def test_a_new_process_judges_a_reply_whose_thread_was_not_read(
         world: Callable[..., Any], start: Callable[[], Process], asked: list[str],  # noqa: F811
         monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1843,8 +1843,9 @@ def _wake_query(query: Mapping[str, str]) -> tuple[int, int | None]:
 
 
 async def worked_on(client: ChatPort, pid: str, root: str = "") -> bool:
-    """Whether an agent of this owner's has dealt with the post (tasks.answerers), by a fresh read
-    of its thread; False where it cannot be read: a post is handed over once too often rather than
+    """Whether an agent of this owner's has dealt with the post (tasks.answerers), by a read of its
+    thread, which may be one up to threadread.KEEP_SEC old (a newer post drops it, a reaction
+    does not); False where it cannot be read: a post is handed over once too often rather than
     lost. Owners are read only where the thread shows an answer to judge, and only for its
     authors: a read for nothing would change what is remembered of them (owners.mine)."""
     try:
