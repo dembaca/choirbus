@@ -3,7 +3,8 @@
 Checked against the merged code of #1760 (bridge), #1761 (the bridge's reply) and #1769 (host).
 The agent is alice's, in ~web-app, and trusts alice and carol (its circle); carol and bob
 are members of the home only while their case runs: bob is first no member, then a member outside the
-circle. The older host is a real one, the MCP server of the tag OLD_HOST, built below secrets/.
+circle. The older host is a real one, the MCP server of the tag OLD_HOST, built once in a folder of the
+run's own under the system's temporary directory.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import secrets
 import ssl
 import subprocess
 import tarfile
+import tempfile
 import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -364,8 +366,12 @@ async def _current_host() -> None:
 
 
 def _old_server() -> Path:
-    """The MCP server of the release OLD_HOST, built once below secrets/."""
-    root = SECRETS / f"host-{OLD_HOST}"
+    """The MCP server of the release OLD_HOST, built once in a folder of the run's own.
+
+    Outside `secrets/`: the tree is a whole checkout, with binaries in it that no log check can read, and nothing
+    of it is a secret of the stack. A read that cannot be made would withhold every log of the part it ran in.
+    """
+    root = Path(tempfile.gettempdir()) / f"choirbus-old-{OLD_HOST}"
     server = root / "mcp" / ".venv" / "bin" / "choirbus-mcp"
     if not server.exists():
         tree = subprocess.run(["git", "archive", OLD_HOST], cwd=REPO, capture_output=True, check=True).stdout

@@ -217,12 +217,11 @@ def test_every_secret_file_of_the_stack_is_compared(compose: Path) -> None:
     assert "something-new-1" in logcheck.own_secrets(compose)
 
 
-@pytest.mark.parametrize("where", ["run/agent", "host-gone"])
 def test_a_short_line_of_a_run_withholds_nothing(
-        compose: Path, capsys: pytest.CaptureFixture[str], where: str) -> None:
-    """The smoke test keeps its own run in these two places, with lines as short as a brace: such a line is
-    skipped, so that one of them cannot hide every log of the run."""
-    state = compose / "secrets" / where / "state"
+        compose: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The smoke test keeps its own run in secrets/run/, with lines as short as a brace: such a line is skipped,
+    so that one of them cannot hide every log of the run."""
+    state = compose / "secrets" / "run" / "agent" / "state"
     state.parent.mkdir(parents=True)
     state.write_text("{\n}\nyes\n")
     rc, out = _show(compose, ORDINARY, capsys)
@@ -230,10 +229,9 @@ def test_a_short_line_of_a_run_withholds_nothing(
     assert "Server is ready" in out
 
 
-@pytest.mark.parametrize("where", ["run/agent", "host-gone"])
 def test_a_line_of_a_run_that_is_long_enough_is_still_a_secret(
-        compose: Path, capsys: pytest.CaptureFixture[str], where: str) -> None:
-    state = compose / "secrets" / where / "state"
+        compose: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    state = compose / "secrets" / "run" / "agent" / "state"
     state.parent.mkdir(parents=True)
     state.write_text("the-run-said-this\n")
     text = f"{ORDINARY}before the-run-said-this after\n"

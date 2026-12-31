@@ -16,9 +16,9 @@ What counts as a match:
   device login's code, a Mattermost token and any other long random word.
 
 It fails closed: a missing `.env` or `secrets/`, an unreadable file or one that is not UTF-8 throughout, a secret too short to look for or any
-error withholds the text. The run the smoke test keeps in `secrets/run/` and `secrets/host-*` is the exception: a
-value too short to look for there is skipped, so that one brace of it cannot hide every log of the run. Exit 0 when
-the text was printed, 3 when it was withheld. Standard library only.
+error withholds the text. The run the smoke test keeps in `secrets/run/` is the exception: a value too short to look
+for there is skipped, so that one brace of it cannot hide every log of the run. Exit 0 when the text was printed, 3
+when it was withheld. Standard library only.
 """
 
 from __future__ import annotations
@@ -40,10 +40,9 @@ ENV_OPEN = re.compile(r"DEV_PORT_\w+|DEV_AUTHD_PORT|DEV_STACK|COMPOSE_\w+|CB_AUT
 # What `secrets/` holds beside secrets: certificates, the seed's profile, the tools it builds.
 FILES_OPEN = {"ca.pem", "server.pem", "gateway.pem", "ca.srl", "profile"}
 DIRS_OPEN = {".bin"}
-# The smoke test keeps its own run under `secrets/`: an agent's home in `run/`, a made-up one in `host-*`. A file
-# there holds lines as short as a brace, so a value too short to look for is skipped there and not everywhere.
+# The smoke test keeps its own run in `secrets/run/`: an agent's home per row. Such a file holds lines as short as a
+# brace, so a value too short to look for is skipped there and not everywhere else.
 RUN_DIR = "run"
-RUN_PREFIX = "host-"
 
 
 class Unsure(Exception):
@@ -111,9 +110,8 @@ def _file_values(path: Path) -> Iterator[str]:
 
 
 def _of_a_run(inside: Path) -> bool:
-    """Whether the file stands in the smoke test's own run: under `secrets/run/` or `secrets/host-*`."""
-    head = inside.parts[0]
-    return head == RUN_DIR or head.startswith(RUN_PREFIX)
+    """Whether the file stands in the smoke test's own run, under `secrets/run/`."""
+    return inside.parts[0] == RUN_DIR
 
 
 def own_secrets(compose: Path) -> set[str]:

@@ -81,3 +81,12 @@ def test_a_machine_says_nothing_of_its_rows(
     smoke_common.progress("13", "start")
     assert capsys.readouterr().out == ""
 
+
+def test_the_run_loop_uses_both_lines_and_the_old_host_is_out_of_secrets() -> None:
+    """The row lines come from the loop `smoke.py` runs, and a checkout copy under `secrets/` would withhold the
+    whole log of `long`: both are the wiring that no unit test of the two functions can see."""
+    smoke = (COMPOSE / "smoke.py").read_text()
+    assert 'progress(key, "start")' in smoke and "progress(key, f\"{time.monotonic() - from_:.0f} s\")" in smoke
+    assert "crash(exc)" in smoke and "row crashed: {type(exc).__name__}: {exc}" not in smoke
+    persondm = (COMPOSE / "smoke_rows_persondm.py").read_text()
+    assert not re.search(r"secrets.*host-", persondm) and "tempfile.gettempdir()" in persondm
