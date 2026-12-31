@@ -182,6 +182,7 @@ OTHER = frozenset({
     "CB_AGENT_MACHINE",  # #1623: the machine's own name for its record, display only (machine.py)
     "CB_AGENT_PROJECT",  # #413 (ADR-018): the hello's project word, the human's way out
     "CB_NATS_EXTERNAL_URL",  # #1280: only served by a console, never read from the environment
+    "CB_VIBE_PID",  # #532: the Vibe process a session runs in, set by the plugin for its children
     "CB_TIE", "CB_WORKSPACE_KEY", "CB_INSTALL", "CB_TAKEN_BY", "CB_TAKING", "CB_MOVING", "CB_APPENDING", "CB_APPENDED", "CB_ANSWER",
     "CB_AUTO_FILE", "CB_AUTO_LOG", "CB_CREDS_FROM_FD", "CB_CROWN", "CB_CROWN_UNTIL",
     "CB_HOLD_FILE",

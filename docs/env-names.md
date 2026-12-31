@@ -508,7 +508,7 @@ Mattermost. Once a home can exist without Mattermost, the two channel
 settings need a `CB_` name that is not about Mattermost; that is a change of
 its own, not part of this rename.
 
-### Hooks and scripts (16)
+### Hooks and scripts (17)
 
 These live in `cli/` and `hooks/`. The scripts also read most names of the table
 above; those are renamed there (the corral host hooks' rows went with the hooks, plan B
@@ -519,6 +519,7 @@ piece 14d step 4a).
 | `CB_HOOK_SESSION_ID` | `CB_HOOK_SESSION_ID` | no | `cli/choirbus-lib.sh` | new with release 0.130.0, no old spelling; internal: the hook input's `session_id`, kept beside `CLAUDE_CODE_SESSION_ID` by `cb_read_hook_input`, so `cb_bus_file` tries both (RT-6.57) |
 | `CB_LOGIN_ROTATE_NONCE` | `CB_LOGIN_ROTATE_NONCE` | no | `cli/choirbus-login.sh` | new with release 0.131.0, no old spelling; internal: the one-time nonce `hooks/join-command.sh` wrote for the person's typed `/choirbus:join rotate`, handed to the script, which sends it to `POST /v1/login/rotate`; without it the script makes no rotation (RT-6.34 step 10) |
 | `CB_WORKSPACE_KEY` | `CB_WORKSPACE_KEY` | no | `hookapi.py`, `session_file.py`; `cli/choirbus-lib.sh` | new with release 0.130.0, no old spelling; in the endpoint file, the first 16 hex of sha1 of the workspace the server serves, as `keyed_path` hashes it: a hook whose session ids name no file finds a live Claude Code server of its workspace by it, for the cause line only, never to speak through it (RT-6.57) |
+| `CB_VIBE_PID` | `CB_VIBE_PID` | no | `session_file.py`; `cli/choirbus-lib.sh`; `vibe/server.sh`, `vibe/hooks/` | new with #532, no old spelling; the pid of the Vibe app server a session runs in, taken from `$PPID` of the process Vibe started (never from the environment it inherits): one Vibe process is one session, so two sessions in one folder key their files apart. In the file names and, hashed with the workspace, in `CB_TIE` (RT-6.10, RT-6.17 step 2, RT-6.69) |
 | `CB_BUS_CONSOLE` | `CB_BUS_CONSOLE` | no | `hookapi.py`; `cli/choirbus-lib.sh` | new with release 0.132.0 (#1335), no old spelling; in the endpoint file and the clash file, the console the server follows (scheme, host and port of `CB_JOIN_URL`, else `CB_SETTINGS_URL`; never the URL's path or query): a shell that names another console refuses the file (RT-6.17) |
 | `CB_INSTALL` | `CB_INSTALL` | no | `session_file.py`, `hookapi.py` | no old spelling; in the latch's markers and, since 0.132.0 (#1335), the endpoint and clash files: the first 16 hex of the sha256 of the login's issuer and client, one Choirbus installation (RT-6.17) |
 | `MM_AGENT_SESSION_FILE` | `CB_AGENT_SESSION_FILE` | no | `cli/choirbus-lib.sh` | |
@@ -884,6 +885,8 @@ they point to, two weeks after the registrar's shutdown (the same decision).
 Not renamed, because they are not our environment variables. Each name with
 its reason; `scripts/doc-check.py` reads this table as the guard's exclusion
 list, so a name here is one the guard accepts in the code without a mapping.
+The Vibe plugin's own three are here too: the bus's MCP server reads none of them, so a
+mapping table would make the server's unknown-name warning call them settings (#532).
 
 | Name | Why it is not renamed |
 |---|---|
@@ -946,6 +949,9 @@ list, so a name here is one the guard accepts in the code without a mapping.
 | `MM_KEPT` | a name stem in patterns and comments |
 | `MM_REL` | a name stem in patterns and comments |
 | `MM_RR` | a name stem in patterns and comments |
+| `CB_PLUGIN_STATE_DIR` | the Vibe plugin's own (`vibe/hooks/statusline.sh`, `vibe/hooks/turn_end.py`, #532): another state directory for its status line, its turn-end check and its wake loop than the session's own; the server reads it nowhere, goes with the plugin |
+| `CB_PLUGIN_PYTHON` | the Vibe plugin's own (`vibe/hooks/hook-lib.sh`, #532): the Python its hooks run, written into the installed copy's `hooks/plugin-env.sh` by `scripts/vibe-plugin-install.sh`; nobody sets it, the server reads it nowhere, goes with the plugin |
+| `CB_LOGIN_SCRIPT` | the Vibe plugin's own (`vibe/hooks/join.py`, #532): `cli/choirbus-login.sh` of the checkout, the one copy of `/choirbus-join`'s lines, exported from `hooks/plugin-env.sh` for the hook's child process; nobody sets it, the server reads it nowhere, goes with the plugin |
 
 Script locals in upper case (`STATE_DIR`, `ROOT`, `LISTEN_UNTIL` and so on) are
 set and read inside one script; they are covered by

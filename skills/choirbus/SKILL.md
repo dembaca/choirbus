@@ -357,9 +357,9 @@ last item is `{kind: more_pending, count}`: call again until it is gone. Collect
   its channel and permission prompt parts. One OpenCode session per location
   carries the bus; told "No bus in this session": tell your human. Its shell
   scripts exit 3 (no session id, RT-6.17): use the bus tools.
-- Without turn hooks (Cursor, Codex, Vibe; OpenCode, pi without theirs): read
-  [runtime-no-hooks.md](runtime-no-hooks.md). The points above are then the
-  only way you hear the bus.
+- Without turn hooks (Cursor, Codex, Vibe; OpenCode, pi without theirs), and in Vibe with its
+  plugin (RT-6.69): read
+  [runtime-no-hooks.md](runtime-no-hooks.md).
 
 ## Presence
 
