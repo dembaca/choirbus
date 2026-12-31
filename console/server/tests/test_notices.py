@@ -7,6 +7,7 @@ of another anchor is dropped, counted."""
 from __future__ import annotations
 
 import asyncio
+import pytest
 import json
 from typing import Any
 
@@ -183,3 +184,48 @@ def test_seen_waits_for_the_confirmed_record() -> None:
         assert await view.confirm_notice(KEY, wait=0.05) == "unknown"
 
     asyncio.run(run())
+
+
+def test_a_record_over_the_cap_is_refused_before_it_is_read() -> None:
+    """RECORD_MAX: over 512 bytes the record is refused whole, whatever else it carries —
+    the size check stands before the reading."""
+    with pytest.raises(ValueError, match="^record too big$"):
+        notices.decode_record(record() + b" " * 512, KEY)
+    with pytest.raises(ValueError, match="^record too big$"):
+        notices.decode_record(b"x" * 600, KEY)   # too big and not JSON: the size first
+
+
+def test_a_record_without_the_optional_agent_is_accepted() -> None:
+    """`agent` is optional: a record without it decodes with the empty name."""
+    body = json.dumps({"v": 1, "key": KEY, "kind": "session", "verdict": "copied",
+                       "iat": int(NOW), "exp": int(NOW + 30 * 86400), "state": "open"}).encode()
+    got = notices.decode_record(body, KEY)
+    assert got.agent == "" and got.state == "open" and got.kind == "session"
+
+
+def test_a_confirmation_before_the_ask_or_without_a_login_is_refused() -> None:
+    """A confirmed record's time must not lie before its iat, and its login must be a login."""
+    with pytest.raises(ValueError, match="^a confirmation without its time or login$"):
+        notices.decode_record(record(state="confirmed", confirmed_at=int(NOW) - 1, confirmed_by=LOGIN), KEY)
+    with pytest.raises(ValueError, match="^a confirmation without its time or login$"):
+        notices.decode_record(record(state="confirmed", confirmed_at=int(NOW) + 1, confirmed_by=5), KEY)
+
+
+def test_a_float_expiry_is_refused() -> None:
+    """The times are integers: a float exp is no time."""
+    with pytest.raises(ValueError, match="^times$"):
+        notices.decode_record(record(exp=float(int(NOW) + 100)), KEY)
+
+
+def test_the_checks_keep_their_order() -> None:
+    """Two faults each: the first check's text is the one raised, as on the wire."""
+    cases = [
+        (record(v=2, key="zzzzzzzzzzzzzzzz"), "v is not 1"),                  # v before the key
+        (record(kind="token", agent="a b"), "kind or verdict"),                # kind/verdict before the agent
+        (record(agent="a b", exp=int(NOW) - 1), "agent is not an agent name"),  # agent before the times
+        (record(exp=int(NOW) - 1, state="seen"), "times"),                     # times before the state
+        (record(state="seen", confirmed_at=int(NOW)), "state"),                # state before the open rule
+    ]
+    for body, text in cases:
+        with pytest.raises(ValueError, match=f"^{text}$"):
+            notices.decode_record(body, KEY)
