@@ -8,6 +8,7 @@ What this does not prove:
 - Why the bus would refuse a setting. The login service lists a person's agents from the same record that a send's right
   comes from, so in this stack the page is told of a home without the right before it sends there. The refusal in the first
   part is therefore made up in the browser: that part proves the page alone.
+- What the page that waited does once the lock is its own: it is closed before that.
 - A person's touch or their Cancel, a login older than ten minutes, the last passkey, and the other kinds of settings
   ("Require Signed Approvals", "Accept tasks from").
 
@@ -105,17 +106,17 @@ def _signed_again_then_removed(page: Page, passkey: Authenticator, gestures: Ges
     wait_for_sign_locks(other, held=1, waiting=0)
     removal_button(others, REMOVE_ONLY).click()
     wait_for_sign_locks(other, held=1, waiting=1)
-    page.wait_for_timeout(REFILL_MS)    # both read everything anew after this; and the second page has time to go wrong
+    page.wait_for_timeout(REFILL_MS)    # the page reads everything anew after this; and the second one has time to go wrong
     assert removals() == 0, "no page removes the passkey while the other one signs"
+    # The one that waits would come next and remove it. It goes, so that the page that signed has to do that itself.
+    other.close()
+    wait_for_sign_locks(page, held=1, waiting=0)
     assert release() == 1, "one setting was on its way"
-    # whichever of them comes first now removes it, the other one finds it gone
     removal_ended(page, dialog)
-    removal_ended(other, others)
-    assert removals() == 1, "the passkey was removed once"
+    assert removals() == 1, "the page that signed removed the passkey, once"
     assert passkey.signatures() == before + 1, "the passkey that stays signed once"
     _asked_at_once(gestures, asked)
     wait_for_sign_locks(page, held=0, waiting=0)
-    other.close()
 
 
 def _host_counts_the_new_signature(one: BusAgent, until: object) -> None:
