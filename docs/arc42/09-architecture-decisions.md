@@ -5883,8 +5883,9 @@ host cannot judge suspends the home, as a follow's does. *The console* signs it 
 signed record to the home's trust subject first, then the same choice through the login service, which hosts without the key,
 older hosts and the mandate holder's side still read (RT-6.50's page). An end whose signed record did not arrive is
 remembered by the browser that tried it, per anchor and home for 30 days, and can be signed again from there, also where no
-entry stands any more. Once the passkey that signed the mandate is removed, the mandate has ended: that browser asks for no
-end any more and does not offer to sign the mandate anew (RT-6.55 step 5).
+entry stands any more. Once the passkey that signed the mandate is removed, the mandate has ended: while the home's newest
+record is by that passkey and no newer one is kept in that browser, it asks for no end and does not offer to sign the mandate
+anew (RT-6.55 step 5); the note itself lasts its 30 days.
 
 ## ADR-026: Organisation patterns per home, and what a pattern may not change
 

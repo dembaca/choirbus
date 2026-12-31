@@ -88,7 +88,7 @@ export async function signPattern(by: PatternBy, home: string, pattern: Pattern,
   // nothing is awaited before the gesture: the browser asks for the passkey only right after a click
   const raw = await patternEnvelope({ signer: by.anchor, signerKey: signer.key, home, pattern, now: iat, until, rp: signer.rp })
   return alone(by.anchor, async () => {
-    await stillListed(by.api, signer.key as string, by.onKeys)
+    await stillListed(by.api, signer.key as string, { onKeys: by.onKeys })
     await sender(by.api)(home, raw)
     const saved = { pattern, iat, until }
     savePattern(by.anchor, home, saved)

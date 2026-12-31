@@ -1,8 +1,8 @@
 // The Manage page's signers send within the lock that the dialog before a removal judges in (#1768, RT-6.55 step 5):
 // taken after the gesture, since a browser asks for the passkey only right after a click.
-import { afterEach, beforeEach, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
-import { TrustRefused, type ConsoleApi } from "../api/types"
+import { KeysRefused, TrustRefused, type ConsoleApi } from "../api/types"
 import { SEND_MS } from "../trust/limit"
 import { loadApprovals } from "../trust/approvalsStore"
 import { loadFollows } from "../trust/followStore"
@@ -11,12 +11,14 @@ import { loadMandate } from "../trust/mandateStore"
 import { loadPattern, savePattern } from "../trust/patternStore"
 import { b64u } from "../trust/signedobj"
 import { softPasskey } from "../trust/softPasskey"
+import { KEYS_UNREAD } from "../trust/unsigned"
 import { signApprovals } from "./approvalsSign"
 import { listing, pageGlobals } from "./hookTestHelper"
 import { signMandate } from "./MandateSign"
 import { signPattern } from "./PatternSwitch"
 import { RATE_WAIT_MS } from "./rateWait"
 import { CHANGED_TEXT } from "./standing"
+import { LIST_WAIT_MS } from "./stillListed"
 import { FOLLOW_DEFAULT, signFollow } from "./TrustFollow"
 import { signForeign } from "./useForeign"
 
@@ -72,10 +74,81 @@ it.each([...SIGNS, ["the mandate", [], mandate] as Send])("%s: sends and keeps n
   expect(kept()).toEqual([null, null, null, null, null])
 })
 
-it.each([...SIGNS, ["the mandate", [], mandate] as Send])("%s: a list that cannot be read stops nothing", async (_what, _asked, sign) => {
+const ALL: Send[] = [...SIGNS, ["the mandate", [], mandate]]
+const caught = (sign: () => Promise<unknown>): Promise<unknown> => sign().then(() => null, (e: unknown) => e)
+const reads = (): string[] => order.filter((o) => ["gesture", "list", "send"].includes(o))
+
+it.each(ALL)("%s: sends and keeps nothing where the key list cannot be read after the gesture (#1768)", async (_what, _asked, sign) => {
+  // a console without the route is no other case
+  for (const why of [new Error("down"), new KeysRefused(404, "not found", "")]) {
+    order = []
+    listed = why
+    expect(await caught(sign)).toMatchObject({ message: KEYS_UNREAD, view: null })
+    expect(reads()).toEqual(["gesture", "list"])
+    expect(kept()).toEqual([null, null, null, null, null])
+  }
+})
+
+const garden = { name: "garden", owner: "s", owner_anchor: "erin", state: "active" } as const
+const endFollow = () => signFollow({ ...by, home: garden, choice: { ...FOLLOW_DEFAULT, on: false } })
+const endMandate = () => signMandate({ api: by.api, anchor: "ann", view: view() }, "garden", { coordinator: " ", untilDay: "", note: "" }, NOW)
+const ENDS: [string, () => Promise<unknown>][] = [["a follow", endFollow], ["a mandate", endMandate]]
+
+it.each(ENDS)("the end of %s goes out with a key list that cannot be read, not with one that lacks its passkey", async (_what, end) => {
+  listed = ["c2Vjb25k"]
+  expect(await caught(end)).toMatchObject({ message: CHANGED_TEXT })
+  expect([reads(), kept()]).toEqual([["gesture", "list"], [null, null, null, null, null]])
+  order = []
   listed = new Error("down")
-  await sign()
-  expect(order).toContain("send")
+  await end()
+  expect(reads()).toEqual(["gesture", "list", "send"])
+})
+
+it("a follow of any owner names nobody and is no end", async () => {
+  listed = new Error("down")
+  expect(await caught(() => signFollow({ ...by, home: garden, choice: { ...FOLLOW_DEFAULT, on: true, whose: "any" } }))).toMatchObject({ message: KEYS_UNREAD })
+  expect(order).not.toContain("send")
+})
+
+describe("the key list and the time", () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }) })
+  afterEach(() => { vi.useRealTimers() })
+  const busy = new KeysRefused(429, "too many requests", "")
+
+  it.each(ALL)("%s: 429 is asked again, then sent once", async (_what, _asked, sign) => {
+    listed = busy
+    const done = sign()
+    await vi.waitFor(() => { expect(order).toContain("list") })
+    listed = [key]
+    await vi.advanceTimersByTimeAsync(LIST_WAIT_MS)
+    await done
+    expect(reads()).toEqual(["gesture", "list", "list", "send"])
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it("429 to the end of the limit sends nothing, and nothing goes on after it", async () => {
+    listed = busy
+    const done = caught(SIGNS[0][2])
+    await vi.waitFor(() => { expect(order).toContain("list") })
+    await vi.advanceTimersByTimeAsync(SEND_MS)
+    expect(await done).toMatchObject({ message: KEYS_UNREAD, view: null })
+    expect(vi.getTimerCount()).toBe(0)
+    const asked = order.length
+    await vi.advanceTimersByTimeAsync(SEND_MS)
+    expect([order.length, order.includes("send"), kept()[0]]).toEqual([asked, false, null])
+  })
+
+  it("a list that does not come in time counts as not read", async () => {
+    let answer = (_: unknown): void => {}
+    by.api.keysList = () => { order.push("list"); return new Promise((_, no) => { answer = no }) }
+    const done = caught(SIGNS[0][2])
+    await vi.waitFor(() => { expect(order).toContain("list") })
+    await vi.advanceTimersByTimeAsync(SEND_MS)
+    expect(await done).toMatchObject({ message: KEYS_UNREAD, view: null })
+    answer(busy) // late: it starts no further wait
+    await vi.advanceTimersByTimeAsync(0)
+    expect([vi.getTimerCount(), reads()]).toEqual([0, ["gesture", "list"]])
+  })
 })
 
 it("the limit is one request's: a wait at the console's own limit goes on past it, within the lock", async () => {

@@ -5,6 +5,7 @@
 import type { ConsoleApi, KeysView } from "../api/types"
 import { mandateEnvelope } from "../trust/build"
 import { endNoted, loadMandate, noteEnd, saveMandate, type SavedMandate } from "../trust/mandateStore"
+import { endsMandate } from "../trust/ownSettings"
 import { MANDATE_NOTE_MAX, MANDATE_TERM } from "../trust/signedobj"
 import { followSignerOf } from "./TrustFollow"
 import type { Fresh } from "./freshLogin"
@@ -84,7 +85,7 @@ export async function signMandate(by: MandateBy, home: string, c: MandateChoice,
   const raw = await mandateEnvelope({
     signer: by.anchor, signerKey: signer.key, home, coordinator, note, now: iat, until, rp: signer.rp,
   })
-  await stillListed(by.api, signer.key, by.onKeys)
+  await stillListed(by.api, signer.key, { ends: endsMandate({ coordinator }), onKeys: by.onKeys })
   await sender(by.api)(home, raw)
   const saved = { coordinator, until, note, iat }
   saveMandate(by.anchor, home, saved)

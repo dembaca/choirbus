@@ -15,6 +15,7 @@ import type { ConsoleApi, HomeAct, HomeAgents, HomeRecord, KeysView, Operator, T
 import { loads, MANDATE_TERM, parse, unb64u } from "../trust/signedobj"
 import { endNoted, loadMandate, noteEnd, onMandates, saveMandate, type SavedMandate } from "../trust/mandateStore"
 import { loadPattern } from "../trust/patternStore"
+import { KEYS_UNREAD } from "../trust/unsigned"
 import { CHANGED_TEXT } from "./standing"
 import { forget, leave, pageGlobals, render, listing } from "./hookTestHelper"
 import { CLICK_AGAIN } from "./signRun"
@@ -47,11 +48,11 @@ const textOf = (node: ReactNode): string => {
 }
 
 /** The setting on its page, with a passkey of the person's listed; `net.refuse` makes the send fail. */
-function page(agents?: HomeAgents, net: { refuse: boolean; left?: KeysView } = { refuse: false }, noRight?: boolean, lostMandate?: Map<string, number>) {
+function page(agents?: HomeAgents, net: { refuse: boolean; left?: KeysView; unread?: boolean } = { refuse: false }, noRight?: boolean, lostMandate?: Map<string, number>) {
   const sent: TrustSend[] = []
   const acts: HomeAct[] = []
   const seen: KeysView[] = []
-  const api = { ...listing("b2xk"), ...(net.left ? { keysList: async () => net.left } : {}), trustSend: async (b: TrustSend) => { if (net.refuse) throw new Error("the login service refused"); sent.push(b) } } as unknown as ConsoleApi
+  const api = { ...listing("b2xk"), ...(net.left ? { keysList: async () => net.left } : {}), ...("unread" in net ? { keysList: async () => { if (net.unread) throw new Error("down"); return listing("b2xk").keysList() } } : {}), trustSend: async (b: TrustSend) => { if (net.refuse) throw new Error("the login service refused"); sent.push(b) } } as unknown as ConsoleApi
   const home: HomeRecord = { name: "alpha", owner: "dion", public: true, ...(agents ? { agents } : {}) }
   let draft: AgentsDraft = {}
   const setDraft = (patch: Partial<AgentsDraft>): void => { draft = { ...draft, ...patch } }
@@ -563,6 +564,47 @@ describe("RT-6.55 step 5 a passkey removed in another tab during the gesture, an
     click(p, "Save with passkey")
     await vi.waitFor(() => { expect(p.text()).toContain(CHANGED_TEXT) })
     expect([p.sent, p.seen, loadPattern("hu-dion", "alpha")]).toEqual([[], [left], null])
+  })
+})
+
+describe("RT-6.55 step 5 the key list cannot be read after the gesture (#1768)", () => {
+  const click = (p: ReturnType<typeof page>, word: string): void => { (p.button(word)?.props as { onClick: () => void }).onClick() }
+  const nowS = (): number => Math.floor(Date.now() / 1000)
+
+  it("a mandate: nothing is sent, kept, noted or passed on to the login service, and a second click sends what was picked", async () => {
+    const net = { refuse: false, unread: true }, p = page(undefined, net)
+    p.pick("web")
+    click(p, "Save with passkey")
+    click(p, "Sign")
+    await vi.waitFor(() => { expect(p.text()).toContain(KEYS_UNREAD) })
+    expect([p.sent, p.acts, p.seen, loadMandate("hu-dion", "alpha"), endNoted("hu-dion", "alpha", nowS())]).toEqual([[], [], [], null, false])
+    expect(p.text()).not.toContain(MANDATE_END_PENDING)
+    net.unread = false
+    click(p, "Save with passkey")
+    click(p, "Sign")
+    await vi.waitFor(() => { expect(p.acts).toHaveLength(1) })
+    expect([p.sent.length, loadMandate("hu-dion", "alpha")?.coordinator]).toEqual([1, "web"])
+  })
+
+  it("the end of a mandate goes both ways", async () => {
+    saveMandate("hu-dion", "alpha", { coordinator: "web", until: nowS() + 5 * 86400, note: "", iat: nowS() - 5 })
+    const p = page(undefined, { refuse: false, unread: true })
+    click(p, "Save with passkey")
+    click(p, "Sign")
+    await vi.waitFor(() => { expect(p.acts).toHaveLength(1) })
+    expect([p.sent.length, loadMandate("hu-dion", "alpha")?.coordinator, endNoted("hu-dion", "alpha", nowS())]).toEqual([1, "", false])
+  })
+
+  it("the coordinator switch keeps what is picked, and a second click sends it", async () => {
+    const net = { refuse: false, unread: true }, p = page(undefined, net)
+    click(p, "No coordinator")
+    click(p, "Save with passkey")
+    await vi.waitFor(() => { expect(p.text()).toContain(KEYS_UNREAD) })
+    expect([p.sent, p.seen, loadPattern("hu-dion", "alpha")]).toEqual([[], [], null])
+    net.unread = false
+    click(p, "Save with passkey")
+    await vi.waitFor(() => { expect(loadPattern("hu-dion", "alpha")?.pattern).toBe("ad-hoc") })
+    expect(p.sent).toHaveLength(1)
   })
 })
 

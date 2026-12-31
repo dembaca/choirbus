@@ -18,7 +18,7 @@ import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignSto
 import * as own from "../trust/ownSettings"
 import { b64u, loads, parse, TERM_MAX, unb64u, type Bytes } from "../trust/signedobj"
 import { softPasskey } from "../trust/softPasskey"
-import { UNSIGNED } from "../trust/unsigned"
+import { KEYS_UNREAD, UNSIGNED } from "../trust/unsigned"
 import { ForeignCell, UNKNOWN_EARLIER } from "./ForeignRequests"
 import { GestureDialog } from "./GestureDialog"
 import { useForeignAnswer, useForeignData, prepare, signRecord, WHY, type Plan } from "./ForeignAsk"
@@ -782,6 +782,36 @@ describe("RT-6.52 step 1b a gesture signs what the page showed at the click, or 
       await form().save(on)
       expect(ids).toEqual([cred, second.credential_id])
       expect(signerOf(0)).toBe(second.credential_id)
+    })
+
+    it.each([["the page's list", () => both], ["one it read itself", () => null]] as [string, () => KeysView | null][])("the list cannot be read after the gesture: the follow form keeps its passkey, by %s, and the next click signs with it", async (_what, view) => {
+      // the passkey this browser made is not on the list any more, the other one is
+      localStorage.setItem("cb.trust.key.ann", JSON.stringify({ cred: "b2xk", pub: "x", alg: "ES256", label: "k" }))
+      const read = async () => both, list = vi.spyOn(api, "keysList").mockImplementation(read)
+      let down = true
+      const ids = asked(() => { if (down) list.mockRejectedValueOnce(new Error("down")) })
+      const form = () => render(() => useFollowSave({ api, anchor: "ann", home, keys: "key", view: view(), onSaved: () => {} }))
+      await vi.waitFor(() => { expect(form().ready).toBe(true) })
+      expect(await form().save(on)).toBe(true) // what is picked stays
+      expect([form().state, form().ready, trustSend.mock.calls.length, loadFollows("ann")]).toEqual([KEYS_UNREAD, true, 0, {}])
+      down = false
+      expect(await form().save(on)).toBe(true)
+      expect([ids, signerOf(0)]).toEqual([[cred, cred], cred])
+    })
+
+    it.each(["approvals", "foreign"] as const)("the list cannot be read after the gesture: %s keeps what is picked and the page its list, and the next click sends", async (which) => {
+      await settled()
+      page().approvals.setView(both)
+      if (which === "approvals") page().approvals.pick("host"); else page().foreign.pick("nobody")
+      const sign = (): Promise<boolean> => which === "approvals" ? page().approvals.go("picked") : page().foreign.sign("picked")
+      const list = vi.spyOn(api, "keysList")
+      let down = true
+      asked(() => { if (down) list.mockRejectedValueOnce(new Error("down")) })
+      expect(await sign()).toBe(false)
+      expect([page()[which].note?.text, trustSend.mock.calls.length, loadApprovals("ann"), loadForeign("ann"), page().approvals.view]).toEqual([KEYS_UNREAD, 0, null, null, both])
+      down = false
+      expect(await sign()).toBe(true) // nothing is picked anew
+      expect(trustSend).toHaveBeenCalled()
     })
 
     it.each(["approvals", "foreign"] as const)("in another tab: %s sends nothing after the gesture, then signs with the one that is left", async (which) => {

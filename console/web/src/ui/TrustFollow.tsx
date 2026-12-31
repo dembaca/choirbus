@@ -10,6 +10,7 @@ import { followNumber, loadFollows, nextFollowIat, onFollows, saveFollow, type F
 import { alone } from "../trust/alone"
 import { approvalKeys } from "../trust/approvalKeys"
 import { KeysChanged, keyState, stillNever, UNSIGNED, unsignedMark, type KeyState, type SignerKey, type Unsigned } from "../trust/unsigned"
+import { endsFollow } from "../trust/ownSettings"
 import { FOLLOW_MAX, FOLLOW_REPO_MAX, TERM_MAX } from "../trust/signedobj"
 import { Chip, RowButton } from "./Homes"
 import type { LostHomes } from "./ownRead"
@@ -187,11 +188,10 @@ export async function signFollow(i: {
   const iat = Math.max(nextFollowIat(loadFollows(i.anchor)[i.home.name], i.now), (i.above ?? 0) + 1), until = iat + TERM_MAX
   // nothing is awaited before a gesture: the browser asks for the passkey only right after a click
   if (i.signerKey === UNSIGNED) await stillNever(i.api, loadKey(i.anchor)?.cred ?? null)
-  const raw = await followEnvelope({
-    signer: i.anchor, signerKey: i.signerKey, home: i.home.name, now: iat, until, rp: i.rp, ...conditionsOf(c, owner),
-  })
+  const says = conditionsOf(c, owner)
+  const raw = await followEnvelope({ signer: i.anchor, signerKey: i.signerKey, home: i.home.name, now: iat, until, rp: i.rp, ...says })
   return alone(i.anchor, async () => {
-    await stillListed(i.api, i.signerKey)
+    await stillListed(i.api, i.signerKey, { ends: endsFollow({ persons: says.persons, owner: says.anyOwner ? "any" : "named" }) })
     i.check?.()
     await sender(i.api)(i.home.name, raw)
     const { on, whose, sandboxed, repo, hosts } = c // no mark of an earlier record
@@ -233,9 +233,11 @@ export function useFollowSave(to: FollowTo) {
   const signs = useRef(signerKey)
   signs.current = signerKey
   const unsigned = signerKey === UNSIGNED
+  // a list that could not be read says nothing of the signer: it stays, and the next click asks anew
   const changed = (view: KeysView | null): void => {
+    if (view === null) return
     setSigner(followSignerOf(view, loadKey(anchor)?.cred ?? null, location.hostname))
-    if (view !== null) onKeys?.(view)
+    onKeys?.(view)
   }
   // the follow the form was drawn from, by its number: a newer one that came since is shown before it is replaced
   const kept = (): number => followNumber(loadFollows(anchor)[home.name])

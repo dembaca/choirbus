@@ -105,7 +105,8 @@ function unreadable(raw: Bytes): (Claim & { kind: Whole; iat: number }) | null {
   } catch { return null }
 }
 
-const endsFollow = (r: FollowRecord): boolean => r.persons.length === 0 && r.owner !== "any"
+/** Whether a follow's record ends the follow: it names nobody. */
+export const endsFollow = (r: Pick<FollowRecord, "persons" | "owner">): boolean => r.persons.length === 0 && r.owner !== "any"
 
 /** Of two follows of the same second the one that ends the follow wins, else the one that came first stays. */
 const followWins = (next: Held<FollowRecord>): boolean => endsFollow(next.record)
@@ -117,9 +118,11 @@ function patternWins(next: Held<PatternRecord>, held: Held<PatternRecord>): bool
   return rank(next) === rank(held) ? next.digest < held.digest : rank(next) > rank(held)
 }
 
+/** Whether a mandate's record ends the mandate: it names no home. */
+export const endsMandate = (r: Pick<MandateRecord, "coordinator">): boolean => r.coordinator === ""
+
 /** Of two mandates of the same second the one that ends the mandate wins, else the one that came first stays
  * (`mandate._newer_person`). */
-const endsMandate = (r: MandateRecord): boolean => r.coordinator === ""
 const mandateWins = (next: Held<MandateRecord>): boolean => endsMandate(next.record)
 
 /** The kinds of which a host keeps a record by a key it does not list like any other, and asks for the key only where
