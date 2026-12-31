@@ -71,7 +71,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import ownerkeys, pinning, trust
 from . import a2a, attest, follow, gate, lease, owners, release, stats
-from .everpinned import MANDATE_CHECKS, NEVER, ONCE, UNSURE
+from .everpinned import MANDATE_CHECKS, NEVER, ONCE
 from .ids import _ID, NATS_POST
 from .model import CrownNotKnown, Mark, NoMandateEndpoint, Post
 from .signedobj import SignedObjectError
@@ -131,20 +131,36 @@ class _Read:
 _reads: dict[str, _Read] = {}     # home id -> the last good read
 _fetched: dict[str, float] = {}   # home id -> when this process last tried
 _judged: dict[str, str] = {}      # TASK root id -> mandate post id, '' none
-_noted: set[tuple[str, ...]] = set()
+_noted: dict[tuple[str, ...], None] = {}   # log lines kept once each, as a follow's (_note)
+NOTED_MAX = 256      # the oldest goes first, so a flood of records cannot grow it
 # The owner's own signed record (#1383), as a follow record is kept: in memory only, replayed
 # by the carrier at every login, judged again at every use; the one with the oldest `iat` goes.
 # A record the key list cannot judge yet is kept too and judged once the keys are read — per
 # home and signer, so that another member's never displaces the owner's own while the list is
-# unread; at the use only the owner's is read.
+# unread; at the use only the owner's is read. An entry swept while nobody knew the owner is
+# remembered with the reading it fell in: only a new reading brings the records again.
 _person_kept: dict[tuple[str, str], pinning.Checked] = {}  # (home name, signer) -> the newest record
+_person_evicted: dict[str, int] = {}  # a home an entry was swept from while nobody knew the
+# owner -> the reading of the carrier it fell in (follow.reading)
 _PERSON_HOMES = 64
 _HOST_SIDE = frozenset({"not-pinned", "signer-key"})  # as follow.HOST_SIDE: this host's own refusals
 
 
+def _attested_owner() -> str:
+    """The anchor the session's own attestation names, '' where it names none: whoever it
+    names, her entry is never swept — the key list may not be read, the attestation is the
+    login service's word on whose records these are."""
+    try:
+        return ownerkeys._owner()
+    except Exception:  # noqa: BLE001 — no attestation read, no anchor
+        return ""
+
+
 def _note(key: tuple[str, ...], msg: str, *args: object) -> None:
     if key not in _noted:
-        _noted.add(key)
+        _noted[key] = None
+        while len(_noted) > NOTED_MAX:
+            del _noted[next(iter(_noted))]
         log.info(msg, *args)
 
 
@@ -326,30 +342,50 @@ def _refused_person(c: pinning.Checked, exc: SignedObjectError, sender: str, sta
           c.obj["home"], exc.rule)
 
 
+def _sweep_person(owners: frozenset[str], attested: str) -> None:
+    """Past _PERSON_HOMES the store evicts: another member's entries first — the list is
+    read (`owners`) and says whose counts — and, where it cannot tell, the signer with the
+    most entries loses their oldest, so that one member of many homes displaces nobody.
+    The anchor the attestation names is never swept, and an entry that falls while nobody
+    knew the owner is remembered with the reading of the carrier it fell in: her entry
+    missing afterwards is a doubt, never a certain none, until an entry of hers comes or a
+    new reading (follow.reading — a lost connection, a denial) has passed without one.
+    Moved out of `_keep_person` only."""
+    while len(_person_kept) > _PERSON_HOMES:
+        keys = list(_person_kept)
+        foreign = [k for k in keys if owners and k[1] not in owners and k[1] != attested]
+        if foreign:
+            drop = min(foreign, key=lambda k: _person_kept[k].obj["iat"])
+        else:
+            spare = [k for k in keys if k[1] != attested]
+            pool = spare or keys  # hers alone cannot fill the store: the limit must hold
+            counted: dict[str, list[tuple[str, str]]] = {}
+            for k in pool:
+                counted.setdefault(k[1], []).append(k)
+            of_most = counted[max(counted, key=lambda s: len(counted[s]))]
+            drop = min(of_most, key=lambda k: _person_kept[k].obj["iat"])
+        if not owners and not attested:  # nobody knew the owner: what fell may have been hers
+            _person_evicted[drop[0]] = follow.reading()
+        _person_kept.pop(drop)
+
+
 def _keep_person(c: pinning.Checked, owners: frozenset[str]) -> None:
     """The newest by `iat` stays, per home and signer; of the same second the end wins, as a
-    follow's does. Past _PERSON_HOMES the store evicts: another member's entries first — the
-    list is read (`owners`) and says whose counts — and, where it cannot tell, the signer with
-    the most entries loses their oldest, so that one member of many homes displaces nobody."""
+    follow's does. An entry of hers that comes ends the doubt of a sweep (_sweep_person)."""
     key = (c.obj["home"], c.obj["signer"])
+    attested = _attested_owner()
+    if key[1] == attested or key[1] in owners:  # an entry of hers came: the doubt ends
+        _person_evicted.pop(key[0], None)
     held = _person_kept.get(key)
     if held is not None and not _newer_person(c, held):
         return
     _person_kept[key] = c
-    while len(_person_kept) > _PERSON_HOMES:
-        keys = list(_person_kept)
-        foreign = [k for k in keys if owners and k[1] not in owners]
-        if foreign:
-            drop = min(foreign, key=lambda k: _person_kept[k].obj["iat"])
-        else:
-            counted: dict[str, list[tuple[str, str]]] = {}
-            for k in keys:
-                counted.setdefault(k[1], []).append(k)
-            of_most = counted[max(counted, key=lambda s: len(counted[s]))]
-            drop = min(of_most, key=lambda k: _person_kept[k].obj["iat"])
-        _person_kept.pop(drop)
-    log.info("mandate: a record of %s for ~%s kept (%s, until %d)", c.obj["signer"], c.obj["home"],
-             "ends the mandate" if not c.obj["coordinator"] else f"~{c.obj['coordinator']}", c.obj["until"])
+    _sweep_person(owners, attested)
+    if c.obj["signer"] == attested or c.obj["signer"] in owners:
+        # only an entry that can count is worth a line: a host without pins would log every
+        # member's record otherwise
+        log.info("mandate: a record of %s for ~%s kept (%s, until %d)", c.obj["signer"], c.obj["home"],
+                 "ends the mandate" if not c.obj["coordinator"] else f"~{c.obj['coordinator']}", c.obj["until"])
 
 
 def _newer_person(c: pinning.Checked, held: pinning.Checked) -> bool:
@@ -515,6 +551,26 @@ async def _coordinator_id(client: ChatPort, name: str, now: float) -> tuple[str,
     return home_id, ""
 
 
+async def _person_ground(state: trust.State, now: float) -> "_Read | None":
+    """The ground before the owner's own record can count (#1383): with no pins, an unread key
+    list is a doubt, and a key ever pinned here leaves none of the owner's counting. Moved out
+    of `_person` only — same conditions, order and texts."""
+    if not state.pinned:
+        if state.unread:
+            # the key list is not read yet (#1383): a record that came before it is kept, and
+            # none of this says a pin ever fell — no verdict until the keys are read
+            raise follow._Unsure("the owner's key list is not read yet: no verdict until it is")
+        # the pins fell: the bridge's record does not stand in either, only the owner's own
+        # record can, and a key once pinned never comes back to "never" — as a follow's ground.
+        # The carrier check stays out as in _person_side (#1383).
+        s = await asyncio.to_thread(ownerkeys.standing, now, MANDATE_CHECKS)
+        if s.kind == ONCE:
+            return _Read(None, PIN_ONCE, at=now)
+        raise follow._Unsure(f"whether a key of this host's owner was ever pinned here cannot be "
+                             f"said ({s.why}): no mandate counts until it can")
+    return None
+
+
 async def _person(client: ChatPort, now: float) -> _Read:
     """The owner's own signed record for this home (#1383) as it holds now, or why none does,
     judged at every use: an end, a key removed since, a newer record — each counts at once. What
@@ -531,19 +587,9 @@ async def _person(client: ChatPort, now: float) -> _Read:
     if not home:
         raise follow._Unsure("the home's name was not read: no mandate")
     state = trust.load()
-    if not state.pinned:
-        if state.unread:
-            # the key list is not read yet (#1383): a record that came before it is kept, and
-            # none of this says a pin ever fell — no verdict until the keys are read
-            raise follow._Unsure("the owner's key list is not read yet: no verdict until it is")
-        # the pins fell: the bridge's record does not stand in either, only the owner's own
-        # record can, and a key once pinned never comes back to "never" — as a follow's ground.
-        # The carrier check stays out as in _person_side (#1383).
-        s = await asyncio.to_thread(ownerkeys.standing, now, MANDATE_CHECKS)
-        if s.kind == ONCE:
-            return _Read(None, PIN_ONCE, at=now)
-        raise follow._Unsure(f"whether a key of this host's owner was ever pinned here cannot be "
-                             f"said ({s.why}): no mandate counts until it can")
+    ground = await _person_ground(state, now)
+    if ground is not None:
+        return ground
     if state.problem:
         raise follow._Unsure(f"the pins cannot be used ({state.problem}): no mandate counts")
     if why := follow.carrier_unread():
@@ -552,7 +598,22 @@ async def _person(client: ChatPort, now: float) -> _Read:
     # displaces it, whatever arrived while the key list could not tell whose counts
     c = next((_person_kept[(home, p.anchor)] for p in state.pins if (home, p.anchor) in _person_kept), None)
     if c is None:
+        if _person_evicted.get(home) == follow.reading():
+            # an entry fell in this reading of the carrier while nobody knew the owner: it may
+            # have been hers, and within this reading it cannot come back — none is no verdict
+            # until an entry of hers comes or a new reading has passed without one
+            raise follow._Unsure(f"an entry of ~{home} was swept while this host's owner was not "
+                                 f"known: no verdict until the carrier brings the records again")
         return _Read(None, "none signed by this host's owner: no mandate", at=now)
+    return await _person_read(client, c, state, home, now)
+
+
+async def _person_read(client: ChatPort, c: pinning.Checked, state: trust.State,
+                       home: str, now: float) -> _Read:
+    """The judgement of the owner's kept record (#1383): verified against the pins now, an
+    end and a key that does not count here each end it, the named home's id from the channel
+    directory or the bridge's record. Moved out of `_person` only — same conditions, order
+    and texts."""
     try:
         obj = pinning.mandate(c, pinning.Host(state, int(now)))
     except SignedObjectError as exc:
@@ -560,7 +621,7 @@ async def _person(client: ChatPort, now: float) -> _Read:
             if state.unread:
                 # the key list is not read yet: the record came before it and is kept — judged
                 # again at every use, no verdict meanwhile
-                raise follow._Unsure("the owner's key list is not read yet: no verdict until it is")
+                raise follow._Unsure("the owner's key list is not read yet: no verdict until it is") from exc
             # the list is read: the key the record was signed with does not count here
             return _Read(None, f"the key the owner's record was signed with does not count here "
                                f"({exc.rule}): none holds", at=now)

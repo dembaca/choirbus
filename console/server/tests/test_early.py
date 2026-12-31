@@ -660,6 +660,33 @@ async def test_no_trust_state_before_the_session_s_own_record_came() -> None:
     assert got is not None and got["covered"] == ["dev"]
 
 
+async def test_no_renewal_is_asked_for_once_the_window_is_over() -> None:
+    """#1812: past the login's ten minutes a renewed credential carries no trust right, so the
+    state asks for none; within them it does."""
+    stale = auth.Operator(username="pat", display="Pat", groups=("staff",), sub="sub-pat",
+                          auth_time=time.time() - 10_000)
+    rows = [{"home": "ops", "last_login": 300}]
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    got = await app._trust_state(trust_view_of(t), rows, stale)
+    assert got == {"left": 0, "covered": []}
+    assert not t._tried_right and t.right_untried({"ops"}) == "ops"   # nothing was asked
+    asyncio.get_running_loop().call_later(0.0, lambda: renewed(t, 400))
+    got = await app._trust_state(trust_view_of(t), rows, _fresh_person())
+    assert got is not None and got["covered"] == ["ops"] and list(t._tried_right) == ["ops"]
+
+
+async def test_an_agent_s_credential_of_the_same_second_counts_as_covered() -> None:
+    """#1812: `last_login` equal to the issue of the console's credential is covered: the login
+    service read the trust index at the issue, and its clock has whole seconds."""
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    rows = [{"home": "dev", "last_login": 200}]
+    got = await app._trust_state(trust_view_of(t), rows, _fresh_person())
+    assert got is not None and got["covered"] == ["dev"]
+    assert not t._tried_right                                           # and no renewal was needed
+
+
 def _fresh_person() -> auth.Operator:
     """A person whose login's trust window just began (#1812)."""
     return auth.Operator(username="pat", display="Pat", groups=("staff",), sub="sub-pat",

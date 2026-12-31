@@ -266,26 +266,30 @@ export const conditionsSet = (c: FollowChoice): boolean =>
   c.whose !== FOLLOW_DEFAULT.whose || c.sandboxed !== FOLLOW_DEFAULT.sandboxed || repoOf(c.repo) !== "" || hostsOf(c.hosts).length > 0
 
 /** The conditions of a follow, folded while every one has its default (they are part of the signed record). */
-function Conditions({ h, c, set, ownerName }: { h: string; c: FollowChoice; set: (patch: Partial<FollowChoice>) => void; ownerName: string }) {
+function Conditions({ h, c, set, ownerName, locked }: {
+  h: string; c: FollowChoice; set: (patch: Partial<FollowChoice>) => void; ownerName: string
+  /** A save runs (#1812): nothing is changed under it. */
+  locked: boolean
+}) {
   const [opened, setOpened] = useState(false)
   return (
     <details className="homes-follow" open={opened || conditionsSet(c)} onToggle={(e) => { setOpened(e.currentTarget.open) }}>
       <summary>Conditions</summary>
       <div className="homes-create">
         <Field label="Whose coordinator">
-          <select aria-label={`Whose coordinator in ${h}`} value={c.whose} onChange={(e) => { set({ whose: e.target.value === "any" ? "any" : "owner" }) }}>
+          <select aria-label={`Whose coordinator in ${h}`} disabled={locked} value={c.whose} onChange={(e) => { set({ whose: e.target.value === "any" ? "any" : "owner" }) }}>
             <option value="owner">{ownerNow(ownerName)}</option>
             <option value="any">{ANY_OWNER}</option>
           </select>
         </Field>
         <label className="homes-create__check">
-          <input type="checkbox" aria-label={`Sandboxed agents only in ${h}`} checked={c.sandboxed} onChange={(e) => { set({ sandboxed: e.target.checked }) }} />{SANDBOXED}
+          <input type="checkbox" aria-label={`Sandboxed agents only in ${h}`} disabled={locked} checked={c.sandboxed} onChange={(e) => { set({ sandboxed: e.target.checked }) }} />{SANDBOXED}
         </label>
         <Field label="Repo (pattern on the git remote, optional)">
-          <input type="text" title={REPO_NOTE} maxLength={FOLLOW_REPO_MAX} aria-label={`Repo pattern for ${h}`} placeholder="github.com/acme/*" value={c.repo} onChange={(e) => { set({ repo: e.target.value }) }} />
+          <input type="text" title={REPO_NOTE} maxLength={FOLLOW_REPO_MAX} aria-label={`Repo pattern for ${h}`} disabled={locked} placeholder="github.com/acme/*" value={c.repo} onChange={(e) => { set({ repo: e.target.value }) }} />
         </Field>
         <Field label="Hosts (names, optional: all)">
-          <input type="text" aria-label={`Hosts for ${h}`} placeholder="all hosts" value={c.hosts} onChange={(e) => { set({ hosts: e.target.value }) }} />
+          <input type="text" aria-label={`Hosts for ${h}`} disabled={locked} placeholder="all hosts" value={c.hosts} onChange={(e) => { set({ hosts: e.target.value }) }} />
         </Field>
       </div>
     </details>
@@ -307,7 +311,9 @@ function LongestTerm({ unsigned, now }: { unsigned: boolean; now: number }) {
   return <span className="homes-setting__now">{unsigned ? "until" : "signed, until"} {new Date((now + TERM_MAX) * 1000).toISOString().slice(0, 10)} at most</span>
 }
 
-/** "Accept tasks from" of another person's home, in one row with what stands beside it, the conditions below. */
+/** "Accept tasks from" of another person's home, in one row with what stands beside it, the conditions below.
+ * While a save runs, the fresh login's pop-up included, the fields are locked (#1812): the choice was taken at
+ * the click, and what is signed is what stands there. */
 function FollowForm({ to, ownerName, saved, now, followed, noRight }: {
   to: FollowTo; ownerName: string; saved: SavedFollow | undefined; now: number; followed: boolean
   /** The home's settings may not be saved now (#1812): the record could not be written there. Only setting
@@ -333,7 +339,7 @@ function FollowForm({ to, ownerName, saved, now, followed, noRight }: {
       <div className="homes-setting">
         <span className="homes-setting__now">{FOLLOW_LABEL}</span>
         <div className="homes-field">
-          <select aria-label={`Accept tasks from in ${h}`} value={c.on ? "on" : "off"} onChange={(e) => { set({ on: e.target.value === "on" }) }}>
+          <select aria-label={`Accept tasks from in ${h}`} disabled={busy} value={c.on ? "on" : "off"} onChange={(e) => { set({ on: e.target.value === "on" }) }}>
             <option value="off">Off</option>
             <option value="on">{"This home's coordinator"}</option>
           </select>
@@ -345,7 +351,7 @@ function FollowForm({ to, ownerName, saved, now, followed, noRight }: {
           )}
         </div>
       </div>
-      {c.on && <Conditions h={h} c={c} set={set} ownerName={ownerName} />}
+      {c.on && <Conditions h={h} c={c} set={set} ownerName={ownerName} locked={busy} />}
       <FollowLines problem={problem} why={offers ? why : null} state={state} note={note} />
     </>
   )

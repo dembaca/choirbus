@@ -118,7 +118,8 @@ function SignRemoved({ home, by, picked, off, busy, sign }: { home: string; by: 
  * settings may not be saved now, so "No coordinator" cannot be set or renewed until they may; the way back to
  * a coordinator, which ends that record, is not disabled, but the bus refuses it too until an agent of hers
  * runs there. A login older than 10 minutes gets its fresh one in the pop-up before the passkey is asked for;
- * a page left meanwhile sends nothing. */
+ * a page left meanwhile sends nothing. While a save runs, the fresh login's pop-up included, the switch is
+ * locked: what is signed is what stands there. */
 export function PatternSwitch({ home, by, tasks, noRight }: { home: string; by: PatternBy; tasks: ReactNode; noRight?: boolean }) {
   const [picked, setPicked] = useState<Pattern | null>(null)
   const [busy, setBusy] = useState(false)
@@ -151,7 +152,7 @@ export function PatternSwitch({ home, by, tasks, noRight }: { home: string; by: 
   return (
     <div className="homes-setting homes-pattern">
       <div className="homes-pattern__line">
-        <fieldset className="approvals-levels" aria-label={`Coordinator of ${home}`}>
+        <fieldset className="approvals-levels" aria-label={`Coordinator of ${home}`} disabled={busy}>
           {option("coordinator", <><Crown /> Coordinator</>)}
           {option("ad-hoc", "No coordinator")}
         </fieldset>

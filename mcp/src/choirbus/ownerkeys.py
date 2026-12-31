@@ -55,7 +55,7 @@ from . import keystore, ownerpin, ownertakeover, pinning, signedobj, trust
 from .signedobj import SignedObjectError
 
 if TYPE_CHECKING:
-    from .everpinned import Standing
+    from .everpinned import Said, Standing
 
 # The one memory every installation on a store shared before 0.131.0 (#1330). From 0.131.0 a host
 # never writes it: each installation keeps its own (`keystore.owner_keys_entry`), and this one is

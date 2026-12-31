@@ -38,7 +38,7 @@ function page(cards: AgentCard[] = [], sent: TrustSend[] = [], view: KeysView | 
   const tree = () => all(render(() => PatternSwitch({ home: "alpha", by, tasks: <span id="tasks">Accept tasks from</span>, noRight })))
   const button = (label: string) => tree().find((e) => e.type === "button" && text(e.props.children).includes(label))
   return {
-    button,
+    button, all: tree,
     renew: () => tree().find((e) => e.props["aria-label"] === "Renew"),
     click: (label: string) => { (button(label)?.props.onClick as () => void)() },
     tasks: () => tree().some((e) => e.props.id === "tasks"),
@@ -148,7 +148,7 @@ describe("the switch Coordinator / No coordinator of a home (ADR-026 point 3, #8
   it("keeps \"No coordinator\" from being set or renewed while the home may not be saved, and says why (#1812)", () => {
     const standing = page([card({ pattern: "ad-hoc", patternCounts: true })], [], VIEW, true)
     expect(standing.renew()?.props).toMatchObject({ disabled: true, title: NO_RIGHT_TIP })
-    // the way back to a coordinator ends that record: always possible
+    // the way back to a coordinator ends that record: its button is never disabled, but the bus can refuse it
     standing.click("Coordinator")
     expect(standing.button("Save with passkey")?.props.disabled).toBe(false)
     expect(standing.button("Save with passkey")?.props.title).toBeUndefined()
@@ -182,6 +182,35 @@ describe("the switch Coordinator / No coordinator of a home (ADR-026 point 3, #8
     went.click("Save with passkey")
     await vi.waitFor(() => { expect(sent.length).toBe(1) }, 3000)
     expect(onMe).toHaveBeenCalledWith(expect.objectContaining({ loginFreshUntil: fresh.loginFreshUntil }))
+  })
+
+  it("is locked while the fresh login's pop-up is open: what is signed is what stands there (#1812)", async () => {
+    const stale = { username: "dion", anchor: "hu-dion", loginFreshUntil: Date.now() - 1000, freshLogin: "/login?fresh=1" } as unknown as Operator
+    const pop = { closed: false }
+    vi.stubGlobal("window", { open: () => pop, addEventListener: () => {}, removeEventListener: () => {}, location: { origin: "" } })
+    const sent: TrustSend[] = []
+    let who = stale
+    const p = page([], sent, VIEW, undefined, { me: stale }, async () => who)
+    const levels = () => p.all().find((e) => e.type === "fieldset")
+    const pressed = () => p.all().filter((e) => e.type === "button" && e.props["aria-pressed"] === true).map((e) => text(e.props.children))
+    p.click("No coordinator")
+    expect(levels()?.props.disabled).toBe(false)
+    p.click("Save with passkey")
+    expect(levels()?.props.disabled).toBe(true)         // while the pop-up is open nothing is picked anew
+    expect(p.button("Save with passkey")?.props.disabled).toBe(true)
+    pop.closed = true                                   // the person closes the window without signing in
+    await vi.waitFor(() => { expect(p.shown()).toContain("Sign-in closed.") }, 3000)
+    expect(levels()?.props.disabled).toBe(false)        // open again, with the choice that stands there
+    expect(pressed().join()).toContain("No coordinator")
+    expect(sent).toEqual([])
+    pop.closed = false
+    p.click("Save with passkey")
+    expect(levels()?.props.disabled).toBe(true)
+    who = { ...stale, loginFreshUntil: Date.now() + 600_000 } as Operator
+    pop.closed = true
+    await vi.waitFor(() => { expect(sent.length).toBe(1) }, 3000)
+    const env = loads(new TextEncoder().encode(sent[0]?.envelope)) as { object: string }
+    expect(parse(unb64u(env.object))[1]).toMatchObject({ pattern: "ad-hoc" }) // exactly what was seen
   })
 
   it("after the pop-up: a page left sends nothing, and a browser that wants a new click is told from a cancel (#1812)", async () => {
