@@ -247,6 +247,51 @@ async def test_a_stall_read_without_deadline_and_a_coordinator_read_that_joins_i
         await port.stop()
 
 
+async def test_a_floored_read_beside_the_stall_walk_leaves_once_its_window_is_read(
+        rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1862 review, ADR-047, RT-6.14 step 3: the stall check's floorless walk of 30 slow pages runs;
+    a coordinator read with a floor in its second page joins it. It answers once the walk has read
+    below its floor, the newest page read once more over that (it came after the walk began), with
+    `window` and the posts of its window, long before its deadline; the stall walk reads on to its end."""
+    port, _inner = await _setup(rig, monkeypatch)
+    posts = _window(120)
+    try:
+        async with Bridge(rig, _pages_of(posts, 4, 0.1)) as fake:
+            stall = asyncio.create_task(port.posts_after_reach(0, channel_id=WORK, max_pages=30))
+            await asyncio.sleep(0.05)
+            began = time.monotonic()
+            floor = posts[5]["create_at"]
+            got, reach = await port.posts_after_reach(0, channel_id=WORK, deadline=_soon(1.5), floor_ms=floor)
+            took = time.monotonic() - began
+            assert took < 0.8, took
+            assert reach is not None and not reach.partial, reach
+            assert dataclasses.replace(reach, floor_ms=floor).note()["kind"] == "window"  # as _windowed names it
+            assert [p.create_at for p in got] == sorted(p["create_at"] for p in posts[:6])
+            assert [a.get("before", "") for a in fake.asked].count("") == 2  # the newest page, once more
+            whole, wreach = await stall
+            assert wreach is not None and wreach.ended == DONE and len(whole) == 120
+    finally:
+        await port.stop()
+
+
+async def test_a_floored_waiter_leaves_a_deeper_walk_it_started_after() -> None:
+    """#1862: a floored caller whose walk began after it came (`seq`) takes the answer so far as soon
+    as it reaches below the floor, ended at the cap, without `over`; the walk goes on."""
+    ch, cache, flights = SlowChan(30, delay=0.04), Cache(), Flights()
+
+    async def deep() -> Known:
+        return await walk(ch.read, cache.fresh("home"), 0, 25, commit=_keep(cache), time_of=_at,
+                          progress=lambda k: flights.progress("home", k))
+
+    began = time.monotonic()
+    got = await flights.run("home", deep, deadline=_soon(2), floor=FLOOR)
+    assert time.monotonic() - began < 0.5 and got.ended == history_cache.CAP
+    assert min(_at(r) for r in got.raws) < FLOOR and flights.running("home")
+    while flights.running("home"):
+        await asyncio.sleep(0.02)
+    assert cache.fresh("home").ended == DONE
+
+
 # --- the coordinator tool -----------------------------------------------------------------------
 
 ME, LEIT, A, HUMAN = "m" * 26, "l" * 26, "a" * 26, "h" * 26

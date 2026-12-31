@@ -6329,14 +6329,17 @@ class NatsPort:
         after HISTORY_NEWEST_RETRY_SEC. `deadline` (monotonic, #1862): the read ends there as an
         error of TIME, with what was read by then; the walk it joined goes on for the others.
         `floor_ms` (#1862, ADR-047): the walk stops below it, on this host only; the bridge request
-        keeps `since`, so nothing changes on the wire."""
+        keeps `since`, so nothing changes on the wire. A read with a floor that joined a deeper walk
+        (the stall check's) answers once that walk has read below its floor, the newest page read over
+        it again where the walk began before this read came (`Flights.run`'s `over`)."""
         if (self._no_newest_at is not None
                 and time.monotonic() - self._no_newest_at < HISTORY_NEWEST_RETRY_SEC):
             return None
         since = self._history_since(since_ms)
         try:
-            known = await self._flights.run(channel, partial(self._history_walk_back, channel, since, pages,
-                                                             deadline, floor_ms), deadline=deadline, floor=floor_ms)
+            walk = partial(self._history_walk_back, channel, since, pages, deadline, floor_ms)
+            known = await self._flights.run(channel, walk, deadline=deadline, floor=floor_ms,
+                                            over=lambda got: walk(over=got))
         except history_cache.NoNewest:
             self._no_newest_at = time.monotonic()
             log.info("nats: the bridge does not read ~%s newest first yet: it walks forward", channel)
@@ -6361,11 +6364,14 @@ class NatsPort:
         return posts, reach
 
     async def _history_walk_back(self, channel: str, since: int, pages: int,
-                                 deadline: float | None = None, floor: int | None = None) -> history_cache.Known:
+                                 deadline: float | None = None, floor: int | None = None, *,
+                                 over: history_cache.Known | None = None) -> history_cache.Known:
         """The shared walk of `_history_back` (#1861): the known range of `channel`, its live-touched
-        posts read again by their threads, kept in the cache unless it was dropped meanwhile."""
+        posts read again by their threads, kept in the cache unless it was dropped meanwhile. `over`
+        (#1862): the newest pages over another walk's answer so far, for one caller: nothing kept,
+        the live marks stay for the walk that keeps."""
         gen = self._known.gen(channel)
-        old = self._known.fresh(channel)
+        old = self._known.fresh(channel) if over is None else over
         touched = self._known.marks(channel)  # forgotten only by a commit that read them fresh
 
         async def page(before: str, timeout: float | None = None) -> tuple[Mapping[str, Any] | None, list[Any]]:
@@ -6385,6 +6391,9 @@ class NatsPort:
                     return None, []
                 raise
 
+        if over is not None:
+            return await history_cache.walk(page, old, since, max(0, pages), touched=touched, time_of=_raw_at,
+                                            read_thread=thread, deadline=deadline, floor=floor)
         return await history_cache.walk(page, old, since, max(0, pages), touched=touched, time_of=_raw_at,
                                         read_thread=thread, deadline=deadline, floor=floor,
                                         progress=lambda known: self._flights.progress(channel, known),

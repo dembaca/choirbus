@@ -685,6 +685,11 @@ class _Flight:
     last: Known | None = None  # the walk's answer so far (`progress`), for a waiter that leaves at its deadline
     deadline: float | None = None  # the deadline of the caller that started it
     floor: int | None = None  # the reading window's floor of the caller that started it (#1862)
+    # set and replaced at each `progress`: wakes a waiter with a floor that may leave early (#1862)
+    moved: asyncio.Event = dataclasses.field(default_factory=asyncio.Event)
+
+
+Over = Callable[[Known], Coroutine[Any, Any, Known]]
 
 
 class Flights:
@@ -693,7 +698,10 @@ class Flights:
     post that arrived after that walk's first page is not missed). A waiter cancelled leaves the
     walk to the others; with no waiter left it ends, keeping what it read. A waiter whose deadline
     comes first (#1862) leaves with the walk's answer so far, an error of TIME, and the walk goes
-    on (to the end, for the others and the range): leaving it never cancels it."""
+    on (to the end, for the others and the range): leaving it never cancels it. A waiter with a
+    floor (#1862, ADR-047) leaves as soon as the walk's answer so far reaches below it without a
+    gap (a deeper walk, the stall check's, goes on for the others): its window is read; one that
+    joined a walk begun before it came reads the newest page over that answer first (`over`)."""
 
     def __init__(self) -> None:
         self._by: dict[str, _Flight] = {}
@@ -706,9 +714,13 @@ class Flights:
         """The running walk's answer so far (the walk's `progress`)."""
         if (flight := self._by.get(ch)) is not None:
             flight.last = known
+            moved, flight.moved = flight.moved, asyncio.Event()
+            moved.set()
 
     async def run(self, ch: str, start: Callable[[], Coroutine[Any, Any, Known]], *,
-                  deadline: float | None = None, floor: int | None = None) -> Known:
+                  deadline: float | None = None, floor: int | None = None, over: Over | None = None) -> Known:
+        """The walk's answer for this caller. `over` (with a floor): reads the newest page over the
+        answer so far of a walk begun before this caller came, keeping nothing (#1862)."""
         came = self._seq
         while True:
             flight = self._by.get(ch)
@@ -716,7 +728,10 @@ class Flights:
                 # A walk that ended before its done callback ran is never joined: awaiting a done task
                 # does not yield, so the callback would never run and this loop would spin.
                 flight = self._start(ch, start, deadline, floor)
-            got, left = await self._join(flight, deadline)
+            early = floor is not None and (flight.seq > came or over is not None)
+            got, left = await self._join(flight, deadline, floor if early else None)
+            if left == WINDOW and got is not None:
+                return got if flight.seq > came or over is None else await over(got)
             if left:
                 return flight.last or Known([], ERROR, TIME)
             if got is None or _cut_for_another(got, flight, deadline, floor):
@@ -744,17 +759,19 @@ class Flights:
         task.add_done_callback(done)
         return flight
 
-    async def _join(self, flight: _Flight, deadline: float | None) -> tuple[Known | None, bool]:
-        """The walk's answer, and whether this waiter left it at its deadline. Only a waiter that is
+    async def _join(self, flight: _Flight, deadline: float | None,
+                    floor: int | None = None) -> tuple[Known | None, str]:
+        """The walk's answer, and whether this waiter left it: at its deadline (TIME), or with its
+        window read below `floor` (WINDOW, the answer so far as at the cap). Only a waiter that is
         really cancelled ends the walk, and only as the last one: one that leaves at its deadline
         leaves it running, also as the last (its pages go on into the range)."""
         flight.waiters += 1
         try:
-            return await _await(flight, deadline)
+            return await (_await(flight, deadline) if floor is None else _await_window(flight, deadline, floor))
         except asyncio.CancelledError:
             me = asyncio.current_task()
             if flight.task.cancelled() and (me is None or not me.cancelling()):
-                return None, False  # the walk ended without this caller asking: read again
+                return None, ""  # the walk ended without this caller asking: read again
             if flight.waiters <= 1 and not flight.task.done():
                 flight.task.cancel()  # the last waiter, cancelled: the walk ends, keeping what it read
             raise
@@ -779,15 +796,43 @@ def _unsure(got: Known) -> Known:
     return dataclasses.replace(got, ended=ERROR, reason=TIME, reach_ms=int(time.time() * 1000))
 
 
-async def _await(flight: _Flight, deadline: float | None) -> tuple[Known | None, bool]:
-    """The shared walk awaited, until `deadline` at most: (None, True) for a waiter that leaves
+async def _await(flight: _Flight, deadline: float | None) -> tuple[Known | None, str]:
+    """The shared walk awaited, until `deadline` at most: (None, TIME) for a waiter that leaves
     there; the walk is not touched (wait_for cancels only its shield)."""
     left = _left(deadline)
     if left is None:
-        return await asyncio.shield(flight.task), False
+        return await asyncio.shield(flight.task), ""
     try:
-        return await asyncio.wait_for(asyncio.shield(flight.task), max(0.0, left)), False
+        return await asyncio.wait_for(asyncio.shield(flight.task), max(0.0, left)), ""
     except TimeoutError:
         if flight.task.done() and not flight.task.cancelled():
-            return flight.task.result(), False  # it ended as the time ran out: its own error raises
-        return None, True
+            return flight.task.result(), ""  # it ended as the time ran out: its own error raises
+        return None, TIME
+
+
+async def _await_window(flight: _Flight, deadline: float | None, floor: int) -> tuple[Known | None, str]:
+    """`_await` for a waiter with a floor (#1862): it also leaves, with WINDOW, once the walk's
+    answer so far reaches below `floor` without a gap, as the walk's own stop at the floor would
+    answer (`cap`); the walk goes on. Neither leave touches the walk (asyncio.wait cancels nothing)."""
+    while not flight.task.done():
+        moved = flight.moved
+        if (got := _window_read(flight.last, floor)) is not None:
+            return got, WINDOW
+        left = _left(deadline)
+        if left is not None and left <= 0:
+            return None, TIME
+        woke = asyncio.ensure_future(moved.wait())
+        try:
+            await asyncio.wait({flight.task, woke}, timeout=left, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            woke.cancel()
+    return flight.task.result(), ""  # its own error, or its cancellation, raises
+
+
+def _window_read(last: Known | None, floor: int) -> Known | None:
+    """The walk's answer so far as a floored caller's (#1862): where it holds a post below `floor`
+    and has no gap from the newest page down (`reach_ms`: an unread or unmet range), ended at the
+    cap as a walk with that floor would; else None."""
+    if last is None or last.reach_ms is not None or not any(last.time_of(r) < floor for r in last.raws):
+        return None
+    return dataclasses.replace(last, ended=CAP, reason="") if last.ended == ERROR else last
