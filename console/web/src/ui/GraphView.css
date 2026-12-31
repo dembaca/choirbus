@@ -160,3 +160,33 @@
 @media (forced-colors: active) {
   .gnode__you { border-color: CanvasText; }
 }
+
+/* A machine's frame (#1623): one neutral glyph and the machine's name above a
+   soft border around the agents that run on it, behind them. Marked when every
+   agent of it is gone: red when one vanished without signing off, grey when
+   all signed off or nothing states a reason; unmarked while one runs. */
+.gframe {
+  width: 100%;
+  height: 100%;
+  border: 1.5px dashed color-mix(in srgb, var(--muted) 70%, transparent);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--muted) 5%, transparent);
+}
+.gframe__label {
+  position: absolute;
+  top: -8px;
+  left: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 5px;
+  background: var(--surface);
+  border-radius: 2px;
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 700;
+}
+.gframe__icon { flex: none; }
+.gframe--grey { border-color: color-mix(in srgb, var(--muted) 90%, transparent); }
+.gframe--red { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 6%, transparent); }
+.gframe--red .gframe__label { color: var(--danger); }

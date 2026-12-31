@@ -1767,7 +1767,7 @@ only at first; it answers asks since 0.111.0 and writes a home's settings since 
 part by ADR-028 (the console's address from a join URL, the fingerprint from DNS) and ADR-032 (no Mattermost: its
 names ignored, the bridge writes the prompt record). A member's own view is ADR-035, the remark in an ask's thread
 ADR-031. The amendment of 2026-12-11 at the end (the console reads a home's threads) is proposed, not built;
-the one of 2026-12-23 (permission prompts in full, answered with the passkey) is built for 0.132.0 (#1380).
+the one of 2026-12-23 (permission prompts in full, answered with the passkey) is built for 0.132.0 (#1380); the one of 2026-12-30 (which machine an agent runs on, the graph's "Runs on" frames and the card's `left`) is built for 0.134.0 (#1623).
 Condensed on 2026-12-16 (#839): the decisions and their reasons stand below; the history of how each was reached is
 in the git history of this file.
 
@@ -2015,6 +2015,21 @@ that front end: it is the operators' view of the bus itself.
      can the time of the last post. A subject of its own that only consoles read would spare the agents these messages, at the price of
      a new right for every agent; instead the gap between two early presences grows with the agents on the bus
      ([RT-6.37](06-runtime-view.md#637-a-nats-senders-owner-and-presence) step 1).
+     Since #1623 the graph can frame the agents by the machine each runs on: a "Runs on" switch
+     in its head, off at start and not there at all when no shown agent states a machine. A frame is
+     labelled with the machine's name, one neutral screen glyph and a soft border wrapped around
+     its agents and no other (the agents' column is ordered by frame), grouped by the owner's
+     anchor, never the display name, so two owners' "Kubernetes" never merge, and an agent whose
+     person no attestation proves shares no frame; a frame takes no pointer; a frame whose agents
+     are all gone stays and is marked red when one vanished without signing off, grey when all
+     signed off or nothing states a reason — the card's `left` says which, `signed_off`, `vanished`
+     or `unknown`, nothing while the agent runs. The detail says "Runs on" too: the machine the
+     agent's own record states (`<presence>.machine.<owner>.<agent>`, display only), n/a when it
+     states none. An operator sees every record; a member sees the machines of their own agents
+     alone, and on another's agent the line is left out. The owner's right to see it holds past the
+     attestation's expiry, so under "Everyone" a group
+     that failed stays; under "Mine" and "Trusting me" an agent drops out at most 15 minutes
+     after its last login, as in the whole graph today.
    - Not back from the old Graph view: asks as nodes, edges to trusted humans and between agents (coordination,
      tasks, mandates) and transitive edges.
 

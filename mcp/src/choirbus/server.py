@@ -2078,7 +2078,7 @@ def login_info(reason: str = "", *, for_model: bool = False) -> dict[str, Any]:
         reason = _no_login_reason()
     out = login.describe(running.state() if running is not None else None, _cause_text, reason)
     if for_model and "code" in out and hostjoin.keeps_code_out(stats.client_name()):
-        for key in ("link", "code", "tell_human"):
+        for key in ("link", "code", "tell_human", "notice"):
             out.pop(key, None)
         out["shown"] = SHOWN_ELSEWHERE
     return out

@@ -15,6 +15,7 @@ import (
 //	channel post      <prefix>.ch.<channel>.<sender>
 //	direct message    <prefix>.dm.<recipient>.<sender>
 //	presence          <presence>.<owner>.<sender>
+//	machine record    <presence>.machine.<owner>.<sender>          (which machine the agent runs on, #1623; display only, read by the console alone)
 //	crown claim       <presence>.crown.<channel>.<sender>
 //	membership        <presence>.member.<channel>.<sender>   (an agent's channel, apart from the crown)
 //	ask record        <presence>.ask.<home>.<sender>         (its open asks, one record, only in its home; RT-6.43)
@@ -34,9 +35,12 @@ import (
 //
 // By token count: <presence>.<owner>.<sender> (3 tokens) is a presence, so an
 // owner named "crown", "member" or "ask" still gives a presence; the claim, the
-// membership and the ask record have 4 tokens. The ask record is one subject
-// per agent, never one per ask: an agent cannot fill the PRESENCE stream with
-// subjects of its own and push out presence, claims or account records. The
+// membership, the ask record and the machine record have 4 tokens, so an owner
+// named "machine" cannot collide with one (reserved besides, names.go). The
+// ask record is one subject per agent, never one per ask: an agent cannot fill
+// the PRESENCE stream with subjects of its own and push out presence, claims or
+// account records. The machine record is one subject per agent too, and no
+// right, filter or decision ever follows from the value it states (#1623). The
 // ask cards are one subject per ask, so on a stream of their own (ASKCARDS,
 // #667): its own max_bytes with the oldest discarded, so a flood by one agent
 // pushes out only cards, never a presence; the agent reads none of them.
@@ -110,7 +114,8 @@ func checkToken(s string) error {
 
 // permissions are what an agent may do: publish only under its own name as
 // the last token, in the channels it was granted and to other agents' direct
-// subjects, plus presence (under its owner), memberships in every granted channel and crown
+// subjects, plus presence (under its owner), its machine record (under the
+// same pinned owner, #1623, display only), memberships in every granted channel and crown
 // claims only in its home (the hello's Home, when it is granted): a guest could otherwise
 // claim the crown of a channel it only visits and block that home (RT-6.38); its one ask
 // record and its ask cards (#667), in that home alone, its STATS line (RT-6.43) and its requests, which the
@@ -137,6 +142,7 @@ func (s Subjects) permissions(agent, owner, home string, channels []string) jwt.
 	}
 	p.Pub.Allow.Add(s.Prefix + ".dm.*." + agent)
 	p.Pub.Allow.Add(s.Presence + "." + ownerToken(owner) + "." + agent)
+	p.Pub.Allow.Add(s.Presence + "." + MachineToken + "." + ownerToken(owner) + "." + agent) // which machine it runs on (#1623), display only
 	p.Pub.Allow.Add(s.Stats + "." + agent)
 	p.Pub.Allow.Add(s.Req + ".*." + agent)
 	p.Sub.Allow.Add(DeliverPrefix + "." + agent + ".>")
