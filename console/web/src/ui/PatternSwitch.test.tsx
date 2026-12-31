@@ -171,7 +171,7 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     const sign = () => p.all().find((e) => e.type === "button" && String(e.props["aria-label"] ?? "").startsWith("Sign:"))
     expect(p.renew()).toBeDefined() // the standing record, with its term
     expect(sign()).toBeDefined() // the ended record whose key was removed
-    p.pick("Coordinator", "Yes") // a change is picked: switched
+    p.pick("Reviewers", "Yes") // a change is picked: switched — the term stays, so Renew hides for the change alone
     expect(p.renew()).toBeUndefined()
     expect(sign()).toBeUndefined()
     expect(p.button("Save with passkey")).toBeDefined()

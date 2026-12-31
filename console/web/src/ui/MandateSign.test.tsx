@@ -194,6 +194,32 @@ describe("the mandate of a home signed by the person's passkey (ADR-025's amendm
     expect(Number(obj.until) - Number(obj.iat)).toBe(MANDATE_TERM)
   })
 
+  it("keeps \"Save with passkey\" off while the choice breaks a rule, and says the rule beside the button (#1892)", () => {
+    const p = page()
+    p.pick("web")
+    const until = p.tree().find((e) => e.type === "input" && e.props["aria-label"] === "Mandate of alpha until (optional)")
+    ;((until as unknown as { props: { onChange: (e: { target: { value: string } }) => void } })?.props.onChange)({ target: { value: "2020-01-01" } }) // a day in the past
+    expect(p.text()).toContain("The end date must lie after today.") // the rule's own word, where the button stands
+    expect((p.button("Save with passkey")?.props as { disabled: boolean }).disabled).toBe(true) // off while the choice breaks a rule
+  })
+
+  it("names the right thing in the last line: a set says \"take this mandate\", an end says \"end the mandate\" (#1892)", async () => {
+    const set = page()
+    set.pick("web")
+    ;(set.button("Save with passkey")?.props as { onClick: () => void }).onClick()
+    ;(set.button("Sign")?.props as { onClick: () => void }).onClick()
+    await vi.waitFor(() => { expect(set.acts).toHaveLength(1) })
+    expect(set.text()).toContain("take this mandate")
+    expect(set.text()).not.toContain("end the mandate")
+    const end = page({ mandate: STANDING })
+    end.pick("")
+    ;(end.button("Save with passkey")?.props as { onClick: () => void }).onClick()
+    ;(end.button("Sign")?.props as { onClick: () => void }).onClick()
+    await vi.waitFor(() => { expect(end.acts).toHaveLength(1) })
+    expect(end.text()).toContain("end the mandate")
+    expect(end.text()).not.toContain("take this mandate")
+  })
+
   it("sends nothing on where the signed record fails, and a later click tries both again", async () => {
     const net = { refuse: true }
     const p = page(undefined, net)
