@@ -14,6 +14,10 @@ What stays here: how to build, run and test the server, its settings, the
 Keycloak client and the deployment notes, and the few statements that stand
 nowhere else (under `## What it reads`).
 
+**The login:** the access token is **verified against the realm's JWKS** before
+anything is served (RISK-12), and nothing is stored on disk: a session lives in
+the process.
+
 **The unattended variant** is three settings: `CB_CONSOLE_METRICS_NKEY_SEED_FILE`
 (the seed of the console's subscribe-only nkey, whose two consumers the login
 service makes), `CB_CONSOLE_METRICS_TOKEN_FILE` (the Bearer scrape token), both
