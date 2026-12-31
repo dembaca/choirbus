@@ -100,12 +100,13 @@ A tool that needs your yes waits for you in the loop's turns too.
 
 Type `/choirbus-join` and the answer is yours alone: a waiting login's link and code first,
 then whether this session is on the bus (and as whom), else why not, and the NATS login state
-([RT-6.34](../docs/arc42/06-runtime-view.md#634-the-login-and-its-approval)). The hook runs
+([RT-6.34](../docs/arc42/06-runtime-view.md#634-a-host-logs-in-to-keycloak)). The hook runs
 `cli/choirbus-login.sh` — the one copy of the lines, the same script Claude Code's
 `/choirbus:join` runs, whose wording the OpenCode plugin and the pi extension share
 (`tests/vectors/login-lines.json`) — which finds this session's server as under Claude Code;
-without one it says why, with the last start's failure and its next step. The model never
-sees the prompt, the answer or the code, not later either, also after a resume.
+without one it says why, with the last start's failure and its next step. The prompt and its
+answer stay out of the model's context, also after a resume; the one way it sees a waiting
+login's link and code is `bus_info`.
 
 Type it alone, word for word: the hook matches `/choirbus-join`, `/choirbus-join again` and
 `/choirbus-join rotate` as they stand, so a longer line is an ordinary prompt that the model
@@ -138,9 +139,8 @@ cd /ABS/PATH/choirbus-vibe && git verify-tag v<x.y.z>   # an allowed-signers fil
 export CB_AGENT_HOMES='<home>'                    # the home, then guest channels
 export CB_JOIN_URL='https://<console>/join/<home>?owner=<you>'   # from the console's "Add agent"
 export CB_RESPONSIBLE_HUMAN='<you>'               # required beside CB_JOIN_URL, see below
-export CB_TRUSTED_HUMANS='<you>'                  # whose yes counts for your agents
-# and, where you use them: CB_SETTINGS_FINGERPRINT, CB_SETTINGS_URL,
-# CB_AGENT_LOBBY, CB_NATS_CA_FILE, CB_OWNER_PIN
+# and, where you use them: CB_TRUSTED_HUMANS (whose yes counts besides yours),
+# CB_SETTINGS_FINGERPRINT, CB_SETTINGS_URL, CB_AGENT_LOBBY, CB_NATS_CA_FILE, CB_OWNER_PIN
 
 # 3. install into the project
 scripts/vibe-plugin-install.sh --checkout "$PWD" --workspace /ABS/PATH/project
