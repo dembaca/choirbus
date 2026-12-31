@@ -52,7 +52,8 @@ export function readPattern(saved: SavedPattern | null, own: OwnPatterns | undef
   return { pattern: read.pattern, iat: read.iat, until: read.until, ...(read.reviewers ? { reviewers: true } : {}) }
 }
 
-/** The number of the newest record read back, which the next one must be above. */
+/** The number of the newest record read back, which the next one must be above: never of a record dated ahead whose
+ * signature did not check (`patternsOf`). */
 function readNumber(own: OwnPatterns | undefined, home: string): number {
   const found = own && patternOf(own, bare(home))
   if (found && "record" in found) return found.record.iat

@@ -7,6 +7,7 @@ vi.mock("react", async (orig) => (await import("./hookTestHelper")).hooksOver(aw
 import type { HomesAnswer, KeysView, Operator, PersonKey } from "../api/types"
 import { saveApprovals } from "../trust/approvalsStore"
 import { followNumber, loadFollows, saveFollow } from "../trust/followStore"
+import type { OwnPatterns } from "../trust/ownSettings"
 import { loadPattern, savePattern } from "../trust/patternStore"
 import { softPasskey } from "../trust/softPasskey"
 import { forget, render } from "./hookTestHelper"
@@ -21,6 +22,13 @@ import { followLook, OtherHomes, removedLook } from "./TrustFollow"
 
 removalPage(softPasskey(ORIGIN))
 
+/** A complete read of the own records in which none counts for the home. */
+const NOTHING_COUNTS: OwnPatterns = { found: new Map([["garden", { state: "none" }]]), full: [] }
+/** The switches of a home with neither record: Coordinator Yes, Reviewers No, both pressed. */
+const PRESSED_FALLBACK = new RegExp('aria-label="Coordinator of garden"><button type="button" aria-pressed="true">Yes</button>'
+  + '<button type="button" aria-pressed="false">No</button>.*aria-label="Reviewers of garden"><button type="button" aria-pressed="false">Yes</button>'
+  + '<button type="button" aria-pressed="true">No</button>')
+
 describe("RT-6.55 step 5 what ends with a passkey (#1768)", () => {
   it("lists each setting it signed, home by home, with what the hosts do without it", async () => {
     given.answer = came(...await everything())
@@ -34,10 +42,10 @@ describe("RT-6.55 step 5 what ends with a passkey (#1768)", () => {
   })
 
   it("signs a record with \"Designated Reviewers\" anew with them, also beside a coordinator (RT-6.70 step 8)", async () => {
-    for (const [over, now] of [[{ pattern: "coordinator", reviewers: true }, "Designated Reviewers"],
-      [{ reviewers: true }, "No coordinator, Designated Reviewers"]] as const) {
+    for (const [over, now, without] of [[{ pattern: "coordinator", reviewers: true }, "Designated Reviewers", "No designated reviewers"],
+      [{ reviewers: true }, "No coordinator, Designated Reviewers", "Coordinator, No designated reviewers"]] as const) {
       given.answer = came(["garden", await pattern(NOW - 9, over)])
-      expect(await table()).toEqual([["Coordinator", ["garden", now, "Coordinator"]]])
+      expect(await table()).toEqual([["Coordinator", ["garden", now, without]]])
       const [again] = (await plan()).signs
       expect(again?.record).toMatchObject({ reviewers: "designated", pattern: over.pattern ?? "ad-hoc" })
     }
@@ -411,9 +419,13 @@ describe("RT-6.55 step 5 a setting whose passkey was removed (#1768)", () => {
     const lost = new Map([["garden", at]])
     expect(patternKept("ann", "garden", lost)).toBeNull()
     expect(patternKept("ann", "garden", undefined)?.pattern).toBe("ad-hoc")
-    const draw = (view: KeysView) => render(() => PatternSwitch({ home: "garden", by: { api: given.api, anchor: "ann", view, lost }, tasks: null }))
+    const draw = (view: KeysView, own?: OwnPatterns) => render(() => PatternSwitch({ home: "garden", by: { api: given.api, anchor: "ann", view, lost, own }, tasks: null }))
     const left = { ...given.keys, keys: [given.laptop] }
-    expect(renderToStaticMarkup(draw(left))).toMatch(/aria-label="Coordinator of garden".*No coordinator: passkey removed/)
+    // read back, the removed key's record counts for nothing: Coordinator Yes, Reviewers No
+    expect(renderToStaticMarkup(draw(left, NOTHING_COUNTS))).toMatch(PRESSED_FALLBACK)
+    expect(renderToStaticMarkup(draw(left, NOTHING_COUNTS))).toMatch(/Coordinator of garden.*No coordinator: passkey removed/)
+    // not read back yet, and no host says: neither pressed (RT-6.70 step 8)
+    expect(renderToStaticMarkup(draw(left))).not.toContain('aria-pressed="true"')
     const off = flat(render(() => PatternSwitch({ home: "garden", by: { api: given.api, anchor: "ann", view: left, lost }, tasks: null, noRight: true })))
       .find((e) => e.props["aria-label"] === "Sign: No coordinator in garden")
     expect(off?.props).toMatchObject({ disabled: true, title: NO_RIGHT_TIP })
@@ -438,8 +450,8 @@ describe("RT-6.55 step 5 a setting whose passkey was removed (#1768)", () => {
     "a home whose own record ended says Coordinator alone where %s", (_why, iat, until, pattern = "ad-hoc") => {
       savePattern("ann", "garden", { pattern, iat, until })
       const drawn = renderToStaticMarkup(render(() => PatternSwitch({
-        home: "garden", by: { api: given.api, anchor: "ann", view: given.keys, lost: new Map([["garden", NOW]]) }, tasks: null })))
-      expect(drawn).toMatch(/aria-label="Coordinator of garden"/)
+        home: "garden", by: { api: given.api, anchor: "ann", view: given.keys, lost: new Map([["garden", NOW]]), own: NOTHING_COUNTS }, tasks: null })))
+      expect(drawn).toMatch(PRESSED_FALLBACK)
       expect(drawn).not.toContain("passkey removed")
       expect(drawn).not.toContain("Sign: No coordinator")
     })

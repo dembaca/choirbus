@@ -26,7 +26,7 @@ import { agentIn, maySave, type Mine } from "./useMyAgents"
 /** What holds where a setting stopped counting, in the hosts' own terms. */
 export const FALLBACK = { approvals: LEVEL_NAMES.all, requests: WITHOUT_RECORD, follow: "Off", pattern: "Coordinator", mandate: "This home's coordinator" } as const
 export const NO_APPROVALS = "No approvals, even with a new passkey"
-const AD_HOC = "No coordinator", REVIEWERS = "Designated Reviewers", UNKNOWN = "—"
+const AD_HOC = "No coordinator", REVIEWERS = "Designated Reviewers", NO_REVIEWERS = "No designated reviewers", UNKNOWN = "—"
 
 /** One home of a setting, before and after. `lost`: nothing gives it back. */
 export interface HomeChange { home: string; now: string; without: string; lost?: true }
@@ -224,7 +224,7 @@ function requests(j: Judged): Part {
 }
 
 interface PerHome<R> {
-  kind: HomeKind; label: string; now: (r: R) => string; without: string; found: Map<string, Found<R>>
+  kind: HomeKind; label: string; now: (r: R) => string; without: (r: R) => string; found: Map<string, Found<R>>
   /** Whether the kind can hold in the home at all, and whether the record does anything there. */
   holds: (home: string) => boolean
   counts: (home: string, r: R) => boolean
@@ -255,7 +255,7 @@ function perHome<R extends RecordOf>(j: Judged, { kind, label, now, without, fou
     const mine = byKey(f, j)
     if (copy > f.record.iat) { unsure(home); continue }
     if (mine === null || !mine.runs || !counts(home, mine.record)) continue
-    part.rows.push({ home, now: now(mine.record), without })
+    part.rows.push({ home, now: now(mine.record), without: without(mine.record) })
     if (j.last) continue
     const why = whyNot(home, mine.record)
     if (why === null) part.signs.push(again(kind, label, [home], mine.record))
@@ -266,7 +266,7 @@ function perHome<R extends RecordOf>(j: Judged, { kind, label, now, without, fou
 
 /** A follow holds while the person it names owns the home (RT-6.54 step 4). */
 const follows = (j: Judged): Part => perHome(j, {
-  kind: "follow", label: FOLLOW_LABEL, now: () => "Coordinator", without: FALLBACK.follow, found: j.own.follow,
+  kind: "follow", label: FOLLOW_LABEL, now: () => "Coordinator", without: () => FALLBACK.follow, found: j.own.follow,
   holds: (home) => (j.data.member ?? []).some((m) => m.name === home),
   counts: (home, r) => (j.data.member ?? []).some((m) => m.name === home && (r.owner === "any" || m.owner_anchor === undefined || r.persons.includes(m.owner_anchor))),
   kept: (home) => { const s = loadFollows(j.anchor)[home]; return s?.on && !s.unsigned && s.until > j.now },
@@ -276,10 +276,14 @@ const follows = (j: Judged): Part => perHome(j, {
 const patternSays = (r: Pick<PatternRecord, "pattern" | "reviewers">): string =>
   [r.pattern === "ad-hoc" ? AD_HOC : "", r.reviewers === "designated" ? REVIEWERS : ""].filter(Boolean).join(", ")
 
+/** What the home has instead of what the record set: a coordinator, no designated reviewers, or both. */
+const patternLacks = (r: Pick<PatternRecord, "pattern" | "reviewers">): string =>
+  [r.pattern === "ad-hoc" ? FALLBACK.pattern : "", r.reviewers === "designated" ? NO_REVIEWERS : ""].filter(Boolean).join(", ")
+
 /** Without a record that counts a home has a coordinator and no designated reviewers, so one that says so loses
  * nothing. One that is signed again keeps both of its switches as they stand (`signedAgain`). */
 const patterns = (j: Judged): Part => perHome<PatternRecord>(j, {
-  kind: "pattern", label: "Coordinator", now: patternSays, without: FALLBACK.pattern, found: j.own.pattern,
+  kind: "pattern", label: "Coordinator", now: patternSays, without: patternLacks, found: j.own.pattern,
   holds: (home) => j.data.owned.some((h) => h.name === home), counts: (_home, r) => patternSays(r) !== "",
   kept: (home) => {
     const s = loadPattern(j.anchor, home)
@@ -301,7 +305,7 @@ export function endStands(anchor: string, home: string, iat: number, now: number
  * owns the home. */
 const mandates = (j: Judged): Part => perHome<MandateRecord>(j, {
   kind: "mandate", label: FOLLOW_LABEL, now: (r) => `Coordinator of ${r.coordinator} until ${dayOf(r.until)}`,
-  without: FALLBACK.mandate, found: j.own.mandate, holds: () => true, counts: () => true,
+  without: () => FALLBACK.mandate, found: j.own.mandate, holds: () => true, counts: () => true,
   kept: (home) => { const s = loadMandate(j.anchor, home); return s !== null && s.coordinator !== "" && s.until > j.now },
   ended: (home, r) => endStands(j.anchor, home, r.iat, j.now),
 })

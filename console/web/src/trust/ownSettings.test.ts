@@ -131,4 +131,45 @@ describe("the person's `pattern` records read back (RT-6.70 step 8)", () => {
     expect(await at([], { ...keys, keys: [] })).toEqual({ state: "none" })
     vi.unstubAllGlobals()
   })
+
+  it("counts a record's time ahead only once its signature checked, also for the next number", async () => {
+    const { cred, keys } = await person()
+    const other = await person()
+    const older = await signed(cred, NOW - 100, true), ahead = await signed(cred, NOW + 7200, false)
+    const at = async (records: Delivered[]) => patternOf(await ownPatterns(records, "ann", keys, NOW), "alpha")
+    // the proofs of another record of the person's: its signature does not check
+    const swapped = (raw: Delivered["raw"], from: Delivered["raw"]): Delivered => {
+      const env = loads(raw) as Record<string, Json>
+      return { home: "alpha", raw: new TextEncoder().encode(JSON.stringify({ ...env, proofs: (loads(from) as Record<string, Json>).proofs })) }
+    }
+    const unchecked = [await signed(other.cred, NOW + 7200, false), swapped(ahead.raw, older.raw)]
+    for (const bad of unchecked) {
+      for (const order of [[older, bad], [bad, older]]) {
+        // the record in force stays, and with it the number the next record is signed above
+        expect(await at(order)).toMatchObject({ state: "in-force", record: { iat: NOW - 100 } })
+      }
+      expect(await at([bad])).toEqual({ state: "none" })
+    }
+    expect(await at([older, ahead, ...unchecked])).toEqual({ state: "doubt", why: "future", iat: NOW + 7200 })
+    vi.unstubAllGlobals()
+  })
+
+  it("cannot tell a home's pattern where no key on the list could check its record", async () => {
+    const { cred, keys } = await person()
+    const other = await person()
+    const at = async (records: Delivered[], list: KeysView) => patternOf(await ownPatterns(records, "ann", list, NOW), "alpha")
+    const mine = await signed(cred, NOW - 100, true), ahead = await signed(cred, NOW + 7200, true)
+    const unusable = { ...keys, rp_id: "", origin: "" }
+    for (const records of [[mine], [ahead], [mine, ahead]]) expect(await at(records, unusable)).toEqual({ state: "unknown" })
+    expect(await at([mine], { ...unusable, keys: [] })).toEqual({ state: "unknown" })
+    // an empty list that can be used: the person's record is by a key that is not on it (#1768)
+    expect(await at([mine], { ...keys, keys: [] })).toEqual({ state: "doubt", why: "suspended", iat: NOW - 100 })
+    // another person's record: on an empty list no key can check it, so nothing can be told of the person's own
+    const bob = { home: "alpha", raw: await patternEnvelope({ signer: "bob", signerKey: other.cred, home: "alpha", pattern: "ad-hoc",
+      now: NOW - 50, until: NOW - 50 + TERM_MAX, rp: "console.example", reviewers: true }) }
+    expect(await at([bob], { ...keys, keys: [] })).toEqual({ state: "unknown" })
+    // a list with keys tells it is not the person's: it counts for nothing, as at the hosts
+    expect(await at([bob], keys)).toEqual({ state: "none" })
+    vi.unstubAllGlobals()
+  })
 })
