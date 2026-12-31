@@ -22,6 +22,7 @@ from choirbus import askrefused, asks, channel, server
 
 OTHER = "someone-else"  # a member of the home whose answer could count for no ask of this session
 CARD_LOG = "the signed approval was refused (card)"
+CARD_MISMATCH_LOG = "the card does not match the ask"
 
 
 @pytest.fixture(autouse=True)
@@ -164,3 +165,48 @@ async def test_a_refusal_before_an_answer_that_counts_leaves_no_note_and_none_co
         assert askrefused.BOOK.items() == []
     finally:
         await w.inbox.close()
+
+
+async def test_a_console_that_showed_an_older_card_is_told_as_the_card_rule(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """#1881, 7dw7's first point: a console that shows an older wording sends that card's hash in the answer and in
+    the approval alike, so `_card_mismatch` is where its answer ends — the person is told there too, and the agent
+    hears the rule, whether or not the proof itself would have passed."""
+    w = _world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        older = "b" * 64
+        _card, env = _approval(w, card=older)  # the approval names the card the console showed
+        await w.answer("go", card=older, proof=env)  # and its answer carries the same hash
+        ((e, item),) = await w.items()
+        _the_notice(e, item, "card")
+        assert [(n.ask, n.rule) for n in askrefused.BOOK.items()] == [(ASK_ID, "card")]
+    finally:
+        await w.inbox.close()
+
+
+async def test_an_older_card_without_a_proof_stays_a_log_line(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Without a proof nothing was signed, so there is no signature to excuse: the log line as before."""
+    caplog.set_level(logging.INFO)
+    w = _world(monkeypatch, tmp_path)
+    try:
+        await w.inbox.ensure_connected()
+        await w.answer("go", card="b" * 64)
+        assert await w.items(timeout=0.3) == []
+        assert askrefused.BOOK.items() == []
+        assert CARD_MISMATCH_LOG in caplog.text
+    finally:
+        await w.inbox.close()
+
+
+def test_only_the_card_rule_asks_for_a_new_ask() -> None:
+    """#1881, 7dw7's fourth point: the ask is still open after every one of these, so four hints say to leave it open
+    and let the person answer again; only a card that moved needs a new ask. And every hint says the answer approves
+    nothing."""
+    for rule in ("iat-future", "not-pinned", "signer", "certificate"):
+        assert "ask again" not in server.REFUSED_HINTS[rule], rule
+        assert "open" in server.REFUSED_HINTS[rule], rule
+    assert "ask again" in server.REFUSED_HINTS["card"]
+    for rule, hint in server.REFUSED_HINTS.items():
+        assert "it approves nothing" in hint, rule

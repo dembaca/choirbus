@@ -403,7 +403,9 @@ PROVEN = {
         # #1843 (0.134.0): the marks file's ids with their hand-over time (`told_ids`), which this walk reaches; no
         # reader of a bridge record changed: the tags pass again
         # merged dev 17e94f200 (#1595, #1877) into #1623: both sides above, recomputed: the tags pass
-        "e57ed818dbb0088b77750e659c2f3bd77dc6d2dfa30ad4473a797752af2d8333",
+        # #1881 (0.135.0): the walk reaches approvals, whose `_check_ask` gained the rule `other-ask`; the records
+        # are unchanged and the tags read them as before, recomputed here: the tags pass
+        "dd6cb94739de1e5cbc8b6cfcddb96a1e596bdc9e8deffec5388f58e8b25f28f4",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

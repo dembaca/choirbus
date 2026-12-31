@@ -722,6 +722,8 @@ REPEAT = "the same answer again"  # a person's repeat of their last answer, the 
 # RT-6.56 step 5a (#1656): _verify_proof's word for an approval that holds in everything but the time; never logged
 RAN_OUT = "the signed approval ran out before it was read"
 EXPIRED = "expired"  # what a notice of that one says (RT-6.56 step 5a): the console answer's `expired`
+CARD = "card"  # RT-6.56 step 5b: the answer names a card the ask does not have any more (or a cut one)
+CARD_MISMATCH = "the card does not match the ask's"  # _card_mismatch's word for the first of the two
 # RT-6.56 step 5b (#1881): the rules of approvals.verify whose refusal is told to the agent and the person instead of
 # being logged. Every other one is a garbled, forged or another ask's approval: a log line, nothing told.
 NOTICED = frozenset({"card", "iat-future", "not-pinned", "signer", "certificate"})
@@ -5423,16 +5425,9 @@ class NatsPort:
             return NOT_OWN_ASK
         if ch != self._s.home:
             return "the ask is not in this session's home"  # the record lists the home's asks alone
-        try:
-            shown, card = natsbus.clean_ask(ask), natsbus.ask_card_sha256(ask)
-            full = natsbus.ask_card_sha256_v3(ask) if ask.cls else natsbus.ask_card_sha256_v2(ask)
-        except (UnicodeError, ValueError) as exc:  # no card a console could hash
-            return f"the card cannot be hashed ({type(exc).__name__})"
-        if why := self._card_mismatch(ask, got.card, shown.cut, card, full):
+        why, emoji, full = self._card_and_choice(ev, ask, got, cid)
+        if why:
             return why
-        emoji = console_emoji(got.choice, len(shown.answers))
-        if emoji is None:
-            return "the choice is none of the ask's answers"
         # a proof is checked off the loop (a lock on the nonces may wait); an answer without one never yields here
         bound = approvals.Binding(self.own_name(), ask.mm, ev.anchor, ev.stream_seq, int(ev.time * 1000))
         checked: str | Refusal
@@ -5442,11 +5437,7 @@ class NatsPort:
         if checked == RAN_OUT:
             return self._tell_notice(ev, ask, emoji, cid, EXPIRED)
         if isinstance(checked, Refusal):
-            # RT-6.56 step 5b (#1881): told only where the person's answer could count for this ask — _check_ask and
-            # the times come before any key is checked, so another member's answer would be no notice of theirs
-            if not self._may_count(ev.anchor):
-                return f"the signed approval was refused ({checked.rule})"
-            return self._tell_notice(ev, ask, emoji, cid, checked.rule)
+            return self._refusal(ev, ask, emoji, cid, checked.rule)
         if checked:
             return checked
         if why := await self._take_answer(ask, ev.anchor, emoji, nonce, bound):
@@ -5462,6 +5453,32 @@ class NatsPort:
                                         cid, replayed=ev.replayed, via=CONSOLE, answer_seq=ev.stream_seq,
                                         signed=signed, mark=self._pin(ch, ev.stream_seq)))
         return ""
+
+    def _card_and_choice(self, ev: natsbus.AnswerEvent, ask: natsbus.OpenAsk, got: natsbus.ConsoleAnswer,
+                         cid: str) -> tuple[str, str, str]:
+        """The card and the choice a console answer carries: (why it does not count, "", "") or ("", the emoji its
+        choice stands for, the ask's full card hash, which a proof must name). #1881: a console that showed an older card sends that hash in the answer and in the approval
+        alike, so the `card` rule's real case ends at `_card_mismatch` — told as step 5b's notice where a proof came
+        and the person's answer could count. An answer without a proof, and a cut card, keep the log line."""
+        try:
+            shown, card = natsbus.clean_ask(ask), natsbus.ask_card_sha256(ask)
+            full = natsbus.ask_card_sha256_v3(ask) if ask.cls else natsbus.ask_card_sha256_v2(ask)
+        except (UnicodeError, ValueError) as exc:  # no card a console could hash
+            return f"the card cannot be hashed ({type(exc).__name__})", "", ""
+        emoji = console_emoji(got.choice, len(shown.answers))
+        if why := self._card_mismatch(ask, got.card, shown.cut, card, full):
+            if emoji is not None and got.proof and why == CARD_MISMATCH and self._may_count(ev.anchor):
+                return self._tell_notice(ev, ask, emoji, cid, CARD), "", ""
+            return why, "", ""
+        return ("", emoji, full) if emoji is not None else ("the choice is none of the ask's answers", "", "")
+
+    def _refusal(self, ev: natsbus.AnswerEvent, ask: natsbus.OpenAsk, emoji: str, cid: str, rule: str) -> str:
+        """RT-6.56 step 5b (#1881): a refusal is told only where the person's answer could count for this ask
+        (`_may_count`): `approvals._check_ask` and the times come before any key is checked, so another member's
+        answer would be no notice of theirs. "" when told, REPEAT for one told before, else the log line."""
+        if not self._may_count(ev.anchor):
+            return f"the signed approval was refused ({rule})"
+        return self._tell_notice(ev, ask, emoji, cid, rule)
 
     def _tell_notice(self, ev: natsbus.AnswerEvent, ask: natsbus.OpenAsk, emoji: str, cid: str,
                      notice: str) -> str:
@@ -5625,7 +5642,7 @@ class NatsPort:
         bus = self._live()
         if cut or (bus is not None and bus.card_cut(ask.mm)):
             return "the card was cut"  # the console showed less than its wording: answer in the chat
-        return "" if hmac.compare_digest(got, v1) else "the card does not match the ask's"
+        return "" if hmac.compare_digest(got, v1) else CARD_MISMATCH
 
     async def _take_answer(self, ask: natsbus.OpenAsk, anchor: str, emoji: str,
                            nonce: tuple[str, int] | None, bound: approvals.Binding | None = None) -> str:

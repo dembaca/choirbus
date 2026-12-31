@@ -5595,7 +5595,7 @@ REFUSED_HINTS: Mapping[str, str] = {
              "sign the ask as it stands"),
     "iat-future": ("the person signed this answer on the console, but their clock is ahead of this host's by more "
                    "than a minute, so the approval looks signed in the future (RT-6.56): it approves nothing and the "
-                   "ask is still open. Ask them to set the clock of their machine, then ask again"),
+                   "ask is still open. Leave it open: ask them to set the clock of their machine and answer it again"),
     "not-pinned": ("the person signed this answer on the console, but this host holds no usable pin of its owner's "
                    "keys just now (RT-6.52), so every signature is refused: it approves nothing and the ask is still "
                    "open. Nothing the person does helps until the host holds the keys again: tell them, and go by "
@@ -5605,7 +5605,8 @@ REFUSED_HINTS: Mapping[str, str] = {
                "is still open. Tell them, and go by their words in the terminal"),
     "certificate": ("the person signed this answer on the console, but the session key behind it does not hold for "
                     "this host (another person's, another home's, or a key that changed since, RT-6.56): it approves "
-                    "nothing and the ask is still open. Ask them to sign in to the console again, then ask again"),
+                    "nothing and the ask is still open. Leave it open: ask them to sign in to the console again and "
+                    "answer it once more"),
 }
 
 
