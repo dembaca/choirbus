@@ -54,7 +54,8 @@ func noteNoRecord(ctx context.Context, name string) string {
 // listing nor the trust index, and keeps the homes the same rule as the first read still gives:
 // belongs for a membership (Readable by Who.reads, Sphere by Who.inSphere, with the home's group
 // record where groups count) and openHome for a home the trust index gave (Visible beyond
-// Readable, Answerable, Trust), and for a home of the role wish an open home the person (Who.Sub)
+// Readable, Answerable, Trust; Trust also holds the homes the person owns or belongs to, kept while
+// open, their membership not read again), and for a home of the role wish an open home the person (Who.Sub)
 // still owns, as WishTargets reads it. It only takes away: a home is never added. A home without a
 // record is kept only where the first read kept it for want of one (NoRecord): one that had a
 // record then and has none now is not open. A read that fails is the error.
