@@ -418,11 +418,13 @@ NOTICE_SEC = 7 * 86400  # the owner's notice before `until` (RT-6.62 step 11, #8
 
 
 def notice_due(now: float | None = None) -> Record | None:
-    """The `ad-hoc` record that counts now when its term ends within NOTICE_SEC: its owner's one notice is due
-    (RT-6.62 step 11, stall.term_notice). None in `coordinator`, in doubt, or with more than NOTICE_SEC left."""
+    """The record that counts now when its term ends within NOTICE_SEC and it ends something, `ad-hoc` or
+    "Designated Reviewers: Yes": its owner's one notice is due (RT-6.62 step 11, RT-6.70 step 8,
+    stall.term_notice). None for a plain `coordinator`, in doubt, or with more than NOTICE_SEC left."""
     now = time.time() if now is None else now
     rec, _why = current(now)
-    return rec if rec is not None and rec.pattern == AD_HOC and rec.until - now <= NOTICE_SEC else None
+    ends = rec is not None and (rec.pattern == AD_HOC or rec.reviewers)
+    return rec if rec is not None and ends and rec.until - now <= NOTICE_SEC else None
 
 
 def no_crown(now: float | None = None) -> bool:

@@ -767,3 +767,21 @@ async def test_taking_the_crown_starts_its_backoff_over(three: World, monkeypatc
     stall._save(NAME_ME, FROM=0)
     await stall.watch(Chat())  # type: ignore[arg-type]
     assert stall._read(NAME_ME)["FROM"] >= time.time() + stall.stall_sec() - 5
+
+
+@pytest.mark.parametrize("kind,what", [("coordinator", "Designated reviewers of this home end"),
+                                       ("ad-hoc", "Pattern ad-hoc and designated reviewers of this home end")])
+async def test_designated_reviewers_get_their_notice_before_they_end(three: World, alices_host: Any,  # noqa: F811
+                                                                     kind: str, what: str) -> None:
+    """RT-6.70 step 8, RT-6.62 step 11 (#1643): "Designated Reviewers: Yes" ends with its record after at most 90
+    days; seven days before, the same notice as for `ad-hoc`, saying what ends, without an `@`."""
+    at = int(alices_host.now) - SIGNED
+    until = int(alices_host.now) + 3 * DAY
+    assert pattern.offer(signed(rec(kind, at, until=until, reviewers="designated")), alices_host.now, sender=ALICE)
+    pattern.carrier_moved()
+    assert pattern.notice_due() is not None
+    chat = Chat()
+    await stall.term_notice(chat)  # type: ignore[arg-type]
+    (sent,) = notices(chat)
+    assert sent["message"].startswith(f"🔔 {what} {time.strftime('%Y-%m-%d', time.gmtime(until))} (UTC)")
+    assert "@" not in sent["message"]
