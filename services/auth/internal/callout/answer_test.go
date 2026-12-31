@@ -272,6 +272,22 @@ func (c *cl) personClaimsAt(t *testing.T, key nkeys.KeyPair, tok string, now tim
 // claimsOfKind is personClaimsAt with a connect name, the kind a member's reader asks for.
 func (c *cl) claimsOfKind(t *testing.T, key nkeys.KeyPair, tok, kind string, now time.Time) *natsjwt.UserClaims {
 	t.Helper()
+	uc, err := natsjwt.DecodeUserClaims(c.userJWTOfKind(t, key, tok, kind, now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return uc
+}
+
+// userJWT is the user JWT the service issues for the console token tok now, as encoded.
+func (c *cl) userJWT(t *testing.T, key nkeys.KeyPair, tok string) string {
+	t.Helper()
+	return c.userJWTOfKind(t, key, tok, "", time.Now())
+}
+
+// userJWTOfKind is the encoded user JWT of claimsOfKind.
+func (c *cl) userJWTOfKind(t *testing.T, key nkeys.KeyPair, tok, kind string, now time.Time) string {
+	t.Helper()
 	srv, _ := nkeys.CreateServer()
 	pub, _ := key.PublicKey()
 	nonce := "nonce-answer"
@@ -290,11 +306,7 @@ func (c *cl) claimsOfKind(t *testing.T, key nkeys.KeyPair, tok, kind string, now
 	if err != nil {
 		t.Fatal(err)
 	}
-	uc, err := natsjwt.DecodeUserClaims(userJWT)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return uc
+	return userJWT
 }
 
 // Through real agent logins and the trust index the login service writes

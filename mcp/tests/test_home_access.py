@@ -170,6 +170,28 @@ async def test_a_home_without_a_chat_id_comes_once_it_has_one(world: World) -> N
     await _the_home_came(w)
 
 
+async def test_bus_info_names_no_home_stage_it_itself_clears(world: World) -> None:
+    """RT-6.10 step 8: the check that clears a stale home stage runs before the answer is read.
+    While the credential's record is still being read, nothing clears the stage a start wrote, so
+    the first bus_info after the record is readable must not tell the person the home is missing
+    while that very call clears the stage."""
+    w = world
+    await w.start(*AWAY)
+    await w.events()  # the "false" of the start
+    real = w.port.check_homes
+    w.port.check_homes = lambda: None  # type: ignore[method-assign]  # the record is not read yet
+    try:
+        await w.renew(*ALL3)
+        (came,) = await w.events()
+        assert came["granted"] == "true" and w.port.home_missing() == ""
+        assert WHY in startstage.line()  # the stage the grant could not clear: no record to judge
+    finally:
+        w.port.check_homes = real  # type: ignore[method-assign]
+    info = await server.bus_info_dict()
+    assert WHY not in json.dumps(info), info.get("for_person")
+    assert startstage.current() == []  # cleared by that very call
+
+
 async def _the_home_came(w: World) -> None:
     port = w.port
     (event,) = await w.events()

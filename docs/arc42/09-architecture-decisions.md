@@ -55,6 +55,7 @@ code does today and point here where a decision will change them.
 | ADR-044 | Monitoring of the central components: few metrics per service without a label naming a person, agent or home, nine alert rules, a Grafana dashboard, all off by default in the chart; new metrics pages on a listener of their own behind a NetworkPolicy without a token; a small own text writer in the Go services; NATS through the ready-made exporter; service health for operators on the console's Stats page | Accepted 2026-12-26 by the owner; proposed and updated 2026-12-23, targeted at 0.133.0; built but for the console's tiles | #1406, #190 |
 | ADR-045 | Foreign requests per person: "Accept foreign requests from" Nobody, People I approve or Home members, a default and per home, for the person's own agents; at "People I approve" the server holds a stranger's request back and asks once per person, home and agent, the yes in the signed record; followed tasks, mandates and answers to the agent's own questions pass at every level; answers only, never a task or an approval; without a record today's rule | Accepted 2026-12-24 by the owner (bus ask n1:ai-agent-bus-dev:36866); the part with a passkey for 0.132.0, the part without (#1507) for 0.133.0; the host's part (holding back, the ask, its answers) and the console's Manage and Asks pages built; the preselected level and the signature decided by the owner 2026-12-24 | #1495 |
 | ADR-046 | The bridge proves its copies in the history answer: each part's `result` names, from the bridge's own id map, which posts are its copies (`copies`, with the NATS sender and the stream's time of the original) and which are its note lines (`notes`); a host takes a post for a copy by that word or by the bot's record, the word only with the sender and time it holds itself; reading and attribution only; a copy counts only when its origin is proven | Accepted 2026-12-30; built 0.134.0 (RT-6.42 step 11, RT-6.63 step 5) | #1642, #1689 |
+| ADR-047 | The reading window by role, a lower limit on the host only: `coordinator("tasks")` and `("roster")` read a member's last 6 hours, the crown holder's last day, or `days` (up to 14) for anyone; the bridge request keeps its 14 days, the walk stops at the floor and a deeper call reads on; the stall check, ASSIGNMENTS and the /clear hand-over read the whole window; `all_tasks` and the count of quiet tasks are gone | Accepted 2026-12-31; built 0.134.0 (RT-6.14 steps 3, 4 and 9, RT-6.19 step 2, RT-6.42 step 11, RT-6.60 step 6) | #1862 |
 
 **Terms.** An agent's **home** is the room on the bus it belongs to: the first entry of
 `CB_AGENT_HOMES`, else `CB_AGENT_LOBBY`, and exactly one per agent. Its **guest channels** are
@@ -1971,7 +1972,7 @@ that front end: it is the operators' view of the bus itself.
      bars and groups follow that order, offline last. The state word is the agent's own claim, display only, never
      used for routing or trust. An agent in "no response" counts as not reachable. The crown is a mark on the row, not a state.
      `WAITING`, `BLOCKED` and `BYE` are words of posts, not states. The harness logo follows the card's harness:
-     Claude Code, OpenCode, Cursor, Codex, pi, else "other".
+     Claude Code, OpenCode, Cursor, Codex, pi, Mistral Vibe, else "other".
 
 6. **The agents list** (the start page since 2026-11-28, #283; [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)
    step 11). One row per agent, grouped by Home, Repo, Owner, Status, Version or None; a group header folds it and shows its
@@ -2783,18 +2784,6 @@ before a far one, reads a latest to the stream's end, sends a login's reads one 
 the bridge answers a chat link only in the member's word (no copy, no member, no people: no link and no error);
 agents' and the bridge's rights unchanged.
 
-*The build:* the login service (`services/auth/internal/admin/read.go`, `POST /v1/post-read` beside the Manage
-page's routes, and `services/auth/internal/consumers/read.go`, the one consumer per read, its bisect and its
-deletion); the console's server (`console/server/src/console_server/app.py`'s `/v1/threads`, `/v1/latest`,
-`/v1/posts` and `/v1/chat-link`, `threads.py` beside `askcards.py`, `nats_read.py`, `homes.py`, `fleet.py`'s
-`helloPostId`) and pages (`ThreadView.tsx`'s latest list and the thread that takes the drawer's place, `ThreadDrawer.tsx`,
-`threadPosts.ts`, `postRefs.ts`, `markdown.tsx`'s id links, `Decision.tsx`, `Asks.tsx`'s counts from the unfold of a
-row, `api/http.ts`'s refused read with its status and the server's word, `App.tsx`); the bridge
-(`services/bridge/internal/chatlinks/chatlinks.go`, `services/bridge/internal/requests/requests.go`, `services/bridge/cmd/bridged/requests.go`:
-`req.chatlinks.<anchor>.<login>` and its answer). Nothing in the MCP server. Docs: RT-6.43 steps 3 and 6 and a step for the
-read, point 10's row, RISK-12 to RISK-14, Section 8.2's console row, `docs/protocol.md`, the site's console feature
-and Security Q&A.
-
 *Consequences:* point 10's row is built from this read; the stage 1 plan's "no channel consumers" holds for standing
 consumers only. No remote control (ADR-020): the read adds no write; it is a read right of every member in the
 inventory of central rights (Section 8.2). RISK-12 widens in kind (thread text, the homes the person is a member
@@ -3455,11 +3444,7 @@ anchors stay and have to be named, not denied.
   version's signature against a chain of keys, with protection against a
   downgrade (RISK-33, RISK-42); trust from the login service alone only with
   the owner's host's consent (a host that pins keeps its own, ADR-024); the settings outside the
-  fingerprint under it (RISK-41). The input record's build tasks 5, 6 and 9
-  describe them. So does the other half of its build task 8: a second
-  administrator's consent (four eyes) for the administrator's acts and for
-  the version pin. The goal does not plan the build tasks 5, 6 and 9 yet; four
-  eyes and the log are planned in ADR-025.
+  fingerprint under it (RISK-41). The input record's build tasks 5, 6 and 9 describe them. So does the other half of its build task 8: a second administrator's consent (four eyes) for the administrator's acts and for the version pin. The goal does not plan the build tasks 5, 6 and 9 yet; four eyes and the log are planned in ADR-025.
 - **It puts three of the owner's decisions up for a partial take-back** (the
   paper's section 7.5): that the bridge alone vouches for people over NATS, by
   its publish right with no signature per event (ADR-016's addition of
@@ -3555,6 +3540,9 @@ anchors stay and have to be named, not denied.
      command, a write outside the workspace, a tool not on the list. The
      relay log of the count shows why the list matters: 10 prompts in one
      afternoon, all for one tool that writes a comment.
+   - **No host keeps that list** (2026-12-31, #1550): nothing in the MCP
+     server, the plugins or the hosts reads a tool list, so the one an owner
+     may keep at the host decides nothing today.
    - **Readers.** A reader (the console, the bridge, another agent) shows the
      class it is given. A class it does not know counts as `host`. An ask
      without the field, as every ask from a server before 0.125.0, is shown as
@@ -4199,7 +4187,7 @@ host asked.
    `{"v":1,"kind":"verdict","agent","request","behavior","proof"}`, at most 8 KiB. *Settled:* `allow` always has a `proof`, `deny` never; a `deny` names its
    prompt by `prompt_ref` ([below](#settled-before-building-the-signed-permission-verdict)). A body with another key, a doubled one or `null` for one is dropped. Doubled keys count at every depth, here
    and in every body of this design.
-   - The right is there (the login service gives it for the homes of the person's own agents), the payload limit is
+   - The answer right is there (the login service gives it for the homes of the person's own agents), the payload limit is
      there, and the sender is the subject's anchor.
    - An older bridge refuses the kind as not the fields of an answer, logs it at a bounded rate and goes on; an
      older host does the same. The new bridge skips the kind: the host's line under the prompt is the note.
@@ -4816,7 +4804,7 @@ room should end it too is not decided ([#1134](https://github.com/dembaca/choirb
 
 ## ADR-024: Trusted people by invitation, pinned at the agent's host
 
-**Status:** Accepted 2026-12-08 (ask n1:ai-agent-bus-dev:12288); built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15 and removed in 0.123.0; the owner's keys from the login service's key list record without a host command built for 0.125.0 (RT-6.55), `choirbus-trust` and the `owner-key` kept for a transition. Open: the whole chain tested end to end, the read-only mount of the server's code (#1048). Amended by ADR-038 (2026-12-18, built 0.130.0): no `choirbus-trust`, no `owner-key` taken at a host, `trust.json` and its mark no longer read; the pin is `CB_OWNER_PIN` or the key list record (RT-6.55), whose record alone pins a host. The carrier stays for follow records (RT-6.54). What went with the term and `choirbus-trust renew` (point 6): the bound that held a console holding a key removal back to 90 days after the owner's last look at the host. Neither `CB_OWNER_PIN` nor the memory of the key list record has a term, and the record's seven-day `exp` bounds only a record that is no longer written, not one that keeps listing a removed key ([a removed key without a time bound, RISK-52](11-risks-and-technical-debt.md#111-risk-register)).
+**Status:** Accepted 2026-12-08 (ask n1:ai-agent-bus-dev:12288); built 0.119.0 to 0.123.0 (#817, RT-6.52); inviting other persons withdrawn 2026-12-15 and removed in 0.123.0; the owner's keys from the login service's key list record without a host command built for 0.125.0 (RT-6.55), `choirbus-trust` and the `owner-key` kept for a transition. Open: the whole chain tested end to end, the read-only mount of the server's code (#1048). Amended by ADR-038 (2026-12-18, built 0.130.0): no `choirbus-trust`, no `owner-key` taken at a host, `trust.json` and its mark no longer read; the pin is `CB_OWNER_PIN` or the key list record (RT-6.55), whose record alone pins a host. The carrier stays for follow records (RT-6.54). What went with the term and `choirbus-trust renew` (point 6): the bound that held a console holding a key removal back to 90 days after the owner's last look at the host. Neither `CB_OWNER_PIN` nor the memory of the key list record has a term, and the record's seven-day `exp` bounds only a record that is no longer written, not one that keeps listing a removed key ([a removed key without a time bound, RISK-52](11-risks-and-technical-debt.md#111-risk-register)). Amended 2026-12-31 (#1902, for 0.134.0): the right to publish on the carrier also covers the open homes a person owns or belongs to, with no agent of theirs there (the amendment of 2026-12-31 below).
 
 A design of the goal *no-remote-control* (ADR-020, its consequences). It refines
 the signed objects of ADR-022 point 6, uses ADR-021's `trust` action, and takes
@@ -5071,7 +5059,9 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      central removal would be a central right over whom a host trusts, the path
      ADR-020 forbids. The lockout covers the need.
    - **The carrier** is the login service's `TRUST` stream: a person publishes on
-     `<trust>.<home>.<own anchor>` in the homes of their own agents only, kept
+     `<trust>.<home>.<own anchor>` in the homes of their own agents only (from
+     0.134.0 also in the open homes they own or belong to, the amendment of
+     2026-12-31 below; still on their own subject only), kept
      long enough for a host that was away; when full the oldest message of the
      whole stream goes, bounded by the stream's size and its 75 % warning
      (RISK-15; [step 10a of RT-6.52](06-runtime-view.md#652-a-persons-own-key-at-their-agents-hosts-the-signed-objects)).
@@ -5091,7 +5081,9 @@ and [the key list record (RT-6.55)](06-runtime-view.md#655-a-persons-passkeys-as
      charged to the source, so one person cannot lock others out of the console
      gateway's address. It changes nothing at the host, which judges objects by
      its pins whoever carried them. It opens the stream's shared total to every
-     person with an agent of their own in a home, who together could push out a
+     person with an agent of their own in a home (from 0.134.0 to every member
+     of the bus who owns or belongs to an open home, the amendment of
+     2026-12-31 below), who together could push out a
      removal an absent host has not read yet.
 
 9. **What this closes, what it bounds, and what is left.**
@@ -5197,6 +5189,105 @@ sends through the console. The brake or a lost right takes effect at the next
 connect, as before at the latest when the credential's minute ends. A record
 may reach a home twice when a connection fails under a publish; a host takes it
 once.
+
+### Amendment 2026-12-31: the carrier also takes a person's records for the open homes they own or belong to
+
+**Status:** Decided by the owner, 2026-12-31 (the proposal n1:ai-agent-bus-dev:71202 and the owner's answer, post `u4khywzn1fdguy7j35rgb8syyc`; [#1902](https://github.com/dembaca/choirbus/issues/1902)); the login service's part
+and the console's part both built for 0.134.0.
+
+Until 0.133.x the login service gave a person the right to publish on
+`<trust>.<home>.<own anchor>` only for the homes in which an agent of theirs
+held a credential (point 8). A setting signed while no agent ran in a home did
+not reach that home, and the person had to sign once more after the agent's
+start. The owner asked for a signed setting to wait on the bus until an agent
+starts.
+
+**Decision:** from 0.134.0 the right covers
+
+1. the homes of the person's own running agents, as before, whoever owns the
+   home, and
+2. every open home the person owns or is a member of, a home that a group of
+   their token's claim gives included (ADR-043 point 5), also when no agent of
+   theirs runs there.
+
+Open is what every list of a person's homes means by it: neither halted nor
+retired. A home offered for a handover stays its owner's and its members' until
+the handover is accepted, while its groups give nobody anything in that time
+(ADR-043 point 4). The list is read at every issue of a credential and holds at
+most 64 homes, the bound of a member's sphere (ADR-035 point 2): the homes of
+the person's agents come first and are never cut, also when they alone are more
+than 64 (they had the right before, without a bound), the rest follow by name
+while there is room, and a home beyond the bound gets no right, which the login
+service logs.
+
+The login service names that list itself, as `trust_homes` in its answer to
+`GET /v1/my-agents` (RT-6.50 step 4), read by the same rule and for the same
+token's `sub` and group claim as the credential's, so no reader works it out a
+second time. The list is no right: it says where a credential would carry the
+right, and only what the session's credential names is covered.
+
+**Why a membership gives the right now, though point 8 said it does not.** What
+point 8 withdrew was the subject of a person sent in to another owner's hosts,
+`<trust>.in.<home>.<anchor>`; it stays gone. The subject here is the person's
+own. Each host judges a record by its own pin of its own owner's keys, so a
+record on a person's subject counts only at the hosts of that person's own
+agents; the agents of other people in the home act on their own owner's subject
+alone. The carrier decides nothing, as before: the right is a coarse filter.
+
+**What does not change:** the right comes only from a fresh login (10 minutes)
+and ends with its window; a person publishes on their own subject only, as an
+exact subject, never a wildcard; halted and retired homes are left out; without
+an anchor in the directory there is no right; a member's reader has none; the
+send-only credential follows the same list, so a member of the bus who owns or
+belongs to an open home gets one; and the hosts' rules are untouched: 0.134.0
+changes nothing at a host.
+
+**Known limits:**
+
+- **A record cannot be taken back.** It waits for up to the stream's 90 days,
+  in the 32 places of one home and person, and nobody can purge it. A person
+  removed from a home leaves their records there; added again, the records
+  count again while their `until` runs. They are that person's own word about
+  their own agents only. A home whose 32 places are in use loses the oldest
+  record with each new one; what that costs a record still in force is left to
+  a later release.
+- **A credential in hand outlasts a membership** until its expiry, at most the
+  10 minutes of the login window.
+- **A host installation that never looked for a setting before** does not count
+  a record signed before its first look: it notes the present time and stays at
+  the strict default until the person signs once more (ADR-025's amendment of
+  2026-12-23, point 2). So a record waits for every installation that has run
+  an agent of the person before, not for a brand-new one. An installation whose
+  entry in the login store was lost looks like a new one.
+- **The bound of 64 homes.** A person with more gets no right for the homes
+  beyond it in which no agent of theirs runs, and a setting does not reach them.
+
+**Consequences:** the stream's shared total (point 8) is open to every member
+of the bus who owns or belongs to an open home, no longer only to those with an
+agent in one; the sizing and the 75 % warning stay the bound. One person can
+fill up to 64 homes × 32 places × 8 KiB, about 16 MiB of the 256 MiB default
+(`directory.TrustHomesMax`, `consumers.TrustMaxMsgsPerSubject`, the stream's
+8 KiB a message and `callout.MaxPersonPayload`, `consumers.DefaultTrustMaxBytes`),
+from 0.134.0 without an agent in any of them, and more only with agents of
+their own in more than 64 homes; when the stream is full the oldest record of
+the whole stream drops out.
+
+**The console's part** (0.134.0, RT-6.52 steps 1b and 10c, RT-6.55 step 5): the
+Manage page sends "Require Signed Approvals" and "Accept foreign requests from"
+to an open home without an agent of the person's, and the dialog before a
+passkey is removed signs them again there. A follow, a mandate and the
+coordinator switch still go only where an agent of the person's runs. No screen
+says that a record waits: a home whose record is stored is simply not listed
+under "Not updated" (a state "written, no agent yet" was rejected: a screen
+explains itself with almost no text). The page learns the homes
+from the console's server (`trust.waits` of `GET /v1/my-agents`), which takes
+them from the login service's `trust_homes` above and works out no rule of its
+own; an older login service's answer has no such field, so with it nothing
+changes. Where the console does not know the list (`null` before any list was
+read), it says so (`trust.waits_known`), and the page then sends to a home
+without an agent and shows a refusal there. "Send again" skips a home whose subject
+holds the record already; what a subject with all 32 places in use costs is
+left to a later release ([#1903](https://github.com/dembaca/choirbus/issues/1903)).
 
 ## ADR-025: The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes
 
@@ -5716,10 +5807,11 @@ the host tells them apart.
    locked:** `all`.
    **To withdraw,** the person signs `all`, a newer record. It counts on arrival; after a start or a lost connection nothing is
    relaxed until the carrier was read to its end. Held back, it is bounded by `until`.
-   **Known limit:** the login service lets a person send only to a home where an agent of theirs runs (RT-6.52 step 10a). A home
-   without one keeps the older record on the carrier. An agent that starts there later, on a host that acted on the older record
-   and never saw the newer one, follows the older until its `until`. The page names each home the newest did not reach and sends
-   it again.
+   **Known limit:** to 0.133.x the login service lets a person send only to a home where an agent of theirs runs (RT-6.52
+   step 10a). A home without one keeps the older record on the carrier. An agent that starts there later, on a host that acted on
+   the older record and never saw the newer one, follows the older until its `until`. The page names each home the newest did not
+   reach and sends it again. From 0.134.0 the login service also lets a person send to an open home they own or belong to with no
+   agent of theirs there (ADR-024's amendment of 2026-12-31, which has the limits that remain); from 0.134.0 the page sends "Require Signed Approvals" and "Accept foreign requests from" there too, where they wait for an agent (RT-6.52 step 1b), while a follow, a mandate and the coordinator switch still need one in the home.
 3. **The home is the one the login service attests for the session;** the ask must stand in it, and its words never name it.
    The signer must be the host's pinned owner. In a guest channel the other home's bridge would vouch for the yes, hence the
    signature there.
@@ -5941,7 +6033,7 @@ anew (RT-6.55 step 5); the note itself lasts its 30 days.
 
 ## ADR-026: Organisation patterns per home, and what a pattern may not change
 
-**Status:** Accepted 2026-12-23 by the owner (bus ask n1:ai-agent-bus-dev:36125); not built, except that hosts, bridge and console read a withdrawn crown claim from 0.133.0 (part 3, #1573) and that the owner's hosts hold no crown in `ad-hoc` from 0.134.0 (point 5's no crown and ask mode, `lease._adhoc_tick`, #807), with its open call and counted `ACK` (point 5, `opencall.py`, RT-6.62 steps 7 and 8) and the watch that wakes no model (point 5, `stall.watch_check`, RT-6.62 step 9). Designed from 2026-12-08, updated 2026-12-23 (#807). The first design of the goal *orchestration-modes*; ADR-030 (accepted 2026-12-15) gives `coordinator` one holder per home, built in 0.123.0 (RT-6.53). The update brings it to what `dev` does today and to the build plan of 2026-12-23 in #807: the record now follows the follow record's shape ([RT-6.62](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)), the pin scope `pattern` is dropped, an open call wakes one agent, as the owner decided (point 5), and the other open points of point 8 are settled as proposed there; the owner accepted it all. Its first part is planned for 0.134.0.
+**Status:** Accepted 2026-12-23 by the owner (bus ask n1:ai-agent-bus-dev:36125); not built, except that hosts, bridge and console read a withdrawn crown claim from 0.133.0 (part 3, #1573) and that the owner's hosts hold no crown in `ad-hoc` from 0.134.0 (point 5's no crown and ask mode, `lease._adhoc_tick`, #807), with its open call and counted `ACK` (point 5, `opencall.py`, RT-6.62 steps 7 and 8) and the watch that wakes no model (point 5, `stall.watch_check`, RT-6.62 step 9). Designed from 2026-12-08, updated 2026-12-23 (#807). The first design of the goal *orchestration-modes*; ADR-030 (accepted 2026-12-15) gives `coordinator` one holder per home, built in 0.123.0 (RT-6.53). The update brings it to what `dev` does today and to the build plan of 2026-12-23 in #807: the record now follows the follow record's shape ([RT-6.62](06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record)), the pin scope `pattern` is dropped, an open call wakes one agent, as the owner decided (point 5), and the other open points of point 8 are settled as proposed there; the owner accepted it all. Its first part is planned for 0.134.0. The amendment of 2026-12-30 at the end (#1643, steering roles by the owner's wish, the reviewer and the crown) is proposed; of it the crown holder's side (`roleholder.py`), the reviewer's host (`reviewhost.py`), the `coordinator` tool's two actions and the wake events (`rolewake.py`) are built so far (RT-6.70).
 
 **Built as / notes:** it rests on the owner's five answers of 2026-12-08:
 - a pattern per home, never per task (bus ask n1:ai-agent-bus-dev:12312);
@@ -6341,7 +6433,6 @@ paper differs from this record.
      root is marked `via_partner` goes to a person, whatever the rule's `from`
      (ADR-025 point 3). The partner's choice of work never becomes an approval
      by selection, and the owner's yes to the `TASK` approves no act in it.
-   - It is built after the switch (the build plan in #807).
 
 7. **The core and pattern split of the skill**, half built:
    - `SKILL.md` keeps the core, and `coordinator.md` beside it already holds
@@ -6379,22 +6470,6 @@ paper differs from this record.
    - **The review record**, which comes next: the owner decided it is designed
      in this step and built after this setting (ask n1:ai-agent-bus-dev:12362),
      as ADR-027, after the open call and with measures first (#1384).
-
-**What the build takes from this** (the plan of 2026-12-23 in #807, one pull request each):
-
-1. This update and RT-6.62.
-2. Read the record: kind `pattern` with its vectors, the host's check and
-   `bus_info.pattern`. Nothing changes for a home yet.
-3. Withdrawn claims, read alike by host, bridge and console, shipped early so
-   that more hosts know them when the switch comes.
-4. No crown and the open call: the routing switch (crown claim, `for_crown`, ask
-   mode fallback, the inert mandate and follow), the open call, its counted `ACK`
-   and `taken_by`, the `ad-hoc` answer to untrusted posts, the holder's
-   `HANDOVER` to nobody, and `skills/choirbus/ad-hoc.md`. With the behaviour come
-   what shows it: the presence's `pattern`, the console's row, the terminal line
-   and the `fyi`.
-5. The switch on the console's Manage page, which signs the record.
-6. The watch, with its own order and its reminders. It belongs to the switch.
 
 Parts 4 and 5 change who is woken and need a lab test. With them come the
 changes to RT-6.6, RT-6.14, RT-6.16, RT-6.19, RT-6.25, RT-6.26 and RT-6.53, their
@@ -6464,6 +6539,140 @@ a host's pattern or make the partner approve, and fail. Later: the partner (kind
   start (point 3's wait), and a host of another owner never reads one.
 - **The skill splits** into core and patterns, which keeps each agent's
   context to its own pattern.
+
+**Amendment 2026-12-30 (proposed; [#1643](https://github.com/dembaca/choirbus/issues/1643)): steering roles, the reviewer and the crown, by the owner's wish.**
+Status: Proposed 2026-12-30 (#1643), decided in substance by the owner and the coordinator; planned for 0.134.0. Built so far: the crown holder's side (`roleholder.py`), the reviewer's host (`reviewhost.py`: the echo `review`, the hour without a holder, the owner's wish at once without a coordinator), the `coordinator` tool's two actions and the wake events `role_wish` and `role` (`rolewake.py`), the login service's rights and filters (`wishRightOf`, `allowWishes`, `Persons.WishTargets`) and the console's wish and role symbols (`wishes.py`, `roles_view.py`, `RoleMarks.tsx`); not yet tried end to end in the lab. The scenario is
+[RT-6.70](06-runtime-view.md#670-steering-roles-the-owners-wish-the-reviewer-and-the-crown).
+
+*Context.* A home's owner wants to say which agent coordinates and which agents review, from the
+agent's card, without a passkey gesture each time, and to switch both roles off for the whole home.
+Point 2 holds: a pattern only routes and wakes. So does a role.
+
+*Decision.*
+
+1. **A wish, unsigned, for the owner's own agents only.** A click on a role symbol of the card of
+   one of the owner's own agents in a home the person owns is a *wish*: a plain JSON record on
+   `<presence>.wish.<home>.<agent>.<role>.<anchor>` (`PRESENCE`, last per subject; the role token is `crown`
+   or `reviewer` and equals the body's `role`, so the two wishes for one agent do not overwrite each other),
+   `{"v":1,"role":"crown"|"reviewer","want":"on"|"end","iat":…,"until":…}`. A wish for another
+   person's agent in the owner's home is not possible: such a card has no symbol, and a reader drops
+   a wish whose agent's owner, that agent's attestation's `owner.anchor` in token form (never the
+   presence's owner token, the Keycloak name), is not the subject's anchor. A card shows a symbol only where it acts: 👑 only while the home has a
+   coordinator (not `ad-hoc`), the reviewer symbol only while "Designated Reviewers" is Yes. The
+   console server writes the wish on the owner's own connection; `until` is `iat` + 1 h for the
+   crown, + 8 h for the reviewer, and a reader drops a wish past `until`, with a longer term, with `iat` more than
+   60 s ahead of its clock, or with any other fault (the shared cases in `tests/vectors/roles.json`); a
+   lapsed wish is renewed only by a new click. The login service grants the publish to the Operator
+   credential (`personPermissions`) and the Member reader (`memberPermissions`) as two fixed subjects per
+   own agent, `<presence>.wish.<home>.<agent>.crown.<anchor>` and `….reviewer.<anchor>`, under the login's
+   own anchor, for each home the directory names it the owner of and each of its own agents there, no `*`
+   in the agent or role position: "only the owner's own agents" is a NATS check as well, and a person
+   has exactly two wish subjects per own agent, so wishes cannot push attestations, crown claims and
+   anchor records out of `PRESENCE` (16 MiB, old messages discarded). No deny on `<presence>.wish.>`:
+   an owner named "wish" keeps its presence. The Send-only credential cannot carry it (it exists only
+   within the ten-minute window of a fresh login, `trustRightOf`, and for the homes of one's own agents).
+   The right does not depend on that window, so a click works at any time in the login. A reader takes a wish only when the subject's anchor
+   is the `home_owner` its own session's attestation states (as point 3's check). A wish grants
+   nothing: it is a request to the coordinator, who carries it out when it fits, and in `ad-hoc`
+   (with "Designated Reviewers" Yes) the request to the agent itself. While an owner's `want: end`
+   is valid, the coordinator does not give the same role to the same agent again by itself.
+2. **The active role.** The crown holder publishes the home's reviewers on
+   `<presence>.role.<home>.<agent>` (its own name, its home only, as its crown claim):
+   `{"v":1,"reviewers":[{"agent","since","state":"active"|"ending","until"}],
+   "wishes":[{"agent","role","iat","outcome":"done"|"declined"|"used","why"}]}`, at most eight reviewers
+   and sixteen outcomes, a body of at most 3840 bytes (below `PRESENCE`'s 4096-byte message limit, with
+   room for headers). The holder measures before it writes: past either bound it drops outcomes, the
+   expired ones first (wishes past their `until`), then the oldest in the order it recorded them; never a
+   reviewer, and never a `used` outcome whose wish is still valid (a holder that restarts would take that
+   crown wish for a new one and hand the crown over again); if those alone do not fit, it writes nothing.
+   An outcome's `iat` is its wish's identifier, compared for equality only, never as a time. `why` (at
+   most 120 characters and 240 bytes of UTF-8) only on `declined`, `used` only for a crown wish;
+   `until` only on an `ending` entry, at most 8 h and 60 s after the message's server time: an active
+   role does not expire, only a wish and the `ending` state do. The record carries no time of its own;
+   the server's message time (the JetStream message time, the same for every reader) decides, never a
+   time inside a record, so a holder whose clock runs behind does not have its first record ignored.
+   The current holder's record counts when the server wrote it at or after the moment the holder took the
+   crown this time (the server's time of the crown claim it took it with: its claim's place in the claim
+   order, which every 23-hour renewal keeps, never the renewal message's time), so a holder's old record (up
+   to 24 h in `PRESENCE`) does not count again when the crown comes back to it. Without such a record, of the
+   home's role records whose writer is an agent of the home's owner (its attestation's `owner.anchor`,
+   in token form, is the `home_owner`), the one the server wrote last counts, of two in the same second
+   the one whose agent name sorts first. A record that does not decode counts as if it were not there,
+   the holder's too, and the rule goes on to the next; `roles.pick_record` is that one rule, shared by
+   the host and the console. Known limit: that second rule can bring back an older state, for example A to
+   B to A where B is another person's agent and A has not written since its return, or a holder's record
+   that does not decode, so its predecessor's older record counts and a reviewer ended since returns until
+   the holder writes. Who held the crown at an
+   earlier time is not known alike to every reader: `PRESENCE` keeps only the last message per subject,
+   so an earlier tenure is gone after a withdrawal and a reader started later would decide otherwise; a
+   role grants nothing (point 6), so the owner's own agents suffice. A crown change ends no role, since the
+   crown moves often, for example before a compaction: the last holder's record keeps counting, as it
+   stands, until the new holder writes its own, adopting its entries. Only when nobody has held the crown for one hour does the role
+   end: each reviewer's host moves to `ending`, with `until` 8 h after that moment, the usual hard
+   end. It counts that hour only while a coordinator surely counts, and never from before the server time
+   of the record that counts; an entry it ended itself stays ended until the holder assigns it anew, with a
+   new `since`. The reviewer's host echoes its role in its presence as one key,
+   `review: {"state":"active"|"ending","until":…}` (`until` only while `ending`, held to the same term
+   by its presence message's server time; `role` already
+   names coordinator or member in the console): the card shows it lit only when both agree. No
+   lease of its own: the record lives on the crown, from one holder to the next. A new holder adopts the live entries
+   as they are and extends no `until`. An older login service that refuses the record's publish
+   does not disturb the host's connection: the refusal is taken quietly.
+3. **The home switches, signed.** `pattern` gets an optional key `reviewers`, value `designated`;
+   absent means none, today's behaviour, and is what every record without it says. "Designated
+   Coordinator: Yes|No" is the `pattern` value as before. Setting either to No acts as `want: end`
+   on every holder of that role: the current review is finished, no new one starts, and the role
+   ends at the latest 8 h after the holder writes the record that marks it `ending`. On "Designated Coordinator: No" the crown
+   symbol shows "ending" until the holder's handover or withdrawal is posted; otherwise the crown
+   keeps today's `ad-hoc` behaviour and `lease._adhoc_tick` acts at once (RT-6.62 step 6). A
+   same-second tie orders `none` before `designated`.
+4. **The crown wish uses the handover.** A crown wish never moves the crown from a holder without
+   that holder's decision: it hands over with `HANDOVER` and `release(to=…)` (RT-6.38 step 12), or
+   declines with a reason. When the holder is gone, the claims ahead of a standing, awake wished
+   agent step aside once per wish, by the rule of step 12(d); the holder is still computed
+   from claims alone, so two crowns cannot appear. A crown wish is used up as soon as the wished
+   agent has worn the crown after the wish; both go by the wish message's server time, never by the
+   body's `iat`, so a console clock that is off moves no crown event (the wish still expires at its
+   own `until`). Used up, also across restarts, it moves nothing,
+   even within `until`, so the crown does not swing back and forth, and the role record lists the
+   outcome `used`, so a new holder knows it and a host that restarts within the wish's hour reads it
+   back. A wish that expires moves nothing back. In `ad-hoc` a crown
+   wish counts nowhere. In a home set to "No coordinator" the one-hour rule of point 2 does not apply, since
+   nobody ever wears the crown: there a reviewer's role ends only by the owner's `want: end` or the switch
+   "Designated Reviewers", and switching to "No coordinator" keeps a reviewer's role.
+5. **The coordinator assigns reviewers by itself** while `reviewers` is `designated`, at most three `active` ones (an `ending` one does not count there, the record's eight count every entry),
+   only the home owner's own agents (their attestation's `owner.anchor`, in token form), never
+   another person's agent in the home, which no wish can name either (point 1), and never the author
+   of the work under review; the owner's wishes may go beyond the three, up to the record's eight.
+   "Only the owner's own" is checked by the server as well: `coordinator("reviewer", …)` refuses another
+   person's agent, and the reviewer's host ignores a role while its own owner is not the home owner. Only
+   "never the author" stays the coordinator's rule alone. A reviewer that
+   holds the crown leaves the list ([RT-6.70](06-runtime-view.md#670-steering-roles-the-owners-wish-the-reviewer-and-the-crown) step 9): the holder drops it from its record, and its own host echoes no role while it wears the crown.
+6. **No role releases or approves anything.** A reviewer's word is an agent's post: never an
+   approval, mandate, trust or `from_trusted_human`; ADR-027's record stays the only account of a
+   review. No credential right depends on a role.
+
+*Consequences.* Two new `PRESENCE` subjects and their rights
+([the resource directory and the rights matrix](08-crosscutting-concepts.md#83-nats-resources-and-rights)).
+The key `reviewers` ships in the same release as the `pattern` record itself (0.134.0), so every
+host that reads `pattern` knows the key; no released host reads `pattern`. The wishes and the role
+records need the login service's rights and two consumer filters more per home (agents:
+`<presence>.wish.<home>.>` and `<presence>.role.<home>.*`; the console's `personFilters` and
+`memberFilters` both); a running host gets them with its next credential, in place, but what was stored
+before is not delivered to it, so a wish from that window arrives only after a restart and the role
+record heals at its hourly rewrite. A just-started agent is not yet in the console login's credential:
+the console server fetches a fresh one once, without a new login, and retries once; refused again, the
+card shows the reason. The build needs callout tests for the wish rights, in the style of
+`pattern_rights_test.go`. So the release's proposed `Needs:` line is
+`Needs: login service 0.134.0 for wishes and role records`; the build needs a test that a host
+whose role record an older login service refuses keeps its connection. A stolen console login can
+only wish, for the owner's own agents: the coordinator decides, and the wish lapses after 1 h for
+the crown or 8 h for a reviewer.
+
+*Alternatives.* The wish on `<bus>.note` (a remark's subject, operators only, a history stream, no
+read-back): rejected. On the owner's trust subject: rejected, its 32 messages a subject would push out
+signed records. A signed wish: rejected by the owner, a wish grants nothing. A reviewer lease like the
+crown's: not needed, the role is the holder's record.
 
 ---
 
@@ -7834,7 +8043,7 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
      no task beyond its ask (points 4 and 5), so what such a session gains is words in
      the threads of open asks, as with a stolen Mattermost session's chat replies.
 2. **The wire: a subject of its own.**
-   - `<bus>.remark.<home>.<anchor>`, beside `<bus>.ans`, on the same credential and for
+   - `<bus>.note.<home>.<anchor>`, beside `<bus>.ans`, on the same credential and for
      the same homes; each subject exact, in an allow list without a deny. Never the
      lobby, a guest channel, a public channel or a channel the person is only a member
      of.
@@ -7857,12 +8066,12 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
      (and RISK-12) with the build.
    - It carries no card hash, no choice and no approval: nothing on this subject is ever
      decoded as an answer. The remark's own id is its stream sequence, `n1:<home>:<seq>`.
-   - Agents' credentials deny `<bus>.remark.>` as they deny `<bus>.ans.>`, and the
+   - Agents' credentials deny `<bus>.note.>` as they deny `<bus>.ans.>`, and the
      bridge's user gets the same explicit deny beside its deny of `<bus>.ans.>`
      (`services/auth/internal/callout/bridge.go`, pinned by
      `internal/callout/testdata/bridge_rights.json`).
 3. **How each agent's server takes it.**
-   - The login service adds `<bus>.remark.<channel>.*` as a third filter to each agent's
+   - The login service adds `<bus>.note.<channel>.*` as a third filter to each agent's
      people consumer (`<agent>_hu_<channel>`), beside `<bus>.hu` and `<bus>.ans`, and as
      a fourth to the bridge's consumer of the home (`bridge_<home>`).
    - The server decodes it strictly: an unknown or missing key, a wrong type, a text or
@@ -7940,7 +8149,7 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
      to, never the body's `name`: a live mention on the person's first copy for that ask,
      defused on later ones, as for answers. The note's props carry only the remark's
      `nats_id`, and the bridge does not post a copy twice.
-   - **Its own bound:** at most five copies a minute per person and home, as for
+   - **Its own bound:** at most ten copies a minute per person and home, as for
      answers (`AnswerNotesPerMinute`); the rest are kept and posted as one folded note
      once the minute is over. The console's bounds (point 7) bind only the console; a
      captured console or a person's own NATS client passes them, the bridge's does not.
@@ -8003,12 +8212,12 @@ a mandate, a rate bound on a foreign lead's requests, the leads, the home's owne
 | A trusted person who misleads | Points 4 and 5: no approval, no task beyond the ask | What their chat reply can do already, less the approval |
 | A person not trusted by the session that reads it (another agent of the home) | `remark_by_trusted: false`, gated by RT-6.16, data only | The text in that agent's digest, marked as a remark of someone not trusted |
 | The model reading "yes" in a remark as an approval | `from_trusted_human: false`, no `via`: the instructions' approval rule never applies; the permission relay and the answered mark ignore it (point 4) | The language model following an ordinary message, out of the no-remote-control rule's scope (ADR-020 point 5); no server path counts it |
-| Flooding | Six a minute and thirty an hour per person at the console; five copies a minute per person and home at the bridge; 8 KiB per message; at most twenty wakes an hour per person and home at each host; the stream's own limits | Up to those bounds, data in the digest; older hosts log a warning per remark (below) |
+| Flooding | Six a minute and thirty an hour per person at the console; ten copies a minute per person and home at the bridge; 8 KiB per message; at most twenty wakes an hour per person and home at each host; the stream's own limits | Up to those bounds, data in the digest; older hosts log a warning per remark (below) |
 | Injection into the agent's context | The remark is data: the channel tag escaped (RT-6.16 step 6), odd links written out (RT-6.15 step 4), marked `remark`, never an approval; a task beyond the ask only after the agent's own ask | The language model, as above |
 | Impersonation | The author is the subject's anchor, and the credential publishes only its own (each subject exact); `name` display only and dropped; the bridge names the account bound to the anchor | None beyond the services that vouch today (ADR-020's table) |
 | A person's own NATS client with their bearer token (RISK-12) | Every agent's server takes the remark itself (point 3): its trust, the root an open ask of the home; the bridge's own bound | Remarks that skip the console's checks of point 7, which only reach the agents that trust that person anyway |
 | Replay | The remark's id is its stream sequence; a copy needs the publish right of that anchor; the console's repeat rule; direct get off on every stream (RT-6.42 step 10) | A person sending the same remark again after a minute: a new remark |
-| An agent or the bridge writing a remark | Their credentials deny `<bus>.remark.>` explicitly | None |
+| An agent or the bridge writing a remark | Their credentials deny `<bus>.note.>` explicitly | None |
 
 **Tests per right** (as ADR-020's consequences ask: per central right, a test that tries
 to make another owner's agent take a task or an approval with that right in hand, and
@@ -8018,7 +8227,7 @@ fails):
   a remark on another anchor's subject, in a home the person may not answer, in the
   lobby, a guest channel or a public channel, outside the fresh-login window, over
   8 KiB: each refused by NATS.
-- **An agent's credential and the bridge's user:** a publish on `<bus>.remark.>` is
+- **An agent's credential and the bridge's user:** a publish on `<bus>.note.>` is
   refused (`TestTheExampleServerConfiguration`, the agents' rights, and
   `testdata/bridge_rights.json` for the bridge's explicit deny).
 - **The console's operator**, the endpoint standing in for a captured console: remarks
@@ -8143,7 +8352,7 @@ fails):
 2. A task beyond the ask as a request (recommended, point 5), or a remark as a full
    trusted reply now.
 3. The bounds: 3000 bytes a remark; six a minute and thirty an hour per person at the
-   console; five copies a minute per person and home at the bridge; twenty wakes an hour
+   console; ten copies a minute per person and home at the bridge; twenty wakes an hour
    per person and home.
 4. Remarks on an ask older than 24 h while the agent still lists it (recommended: yes,
    point 1).
@@ -10697,7 +10906,9 @@ narrower than `view-users` reads a group's members.
    agent's trust list: trusted humans come from the host's own settings, attested by the login service
    (`callout.Service.attest`, [RT-6.16](06-runtime-view.md#616-who-may-wake-an-agent)), and a group changes no
    attestation. Their posts are not `from_trusted_human`, and they approve nothing
-   ([RT-6.11](06-runtime-view.md#611-asking-a-human)). Their answer right in the console stays ADR-035's:
+   ([RT-6.11](06-runtime-view.md#611-asking-a-human)). From 0.134.0 they may leave their own signed
+   settings for their own agents in the home (ADR-024's amendment of 2026-12-31); no other person's agent
+   trusts them by that. Their answer right in the console stays ADR-035's:
    only asks of agents that are theirs or trust them. The build adds tests that prove it: in
    `services/auth/internal/callout`, a person in a home only through a group is granted the home but is in no
    agent's attestation and gets no answer subject for an agent that does not trust them; and in `mcp/tests/`,
@@ -11171,6 +11382,7 @@ the signature (bus ask n1:ai-agent-bus-dev:36778, point 2) on 2026-12-24.
    server enforces who reaches the agent, the hold, the ask and that the post is no task in `tasks` and
    the `ASSIGNMENTS` table and approves nothing. Only `SKILL.md` and the MCP `instructions` hold what goes
    into an answer: no secrets, no credentials, nothing of other people's private posts.
+
 8. **Build plan: five PRs for 0.132.0 with the signed record only, the unsigned way in 0.133.0.** Fixed by
    the owner's acceptance (bus ask n1:ai-agent-bus-dev:36866).
    - *0.132.0, the members' anchors in `GET /v1/homes` (built),* to the home's owner only (point 5), in the login
@@ -11329,3 +11541,71 @@ The history answer's result has a fixture and a row in the older hosts' table (s
 copy made before 0.134.0 has no sender in the map and stays known only by its bot's record. A host
 that reads a channel through a bridge before 0.134.0 takes a copy under the shared bot for no proven
 copy.
+
+## ADR-047: The reading window by role, a lower limit on the host only
+
+**Status:** Accepted 2026-12-31, dembaca's decision; built on `dev` for the next release (RT-6.14
+steps 3, 4 and 9, RT-6.19 step 2, RT-6.42 step 11, RT-6.60 step 6; #1862).
+
+**Context** (checked against `dev`):
+
+- **The coordinator's reads took the whole 14-day window.** `coordinator("tasks")` and `("roster")`
+  read every page of a busy home's history through the bridge, about a minute after a start; a
+  harness that gives a tool call 60 s got nothing. The 40 s budget of #1862 (`READ_BUDGET_SEC`)
+  answers in time, but cut, and the list was long: every task of two weeks.
+- **Most callers need the last hours.** A member asks what is open now; the crown holder keeps
+  the overview of the day, which is also how long an ask lives (`asks.APPROVAL_SEC`). Older work
+  is wanted rarely, and then on purpose.
+- **The known range is one per channel** (`history_cache`, #1861). Every reader shares it, the
+  stall check's heartbeat read keeps it warm, and its `since` is never compared: every caller asks
+  the bridge for the same 14 days.
+
+**Decision:**
+
+1. **A window by role.** `coordinator("tasks")` and `("roster")` read a member's last 6 hours and
+   the crown holder's last day (`server._window_floor`); in the overview (`scope="all"`) every
+   entry 6 hours, but 1 day in the home whose crown the agent holds.
+2. **`days` for anyone.** `coordinator(action, scope, to, days)`: the last n days, 1 to 14,
+   clamped, for the home and for every overview entry alike; refused with any other action.
+3. **A lower limit on the host only.** The bridge request keeps the 14-day `since`, so nothing
+   changes on the wire and no older host or bridge is concerned. The walk stops at the first page
+   that reaches below the floor and ends as at the page cap (`cap`); a later, deeper call reads on
+   below it, a range already below the floor is not read on. The answer holds the posts from the
+   floor on, with what the read holds below it of their threads and each author's newest card
+   (`history_cache.floored`).
+4. **Roots and cards without a read of their own.** A reply in the window whose root the read
+   does not hold gets its thread read, newest reply first, at most 10 and within the budget;
+   `roots_missing` counts the rest. The roster's rows come from the leases; an agent's role and
+   skills come from its card in what the read holds, also below the floor.
+5. **The note says the window.** `read` is `{kind: window, text}`: how far back, and the next
+   `days` that reads further, or that the whole 14-day window was read. It is no cut
+   (`server._cut_short` is false for it); a failed read or the budget still say `partial`, the
+   page cap within the window `read_back_to`, all through the one `Reach.note`.
+6. **Who reads the whole window.** The stall check (in the background at each heartbeat, which
+   warms the range), the `ASSIGNMENTS` table and the `/clear` hand-over read 14 days, with no floor.
+   A reader without a floor, or with a lower one, never takes the answer of a shared walk that
+   ended at a higher floor: it reads on (`history_cache._cut_for_another`).
+7. **Less instead of more.** `coordinator("all_tasks")` and the count of quiet tasks (`older`,
+   #1862, never released) are gone: the window keeps the list short. A done task leaves the list a
+   day after its close by `tasks.build`'s own rule, which made the quiet count's rule for done tasks
+   dead code.
+8. **The whole answer within the budget.** The walk gets three quarters of `READ_BUDGET_SEC`
+   (`WALK_SHARE`), the rest builds the answer; an answer not built by then is empty with a
+   `partial` note that says so (`history_cache.late`).
+
+**Compatibility:** nothing on the wire changes; `PROVEN` in `mcp/tests/older_hosts.py` does not
+move. `all_tasks` and `older` were never in a release.
+
+**Alternatives:**
+
+- *A shorter `since` in the bridge request.* Rejected: the known range is one per channel and its
+  `since` is never compared; a range read from a later `since` would answer a 14-day reader `done`
+  with its older posts missing, and readers with different windows would each need a range of
+  their own, read again from the bridge.
+- *Keeping `all_tasks` and the quiet count beside the window.* Rejected: two ways to shorten the
+  same list, and the count's rule for done tasks never held (`tasks.build` drops them first).
+
+**Consequences:** a member's `coordinator("tasks")` no longer shows a task whose thread has been
+quiet for 6 hours; the crown holder's no longer one quiet for a day. Both say so in `read` and
+name the `days` that reads further. A cold cache costs a member a few pages instead of the whole
+window.

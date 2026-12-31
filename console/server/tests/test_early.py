@@ -544,6 +544,20 @@ async def test_the_ask_is_checked_again_after_the_wait(console, monkeypatch) -> 
     assert reader.sent == []
 
 
+async def test_a_second_wish_for_a_fresh_agent_waits_for_the_renewal_the_first_asked_for() -> None:
+    """RT-6.70: two clicks in quick succession (crown, then reviewer) for an agent that started after the connect:
+    the second waits for the credential the first asked for instead of being refused at once."""
+    trig = early.Trigger(early.Limits(wish=early.Limit(gap=0.0)), lambda: {"dev"})
+    first = asyncio.create_task(trig.renew_for_wish("dev", "a", 0))
+    await settle()
+    second = asyncio.create_task(trig.renew_for_wish("dev", "a", 0))
+    await settle()
+    assert not second.done() and trig.due.is_set()
+    trig.ready(trig.dialing())
+    assert await first and await second
+    assert await trig.renew_for_wish("dev", "a", trig.standing) is False   # that renewal came: no second one
+
+
 # --- the trust right of a home of the person's own agents (#1812) ----------------------------
 
 def trust_view_of(t: early.Trigger, member: bool = False) -> Any:
@@ -763,3 +777,188 @@ async def test_the_memory_survives_a_slower_ask_of_the_same_session() -> None:
     got = await slow
     assert got["covered"] == ["dev", "lab"]       # its own list, cut with it
     assert t.right_homes == {"dev", "lab", "ops"}  # nothing deleted, only added
+
+
+# --- the trust right of an open home without an agent (#1902) ---------------------------------
+
+OLDER = app.TrustHomes()                      # a login service before 0.134.0: its answer has no `trust_homes`
+UNKNOWN = app.TrustHomes(unknown=True)        # null before any list, or a value that is none
+
+
+def listed(*homes: str) -> app.TrustHomes:
+    """The login service's list of the homes of the trust right, the agents' homes among them."""
+    return app.TrustHomes(frozenset(homes))
+
+
+async def test_the_trust_state_names_the_open_homes_without_an_agent() -> None:
+    """#1902 (RT-6.52 step 10a, 1b): from 0.134.0 the login's credential also writes the open homes
+    the person owns or belongs to, with no agent of theirs there: `waits` names them and `covered`
+    holds those the session's credential has. The homes the session saw first count as covered;
+    one that comes later is covered by the one early renewal the state asks for; one that left
+    the list (halted, retired, left) is in neither any more."""
+    person = _fresh_person()
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    rows = [{"home": "dev", "last_login": 100}]
+    got = await app._trust_state(trust_view_of(t), rows, person, listed("dev", "lab", "ops"))
+    assert got == {"left": got["left"], "covered": ["dev", "lab", "ops"], "waits": ["lab", "ops"]}
+    assert t.dials == 1                                   # no renewal was asked for
+    asyncio.get_running_loop().call_later(0.0, lambda: renewed(t, 400))
+    got = await app._trust_state(trust_view_of(t), rows, person, listed("dev", "lab", "new", "ops"))
+    assert got["covered"] == ["dev", "lab", "new", "ops"] and got["waits"] == ["lab", "new", "ops"]
+    assert list(t._tried_right) == ["new"]
+    got = await app._trust_state(trust_view_of(t), rows, person, listed("dev", "new"))
+    assert got["covered"] == ["dev", "new"] and got["waits"] == ["new"]
+
+
+async def test_a_later_open_home_is_not_covered_before_its_renewal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1902: the credential names the homes of its issue, so a home that came since is written
+    only by a newer one; none is asked for once the login's window is over, and the page's
+    fresh login brings one then."""
+    monkeypatch.setattr(early, "ANSWER_WAIT_SEC", 0.05)
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    await app._trust_state(trust_view_of(t), [], _fresh_person(), listed("lab"))
+    got = await app._trust_state(trust_view_of(t), [], _fresh_person(), listed("lab", "new"))
+    assert got["covered"] == ["lab"] and got["waits"] == ["lab", "new"]    # asked for, did not come
+    stale = auth.Operator(username="pat", display="Pat", groups=("staff",), sub="sub-pat",
+                          auth_time=time.time() - 10_000)
+    dials = t.dials
+    got = await app._trust_state(trust_view_of(t), [], stale, listed("lab", "new", "newer"))
+    assert got == {"left": 0, "covered": ["lab"], "waits": ["lab", "new", "newer"]} and t.dials == dials
+    renewed(t, 500)                                       # the scheduled one
+    got = await app._trust_state(trust_view_of(t), [], _fresh_person(), listed("lab", "new", "newer"))
+    assert got["covered"] == ["lab", "new", "newer"]
+
+
+async def test_an_older_login_service_gives_no_home_without_an_agent() -> None:
+    """#1902: a login service before 0.134.0 refuses the publish in a home without an agent, and
+    its answer names no `trust_homes`: the state is the one of #1812, agent homes only, and it
+    does not say that anything is unknown."""
+    person = _fresh_person()
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    rows = [{"home": "dev", "last_login": 100}]
+    got = await app._trust_state(trust_view_of(t), rows, person, OLDER)
+    assert got == {"left": got["left"], "covered": ["dev"]}
+    got = await app._trust_state(trust_view_of(t), rows, person)
+    assert got == {"left": got["left"], "covered": ["dev"]}
+    got = await app._trust_state(SimpleNamespace(reader=None), rows, person, OLDER)
+    assert got == {"left": got["left"], "covered": ["dev"]}
+
+
+async def test_the_agents_homes_in_the_list_do_not_wait() -> None:
+    """#1902: the login service's list holds the agents' homes too, first; `waits` is the list
+    without the homes of the agents of this answer, and nothing here bounds or sorts it anew:
+    70 homes the login service names are 70."""
+    person = _fresh_person()
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    rows = [{"home": "zz-a", "last_login": 100}, {"home": "zz-b", "last_login": 100}]
+    got = await app._trust_state(trust_view_of(t), rows, person, listed("zz-a", "zz-b", "lab"))
+    assert got == {"left": got["left"], "covered": ["lab", "zz-a", "zz-b"], "waits": ["lab"]}
+    got = await app._trust_state(trust_view_of(t), rows, person, listed("zz-a", "zz-b"))
+    assert got == {"left": got["left"], "covered": ["zz-a", "zz-b"]}       # read, and none waits
+    many = [f"h{n:02d}" for n in range(70)]
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    got = await app._trust_state(trust_view_of(t), rows, person, listed("zz-a", *many))
+    assert got["waits"] == many and got["covered"] == [*many, "zz-a", "zz-b"]
+
+
+async def test_a_session_that_sends_per_signature_covers_every_waiting_home() -> None:
+    """#1902: a member's credential and a send-only session's are made at the send, so they name
+    every home the login service gives then: `covered` is the agents' homes and the waiting ones.
+    Neither needs a reader for it: the list is the login service's own word. Where the list is
+    not known, such a session says so and covers the agents' homes alone."""
+    person = _fresh_person()
+    member = SimpleNamespace(reader=SimpleNamespace(member=True, early=None))
+    send_only = SimpleNamespace(reader=None)
+    for view in (member, send_only):
+        got = await app._trust_state(view, [{"home": "dev"}], person, listed("dev", "lab"))
+        assert got == {"left": got["left"], "covered": ["dev", "lab"], "waits": ["lab"]}
+        got = await app._trust_state(view, [{"home": "dev"}], person, listed())
+        assert got == {"left": got["left"], "covered": ["dev"]}
+        got = await app._trust_state(view, [{"home": "dev"}], person, UNKNOWN)
+        assert got == {"left": got["left"], "covered": ["dev"], "waits_known": False}
+        got = await app._trust_state(view, [{"home": "dev"}], person, OLDER)
+        assert got == {"left": got["left"], "covered": ["dev"]}
+
+
+def test_the_login_service_s_list_in_its_four_cases() -> None:
+    """#1902 (RT-6.50 step 4): `trust_homes` absent is a login service before 0.134.0; null keeps
+    the list the session read last and is unknown with none; `[]` is read and empty; a list is
+    kept, only its strings. Any other value is unknown, and deletes nothing kept."""
+    view = SimpleNamespace(trust_homes=None)
+    assert app._trust_homes(view, {"agents": []}) == app.TrustHomes(None, False)
+    assert app._trust_homes(view, ["junk"]) == app.TrustHomes(None, False)
+    assert app._trust_homes(view, {"trust_homes": None}) == app.TrustHomes(None, True)   # null, none kept
+    assert app._trust_homes(view, {"trust_homes": []}) == app.TrustHomes(frozenset(), False)
+    assert view.trust_homes == frozenset()
+    assert app._trust_homes(view, {"trust_homes": None}) == app.TrustHomes(frozenset(), False)
+    got = app._trust_homes(view, {"trust_homes": ["dev", 7, None, "", "lab", ["x"], {"name": "y"}]})
+    assert got == app.TrustHomes(frozenset({"dev", "lab"}), False) and view.trust_homes == {"dev", "lab"}
+    assert app._trust_homes(view, {"trust_homes": None}) == app.TrustHomes(frozenset({"dev", "lab"}), False)
+    for odd in ("dev", 7, True, {"dev": 1}):
+        assert app._trust_homes(view, {"trust_homes": odd}) == app.TrustHomes(None, True)
+    assert view.trust_homes == {"dev", "lab"}             # and the next null has it again
+    assert app._trust_homes(view, {"agents": []}) == app.TrustHomes(None, False)   # an older one: no list, none unknown
+
+
+async def test_a_list_not_known_yet_is_no_empty_one() -> None:
+    """#1902: before the first list of the login service is read nothing is known of the open
+    homes: the state says so (`waits_known`), and the first list that is known is the session's
+    first, so its homes count as older than the credential and no renewal is asked for them."""
+    person = _fresh_person()
+    for unknown in (UNKNOWN, OLDER):
+        t = trigger_of(Fleet(), "dion")
+        renewed(t, 200)
+        rows = [{"home": "dev", "last_login": 100}]
+        got = await app._trust_state(trust_view_of(t), rows, person, unknown)
+        assert got == {"left": got["left"], "covered": ["dev"], **({"waits_known": False} if unknown.unknown else {})}
+        got = await app._trust_state(trust_view_of(t), rows, person, listed("dev", "lab", "ops"))
+        assert got["covered"] == ["dev", "lab", "ops"] and got["waits"] == ["lab", "ops"] and "waits_known" not in got
+        assert t.dials == 1 and not t._tried_right        # no renewal was asked for
+
+
+async def test_an_unknown_list_forgets_no_home_seen() -> None:
+    """#1902: known and covered, then a call with an unknown list, then known again: still
+    covered, and no renewal. The homes seen before are no later ones after it; a list known to
+    be empty stays a first list, so a home that comes after it waits for its renewal."""
+    person = _fresh_person()
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    await app._trust_state(trust_view_of(t), [], person, listed("lab"))
+    got = await app._trust_state(trust_view_of(t), [], person, UNKNOWN)
+    assert got == {"left": got["left"], "covered": [], "waits_known": False}
+    assert t.open_seen == {"lab"} and t.right_homes == {"lab"}     # the memory was not asked, and kept
+    got = await app._trust_state(trust_view_of(t), [], person, listed("lab"))
+    assert got["covered"] == ["lab"] and t.dials == 1 and not t._tried_right
+    t = trigger_of(Fleet(), "dion")
+    renewed(t, 200)
+    got = await app._trust_state(trust_view_of(t), [], person, listed())    # known, and empty
+    assert got == {"left": got["left"], "covered": []}
+    asyncio.get_running_loop().call_later(0.0, lambda: renewed(t, 400))
+    got = await app._trust_state(trust_view_of(t), [], person, listed("new"))
+    assert got["covered"] == ["new"] and list(t._tried_right) == ["new"]
+
+
+async def test_a_list_unknown_for_a_while_keeps_the_waiting_homes_covered() -> None:
+    """#1902: a home whose agent ended stays covered as a waiting one by the session's memory
+    alone. A state made while the list is unknown names no waiting home, and takes none from
+    that memory: the home is covered again with the next known list, without a renewal."""
+    person = _fresh_person()
+    for unknown in (UNKNOWN, OLDER):
+        t = trigger_of(Fleet(), "dion")
+        renewed(t, 200)
+        await app._trust_state(trust_view_of(t), [{"home": "dev", "last_login": 100}], person, listed("dev", "lab"))
+        got = await app._trust_state(trust_view_of(t), [], person, listed("dev", "lab"))   # the agent ended
+        assert got["covered"] == ["dev", "lab"] and got["waits"] == ["dev", "lab"]
+        got = await app._trust_state(trust_view_of(t), [], person, unknown)
+        assert got == {"left": got["left"], "covered": [], **({"waits_known": False} if unknown.unknown else {})}
+        got = await app._trust_state(trust_view_of(t), [], person, listed("dev", "lab"))
+        assert got["covered"] == ["dev", "lab"] and got["waits"] == ["dev", "lab"]
+        assert t.dials == 1 and not t._tried_right        # no renewal was asked for
+        # a home that left a known list is forgotten as before
+        got = await app._trust_state(trust_view_of(t), [], person, listed("lab"))
+        assert got["covered"] == ["lab"] and t.right_homes == {"lab"}

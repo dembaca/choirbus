@@ -2,12 +2,13 @@
 // judged here (trust/ownSettings.ts), and kept in this browser where they are newer than its own copy, so every part
 // of the page works from one copy and an older record never takes its place again.
 import { useCallback, useEffect, useRef, useState } from "react"
+import { SignedOutError } from "../api/http"
 import type { ConsoleApi, KeysView, TrustOwn } from "../api/types"
 import { loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { followNumber, loadFollows, saveFollow, type SavedFollow } from "../trust/followStore"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { checkSigner, listUsable, parseEnvelope } from "../trust/envelope"
-import { ownSettings, requestsAt, type ApprovalsRecord, type Delivered, type FollowRecord, type Found, type HomeKind, type OwnSettings, type RequestsRecord } from "../trust/ownSettings"
+import { ownSettings, patternsOf, requestsAt, type ApprovalsRecord, type Delivered, type FollowRecord, type Found, type HomeKind, type OwnPatterns, type OwnSettings, type RequestsRecord } from "../trust/ownSettings"
 import {
   APPROVAL_HOMES_MAX, APPROVAL_LEVELS, b64u, FOREIGN_LEVELS, LIFE, normalAnchor, SignedObjectError, TERM_MAX, unb64u, type ApprovalLevel, type ForeignLevel,
 } from "../trust/signedobj"
@@ -20,8 +21,9 @@ import { loadKey, nowSec } from "./TrustParts"
 /** The homes whose newest record is by a key the person removed since, each with its number: nothing holds there. */
 export type LostHomes = ReadonlyMap<string, number>
 
-/** What was read of the two whole settings. The follows are only kept; `lost`: of the follows, the patterns and the mandates. */
-export interface OwnRead { approvals: Side; requests: Side; lost?: Record<HomeKind, LostHomes> }
+/** What was read of the two whole settings. The follows are only kept; `lost`: of the follows, the patterns and the mandates;
+ * no `patterns`: not read; `patternsAt`: when this browser read them (s, `remember`). */
+export interface OwnRead { approvals: Side; requests: Side; lost?: Record<HomeKind, LostHomes>; patterns?: OwnPatterns; patternsAt?: number }
 export const ALL_READING: OwnRead = { approvals: READING, requests: READING }
 export const ALL_UNREAD: OwnRead = { approvals: UNREAD, requests: UNREAD }
 
@@ -187,6 +189,7 @@ async function judged(anchor: string, got: TrustOwn, keys: KeysView, copies: Cop
   keepRequests(anchor, records, own.requests, requests)
   keepFollows(anchor, own.follow)
   return {
+    patterns: patternsOf(own),
     approvals: { ...approvals, ended: highest(gone.approvals), ...refusedOf(own, "chat-approvals", own.approvals) },
     requests: { ...requests, ended: highest(gone.requests), ...refusedOf(own, "foreign-requests", own.requests),
       nobody: records.some((r) => requestsAt(own, r.home)[0] === "nobody") },
@@ -195,18 +198,38 @@ async function judged(anchor: string, got: TrustOwn, keys: KeysView, copies: Cop
 }
 
 /** What each person's readings gave so far, for the page's life: `api` lives as long as the page. */
-const known = new WeakMap<ConsoleApi, Map<string, OwnRead>>()
+const known = new WeakMap<ConsoleApi, Map<string, { read: OwnRead; turn: number }>>()
+let asked = 0
 
-function remember(api: ConsoleApi, anchor: string, got: OwnRead, came: ReadonlySet<string>): OwnRead {
-  const people = known.get(api) ?? new Map<string, OwnRead>()
+function remember(api: ConsoleApi, anchor: string, got: OwnRead, came: ReadonlySet<string>, turn: number): OwnRead {
+  const people = known.get(api) ?? new Map<string, { read: OwnRead; turn: number }>()
   known.set(api, people)
-  const was = people.get(anchor) ?? ALL_READING
+  const kept = people.get(anchor)
+  if (kept && kept.turn > turn) return kept.read // an older, slower answer replaces no newer one
+  const was = kept?.read ?? ALL_READING
   const next = {
     approvals: sideAfter(was.approvals, got.approvals, came), requests: sideAfter(was.requests, got.requests, came),
     lost: got.lost ?? was.lost,
+    patterns: got.approvals.state === "reading" ? was.patterns : got.patterns, // kept while it reads anew
+    patternsAt: got.approvals.state === "reading" ? was.patternsAt : nowSec(),
   }
-  people.set(anchor, next)
+  people.set(anchor, { read: next, turn })
+  for (const heard of hearing) heard()
   return next
+}
+
+const hearing = new Set<() => void>()
+
+/** What the page's readings of this person gave so far (`remember`), drawn anew with each one; it asks for nothing
+ * itself: undefined until the Manage page, or another view that reads, has read once. */
+export function useKnownOwn(api: ConsoleApi, anchor: string): OwnRead | undefined {
+  const [, setHeard] = useState(0)
+  useEffect(() => {
+    const heard = (): void => { setHeard((n) => n + 1) }
+    hearing.add(heard)
+    return () => { hearing.delete(heard) }
+  }, [])
+  return known.get(api)?.get(anchor)?.read
 }
 
 /** One reading, with what the earlier ones of this person gave. Whatever fails, in the server's answer or here, is
@@ -215,20 +238,35 @@ export async function readOwn(api: ConsoleApi, anchor: string): Promise<OwnRead>
   return (await looked(api, anchor)).read
 }
 
-/** The same; `reads`: the server still reads. */
-async function looked(api: ConsoleApi, anchor: string): Promise<{ read: OwnRead; reads: boolean }> {
-  const answer = await api.trustOwn().catch(() => null)
+/** The own `pattern` records of this very reading only (the switch's second read, RT-6.70 step 8): judged from a
+ * complete answer to this call, undefined where the server still reads, the read failed or could not be judged,
+ * never what an earlier reading gave. `keys`: the key list the caller read after the gesture, which judges it instead
+ * of a list read anew (the switch reads it once, `PatternSwitch.afterGesture`). Throws SignedOutError where the
+ * console session ended. */
+export async function readOwnPatterns(api: ConsoleApi, anchor: string, keys?: KeysView | null): Promise<OwnPatterns | undefined> {
+  const got = await looked(api, anchor, keys)
+  if (got.signedOut) throw new SignedOutError()
+  return got.fresh
+}
+
+/** The same; `reads`: the server still reads; `fresh`: this call's own patterns (`readOwnPatterns`); `signedOut`:
+ * the console session ended; `given`: a key list read already. */
+async function looked(api: ConsoleApi, anchor: string, given?: KeysView | null): Promise<{ read: OwnRead; reads: boolean; fresh?: OwnPatterns; signedOut: boolean }> {
+  const turn = ++asked
+  let signedOut = false
+  const answer = await api.trustOwn().catch((e: unknown) => { signedOut = e instanceof SignedOutError; return null })
   // before the list is asked for: a copy signed meanwhile may be by a key that this list does not hold yet
   const copies = { approvals: loadApprovals(anchor), requests: loadForeign(anchor) }
   const wanted = answer?.state === "complete" || signed(copies.approvals) || signed(copies.requests)
-  const keys = wanted ? await api.keysList().catch(() => null) : null
+  const keys = !wanted ? null : given !== undefined ? given : await api.keysList().catch(() => null)
   // whatever became of the records; without the list nothing is said of a copy
   const lost = keys && { approvals: await lostOf(copies.approvals, anchor, keys), requests: await lostOf(copies.requests, anchor, keys) }
   const { got, came } = await recordsOf(anchor, answer, keys, copies)
   const next = {
     approvals: { ...got.approvals, lost: lost?.approvals }, requests: { ...got.requests, lost: lost?.requests }, lost: got.lost,
+    patterns: got.patterns,
   }
-  return { read: remember(api, anchor, next, new Set(came)), reads: got === ALL_READING }
+  return { read: remember(api, anchor, next, new Set(came), turn), reads: got === ALL_READING, fresh: got.patterns, signedOut }
 }
 
 /** What the server's answer says of the records; `came`: those that were judged. */

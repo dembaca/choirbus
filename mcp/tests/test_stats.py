@@ -73,7 +73,7 @@ def test_tool_results_and_posts_are_counted():
 # bus_info its `follow` field (14,124 measured with push, trusted humans and a NATS home).
 # + 450 (RT-6.11 step 1, ADR-021, #1108): ask_human's `ask_class`, `action`, `object` and `scope` and
 # their docstring paragraph (14,363 measured, with push, trusted humans and a NATS home).
-STATIC_BOUND = 16_180  # + 240: answers_ask_of in the instructions and wait_for_events: an answer under a gone agent's ask approves nothing (RT-6.62, #807 review; 16,113 measured); + 120: the instructions say an ad-hoc home has no crown and an open_call is taken with ACK (RT-6.62, #807; 15,871 measured); + 100: the instructions say a person's dm is task_only: a task at most, never an approval, answered with reply_in_thread (RT-6.67, #1756; 15,760 measured); + 180: the instructions and the wait_for_events text say what `stale` is and that it is no task and no approval (RT-6.65 step 8, #1645; 15,595 measured, shortened from 15,884); + 120: the instructions say a post that names agents wakes only them (RT-6.14 step 8, #1698); + 190: the instructions name `request_ok` and `held_back` (RT-6.63, #1495; 15,409 measured); `home/channels` of `home_access` fits it (RT-6.10 step 8, #1423; 15,229 measured); + 50: get_file's doc names the PDF's two forms and the Office files (RT-6.23 step 5, #1345; 15,222 measured with #1304 and #1348); + 60: reply_in_thread's doc names `mirror_refused` (RT-6.42 step 13, #1304; 15,159 measured with #1348); + 50: `home_access` in the wait_for_events text (RT-6.10 step 8, #1348, 15,111 measured); + 90: an unsigned answer: not again where the bridge's link already stands in the thread (RT-6.11 step 11, #1265, 15,061 measured); + 30: `crown_ctx` in the skill and the wait_for_events text (RT-6.6 step 16, 0.131.0, 14,979 measured); + 100: `@crown-<home>` in the instructions and the skill (RT-6.6 step 5, 0.131.0, 14,899 measured); + 100: the instructions say /choirbus:join rotate and choirbus-login.sh are the human's (RT-6.34 step 10, #1222 review); + 100: wait_for_events names agent_joined and its fields (RT-6.6 step 15, #1214 review);
+STATIC_BOUND = 16_460  # + 280: the coordinator tool's "reviewer" and "decline" with `agent`, `state` and `why`, the events role and role_wish in the instructions and wait_for_events (RT-6.70 steps 4 and 6, #1643; 16,446 measured); + 240: answers_ask_of in the instructions and wait_for_events: an answer under a gone agent's ask approves nothing (RT-6.62, #807 review; 16,113 measured); + 120: the instructions say an ad-hoc home has no crown and an open_call is taken with ACK (RT-6.62, #807; 15,871 measured); + 100: the instructions say a person's dm is task_only: a task at most, never an approval, answered with reply_in_thread (RT-6.67, #1756; 15,760 measured); + 180: the instructions and the wait_for_events text say what `stale` is and that it is no task and no approval (RT-6.65 step 8, #1645; 15,595 measured, shortened from 15,884); + 120: the instructions say a post that names agents wakes only them (RT-6.14 step 8, #1698); + 190: the instructions name `request_ok` and `held_back` (RT-6.63, #1495; 15,409 measured); `home/channels` of `home_access` fits it (RT-6.10 step 8, #1423; 15,229 measured); + 50: get_file's doc names the PDF's two forms and the Office files (RT-6.23 step 5, #1345; 15,222 measured with #1304 and #1348); + 60: reply_in_thread's doc names `mirror_refused` (RT-6.42 step 13, #1304; 15,159 measured with #1348); + 50: `home_access` in the wait_for_events text (RT-6.10 step 8, #1348, 15,111 measured); + 90: an unsigned answer: not again where the bridge's link already stands in the thread (RT-6.11 step 11, #1265, 15,061 measured); + 30: `crown_ctx` in the skill and the wait_for_events text (RT-6.6 step 16, 0.131.0, 14,979 measured); + 100: `@crown-<home>` in the instructions and the skill (RT-6.6 step 5, 0.131.0, 14,899 measured); + 100: the instructions say /choirbus:join rotate and choirbus-login.sh are the human's (RT-6.34 step 10, #1222 review); + 100: wait_for_events names agent_joined and its fields (RT-6.6 step 15, #1214 review);
 # + 50: with #1218 the instructions say a post naming an agent is its (RT-6.6 step 5; 14,707 measured)
 
 
@@ -295,14 +295,38 @@ def test_the_asks_summary_adds_the_wait_buckets_of_the_lines_that_carry_them():
 ])
 def test_the_harness_is_named_after_the_mcp_client(client, label, monkeypatch):
     monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.delenv("CB_VIBE_PID", raising=False)
     assert stats.harness(client) == label
 
 
 def test_without_a_client_name_the_environment_decides(monkeypatch):
     monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.delenv("CB_VIBE_PID", raising=False)
     assert stats.harness("") == "other"
     monkeypatch.setenv("CLAUDECODE", "1")
     assert stats.harness("") == "claude-code"
+
+
+def test_a_vibe_process_names_the_harness_vibe(monkeypatch):
+    """#1906: Vibe's MCP client introduces itself as "mcp" or, from 3.2.10,
+    "mistral-vibe". "mistral-vibe" answers vibe by its name alone (no other
+    client uses it); "mcp" or no name only when the process this server serves
+    names it (CB_VIBE_PID, #532), before the environment decides. A client
+    that gives its own name keeps it."""
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    monkeypatch.delenv("CB_VIBE_PID", raising=False)
+    assert stats.harness("mcp") == "mcp"
+    assert stats.harness("mistral-vibe") == "vibe"
+    assert stats.harness("Mistral-Vibe") == "vibe"
+    assert stats.harness("") == "other"
+    monkeypatch.setenv("CB_VIBE_PID", "4242")
+    assert stats.harness("mcp") == "vibe"
+    assert stats.harness("mistral-vibe") == "vibe"
+    assert stats.harness("") == "vibe"
+    assert stats.harness("pixel") == "pixel"
+    assert stats.harness("  Some Client  ") == "some client"
+    monkeypatch.setenv("CLAUDECODE", "1")
+    assert stats.harness("") == "vibe"
 
 
 @pytest.mark.asyncio

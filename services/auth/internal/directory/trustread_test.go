@@ -65,7 +65,12 @@ func TestALoginReadsTheTrustIndexOnce(t *testing.T) {
 func loginLists(t *testing.T, p Persons, c context.Context) []string {
 	t.Helper()
 	var out []string
-	for _, read := range []func(context.Context, string) ([]string, error){p.Visible, p.Answerable, p.TrustHomes} {
+	// the homes of the trust right as the callout reads them from 0.134.0 (RT-6.52 step 10a)
+	trustHomes := func(c context.Context, sub string) ([]string, error) {
+		homes, _, err := p.TrustHomesOf(c, Who{Sub: sub})
+		return homes, err
+	}
+	for _, read := range []func(context.Context, string) ([]string, error){p.Visible, p.Answerable, trustHomes} {
 		got, err := read(c, "sub-ann")
 		if err != nil {
 			t.Fatal(err)

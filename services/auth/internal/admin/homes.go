@@ -499,7 +499,35 @@ func (h *handler) myAgents(w http.ResponseWriter, r *http.Request, id token.Iden
 		}
 		h.withFlags(r.Context(), who.Anchor, rows)
 	}
-	reply(w, http.StatusOK, map[string]any{"agents": rows})
+	reply(w, http.StatusOK, myAgentsReply{Agents: rows, TrustHomes: h.trustHomes(r.Context(), id)})
+}
+
+// myAgentsReply is the answer of `GET /v1/my-agents`. TrustHomes (`trust_homes`, from 0.134.0) are
+// the homes a credential of the caller names for the trust right (Config.TrustHomes, RT-6.52 step
+// 10a): the key is always there, so a reader tells four cases apart: no key (a login service
+// before 0.134.0), null (the list could not be read just now), `[]` (read, and no home) and a
+// list. The list is no right: only what the session's credential names counts.
+type myAgentsReply struct {
+	Agents     []myAgentRow `json:"agents"`
+	TrustHomes *[]string    `json:"trust_homes"`
+}
+
+// trustHomes reads the list for `trust_homes` with the caller as the token presents them: the
+// `sub` and the token's whole group claim (HomeClaim, which verify keeps when it drops a console
+// token's Groups), the same two a credential's trust right is read with (the callout's whoOf).
+// A read that fails costs the list, never the agents: nil, which is null in the answer, and the
+// error in the log. A list that was read is never nil.
+func (h *handler) trustHomes(ctx context.Context, id token.Identity) *[]string {
+	if h.cfg.TrustHomes == nil {
+		return nil
+	}
+	homes, err := h.cfg.TrustHomes(ctx, directory.Who{Sub: id.Subject, Claim: id.HomeClaim})
+	if err != nil {
+		h.cfg.Log.Error("my agents: the homes of the trust right were not read", "sub", id.Subject, "reason", err.Error())
+		return nil
+	}
+	list := append([]string{}, homes...)
+	return &list
 }
 
 // homeState is "active", "halted" or "retired", as the home's record words it.

@@ -35,7 +35,7 @@ export const AGENT_STATES: readonly AgentState[] = [
 /** The card's harness decides the logo: these, else "other" (ADR-015 point 6). */
 // Held equal to natsbus.HARNESSES and stats.RUNTIMES by mcp/tests/test_console_records.py.
 export type Harness =
-  | "claude-code" | "opencode" | "cursor" | "codex" | "pi" | "other"
+  | "claude-code" | "opencode" | "cursor" | "codex" | "pi" | "vibe" | "other"
 
 export const HARNESS_LABEL: Record<Harness, string> = {
   "claude-code": "Claude Code",
@@ -43,6 +43,7 @@ export const HARNESS_LABEL: Record<Harness, string> = {
   cursor: "Cursor",
   codex: "Codex",
   pi: "pi",
+  vibe: "Mistral Vibe",
   other: "other",
 }
 
@@ -207,12 +208,16 @@ export interface MyAgent {
 
 /** `GET /v1/my-agents`'s answer (#927): her own agents that hold a credential now, and from 0.134.0 the
  * trust state of her login (#1812): `left`, the seconds left of the login's ten-minute window, and
- * `covered`, the homes of her own agents its credential may write. The state says what the page may
+ * `covered`, the homes its credential may write. `waits` (#1902): the open homes without an agent of
+ * hers where the login service gives the right too, so that a signed setting waits there for an agent;
+ * absent for none, and with a login service before 0.134.0. `waits_known: false`: the login service has
+ * such a list and the console does not know it just now, so `waits` says nothing; absent otherwise, with a
+ * login service before 0.134.0 too, where none waits. The state says what the page may
  * keep off, never a grant: the console server renews the right early, but NATS still refuses a
  * publish it does not carry. Absent from an older console server: the page gates nothing then. */
 export interface MyAgents {
   agents: MyAgent[]
-  trust?: { left: number; covered: string[] }
+  trust?: { left: number; covered: string[]; waits?: string[]; waits_known?: false }
 }
 
 /** What an agent says about signed approvals in its home: to show, never to sign from (a steered agent can
@@ -289,6 +294,15 @@ export interface BuildInfo {
 
 /** An agent's card (ADR-015 point 6): what the agents list and the detail
  * page show of it. */
+export type RoleName = "crown" | "reviewer"
+/** A role symbol's state (RT-6.70 step 11), `why` a word for the tooltip, `note` the coordinator's reason for a
+ * decline; `until`, `at` in ms: the end, and for `lapsed` when the home's switch was first seen off after the wish. */
+export interface RoleMark { state: "off" | "wanted" | "active" | "ending"; until?: number; why?: string; note?: string; at?: number }
+/** `mine`: the reader may click the symbols (their own agent in a home they own). */
+export interface CardRoles { mine: boolean; crown: RoleMark | null; reviewer: RoleMark | null }
+/** `POST /v1/fleet/wish`: the owner's wish for one of their own agents. */
+export interface RoleWish { home: string; agent: string; role: RoleName; want: "on" | "end" }
+
 export interface AgentCard {
   /** The agent's name on the bus: the stable key (on NATS a 25-character
    * hash without a prefix, the subject's last token, #274). */
@@ -336,6 +350,11 @@ export interface AgentCard {
   patternCounts?: boolean
   /** It wears the crown of an `ad-hoc` home of its owner and states no pattern (an older host). */
   crownDespiteAdHoc?: boolean
+  /** "Designated Reviewers" as its host states it (RT-6.70 step 8), only where it counts; null or absent:
+   * not stated, which is not No. */
+  reviewers?: boolean | null
+  /** The role symbols (RT-6.70). Absent from an older console. */
+  roles?: CardRoles
   /** null: not on the wire (an older MCP server states no card's data in its
    * presence). Harness, model, task, branch and open asks are self-stated
    * (RT-6.37): shown as text, never trusted. */
@@ -1023,6 +1042,8 @@ export interface ConsoleApi {
   /** `POST /v1/trust/send` (RT-6.52 step 10c): one signed envelope to a home's trust subject,
    * published under the person's own login; throws TrustRefused when nothing was sent. */
   trustSend(body: TrustSend): Promise<void>
+  /** `POST /v1/fleet/wish` (RT-6.70 step 1): the wish's `until` in ms; a refusal is an AnswerRefused with the server's `state`. */
+  wish(wish: RoleWish): Promise<number>
   /** `GET /v1/trust/own` (RT-6.52 step 10d): the person's own signed settings as the bus holds them, not judged;
    * null from a console before 0.134.0 (no route). */
   trustOwn(): Promise<TrustOwn | null>

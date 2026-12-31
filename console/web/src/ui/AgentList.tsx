@@ -12,6 +12,7 @@ import {
 } from "./agents"
 export { nameTitle }
 import { CrownIcon, GuestIcon, SearchIcon } from "./icons"
+import { RowRoles } from "./RoleMarks"
 import { LiveContext, stopped, useReading } from "./BusReading"
 import { Led } from "./Led"
 import { PrChip } from "./PrChip"
@@ -436,6 +437,7 @@ function GroupBlock({ item, by, stats, waiting, lit, homes, posts, selected, pan
  * never holds the crown of the channel it visits, so never both). */
 function RowMark({ card, guest }: { card: AgentCard; guest: boolean }) {
   if (guest) return <span className="guest"><GuestIcon label={`guest, home ${card.home || "none"}`} /></span>
+  if (card.roles) return <RowRoles card={card} />
   return card.crown ? <span className="crown"><CrownIcon label="coordinator" /></span> : null
 }
 

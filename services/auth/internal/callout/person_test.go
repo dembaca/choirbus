@@ -372,7 +372,8 @@ func TestAnOperatorReadsThroughTheirOwnConsumersOnly(t *testing.T) {
 	want := []string{"presence.person." + login + ".v1", "presence.*.*", "presence.attest.*.v1",
 		"presence.service.*.v1", // the central services' status records (RT-6.66)
 		"presence.machine.*.*",  // every agent's machine record (#1623)
-		"presence.crown.home.*", "presence.member.home.*", "presence.ask.home.*", "presence.askhint.home.*"}
+		"presence.crown.home.*", "presence.member.home.*", "presence.ask.home.*", "presence.askhint.home.*",
+		"presence.wish.home.>", "presence.role.home.*"} // the steering roles (RT-6.70 step 3)
 	if !slices.Equal(ci.Config.FilterSubjects, want) || ci.Config.InactiveThreshold != 15*time.Minute ||
 		ci.Config.DeliverPolicy != nats.DeliverLastPerSubjectPolicy || ci.Config.AckPolicy != nats.AckNonePolicy ||
 		ci.Config.DeliverSubject != "deliver.person."+login+".presence" || ci.Config.Metadata["agent"] != "" {

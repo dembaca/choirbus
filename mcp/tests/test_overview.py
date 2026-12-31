@@ -158,3 +158,61 @@ async def test_scope_all_is_for_tasks_and_roster_only(homes, action):
     assert homes.posted == [] and homes.status is None
     bad = json.loads(await server.coordinator("tasks", scope="everywhere"))
     assert "scope" in bad["refused"]
+
+
+@pytest.mark.asyncio
+async def test_a_channels_row_says_when_its_task_window_read_was_cut_short(homes):
+    """#1861, RT-6.14 steps 3 and 9: the row of the channel whose read's second page failed
+    carries `read` (partial, with the reason); the others, read whole, carry none. The roster's
+    rows (#1862) carry it only where the read was partial: the window gives a roster only its
+    cards (lease and presence the rest), and a card it did not reach stays empty. A whole read
+    carries the reading window's note (#1862, ADR-047), no cut."""
+    from window_reads import give_reach, reach_of
+
+    cut, whole = await reach_of(second_fails=True), await reach_of(second_fails=False)
+    give_reach(homes, lambda ch: cut if ch == GUEST else whole)
+    rows = {r["channel"]: r for r in json.loads(await server.coordinator("tasks", scope="all"))["channels"]}
+    assert rows["proj-b"]["read"]["kind"] == "partial" and "35 s" in rows["proj-b"]["read"]["text"]
+    assert rows["agents"]["read"]["kind"] == rows["lobby"]["read"]["kind"] == "window"
+    roster = {r["channel"]: r for r in json.loads(await server.coordinator("roster", scope="all"))["channels"]}
+    assert roster["proj-b"]["read"] == rows["proj-b"]["read"]
+    assert "read" not in roster["agents"] and "read" not in roster["lobby"]
+
+
+@pytest.mark.asyncio
+async def test_rows_read_whole_carry_no_note(homes):
+    """#1861: every channel's read reached the whole window: no row says it was cut, each names its
+    reading window (#1862, ADR-047, RT-6.14 step 9)."""
+    from window_reads import give_reach, reach_of
+
+    whole = await reach_of(second_fails=False)
+    give_reach(homes, lambda _ch: whole)
+    rows = json.loads(await server.coordinator("tasks", scope="all"))["channels"]
+    assert {r["read"]["kind"] for r in rows if "error" not in r} == {"window"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("crown", [False, True])
+async def test_each_row_reads_its_window(homes, monkeypatch, crown):
+    """#1862, ADR-047, RT-6.14 step 9: every row reads the last 6 h, but the home of an agent that
+    holds its crown 1 day; `days` applies to every row alike."""
+    from window_reads import give_reach, reach_of
+
+    whole = await reach_of(second_fails=False)
+    give_reach(homes, lambda _ch: whole)
+    read = homes.posts_after_reach
+    floors: dict[str, int] = {}
+
+    async def recorded(since_ms, channel_id=None, deadline=None, floor_ms=None):
+        floors[channel_id or WORK] = floor_ms
+        return await read(since_ms, channel_id=channel_id, deadline=deadline, floor_ms=floor_ms)
+
+    homes.posts_after_reach = recorded
+    monkeypatch.setattr(server.lease, "crown_held", lambda _uid: crown)
+    now = time.time() * 1000
+    rows = json.loads(await server.coordinator("tasks", scope="all"))["channels"]
+    assert {r["read"]["kind"] for r in rows if "error" not in r} == {"window"}  # each row names its window
+    hours = {ch: round((now - f) / 3_600_000) for ch, f in floors.items()}
+    assert hours[GUEST] == hours[LOBBY] == 6 and hours[WORK] == (24 if crown else 6)
+    await server.coordinator("roster", scope="all", days=3)
+    assert {round((now - f) / 3_600_000) for f in floors.values()} == {72}

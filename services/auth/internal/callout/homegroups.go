@@ -3,10 +3,13 @@ package callout
 // A home's Keycloak groups at each credential (ADR-043 point 5, RT-6.61): an agent's channels,
 // a member's sphere and an operator's channels are granted from the group claim of the token
 // presented at that issue, never from stored state. A group member is a member and nothing more:
-// no attestation, no trust and no answer right of their own (ADR-043 point 8).
+// no attestation, no trust and no answer right of their own (ADR-043 point 8). The trust right
+// below (GroupTrustHomes) is no trust either: it lets them leave their own signed settings for
+// their own agents, and no other person's agent trusts them by it.
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"time"
 
@@ -31,6 +34,13 @@ type GroupSphere interface {
 type GroupPersons interface {
 	VisibleOf(ctx context.Context, who directory.Who) ([]string, error)
 	ReadableOf(ctx context.Context, who directory.Who) ([]string, error)
+}
+
+// GroupTrustHomes is a PersonTrustHomes that also gives the open homes the person owns or belongs
+// to, with the token's group claim (directory.Persons, RT-6.52 step 10a from 0.134.0): the homes
+// of their own agents first; cut says that the directory left some out at its bound.
+type GroupTrustHomes interface {
+	TrustHomesOf(ctx context.Context, who directory.Who) (homes []string, cut bool, err error)
 }
 
 // SetHomeGroups sets the operator's allowed home groups (CB_AUTH_HOME_GROUPS_FILE,
@@ -60,6 +70,30 @@ func sphereOf(ctx context.Context, sd PersonSphere, who directory.Who) (director
 		return gs.SphereOf(ctx, who)
 	}
 	return sd.Sphere(ctx, who.Sub)
+}
+
+// trustHomesOf reads the homes of a person's trust right (RT-6.52 step 10a): with the homes they
+// own or belong to and the claim where th takes it, else the homes of their own agents alone.
+func trustHomesOf(ctx context.Context, th PersonTrustHomes, who directory.Who) (homes []string, cut bool, err error) {
+	if gt, ok := th.(GroupTrustHomes); ok {
+		return gt.TrustHomesOf(ctx, who)
+	}
+	homes, err = th.TrustHomes(ctx, who.Sub)
+	return homes, false, err
+}
+
+// TrustHomes are the homes a credential of who names for the trust right (trustRightOf), as far as
+// the directory says: trustHomesOf's list without a name that is no subject token. The one place
+// the rule stands, for the credential and for the list the admin API hands out in
+// `GET /v1/my-agents` (`trust_homes`, RT-6.50 step 4). The list is no right: a credential carries
+// the right only from a fresh login and with the TRUST stream on. It reads only; two calls give
+// the same.
+func TrustHomes(ctx context.Context, th PersonTrustHomes, who directory.Who) (homes []string, cut bool, err error) {
+	homes, cut, err = trustHomesOf(ctx, th, who)
+	if err != nil {
+		return nil, false, err
+	}
+	return slices.DeleteFunc(slices.Clone(homes), func(h string) bool { return checkToken(h) != nil }), cut, nil
 }
 
 // SphereOf lets memberScope reach the directory's SphereOf through memberDir.

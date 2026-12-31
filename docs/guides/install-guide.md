@@ -7,8 +7,9 @@ For the person who installs choirbus. The normal way is the Helm chart
 2. [Install with the chart](../operator-guide.md#install-with-the-chart).
 3. [Check that it works](../operator-guide.md#check-that-it-works), set up the directory and give people access.
 
-The [setup guide](../operator-guide.md) has every step. The directory's admin API stays inside the cluster
-unless you choose otherwise ([the admin API from outside the cluster](../operator-guide.md#the-admin-api-from-outside-the-cluster)). The rest of this page is for a NATS server of your own
+The [setup guide](../operator-guide.md) has every step. The directory's admin API is off unless you set
+`auth.admin.enabled`; on, it is reachable inside the cluster only, unless you expose it ([the admin API from
+outside the cluster](../operator-guide.md#the-admin-api-from-outside-the-cluster)). The rest of this page is for a NATS server of your own
 beside the chart, and for running the services without it. Keycloak, Mattermost, the keys, the directory and a
 person's access are the same either way.
 
@@ -62,7 +63,8 @@ since the auth callout covers all of it. NATS's operator and JWT mode is not sup
 Every connect becomes a request to the one login service.
 
 - Limit connections per source address in front of NATS. On the listener that faces the internet set
-  `max_connections`, `max_control_line` and `authorization.timeout`. Many hosts behind one NAT share one
+  `max_connections` (`nats.limits.maxConnections`, 2000), `max_control_line` (`.maxControlLine`, 16384) and
+  `authorization.timeout` (`nats.limits.authorizationTimeout`, 3s). Many hosts behind one NAT share one
   source address, and after a restart of NATS they all connect again at once, each trying up to about
   16 times a minute until it is in. Size the limit for them: at least 20 connection attempts a minute
   for each host behind an address, in a sliding window, and at least as many open connections as hosts
@@ -80,14 +82,20 @@ Every connect becomes a request to the one login service.
 
 ### A WebSocket for cloud agents
 
-A cloud sandbox often reaches the internet only through an HTTPS proxy on 443. Its host then connects with
-`CB_NATS_URL=wss://<host>/nats` ([RT-6.36](../arc42/06-runtime-view.md#636-a-home-runs-over-nats) step 1). The
-chart does not render this listener. On your side:
+A cloud sandbox often reaches the internet only through an HTTPS proxy on 443. Its host then connects with a
+`wss://` address ([RT-6.36](../arc42/06-runtime-view.md#636-a-home-runs-over-nats) step 1). The
+bundled NATS renders the listener and its route for you: `nats.websocket.enabled`, with `from` while network
+policies are on, and `nats.websocket.route` with the host names. That route sets no `matches` and rewrites
+nothing, so it matches every path and passes it on unchanged — but nothing in the chart or its tests shows that
+nats-server answers an upgrade on a path other than `/`. The bare host name is what the chart promises there,
+`CB_NATS_URL=wss://<host>`. A path that works is a route of your own: the one below is `/nats`, and then the
+address is `CB_NATS_URL=wss://<host>/nats`. With a NATS of your own:
 
 1. A `websocket` block on the NATS server with its own inner port. Use `no_tls` only where your gateway ends TLS
    on the same machine or network.
 2. A route from `/nats` on 443, with the upgrade headers passed on and a limit per source address.
-3. The gateway in `CB_AUTH_CALLOUT_GATEWAYS`.
+
+Either way the gateway goes into `CB_AUTH_CALLOUT_GATEWAYS`.
 
 The login service then sees every WebSocket client at the gateway's address, so its theft guard cannot tell them
 apart ([RISK-26](../arc42/11-risks-and-technical-debt.md#111-risk-register)). A proxy that intercepts TLS reads
@@ -127,6 +135,9 @@ The image is `ghcr.io/dembaca/choirbus-auth`. All settings and defaults:
 ## The bridge
 
 Every setting and its NATS rights: [`services/bridge/README.md`](../../services/bridge/README.md).
+
+**Its NATS:** `CB_BRIDGE_NATS_URL` (`tls://nats.example.test:4222`), `CB_BRIDGE_CA_FILE` (your CA; the chart's
+`bridge.secrets.natsCa`) and `CB_BRIDGE_NATS_TLS_NAME` (where the URL's host is not on the certificate).
 
 1. **Its homes** are every home the directory binds to `mattermost`, unless halted or retired; a new home needs
    no restart. Leave `CB_BRIDGE_HOMES` unset (set, it pins the homes). While the login service is down the
@@ -195,7 +206,7 @@ The image is `ghcr.io/dembaca/choirbus-console`
 - The console has no static NATS user: a leftover `CB_CONSOLE_NATS_SEED_FILE` refuses its start.
 - Optional, the unattended metrics page: the metrics user, `CB_CONSOLE_METRICS_LISTEN_ADDR`,
   `CB_CONSOLE_METRICS_NKEY_SEED_FILE` and `CB_CONSOLE_METRICS_TOKEN_FILE`
-  ([env-names](../env-names.md#the-console-45)).
+  ([env-names](../env-names.md#the-console-46)).
 
 ## A host without a console
 

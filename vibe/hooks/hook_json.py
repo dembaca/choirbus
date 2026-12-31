@@ -19,8 +19,9 @@ from pathlib import Path
 from typing import Any
 
 #: What the log keeps of a payload: never a prompt, a reply or a tool's arguments.
+#: `bus` and `ctx` are the hook's own fixed status words, never file or message content.
 KEPT = ("hook_event_name", "session_id", "parent_session_id", "turn_id", "agent_name", "model", "source",
-        "line", "bus")
+        "line", "bus", "ctx")
 
 
 def read() -> dict[str, Any]:

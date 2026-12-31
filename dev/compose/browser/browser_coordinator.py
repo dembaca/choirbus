@@ -1,4 +1,4 @@
-"""Who coordinates an own home: the switch "Coordinator / No coordinator" (#807, RT-6.62) and "Accept tasks from" (#1383,
+"""Who coordinates an own home: the switch "Designated Coordinator: Yes / No" (#807, RT-6.62) and "Accept tasks from" (#1383,
 RT-6.26). carol signs both with her passkey in the browser, and her agent's host takes the records. Before that agent runs
 the home says so and the switch cannot be saved (#1812).
 
@@ -91,6 +91,7 @@ def test_who_coordinates_a_home(page: Page, home: Callable[[str], str], no_passk
     authenticator = Authenticator(page)
     # signed at once after the login: ten minutes later the page would open a pop-up for a fresh one (freshLogin.ts)
     sign_in(page, PERSON)
+    page.wait_for_timeout(REFILL_MS)    # a list of keys refused here is never read again (#1883)
     page.goto(f"{CONSOLE}/?view=homes")
     page.wait_for_timeout(REFILL_MS)    # two homes made and the key list emptied right before
     add_passkey(page, DEVICE)
@@ -112,8 +113,8 @@ def test_who_coordinates_a_home(page: Page, home: Callable[[str], str], no_passk
     open_home(page, here)
     _stands(page, here, coordinator=False)
 
-    # For five minutes the page trusts its own memory of what it signed. Without it the switch can only show what
-    # the home's agent states over the bus.
+    # For five minutes the page trusts its own memory of what it signed. Without it the switch shows carol's own signed
+    # record as it is read back from the bus (RT-6.70 step 8), and presses neither side while it cannot be read.
     forget_signed_patterns(page)
     # A second load right after the first gets a 429 for the key list, which the page does not read again: nothing on
     # it can be signed then.

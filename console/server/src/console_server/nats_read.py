@@ -340,6 +340,9 @@ class View:
         self.sender_homes: tuple[frozenset[str], frozenset[str]] | None = None
         self.directory_read_at: float | None = None
         self.directory_down = False       # the login service did not answer its last read: a send is 503, not "no right"
+        # the homes of the person's trust right as the login service last listed them (`trust_homes` of its
+        # `GET /v1/my-agents`, #1902), the agents' homes among them; None while the session read no list
+        self.trust_homes: frozenset[str] | None = None
         # the session's tokens (auth.Keys): the reader's renewals and the calls to
         # the login service as the person (RT-6.50); dropped with the session
         self.keys: Any = None
@@ -1659,6 +1662,15 @@ class PersonReader(_Publisher):
             if nc is None or nc.is_closed:
                 return "unavailable"
             return await self._publish(nc, subject, body, f"login {self.login[:10]}…", what)
+
+    async def send_wish(self, home: str, agent: str, subject: str, body: Callable[[], bytes]) -> str:
+        """Publish a role wish (RT-6.70), with ``answer``'s outcomes; a refused one goes out once more
+        when a fresh credential stands (``early.Trigger.renew_for_wish``)."""
+        since = self.early.standing
+        out = await self._send(subject, body, "the wish")
+        if out == "refused" and await self.early.renew_for_wish(home, agent, since):
+            out = await self._send(subject, body, "the wish")
+        return out
 
     async def answer(self, req: answers.Request, name: str) -> str:
         """Publish the operator's answer (RT-6.43 step 14, RT-6.11 step 8) on

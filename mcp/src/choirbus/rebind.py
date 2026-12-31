@@ -177,19 +177,21 @@ def _move_file(old: Path, new: Path) -> None:
         log.info("rebind: %s not moved: %s", old.name, type(exc).__name__)
 
 
-def line(source: str, open_ids: list[str] | None) -> str:
+def line(source: str, open_ids: list[str] | None, *, cut: bool = False) -> str:
     """The fyi line in the HELLO thread: the model may not have posted an IDLE before `/clear`.
-    None: the TASKs could not be read."""
+    None: the TASKs could not be read; `cut`: they were, but not from the whole window (#1861)."""
     what = "context cleared" if source == "clear" else "conversation resumed"
     if open_ids is None:
         return f"{what} · open TASKs not read"
-    return f"{what} · open: {', '.join(open_ids) or '–'}"
+    return f"{what} · open: {', '.join(open_ids) or '–'}" + (" · older posts not read" if cut else "")
 
 
-def context(source: str, hello: str, rows: list[dict[str, object]] | None, carried: str = "") -> str:
+def context(source: str, hello: str, rows: list[dict[str, object]] | None, carried: str = "", *,
+            cut: bool = False) -> str:
     """The new conversation's context (the hook's additionalContext): what it took over. `rows`
-    None: the TASKs could not be read (in time). `carried`: after `/clear` the asks; the own
-    latest posts, the last IDLE and the crown's note."""
+    None: the TASKs could not be read (in time); `cut`: read, but not from the whole window, so the
+    list may lack older ones (#1861). `carried`: after `/clear` the asks; the own latest posts, the
+    last IDLE and the crown's note."""
     what = "after /clear" if source == "clear" else "after /resume"
     head = (f"Choirbus (RT-6.60): {what} this conversation keeps the running bus session: your agent "
             f"name and your HELLO thread{f' {hello}' if hello else ''}.")
@@ -198,6 +200,10 @@ def context(source: str, hello: str, rows: list[dict[str, object]] | None, carri
     elif rows:
         tasks = "; ".join(f"{r.get('task')} \"{r.get('title', '')}\" ({r.get('state', '')})" for r in rows)
         head += f" Open TASKs assigned to you, each a thread root: {tasks}. Read each with get_thread."
-    else:
+    elif not cut:
         head += " No open TASK is assigned to you."
+    else:
+        head += " No open TASK assigned to you was found."
+    if rows is not None and cut:
+        head += " Older posts were not read, so this may be incomplete; look for older TASKs with list_recent."
     return head + " Load the skill choirbus:choirbus before your next bus post." + carried

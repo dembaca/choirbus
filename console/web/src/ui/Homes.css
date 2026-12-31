@@ -154,6 +154,7 @@
 .homes-mandate-setting input[type="text"] { width: 112px; }
 .homes-pattern { flex-basis: 100%; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .homes-pattern__line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; min-width: 0; }
+.homes-pattern__label { min-width: 13rem; }
 .homes-pattern__save { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .homes-pattern__save .homes-primary { margin-left: auto; }
 .homes-older { display: flex; align-items: flex-start; gap: 8px; color: var(--ask-text); }

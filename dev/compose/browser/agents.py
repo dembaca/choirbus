@@ -68,8 +68,15 @@ class BusAgent:
     # --- its life: opened and closed in one task, as the MCP client's scopes want it ---------
 
     def start(self, timeout: float = 180) -> BusAgent:
+        self.begin()
+        return self.up(timeout)
+
+    def begin(self) -> None:
+        """Its life starts, in its own thread; `up` waits until it is on the bus."""
         self._thread.start()
         self._life = asyncio.run_coroutine_threadsafe(self._live(), self._loop)
+
+    def up(self, timeout: float = 180) -> BusAgent:
         self._up.result(timeout)
         return self
 
@@ -171,6 +178,19 @@ class BusAgent:
         self.info("foreign_requests")
         time.sleep(FIRST_LOOK_SEC)
 
+    def wears_crown(self) -> bool:
+        """Whether it is its home's coordinator by its own word: `crown_is` is "you" for the holder alone (RT-6.53)."""
+        said = self.call("coordinator", action="who")
+        return isinstance(said, dict) and said.get("crown_is") == "you"
+
+    def event(self, kind: str, done: Callable[[dict[str, Any]], bool] = lambda _event: True,
+              timeout: float = 60) -> dict[str, Any]:
+        """The next event of this kind that is `done`; those before it are dropped."""
+        got = self._run(events_until(self._agent, lambda e: e.get("kind") == kind and done(e), timeout), timeout + 60)
+        if not got:
+            raise StepFailed(f"no {kind} came to the agent within {timeout:.0f} s")
+        return got
+
     def ask(self, timeout: float = 240, **ask: Any) -> str:
         """ask_human to its person; the ask's id. In a home made a moment ago the bridge has not yet said that it
         posts there (it says so once a minute): the tool then sends nothing and says to ask again."""
@@ -196,3 +216,30 @@ class BusAgent:
         """The answer to `ask` as the agent gets it, {} when none comes."""
         return self._run(events_until(
             self._agent, lambda e: e.get("kind") == "reaction" and e.get("ask") == ask, timeout), timeout + 60) or {}
+
+
+def start_together(pair: tuple[BusAgent, BusAgent]) -> None:
+    """Both at once, so that the seconds a login, the way to the bus and the bridge's word take pass once. Each is waited
+    for before the first failure is raised, so that the test's end finds neither half way."""
+    for agent in pair:
+        agent.begin()
+    failed: list[Exception] = []
+    for agent in pair:
+        try:
+            agent.up()
+        except Exception as exc:  # noqa: BLE001 - raised below
+            failed.append(exc)
+    if failed:
+        raise failed[0]
+
+
+def coordinator_and_other(pair: tuple[BusAgent, BusAgent], timeout: float = 120) -> tuple[BusAgent, BusAgent]:
+    """The one of the two that wears their home's crown, then the other. The claims settle within a minute."""
+    end = time.monotonic() + timeout
+    while True:
+        one, two = (agent.wears_crown() for agent in pair)
+        if one != two:
+            return pair if one else (pair[1], pair[0])
+        if time.monotonic() > end:
+            raise StepFailed(f"after {timeout:.0f} s {'both' if one else 'neither'} of the two agents wear the crown")
+        time.sleep(2)

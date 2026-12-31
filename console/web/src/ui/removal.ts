@@ -11,7 +11,7 @@ import { approvalKeys } from "../trust/approvalKeys"
 import { loadApprovals } from "../trust/approvalsStore"
 import { followNumber, loadFollows } from "../trust/followStore"
 import { loadForeign } from "../trust/foreignStore"
-import { approvalsAt, ownSettings, requestsAt, type ApprovalsRecord, type Delivered, type Found, type HomeKind, type MandateRecord, type OwnSettings, type RequestsRecord } from "../trust/ownSettings"
+import { approvalsAt, ownSettings, requestsAt, type ApprovalsRecord, type Delivered, type Found, type HomeKind, type MandateRecord, type OwnSettings, type PatternRecord, type RequestsRecord } from "../trust/ownSettings"
 import { endNotedAt, loadMandate } from "../trust/mandateStore"
 import { loadPattern } from "../trust/patternStore"
 import { APPROVAL_LEVELS, chatApprovalLevel, foreignRequestLevel, loads, unb64u, type ApprovalLevel, type Json, type Kind } from "../trust/signedobj"
@@ -21,18 +21,19 @@ import { FOREIGN_LABEL, FOREIGN_NAMES, foreignNumbers, publicHome, readLevel, WI
 import { endedByRemoval, highest, listRead } from "./ownRead"
 import { NONE_FOUND, statedTop } from "./standing"
 import { FOLLOW_LABEL } from "./TrustFollow"
-import { agentIn, maySave, type Mine } from "./useMyAgents"
+import { agentIn, maySave, mayTake, waitsIn, type Mine } from "./useMyAgents"
 
 /** What holds where a setting stopped counting, in the hosts' own terms. */
 export const FALLBACK = { approvals: LEVEL_NAMES.all, requests: WITHOUT_RECORD, follow: "Off", pattern: "Coordinator", mandate: "This home's coordinator" } as const
 export const NO_APPROVALS = "No approvals, even with a new passkey"
-const AD_HOC = "No coordinator", UNKNOWN = "—"
+const AD_HOC = "No coordinator", REVIEWERS = "Designated Reviewers", NO_REVIEWERS = "No designated reviewers", UNKNOWN = "—"
 
 /** One home of a setting, before and after. `lost`: nothing gives it back. */
 export interface HomeChange { home: string; now: string; without: string; lost?: true }
 /** A record to be signed once more by another key; `homes`: where it stands. */
 export interface Again { id: string; kind: Kind; label: string; homes: string[]; record: Record<string, Json> & { iat: number; until: number } }
-/** Why the bus takes no record for a home from this person: the home is halted, or no agent of theirs runs there. */
+/** Why the bus takes no record for a home from this person: the home is halted, or no agent of theirs runs there (and,
+ * for the two whole settings, the login may not write it without one). */
 export type Bar = "halted" | "agent"
 /** Why a home gets no new signature. `ended`: the person ended the setting there. */
 type Why = Bar | "ended"
@@ -95,16 +96,28 @@ export function keptNumber(anchor: string, kind: Kind, home: string, keys: KeysV
 export const isHalted = (data: HomesAnswer, home: string): boolean =>
   data.owned.some((h) => h.name === home && h.halt !== undefined) || (data.member ?? []).some((m) => m.name === home && m.state === "halted")
 
-/** By the rule of the page's Save buttons (`maySave`); null where a record may go, and where that cannot be told. Where
- * only the login's right is still to come an agent of the person's runs, whose host would lose the setting: it is signed,
- * and a refusal stops the removal. */
-function barOf({ data, mine, now }: Pick<RemovalFacts, "data" | "mine" | "now">, home: string): Bar | null {
-  if (isHalted(data, home)) return "halted"
-  return maySave(mine, home, now * 1000) === false && agentIn(mine, home, now * 1000) === false ? "agent" : null
-}
-
 type Whole = "chat-approvals" | "foreign-requests"
 type Kinds = Whole | HomeKind
+const isWhole = (kind: Kind): kind is Whole => kind === "chat-approvals" || kind === "foreign-requests"
+
+/** Whether a record of `kind` waits in `home` though no agent of the person's runs there (#1902), or may: only the two
+ * whole settings, and not where the login service is known to give the login no right without an agent (`waitsIn`). */
+export const waitsThere = ({ mine, now }: Pick<RemovalFacts, "mine" | "now">, kind: Kind, home: string): boolean =>
+  isWhole(kind) && waitsIn(mine, home, now * 1000) !== false
+
+/** Where a refusal of a whole setting counts: every home but a halted one and one known to have no agent of the
+ * person's where the login is known not to write without one (`mayTake`). */
+export const mustTake = (data: HomesAnswer, mine: Mine, home: string): boolean => !isHalted(data, home) && mayTake(mine, home)
+
+/** By the rule of the page's Save buttons (`maySave`, for the two whole settings `mayWait`); null where a record may
+ * go, and where that cannot be told. Where only the login's right is still to come an agent of the person's runs, whose
+ * host would lose the setting, or the record waits there for one: it is signed, and a refusal stops the removal. */
+function barOf(f: Pick<RemovalFacts, "data" | "mine" | "now">, home: string, kind: Kind): Bar | null {
+  const { data, mine, now } = f
+  if (isHalted(data, home)) return "halted"
+  if (waitsThere(f, kind, home)) return null
+  return maySave(mine, home, now * 1000) === false && agentIn(mine, home, now * 1000) === false ? "agent" : null
+}
 
 /** The highest number known of a setting: of the found record, of one by a key removed before, and of `others`.
  * Infinite where the found one cannot be judged. */
@@ -143,23 +156,27 @@ const changes = (rows: HomeChange[]): boolean => rows.some((r) => r.now !== r.wi
 interface Value { name: string; people?: string[] }
 interface Values { now: (home: string) => Value; by: (home: string, record: RecordOf) => Value }
 
-/** The homes with a host of the person's, or with a record, where `record` brings another value than holds now. None
- * that it does not reach. */
+/** The homes with a host of the person's, with a record, or where one waits for an agent or may (#1902, `mayTake`),
+ * where `record` brings another value than holds now. None that it does not reach. */
 function setsOf(j: Judged, kind: Whole, record: RecordOf, { now, by }: Values): HomeChange[] {
   return j.live.flatMap((home): HomeChange[] => {
     const own = j.at(home), found: Found<RecordOf> = kind === "chat-approvals" ? own.approvals : own.requests
-    if (barOf(j, home) !== null || (found.state === "none" && agentIn(j.mine, home, j.now * 1000) === false)) return []
+    if (barOf(j, home, kind) !== null) return []
+    if (found.state === "none" && !mayTake(j.mine, home, j.now * 1000)) return []
     const was = now(home), next = by(home, record), known = newest(own, kind, found, others(j, kind, home))
     if (known && was.name === next.name && was.people?.join() === next.people?.join()) return []
     return [{ home, now: known ? was.name : UNKNOWN, without: next.name }]
   })
 }
 
-/** Why no home takes a whole setting, undefined where one may. */
-function nowhereOf(j: Judged): Bar | undefined {
-  const bars = j.live.map((home) => barOf(j, home))
+/** Why no home takes a whole setting, undefined where one may. "halted" where every home is halted, which the page can
+ * say without the list of agents; beside other homes only where an agent of the person's surely runs in a halted one. */
+function nowhereOf(j: Judged, kind: Whole): Bar | undefined {
+  const bars = j.live.map((home) => barOf(j, home, kind))
   if (bars.includes(null)) return undefined
-  return j.live.some((home) => isHalted(j.data, home) && agentIn(j.mine, home, j.now * 1000) !== false) ? "halted" : "agent"
+  const halted = j.live.filter((home) => isHalted(j.data, home))
+  const all = halted.length > 0 && halted.length === j.live.length
+  return all || halted.some((home) => agentIn(j.mine, home, j.now * 1000) === true) ? "halted" : "agent"
 }
 
 /** The part of a whole setting whose `rows` end. Signed again is the person's newest record, whoever of their keys signed
@@ -173,9 +190,9 @@ function whole(j: Judged, kind: Whole, label: string, rows: HomeChange[], unsure
   if (j.lost) return { ...part, noKey: true }
   if (!sure || !("record" in found)) return part
   if (found.state === "ended") return { ...part, ended: true }
-  const nowhere = nowhereOf(j)
+  const nowhere = nowhereOf(j, kind)
   if (nowhere !== undefined) return { ...part, nowhere }
-  const held = rows.flatMap(({ home }) => { const why = barOf(j, home); return why === null ? [] : [{ home, why }] })
+  const held = rows.flatMap(({ home }) => { const why = barOf(j, home, kind); return why === null ? [] : [{ home, why }] })
   if (held.length > 0) part.held = held
   const sets = setsOf(j, kind, found.record, values)
   return { ...part, signs: [again(kind, label, rows.map((r) => r.home), found.record)], ...(sets.length > 0 ? { sets } : {}) }
@@ -224,7 +241,7 @@ function requests(j: Judged): Part {
 }
 
 interface PerHome<R> {
-  kind: HomeKind; label: string; now: (r: R) => string; without: string; found: Map<string, Found<R>>
+  kind: HomeKind; label: string; now: (r: R) => string; without: (r: R) => string; found: Map<string, Found<R>>
   /** Whether the kind can hold in the home at all, and whether the record does anything there. */
   holds: (home: string) => boolean
   counts: (home: string, r: R) => boolean
@@ -242,7 +259,7 @@ const mayHold = (f: Exclude<Found<RecordOf>, { record: RecordOf }>, copy: number
  * said to be unsure. A home that takes no record is not signed and does not stop the removal: the dialog says so before
  * the click. */
 function perHome<R extends RecordOf>(j: Judged, { kind, label, now, without, found, holds, counts, kept, ended = () => false }: PerHome<R>): Part {
-  const whyNot = (home: string, r: R): Why | null => ended(home, r) ? "ended" : barOf(j, home)
+  const whyNot = (home: string, r: R): Why | null => ended(home, r) ? "ended" : barOf(j, home, kind)
   const part: Part = { kind, label, rows: [], signs: [] }
   const unsure = (home: string): void => { part.unsure = true; part.unsureIn = [...part.unsureIn ?? [], home] }
   for (const home of j.live.filter(holds)) {
@@ -255,7 +272,7 @@ function perHome<R extends RecordOf>(j: Judged, { kind, label, now, without, fou
     const mine = byKey(f, j)
     if (copy > f.record.iat) { unsure(home); continue }
     if (mine === null || !mine.runs || !counts(home, mine.record)) continue
-    part.rows.push({ home, now: now(mine.record), without })
+    part.rows.push({ home, now: now(mine.record), without: without(mine.record) })
     if (j.last) continue
     const why = whyNot(home, mine.record)
     if (why === null) part.signs.push(again(kind, label, [home], mine.record))
@@ -266,17 +283,29 @@ function perHome<R extends RecordOf>(j: Judged, { kind, label, now, without, fou
 
 /** A follow holds while the person it names owns the home (RT-6.54 step 4). */
 const follows = (j: Judged): Part => perHome(j, {
-  kind: "follow", label: FOLLOW_LABEL, now: () => "Coordinator", without: FALLBACK.follow, found: j.own.follow,
+  kind: "follow", label: FOLLOW_LABEL, now: () => "Coordinator", without: () => FALLBACK.follow, found: j.own.follow,
   holds: (home) => (j.data.member ?? []).some((m) => m.name === home),
   counts: (home, r) => (j.data.member ?? []).some((m) => m.name === home && (r.owner === "any" || m.owner_anchor === undefined || r.persons.includes(m.owner_anchor))),
   kept: (home) => { const s = loadFollows(j.anchor)[home]; return s?.on && !s.unsigned && s.until > j.now },
 })
 
-/** Without a record that counts a home has a coordinator, so one that says so loses nothing. */
-const patterns = (j: Judged): Part => perHome(j, {
-  kind: "pattern", label: "Coordinator", now: () => AD_HOC, without: FALLBACK.pattern, found: j.own.pattern,
-  holds: (home) => j.data.owned.some((h) => h.name === home), counts: (_home, r) => r.pattern === "ad-hoc",
-  kept: (home) => { const s = loadPattern(j.anchor, home); return s?.pattern === "ad-hoc" && s.until > j.now },
+/** What a pattern record sets that a home without one lacks: "No coordinator", "Designated Reviewers" (RT-6.70 step 8). */
+const patternSays = (r: Pick<PatternRecord, "pattern" | "reviewers">): string =>
+  [r.pattern === "ad-hoc" ? AD_HOC : "", r.reviewers === "designated" ? REVIEWERS : ""].filter(Boolean).join(", ")
+
+/** What the home has instead of what the record set: a coordinator, no designated reviewers, or both. */
+const patternLacks = (r: Pick<PatternRecord, "pattern" | "reviewers">): string =>
+  [r.pattern === "ad-hoc" ? FALLBACK.pattern : "", r.reviewers === "designated" ? NO_REVIEWERS : ""].filter(Boolean).join(", ")
+
+/** Without a record that counts a home has a coordinator and no designated reviewers, so one that says so loses
+ * nothing. One that is signed again keeps both of its switches as they stand (`signedAgain`). */
+const patterns = (j: Judged): Part => perHome<PatternRecord>(j, {
+  kind: "pattern", label: "Coordinator", now: patternSays, without: patternLacks, found: j.own.pattern,
+  holds: (home) => j.data.owned.some((h) => h.name === home), counts: (_home, r) => patternSays(r) !== "",
+  kept: (home) => {
+    const s = loadPattern(j.anchor, home)
+    return s !== null && (s.pattern === "ad-hoc" || s.reviewers === true) && s.until > j.now
+  },
 })
 
 const dayOf = (sec: number): string => new Date(sec * 1000).toISOString().slice(0, 10)
@@ -293,7 +322,7 @@ export function endStands(anchor: string, home: string, iat: number, now: number
  * owns the home. */
 const mandates = (j: Judged): Part => perHome<MandateRecord>(j, {
   kind: "mandate", label: FOLLOW_LABEL, now: (r) => `Coordinator of ${r.coordinator} until ${dayOf(r.until)}`,
-  without: FALLBACK.mandate, found: j.own.mandate, holds: () => true, counts: () => true,
+  without: () => FALLBACK.mandate, found: j.own.mandate, holds: () => true, counts: () => true,
   kept: (home) => { const s = loadMandate(j.anchor, home); return s !== null && s.coordinator !== "" && s.until > j.now },
   ended: (home, r) => endStands(j.anchor, home, r.iat, j.now),
 })

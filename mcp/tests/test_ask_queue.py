@@ -563,14 +563,14 @@ async def test_ask_closers_are_checked_when_trusted_humans_cannot_be_resolved(bu
     async def spy(client, ids):
         import inspect
 
-        seen.append(inspect.stack()[1].function)  # who checks: coordinator or _overview
+        seen.append(inspect.stack()[1].function)  # who checks: the home's answer or an overview row (#1862)
         return {}
 
     monkeypatch.setattr(server.owners, "foreign", spy)
     await _ask(need="Merge #61?")
     seen.clear()
     await server.coordinator("tasks", scope=scope)
-    assert ("coordinator" if scope == "home" else "_overview") in seen, seen
+    assert ("_task_answer" if scope == "home" else "_overview_row") in seen, seen
 
 
 @pytest.mark.asyncio
@@ -725,3 +725,48 @@ async def test_another_agents_held_ask_stays_in_tasks(bus):
     assert await listed() == (False, False)  # the chat alone: answered
     bus.held_records = {pid: True}
     assert await listed() == (True, True)
+
+
+@pytest.mark.asyncio
+async def test_tasks_say_how_far_back_peoples_posts_were_read(bus):
+    """#1861, RT-6.14 step 3: coordinator("tasks") carries the history read's note: `partial`
+    with its reason on a failed read, `read_back_to` at the page cap within the reading window, and
+    for a read that covers its window (#1862, ADR-047) the `window` note, which is no cut."""
+    from choirbus.history_cache import CAP, DONE, ERROR, Reach
+
+    reach = {"r": Reach(1_700_000_000_000, ERROR, "timed out")}
+
+    orig = bus.posts_after
+
+    async def posts_after_reach(since_ms, channel_id=None, deadline=None, floor_ms=None):
+        posts = await (orig(since_ms, channel_id=channel_id) if channel_id else orig(since_ms))
+        return posts, reach["r"]
+
+    bus.posts_after_reach = posts_after_reach
+    out = json.loads(await server.coordinator("tasks"))
+    assert out["read"]["kind"] == "partial" and "timed out" in out["read"]["text"]
+    reach["r"] = Reach(int(time.time() * 1000) - 3_600_000, CAP)  # the page cap 1 h back, within a member's 6 h
+    out = json.loads(await server.coordinator("tasks"))
+    assert out["read"]["kind"] == "read_back_to"
+    reach["r"] = Reach(1_700_000_000_000, CAP)  # the cap below the window's floor: the window was read
+    assert json.loads(await server.coordinator("tasks"))["read"]["kind"] == "window"
+    reach["r"] = Reach(1_700_000_000_000, DONE)
+    assert json.loads(await server.coordinator("tasks"))["read"]["kind"] == "window"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second_fails", [True, False])
+async def test_the_assignments_table_says_below_it_when_the_read_was_cut_short(bus, monkeypatch, second_fails):
+    """#1861, RT-6.14 step 3: people read the ASSIGNMENTS table, so a task window read whose
+    second page failed puts one plain line below it; a whole read puts none."""
+    from window_reads import give_reach, reach_of
+
+    reach = await reach_of(second_fails=second_fails)
+    give_reach(bus, lambda _ch: reach)
+    monkeypatch.setattr(lease, "crown_held", lambda uid: True)
+    await server.post_message("ASSIGNMENTS · agent-worker took the docs")
+    text = bus.posted[-1]["message"]
+    assert "| Agent |" in text
+    assert (server.TABLE_CUT_SHORT in text) == second_fails
+    if second_fails:
+        assert text.rstrip().endswith(server.TABLE_CUT_SHORT)

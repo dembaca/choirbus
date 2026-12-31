@@ -13,6 +13,7 @@ rows run again with the tags.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 from collections import OrderedDict
 from types import SimpleNamespace
@@ -54,7 +55,10 @@ async def _read(mod: Any, port: Any) -> tuple[Any, list[Any]]:
 
 
 def _port(**more: Any) -> Any:
-    return SimpleNamespace(_live=lambda: SimpleNamespace(_nc=object()), _history_lock=asyncio.Lock(), **more)
+    port = SimpleNamespace(_live=lambda: SimpleNamespace(_nc=object()), _history_lock=asyncio.Lock(), **more)
+    # today's `_history` sends through `_history_ask` (#1862: a `busy` asked again); an older host's never calls it
+    port._history_ask = functools.partial(nats_port.NatsPort._history_ask, port)
+    return port
 
 
 def test_today_reads_the_bridge_s_words_from_the_fixture() -> None:

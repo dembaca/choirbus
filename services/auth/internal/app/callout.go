@@ -345,6 +345,16 @@ func withPerson(c *admin.Config, pv *token.Verifier, client string, enrol func(c
 	}
 }
 
+// trustHomesOver is the admin API's read of the homes a person's credential names for the trust
+// right (`trust_homes` of `GET /v1/my-agents`): the callout's own rule over p, the directory the
+// person's credential is made from (SetPersons).
+func trustHomesOver(p directory.Persons) func(context.Context, directory.Who) ([]string, error) {
+	return func(ctx context.Context, who directory.Who) ([]string, error) {
+		homes, _, err := callout.TrustHomes(ctx, p, who)
+		return homes, err
+	}
+}
+
 // realmSettings reads the realm's read right: both names or neither.
 func realmSettings(get func(string) string, s *Settings) error {
 	s.RealmClientID, s.RealmSecretFile = get("CB_AUTH_REALM_CLIENT_ID"), get("CB_AUTH_REALM_SECRET_FILE")
@@ -792,6 +802,7 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 			Presence: callout.PresenceFlags{Reads: callout.NATSAttester{NC: jsnc, Stream: consumers.PresenceStream},
 				Presence: s.Callout.Subjects.Presence}}
 		acfg.KeysChanged = svc.KeysRecordFor // RT-6.55 step 4: the record follows each change of a key list
+		acfg.TrustHomes = trustHomesOver(directory.Persons{Store: dir, Log: log})
 		acfg.Relying = s.ConsoleRelying
 		withPerson(&acfg, pv, s.Callout.Console.ClientID, svc.EnrolMember)
 		h, err := newAdmin(acfg, rc, v, dir)

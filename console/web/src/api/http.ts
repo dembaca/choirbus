@@ -16,7 +16,7 @@
 // load, and no further request leaves (RT-6.43 step 1, #526).
 import type {
   AgentCard, AgentStatsRow, Ask, ConsoleApi, ForeignInfo, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
-  GroupsAnswer, HomeAct, ServicesAnswer, TrustOwn, TrustRetry, TrustSend, HomesAnswer, JoinInfo, JoinPending, MyAgents, NoticeSeen, NoticesSeenAll, Post, LatestAnswer, PostIdsAnswer, PostInfo, RangeKey, Report, Scope, ThreadPage,
+  GroupsAnswer, HomeAct, ServicesAnswer, RoleWish, TrustOwn, TrustRetry, TrustSend, HomesAnswer, JoinInfo, JoinPending, MyAgents, NoticeSeen, NoticesSeenAll, Post, LatestAnswer, PostIdsAnswer, PostInfo, RangeKey, Report, Scope, ThreadPage,
   AnswerChoice, AnswerSent, KeysView, Operator, PromptsAnswer,
 } from "./types"
 import { PROMPT_OUTCOMES, READINGS, AnswerRefused, KeysRefused, TrustRefused } from "./types"
@@ -617,6 +617,16 @@ export function httpApi(base: string): ConsoleApi {
     },
     keysRemove(credentialId: string): Promise<KeysView> {
       return keysAct({ act: "remove", credential_id: credentialId })
+    },
+    async wish(wish: RoleWish): Promise<number> {
+      const res = await call(`${strip}/v1/fleet/wish`, {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(wish),
+      })
+      const body = await res.json().catch(() => ({})) as { state?: unknown; until?: unknown }
+      if (res.status === 200 && body.state === "sent" && typeof body.until === "number") return body.until
+      throw new AnswerRefused(typeof body.state === "string" ? body.state : "unavailable", res.status, null)
     },
     async trustSend(body: TrustSend): Promise<void> {
       const path = "/v1/trust/send"

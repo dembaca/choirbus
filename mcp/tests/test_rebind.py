@@ -9,6 +9,7 @@ import asyncio
 import fcntl
 import json
 import os
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -335,8 +336,8 @@ async def test_the_tool_after_clear_posts_the_line_and_hands_over(monkeypatch: p
     async def hello(_client: object) -> str:
         return "n1:home:7"
 
-    async def rows(_client: object, _sec: float) -> list[dict[str, Any]]:
-        return [{"task": "n1:home:9", "title": "fix the rebind", "state": "working"}]
+    async def rows(_client: object, _sec: float) -> tuple[list[dict[str, Any]], bool]:
+        return [{"task": "n1:home:9", "title": "fix the rebind", "state": "working"}], False
 
     async def hello_line(_client: object, line: str) -> None:
         lines.append(line)
@@ -381,12 +382,12 @@ def _handover(monkeypatch: pytest.MonkeyPatch, *, reads: float = 0.0, posts: flo
     async def hello(_client: object) -> str:
         return "n1:home:7"
 
-    async def rows(_client: object, sec: float) -> list[dict[str, Any]] | None:
+    async def rows(_client: object, sec: float) -> tuple[list[dict[str, Any]] | None, bool]:
         if reads > sec:
             await asyncio.sleep(sec)
-            return None
+            return None, False
         await asyncio.sleep(reads)
-        return [{"task": "n1:home:9", "title": "fix the rebind", "state": "working"}]
+        return [{"task": "n1:home:9", "title": "fix the rebind", "state": "working"}], False
 
     async def hello_line(_client: object, line: str) -> None:
         await asyncio.sleep(posts)
@@ -511,6 +512,98 @@ def test_the_line_and_the_context_words():
     assert rebind.line("resume", None) == "conversation resumed · open TASKs not read"
     unread = rebind.context("resume", "", None)
     assert "No open TASK" not in unread and "could not be read" in unread
+    assert "may be incomplete" not in unread  # not read at all is not cut short (#1861)
+
+
+@pytest.mark.parametrize("cut", [True, False])
+def test_a_cut_short_read_is_named_in_the_line_and_the_context(cut: bool):
+    """#1861, RT-6.60 step 6: the TASKs were read, but not from the whole window: the line and
+    the context say the list may lack older ones; a whole read says nothing; never read stays
+    `open TASKs not read`, without that note."""
+    rows = [{"task": "n1:home:9", "title": "fix the rebind", "state": "working"}]
+    assert rebind.line("clear", ["n1:home:9"], cut=cut).endswith("· older posts not read") == cut
+    assert ("may be incomplete" in rebind.context("clear", "", rows, cut=cut)) == cut
+    empty = rebind.context("clear", "", [], cut=cut)
+    assert ("No open TASK is assigned to you." in empty) != cut and ("may be incomplete" in empty) == cut
+    assert rebind.line("clear", None, cut=cut) == "context cleared · open TASKs not read"
+
+
+@pytest.mark.parametrize("second_fails", [True, False])
+async def test_the_handover_reads_the_window_and_says_when_it_was_cut_short(
+        monkeypatch: pytest.MonkeyPatch, second_fails: bool):
+    """#1861, RT-6.60 step 6: `_rebind_tasks` on a read whose second page failed returns the open
+    TASKs found and that the read was cut short; the HELLO line and the context say so. A whole
+    read returns False and neither says it."""
+    from fakes import WORK, FakeChat
+    from window_reads import give_reach, reach_of
+
+    me, human = "m" * 26, "h" * 26
+    task = {"id": "t" * 26, "user_id": human, "message": "TASK · fix login · @agent-me",
+            "channel_id": WORK, "root_id": "", "create_at": int(time.time() * 1000) - 60_000}
+    ack = {**task, "id": "a" * 26, "user_id": me, "message": "ACK", "root_id": "t" * 26,
+           "create_at": task["create_at"] + 1000}  # the agent took it
+    chat = FakeChat(uid=me, username="agent-me", names={me: "agent-me", human: "dembaca"},
+                    agents={me}, trusted={human: "dembaca"}, posts=[task, ack])
+    reach = await reach_of(second_fails=second_fails)
+    give_reach(chat, lambda _ch: reach)
+
+    async def self_me(_client: object) -> identity.Me:
+        return identity.Me(id=me, username="agent-me")
+
+    monkeypatch.setattr(identity, "self_me", self_me)
+    rows, cut = await server._rebind_tasks(chat, 3.0)
+    assert [r["task"] for r in rows or []] == ["t" * 26] and cut == second_fails
+    lines: list[str] = []
+
+    async def bus_client() -> object:
+        return chat
+
+    async def nothing(*_a: object, **_kw: object) -> str:
+        return ""
+
+    async def hello_line(_client: object, line: str) -> None:
+        lines.append(line)
+
+    monkeypatch.setattr(server, "_bus_client", bus_client)
+    for read in ("_rebind_hello", "_rebind_crown", "_rebind_asks", "_rebind_posts", "_context_cleared"):
+        monkeypatch.setattr(server, read, nothing)
+    monkeypatch.setattr(lease, "hello_line", hello_line)
+    out = await server._rebind_handover("clear", at_prompt=False)
+    text = out["hookSpecificOutput"]["additionalContext"]
+    assert lines == ["context cleared · open: " + "t" * 26 + (" · older posts not read" if second_fails else "")]
+    assert ("may be incomplete" in text) == second_fails and "t" * 26 in text
+
+
+async def test_an_own_open_task_from_two_days_ago_comes_back_after_clear(monkeypatch: pytest.MonkeyPatch):
+    """#1862, ADR-047, RT-6.60 step 6: the hand-over after /clear reads the whole 14-day window, no
+    coordinator's floor: an own open TASK from two days ago comes back."""
+    from fakes import WORK, FakeChat
+    from window_reads import give_reach, reach_of
+
+    me, human = "m" * 26, "h" * 26
+    floors: list[object] = []
+    task = {"id": "t" * 26, "user_id": human, "message": "TASK · fix login · @agent-me",
+            "channel_id": WORK, "root_id": "", "create_at": int(time.time() * 1000) - 2 * 86_400_000}
+    ack = {**task, "id": "a" * 26, "user_id": me, "message": "ACK", "root_id": "t" * 26,
+           "create_at": task["create_at"] + 1000}
+    chat = FakeChat(uid=me, username="agent-me", names={me: "agent-me", human: "dembaca"},
+                    agents={me}, trusted={human: "dembaca"}, posts=[task, ack])
+    reach = await reach_of(second_fails=False)
+    give_reach(chat, lambda _ch: reach)
+    read = chat.posts_after_reach
+
+    async def recorded(since_ms: int, **kw: object) -> object:
+        floors.append(kw.get("floor_ms"))
+        return await read(since_ms, **kw)
+
+    chat.posts_after_reach = recorded
+
+    async def self_me(_client: object) -> identity.Me:
+        return identity.Me(id=me, username="agent-me")
+
+    monkeypatch.setattr(identity, "self_me", self_me)
+    rows, cut = await server._rebind_tasks(chat, 3.0)
+    assert [r["task"] for r in rows or []] == ["t" * 26] and not cut and floors == [None]
 
 
 def test_the_plugin_hooks_call_the_tool():

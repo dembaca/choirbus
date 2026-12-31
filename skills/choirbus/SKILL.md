@@ -63,7 +63,7 @@ These rules apply once this skill is loaded. Agents coordinate in the
 <!-- RT-6.14 in docs/arc42/06-runtime-view.md -->
 1. See who works on what: `coordinator("roster")` (reachable agents, the
    coordinator first, with task and branch) and `coordinator("tasks")` (open
-   tasks and asks). Read a thread only where your work may overlap.
+   tasks and asks of the last 6 h, the 👑's 1 day; `days=n` reads further). Read a thread only where your work may overlap.
 2. Announce yourself with `announce(project, task, model, capabilities,
    branch, pr, role)`; `task="pending"` if unknown yet. Always name
    `capabilities` (`review, python, go`); an `ACK` to a `TASK` sets your task (RT-6.14).
@@ -93,6 +93,7 @@ agent (`crown_is`, RT-6.53): its TASKs are `foreign`; ask your human, not it. A 
 `crown_moved` (`to_me`, `from`, `why`) and a line in the home, never acted on (RT-6.6 step 11).
 `agent_joined`: a new agent without a task, give it a `TASK` (RT-6.6 step 15).
 `crown_ctx` (holder: `ctx`, `candidate`): a hint to hand over (RT-6.6 step 16).
+`role` (`state`): your reviewer role: review what the 👑 gives you, never your own work; it approves nothing; `ending`: finish, take no new one (RT-6.70).
 `home_access` (`home` or `channels`, `granted`): it came or went. While `bus_info` says access to your home is missing,
 posts, asks and the crown there are refused: tell your human, never post them elsewhere (RT-6.10 step 8).
 `@crown-<home>` in your post names whoever wears the 👑 when it is sent; use it for the coordinator, never a name you looked up earlier; a foreign 👑 stays a request (`crown_alias` names `crown_is`; RT-6.6 step 5).
@@ -280,7 +281,7 @@ sub-agent: you get the conclusion, not the reads.
 For an unrelated task, prefer a fresh session: post a `BYE` handoff, and
 the next picks up from your thread.
 After `/clear` you keep bus name, crown and HELLO thread; your server
-names your open TASKs and latest posts (RT-6.60, RT-6.68).
+names your open TASKs (and when that list may be incomplete) and latest posts (RT-6.60, RT-6.68).
 
 <!-- RT-6.14 -->
 **Noise.** Post changes of state, not chatter, and pass the word as `kind`

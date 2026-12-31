@@ -50,7 +50,7 @@ const SIGNS: Send[] = [
   ["approvals", ["check"], () => signApprovals({ ...by, targets, level: "most", homes: [], last: null, check })],
   ["foreign requests", ["person", "check"], () => signForeign({ ...by, targets, setting: { def: "approved", own: {}, people: {} }, last: null, asked: { check, person: () => { order.push("person") } } })],
   ["a follow", ["check"], () => signFollow({ ...by, home: { name: "garden", owner: "s", owner_anchor: "erin", state: "active" }, choice: { ...FOLLOW_DEFAULT, on: true }, check })],
-  ["the pattern", [], () => signPattern({ api: by.api, anchor: "ann", view: view() }, "garden", "ad-hoc", NOW)],
+  ["the pattern", [], () => signPattern({ api: by.api, anchor: "ann", view: view() }, "garden", "ad-hoc", NOW, false)],
 ]
 const mandate = () => signMandate({ api: by.api, anchor: "ann", view: view() }, "garden", { coordinator: "web", untilDay: "", note: "" }, NOW)
 /** What this browser keeps of each. */
@@ -170,7 +170,7 @@ it("keeps the newer pattern that another tab signed while the passkey was asked 
   const view = { rp_id: "console.example", keys: [{ credential_id: key }], removed: [] } as never
   const real = navigator.credentials, newer = { pattern: "coordinator" as const, iat: NOW + 5, until: NOW + 500 }
   vi.stubGlobal("navigator", { credentials: { get: async (o: CredentialRequestOptions) => { const got = await real.get(o); savePattern("ann", "garden", newer); return got } } })
-  await signPattern({ api: by.api, anchor: "ann", view }, "garden", "ad-hoc", NOW)
+  await signPattern({ api: by.api, anchor: "ann", view }, "garden", "ad-hoc", NOW, false)
   expect(loadPattern("ann", "garden")).toEqual(newer)
   savePattern("ann", "garden", { ...newer, iat: NOW + 6 })
   expect(loadPattern("ann", "garden")?.iat).toBe(NOW + 6)

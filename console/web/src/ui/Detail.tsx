@@ -1,6 +1,6 @@
 import { X } from "lucide-react"
 import { useEffect, useState, type ReactNode } from "react"
-import type { AgentCard, AgentStatsRow, Ask, ConsoleApi } from "../api/types"
+import type { AgentCard, AgentStatsRow, Ask, ConsoleApi, Operator } from "../api/types"
 import { clock, since } from "../clock"
 import {
   NO_LAST_POST, STATS_ROWS_NOTE, agentName, askerName, equivalentsFact,
@@ -8,7 +8,7 @@ import {
 } from "./agents"
 import { AgentLabel, Context, NameSub, SharedMark, nameTitle } from "./AgentList"
 import { AskLink } from "./AskLink"
-import { CrownIcon } from "./icons"
+import { HeadRoles, type SwitchRead } from "./RoleMarks"
 import { Led } from "./Led"
 import { PostCount, agentPosts } from "./PostCount"
 import { PrChip } from "./PrChip"
@@ -51,18 +51,23 @@ function TitleLed({ light }: { light?: Light }) {
  * unanswered asks. An ask opened from a list shows on top of its agent's detail, or alone
  * when its agent is gone. Read-only: no answer button (stage 1). The cross
  * closes it; the drawer around it handles Esc and the arrow keys (App). */
-export function Detail({ api, card, ask, asks, cards = [], stats = null, light, onClose, onFail, onShowAsk }: {
+export function Detail({ api, card, ask, asks, cards = [], stats = null, light, onClose, onFail, onShowAsk, me, read }: {
   api: ConsoleApi
   card: AgentCard | null
   ask: Ask | null
   asks: Ask[]
-  /** The flock: a thread's authors show their cards' names (#796). */
-  cards?: readonly AgentCard[]
+  /** The flock: a thread's authors show their cards' names (#796), and which role
+   * buttons act on this card (RT-6.70). */
+  cards?: AgentCard[]
   /** The per-agent rows of `GET /v1/agent-stats` by agent (#201); null
    * while none was read. */
   stats?: ReadonlyMap<string, AgentStatsRow> | null
   /** The agent's light (#1644). */
   light?: Light
+  /** The login: which role buttons act on this card (RT-6.70). */
+  me?: Operator | null
+  /** What the home switches count beside the hosts, for the same buttons (RT-6.70). */
+  read?: SwitchRead
   onClose: () => void
   onFail: Fail
   /** A click on an ask here: the Asks page with that ask unfolded (#669); without
@@ -115,11 +120,7 @@ export function Detail({ api, card, ask, asks, cards = [], stats = null, light, 
           <NameSub name={named} />
           {named?.shared && <SharedMark />}
           {card && <span className={`pill pill--${stateClass(card.state)}`}>{stateLabel(card)}</span>}
-          {card?.crown && (
-            <span className="pill pill--bus pill--plain detail__crown">
-              <CrownIcon size={12} /> coordinator of {card.home}
-            </span>
-          )}
+          {card && <HeadRoles api={api} card={card} cards={cards} me={me} read={read} />}
           {!card && ask?.agentGone && <span className="pill pill--offline">away</span>}
           <PostCount of={agentPosts(card)} />
         </div>
