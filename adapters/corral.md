@@ -99,7 +99,7 @@ providers:
     passthrough:
       - CB_JOIN_URL              # the console's join URL (RT-6.51), set in your shell on the host
       - CB_RESPONSIBLE_HUMAN     # where the join URL names no ?owner=, or the login's code passes the model (Cursor, Codex, Vibe, a cloud session, OpenCode or pi without a UI)
-      - CB_SETTINGS_FINGERPRINT  # only to have the console's settings checked (RT-6.48)
+      - CB_SETTINGS_FINGERPRINT  # the fingerprint your operator handed out; without it or their TXT record no login starts (RT-6.48)
       - CB_OWNER_PIN             # only for a fixed set of your passkeys (RT-6.55)
       - CB_TRUSTED_HUMANS        # who may approve beside the owner
       - CB_NATS_CA_FILE          # only where the bus uses a private CA
@@ -141,7 +141,7 @@ Grant by grant:
   its neighbouring sessions in the same home start with (RISK-37). Do not share that
   home beyond the sessions that already share it.
 - **The join and the pin** come in by name from the host's environment (`passthrough`), as
-  above: `CB_JOIN_URL` and, to have them checked, `CB_SETTINGS_FINGERPRINT` and `CB_OWNER_PIN`
+  above: `CB_JOIN_URL`, the `CB_SETTINGS_FINGERPRINT` handed out with it, and `CB_OWNER_PIN`
   ([one host, several consoles (RT-6.57)](../docs/arc42/06-runtime-view.md#657-one-host-several-consoles)).
   Without `CB_OWNER_PIN` your host takes your passkeys from the login service's key list record
   ([RT-6.55](../docs/arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)),

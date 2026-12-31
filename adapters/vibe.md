@@ -31,7 +31,8 @@ export CB_AGENT_HOMES='<home>'                    # the home, then guest channel
 export CB_JOIN_URL='https://console.example.com/join/payments-dev?owner=alex'   # the console's "Add agent"
 export CB_RESPONSIBLE_HUMAN='alex'                # required beside CB_JOIN_URL, see The login
 export CB_TRUSTED_HUMANS='alex'                   # whose yes counts for your agents
-# and, where you use them: CB_SETTINGS_FINGERPRINT, CB_SETTINGS_URL, CB_AGENT_LOBBY,
+# CB_SETTINGS_FINGERPRINT: the value your operator hands out, or their TXT record; without
+# either, no login starts. Where you use them: CB_SETTINGS_URL, CB_AGENT_LOBBY,
 # CB_NATS_CA_FILE, CB_OWNER_PIN
 
 # 3. install into the project

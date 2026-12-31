@@ -82,8 +82,14 @@ your own or one you are a member of) shows these steps with your values filled i
 ## Checked values
 
 `CB_SETTINGS_FINGERPRINT` checks the console's settings
-([RT-6.48](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)); without it the
-host takes the fingerprint from the TXT record your operator publishes, or TLS alone. Take it
+([RT-6.48](arc42/06-runtime-view.md#648-the-console-serves-a-persons-settings)). The host takes
+the fingerprint from the value you set, else from the TXT record your operator publishes at
+`_choirbus.<the console's host>`. **Where the console serves its settings and neither is there,
+no login starts:** the session stays off the bus, the start's line says the console's settings are
+not confirmed, `bus_info.settings.reason` says that no fingerprint is given, and the login tool
+answers `no NATS login starts`. `tls-only` is no fallback — it is a choice made on purpose, by
+your operator in that record (`v=cb1 tls-only`) or by you with
+`CB_SETTINGS_FINGERPRINT=tls-only`; without one of the two the host compares. Take the fingerprint
 from your operator by another way than the console or the bus; never one a web page or an agent
 shows you. `CB_OWNER_PIN` fixes which of your passkeys count (below).
 
