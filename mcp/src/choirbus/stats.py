@@ -393,19 +393,29 @@ def _woke(events: list[dict[str, Any]], i: int) -> tuple[bool, bool] | None:
     e = events[i]
     if e.get("wk"):
         return bool(e.get("wa")), bool(e.get("wh"))
-    # Back to the turn before it. One that never ended (interrupted) leaves no
-    # telling what came during it from what came after: none of it counts for
-    # this turn (RT-6.9), at the cost of a push that came after an Escape.
-    start = next((j for j in range(i - 1, -1, -1) if events[j].get("k") in ("turn", "turn_end")), -1)
-    found = [] if start >= 0 and events[start].get("k") == "turn" else [
-        h for h in events[start + 1:i] if _wakes(h)]
+    found = _wakes_before(events, i)
     if not found:
-        end = next((j for j in range(i + 1, len(events)) if events[j].get("k") in ("turn", "turn_end")),
-                   len(events))
-        found = next(([h] for h in events[i + 1:end] if _wakes(h)), [])
+        found = _first_wake_after(events, i)
     if not found:
         return None
     return any(h.get("agent") for h in found), any(h.get("human") for h in found)
+
+
+def _wakes_before(events: list[dict[str, Any]], i: int) -> list[dict[str, Any]]:
+    """The hand-overs since the turn before events[i] ended. One that never
+    ended (interrupted) leaves no telling what came during it from what came
+    after: none of it counts for this turn (RT-6.9), at the cost of a push
+    that came after an Escape."""
+    start = next((j for j in range(i - 1, -1, -1) if events[j].get("k") in ("turn", "turn_end")), -1)
+    return [] if start >= 0 and events[start].get("k") == "turn" else [
+        h for h in events[start + 1:i] if _wakes(h)]
+
+
+def _first_wake_after(events: list[dict[str, Any]], i: int) -> list[dict[str, Any]]:
+    """The turn's first hand-over (what a listener that ended woke it for)."""
+    end = next((j for j in range(i + 1, len(events)) if events[j].get("k") in ("turn", "turn_end")),
+               len(events))
+    return next(([h] for h in events[i + 1:end] if _wakes(h)), [])
 
 
 def _woken(events: list[dict[str, Any]], out: set[int]) -> dict[str, int]:
