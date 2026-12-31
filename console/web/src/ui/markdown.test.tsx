@@ -535,4 +535,8 @@ describe("a reference is always underlined (#796 review)", () => {
     expect(css).toMatch(/\.md__post--locked\s*\{[^}]*text-decoration: none/s)
     expect(css).not.toMatch(/\.md__post:hover\s*\{ text-decoration: underline; \}/)
   })
+
+  it("is isolated like a link's label: a name with direction marks turns no text around it", () => {
+    expect(css).toMatch(/\.md__post\s*\{[^}]*unicode-bidi: isolate/s)
+  })
 })

@@ -73,7 +73,9 @@
 
 /* a post id the text names, as the console's link to its thread (#1624): the
  * speech bubble and "robin, 12:58" of a post the reader may open; the lock and
- * ~home of one they may not; a code span's ids link like the text's */
+ * ~home of one they may not; a code span's ids link like the text's. Isolated
+ * like a link's label (#519): no direction character in a name turns the text
+ * around it */
 .md__post {
   padding: 0;
   border: 0;
@@ -86,6 +88,7 @@
   align-items: baseline;
   gap: 4px;
   overflow-wrap: anywhere;
+  unicode-bidi: isolate;
 }
 .md__post { text-decoration: underline; }
 .md__post--locked { color: var(--muted); cursor: default; text-decoration: none; }

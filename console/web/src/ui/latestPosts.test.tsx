@@ -183,12 +183,12 @@ describe("the author's name of a post or a reference (#796)", () => {
 })
 
 describe("what a failed read of a thread says (#796)", () => {
-  it("is gone only for a 404, the lock for the member's 403, closed for a closed home, a retry's word for the rest", () => {
+  it("is gone only for a 404, the lock for the member's 403, closed for a closed home, \"later\" for a 429, a retry's word for the rest", () => {
     expect(threadFailureOf(new HttpError(404, "the thread's root is not in the stream"))).toBe("gone")
     expect(threadFailureOf(new HttpError(403, "you are not a member of this home"))).toBe("locked")
     expect(threadFailureOf(new HttpError(403, "the home is closed"))).toBe("closed")
+    expect(threadFailureOf(new HttpError(429, "too many reads"))).toBe("later")
     expect(threadFailureOf(new HttpError(403, "this home is halted"))).toBe("failed")
-    expect(threadFailureOf(new HttpError(429, "too many reads"))).toBe("failed")
     expect(threadFailureOf(new HttpError(503, "the read did not finish"))).toBe("failed")
     expect(threadFailureOf(new Error("network gone"))).toBe("failed")
   })

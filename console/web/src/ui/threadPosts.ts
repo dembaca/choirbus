@@ -4,6 +4,10 @@ import type { ConsoleApi, Post } from "../api/types"
  * More button, so one drawer costs the login service few reads. */
 export const THREAD_PAGES = 5
 
+/** How long a thread's Try again is held after a 429 (#796 review): the read
+ * bound of 30 a minute refills, so the same budget is not spent again at once. */
+export const RETRY_HELD_MSEC = 5000
+
 /** One stretch of a thread, page after page (GET /v1/threads/<id>), at most
  * `pages` pages, ending with the next page's cursor. Read only. */
 export async function threadPart(api: ConsoleApi, threadId: string, cursor: string | null = null,

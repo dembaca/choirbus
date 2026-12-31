@@ -105,6 +105,14 @@ describe("the latest posts of an agent's drawer (#796 review)", () => {
       ["n1:bus-dev:3", "n1:bus-dev:2", "n1:bus-dev:1"])   // the newest stands above
   })
 
+  it("says \"loading…\" while the list is on its way, as the thread does (#796 review)", async () => {
+    const api = { latest: vi.fn(() => new Promise<Post[]>(() => {})) } as unknown as ConsoleApi
+    const view = () => draw(() => LatestPosts({ api, card: a, onOpen: vi.fn(), onFail: vi.fn() }))
+    const pending = view()
+    expect(allOf(pending, "latest__note").map((n) => String(n.children)).join(" "))
+      .toContain("loading…")                     // the panel is not empty while it loads
+  })
+
   it("says a short word with a Try again when the read failed, never an empty box", async () => {
     const failing = vi.fn(async () => { throw new Error("too many reads") })
     const api = { latest: failing } as unknown as ConsoleApi

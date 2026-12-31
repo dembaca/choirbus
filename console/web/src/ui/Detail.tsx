@@ -17,7 +17,7 @@ import { running } from "./gaps"
 import { Markdown, MarkdownInline } from "./markdown"
 import { homeOf, usePostRefs } from "./postRefs"
 import { repliesByOthers } from "../reads"
-import { THREAD_PAGES } from "./threadPosts"
+import { RETRY_HELD_MSEC, THREAD_PAGES } from "./threadPosts"
 import "./Detail.css"
 
 type Fail = (what: string, error: unknown) => void
@@ -387,11 +387,13 @@ export function PostRow({ post, cards = [] }: { post: Post; cards?: readonly Age
 /** What a failed read of a thread says (#796): only a 404 is a thread that is
  * no longer available; the member lock (the login service's 403 "you are not a
  * member of this home") is the lock; a closed home ("the home is closed") is
- * closed, and anything else — a 429, a 503, a lost connection — is a read that
- * may work again, never a thread that looks gone. */
-export function threadFailureOf(error: unknown): "gone" | "locked" | "closed" | "failed" {
+ * closed; a 429 is "later" — the budget refills, so the page waits instead of
+ * spending it again — and anything else — a 503, a lost connection — is a
+ * read that may work again, never a thread that looks gone. */
+export function threadFailureOf(error: unknown): "gone" | "locked" | "closed" | "later" | "failed" {
   if (notMemberLock(error)) return "locked"
   if (homeClosed(error)) return "closed"
+  if (error instanceof HttpError && error.status === 429) return "later"
   return error instanceof HttpError && error.status === 404 ? "gone" : "failed"
 }
 
@@ -400,7 +402,9 @@ export function threadFailureOf(error: unknown): "gone" | "locked" | "closed" | 
  * comes, "No posts" once a page came empty, "No longer available" for a root
  * the stream no longer holds, the lock for a home the reader is no member of,
  * "This home is closed" for a closed one — without a retry, for no read will
- * work — and "Could not read the thread now." with a Retry for the rest —
+ * work — "Too many reads, wait a moment" for a 429, its Try again held for
+ * five seconds, for the budget refills and the same one is not spent again at
+ * once — and "Could not read the thread now." with a Retry for the rest —
  * five pages of itself, then a More button that waits while a page is being
  * read, and what a later page of an earlier thread or reader shows lands
  * nowhere; the pages that came stay when one behind them fails. A 503 of the
@@ -426,7 +430,8 @@ export function ThreadView({ api, threadId, cards = [], askId = null, operator =
   onFail: Fail
 }) {
   const [pages, setPages] = useState<ThreadPage[]>([])
-  const [failed, setFailed] = useState<"gone" | "locked" | "closed" | "failed" | null>(null)
+  const [failed, setFailed] = useState<"gone" | "locked" | "closed" | "later" | "failed" | null>(null)
+  const [held, setHeld] = useState(false)          // a 429's seconds: the Try again stays, but held
   const [chatLink, setChatLink] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)          // a page is being read: the More button waits for it
   const now = useRef(0)                            // the thread this page shows: a page of another lands nowhere
@@ -436,6 +441,7 @@ export function ThreadView({ api, threadId, cards = [], askId = null, operator =
   const shown = useRef<Post[]>([])                 // every post this thread showed: the ask's read mark counts them all
   const marked = useRef(false)                     // the ask's replies were marked read for this thread
   const linked = useRef(false)                     // the chat's link was asked for this thread
+  const hold = useRef<ReturnType<typeof setTimeout> | null>(null)   // the timer that frees the held Try again
   /** Reads up to `count` pages from the cursor `from`, keeping what came: a
    * page of a superseded read lands nowhere; the chat's link is asked once the
    * thread's first page came — no page, no ask — and the ask's replies by
@@ -468,7 +474,14 @@ export function ThreadView({ api, threadId, cards = [], askId = null, operator =
       if (mine !== now.current) return
       // a 503 is the thread's own failure: the whole page does not go to "syncing" for it
       if (!(error instanceof Unavailable)) onFail("thread", error)
-      setFailed(threadFailureOf(error))
+      const kind = threadFailureOf(error)
+      setFailed(kind)
+      if (kind === "later") {
+        // the budget refills: the Try again stays, but held, and the hold ends by itself
+        setHeld(true)
+        if (hold.current !== null) clearTimeout(hold.current)
+        hold.current = setTimeout(() => setHeld(false), RETRY_HELD_MSEC)
+      }
     } finally {
       if (mine === now.current) setBusy(false)
     }
@@ -477,6 +490,11 @@ export function ThreadView({ api, threadId, cards = [], askId = null, operator =
     now.current++                        // whatever an earlier thread or reader still reads lands nowhere
     setPages([])
     setFailed(null)
+    setHeld(false)
+    if (hold.current !== null) {
+      clearTimeout(hold.current)
+      hold.current = null
+    }
     setChatLink(null)
     shown.current = []
     marked.current = false
@@ -490,11 +508,12 @@ export function ThreadView({ api, threadId, cards = [], askId = null, operator =
   const home = homeOf(threadId)
   const note = failed === "gone" ? "No longer available"
     : failed === "closed" ? "This home is closed"
+    : failed === "later" ? "Too many reads, wait a moment"
     : failed === "locked" && home !== null ? null          // the lock's own line
     : failed !== null ? "Could not read the thread now." : null
   const more = () => { if (!busy && next !== null) { setFailed(null); void readPages(next, THREAD_PAGES) } }
   const retry = () => {
-    if (busy) return
+    if (busy || held) return
     setFailed(null)
     void readPages(next, THREAD_PAGES)     // the pages that came stay; the read goes on behind them
   }
@@ -515,7 +534,8 @@ export function ThreadView({ api, threadId, cards = [], askId = null, operator =
           {posts.map((post) => <PostRow key={post.id} post={post} cards={cards} />)}
         </ol>
         {next !== null && <button type="button" className="thread__more" disabled={busy} onClick={more}>More</button>}
-        {failed === "failed" && <button type="button" className="thread__more" disabled={busy} onClick={retry}>Try again</button>}
+        {(failed === "failed" || failed === "later")
+          && <button type="button" className="thread__more" disabled={busy || held} onClick={retry}>Try again</button>}
       </section>
       {/* the chat's link stands below the box, its symbol for other sites after its words */}
       {chatLink && <a className="thread__chat-btn" href={chatLink} target="_blank" rel="noreferrer">
@@ -550,7 +570,8 @@ export function headlineOf(message: string): string {
 /** The agent's latest posts in its home (GET /v1/latest, #796), as the
  * approved picture draws them: one row each, the newest first, time, the bus
  * word in its colour, the first line and a `›`; a click replaces the list with
- * the post's thread. \"No posts\" when it posted nothing the stream holds; the
+ * the post's thread. \"loading…\" while the read is on its way, as the thread
+ * does; \"No posts\" when it posted nothing the stream holds; the
  * lock and \"Members of ~home\" for a home the reader is no member of — never
  * an error line; \"This home is closed\" for a closed one, without a Try again,
  * for no read will work; anything else that failed names its reason as the
@@ -595,6 +616,8 @@ export function LatestPosts({ api, card, onOpen, onFail }: {
         <h2>Latest posts</h2>
         {(posts?.length ?? 0) > 0 && <span className="muted mono">{home}</span>}
       </div>
+      {posts === null && !locked && !closed && !failed
+        && <p className="muted latest__note">loading…</p>}
       {locked && <p className="muted latest__note"><LockIcon /> Members of {home}</p>}
       {closed && <p className="muted latest__note">This home is closed</p>}
       {posts !== null && posts.length === 0 && !locked && <p className="muted latest__note">No posts</p>}

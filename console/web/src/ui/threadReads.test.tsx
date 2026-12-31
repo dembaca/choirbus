@@ -232,6 +232,26 @@ describe("the one thread view (#285, #796): read once, failures named, pages kep
     expect(buttons(view.again())).toEqual([])      // no read will work until the home opens
   })
 
+  it("says \"Too many reads, wait a moment\" and frees its Try again after five seconds (#796 review)", async () => {
+    vi.useFakeTimers()
+    try {
+      const thread = vi.fn(async () => { throw new HttpError(429, "too many reads") })
+      const api = { thread, chatLink: async () => null } as unknown as ConsoleApi
+      const view = drawn(api)
+      await vi.advanceTimersByTimeAsync(0)        // the read's refusal lands
+      const held = view.again()
+      expect(notes(held)).toEqual(["Too many reads, wait a moment"])
+      const retry = allOf(held, "thread__more").find((b) => b.children === "Try again")
+      expect(retry).toBeTruthy()                  // the button stays visible
+      expect(retry?.disabled).toBe(true)         // but held: the same budget is not spent again
+      await vi.advanceTimersByTimeAsync(5000)     // the hold ends by itself
+      expect(allOf(view.again(), "thread__more").find((b) => b.children === "Try again")?.disabled)
+        .toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("names the lock and the gone thread as the page knows them", async () => {
     const lock = { thread: vi.fn(async () => { throw new HttpError(403, "you are not a member of this home") }),
                    chatLink: async () => null } as unknown as ConsoleApi
