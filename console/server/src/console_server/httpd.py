@@ -158,45 +158,7 @@ class Httpd:
             return
         try:
             try:
-                line = await asyncio.wait_for(reader.readline(), HEAD_DEADLINE)
-                if len(line) > MAX_LINE:
-                    raise ValueError("request line too long")
-                parts = line.decode("latin-1").split()
-                if len(parts) < 3 or parts[0] not in ("GET", "POST"):
-                    raise ValueError("only GET and POST")
-                headers: dict[str, str] = {}
-                async with asyncio.timeout(HEAD_DEADLINE):
-                    while True:
-                        h = await reader.readline()
-                        if h in (b"\r\n", b"\n", b""):
-                            break
-                        if len(h) > MAX_LINE or len(headers) >= MAX_HEADERS:
-                            raise ValueError("head too big")
-                        _header(headers, h)
-                    if parts[0] == "POST":
-                        # a POST carries no body the console reads (the
-                        # logout's form is empty): a small one is drained;
-                        # a chunked one has no length to bound it by
-                        if "transfer-encoding" in headers:
-                            raise Refusal(411, "POST without a Content-Length")
-                        length = headers.get("content-length", "0")
-                        if not length.isdigit():
-                            raise ValueError("Content-Length is no number")
-                        cap = self.post_limits.get(urlsplit(parts[1]).path, MAX_POST_BODY)
-                        if int(length) > cap:
-                            raise Refusal(413, "POST body too big", int(length))
-                        if int(length):
-                            # the answer's JSON is the one body a handler reads
-                            # (RT-6.43 step 14), as a pseudo-header out of any
-                            # line's reach; latin-1 keeps every byte as it came
-                            headers[":body"] = (await reader.readexactly(
-                                int(length))).decode("latin-1")
-                # the method as a pseudo-header: no line of the head can
-                # name it (a leading ":" leaves an empty name)
-                headers[":method"] = parts[0]
-                # the connection's peer, likewise out of any line's reach: the
-                # served settings' rate bound reads it (RT-6.48)
-                headers[":peer"] = _peer(writer)
+                parts, headers = await self._read_head(reader, writer)
             except (asyncio.TimeoutError, ValueError, ConnectionError,
                     asyncio.IncompleteReadError) as exc:
                 writer.write(Response(status=getattr(exc, "status", 400)).head())
@@ -209,27 +171,104 @@ class Httpd:
             except (json.JSONDecodeError, ValueError) as exc:
                 answer = Response.text(str(exc), 400)
             if isinstance(answer, SSE):
-                # the head and the first event inside the teardown's reach: a
-                # browser gone before them (a reset, a drain past DRAIN_SEC)
-                # leaves no stream counted against its session's cap (#367)
-                try:
-                    writer.write(answer.head())
-                    await write_event(writer, [answer.first])
-                    await stream_loop(writer, answer, reader)
-                finally:
-                    if answer.teardown is not None:
-                        answer.teardown()
+                await self._stream_answer(writer, answer, reader)
                 return
             writer.write(answer.head())
             writer.write(answer.body)
         except (ConnectionError, asyncio.TimeoutError, OSError):
             pass
         finally:
-            try:
-                writer.close()
-                await writer.wait_closed()
-            except (ConnectionError, OSError):
-                pass
+            await _close(writer)
+
+    async def _read_head(self, reader: asyncio.StreamReader,
+                         writer: asyncio.StreamWriter) -> tuple[list[str], dict[str, str]]:
+        """The request head: the line's parts and the headers, with the method and the
+        peer as pseudo-headers. ValueError, Refusal or a timeout on anything outside
+        the rules; the caller answers it."""
+        parts = await _request_line(reader)
+        headers: dict[str, str] = {}
+        async with asyncio.timeout(HEAD_DEADLINE):
+            await _header_lines(reader, headers)
+            await self._post_body(reader, parts, headers)
+        # the method as a pseudo-header: no line of the head can
+        # name it (a leading ":" leaves an empty name)
+        headers[":method"] = parts[0]
+        # the connection's peer, likewise out of any line's reach: the
+        # served settings' rate bound reads it (RT-6.48)
+        headers[":peer"] = _peer(writer)
+        return parts, headers
+
+    async def _post_body(self, reader: asyncio.StreamReader, parts: list[str],
+                         headers: dict[str, str]) -> None:
+        """A POST's body: none read without a Content-Length (411), a numeric one
+        within the path's cap (413, its unread bytes named), else the body itself as
+        the ``:body`` pseudo-header. A GET reads none."""
+        if parts[0] == "POST":
+            # a POST carries no body the console reads (the
+            # logout's form is empty): a small one is drained;
+            # a chunked one has no length to bound it by
+            if "transfer-encoding" in headers:
+                raise Refusal(411, "POST without a Content-Length")
+            length = headers.get("content-length", "0")
+            if not length.isdigit():
+                raise ValueError("Content-Length is no number")
+            cap = self.post_limits.get(urlsplit(parts[1]).path, MAX_POST_BODY)
+            if int(length) > cap:
+                raise Refusal(413, "POST body too big", int(length))
+            if int(length):
+                # the answer's JSON is the one body a handler reads
+                # (RT-6.43 step 14), as a pseudo-header out of any
+                # line's reach; latin-1 keeps every byte as it came
+                headers[":body"] = (await reader.readexactly(
+                    int(length))).decode("latin-1")
+
+    async def _stream_answer(self, writer: asyncio.StreamWriter, answer: SSE,
+                             reader: asyncio.StreamReader) -> None:
+        """An SSE answer: the head, the first event and the stream loop, with the
+        teardown however it ends."""
+        # the head and the first event inside the teardown's reach: a
+        # browser gone before them (a reset, a drain past DRAIN_SEC)
+        # leaves no stream counted against its session's cap (#367)
+        try:
+            writer.write(answer.head())
+            await write_event(writer, [answer.first])
+            await stream_loop(writer, answer, reader)
+        finally:
+            if answer.teardown is not None:
+                answer.teardown()
+
+
+async def _request_line(reader: asyncio.StreamReader) -> list[str]:
+    """The request line's parts, or ValueError: one line within MAX_LINE under
+    HEAD_DEADLINE, three parts, GET or POST."""
+    line = await asyncio.wait_for(reader.readline(), HEAD_DEADLINE)
+    if len(line) > MAX_LINE:
+        raise ValueError("request line too long")
+    parts = line.decode("latin-1").split()
+    if len(parts) < 3 or parts[0] not in ("GET", "POST"):
+        raise ValueError("only GET and POST")
+    return parts
+
+
+async def _header_lines(reader: asyncio.StreamReader, headers: dict[str, str]) -> None:
+    """The header lines into ``headers`` until the blank line, or ValueError: each
+    within MAX_LINE, at most MAX_HEADERS of them."""
+    while True:
+        h = await reader.readline()
+        if h in (b"\r\n", b"\n", b""):
+            break
+        if len(h) > MAX_LINE or len(headers) >= MAX_HEADERS:
+            raise ValueError("head too big")
+        _header(headers, h)
+
+
+async def _close(writer: asyncio.StreamWriter) -> None:
+    """The connection's end: closed and waited, a reset or an OS error suppressed."""
+    try:
+        writer.close()
+        await writer.wait_closed()
+    except (ConnectionError, OSError):
+        pass
 
 
 async def _discard(reader: asyncio.StreamReader, unread: int) -> None:
