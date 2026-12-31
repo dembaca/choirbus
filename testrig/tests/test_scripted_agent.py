@@ -22,6 +22,10 @@ process closes the old ask and tells x to write anew (RT-6.63 step 7).
 Lab Test 14, unsigned (`test_lab14_...`): q, Q's agent, wears the crown of Q's home; by P's unsigned follow (RT-6.64)
 q's TASK root and its replies in that thread arrive at a, P's agent, `followed` and still `foreign` (RT-6.54), and
 no other post of q's, nor a TASK of q2, Q's agent without the crown, nor one after the record ran out or with no record.
+The two rows without a lab number: `test_lab_the_crown_moves_between_two_sessions` (x releases the
+crown of the home with a HANDOVER naming y, y's take makes it the taker, and both `bus_info` views
+and both crown logs agree) and `test_lab_an_answer_in_the_first_seconds_after_a_start` (a person's
+yes goes onto the bus after a start, before the new process has read anything, and arrives once).
 
 The bridge here is `scripted.BridgeStandIn`: it carries the person's events onto NATS as the
 bridge does and answers the history read with copies of the home's NATS posts under each
