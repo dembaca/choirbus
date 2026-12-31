@@ -34,6 +34,7 @@ The live tests need a nats-server (CB_NATS_SERVER or PATH) and `uv sync --direct
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import json
 import os
 import re
@@ -47,6 +48,27 @@ import pytest
 from bus_testrig import natsrig, scripted
 from bus_testrig.bus import MCP, REPO, interpreter
 from bus_testrig.scripted import Arrival, LocalLab, ScriptedAgent
+
+#: the rows' provider: the testrig's lab, or - with CB_STACK_LAB=1 - the dev/compose stack's real services
+#: (dev/compose/stack_lab.py, the same surface: agent, unbound, chosen, bridge, home)
+STACK_LAB = REPO / "dev" / "compose" / "stack_lab.py"
+
+
+def _stack_lab_class() -> Any:
+    """`StackLab` from dev/compose/stack_lab.py, loaded by path: the stack's file is no package of ours."""
+    spec = importlib.util.spec_from_file_location("stack_lab", STACK_LAB)
+    if spec is None or spec.loader is None:
+        raise RuntimeError(f"cannot load {STACK_LAB}")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module.StackLab
+
+
+@pytest.fixture
+def lab_provider() -> Any:
+    """The rows' lab: `LocalLab` unless CB_STACK_LAB=1 names the stack, whose stack must be up."""
+    return _stack_lab_class() if os.environ.get("CB_STACK_LAB") == "1" else LocalLab
+
 
 #: backlog.SKEW_SEC: an event stored within this before a login counts as new (a local clock
 #: ahead), so the rows wait it out after what happens while the session is off
@@ -71,6 +93,8 @@ def _nothing_outlives_the_row(monkeypatch: pytest.MonkeyPatch) -> Any:
 
 
 def _live() -> None:
+    if os.environ.get("CB_STACK_LAB") == "1":
+        return  # the stack is the server: ci.sh has brought it up
     if natsrig.server_binary() is None:
         pytest.skip("no nats-server: set CB_NATS_SERVER to run scripted agents live")
     try:
@@ -253,8 +277,8 @@ def _answered(bridge: scripted.BridgeStandIn, since: float,
     return what, lambda: bridge.answered(since, copies or ())
 
 
-def _ask_answer(ask: int, emoji: str = "+1") -> Any:
-    return lambda x: x.item.get("kind") == "reaction" and x.item.get("ask") == f"n1:{natsrig.HOME}:{ask}" \
+def _ask_answer(ask: int, emoji: str = "+1", home: str = natsrig.HOME) -> Any:
+    return lambda x: x.item.get("kind") == "reaction" and x.item.get("ask") == f"n1:{home}:{ask}" \
         and x.item.get("emoji") == emoji
 
 
@@ -572,25 +596,10 @@ def _not_counted(x: Arrival, what: str) -> list[str]:
     return why
 
 
-async def _ask_record(lab: LocalLab, agent: str, ask: int) -> dict[str, Any]:
-    """The ask in the session's newest ask record on NATS (`presence.ask.<home>.<agent>`, RT-6.43
-    step 5); {} when the record does not name it."""
-    login = lab.login
-    assert login is not None
-    got = await login.api("$JS.API.STREAM.MSG.GET.PRESENCE",
-                          {"last_by_subj": f"presence.ask.{natsrig.HOME}.{agent}"})
-    body = json.loads(scripted._b64(got["message"]["data"]))
-    return next((x for x in body.get("asks") or () if x.get("mm") == f"n1:{natsrig.HOME}:{ask}"), {})
-
-
-async def _chosen_after(lab: LocalLab, agent: str, ask: int, want: str, wait_sec: float = 5.0) -> dict[str, Any]:
-    """The ask's entry in the ask record once it names `want` as chosen, or as it stands after `wait_sec`."""
-    deadline = time.monotonic() + wait_sec
-    while True:
-        entry = await _ask_record(lab, agent, ask)
-        if entry.get("chosen") == want or time.monotonic() > deadline:
-            return entry
-        await asyncio.sleep(0.25)
+async def _chosen_after(lab: Any, agent: str, ask: int, want: str, wait_sec: float = 5.0) -> dict[str, Any]:
+    """The ask's entry once it names `want` as chosen, or as it stands after `wait_sec`: the lab answers it from
+    the ask record on NATS, the stack from the ask's card in the session's own `get_thread`."""
+    return await lab.chosen(agent, ask, want, wait_sec)
 
 
 def _check_8c(got: list[Arrival], kind: str, wanted: list[Wanted], entry: dict[str, Any]) -> None:
