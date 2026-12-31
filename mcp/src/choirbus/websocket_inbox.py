@@ -353,6 +353,10 @@ class WebSocketInbox:
             self._source = compose.event_source(self.client)
         return self._source
 
+    # The inbox closed for good, by a leave (server._close_inbox): what it pushed before that moves its read
+    # mark still, else the join brings that post again (#1879).
+    _ended: bool = field(default=False, repr=False, init=False)
+
     def _live(self) -> bool:
         """Whether the event source is connected; one not built yet is not."""
         return self._source is not None and self._source.connected
@@ -700,6 +704,7 @@ class WebSocketInbox:
 
     async def close(self) -> None:
         self._closes += 1
+        self._ended = True  # #1879: a push under way still moves the read mark of this inbox
         self._foreign.ended()  # RT-6.63 step 7: the next session hands over again what this one did not collect
         if self._connect_task is not None and not self._connect_task.done():
             self._connect_task.cancel()
@@ -1625,7 +1630,7 @@ class WebSocketInbox:
             return
         if self._source is None:
             return  # never connected: the first backfill reads from the mark
-        if not self._live():
+        if not self._live() and not self._ended:
             self._down.setdefault(cid, {})[pid] = created
             return
         if self._unqueued:
@@ -1638,7 +1643,7 @@ class WebSocketInbox:
         post waits before (_first_waiting), up to the newest of them; only
         while connected and once the backfill read its snapshot."""
         behind = self._behind.get(cid)
-        if not behind or not self._live() or self._unqueued is None:
+        if not behind or not (self._live() or self._ended) or self._unqueued is None:
             return
         first = self._first_waiting(cid)
         ready = [(at, p) for p, at in behind.items() if first is None or at < first]

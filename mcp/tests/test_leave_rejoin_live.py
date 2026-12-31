@@ -419,8 +419,9 @@ async def test_what_comes_while_the_bus_stops_waits_for_the_join(
 
 
 async def test_no_post_is_lost_while_an_agent_writes_on_across_three_leaves(pushed: World) -> None:
-    """RT-6.59 steps 2 and 4: mentions and DMs without a pause. One pushed in the few ms of a leave may come
-    again: its read mark no longer moves once the bus is stopped."""
+    """RT-6.59 steps 2 and 4: mentions and DMs without a pause. None of them comes twice, also not one pushed in
+    the few ms of a leave: that push moves the read mark of its own inbox, also once the leave closed it (#1879),
+    and a post whose push did not go out stays unmarked and comes with the join."""
     stop = asyncio.Event()
 
     async def write() -> None:
@@ -439,15 +440,15 @@ async def test_no_post_is_lost_while_an_agent_writes_on_across_three_leaves(push
     await writer
     texts = [t for t in pushed.said if t.startswith("stream-")]
     await pushed.arrived(*texts)
-    assert len(texts) > 100 and sum(pushed.times(t) - 1 for t in texts) <= 3
+    assert len(texts) > 100 and not sum(pushed.times(t) - 1 for t in texts)
 
 
-async def test_a_post_pushed_while_the_leave_starts_comes_once_more(
+async def test_a_post_pushed_while_the_leave_starts_comes_once(
         pushed: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.59 steps 2 and 4 (#1879): the push is out, and the leave runs before the read mark moves — the mark
-    stands still once the inbox is closed (WebSocketInbox.handled, `_live`), so the hello after the join names the
-    sequence before it and the host hands the post on once more. The few ms of that window slowed down here: no
-    post is lost by it, and past it the session reads on as before."""
+    """RT-6.59 steps 2 and 4 (#1879): the push is out, and the leave runs before the read mark moved. The mark is
+    written by the inbox the push came from, also after that inbox's close, and the leave waits for it a short,
+    fixed time: the post is there once, and the hello after the join starts behind it. The few ms of that window
+    slowed down here; the control leaves with the mark already moved and reads the same."""
     hold, held = asyncio.Event(), WebSocketInbox.ack
 
     async def ack_held(inbox: WebSocketInbox, events: list[Any]) -> None:
@@ -457,14 +458,13 @@ async def test_a_post_pushed_while_the_leave_starts_comes_once_more(
     monkeypatch.setattr(WebSocketInbox, "ack", ack_held)
     await pushed.mention("raced")
     await until(lambda: pushed.times("raced") == 1, what="the push")
-    await pushed.leave()  # the inbox is closed now, and the mark cannot move any more
+    leaving = asyncio.create_task(pushed.leave())
+    await asyncio.sleep(0.05)  # the inbox is closed now, and the leave waits for the hand-over
     hold.set()
-    await asyncio.sleep(0.2)
-    assert pushed.times("raced") == 1
+    await leaving
     await pushed.back()
-    await until(lambda: pushed.times("raced") == 2, what="the post once more")
-    await asyncio.sleep(0.3)  # not a third time
-    assert [pushed.times(t) for t in ("before-mention", "raced")] == [1, 2]
+    await asyncio.sleep(RETRY + 0.3)
+    assert [pushed.times(t) for t in ("before-mention", "raced")] == [1, 1]
     monkeypatch.setattr(WebSocketInbox, "ack", held)  # the mark moves before the leave: once, as ever
     await pushed.mention("unraced")
     await pushed.arrived("unraced")
@@ -472,6 +472,34 @@ async def test_a_post_pushed_while_the_leave_starts_comes_once_more(
     await pushed.back()
     await asyncio.sleep(RETRY + 0.3)
     assert pushed.times("unraced") == 1
+
+
+async def test_a_push_that_fails_as_the_leave_starts_comes_after_the_join(
+        pushed: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.59 steps 2 and 4 (#1879): the push does not go out and the leave runs before the pusher could try it
+    again. The item goes back into the inbox it came from, unhandled, and its post stays after the read mark: the
+    join brings it, once."""
+    trying, hold, real, refused = asyncio.Event(), asyncio.Event(), Client.notify, []
+
+    async def refuses(self: Any, method: str, params: dict[str, Any]) -> None:
+        if "failed" in params.get("content", "") and not refused:
+            refused.append(True)
+            trying.set()
+            await hold.wait()
+            raise ConnectionError("the leave took the connection")
+        await real(self, method, params)
+
+    monkeypatch.setattr(Client, "notify", refuses)
+    await pushed.mention("failed")
+    await until(trying.is_set, what="the pusher's try")
+    leaving = asyncio.create_task(pushed.leave())
+    await asyncio.sleep(0.05)
+    hold.set()
+    await leaving
+    await pushed.back()
+    await pushed.arrived("failed")
+    await asyncio.sleep(0.3)
+    assert pushed.times("failed") == 1
 
 
 async def test_a_session_without_a_channel_is_woken_and_reads_all(world: World) -> None:
