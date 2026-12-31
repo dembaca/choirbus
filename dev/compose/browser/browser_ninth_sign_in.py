@@ -20,7 +20,7 @@ import time
 from typing import Any
 
 from playwright.sync_api import Page, expect
-from smoke_common import CONSOLE, console_browser, homes_list
+from smoke_common import CONSOLE, console_browser, console_fetch, homes_list
 from steps import StepFailed, bus_notice, sign_in
 
 PERSON = "dana"
@@ -46,13 +46,24 @@ def _held(person: str) -> list[Any]:
     return held
 
 
+def _reading(session: Any) -> str:
+    """What the console says that login reads: "yes", "wait" or "no" (`GET /v1/prompts`)."""
+    body = console_fetch(session, "GET", "/v1/prompts")[1]
+    return str(body.get("reading", "")) if isinstance(body, dict) else ""
+
+
 def test_a_ninth_login_reads_nothing_and_the_page_says_so(page: Page) -> None:
     sessions = _held(PERSON)
+
+    # the control the ninth needs: the newest of the eight reads the bus now, so what comes next is the count's doing
+    # and not a stack that reads nothing for another reason. The console itself keeps four sessions of a person open
+    # (`app.py`), so the earlier ones are closed there; the logins stand all the same, which is what the service counts.
+    assert _reading(sessions[-1]) == "yes", "the login the test holds last reads the console"
 
     # the ninth: Keycloak signs her in, and the console cannot read the bus with that login
     sign_in(page, PERSON)
     page.goto(f"{CONSOLE}/?view=asks")
     expect(bus_notice(page)).to_be_visible(timeout=NOTICE_SEC * 1000)
 
-    # and the eight the service holds are untouched: the first of them still reads the page it read before
-    assert homes_list(sessions[0])[0] == 200, "the logins the login service holds still read the console"
+    # and the eight the service holds are untouched: the one that read before still does
+    assert homes_list(sessions[-1])[0] == 200, "the logins the login service holds still read the console"

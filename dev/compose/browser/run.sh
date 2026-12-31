@@ -113,6 +113,8 @@ docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' || true
 
 # The files of each part, in one place. Without a part, the folder as before, less the files that have their own.
 ALONE=("$HERE/browser_ninth_sign_in.py" "$HERE/browser_bus_restart.py")
+# The part without a name: conftest.py's budget (ALL_SEC) is measured against this one (test_browser_watch.py).
+TESTS_LIMIT=19
 case $PART in
     browser-alone)
         SELECT=("${ALONE[@]}")
@@ -123,16 +125,26 @@ case $PART in
         for own in "${ALONE[@]}"; do
             SELECT+=("--ignore=$own")
         done
-        TESTS_LIMIT=19
         ;;
 esac
 
 rc=0
 phase "tests" "$TESTS_LIMIT" tests "${TOOLS[@]}" pytest -c "$HERE/pytest.ini" --rootdir "$HERE" "${SELECT[@]}" || rc=$?
 show "pytest" "$LOGS/tests"
-# one line of counts for dev/compose/ci.sh's summary, in the shape it takes: numbers only, so no secret of a test's
-# text can reach it, and a run that stopped early says nothing
-COLLECTED=$(grep -Eo 'collected [0-9]+ item' "$LOGS/tests" | grep -Eo '[0-9]+' | tail -n 1 || true)
-PASSED=$(grep -Eo '[0-9]+ passed' "$LOGS/tests" | grep -Eo '[0-9]+' | tail -n 1 || true)
-[ -z "$COLLECTED$PASSED" ] || say "MEASURE browser_tests ${PASSED:-0} of ${COLLECTED:-0}"
+# One line of counts for dev/compose/ci.sh's summary, in the shape it takes and with nothing before it, since that
+# script reads the line as it stands. It is read here, in the script's own words: no log goes through a tool of its own,
+# and only two numbers leave. A run that stopped before its last line says nothing.
+python3 - "$LOGS/tests" <<'MEASURED' || true
+import re
+import sys
+
+try:
+    said = open(sys.argv[1], encoding="utf-8", errors="replace").read()
+except OSError:
+    raise SystemExit(0)
+passed = re.findall(r"(\d+) passed", said)
+collected = re.findall(r"collected (\d+) item", said)
+if passed or collected:
+    print(f"MEASURE browser_tests {passed[-1] if passed else 0} of {collected[-1] if collected else 0}")
+MEASURED
 exit "$rc"

@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING
 import pytest
 from playwright.sync_api import Page, expect
 from smoke_common import CONSOLE
-from steps import agent_row, bus_notice, service, show_view, sign_in, unfold_ask
+from steps import agent_row, ask_item, bus_notice, service, show_view, sign_in, unfold_ask
 
 if TYPE_CHECKING:
     from agents import BusAgent
@@ -29,9 +29,10 @@ if TYPE_CHECKING:
 PERSON = "bob"
 AWAY_SEC = 45       # the page says so after ten seconds without a read, and it reads every 30 s while it reads the bus
 BACK_SEC = 75       # while it reads nothing it reads again every 5 s, so the notice goes soon after the bus is back
+MARK = "window.__cbBusTest = 'the page that was already open'"     # the page keeps it; a reload would lose it
 
 
-@pytest.mark.timeout(150)       # so that it may still begin after the others (conftest.py)
+@pytest.mark.timeout(240)       # the outage, the way back and one more question, with room
 def test_the_page_reads_again_after_the_bus_was_away(
         page: Page, home: Callable[[str], str], agent: Callable[[str, str], BusAgent]) -> None:
     here = home(PERSON)
@@ -42,6 +43,7 @@ def test_the_page_reads_again_after_the_bus_was_away(
     item = unfold_ask(page, need)
     expect(bus_notice(page)).to_have_count(0)
     at = page.url
+    page.evaluate(MARK)
 
     service("stop", "nats")
     try:
@@ -57,7 +59,11 @@ def test_the_page_reads_again_after_the_bus_was_away(
     expect(bus_notice(page)).to_have_count(0, timeout=BACK_SEC * 1000)
     expect(item).to_be_visible(timeout=BACK_SEC * 1000)
     assert page.url == at, "the page was not loaded again once the bus was back"
+    assert page.evaluate("window.__cbBusTest") == "the page that was already open", "the same page, not a new one"
 
-    # and the page reads the bus, not only the answers it kept: the person's agent is listed again
+    # and it reads the bus, not only what it kept: a question asked now arrives on its own, and the agent is listed
+    _, need_again = one.ask_to_merge(6)
+    show_view(page, "asks")
+    expect(ask_item(page, need_again)).to_be_visible(timeout=BACK_SEC * 1000)
     show_view(page, "agents")
     expect(agent_row(page, one.name)).to_be_visible(timeout=BACK_SEC * 1000)
