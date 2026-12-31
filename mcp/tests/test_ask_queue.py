@@ -749,3 +749,21 @@ async def test_tasks_say_how_far_back_peoples_posts_were_read(bus):
     assert out["read"]["kind"] == "read_back_to" and "2023-11-14" in out["read"]["text"]
     reach["r"] = Reach(1_700_000_000_000, DONE)
     assert "read" not in json.loads(await server.coordinator("tasks"))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("second_fails", [True, False])
+async def test_the_assignments_table_says_below_it_when_the_read_was_cut_short(bus, monkeypatch, second_fails):
+    """#1861, RT-6.14 step 3: people read the ASSIGNMENTS table, so a task window read whose
+    second page failed puts one plain line below it; a whole read puts none."""
+    from window_reads import give_reach, reach_of
+
+    reach = await reach_of(second_fails=second_fails)
+    give_reach(bus, lambda _ch: reach)
+    monkeypatch.setattr(lease, "crown_held", lambda uid: True)
+    await server.post_message("ASSIGNMENTS · agent-worker took the docs")
+    text = bus.posted[-1]["message"]
+    assert "| Agent |" in text
+    assert (server.TABLE_CUT_SHORT in text) == second_fails
+    if second_fails:
+        assert text.rstrip().endswith(server.TABLE_CUT_SHORT)

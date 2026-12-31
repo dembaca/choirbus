@@ -1219,6 +1219,25 @@ def _reach_note(reach: history_cache.Reach | None) -> dict[str, dict[str, str]]:
     return {"read": note} if note else {}
 
 
+def _cut_short(reach: Sequence[history_cache.Reach | None]) -> bool:
+    """Whether this task window read did not reach the whole window (#1861): a failed or timed-out
+    history request, or the page cap; a whole read and a chat that keeps no reach are not."""
+    return any(r is not None and r.note() is not None for r in reach)
+
+
+# #1861: the line below the ASSIGNMENTS table, for people, where the read was cut short
+TABLE_CUT_SHORT = "This list may be incomplete: older posts were not read."
+
+
+async def _assignments_table(client: ChatPort) -> str:
+    """The ASSIGNMENTS table from the home's task threads (RT-6.14), and below it TABLE_CUT_SHORT
+    where the task window read was cut short (#1861): people read the table, so a plain line."""
+    reach: list[history_cache.Reach | None] = []
+    posts, names = await _work_posts(client, reach_out=reach)
+    table = tasks.table(await _tasks(client, posts, names))
+    return table + "\n\n" + TABLE_CUT_SHORT if _cut_short(reach) else table
+
+
 def _post_times(posts: Sequence[Post]) -> dict[str, float]:
     """Each post's time (server time, epoch s) by its id, for judging posts read back by the
     record that covered their own time (#438); only the read-back judgements pass it, never an
@@ -1386,7 +1405,8 @@ async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
         try:
             agents = await lease.roster_in(client, ch["id"], ch["name"])
             crown = lease.crown_in(agents)
-            posts, names = await _work_posts(client, ch["id"], known)
+            reach: list[history_cache.Reach | None] = []
+            posts, names = await _work_posts(client, ch["id"], known, reach_out=reach)
             row: dict[str, Any] = {"channel": ch["name"], "role": ch["role"], "crown": crown or None,
                                    **_no_coordinator(crown, ch["name"])}
             if action == "roster":
@@ -1402,6 +1422,7 @@ async def _overview(client: ChatPort, action: str) -> dict[str, Any]:
                 row["asks"], gone = await _live_asks(client, posts, names, trusted, set(foreign), agents,
                                                      _guest_id(ch))
                 row.update(gone)
+                row.update(_reach_note(*reach))  # #1861: how far this channel's read reached
                 at = {p.id: p.create_at for p in posts}
                 queue += [(at.get(a["ask"], 0), ch["name"], a) for a in row["asks"]]
         except Exception as exc:  # noqa: BLE001 — that channel as an error row
@@ -3342,8 +3363,7 @@ async def post_as_bot(client: ChatPort | None, message: str, channel_id: str = "
         # The coordinator names what changed; the table comes from the
         # channel's task threads (RT-6.14).
         try:
-            posts, names = await _work_posts(client)
-            message = message.rstrip() + "\n" + tasks.table(await _tasks(client, posts, names))
+            message = message.rstrip() + "\n" + await _assignments_table(client)
             notes.append("the task table appended")
         except Exception as exc:  # noqa: BLE001 — the post still goes out, without a table
             log.warning("ASSIGNMENTS without a table: %s", exc)
@@ -4516,6 +4536,7 @@ async def _rebind_handover(came: str, *, at_prompt: bool) -> dict[str, Any]:
     else REBIND_CLEAR_SEC. A read that takes longer than its bound is left out; the line goes out
     in every case."""
     hello, rows, crown, asked, own = "", None, "", "", ""
+    cut = False  # #1861: the TASKs were read, but not from the whole window
     client = None
     limit = REBIND_PROMPT_SEC if at_prompt else REBIND_CLEAR_SEC
     end = asyncio.get_running_loop().time() + limit
@@ -4536,15 +4557,15 @@ async def _rebind_handover(came: str, *, at_prompt: bool) -> dict[str, Any]:
             if came == "clear":
                 asked = await _rebind_asks(client, listed=bool(crown))
             own = await _rebind_posts(client, min(REBIND_POSTS_SEC, (limit - reserve) / 2))
-            rows = await _rebind_tasks(client, min(REBIND_TASKS_SEC, left() - reserve))
+            rows, cut = await _rebind_tasks(client, min(REBIND_TASKS_SEC, left() - reserve))
     except TimeoutError:
         log.info("rebind: the hand-over took longer than %s s", limit)
     if client is not None:
         ids = None if rows is None else [str(r.get("task")) for r in rows]
         # waited for, never cancelled: the line goes out although the answer can wait no longer
-        await asyncio.wait({_in_background(lease.hello_line(client, rebind.line(came, ids)))}, timeout=left())
+        await asyncio.wait({_in_background(lease.hello_line(client, rebind.line(came, ids, cut=cut)))}, timeout=left())
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit" if at_prompt else "SessionStart",
-                                   "additionalContext": rebind.context(came, hello, rows, asked + own + crown)}}
+                                   "additionalContext": rebind.context(came, hello, rows, asked + own + crown, cut=cut)}}
 
 
 async def _rebind_hello(client: ChatPort) -> str:
@@ -4594,19 +4615,21 @@ def _key16(sid: str) -> str:
     return hashlib.sha1(sid.encode()).hexdigest()[:16] if sid else "-"
 
 
-async def _rebind_tasks(client: ChatPort, sec: float) -> list[dict[str, Any]] | None:
-    """The open TASKs this agent took (tasks.build's `agent`), read within `sec`; None where they
-    could not be read."""
+async def _rebind_tasks(client: ChatPort, sec: float) -> tuple[list[dict[str, Any]] | None, bool]:
+    """The open TASKs this agent took (tasks.build's `agent`), read within `sec`, and whether that
+    read was cut short (#1861, `_cut_short`: the list may lack older ones); None where they could
+    not be read at all."""
     try:
         async with asyncio.timeout(sec):
             me = await identity.self_me(client)
-            posts, names = await _work_posts(client)
+            reach: list[history_cache.Reach | None] = []
+            posts, names = await _work_posts(client, reach_out=reach)
             mine = {me.id, me.username}
             return [r for r in await _tasks(client, posts, names)
-                    if r.get("agent") in mine and r.get("state") != "completed"]
+                    if r.get("agent") in mine and r.get("state") != "completed"], _cut_short(reach)
     except Exception as exc:  # noqa: BLE001 — the line and the context go without the tasks
         log.info("rebind: open tasks not read: %s", type(exc).__name__)
-        return None
+        return None, False
 
 
 @tool()
