@@ -336,6 +336,14 @@ function ReviewerNames({ cards, home }: { cards: AgentCard[] | undefined; home: 
 /** `hint`: a switch shows what was last seen, not read back (YesNo). */
 interface Signs { pattern: Pattern | null; reviewers: boolean | null; unpicked: Unpicked; hint: { pattern: boolean; reviewers: boolean } }
 
+/** What of the save the person did not pick, checked again after the gesture: each unpicked switch with the
+ * value read back, and the number in force at the click. */
+function unpickedOf(picked: Pattern | null, pickedReviewers: boolean | null, pattern: Pattern | null,
+  reviewers: boolean | null, iat: number | null): Unpicked {
+  return { iat, ...(picked === null && pattern !== null ? { pattern } : {}),
+    ...(pickedReviewers === null && reviewers !== null ? { reviewers } : {}) }
+}
+
 /** What a save signs: the person's pick, else the value read back (`readPattern`); null where it must be picked.
  * `unpicked`: what of it the person did not pick, checked again after the gesture. */
 function toSign(picked: Pattern | null, pickedReviewers: boolean | null, stands: SavedPattern | null | undefined,
@@ -343,8 +351,7 @@ function toSign(picked: Pattern | null, pickedReviewers: boolean | null, stands:
   const known = stands !== undefined
   const pattern = picked ?? (known ? stands?.pattern ?? "coordinator" : null)
   const reviewers = pickedReviewers ?? (known ? stands?.reviewers === true : null)
-  const unpicked: Unpicked = { iat, ...(picked === null && pattern !== null ? { pattern } : {}),
-    ...(pickedReviewers === null && reviewers !== null ? { reviewers } : {}) }
+  const unpicked = unpickedOf(picked, pickedReviewers, pattern, reviewers, iat)
   return { pattern, reviewers, unpicked, hint: { pattern: picked === null && !known, reviewers: pickedReviewers === null && !known } }
 }
 
