@@ -468,6 +468,20 @@ function TodayCell({ card, row, wide, owner }: { card: AgentCard; row: AgentStat
 /** One agent: four columns of up to three lines (more in the last with the panel folded).
  * What the list is grouped by is not repeated in the row. A field the API does
  * not carry is left out, never invented. */
+/** A repository as `owner/name` (#201): the owner yields with an ellipsis first and the
+ * repository's name stays whole, so a long branch beside it does not cut the name away. */
+function RepoClip({ repo }: { repo: string }) {
+  const cut = repo.indexOf("/")
+  const owner = cut > 0 ? repo.slice(0, cut + 1) : ""
+  const name = cut > 0 ? repo.slice(cut + 1) : repo
+  return (
+    <span className="agents__clip agents__repo">
+      {owner && <span className="agents__repo-owner">{owner}</span>}
+      <span className="agents__repo-name">{name}</span>
+    </span>
+  )
+}
+
 function AgentRow({ card, by, stats, light, waits, panelFolded, selected, onOpen, guestOf }: {
   card: AgentCard
   by: GroupBy
@@ -486,8 +500,6 @@ function AgentRow({ card, by, stats, light, waits, panelFolded, selected, onOpen
   const row = stats?.get(card.name) ?? null
   const today = rowTokensToday(row)
   const repo = by === "repo" ? "" : card.project
-  /** Beside a branch, a clipped repo says less than the title already does (#1893). */
-  const place = card.branch || repo
   return (
     <li className={"agents__row" + (state === "offline" ? " agents__row--offline" : "")
         + (selected ? " agents__row--selected" : "") + (panelFolded ? " agents__row--wide" : "")}
@@ -519,7 +531,8 @@ function AgentRow({ card, by, stats, light, waits, panelFolded, selected, onOpen
         {(repo || card.branch || card.pr) && (
           <span className="agents__where mono small muted"
             title={[repo, card.branch, card.pr ? `#${card.pr.number}` : ""].filter(Boolean).join(" · ")}>
-            {place && <span className="agents__clip">{place}</span>}
+            {repo && <RepoClip repo={repo} />}
+            {card.branch && <span className="agents__clip">{card.branch}</span>}
             {card.pr && <PrChip pr={card.pr} />}
           </span>
         )}

@@ -173,8 +173,9 @@ describe("the agents list (#283)", () => {
     expect(byHome).toContain('class="pill pill--working"')
     const byRepo = await list({ by: "repo", prefs: { folded: open("repo") } })
     const rowsOfRepo = byRepo.slice(byRepo.indexOf('class="rows"'))
-    expect(rowsOfRepo).not.toContain("dion/shop-api</span>")
-    expect(byHome).toContain("dion/shop-api</span>")
+    expect(rowsOfRepo).not.toContain('<span class="agents__repo-name">shop-api</span>')
+    expect(byHome).toContain('<span class="agents__repo-owner">dion/</span>')
+    expect(byHome).toContain('<span class="agents__repo-name">shop-api</span>')
   })
 
   it("says that a repo group is the exact string an agent states", async () => {
@@ -347,19 +348,22 @@ describe("the agents list (#283)", () => {
     expect(html).toContain('<a class="chip chip--pr" href="https://github.com/dion/shop-api/pull/84"')
   })
 
-  it("lets the repo clip step aside for a branch, the title keeping it (#1893)", async () => {
+  it("keeps the repository's name whole beside a branch, the owner yielding first (#201)", async () => {
     const { cards } = await fleet()
     const repo = "dion/shop-api"
     const branch = "feat/1768-remove-passkey-dialog-and-its-settings"
     const card: AgentCard = { ...cards[0], project: repo, branch, pr: null }
     const prefs = { folded: { [`home:${card.home}`]: false } }
     const html = await list({ cards: [card], asks: [], prefs })
+    expect(html).toContain('<span class="agents__clip agents__repo">')
+    expect(html).toContain('<span class="agents__repo-owner">dion/</span>')
+    expect(html).toContain('<span class="agents__repo-name">shop-api</span>')
     expect(html).toContain(`<span class="agents__clip">${branch}</span>`)
-    expect(html).not.toContain(`<span class="agents__clip">${repo}</span>`)
     expect(html).toContain(`title="${repo} · ${branch}"`)   // the row's title still names both
-    // without a branch there is nothing beside it, so the repo stands
-    const alone = await list({ cards: [{ ...card, branch: null }], asks: [], prefs })
-    expect(alone).toContain(`<span class="agents__clip">${repo}</span>`)
+    // a repository without an owner part has nothing to yield
+    const bare = await list({ cards: [{ ...card, project: "shop-api" }], asks: [], prefs })
+    expect(bare).toContain('<span class="agents__repo-name">shop-api</span>')
+    expect(bare).not.toContain("agents__repo-owner")
   })
 
   it("carries no explaining text block under the list", async () => {

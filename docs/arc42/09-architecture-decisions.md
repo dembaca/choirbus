@@ -2013,6 +2013,8 @@ that front end: it is the operators' view of the bus itself.
      Since 0.134.0 (#201) there are no task rows (the card never carried one), and the PR is a link to
      `https://github.com/<owner>/<repo>/pull/<n>`, which the console server builds from the presence's two checked
      fields, the number as text where it states no repository; no URL from an agent is ever followed.
+     The repo stands beside a branch and is cut at its owner first (the owner with an ellipsis, the repository's
+     name whole), so a long branch never takes the name away; the full text stays in the row's title.
    - **Not shown until the bus carries it:** effort, sub-agents' own work, a running turn's length, the time in the
      current state (the presence stream keeps one message per subject, so no history; point 9).
 
