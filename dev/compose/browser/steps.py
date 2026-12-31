@@ -730,6 +730,15 @@ def save_follow_unsigned(page: Page, home: str, owner: str) -> None:
         raise StepFailed(f"the follow was not saved; the page says {scrub(str(said))[:300]}") from None
 
 
+def later(page: Page) -> None:
+    """The dialog "Sign N settings" dismissed at "Later": nothing is signed, the settings stay due, and the box's own
+    "Sign" opens the same rows again. The dialog is the one tab's: another tab of the same person knows nothing of it
+    (`useSignAll.ts`, whose `later` only clears this tab's state)."""
+    dialog = page.get_by_role("dialog", name=re.compile(r"^Sign \d+ setting"))
+    dialog.get_by_role("button", name="Later", exact=True).click()
+    dialog.wait_for(state="detached")
+
+
 def sign_settings(page: Page, count: int) -> None:
     """The dialog "Sign N settings", which opens by itself after the first passkey, signed to its end."""
     page.get_by_role("dialog", name=f"Sign {count} settings", exact=True) \
