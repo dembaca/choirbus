@@ -34,10 +34,7 @@ SECRETS=secrets
 CONF=nats/nats.conf
 # The version services/auth/go.mod pins, so a run builds the same tool.
 NK_VERSION=v0.4.17
-# this script's own steps, and only they, start with "== ": on a runner the seed's log is filtered for secrets
-# before it goes to the job log, and a build's digests make the whole file withheld (ci.sh, seedlines) - the steps
-# stay readable where the build's words do not.
-say() { printf '== %s\n' "$*" >&2; }
+say() { printf '%s\n' "$*" >&2; }
 
 # --- the stack's name and ports -----------------------------------------------
 # Several stacks run side by side on one machine, one per checkout: DEV_STACK names the stack
@@ -310,15 +307,6 @@ grep -q "$OPS_USER" "$CONF" || { say "the operator did not get into $CONF"; exit
 ! grep -q '<HOME>' "$CONF" || { say "a <HOME> was left in $CONF"; exit 1; }
 chmod 0644 "$CONF"
 say "wrote $CONF (gitignored, keys rendered in)"
-
-# The stack's own three services run as `nonroot:nonroot` and read these files through `:ro` bind mounts, and
-# `umask 077` above makes every one of them 0600, the checkout's owner's. macOS's file sharing lets the container
-# read them anyway; on a Linux host (a GitHub runner, #1810) the kernel does not, and authd, the bridge and the
-# console restart in a loop while the pulled services run - the seed then stops at the directory, which needs
-# authd. So the files are opened to read: this stack's keys are made for the machine and thrown away with it
-# (README), and no mode keeps them from another local user anyway where the containers are the same machine.
-chmod -R a+rX "$SECRETS"
-say "opened $SECRETS to read for the stack's own containers (they run as nonroot)"
 
 # --- the second phase: Mattermost, on a running stack -----------------------
 # mmctl in local mode inside the container (MM_SERVICESETTINGS_ENABLELOCALMODE):

@@ -342,6 +342,9 @@ Still open:
    `main` starts it on `dev` every night) and once per part, each on its own runner: [`ci.sh`](ci.sh) takes
    `plain` (rows 1-12, 15-20, 25), `long` (22, 23, 24, 26), `quickstart` (13, 14, 21, its own stack under that
    profile) and the browser test's two parts, which [`browser/run.sh`](browser/run.sh) runs with its own stack.
+   For its three parts ci.sh lays [`browser/compose.runner.yml`](browser/compose.runner.yml) over the stack and
+   sets `BROWSER_RUN_AS`, as `run.sh` does: on Linux a mounted `secrets/` file keeps its owner and mode, and the
+   three services' own user could not read it.
    The job needs the image builds, an amd64 runner for Mattermost (ubuntu-latest is amd64; on an arm64 machine
    the image is emulated) and a timeout that fits a cold `seed.sh --up`: 39 s here with the images pulled and
    built, several minutes more for the first pull and the three builds. The parts' own limits are guesses and
