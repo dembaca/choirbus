@@ -8,10 +8,10 @@ import { useHomeSettings } from "./homeSettings"
 import { OtherHomes, followSignerOf } from "./TrustFollow"
 import { NotSigned } from "./NotSigned"
 import { NoAgentHere } from "./NoAgentHere"
-import { gestureCancelled, MandateChoice, MandateBy, mandateBothFailedText, mandateEndFailedText, mandateHalfText, mandateProblem, mandateSaved, mandateSay, mandateSentText, mandateUnsignedMark, signMandate } from "./MandateSign"
+import { gestureCancelled, MandateChoice, MandateBy, MANDATE_END_PENDING, mandateBothFailedText, mandateEndFailedText, mandateEndPending, mandateHalfText, mandateProblem, mandateSaved, mandateSay, mandateSentText, mandateUnsignedMark, signMandate } from "./MandateSign"
 import { patternNow, PatternSwitch, type PatternBy } from "./PatternSwitch"
 import { loadPattern, onPatterns } from "../trust/patternStore"
-import { onMandates, type SavedMandate } from "../trust/mandateStore"
+import { noteEnd, onMandates, type SavedMandate } from "../trust/mandateStore"
 import { keyState, type KeyState } from "../trust/unsigned"
 import { failureText, loadKey, nowSec, useNow } from "./TrustParts"
 import { useHomeClose } from "./homeClose"
@@ -202,7 +202,8 @@ function mandateTyped(a: HomeAgents | undefined, d: AgentsDraft) {
  * once it is picked (#1383): a signed mandate ends without the bridge's record too; the buttons without a
  * signature keep waiting for a mandate that stands. `signedEnd` (#1383): this browser keeps an unexpired
  * signed mandate for the home — on a fresh page without a bridge record the select already shows "This home's
- * coordinator", so picking it again fires no change; the saved record is what says there is something to end. */
+ * coordinator", so picking it again fires no change; the saved record is what says there is something to end.
+ * So does an end this browser noted as still to sign (`mandateEndPending`): its record did not arrive. */
 function mandateToSave(a: HomeAgents | undefined, d: AgentsDraft, ready = false, signedEnd = false) {
   const typed = mandateTyped(a, d), home = typed.mHome.trim(), note = typed.note.trim()
   if (home === "") return a?.mandate || (d.mHome !== undefined && ready) || signedEnd ? null : undefined
@@ -243,7 +244,8 @@ function MandateAsk({ h, coordinator, day, note, busy, onSign, onCancel }: {
  * passkey is asked for (#1812, `freshFirst`); where none comes, the line says why, and a page left meanwhile
  * sends nothing. `noRight` keeps a mandate from being set; its end is not disabled — without an agent of hers
  * in the home the bus refuses the signed record, the line names that, and the entry is ended over the login
- * service all the same. */
+ * service all the same. An end whose record did not arrive is noted in this browser (`noteEnd`), whatever
+ * the second step did: the hosts that pin the key still count the mandate, so the end stays to be signed. */
 function MandatePasskey({ h, by, choice, mandate, quiet, onAct, noRight, fields }: {
   h: string; by: MandateBy; choice: MandateChoice
   /** The mandate's fields, before the button: locked while the save runs, the fresh login's pop-up included
@@ -287,6 +289,7 @@ function MandatePasskey({ h, by, choice, mandate, quiet, onAct, noRight, fields 
         say(signed, refused); setBusy(false); return
       }
       if (!end) { say(signed, refused); setBusy(false); return } // nothing was sent on
+      noteEnd(by.anchor, h, nowSec()) // the end is still to sign, after a reload too
     }
     const second = await onAct({ act: "agents", home: h, mandate }) // the login service, as today
     if (signed !== null && typeof second === "string") {
@@ -324,13 +327,13 @@ function MandatePasskey({ h, by, choice, mandate, quiet, onAct, noRight, fields 
 function MandateSetting({ h, a, d, set, onAct, now, homes, by, noRight }: SettingProps & { now: number; homes: TaskHomes; by?: MandateBy; noRight?: boolean }) {
   const { mHome, until, note } = mandateTyped(a, d)
   const { ready, keys, unsigned } = mandateKeys(by)
-  const { saved, savedLive, mark } = mandateStands(a, by, h, ready, now)
-  const mandate = mandateToSave(a, d, ready, savedLive)
+  const { saved, savedLive, mark, pending } = mandateStands(a, by, h, ready, now)
+  const mandate = mandateToSave(a, d, ready, savedLive || pending)
   const choice: MandateChoice = { coordinator: mHome.trim(), untilDay: until, note }
   const fields = (locked: boolean) => <MandateFields h={h} typed={{ mHome, until, note }} homes={homes} set={set} locked={locked} />
   return (
     <div className="homes-field homes-mandate-setting">
-      <MandateLabel a={a} now={now} mark={mark} saved={savedLive ? saved : null} />
+      <MandateLabel a={a} now={now} mark={mark} saved={savedLive ? saved : null} pending={pending} />
       {ready && by !== undefined ? (
         <MandatePasskey h={h} by={by} choice={choice} mandate={mandate} fields={fields}
           quiet={d.mHome === undefined && d.until === undefined} onAct={onAct} noRight={noRight} />
@@ -369,8 +372,8 @@ function mandateKeys(by: MandateBy | undefined) {
   return { ready, keys, unsigned }
 }
 
-/** What stands for the home: the mandate this browser signed, whether it still runs, and the mark beside the
- * label. */
+/** What stands for the home: the mandate this browser signed, whether it still runs, the mark beside the
+ * label, and whether an end is noted here as still to sign (`pending`). */
 function mandateStands(a: HomeAgents | undefined, by: MandateBy | undefined, h: string, ready: boolean, now: number) {
   const saved = mandateSaved(by, h) // what this browser signed, kept per anchor and home
   const savedLive = saved !== null && saved.coordinator !== "" && nowSec() < saved.until
@@ -378,12 +381,12 @@ function mandateStands(a: HomeAgents | undefined, by: MandateBy | undefined, h: 
   // no "not signed" beside "expired" (#1383): what stands is over, not unsiged
   const mark = look !== null && look.tone === "expired"
     ? null : mandateUnsignedMark(saved, a?.mandate, ready, nowSec())
-  return { saved, savedLive, mark }
+  return { saved, savedLive, mark, pending: mandateEndPending(by, h, ready, nowSec()) }
 }
 
 /** The label of "Accept tasks from" with the mandate's mark; `saved`: the mandate this browser signed, while it
- * runs. */
-function MandateLabel({ a, now, mark, saved }: { a: HomeAgents | undefined; now: number; mark: "due" | null; saved: SavedMandate | null }) {
+ * runs; `pending`: an end whose signed record did not arrive is still to sign. */
+function MandateLabel({ a, now, mark, saved, pending }: { a: HomeAgents | undefined; now: number; mark: "due" | null; saved: SavedMandate | null; pending: boolean }) {
   return (
     <>
       <span className="homes-setting__now" title={a?.mandate ? setBy(a.mandate) : undefined}>
@@ -397,6 +400,7 @@ function MandateLabel({ a, now, mark, saved }: { a: HomeAgents | undefined; now:
           signed: <Crown /> of {saved.coordinator} until {new Date(saved.until * 1000).toISOString().slice(0, 10)}
         </span>
       )}
+      {pending && <span className="home-row__note">{MANDATE_END_PENDING}</span>}
     </>
   )
 }

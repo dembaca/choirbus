@@ -5834,7 +5834,9 @@ leave an older record in force. An end is remembered: an older record, replayed 
 since, a newer record each counts at once, and none counts while the carrier has not been read to its end; a newer record the
 host cannot judge suspends the home, as a follow's does. *The console* signs it with "Save with passkey" over two steps: the
 signed record to the home's trust subject first, then the same choice through the login service, which hosts without the key,
-older hosts and the mandate holder's side still read (RT-6.50's page).
+older hosts and the mandate holder's side still read (RT-6.50's page). An end whose signed record did not arrive is
+remembered by the browser that tried it, per anchor and home for 30 days, and can be signed again from there, also where no
+entry stands any more.
 
 ## ADR-026: Organisation patterns per home, and what a pattern may not change
 
