@@ -1213,18 +1213,21 @@ async def _work_posts(client: ChatPort, channel_id: str = "", known: dict[str, s
     return posts, {i: known[i] for i in ids if i in known}
 
 
-def _reach_note(reach: history_cache.Reach | None) -> dict[str, dict[str, str]]:
-    """The note on this task window read (#1861, RT-6.14 step 3), as `{read: …}`: `{kind:
-    partial, text}` when a history request failed or timed out, `{kind: read_back_to, text}` at
-    the page cap; nothing for a whole window, and for a chat that keeps no reach."""
-    note = reach.note() if reach is not None else None
+def _reach_note(reach: history_cache.Reach | None, *, partial_only: bool = False) -> dict[str, dict[str, str]]:
+    """The note on this task window read (#1861, RT-6.14 step 3), as `{read: …}`, the one every
+    tool answer on that read carries: `{kind: partial, text}` when a history request failed or
+    timed out or the coordinator's budget ran out (#1862, the text says which), `{kind:
+    read_back_to, text}` at the page cap; nothing for a whole window, and for a chat that keeps no
+    reach. `partial_only` (the roster's, #1862): not at the page cap, where the newest cards are read."""
+    note = reach.note() if reach is not None and (reach.partial or not partial_only) else None
     return {"read": note} if note else {}
 
 
 def _cut_short(reach: Sequence[history_cache.Reach | None]) -> bool:
-    """Whether this task window read did not reach the whole window (#1861): a failed or timed-out
-    history request, or the page cap; a whole read and a chat that keeps no reach are not."""
-    return any(r is not None and r.note() is not None for r in reach)
+    """Whether this task window read did not reach the whole window (#1861): exactly where
+    `_reach_note` would say `read` (a failed or timed-out history request, a deadline, the page
+    cap), for the readers that tell people in a line of their own (TABLE_CUT_SHORT, the hand-over)."""
+    return any(_reach_note(r) for r in reach)
 
 
 # #1861: the line below the ASSIGNMENTS table, for people, where the read was cut short
@@ -1500,7 +1503,7 @@ async def _overview_row(client: ChatPort, ch: Mapping[str, str], action: str, kn
     if action == "roster":
         row["roster"] = tasks.roster(agents, posts, names, await _owners_of(client, agents),
                                      await _usage_of(client, agents))
-        return row | _cut_note(*reach)
+        return row | _reach_note(*reach, partial_only=True)  # a card not read stays empty
     # A foreign agent's ✅ keeps an ask open (RT-6.11, ADR-001): judged live,
     # as an approval would be - never by a post's time (#438).
     foreign = (await owners.foreign(client, tasks.ask_closers(posts))
@@ -1513,12 +1516,6 @@ async def _overview_row(client: ChatPort, ch: Mapping[str, str], action: str, kn
     row["tasks"], older = (_short_tasks(rows, moved, row["asks"], threads, reach[0]) if action == "tasks"
                            else (rows, {}))
     return row | older | gone | _reach_note(*reach) | {"_at": {p.id: p.create_at for p in posts}}
-
-
-def _cut_note(reach: history_cache.Reach | None) -> dict[str, dict[str, str]]:
-    """The roster's note (#1862): `read` only when the read was cut (partial): cards it did not
-    reach are left empty."""
-    return _reach_note(reach) if reach is not None and reach.partial else {}
 
 
 async def _queued_rows(client: ChatPort) -> list[dict[str, Any]]:
@@ -4749,7 +4746,7 @@ async def coordinator(action: str = "who", scope: str = "home", to: str = "") ->
         posts, names = await _work_posts(client, reach_out=reach, deadline=deadline)
         if action != "roster":
             return _out("coordinator", await _task_answer(client, posts, names, reach[0], short=action == "tasks"))
-        return _out("coordinator", await _roster_out(client, posts, names) | _cut_note(*reach))
+        return _out("coordinator", await _roster_out(client, posts, names) | _reach_note(*reach, partial_only=True))
     if action not in ("who", "take", "release"):
         return _refused("coordinator", 'action must be "who", "take", "release", "tasks", "all_tasks" or "roster"')
     client = _get_client()

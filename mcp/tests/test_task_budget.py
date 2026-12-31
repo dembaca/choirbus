@@ -538,3 +538,25 @@ async def test_one_new_post_per_call_does_not_count_as_a_page_each() -> None:
         got = await walk(ch.read, kept.k, 0, 8, commit=kept, time_of=_at)
         assert got.ended != history_cache.CAP, (len(got.raws), kept.k and kept.k.pages_held)
     assert got is not None and kept.k is not None and kept.k.top_posts == 3 and kept.k.span == 5 and kept.k.pages_held == 6
+
+
+@pytest.mark.parametrize("reach, tasks_note, roster_note", [
+    (Reach(1_700_000_000_000, DONE), None, None),
+    (Reach(1_700_000_000_000, history_cache.CAP), "read_back_to", None),
+    (Reach(1_700_000_000_000, ERROR, "the bridge did not answer within 35 s"), "partial", "partial"),
+    (Reach(1_700_000_000_000, ERROR, TIME), "partial", "partial"),
+    (Reach(1_700_000_000_000, ERROR, TIME, newest_failed=True), "partial", "partial"),
+    (None, None, None),
+])
+def test_one_note_for_every_reader_of_the_window(reach, tasks_note, roster_note) -> None:
+    """#1861 with #1862, RT-6.14 step 3: one way says a cut read. `_reach_note` is the `read` of
+    every tool answer (the roster's only where the read was partial: at the page cap its newest
+    cards are read), the deadline's text among them; `_cut_short`, for the table's line and the
+    hand-over, holds exactly where the tasks' `read` stands."""
+    note = server._reach_note(reach)
+    assert (note["read"]["kind"] if note else None) == tasks_note
+    roster = server._reach_note(reach, partial_only=True)
+    assert (roster["read"]["kind"] if roster else None) == roster_note
+    assert server._cut_short([reach]) is bool(note)
+    if reach is not None and reach.reason == TIME:
+        assert "ran out of time" in note["read"]["text"] and "ask again" in note["read"]["text"]
