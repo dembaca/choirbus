@@ -311,6 +311,15 @@ grep -q "$OPS_USER" "$CONF" || { say "the operator did not get into $CONF"; exit
 chmod 0644 "$CONF"
 say "wrote $CONF (gitignored, keys rendered in)"
 
+# The stack's own three services run as `nonroot:nonroot` and read these files through `:ro` bind mounts, and
+# `umask 077` above makes every one of them 0600, the checkout's owner's. macOS's file sharing lets the container
+# read them anyway; on a Linux host (a GitHub runner, #1810) the kernel does not, and authd, the bridge and the
+# console restart in a loop while the pulled services run - the seed then stops at the directory, which needs
+# authd. So the files are opened to read: this stack's keys are made for the machine and thrown away with it
+# (README), and no mode keeps them from another local user anyway where the containers are the same machine.
+chmod -R a+rX "$SECRETS"
+say "opened $SECRETS to read for the stack's own containers (they run as nonroot)"
+
 # --- the second phase: Mattermost, on a running stack -----------------------
 # mmctl in local mode inside the container (MM_SERVICESETTINGS_ENABLELOCALMODE):
 # no token is needed to make the first one. Every call is idempotent: an
