@@ -19,7 +19,8 @@ At each crown tick (`tick`, after the holder's part, lease.role_tick):
   `roleholder.assign` sets at each `on`) starts a role again.
 - Without a coordinator (`ad-hoc` counts, `pattern.no_crown`) and on a sure `designated` (step 7): the owner's
   valid wish for this agent takes effect at once, without any holder, once per wish (by its `iat` and `want`): `on`
-  makes the role `active`, `end` turns it `ending`. The wishes are the holder's reader's (`roleholder.wishes`: the
+  makes the role `active`, `end` turns it `ending` when it is later than the running role's start (also one the
+  role record lists `done`: only an `on` the coordinator carried out acts no second time). The wishes are the holder's reader's (`roleholder.wishes`: the
   home owner's own, for the owner's own agents, `now < until`; an `end` also after it, while it is newer than the
   running role). The role outlasts its wish: it ends only by the
   owner's `want: end` or the switch, and the one-hour rule does not apply. When the home gets a coordinator
@@ -253,11 +254,14 @@ def by_wish(k: Kept, reviewers: str | None, now: float) -> Kept:
         else None
     if held is None or (held.wish.iat == k.wish_iat and k.wish_want in ("", held.wish.want)):
         return k
+    newer = started is not None and (held.wish.iat > started or (k.by_wish and held.wish.iat == started))
     k = replace(k, wish_iat=held.wish.iat, wish_want=held.wish.want)
-    if roleholder.carried_out(held, now):
-        return k  # the coordinator carried it out: it acts no second time
     if held.wish.want == "end":
-        return _ended_here(k, now)
+        # newer than the running role (an `end` in the second of the `on` it follows counts): it ends it, also one
+        # the coordinator carried out while this host was away; an older end never cuts a newer assignment
+        return _ended_here(k, now) if newer else k
+    if roleholder.carried_out(held, now):
+        return k  # the coordinator carried the `on` out: it acts no second time
     k = replace(k, cut=0, cut_until=0)
     if k.state == "active":
         return replace(k, by_wish=True)  # a listed role wished as well: a coordinator back ends it softly

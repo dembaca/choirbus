@@ -573,3 +573,30 @@ async def test_the_switchs_cut_is_stamped_by_the_servers_clock_too(bus: Reviewer
     bus.now = float(T0 + 10)
     home.reviewers = pattern.NO_REVIEWERS
     assert await _tick(T0 + 130) == {"state": "ending", "until": T0 + 10 + EIGHT_H}
+
+
+async def test_an_end_the_coordinator_carried_out_while_the_host_slept_ends_the_role(bus: ReviewerBus,
+                                                                                     home: Home) -> None:
+    """RT-6.70 step 7: the host sleeps with an active role, the owner wishes the end, the coordinator carries it out
+    (outcome `done`, the entry `ending`), then "Designated Coordinator: No": the woken host turns the role `ending`,
+    since only an `on` the record lists `done` acts no second time."""
+    _record(_me(since=T0), at=T0, seq=1)
+    assert await _tick(T0 + 1) == {"state": "active"}
+    _offer(ME, "reviewer", "end", iat=T0 + 100, at=T0 + 100, term=EIGHT_H)
+    roleholder.offer_record("crown1", roles.encode_role_record(
+        [_me("ending", since=T0, until=T0 + 200 + EIGHT_H)],
+        [roles.Outcome(ME, "reviewer", T0 + 100, "done")]), T0 + 200, 2)
+    home.adhoc = True
+    assert await _tick(T0 + 300, holder="") == {"state": "ending", "until": T0 + 300 + EIGHT_H}
+    assert await _tick(T0 + 400, holder="") == {"state": "ending", "until": T0 + 300 + EIGHT_H}
+
+
+async def test_an_old_end_the_coordinator_carried_out_cuts_no_newer_assignment(bus: ReviewerBus,
+                                                                               home: Home) -> None:
+    """RT-6.70 step 7: an end from before the running role's start acts not, carried out or not."""
+    _offer(ME, "reviewer", "end", iat=T0 + 100, at=T0 + 100, term=EIGHT_H)
+    roleholder.offer_record("crown1", roles.encode_role_record(
+        [_me(since=T0 + 150)], [roles.Outcome(ME, "reviewer", T0 + 100, "done")]), T0 + 200, 2)
+    assert await _tick(T0 + 210) == {"state": "active"}
+    home.adhoc = True
+    assert await _tick(T0 + 300, holder="") == {"state": "active"}
