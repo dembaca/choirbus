@@ -182,6 +182,9 @@ class Trigger:
         # while the login service lists it, for `last_login` names each renewal of an agent's
         # credential, so comparing it anew would wrongly unset a long-granted home
         self.right_homes: set[str] = set()
+        # the open homes without an agent of the person's (#1902), each with the connect that stood
+        # when the session first saw it; None: no list was seen yet
+        self._open_seen: dict[str, int] | None = None
         self._last = -math.inf
         self._task: asyncio.Task[None] | None = None
 
@@ -316,6 +319,25 @@ class Trigger:
         """When the login's own record that stands was issued (#1812): the caller compares it
         with the login service's word of the person's agents, both its own clock."""
         return self._credential[0] if self._credential is not None else None
+
+    def open_covered(self, homes: set[str]) -> set[str]:
+        """Those of `homes`, the open homes without an agent of the person's that the login service
+        gives the trust right for (#1902), which this session's credential names. Nothing tells when
+        a person came to a home, so the homes of the first list the session saw count as older than
+        its credential (it reads them right after the login), and one seen later is covered once a
+        newer credential stands. Wrong only for a home that came between the login and that first
+        read: NATS refuses the publish there, which the page shows as it is."""
+        first = self._open_seen is None
+        seen = self._open_seen = {h: d for h, d in (self._open_seen or {}).items() if h in homes}
+        for home in homes - seen.keys():
+            seen[home] = -1 if first else self.dials
+        return {h for h in homes if self.standing > seen[h]}
+
+    @property
+    def open_seen(self) -> set[str]:
+        """The homes of the last list `open_covered` was asked with (#1902): the caller keeps
+        what it remembers of them while it knows no list."""
+        return set(self._open_seen or ())
 
     def right_untried(self, homes: set[str]) -> str | None:
         """The first of `homes` no renewal for the trust right was asked for yet (#1812), else

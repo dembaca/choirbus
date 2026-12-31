@@ -198,15 +198,23 @@ func TestAGroupMemberReadsTheHomeButGetsNoAnswerRightOrTrust(t *testing.T) {
 	want(t, c.published(t, a, "bus.ans.memberhome.ann~k", answerBody(0)), "her answer right of ADR-035 changed")
 }
 
-func TestAGroupHomeIsNeitherAnswerableNorATrustHomeOfAGroupMember(t *testing.T) {
+// A group's home is not answerable and no home of her agents. From 0.134.0 it is a home of her
+// trust right (RT-6.52 step 10a), with the claim alone.
+func TestAGroupHomeIsNotAnswerableButATrustHomeOfAGroupMemberByTheClaim(t *testing.T) {
 	_, dir := groupMemberLab(t)
 	p := directory.Persons{Store: dir}
 	for name, read := range map[string]func(context.Context, string) ([]string, error){
-		"answerable": p.Answerable, "trust homes": p.TrustHomes} {
+		"answerable": p.Answerable, "the homes of her agents": p.TrustHomes} {
 		got, err := read(ctx5(t), "sub-ann")
 		must(t, err)
 		want(t, !slices.Contains(got, "grouphome"), "%s: %v", name, got)
 	}
+	got, _, err := p.TrustHomesOf(ctx5(t), directory.Who{Sub: "sub-ann", Claim: []string{"/teams/alpha"}})
+	must(t, err)
+	want(t, slices.Contains(got, "grouphome"), "trust homes with the claim: %v", got)
+	got, _, err = p.TrustHomesOf(ctx5(t), directory.Who{Sub: "sub-ann"})
+	must(t, err)
+	want(t, !slices.Contains(got, "grouphome"), "trust homes without the claim: %v", got)
 	// without the group in her token, her sphere has no such home
 	sp, err := p.Sphere(ctx5(t), "sub-ann")
 	must(t, err)

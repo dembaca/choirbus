@@ -17,7 +17,7 @@ import { TrustRefused, type HomesAnswer, type KeysView, type Operator } from "..
 import { loadFollows, saveFollow, type SavedFollow } from "../trust/followStore"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { sign } from "../trust/passkey"
-import { loads, unb64u } from "../trust/signedobj"
+import { b64u, loads, unb64u } from "../trust/signedobj"
 import { KEYS_UNREAD, NEEDS_KEY, parseUnsigned, UNSIGNED } from "../trust/unsigned"
 import { ForeignCell, ForeignDefault } from "./ForeignRequests"
 import { GestureDialog } from "./GestureDialog"
@@ -175,6 +175,21 @@ describe("RT-6.64 step 1: \"Accept foreign requests from\" without a passkey", (
     await idle(NONE)
     expect(trustSend).not.toHaveBeenCalled()
     expect(loadForeign("ann")?.iat).toBe(NOW)
+  })
+
+  it("\"Send again\" skips a home whose subject holds the record already (#1902)", async () => {
+    const last = record({ took: [], failed: ["garden", "recipes"] })
+    saveForeign("ann", last)
+    const was = api.trustOwn
+    api.trustOwn = async () => ({ state: "complete", records: [{ home: "garden", envelope: b64u(new TextEncoder().encode(last.envelope)) }] })
+    try {
+      page(NONE).f.again()
+      await idle(NONE)
+      await vi.waitFor(() => { expect(loadForeign("ann")?.failed).toEqual([]) })
+    } finally { api.trustOwn = was }
+    expect(trustSend.mock.calls.map((c) => c[0].home)).toEqual(["recipes"])
+    expect(loadForeign("ann")).toMatchObject({ took: ["garden", "recipes"], failed: [] })
+    expect(page(NONE).f.missing).toEqual([])
   })
 
   const again = async (v: ReturnType<typeof page>): Promise<unknown> => { v.f.again(); return undefined }

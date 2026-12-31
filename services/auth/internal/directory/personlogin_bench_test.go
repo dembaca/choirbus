@@ -1,7 +1,7 @@
 package directory
 
 // #1547: what a person's login reads of the directory, timed against a trust index of N records.
-// An operator's login (callout authorizePerson) reads Visible, Readable, Answerable and TrustHomes;
+// An operator's login (callout authorizePerson) reads Visible, Readable, Answerable and TrustHomesOf;
 // a member's (authorizeMember, refreshMember) Sphere and Answerable; each under one context, which
 // carries one read of the trust index (loginCtx). Run with
 //
@@ -54,7 +54,7 @@ func (p Persons) operatorLogin(c context.Context, sub string) error {
 	if _, err := p.Answerable(c, sub); err != nil {
 		return err
 	}
-	_, err := p.TrustHomes(c, sub)
+	_, _, err := p.TrustHomesOf(c, Who{Sub: sub})
 	return err
 }
 

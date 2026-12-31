@@ -1331,7 +1331,8 @@ class Console:
         (`alias`, from 0.121.0, left out when it has none or is not of an alias's form), home,
         last credential and, from its presence, the two follow flags (RT-6.54 step 8) and the
         level of signed approvals (RT-6.52 step 13) and the number of the foreign-requests record
-        (#1495) of each, whatever else the answer holds. The
+        (#1495) of each, whatever else the answer holds. The login service's `trust_homes` (#1902)
+        is read for the trust state (`_trust_homes`) and not passed on: the page gets `trust`. The
         page is open to a person outside the operators group; the filter is the login service's, never a parameter."""
         got = await self._as_person(headers)
         if isinstance(got, httpd.Response):
@@ -1354,7 +1355,7 @@ class Console:
                  **_foreign_requests_field(r)}
                 for r in (rows if isinstance(rows, list) else [])
                 if isinstance(r, dict) and isinstance(r.get("name"), str)]
-            trust = await _trust_state(view, kept, _person)
+            trust = await _trust_state(view, kept, _person, _trust_homes(view, doc))
             doc = {"agents": kept, **({"trust": trust} if trust is not None else {})}
         return httpd.Response.json(doc, answer.status, API_HEADERS)
 
@@ -2273,6 +2274,39 @@ def _live_homes(rows: Any) -> list[str]:
             and not r.get("retired") and r.get("state") != "retired"]
 
 
+class TrustHomes(NamedTuple):
+    """What one answer of the login service's `GET /v1/my-agents` says of the homes of the person's
+    trust right (#1902). `listed`: the homes, None where the answer names none; `unknown`: the
+    login service has the list but this console does not know it, which an answer without the
+    field (a login service before 0.134.0, where nothing waits) is not."""
+    listed: frozenset[str] | None = None
+    unknown: bool = False
+
+
+# an answer without the field: a login service before 0.134.0
+NO_TRUST_HOMES = TrustHomes()
+
+
+def _trust_homes(view: Any, doc: Any) -> TrustHomes:
+    """The login service's `trust_homes` in its answer to `GET /v1/my-agents` (#1902, RT-6.50 step
+    4): the homes a credential of the person names for the trust right, their agents' included;
+    it works that list out, this console never does. Four cases. No such key: a login service
+    before 0.134.0, no list, and none is kept for it. A list: kept for the session
+    (`View.trust_homes`), only its strings. null: the login service could not read it just now,
+    so the list the session read last stands, and with none yet nothing is known. Anything else
+    is not known either, whatever was kept. The list is no right: `covered` is what the session's
+    credential names."""
+    if not isinstance(doc, dict) or "trust_homes" not in doc:
+        return NO_TRUST_HOMES
+    said = doc["trust_homes"]
+    if isinstance(said, list):
+        view.trust_homes = frozenset(h for h in said if isinstance(h, str) and h)
+    elif said is not None:
+        return TrustHomes(unknown=True)
+    kept: frozenset[str] | None = view.trust_homes
+    return TrustHomes(kept, unknown=kept is None)
+
+
 def _b64u_cookie() -> str:
     import base64
     return base64.urlsafe_b64encode(secrets.token_bytes(24)).rstrip(b"=").decode()
@@ -2291,8 +2325,8 @@ def _operator_reader(view: Any) -> bool:
     return reader is not None and not getattr(reader, "member", False)
 
 
-async def _trust_state(view: Any, rows: list[dict[str, Any]],
-                       person: "auth.Operator") -> dict[str, Any] | None:
+async def _trust_state(view: Any, rows: list[dict[str, Any]], person: "auth.Operator",
+                       trust_homes: TrustHomes = NO_TRUST_HOMES) -> dict[str, Any] | None:
     """`GET /v1/my-agents`'s `trust` (#1812): the seconds left of the login's trust window
     (RT-6.52 step 10a) and the homes of the person's own agents that the session's credential
     may write. A home is covered where one of its rows held a credential already when the
@@ -2305,32 +2339,56 @@ async def _trust_state(view: Any, rows: list[dict[str, Any]],
     stays away); a session that sends per signature, a member's or a send-only one, has its
     credential made at the send, so it covers every agent home. None right after the login,
     while the session's own record has not come: nothing is known of its credential yet, and
-    the page gates nothing then. Nobody is granted a right: NATS still refuses the publish."""
+    the page gates nothing then. Nobody is granted a right: NATS still refuses the publish.
+
+    From 0.134.0 also `waits` (#1902), left out while empty: the open homes without an agent of
+    theirs where the login service gives the right as well, by its own list (`trust_homes`, less
+    the homes of these rows), whatever the credential of this moment holds; `covered` has those
+    of them it does hold (`early.Trigger.open_covered`), and one that is not gets its one early
+    renewal like an agent's home. `waits_known: false`, only where the login service has such a
+    list and this console does not know it: the page then cannot tell a home that waits from one
+    that takes nothing. With a login service before 0.134.0 neither field is there."""
     homes = {r.get("home", "") for r in rows} - {""}
+    # None, not an empty set: nothing is known of them, which the session's memory of the homes it
+    # saw must not take for a list without any
+    known = None if trust_homes.listed is None else set(trust_homes.listed) - homes
+    waits = known or set()
     left = answers.login_fresh_sec(person.auth_time)
     reader = getattr(view, "reader", None)
     trigger = getattr(reader, "early", None) if _operator_reader(view) else None
+
+    def state(covered: set[str]) -> dict[str, Any]:
+        return {"left": left, "covered": sorted(covered), **({"waits": sorted(waits)} if waits else {}),
+                **({"waits_known": False} if trust_homes.unknown else {})}
+
     if trigger is None:
-        return {"left": left, "covered": sorted(homes)}
+        return state(homes | waits)
 
     def covered(at: int) -> set[str]:
         return {h for h in homes
                 if any(r.get("home") == h and r.get("last_login", 0) <= at for r in rows)}
 
-    trigger.right_homes &= homes   # a home that left this list drops from the memory, before any wait
+    def open_covered() -> set[str]:
+        # only a list that is known counts as seen: the first one's homes are older than the credential
+        return trigger.open_covered(known) if known is not None else set()
+
+    listed = homes | waits
+    # a home that left this list drops from the memory, before any wait; while the open homes are
+    # not known, those of the last known list stay in it, unnamed in this answer
+    trigger.right_homes &= listed if known is not None else listed | trigger.open_seen
     got = set(trigger.right_homes)
     iat = trigger.credential_iat
     if iat is None:
         return None
-    got |= covered(iat)
+    got |= covered(iat) | open_covered()
     # the first home not tried yet: one that had its renewal must not stand before the others
-    ask = trigger.right_untried(homes - got) if left > 0 else None
+    ask = trigger.right_untried(listed - got) if left > 0 else None
     if ask is not None and await early.renew_for_right(reader, ask):
-        got |= covered(trigger.credential_iat or iat)
+        got |= covered(trigger.credential_iat or iat) | open_covered()
     # only added, never replaced: a slower ask of the same session (two tabs) holds an older list
     # and must not delete what a faster one asked for in the meantime
     trigger.right_homes |= got
-    return {"left": left, "covered": sorted(trigger.right_homes & homes)}
+    return state(trigger.right_homes & listed)
 
 
 def _unauthorized() -> httpd.Response:

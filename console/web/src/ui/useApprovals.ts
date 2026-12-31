@@ -18,6 +18,8 @@ export interface ApprovalsIn {
   /** The person's own agents signed in now (`GET /v1/my-agents`): their homes must take the record, and what
    * they state shows in the rows. Undefined until it was read, null where the service has no such list. */
   mine?: readonly MyAgent[] | null
+  /** The homes without an agent of theirs where the login service gives the login the right (#1902, `waitsIn`): the record waits there. */
+  waits?: readonly string[]
   /** What was read back from the bus (RT-6.52 step 1f). */
   own: Own
   now?: number
@@ -62,7 +64,7 @@ export function signerNow(me: Operator, view: KeysView | null): { key: string; r
   return signer.key === null ? { text: signer.why ?? "", login: null } : { key: signer.key, rp: signer.rp }
 }
 
-const targets = ({ data, mine, me }: Signing) => targetsFor(data, mine, me.anchor ?? "")
+const targets = ({ data, mine, me, waits }: Signing) => targetsFor(data, mine, me.anchor ?? "", waits)
 
 /** The number the next record goes above. */
 const toPass = ({ mine, own: { side } }: Signing): number =>
@@ -96,12 +98,18 @@ function sameNow({ latest, left, me, over, basis }: Signing): { last: SavedAppro
 /** Whether the signed record itself may still be sent. */
 const resendable = (last: SavedApprovals | null): last is SavedApprovals => last !== null && nowSec() < last.exp
 
+/** Nothing goes out once what the page showed at the click has changed. */
+function mustBeSame(props: Signing): void {
+  if (sameNow(props) === null) throw new Error(CHANGED_TEXT)
+}
+
 function start(props: Signing, wanted: Wanted, last: SavedApprovals | null): Promise<SignResult> | Note | null {
   if (wanted === "picked" || wanted === "off") return signNew(props, props.draft, last)
   if (last === null || standing(props, last) !== "known") return null // neither an old setting nor an old record goes out again
   if (wanted === "again" && resendable(last)) {
     return sendAgain({
       api: props.api, anchor: props.me.anchor ?? "", last, now: nowSec(), targets: targets(props), waiting: props.waiting,
+      check: () => { mustBeSame(props) },
     })
   }
   if (wanted === "again" && nowSec() >= last.until) return null // an ended setting goes out by "Renew" only

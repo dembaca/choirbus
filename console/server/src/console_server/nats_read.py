@@ -340,6 +340,9 @@ class View:
         self.sender_homes: tuple[frozenset[str], frozenset[str]] | None = None
         self.directory_read_at: float | None = None
         self.directory_down = False       # the login service did not answer its last read: a send is 503, not "no right"
+        # the homes of the person's trust right as the login service last listed them (`trust_homes` of its
+        # `GET /v1/my-agents`, #1902), the agents' homes among them; None while the session read no list
+        self.trust_homes: frozenset[str] | None = None
         # the session's tokens (auth.Keys): the reader's renewals and the calls to
         # the login service as the person (RT-6.50); dropped with the session
         self.keys: Any = None
