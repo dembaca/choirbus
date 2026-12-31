@@ -1,10 +1,11 @@
 /** The role symbols of an agent (RT-6.70 step 11, #1643): the crown and the reviewer's eye, off (outline),
  * wanted (dim), active (lit) or ending (slow pulse), the reason in the tooltip. A click on the card's button is
  * the home owner's wish (`POST /v1/fleet/wish`); the coordinator carries it out or declines. */
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { AnswerRefused, type AgentCard, type ConsoleApi, type Operator, type RoleMark, type RoleName } from "../api/types"
-import { loadPattern } from "../trust/patternStore"
-import { patternNow, reviewersNow } from "./PatternSwitch"
+import type { OwnPatterns } from "../trust/ownSettings"
+import { useKnownOwn, type LostHomes } from "./ownRead"
+import { patternKept, patternNow, reviewersNow } from "./PatternSwitch"
 import { CrownIcon, EyeIcon } from "./icons"
 import { nowSec } from "./TrustParts"
 import { roleTitle, wantOn, wishFailure } from "./roles"
@@ -76,20 +77,30 @@ export function RowRoles({ card }: { card: AgentCard }) {
   )
 }
 
+/** What the home switches count beside the hosts (`PatternSwitch`, the Manage page's row): the homes whose pattern
+ * went with its passkey (#1768), and the own records read back from the bus; none while nothing was read. */
+export interface SwitchRead { lost?: LostHomes; patterns?: OwnPatterns }
+
+/** The same, as the page's readings of the signed-in person gave it so far (`useKnownOwn`). */
+export function useSwitchRead(api: ConsoleApi, me: Operator | null | undefined): SwitchRead {
+  const known = useKnownOwn(api, me?.anchor ?? "")
+  return useMemo(() => ({ lost: known?.lost?.pattern, patterns: known?.patterns }), [known])
+}
+
 /** Which roles can be wished in the card's home: the crown only while it has a coordinator, the reviewer only
- * while "Designated Reviewers" is Yes. */
-function rolesAct(card: AgentCard, cards: AgentCard[], anchor: string, now: number): Record<RoleName, boolean> {
-  const saved = loadPattern(anchor, card.home.replace(/^~/, ""))
+ * while "Designated Reviewers" is Yes, as the home's switch counts them (`read`). */
+function rolesAct(card: AgentCard, cards: AgentCard[], anchor: string, now: number, read: SwitchRead): Record<RoleName, boolean> {
+  const saved = patternKept(anchor, card.home.replace(/^~/, ""), read.lost)
   return {
-    crown: patternNow(saved, cards, card.home, now) === "coordinator",
-    reviewer: reviewersNow(saved, cards, card.home, now) === true,
+    crown: patternNow(saved, cards, card.home, now, read.patterns) === "coordinator",
+    reviewer: reviewersNow(saved, cards, card.home, now, read.patterns) === true,
   }
 }
 
 /** Which buttons stand on this card: a role that acts there, or one that is still worn. */
-export function rolesShown(card: AgentCard, cards: AgentCard[], anchor: string, now: number): RoleName[] {
+export function rolesShown(card: AgentCard, cards: AgentCard[], anchor: string, now: number, read: SwitchRead = {}): RoleName[] {
   if (!card.roles?.mine) return []
-  const acts = rolesAct(card, cards, anchor, now)
+  const acts = rolesAct(card, cards, anchor, now, read)
   return (["crown", "reviewer"] as const).filter((role) => {
     const state = card.roles?.[role]?.state
     return acts[role] || state === "wanted" || state === "active" || state === "ending" // a sent wish can be taken back
@@ -103,10 +114,11 @@ export function underSwitch(role: RoleName, card: AgentCard, acts: boolean): Age
 }
 
 /** The cards as every view draws them, list and head alike (`underSwitch`). */
-export function underSwitches(cards: AgentCard[], me: Operator | null | undefined, now: number): AgentCard[] {
+export function underSwitches(cards: AgentCard[], me: Operator | null | undefined, now: number,
+  read: SwitchRead = {}): AgentCard[] {
   const anchor = me?.anchor ?? ""
   return cards.map((card) => card.roles?.crown?.state === "active"
-    ? underSwitch("crown", card, rolesAct(card, cards, anchor, now).crown) : card)
+    ? underSwitch("crown", card, rolesAct(card, cards, anchor, now, read).crown) : card)
 }
 
 /** What a click on the symbol makes of it until the card says: an end of a wish not yet held is just off. */
@@ -145,10 +157,10 @@ export function RoleButton({ api, card, role, acts, onSaid }: {
 }
 
 /** The roles in the detail's head: the reader's own card gets its buttons, another's the symbols. */
-export function HeadRoles({ api, card, cards = [], me }: {
-  api: ConsoleApi; card: AgentCard; cards?: AgentCard[]; me?: Operator | null
+export function HeadRoles({ api, card, cards = [], me, read = {} }: {
+  api: ConsoleApi; card: AgentCard; cards?: AgentCard[]; me?: Operator | null; read?: SwitchRead
 }) {
-  if (card.roles?.mine) return <RoleButtons api={api} card={card} cards={cards} anchor={me?.anchor ?? ""} />
+  if (card.roles?.mine) return <RoleButtons api={api} card={card} cards={cards} anchor={me?.anchor ?? ""} read={read} />
   return (
     <>
       {card.roles?.reviewer && <RowRoles card={{ ...card, roles: { ...card.roles, crown: null } }} />}
@@ -162,14 +174,15 @@ export function HeadRoles({ api, card, cards = [], me }: {
 }
 
 /** The card's role buttons, one for each role that acts there. */
-function RoleButtons({ api, card, cards, anchor }: {
-  api: ConsoleApi; card: AgentCard; cards: AgentCard[]; anchor: string
+function RoleButtons({ api, card, cards, anchor, read }: {
+  api: ConsoleApi; card: AgentCard; cards: AgentCard[]; anchor: string; read: SwitchRead
 }) {
   const [said, setSaid] = useState({ agent: "", text: "" })
-  const acts = rolesAct(card, cards, anchor, nowSec())
+  const now = nowSec()
+  const acts = rolesAct(card, cards, anchor, now, read)
   return (
     <>
-      {rolesShown(card, cards, anchor, nowSec()).map((role) => (
+      {rolesShown(card, cards, anchor, now, read).map((role) => (
         <RoleButton key={`${card.name}:${role}`} api={api} card={card} role={role} acts={acts[role]}
           onSaid={(text) => { setSaid({ agent: card.name, text }) }} />
       ))}

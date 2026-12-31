@@ -34,7 +34,7 @@ import { promptFocusOf, agentOf, askPlace, asPlace, focusOf, loadedDeepLink, loa
   followPlace, type Place } from "./nav"
 import { DEFAULT_PREFS, linkedPrefs, loadPrefs, picked, savePrefs, type Linked, type Prefs } from "./prefs"
 import { useTheme } from "./theme"
-import { underSwitches } from "./ui/RoleMarks"
+import { underSwitches, useSwitchRead } from "./ui/RoleMarks"
 import { nowSec } from "./ui/TrustParts"
 
 /** The whole console (the agreed design, 2026-11-25; #283): a top bar with the
@@ -416,7 +416,9 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   }, [loadGroups])
   useSentRefresh(readsOn, asks, loadAsks)
   // judging every home's switch costs a pass over the cards; `view`: a switch signed on Manage counts on the way back
-  const listCards = useMemo(() => underSwitches(cards, me, nowSec()), [cards, me, view])
+  // the role buttons count what the switch counts: a pattern gone with its passkey, the records read back (RT-6.70)
+  const switchRead = useSwitchRead(api, me)
+  const listCards = useMemo(() => underSwitches(cards, me, nowSec(), switchRead), [cards, me, view, switchRead])
   const cardsMark = cards.map((c) => `${c.name}:${c.state}:${c.home}`).join(",")
   useWhile(readsOn, () => {
     const timer = setTimeout(() => { void loadGroups() }, 250)
@@ -500,7 +502,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
           {threadRow
             ? <ThreadDrawer api={api} ask={threadRow} operator={me} onClose={closeDetail} onRead={onRead} onFail={fail} />
             : <Detail api={api} card={agent} ask={askRow} asks={asks} stats={agentStats} light={agentLight(agent, lit)}
-                onClose={closeDetail} onFail={fail} onShowAsk={showAsk} threads={!member} cards={cards} me={me} />}
+                onClose={closeDetail} onFail={fail} onShowAsk={showAsk} threads={!member} cards={cards} me={me} read={switchRead} />}
         </aside>
       )}
       <AddAgentDrawer state={addAgent} me={me} cards={cards} reads={counts} />

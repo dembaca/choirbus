@@ -1,10 +1,14 @@
-import { describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { renderToStaticMarkup } from "react-dom/server"
 
 import type { AgentCard } from "../api/types"
 import { markNow, remember, rolesShown, RoleButton, RowRoles, sentFor, sentMark, underSwitch, underSwitches } from "./RoleMarks"
 import { roleTitle, wantOn } from "./roles"
 import { clock } from "../clock"
+import { savePattern } from "../trust/patternStore"
+import { TERM_MAX } from "../trust/signedobj"
+import type { OwnPatterns, PatternRecord } from "../trust/ownSettings"
+import { pageGlobals } from "./hookTestHelper"
 
 const card = (roles: AgentCard["roles"], over: Partial<AgentCard> = {}): AgentCard =>
   ({ name: "a", home: "~alpha", state: "idle", version: "0.134.0", roles, ...over }) as AgentCard
@@ -78,6 +82,31 @@ describe("the role symbols (RT-6.70 step 11, #1643)", () => {
     expect(rolesShown(adHoc, [adHoc], "hu", 100)).toEqual([])
     const waiting = card({ mine: true, crown: null, reviewer: { state: "wanted" } }) // reviewers unknown
     expect(rolesShown(waiting, [waiting], "hu", 100)).toEqual(["crown", "reviewer"])
+  })
+
+  it("follows the setting the home's switch counts: none gone with its passkey, the records read back (RT-6.70)", () => {
+    for (const [k, v] of Object.entries(pageGlobals())) vi.stubGlobal(k, v)
+    const now = Math.floor(Date.now() / 1000)
+    const own = card({ mine: true, crown: null, reviewer: null })
+    // this browser signed "Designated Reviewers" just now; no host states the home's switches yet
+    savePattern("hu", "alpha", { pattern: "coordinator", reviewers: true, iat: now - 10, until: now + TERM_MAX })
+    expect(rolesShown(own, [own], "hu", now)).toEqual(["crown", "reviewer"])
+    // its passkey was removed: the reviewer's button that only that record allowed goes
+    const lost = new Map([["alpha", now - 10]])
+    expect(rolesShown(own, [own], "hu", now, { lost })).toEqual(["crown"])
+    // the hosts' read back wins over this browser's copy and the hosts' statements
+    const read = (over: Partial<PatternRecord>): OwnPatterns => ({ found: new Map([["alpha", { state: "in-force", at: 0,
+      record: { home: "alpha", pattern: "coordinator", partners: "none", signer: "hu.dion", signer_key: "k", iat: now - 10,
+        until: now + TERM_MAX, ...over } }]]), full: [] })
+    expect(rolesShown(own, [own], "hu", now, { lost, patterns: read({ pattern: "ad-hoc" }) })).toEqual([])
+    const stating = card({ mine: true, crown: null, reviewer: null }, { pattern: "ad-hoc", patternCounts: true, reviewers: false })
+    expect(rolesShown(stating, [stating], "hu", now, { lost, patterns: read({ reviewers: "designated" }) }))
+      .toEqual(["crown", "reviewer"])
+    // the list draws a worn crown by the read too
+    const worn = card({ mine: true, crown: { state: "active" }, reviewer: null })
+    expect(underSwitches([worn], { anchor: "hu" } as never, now, { patterns: read({ pattern: "ad-hoc" }) })[0]?.roles?.crown)
+      .toEqual({ state: "ending" })
+    vi.unstubAllGlobals()
   })
 
   it("draws a worn crown as ending in the list too where the home has no coordinator", () => {

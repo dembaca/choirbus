@@ -8,7 +8,7 @@ import {
 } from "./agents"
 import { AgentLabel, Context, NameSub, SharedMark, nameTitle } from "./AgentList"
 import { AskLink } from "./AskLink"
-import { HeadRoles } from "./RoleMarks"
+import { HeadRoles, type SwitchRead } from "./RoleMarks"
 import { Led } from "./Led"
 import { PostCount, agentPosts } from "./PostCount"
 import { PrChip } from "./PrChip"
@@ -68,7 +68,7 @@ function TitleLed({ light }: { light?: Light }) {
  * unanswered asks. An ask opened from a list shows on top of its agent's detail, or alone
  * when its agent is gone. Read-only: no answer button (stage 1). The cross
  * closes it; the drawer around it handles Esc and the arrow keys (App). */
-export function Detail({ api, card, ask, asks, stats = null, light, onClose, onFail, onShowAsk, threads = true, cards, me }: {
+export function Detail({ api, card, ask, asks, stats = null, light, onClose, onFail, onShowAsk, threads = true, cards, me, read }: {
   api: ConsoleApi
   card: AgentCard | null
   ask: Ask | null
@@ -81,6 +81,8 @@ export function Detail({ api, card, ask, asks, stats = null, light, onClose, onF
   /** The whole fleet and the login: which role buttons act on this card (RT-6.70). */
   cards?: AgentCard[]
   me?: Operator | null
+  /** What the home switches count beside the hosts, for the same buttons (RT-6.70). */
+  read?: SwitchRead
   onClose: () => void
   onFail: Fail
   /** A click on an ask here: the Asks page with that ask unfolded (#669); without
@@ -112,7 +114,7 @@ export function Detail({ api, card, ask, asks, stats = null, light, onClose, onF
           <NameSub name={named} />
           {named?.shared && <SharedMark />}
           {card && <span className={`pill pill--${stateClass(card.state)}`}>{stateLabel(card)}</span>}
-          {card && <HeadRoles api={api} card={card} cards={cards} me={me} />}
+          {card && <HeadRoles api={api} card={card} cards={cards} me={me} read={read} />}
           {!card && ask?.agentGone && <span className="pill pill--offline">away</span>}
           <PostCount of={agentPosts(card)} />
         </div>

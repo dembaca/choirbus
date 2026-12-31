@@ -213,7 +213,22 @@ function remember(api: ConsoleApi, anchor: string, got: OwnRead, came: ReadonlyS
     patterns: got.approvals.state === "reading" ? was.patterns : got.patterns, // kept while it reads anew
   }
   people.set(anchor, { read: next, turn })
+  for (const heard of hearing) heard()
   return next
+}
+
+const hearing = new Set<() => void>()
+
+/** What the page's readings of this person gave so far (`remember`), drawn anew with each one; it asks for nothing
+ * itself: undefined until the Manage page, or another view that reads, has read once. */
+export function useKnownOwn(api: ConsoleApi, anchor: string): OwnRead | undefined {
+  const [, setHeard] = useState(0)
+  useEffect(() => {
+    const heard = (): void => { setHeard((n) => n + 1) }
+    hearing.add(heard)
+    return () => { hearing.delete(heard) }
+  }, [])
+  return known.get(api)?.get(anchor)?.read
 }
 
 /** One reading, with what the earlier ones of this person gave. Whatever fails, in the server's answer or here, is
