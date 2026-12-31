@@ -238,13 +238,14 @@ def no_passkeys(stack: None, request: pytest.FixtureRequest) -> Iterator[Callabl
 
 @pytest.fixture
 def new_agent(stack: None, request: pytest.FixtureRequest) -> Iterator[Callable[..., BusAgent]]:
-    """An agent that its caller starts at once; it is ended with the test (`agent`, `agent_pair`)."""
+    """An agent that its caller starts at once; it is ended with the test (`agent`, `agent_pair`); `host=True`: it
+    plays Claude Code, its session's host, and opens permission prompts (`agents.py`)."""
     from agents import BusAgent
 
     running: list[BusAgent] = []
 
-    def make(person: str, home: str, **env: str) -> BusAgent:
-        running.append(BusAgent(f"browser-{len(running) + 1}", person, home, **env))
+    def make(person: str, home: str, host: bool = False, **env: str) -> BusAgent:
+        running.append(BusAgent(f"browser-{len(running) + 1}", person, home, host=host, **env))
         return running[-1]
 
     yield make
@@ -257,7 +258,7 @@ def agent(new_agent: Callable[..., BusAgent]) -> Callable[..., BusAgent]:
     """`agent("carol", home)`: an agent of carol's in that home, on the bus until the test ends; further settings of its
     host by name. Start it before the person signs in in the browser: a login's rights in a home come with the credential
     made at the sign-in. Only what a person who is no operator signs goes out under a credential of its own, made then."""
-    return lambda person, home, **env: new_agent(person, home, **env).start()
+    return lambda person, home, host=False, **env: new_agent(person, home, host=host, **env).start()
 
 
 @pytest.fixture
