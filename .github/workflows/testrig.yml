@@ -51,7 +51,7 @@ on:
         # A fixed list, so that no free text reaches a shell line.
         description: "one compose part alone, or all of them"
         type: choice
-        options: [all, plain, long, quickstart, scripted, browser-alone, browser-quickstart]
+        options: [all, plain-a, plain-b, long, quickstart, scripted, browser-alone, browser-quickstart]
         default: "all"
 
 permissions:
@@ -258,7 +258,7 @@ jobs:
       matrix:
         # A dispatched run names one part (`inputs.part`, above) and runs that one alone, about as long as
         # the part takes; `all` - which a dispatch without a part gets too - runs the six, on a runner each.
-        part: ${{ github.event_name == 'workflow_dispatch' && inputs.part != 'all' && fromJSON(format('["{0}"]', inputs.part)) || fromJSON('["plain", "long", "quickstart", "scripted", "browser-alone", "browser-quickstart"]') }}
+        part: ${{ github.event_name == 'workflow_dispatch' && inputs.part != 'all' && fromJSON(format('["{0}"]', inputs.part)) || fromJSON('["plain-a", "plain-b", "long", "quickstart", "scripted", "browser-alone", "browser-quickstart"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
