@@ -1289,6 +1289,17 @@ class Fleet:
         def edge(kind: str, src: str, dst: str) -> None:
             edges.append({"id": f"{kind}:{src}->{dst}", "from": src, "to": dst, "kind": kind})
 
+        people = self._graph_people(shown, edge)
+        me = anchor or ""
+        self._graph_person_nodes(people, me, nodes)
+        self._graph_channel_nodes(in_scope, nodes, edge)
+        self._graph_agent_nodes(shown, nodes)
+        return {"nodes": nodes, "edges": edges}
+
+    def _graph_people(self, shown: list[str],
+                      edge: Callable[[str, str, str], None]) -> dict[str, str]:
+        """The shown agents' owners, as anchor token -> shown name, with each agent's
+        `trusts` edge."""
         # anchor token -> the name it is shown under: the anchor is the identity
         # (RT-6.41), the name only labels the node, so two people of one name stay
         # two nodes. An owner without an attestation is the presence subject's
@@ -1299,12 +1310,22 @@ class Fleet:
             if token != natsbus.NO_OWNER:
                 people.setdefault(token, name)
                 edge("trusts", f"agent:{agent}", person_id(token))
-        me = anchor or ""
+        return people
+
+    def _graph_person_nodes(self, people: dict[str, str], me: str,
+                            nodes: list[dict[str, Any]]) -> None:
+        """The person nodes, the operator's own marked `you` (ADR-015 point 7), matched
+        by anchor token."""
         for token, name in people.items():
             person: dict[str, Any] = {"id": person_id(token), "kind": "person", "label": name}
             if me and token == me:
                 person["you"] = True
             nodes.append(person)
+
+    def _graph_channel_nodes(self, in_scope: set[str], nodes: list[dict[str, Any]],
+                             edge: Callable[[str, str, str], None]) -> None:
+        """The channel nodes that hold an agent of the scope, and each member's
+        `coordinates` (its home) or `guest` edge."""
         for channel in self.channels():
             members = [a for a in sorted(self._members.get(channel, {})) if a in in_scope]
             if not members:
@@ -1313,6 +1334,9 @@ class Fleet:
             for agent in members:
                 edge("coordinates" if self.home_of(agent) == channel else "guest",
                      f"agent:{agent}", f"channel:{channel}")
+
+    def _graph_agent_nodes(self, shown: list[str], nodes: list[dict[str, Any]]) -> None:
+        """The agent nodes, each with its shown name, state and crown mark."""
         for agent in shown:
             node: dict[str, Any] = {"id": f"agent:{agent}", "kind": "agent",
                                     "label": self.shown_name(agent),
@@ -1320,7 +1344,6 @@ class Fleet:
             if any(self.holder_of(ch) == agent for ch in self._claims):
                 node["crown"] = True
             nodes.append(node)
-        return {"nodes": nodes, "edges": edges}
 
     def asks(self, anchor: str | None = None) -> list[dict[str, Any]]:
         """The open asks of every fresh record, as `/v1/asks` rows (the ADR's spellings).
