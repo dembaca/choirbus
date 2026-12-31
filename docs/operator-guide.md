@@ -280,7 +280,7 @@ no secret and creates no Secret with a value.
    | the bridge's seed, its Mattermost token, the admin token, its signing key | `bridge.secrets.natsSeed`, `.mmToken`, `.mmAdminToken`, `.signingKey` |
    | NATS's certificate and key (`kubernetes.io/tls`) | `nats.tls.secretName`, or `nats.tls.certManager` |
    | the admin API's certificate and key | `auth.admin.tlsCert`, `.tlsKey`, or `auth.admin.certManager` |
-   | your CA, where a certificate needs one | `auth.natsCa`, `bridge.secrets.natsCa`, `console.natsCa`, `console.directoryCa`, `auth.admin.ca`, `tests.ca`; with cert-manager (*Certificates by cert-manager*), the first three default to NATS's `ca.crt` only with `nats.tls.certManager.internalNames: true`, and `directoryCa` and `auth.admin.ca` to the admin certificate's |
+   | your CA, where a certificate needs one | `auth.natsCa`, `bridge.secrets.natsCa`, `console.natsCa`, `console.directoryCa`, `auth.admin.ca`, `tests.ca`; with cert-manager (*Certificates by cert-manager*), the first three default to NATS's `ca.crt` only with `nats.tls.certManager.internalNames: true`, and `console.directoryCa` and `authd dir`'s own `CB_AUTHD_DIR_CA_FILE` to the admin certificate's `ca.crt` unless you set `console.directoryCa`, `auth.admin.ca` or a certificate of your own |
    | the metrics seed and scrape token (optional) | `console.metrics.seed`, `.token` |
 
    Each value is `{name: <Secret>, key: <key>}`.
@@ -319,7 +319,7 @@ running from a release you checked.
    |---|---|
    | `secretMounts.initImage` | the shell image of *Make the keys and Secrets* |
    | `nats.keys.serviceUser`, `.jsUser`, `.issuer`, `.xkey` (`.metricsUser`) | the public keys |
-   | `nats.tls.secretName` | NATS's certificate; it names `<release>-nats` (the services' address) and the name agents use |
+   | `nats.tls.secretName` | NATS's certificate and key, an existing Secret (`nats.tls.certKey`, `.keyKey`); it must carry `<release>-nats` (the services' address), `<release>-nats.<namespace>.svc` and the name agents use. With `nats.tls.certManager` the chart's Certificate writes the first two, and your `dnsNames` carry the last |
    | `nats.reloader.image` | an image with `nats-server-config-reloader`, pinned by digest; or `nats.reloader.enabled: false` |
    | `nats.expose.type: LoadBalancer` | NATS from outside, raw TLS on 4222 (`nats.expose.port` sets another, e.g. 443 for agents behind a firewall that lets only 443 out; the pod and the network policies stay on 4222, and `console.serve.natsUrl` names that port), never an HTTP Ingress (behind an HTTPS gateway instead: `nats.websocket`, [NATS behind an HTTPS gateway](#nats-behind-an-https-gateway-websocket)). The chart sets `externalTrafficPolicy: Local`, so the login service sees each agent's own address: it limits logins per source (a burst of 30), and agents behind one address share that limit. Name every address that carries many agents (a shared NAT, a gateway, a load balancer that source-NATs) in `CB_AUTH_CALLOUT_GATEWAYS` through `auth.extraEnv` ([why](guides/install-guide.md#before-nats-faces-the-internet)) |
    | `auth.natsUrl` | defaults to the bundled server; the account is `BUS` |
@@ -653,8 +653,10 @@ disabled), and `authd dir show` no longer lists them.
    release with steps of its own has a section in [the upgrading guide](guides/upgrading-guide.md).
 2. **Check the release** as in *Install with the chart*, step 1.
 3. **`helm upgrade choirbus oci://ghcr.io/dembaca/charts/choirbus --version <new> -n choirbus
-   -f values.yaml`.** It replaces images and settings together, and keeps the order the
-   services need where it can: NATS's rights before the login service (a changed NATS
+   -f values.yaml`.** It replaces images and settings together; **the order of the services comes
+   from [the upgrading guide](guides/upgrading-guide.md#every-upgrade), whose section for a
+   release may name another than its *Every upgrade* order — a release that wants two upgrades
+   goes as step 4 says.** NATS's rights come before the login service (a changed NATS
    configuration restarts the login service after the server reloads it; with the reloader,
    without a NATS restart), and the login service retries until the server is there. More than
    about 30 agents reconnecting at once trip the login service's limit per source for a while.
@@ -668,7 +670,24 @@ An agent's rights come with its credential: one that logged in before the update
 old rights until its next login or reconnect, at most 15 minutes. What the release adds is
 refused for it meanwhile; expect that, or end the sessions.
 
-**Check:** as after the install; `bus_info` of a restarted session names the new release.
+**The release record:** with `bridge.release.signers` and its key set, move
+`bridge.release.version` to the new `v<x.y.z>` in the same upgrade. It is the only value that
+tells a host a newer release is out (`bus_info.release.newest`, the turn-end banner); `latest`
+compares nothing.
+
+**When it goes wrong:** `kubectl -n choirbus rollout status deploy/choirbus-auth`, then `-bridge`
+and `-console`. The login service and the bridge are `Recreate`: until the new pod is Ready there
+is no login service and no bridge, so a pod that will not start is a broken release, not a slow
+one. `helm rollback choirbus -n choirbus` puts the previous revision's objects back — the three
+Deployments with their images and settings, Services, ConfigMaps and Secrets, NATS's own spec —
+and nothing that was written in the meantime: NATS's claim holds the bus's whole state (the
+directory, the streams, every agent's consumer, the bridge's buckets) and is not Helm's, so what
+the new version wrote there stays. After a step-4 hold a rollback returns the *intermediate*
+release: clear the held `image.digest` and upgrade again.
+
+**Check:** as after the install; `bus_info` of a restarted session names the new release. **Who
+is still behind:** each session's `bus_info.release.this.version`, or the console's fleet grouped
+by `version`; restart a host that was disconnected for a long time on the new version at once.
 
 ## Pin the version
 
@@ -1130,7 +1149,7 @@ set, the render is the one without them.
 | `extraContainers`, `extraVolumes`, `extraVolumeMounts` | a sidecar, pinned by digest. **It runs as the service's user** and can read the seeds' volume: mount only what it needs and set its own securityContext |
 | `probes.liveness`, `probes.readiness` | the probes' timings; the bridge has a liveness probe only when you set one, since a restart does not mend a stuck home. NATS has only readiness: `wget` on `/healthz` of its monitoring listener, which listens on `127.0.0.1:8222` alone (`timeoutSeconds` 3 unless set); `nats.probes.readiness.tcp: true` checks 4222 by TCP instead, for an image without `wget` (NATS then logs `TLS handshake error: EOF` at every probe) |
 | `secretMounts.initResources`, `.sizeLimit`, `console.tmpSizeLimit`, `nats.runSizeLimit` | the init containers' resources and the in-memory volumes' sizes |
-| `bridge.deriveConsoleUrl` | `false` leaves the header's console link unset |
+| `bridge.deriveConsoleUrl` | with `console.enabled`, the header's console link follows `console.publicUrl`; `false`, or no console, leaves it unset |
 | `console.metrics.listenAddr` | `127.0.0.1:8748` keeps the metrics page inside the pod, for a sidecar |
 
 ### Metrics for Prometheus
