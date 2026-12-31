@@ -587,6 +587,32 @@ describe("RT-6.55 step 5 a mandate whose passkey was removed (#1768)", () => {
     expect(sign?.props).toMatchObject({ "aria-label": SIGN, disabled: true, title: NO_RIGHT_TIP })
   })
 
+  it("offers no new signature for one that the person ended here, and asks for no end of it any more", () => {
+    kept()
+    noteEnd("hu-dion", "alpha", at)
+    expect(page().text()).toContain(MANDATE_END_PENDING) // while its passkey counts
+    const p = page(undefined, undefined, undefined, lost)
+    expect(p.text()).not.toContain("passkey removed")
+    expect(p.text()).not.toContain(MANDATE_END_PENDING)
+    expect(p.button("Save with passkey")?.props.disabled).toBe(true)
+  })
+
+  it.each([
+    ["another passkey signed the newest one", new Map([["beta", at]])], ["the own records were not read", undefined],
+  ])("goes on asking for the end where %s", (_why, which) => {
+    kept()
+    noteEnd("hu-dion", "alpha", at)
+    const p = page(undefined, undefined, undefined, which)
+    expect(p.text()).toContain(MANDATE_END_PENDING)
+    expect(p.button("Save with passkey")?.props.disabled).toBe(false)
+  })
+
+  it("asks for the end of a mandate signed here after the removed one", () => {
+    kept({ iat: at + 1 })
+    noteEnd("hu-dion", "alpha", at + 1)
+    expect(page(undefined, undefined, undefined, lost).text()).toContain(MANDATE_END_PENDING)
+  })
+
   it.each([["an end", { coordinator: "", note: "" }], ["one past its end date", { until: NOW - 1 }],
     ["one that ends later today", { until: NOW - NOW % 86400 + 86399 }]])("says nothing of %s", (_what, over) => {
     kept(over)

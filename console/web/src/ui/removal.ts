@@ -12,11 +12,11 @@ import { loadApprovals } from "../trust/approvalsStore"
 import { followNumber, loadFollows } from "../trust/followStore"
 import { loadForeign } from "../trust/foreignStore"
 import { approvalsAt, ownSettings, requestsAt, type ApprovalsRecord, type Delivered, type Found, type HomeKind, type MandateRecord, type OwnSettings, type RequestsRecord } from "../trust/ownSettings"
-import { loadMandate } from "../trust/mandateStore"
+import { endNotedAt, loadMandate } from "../trust/mandateStore"
 import { loadPattern } from "../trust/patternStore"
 import { APPROVAL_LEVELS, chatApprovalLevel, foreignRequestLevel, loads, unb64u, type ApprovalLevel, type Json, type Kind } from "../trust/signedobj"
 import { approvalHomes, goneHomes } from "./approvalsSign"
-import { approvalNumbers, DEFAULT_LABEL, LEVEL_NAMES } from "./approvalsState"
+import { approvalNumbers, DEFAULT_LABEL, LEVEL_NAMES, NUMBER_AHEAD_SEC } from "./approvalsState"
 import { FOREIGN_LABEL, FOREIGN_NAMES, foreignNumbers, publicHome, readLevel, WITHOUT_RECORD } from "./foreignState"
 import { endedByRemoval, highest, timesRead } from "./ownRead"
 import { NONE_FOUND, statedTop } from "./standing"
@@ -34,11 +34,13 @@ export interface HomeChange { home: string; now: string; without: string; lost?:
 export interface Again { id: string; kind: Kind; label: string; homes: string[]; record: Record<string, Json> & { iat: number; until: number } }
 /** Why the bus takes no record for a home from this person: the home is halted, or no agent of theirs runs there. */
 export type Bar = "halted" | "agent"
+/** Why a home gets no new signature. `ended`: the person ended the setting there. */
+type Why = Bar | "ended"
 /** What one kind of setting loses; `label` may be another kind's too. `sets`: the homes where signing it again brings another value (`without`) than
  * holds there now, the same one with other people included. `ended`: what still holds of a record past its end, which is not signed again.
  * `unsure`: a newer record exists, or cannot be ruled out, that the page cannot judge. `noKey`: no other key could sign it.
- * `held`: the homes that a new signature would not reach. `nowhere`: a whole setting that would reach none, so it is not signed. */
-export interface Part { kind: Kind; label: string; rows: HomeChange[]; signs: Again[]; sets?: HomeChange[]; ended?: true; unsure?: true; noKey?: true; held?: { home: string; why: Bar }[]; nowhere?: Bar }
+ * `held`: the homes that a new signature would not reach, or shall not. `nowhere`: a whole setting that would reach none, so it is not signed. */
+export interface Part { kind: Kind; label: string; rows: HomeChange[]; signs: Again[]; sets?: HomeChange[]; ended?: true; unsure?: true; noKey?: true; held?: { home: string; why: Why }[]; nowhere?: Bar }
 
 export interface RemovalFacts {
   anchor: string; key: PersonKey; keys: KeysView; records: Delivered[]; data: HomesAnswer; mine: Mine; now: number
@@ -227,18 +229,25 @@ interface PerHome<R> {
   counts: (home: string, r: R) => boolean
   /** Whether the copy kept here says that something holds there now. */
   kept: (home: string) => boolean
+  /** Whether the person ended it there already. */
+  ended?: (home: string, r: R) => boolean
 }
+
+/** Whether something may hold though no record counts: a full subject may have pushed it out, or this browser's `copy` is newer. */
+const mayHold = (f: Exclude<Found<RecordOf>, { record: RecordOf }>, copy: number): boolean =>
+  f.state === "unknown" || copy > (f.state === "doubt" ? f.iat : 0)
 
 /** A setting with one record a home. One that only this browser knows, or that a full subject may have pushed out, is
  * said to be unsure. A home that takes no record is not signed and does not stop the removal: the dialog says so before
  * the click. */
-function perHome<R extends RecordOf>(j: Judged, { kind, label, now, without, found, holds, counts, kept }: PerHome<R>): Part {
+function perHome<R extends RecordOf>(j: Judged, { kind, label, now, without, found, holds, counts, kept, ended = () => false }: PerHome<R>): Part {
+  const whyNot = (home: string, r: R): Why | null => ended(home, r) ? "ended" : barOf(j, home)
   const part: Part = { kind, label, rows: [], signs: [] }
   for (const home of j.live.filter(holds)) {
     const f: Found<R> = found.get(home) ?? { state: "none" }, id = idOf(kind, home), copy = unsent(j, id, keptNumber(j.anchor, kind, home, j.keys))
     j.top.set(id, topOf(j.at(home), kind, f, [copy]))
     if (!("record" in f)) {
-      if (f.state === "unknown" || (kept(home) && copy > (f.state === "doubt" ? f.iat : 0))) part.unsure = true
+      if (mayHold(f, kept(home) ? copy : 0)) part.unsure = true
       continue
     }
     const mine = byKey(f, j)
@@ -246,7 +255,7 @@ function perHome<R extends RecordOf>(j: Judged, { kind, label, now, without, fou
     if (mine === null || !mine.runs || !counts(home, mine.record)) continue
     part.rows.push({ home, now: now(mine.record), without })
     if (j.last) continue
-    const why = barOf(j, home)
+    const why = whyNot(home, mine.record)
     if (why === null) part.signs.push(again(kind, label, [home], mine.record))
     else part.held = [...part.held ?? [], { home, why }]
   }
@@ -270,12 +279,21 @@ const patterns = (j: Judged): Part => perHome(j, {
 
 const dayOf = (sec: number): string => new Date(sec * 1000).toISOString().slice(0, 10)
 
+/** Whether an end of the home's mandate is noted here whose signed record did not arrive (`noteEnd`): signing a mandate up
+ * to that end again would prolong what the person ended. One numbered later was given since, maybe in another browser,
+ * whose clock may be ahead. */
+export function endStands(anchor: string, home: string, iat: number, now: number): boolean {
+  const at = endNotedAt(anchor, home, now)
+  return at !== null && iat <= at + NUMBER_AHEAD_SEC
+}
+
 /** Whose coordinator gives the person's agents in a home tasks. A host asks for its own person's record alone, whoever
  * owns the home. */
 const mandates = (j: Judged): Part => perHome<MandateRecord>(j, {
   kind: "mandate", label: FOLLOW_LABEL, now: (r) => `Coordinator of ${r.coordinator} until ${dayOf(r.until)}`,
   without: FALLBACK.mandate, found: j.own.mandate, holds: () => true, counts: () => true,
   kept: (home) => { const s = loadMandate(j.anchor, home); return s !== null && s.coordinator !== "" && s.until > j.now },
+  ended: (home, r) => endStands(j.anchor, home, r.iat, j.now),
 })
 
 /** The dialog's sections, in their order: a further kind of signed setting is one more entry. */
@@ -366,14 +384,14 @@ export function setLines(sets: HomeChange[] = []): { homes: string[]; to: string
   return [...by].map(([to, homes]) => ({ homes, to }))
 }
 
-/** What the dialog says of the homes that a new signature would not reach, a line per reason. */
+/** What the dialog says of the homes that get no new signature, a line per reason. */
 export function heldLines({ held = [], nowhere, kind }: Part): string[] {
   if (nowhere !== undefined) return [`${{ agent: "No agent of yours runs in any home", halted: "The homes of your agents are halted" }[nowhere]}: not signed again.`]
   const whole = kind === "chat-approvals" || kind === "foreign-requests"
-  return (["agent", "halted"] as const).flatMap((why) => {
+  return (["ended", "agent", "halted"] as const).flatMap((why) => {
     const homes = held.filter((h) => h.why === why).map((h) => h.home), names = homes.join(", ")
     if (homes.length === 0) return []
-    const says = { agent: `No agent of yours runs in ${names}`, halted: `${names} ${homes.length === 1 ? "is" : "are"} halted` }[why]
+    const says = { ended: `You ended it in ${names}`, agent: `No agent of yours runs in ${names}`, halted: `${names} ${homes.length === 1 ? "is" : "are"} halted` }[why]
     return [`${says}: not ${whole ? "sent there" : "signed again"}.`]
   })
 }

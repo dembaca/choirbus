@@ -95,17 +95,19 @@ export function mandateKept(by: MandateBy | undefined, home: string): SavedManda
 }
 
 /** The mandate that ended in the home with the passkey that signed it, before the day it ends (UTC): it can be signed anew,
- * to the start of that day (`mandateUntilSec`). */
+ * to the start of that day (`mandateUntilSec`). None that the person ended here (`noteEnd`). */
 export function mandateRemoved(by: MandateBy | undefined, home: string, now: number): SavedMandate | null {
-  if (by?.lostMandate?.has(home) !== true || mandateKept(by, home) !== null) return null
+  if (by?.lostMandate?.has(home) !== true || mandateKept(by, home) !== null || endNoted(by.anchor, home, now)) return null
   const saved = loadMandate(by.anchor, home)
   return saved !== null && saved.coordinator !== "" && now < saved.until - saved.until % 86400 ? saved : null
 }
 
 /** Whether this browser noted an end of the home's mandate whose signed record did not arrive (#1383): with a
- * passkey that can sign (`ready`), the end stays something to save, on a fresh page too. */
+ * passkey that can sign (`ready`), the end stays something to save, on a fresh page too. Not where the mandate ended
+ * with the passkey that signed it (`lostMandate`). */
 export const mandateEndPending = (by: MandateBy | undefined, home: string, ready: boolean, now: number): boolean =>
   ready && by !== undefined && by.anchor !== "" && endNoted(by.anchor, home, now)
+  && !(by.lostMandate?.has(home) === true && mandateKept(by, home) === null)
 
 /** What stands beside the label while such an end is noted. */
 export const MANDATE_END_PENDING = "end not signed yet"

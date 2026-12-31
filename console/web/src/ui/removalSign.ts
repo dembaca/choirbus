@@ -8,13 +8,13 @@ import { signedAgain } from "../trust/build"
 import { saveFollow } from "../trust/followStore"
 import { loadForeign, saveForeign } from "../trust/foreignStore"
 import type { ApprovalsRecord, FollowRecord, MandateRecord, PatternRecord, RequestsRecord } from "../trust/ownSettings"
-import { saveMandate } from "../trust/mandateStore"
+import { noteEnd, saveMandate } from "../trust/mandateStore"
 import { NO_ANSWER_TEXT, NoAnswer, within } from "../trust/limit"
 import { savePattern } from "../trust/patternStore"
 import { LIFE, unb64u, type Bytes } from "../trust/signedobj"
 import { held, homesFor, NOWHERE, sendRecord, targetsFor, type Delivery, type Targets } from "./approvalsSign"
 import { approvalsCopy, followCopy, requestsCopy } from "./ownRead"
-import { endsMore, isHalted, keptNumber, leftWithout, planRemoval, reachesOther, type Again, type RemovalPlan, type Sent } from "./removal"
+import { endsMore, endStands, isHalted, keptNumber, leftWithout, planRemoval, reachesOther, type Again, type RemovalPlan, type Sent } from "./removal"
 import { RunStopped, StaleLogin, type SignItem } from "./signRun"
 import { CHANGED_TEXT } from "./standing"
 import { followSignerOf } from "./TrustFollow"
@@ -176,6 +176,8 @@ async function sendHome(by: By, a: Again, s: Signed): Promise<void> {
   if (a.kind === "mandate") {
     const { coordinator, note } = record as unknown as MandateRecord
     saveMandate(anchor, home, { coordinator, note, iat: s.iat, until: record.until })
+    // as `signMandate`; but an end tried in another tab during this sending is still to sign
+    if (!endStands(anchor, home, s.iat, nowSec())) noteEnd(anchor, home, null)
     return
   }
   const copy = followCopy(record as unknown as FollowRecord)

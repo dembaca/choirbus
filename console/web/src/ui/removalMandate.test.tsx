@@ -2,12 +2,13 @@
 import { describe, expect, it, vi } from "vitest"
 
 vi.mock("react", async (orig) => (await import("./hookTestHelper")).hooksOver(await orig<object>()))
-import { loadMandate, saveMandate } from "../trust/mandateStore"
+import { endNoted, loadMandate, noteEnd, saveMandate } from "../trust/mandateStore"
 import { ownSettings } from "../trust/ownSettings"
 import { loads, MANDATE_NOTE_MAX, unb64u, type Json } from "../trust/signedobj"
 import { softPasskey } from "../trust/softPasskey"
+import { forget } from "./hookTestHelper"
 import {
-  approvals, came, click, DAY, follow, given, html, mandate, NOW, ORIGIN, pattern, person, plan, read, removalPage, type Row, SIGN, table,
+  approvals, buttons, came, click, DAY, follow, given, html, mandate, NOW, ORIGIN, pattern, person, plan, read, removalPage, type Row, SIGN, table, words,
 } from "./removalTestHelper"
 
 removalPage(softPasskey(ORIGIN))
@@ -106,5 +107,65 @@ describe("RT-6.55 step 5 the mandate that ends with a passkey (#1383, #1768)", (
     click(SIGN)
     await vi.waitFor(() => { expect(html()).toContain("Changed meanwhile") })
     expect([given.prompts, given.order]).toEqual([0, []])
+  })
+})
+
+describe("RT-6.55 step 5 a mandate that the person ended here, its signed end not arrived (#1383, #1768)", () => {
+  const ENDED = "You ended it in garden: not signed again."
+  const calm = async (): Promise<void> => { await vi.waitFor(() => { expect(buttons().some((b) => b.props.disabled === true)).toBe(false) }, { timeout: 4000 }) }
+
+  it("ends with the passkey and is not signed again, and the dialog says so", async () => {
+    given.answer = came(["garden", await mandate(NOW - 9)], ["meadow", await mandate(NOW - 9, { home: "meadow" })])
+    noteEnd("ann", "garden", NOW - 5)
+    expect((await plan()).signs.map((a) => a.id)).toEqual(["mandate meadow"])
+    await read()
+    expect(html()).toContain(ENDED)
+    expect(html()).toContain(until(NOW - 9)) // it counts until the passkey goes
+    given.answer = came(["garden", await mandate(NOW - 9)])
+    forget()
+    noteEnd("ann", "garden", NOW - 5)
+    await read()
+    expect(words()).toEqual(["Cancel", "Remove only"])
+  })
+
+  it("the note speaks of no mandate given since, and of none after its 30 days", async () => {
+    given.answer = came(["garden", await mandate(NOW - 9)])
+    noteEnd("ann", "garden", NOW - 9 - 301) // the numbers of two browsers may be 300 s apart
+    expect((await plan()).signs.map((a) => a.id)).toEqual(["mandate garden"])
+    noteEnd("ann", "garden", NOW - 9 - 300)
+    expect((await plan()).signs).toEqual([])
+    noteEnd("ann", "garden", NOW - 30 * DAY)
+    expect((await plan()).signs).toHaveLength(1)
+  })
+
+  it("an end noted between the gesture and the sending stops the sending", async () => {
+    given.answer = came(["garden", await mandate(NOW - 9)])
+    await read()
+    person()
+    const real = navigator.credentials
+    vi.stubGlobal("navigator", { credentials: { get: async (o: CredentialRequestOptions) => { const got = await real.get(o); noteEnd("ann", "garden", NOW); return got } } })
+    click(SIGN)
+    await vi.waitFor(() => { expect(html()).toContain("not signed (Changed meanwhile") })
+    await calm()
+    expect([given.order, loadMandate("ann", "garden")]).toEqual([["gesture 1"], null])
+    click("Try again")
+    await read()
+    expect(html()).toContain(ENDED)
+  })
+
+  it.each([
+    ["takes an older note away", false], ["leaves the note of an end tried during its sending", true],
+  ])("a mandate signed again %s", async (_what, during) => {
+    const old = await mandate(NOW - 9)
+    given.answer = came(["garden", old])
+    noteEnd("ann", "garden", NOW - 400)
+    await read()
+    person()
+    const send = given.api.trustSend
+    given.api.trustSend = async (b) => { await send(b); given.answer = came(["garden", old], ["garden", new TextEncoder().encode(b.envelope)]); if (during) noteEnd("ann", "garden", NOW + 60) }
+    click(SIGN)
+    await vi.waitFor(() => { expect(given.props.onClose).toHaveBeenCalled() }, { timeout: 5000 })
+    expect(loadMandate("ann", "garden")).toMatchObject({ coordinator: "web" })
+    expect(endNoted("ann", "garden", NOW + 60)).toBe(during)
   })
 })
