@@ -78,6 +78,23 @@ describe("a member answers her own asks (#1341)", () => {
     // another person's ask says whose it is, without the right too
     expect(read({ forMe: false, mayAnswer: false, human: "ann" }, "none")).toContain("This ask is ann&#x27;s to answer")
   })
+
+  it("an operator keeps the answer field while her memberAnswers says none (#796 review)", () => {
+    // the server names memberAnswers for an operator too; her right may still build up,
+    // and the page asks /v1/me again only on memberView (laterMe.ts) — so "none" must not
+    // take her box away until a reload brings a word she never gets
+    const page = renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} onOpenThread={() => {}} onThread={() => {}}
+      focus={{ id: "a1", by: "agent-x" }}
+      operator={who({ operator: true, memberView: false, memberAnswers: "none" })} />)
+    expect(page).toContain('aria-label="Answer"')
+    expect(page).not.toContain("answer it in the chat")
+    // and a member's view keeps the word: hers alone counts (#1341)
+    const member = renderToStaticMarkup(<Asks api={mockApi()} asks={[ask]} onOpenThread={() => {}} onThread={() => {}}
+      focus={{ id: "a1", by: "agent-x" }}
+      operator={who({ operator: false, memberView: true, memberAnswers: "none" })} />)
+    expect(member).not.toContain('aria-label="Answer"')
+    expect(member).toContain("answer it in the chat")
+  })
 })
 
 describe("a member's shell (ADR-035)", () => {

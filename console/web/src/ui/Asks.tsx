@@ -285,7 +285,7 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
         total={countOf(counts[key])} fresh={fresh} item={itemProps(key === focusKey, focusRow)}
         {...foreignRow({ ask, api, cards, me: operator, data: foreign, threads: true,
           onAnswered, onLoginStale: loginStale })}
-        unfolded={{ onAnswered, who: operator?.username ?? null, memberAnswers: operator?.memberAnswers,
+        unfolded={{ onAnswered, who: operator?.username ?? null, memberAnswers: memberRight(operator),
           login, onLoginStale: loginStale }} />
     )
   }
@@ -308,6 +308,13 @@ export function Asks({ api, asks, cards = [], reads = {}, operator = null, onThr
   )
 }
 
+/** The answer right `/v1/me` states, as far as an ask's box counts it (#1341): a member's
+ * (her `memberView`) alone — the server names `memberAnswers` for an operator too, and hers
+ * may still say "none" while her answer right builds up; her view answers where it has the
+ * thread, which since #796 every view has, so a "none" must not take her box away. */
+const memberRight = (me: Operator | null): MemberAnswers | undefined =>
+  me?.memberView === true ? me.memberAnswers : undefined
+
 /** A marked ask's row (ADR-045): its title, only with a looked-up name, and the box that stands open on it
  * where the person can answer here. Nothing for any other ask. */
 function foreignRow({ ask, api, cards, me, data, threads, onAnswered, onLoginStale }: {
@@ -318,7 +325,7 @@ function foreignRow({ ask, api, cards, me, data, threads, onAnswered, onLoginSta
   if (!info) return {}
   const title = foreignTitle(info, foreignWho(info, me, data), askerName(ask, cards).text,
     askerName({ by: info.who, displayName: "" }, cards))
-  if (me === null || !canAnswer(ask) || !mayType(ask, threads, me.memberAnswers)) return { title }
+  if (me === null || !canAnswer(ask) || !mayType(ask, threads, memberRight(me))) return { title }
   return { title, box: <ForeignBox key={`${askKey(ask)} ${info.iat} ${me.anchor ?? ""}`} api={api} ask={{ ...ask, foreign: info }}
     me={me} data={data} onAnswered={onAnswered} answer={(at) => sendForeign(api, ask, at, onLoginStale)} /> }
 }
@@ -713,7 +720,8 @@ function Answered({ ask, remark }: { ask: Ask; remark: ReactNode }) {
 }
 
 /** Whether the answer box stands under an ask: it is for the person or they may answer it,
- * and their view answers at all, an operator's (it has threads) or a member's with the right. */
+ * and their view answers at all — a member's (her `memberView`, #1341) where her
+ * `memberAnswers` says so (memberRight gates it), any other view where it has the thread. */
 function mayType(ask: Ask, threads: boolean, member: MemberAnswers | undefined): boolean {
   // a member answers where `/v1/me` says so (#1341); an operator where the view has
   // the thread — which since #796 every view has, so the operator's word is `threads`
