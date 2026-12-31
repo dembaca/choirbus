@@ -399,6 +399,7 @@ class Fleet:
         own = att is not None and owner_token(att.owner_anchor) == owner   # another's agent takes no wish
         wish = {r: self._roles.wish(home, agent, r, owner, facts.now) if own else None
                 for r in ("crown", "reviewer")}
+        facts = replace(facts, wished={r: self._roles.wish_written(home, agent, r, owner) for r in wish})
         review = self._roles.review(agent, facts.now) if own else None
         return {"mine": self.wishes and self.owns(agent, home, once.anchor),
                 "crown": roles_view.crown_mark(facts, wears, wish["crown"]),

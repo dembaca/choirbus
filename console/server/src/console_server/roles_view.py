@@ -142,6 +142,11 @@ class RoleBook:
         held = self._wishes.get((home, agent, role, anchor))
         return held[1] if held is not None and now - held[0][0] < KEPT_SEC else None
 
+    def wish_written(self, home: str, agent: str, role: str, anchor: str) -> float:
+        """The server's time of the wish message `wish` gives, 0.0 for none (RT-6.70 step 8)."""
+        held = self._wishes.get((home, agent, role, anchor))
+        return held[0][0] if held is not None else 0.0
+
     def review(self, agent: str, now: float) -> roles.Review | None:
         held = self._reviews.get(agent)
         if held is None:
@@ -187,11 +192,14 @@ class Facts:
     held_at: dict[str, float] = field(default_factory=dict)        # RoleBook.history
     answered: set[tuple[str, int]] = field(default_factory=set)
     switched: dict[str, float] = field(default_factory=dict)       # RoleBook.switched_at
+    wished: dict[str, float] = field(default_factory=dict)         # role -> the wish message's server time
 
 
 def _lapsed(f: Facts, role: str, wish: roles.Wish) -> bool:
-    """An `on` wish from before the home's switch was last seen off for the role (RT-6.70 step 8)."""
-    return wish.want == "on" and wish.iat <= f.switched.get(role, 0.0)
+    """An `on` wish written before the home's switch was last seen off for the role (RT-6.70 step 8), by server
+    times only: the console's own of that sight against the wish message's, never the wish's `iat`."""
+    written = f.wished.get(role, 0.0)
+    return wish.want == "on" and 0.0 < written < f.switched.get(role, 0.0)
 
 
 def _outcome(f: Facts, role: str, wish: roles.Wish) -> roles.Outcome | None:

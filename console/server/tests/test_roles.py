@@ -217,6 +217,20 @@ def test_designated_reviewers_no_leaves_no_wanted_or_declined_symbol_and_lapses_
         assert marks(f)["reviewer"] == after
 
 
+def test_the_lapse_compares_the_wish_messages_server_time_never_its_iat() -> None:
+    """RT-6.70 step 8: the card's "last seen off" is the console's server time; it is compared with the server's
+    time of the wish message, so a console clock ahead or behind lapses neither too little nor too much."""
+    f, feed = fleet()
+    feed(*wish(iat=int(NOW) + 20), at=NOW - 30)            # the clicking console ran ahead
+    marks(f)
+    says_reviewers(feed, "none")
+    marks(f)
+    says_reviewers(feed, "designated")
+    assert marks(f)["reviewer"] == {"state": "off", "why": "lapsed"}
+    feed(*wish(iat=int(NOW) - 100), at=NOW + 10)            # written after the switch was off, its console behind
+    assert marks(f)["reviewer"]["state"] == "wanted"
+
+
 def test_a_role_that_was_held_does_not_end_as_expired_and_a_lapsed_end_says_so() -> None:
     lapsed = wish(iat=int(NOW) - 4000, term=3600)
     done = record(outcomes=(roles.Outcome(A, "reviewer", int(NOW) - 4000, "done"),))
