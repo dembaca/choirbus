@@ -34,7 +34,7 @@ import { promptFocusOf, agentOf, askPlace, asPlace, focusOf, loadedDeepLink, loa
   followPlace, type Place } from "./nav"
 import { DEFAULT_PREFS, linkedPrefs, loadPrefs, picked, savePrefs, type Linked, type Prefs } from "./prefs"
 import { useTheme } from "./theme"
-import { underSwitches } from "./ui/RoleMarks"
+import { underSwitches, useSwitchRead } from "./ui/RoleMarks"
 import { nowSec } from "./ui/TrustParts"
 
 /** The whole console (the agreed design, 2026-11-25; #283): a top bar with the
@@ -334,23 +334,28 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     const now = placeNow.current
     // a second click on the same agent closes the drawer
     setThreadAsk(null)
+    setPostThread(null)              // another agent: no post's thread stays open (#796)
     go(now.agent === card.name && !now.ask ? { view: now.view } : { view: now.view, agent: card.name })
   }, [go])
   // a click on an ask (the panel's "Needs you", the drawer): the Asks page with
   // that ask unfolded and scrolled to (#669); the drawer closes with the view
   const showAsk = useCallback((row: Pick<Ask, "id" | "by">) => {
     setThreadAsk(null)
+    setPostThread(null)              // another ask: no post's thread stays open (#796)
     go(askPlace(row))
   }, [go])
   // The thread drawer of an ask (#285, read only): the ask's id, not in the
-  // address; it takes the drawer's place and closes with it.
+  // address; it takes the drawer's place and closes with it. A post id an
+  // ask's texts name opens the same drawer for its thread alone (#1624).
   const [threadAsk, setThreadAsk] = useState<string | null>(null)
+  const [postThread, setPostThread] = useState<string | null>(null)
   const closeDetail = useCallback(() => {
     setThreadAsk(null)
+    setPostThread(null)
     go({ view: placeNow.current.view })
   }, [go])
   // a view picked in the top bar closes the drawer
-  const setView = useCallback((next: View) => { setThreadAsk(null); go({ view: next }) }, [go])
+  const setView = useCallback((next: View) => { setThreadAsk(null); setPostThread(null); go({ view: next }) }, [go])
   const [listQuery, setListQuery] = useState("")
   // The "Add an agent" drawer (#799): its home and the person's homes (useAddAgent)
   const addAgent = useAddAgent(api)
@@ -416,7 +421,9 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   }, [loadGroups])
   useSentRefresh(readsOn, asks, loadAsks)
   // judging every home's switch costs a pass over the cards; `view`: a switch signed on Manage counts on the way back
-  const listCards = useMemo(() => underSwitches(cards, me, nowSec()), [cards, me, view])
+  // the role buttons count what the switch counts: a pattern gone with its passkey, the records read back (RT-6.70)
+  const switchRead = useSwitchRead(api, me)
+  const listCards = useMemo(() => underSwitches(cards, me, nowSec(), switchRead), [cards, me, view, switchRead])
   const cardsMark = cards.map((c) => `${c.name}:${c.state}:${c.home}`).join(",")
   useWhile(readsOn, () => {
     const timer = setTimeout(() => { void loadGroups() }, 250)
@@ -427,7 +434,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
   const order = useRef<string[]>([])
   const onVisible = useCallback((names: string[]) => { order.current = names }, [])
   const threadRow = threadAsk ? asks.find((a) => a.id === threadAsk) ?? null : null
-  const detail = agent !== null || askRow !== null || threadRow !== null
+  const detail = drawerOpen(agent, askRow, threadRow, postThread)
   const graphFull = useGraphFull(view, prefs.graph, detail)
   useDrawerKeys({ detail, agent, view, order, closeDetail, go })
 
@@ -485,7 +492,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
               notices={<><JoinPendingView waiting={joins.waiting} now={joins.now} /><Notices notices={notices} agentLogins={joins.waiting?.agent_logins} onSeen={seeNotice} onSeenAll={seeAllNotices} /><PermissionPrompts prompts={prompts} api={api} operator={me} onAnswered={() => { void loadPrompts() }}
                 focus={promptFocusOf(place)}
                 loaded={reading === "yes"} onClearFocus={() => { go({ view: "asks" }) }} /></>}
-              onThread={(row) => setThreadAsk(row.id)} onAnswered={() => { void loadAsks() }}
+              onThread={(row) => { setPostThread(null); setThreadAsk(row.id) }} onAnswered={() => { void loadAsks() }}
+              onOpenThread={(id) => { setThreadAsk(null); setPostThread(id) }}
               focus={focus} loaded={asksLoaded} onClearFocus={() => { go({ view: "asks" }) }}
               prefs={prefs} onPrefs={setPrefs} onFollow={(home) => { go(followPlace(home)) }} onManage={() => { go({ view: "homes" }) }} />}
             <ProgressOrStats view={view} api={api} me={me} cards={cards} reads={counts} unread={unread} prefs={prefs} onPrefs={setPrefs} onFail={fail} services={services}
@@ -497,10 +505,12 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
           behind stays usable, a click on another agent swaps its content */}
       {detail && (
         <aside className="drawer drawer--detail" aria-label="Detail">
-          {threadRow
-            ? <ThreadDrawer api={api} ask={threadRow} operator={me} onClose={closeDetail} onRead={onRead} onFail={fail} />
-            : <Detail api={api} card={agent} ask={askRow} asks={asks} stats={agentStats} light={agentLight(agent, lit)}
-                onClose={closeDetail} onFail={fail} onShowAsk={showAsk} threads={!member} cards={cards} me={me} />}
+          {postThread
+            ? <ThreadDrawer api={api} postId={postThread} operator={me} cards={cards} onClose={closeDetail} onRead={onRead} onFail={fail} />
+            : threadRow
+            ? <ThreadDrawer api={api} ask={threadRow} operator={me} cards={cards} onClose={closeDetail} onRead={onRead} onFail={fail} />
+            : <Detail api={api} card={agent} ask={askRow} asks={asks} cards={cards} stats={agentStats} light={agentLight(agent, lit)}
+                onClose={closeDetail} onFail={fail} onShowAsk={showAsk} me={me} read={switchRead} />}
         </aside>
       )}
       <AddAgentDrawer state={addAgent} me={me} cards={cards} reads={counts} />
@@ -547,6 +557,12 @@ export function readSoFar(reading: Reading, cards: readonly AgentCard[], groups:
   const unread = reading !== "yes" && cards.length === 0
   const some = (groups.answer?.glance.flock.total ?? 0) > 0
   return { unread, answer: unread ? null : answerShown(groups, some, reading), counts: on && !unread }
+}
+
+/** Whether the drawer is open at all: an agent, an ask's row, its thread or a post's. */
+function drawerOpen(agent: AgentCard | null, askRow: Ask | null, threadRow: Ask | null,
+                    postThread: string | null): boolean {
+  return agent !== null || askRow !== null || threadRow !== null || postThread !== null
 }
 
 /** A drawer the place names that nothing can fill. A link to a permission prompt names an agent and no drawer. */

@@ -794,6 +794,10 @@ func RunCallout(ctx context.Context, s Settings, log *slog.Logger) error {
 			HomesPerPerson: s.HomesPerPerson, HomesRetiredTerm: s.HomesRetiredTerm,
 			HomesBridges: s.HomesBridges,
 			Rooms:        mgr, // mgr is never nil here, so no typed nil in the interface
+			// the console's read of a home's posts (#796): one short-lived consumer per read,
+			// and the person's NATS name is the prefix and the anchor's token
+			Reads:        mgr,
+			PersonPrefix: s.Callout.Console.PersonPrefix,
 			// RT-6.54 step 8: what a person's own agents say about the follow, for her list
 			Presence: callout.PresenceFlags{Reads: callout.NATSAttester{NC: jsnc, Stream: consumers.PresenceStream},
 				Presence: s.Callout.Subjects.Presence}}

@@ -32,18 +32,18 @@ import httpx
 from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any, NamedTuple, TypeVar
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from choirbus import approvallevel, ids, pinning, signedobj
 from choirbus.natsbus import NO_OWNER, OpenAsk
 from choirbus.served import Refused
 
 from . import (answers, askcards, auth, early, keys, prompts, remark_send, remarks, wishes, build, config, fleet, groups, homes, httpd, join, joinpending, marketplace, notices, owntrust, pin,
-               served, service_health, stats_view, telemetry, trustsend, verdicts)
+               served, service_health, stats_view, telemetry, threads, trustsend, verdicts)
 from .metrics_service import MetricsService
 from .auth import Endpoints
 from .fleet import Fleet
-from .nats_read import PersonReader, SendOnly, View, reachable, tls_context
+from .nats_read import NoConnection, PersonReader, SendOnly, View, reachable, tls_context
 
 log = logging.getLogger("console")
 
@@ -96,6 +96,9 @@ FRESH_LOGIN = "/login?fresh=1"      # login_stale's way out: Keycloak asks for t
 CONFIRM_BURST = 5                   # "Seen" per session within the window
 CONFIRM_WINDOW_SEC = 5.0
 CONFIRM_SESSIONS_MAX = 1024         # sessions whose "Seen" times are kept
+LINK_BURST = 5                      # chat-link requests per session within the window
+LINK_WINDOW_SEC = 5.0               # (each waits up to the bridge's answer)
+LINK_RUNNING_MAX = 2                # chat-link reads running at once per session
 STATIC_TYPES = {".html": "text/html; charset=utf-8",
                 ".js": "text/javascript; charset=utf-8",
                 ".css": "text/css; charset=utf-8",
@@ -229,6 +232,8 @@ class Console:
         self._pending: dict[str, _Login] = {}  # state → its login (#526)
         self._state_rate: deque[float] = deque()  # when states were made
         self._confirm_rate: dict[str, deque[float]] = {}  # session → its "Seen" times (RT-6.34)
+        self._link_rate: dict[str, deque[float]] = {}  # session → its chat-link times (#796)
+        self._link_running: dict[str, int] = {}  # session → its chat-link reads running (#796)
         self._http: httpd.Httpd | None = None
         self._discovery: asyncio.Task | None = None  # type: ignore[type-arg]
         self._streams: dict[str, int] = {}  # session token → open streams
@@ -1169,6 +1174,117 @@ class Console:
 
         view.sender_homes = (names("owned"), names("member"))
 
+    # --- the console's reads of a home's posts (#796, ADR-015's amendment) -----------------
+
+    async def _reads(self, headers: dict[str, str]
+                     ) -> tuple[threads.Reads, str] | httpd.Response:
+        """The session's reads of a home's posts and the person's own access token, or
+        the refusal: a reader's session (an operator's or a member's, ADR-035), the login
+        service's address (a read is its route the page asks, the bounds its own) and a
+        live reader of the session's own. The member's right the service checks at every
+        read; its refusal is the page's lock."""
+        if refused := self._not_reader(headers):
+            return refused
+        got = await self._as_person(headers)
+        if isinstance(got, httpd.Response):
+            return got
+        person, access = got
+        view = self._view(self._session_token(headers))
+        if view.reader is None:
+            return httpd.Response.json({"error": "the session reads no bus"}, 503,
+                                       API_HEADERS)
+        assert self.directory is not None      # _as_person answers 501 without it
+        return (threads.Reads(self.settings, self.directory, view.reader,
+                              person.sub), access)
+
+    async def _read_answer(self, run) -> httpd.Response:
+        """One read's answer as the page's response: the login service's statuses as
+        they come — its 403 the lock, its 429 the page's "again later" — and 502/503 when
+        neither it nor the reader could be reached."""
+        try:
+            answer = await run
+        except homes.Unreachable:
+            return httpd.Response.json({"error": "the login service did not answer"}, 502,
+                                       API_HEADERS)
+        except (NoConnection, threads.Refused):
+            return httpd.Response.json({"error": "the read could not run"}, 503, API_HEADERS)
+        return httpd.Response.json(answer.doc, answer.status, API_HEADERS)
+
+    async def _read_route(self, path: str, query: dict[str, str],
+                          headers: dict[str, str]) -> httpd.Response:
+        """One of the four read routes of a home's posts (#796): a thread's page, an
+        agent's latest posts, the posts behind the ids an ask names, or the chat's link
+        of one post."""
+        if path.startswith("/v1/threads/"):
+            return await self._thread_page(path, query, headers)
+        if path.startswith("/v1/latest/"):
+            return await self._latest_list(path, headers)
+        if path.startswith("/v1/chat-link/"):
+            return await self._chat_link(path, headers)
+        return await self._ask_posts(query, headers)
+
+    async def _thread_page(self, path: str, query: dict[str, str],
+                           headers: dict[str, str]) -> httpd.Response:
+        """`GET /v1/threads/<id>[?next=<cursor>]`: one page of the thread whose root the
+        id names (`n1:<home>:<seq>`, a Mattermost id the thread's own 404); the root and its
+        replies alone, at most fifty posts a page, ending with the next page's cursor or
+        None. 404 for a root the stream no longer holds."""
+        got = await self._reads(headers)
+        if isinstance(got, httpd.Response):
+            return got
+        reads, access = got
+        root_id = unquote(path.removeprefix("/v1/threads/"))
+        if not root_id or "/" in root_id:
+            return httpd.Response.text("the thread is named by one post's id", 400)
+        return await self._read_answer(reads.thread(access, root_id, query.get("next")))
+
+    async def _latest_list(self, path: str, headers: dict[str, str]) -> httpd.Response:
+        """`GET /v1/latest/<home>/<agent>`: the agent's ten latest posts in its home, one
+        read whose search the login service makes itself."""
+        got = await self._reads(headers)
+        if isinstance(got, httpd.Response):
+            return got
+        reads, access = got
+        named = unquote(path.removeprefix("/v1/latest/")).split("/")
+        if len(named) != 2 or not named[0] or not named[1]:
+            return httpd.Response.text("the latest posts are named by a home and an agent", 400)
+        return await self._read_answer(reads.latest(access, named[0], named[1]))
+
+    async def _chat_link(self, path: str, headers: dict[str, str]) -> httpd.Response:
+        """`GET /v1/chat-link/<id>`: the chat's absolute https link of the post the id
+        names, the bridge's answer to the session's own request; null without one — no
+        bridge, no copy of the post, no answer in time. Never an error: the page's
+        button is simply not there; but one session's requests are bounded the
+        confirmations' way — behind the session's own check, so a request without a
+        login consumes none of it — past the bound the answer is 429, and at most two
+        of its link reads run at once: each holds the reader's wait for the bridge's
+        answer, and a page's own burst must not run many together."""
+        got = await self._reads(headers)
+        if isinstance(got, httpd.Response):
+            return got
+        reads, _access = got
+        token = self._session_token(headers) or ""
+        if not self._link_allowed(token) or not self._link_enter(token):
+            return httpd.Response.json({"error": "too many requests"}, 429, API_HEADERS)
+        try:
+            post_id = unquote(path.removeprefix("/v1/chat-link/"))
+            if not post_id or "/" in post_id:
+                return httpd.Response.text("the chat link is named by one post's id", 400)
+            return httpd.Response.json(
+                {"link": (await reads.chat_link(post_id) or {}).get(post_id)}, headers=API_HEADERS)
+        finally:
+            self._link_leave(token)
+
+    async def _ask_posts(self, query: dict[str, str], headers: dict[str, str]) -> httpd.Response:
+        """`GET /v1/posts?ids=<id>,…`: the posts behind the ids an ask names, their
+        author and time alone, in one read per home (at most sixteen ids in all)."""
+        got = await self._reads(headers)
+        if isinstance(got, httpd.Response):
+            return got
+        reads, access = got
+        named = [post_id for post_id in query.get("ids", "").split(",") if post_id]
+        return await self._read_answer(reads.ask_ids(access, named))
+
     async def _may_send_home(self, view: View, access: str, req: trustsend.Request) -> bool:
         """Only for a home the login service lists as the person's own or as one they belong to (their
         agents may run in either): any other is refused before a connection is made (the review of #985
@@ -1406,6 +1522,38 @@ class Console:
             return False
         seen.append(now)
         return True
+
+    def _link_allowed(self, token: str) -> bool:
+        """One session's chat-link requests, bounded the confirmations' way: each holds
+        the reader's wait for the bridge's answer, so a page's own bursts stay fine and
+        a loop cannot hold them all."""
+        now = time.monotonic()
+        if token not in self._link_rate and len(self._link_rate) >= CONFIRM_SESSIONS_MAX:
+            self._link_rate.clear()
+        seen = self._link_rate.setdefault(token, deque())
+        while seen and now - seen[0] > LINK_WINDOW_SEC:
+            seen.popleft()
+        if len(seen) >= LINK_BURST:
+            return False
+        seen.append(now)
+        return True
+
+    def _link_enter(self, token: str) -> bool:
+        """One more of the session's chat-link reads running, or False past two: each
+        holds the reader's wait for the bridge's answer, so the bound of requests does
+        not stop many from running together. `_link_leave` gives the place back."""
+        running = self._link_running.get(token, 0)
+        if running >= LINK_RUNNING_MAX:
+            return False
+        self._link_running[token] = running + 1
+        return True
+
+    def _link_leave(self, token: str) -> None:
+        running = self._link_running.get(token, 1) - 1
+        if running > 0:
+            self._link_running[token] = running
+        else:
+            self._link_running.pop(token, None)
 
     def _data_of(self, path: str) -> Path | None:
         """A file of the built app inside web_dir, or None. No traversal."""
@@ -1663,11 +1811,12 @@ class Console:
                                       self._view(self._session_token(headers))).encode(),
                                   content_type="text/plain; version=0.0.4; charset=utf-8",
                                   headers=API_HEADERS)
-        if path.startswith("/v1/threads/"):
-            if refused := self._not_operator(headers):
-                return refused
-            return httpd.Response.json({"posts": [], "next": None},
-                                       headers=API_HEADERS)
+        if (path.startswith(("/v1/threads/", "/v1/latest/", "/v1/chat-link/"))
+                or path == "/v1/posts"):
+            # the reads of a home's posts (#796): the session's own read under the login
+            # service's bounds; the member's right is the service's to check at every
+            # read, and its refusal is the page's lock
+            return await self._read_route(path, query, headers)
         if path == "/logout":
             own = urlsplit(s.public_url)
             want = f"{own.scheme}://{own.netloc}"

@@ -16,7 +16,7 @@
 // load, and no further request leaves (RT-6.43 step 1, #526).
 import type {
   AgentCard, AgentStatsRow, Ask, ConsoleApi, ForeignInfo, PermissionPrompt, PromptAnswer, PromptSent, TheftNotice, ConnState, FleetEvent, GoalBy, GoalsAnswer, GraphData, GroupBy,
-  GroupsAnswer, HomeAct, ServicesAnswer, RoleWish, TrustOwn, TrustRetry, TrustSend, HomesAnswer, JoinInfo, JoinPending, MyAgents, NoticeSeen, NoticesSeenAll, Post, RangeKey, Report, Scope, ThreadPage,
+  GroupsAnswer, HomeAct, ServicesAnswer, RoleWish, TrustOwn, TrustRetry, TrustSend, HomesAnswer, JoinInfo, JoinPending, MyAgents, NoticeSeen, NoticesSeenAll, Post, LatestAnswer, PostIdsAnswer, PostInfo, RangeKey, Report, Scope, ThreadPage,
   AnswerChoice, AnswerSent, KeysView, Operator, PromptsAnswer,
 } from "./types"
 import { PROMPT_OUTCOMES, READINGS, AnswerRefused, KeysRefused, TrustRefused } from "./types"
@@ -251,11 +251,38 @@ const call = async (url: string, init: RequestInit): Promise<Response> => {
   return res
 }
 
+/** A refused call, with its HTTP status (#796): the page can tell the member
+ * lock (403, "you are not a member of this home") from a halted home's 403 and
+ * a gone thread's 404. The message is the server's own `{"error": "..."}` text
+ * when it names one, else the status line. */
+export class HttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message)
+    this.name = "HttpError"
+  }
+}
+
 const json = async <T>(base: string, path: string): Promise<T> => {
   const res = await call(`${base}${path}`, { credentials: "same-origin" })
   if (res.status === 503) throw new Unavailable(path)
-  if (!res.ok) throw new Error(`${path}: ${res.status} ${res.statusText}`)
+  if (!res.ok) throw new HttpError(res.status, await errorText(res, path))
   return await res.json() as Promise<T>
+}
+
+/** Whether a refused read is the member lock (#796): the login service's 403
+ * "you are not a member of this home". Its other 403 is a halted home, which
+ * is no lock but a refusal the page reports. */
+export function notMemberLock(error: unknown): boolean {
+  return error instanceof HttpError && error.status === 403
+    && error.message.includes("not a member of this home")
+}
+
+/** Whether a refused read is a closed home (#796 review): the login service's
+ * 403 "the home is closed", a halted or retired home. No read will work until
+ * the home is opened, so the page offers no "Try again" for it. */
+export function homeClosed(error: unknown): boolean {
+  return error instanceof HttpError && error.status === 403
+    && error.message.includes("the home is closed")
 }
 
 /** Wire → app: the ask rows and pages keep the shapes the server sends;
@@ -509,6 +536,24 @@ export function httpApi(base: string): ConsoleApi {
       const query = next ? `?next=${encodeURIComponent(next)}` : ""
       const page = await json<WireThread>(strip, `/v1/threads/${encodeURIComponent(rootId)}${query}`)
       return { rootId, posts: page.posts, next: page.next ?? null }
+    },
+    async latest(home: string, agent: string): Promise<LatestAnswer> {
+      const page = await json<WireThread & { beginning?: unknown }>(strip,
+        `/v1/latest/${encodeURIComponent(home)}/${encodeURIComponent(agent)}`)
+      return { posts: page.posts ?? [], beginning: page.beginning === true }
+    },
+    async chatLink(postId: string): Promise<string | null> {
+      const got = await json<{ link?: unknown }>(strip, `/v1/chat-link/${encodeURIComponent(postId)}`)
+      return typeof got.link === "string" && got.link.startsWith("https://") ? got.link : null
+    },
+    async postInfos(ids: string[]): Promise<PostIdsAnswer> {
+      if (ids.length === 0) return { posts: [], locked: [] }
+      const got = await json<{ posts?: unknown; locked?: unknown }>(strip,
+        `/v1/posts?ids=${ids.map(encodeURIComponent).join(",")}`)
+      return {
+        posts: (Array.isArray(got.posts) ? got.posts : []) as PostInfo[],
+        locked: (Array.isArray(got.locked) ? got.locked : []).filter((h): h is string => typeof h === "string"),
+      }
     },
     async homes(): Promise<HomesAnswer> {
       const path = "/v1/homes"

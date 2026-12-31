@@ -376,6 +376,16 @@ def test_bridge_extra_env_cannot_override_a_chart_name():
     assert "CB_BRIDGE_MM_URL" in err
 
 
+def test_bridge_renders_the_chat_links_site_only_when_set():
+    """#796: bridge.mattermost.site is CB_BRIDGE_MM_SITE, the console's chat links' own
+    address; empty leaves it unset, and the chart's own names cannot be overridden."""
+    env = env_of(render("--set", "bridge.mattermost.site=https://chat.example.test"), "bridge")
+    assert env.get("CB_BRIDGE_MM_SITE") == "https://chat.example.test"
+    assert "CB_BRIDGE_MM_SITE" not in env_of(render(), "bridge")
+    err = fails("--set", "bridge.extraEnv.CB_BRIDGE_MM_SITE=x")
+    assert "CB_BRIDGE_MM_SITE" in err
+
+
 def test_bridge_has_no_nats_static_user_in_the_conf():
     assert "bridge" not in " ".join(
         ln for ln in nats_conf().splitlines() if "nkey:" in ln

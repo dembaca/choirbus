@@ -92,7 +92,8 @@ not hold for someone who can change the host's files (see [the end of this guide
   approvals](../arc42/06-runtime-view.md#656-a-signed-approval-over-the-bus)).
   Where the bridge knows your console's address, the chat copy of such an ask carries the link in its card and offers
   no 👍. On a host
-  that is not pinned, a click in the console works too.
+  that is not pinned, a click in the console works too, once a passkey of yours is listed there: the page signs the
+  yes of every `effect` or `host` ask with it, and a plain no needs none.
 - **Asks go to the owner** (the agent's "responsible human", or another person it names), **but in a home with a
   coordinator** other agents' questions go first to the home's coordinator agent, marked 👑. Its answer is advice,
   never approval. Approvals still go to the person, and so does a question left unanswered for 15 minutes (the

@@ -13,7 +13,7 @@
 .md blockquote { margin: 0; padding-left: 10px; border-left: 3px solid var(--line); color: var(--muted); }
 .md ul, .md ol { margin: 0; padding-left: 1.4em; }
 .md.md li > * + * { margin-top: 2px; }
-.md code {
+.md code, .asks__decision code {
   font-family: var(--mono);
   font-size: .92em;
   padding: 0 3px;
@@ -64,9 +64,33 @@
   unicode-bidi: isolate-override;
 }
 .md pre code { padding: 0; background: none; }
+/* a code span of the decision (#1899): its letters in their written order, as in a box */
+.asks__decision code { direction: ltr; unicode-bidi: isolate-override; }
 .md a { color: var(--task); text-decoration: underline; }
 /* a link's label and its printed target, each isolated: no direction character
    in one can turn the other around (#519) */
 .md__label, .md__url { unicode-bidi: isolate; }
 .md__target { color: var(--muted); overflow-wrap: anywhere; }
 .md__info { color: var(--muted); }
+
+/* a post id the text names, as the console's link to its thread (#1624): the
+ * speech bubble and "robin, 12:58" of a post the reader may open; the lock and
+ * ~home of one they may not; a code span's ids link like the text's. Isolated
+ * like a link's label (#519): no direction character in a name turns the text
+ * around it */
+.md__post {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: inherit;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  overflow-wrap: anywhere;
+  unicode-bidi: isolate;
+}
+.md__post { text-decoration: underline; }
+.md__post--locked { color: var(--muted); cursor: default; text-decoration: none; }

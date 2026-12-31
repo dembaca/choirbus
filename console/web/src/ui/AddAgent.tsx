@@ -15,9 +15,9 @@ export const CHECK_TEXT = "To have it checked, set the two commented lines too: 
 export const BOTH_TEXT = "Set both: here the login's link and code reach you through the model, so the URL's ?owner= "
   + "alone does not count, and without CB_RESPONSIBLE_HUMAN the session stays off the bus."
 
-export type TabId = "claude" | "opencode" | "pi" | "mcp" | "cloud"
+export type TabId = "claude" | "opencode" | "pi" | "vibe" | "mcp" | "cloud"
 const TABS: [TabId, string][] = [["claude", "Claude Code"], ["opencode", "OpenCode"], ["pi", "pi"],
-  ["mcp", "Cursor, Codex, Vibe"], ["cloud", "Cloud agent"]]
+  ["vibe", "Vibe"], ["mcp", "Cursor, Codex"], ["cloud", "Cloud agent"]]
 
 /** The tabs whose harness shows the login's link and code to the person outside the model, so the
  * join URL's `?owner=` names the owner alone; OpenCode and pi only with a UI (NO_UI). The host
@@ -130,8 +130,8 @@ function claudeInstall(me: Operator): string {
   return `claude plugin marketplace add ${mp || "dembaca/choirbus"} && claude plugin install choirbus@${name}`
 }
 
-/** The tabs whose steps run in a terminal. */
-type TerminalTab = Exclude<TabId, "mcp" | "cloud">
+/** The tabs whose steps run in a terminal with a plugin install of their own (`vibe` has its own steps). */
+type TerminalTab = "claude" | "opencode" | "pi"
 
 /** Step 1's command for a terminal, per harness (the pinned release's version where there is one). */
 const INSTALL: Record<TerminalTab, (me: Operator, v: string | null) => string> = {
@@ -166,6 +166,51 @@ const START: Record<TerminalTab, [string, string]> = {
 const ADAPTERS = "https://github.com/dembaca/choirbus/blob/main/adapters"
 const adapter = (page: string, label: string) => <a href={`${ADAPTERS}/${page}.md`} target="_blank" rel="noreferrer">{label}</a>
 
+/** Vibe: no MCP server block; a plugin installed into the project, from a checkout of the release (#532). */
+const REPO = "https://github.com/dembaca/choirbus"
+export const VIBE_CHECKOUT = "/ABS/PATH/choirbus-vibe"
+export const VIBE_PROJECT = "/ABS/PATH/project"
+
+/** Step 1: the release's checkout outside the project, from which the plugin's server runs (#1905). */
+export function vibeClone(me: Operator): string {
+  const v = noV(me.join?.release)
+  return `git clone${v ? ` --branch v${v}` : ""} ${REPO} ${VIBE_CHECKOUT}`
+}
+
+/** Step 2: the settings the installer reads — the home, the join's URL and the person, all quoted. */
+export function vibeSettings(entry: JoinEntry, owner: string, home: string): string {
+  const lines = envLines(entry, owner)
+  const named = lines.some((l) => l.startsWith("export CB_AGENT_HOMES="))
+  return [...(named ? [] : [`export CB_AGENT_HOMES=${shellQuote(home)}`]), ...lines].join("\n")
+}
+
+/** Step 3: the install into the project, run from the checkout (vibe/README.md, "Install, from a release"). */
+export const VIBE_INSTALL = `cd ${VIBE_CHECKOUT} && scripts/vibe-plugin-install.sh --checkout "$PWD" --workspace ${VIBE_PROJECT}`
+
+/** Step 4: a session in the project itself, where Vibe reads the project's `.vibe/plugins` once trusted. */
+export const VIBE_START = `cd ${VIBE_PROJECT} && vibe`
+
+/** Vibe: the checkout, its settings, the install into the project, then the session. */
+function VibeSteps({ me, entry, home }: { me: Operator; entry: JoinEntry; home?: string }) {
+  return (
+    <ol className="addagent__steps">
+      <Step n={1} title="Get a checkout of the release, outside the project">
+        <Copyable label="Copy the clone" text={vibeClone(me)} />
+      </Step>
+      <Step n={2} title="Set the join">
+        <Copyable label="Copy the join" text={vibeSettings(entry, me.username, home ?? "<home>")} />
+      </Step>
+      <Step n={3} title="Install into the project (once per project)">
+        <Copyable label="Copy the install" text={VIBE_INSTALL} />
+      </Step>
+      <Step n={4} title="Start vibe in the project, choose Trust folder and send a first message. If a login waits, type /choirbus-join">
+        <Copyable label="Copy vibe" text={VIBE_START} />
+        {note(<>The rest: {adapter("vibe", "Vibe")}</>)}
+      </Step>
+    </ol>
+  )
+}
+
 /** Both values as NAME=value, why both are needed, and the two that check the join. */
 function BothValues({ me, entry }: { me: Operator; entry: JoinEntry }) {
   return (
@@ -192,13 +237,13 @@ function CloudSteps({ me, entry }: { me: Operator; entry: JoinEntry }) {
   )
 }
 
-/** Cursor, Codex and Vibe: no plugin and no command; the MCP server's block carries the values. */
+/** Cursor and Codex: no plugin and no command; the MCP server's block carries the values. */
 function McpSteps({ me, entry }: { me: Operator; entry: JoinEntry }) {
   return (
     <ol className="addagent__steps">
       <Step n={1} title="Add the MCP server (once per machine)">
-        {note(<>Its block is on the page of your harness: {adapter("cursor", "Cursor")}, {adapter("codex", "Codex")}
-          {" or "}{adapter("vibe", "Vibe")}. Cursor and Codex are not yet tested end to end.</>)}
+        {note(<>Its block is on the page of your harness: {adapter("cursor", "Cursor")} or {adapter("codex", "Codex")}.
+          {" "}Neither is yet tested end to end.</>)}
       </Step>
       <Step n={2} title="Set these in the env of that block">
         <BothValues me={me} entry={entry} />
@@ -213,9 +258,10 @@ function McpSteps({ me, entry }: { me: Operator; entry: JoinEntry }) {
 }
 
 /** The steps of one harness's tab: install, set the join, start. */
-export function TabBody({ tab, me, entry }: { tab: TabId; me: Operator; entry: JoinEntry }) {
+export function TabBody({ tab, me, entry, home }: { tab: TabId; me: Operator; entry: JoinEntry; home?: string }) {
   if (tab === "cloud") return <CloudSteps me={me} entry={entry} />
   if (tab === "mcp") return <McpSteps me={me} entry={entry} />
+  if (tab === "vibe") return <VibeSteps me={me} entry={entry} home={home} />
   const [cmd, join] = START[tab]
   return (
     <ol className="addagent__steps">
@@ -282,7 +328,7 @@ function Body({ me, choices, cards, home }: { me: Operator; choices: Choice[]; c
     <>
       <Where choices={choices} choice={choice} onHome={pick} />
       <TabBar tab={tab} onTab={setTab} />
-      <TabBody tab={tab} me={me} entry={choice.entry} />
+      <TabBody tab={tab} me={me} entry={choice.entry} home={choice.channel ?? undefined} />
       <WaitingLine label={choice.label} waiting={waitingFor(cards, me.username, choice, seen)} />
       <p><a href={DOCS_JOIN} target="_blank" rel="noreferrer">More on joining →</a></p>
     </>

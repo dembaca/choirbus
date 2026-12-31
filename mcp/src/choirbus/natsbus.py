@@ -641,7 +641,7 @@ BOT_RE = re.compile(r"[a-z0-9]{26}")  # a Mattermost user id
 # bounded on both sides, and the encoder sheds the card's text fields where the escaped body would
 # still pass PRESENCE_BODY_MAX (encode_presence), so a presence stays below the PRESENCE stream's
 # max_msg_size (4096 bytes) whatever an agent announces (#352: astral characters escape to 12 bytes).
-HARNESSES = ("claude-code", "opencode", "cursor", "codex", "pi", "other")
+HARNESSES = ("claude-code", "opencode", "cursor", "codex", "pi", "vibe", "other")
 CARD_MODEL_MAX = 64  # characters
 CARD_TASK_MAX = 120  # characters, one line
 CARD_BRANCH_MAX = 100  # characters, a git ref name

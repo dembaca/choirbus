@@ -89,14 +89,23 @@ def set_source(fn: Callable[[], tuple[str, overhead.Fixed | None]]) -> None:
 
 def harness(name: str | None = None) -> str:
     """The coding harness as a short label (RT-6.9): claude-code, cursor,
-    opencode, codex; any other client by its own name, lowercased; without a
-    name Claude Code from its environment, else other."""
+    opencode, codex, pi, vibe; any other client by its own name, lowercased;
+    without a name Claude Code from its environment, else other. Vibe's MCP
+    client introduces itself as "mcp" or, from 3.2.10, "mistral-vibe" (#1906):
+    "mistral-vibe" answers vibe by its name alone (no other client uses it),
+    "mcp" or none only when the process this server serves names it
+    (session_file.vibe_pid, CB_VIBE_PID, #532), before the environment
+    decides; a client that gives its own name keeps it."""
     n = (_client_name if name is None else name).strip().lower()[:32]
     for label in ("claude-code", "cursor", "opencode", "codex"):
         if n.startswith(label):
             return label
     if n == "pi" or n.startswith("pi-"):  # pi's MCP client, by its name or a variant of it
         return "pi"
+    if n == "mistral-vibe":
+        return "vibe"
+    if n in ("", "mcp") and session_file.vibe_pid():
+        return "vibe"
     if n:
         return n
     return "claude-code" if os.environ.get("CLAUDECODE") else "other"
@@ -751,7 +760,7 @@ def _lock(uid: str) -> int | None:
 # to the label the list gives it.
 NATS_LINE_MAX = 8192  # bytes, what a reader accepts; the STATS stream's max_msg_size
 NATS_BODY_MAX = 8000  # what the publisher sends at most: max_msg_size counts headers too
-RUNTIMES = ("claude-code", "cursor", "opencode", "codex", "pi", "other")
+RUNTIMES = ("claude-code", "cursor", "opencode", "codex", "pi", "vibe", "other")
 VERSION_RE = re.compile(r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,6}")
 SID_RE = re.compile(r"[0-9a-f]{12}")
 STRING_FIELDS: dict[str, Callable[[str], bool]] = {

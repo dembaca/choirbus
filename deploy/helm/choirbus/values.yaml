@@ -273,7 +273,8 @@ nats:
 
 # --- the bridge (services/bridge) --------------------------------------------------------
 # One replica: two bridges would carry every post twice. The buckets BUS_BRIDGE and
-# BUS_BRIDGE_SEEN and its consumers are made by the operator (ADR-033, point 3; NOTES).
+# BUS_BRIDGE_SEEN and its consumers are made by the login service at its start (ADR-033,
+# point 3; NOTES).
 bridge:
   image:
     repository: ghcr.io/dembaca/choirbus-bridge
@@ -310,11 +311,18 @@ bridge:
   extraVolumes: []
   extraVolumeMounts: []
   # CB_BRIDGE_NATS_URL (required); the login service's bridgeNkey is this user's public key.
+  # Keep it tls://…:4222 inside the cluster: with networkPolicy.enabled the bridge's egress to NATS is 4222
+  # alone (networkPolicy.egress.nats.ports), and 8080 is open as NATS's ingress only, to the gateway
+  # (nats.websocket.from), so a wss:// address does not reach NATS from here. Only the two addresses the
+  # console serves to hosts (console.serve.natsUrl, natsExternalUrl) may be wss://.
   natsUrl: ""
   # CB_BRIDGE_MM_URL and CB_BRIDGE_MM_TEAM (required): Mattermost is not in the chart.
   mattermost:
     url: ""
     team: ""
+    # CB_BRIDGE_MM_SITE (optional): the site's own address for the console's chat links
+    # (#796), https or loopback http; empty: the console shows no chat link.
+    site: ""
     # Dedicated admin account for the agents' own bots (optional) and the bots' prefix.
     botPrefix: ""
     botKeep: ""
@@ -384,6 +392,10 @@ console:
   clientId: ""
   operatorGroup: ""
   # CB_CONSOLE_NATS_URL (required) and an existing Secret with your CA, if the certificate needs one.
+  # tls://…:4222 inside the cluster, as the bridge's (bridge.natsUrl): the console's egress to NATS is 4222
+  # alone (networkPolicy.egress.nats.ports), and 8080 is open as NATS's ingress only, to the gateway
+  # (nats.websocket.from), so only the addresses the console serves to hosts (serve.natsUrl,
+  # serve.natsExternalUrl) may be wss://.
   # Leave natsCa empty and CB_CONSOLE_NATS_CA_FILE stays unset: the console then trusts the system roots
   # (a certificate from a public CA). The variable is not open to extraEnv: a path there would
   # name a file the pod does not have, the Secret's key is the way to give it one.
@@ -394,6 +406,8 @@ console:
   directoryCa: {}
   # The dashboard the service tiles on the Stats page link to (CB_CONSOLE_GRAFANA_URL); empty: no link.
   grafanaUrl: ""
+  # The one chat site the bridge's chat links may lead to (CB_CONSOLE_CHAT_SITE); empty: no link.
+  chatSite: ""
   trustedProxies: ""
   # The unattended metrics page (both secrets or neither): the metrics user's seed and the scrape token.
   metrics:

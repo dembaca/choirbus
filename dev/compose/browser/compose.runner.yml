@@ -1,0 +1,11 @@
+# Laid over compose.yml on a GitHub runner (run.sh, #1810). On Linux a mounted file keeps its owner and mode, and
+# seed.sh writes secrets/ as 0600 of the runner's user, which the images' own user cannot read (Docker Desktop hides
+# that). So the bus's three services run as the runner's user. Making the files readable to all is no way: the
+# bridge refuses a signing key that others can read or own (services/bridge/internal/signing).
+services:
+  authd:
+    user: "${BROWSER_RUN_AS:?run.sh sets it}"
+  bridge:
+    user: "${BROWSER_RUN_AS:?run.sh sets it}"
+  console:
+    user: "${BROWSER_RUN_AS:?run.sh sets it}"

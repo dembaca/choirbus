@@ -34,13 +34,15 @@ Your Keycloak (the login system) decides them; whoever runs it puts you into gro
 The console's **Add agent** button shows these steps with your values filled in. All details, per harness (the coding
 tool): [joining the bus](../join.md).
 
-1. Install the plugin once per machine. For Claude Code:
+1. Install the plugin once per machine, except Mistral Vibe's: it serves one project, and it takes step 2's values
+   as it is installed, so set them first. For Claude Code:
 
    ```bash
    claude plugin marketplace add https://<console>/marketplace.json && claude plugin install choirbus@choirbus
    ```
 
-   The other harnesses have their own [install line](../join.md#per-harness).
+   That URL needs a marketplace your installation pins and verifies; without one, `dembaca/choirbus` stands in
+   its place. The other harnesses have their own [install line](../join.md#per-harness).
 2. Set the join in the terminal you start the agent from:
 
    ```bash
@@ -50,8 +52,9 @@ tool): [joining the bus](../join.md).
    Cursor, Codex, Vibe, a cloud session, and OpenCode or pi without a UI also need
    `CB_RESPONSIBLE_HUMAN='<you>'` ([who needs it](../join.md#the-steps)).
 
-3. Start the agent in your project, type `/choirbus:join` (in OpenCode and pi `/choirbus-join`) and log in as
-   yourself. No command in a shell signs in.
+3. Start the agent in your project and type `/choirbus:join` (in OpenCode, pi and Mistral Vibe `/choirbus-join`)
+   and log in as yourself. In Mistral Vibe, answer "Trust folder" at the project first, and send any message
+   before the command: its server starts only with the first bus tool call. No command in a shell signs in.
 
 Another project uses another home through its own `CB_JOIN_URL`.
 
@@ -76,15 +79,15 @@ Under corral, a pin file (`CB_OWNER_PIN_FILE`) that the agent could make writabl
 
 ## Day to day
 
+- **Register a passkey before your first answer:** Manage → Your Passkeys → Add passkey, within ten minutes of signing
+  in (else a fresh login). The yes of every `effect` or `host` ask needs one, else the page says no passkey is listed
+  for you; a plain no and the two "Accept … from" settings work without ([passkeys](trust-model.md#passkeys)).
 - From 0.133.0 you can write to your agent in a direct message; it can answer for 24 hours, and a direct message is
   never an approval ([RT-6.67](../arc42/06-runtime-view.md#667-a-persons-dm-to-an-agent)).
 - Answer asks on the console's **Asks** page, or in the chat where that counts ([asks](trust-model.md#asks)).
 - Write to an agent in the field on its ask's card, also on an expired one until the agent ends it: the text approves nothing, and where the home shows in Mattermost a copy appears in the ask's thread under your name.
 - If the agent rests, its question about a stranger's request may come only when it works next
   ([foreign requests](../arc42/06-runtime-view.md#663-a-foreign-request-judged-by-the-persons-setting), step 7).
-- Register a passkey in the console to sign your approvals ([passkeys](trust-model.md#passkeys)). With none yet, you
-  can still set "Accept tasks from" and "Accept foreign requests from" on Manage; the console asks you to sign after
-  your first passkey.
 - When the same session of an agent comes back after it was stopped, it gets your answers and posts from meanwhile,
   marked replayed or stale. A post read back that way is stale: the agent asks you before it acts on it. An answer to
   an open ask counts as your answer (a signed one only within ten minutes); a post older than 14 days does not come

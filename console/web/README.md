@@ -1,198 +1,14 @@
-# The operator console's browser app, "Choirbus" (ADR-015 pilot)
+# The operator console's browser app, "Choirbus" (ADR-015)
 
-The browser app of the operator console ([ADR-015](../../docs/arc42/09-architecture-decisions.md)),
-built as a **pilot that reads, with one write** (the owner's "Seen" on a
-warning about their own login key): React with TypeScript on Vite, as
-[`site/`](../../site) already is. It runs against a mock of the console API in
-development and against the console server ([`../server`](../server)) in its
-image.
+The browser app of the operator console
+([ADR-015](../../docs/arc42/09-architecture-decisions.md#adr-015-operator-web-console)):
+React with TypeScript on Vite, as [`site/`](../../site) already is, served by the
+console server ([`../server`](../server)) in its image. It reads the bus as the
+logged-in person and writes only what ADR-015 point 1 names; what it shows is
+[RT-6.43](../../docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator).
 
-- **The mock** (`src/api/mock.ts`) serves the API of ADR-015 point 10 behind the
-  same `ConsoleApi` interface the real server implements:
-  `GET /v1/fleet` as a stream (snapshot, then changes), `/v1/me`, `/v1/asks`,
-  `/v1/groups`, `/v1/goals` (`src/api/mockGoals.ts`), `/v1/stats`, `/v1/threads/<id>`. Its data is shaped like
-  today's bus and it changes on its own, so the agents list visibly lives
-  without a backend. `?own=set` (`ended`, `elsewhere`, `reading`, `unread`; `src/api/mockOwn.ts`) shows the
-  Manage page's signed settings in each state they can be read back in. It is development only: the production bundle carries
-  neither the mock nor its sample data.
-- **Two writes: "Seen" and an answer** (ADR-015 stage 1, additions of 2026-11-28 and
-  2026-12-05, #285): nothing posts but the owner's "Seen" on their own theft notice
-  (RT-6.34, the addition of 2026-11-29, #373): a copied notice stays on the
-  Asks page, under its heading, as "unconfirmed" (the danger style) until then
-  or 30 days, a moved one for its day; every other page shows a one-line
-  banner above its content that leads there, and the Asks number in the top
-  bar counts it; "Seen" (`POST /v1/notices/confirm`) takes it off in every
-  browser of that owner, and nothing about it is kept in the browser. The Asks view lists the asks, a click unfolds a row
-  (the answer box, "Chat with agent"), the thread opens as a drawer with its
-  posts. Where the server says `console_remark`, the card also has the field "Write to the
-  agent" (RT-6.43 step 14, ADR-031): "Sent" shows only once the server says so, as for an answer.
-  Where the server says `console_answer` for an ask's card (an ask over NATS,
-  plan B piece 6, of an agent on 0.111.0 or later, whole, open), the answer buttons
-  send (RT-6.43 step 14, `POST /v1/asks/answer` with the ask, the choice and the card
-  hash, nothing about who answers): a click picks an answer, a second click sends
-  it, and the page names what went out, each refusal, and for a login older than 10
-  minutes the link to log in again (`/login?fresh=1`). **A compromised console server
-  can approve as every logged-in trusted human** (RISK-12). Elsewhere the buttons are
-  disabled and say where to answer (a Mattermost ask in the chat; a cut ask, an agent
-  gone or on an older release in Mattermost, #380). The drawer's reply field stays
-  disabled ("answer in the chat for now"): a remark comes later. The red count of replies by
-  others (never the ask's own post or the operator's own) uses the read position
-  per person and ask, kept in this browser's
-  `localStorage` (`src/reads.ts`), since the server has no per-person store. The unfolded ask shows
-  its card when the server hands it (only to the asked human and to those the asking
-  agent trusts): Context, Recommendation and Where, each with its caption above the
-  plain text, an empty one left out; "This counts as your approval of:" with the
-  decision's wording (a fenced block in it in a monospaced box, `bash` and `sh` coloured, the whole text under "Raw"); the ask's own answers, two side by side and more as rows with
-  the key caps A to D, go / no-go for an approval with none. Everyone else reads the
-  title and the answers as plain text, with no answer box.
-- **The look**: the design the owner agreed on 2026-11-25, in the DG-I style
-  since 2026-12-12 (style only, no new page or feature) — every colour a token
-  in `src/app.css`: a cobalt top bar in light and a navy one in dark, cobalt
-  buttons in light and light blue ones in dark, the word colors (orange asks,
-  blue work, green done, red gone, amber in check), IBM Plex Sans, IBM Plex Mono
-  and Titillium Web (self-hosted, OFL, `src/fonts/`, hashed into `/assets/` by
-  the build: no font host is called), compact rows, 6 px corners (8 px on cards).
-  `src/contrast.test.ts` pins the text contrast (4.5:1) of the tokens. Light by default;
-  dark follows `prefers-color-scheme` until the top bar's sun/moon toggle
-  picks one, kept in this browser's `localStorage` (`src/theme.ts`; a
-  storage that refuses is no error). `prefers-reduced-motion` turns
-  transitions off.
-- **Layout and views** (ADR-015 point 3; #283): a top bar with the logo and
-  wordmark (which leads to the agents), the three views Agents (the start
-  page), Asks and Stats, the flock stream's state, the theme toggle and the
-  operator with the logout; a footer with the console's release version and
-  short commit from `/v1/me`'s `build` (#182; n/a in a development run). The
-  Overview page, the bus map and the Graph view are gone; the graph is back as
-  a strip on the Agents page (#353, below), not in the menu.
-  - **Agents** (point 6): the panel "At a glance" on the left and the list on
-    the right. The list has one row per agent in three columns (left: name,
-    coordinator mark, "waits on you", harness and model, the context bar and
-    the tokens of today, in input-token equivalents as the stats page counts
-    them (the raw count in the tooltip; the raw count alone, said so in the
-    tooltip, marked "raw" for an agent whose version states no token split); middle: the state and "last post …"; right: repo and
-    branch with the PR chip above the task), grouped by Home, Repo, Owner,
-    Status, Version (oldest first, compared by number, "Version unknown" on top; with a
-    verified pinned release an older group says "older than v<x.y.z>") or None, with a header per group (a small bar of its states, "n of m
-    reachable" only where the group has agents of its own, "k working", "n for you", the group's tokens of today with the
-    number of agents they cover, and nothing at its right where no agent of the group states any) that folds it; a scope switch Mine (the
-    default: the agents you own), Trusting me (those plus the others' agents that
-    name you as trusted) or Everyone (all you may see; each widens the one
-    before). In Everyone the groups start folded except those that need you,
-    and, grouped by home, repo or owner, groups with nobody reachable and no
-    open ask fold into one row named by the grouping ("22 quiet homes", "22
-    quiet repos", "22 quiet owners", "1 quiet home"). While the pointer is over
-    the list its order holds (a new row comes last); it follows the server again
-    when the pointer leaves or rests 3 s without a move. A search over home, agent and person shows
-    its hits unfolded and leaves the remembered folds alone; clearing it brings
-    them back. A group's tokens add up the equivalents of the agents that state
-    them. They say "· 6 of 7 agents" only when the sum leaves
-    agents out. **The server counts** (`GET /v1/groups`, `src/api/types.ts`
-    `GroupsAnswer`): the browser draws the rows from the stream's cards and
-    counts nothing over them. The panel has four tiles (Reachable, Working
-    now, For you, You may answer: Reachable and Working now show your own agents
-    large and the flock small; For you counts the open asks that ask you,
-    whoever owns the asking agent, You may answer the open asks to another human
-    by agents that trust you, both with all open asks in view small; only "For
-    you" lights, and only above zero), "Needs you"
-    (a click opens the asking agent) and "Flock by status"; it folds to a rail
-    with three numbers (asks for you, reachable, working), and each row then
-    gains a fourth column (posts and tool calls of today, the owner); on a
-    narrow window (under 900 px) it sits above the list and starts folded.
-    A field the API does not carry yet (the card's context, PR, repo) is left
-    out of the row, never invented. The last post, the tokens and the posts and
-    tool calls show only for own or trusted agents (`src/ui/agents.ts` holds
-    the sentences, quoted by the server's docs; since 0.120.0 the list itself
-    no longer prints the first two): "No per-agent numbers for
-    agents of other owners. Rows are of own or trusted agents running now: one
-    has no row until its first STATS part arrives, and loses it when it goes
-    offline." The detail of one agent without a row says only "No numbers yet"
-    (its card states a context or a last post, so it is own or trusted) or "No
-    numbers yet, or not yours to see", and has no "Today" section for an offline
-    one. A group's token sum adds up the agents the operator may see numbers of
-    and says how many that are.
-  - **The graph strip** (#353, ADR-015's addition "the graph as a strip on
-    the Agents page"; `src/ui/GraphStrip.tsx`): a narrow strip without a label
-    at the page's right edge, one icon button ("Unfold the graph"), folded at
-    the start. Unfolded, 400 to 460 px wide (the full width under 900 px), it
-    draws the people, agents and channels of the list's scope and search in
-    three columns on React Flow, laid out by dagre (`src/ui/GraphView.tsx`,
-    `src/ui/graph/`): `GET /v1/graph?scope=…` answers only the scope's agents
-    and their owners and channels, the cards keep the nodes live, the
-    operator's own node is marked "you", and a click on an agent opens the
-    detail drawer over the graph. The graph and both libraries are a chunk of
-    their own, imported the first time the strip unfolds.
-  - **Fullscreen** (#1878, RT-6.43 step 12; `src/ui/graphFull.ts`,
-    `src/ui/graph/stage.ts`, `src/ui/graph/FullGraph.tsx`): the button in the
-    graph's head shows the graph alone, laid out per home (no dagre), with the
-    open asks and today's posts above it and the detail drawer beside it.
-  - **The lights** (#1644, [RT-6.43 step 16](../../docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator);
-    `src/live.ts`, `src/ui/Led.tsx`): on own and trusted agents and their homes. A new light is a class
-    with a CSS transition, never a keyframe animation: that would run whenever an element appears.
-  - **The posts** (#1644, RT-6.43 step 17; `src/ui/PostCount.tsx`): the number of the last 24 hours and the last hour's
-    curve, on the same agents, their homes and the detail; hidden while the bus is not read.
-  - **Remembered per person** (`src/prefs.ts`, this browser's `localStorage`
-    under the operator's name; a storage that refuses is no error): the panel
-    open or folded, the grouping, the folded groups, the scope, the Stats
-    time range (7 days by default), whether the graph strip is open
-    (folded by default), and the Progress page's grouping, folded goals and
-    finished list.
-  - **Progress** (#326, RT-6.43 step 13; `src/ui/Progress.tsx`), between Asks
-    and Stats: one card per goal of the homes in view, grouped by Home, Repo,
-    Owner or None over the same scope as the agents list. The title line with
-    "n steps wait on you", "stale" (older than two hours) and the estimated
-    end; the percent bar; who estimated it and when, the start, the time so
-    far and the pace; the steps as boxes in their state's colour, as wide as
-    their weight, numbered, with a legend of the five states; a click on a
-    step shows its name, state, who and links; a small trend of the percent
-    over the updates and one line on how the end moved. A click on the head
-    folds the card. Percent and end are the record's own estimate, n/a
-    without one, never 0: the page computes no percent; the server's only
-    numbers are counts of the stated steps (those waiting on you, the pace). The grouping is
-    the top level, each group folding; inside it Active (with the proposed goals), Paused
-    (with its reason), Done and Dropped, Active open and the others folded with their count,
-    remembered per person (#785). A step's name is cut at two lines, the whole step in an
-    overlay on hover or focus (#684).
-  - **Asks** with *for you* / *may answer*, and **Stats** (formerly Reports) —
-    one time range at the top right (24 h, 7, 30, 90 days, 12 months) for
-    every card, the first card the activity chart (stacked bars of the agents'
-    own posts in four groups, the exact bus words on hovering a bar; "24 h"
-    shows hourly bars and says under them how many lines carried hours
-    and that running sessions are still to come; with no such line it says
-    "no hourly data yet", as hourly figures need agents that publish hourly); below it four cards in one look (a grid of cards, thin bars, no
-    chart libraries): the bus overhead share per version (a bar whose full width
-    is 20 %), "asks to humans" as one table with a row for the range and a muted
-    row for the range before (n/a with its reason where the stream does not hold
-    it), the bus traffic by category (bars relative to the largest) and the
-    tokens by category (stacked bars, an "estimated" chip, a switch between
-    input-token equivalents and raw tokens); counts and seconds only, a missing
-    field shows as `n/a`, never as 0.
-  - **The detail** of an agent or an ask is a drawer from the right, about
-    half the width (the whole width below 800 px), below the top bar at its
-    real height (`--topbar-now`, measured by `TopBar`), not modal: the page behind
-    stays usable, a click on another agent swaps the content, the cross, Esc or
-    a second click on the same row closes it, arrow up and down move to the
-    next agent of the list. The open agent is part of the address
-    (`?agent=<name>`, an ask `&ask=<id>`, a view other than Agents
-    `&view=asks`), so a link or reload opens the same drawer (`src/nav.ts`).
-    On the Asks view an ask in the address opens no drawer: it is the row to
-    unfold, mark and scroll to (`?view=asks&agent=<asker>&ask=<id>`,
-    `askPlace`, #669), the target of every ask link ("Needs you", the drawer's
-    asks), with a note when that ask is not in view.
-    It shows the full card, the session's age
-    ("on the bus since", the MCP server's bus start, `helloAt`; n/a from an older
-    MCP server, #367), the time since its last post, a "Today" block (its tokens in input-token
-    equivalents with the raw count in the tooltip, and raw, then the split), its HELLO thread and the
-    threads of its open asks.
-
-The app talks to the console server same-origin, as its login needs the
-cookie: `VITE_CB_CONSOLE_API` is the API base path (`""` to serve the API beside
-the built app, or a path like `/api` in front of it) — never a cross-origin URL:
-the session cookie stays same-origin and a 401's answer is the server's own
-`/login` route (see `src/api/http.ts`; without a base, the mock runs). For
-development, Vite's dev server proxies the API to a console server on
-`127.0.0.1` with a `server.proxy` entry in `vite.config.ts`.
-The operator of the mock is a stand-in; the real visibility rule lives in the
-login service, not in this interface.
+This file keeps what belongs to the folder alone: how to build, run and test
+it, its settings and its mock, and the few details only this folder fixes.
 
 ## Run
 
@@ -200,12 +16,73 @@ login service, not in this interface.
 npm install
 npm run dev        # the mock bus at http://localhost:5173
 npm run typecheck  # tsc --noEmit
-npm test           # vitest: the groups and panel, the graph strip and its model, the remembered choices and the address, the mock, the theme, the footer
+npm test           # vitest
 npm run build      # vite build → dist/
 ```
 
 CI builds it like `site/`: `npm ci && npm run typecheck && npm test && npm run build`
-(the `console` job in the workflow). The image build writes `dist/build.json`
-(`scripts/build-info.mjs`: the build arguments `VERSION` and `REVISION`)
-for the server to serve; see
-[`../server/README.md`](../server/README.md).
+(the `console` job in `.github/workflows/checks.yml`). The image build writes
+`dist/build.json` beside `index.html` (`scripts/build-info.mjs`, from the build
+arguments `VERSION` and `REVISION`) for the server to serve: see
+[the server's build version](../server/README.md#the-build-version).
+
+## Settings
+
+`VITE_CB_CONSOLE_API` is the API base path (`""` to serve the API beside the
+built app, or a path like `/api` in front of it) — never a cross-origin URL:
+the login's session cookie is same-origin, and the console answers no
+cross-origin request (ADR-015 point 4). A 401 sends the page to the server's own
+`/login` once per page load and sends no further request (`src/api/http.ts`;
+RT-6.43 step 1). Without a base, a development run uses the mock; the built app
+asks the server that serves it. The old `VITE_CONSOLE_API` is refused by the
+build, not ignored ([docs/env-names.md](../../docs/env-names.md)).
+
+For development against a console server on `127.0.0.1`, uncomment the
+`server.proxy` line in `vite.config.ts` and set `VITE_CB_CONSOLE_API=""`.
+
+## The mock in development
+
+`src/api/mock.ts` serves the API of ADR-015 point 10 behind the same
+`ConsoleApi` interface the real server implements, out of data shaped like the
+bus's and changing on its own, so the agents list visibly lives without a
+backend. `?own=set` (`ended`, `elsewhere`, `reading`, `unread`;
+`src/api/mockOwn.ts`) shows the Manage page's signed settings in each state they
+can be read back in. It is development only: the production build takes the
+server, and carries neither the mock nor its sample data. The mock's operator is
+a stand-in — what a person may see is the login service's rule, never this
+interface's (ADR-015 point 2).
+
+## The look
+
+ADR-015 point 3 has the design; this folder keeps how it is built. Every colour
+is a token in `src/app.css`, and `src/contrast.test.ts` pins the tokens' text
+contrast at 4.5:1. The fonts are self-hosted (`src/fonts/`, OFL) and hashed into
+`/assets/` by the build, so no font host is called. Light by default; dark
+follows `prefers-color-scheme` until the top bar's sun/moon toggle picks one,
+which this browser keeps (`src/theme.ts`). `prefers-reduced-motion` turns
+transitions off. The Stats charts are drawn by hand: no chart library.
+
+## Sizes and storage only this file states
+
+Under 900 px the panel "At a glance" sits above the list and starts folded; the
+graph strip is 400 to 460 px wide and the full width under 900 px.
+
+What this browser keeps, under the operator's name: the choices ADR-015 points 6
+and 8 keep per person and whether the graph strip is open (`src/prefs.ts`), and
+the read positions (`src/reads.ts`). A storage that refuses is no error: then
+nothing is remembered, and the console still works.
+
+## The words the server's test quotes
+
+`src/ui/agents.ts` holds two sentences, and
+`console/server/tests/test_wire_contract.py` holds this file to them word for
+word, as the CHANGELOG and ADR-015's stage 1 plan do:
+
+"No per-agent numbers for agents of other owners. Rows are of own or trusted
+agents running now: one has no row until its first STATS part arrives, and
+loses it when it goes offline."
+
+The list itself does not print them; of a single agent the detail says only what
+is missing: "No numbers yet" where the card states a context or a last post,
+else "No numbers yet, or not yours to see", and an offline one has no "Today"
+block ([the stage 1 plan](../../docs/adr-records/adr-015-stage-1-plan.md)).

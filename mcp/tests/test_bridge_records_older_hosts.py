@@ -62,9 +62,12 @@ PROVEN = {
     # #1746 (0.134.0, RT-6.47): the DM relay went; `decode_refusal` (the report of a refused post) takes
     # `decode_relay`'s place among the readers, and the bridge writes no `dm_relay.json` any more
     # merged dev 0197136ad into #1643: both sides above, recomputed
+    # #1906 (0.134.0): the card's harness list gained `vibe` (`HARNESSES`), which `decode_presence_card`
+    # reaches through `card_harness`; no reader of a bridge record changed: the tags pass again
+    # merged fix/1906-vibe-harness into #1643: both sides above, recomputed
     ("natsbus.py decode_bot_record+decode_bridge_signal_pieces+decode_person+decode_refusal+decode_goal"
      "+decode_presence_card+decode_console_answer"):
-        "bc5dc2abee1012f5155bc9d4fa04c662e67245aacd185eb292cd41ea6c468654",
+        "b1a64162573a4071947b769598c0fb1dcc30c46c37eae0cb3edbb1673adb556e",
     # #1687 (0.134.0): NatsBus computes a crown claim's and a withdrawal's 24 h at each read (`_in_view`),
     # which this walk reaches; no reader of a bridge record changed: the tags pass again
     # #1400 (0.134.0): `ownerkeys.info`, which the walk reaches from here, names the other consoles
@@ -467,7 +470,10 @@ PROVEN = {
         # #1768 merged with PR #1890's head d7b0756cb (dev, #1894): both sides above, recomputed: the tags pass
         # merged dev 0197136ad into #1643 (#1643's wish routing beside dev's `_anchor_record`): both sides above,
         # recomputed: the tags pass
-        "0b298ad1c89993cb7397681e3dbb25313937856ec40ed1e824d1036e0e8c91f7",
+        # #1906 (0.134.0): natsbus's card harness list gained `vibe`, which this walk reaches from
+        # `decode_presence_card`; no reader of a bridge record changed: the tags pass again
+        # merged fix/1906-vibe-harness into #1643: both sides above, recomputed: the tags pass
+        "bee2a34b3ce442a05e991cdc42fe9b24c7914ce330b63d6e06396857c272ff28",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
