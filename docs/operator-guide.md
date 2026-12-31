@@ -330,7 +330,8 @@ running from a release you checked.
    | `auth.admin.enabled: true`, its certificate, `networkPolicy.adminFrom` | the directory's admin API, reached from your administrators' network (the VPN's addresses) |
    | `auth.admin.expose.type: LoadBalancer` (optional; default `None`) | the admin API from outside the cluster: a Service `<release>-auth-admin` with the admin port alone, `externalTrafficPolicy: Local`, on `expose.port` (443); `expose.annotations`, `.labels`, `.loadBalancerSourceRanges`. Refused unless the sources are restricted ([the admin API from outside](#the-admin-api-from-outside-the-cluster)) |
    | `bridge.natsUrl`, `bridge.mattermost.url`, `.team` | the bridge's NATS and Mattermost |
-   | `console.enabled`, `.publicUrl`, `.issuer`, `.clientId`, `.operatorGroup`, `.natsUrl`, `.directoryApi` | the console |
+   | `bridge.mattermost.site` | the Mattermost site people open, for the console's chat links (#796): https, or http to a loopback host; empty: the console shows no chat link |
+   | `console.enabled`, `.publicUrl`, `.issuer`, `.clientId`, `.operatorGroup`, `.natsUrl`, `.directoryApi`, `.chatSite` | the console; the last names the one chat site its chat links may lead to (empty: no link) |
    | `auth.consoleClientId`, `auth.operatorGroup`, `auth.consoleRpId`, `auth.consoleOrigin` | the login service's side of the console; the last two are the console's host name and origin, for passkeys |
    | `console.ingress.*` or `console.route.*`, `console.trustedProxies`, `bridge.trustedProxies` | one host name: `/register/v1/` to the bridge, the rest to the console, by an Ingress or a Gateway API `HTTPRoute`. The proxies' addresses are required, or every client shares one rate-limit bucket |
    | `networkPolicy.ingressController.from`, `.dns`, `.egress.keycloak`, `.egress.mattermost` | where your Ingress controller, DNS, Keycloak and Mattermost are |
@@ -387,6 +388,15 @@ running from a release you checked.
    `the channel's id reported to the login service` means nobody could be added: check
    step 5. The report needs login service and bridge of 0.130.0; before that the page says
    "not known yet".
+7. **The console's "Open in chat" needs both sites named:** the bridge builds each post's
+   permalink from `CB_BRIDGE_MM_SITE` (the Mattermost site's own address, the one people
+   open), and the console shows a link only when it names its own `CB_CONSOLE_CHAT_SITE`
+   (`https://`, a host, no user and no path; the same host, whatever case and port it is
+   written in). Either one unset: a thread's posts show no button, no error. The console
+   asks a link only once a thread's first page came; the bridge gives none for a closed
+   home, for it knows only the homes that are active and connected to the chat. A
+   session asks at most five in five seconds, and at most two of its link reads run at
+   once.
 
 ## Set up the directory and the first home
 

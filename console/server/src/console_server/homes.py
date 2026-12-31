@@ -288,6 +288,18 @@ class Directory:
             answer, _etag = await self._call(client, "GET", "/v1/my-agents", token)
             return answer
 
+    async def post_read(self, token: str, body: dict[str, Any]) -> Answer:
+        """``POST /v1/post-read`` (#796): one read of a home's posts as the person — a
+        thread from its root, an agent's latest posts, or the single posts behind the ids
+        an ask names. The login service's refusals come through as they are: 403 without
+        the member's right or a live login, 404 for a home that is not, 400 for a read
+        that is not valid, 429 past the bucket — thirty reads at once, then thirty a minute — 501 (the read path off) and
+        503 (the read could not be made) too, so the page can say so."""
+        async with self._client() as client:
+            answer, _etag = await self._call(client, "POST", "/v1/post-read", token, body,
+                                             passthrough=frozenset({501, 503}))
+            return answer
+
     async def keys_list(self, token: str) -> Answer:
         """``GET /v1/me/keys`` (RT-6.55 step 4): the person's own key list."""
         async with self._client() as client:

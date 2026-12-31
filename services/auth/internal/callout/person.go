@@ -55,9 +55,16 @@ const DefaultPersonPrefix = "person-"
 // separate sessions); each holds its consumers, at most one of a kind, until 15 minutes after it ends.
 const DefaultMaxLogins = 8
 
-// maxPersonSubs: an operator's seven deliver subjects (presence, stats, notices, goals, askcards,
-// prompts, trust), a member's six (no stats), and one to spare.
-const maxPersonSubs = 8
+// maxPersonSubs: the login's subscriptions — the deliver subjects of an
+// operator's seven consumers (presence, stats, notices, goals, askcards,
+// prompts, trust, #1595; a member's six have no stats), the answers of the
+// console's requests (deliver.person.<login>.req.>, #796) and the one thread
+// read's own (deliver.person.<login>.thread.<read>, #796) — the reads run one
+// at a time (the reader's lock), so an operator's worst is nine, a member's
+// eight, and the tenth is a spare; the server counts them per connection, so
+// a reconnect holds the same ten again (pinned by
+// TestAPersonsSubscriptionsFitTheConsolesConsumersThroughAReconnect).
+const maxPersonSubs = 10
 
 // Console is the console's path in the configuration.
 type Console struct {
@@ -370,10 +377,12 @@ func (s *Service) trustRightOf(ctx context.Context, dir Persons, id token.Identi
 }
 
 // personRights is what a person's credential may publish in which homes: answers and
-// remarks in homes, trust objects (a fresh login's) in trust's (personPermissions).
+// remarks in homes, trust objects (a fresh login's) in trust's, and the chat link
+// request of this login (#796) (personPermissions).
 type personRights struct {
 	homes []string
 	trust trustRight
+	req   string // the request subjects' prefix, for the chat link request
 }
 
 // allowEach allows subject(h) for each home h that is a channel token.
@@ -398,6 +407,14 @@ func personPermissions(bus, tok, login string, r personRights) jwt.Permissions {
 	allowEach(&p.Pub.Allow, r.homes, func(h string) string { return RemarkSubject(bus, h, tok) })
 	for _, h := range r.trust.owned {
 		p.Pub.Allow.Add(TrustSubject(r.trust.prefix, h, tok))
+	}
+	if r.req != "" {
+		// the console's read of a home's posts asks the bridge for the chat links of the
+		// ids it shows (#796): one request subject of this login's own, under the person's
+		// anchor — the credential fixes it, and the bridge checks it against the home's
+		// owner and members — answered on deliver.person.<login>.req.<request id>,
+		// which the login already subscribes.
+		p.Pub.Allow.Add(r.req + ".chatlinks." + tok + "." + login)
 	}
 	p.Sub.Allow.Add(DeliverPrefix + "." + consumers.PersonDeliverToken + "." + login + ".>")
 	return p
@@ -721,7 +738,8 @@ func (s *Service) authorizePerson(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
 	uc.Expires = exp
-	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login, personRights{homes: homes, trust: trust})
+	uc.Permissions = personPermissions(s.cfg.Subjects.Prefix, tok, login,
+		personRights{homes: homes, trust: trust, req: s.cfg.Subjects.Req})
 	uc.Limits.Subs = maxPersonSubs
 	// It publishes a confirmation of at most notices.MaxRequest bytes, an
 	// answer of at most MaxAnswer or a remark of at most MaxPersonPayload
@@ -946,7 +964,7 @@ func (s *Service) authorizeMember(ctx context.Context, req *jwt.AuthorizationReq
 	uc.Audience = s.cfg.Account
 	uc.IssuedAt = now.Unix()
 	uc.Expires = ans.exp
-	uc.Permissions = memberPermissions(s.cfg.Subjects.Prefix, tok, login, ans)
+	uc.Permissions = memberPermissions(s.cfg.Subjects.Prefix, tok, login, ans, s.cfg.Subjects.Req)
 	uc.Limits.Subs = maxPersonSubs
 	uc.Limits.Payload = MaxPersonPayload
 	uc.AllowedConnectionTypes.Add(jwt.ConnectionTypeStandard)

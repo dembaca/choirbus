@@ -22,6 +22,7 @@ import (
 
 	"golang.org/x/time/rate"
 
+	"github.com/dembaca/choirbus/services/auth/internal/consumers"
 	"github.com/dembaca/choirbus/services/auth/internal/directory"
 	"github.com/dembaca/choirbus/services/auth/internal/passkeys"
 	"github.com/dembaca/choirbus/services/auth/internal/token"
@@ -84,6 +85,12 @@ type Config struct {
 	// point 5); nil: nothing is swept, the consumers end by their inactive
 	// threshold.
 	Rooms RoomSweeper
+	// Reads and PersonPrefix are the console's read of a home's posts (#796, ADR-015's
+	// amendment of 2026-12-11): the consumers manager makes the login's one short-lived
+	// consumer per read, and the person's NATS name is PersonPrefix + the anchor's token.
+	// Reads nil or PersonPrefix "": `POST /v1/post-read` answers 501.
+	Reads        PostReads
+	PersonPrefix string
 	// Presence reads what the caller's own agents state in their presence about the follow
 	// (RT-6.54 step 8) and signed approvals (RT-6.52 step 13) for `GET /v1/my-agents`; nil: the rows say nothing about it.
 	Presence PresenceReads
@@ -112,6 +119,14 @@ type RoomSweeper interface {
 	SweepChannel(ctx context.Context, channel string) error
 }
 
+// PostReads is the consumers manager's part in the console's read of a home's posts (#796,
+// ADR-015's amendment of 2026-12-11): one short-lived consumer per read on BUS, delivering the
+// home's posts onto the login's own subject. It checks the login too (its own record: a live
+// login of this person), so a read is made only for a login that is reading right now.
+type PostReads interface {
+	EnsureRead(ctx context.Context, person, login string, id consumers.Identity, want consumers.ReadWant) (consumers.ReadMade, error)
+}
+
 const maxLimiters = 10000
 
 type handler struct {
@@ -126,6 +141,7 @@ type handler struct {
 	mu     sync.Mutex
 	byAddr map[string]*rate.Limiter
 	bySub  map[string]*rate.Limiter
+	byRead map[string]*rate.Limiter // the reads of a home's posts, 30 a minute per person (#796)
 }
 
 // New returns the API's handler.
@@ -166,7 +182,7 @@ func New(cfg Config, verifier Verifier, store *directory.Store) (http.Handler, e
 	if verifier == nil || store == nil {
 		return nil, errors.New("admin: verifier and store are required")
 	}
-	h := &handler{cfg: cfg, verifier: verifier, store: store, byAddr: map[string]*rate.Limiter{}, bySub: map[string]*rate.Limiter{}}
+	h := &handler{cfg: cfg, verifier: verifier, store: store, byAddr: map[string]*rate.Limiter{}, bySub: map[string]*rate.Limiter{}, byRead: map[string]*rate.Limiter{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/directory/channels", h.auth(anyPerson, h.listChannels))
 	mux.HandleFunc("GET /v1/directory/channels/{name}", h.auth(anyPerson, h.getChannel))

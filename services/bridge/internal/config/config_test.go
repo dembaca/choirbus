@@ -267,3 +267,43 @@ func TestTheCrownBeatIsTheHostsSetting(t *testing.T) {
 		}
 	}
 }
+
+// #796: the chat links' site address (CB_BRIDGE_MM_SITE) is the Mattermost site people
+// open — never the API's address, which may be an internal one: https, or http to a
+// loopback host, as the console address; a path or anything else refuses the start, and
+// without it the bridge answers no chat link request.
+func TestTheChatLinksSiteIsHttpsOrLoopback(t *testing.T) {
+	load := func(site string) (Config, error) {
+		env := map[string]string{
+			"CB_BRIDGE_NATS_URL": "tls://nats.example:4222", "CB_BRIDGE_NATS_SEED_FILE": "/run/seed",
+			"CB_BRIDGE_MM_URL": "https://mm.internal:8065", "CB_BRIDGE_MM_TOKEN_FILE": "/run/token",
+			"CB_BRIDGE_MM_TEAM": "ai-agents", "CB_BRIDGE_HOMES": "nats-pilot", "CB_BRIDGE_MM_SITE": site,
+		}
+		return Load(mapEnv(env, nil))
+	}
+	for _, tc := range []struct {
+		site string
+		ok   bool
+		want string
+	}{
+		{"", true, ""},
+		{"https://chat.example", true, "https://chat.example"},
+		{"https://chat.example/", true, "https://chat.example"},
+		{"http://127.0.0.1:8065", true, "http://127.0.0.1:8065"},
+		{"http://LOCALHOST:8065", true, "http://localhost:8065"},
+		{"HTTP://localhost:8065", false, ""},
+		{"http://chat.example", false, ""},
+		{"https://chat.example/team", false, ""},
+		{"https://user@chat.example", false, ""},
+		{"chat.example", false, ""},
+	} {
+		c, err := load(tc.site)
+		if (err == nil) != tc.ok {
+			t.Errorf("CB_BRIDGE_MM_SITE %q: got error %v, want ok %v", tc.site, err, tc.ok)
+			continue
+		}
+		if err == nil && c.MMSite != tc.want {
+			t.Errorf("CB_BRIDGE_MM_SITE %q: got %q, want %q", tc.site, c.MMSite, tc.want)
+		}
+	}
+}

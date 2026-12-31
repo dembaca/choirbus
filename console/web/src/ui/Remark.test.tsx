@@ -34,8 +34,8 @@ const ask = (over: Partial<Ask> = {}): Ask => ({
   decision: "Deploy 2.4", cardSha256: "a".repeat(64), consoleAnswer: true, consoleRemark: true, ...over,
 } as unknown as Ask)
 
-const card = (a: Ask, onThread: (() => void) | null = () => {}) =>
-  renderToStaticMarkup(<Unfolded api={mockApi()} ask={a} fresh={0} onThread={onThread} memberAnswers="yes" />)
+const card = (a: Ask, onThread: () => void = () => {}) =>
+  renderToStaticMarkup(<Unfolded api={mockApi()} ask={a} fresh={0} onThread={onThread} onOpenThread={() => {}} memberAnswers="yes" />)
 
 const FIELD = 'aria-label="Write to the agent"'
 
@@ -50,10 +50,10 @@ describe("the free-text field on an ask's card (RT-6.43 step 14, ADR-031)", () =
     expect(card(ask({ end: "answered" }))).toContain(FIELD)
   })
 
-  it("stands only where the server says it reaches the agent, for an operator it is meant for", () => {
+  it("stands only where the server says it reaches the agent, for a reader it is meant for", () => {
     expect(card(ask({ consoleRemark: undefined }))).not.toContain(FIELD)
     expect(card(ask({ forMe: false, mayAnswer: false }))).not.toContain(FIELD)
-    expect(card(ask(), null)).not.toContain(FIELD)   // a member's view
+    expect(card(ask(), () => {})).toContain(FIELD)    // a member's view answers too (#796)
   })
 
   it("keeps an expired ask expired: the line, the field, and no answer button (#1820)", () => {
@@ -72,7 +72,7 @@ describe("the free-text field on an ask's card (RT-6.43 step 14, ADR-031)", () =
     const late = ask({ end: "expired", consoleAnswer: false, need: "Too late?" })
     const other = ask({ id: "n1:dev:2106", threadId: "n1:dev:2106", end: "expired", consoleAnswer: false })
     const page = (focus: { id: string } | null) => renderToStaticMarkup(<Asks api={mockApi()} asks={[late, other]}
-      onThread={() => {}} focus={focus} prefs={DEFAULT_PREFS} />)
+      onOpenThread={() => {}} onThread={() => {}} focus={focus} prefs={DEFAULT_PREFS} />)
     expect(page(null)).toContain(">Expired<")
     expect(page(null)).not.toContain(FIELD)
     expect(page({ id: late.id }).split(FIELD)).toHaveLength(2)   // the unfolded row's alone

@@ -38,6 +38,7 @@ func (h *handler) homeRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /v1/homes", h.auth(anyPerson, h.createHome))
 	mux.HandleFunc("GET /v1/homes", h.auth(anyPerson, h.listHomes))
 	mux.HandleFunc("GET /v1/my-agents", h.auth(anyPerson, h.myAgents))
+	mux.HandleFunc("POST /v1/post-read", h.auth(consolePerson, h.postRead)) // #796, ADR-015's amendment
 	mux.HandleFunc("PUT /v1/homes/{name}/bridges", h.auth(anyPerson, h.homeBridges))
 	mux.HandleFunc("PUT /v1/homes/{name}/agents", h.auth(anyPerson, h.homeAgents))
 	mux.HandleFunc("PUT /v1/homes/{name}/purpose", h.auth(anyPerson, h.homePurpose))

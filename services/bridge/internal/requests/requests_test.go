@@ -611,3 +611,64 @@ func TestRT667PersonDMIsAScaffoldKind(t *testing.T) {
 		t.Fatal("kindOK")
 	}
 }
+
+// #796: a person login's chat link request — under the anchor the credential fixed — is
+// answered on the person's own deliver subject (deliver.person.<login>.req.<id>), which
+// its credential subscribes; an agent's answers keep going where they always went, and
+// no other kind takes a person login as its asker.
+func TestAPersonLoginsAnswerGoesToThePersonsDeliverSubject(t *testing.T) {
+	srv, nc := start(t)
+	handler(t, srv, nc, "req")
+	login := "uabcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvw"
+	ch := make(chan *nats.Msg, 8)
+	sub, err := nc.ChanSubscribe("deliver.person."+login+".req.>", ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := nc.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sub.Unsubscribe() })
+	publish(t, nc, "req.chatlinks.ann~k."+login,
+		`{"v":1,"request":"`+goodID+`","kind":"chatlinks","payload":{"ids":["n1:dev:3"]}}`)
+	m := want(t, ch, time.Second)
+	if m.Subject != "deliver.person."+login+".req."+goodID {
+		t.Fatalf("answer on %s", m.Subject)
+	}
+	var a answer
+	if err := json.Unmarshal(m.Data, &a); err != nil {
+		t.Fatal(err)
+	}
+	if a.Kind != "chatlinks" || a.Error != "not built" { // no piece wired in this handler
+		t.Fatalf("answer %+v", a)
+	}
+}
+
+// #796: the subject's forms — chatlinks is asked by a person's anchor and login alone,
+// every other kind by an agent's name, and an agent named in a person login's form is
+// refused: its answers would go to a subject it cannot read.
+func TestTheSubjectFormsSplitPersonsFromAgents(t *testing.T) {
+	h := &Handler{Prefix: "req"}
+	login := "uabcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrstuvw"
+	agent, kind, who, err := h.subject("req.chatlinks.ann~k." + login)
+	if err != nil || agent != login || kind != "chatlinks" || who != "ann~k" {
+		t.Fatalf("a chat link ask: %q %q %q %v", agent, kind, who, err)
+	}
+	for _, bad := range []string{
+		"req.chatlinks.agent-a",             // no login
+		"req.chatlinks." + login,            // no anchor
+		"req.chatlinks.ann~k.agent-a",       // no person login
+		"req.chatlinks.Bad~Anchor." + login, // a bad anchor
+		"req.history.ann~k." + login,        // another kind under a person's form
+		"req.chatlinks.ann~k." + login + ".x",
+		"other.chatlinks.ann~k." + login,
+	} {
+		if _, _, _, err := h.subject(bad); err == nil {
+			t.Fatalf("subject %q was taken", bad)
+		}
+	}
+	if a, k, w, err := h.subject("req.history.agent-a"); err != nil || a != "agent-a" ||
+		k != "history" || w != "" {
+		t.Fatalf("an agent's ask: %q %q %q %v", a, k, w, err)
+	}
+}
