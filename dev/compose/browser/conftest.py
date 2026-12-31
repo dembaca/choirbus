@@ -27,7 +27,10 @@ WATCH: pytest.StashKey[Watch] = pytest.StashKey()       # and what went wrong in
 # 9:00, the removed passkey (240 s) until 10:20, one of 180 s until 11:20, one of 150 s until 11:50. In the order they run,
 # by the 383 s of the eight and two estimates, not run yet, of 170 s for the removed passkey and 45 s more for the
 # coordinator of another home: the pictures begin after 3:25, the removed passkey after 5:20, the next of 180 s after 8:10,
-# the last, of 150 s, after 9:25, and all end after 10:00. That last one has 2:25 to spare.
+# the last, of 150 s, after 9:25, and all end after 10:00. That last one has 2:25 to spare. The bus's own outage
+# (browser_bus_restart.py, 150 s) runs first, since it is the first by name: the others' checks stand 150 s later in the
+# worst case, and what it really takes is about 100 s. Four more of that kind would not fit: the 16 minutes of run.sh
+# would have to grow, and browser.yml's 30 minutes with it.
 ALL_SEC = 950       # the 16 minutes, less what pytest needs to start
 PICTURE_SEC = 30    # for all pictures of a failed test together
 TEARDOWN_SEC = 60

@@ -7,6 +7,7 @@ MCP server is their agent on the bus.
 | Test | What it proves | What it does not |
 | --- | --- | --- |
 | `browser_passkey.py` | carol signs in and adds her first passkey | |
+| `browser_bus_restart.py` | the bus stopped under an open page and started again (#1810): what the page had stays on it, one notice says that it reads nothing, and the page reads again by itself, with no reload and no second sign-in, the person's agent listed again | that an answer sent while the bus was away arrives; any other service's restart; an outage this console ends by itself: a login it ends says "Sign in again" instead |
 | `browser_coordinator.py` | While no agent of carol's runs in her home, the home says so and the switch's "Save with passkey" is off; once one runs, it is free without a reload (#1812). "No coordinator" signed with the passkey: the agent's host checks the signature and has no crown, the switch stands after a reload and also without the browser's own memory of it; then back. "Accept tasks from" another home signed with the passkey (#1383, RT-6.26): the host counts carol's own signed record, not the login service's entry, the choice stands after a reload, and her signed end ends it at the host | how the switch looks; the 180 days' end; that a task of the other home's coordinator then arrives; a mandate's end by its date; what the page says when only one of its two steps goes through |
 | `browser_closing_a_home.py` | one home closed on the open page: the next ask in the other home can be answered within 45 s, with no new credential, login or page load (#1803) | other people's open consoles |
 | `browser_full_card.py` | "go" is held back while the ask's class is not known and "no-go" is not (#1771); then a signed "go" reaches the agent | why a card would be late: the test puts `class_pending` into the server's answer itself, so that half checks the page alone |
@@ -19,7 +20,10 @@ The tests share one stack and depend on no order: each makes its own homes and a
 begin with an empty key list, which is emptied again after them (`no_passkeys`). Two are exceptions, each with a person of its own, and
 run once per stack. `browser_sign_settings.py`: only a person who never had a passkey can leave a setting unsigned, so alice
 belongs to it. `browser_removing_a_passkey.py`: after a key list was emptied no new key counts for approvals, and the dialog
-has other ways out, so dana belongs to it. Three things of the services show in them:
+has other ways out, so dana belongs to it. One test takes the bus away for its own steps
+(`browser_bus_restart.py`, `docker compose stop nats` and `start` again, also after a failure): the tests run one after
+the other (`pytest.ini`, no xdist), so no other test's page or agent is open beside it. Three things of the services show
+in them:
 
 - **A home made right after the bridge's start** may get no asks until another home comes (`first_home` in
   `conftest.py` says why, #1882): the run makes one home that nobody uses first. That steps round the gap, no test covers it.
@@ -34,6 +38,9 @@ has other ways out, so dana belongs to it. Three things of the services show in 
 - `browser_closing_a_home.py` waits 12 s after closing the home, so that the login service has ended its readers,
   before the agent asks: what an ask meets in those seconds is not covered. "Can be answered" means there only that
   "go" is offered; the test sends no answer to that ask.
+- `browser_bus_restart.py` keeps the bus away for up to a minute before it starts it again, well past the page's own ten
+  seconds: an outage shorter than those is not covered, and in them the page says nothing by design. The login's renewal
+  while the bus is away is not covered either, nor any service but the bus.
 - `browser_pictures.py` opens each view by its address, not by the console's own buttons.
 
 **What fails a test beside its own steps** (`watch.py`): an uncaught error of a page, and any answer of the console's

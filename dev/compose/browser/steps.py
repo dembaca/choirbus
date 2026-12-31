@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import subprocess
 import time
 import urllib.error
 from collections.abc import Callable
@@ -21,7 +22,9 @@ import logcheck
 import pictures
 from playwright.sync_api import BrowserContext, Error, Locator, Page, expect
 from scrub import home_of, place, scrub
-from smoke_common import CONSOLE, ISSUER, _owned, authd_log, console_browser, console_fetch, homes_act, homes_list
+from smoke_common import (
+    CONSOLE, HERE, ISSUER, PROJECT, _owned, authd_log, console_browser, console_fetch, homes_act, homes_list,
+)
 
 SCREENSHOTS = Path(__file__).resolve().parent / "screenshots"
 KEYCLOAK_HOST = urlsplit(ISSUER).hostname
@@ -50,6 +53,16 @@ def wait_for_console(timeout: float = 120) -> None:
         if time.monotonic() > end:
             raise StepFailed(f"the console's /login did not lead to Keycloak within {timeout:.0f} s")
         time.sleep(2)
+
+
+def service(act: str, name: str) -> None:
+    """One service of the stack by `docker compose` in the folder the stack was seeded from: `stop` and `start` a
+    service of the stack, in its project, as run.sh laid it out (`COMPOSE_FILE` is in the environment there). A stopped
+    service keeps its containers and its volumes: `start` brings the same one back, with its stream's data."""
+    done = subprocess.run(["docker", "compose", "-p", PROJECT, act, name], cwd=HERE,
+                          capture_output=True, text=True, check=False)
+    if done.returncode != 0:
+        raise StepFailed(f"docker compose {act} {name}: {scrub(done.stderr)[-300:]}")
 
 
 # The login service takes ten requests of a person at once and then two a second, whoever sends them: the page, the
@@ -261,6 +274,16 @@ def show_view(page: Page, view: str) -> None:
 
 def view_heading(page: Page, view: str) -> Locator:
     return page.get_by_role("heading", name=VIEWS[view], exact=True, level=1)
+
+
+# What the page says when it reads nothing (`console/web/src/ui/BusReading.tsx`): one notice for the whole app, after
+# ten seconds without a read, and gone by itself once there is one again.
+NOT_READING = "The console cannot read the bus right now."
+
+
+def bus_notice(page: Page) -> Locator:
+    """The notice that the console cannot read the bus, on whatever view is open."""
+    return page.get_by_role("alert").filter(has_text=NOT_READING)
 
 
 def add_passkey(page: Page, device: str) -> None:
