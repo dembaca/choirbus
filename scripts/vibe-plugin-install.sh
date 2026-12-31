@@ -113,26 +113,29 @@ python="$venv/bin/python"
 [ -x "$python" ] || die "no Python in $venv"
 
 # The join URL's owner, confirmed by the person (#1904). Reached only at a terminal (any
-# other run stopped above); the parser runs on the server's environment, built above. A
-# refused URL shows its reason only, never its value; a no leaves the project untouched.
+# other run stopped above); the parser runs on the server's environment, built above, and
+# flushes whatever was typed before the question. A refused URL shows its reason only,
+# never its value; a no leaves the project untouched.
 if [ -n "${CB_JOIN_URL:-}" ] && [[ "${CB_RESPONSIBLE_HUMAN:-}" != *[![:space:]]* ]]; then
   [ -t 0 ] && [ -t 1 ] || join_url_die
   join="$("$python" -I -c '
-import os, sys
+import os, sys, termios
 sys.path.insert(0, sys.argv[1] + "/mcp/src")
 from choirbus.joinfile import parse_url
 from choirbus.served import Refused
 try:
     j = parse_url(os.environ["CB_JOIN_URL"])
 except Refused as e:
+    termios.tcflush(0, termios.TCIFLUSH)
     print(f"vibe-plugin-install: {e}", file=sys.stderr)
     sys.exit(1)
+termios.tcflush(0, termios.TCIFLUSH)  # drop answers typed before the question (#1904 review)
 print(j.console + "\t" + j.owner)
 ' "$checkout")" || die "nothing was installed"
   console=${join%%$'\t'*}
   owner=${join#*$'\t'}
   [ -n "$owner" ] || join_url_die
-  printf 'This join goes to %s and names %s as the owner of the agents in %s. Is that you? [y/N] ' \
+  printf 'This join goes to %s and names %s as the owner of the agents in %q. Is that you? [y/N] ' \
     "$console" "$owner" "$workspace"
   IFS= read -r answer || answer=""
   case "$answer" in

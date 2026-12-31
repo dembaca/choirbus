@@ -67,16 +67,20 @@ class Machine:
              "--workspace", str(workspace or self.project), *args],
             env=env, cwd=self.top, capture_output=True, text=True, timeout=60)
 
-    def install_pty(self, answer: bytes, *, settings: dict[str, str] | None = None) -> tuple[int, str, str]:
-        """Install with stdin and stdout on one pseudo-terminal, feeding `answer` (#1904).
+    def install_pty(self, answer: bytes = b"", *, early: bytes = b"",
+                    settings: dict[str, str] | None = None) -> tuple[int, str, str]:
+        """Install with stdin and stdout on one pseudo-terminal (#1904).
 
-        Returns (returncode, terminal text with CRLF normalized, stderr). Only a run whose
-        stdin and stdout are both the terminal may ask the join URL's owner, so this is how
-        the question is tested; Machine.install, with captured output, is the no-terminal case.
+        `early` is typed when the build starts ("building the server's environment");
+        `answer` is typed only once the question "[y/N]" appears, so an answer the parser
+        flushed before the question cannot count. Returns (returncode, terminal text with
+        CRLF normalized, stderr). The child is killed in `finally`, so a hang leaves
+        nothing running (#1377).
         """
         env = {"PATH": f"{self.top}/bin:{os.environ['PATH']}", "HOME": f"{self.top}/home", "LANG": "en_US.UTF-8",
                "TMPDIR": str(self.top), "CB_AGENT_HOMES": "lab", **(settings or {})}
         master, slave = pty.openpty()
+        proc: subprocess.Popen[bytes] | None = None
         try:
             proc = subprocess.Popen(
                 [str(ROOT / "scripts/vibe-plugin-install.sh"), "--checkout", str(ROOT),
@@ -84,12 +88,9 @@ class Machine:
                 env=env, cwd=self.top, stdin=slave, stdout=slave, stderr=subprocess.PIPE)
             os.close(slave)
             slave = -1
-            if answer:
-                try:
-                    os.write(master, answer)
-                except OSError:
-                    pass  # the child already exited (a refusal comes before any question)
             out = b""
+            sent = not answer
+            early_sent = not early
             deadline = time.monotonic() + 60
             while time.monotonic() < deadline:
                 ready, _, _ = select.select([master], [], [], max(0.0, deadline - time.monotonic()))
@@ -102,10 +103,25 @@ class Machine:
                 if not chunk:
                     break
                 out += chunk
+                if not early_sent and b"building the server's environment" in out:
+                    try:
+                        os.write(master, early)
+                    except OSError:
+                        pass  # the child already exited
+                    early_sent = True
+                if not sent and b"[y/N]" in out:
+                    try:
+                        os.write(master, answer)
+                    except OSError:
+                        pass  # the child already exited
+                    sent = True
             proc.wait(timeout=10)
             err = proc.stderr.read().decode()
             return proc.returncode, out.decode().replace("\r\n", "\n"), err
         finally:
+            if proc is not None and proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=10)
             os.close(master)
             if slave >= 0:
                 os.close(slave)
@@ -262,6 +278,38 @@ def test_a_hand_set_name_is_not_asked(machine: Machine) -> None:
     assert code == 0, err + term
     assert "Is that you?" not in term
     assert machine.server_env()["CB_RESPONSIBLE_HUMAN"] == "sam"
+
+
+def test_a_terminal_url_without_owner_stops_as_before(machine: Machine) -> None:
+    code, term, err = machine.install_pty(b"", early=b"y\n",
+                                         settings={"CB_JOIN_URL": "https://console.invalid/join/lab"})
+    assert code == 1
+    assert "pass through the model" in err  # the usual text; no name to confirm, no question
+    assert "Is that you?" not in term
+    assert not (machine.project / ".vibe").exists()
+
+
+def test_an_answer_typed_before_the_question_does_not_count(machine: Machine) -> None:
+    # a y typed during the build is flushed before the question (#1904 review), so only the
+    # answer given after it counts
+    code, term, err = machine.install_pty(b"n\n", early=b"y\n", settings={"CB_JOIN_URL": JOIN_URL})
+    assert code == 1
+    assert "Is that you? [y/N]" in term  # the question was asked after the flush
+    assert not (machine.project / ".vibe").exists()  # the early y did not install
+
+
+@pytest.mark.parametrize("answer, installs", [
+    (b"y\n", True), (b"Y\n", True), (b"yes\n", True), (b"YES\n", True),
+    (b" y\n", False), (b"y \n", False), (b"ja\n", False), (b"yn\n", False),
+])
+def test_only_a_typed_yes_installs(machine: Machine, answer: bytes, installs: bool) -> None:
+    code, term, err = machine.install_pty(answer, settings={"CB_JOIN_URL": JOIN_URL})
+    assert (code == 0) == installs, err + term
+    assert "Is that you? [y/N]" in term
+    if installs:
+        assert machine.server_env()["CB_RESPONSIBLE_HUMAN"] == "Alex"
+    else:
+        assert not (machine.project / ".vibe").exists()
 
 
 def test_a_flag_sets_no_setting(machine: Machine) -> None:
