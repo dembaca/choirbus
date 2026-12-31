@@ -2282,6 +2282,20 @@ def _operator_reader(view: Any) -> bool:
     return reader is not None and not getattr(reader, "member", False)
 
 
+def _trust_covered(homes: set[str], rows: list[dict[str, Any]], at: int) -> set[str]:
+    """A home is covered at `at` where one of its rows held a credential already then (#1812):
+    the login service's own clock read the trust index at the issue."""
+    return {h for h in homes
+            if any(r.get("home") == h and r.get("last_login", 0) <= at for r in rows)}
+
+
+def _trust_trigger(view: Any) -> tuple[Any, Any]:
+    """The session's reader and its early-renewal trigger, or (reader, None) where it has none (#1812)."""
+    reader = getattr(view, "reader", None)
+    trigger = getattr(reader, "early", None) if _operator_reader(view) else None
+    return reader, trigger
+
+
 async def _trust_state(view: Any, rows: list[dict[str, Any]],
                        person: "auth.Operator") -> dict[str, Any] | None:
     """`GET /v1/my-agents`'s `trust` (#1812): the seconds left of the login's trust window
@@ -2299,25 +2313,20 @@ async def _trust_state(view: Any, rows: list[dict[str, Any]],
     the page gates nothing then. Nobody is granted a right: NATS still refuses the publish."""
     homes = {r.get("home", "") for r in rows} - {""}
     left = answers.login_fresh_sec(person.auth_time)
-    reader = getattr(view, "reader", None)
-    trigger = getattr(reader, "early", None) if _operator_reader(view) else None
+    reader, trigger = _trust_trigger(view)
     if trigger is None:
         return {"left": left, "covered": sorted(homes)}
-
-    def covered(at: int) -> set[str]:
-        return {h for h in homes
-                if any(r.get("home") == h and r.get("last_login", 0) <= at for r in rows)}
 
     trigger.right_homes &= homes   # a home that left this list drops from the memory, before any wait
     got = set(trigger.right_homes)
     iat = trigger.credential_iat
     if iat is None:
         return None
-    got |= covered(iat)
+    got |= _trust_covered(homes, rows, iat)
     # the first home not tried yet: one that had its renewal must not stand before the others
     ask = trigger.right_untried(homes - got) if left > 0 else None
     if ask is not None and await early.renew_for_right(reader, ask):
-        got |= covered(trigger.credential_iat or iat)
+        got |= _trust_covered(homes, rows, trigger.credential_iat or iat)
     # only added, never replaced: a slower ask of the same session (two tabs) holds an older list
     # and must not delete what a faster one asked for in the meantime
     trigger.right_homes |= got
