@@ -462,6 +462,13 @@ def _seq(v: object) -> bool:
     return isinstance(v, int) and not isinstance(v, bool) and v >= 1
 
 
+def _roles_soon() -> None:
+    """A wish or role record of the session's home came: the roles' part of the tick runs early (lease.role_soon)."""
+    from . import lease  # here: lease imports natsbus
+
+    lease.role_soon()
+
+
 def _wellformed(s: str) -> bool:
     """False for a string with a lone surrogate: it has no UTF-8 form."""
     try:
@@ -6370,6 +6377,7 @@ class NatsBus:
         home, agent, role, token = key.split(".")
         if home == self._s.home:
             roleholder.offer_wish(agent, role, owner_of_token(token), msg.data, ack.time, ack.stream_seq)
+            _roles_soon()
 
     def _on_role_record(self, channel: str, agent: str, data: bytes, ack: Any) -> None:
         """RT-6.70 step 5: an agent's role record `<presence>.role.<home>.<agent>` of this session's home
@@ -6378,6 +6386,7 @@ class NatsBus:
 
         if channel == self._s.home:
             roleholder.offer_record(agent, data, ack.time, ack.stream_seq)
+            _roles_soon()
 
     def role_ground(self) -> tuple[str, str] | None:
         """(home, home_owner) as this session's own login record states them (RT-6.70 step 3: a wish counts only

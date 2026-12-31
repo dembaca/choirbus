@@ -3,6 +3,7 @@ record the holder keeps and writes, the switches it acts on only when sure, and 
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from typing import Any
@@ -772,3 +773,33 @@ def test_a_holder_whose_own_attestation_is_not_known_yet_is_not_taken_for_anothe
     assert roleholder._foreign() is False
     roleholder.bind(FakeBus(me="foreign"))
     assert roleholder._foreign() is True
+
+
+async def test_a_new_wish_or_record_pulls_the_roles_tick_forward_once_never_beside_the_full_tick(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.70 step 4: a wish or a record of the home that arrives runs the roles' part about two seconds later, once
+    for all that come meanwhile, and never at the same time as the full tick (they share the holder's state)."""
+    running, most, runs = 0, 0, []
+
+    async def part(client: object) -> None:
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        runs.append(client)
+        await asyncio.sleep(0.05)
+        running -= 1
+
+    monkeypatch.setattr(lease, "_role_tick", part)
+    monkeypatch.setattr(lease, "ROLE_SOON_SEC", 0.02)
+    monkeypatch.setattr(lease, "_role_client", None)
+    monkeypatch.setattr(lease, "_role_soon", None)
+    lease.role_soon()                              # before any full tick: no client, nothing
+    client = object()
+    full = asyncio.create_task(lease.role_tick(client))  # type: ignore[arg-type]
+    await asyncio.sleep(0)
+    nb, _ = _unit_bus()
+    for i, subject in enumerate(("presence.wish.home.rev1.reviewer.olga", "presence.role.home.crown0"), start=1):
+        await nb._on_presence_msg(FakeMsg(subject, _presence_reply(nb, i, i, T0 + i), _wish("reviewer")))
+    await full
+    await asyncio.sleep(0.2)
+    assert runs == [client, client] and most == 1

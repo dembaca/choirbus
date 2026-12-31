@@ -3455,10 +3455,52 @@ async def _wish_step_aside(client: ChatPort, source: NatsSource, uid: str, name:
     return True
 
 
+_ROLE_LOCKS: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = weakref.WeakKeyDictionary()
+_role_client: ChatPort | None = None  # the client of the last full tick, for an early one
+_role_soon: asyncio.Task[None] | None = None
+ROLE_SOON_SEC = 2.0  # an early tick collects the wishes and records that come within this long
+
+
+def _role_lock() -> asyncio.Lock:
+    loop = asyncio.get_running_loop()
+    lock = _ROLE_LOCKS.get(loop)
+    if lock is None:
+        lock = _ROLE_LOCKS[loop] = asyncio.Lock()
+    return lock
+
+
+def role_soon() -> None:
+    """A wish or a role record of this home newly arrived (natsbus): the roles' part of the tick runs about
+    ROLE_SOON_SEC later instead of at the next beat (RT-6.70 step 4), once for all that come meanwhile, and never at
+    the same time as the full tick (`role_tick`'s lock). Nothing before the first full tick named the client."""
+    global _role_soon
+    if _role_client is None or (_role_soon is not None and not _role_soon.done()):
+        return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+    _role_soon = loop.create_task(_role_early(_role_client))
+
+
+async def _role_early(client: ChatPort) -> None:
+    await asyncio.sleep(ROLE_SOON_SEC)
+    await role_tick(client)
+
+
 async def role_tick(client: ChatPort) -> None:
-    """After the crown's tick (lease.heartbeat's watch, server.py): the owner's crown wish and the holder's role
-    record (roleholder.tick, RT-6.70), then the reviewer's host's role and its echo (reviewhost.tick). Nothing
-    while the crown cannot be read; never raises."""
+    """After the crown's tick (lease.heartbeat's watch, server.py), or early after a new wish or record
+    (`role_soon`): the roles' part (`_role_tick`), one at a time, since both share the holder's and the reviewer's
+    state; never raises."""
+    global _role_client
+    _role_client = client
+    async with _role_lock():
+        await _role_tick(client)
+
+
+async def _role_tick(client: ChatPort) -> None:
+    """The owner's crown wish and the holder's role record (roleholder.tick, RT-6.70), then the reviewer's host's
+    role and its echo (reviewhost.tick). Nothing while the crown cannot be read; never raises."""
     from . import reviewhost, roleholder
 
     try:
