@@ -19,6 +19,11 @@
 # project and DEV_PORT_OFFSET moves every published port (the DEV_PORT_* lines it keeps in
 # .env; without them the ports below).
 #
+# The bus's own three run as the person who seeds the stack: seed.sh writes DEV_RUN_AS with
+# their uid and gid into .env, since on Linux a mounted file keeps its owner and mode and
+# secrets/ is 0600 of that user, unreadable for the images' own user (uid 65532); Docker
+# Desktop hides that. Without the line they run as the image's user, as before.
+#
 # Every pulled image is pinned by tag and digest (the first run's versions);
 # the bus's own three are built from this checkout. No registrar: sessions with a
 # Mattermost bot are not part of this stack (README, row 6).
@@ -157,6 +162,7 @@ services:
     build:
       context: ../../services/auth
     restart: unless-stopped
+    user: "${DEV_RUN_AS:-65532:65532}"
     network_mode: "service:loopback"
     depends_on:
       loopback:
@@ -225,6 +231,7 @@ services:
     build:
       context: ../../services/bridge
     restart: unless-stopped
+    user: "${DEV_RUN_AS:-65532:65532}"
     # a reply's post still running ends within 20 s, the reader tokens' revokes in 5 more (RT-6.67 step 11)
     stop_grace_period: 30s
     depends_on:
@@ -272,6 +279,7 @@ services:
         VERSION: "dev"
         REVISION: "local"
     restart: unless-stopped
+    user: "${DEV_RUN_AS:-65532:65532}"
     network_mode: "service:loopback"
     depends_on:
       loopback:

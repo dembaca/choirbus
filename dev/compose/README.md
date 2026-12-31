@@ -19,27 +19,13 @@ and issue [#439](https://github.com/dembaca/ai-agent-bus/issues/439).
 `./seed.sh --up` builds and seeds the stack from nothing, `./smoke.sh` runs the
 rows; what fails or does not run, and why, is at the end of this file.
 
-**On Linux** the login service, the bridge and the console cannot read `secrets/` as
-`seed.sh` writes it: they run as their image's own user (uid 65532) and every file there
-is 0600 of yours. Docker Desktop hides that, so the stack has never failed on a Mac; a
-Linux machine needs the browser test's overlay for the run, as `ci.sh` does, in the shell
-that runs `./seed.sh` and `./smoke.sh`. The plain profile:
-
-```bash
-export BROWSER_RUN_AS="$(id -u):$(id -g)"
-export COMPOSE_FILE=compose.yml:browser/compose.runner.yml
-```
-
-The quick start profile, whose `COMPOSE_FILE` line stands in `.env` already, names all
-three files:
-
-```bash
-export COMPOSE_FILE=compose.yml:compose.quickstart.yml:browser/compose.runner.yml
-```
-
-The overlay runs those three services as you and changes nothing else; opening the files
-instead is no way, since the bridge refuses a signing key that others can read or own. It
-is proven on GitHub's runners only (`ci.sh`); a Mac needs none of it.
+**On Linux** nothing else is needed: `seed.sh` writes `DEV_RUN_AS` with your own uid and gid
+into `.env`, and the login service, the bridge and the console run as that user instead of
+their image's own (uid 65532), so they can read `secrets/`, which is 0600 of yours — a
+mounted file keeps its owner and mode on Linux, while Docker Desktop hides that. Without the
+line, an `.env` from before or a stack between two seeds, they run as the image's user, as
+on a Mac. Every key and seed stays 0600: opening them for others is no way, since the bridge
+refuses a signing key that others can read or own.
 
 ## Start
 
@@ -366,9 +352,8 @@ Still open:
    `main` starts it on `dev` every night) and once per part, each on its own runner: [`ci.sh`](ci.sh) takes
    `plain` (rows 1-12, 15-20, 25), `long` (22, 23, 24, 26), `quickstart` (13, 14, 21, its own stack under that
    profile) and the browser test's two parts, which [`browser/run.sh`](browser/run.sh) runs with its own stack.
-   For its three parts ci.sh lays [`browser/compose.runner.yml`](browser/compose.runner.yml) over the stack and
-   sets `BROWSER_RUN_AS`, as `run.sh` does: on Linux a mounted `secrets/` file keeps its owner and mode, and the
-   three services' own user could not read it.
+   It names `COMPOSE_FILE` for the profile it runs and nothing else: the bus's three services run as the
+   runner's own user, whose ids `seed.sh` writes as `DEV_RUN_AS` (above), so they read `secrets/` on Linux.
    The job needs the image builds, an amd64 runner for Mattermost (ubuntu-latest is amd64; on an arm64 machine
    the image is emulated) and a timeout that fits a cold `seed.sh --up`: 39 s here with the images pulled and
    built, several minutes more for the first pull and the three builds. The parts' own limits are guesses and

@@ -82,15 +82,11 @@ fi
 # The rows of each part, and its seed: one place, so a row cannot drift between the parts. Row 6 is not listed -
 # gone since 0.118.0, and smoke.py skips it - and rows 13, 14 and 21 are the quick start profile's alone, since a
 # stack is seeded under one profile for good (seed.sh).
-# A mounted file keeps its owner and mode on Linux: seed.sh writes secrets/ as 0600 of the runner's user, and the
-# three services' own user cannot read that - Docker Desktop hides it, so the stack has never failed on a Mac. The
-# same file the browser test lays over the stack runs those three as the runner's user (browser/run.sh:26-28);
-# opening the files instead is no way, since the bridge refuses a signing key that others can read or own.
-export BROWSER_RUN_AS
-BROWSER_RUN_AS="$(id -u):$(id -g)"
+# seed.sh writes DEV_RUN_AS with the runner's ids into .env, and the bus's three services run as that user, so
+# they can read secrets/ - on Linux a mounted file keeps its owner and mode (compose.yml, seed.sh).
 case $PART in
-    quickstart) export COMPOSE_FILE=compose.yml:compose.quickstart.yml:browser/compose.runner.yml ;;
-    *) export COMPOSE_FILE=compose.yml:browser/compose.runner.yml ;;
+    quickstart) export COMPOSE_FILE=compose.yml:compose.quickstart.yml ;;
+    *) export COMPOSE_FILE=compose.yml ;;
 esac
 # The job log is public: a failed check keeps its row and its words and drops the detail, which is a tail of the
 # server's own log or an object a row was given - the file of the run that a check prints back is what withheld the

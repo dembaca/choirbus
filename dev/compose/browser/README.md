@@ -78,7 +78,6 @@ seeds and throws away the default stack, and a browser does not start in the san
 | `steps.py` | signing in, the virtual authenticator (one per page, a pop-up needs its own; `share_with` puts its passkeys into another one), a person's home and keys, and every selector of a console page, by role and label |
 | `agents.py` | an agent on the bus: the smoke test's `Agent` in a thread of its own; its files stay out of `secrets/`, its server's log is never shown; `move(home)` starts it anew in another home, `event(kind)` waits for one of its events; `coordinator_and_other(pair)` says which of two wears the crown |
 | `watch.py` | what the browser saw go wrong beside a test's steps (above) |
-| `compose.runner.yml` | laid over `compose.yml`: the bus's services run as the runner's user, who owns `secrets/` |
 | `logcheck.py`, `scrub.py`, `logfields.py`, `pictures.py` | what may reach the job log and the artifact (below) |
 
 Collecting is fine anywhere, from the repository's root:

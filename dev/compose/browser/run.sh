@@ -23,9 +23,7 @@ SERVICES=(keycloak nats authd console loopback bridge gateway mattermost mm-db)
 
 LOGS=$(mktemp -d "${RUNNER_TEMP:-/tmp}/browser-logs.XXXXXX")
 unset DEBUG PWDEBUG        # Playwright's debug log quotes what is typed
-export COMPOSE_FILE=compose.yml:browser/compose.runner.yml
-BROWSER_RUN_AS="$(id -u):$(id -g)"
-export BROWSER_RUN_AS
+export COMPOSE_FILE=compose.yml
 
 say() { printf '== %s\n' "$*"; }
 # show <what> <file> [--tail n]: the file, or that it was withheld; never a reason to stop
