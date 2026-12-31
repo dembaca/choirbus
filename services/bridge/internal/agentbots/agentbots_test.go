@@ -1510,3 +1510,120 @@ func TestAFailedJoinIsUndoneAndRetriedOnlyAfterItsBackoff(t *testing.T) {
 		}
 	}
 }
+
+// #1892: the token comes after the bot setup, and a mint that fails leaves a
+// posting backoff behind: inside it the next call asks Mattermost nothing, and
+// the bot the setup made is used again after it, not made a second time.
+func TestAFailedMintIsNotTriedAgainInsideTheBackoff(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	now := time.Unix(1000, 0)
+	b := newBots(t, f, aliceAgent())
+	b.Now = func() time.Time { return now }
+	f.mu.Lock()
+	f.loseIssue = true // a token is minted, its answer a 500
+	f.mu.Unlock()
+	if _, err := b.Client(ctx, "agent-a", "home"); err == nil || !strings.Contains(err.Error(), "mint:") {
+		t.Fatalf("a mint whose answer is lost: %v", err)
+	}
+	f.mu.Lock()
+	created, calls := f.created, f.calls
+	f.mu.Unlock()
+	if created != 1 {
+		t.Fatalf("the bot was created %d times", created)
+	}
+	if _, err := b.Client(ctx, "agent-a", "home"); err == nil ||
+		!strings.Contains(err.Error(), "its bot failed before (mint:") {
+		t.Fatalf("a second read inside the backoff: %v", err)
+	}
+	f.mu.Lock()
+	after := f.calls
+	f.mu.Unlock()
+	if after != calls {
+		t.Fatalf("the backoff asked Mattermost %d more times", after-calls)
+	}
+	// the setup stands, only the token failed: after the backoff the same bot
+	// gets its token, and no second bot is made
+	f.mu.Lock()
+	f.loseIssue = false
+	f.mu.Unlock()
+	now = now.Add(DefaultBackoff)
+	if c, err := b.Client(ctx, "agent-a", "home"); err != nil || c == nil {
+		t.Fatalf("after the backoff: %v %v", c, err)
+	}
+	f.mu.Lock()
+	again := f.created
+	f.mu.Unlock()
+	if again != 1 {
+		t.Fatalf("the retry made a second bot: %d", again)
+	}
+}
+
+// #1892: a bot an admin disabled never reaches fail - openClient marks the
+// entry itself - so the one backoff it costs is pinned here: inside it the next
+// call asks Mattermost nothing at all.
+func TestABotAnAdminDisabledIsNotTriedAgainInsideTheBackoff(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	if _, err := newBots(t, f, aliceAgent()).Client(ctx, "agent-a", "home"); err != nil {
+		t.Fatalf("the first bot: %v", err)
+	}
+	f.mu.Lock()
+	f.bots["bot1"]["delete_at"] = int64(1) // an admin disabled it
+	f.users["bot1"]["delete_at"] = int64(1)
+	f.mu.Unlock()
+	now := time.Unix(1000, 0)
+	b := newBots(t, f, aliceAgent()) // a restart: no client yet
+	b.Now = func() time.Time { return now }
+	if _, err := b.Client(ctx, "agent-a", "home"); !errors.Is(err, errAdminDisabled) {
+		t.Fatalf("a bot disabled by an admin: %v", err)
+	}
+	f.mu.Lock()
+	calls := f.calls
+	f.mu.Unlock()
+	if _, err := b.Client(ctx, "agent-a", "home"); err == nil ||
+		!strings.Contains(err.Error(), "its bot failed before;") {
+		t.Fatalf("a second read inside the backoff: %v", err)
+	}
+	f.mu.Lock()
+	after := f.calls
+	f.mu.Unlock()
+	if after != calls {
+		t.Fatalf("the backoff asked Mattermost %d more times", after-calls)
+	}
+}
+
+// #1892: the posting path stores its mark before the join, as the read path
+// does: a bridge that dies right after the join keeps the mark, so a removal
+// by a person stands after a restart (#434).
+func TestThePostingPathStoresItsMarkBeforeTheJoin(t *testing.T) {
+	f := newFake(t)
+	ctx := context.Background()
+	joins := &fakeJoins{m: map[string]bool{}}
+	b := newBots(t, f, aliceAgent())
+	b.Joins = joins
+	var mu sync.Mutex
+	var seen, marked bool
+	f.onKey = func(key string) {
+		if key != "POST channels/c-home/members" {
+			return
+		}
+		joins.mu.Lock()
+		m := joins.m["j.agent-a.home"]
+		joins.mu.Unlock()
+		mu.Lock()
+		defer mu.Unlock()
+		seen, marked = true, m
+	}
+	if b.Bot(ctx, "agent-a", "home") == nil {
+		t.Fatal("the posting path did not get a client")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !seen {
+		t.Fatal("the posting path did not join at all")
+	}
+	if !marked {
+		t.Fatal("the join was asked for before its mark was stored")
+	}
+}
