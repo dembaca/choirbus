@@ -63,11 +63,23 @@ class Watch:
         self._settings: list[str | None] = []   # what was sent with a refused setting; only the homes are counted
         self._faults: list[str] = []
         self._only_in = ""
+        self._made_up = ""
 
     def agents_only_in(self, home: str) -> None:
         """For a test that signs a setting for all homes of a person who has homes of other tests too, whose agents ended
         with them: `refused` is expected for each of those, and stays a fault for `home`, where this test's agent runs."""
         self._only_in = home
+
+    def one_refusal_in(self, home: str) -> None:
+        """For the test that itself answers one send to `home` with `refused` in the console's place: that one is
+        expected. The next is the console's own and a fault again."""
+        self._made_up = home
+
+    def _is_made_up(self, status: int, method: str, path: str, state: str, home: str) -> bool:
+        if (status, method, path, state) != (403, *SEND, "refused") or home == "" or home != self._made_up:
+            return False
+        self._made_up = ""
+        return True
 
     def answered(self, status: int, method: str, url: str, sent: Callable[[], str | None], body: Body) -> None:
         if status < 400 or not url.startswith(f"{self._console}/"):
@@ -80,8 +92,9 @@ class Watch:
         if (method, path) == SEND and status == 403:
             text, home = _home(sent)
             self._settings.append(text)
-        (self._expected if _is_expected(status, method, path, state, home, self._only_in)
-         else self._faults).append(said)
+        expected = _is_expected(status, method, path, state, home, self._only_in) \
+            or self._is_made_up(status, method, path, state, home)
+        (self._expected if expected else self._faults).append(said)
 
     def page_error(self, name: str | None, stack: str | None) -> None:
         kind = name if name and _TYPE.fullmatch(name) else "an error of no plain type"

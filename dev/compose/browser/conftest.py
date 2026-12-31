@@ -22,10 +22,12 @@ CONTEXTS: pytest.StashKey[list[BrowserContext]] = pytest.StashKey()     # the br
 WATCH: pytest.StashKey[Watch] = pytest.StashKey()       # and what went wrong in them
 
 
-# run.sh stops all tests after 12 minutes, and then nothing of what they said is printed. So a test begins only when it
+# run.sh stops all tests after 14 minutes, and then nothing of what they said is printed. So a test begins only when it
 # could use up its own limit, then PICTURE_SEC and TEARDOWN_SEC, and still end before that: the pictures (320 s) until
-# 5:00, one of 180 s until 7:20, one of 150 s until 7:50. In run 52872328582 the pictures began after 2:40 and the last test after 4:35.
-ALL_SEC = 710       # the 12 minutes, less what pytest needs to start
+# 7:00, the removed passkey (240 s) until 8:20, one of 180 s until 9:20, one of 150 s until 9:50. In the order they run,
+# by the 383 s of the eight and an estimate of 170 s for the removed passkey, not run yet: the pictures begin after 2:40,
+# that one after 4:35, the next of 180 s after 7:25, the last, of 150 s, after 8:40, and all end after 9:15.
+ALL_SEC = 830       # the 14 minutes, less what pytest needs to start
 PICTURE_SEC = 30
 TEARDOWN_SEC = 60
 BEGAN = time.monotonic()
@@ -168,6 +170,12 @@ def page(new_context: Callable[..., BrowserContext]) -> Page:
 def agents_only_in(new_context: Callable[..., BrowserContext], request: pytest.FixtureRequest) -> Callable[[str], None]:
     """`agents_only_in(home)`: the person has homes of other tests, whose agents ended with them (watch.py)."""
     return request.node.stash[WATCH].agents_only_in
+
+
+@pytest.fixture
+def one_refusal_in(new_context: Callable[..., BrowserContext], request: pytest.FixtureRequest) -> Callable[[str], None]:
+    """`one_refusal_in(home)`: the test answers one send to that home itself, with a refusal (watch.py)."""
+    return request.node.stash[WATCH].one_refusal_in
 
 
 @pytest.fixture(scope="session")
