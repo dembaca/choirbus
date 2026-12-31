@@ -248,6 +248,51 @@ async def test_ending_reviewers_free_the_own_choice_but_count_for_the_eight(bus:
     assert "already 8 reviewers" in roleholder.assign("rev9", "on", T0 + 6)  # the owner's wish too
 
 
+async def test_a_reviewer_whose_session_ended_can_be_ended_and_turns_ending_by_itself(bus: FakeBus) -> None:
+    """RT-6.70 step 5: once a reviewer's login record has run out (its session ended), the holder may still end its
+    entry, and on a sure reading the entry turns `ending` for 8 h by itself, so it is gone then."""
+    await _hold_with(bus, "rev1", "rev2")
+    del bus.owners["rev1"], bus.owners["rev2"]
+    assert roleholder.assign("rev1", "end", T0 + 1) == ""
+    await roleholder.hold(_view(), T0 + 2)
+    assert {r.agent: (r.state, r.until) for r in roleholder.reviewers()} == {
+        "rev1": ("ending", T0 + 1 + roles.ENDING_MAX_SEC), "rev2": ("ending", T0 + 2 + roles.ENDING_MAX_SEC)}
+    await roleholder.hold(_view(), T0 + 3 + roles.ENDING_MAX_SEC)
+    assert roleholder.reviewers() == ()
+
+
+async def test_a_reviewer_whose_session_ended_does_not_count_for_the_three(bus: FakeBus,
+                                                                           monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.70 step 5: an entry without a valid login record counts no more for the three by the holder's own choice,
+    also before a tick turned it `ending` and while the reading is in doubt."""
+    await _hold_with(bus, "rev1", "rev2", "rev3")
+    del bus.owners["rev1"]
+    monkeypatch.setattr(pattern, "reviewers_state", lambda *_a: None)   # in doubt: the tick turns nothing
+    await roleholder.hold(_view(), T0 + 1)
+    assert roleholder.reviewers()[0].state == "active"
+    monkeypatch.setattr(pattern, "reviewers_state", lambda *_a: pattern.DESIGNATED)
+    assert roleholder.assign("rev4", "on", T0 + 2) == ""
+
+
+async def test_an_owners_wish_takes_the_place_of_the_oldest_reviewer_whose_session_ended(bus: FakeBus) -> None:
+    """RT-6.70 step 5: a gone entry counts for the eight while it stands in the record, since every reader refuses
+    a record with more; an owner's wish for a ninth agent takes the place of the oldest gone entry."""
+    names = [f"w{i}" for i in range(9)]
+    bus.owners.update(dict.fromkeys(names, OWNER))
+    roleholder.offer_record("crown0", roles.encode_role_record(
+        [roles.Reviewer(n, T0 - 900 + i, "active") for i, n in enumerate(names[:8])], []), T0 - 800, 1)
+    await roleholder.hold(_view(), T0)
+    del bus.owners["w3"], bus.owners["w5"]
+    await roleholder.hold(_view(), T0 + 1)
+    assert "already 8" in roleholder.assign("w8", "on", T0 + 2)        # by its own choice: no place made
+    _offer("w8", "reviewer", "on", at=T0 + 2)
+    assert roleholder.assign("w8", "on", T0 + 3) == ""
+    await roleholder.flush(T0 + 3)
+    got = roles.decode_role_record(bus.written[-1], T0 + 3, T0 + 3)
+    assert not isinstance(got, roles.Refused)
+    assert [r.agent for r in got.reviewers] == [n for n in names if n != "w3"]
+
+
 async def test_a_decline_carries_the_reason_and_a_reviewer_holding_the_crown_leaves(bus: FakeBus) -> None:
     await _hold_with(bus, "rev1")
     _offer("rev2", "reviewer")

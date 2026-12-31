@@ -370,8 +370,16 @@ def _tidy(me: str, reviewers_state: str | None, now: float, foreign: bool = Fals
     kept = [r for r in _reviewers if r.agent != me and (r.until is None or r.until > now)]
     if reviewers_state == "none" or foreign:
         kept = [_ending(r, now) for r in kept]
+    elif reviewers_state is not None:
+        kept = [_ending(r, now) if _gone(r) else r for r in kept]
     clock = _bus.server_clock() if _bus else 0.0
     _reviewers[:] = [_held_down(r, clock) for r in kept]
+
+
+def _gone(entry: Reviewer) -> bool:
+    """The entry's agent has no valid login record (its session ended about 15 minutes ago or longer): on a sure
+    reading its entry turns `ending`, so it is gone after at most 8 h and no longer counts for the three (step 5)."""
+    return _owner_of(entry.agent) == ""
 
 
 def _held_down(entry: Reviewer, clock: float) -> Reviewer:
@@ -559,7 +567,8 @@ def _assign_refusal(agent: str, state: str, now: float) -> str:
         return FOREIGN
     if state == "on" and pattern.reviewers_state(now) != pattern.DESIGNATED:
         return "the home has no designated reviewers now, or it is not sure"
-    if agent == _bus.name or _owner_of(agent) != ground[1] or not ground[1]:
+    listed = state == "end" and any(r.agent == agent for r in _reviewers)   # an own entry ends, its agent gone too
+    if agent == _bus.name or not ground[1] or (_owner_of(agent) != ground[1] and not listed):
         return "only another agent of the home's owner can review"
     return _count_refusal(agent, now) if state == "on" else ""
 
@@ -575,17 +584,22 @@ def _count_refusal(agent: str, now: float) -> str:
     entry = next((r for r in _reviewers if r.agent == agent), None)
     if entry is not None and entry.state == "active":
         return ""
-    if entry is None and len(_reviewers) >= roles.MAX_REVIEWERS:
+    if entry is None and len(_reviewers) >= roles.MAX_REVIEWERS and (wish is None or _oldest_gone() is None):
         return f"already {roles.MAX_REVIEWERS} reviewers"
     if wish is None and _own_choice(now) >= roles.AUTO_REVIEWERS:
         return f"already {roles.AUTO_REVIEWERS} reviewers by the coordinator's own choice"
     return ""
 
 
+def _oldest_gone() -> Reviewer | None:
+    """The oldest entry (by `since`) whose agent has no valid login record: it makes room for an owner's wish."""
+    return min((r for r in _reviewers if _gone(r)), key=lambda r: (r.since, r.agent), default=None)
+
+
 def _own_choice(now: float) -> int:
     """The `active` reviewers without a valid `want: on` of the owner for them; an `ending` one counts no more."""
     wished = {h.agent for h in wishes(now) if h.wish.role == "reviewer" and h.wish.want == "on"}
-    return sum(1 for r in _reviewers if r.agent not in wished and r.state == "active")
+    return sum(1 for r in _reviewers if r.agent not in wished and r.state == "active" and not _gone(r))
 
 
 def assign(agent: str, state: str, now: float | None = None) -> str:
@@ -600,6 +614,9 @@ def assign(agent: str, state: str, now: float | None = None) -> str:
     _adopted.difference_update({p for p in _adopted if p[0] == agent})
     rest = [r for r in _reviewers if r.agent != agent]
     old = next((r for r in _reviewers if r.agent == agent), None)
+    gone = _oldest_gone() if state == "on" and old is None and len(rest) >= roles.MAX_REVIEWERS else None
+    if gone is not None:
+        rest.remove(gone)  # `_count_refusal` let an owner's wish through: the oldest gone entry makes room
     if state == "on":
         # always a new since, so a reviewer's host that ended the old entry itself takes it up again (step 5)
         since = int(now) if old is None else max(int(now), old.since + 1)
