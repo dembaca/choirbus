@@ -401,6 +401,18 @@ PROVEN = {
         # #1867 (0.134.0): no ask mode on the host (askroute, config's `UNREAD`, the records' readers), as far
         # as this walk reaches them; no reader of a bridge record changed: the tags pass again
         # merged dev 8bb0626e3 (#1837 and the 0.134.0 chain) into chain/0134-ad-hoc: both sides above, recomputed: the tags pass
+        # #1383 (0.134.0): the trust handler names the subject's home to the mandate's reader
+        # (`_trust_home`, mandate.offer's `home`), which this walk reaches; no reader of a
+        # bridge record changed: the tags pass again; merged dev 1c2b88f27, recomputed;
+        # #1383's second round: everpinned's `standing` gained the mandate's checks, and
+        # `_trust_home` takes the second-last token, recomputed; a record before the key
+        # list is kept and judged once the keys are read, recomputed; the third round keeps
+        # them per home and signer, recomputed; the fourth drops another member's records
+        # once the list is read, recomputed; the fifth splits `_person` (its ground, the
+        # sweep and the kept record's judgement) out of mandate.py, no reader's behaviour:
+        # recomputed; its review remembers the reading of the carrier an entry fell in
+        # (`_person_evicted`, follow.reading) instead of clearing on the unread-to-read
+        # change, no reader's behaviour: recomputed
         # #1623 (0.134.0): natsbus states the machine record (`decode_machine`'s bound is
         # machine.whole now, and the module gained MACHINE_RENEW_SEC), which this walk reaches;
         # no reader of a bridge record changed: the tags pass again; its review (MAX 80, the invisible
@@ -419,7 +431,9 @@ PROVEN = {
         # relayed DM (RT-6.47), as far as this walk reaches them; no reader of a bridge record changed: the tags pass again
         # #1746: the relay subject's handler logs an older bridge's relayed DM as such (`_older_relay`), which this
         # walk reaches; no reader of a bridge record changed: the tags pass again
-        "4ffd280340ecafeb400e1e4836029aabf16369bf9132d43b7c313dd824dee660",
+        # merged PR #1894's head 67aff9820 (dev f1c410c90, #1753, #1746) into #1383 and #1812: both sides above,
+        # recomputed: the tags pass
+        "2e8e570901d7d54171cfcfa7a1eb23ed7904533cae19ff9acf58cad6082e6746",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of

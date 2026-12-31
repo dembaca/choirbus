@@ -92,4 +92,8 @@ export function useSettingsSigning(a: Approvals, f: Foreign, quiet?: (wanted: Fl
   }
 }
 
-export type SettingsSigning = ReturnType<typeof useSettingsSigning>
+/** What useHomeSettings adds (#1812, `signGate`): `noRight` with `why` where a picked home, or every home of
+ * the person's own agents, may not be written — the "Sign" of what is picked stays off, in the box as in the
+ * row; `boxOff`, its tooltip, where none of her agents' homes may be written at all — "Renew" and the "Sign"
+ * of what waits for a signature stay off too. Each is set only then. */
+export type SettingsSigning = ReturnType<typeof useSettingsSigning> & { noRight?: boolean; why?: string; boxOff?: string }

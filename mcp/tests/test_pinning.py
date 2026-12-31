@@ -122,7 +122,7 @@ def test_the_proofs_are_those_of_the_own_keys_kinds_and_the_follow_record_and_no
     assert pinning.PROOFS == {"owner-key": {"assertion", "mac"}, "key-added": {"assertion", "new_key_assertion"},
                               "key-removed": {"assertion"}, "follow": {"assertion"},
                               "chat-approvals": {"assertion"}, "foreign-requests": {"assertion"},
-                              "pattern": {"assertion"}}
+                              "pattern": {"assertion"}, "mandate": {"assertion"}}
     assert set(pinning.PROOFS) == set(signedobj.KINDS)  # a kind without its proofs would be a KeyError
 
 

@@ -305,7 +305,7 @@ describe("what the buttons post", () => {
     const sent: HomeAct[] = []
     const h = home({ members: ["u-dion-0001", "u-ann-0002", "u-gone-without-a-name"] })
     const tree = <MembersSetting home={h} names={names} draft={{ members: "ann, bob  cy", why: "", to: "" }} setDraft={noop}
-      onAct={(b) => sent.push(b)} />
+      onAct={(b) => { sent.push(b) }} />
     const click = (label: string) => { (button(tree, label).props.onClick as () => void)() }
     click("Add members to alpha"); click("Remove ann from alpha"); click("Remove u-gone-w… from alpha")
     expect(sent).toEqual([
@@ -327,7 +327,7 @@ describe("what the buttons post", () => {
 
   const run = (h: HomeRecord, draft = { members: "ann, bob  cy", why: " too loud ", to: " bob " }) => {
     const sent: HomeAct[] = []
-    const tree = <HomeActions home={h} draft={draft} setDraft={noop} onAct={(b) => sent.push(b)} />
+    const tree = <HomeActions home={h} draft={draft} setDraft={noop} onAct={(b) => { sent.push(b) }} />
     return { sent, click: (label: string) => { (button(tree, label).props.onClick as () => void)() } }
   }
 
@@ -355,7 +355,7 @@ describe("what the buttons post", () => {
   })
   it("accepts and declines an offered home", () => {
     const sent: HomeAct[] = []
-    const tree = <Inbox offered={[home({ name: "beta" })]} names={names} onAct={(b) => sent.push(b)} />
+    const tree = <Inbox offered={[home({ name: "beta" })]} names={names} onAct={(b) => { sent.push(b) }} />
     ;(button(tree, "Accept beta").props.onClick as () => void)()
     ;(button(tree, "Decline beta").props.onClick as () => void)()
     expect(sent).toEqual([{ act: "accept", home: "beta" }, { act: "decline", home: "beta" }])
@@ -364,7 +364,7 @@ describe("what the buttons post", () => {
     const sent: HomeAct[] = []
     const submit = (name: string, mattermost: boolean, purpose = "") => {
       const tree = <CreateForm name={name} purpose={purpose} mattermost={mattermost} onName={noop} onMattermost={noop}
-        onAct={(b) => sent.push(b)} />
+        onAct={(b) => { sent.push(b) }} />
       const form = hostElements(tree).find((e) => e.type === "form")!
       ;(form.props.onSubmit as (e: { preventDefault: () => void }) => void)({ preventDefault: noop })
     }
@@ -382,7 +382,7 @@ describe("what the buttons post", () => {
     const run = (h: HomeRecord, purpose?: string) => {
       const sent: HomeAct[] = []
       const tree = <PurposeSetting home={h} draft={{ members: "", why: "", to: "", purpose }} setDraft={noop}
-        onAct={(b) => sent.push(b)} />
+        onAct={(b) => { sent.push(b) }} />
       const save = button(tree, "Save the description of alpha")
       return { sent, save, click: () => { (save.props.onClick as () => void)() } }
     }

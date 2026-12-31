@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react"
 import type { MemberParts } from "./ApprovalsHome"
+import { gated } from "./useMyAgents"
 import { BotIcon, PencilIcon } from "./icons"
 import { NotSigned } from "./NotSigned"
-import type { ConsoleApi, KeysView, MemberHome, MyAgent, Operator } from "../api/types"
+import { NoAgentHere } from "./NoAgentHere"
+import { TrustRefused, type ConsoleApi, type KeysView, type MemberHome, type MyAgent, type Operator } from "../api/types"
 import { followEnvelope } from "../trust/build"
 import { loadFollows, nextFollowIat, onFollows, saveFollow, type FollowChoice, type SavedFollow } from "../trust/followStore"
 import { KeysChanged, keyState, stillNever, UNSIGNED, unsignedMark, type KeyState, type SignerKey, type Unsigned } from "../trust/unsigned"
@@ -10,6 +12,9 @@ import { FOLLOW_MAX, FOLLOW_REPO_MAX, TERM_MAX } from "../trust/signedobj"
 import { Chip, RowButton } from "./Homes"
 import { CHANGED_TEXT } from "./standing"
 import { useLeft } from "./useLeft"
+import { freshFirst, popsUp, type Fresh } from "./freshLogin"
+import { gestureText } from "./signRun"
+import type { Note } from "./useApprovals"
 import { Field, failureText, loadKey, nowSec, sender } from "./TrustParts"
 
 export { loadFollows, saveFollow, type FollowChoice, type SavedFollow } from "../trust/followStore"
@@ -168,6 +173,8 @@ interface FollowTo {
   /** The person's own records are being read: a newer follow than the kept one may still come, so none is saved yet. */
   reads?: boolean
   onSaved: (s: SavedFollow) => void; onKeys?: (view: KeysView) => void
+  /** The login the record goes under: older than the 10 minutes, its fresh one comes before the passkey (#1812). */
+  fresh?: Fresh
 }
 
 const sentText = (on: boolean): string => on
@@ -181,6 +188,8 @@ export function useFollowSave(to: FollowTo) {
   latest.current = to
   const [state, setState] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // why no fresh login came, with the plain one where the pop-up was blocked
+  const [note, setNote] = useState<Note | null>(null)
   const [signer, setSigner] = useFollowSigner(api, anchor, keys)
   const signerKey = ownSignerKey(signer)
   const unsigned = signerKey === UNSIGNED
@@ -199,6 +208,13 @@ export function useFollowSave(to: FollowTo) {
     if (signerKey === null || busy || reads) return true
     const changedNow = (): boolean => { drawn.current = kept(); setState(CHANGED_TEXT); return false }
     if (!same()) return changedNow()
+    setState(null)
+    setNote(null)
+    // before the passkey (#1812): a login older than 10 minutes would have the send refused after the gesture
+    const byClick = !popsUp(latest.current.fresh)
+    if (!await freshFirst(api, latest.current.fresh, { setBusy, setNote })) return true
+    if (!same()) return changedNow()
+    const began = Date.now()
     let holds = true
     const check = (): void => { holds = same(); if (!holds) throw new Error(CHANGED_TEXT) }
     setBusy(true) // one gesture at a time: a second click starts no second passkey request
@@ -210,12 +226,14 @@ export function useFollowSave(to: FollowTo) {
       setState(sentText(c.on))
     } catch (e: unknown) {
       if (e instanceof KeysChanged) changed(e.view)
-      setState(failureText(e))
+      const text = gestureText(e, { byClick, ms: Date.now() - began })
+      // a login that ran out during the gesture: the refusal carries the fresh one's link
+      if (e instanceof TrustRefused && e.login !== null) { setState(null); setNote({ text, login: e.login }) } else setState(text)
     }
     setBusy(false)
     return holds || changedNow()
   }
-  return { state, busy, save, unsigned, ready: signerKey !== null && !reads, why: unsigned ? null : signer?.why }
+  return { state, note, busy, save, unsigned, ready: signerKey !== null && !reads, why: unsigned ? null : signer?.why }
 }
 
 /** Whether a condition differs from what a new follow has: then the folded conditions stand open. */
@@ -223,26 +241,30 @@ export const conditionsSet = (c: FollowChoice): boolean =>
   c.whose !== FOLLOW_DEFAULT.whose || c.sandboxed !== FOLLOW_DEFAULT.sandboxed || repoOf(c.repo) !== "" || hostsOf(c.hosts).length > 0
 
 /** The conditions of a follow, folded while every one has its default (they are part of the signed record). */
-function Conditions({ h, c, set, ownerName }: { h: string; c: FollowChoice; set: (patch: Partial<FollowChoice>) => void; ownerName: string }) {
+function Conditions({ h, c, set, ownerName, locked }: {
+  h: string; c: FollowChoice; set: (patch: Partial<FollowChoice>) => void; ownerName: string
+  /** A save runs (#1812): nothing is changed under it. */
+  locked: boolean
+}) {
   const [opened, setOpened] = useState(false)
   return (
     <details className="homes-follow" open={opened || conditionsSet(c)} onToggle={(e) => { setOpened(e.currentTarget.open) }}>
       <summary>Conditions</summary>
       <div className="homes-create">
         <Field label="Whose coordinator">
-          <select aria-label={`Whose coordinator in ${h}`} value={c.whose} onChange={(e) => { set({ whose: e.target.value === "any" ? "any" : "owner" }) }}>
+          <select aria-label={`Whose coordinator in ${h}`} disabled={locked} value={c.whose} onChange={(e) => { set({ whose: e.target.value === "any" ? "any" : "owner" }) }}>
             <option value="owner">{ownerNow(ownerName)}</option>
             <option value="any">{ANY_OWNER}</option>
           </select>
         </Field>
         <label className="homes-create__check">
-          <input type="checkbox" aria-label={`Sandboxed agents only in ${h}`} checked={c.sandboxed} onChange={(e) => { set({ sandboxed: e.target.checked }) }} />{SANDBOXED}
+          <input type="checkbox" aria-label={`Sandboxed agents only in ${h}`} disabled={locked} checked={c.sandboxed} onChange={(e) => { set({ sandboxed: e.target.checked }) }} />{SANDBOXED}
         </label>
         <Field label="Repo (pattern on the git remote, optional)">
-          <input type="text" title={REPO_NOTE} maxLength={FOLLOW_REPO_MAX} aria-label={`Repo pattern for ${h}`} placeholder="github.com/acme/*" value={c.repo} onChange={(e) => { set({ repo: e.target.value }) }} />
+          <input type="text" title={REPO_NOTE} maxLength={FOLLOW_REPO_MAX} aria-label={`Repo pattern for ${h}`} disabled={locked} placeholder="github.com/acme/*" value={c.repo} onChange={(e) => { set({ repo: e.target.value }) }} />
         </Field>
         <Field label="Hosts (names, optional: all)">
-          <input type="text" aria-label={`Hosts for ${h}`} placeholder="all hosts" value={c.hosts} onChange={(e) => { set({ hosts: e.target.value }) }} />
+          <input type="text" aria-label={`Hosts for ${h}`} disabled={locked} placeholder="all hosts" value={c.hosts} onChange={(e) => { set({ hosts: e.target.value }) }} />
         </Field>
       </div>
     </details>
@@ -264,16 +286,24 @@ function LongestTerm({ unsigned, now }: { unsigned: boolean; now: number }) {
   return <span className="homes-setting__now">{unsigned ? "until" : "signed, until"} {new Date((now + TERM_MAX) * 1000).toISOString().slice(0, 10)} at most</span>
 }
 
-/** "Accept tasks from" of another person's home, in one row with what stands beside it, the conditions below. */
-function FollowForm({ to, ownerName, saved, now, followed }: {
+/** "Accept tasks from" of another person's home, in one row with what stands beside it, the conditions below.
+ * While a save runs, the fresh login's pop-up included, the fields are locked (#1812): the choice was taken at
+ * the click, and what is signed is what stands there. */
+function FollowForm({ to, ownerName, saved, now, followed, noRight }: {
   to: FollowTo; ownerName: string; saved: SavedFollow | undefined; now: number; followed: boolean
+  /** The home's settings may not be saved now (#1812): the record could not be written there. Only setting
+   * the follow is kept off; its end is not disabled, but the bus refuses it too until an agent of hers runs
+   * there. */
+  noRight?: boolean
 }) {
   const home = to.home
   const [c, setC] = useState<FollowChoice>(saved ?? FOLLOW_DEFAULT)
   const set = (patch: Partial<FollowChoice>): void => { setC((was) => ({ ...was, ...patch })) }
-  const { state, busy, save: send, ready, unsigned, why } = useFollowSave(to)
+  const { state, note, busy, save: send, ready, unsigned, why } = useFollowSave(to)
+  const off = noRight === true && c.on // an end is not disabled (#1812); the bus may still refuse it
   const problem = followProblem(c, home.owner_anchor)
   const h = home.name
+  const held = !ready || problem !== null || busy
   const save = async (): Promise<void> => {
     if (problem === null && !await send(c)) setC(loadFollows(to.anchor)[home.name] ?? FOLLOW_DEFAULT)
   }
@@ -284,22 +314,33 @@ function FollowForm({ to, ownerName, saved, now, followed }: {
       <div className="homes-setting">
         <span className="homes-setting__now">{FOLLOW_LABEL}</span>
         <div className="homes-field">
-          <select aria-label={`Accept tasks from in ${h}`} value={c.on ? "on" : "off"} onChange={(e) => { set({ on: e.target.value === "on" }) }}>
+          <select aria-label={`Accept tasks from in ${h}`} disabled={busy} value={c.on ? "on" : "off"} onChange={(e) => { set({ on: e.target.value === "on" }) }}>
             <option value="off">Off</option>
             <option value="on">{"This home's coordinator"}</option>
           </select>
           {c.on && <LongestTerm unsigned={unsigned} now={now} />}
           {offers && (
-            <button type="button" className="homes-primary" disabled={!ready || problem !== null || busy}
+            <button type="button" className="homes-primary" {...gated(off, held)}
               aria-label={`${label} for ${h}`}
               onClick={() => { void save() }}>{label}</button>
           )}
         </div>
       </div>
-      {c.on && <Conditions h={h} c={c} set={set} ownerName={ownerName} />}
+      {c.on && <Conditions h={h} c={c} set={set} ownerName={ownerName} locked={busy} />}
+      <FollowLines problem={problem} why={offers ? why : null} state={state} note={note} />
+    </>
+  )
+}
+
+/** What stands below the follow's form: what keeps it from being saved, what the sending said, and why no
+ * fresh login came (with the plain one where the pop-up was blocked). */
+function FollowLines({ problem, why, state, note }: { problem: string | null; why?: string | null; state: string | null; note: Note | null }) {
+  return (
+    <>
       {problem !== null && <p className="homes-note homes-follow__line" role="alert">{problem}</p>}
-      {offers && why && <p className="homes-note homes-follow__line" role="alert">{why}</p>}
+      {why && <p className="homes-note homes-follow__line" role="alert">{why}</p>}
       {state && <p className="homes-note homes-follow__line" role="status">{state}</p>}
+      {note && <p className="homes-note homes-follow__line" role="status">{note.text}{note.login !== null && <> <a href={note.login}>Sign in again</a></>}</p>}
     </>
   )
 }
@@ -322,7 +363,7 @@ export function agentsText(agents: readonly MyAgent[] | null | undefined, home: 
     + `${of(known.filter((a) => a.follows).length)} accepting its coordinator's tasks.`
 }
 
-export function OtherHomes({ member, names, api, me, now = Date.now(), agents, open, onAddAgent, approvals, keys = "unread", reads, onKeys }: {
+export function OtherHomes({ member, names, api, me, now = Date.now(), agents, open, onAddAgent, noRight, noAgent, approvals, keys = "unread", reads, onKeys, onMe }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now?: number
   /** Her own agents signed in now (`GET /v1/my-agents`), for each home's count. */
   agents?: readonly MyAgent[] | null
@@ -330,6 +371,10 @@ export function OtherHomes({ member, names, api, me, now = Date.now(), agents, o
   open?: string
   /** Opens the "Add an agent" drawer with this home (RT-6.50 step 11). */
   onAddAgent?: (home: string) => void
+  /** Names the homes whose settings may not be saved now (#1812): their follow's Save stays off. */
+  noRight?: (home: string) => boolean | undefined
+  /** Names the homes where the page knows that no agent of hers runs (#1812): an open active one says so. */
+  noAgent?: (home: string) => boolean
   /** A live row's signed approvals. */
   approvals?: (home: string) => MemberParts
   /** What the key list says of the person: what a follow without a signature counts for now (RT-6.64). */
@@ -338,10 +383,12 @@ export function OtherHomes({ member, names, api, me, now = Date.now(), agents, o
   reads?: boolean
   /** Takes a key list that says something else than `keys` did. */
   onKeys?: (view: KeysView) => void
+  /** Takes the login read again after a fresh one (#1812). */
+  onMe?: (me: Operator) => void
 }) {
   // keyed by the anchor: it arrives after the first paint (`/v1/me`) and again on a reconnect, and rows read
   // before it would show "requests only" with the switch off, one click from signing an end by mistake
-  return <OtherHomesOf key={me?.anchor ?? ""} member={member} names={names} api={api} me={me} now={now} agents={agents} first={open} onAddAgent={onAddAgent} approvals={approvals} keys={keys} reads={reads} onKeys={onKeys} />
+  return <OtherHomesOf key={me?.anchor ?? ""} member={member} names={names} api={api} me={me} now={now} agents={agents} first={open} onAddAgent={onAddAgent} noRight={noRight} noAgent={noAgent} approvals={approvals} keys={keys} reads={reads} onKeys={onKeys} onMe={onMe} />
 }
 
 /** The row's "Add agent": none for a retired home or where the page cannot open the drawer. */
@@ -390,16 +437,20 @@ function FollowCell({ look, stated }: { look: FollowLook | null; stated: string 
 interface RowFollow extends Omit<FollowTo, "home"> { saved: SavedFollow | undefined }
 
 /** What "Edit" opens under a row: the home's signed approvals and the follow form. */
-function MemberSettings({ m, owner, follow, select, now, followed }: {
+function MemberSettings({ m, owner, follow, select, now, followed, noRight, noAgent, onAddAgent }: {
   m: MemberHome; owner: string; follow: RowFollow; select: ReactNode; now: number; followed: boolean
+  noRight?: boolean
+  /** No agent of hers runs in the home (#1812): the note above the first field, with "Add agent". */
+  noAgent?: boolean; onAddAgent?: (home: string) => void
 }) {
   return (
     <div className="home-row__edit">
       <section className="homes-section" aria-label={`Coordination Settings of ${m.name}`}>
         <h3 className="homes-add__title">Coordination Settings</h3>
+        {noAgent === true && <NoAgentHere home={m.name} onAddAgent={onAddAgent} />}
         <div className="homes-coord">
           {select}
-          <FollowForm to={{ ...follow, home: m }} ownerName={owner} saved={follow.saved} now={now} followed={followed} />
+          <FollowForm to={{ ...follow, home: m }} ownerName={owner} saved={follow.saved} now={now} followed={followed} noRight={noRight} />
         </div>
       </section>
     </div>
@@ -408,11 +459,16 @@ function MemberSettings({ m, owner, follow, select, now, followed }: {
 
 /** A home of another person in the grid of the own ones: no chat mirror to show. `follow` is
  * null where nothing can be signed: an empty "Tasks from", no "Edit". */
-function MemberRow({ m, owner, stated, followed, follow, now, open, onToggle, onAddAgent, parts }: {
+function MemberRow({ m, owner, stated, followed, follow, now, open, onToggle, onAddAgent, noRight, noAgent, parts }: {
   m: MemberHome; owner: string; stated: string | null; follow: RowFollow | null; now: number
-  open: boolean; onToggle: () => void; onAddAgent?: (home: string) => void; parts: MemberParts; followed: boolean
+  open: boolean; onToggle: () => void; onAddAgent?: (home: string) => void;
+  /** The home's settings may not be saved now (#1812): its follow's Save stays off. */
+  noRight?: boolean; parts: MemberParts; followed: boolean
+  /** No agent of hers runs in this active home (#1812): the open row says so, with "Add agent" beside it. */
+  noAgent?: boolean
 }) {
   const shown = open && follow !== null
+  const says = shown && noAgent === true // the note holds "Add agent": the row's own is left out
   return (
     <li className={`home-row${shown ? " home-row--open" : ""}`} aria-label={`Home ${m.name} of ${owner}`}>
       <div className="home-row__main" data-cols="">
@@ -421,11 +477,12 @@ function MemberRow({ m, owner, stated, followed, follow, now, open, onToggle, on
         {parts.cell}
         <FollowCell look={follow && unsignedLook(followLook(follow.saved, m.owner_anchor, now), follow.saved, follow.keys)} stated={stated} />
         <div className="home-row__acts">
-          <AddHere home={m} onAddAgent={onAddAgent} />
+          {!says && <AddHere home={m} onAddAgent={onAddAgent} />}
           {follow && <RowButton tip="Edit" label={`Edit ${m.name}`} aria-expanded={open} onClick={onToggle}><PencilIcon /></RowButton>}
         </div>
       </div>
-      {shown && <MemberSettings m={m} owner={owner} follow={follow} select={parts.select} now={now} followed={followed} />}
+      {shown && <MemberSettings m={m} owner={owner} follow={follow} select={parts.select} now={now} followed={followed} noRight={noRight}
+        noAgent={says} onAddAgent={onAddAgent} />}
     </li>
   )
 }
@@ -456,10 +513,12 @@ export function useFollows(anchor: string) {
   return [saved, setSaved] as const
 }
 
-function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, approvals, keys, reads, onKeys }: {
+function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, noRight, noAgent, approvals, keys, reads, onKeys, onMe }: {
   member: MemberHome[]; names: Record<string, string>; api?: ConsoleApi; me?: Operator; now: number
   agents?: readonly MyAgent[] | null; first?: string; onAddAgent?: (home: string) => void
+  noRight?: (home: string) => boolean | undefined; noAgent?: (home: string) => boolean
   approvals?: (home: string) => MemberParts; keys: KeyState; reads?: boolean; onKeys?: (view: KeysView) => void
+  onMe?: (me: Operator) => void
 }) {
   const anchor = me?.anchor ?? ""
   const [open, setOpen] = useState<string | null>(first ?? null)
@@ -489,8 +548,8 @@ function OtherHomesOf({ member, names, api, me, now, agents, first, onAddAgent, 
         {member.map((m) => (
           <MemberRow key={m.name} m={m} owner={names[m.owner] ?? "unknown"} stated={can ? agentsText(agents, m.name) : null} followed={followsIn(agents, m.name)}
             now={sec} open={open === m.name} onToggle={() => { show(m, open === m.name ? null : m.name) }}
-            onAddAgent={onAddAgent} parts={liveParts(m, approvals)}
-            follow={can ? { api, anchor, keys, reads, onKeys, saved: saved[m.name], onSaved: (s) => { setSaved((was) => ({ ...was, [m.name]: s })) } } : null} />
+            onAddAgent={onAddAgent} noRight={noRight?.(m.name)} noAgent={m.state === "active" && noAgent?.(m.name) === true} parts={liveParts(m, approvals)}
+            follow={can ? { api, anchor, keys, reads, onKeys, ...(me ? { fresh: { me, onMe } } : {}), saved: saved[m.name], onSaved: (s) => { setSaved((was) => ({ ...was, [m.name]: s })) } } : null} />
         ))}
       </ul>
     </section>

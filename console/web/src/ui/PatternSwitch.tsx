@@ -4,9 +4,13 @@ import { patternEnvelope } from "../trust/build"
 import { loadPattern, savePattern, type SavedPattern } from "../trust/patternStore"
 import { TERM_MAX, type Pattern } from "../trust/signedobj"
 import { followSignerOf } from "./TrustFollow"
-import { failureText, loadKey, NoteLine, nowSec, sender } from "./TrustParts"
+import { gated } from "./useMyAgents"
+import { loadKey, NoteLine, nowSec, sender } from "./TrustParts"
 import { Crown, RenewIcon, WarnIcon } from "./icons"
 import type { Note } from "./useApprovals"
+import { freshFirst, popsUp, type Fresh } from "./freshLogin"
+import { gestureText } from "./signRun"
+import { useLeft } from "./useLeft"
 
 /** The first release whose hosts count a home's pattern. */
 const PATTERN_SINCE = [0, 134, 0] as const
@@ -47,7 +51,10 @@ const dayText = (sec: number): string => {
 }
 
 /** What the switch signs with. */
-export interface PatternBy { api: ConsoleApi; anchor: string; view: KeysView | null; cards?: AgentCard[] }
+export interface PatternBy { api: ConsoleApi; anchor: string; view: KeysView | null; cards?: AgentCard[]
+  /** The login the records go under: where it is older than the 10 minutes, the fresh login's pop-up comes
+   * before the passkey is asked for (#1383, #1812). */
+  fresh?: Fresh }
 
 /** Has the passkey sign the record, sends it and only then keeps it in this browser. */
 export async function signPattern(by: PatternBy, home: string, pattern: Pattern, now: number): Promise<SavedPattern> {
@@ -76,25 +83,35 @@ function OlderHosts({ hosts }: { hosts: AgentCard[] }) {
 }
 
 /** "👑 Coordinator / No coordinator" of an own home; `tasks` ("Accept tasks from") stands on its line only with a
- * coordinator. "Save with passkey" appears once the switch differs from what stands. */
-export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy; tasks: ReactNode }) {
+ * coordinator. "Save with passkey" appears once the switch differs from what stands. `noRight` (#1812): the home's
+ * settings may not be saved now, so "No coordinator" cannot be set or renewed until they may; the way back to
+ * a coordinator, which ends that record, is not disabled, but the bus refuses it too until an agent of hers
+ * runs there. A login older than 10 minutes gets its fresh one in the pop-up before the passkey is asked for;
+ * a page left meanwhile sends nothing. While a save runs, the fresh login's pop-up included, the switch is
+ * locked: what is signed is what stands there. */
+export function PatternSwitch({ home, by, tasks, noRight }: { home: string; by: PatternBy; tasks: ReactNode; noRight?: boolean }) {
   const [picked, setPicked] = useState<Pattern | null>(null)
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
+  const left = useLeft()
   const saved = loadPattern(by.anchor, home)
   const stands = patternNow(saved, by.cards, home, nowSec())
   const shown = picked ?? stands
   const none = shown === "ad-hoc"
+  const off = noRight === true // "No coordinator" is not set or renewed; the way back is not disabled (#1812)
   const ends = saved?.pattern === "ad-hoc" && nowSec() < saved.until ? saved.until : null
   const save = async (): Promise<void> => {
     if (busy) return
-    setBusy(true)
     setNote(null)
+    const byClick = !popsUp(by.fresh)
+    if (!await freshFirst(by.api, by.fresh, { setBusy, setNote }) || left()) return
+    setBusy(true)
+    const began = Date.now()
     try {
       await signPattern(by, home, shown, nowSec())
       setPicked(null)
     } catch (e: unknown) {
-      setNote({ text: failureText(e), login: e instanceof TrustRefused ? e.login : null })
+      setNote({ text: gestureText(e, { byClick, ms: Date.now() - began }), login: e instanceof TrustRefused ? e.login : null })
     }
     setBusy(false)
   }
@@ -104,13 +121,13 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
   return (
     <div className="homes-setting homes-pattern">
       <div className="homes-pattern__line">
-        <fieldset className="approvals-levels" aria-label={`Coordinator of ${home}`}>
+        <fieldset className="approvals-levels" aria-label={`Coordinator of ${home}`} disabled={busy}>
           {option("coordinator", <><Crown /> Coordinator</>)}
           {option("ad-hoc", "No coordinator")}
         </fieldset>
         {none && shown === stands && (
-          <button type="button" className="homes-icon" aria-label="Renew" title={ends === null ? "Renew" : `until ${dayText(ends)}`}
-            disabled={busy} onClick={() => { void save() }}><RenewIcon /></button>
+          <button type="button" className="homes-icon" aria-label="Renew"
+            {...gated(off, busy, ends === null ? "Renew" : `until ${dayText(ends)}`)} onClick={() => { void save() }}><RenewIcon /></button>
         )}
         {!none && tasks}
       </div>
@@ -118,7 +135,8 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
       {shown !== stands && (
         <div className="homes-pattern__save">
           {none && <span className="homes-note">until {dayText(nowSec() + TERM_MAX)}</span>}
-          <button type="button" className="homes-primary" disabled={busy} onClick={() => { void save() }}>Save with passkey</button>
+          <button type="button" className="homes-primary" {...gated(none && off, busy)}
+            onClick={() => { void save() }}>Save with passkey</button>
         </div>
       )}
       <NoteLine note={note} />

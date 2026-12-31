@@ -94,7 +94,7 @@ function applied(base: Setting, picks: Picks): Setting {
 }
 
 /** The homes whose own entry differs between the two. */
-const changedHomes = (a: Setting, b: Setting): string[] =>
+export const changedHomes = (a: Setting, b: Setting): string[] =>
   [...new Set([...Object.keys(a.homes), ...Object.keys(b.homes)])].filter((h) => a.homes[h] !== b.homes[h])
 
 /** Whether a home, or the default, newly gets "Off". The homes of both settings count: one that loses its own
