@@ -5,6 +5,7 @@ import { FRESH_NOTES, loginOld, otherPerson, said, thenFresh } from "./freshLogi
 import { dueItems, storedItems, type Page, type SignAllIn } from "./signAllRows"
 import { signRows, startOf, type SignItem, type SignRun } from "./signRun"
 import type { Note } from "./useApprovals"
+import { useLeft } from "./useLeft"
 
 /** What a row's gesture works with: the page as rendered last, with `by`, the person the dialog signs as and their
  * newest login. A gesture never goes on for another person than the dialog was opened by. */
@@ -13,7 +14,8 @@ function useReading(i: SignAllIn) {
   latest.current = i
   const by = useRef(i.me)
   const tried = useRef<Page["tried"]>(new Map())
-  const isOther = (): boolean => otherPerson(by.current, latest.current.me)
+  const left = useLeft()
+  const isOther = (): boolean => left() || otherPerson(by.current, latest.current.me)
   const read = (): Page => {
     if (isOther()) throw new Error(FRESH_NOTES.other)
     return { ...latest.current, me: by.current, tried: tried.current }

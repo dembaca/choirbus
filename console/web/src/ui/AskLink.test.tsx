@@ -27,7 +27,7 @@ function card(extra: Partial<AgentCard> = {}): AgentCard {
     for: "dion", autonomous: false, trusts: [], capabilities: [], project: "ai-agent-bus",
     branch: "main", pr: null, ctx: null, limits: null, version: "0.112.0",
     openAsks: 1, asksForOperator: 1, helloAt: null, lastPostAt: null, background: null, helloPostId: "",
-    tasks: [], ...extra,
+    ...extra,
   }
 }
 

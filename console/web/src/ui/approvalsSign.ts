@@ -1,9 +1,12 @@
+import { alone } from "../trust/alone"
 import { TrustRefused, type ConsoleApi, type HomesAnswer, type MyAgent } from "../api/types"
 import { APPROVALS_TERM, lacking, loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { chatApprovalsEnvelope } from "../trust/build"
 import { loadRetired, noteRetired } from "../trust/retiredStore"
+import { NoAnswer } from "../trust/limit"
 import { LIFE } from "../trust/signedobj"
 import { pause, RATE_TRIES, type Waiting } from "./rateWait"
+import { stillListed } from "./stillListed"
 import { failureText, sender } from "./TrustParts"
 
 /** Where one record goes (point 10: once per home of the person's agents). `required`: an agent of theirs
@@ -71,12 +74,12 @@ export function stillLacking(s: Parameters<typeof lacking>[0], now: number, gone
 
 export type SignResult = Sent<SavedApprovals>
 
-const NOWHERE = "Nothing was sent: no agent of yours runs in any of your homes."
+export const NOWHERE = "Nothing was sent: no agent of yours runs in any of your homes."
 
 /** One send: null where the home took it, else what refused it. */
 async function refusalOf(send: ReturnType<typeof sender>, home: string, raw: Uint8Array) {
   try { await send(home, raw); return null } catch (e: unknown) {
-    const state = e instanceof TrustRefused ? e.state : ""
+    const state = e instanceof TrustRefused ? e.state : e instanceof NoAnswer ? "no-answer" : ""
     return { state, why: failureText(e), login: state === "login_stale" ? (e as TrustRefused).login : null }
   }
 }
@@ -108,7 +111,10 @@ interface Patience<R> { waiting: Waiting; keep: (r: R) => void; latest: () => De
 /** Who has the record and who does not, as a round goes. */
 interface Tally { took: Set<string>; failed: Set<string>; old: Record<string, number>; why: string | null; login: string | null }
 
-/** Notes one home's answer. True: the round ends here, at an old login or a limit not waited out. A refusal from a
+/** The round ends at these: an old login, a limit not waited out, a console that does not answer. */
+const ENDS: ReadonlySet<string> = new Set(["login_stale", "rate", "no-answer"])
+
+/** Notes one home's answer. True: the round ends here. A refusal from a
  * home without an agent of theirs is no failure; such a home stays listed only while it runs an earlier record. */
 function count(t: Tally, home: string, no: Awaited<ReturnType<typeof refusalOf>>, required: string[]): boolean {
   if (no === null) {
@@ -120,7 +126,7 @@ function count(t: Tally, home: string, no: Awaited<ReturnType<typeof refusalOf>>
   t.failed.add(home)
   t.why = no.why
   if (no.state === "login_stale") t.login = no.login
-  return no.state === "login_stale" || no.state === "rate"
+  return ENDS.has(no.state)
 }
 
 /** Another signature took this record's place in the browser's storage. None kept is no replacement (a browser
@@ -194,6 +200,8 @@ export async function signApprovals(i: {
   /** The highest number the agents state (`statedNumber`): a record signed elsewhere, by a fast clock too. */
   stated?: number
   waiting?: Waiting
+  /** Between the gesture and the sending: throws where nothing may go out or be kept any more. */
+  check?: () => void
 }): Promise<SignResult> {
   // a running number: a host takes only a newer one, so it never repeats or goes back in this browser
   const iat = Math.max(i.now, (i.last?.iat ?? 0) + 1, (i.stated ?? 0) + 1)
@@ -202,14 +210,18 @@ export async function signApprovals(i: {
   const raw = await chatApprovalsEnvelope({
     signer: i.anchor, signerKey: i.signerKey, default: i.level, homes: i.homes, now: iat, until, rp: i.rp,
   })
-  const record: SavedApprovals = {
-    default: i.level, homes: i.homes, until, iat, envelope: new TextDecoder().decode(raw),
-    exp: iat + LIFE["chat-approvals"], took: [], old: held(i.last, i.now), failed: [],
-  }
-  const homes = homesFor(i.targets, record.old)
-  return sendRecord({
-    api: i.api, record, homes, required: i.targets.required, keep: keepApprovals(i.anchor),
-    patient: patientApprovals(i.anchor, i.waiting),
+  return alone(i.anchor, async () => {
+    await stillListed(i.api, i.signerKey)
+    i.check?.()
+    const record: SavedApprovals = {
+      default: i.level, homes: i.homes, until, iat, envelope: new TextDecoder().decode(raw),
+      exp: iat + LIFE["chat-approvals"], took: [], old: held(i.last, i.now), failed: [],
+    }
+    const homes = homesFor(i.targets, record.old)
+    return sendRecord({
+      api: i.api, record, homes, required: i.targets.required, keep: keepApprovals(i.anchor),
+      patient: patientApprovals(i.anchor, i.waiting),
+    })
   })
 }
 

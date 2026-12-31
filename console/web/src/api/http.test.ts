@@ -298,3 +298,24 @@ describe("#796: a refused read carries its status and the server's own word", ()
     expect(http.homeClosed(refused)).toBe(false)
   })
 })
+
+describe("#1812: /v1/my-agents with the trust state of the login", () => {
+  const answers = (status: number, body: unknown): void => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status })))
+  }
+
+  it("hands the agents and the trust state on, and leaves it out where the server says none", async () => {
+    const http = await fresh()
+    const agents = [{ name: "agent-a", home: "dev", last_login: 7 }]
+    answers(200, { agents, trust: { left: 480, covered: ["dev"] } })
+    expect(await http.httpApi("").myAgents()).toEqual({ agents, trust: { left: 480, covered: ["dev"] } })
+    answers(200, { agents }) // a console server before 0.134.0, or right after the login
+    const bare = await http.httpApi("").myAgents()
+    expect(bare).toEqual({ agents })
+    expect(bare !== null && "trust" in bare).toBe(false)
+    answers(200, {})
+    expect(await http.httpApi("").myAgents()).toEqual({ agents: [] })
+    answers(404, {}) // a login service without the route
+    expect(await http.httpApi("").myAgents()).toBeNull()
+  })
+})

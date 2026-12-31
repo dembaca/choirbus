@@ -1,42 +1,55 @@
 // The server's ask about a foreign request (ADR-045, RT-6.63 step 7): the box open on the owner's row, with
 // "Yes, and here", "Once" and "No". Everything the passkey needs is looked up before the click: the browser
 // asks for the gesture only right after one.
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { type Ask, type ConsoleApi, type ForeignInfo, type HomesAnswer, type KeysView, type Operator } from "../api/types"
 import { loginHref } from "../api/http"
 import { foreignRequestsEnvelope } from "../trust/build"
 import {
   heldRecord, namesByAnchor, requester, unsignedRecord, type HeldRecord, type Requester,
 } from "../trust/foreign"
+import { pollOwn } from "./ownRead"
+import { CHANGED_TEXT, READING, type Side } from "./standing"
+import { otherPerson } from "./freshLogin"
+import { useLeft } from "./useLeft"
+import { parseEnvelope } from "../trust/envelope"
+import { searchOf } from "../nav"
 import { approveHere, RENEW_SEC, yesHereOffered, type Approved } from "../trust/foreignRequests"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
-import { LIFE, normalAnchor, type ForeignLevel, type ForeignRequests } from "../trust/signedobj"
+import { LIFE, normalAnchor, unb64u, type ForeignLevel, type ForeignRequests } from "../trust/signedobj"
 import { approvalHomes, goneHomes, held, homesFor, sendRecord, type Gone } from "./approvalsSign"
 import { Sending, useSendingFocus } from "./Sending"
 import { Markdown } from "./markdown"
 import type { ShownName } from "./agents"
-import { approvalLines, publicHome, type ApprovalLine, type ForeignSetting, type Mark, type Marked } from "./foreignState"
+import { approvalLines, FOREIGN_LABEL, publicHome, WITHOUT_RECORD, type ApprovalLine, type ForeignSetting, type Mark, type Marked } from "./foreignState"
 import { homeOf, MarkedPeople } from "./ForeignRequests"
-import { followSignerOf } from "./TrustFollow"
+import { approvalsSignerOf } from "./TrustFollow"
 import { failureText, loadKey } from "./TrustParts"
 import type { Outcome } from "./Asks"
 
-/** What the page read to judge foreign requests: null where the login service gave none. */
-export interface ForeignData { homes: HomesAnswer | null; keys: KeysView | null }
+/** What the page read to judge foreign requests: null where the login service gave none. `own`: what the reading of the
+ * person's own record gave last. */
+export interface ForeignData { homes: HomesAnswer | null; keys: KeysView | null; own: Side }
 
 /** Reads the homes and the person's keys while such an ask is on the page, anew when the asks or their
- * records change. Null until read. */
-export function useForeignData(api: ConsoleApi, asks: readonly Ask[]): ForeignData | null {
-  const [data, setData] = useState<ForeignData | null>(null)
+ * records change. Null until read. The person's own record is read back too, again until the server is through and then
+ * as on the Manage page: where one is newer than the card's, the page knows its number (`newestHere`). */
+export function useForeignData(api: ConsoleApi, asks: readonly Ask[], me: Operator | null): ForeignData | null {
+  const anchor = me?.anchor ?? ""
+  const [data, setData] = useState<(Omit<ForeignData, "own"> & { of: string }) | null>(null)
+  const [own, setOwn] = useState<{ side: Side; of: string } | null>(null)
   const wanted = asks.flatMap((a) => a.foreign ? [`${a.id} ${a.foreign.iat}`] : []).sort().join(",")
   useEffect(() => {
     if (wanted === "") return
     let gone = false
     void Promise.all([api.homes().catch(() => null), api.keysList().catch(() => null)])
-      .then(([homes, keys]) => { if (!gone) setData({ homes, keys }) })
+      .then(([homes, keys]) => { if (!gone) setData({ homes, keys, of: anchor }) })
     return () => { gone = true }
-  }, [api, wanted])
-  return data
+  }, [api, wanted, anchor])
+  const reads = wanted !== "" && anchor !== ""
+  useEffect(() => reads ? pollOwn(api, anchor, (got) => { setOwn({ side: got.requests, of: anchor }) }) : undefined, [api, reads, anchor])
+  const side = own?.of === anchor ? own.side : READING // nothing of another person's
+  return useMemo(() => data?.of === anchor ? { homes: data.homes, keys: data.keys, own: side } : null, [data, anchor, side])
 }
 
 /** The row's title: only a person the page looked up, never the ask's word. A requesting agent stands with the
@@ -54,10 +67,12 @@ export const WHY = {
   homes: "Homes not read: answer Once or No",
   unconfirmed: "Not confirmed by the bus: answer Once or No",
   none: "Nothing signed yet: answer Once or No",
+  reading: "Reading your setting…",
   passkey: "No passkey: answer Once or No",
   record: "The record does not verify: answer Once or No",
   unsigned: "Not signed yet, and set in another browser: answer Once or No",
   newer: "Signed elsewhere since: answer Once or No",
+  removed: "Signed with a passkey you removed: answer Once or No",
   full: "The record is full: answer Once or No",
 } as const
 
@@ -93,13 +108,14 @@ export interface Plan {
   old: HeldRecord; home: string; person: string; signerKey: string; rp: string; lines: PreviewLine[]
 }
 
-/** The number of the record this browser signed last, 0 for none. */
-const signedHere = (me: Operator): number => loadForeign(me.anchor ?? "")?.iat ?? 0
+/** The highest number the page knows of the person's record: of the copy kept here, also one whose key was removed
+ * since (nothing older holds again), and of what was read back; 0 for none. */
+const newestHere = (me: Operator, own: Side): number => Math.max(loadForeign(me.anchor ?? "")?.iat ?? 0, own.above)
 
 /** The passkey to sign with and the key list it stands on, null where either is missing. */
 function passkey(me: Operator, keys: KeysView | null): { key: string; rp: string; keys: KeysView } | null {
   if (keys === null) return null
-  const { key, rp } = followSignerOf(keys, loadKey(me.anchor ?? "")?.cred ?? null, location.hostname)
+  const { key, rp } = approvalsSignerOf(keys, loadKey(me.anchor ?? "")?.cred ?? null, location.hostname)
   return key === null ? null : { key, rp, keys }
 }
 
@@ -114,10 +130,20 @@ async function onCard(f: ForeignInfo, anchor: string, keys: KeysView, now: numbe
 }
 
 /** The setting that the next record is built on: the card's, while no newer one is known. */
-async function inForce(f: ForeignInfo, me: Operator, keys: KeysView, now: number): Promise<HeldRecord | string> {
+async function inForce(f: ForeignInfo, me: Operator, { keys, own }: { keys: KeysView; own: Side }, now: number): Promise<HeldRecord | string> {
   const old = await onCard(f, anchorOf(me), keys, now)
-  const newest = yesHereOffered(f.iat, true, Math.max(f.known, signedHere(me)))
+  const newest = yesHereOffered(f.iat, true, Math.max(f.known, newestHere(me, own)))
+  if (newest && !own.nobody && keySigned(f, keys)) return WHY.removed
   return newest || old === WHY.record ? old : WHY.newer
+}
+
+/** Whether a key the person removed since signed the card's record: then nobody's requests are held to it any more. Its
+ * own word is enough here, for nothing is signed over it. */
+function keySigned(f: ForeignInfo, keys: KeysView): boolean {
+  try {
+    const { signer_key } = parseEnvelope(unb64u(f.record)).obj
+    return keys.removed.some((k) => k.credential_id === signer_key)
+  } catch { return false }
 }
 
 /** What "Yes, and here" would sign, or why it signs nothing. */
@@ -126,9 +152,10 @@ export async function prepare(f: ForeignInfo, me: Operator, data: ForeignData, n
   const who = requester(f, anchorOf(me), data.homes)
   if (who === null) return WHY.unconfirmed
   if (!f.record || !f.iat) return WHY.none
+  if (data.own.state === "reading") return WHY.reading // a newer one may still come
   const signer = passkey(me, data.keys)
   if (signer === null) return WHY.passkey
-  const old = await inForce(f, me, signer.keys, now)
+  const old = await inForce(f, me, { keys: signer.keys, own: data.own }, now)
   if (typeof old === "string") return old
   const next = approveHere(old, f.home, who.anchor, now)
   if (next === null) return WHY.full
@@ -173,15 +200,16 @@ async function record(raw: Promise<Uint8Array>, next: Approved, last: SavedForei
   }
 }
 
-/** Asks for the passkey over the next record, or says why not. Nothing is awaited before the envelope: the
+/** Asks for the passkey over the next record, or says why not: never over a record that is not the newest the page
+ * knows at the click (`own`: the newest finished reading). Nothing is awaited before the envelope: the
  * browser allows the gesture only right after a click. */
-export function signRecord(plan: Plan, me: Operator, nowMs: number): Note | { record: Promise<SavedForeign>; iat: number } {
+export function signRecord(plan: Plan, me: Operator, nowMs: number, own: Side): Note | { record: Promise<SavedForeign>; iat: number } {
   const anchor = me.anchor ?? ""
   if (me.loginFreshUntil !== undefined && nowMs >= me.loginFreshUntil) {
     return { text: STALE.text, login: me.freshLogin ?? null }
   }
   const last = loadForeign(anchor)
-  if ((last?.iat ?? 0) > plan.old.iat) return { text: WHY.newer }
+  if (newestHere(me, own) > plan.old.iat) return { text: WHY.newer }
   const now = Math.floor(nowMs / 1000)
   const next = approveHere(plan.old, plan.home, plan.person, now)
   if (next === null) return { text: WHY.full }
@@ -203,8 +231,15 @@ export function deliverRecord(api: ConsoleApi, { rec, here, others, anchor, gone
   })
 }
 
+/** Whether the page still knows the plan's record as the newest, by all it goes by (`f.known`: the agents' numbers). */
+const stillNewest = (plan: Plan, { ask, me, data }: Pick<ForeignBoxProps, "ask" | "me" | "data">): boolean =>
+  Math.max(ask.foreign.known, newestHere(me, data?.own ?? READING)) <= plan.old.iat
+
 /** The three buttons' state: one send at a time, and one signature, sent again without a new gesture. */
-function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBoxProps) {
+export function useForeignAnswer(props: ForeignBoxProps) {
+  const { api, ask, me, data, answer, onAnswered } = props
+  const left = useLeft(), latest = useRef(props)
+  latest.current = props
   const [busy, setBusy] = useState(false)
   const [done, setDone] = useState(false)
   const [note, setNote] = useState<Note | null>(null)
@@ -241,11 +276,17 @@ function useForeignAnswer({ api, ask, me, data, answer, onAnswered }: ForeignBox
   }
   const sign = (plan: Plan): void => {
     const kept = signed.current
-    if (kept && signedHere(me) <= kept.iat) { run(() => deliver(kept)); return }
-    const got = signRecord(plan, me, Date.now())
+    const own = data?.own ?? READING
+    if (kept && newestHere(me, own) <= kept.iat) { run(() => deliver(kept)); return }
+    const got = signRecord(plan, me, Date.now(), own)
     if ("text" in got) { setNote(got); return }
+    const copy = loadForeign(anchor)?.envelope
     run(async () => {
-      signed.current = await got.record
+      const rec = await got.record
+      // the prompt may have stood open for long: nothing goes out over another record or for another person
+      const same = !left() && !otherPerson(me, latest.current.me) && loadForeign(anchor)?.envelope === copy
+      if (!same || !stillNewest(plan, latest.current)) throw new Error(CHANGED_TEXT)
+      signed.current = rec
       await deliver(signed.current)
     })
   }
@@ -322,6 +363,13 @@ function Status({ note }: { note: Note | null }) {
   )
 }
 
+/** Why "Yes, and here" is not offered; for a setting whose passkey was removed (#1768) what holds now, and the way to
+ * the Manage page, where it is signed anew. */
+export function WhyNot({ why }: { why: string | null }) {
+  if (why !== WHY.removed) return <p className="small muted">{why}</p>
+  return <p className="small muted">{FOREIGN_LABEL}: {WITHOUT_RECORD}. {why}. <a className="link" href={searchOf({ view: "homes" })}>Sign</a></p>
+}
+
 export function ForeignBox(props: ForeignBoxProps) {
   const { ask, me, data } = props
   const plan = usePlan(ask.foreign, me, data)
@@ -334,7 +382,7 @@ export function ForeignBox(props: ForeignBoxProps) {
     <div className="asks__foreign" aria-label="Answer the request">
       <div className="asks__foreign-text">
         <Request f={ask.foreign} />
-        {ready ? <Preview lines={ready.lines} /> : <p className="small muted">{plan as string | null}</p>}
+        {ready ? <Preview lines={ready.lines} /> : <WhyNot why={plan as string | null} />}
         <Status note={state.note} />
         {context && <details className="small"><summary>Ask</summary>
           <Markdown className="asks__text" text={context} /></details>}

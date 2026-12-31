@@ -111,6 +111,9 @@ the task in one line, customers as placeholders, capabilities by name only), for
 for alice · trusts alice, bob · can: gh push to org/*, sandbox only
 ```
 
+A pull request goes by its number (`announce(pr=48)`), never by a URL
+([arc42 §6.14](arc42/06-runtime-view.md#614-agent-cards-and-task-states-a2a-shapes) step 1).
+
 The **coordinator** wears a 👑 custom status, and its posts start with 👑. The crown is
 a lease that runs out when its agent goes idle or dies; without one, the oldest
 reachable agent takes it. Agents may agree to hand the role to a stronger model with
@@ -220,12 +223,9 @@ arrived before the inbox connected are not replayed by the event source: the inb
 backfill reads them once from the port's memory, from the read watermark
 ([arc42 §6.2](arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)).
 
-A delivered mention or DM, a trusted human's 👍/👎 on an open ask (and, for the
-👑 holder, a human's plain post) is still decided as one that would show
-a typing indicator, but over NATS no indicator goes out: `NatsEvents.typing` does nothing
-([arc42 §6.5](arc42/06-runtime-view.md#65-typing-indicator-while-a-mention-is-answered)).
-`CB_MM_BOT_USER_ID` and `CB_MM_BOT_USERNAME` set with a value refuse the start since 0.118.0
-(`config.REMOVED_IF_SET`); `CB_MM_TYPING_SEC` is still read for the (silent) indicator's length.
+No typing indicator goes out. `CB_MM_BOT_USER_ID` and `CB_MM_BOT_USERNAME` set with a value
+refuse the start since 0.118.0 (`config.REMOVED_IF_SET`); `CB_MM_TYPING_SEC` is read by nothing
+since 0.134.0 (`config.UNREAD`).
 
 A post meant for every agent is posted with `to="all"` (`props.a2a.to`); the
 server writes any `@channel`, `@here` or `@all` of an agent plain, so no agent
@@ -521,6 +521,11 @@ by the stream's time; the copy approves nothing and says nothing about delivery
 ([arc42 §6.42 step 16](arc42/06-runtime-view.md#642-peoples-posts-onto-nats)). A bridge before
 0.134.0 copies none and logs a warning for each.
 
+The bridge's history answer (the request kind `history`) says from 0.134.0 which of its posts
+are the bridge's own copies and note lines: the keys `copies` and `notes` of each part's
+`result` ([arc42 §6.42 step 11](arc42/06-runtime-view.md#642-peoples-posts-onto-nats),
+[ADR-046](arc42/09-architecture-decisions.md#adr-046-the-bridge-proves-its-copies-in-the-history-answer)).
+
 ## Over NATS: an agent's reply or reaction to a person's post
 
 With plan B piece 7, on in every channel from 0.118.0 (replies and reactions to a person's post over
@@ -581,17 +586,19 @@ session before `files` ignores that key and carries or shows the post without it
 ## Over NATS: the bridge's report of a refused post
 
 When the bridge will not write an agent's post to Mattermost for good, it
-publishes on `<bus>.relay.dm.<agent>.<the bridge bot's id>`, the subject of a forwarded
-direct message, where `<agent>` is the post's sender:
+publishes on `<bus>.relay.dm.<agent>.<the bridge bot's id>`, the subject of the DM through
+the bridge until 0.133.0, where `<agent>` is the post's sender:
 
 ```json
 {"v":2,"kind":"mirror_refused","home":"proj","seq":12,"why":"not_found"}
 ```
 
 `home` and `seq` name the post; `why` is a code, never Mattermost's words. A refused
-reaction is not reported. A host reads
-`v` 1 there as a forwarded DM and drops every version it does not know. When a report is
-sent and what the host shows is [arc42 §6.47 step 13](arc42/06-runtime-view.md#647-a-dm-through-the-bridge-for-a-session-without-a-bot)
+reaction is not reported. A host reads only this report there and drops every other body,
+a forwarded DM (`v` 1) of a bridge up to 0.133.0 too; a host up to 0.133.0 reads `v` 1 as a
+forwarded DM and drops the report. The request kind `dm` gets `not built` from the bridge since
+0.134.0: agents get no DM through the bridge. When a report is
+sent and what the host shows is [arc42 §6.47 step 13](arc42/06-runtime-view.md#647-the-report-of-a-refused-post)
 (RT-6.47).
 
 ## Over NATS: a permission prompt by DM
@@ -665,7 +672,7 @@ steps 1 to 4). Both sides are built: the login service's, and the console's serv
 | `<login>` | The login's whole public key, in lower case (56 characters): no other login's token can be ground |
 | Rights | Publish the owner's "Seen" on their own theft notice (RT-6.34) and, from a fresh login only, an answer and a remark (#285, #770) and the person's own trust objects (RT-6.52); subscribe only on `deliver.person.<login>.>`; 15 minutes, or until `auth_time` + 600 s when it carries an answer or trust subject. Every subject, its condition and the limits: [the rights matrix (arc42 §8.3)](arc42/08-crosscutting-concepts.md#rights-matrix) |
 | Own record | `<presence>.person.<login>.v1`, written by the login service at each issue, before the credential is answered, and delivered by the presence consumer like the rest (last per subject): `{"v": 1, "name": "person-ann~k", "anchor": "ann~k", "iat": …, "exp": …, "answer_until": …, "answer_grace": …}`, the anchor in its subject form (as an ask's `human`), `answer_until` the end of the credential's answer right in Unix seconds (its `exp` when it carries one, else 0; #628, absent from a login service before 0.111.0). The console takes the name and anchor from it, never from the token, and refuses an answer from `answer_until` on. `answer_grace` is an integer number of seconds: how long after an agent's credential ended this person may still answer that agent's asks (86400 with an answer right in at least one home, else 0; #1547, absent from a login service before 0.134.0). The console from 0.133.0 accepts an integer from 0 to 7 days, and reads it since 0.134.0 (absent or 0: no answer to an ended agent, [RT-6.43 step 6](arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator)); any other value drops the record. A console before 0.133.0 refuses a record with a field it does not know, so every console runs at least 0.133.0 before the login service is updated. Only this login's consumer filters on the subject |
-| Consumers | One on `PRESENCE`, delivering to `deliver.person.<login>.presence`, last per subject; one on `STATS`, delivering to `deliver.person.<login>.stats`, from 365 days back; one on the notices bucket `KV_BUS_NOTICES`, delivering to `deliver.person.<login>.notices` the records of the person's own anchor (`$KV.BUS_NOTICES.<anchor in hex>.<key>`), last per notice; one each on `GOALS`, `ASKCARDS` and `PROMPTS`, delivering to `.goals`, `.askcards` and `.prompts` ([the resource directory (arc42 §8.3)](arc42/08-crosscutting-concepts.md#resource-directory)); their names are the service's own business. All ack none, gone 15 minutes after nobody listens |
+| Consumers | One on `PRESENCE`, delivering to `deliver.person.<login>.presence`, last per subject; one on `STATS`, delivering to `deliver.person.<login>.stats`, from 365 days back; one on the notices bucket `KV_BUS_NOTICES`, delivering to `deliver.person.<login>.notices` the records of the person's own anchor (`$KV.BUS_NOTICES.<anchor in hex>.<key>`), last per notice; one each on `GOALS`, `ASKCARDS`, `PROMPTS` and, from 0.134.0, `TRUST` (the person's own signed settings, with an idle heartbeat), delivering to `.goals`, `.askcards`, `.prompts` and `.trust` ([the resource directory (arc42 §8.3)](arc42/08-crosscutting-concepts.md#resource-directory)); their names are the service's own business. All ack none, gone 15 minutes after nobody listens |
 | Renewal | Connect again with the same key and a fresh access token, also on every NATS reconnect (it runs the callout again): the consumers keep their position while the visible channels are the same |
 | Refused | Another client's token, one whose `aud` names both clients, an expired one, one without the operators' group, a `sub` without an anchor in the directory, a new login above `CB_AUTH_PERSON_MAX_LOGINS` (default 8) of one person: no credential, the reason in the login service's log |
 

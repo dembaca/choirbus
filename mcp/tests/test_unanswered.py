@@ -147,7 +147,26 @@ def test_the_words_match_the_stop_hook():
 
     hook = (Path(server.__file__).resolve().parents[3] / "hooks" / "stop-inbox-check.sh").read_text()
     said = "".join(re.findall(r'^\s*answer_reason\+?="([^"]*)"$', hook, re.M)).replace("${UNANSWERED}", "~x post r by a")
-    assert said == turnend.answer([{"channel": "x", "root_id": "r", "author": "a"}])["reason"]
+    assert said == turnend.answer([{"channel": "x", "post_id": "r", "root_id": "r", "author": "a"}])["reason"]
+
+
+@pytest.mark.parametrize(("author", "to"), [("a" * 26, True), ("hu:alice", False)], ids=["an agent", "a person"])
+def test_an_agents_direct_message_is_answered_with_post_message(author, to):
+    """RT-6.2 step 2, #1860: it has no thread, so reply_in_thread is refused; a person's takes it (RT-6.67)."""
+    unanswered.add(UID, server.Post(id="n1:@dm:5", user_id=author, message="please"), channel="", author="x", dm=True)
+    [row] = unanswered.due(UID)
+    assert row.get("to") == ("x" if to else None)
+    where = turnend.answer([row])["reason"].split(". Answer it there")[0].split(": ", 1)[1]
+    assert where == "DM post n1:@dm:5 by x" + (", no thread: post_message(to=x)" if to else "")
+
+
+def test_the_reason_names_the_post_that_waits_and_its_thread():
+    """RT-6.2 step 2, #1860: a newer post in a thread answered before is named itself, with the thread to answer in;
+    a root is named once."""
+    newer = {"channel": "x", "post_id": "p", "root_id": "r", "author": "a"}
+    got = turnend.answer([newer, {**newer, "post_id": "r"}, {**newer, "channel": "DM", "post_id": "d", "root_id": "d"}])
+    assert ": ~x post p by a, thread r; ~x post r by a; DM post d by a. Answer it there" in got["reason"]
+    assert got["posts"] == ["p", "r", "d"]
 
 
 @pytest.mark.asyncio
@@ -158,10 +177,7 @@ async def test_only_a_pushed_post_waits(delivered, monkeypatch):
     from choirbus import channel
 
     class Inbox:
-        async def ack(self, events, typing=False):
-            pass
-
-        def start_typing(self, *a):
+        async def ack(self, events):
             pass
 
     async def nothing(*a):
@@ -172,7 +188,7 @@ async def test_only_a_pushed_post_waits(delivered, monkeypatch):
     for pid in ("a", "b"):
         e = ev("mention", pid)
         it = server._PushItem(item("mention"))
-        it.event, it.batch = e, server._Batch([e])
+        it.event = e
         if pid == "b":
             it[channel.PUSHED] = True
         await server._push_delivered(it)
@@ -205,7 +221,7 @@ async def test_a_held_post_pushed_when_the_crown_returns_waits(delivered):
     pushed at once."""
     e = ev("watched_channel", "c")
     it = server._PushItem(item("watched_channel", for_crown=True))
-    it.event, it.batch = e, server._Batch([e])
+    it.event = e
     await server._pushed_later(it)
     assert [r.post_id[:1] for r in unanswered.read(UID)] == ["c"]
 

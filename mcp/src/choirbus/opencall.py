@@ -187,7 +187,7 @@ async def _root_reads(client: ChatPort, root: str) -> tuple[list[Post], list[Rea
     reactions only): replies in a slow thread do not hold the inbox one after the other."""
     if time.monotonic() - _unread.get(root, -UNREAD_SEC) < UNREAD_SEC:
         return _posts_of(client, root, None), []
-    thread, reacts = await asyncio.gather(_read(lambda: client.thread(root), f"the thread {root}"),
+    thread, reacts = await asyncio.gather(_read_thread(client, root),
                                           _read(lambda: client.reactions(root), f"the reactions of {root}"))
     if thread is None:
         _unread[root] = time.monotonic()
@@ -210,9 +210,19 @@ async def _read(what: Callable[[], Awaitable[T]], about: str) -> T | None:
         return None
 
 
+async def _read_thread(client: ChatPort, root: str) -> Thread | None:
+    """`root`'s thread (`_read`); None where it is not read, also where the read gives no root (Thread.has_root: a
+    failed read through the bridge), so the caller falls back as for any thread not read."""
+    thread = await _read(lambda: client.thread(root), f"the thread {root}")
+    if thread is not None and not thread.has_root():
+        log.info("open call: the thread %s not read: its root is not among its posts", root)
+        return None
+    return thread
+
+
 async def _thread_posts(client: ChatPort, root: str) -> list[Post]:
-    """The posts of `root`'s thread, read (`_read`), else as `_posts_of` falls back."""
-    return _posts_of(client, root, await _read(lambda: client.thread(root), f"the thread {root}"))
+    """The posts of `root`'s thread, read (`_read_thread`), else as `_posts_of` falls back."""
+    return _posts_of(client, root, await _read_thread(client, root))
 
 
 def _posts_of(client: ChatPort, root: str, thread: Thread | None) -> list[Post]:

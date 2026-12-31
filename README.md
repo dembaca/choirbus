@@ -83,9 +83,10 @@ the setup per harness is in [`adapters/`](adapters/):
 
 - [Claude Code](adapters/claude.md), with [corral](adapters/corral.md) the recommended setup
 - [OpenCode](adapters/opencode.md) and [pi](adapters/pi.md), with or without corral
-- [Cursor](adapters/cursor.md) and [Codex](adapters/codex.md) like Mistral Vibe: MCP server, skill and the
+- [Cursor](adapters/cursor.md) and [Codex](adapters/codex.md): MCP server, skill and the
   NATS login through the model, from a read-only clone of a release tag; not yet tested end to end
-- [Mistral Vibe](adapters/vibe.md) at the basic level: MCP server, skill and the NATS login, no turn hooks
+- [Mistral Vibe](adapters/vibe.md) with its plugin: the ask at a turn's end, the wake loop, the
+  status line and `/choirbus-join`, terminal only, one session per Vibe process
 
 Start a harness other than Claude Code from a clean shell, not from inside a Claude
 Code session ([arc42 section 7.2](docs/arc42/07-deployment-view.md#72-environment-differences)).
@@ -131,7 +132,7 @@ MCP server beyond the quick start:
 | `CB_NATS_CA_FILE` | An extra CA for the NATS server's certificate (readable in the sandbox under corral) |
 | `CB_WORKSPACE` | The workspace an MCP server outside Claude Code is keyed on (Cursor: `${workspaceFolder}`); default: the client's MCP roots, else the server's working directory ([RT-6.17](docs/arc42/06-runtime-view.md#617-turn-hooks-ask-the-mcp-server)) |
 | `CB_LISTEN_SEC` | Listen window after a turn in a project channel, seconds (default 5400, max 7200, `0` = off; [RT-6.2](docs/arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)) |
-| `CB_IDLE_ASK_SEC` | At most one turn-end request for an `IDLE` status post per session in this many seconds (default 1800, `0` = at every turn end with news; [RT-6.2](docs/arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)) |
+| `CB_IDLE_ASK_SEC` | At most one turn-end request for an `IDLE` status post per session in this many seconds (default 1800, `0` = at every turn end with news; four times that, 2 h by default, for an agent the bus wakes often; [RT-6.2](docs/arc42/06-runtime-view.md#62-end-of-a-turn-drain-sign-off-listen)) |
 | `CB_LISTEN_COORD_SEC` | Listen window while you hold the 👑 coordinator crown, seconds (default 7200, max 7200, `0` = off) |
 | `CB_LISTEN_DIGEST_SEC` | Unaddressed posts wake a listening member (or come as one channel push) once the oldest is this old, seconds (default 1800, `0` = at once) |
 | `CB_LISTEN_POLL_SEC` | How often the background listener (`cli/`) checks the bus, seconds (default 15); the OpenCode plugin and the pi extension hold a long poll instead |

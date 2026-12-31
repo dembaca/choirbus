@@ -827,7 +827,9 @@ one. A host accepts the current and the next one for the time of the change.
 
 ### A person's lost passkey
 
-The person removes a lost passkey on the console's page "Manage", under "Your Passkeys"; the login service
+The person removes a lost passkey on the console's page "Manage", under "Your Passkeys". From 0.134.0 a dialog
+first shows which settings end with it and offers to sign them again with another passkey
+([RT-6.55 step 5](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)); the login service
 then drops it from their key list record, and their hosts stop counting it
 ([the key list record (RT-6.55)](arc42/06-runtime-view.md#655-a-persons-passkeys-as-the-login-service-states-them-the-key-list-record)).
 Nothing at the host bounds that in time: a console or login service that holds the removal back
@@ -836,11 +838,18 @@ Whoever does not want to rely on that sets `CB_OWNER_PIN` on the host to a pin l
 lost key and restarts the session; the key then no longer counts there, whatever the record
 says (RT-6.55 step 8). With `CB_OWNER_PIN_FILE` already set, a new line in that file is enough,
 no restart. **Check:** in `bus_info.trust.keys` the lost key must not be under `keys`; while the record
-still lists it, its label is under `unpinned`.
+still lists it, its label is under `unpinned`. From 0.134.0 `removed` names it by the first 8 characters of its
+credential id and the day, with the settings that stopped counting because it had signed them
+(`stopped_counting`): the person signs those again on "Manage".
 
 **Replacing a passkey:** add the new one and sign it with the old one, wait until every host lists it
-under `bus_info.trust.keys.approvals` (the first 8 characters of its credential id), sign the settings
-again with it, and only then remove the old one. A host that already remembers the person's keys and
+under `bus_info.trust.keys.approvals` (the first 8 characters of its credential id), and only then remove the
+old one with "Sign with <new key> & remove", which signs the settings again first (before 0.134.0: sign them
+again by hand, then remove). That keeps "Require Signed Approvals" and "Accept foreign requests from" on every host where
+that key counts for approvals; the console offers only a key that does by its list, and says so where some hosts may not count it.
+**A host with a fixed pin (`CB_OWNER_PIN`) does not count a key added later, whatever the dialog shows, also with "Remove only".** **On a host that does not list the remaining passkey under `approvals`, the
+person can approve nothing any more once the old one is removed**, so check first, then remove; the console
+cannot see it. A host that already remembers the person's keys and
 only sees the new key once the one that signed it is gone takes no approval from it; another
 remaining passkey does not help. A host with a fixed pin shows no `approvals`: there the person first
 puts the console's new pin line in place (as below) and checks that the new key's label stands under

@@ -11,7 +11,6 @@ import (
 	"github.com/dembaca/choirbus/services/bridge/internal/agentbots"
 	"github.com/dembaca/choirbus/services/bridge/internal/chatlinks"
 	"github.com/dembaca/choirbus/services/bridge/internal/config"
-	"github.com/dembaca/choirbus/services/bridge/internal/dmrelay"
 	"github.com/dembaca/choirbus/services/bridge/internal/files"
 	"github.com/dembaca/choirbus/services/bridge/internal/goal"
 	"github.com/dembaca/choirbus/services/bridge/internal/history"
@@ -126,6 +125,7 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 		// *store.KV in the interface
 		hist.Copies, hist.PropsPrefix = kv, cfg.Prefix
 		out.threadByBusID = true
+		wireNoteLines(ctx, d, hist)
 	}
 	handlers["history"] = hist.Piece
 	// The console's chat links (#796): the bridge alone knows which Mattermost post is
@@ -160,36 +160,8 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 	out.fileCopies = true
 	// the history names files' ids by the same rule as the live event (RT-6.42 step 2, #528)
 	hist.FileCopies = out.fileCopies
-	// The DM relay (#460, RT-6.47): a session without a Mattermost bot DMs an
-	// agent that reads no NATS DM lane through its OWN bridge-made bot, never
-	// the bridge bot; the recipient bot's replies come back on
-	// <bus>.relay.dm.<agent>.<user id>. Without the agents' own bots every
-	// relay is refused.
-	relay := &dmrelay.Handler{Log: log, BotMarker: agentbots.Marker, PropsPrefix: cfg.Prefix,
-		Publisher: inbound.Confirmed{NC: nc}, BusPrefix: cfg.BusPrefix}
-	if bots != nil {
-		relay.Bots = relayBots{bots}
-	}
-	if cfg.AdminToken != "" {
-		// a reply names its bot's owner only as checked against the owner
-		// Mattermost keeps, which only the admin token reads (#461 review)
-		relay.Owners = adminOwners{mm.New(cfg.MMURL, cfg.AdminToken)}
-	}
-	// ... and by the anchor the login service's account record binds that
-	// owner's account to (#472): without it the bot stays foreign to a
-	// bot-less session whose owners are compared by anchors.
-	relay.Anchors = accounts
-	if me, err := client.Me(ctx); err == nil {
-		relay.BridgeBotID = me
-	} else {
-		log.Warn("bridge: the bridge bot's id was not read; the DM relay cannot refuse it as a recipient", "error", err)
-	}
-	handlers["dm"] = relay.Piece
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		relay.Run(ctx)
-	}()
+	// No piece for the kind "dm": the DM relay went in 0.134.0 (#1746), and an
+	// older host's relay request gets the scaffold's "not built" at once (RT-6.47).
 	rq := &requests.Handler{Log: log, Prefix: cfg.ReqPrefix, Handlers: handlers, Lane: files.Lane()}
 	out.rq = rq
 	wg.Add(1)
@@ -200,6 +172,16 @@ func wireRequests(ctx context.Context, d requestDeps) requestWiring {
 		}
 	}()
 	return out
+}
+
+// wireNoteLines gives the history handler the bridge bot's id, by which it tells
+// the bridge's own note lines in the answer (ADR-046).
+func wireNoteLines(ctx context.Context, d requestDeps, hist *history.Handler) {
+	if me, err := d.client.Me(ctx); err == nil {
+		hist.BridgeBot = me
+	} else {
+		d.log.Warn("bridge: the bridge bot's id was not read; the history answer names no note lines", "error", err)
+	}
 }
 
 // wireSeen gives the prompts' handler the seen bucket, when there is one: never a nil

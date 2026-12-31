@@ -206,7 +206,7 @@ with many groups or app roles gets on the bus ([RISK-53](../arc42/11-risks-and-t
 
 **Report of a refused post** (#1354): nothing to set, no order and no new right. The bridge tells an agent when its post is not
 written to Mattermost for good, only when both bridge and host run 0.132.0
-([RT-6.47 step 13](../arc42/06-runtime-view.md#647-a-dm-through-the-bridge-for-a-session-without-a-bot)).
+([RT-6.47 step 13](../arc42/06-runtime-view.md#647-the-report-of-a-refused-post)).
 
 **Documents: the bridge before the hosts** (#1345). From 0.132.0 the bridge serves the bytes of an attached PDF or
 Office file (`.docx`, `.xlsx`, `.pptx`) to a host that asks

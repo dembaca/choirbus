@@ -12,7 +12,8 @@ image.
   `GET /v1/fleet` as a stream (snapshot, then changes), `/v1/me`, `/v1/asks`,
   `/v1/groups`, `/v1/goals` (`src/api/mockGoals.ts`), `/v1/stats`, `/v1/threads/<id>`. Its data is shaped like
   today's bus and it changes on its own, so the agents list visibly lives
-  without a backend. It is development only: the production bundle carries
+  without a backend. `?own=set` (`ended`, `elsewhere`, `reading`, `unread`; `src/api/mockOwn.ts`) shows the
+  Manage page's signed settings in each state they can be read back in. It is development only: the production bundle carries
   neither the mock nor its sample data.
 - **Two writes: "Seen" and an answer** (ADR-015 stage 1, additions of 2026-11-28 and
   2026-12-05, #285): nothing posts but the owner's "Seen" on their own theft notice
@@ -72,8 +73,8 @@ image.
     branch with the PR chip above the task), grouped by Home, Repo, Owner,
     Status, Version (oldest first, compared by number, "Version unknown" on top; with a
     verified pinned release an older group says "older than v<x.y.z>") or None, with a header per group (a small bar of its states, "n of m
-    reachable", "k working", "n for you", the group's tokens of today with the
-    number of agents they cover) that folds it; a scope switch Mine (the
+    reachable" only where the group has agents of its own, "k working", "n for you", the group's tokens of today with the
+    number of agents they cover, and nothing at its right where no agent of the group states any) that folds it; a scope switch Mine (the
     default: the agents you own), Trusting me (those plus the others' agents that
     name you as trusted) or Everyone (all you may see; each widens the one
     before). In Everyone the groups start folded except those that need you,
@@ -120,6 +121,10 @@ image.
     operator's own node is marked "you", and a click on an agent opens the
     detail drawer over the graph. The graph and both libraries are a chunk of
     their own, imported the first time the strip unfolds.
+  - **Fullscreen** (#1878, RT-6.43 step 12; `src/ui/graphFull.ts`,
+    `src/ui/graph/stage.ts`, `src/ui/graph/FullGraph.tsx`): the button in the
+    graph's head shows the graph alone, laid out per home (no dagre), with the
+    open asks and today's posts above it and the detail drawer beside it.
   - **The lights** (#1644, [RT-6.43 step 16](../../docs/arc42/06-runtime-view.md#643-the-console-on-the-bus-as-its-operator);
     `src/live.ts`, `src/ui/Led.tsx`): on own and trusted agents and their homes. A new light is a class
     with a CSS transition, never a keyframe animation: that would run whenever an element appears.
@@ -173,7 +178,7 @@ image.
     unfold, mark and scroll to (`?view=asks&agent=<asker>&ask=<id>`,
     `askPlace`, #669), the target of every ask link ("Needs you", the drawer's
     asks), with a note when that ask is not in view.
-    It shows the full card, the task rows the agent holds, the session's age
+    It shows the full card, the session's age
     ("on the bus since", the MCP server's bus start, `helloAt`; n/a from an older
     MCP server, #367), the time since its last post, a "Today" block (its tokens in input-token
     equivalents with the raw count in the tooltip, and raw, then the split), its HELLO thread and the

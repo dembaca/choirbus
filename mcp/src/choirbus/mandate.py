@@ -40,6 +40,22 @@ nothing: its author stays an agent, never trusted (RT-6.8, RT-6.11).
 In a home without a coordinator (pattern `ad-hoc` counts, RT-6.62 step 6, #1867) the home's
 mandate counts for nothing: `current` gives none with NO_COORDINATOR, so nothing is marked
 and bus_info says why. The record is kept, and counts again once the home is `coordinator`.
+
+Since #1383 (ADR-025's amendment of 2026-12-30) the record can be the owner's own, signed by
+their passkey: the kind `mandate` of ADR-024, on the trust carrier (offer, as a follow record
+is read), one per home and person, the newest by `iat`; `coordinator` '' ends the mandate, as
+a follow that names nobody ends the follow, and an end is remembered: an older record never
+revives it. Where this host pins the person's key, or a key of theirs was ever pinned
+(`ownerkeys.standing`, the same word an unsigned follow record goes by, #1494), only their
+own record counts and the bridge's never, not even where none of the person's can be read:
+in doubt, no mandate. Without a pin and without a key ever, as before. A host of 0.133.0
+refuses the unknown kind and keeps the bridge's record: nothing changes for it. As a follow's,
+the record is judged at every use (an end, a key removed since, a newer one — each counts at
+once); what cannot be said now (the carrier not read through after a lost connection,
+`follow.carrier_unread`, the pins unusable, the key list not read yet) is no verdict: a task is judged
+again, never kept as none. The named home's channel id comes from the channel directory, as
+`work_channel_id` reads it; where that knows the home not, only the id is taken from the
+bridge's own record of this home, and only where the home it names is the signed coordinator.
 """
 
 from __future__ import annotations
@@ -53,9 +69,12 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from . import a2a, attest, gate, lease, owners, release, stats
+from . import ownerkeys, pinning, trust
+from . import a2a, attest, follow, gate, lease, owners, release, stats
+from .everpinned import MANDATE_CHECKS, NEVER, ONCE
 from .ids import _ID, NATS_POST
 from .model import CrownNotKnown, Mark, NoMandateEndpoint, Post
+from .signedobj import SignedObjectError
 
 if TYPE_CHECKING:
     from .port import ChatPort
@@ -79,6 +98,7 @@ _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 SIGNED = "registrar"
 POST = "post"
+PERSON = "person"  # #1383: the owner's own signed record, on the trust carrier
 
 
 @dataclass(frozen=True)
@@ -96,7 +116,7 @@ class Mandate:
 
     @property
     def role(self) -> str:
-        if self.source == SIGNED:
+        if self.source in (SIGNED, PERSON):
             return f"coordinator of ~{self.home}"
         return f"{a2a.symbol(Mark.CROWN)} of ~{self.home}"
 
@@ -111,12 +131,36 @@ class _Read:
 _reads: dict[str, _Read] = {}     # home id -> the last good read
 _fetched: dict[str, float] = {}   # home id -> when this process last tried
 _judged: dict[str, str] = {}      # TASK root id -> mandate post id, '' none
-_noted: set[tuple[str, ...]] = set()
+_noted: dict[tuple[str, ...], None] = {}   # log lines kept once each, as a follow's (_note)
+NOTED_MAX = 256      # the oldest goes first, so a flood of records cannot grow it
+# The owner's own signed record (#1383), as a follow record is kept: in memory only, replayed
+# by the carrier at every login, judged again at every use; the one with the oldest `iat` goes.
+# A record the key list cannot judge yet is kept too and judged once the keys are read — per
+# home and signer, so that another member's never displaces the owner's own while the list is
+# unread; at the use only the owner's is read. An entry swept while nobody knew the owner is
+# remembered with the reading it fell in: only a new reading brings the records again.
+_person_kept: dict[tuple[str, str], pinning.Checked] = {}  # (home name, signer) -> the newest record
+_person_evicted: dict[str, int] = {}  # a home an entry was swept from while nobody knew the
+# owner -> the reading of the carrier it fell in (follow.reading)
+_PERSON_HOMES = 64
+_HOST_SIDE = frozenset({"not-pinned", "signer-key"})  # as follow.HOST_SIDE: this host's own refusals
+
+
+def _attested_owner() -> str:
+    """The anchor the session's own attestation names, '' where it names none: whoever it
+    names, her entry is never swept — the key list may not be read, the attestation is the
+    login service's word on whose records these are."""
+    try:
+        return ownerkeys._owner()
+    except Exception:  # noqa: BLE001 — no attestation read, no anchor
+        return ""
 
 
 def _note(key: tuple[str, ...], msg: str, *args: object) -> None:
     if key not in _noted:
-        _noted.add(key)
+        _noted[key] = None
+        while len(_noted) > NOTED_MAX:
+            del _noted[next(iter(_noted))]
         log.info(msg, *args)
 
 
@@ -185,10 +229,11 @@ async def _no_coordinator() -> bool:
 
 
 async def _pattern_waits() -> bool:
-    """Whether the home's pattern is not read yet (pattern.waits, RT-6.62 step 5a)."""
+    """Whether the home's pattern is not read yet (pattern.waits, RT-6.62 step 5a), or cannot be judged for want of
+    the session's own login record while an `ad-hoc` record is kept (pattern.own_missing)."""
     from . import pattern
 
-    return await asyncio.to_thread(pattern.waits)
+    return await asyncio.to_thread(lambda: pattern.waits() or pattern.own_missing())
 
 
 async def unread_pattern(client: ChatPort, posts: Sequence[Post], now: float | None = None) -> set[str]:
@@ -233,6 +278,121 @@ def signed() -> bool:
     """Whether the registrar's keys are pinned (CB_RECORD_SIGNERS): then only
     its signed record mandates (step 8), else a trusted human's pinned post."""
     return attest.configured()
+
+
+def offer(raw: bytes, now: float | None = None, *, sender: str = "", home: str = "") -> bool:
+    """An envelope from the trust carrier (#1383): True when it is a mandate record of the
+    person's own key, kept or not; False for anything else, which the carrier drops. It is
+    kept when it verifies against the pins now and is newer by `iat` than the one held for its
+    home, `coordinator` '' ending the mandate and, of the same second, winning. A record the
+    key list cannot judge yet is kept too and judged at every use (#1383): one that comes
+    before the key list counts once the keys are read; a suspension would wait for a newer
+    record, and none may come. `sender` is the anchor the carrier's subject names, `home` its
+    home (`<trust>.<home>.<anchor>`): a record counts only where it is its signer's, and only
+    on its own home's subject — another signer's, another home's, or a subject that names no
+    home (#1383), is dropped without a word."""
+    try:
+        c = pinning.parse_envelope(raw)
+    except SignedObjectError:
+        return False
+    if c.kind != "mandate":
+        return False
+    if not home:
+        _note(("no home", c.digest), "mandate: a record for ~%s not kept: it came on a "
+              "subject that names no home", c.obj["home"])
+        return True
+    if c.obj["home"] != home:
+        _note(("wrong home", c.digest), "mandate: a record for ~%s not kept: it did not come on "
+              "its home's own carrier subject (but ~%s's)", c.obj["home"], home)
+        return True
+    if not sender or sender != c.obj["signer"]:
+        return True
+    state = trust.load()
+    owners = frozenset(p.anchor for p in state.pins)
+    try:
+        pinning.mandate(c, pinning.Host(state, int(time.time() if now is None else now)))
+    except SignedObjectError as exc:
+        if exc.rule in _HOST_SIDE:
+            if not state.unread and owners and c.obj["signer"] not in owners:
+                # the list is read and the signer is nobody this host pins: another member's
+                # record, dropped without a word
+                return True
+            # kept and judged at every use: once the keys are there it verifies, or the key it
+            # was signed with counts here by then
+            _note(("unjudged", c.digest), "mandate: a record for ~%s kept unjudged (%s): %s",
+                  c.obj["home"], exc.rule,
+                  "the key list is not read yet" if state.unread
+                  else "the key it was signed with does not count here yet")
+            _keep_person(c, owners)
+            return True
+        _refused_person(c, exc, sender, state)
+        return True
+    _keep_person(c, owners)
+    return True
+
+
+def _refused_person(c: pinning.Checked, exc: SignedObjectError, sender: str, state: trust.State) -> None:
+    """Another signer's record is dropped without a word; the owner's own gets one line. A record
+    refused for a reason of this host's own is kept instead (offer, #1383), so no suspension
+    remains: what cannot be judged is judged again at every use."""
+    signer, held = c.obj["signer"], _person_kept.get((c.obj["home"], c.obj["signer"]))
+    if not (any(p.anchor == signer for p in state.pins) or held is not None):
+        return
+    _note(("person refused", c.digest), "mandate: a record of this host's owner for ~%s refused: %s",
+          c.obj["home"], exc.rule)
+
+
+def _sweep_person(owners: frozenset[str], attested: str) -> None:
+    """Past _PERSON_HOMES the store evicts: another member's entries first — the list is
+    read (`owners`) and says whose counts — and, where it cannot tell, the signer with the
+    most entries loses their oldest, so that one member of many homes displaces nobody.
+    The anchor the attestation names is never swept, and an entry that falls while nobody
+    knew the owner is remembered with the reading of the carrier it fell in: her entry
+    missing afterwards is a doubt, never a certain none, until an entry of hers comes or a
+    new reading (follow.reading — a lost connection, a denial) has passed without one.
+    Moved out of `_keep_person` only."""
+    while len(_person_kept) > _PERSON_HOMES:
+        keys = list(_person_kept)
+        foreign = [k for k in keys if owners and k[1] not in owners and k[1] != attested]
+        if foreign:
+            drop = min(foreign, key=lambda k: _person_kept[k].obj["iat"])
+        else:
+            spare = [k for k in keys if k[1] != attested]
+            pool = spare or keys  # hers alone cannot fill the store: the limit must hold
+            counted: dict[str, list[tuple[str, str]]] = {}
+            for k in pool:
+                counted.setdefault(k[1], []).append(k)
+            of_most = counted[max(counted, key=lambda s: len(counted[s]))]
+            drop = min(of_most, key=lambda k: _person_kept[k].obj["iat"])
+        if not owners and not attested:  # nobody knew the owner: what fell may have been hers
+            _person_evicted[drop[0]] = follow.reading()
+        _person_kept.pop(drop)
+
+
+def _keep_person(c: pinning.Checked, owners: frozenset[str]) -> None:
+    """The newest by `iat` stays, per home and signer; of the same second the end wins, as a
+    follow's does. An entry of hers that comes ends the doubt of a sweep (_sweep_person)."""
+    key = (c.obj["home"], c.obj["signer"])
+    attested = _attested_owner()
+    if key[1] == attested or key[1] in owners:  # an entry of hers came: the doubt ends
+        _person_evicted.pop(key[0], None)
+    held = _person_kept.get(key)
+    if held is not None and not _newer_person(c, held):
+        return
+    _person_kept[key] = c
+    _sweep_person(owners, attested)
+    if c.obj["signer"] == attested or c.obj["signer"] in owners:
+        # only an entry that can count is worth a line: a host without pins would log every
+        # member's record otherwise
+        log.info("mandate: a record of %s for ~%s kept (%s, until %d)", c.obj["signer"], c.obj["home"],
+                 "ends the mandate" if not c.obj["coordinator"] else f"~{c.obj['coordinator']}", c.obj["until"])
+
+
+def _newer_person(c: pinning.Checked, held: pinning.Checked) -> bool:
+    """By `iat`; of two of the same second, the one that ends the mandate wins."""
+    if c.obj["iat"] != held.obj["iat"]:
+        return bool(c.obj["iat"] > held.obj["iat"])
+    return not c.obj["coordinator"] and c.digest != held.digest
 
 
 async def _signed(client: ChatPort, home: str, old: _Read | None, now: float,
@@ -292,11 +452,214 @@ async def _signed(client: ChatPort, home: str, old: _Read | None, now: float,
                          note=record.note, origin=origin), "", at=now)
 
 
+def _own_name(client: ChatPort) -> str:
+    """This host's own home's name, as a person's record names it (#1383), '' where it cannot
+    be read: then no record counts, in doubt no mandate."""
+    try:
+        return client.work_channel_name.strip().lstrip("~").lower()
+    except Exception as exc:  # noqa: BLE001 — in doubt: no mandate
+        log.info("mandate: the home's name was not read: %s", exc)
+        return ""
+
+
+async def _person_side(now: float) -> bool:
+    """Whether only the owner's own signed record can count for this home (#1383, 7ihd's first
+    finding): this host pins their key, or a key of theirs was ever pinned (`ownerkeys.standing`,
+    the same word an unsigned follow record goes by, #1494) — the bridge's record never stands
+    in for theirs then, not even where none of the person's can be read. False when it counts as
+    before: no pin, and no key ever."""
+    if trust.pinned():
+        return True
+    # the carrier check stays out (#1383): an empty trust stream delivers nothing, and a host
+    # without any passkey would else wait for it forever — the attestation already says whether
+    # a key list ever existed.
+    return (await asyncio.to_thread(ownerkeys.standing, now, MANDATE_CHECKS)).kind != NEVER
+
+
+PIN_ONCE = ("a key of this host's owner was pinned here once and is no more: neither their signed "
+            "record nor the bridge's counts: none holds")
+BRIDGE_NOT_READ = ("the bridge's own record of this home was not read ({why}): the named home's "
+                   "id is not known here")
+HOME_NOT_NAMED = ("the named home ~{home} is not known here and the bridge's own record does not "
+                  "name it ({why}): no mandate")
+HOME_ANOTHER = ("the named home ~{home} is not known here and the bridge's own record names another "
+                "home (~{other}): no mandate")
+HOME_ITSELF = ("the named home ~{home} is this home itself: a mandate never points at the home "
+               "that reads it: no mandate")
+_bridge: dict[str, tuple[float, attest.MandateRecord | None, str]] = {}
+# our home id -> (read at, the record or None, why none counts)
+
+
+async def _own_bridge_record(client: ChatPort, now: float) -> tuple[attest.MandateRecord | None, str]:
+    """The bridge's own mandate record of this home (#1383, 7dw7's first point): where the channel
+    directory knows the coordinator home not, only its id is taken from it, and only where the home
+    it names is the signed coordinator. Read and verified as `_signed` reads it, cached as a crown
+    record is; raises follow._Unsure while it cannot be read, so the mandate is judged again.
+    None with why where none counts (none set, refused, no valid registrar key)."""
+    try:
+        home = await client.work_channel_id()
+    except Exception as exc:  # noqa: BLE001 — in doubt: no mandate
+        raise follow._Unsure(f"the home was not read ({type(exc).__name__}): no mandate") from exc
+    got = _bridge.get(home)
+    if got is None or not 0 <= now - got[0] < (CROWN_RETRY_SEC if got[2] else CROWN_CACHE_SEC):
+        try:
+            token = await client.mandate_record(home)
+        except Exception as exc:  # noqa: BLE001 — tried again soon: no verdict meanwhile
+            log.info("mandate: the bridge's own record not read: %s", exc)
+            got = (now, None, f"not read ({type(exc).__name__})")
+        else:
+            if token is None:
+                got = (now, None, "none set in the console")
+            else:
+                record, why = attest.verify_mandate(token, attest.pinned(), channel_id=home, now=now)
+                got = (now, record, "" if record is not None else why)
+                if record is None:
+                    _note(("own refused", home, why), "mandate: the bridge's own record for %s "
+                          "refused: %s", home, why)
+        _bridge[home] = got
+        while len(_bridge) > JUDGED_MAX:
+            _bridge.pop(next(iter(_bridge)))
+    if got[2].startswith("not read"):
+        raise follow._Unsure(BRIDGE_NOT_READ.format(why=got[2]))
+    return got[1], got[2]
+
+
+async def _coordinator_id(client: ChatPort, name: str, now: float) -> tuple[str, str]:
+    """The channel id of the coordinator home `name` as this session reads it, or why none counts:
+    the channel directory first (get_channel_id, as work_channel_id reads it — over NATS a foreign
+    home is no channel of this session), and where that knows the home not, the bridge's own
+    record of this home (#1383): only the id is taken, and only where the home it names is exactly
+    the signed coordinator — value, end and note stay from the signature. An id that is this home's
+    own (#1383) counts none: a mandate never points at the home that reads it."""
+    try:
+        home_id = await client.get_channel_id(name)
+    except Exception as exc:  # noqa: BLE001 — the bridge's record names the home
+        _note(("home id", name), "mandate: the named home ~%s was not read: %s",
+              name, type(exc).__name__)
+        record, why = await _own_bridge_record(client, now)
+        if record is None:
+            return "", HOME_NOT_NAMED.format(home=name, why=why)
+        if record.home_name != name:
+            return "", HOME_ANOTHER.format(home=name, other=record.home_name or record.home)
+        home_id = record.home
+    try:
+        own = await client.work_channel_id()
+    except Exception as exc:  # noqa: BLE001 — in doubt: no verdict, judged again
+        raise follow._Unsure(f"the home's own id was not read ({type(exc).__name__}): no mandate") from exc
+    if home_id == own:
+        return "", HOME_ITSELF.format(home=name)
+    return home_id, ""
+
+
+async def _person_ground(state: trust.State, now: float) -> "_Read | None":
+    """The ground before the owner's own record can count (#1383): with no pins, an unread key
+    list is a doubt, and a key ever pinned here leaves none of the owner's counting. Moved out
+    of `_person` only — same conditions, order and texts."""
+    if not state.pinned:
+        if state.unread:
+            # the key list is not read yet (#1383): a record that came before it is kept, and
+            # none of this says a pin ever fell — no verdict until the keys are read
+            raise follow._Unsure("the owner's key list is not read yet: no verdict until it is")
+        # the pins fell: the bridge's record does not stand in either, only the owner's own
+        # record can, and a key once pinned never comes back to "never" — as a follow's ground.
+        # The carrier check stays out as in _person_side (#1383).
+        s = await asyncio.to_thread(ownerkeys.standing, now, MANDATE_CHECKS)
+        if s.kind == ONCE:
+            return _Read(None, PIN_ONCE, at=now)
+        raise follow._Unsure(f"whether a key of this host's owner was ever pinned here cannot be "
+                             f"said ({s.why}): no mandate counts until it can")
+    return None
+
+
+async def _person(client: ChatPort, now: float) -> _Read:
+    """The owner's own signed record for this home (#1383) as it holds now, or why none does,
+    judged at every use: an end, a key removed since, a newer record — each counts at once. What
+    cannot be said now raises follow._Unsure, as a follow's does (the carrier not read through
+    after a lost connection — follow.carrier_unread, stricter than a follow's gap, for a mandate
+    spares an ask — the pins unusable, the key list not read yet, the bridge's record not readable): no
+    verdict then, a task is judged again. The bridge's record counts nothing beside it: not even
+    one that cannot be read stands in for it, in doubt no mandate. An end is a read of its own:
+    the mandate is none, and an older record, replayed whenever, revives it not. The named home's
+    id comes from the channel directory (get_channel_id, as work_channel_id reads it), and where
+    that knows the home not, from the bridge's own record (_coordinator_id): none where neither
+    names it."""
+    home = _own_name(client)
+    if not home:
+        raise follow._Unsure("the home's name was not read: no mandate")
+    state = trust.load()
+    ground = await _person_ground(state, now)
+    if ground is not None:
+        return ground
+    if state.problem:
+        raise follow._Unsure(f"the pins cannot be used ({state.problem}): no mandate counts")
+    if why := follow.carrier_unread():
+        raise follow._Unsure(why)
+    # only the owner's own record counts: what another member of the home signed never
+    # displaces it, whatever arrived while the key list could not tell whose counts
+    c = next((_person_kept[(home, p.anchor)] for p in state.pins if (home, p.anchor) in _person_kept), None)
+    if c is None:
+        if _person_evicted.get(home) == follow.reading():
+            # an entry fell in this reading of the carrier while nobody knew the owner: it may
+            # have been hers, and within this reading it cannot come back — none is no verdict
+            # until an entry of hers comes or a new reading has passed without one
+            raise follow._Unsure(f"an entry of ~{home} was swept while this host's owner was not "
+                                 f"known: no verdict until the carrier brings the records again")
+        return _Read(None, "none signed by this host's owner: no mandate", at=now)
+    return await _person_read(client, c, state, home, now)
+
+
+async def _person_read(client: ChatPort, c: pinning.Checked, state: trust.State,
+                       home: str, now: float) -> _Read:
+    """The judgement of the owner's kept record (#1383): verified against the pins now, an
+    end and a key that does not count here each end it, the named home's id from the channel
+    directory or the bridge's record. Moved out of `_person` only — same conditions, order
+    and texts."""
+    try:
+        obj = pinning.mandate(c, pinning.Host(state, int(now)))
+    except SignedObjectError as exc:
+        if exc.rule in _HOST_SIDE:
+            if state.unread:
+                # the key list is not read yet: the record came before it and is kept — judged
+                # again at every use, no verdict meanwhile
+                raise follow._Unsure("the owner's key list is not read yet: no verdict until it is") from exc
+            # the list is read: the key the record was signed with does not count here
+            return _Read(None, f"the key the owner's record was signed with does not count here "
+                               f"({exc.rule}): none holds", at=now)
+        return _Read(None, f"the signed mandate record no longer verifies ({exc}): none holds", at=now)
+    if not obj["coordinator"]:
+        return _Read(None, f"the owner ended the mandate (this home's coordinator) "
+                           f"at {_iso(obj['iat'] * 1000)}", at=now)
+    home_id, why = await _coordinator_id(client, obj["coordinator"], now)
+    if not home_id:
+        return _Read(None, why, at=now)
+    pin = next(p for p in state.pins if p.anchor == obj["signer"])  # the name shown, as a follow's
+    return _Read(Mandate(post=f"mandate-{obj['iat'] * 1000}", home=obj["coordinator"], home_id=home_id,
+                         by=pin.name or obj["signer"], by_id="", at_ms=obj["iat"] * 1000,
+                         until_ms=obj["until"] * 1000, source=PERSON, note=obj["note"]), "", at=now)
+
+
+async def _chosen(client: ChatPort, home: str, old: "_Read | None", now: float,
+                   channel: str, only: bool) -> "tuple[_Read | None, bool]":
+    """The one read of this refresh (#1383, ADR-025's amendment), and whether it is one to keep
+    (a person's never is: it is judged at every use, and a stale one must not outlive its
+    judgement): with the person's key pinned, or one of theirs ever pinned (_person_side), their
+    own signed record for this home alone — the bridge's counts nothing, not even where none of
+    the person's can be read; without that, the registrar's record with keys pinned, else none.
+    None keeps the last good read."""
+    if not channel and await _person_side(now):
+        return await _person(client, now), False
+    if signed():
+        return await _signed(client, home, old, now, "" if channel else home, only), True
+    return _Read(None, NO_KEYS, at=now), True  # no pinned post is read any more (ADR-032, #831)
+
+
 async def refresh(client: ChatPort, now: float | None = None, channel: str = "") -> bool:
-    """Read the home's mandate once (`channel`: a guest channel's, step 9): the
-    registrar's record with keys pinned, else none, and keep it (or
-    why none holds). Whether the read went through; never raises: a failed one
-    keeps the last good result, which still ends at its expiry."""
+    """Read the home's mandate once (`channel`: a guest channel's, step 9): with the person's
+    key pinned their own signed record for this home (#1383), else the registrar's record with
+    keys pinned, else none. Whether the read went through; never raises: a failed one keeps the
+    last good result, which still ends at its expiry. A person's read is never kept as read
+    (7ihd's first finding): it is judged at every use, and a stale one must not outlive its
+    judgement, nor stand in for the bridge's once the pins fall."""
     now = time.time() if now is None else now
     only = switches(client)
     if only is None:  # step 10: nothing is read and nothing kept as read until they are known
@@ -310,35 +673,41 @@ async def refresh(client: ChatPort, now: float | None = None, channel: str = "")
     _fetched[home] = now
     old = _reads.get(home)
     try:
-        if signed():
-            got = await _signed(client, home, old, now, "" if channel else home, only)
-        else:  # no pinned post is read any more (ADR-032, #831): without keys none holds
-            got = _Read(None, NO_KEYS, at=now)
+        got, keep = await _chosen(client, home, old, now, channel, only)
     except Exception as exc:  # noqa: BLE001 — the last good read holds, to its expiry
         log.info("mandate: not read: %s", exc)
         return False
     if got is None:
         return False
-    _reads[home] = got
     m = got.mandate
     if m is not None and (old is None or old.mandate != m):
         log.info("mandate %s by %s (post %s) until %s", m.role, m.by, m.post, _iso(m.until_ms))
     elif m is None and old is not None and old.mandate is not None:
         log.info("mandate %s ended: %s", old.mandate.role, got.why)
+    if keep:
+        _reads[home] = got
+    else:
+        _reads.pop(home, None)  # a person's read: never kept, and an older kept one counts no longer
     return True
 
 
 async def current(client: ChatPort, now: float | None = None,
                   channel: str = "") -> tuple[Mandate | None, str]:
     """The home's mandate now (`channel`: a guest channel's, step 9), read at
-    the first look; else (None, why). An expired one counts as none, logged once."""
-    return await _current(client, now, channel, switches(client))
+    the first look; else (None, why). An expired one counts as none, logged once. What cannot be
+    said now is (None, why) too, never an error: the caller judges again (a task is never kept
+    as none while it is unsure)."""
+    try:
+        return await _current(client, now, channel, switches(client))
+    except follow._Unsure as exc:
+        return None, str(exc)
 
 
 async def _current(client: ChatPort, now: float | None, channel: str,
                    only: bool | None) -> tuple[Mandate | None, str]:
-    """current with the switches read once by the caller (`only`, switches). In a home without a
-    coordinator the home's own mandate is none (RT-6.62 step 6, #1867): nothing read or deleted."""
+    """current with the switches read once by the caller (`only`, switches); raises
+    follow._Unsure where nothing can be said, for the judge to keep no verdict. In a home without
+    a coordinator the home's own mandate is none (RT-6.62 step 6, #1867): nothing read or deleted."""
     if only is not None and not channel and await _no_coordinator():
         return None, NO_COORDINATOR
     return await _kept(client, now, channel, only)
@@ -354,11 +723,24 @@ async def _kept(client: ChatPort, now: float | None, channel: str,
         home = channel or await client.work_channel_id()
     except Exception as exc:  # noqa: BLE001 — no home: no mandate
         return None, f"no home: {exc}"
+    if not channel and await _person_side(now):
+        # #1383: the owner's own record is judged at every use, not as last kept: an end, a key
+        # removed since, a newer record — each counts at once (follow.current, the comment above).
+        # The bridge's record counts nothing beside it, whatever a kept read says: the pins, or a
+        # key of the owner's once pinned, bar it (7ihd's first finding).
+        return _holds(await _person(client, now), now, only)
     if home not in _fetched:
         await refresh(client, now, channel)
     got = _reads.get(home)
-    if got is None:
+    if got is None or (got.mandate is not None and got.mandate.source == PERSON):
+        # a person's read is never kept as read: an older host's memory of one counts not
         return None, "the home's pinned posts not read yet"
+    return _holds(got, now, only)
+
+
+def _holds(got: _Read, now: float, only: bool) -> tuple[Mandate | None, str]:
+    """One read as it holds now: an expired one none, a post read before the switches came on
+    none (step 10), the registrar's record none once it has not been read for a while (step 8)."""
     m = got.mandate
     if m is None:
         return None, got.why
@@ -690,7 +1072,10 @@ async def info(client: ChatPort, now: float | None = None) -> dict[str, Any]:
     """bus_info's mandate (step 6): role, by, until, holder, post; holder
     null with why when nobody may use it; only why when none holds."""
     only = switches(client)
-    m, why = await _current(client, now, "", only)
+    try:
+        m, why = await _current(client, now, "", only)
+    except follow._Unsure as exc:  # nothing can be said now: bus_info names it, no error
+        return {"why": str(exc)}
     if m is None:
         return {"why": why}
     out: dict[str, Any] = {"role": m.role, "by": m.by, "until": _iso(m.until_ms),

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "choirbus-vibe",
+  "description": "Choirbus for Mistral Vibe: the bus's MCP server and skill, with the turn cycle through native Vibe hooks — the end-of-turn ask, the wake loop, the status line and /choirbus-join (#532).",
+  "version": "0.134.0",
+  "author": {
+    "name": "dembaca"
+  },
+  "homepage": "https://dembaca.github.io/choirbus/",
+  "repository": "https://github.com/dembaca/choirbus",
+  "license": "MIT",
+  "keywords": [
+    "mattermost",
+    "multi-agent",
+    "agent-bus",
+    "mcp",
+    "chatops",
+    "coordination"
+  ],
+  "extensions": {
+    "ai.mistral.vibe": {
+      "schemaVersion": 1,
+      "displayName": "Choirbus (Vibe)",
+      "toolNamespace": "choirbusVibe"
+    }
+  }
+}

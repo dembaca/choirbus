@@ -15,12 +15,14 @@ import { loads, unb64u } from "../trust/signedobj"
 import { keyState } from "../trust/unsigned"
 import { settingOfRecord } from "./foreignState"
 import { CLOSED_POLL_MS, FRESH_NOTES } from "./freshLogin"
-import { forget, pageGlobals, render as renderHook } from "./hookTestHelper"
+import { forget, pageGlobals, render as renderHook, listing } from "./hookTestHelper"
 import { popUpWindow } from "./popUpTestHelper"
 import { RATE_WAIT_MS } from "./rateWait"
 import { footOf } from "./signRun"
 import { dueItems, type SignAllIn } from "./signAllRows"
 import { useForeign } from "./useForeign"
+import { ownFound, ownOf } from "./ownInTest"
+import { NONE_FOUND } from "./standing"
 import { useSignAll } from "./useSignAll"
 
 const NOW = Math.floor(Date.now() / 1000)
@@ -48,7 +50,7 @@ const me = { username: "ann", anchor: "ann", freshLogin: "/login?fresh=1", login
 
 function input(patch: Partial<SignAllIn> = {}): SignAllIn {
   const view = patch.view === undefined ? LISTED : patch.view
-  return { api: { ...mockApi(), trustSend }, me, data, view, keys: keyState(view, null), follows: loadFollows("ann"), foreign: foreign(), onMe: undefined, ...patch }
+  return { api: { ...mockApi(), ...listing("b2xk", "bmV3"), trustSend }, me, data, view, keys: keyState(view, null), follows: loadFollows("ann"), foreign: foreign(), onMe: undefined, ...patch }
 }
 const render = (patch: Partial<SignAllIn> = {}) => renderHook(() => useSignAll(input(patch)))
 
@@ -188,16 +190,18 @@ const bob = { ...me, username: "bob", anchor: "bob" } as Operator
 function open(who: Operator, { blocked = false, after = me, real = false }: { blocked?: boolean; after?: Operator; real?: boolean } = {}) {
   const browser = popUpWindow(blocked)
   vi.stubGlobal("window", browser.window)
-  const at: { patch: Partial<SignAllIn> } = { patch: { me: who } }
-  const api = { ...mockApi(), trustSend, me: vi.fn(async () => after) }
+  const at: { patch: Partial<SignAllIn>; own: typeof ownFound } = { patch: { me: who }, own: ownFound }
+  const api = { ...mockApi(), ...listing("b2xk", "bmV3"), trustSend, me: vi.fn(async () => after) }
   const follows = loadFollows("ann") // the page's own state: it does not hear of another tab
   const now = () => renderHook(() => {
     const i = input({ api, follows, onMe: (read) => { at.patch = { ...at.patch, me: read } }, ...at.patch })
-    const own = useForeign({ ...i, mine: null })
+    const own = useForeign({ ...i, mine: null, own: at.own })
     return useSignAll(real ? { ...i, foreign: own } : i)
   })
   now().open()
-  return { ...browser, now, api, set: (patch: Partial<SignAllIn>) => { at.patch = { ...at.patch, ...patch } } }
+  return { ...browser, now, api, set: (patch: Partial<SignAllIn>) => { at.patch = { ...at.patch, ...patch } },
+    /** A record of this number was read back that the page cannot show. */
+    cameBack: (iat: number) => { at.own = ownOf({ ...NONE_FOUND, above: iat }) } }
 }
 type Page = ReturnType<typeof open>
 const idle = (p: Page) => vi.waitFor(() => { expect(p.now().busy).toBe(false) })
@@ -497,6 +501,18 @@ describe("RT-6.64 step 8: a row signs what it shows, as storage holds it at that
     await idle(p)
     expect([states(p), p.now().run?.rows[1].changed, sent()]).toEqual([["ok", "open"], true, ["follow recipes"]])
     expect([loadFollows("ann").docs.on, loadForeign("ann")?.default]).toEqual([false, "nobody"])
+  })
+
+  it.each([["between two rows", 2, 2], ["while the passkey is asked for them", 3, 3]])("a newer record read back %s: the foreign requests leave the list unsent, the follows are signed", async (_when, nth, gestures) => {
+    const p = open(me, { real: true })
+    vi.mocked(sign).mockImplementation(async () => {
+      if (vi.mocked(sign).mock.calls.length === nth) { p.cameBack(NOW + 50); p.now() }
+      return { authenticator_data: "AA", client_data_json: "AA", signature: "AA" } as never
+    })
+    p.now().act.sign()
+    await idle(p)
+    expect([states(p), sent(), vi.mocked(sign).mock.calls.length]).toEqual([["ok", "ok"], follows, gestures])
+    expect(loadForeign("ann")).toEqual(stored)
   })
 
   it.each<[string, number, string[], string[]]>([

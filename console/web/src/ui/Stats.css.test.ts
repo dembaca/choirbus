@@ -52,4 +52,26 @@ describe("Stats.css stays on the Stats page (#284, owner review)", () => {
     expect(narrow).toMatch(/\.stats-asks td\s*\{[^}]*display:\s*flex/)
     expect(narrow).toMatch(/\.stats-asks td::before\s*\{[^}]*attr\(data-label\)/)
   })
+
+  it("keeps the hour labels off the hint, and half of them on a phone (#311)", () => {
+    // the labels hang below the bars: the plot keeps room for them, so the hint and the
+    // hours note come below them instead of lying on top — the labels' 3 px gap below
+    // the bars and their 14 px line make the 17 px it keeps
+    expect(statsCss).toMatch(/\.stats-activity__plot\s*\{[^}]*padding-bottom:\s*17px/)
+    expect(statsCss).toMatch(/\.stats-activity__label\s*\{[^}]*line-height:\s*14px/)
+    const narrow = statsCss.slice(statsCss.indexOf("@media (max-width: 640px)"))
+    expect(narrow).toMatch(/\.stats-activity__label--fine\s*\{[^}]*display:\s*none/)
+  })
+
+  it("gives a category one colour on every card (#311 point 2)", () => {
+    const rule = (cls: string) => statsCss.match(new RegExp(`\\.${cls}\\s*\\{([^}]*)\\}`))?.[1] ?? ""
+    const seg = (c: string) => rule(`stats-stack__seg--${c}`).match(/--seg:\s*var\(--([\w-]+)\)/)?.[1]
+    // the tokens' three categories are three colours, in the bar and in the legend
+    expect(new Set(["task", "overhead", "coordination"].map(seg)).size).toBe(3)
+    // and the traffic card's rows and the overhead share wear the tokens card's colours
+    expect(rule("stats-bars__fill--overhead")).toMatch(new RegExp(`background:\\s*var\\(--${seg("overhead")}\\)`))
+    expect(rule("stats-bars__fill--coordination")).toMatch(new RegExp(`background:\\s*var\\(--${seg("coordination")}\\)`))
+    // what a card counts of asks is the asks' colour, not the work's
+    expect(rule("stats-bars__fill--asks")).toMatch(/background:\s*var\(--ask-fill\)/)
+  })
 })

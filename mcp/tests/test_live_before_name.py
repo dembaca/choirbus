@@ -66,9 +66,8 @@ class Early(Off):
         return got
 
     async def ends(self) -> None:
-        """The process ends without its name, with a bye."""
-        await server._stop_nats_start()
-        await compose.stop_nats(server._client)
+        """The process ends without its name, with a bye that is handled before the next login."""
+        await self.w.end()
 
 
 @pytest.fixture

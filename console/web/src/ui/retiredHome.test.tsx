@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
+import { listing } from "./hookTestHelper"
 import type { HomesAnswer, Operator } from "../api/types"
 import { loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
@@ -10,6 +11,7 @@ import { deliverRecord } from "./ForeignAsk"
 import { SignedApprovals } from "./SignedApprovals"
 import { useApprovals } from "./useApprovals"
 import { signForeign, useForeign } from "./useForeign"
+import { ownFound } from "./ownInTest"
 import { useSettingsSigning } from "./useSettingsSigning"
 
 vi.mock("../trust/passkey", async (orig) => ({
@@ -48,13 +50,13 @@ function storage(): void {
 afterEach(() => { vi.unstubAllGlobals() })
 
 function api() {
-  return { ...mockApi(), trustSend: vi.fn(async (_to: { home: string; envelope: string }) => {}) }
+  return { ...mockApi(), ...listing("a2V5"), trustSend: vi.fn(async (_to: { home: string; envelope: string }) => {}) }
 }
 const sentTo = (a: ReturnType<typeof api>): string[] => a.trustSend.mock.calls.map(([to]) => to.home).sort()
 
 function Page({ homes }: { homes: HomesAnswer | null }) {
-  const a = useApprovals({ api: mockApi(), me, data: homes, mine: [], now: NOW * 1000 })
-  const f = useForeign({ api: mockApi(), me, data: homes, mine: [], view: null, now: NOW * 1000 })
+  const a = useApprovals({ own: ownFound, api: mockApi(), me, data: homes, mine: [], now: NOW * 1000 })
+  const f = useForeign({ own: ownFound, api: mockApi(), me, data: homes, mine: [], view: null, now: NOW * 1000 })
   const s = useSettingsSigning(a, f)
   return <SignedApprovals a={a} f={f} s={s} api={mockApi()} me={me} data={homes ?? answer()} />
 }

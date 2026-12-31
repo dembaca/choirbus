@@ -1109,9 +1109,10 @@ func personVerifier(ctx context.Context, s Settings, bus token.Config) (*token.V
 // whose `aud` names the bus's client or the bus's audience is refused.
 func personTokenConfig(s Settings, bus token.Config) token.Config {
 	pc := bus
-	// The approvers' group stays: a console login writes the account record of
-	// a proven Mattermost account too (RT-6.42 step 3), with the flag its own
-	// token gives; a console client without the group mapper gives false.
+	// The approvers' group stays: a console login writes the identity and
+	// anchor records as an agent's login does (RT-6.42 step 3), with the flag
+	// its own token gives; a console token that says nothing about the group
+	// keeps the flag of the newest token's record.
 	pc.ClientID, pc.Audience = s.Callout.Console.ClientID, ""
 	pc.OtherClients = []string{bus.ClientID}
 	if bus.Audience != "" && bus.Audience != bus.ClientID {

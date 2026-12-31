@@ -534,15 +534,18 @@ func TestFiftyConcurrentLoginsAllGetTheirCredential(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	ref, refs := stopReference()
-	sort.Slice(durs, func(i, j int) bool { return durs[i] < durs[j] })
-	t.Logf("fifty logins at once, client side: min %s, median %s, p90 %s, max %s",
-		durs[0], durs[len(durs)/2], durs[len(durs)*9/10], durs[len(durs)-1])
-	l.settle()
+	// The logins' errors come first: a burst in which no login got through (a CI runner
+	// that stood still for seconds, #1896) shows why, and ends plainly.
 	close(errs)
-	for err := range errs {
-		t.Error(err)
+	reportDistinct(t, errs, 10)
+	ref, refs := stopReference()
+	if len(durs) == 0 {
+		t.Fatalf("none of the 50 logins got its credential")
 	}
+	sort.Slice(durs, func(i, j int) bool { return durs[i] < durs[j] })
+	t.Logf("fifty logins at once, client side: %d got through: min %s, median %s, p90 %s, max %s",
+		len(durs), durs[0], durs[len(durs)/2], durs[len(durs)*9/10], durs[len(durs)-1])
+	l.settle()
 	// no two agents hold one name (fcae45's delta): the consumer's own read
 	taken, err := aliasReads{NATSAttester{NC: svcNC, Stream: "PRESENCE"}}.Taken(
 		context.Background(), "presence.attest.*.v1")
@@ -563,6 +566,33 @@ func TestFiftyConcurrentLoginsAllGetTheirCredential(t *testing.T) {
 	if named < floor {
 		t.Errorf("only %d of the 50 logins carry a readable name, below %d (%.1f reference scans fit the %s budget on this machine now) — the lock starves the burst",
 			named, floor, fit, aliasScanBudget)
+	}
+}
+
+// reportDistinct fails the test with each distinct error of errs and how often it came, the
+// most frequent first and at most `most` of them, so fifty alike errors take one line.
+func reportDistinct(t *testing.T, errs <-chan error, most int) {
+	t.Helper()
+	count := map[string]int{}
+	for err := range errs {
+		count[err.Error()]++
+	}
+	texts := make([]string, 0, len(count))
+	for text := range count {
+		texts = append(texts, text)
+	}
+	sort.Slice(texts, func(i, j int) bool {
+		if count[texts[i]] != count[texts[j]] {
+			return count[texts[i]] > count[texts[j]]
+		}
+		return texts[i] < texts[j]
+	})
+	for i, text := range texts {
+		if i == most {
+			t.Errorf("and %d more distinct errors", len(texts)-most)
+			break
+		}
+		t.Errorf("%d× %s", count[text], text)
 	}
 }
 

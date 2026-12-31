@@ -9,7 +9,7 @@ only, and connects with the operator's Keycloak access token, bare, as the
 connect token; the key signs the server's nonce. The login service issues
 the person's credential and makes the login's consumers. The console never
 derives the person's name: it subscribes by the login alone —
-``deliver.person.<login>.presence``, ``.stats`` and ``.notices``, ``<login>``
+``deliver.person.<login>.presence``, ``.stats``, ``.notices`` and the others below, ``<login>``
 the login's whole public key in lower case — and learns its NATS name and
 anchor from the login's own record, which the service writes at each issue on
 ``<presence>.person.<login>.v1`` (``{"v":1,"name","anchor","iat","exp",
@@ -58,6 +58,7 @@ from collections.abc import Awaitable, Callable, Iterator
 from typing import Any, NamedTuple, Protocol, TypeVar
 from urllib.parse import urlsplit
 
+import httpx
 import nkeys  # type: ignore[import-untyped]
 from nats.aio.client import Client as NatsClient
 from nats.errors import Error as NatsError
@@ -68,8 +69,8 @@ from choirbus import natsbus, signedobj
 from choirbus.natsbus import NO_OWNER
 from choirbus.natsbus import connect_reason as _connect_reason
 
-from . import answers, askcards, config, early, goals, groups, notices, prompt_answer, prompts, reading, service_health, threads, trustsend, verdicts
-from .auth import Refused, Tokens
+from . import answers, askcards, config, early, goals, groups, notices, owntrust, prompt_answer, prompts, reading, service_health, threads, trustsend, verdicts
+from .auth import AuthError, Refused, Tokens
 from .dedupe import Dedupe
 from .fleet import ASK_EXPIRED_SEC, Fleet, Sent
 from .stats_view import StatsBook
@@ -124,6 +125,7 @@ RECORD_LEEWAY_SEC = 60.0   # an own record's iat may lie this far ahead
 RECORD_SPAN_MAX_SEC = 1200.0   # exp at most 20 minutes after iat
 SEEN_ALL_BURST = 10        # "Seen all": the login service takes 10 of an owner's confirmations at once,
 SEEN_ALL_GAP_SEC = 1.1     # then 1 a second (RT-6.34); the rest of the list goes at this gap
+REPLACE_WAIT_SEC = 20.0    # a reader that replaces another has its own record by then, or the old one stays
 CONFIRM_WAIT_SEC = 5.0     # "Seen": how long the route waits for the confirmed record
 
 # the state of a reading whose connect NATS refused until the end (``PersonReader._retry_until``)
@@ -133,9 +135,9 @@ REFUSED = ("refused: the bus refused this login (not an operator or member, unkn
 # nats-py's text of the server's -ERR, lower-cased (#628)
 _PUB_DENIED = re.compile(r'permissions violation for publish to "([^"]*)"')
 # A subscription the credential does not hold: the callout denies deliver.person.<login>.goals,
-# .askcards and .prompts unless the login service made the login's consumer (RT-6.46 step 4,
-# #667, RT-6.43), which it does not without the stream or an anchor (#1109)
-_OPTIONAL_DENIED = re.compile(r'permissions violation for subscription to "deliver\.person\.[^."]+\.(goals|askcards|prompts)"')
+# .askcards, .prompts and .trust unless the login service made the login's consumer (RT-6.46 step 4,
+# #667, RT-6.43, #1595), which it does not without the stream or an anchor (#1109)
+_OPTIONAL_DENIED = re.compile(r'permissions violation for subscription to "deliver\.person\.[^."]+\.(goals|askcards|prompts|trust)"')
 
 
 class Ended(Exception):
@@ -341,6 +343,10 @@ class View:
         # the session's tokens (auth.Keys): the reader's renewals and the calls to
         # the login service as the person (RT-6.50); dropped with the session
         self.keys: Any = None
+        # a reader that is to replace this session's, until it reads (RT-6.52 step 10d, #1595)
+        self._next: PersonReader | None = None
+        self._replaced = owntrust.Replaced()
+        self._replacing = False       # set before the first await, so two retries at once start one reader
         self.stats_lines = 0          # STATS deliveries read; the book keeps the valid ones
 
     def fire(self) -> None:
@@ -363,8 +369,9 @@ class View:
         self._closed = True
         if self._seen_all is not None:
             self._seen_all.cancel()
-        if self.reader is not None:
-            self.reader.stop()
+        for reader in (self.reader, self._next):
+            if reader is not None:
+                reader.stop()
         if self.sender is not None:
             self.sender.wipe()
         if self.keys is not None:
@@ -703,6 +710,64 @@ class View:
             return "unavailable"
         return await self.sender.send(access, req, anchor)
 
+    def own_trust(self) -> dict[str, Any]:
+        """`GET /v1/trust/own`: what this session's own reader got of the person's signed settings."""
+        return owntrust.answer(self.reader, reading.reads(self.reader), self._replacing)
+
+    async def own_trust_retry(self) -> str:
+        """"Try again" on the Manage page: `waiting` waits anew for a heartbeat; where some came and name more records
+        than this reader got, only a new login's consumer reads from the start again, and where all came but the login's
+        own record, only a new login gets one: `replaced`, or `failed` with the reader kept; `later` once REPLACE_MAX readers were replaced in REPLACE_WINDOW_SEC."""
+        old = self.reader
+        if old is None or self._replacing or old.own_trust.state_for(old.anchor) != "unreadable":
+            return "waiting"                      # nothing failed (yet): what runs goes on
+        nobodys = old.own_trust.state() == "complete"
+        if not (old.own_trust.gap or nobodys):
+            old.own_trust.wait_again()
+            return "waiting"
+        if not self._replaced.allowed():
+            return "later"
+        self._replacing = True
+        try:
+            return "replaced" if await self._replace(old) else "failed"
+        finally:
+            self._replacing = False
+
+    async def _replace(self, old: PersonReader) -> bool:
+        """A second reader of the same person beside `old`, with a key of its own; it takes `old`'s place only once its
+        own record came, so the page always has one that reads. Both feed the session's books meanwhile, which order
+        what comes by the stream's own time and sequence. One that does not get there is stopped, and its end never
+        ends the session. No access token, whether refused or because nothing was reached (`OSError`, `TimeoutError`
+        too), is no login tried and uses up none of the limit."""
+        try:
+            access = await self.keys.access()
+        except (AuthError, httpx.HTTPError, OSError, TimeoutError) as exc:   # refused, or not reached: no login was tried
+            log.warning("console: no access token to read a person's settings anew (%s)", type(exc).__name__)
+            self._replaced.not_used()
+            return False
+        if self._closed or self.reader is not old:   # the session or its reader ended during the wait
+            self._replaced.not_used()
+            return False
+        new = old.successor(access)
+        self._next = new
+        new.start()
+        try:
+            reads = await new.issued(REPLACE_WAIT_SEC)
+            if not reads or self._closed or self.reader is not old:
+                return False
+            await old.sent_out()
+            if self._closed or not new.running:      # the session or the new login ended during the wait
+                return False
+            self.reader, self._next = new, None
+            new.take_over(old)
+            old.stop()
+            self.fire()
+            return True
+        finally:
+            if self._next is new:                    # also cancelled: the old one stays
+                self._next = None
+                new.stop()
+
     def agent_stats(self) -> list[dict[str, Any]]:
         """`/v1/agent-stats`: the per-agent rows of this session's STATS lines, only of
         the agents whose attestation names the operator's anchor as owner or trusted
@@ -853,17 +918,21 @@ class _Publisher:
 
     def _optional_denied(self, text: str) -> bool:
         """The server's refusal of a subscription to a deliver subject this login holds no consumer
-        for (goals, askcards, prompts; #1109): expected where the login service made none (its
+        for (goals, askcards, prompts, trust; #1109): expected where the login service made none (its
         stream is off, or the login has no anchor), so one info line a kind, not a NATS error at
         each login; the reading goes on without that part. True when `text` is such a refusal."""
         m = _OPTIONAL_DENIED.search(text.lower())
         if m is None:
             return False
+        self._told_no(m.group(1))
         if m.group(1) not in self._optional_said:
             self._optional_said.add(m.group(1))
             log.info("console: no %s consumer for this login (the login service made none): not shown",
                      m.group(1))
         return True
+
+    def _told_no(self, what: str) -> None:
+        """NATS refused the subscription to `what`: only a reader has one."""
 
     def _note_error(self, text: str, conn: object = None) -> None:
         """A publish NATS refused (its -ERR, which nats-py hands to the error callback
@@ -1096,14 +1165,18 @@ class PersonReader(_Publisher):
         self.deliver_prompts = f"{base}.prompts"
         self.deliver_notices = f"{base}.notices"
         # the answers of the console's requests (#796): one wildcard under the login's own
-        # deliver right, not one subscription per request — eight subscriptions is all the
-        # credential allows (maxPersonSubs)
+        # deliver right, not one subscription per request — with the login's consumers
+        # (and the trust consumer, #1595) and this wildcard an operator holds eight
+        # deliver subjects, and the thread reads' own come on top (maxPersonSubs ten)
         self.deliver_req = f"{base}.req.>"
         # the login's reads run one at a time (#796): the login service makes one consumer
         # per login, so a second read's would delete the first's mid-delivery
         self.read_lock = asyncio.Lock()
         # the chat link requests waiting for their answer, by request id
         self._req_answers: dict[str, asyncio.Future[bytes]] = {}
+        # from 0.134.0 the login's trust consumer: what the person signed, read back (#1595, RT-6.52 step 10d)
+        self.deliver_trust = f"{base}.trust"
+        self.own_trust = owntrust.OwnTrust(settings.trust_subject)
         self.record_subject = f"{settings.presence_subject}.{PERSON}.{self.login}.v1"
         self.name: str | None = None            # from the login's own record
         self.anchor: str | None = None
@@ -1135,6 +1208,7 @@ class PersonReader(_Publisher):
         self._notices = Dedupe()
         self._started = time.time()
         self.failing = reading.Failing()
+        self._trial = False                     # beside a reader it is to replace: one connect, no second try
 
     # --- the seam: one connection with this login's key -------------------------
 
@@ -1142,6 +1216,36 @@ class PersonReader(_Publisher):
 
     def start(self) -> None:
         self._task = asyncio.create_task(self._run(), name="console-login")
+
+    def successor(self, access: str) -> PersonReader:
+        """A reader for the same person and session with a key of its own (`View._replace`). Its end ends no session
+        before `take_over`."""
+        new = PersonReader(self.settings, Tokens(access, ""), self._renew, self.view, until=self.until,
+                           on_end=lambda: None, renew_sec=self.renew_sec, member=self.member,
+                           early_limits=self.early.limits)
+        new._trial = True
+        return new
+
+    async def issued(self, wait: float) -> bool:
+        """Whether this reader's own record came within `wait` seconds; False as soon as its reading ends."""
+        assert self._task is not None
+        record: asyncio.Future[Any] = asyncio.ensure_future(self._record.wait())
+        either: set[asyncio.Future[Any]] = {record, self._task}
+        try:
+            await asyncio.wait(either, timeout=wait, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            record.cancel()
+        return self._record.is_set() and self.running
+
+    async def sent_out(self) -> None:
+        """Waits, for IN_FLIGHT_SEC at most, until a send under way on this reader has its answer."""
+        with contextlib.suppress(asyncio.TimeoutError):
+            async with asyncio.timeout(early.IN_FLIGHT_SEC):
+                async with self._answering:
+                    pass
+
+    def take_over(self, old: PersonReader) -> None:
+        self._on_end, self._trial = old._on_end, False
 
     def stop(self) -> None:
         """Logout or the session's end: close and drop key and tokens."""
@@ -1275,6 +1379,8 @@ class PersonReader(_Publisher):
     def _connect_failed(self, exc: Exception) -> bool:
         """Note a failed connect in the state; whether NATS refused it."""
         self.failing.failed()
+        if self._trial:   # a refusal costs the console's address with the login service: never repeated
+            raise Ended("refused: no second login beside the first") from None
         if "authorization" not in str(exc).lower():
             self.state = "waiting: the bus is unreachable"
             return False
@@ -1400,7 +1506,12 @@ class PersonReader(_Publisher):
             await asyncio.sleep(backoff)
             return None
 
+    def _told_no(self, what: str) -> None:
+        if what == "trust":
+            self.own_trust.deny()
+
     def _join_all(self, conn: int) -> None:
+        self.own_trust.join(conn)
         for seen in (self._presence, self._stats, self._goals, self._askcards, self._prompts, self._notices):
             seen.join(conn)
 
@@ -1479,6 +1590,10 @@ class PersonReader(_Publisher):
             if waiter is not None and not waiter.done():
                 waiter.set_result(msg.data)
 
+        async def trust_record(msg: Any) -> None:
+            # raw: the page judges it; a heartbeat has no reply and is read too
+            self.own_trust.take(msg.subject, msg.data, msg.headers, msg.reply, conn)
+
         await nc.subscribe(self.deliver_presence, cb=presence)
         if not self.member:
             # a member's reader has no stats consumer and its subscribe right denies the subject
@@ -1501,6 +1616,8 @@ class PersonReader(_Publisher):
         except Exception as exc:   # a login service before the requests: none are answered
             log.warning("console: no request answers subscription (%s)", exc)
         await nc.subscribe(self.deliver_notices, cb=notice)
+        # silent with a login service before 0.134.0, refused by one that could not make the consumer
+        await nc.subscribe(self.deliver_trust, cb=trust_record)
         await nc.flush()
 
     async def confirm(self, key: str) -> bool:

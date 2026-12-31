@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from test_foreigngate import AGENT, HOME, OWNER_ID, STRANGER, TEXT, _setting, gatehost  # noqa: F401
+from test_foreigngate import AGENT, HOME, OWNER_ID, STRANGER, TEXT, _setting, gatehost, proven  # noqa: F401
 from test_foreigngate_rejudge import MM_SECOND, _judging, _two_held, _wait_setting
 from test_foreigngate_release import (MM_POST, FullInbox, Port, _gate, _held, _person_post, _react,  # noqa: F401
                                       _restart, quick)
@@ -445,9 +445,10 @@ def test_a_bridge_copy_edited_after_the_hold_is_held_again_under_the_old_release
     foreignhold.hold(_entry(12, post=nats_post, ask="n1:x:1", answer=foreignentry.ONCE))
     at = foreignhold.held_for(AGENT)[nats_post].at
     copy = _copy(3, nats_post)
-    assert [p.message for p in asyncio.run(foreignview.shown(Port(), [copy], AGENT))] == [copy.message]
+    said = proven(Port(), copy)
+    assert [p.message for p in asyncio.run(foreignview.shown(said, [copy], AGENT))] == [copy.message]
     edited = dataclasses.replace(copy, message="something else", edit_at=(at + 5) * 1000)
-    assert asyncio.run(foreignview.shown(Port(), [edited], AGENT))[0].message != edited.message
+    assert asyncio.run(foreignview.shown(said, [edited], AGENT))[0].message != edited.message
 
 
 # --- doubt about the setting -----------------------------------------------------------------------------------
@@ -508,6 +509,7 @@ def test_a_stranger_s_reply_under_a_copied_root_of_the_agent_is_held_under_nobod
     reply = Post(id=MM_POST, channel_id="c", root_id=copy.id, user_id=STRANGER, create_at=int(time.time() * 1000),
                  message="8080, and " + TEXT)
     client.memory.update({nats_root.id: nats_root, copy.id: copy, reply.id: reply})
+    proven(client, copy, of=(nats_root,))
     monkeypatch.setattr(server, "_get_client", lambda: client)
     item = {"post": {"root_id": copy.id}}
     server._my_threads.discard(copy.id)

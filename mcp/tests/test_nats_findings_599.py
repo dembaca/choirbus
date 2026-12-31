@@ -194,22 +194,6 @@ async def test_bus_info_without_a_bot_names_trusted_humans_and_the_attestation(
 
 # --- RT-6.15 over NATS: the other paths an agent's text takes to people --------------------------
 
-async def test_a_dm_relayed_by_the_bridge_goes_out_guarded(monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.36 step 7: the bridge posts the text into the DM as it gets it."""
-    from choirbus import requests
-
-    sent: list[dict[str, Any]] = []
-
-    async def fake_request(bus: Any, kind: str, payload: Any = None, **kw: Any) -> Any:
-        sent.append({"kind": kind, **payload})
-        return {"post": "p" * 26, "channel": "d" * 26}
-
-    monkeypatch.setattr(requests, "request", fake_request)
-    port, _inner, _fake = make()
-    assert await port.dm_relay("bob-bot", f"see {EVIL}") == "bob-bot"
-    assert [s["text"] for s in sent] == [f"see {GUARDED}"]
-
-
 async def test_a_permission_prompt_and_its_note_go_out_guarded(monkeypatch: pytest.MonkeyPatch) -> None:
     """Plan B piece 10 (RT-6.42 step 7): the bridge DMs the prompt and its notes to the human."""
     from choirbus import requests

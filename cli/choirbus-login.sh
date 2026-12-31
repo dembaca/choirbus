@@ -185,6 +185,9 @@ waiting_lines() {
   code="$(field code)"
   [[ "$code" =~ ^[A-Za-z0-9]{4,10}(-[A-Za-z0-9]{4,10})?$ ]] || code=""
   if [[ -n "$link" && -n "$code" ]]; then
+    local notice
+    notice="$(field notice)"  # another console's passkeys are known here (#1400): before the link
+    [[ -n "$notice" ]] && echo "$notice"
     echo "Link: ${link}"
     echo "Code: ${code}"
     echo "To approve: open the link, log in and type the code."

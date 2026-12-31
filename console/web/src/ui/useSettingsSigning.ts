@@ -1,14 +1,14 @@
 import { useState } from "react"
-import { loadForeign } from "../trust/foreignStore"
 import { changedForeignHomes } from "./foreignState"
 import type { Approvals } from "./useApprovals"
 import type { Foreign } from "./useForeign"
 
 export type Step = "approvals" | "foreign"
 
-/** The gestures still to come: which record each signs, and the number of the `foreign-requests` record the
- * question showed its persons from. */
-export interface Flow { steps: Step[]; at: number; wanted: "picked" | "renew"; seen: number }
+/** What each question was opened over: the settings as the page showed them (`basisOf`, standing.ts). */
+export type Seen = Record<Step, string>
+/** The gestures still to come: which record each signs, and what the first question was opened over. */
+export interface Flow { steps: Step[]; at: number; wanted: "picked" | "renew"; seen: Seen }
 
 const stepsOf = (approvals: boolean, foreign: boolean): Step[] =>
   [...(approvals ? ["approvals" as const] : []), ...(foreign ? ["foreign" as const] : [])]
@@ -33,32 +33,48 @@ const signsAtClick = (steps: Step[], wanted: Flow["wanted"], quiet?: (wanted: Fl
 const approvalsWanted = (a: Approvals, wanted: Flow["wanted"]): "renew" | "off" | "picked" =>
   wanted === "picked" && a.asks ? "off" : wanted
 
+/** Whether the setting is still the one a question was opened over, and may be signed. */
+const holds = (step: Step, seen: Seen, a: Approvals, f: Foreign): boolean => {
+  const s = step === "foreign" ? f : a
+  return !s.locked && s.basis === seen[step]
+}
+
 /** One "Sign", "Discard" and "Renew" over the two records (ADR-045 point 2, "two records, two gestures"). Signed
  * approvals alone go their own way, as before. With foreign requests among them the page asks before each
- * gesture and shows who will be approved; a gesture that fails leaves the ones before it signed. */
+ * gesture and shows who will be approved; a gesture that fails leaves the ones before it signed. A question whose
+ * setting changes or locks meanwhile closes: the page shows the present state. */
 export function useSettingsSigning(a: Approvals, f: Foreign, quiet?: (wanted: Flow["wanted"]) => boolean) {
-  const [flow, setFlow] = useState<Flow | null>(null)
-  const [asksOff, setAsksOff] = useState(false)
+  const [opened, setFlow] = useState<Flow | null>(null)
+  // a gesture that runs changes the setting itself, and checks it itself
+  const flow = opened !== null && (a.busy || f.busy || holds(opened.steps[opened.at], opened.seen, a, f)) ? opened : null
+  if (opened !== flow) setFlow(null)
+  // what goes on after "Turn signing off?"
+  const [asked, setAsked] = useState<{ wanted: Flow["wanted"]; seen: Seen } | null>(null)
+  const asksOff = asked !== null && holds("approvals", asked.seen, a, f) ? asked.wanted : null
+  if (asked !== null && asksOff === null) setAsked(null)
+  const ask = (wanted: Flow["wanted"]): void => { setAsked({ wanted, seen: { approvals: a.basis, foreign: f.basis } }) }
   const open = (wanted: Flow["wanted"], steps: Step[]): void => {
     // the foreign record alone, with nobody to show and nothing to lose: the click is the gesture (#1594)
     if (signsAtClick(steps, wanted, quiet)) { void f.sign(wanted); return }
-    f.reload()
-    setFlow({ steps, at: 0, wanted, seen: loadForeign(f.anchor)?.iat ?? 0 })
+    setFlow({ steps, at: 0, wanted, seen: { approvals: a.reload(), foreign: f.reload() } })
   }
   const picked = (): void => { open("picked", pickedSteps(a, f)) }
+  /** Signed approvals alone go without a question while they still run: nothing changes then. */
+  const renewed = (): void => {
+    if (!f.renewable && a.ended === null) { a.renew(); return }
+    open("renew", stepsOf(a.renewable, f.renewable))
+  }
   const next = (was: Flow): void => { setFlow(was.at + 1 < was.steps.length ? { ...was, at: was.at + 1 } : null) }
   /** The click that starts one gesture: nothing is awaited before it. */
   const gesture = (): void => {
     if (flow === null) return
     const step = flow.steps[flow.at]
-    // another tab signed meanwhile: show who is approved now before asking again
-    if (step === "foreign" && (loadForeign(f.anchor)?.iat ?? 0) !== flow.seen) { open(flow.wanted, flow.steps.slice(flow.at)); return }
     const done = step === "foreign" ? f.sign(flow.wanted) : a.go(approvalsWanted(a, flow.wanted))
     void done.then((signed) => { if (signed) next(flow); else setFlow(null) })
   }
   const pending = a.pending || f.pending
   return {
-    pending, flow, asksOff, gesture,
+    pending, flow, asksOff: asksOff !== null, gesture,
     busy: a.busy || f.busy,
     unsigned: f.unsigned && f.pending,
     renewable: !pending && (a.renewable || f.renewable),
@@ -66,17 +82,18 @@ export function useSettingsSigning(a: Approvals, f: Foreign, quiet?: (wanted: Fl
     sign: (): void => {
       if (!f.pending) { a.sign(); return }
       const asks = a.asks && pickedSteps(a, f).includes("approvals")
-      if (asks) setAsksOff(true)
+      if (asks) ask("picked")
       else picked()
     },
-    renew: (): void => {
-      if (!f.renewable) { a.renew(); return }
-      open("renew", stepsOf(a.renewable, true))
-    },
+    renew: (): void => { if (a.renewable && a.renewsOff) ask("renew"); else renewed() },
     discard: (): void => { a.discard(); f.discard() },
-    cancel: (): void => { setFlow(null); setAsksOff(false) },
-    confirmOff: (): void => { setAsksOff(false); picked() },
+    cancel: (): void => { setFlow(null); setAsked(null) },
+    confirmOff: (): void => { setAsked(null); if (asksOff === "renew") renewed(); else picked() },
   }
 }
 
-export type SettingsSigning = ReturnType<typeof useSettingsSigning>
+/** What useHomeSettings adds (#1812, `signGate`): `noRight` with `why` where a picked home, or every home of
+ * the person's own agents, may not be written — the "Sign" of what is picked stays off, in the box as in the
+ * row; `boxOff`, its tooltip, where none of her agents' homes may be written at all — "Renew" and the "Sign"
+ * of what waits for a signature stay off too. Each is set only then. */
+export type SettingsSigning = ReturnType<typeof useSettingsSigning> & { noRight?: boolean; why?: string; boxOff?: string }

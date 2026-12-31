@@ -2,12 +2,13 @@ import { renderToStaticMarkup } from "react-dom/server"
 import type { ReactNode } from "react"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
+import { listing } from "./hookTestHelper"
 import { TrustRefused, type HomesAnswer, type MyAgent, type Operator } from "../api/types"
 import { lacking, loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
 import { chatApprovalLevel, loads, parse, unb64u } from "../trust/signedobj"
 import { approvalHomes, sendAgain, signApprovals, targetsOf } from "./approvalsSign"
 import { ApprovalsCell, ApprovalsSelect, memberApprovals } from "./ApprovalsHome"
-import { boxState, holding, levelShown, newerElsewhere, NO_PICKS, pairHome, NUMBER_AHEAD_SEC, statedNumber, statedText, type Picks } from "./approvalsState"
+import { boxState, holding, levelShown, approvalNumbers, NO_PICKS, pairHome, NUMBER_AHEAD_SEC, statedNumber, statedText, type Picks } from "./approvalsState"
 import { OffDialog, OFF_QUESTION, OFF_WARNING, SignedApprovals } from "./SignedApprovals"
 import { settlesPick, useApprovals, type Approvals } from "./useApprovals"
 import { useForeign } from "./useForeign"
@@ -17,6 +18,8 @@ vi.mock("../trust/passkey", async (orig) => ({
   ...(await orig<typeof import("../trust/passkey")>()),
   sign: vi.fn(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" })),
 }))
+import { NONE_FOUND, standingOf, statedTop } from "./standing"
+import { ownFound } from "./ownInTest"
 import { sign } from "../trust/passkey"
 
 const NOW = 1_800_000_000
@@ -42,8 +45,8 @@ afterEach(() => { vi.unstubAllGlobals() })
 function Page({ now, mine, who = me, show }: {
   now: number; mine: readonly MyAgent[] | null | undefined; who?: Operator; show?: (a: Approvals) => ReactNode
 }) {
-  const a = useApprovals({ api: mockApi(), me: who, data, mine, now: now * 1000 })
-  const f = useForeign({ api: mockApi(), me: who, data, mine, view: a.view, now: now * 1000 })
+  const a = useApprovals({ own: ownFound, api: mockApi(), me: who, data, mine, now: now * 1000 })
+  const f = useForeign({ own: ownFound, api: mockApi(), me: who, data, mine, view: a.view, now: now * 1000 })
   const s = useSettingsSigning(a, f)
   return <>{show ? show(a) : <SignedApprovals a={a} f={f} s={s} api={mockApi()} me={who} data={data} />}</>
 }
@@ -52,6 +55,10 @@ const box = (now = NOW, mine: readonly MyAgent[] | null = null): string =>
 const agent = (home: string, approvals?: MyAgent["approvals"]): MyAgent =>
   ({ name: `${home}-${approvals?.level ?? "old"}`, home, last_login: 0, ...(approvals ? { approvals } : {}) })
 const picks = (def: Picks["def"], homes: Picks["homes"] = {}): Picks => ({ def, homes })
+
+/** Whether the page says that a newer record than `last` was signed elsewhere, once everything was read. */
+const newerElsewhere = (last: { iat: number }, mine: readonly MyAgent[] | null | undefined): boolean =>
+  standingOf({ saved: last, stated: statedTop(approvalNumbers(mine), NONE_FOUND, NOW), mine, side: NONE_FOUND, over: null }) === "elsewhere"
 
 describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
   it("shows All, every class signed and nothing to renew where this browser signed nothing", () => {
@@ -66,7 +73,7 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     expect(html).not.toContain(">Sign<")
   })
 
-  it("shows what this browser signed, its end and Renew; after the end All holds again", () => {
+  it("shows what this browser signed, its end and Renew; after the end no level is pressed, and Renew takes it", () => {
     storage()
     saveApprovals("ann", saved({ until: NOW + 20 * 86400, exp: NOW + 20 * 86400 }))
     const html = box()
@@ -75,8 +82,14 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     expect(html).toContain("until ")
     expect(html).toContain('aria-label="Renew"')
     const late = box(NOW + 20 * 86400)
-    expect(late).toMatch(/aria-pressed="true">All</)
-    expect(late).not.toContain("Renew")
+    expect(late).not.toContain('aria-pressed="true"')
+    expect(late).toMatch(/term-soon">.*ended /)
+    expect(late).toContain('aria-label="Renew"')
+    expect(late.match(/data-signed="true"/g)).toHaveLength(3) // "All" holds again
+    // "All" ends in nothing else: it stays pressed
+    saveApprovals("ann", saved({ iat: NOW + 1, default: "all" }))
+    expect(box(NOW + 100)).toMatch(/aria-pressed="true">All</)
+    expect(box(NOW + 100)).not.toContain("ended ")
   })
 
   it("marks its end and Renew amber in the last 7 days, and nothing where All holds (#1493)", () => {
@@ -146,7 +159,7 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     expect(show(me)).toContain("<select")
   })
 
-  it("shows All and no Renew once an agent states a newer number than this browser signed", () => {
+  it("locks the setting, with Start over, once an agent states a newer number than this browser signed", () => {
     storage()
     saveApprovals("ann", saved({ homes: [{ home: "shop", level: "none" }], failed: ["shop"] }))
     const same = [agent("shop", { level: "most", until: NOW + 100, iat: NOW })]
@@ -156,7 +169,10 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     expect(newerElsewhere(saved(), [agent("shop"), { ...agent("acme"), approvals: { level: "all" } }])).toBe(false)
     expect(box(NOW, same)).toContain('aria-label="Renew"')
     const html = box(NOW, later)
-    expect(html).toMatch(/aria-pressed="true">All</)
+    expect(html).toMatch(/<fieldset class="approvals-levels" aria-label="Require Signed Approvals" disabled="">/)
+    expect(html).not.toMatch(/aria-pressed="true">(All|Host only|Off)/)
+    expect(html).toContain("Changed elsewhere")
+    expect(html).toContain('aria-label="Start over: Require Signed Approvals"')
     expect(html).not.toContain("Renew")
     expect(html).not.toContain("Send again")
     expect(html).not.toContain("until ")
@@ -200,7 +216,7 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     }
   })
 
-  const api = (refuse: Record<string, string> = {}) => ({ ...mockApi(), trustSend: vi.fn(async ({ home }: { home: string; envelope: string }) => {
+  const api = (refuse: Record<string, string> = {}) => ({ ...mockApi(), ...listing("a2V5"), trustSend: vi.fn(async ({ home }: { home: string; envelope: string }) => {
     const state = refuse[home]
     if (state !== undefined) throw new TrustRefused(state, 403, state === "login_stale" ? "/login?fresh=1" : null)
   }) })
@@ -240,7 +256,7 @@ describe("RT-6.52 the Manage page's Default Settings box (#1379)", () => {
     // another browser with a fast clock signed: the withdrawal must still be the newest
     const got = await run(api(), { level: "all", stated: statedNumber([at(NOW + 90)], NOW) })
     expect(got.saved?.iat).toBe(NOW + 91)
-    expect(newerElsewhere(got.saved, [at(NOW + 90)])).toBe(false)
+    expect(newerElsewhere(got.saved ?? { iat: 0 }, [at(NOW + 90)])).toBe(false)
   })
 
   it("numbers a record after the one signed last, even with a clock that went back", async () => {

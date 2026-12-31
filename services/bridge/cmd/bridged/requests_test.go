@@ -90,7 +90,8 @@ func equal(a, b []string) bool {
 // #346: the lab runs the bridge without the agents' own bots and with CB_BRIDGE_REQ_PREFIX set. The
 // 0.105.0 bridge panicked at its start there (an assignment into the nil map the agent status returned),
 // and no test started the wiring that way. Each case below starts it as the lab does, with the
-// admin token absent and present: the permission, history, file, goal and DM pieces are wired,
+// admin token absent and present: the permission, history, file and goal pieces are wired (no DM
+// relay since 0.134.0: an older host's "dm" gets "not built", RT-6.47),
 // nothing panics and every goroutine ends with the context.
 func TestTheRequestWiringStartsWithoutAgentBotsAsTheLabRunsIt(t *testing.T) {
 	for _, token := range []string{"", "admin-token"} {
@@ -103,7 +104,7 @@ func TestTheRequestWiringStartsWithoutAgentBotsAsTheLabRunsIt(t *testing.T) {
 			if rw.rq == nil || !rw.permissionDMs || !rw.fileCopies {
 				t.Fatalf("not wired: %+v", rw)
 			}
-			if got, want := pieces(rw), []string{"dm", "file", "goal", "history", "permission"}; !equal(got, want) {
+			if got, want := pieces(rw), []string{"file", "goal", "history", "permission"}; !equal(got, want) {
 				t.Fatalf("pieces %v, want %v (no header piece without the agents' own bots)", got, want)
 			}
 			stop()
@@ -117,7 +118,7 @@ func TestTheRequestWiringWithTheAgentsOwnBotsAddsTheAgentStatusHeader(t *testing
 		if rw.rq == nil || !rw.permissionDMs || !rw.fileCopies {
 			t.Fatalf("not wired: %+v", rw)
 		}
-		if got, want := pieces(rw), []string{"dm", "file", "goal", "header", "history", "permission"}; !equal(got, want) {
+		if got, want := pieces(rw), []string{"file", "goal", "header", "history", "permission"}; !equal(got, want) {
 			t.Fatalf("token %q: pieces %v, want %v", token, got, want)
 		}
 		stop()

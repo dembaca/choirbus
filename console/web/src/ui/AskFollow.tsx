@@ -77,7 +77,7 @@ export function useFollowOffers(api: ConsoleApi, me: Operator | null, onFollow: 
     if (!on) return
     let live = true
     Promise.all([api.homes(), api.myAgents(), keysFor(api, anchor)]).then(([h, agents, keys]) => {
-      if (live) setGot({ member: h.member ?? [], names: h.names, mine: new Set((agents ?? []).map((a) => a.name)), keys })
+      if (live) setGot({ member: h.member ?? [], names: h.names, mine: new Set((agents?.agents ?? []).map((a) => a.name)), keys })
     }).catch(() => { /* no offer */ })
     return () => { live = false }
   }, [api, on, anchor])

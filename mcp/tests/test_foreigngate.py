@@ -143,6 +143,23 @@ def _arrive(client: Client, event: Any, mine: bool = False) -> str:
     return asyncio.run(foreigngate.arrive(foreignarrival._Arrival(g, event, mine, None)))
 
 
+def proven(client: Any, *copies: Post, of: tuple[Post, ...] = ()) -> Any:
+    """`client`, after a history answer in which the bridge named each of `copies` as its copy of the NATS post in
+    its `nats_id` (ADR-046): with the sender and the time of that post where `of` holds it."""
+    from choirbus.nats_port import BridgeWord
+
+    words: dict[str, Any] = {}
+    for c in copies:
+        nats = next(str(v) for k, v in (c.props or {}).items() if k.endswith("nats_id"))
+        got = next((o for o in of if o.id == nats), None)
+        at = (got.create_at if got is not None else 1) * 1_000_000 + 500_000
+        words[c.id] = BridgeWord(nats, nats.split(":")[1], int(nats.split(":")[2]),
+                                 got.user_id if got is not None else "an-agent", at)
+    before = getattr(client, "bridge_word", None)
+    client.bridge_word = lambda i: words.get(i) or (before(i) if callable(before) else None)
+    return client
+
+
 def _read(posts: list[Post], *, whole: bool = False, me: str = AGENT, client: Any = None) -> list[str]:
     """The texts `me` reads of `posts` (foreignview, every read path's judgement)."""
     got = asyncio.run(foreignview.shown(client or Client(), posts, me, whole=whole))

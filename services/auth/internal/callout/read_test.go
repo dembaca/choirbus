@@ -228,7 +228,9 @@ func TestAReadNeedsALiveLoginOfThatPerson(t *testing.T) {
 // token of its own; the answer names no cursor, for the search was the service's own.
 func TestTheLatestReadSearchesForTheAgentsLatestPosts(t *testing.T) {
 	identity := consumers.Identity{Sub: "sub-ann"}
-	latest := func() consumers.ReadWant { return consumers.ReadWant{Kind: consumers.ReadLatest, Home: "dev", Agent: "agent-a"} }
+	latest := func() consumers.ReadWant {
+		return consumers.ReadWant{Kind: consumers.ReadLatest, Home: "dev", Agent: "agent-a"}
+	}
 	// twelve posts: the default gap already holds them, one attempt
 	t.Run("the default gap holds them", func(t *testing.T) {
 		c, _, _ := readLab(t)
@@ -395,7 +397,7 @@ func TestParsePostIdTakesOnlyTheBusForm(t *testing.T) {
 		ok   bool
 	}{
 		{"n1:dev:3", "dev", 3, true},
-		{"dev:3", "", 0, false},   // no bus prefix
+		{"dev:3", "", 0, false},     // no bus prefix
 		{"mm:abc123", "", 0, false}, // a Mattermost id
 		{"n1:dev", "", 0, false},
 		{"n1:dev:0", "", 0, false},
@@ -495,11 +497,13 @@ func TestTheLatestReadsConsumerIsDeletedAfterReadLife(t *testing.T) {
 	})
 }
 
-// TestAPersonsNinthSubscriptionIsRefused: the credential's subscription bound is the
-// eight of a login at its worst — the six consumers' deliver subjects, a read's own and
-// the request answers' — so a ninth is the server's to refuse: the login reads what the
+// TestAPersonsEleventhSubscriptionIsRefused: the credential's subscription bound is the
+// ten of a login at its worst — the seven consumers' deliver subjects (the trust
+// consumer's, #1595, among them), two thread reads' own, held while a page's turn
+// exchanges the old read's subscription for the new one's, and the request answers'
+// wildcard — so an eleventh is the server's to refuse: the login reads what the
 // console shows and nothing wider.
-func TestAPersonsNinthSubscriptionIsRefused(t *testing.T) {
+func TestAPersonsEleventhSubscriptionIsRefused(t *testing.T) {
 	c, _ := personLab(t)
 	key := newHost()
 	pub, _ := key.PublicKey()
@@ -519,6 +523,14 @@ func TestAPersonsNinthSubscriptionIsRefused(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the read: %v", err)
 	}
+	// the page's turn: a second read's deliver stands beside the first's
+	second := c.publish("bus.ch.home.agent-x", `{"v":1,"page":2}`)
+	turned, err := c.mgr.EnsureRead(ctx5(t), "person-ann~k", login,
+		consumers.Identity{Anchor: "ann.k", Sub: "sub-ann"},
+		consumers.ReadWant{Kind: consumers.ReadThread, Home: "home", Root: second})
+	if err != nil {
+		t.Fatalf("the page's turn: %v", err)
+	}
 	got := make(chan *nats.Msg, 256)
 	for _, s := range []string{
 		"deliver.person." + login + ".presence",
@@ -527,25 +539,27 @@ func TestAPersonsNinthSubscriptionIsRefused(t *testing.T) {
 		"deliver.person." + login + ".goals",
 		"deliver.person." + login + ".askcards",
 		"deliver.person." + login + ".prompts",
+		"deliver.person." + login + ".trust",
 		made.Deliver,
+		turned.Deliver,
 		"deliver.person." + login + ".req.>",
 	} {
 		if _, err := nc.ChanSubscribe(s, got); err != nil {
 			t.Fatalf("subscribe %s: %v", s, err)
 		}
 	}
-	// the ninth goes past the credential's bound of eight
-	if _, err := nc.ChanSubscribe("deliver.person."+login+".thread."+made.Read, got); err != nil {
+	// the eleventh goes past the credential's bound of ten
+	if _, err := nc.ChanSubscribe("deliver.person."+login+".thread."+turned.Read, got); err != nil {
 		t.Fatal(err)
 	}
 	_ = nc.Flush()
 	select {
 	case e := <-errs:
 		if !strings.Contains(strings.ToLower(e.Error()), "subscription") {
-			t.Fatalf("the ninth subscription: %v", e)
+			t.Fatalf("the eleventh subscription: %v", e)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("the ninth subscription was taken")
+		t.Fatal("the eleventh subscription was taken")
 	}
 }
 
@@ -589,10 +603,11 @@ func (d *dialerToCut) cut() {
 }
 
 // TestAPersonsSubscriptionsFitTheConsolesConsumersThroughAReconnect: the console's server
-// holds, per login, all eight subscriptions at once — the six consumers' deliver subjects, a
-// thread read's own and the answers of its requests — and the server counts them per
-// connection, so a reconnect takes the same eight again (the credential's limit is
-// maxPersonSubs; #796 review).
+// holds, per login, all ten subscriptions at once — the seven consumers' deliver subjects
+// (the trust consumer's, #1595, among them), two thread reads' own, held while a page's
+// turn exchanges the old read's subscription for the new one's, and the answers of its
+// requests — and the server counts them per connection, so a reconnect takes the same
+// ten again (the credential's limit is maxPersonSubs; #796 review).
 func TestAPersonsSubscriptionsFitTheConsolesConsumersThroughAReconnect(t *testing.T) {
 	c, _ := personLab(t)
 	key := newHost()
@@ -616,7 +631,15 @@ func TestAPersonsSubscriptionsFitTheConsolesConsumersThroughAReconnect(t *testin
 	if err != nil {
 		t.Fatalf("the read: %v", err)
 	}
-	// the eight subscriptions of a login at its worst
+	// the page's turn: a second read's deliver stands beside the first's
+	second := c.publish("bus.ch.home.agent-x", `{"v":1,"page":2}`)
+	turned, err := c.mgr.EnsureRead(ctx5(t), "person-ann~k", login,
+		consumers.Identity{Anchor: "ann.k", Sub: "sub-ann"},
+		consumers.ReadWant{Kind: consumers.ReadThread, Home: "home", Root: second})
+	if err != nil {
+		t.Fatalf("the page's turn: %v", err)
+	}
+	// the ten subscriptions of a login at its worst
 	got := make(chan *nats.Msg, 256)
 	for _, s := range []string{
 		"deliver.person." + login + ".presence",
@@ -625,7 +648,9 @@ func TestAPersonsSubscriptionsFitTheConsolesConsumersThroughAReconnect(t *testin
 		"deliver.person." + login + ".goals",
 		"deliver.person." + login + ".askcards",
 		"deliver.person." + login + ".prompts",
+		"deliver.person." + login + ".trust",
 		made.Deliver,
+		turned.Deliver,
 		"deliver.person." + login + ".req.>",
 	} {
 		if _, err := nc.ChanSubscribe(s, got); err != nil {
@@ -659,7 +684,7 @@ func TestAPersonsSubscriptionsFitTheConsolesConsumersThroughAReconnect(t *testin
 	if !readOf("deliver.person." + login + ".req.abc") {
 		t.Fatal("a request's answer did not reach the login")
 	}
-	// the connection is cut and comes back: the same eight subscriptions again
+	// the connection is cut and comes back: the same ten subscriptions again
 	d.cut()
 	waitFor(t, "the connection lost", func() bool { return nc.Status() == nats.RECONNECTING })
 	waitFor(t, "the connection back", func() bool { return nc.Status() == nats.CONNECTED })
@@ -672,7 +697,7 @@ func TestAPersonsSubscriptionsFitTheConsolesConsumersThroughAReconnect(t *testin
 		select {
 		case e := <-errs:
 			if strings.Contains(strings.ToLower(e.Error()), "subscription") {
-				t.Fatalf("the eight subscriptions: %v", e)
+				t.Fatalf("the ten subscriptions: %v", e)
 			}
 		default:
 			return

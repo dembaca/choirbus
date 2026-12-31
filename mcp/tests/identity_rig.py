@@ -30,8 +30,5 @@ class Bus:
     def anchor_of(self, name: str) -> str:
         return "anchor"
 
-    def accounts_of(self, anchor: str) -> list[str]:
-        return ["acct"]
-
     async def wait_channel_ids(self, timeout: float) -> dict[str, str]:
         return {HOME: HOME_ID}

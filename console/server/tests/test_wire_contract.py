@@ -14,7 +14,7 @@ import pytest
 from console_server import config
 from console_server.app import Console
 from choirbus.natsbus import (
-    PresenceCard, agent_name, encode_claim, encode_presence, owner_token,
+    PresenceCard, agent_name, encode_claim, encode_machine, encode_presence, owner_token,
 )
 
 FIXTURE = json.loads((Path(__file__).parents[2] / "fixtures" / "console-api.json").read_text())
@@ -55,6 +55,11 @@ def fleet_scenario():
              # the bus's start (#367): the card's helloAt, never the presence's time
              since=FIXTURE["card"]["helloAt"] // 1000)),
          ack(1, 1, 1763980760.0)),
+        # the machine record (#1623): which machine the agent runs on, as its host states
+        # it with each heartbeat, read by the console alone
+        (f"presence.machine.{owner_token('dion')}.{agent}",
+         encode_machine(FIXTURE["card"]["machine"]),
+         ack(9, 9, 1763980762.0)),
         # membership of the channel dev
         (f"presence.member.dev.{agent}", encode_claim(),
          ack(2, 2, 1763980770.0)),
@@ -83,8 +88,10 @@ def fleet_scenario():
 def test_the_card_the_fixture_states(fleet_scenario) -> None:
     # the operator's own agent (the attestation names dion as owner): its card
     # carries the last post, which another owner's operator never sees (#201)
+    from console_server.fleet import person_id
     cards = fleet_scenario.cards("dion")
-    assert cards == [FIXTURE["card"]]
+    assert cards[0]["machineOwner"] == person_id("dion")  # keyed by a random key: swapped
+    assert [{**c, "machineOwner": FIXTURE["card"]["machineOwner"]} for c in cards] == [FIXTURE["card"]]
     assert fleet_scenario.cards("someone-else")[0]["lastPostAt"] is None
 
 
@@ -146,13 +153,15 @@ def test_the_last_post_follows_the_anchor_that_arrives_after_the_snapshot(fleet_
     assert first["lastPostAt"] is None
     view.reader = SimpleNamespace(anchor="dion")  # type: ignore[assignment]
     wave = stream.snapshot()
-    assert wave == [{"type": "card", "card": FIXTURE["card"]}]
+    from console_server.fleet import person_id
+    card = {**FIXTURE["card"], "machineOwner": person_id("dion")}
+    assert wave == [{"type": "card", "card": card}]
     assert wave[0]["card"]["lastPostAt"] == FIXTURE["card"]["lastPostAt"]
     assert first["asksForOperator"] is None
     assert (first["ownOrTrusted"], first["postMark"]) == (False, None)
     anchored = ("lastPostAt", "asksForOperator", "ownOrTrusted", "postMark", "posts24h", "postCurve")
     assert {k: v for k, v in first.items() if k not in anchored} == \
-        {k: v for k, v in FIXTURE["card"].items() if k not in anchored}
+        {k: v for k, v in card.items() if k not in anchored}
     assert stream.snapshot() == []  # sent once
 
 

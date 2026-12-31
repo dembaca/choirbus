@@ -17,7 +17,6 @@ const card = (name: string): AgentCard => ({
   for: "dion", autonomous: false, trusts: [], capabilities: [], project: "ai-agent-bus",
   branch: "main", pr: null, ctx: null, limits: null, version: "0.103.0",
   openAsks: 0, asksForOperator: 0, helloAt: null, lastPostAt: null, background: null, helloPostId: "",
-  tasks: [],
 } as AgentCard)
 
 type Props = Record<string, unknown>

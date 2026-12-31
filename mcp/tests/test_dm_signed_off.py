@@ -133,21 +133,16 @@ async def test_a_fresh_agent_wins_over_a_signed_off_one_of_the_same_name(
     assert [t[1] for t in _sent(fake)] == [NEW]
 
 
-async def test_the_bot_of_an_offline_agent_goes_to_the_relay_as_before(
+async def test_another_bot_than_an_offline_agents_is_refused_as_unknown(
         monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.47 (#1746): a username that is no agent's (a Mattermost bot of its own) is refused by
+    this server, nothing sent; there is no relay through the bridge any more."""
     port, _, fake = make()
     assert fake is not None
     _gone(fake, OLD)
     fake.bots[OLD] = "1" * 26
-    relayed: list[str] = []
-
-    async def relay(to: str, message: str, **kw: Any) -> str:
-        relayed.append(to)
-        return to
-
-    monkeypatch.setattr(port, "dm_relay", relay, raising=False)
     out = await _post(port, monkeypatch, "some-bot")
-    assert (out["over"], relayed) == ("relay", ["some-bot"])
+    assert out["posted"] is False and "no agent of that name is known" in out["refused"]
     assert _sent(fake) == []
 
 
@@ -271,3 +266,80 @@ async def test_while_the_list_is_loading_a_signed_off_one_never_wins_over_a_runn
     out = await _post(port, monkeypatch, READABLE)
     assert out["to"] == NEW and "offline" not in out["message"]
     assert [t[1] for t in _sent(fake)] == [NEW]
+
+
+@pytest.mark.parametrize("to", [NEW, OLD, "nobody"])
+async def test_a_dm_while_the_bus_is_not_connected_says_so_and_names_no_recipient(
+        monkeypatch: pytest.MonkeyPatch, to: str) -> None:
+    """RT-6.36 step 7 (#1746): while the bus is not connected, a DM to a running agent, a signed-off one or any name is
+    refused for that reason, nothing sent, to be tried again later; never blamed on the recipient or its name."""
+    port, _, fake = make()
+    assert fake is not None
+    _gone(fake, OLD)
+    fake.presence[NEW] = "online"
+    fake.dm_lane.add(NEW)
+    fake.connected = False
+    out = await _post(port, monkeypatch, to)
+    assert out["posted"] is False
+    assert out["refused"] == f"the bus is not connected right now: nothing sent to {to}; try again later"
+    assert _sent(fake) == []
+
+
+@pytest.mark.parametrize("to", ["bb-" + OLD, "@BB-" + READABLE.upper()])
+async def test_a_dm_to_a_signed_off_agent_by_its_bot_name_waits_as_by_its_nats_name(
+        monkeypatch: pytest.MonkeyPatch, to: str) -> None:
+    """RT-6.36 step 7 (#1746): `shown_as`, the bridge's bot of the NATS name or of the readable name (its home's bridge
+    prefix before it), addresses a signed-off agent as its NATS name does: the DM goes over NATS and waits."""
+    port, _, fake = make()
+    assert fake is not None
+    fake.prefixes["home"] = "bb-"
+    _gone(fake, OLD)
+    out = await _post(port, monkeypatch, to)
+    assert (out["posted"], out["over"], out["to"]) == (True, "nats", OLD)
+    assert [t[1] for t in _sent(fake)] == [OLD]
+    assert "recipient offline (signed off since" in out["message"]
+
+
+async def test_a_dm_to_a_signed_off_agent_by_its_bot_of_another_home_waits_by_the_bridges_record(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.36 step 7 (#1746): the bridge's bot of a home whose prefix this session does not know names the signed-off
+    agent its bot record names, fresh or stale (`recorded_bot`): the DM goes over NATS and waits."""
+    port, _, fake = make()
+    assert fake is not None
+    _gone(fake, OLD)
+    monkeypatch.setattr(fake, "recorded_bot", lambda username: OLD if username == "far-" + OLD else "",
+                        raising=False)
+    out = await _post(port, monkeypatch, "far-" + OLD)
+    assert (out["posted"], out["over"], out["to"]) == (True, "nats", OLD)
+
+
+async def test_a_readable_name_two_running_agents_carry_is_refused_as_ambiguous(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.36 step 7 (#1746): a readable name two running agents' records state (never honestly) names neither: the
+    refusal says so and which NATS names to use, nothing sent; it never says no such agent is known."""
+    port, _, fake = make()
+    assert fake is not None
+    for name in (NEW, OLD2):
+        fake.presence[name] = "online"
+        fake.dm_lane.add(name)
+        _record(fake, name)
+    out = await _post(port, monkeypatch, READABLE)
+    assert out["posted"] is False
+    assert out["refused"] == (f"{READABLE} is ambiguous: it names 2 agents ({NEW}, {OLD2}); nothing sent: address "
+                              "one by its NATS name")
+    assert _sent(fake) == []
+
+
+async def test_a_readable_name_while_the_list_of_agents_is_loading_says_it_is_loading(
+        monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.36 step 7 (#1746): before the presences are read (`synced` false) a readable name of no agent read yet may
+    be one not read yet: said so, nothing sent; once synced and still nobody's, it is `no agent of that name is known`."""
+    port, _, fake = make()
+    assert fake is not None
+    fake.synced = False
+    out = await _post(port, monkeypatch, READABLE)
+    assert out["posted"] is False
+    assert out["refused"] == f"the list of agents is still loading: nothing sent to {READABLE}; try again in a moment"
+    assert _sent(fake) == []
+    fake.synced = True
+    assert "no agent of that name is known" in (await _post(port, monkeypatch, READABLE))["refused"]

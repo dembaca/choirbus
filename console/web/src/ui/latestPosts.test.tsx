@@ -10,6 +10,9 @@ import { Detail, headlineOf, PostRow, threadFailureOf, threadRootOf } from "./De
 import { LockIcon } from "./icons"
 import { Markdown, MarkdownInline, TextWithRefs } from "./markdown"
 import { authorName, homeOf, postIdsOf, type PostRefs } from "./postRefs"
+import { sourceText } from "../sourceText"
+
+const css = sourceText("ui/Detail.css")
 
 function card(extra: Partial<AgentCard> = {}): AgentCard {
   return {
@@ -18,7 +21,7 @@ function card(extra: Partial<AgentCard> = {}): AgentCard {
     for: "dion", autonomous: false, trusts: [], capabilities: [], project: "ai-agent-bus",
     branch: "main", pr: null, ctx: null, limits: null, version: "0.103.0",
     openAsks: 0, asksForOperator: 0, helloAt: null, lastPostAt: null, background: null, helloPostId: "",
-    tasks: [], ...extra,
+    ...extra,
   }
 }
 
@@ -248,5 +251,16 @@ describe("the thread button's count (#796)", () => {
     expect(countOf({ total: 12, others: 0, more: false })).toBe(12)
     expect(countOf({ total: 3, others: 0, more: true })).toBe("3+")     // a short page that a page follows
     expect(countOf({ total: 50, others: 0, more: true })).toBe("50+")
+  })
+})
+
+describe("the thread and the latest posts follow the approved picture (#796 review)", () => {
+  it("draws a line between the latest rows: only the first row loses its top one", () => {
+    expect(css).toMatch(/\.latest__posts li:first-child \.latest__row\s*\{ border-top: 0; \}/)
+    expect(css).not.toMatch(/\.latest__row:first-child/)
+  })
+
+  it("carries the chat button's symbol for other sites after its words", () => {
+    expect(css).toMatch(/\.thread__chat-btn svg\s*\{[^}]*margin-left: 6px/)
   })
 })

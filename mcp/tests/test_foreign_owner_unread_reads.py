@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from fakes import WORK
 import test_foreign_unattested as unattested
+from test_foreigngate import proven
 from test_foreign_unattested import BOB, ME, SIBLING, STRANGER, TEXT, Process, _keys, _settled, _with_keys
 from test_natsbus import until
 from test_people_over_nats import _hu_reply
@@ -83,10 +84,13 @@ async def test_a_bridge_s_copy_reads_as_its_post(
     p = await _unread(start, monkeypatch)
     known, strange = _post(20, STRANGER, f"@{p.me} {TEXT}"), _copy(p, 31, "n1:home:99")
     copy = _copy(p, 30, known.id)
+    proven(p.inbox.client, copy, of=(known,))
     got = await foreignview.hidden(p.inbox.client, [known, copy, strange], p.me)
     assert got[known.id] == got[copy.id] == STRANGER and got[strange.id] == foreignview.COPY_WHO
     mine = _post(21, f"hu:{ME}", f"@{p.me} {TEXT}")
-    assert await _hidden(p, [mine, _copy(p, 32, mine.id)]) == []
+    own = _copy(p, 32, mine.id)
+    proven(p.inbox.client, own, of=(mine,))
+    assert await _hidden(p, [mine, own]) == []
 
 
 # --- the owner's own messages -------------------------------------------------------------------------------------

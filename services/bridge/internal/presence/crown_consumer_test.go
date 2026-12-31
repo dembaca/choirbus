@@ -22,6 +22,7 @@ func TestTheClaimsReaderReplaysTheClaims(t *testing.T) {
 	mustPublish(t, nc, "presence.crown.home.agent-b", `{"v":1}`)
 	mustPublish(t, nc, "presence.crown.other.agent-c", `{"v":1}`)
 	mustPublish(t, nc, "presence.crown.home.agent-d", `not a json object`)
+	waitStored(t, nc, "PRESENCE", 4)
 
 	claims := &Claims{}
 	r := &ClaimsReader{Log: slog.New(slog.NewTextHandler(io.Discard, nil)), Deliver: "deliver.bridge.crown",
@@ -61,6 +62,7 @@ func TestTheClaimsReaderCommitsAgainAndMarksALostClaimUnread(t *testing.T) {
 	nc, _ := natsJS(t, jetstream.StreamConfig{Name: "PRESENCE", Subjects: []string{"presence.>"},
 		NoAck: true, MaxMsgsPerSubject: 1, Storage: jetstream.MemoryStorage})
 	mustPublish(t, nc, "presence.crown.home.agent-a", `{"v":1}`)
+	waitStored(t, nc, "PRESENCE", 1)
 	claims := &Claims{}
 	watch := readWatch{t, claims}
 	silent := newLogSeen("the consumer went silent")

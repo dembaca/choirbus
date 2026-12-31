@@ -1,9 +1,15 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { mockApi } from "../api/mock"
+import { listing } from "./hookTestHelper"
 import type { ConsoleApi, HomesAnswer, Operator } from "../api/types"
 import { loads, parse, unb64u } from "../trust/signedobj"
 
+vi.mock("./ownRead", async (orig) => {
+  const { NONE_FOUND } = await import("./standing")
+  const read = { approvals: NONE_FOUND, requests: NONE_FOUND } // everything came, and nothing was ever signed
+  return { ...(await orig<typeof import("./ownRead")>()), useOwnRead: () => ({ read, turn: 0, later: false, again: () => {} }) }
+})
 vi.mock("../trust/passkey", async (orig) => ({
   ...(await orig<typeof import("../trust/passkey")>()),
   sign: vi.fn(async () => ({ authenticator_data: "AA", client_data_json: "AA", signature: "AA" })),
@@ -156,7 +162,7 @@ function Page({ me, api, pick, seen, open = "shop" }: {
   me: Operator; api: ConsoleApi; pick: (a: Approvals, f: Foreign) => void
   seen: (h: ReturnType<typeof useHomeSettings>) => void; open?: string | null
 }) {
-  const h = useHomeSettings({ api, me, data, mine: null, open, onMe: () => {} })
+  const h = useHomeSettings({ api, me, data, mine: { agents: null }, open, onMe: () => {} })
   if (!picked) { picked = true; pick(h.approvals, h.foreign) }
   seen(h)
   return <>{h.selects("shop", false)}{h.pair("shop")}
@@ -173,7 +179,7 @@ describe("RT-6.52 step 1b Sign after a fresh login, with the picks kept (#1594)"
   it("a stale login at Sign opens the pop-up and signs the same pick after it", async () => {
     const b = browser()
     vi.mocked(sign).mockClear()
-    const api = { ...mockApi(), me: vi.fn(async () => fresh), trustSend: vi.fn(async (_: { home: string; envelope: string }) => {}) }
+    const api = { ...mockApi(), ...listing("a2V5"), me: vi.fn(async () => fresh), trustSend: vi.fn(async (_: { home: string; envelope: string }) => {}) }
     const { h } = render(stale, (a) => { a.pickHome("shop", "host") }, api)
     expect(h.approvals.pending).toBe(true)
     const pairSign = h.settings.sign
@@ -192,7 +198,7 @@ describe("RT-6.52 step 1b Sign after a fresh login, with the picks kept (#1594)"
   it("a stale login at foreign requests' Sign does the same", async () => {
     const b = browser()
     vi.mocked(sign).mockClear()
-    const api = { ...mockApi(), me: vi.fn(async () => fresh), trustSend: vi.fn(async () => {}) }
+    const api = { ...mockApi(), ...listing("a2V5"), me: vi.fn(async () => fresh), trustSend: vi.fn(async () => {}) }
     const { h } = render(stale, (_, f) => { f.pickHome("shop", "approved") }, api)
     void h.foreign.sign("picked")
     expect(b.win.open).toHaveBeenCalledTimes(1)
@@ -204,7 +210,7 @@ describe("RT-6.52 step 1b Sign after a fresh login, with the picks kept (#1594)"
   it("a stale Sign whose pop-up returns another person signs nothing", async () => {
     const b = browser()
     vi.mocked(sign).mockClear()
-    const api = { ...mockApi(), me: vi.fn(async () => ({ ...fresh, username: "bob", anchor: "bob" })), trustSend: vi.fn(async () => {}) }
+    const api = { ...mockApi(), ...listing("a2V5"), me: vi.fn(async () => ({ ...fresh, username: "bob", anchor: "bob" })), trustSend: vi.fn(async () => {}) }
     const { h } = render(stale, (a) => { a.pickHome("shop", "host") }, api)
     const signed = h.approvals.go("picked")
     b.back()
