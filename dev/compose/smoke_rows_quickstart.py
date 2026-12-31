@@ -188,9 +188,12 @@ async def _row13_sessions(row: str, fp: str) -> None:
     a = walker("smoke-join-mallory", approver="mallory", env=join_env(JOIN_URL, fp))
     await a.__aenter__()
     try:
-        await a.approve()
+        # The page must be answered for the refusal to prove anything: with no link at all the session stays off the
+        # bus for the other reason, and this check was green without having shown a refusal.
+        answered = await a.approve()
         info = await a.on_bus(timeout=30)
-        check(row, info.get("on_bus") is not True, "a login by mallory on alice's join URL is refused",
+        check(row, answered and info.get("on_bus") is not True,
+              "a login by mallory on alice's join URL is answered and refused",
               {k: info.get(k) for k in ("on_bus", "reason")})
     finally:
         await a.__aexit__()

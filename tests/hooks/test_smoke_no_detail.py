@@ -6,6 +6,7 @@ On a machine, without the variable, the detail stays and no row line is added. N
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import sys
@@ -129,6 +130,63 @@ def test_a_login_that_does_not_happen_says_why_in_fixed_words(
     assert smoke_common._why_login(False, None) == "no link on the stderr"
     assert smoke_common._why_login(True, 1) == "approve.py exit 1"
     assert smoke_common._why_login(True, None) == "no link on the stderr"
+
+
+ID = "k3j9x7w5k3j9x7w5k3j9x7w5q1"
+
+
+def test_a_public_run_prints_a_mattermost_id_as_id(
+        public: None, capsys: pytest.CaptureFixture[str]) -> None:
+    """An id and a token have the same form: the public run prints neither, the machine keeps its line as it was."""
+    smoke_common.say(f"posts that name the session, {ID}")
+    assert capsys.readouterr().out == "posts that name the session, <id>\n"
+
+
+def test_a_machine_keeps_the_id(machine: None, capsys: pytest.CaptureFixture[str]) -> None:
+    smoke_common.say(f"posts that name the session, {ID}")
+    assert capsys.readouterr().out == f"posts that name the session, {ID}\n"
+
+
+class _Answered(smoke_common.Agent):
+    """A server that answers `bus_info` with `answer`, or raises it."""
+
+    def __init__(self, answer: object) -> None:
+        super().__init__("probe", approver=None)
+        self.answer = answer
+
+    async def call(self, name: str, **kw: object) -> object:
+        if isinstance(self.answer, BaseException):
+            raise self.answer
+        return self.answer
+
+
+def test_the_login_state_is_one_fixed_word_with_the_seconds() -> None:
+    """`bus_info.login` carries the link and the code of a waiting login: of it, only the state is printed."""
+    server = _Answered({"login": {"state": "waiting", "link": f"https://bus.example/device?code={ID}",
+                                  "code": "ABCD-EFGH", "note": "why"}})
+    said = asyncio.run(server.login_words())
+    assert said.startswith("login state waiting, bus_info answered after ")
+    assert "bus.example" not in said and "ABCD" not in said and "why" not in said
+
+
+def test_an_unknown_login_state_is_the_word_other() -> None:
+    assert smoke_common._login_words("surprise", 3) == "login state other, bus_info answered after 3 s"
+    assert smoke_common._login_words(None, 0) == "login state other, bus_info answered after 0 s"
+    assert smoke_common._login_words("error", 1) == "login state error, bus_info answered after 1 s"
+
+
+def test_a_server_that_does_not_answer_says_so() -> None:
+    server = _Answered(RuntimeError("no bus session"))
+    assert asyncio.run(server.login_words()) == "bus_info did not answer"
+
+
+def test_the_plain_rows_are_two_parts_and_the_workflow_offers_them() -> None:
+    """30 minutes went by inside row 17 with 201 checks and none red: the rows are in two parts, not one higher limit."""
+    ci = (COMPOSE / "ci.sh").read_text()
+    assert "plain-a | plain-b)" in ci and "ROWS=(1 2 3 4 5 6 7 8 9 10 11 12)" in ci
+    assert "ROWS=(15 16 17 18 19 20 25)" in ci
+    workflow = (COMPOSE.parents[1] / ".github" / "workflows" / "testrig.yml").read_text()
+    assert "options: [all, plain-a, plain-b, long" in workflow and '"plain-a", "plain-b"' in workflow
 
 
 def test_the_run_loop_uses_both_lines_and_the_old_host_is_out_of_secrets() -> None:

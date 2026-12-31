@@ -78,7 +78,16 @@ LINK = re.compile(r"open (http\S+), log in as yourself and type the code (\S+) s
 results: list[tuple[str, str, str]] = []
 
 
+# A Mattermost id is 26 lower-case letters and digits, and so is a token: by its form nobody can tell them apart.
+# On a public runner a whole word of that shape is printed as `<id>` before it reaches the log at all; the check in
+# logcheck.py stays behind it, as the last net for everything else.
+ID_WORD = re.compile(r"(?<![A-Za-z0-9])[a-z0-9]{26}(?![A-Za-z0-9])")
+
+
 def say(*a: object) -> None:
+    if os.environ.get(NO_DETAIL) == "1":
+        print(*(ID_WORD.sub("<id>", str(one)) for one in a), flush=True)
+        return
     print(*a, flush=True)
 
 
@@ -249,6 +258,16 @@ def authd_log(since: str) -> str:
     return out.stdout + out.stderr
 
 
+# The words `bus_info.login.state` can hold (login.LoginState); anything else is one word, `other`.
+LOGIN_STATES = frozenset({"token", "waiting", "cooling", "error", "starting", "none"})
+
+
+def _login_words(state: object, took: int) -> str:
+    """Where a login stands, in fixed words: one of the known states, and the whole seconds `bus_info` took."""
+    word = state if isinstance(state, str) and state in LOGIN_STATES else "other"
+    return f"login state {word}, bus_info answered after {took} s"
+
+
 def _why_login(link_seen: bool, code: int | None) -> str:
     """Why a login was not approved, in fixed words: the link never came, or the approver said no (its exit code)."""
     return "approve.py exit %d" % code if link_seen and code is not None else "no link on the stderr"
@@ -371,8 +390,19 @@ class Agent:
                 say(f"   login not approved: {_why_login(True, r.returncode)}")
                 return False
             await asyncio.sleep(0.5)
-        say(f"   login not approved: {_why_login(False, None)}")
+        say(f"   login not approved: {_why_login(False, None)}, {await self.login_words()}")
         return False
+
+    async def login_words(self) -> str:
+        """Where the login stands when no link came: `bus_info`'s own state, never its link, code or reason."""
+        from_ = time.monotonic()
+        try:
+            info = await asyncio.wait_for(self.call("bus_info"), timeout=10)
+        except Exception:  # noqa: BLE001 - a server that does not answer is the answer here
+            return "bus_info did not answer"
+        took = int(time.monotonic() - from_)
+        login = info.get("login") if isinstance(info, dict) else None
+        return _login_words(login.get("state") if isinstance(login, dict) else None, took)
 
     async def on_bus(self, timeout: float = 90) -> dict:
         end = time.monotonic() + timeout
