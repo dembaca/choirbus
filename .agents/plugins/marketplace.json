@@ -8,7 +8,7 @@
       "name": "choirbus",
       "source": {
         "source": "local",
-        "path": "./"
+        "path": "./plugins/choirbus"
       },
       "policy": {
         "installation": "AVAILABLE",

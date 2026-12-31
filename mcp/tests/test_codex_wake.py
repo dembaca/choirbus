@@ -110,6 +110,35 @@ async def test_claimed_after_check_does_not_wake() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("lost_reply", [False, True])
+async def test_an_undelivered_notice_retries_once_after_the_delay(monkeypatch, lost_reply) -> None:
+    now = 0.0
+    monkeypatch.setattr(codexwake, "monotonic", lambda: now)
+    listener = codexwake.Listener(available=lambda: [FIRST])
+    app = Mock()
+    app.read_thread = AsyncMock(side_effect=[
+        {"status": {"type": status}} for status in ("idle", "idle", "idle", "idle", "idle", "idle", "notLoaded")
+    ])
+    app.wake = AsyncMock(side_effect=[TimeoutError() if lost_reply else None, None])
+    check = AsyncMock(return_value=[FIRST])
+    if lost_reply:
+        with pytest.raises(TimeoutError):
+            await listener._listen(app, check)
+    else:
+        assert await listener._listen(app, check)
+    listener.turn("prompt", check)
+    now = codexwake.RETRY_SEC - 1
+    assert not listener.due(FIRST)
+    now += 1
+    assert listener.due(FIRST)
+    assert await listener._listen(app, check)
+    now += 2 * codexwake.RETRY_SEC
+    assert not listener.due(FIRST)
+    assert not await listener._listen(app, check)
+    assert app.wake.await_count == 2
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(("kind", "answer"), [
     ("reaction", "yes"), ("reaction", "no"), ("mention", None), ("dm", None), ("watched_channel", None),
 ])

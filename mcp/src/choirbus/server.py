@@ -1139,9 +1139,8 @@ async def _codex_waiting() -> list[codexwake.WakeEvent]:
     """Use the channel's immediate wake rules on events a Codex poll can claim."""
     if _inbox is None:
         return []
-    noticed = _codex_listener.noticed
-    noticed.intersection_update(_codex_event(event) for event in _inbox.unhanded(include_getter=True))
-    fresh = [event for event in _inbox.claimable() if _codex_event(event) not in noticed]
+    _codex_listener.retain_noticed({_codex_event(event) for event in _inbox.unhanded(include_getter=True)})
+    fresh = [event for event in _inbox.claimable() if _codex_listener.due(_codex_event(event))]
     wakes = {stall.KIND, ctxhandover.KIND, homeaccess.KIND, asklapse.KIND, a2a.SESSION_BACK}
     ready = [_codex_event(event) for event in fresh if event.kind in wakes]
     messages = [event for event in fresh if event.kind not in OWN_EVENTS]

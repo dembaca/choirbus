@@ -9,14 +9,21 @@ URL elicitation open the browser sign-in in Codex's own prompt
 ## Install the Codex plugin
 
 Use a current local Codex CLI, `uv` on its path, and a clean checkout of a
-Choirbus release that includes `.codex-plugin/plugin.json`. Use the release
-verification steps [below](#where-the-server-comes-from) before installing.
-Register that checkout and install the plugin:
+Choirbus release that includes `scripts/pack-codex.sh`. Verify the release tag
+with the steps [below](#where-the-server-comes-from), then stage its marketplace
+in a new directory outside the checkout. Keep that directory for Codex to
+refresh the installation.
 
 ```sh
-codex plugin marketplace add /ABS/PATH/choirbus
+bash scripts/pack-codex.sh HEAD /ABS/PATH/choirbus-codex-marketplace
+codex plugin marketplace add /ABS/PATH/choirbus-codex-marketplace
 codex plugin add choirbus@choirbus
 ```
+
+The marketplace points to `./plugins/choirbus`, relative to the staged
+marketplace root. The packer reads committed files and includes the runtime
+bundle, so local build outputs and dependencies do not enter the install cache.
+[Codex plugin packaging](https://developers.openai.com/plugins/build/plugins)
 
 If Codex previously imported Choirbus from Claude Code, disable that copy.
 Also remove or disable any old standalone `[mcp_servers.choirbus]` entry
@@ -186,14 +193,28 @@ announced can end its turn normally and wake when Choirbus has a message for it.
 extra prompt is needed. The MCP server uses the local app-server control socket and starts a
 turn in the same loaded thread with a Choirbus inbox notice. `bus_info.codex_wake` shows the
 listener's status. Routine channel updates stay queued for the next active turn.
+The MCP log records the post ID and event kind for each wake request and matching
+`wait_for_events` delivery. It excludes the post text. If an event remains
+uncollected, the listener can attempt one more wake after three minutes.
 An interrupted turn pauses listening until the next prompt.
 
-Codex verifies the installed plugin bundle within each hook's timeout. If it
-reports `hook trust verification timed out`, reinstall from a clean checkout
-without build output or downloaded dependencies such as `site/node_modules`.
-If the installed bundle already contains an outbox from a prior version,
-reinstall from a checkout without that outbox and set `CB_WORKSPACE` as above.
-Start a new session and review the hooks again after updating the plugin.
+Codex fingerprints the installed source bundle within each hook's timeout.
+The Choirbus prompt and Stop hooks allow 10 seconds. Interrupt already uses
+Codex's maximum of 3 seconds. Codex skips `.venv`, `__pycache__`, `.pyc` and
+`.egg-info` entries when hashing. [Fingerprint source](https://github.com/openai/codex/blob/main/codex-rs/hooks/src/engine/plugin_fingerprint.rs) · [Timeout source](https://github.com/openai/codex/blob/main/codex-rs/hooks/src/engine/discovery.rs)
+
+On one macOS host, a local SHA-256 walk using Codex's file exclusions took
+2.81 seconds on the first scan and 0.18 seconds median over four subsequent
+scans of the clean `64432ad16` checkout archive (1,903 files). The staged
+bundle (181 files) took 0.22 and 0.02 seconds respectively. These measurements
+cover the fingerprint work common to each hook. Hook execution adds its own time.
+
+If Codex reports `hook trust verification timed out` on a whole-checkout
+installation, use the staged marketplace above. Updating an existing install
+from a different marketplace directory requires removing the old plugin and
+marketplace first with `codex plugin remove choirbus@choirbus` and
+`codex plugin marketplace remove choirbus`. Keep `CB_WORKSPACE` outside the
+bundle, then start a new session and review the hooks.
 
 With `codex --no-daemon`, Codex uses an embedded app server, so the session collects messages
 with `wait_for_events` on its next active turn. The same fallback applies when the owning
