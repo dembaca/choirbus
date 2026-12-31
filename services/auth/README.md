@@ -253,6 +253,9 @@ group, the identity record: [section
 mappers the check needs in Keycloak (an audience mapper for `aud`, a group
 mapper for the claim): [the deployment
 view](../../docs/arc42/07-deployment-view.md#software-to-infrastructure-mapping).
+The audience mapper is not optional: Keycloak puts only `account` into `aud`
+by default, and a token whose `aud` lacks the bus's client is refused as one
+for another client.
 What only this section says:
 
 - **Signature and lifetime** against the realm's JWKS
@@ -320,6 +323,10 @@ username when that was free, else its `sub` in lower case, with a suffix `.1` to
 does not change it: hold the anchor or the `sub`, never the name the person
 shows today ([RT-6.39 step
 4](../../docs/arc42/06-runtime-view.md#639-the-channel-directory-membership-and-anchors)).
+A `sub:` line holds the Keycloak identity with that `sub` (the admin console
+shows it as the user's ID; every `issued` and `refused` log line names it),
+compared as it is; any other line holds the identity whose anchor it is,
+compared in lower case.
 An agent's `issued` log line names the `anchor` where it differs from the
 username (`owner`); otherwise the username is the anchor
 (`callout/service.go`).
