@@ -24,6 +24,7 @@ from steps import StepFailed
 
 
 NO_WORD_YET = "no fresh word from the bridge"
+FIRST_LOOK_SEC = 2      # past the second in which a host first looked for a signed setting
 
 
 class _Elsewhere(Agent):
@@ -149,8 +150,11 @@ class BusAgent:
         return got
 
     def pinned(self) -> None:
-        """Its host has taken its person's passkey from the login service's list."""
+        """Its host has taken its person's passkey from the login service's list, and looked for a signed setting once
+        since. It counts none that was signed before that look or in the same second, so this lets the second pass."""
         self.info_until("trust", lambda t: t.get("pinned") is True and not t.get("problem"))
+        self.info("foreign_requests")
+        time.sleep(FIRST_LOOK_SEC)
 
     def ask(self, timeout: float = 240, **ask: Any) -> str:
         """ask_human to its person; the ask's id. In a home made a moment ago the bridge has not yet said that it
