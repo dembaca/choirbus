@@ -1213,3 +1213,24 @@ def test_an_older_hosts_record_at_its_bye_shows_its_asks_as_gone_for_30_minutes_
     assert f.release_of(A) == "0.133.0"  # the field the console checks before it keeps the record longer
     f._see(NOW + 1801)
     assert f.asks("dion") == []
+
+
+def test_24h_leaves_out_an_hour_key_in_the_future() -> None:
+    """#290: the 24 h bars skip an hour key at or past the window's end (a skewed clock's
+    post hour), as they skip one before its start; the past half is pinned above."""
+    hour = int(NOW) // 3600
+    mine = LINE | {"post_words": {"ACK": [2, 10]},
+                   "post_hours": {str(hour): {"ACK": 2}, str(hour + 1): {"ACK": 9}}}
+    act = book_with((A, mine, NOW - 60)).reports("24h")[0]["activity"]
+    assert act["hours"] == {"lines": 1, "of": 1}
+    assert sum(sum(b["groups"].values()) for b in act["bars"]) == 2   # the future hour's 9 out
+    assert act["bars"][-1]["words"] == {"ACK": 2}
+
+
+def test_a_word_with_a_zero_count_counts_nothing_in_the_bars() -> None:
+    """#284: a post_words pair whose count is 0 (the strict decoder lets it in) adds no word
+    and no group count; the word stays out of the hover too."""
+    book = book_with((A, LINE | {"post_words": {"ACK": [0, 5], "DONE": [2, 10]}}, NOW - 600))
+    last = book.reports("7d")[0]["activity"]["bars"][-1]
+    assert last["words"] == {"DONE": 2}
+    assert last["groups"] == {"working": 0, "finished": 2, "asking": 0, "organising": 0}
