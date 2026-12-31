@@ -1,0 +1,1263 @@
+// The Manage page's two whole settings over what the console's server answers (RT-6.52 step 1f, #1595), end to end
+// from the route's state: records really signed, judged and shown by the page's own code.
+import { renderToStaticMarkup } from "react-dom/server"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("react", async (orig) => (await import("./hookTestHelper")).hooksOver(await orig<object>()))
+
+import { mockApi } from "../api/mock"
+import { mockOwn } from "../api/mockOwn"
+import { httpApi } from "../api/http"
+import type { Ask, ConsoleApi, ForeignInfo, HomesAnswer, KeysView, MyAgent, Operator, TrustOwn, TrustRetry } from "../api/types"
+import { loadApprovals, saveApprovals, type SavedApprovals } from "../trust/approvalsStore"
+import { chatApprovalsEnvelope, followEnvelope, foreignRequestsEnvelope, patternEnvelope } from "../trust/build"
+import { loadFollows, saveFollow } from "../trust/followStore"
+import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
+import * as own from "../trust/ownSettings"
+import { b64u, loads, TERM_MAX, unb64u, type Bytes } from "../trust/signedobj"
+import { softPasskey } from "../trust/softPasskey"
+import { UNSIGNED } from "../trust/unsigned"
+import { ForeignCell, UNKNOWN_EARLIER } from "./ForeignRequests"
+import { GestureDialog } from "./GestureDialog"
+import { useForeignAnswer, useForeignData, prepare, signRecord, WHY, type Plan } from "./ForeignAsk"
+import { forget, leave, pageGlobals, render } from "./hookTestHelper"
+import { HomeRow, Homes } from "./Homes"
+import { PatternSwitch, type PatternBy } from "./PatternSwitch"
+import { useHomeSettings } from "./homeSettings"
+import { LATER_TEXT, readOwn } from "./ownRead"
+import { seenAny } from "./ownInTest"
+import { SignedApprovals } from "./SignedApprovals"
+import { ELSEWHERE_TEXT, NOT_SET, UNREAD_TEXT } from "./SettingState"
+import { CHANGED_TEXT, NONE_FOUND, READING, sideAfter, standingOf, UNREAD, type Facts, type Side } from "./standing"
+import { FOLLOW_DEFAULT, useFollowSave } from "./TrustFollow"
+
+const NOW = Math.floor(Date.now() / 1000), DAY = 86400, ORIGIN = "https://console.example"
+const soft = softPasskey(ORIGIN)
+const data = {
+  owned: [{ name: "garden", public: false }, { name: "old", retired: { by: "s0", admin: false, at: 1 } }],
+  member: [{ name: "recipes", owner: "s-erin", owner_anchor: "erin", state: "active" }], offered: [], names: {},
+} as unknown as HomesAnswer
+const me = { username: "ann", anchor: "ann" } as unknown as Operator
+const APPROVALS = "Require Signed Approvals", FOREIGN = "Accept foreign requests from"
+
+let keys: KeysView, cred: string
+let answer: TrustOwn | null | Error
+let mine: MyAgent[] | null
+const trustSend = vi.fn(async (_: { home: string; envelope: string }) => {})
+const retry = vi.fn(async (): Promise<TrustRetry> => "waiting")
+let who: Operator
+let api: ConsoleApi
+/** The page opened anew: what its readings gave lives as long as its `api`. */
+const reopen = (): void => {
+  forget()
+  who = me
+  api = {
+    ...mockApi(), trustSend, trustOwnRetry: retry, keysList: async () => keys,
+    trustOwn: async () => { if (answer instanceof Error) throw answer; return answer },
+    me: async () => who,
+  }
+}
+
+// how many of the browser's signature calls run: everything else a reading waits for is over within one turn of the loop
+let busy = 0
+for (const name of ["digest", "importKey", "verify"] as const) {
+  const real = crypto.subtle[name].bind(crypto.subtle) as (...a: unknown[]) => Promise<unknown>
+  Object.defineProperty(crypto.subtle, name, { value: async (...a: unknown[]) => { busy++; try { return await real(...a) } finally { busy-- } } })
+}
+const turn = setTimeout // the real one, also under fake timers
+/** Every reading that began has ended, so none keeps anything in the storage of what comes next. */
+const idle = async (): Promise<void> => { do await new Promise((go) => { turn(go, 0) }); while (busy > 0) }
+
+/** A passkey of the person's, as the key list names it. */
+async function newKey() {
+  const made = await soft.credentials.create({}) as { rawId: ArrayBuffer; response: { getPublicKey(): ArrayBuffer } }
+  return { credential_id: b64u(new Uint8Array(made.rawId)), alg: "ES256" as const, public_key: b64u(new Uint8Array(made.response.getPublicKey())), label: "k", added: 1 }
+}
+
+beforeEach(async () => {
+  reopen()
+  for (const [name, value] of Object.entries(pageGlobals())) vi.stubGlobal(name, value)
+  vi.stubGlobal("navigator", { credentials: soft.credentials })
+  vi.stubGlobal("PublicKeyCredential", class {})
+  const key = await newKey()
+  cred = key.credential_id
+  keys = { rp_id: "console.example", origin: ORIGIN, removed: [], keys: [key] }
+  answer = { state: "complete", records: [] }
+  mine = []
+})
+afterEach(async () => {
+  leave()
+  await idle()
+  forget()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
+  vi.clearAllMocks()
+})
+
+const by = (iat: number) => ({ signer: "ann", signerKey: cred, rp: "console.example", now: iat })
+const requests = (iat: number, over: Partial<Parameters<typeof foreignRequestsEnvelope>[0]> = {}) => foreignRequestsEnvelope({
+  ...by(iat), default: "approved", homes: [{ home: "garden", level: "approved", people: ["erin", "carl"] }], until: iat + 30 * DAY, ...over })
+const approvals = (iat: number, over: Partial<Parameters<typeof chatApprovalsEnvelope>[0]> = {}) =>
+  chatApprovalsEnvelope({ ...by(iat), default: "most", homes: [], until: iat + 30 * DAY, ...over })
+const came = (...rows: [string, Bytes][]): TrustOwn => ({ state: "complete", records: rows.map(([home, raw]) => ({ home, envelope: b64u(raw) })) })
+const text = (raw: Bytes): string => new TextDecoder().decode(raw)
+/** A copy as this browser keeps one, really signed. */
+const kept = async (iat: number, over: Partial<SavedForeign> = {}): Promise<SavedForeign> => ({
+  default: "nobody", homes: [], own: [], iat, until: iat + 30 * DAY, envelope: text(await requests(iat, { default: "nobody", homes: [] })), exp: iat + 7 * DAY, took: ["garden"], old: {}, failed: [], ...over })
+const agent = (iat: number): MyAgent => ({ name: "a", home: "garden", last_login: 0, approvals: { level: "host", iat }, foreign_requests: { iat } })
+
+const page = () => render(() => useHomeSettings({ api, me: who, data, mine, open: null }))
+const html = () => { const p = page(); return renderToStaticMarkup(<SignedApprovals a={p.approvals} f={p.foreign} s={p.settings} api={api} me={me} data={data} />) }
+/** One setting's row, from its label to the next. */
+const row = (label: string): string => {
+  const all = html(), from = all.indexOf(`aria-label="${label}"`)
+  return all.slice(from, all.indexOf('<div class="approvals-body">', from) > 0 ? all.indexOf('<div class="approvals-body">', from) : undefined).split("Your Passkeys")[0] ?? ""
+}
+const pressed = (label: string): string[] => [...row(label).matchAll(/aria-pressed="true"[^>]*>([^<]*)</g)].map((m) => m[1] ?? "")
+const shut = (label: string): boolean => /^aria-label="[^"]*" disabled=""/.test(row(label))
+/** The page once its first reading is there. */
+const settled = async (): Promise<void> => {
+  page()
+  await vi.waitFor(() => { expect(page().foreign.own.turn).toBeGreaterThan(0) })
+}
+
+describe("RT-6.52 step 1f what a setting's row says", () => {
+  it("1. in force: the level read back is pressed and may be changed", async () => {
+    answer = came(["garden", await approvals(NOW - 9)], ["garden", await requests(NOW - 9)])
+    await settled()
+    expect([pressed(APPROVALS), pressed(FOREIGN)]).toEqual([["All but routine"], ["People I approve"]])
+    expect([shut(APPROVALS), shut(FOREIGN)]).toEqual([false, false])
+    expect(html()).toContain("until ")
+    expect(html()).toContain('aria-label="Renew"')
+    expect(renderToStaticMarkup(<ForeignCell f={page().foreign} home="garden" />)).toContain(">People I approve<")
+  })
+
+  it("2. never set: People I approve outlined, not pressed, with \"not set\"; All holds for the approvals", async () => {
+    await settled()
+    expect([pressed(APPROVALS), pressed(FOREIGN)]).toEqual([["All"], []])
+    expect(row(FOREIGN)).toMatch(/approvals-level--unset">People I approve</)
+    expect(row(FOREIGN)).toContain(NOT_SET)
+    expect(shut(FOREIGN)).toBe(false)
+    page().foreign.pick("approved")
+    expect(pressed(FOREIGN)).toEqual(["People I approve"])
+    expect(row(FOREIGN)).not.toContain(NOT_SET)
+    const p = page(), flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: seenAny }
+    const dialog = renderToStaticMarkup(<GestureDialog a={p.approvals} f={p.foreign} s={{ ...p.settings, flow }} data={data} />)
+    expect(dialog).not.toContain(UNKNOWN_EARLIER)
+  })
+
+  it("3. changed elsewhere: an agent states a higher number than what was found, or one where nothing was", async () => {
+    for (const records of [came(), came(["garden", await approvals(NOW - 9)], ["garden", await requests(NOW - 9)])]) {
+      reopen()
+      answer = records
+      mine = [agent(NOW - 5)]
+      await settled()
+      for (const label of [APPROVALS, FOREIGN]) {
+        expect([pressed(label), shut(label)]).toEqual([[], true])
+        expect(row(label)).toContain(ELSEWHERE_TEXT)
+        expect(row(label)).toContain(`aria-label="Start over: ${label}"`)
+        expect(row(label)).not.toContain("Try again")
+      }
+      page().foreign.startOver()
+      page().approvals.startOver()
+      expect([shut(APPROVALS), shut(FOREIGN)]).toEqual([false, false])
+      // what holds is still not shown: no level is pressed and the page says why, until one is picked
+      for (const label of [APPROVALS, FOREIGN]) {
+        expect(pressed(label)).toEqual([])
+        expect(row(label)).toContain(ELSEWHERE_TEXT)
+        expect(row(label)).not.toContain("Start over")
+      }
+      expect(html()).not.toContain("Approval classes")
+      expect(page().settings.pending).toBe(false)
+      page().foreign.pick("nobody")
+      page().approvals.pick("none")
+      expect([pressed(APPROVALS), pressed(FOREIGN)]).toEqual([["Off"], ["Nobody"]])
+      expect(row(APPROVALS)).toContain("— → Off")
+      expect(row(APPROVALS)).toContain("Approval classes")
+      expect(html()).not.toContain(ELSEWHERE_TEXT)
+    }
+  })
+
+  it("3. changed elsewhere: two records of one second, and a subject so full that one may be gone", async () => {
+    const two = came(["garden", await requests(NOW - 9)], ["recipes", await requests(NOW - 9, { default: "nobody" })])
+    const bare = await requests(NOW - 9, { signer: "someone" })
+    const full = came(...Array.from({ length: own.SUBJECT_KEEPS }, (): [string, Bytes] => ["garden", bare]))
+    for (const records of [two, full]) {
+      reopen()
+      answer = records
+      await settled()
+      expect(row(FOREIGN)).toContain(ELSEWHERE_TEXT)
+      expect(shut(FOREIGN)).toBe(true)
+    }
+    // of one second with the copy kept here: that one is in doubt too
+    reopen()
+    saveForeign("ann", await kept(NOW - 9))
+    answer = two
+    await settled()
+    expect(row(FOREIGN)).toContain(ELSEWHERE_TEXT)
+  })
+
+  it("4. ended: no level, the date in amber, and Renew takes the old setting with its persons", async () => {
+    answer = came(["garden", await approvals(NOW - 40 * DAY)], ["garden", await requests(NOW - 40 * DAY)])
+    await settled()
+    for (const label of [APPROVALS, FOREIGN]) {
+      expect([pressed(label), shut(label)]).toEqual([[], false])
+      expect(row(label)).toMatch(/class="term-soon">.*ended \d/)
+    }
+    page().approvals.setView(keys)
+    page().settings.renew()
+    const dialog = () => { const p = page(); return renderToStaticMarkup(<GestureDialog a={p.approvals} f={p.foreign} s={p.settings} data={data} />) }
+    expect(dialog()).toContain("All → All but routine")
+    page().settings.gesture()
+    await vi.waitFor(() => { expect(page().settings.flow?.at).toBe(1) })
+    expect(dialog()).toContain("<span>erin</span><span>, carl</span>")
+    page().settings.gesture()
+    await vi.waitFor(() => { expect(page().settings.flow).toBeNull() })
+    expect(loadForeign("ann")?.homes).toEqual([{ home: "garden", level: "approved", people: ["erin", "carl"] }])
+    expect(loadApprovals("ann")?.default).toBe("most")
+    expect([pressed(APPROVALS), pressed(FOREIGN)]).toEqual([["All but routine"], ["People I approve"]]) // at once
+  })
+
+  it("4. an ended Off asks its question before Renew turns signing off again", async () => {
+    answer = came(["garden", await approvals(NOW - 40 * DAY, { default: "none" })])
+    await settled()
+    page().settings.renew()
+    expect(page().settings).toMatchObject({ asksOff: true, flow: null })
+    page().settings.confirmOff()
+    expect(page().settings).toMatchObject({ asksOff: false, flow: { steps: ["approvals"], wanted: "renew" } })
+  })
+
+  it("4. an ended Nobody still counts at the hosts and stays pressed", async () => {
+    answer = came(["garden", await requests(NOW - 40 * DAY, { default: "nobody", homes: [] })])
+    await settled()
+    expect(pressed(FOREIGN)).toEqual(["Nobody"])
+    expect(row(FOREIGN)).not.toContain("ended ")
+  })
+
+  it("5a. being read: locked, only the dots", async () => {
+    answer = { state: "reading", records: [] }
+    await settled()
+    for (const label of [APPROVALS, FOREIGN]) {
+      expect([pressed(label), shut(label)]).toEqual([[], true])
+      expect(row(label)).toContain(`role="status" aria-label="${label}: reading">…<`)
+      expect(row(label)).not.toMatch(/Try again|Start over|not set/)
+    }
+    expect(renderToStaticMarkup(<ForeignCell f={page().foreign} home="garden" />)).toContain(">…<")
+  })
+
+  it.each<[string, () => void]>([
+    ["an older login service, whose silence the console calls unreadable", () => { answer = { state: "unreadable", records: [] } }],
+    ["an older console without the route", () => { answer = null }],
+    ["no answer", () => { answer = new Error("down") }],
+    ["a record nobody can judge", () => {
+      answer = { state: "complete", records: [{ home: "garden", envelope: "AA" }] }
+      vi.spyOn(own, "ownSettings").mockRejectedValue(new TypeError("no such curve here"))
+    }],
+    ["a body that is no envelope at all", () => { answer = { state: "complete", records: [{ home: "garden", envelope: "%" }] } }],
+  ])("5b. could not be read, never \"not set\": %s", async (_why, set) => {
+    set()
+    await settled()
+    for (const label of [APPROVALS, FOREIGN]) {
+      expect([pressed(label), shut(label)]).toEqual([[], true])
+      expect(row(label)).not.toContain(NOT_SET)
+    }
+    expect(html()).toMatch(/Could not be read.*Try again: Default Settings.*Start over: Default Settings/) // in this order
+    expect([UNREAD_TEXT, ">Try again<", ">Start over<"].map((t) => html().split(t).length - 1)).toEqual([1, 1, 1])
+    // with a copy of its own the page works as before
+    reopen()
+    saveForeign("ann", await kept(NOW - 9))
+    await settled()
+    expect([pressed(FOREIGN), shut(FOREIGN)]).toEqual([["Nobody"], false])
+    // and says all the same that it could not be read; "Start over" is for the setting without a copy alone
+    expect(html()).toContain("Try again: Default Settings")
+    page().approvals.startOver()
+    expect(row(FOREIGN)).toContain(UNREAD_TEXT)
+    expect(row(FOREIGN)).toContain(`Try again: ${FOREIGN}`)
+    expect(html()).not.toContain("Start over")
+  })
+
+  it("5b. after Start over nothing is pressed, until a reading says that nothing was ever set", async () => {
+    answer = { state: "unreadable", records: [] }
+    await settled()
+    page().approvals.startOver()
+    page().foreign.startOver()
+    for (const label of [APPROVALS, FOREIGN]) {
+      expect([pressed(label), shut(label)]).toEqual([[], false])
+      expect(row(label)).toContain(UNREAD_TEXT)
+    }
+    answer = came()
+    page().foreign.own.again()
+    await vi.waitFor(() => { expect(row(FOREIGN)).toContain(NOT_SET) })
+    expect([pressed(APPROVALS), pressed(FOREIGN)]).toEqual([["All"], []])
+    expect(html()).not.toMatch(/Changed elsewhere|Could not be read/)
+  })
+
+  it("5b. Start over after it says that approvals of another browser are not kept", async () => {
+    answer = { state: "unreadable", records: [] }
+    await settled()
+    page().foreign.startOver()
+    page().foreign.pick("approved")
+    page().settings.sign()
+    const p = page()
+    expect(renderToStaticMarkup(<GestureDialog a={p.approvals} f={p.foreign} s={p.settings} data={data} />)).toContain(UNKNOWN_EARLIER)
+  })
+
+  it("Try again asks the server once at a time, reads anew, and says when it may not", async () => {
+    answer = { state: "unreadable", records: [] }
+    await settled()
+    page().foreign.own.again()
+    page().foreign.own.again()
+    expect(retry).toHaveBeenCalledTimes(1)
+    expect(row(FOREIGN)).toContain("…")
+    answer = came(["garden", await requests(NOW - 9)])
+    await vi.waitFor(() => { expect(pressed(FOREIGN)).toEqual(["People I approve"]) })
+    reopen()
+    answer = { state: "unreadable", records: [] }
+    vi.stubGlobal("localStorage", pageGlobals().localStorage)
+    await settled()
+    retry.mockResolvedValueOnce("later")
+    page().foreign.own.again()
+    await vi.waitFor(() => { expect(html()).toContain(LATER_TEXT) })
+  })
+})
+
+describe("RT-6.52 step 1f the record read back and this browser's copy", () => {
+  it("a second browser changes one level and loses nobody approved in the first", async () => {
+    const first = await requests(NOW - 9)
+    answer = came(["garden", first], ["recipes", first])
+    await settled()
+    page().approvals.setView(keys)
+    page().foreign.pickHome("recipes", "nobody")
+    page().settings.sign()
+    const p = page()
+    const dialog = renderToStaticMarkup(<GestureDialog a={p.approvals} f={p.foreign} s={p.settings} data={data} />)
+    expect(dialog).toContain("<span>erin</span><span>, carl</span>")
+    expect(dialog).toContain("Default (People I approve) → Nobody")
+    p.settings.gesture()
+    await vi.waitFor(() => { expect(trustSend).toHaveBeenCalled() })
+    const env = loads(new TextEncoder().encode(trustSend.mock.calls[0][0].envelope)) as { object: string }
+    const signed = loads(unb64u(env.object)) as { iat: number; homes: { home: string }[] }
+    expect([...signed.homes].sort((a, b) => a.home.localeCompare(b.home))).toEqual([{ home: "garden", level: "approved", people: ["erin", "carl"] }, { home: "recipes", level: "nobody", people: [] }])
+    expect(signed.iat).toBeGreaterThan(NOW - 9)
+  })
+
+  it("the higher number wins, and an older record held back or played again takes nothing from the copy", async () => {
+    const older = await requests(NOW - 100, { default: "members" }), newer = await requests(NOW - 9)
+    saveForeign("ann", await kept(NOW - 50))
+    answer = came(["garden", older])
+    await settled()
+    expect([loadForeign("ann")?.iat, pressed(FOREIGN)]).toEqual([NOW - 50, ["Nobody"]])
+    reopen()
+    answer = came(["garden", older], ["garden", newer], ["recipes", newer])
+    await settled()
+    expect(loadForeign("ann")).toMatchObject({ iat: NOW - 9, took: ["garden", "recipes"], old: {}, own: [] })
+    expect(pressed(FOREIGN)).toEqual(["People I approve"])
+    reopen()
+    answer = came(["garden", older])
+    await settled()
+    expect(loadForeign("ann")?.iat).toBe(NOW - 9)
+  })
+
+  it("keeps apart the homes that still run the copy's record and those that took the one read back", async () => {
+    saveForeign("ann", await kept(NOW - 50, { took: ["garden", "recipes"] }))
+    answer = came(["garden", await requests(NOW - 9)])
+    await settled()
+    expect(loadForeign("ann")).toMatchObject({ took: ["garden"], old: { recipes: NOW - 50 + 30 * DAY } })
+  })
+
+  it("goes above every known number, also of two records in doubt", async () => {
+    answer = came(["garden", await requests(NOW + 40)], ["recipes", await requests(NOW + 40, { default: "nobody" })])
+    await settled()
+    page().approvals.setView(keys)
+    page().foreign.startOver()
+    page().foreign.pick("nobody")
+    expect(await page().foreign.sign("picked")).toBe(true)
+    expect(loadForeign("ann")?.iat).toBeGreaterThan(NOW + 40)
+    expect(pressed(FOREIGN)).toEqual(["Nobody"]) // shown before it came back
+  })
+
+  it("shows a setting without a signature never as one, nor as \"not set\" while it holds", async () => {
+    keys = { rp_id: "", origin: "", keys: [], removed: [] }
+    answer = came(["garden", await requests(NOW - 9, { signerKey: UNSIGNED })])
+    await settled()
+    expect(loadForeign("ann")).toBeNull()
+    expect(row(FOREIGN)).toContain(ELSEWHERE_TEXT)
+  })
+
+  it("keeps a follow per home, the end of one too, and none this page could not have made", async () => {
+    const follow = (home: string, iat: number, over = {}) => followEnvelope({
+      ...by(iat), home, persons: ["erin"], anyOwner: false, sandboxed: true, repo: "", hosts: ["one", "two"], until: iat + TERM_MAX, ...over })
+    answer = came(["recipes", await follow("recipes", NOW - 9)], ["garden", await follow("garden", NOW - 9, { until: NOW + DAY })])
+    expect((await readOwn(api, "ann")).approvals).toMatchObject(NONE_FOUND)
+    expect(loadFollows("ann")).toEqual({ recipes: {
+      on: true, whose: "owner", sandboxed: true, repo: "", hosts: "one, two", until: NOW - 9 + TERM_MAX, owner: "erin" } })
+    answer = came(["recipes", await follow("recipes", NOW - 5, { persons: [], sandboxed: false, hosts: [] })])
+    await readOwn(api, "ann")
+    expect(loadFollows("ann").recipes.on).toBe(false)
+  })
+
+  it("does not keep a level this release does not know: changed elsewhere", async () => {
+    answer = came(["garden", await requests(NOW - 9, { default: "friends" })])
+    await settled()
+    expect(loadForeign("ann")).toBeNull()
+    expect(row(FOREIGN)).toContain(ELSEWHERE_TEXT)
+  })
+
+  it("offers nothing for a retired home and takes a record it holds all the same", async () => {
+    answer = came(["old", await requests(NOW - 9)])
+    await settled()
+    expect(html()).not.toContain("old")
+    expect(pressed(FOREIGN)).toEqual(["People I approve"])
+  })
+})
+
+describe("RT-6.52 step 1f the standing of a setting", () => {
+  const at = (f: Partial<Facts>) => standingOf({ saved: null, stated: 0, mine: [], side: NONE_FOUND, over: null, ...f })
+  it("waits for the agents' list before it says \"not set\", and never says it unread", () => {
+    expect([at({}), at({ mine: undefined }), at({ mine: null }), at({ side: UNREAD }), at({ side: READING })])
+      .toEqual(["unset", "reading", "unset", "unread", "reading"])
+    expect(at({ side: UNREAD, stated: 5 })).toBe("unread")
+    expect(at({ side: UNREAD, stated: 5, saved: { iat: 4 } })).toBe("elsewhere")
+    expect(at({ side: { ...NONE_FOUND, full: true }, saved: { iat: 4 } })).toBe("known")
+  })
+  it("starts over from a number, and a newer one locks it again", () => {
+    expect([at({ stated: 5, over: 5 }), at({ stated: 6, over: 5 }), at({ side: UNREAD, over: 0 })]).toEqual(["started", "elsewhere", "started"])
+    expect(at({ stated: 5, over: 5, saved: { iat: 6 } })).toBe("known")
+  })
+})
+
+describe("the route in the browser", () => {
+  it("answers null without the route, throws otherwise, and says what Try again did", async () => {
+    const fetching = vi.fn()
+    vi.stubGlobal("fetch", fetching)
+    fetching.mockResolvedValueOnce(new Response("{}", { status: 404 }))
+    expect(await httpApi("/").trustOwn()).toBeNull()
+    fetching.mockResolvedValueOnce(new Response("{}", { status: 503 }))
+    await expect(httpApi("/").trustOwn()).rejects.toThrow()
+    fetching.mockResolvedValueOnce(new Response('{"did":"later"}'))
+    expect(await httpApi("/").trustOwnRetry()).toBe("later")
+    expect(fetching.mock.lastCall?.slice(0, 2)).toEqual(["/v1/trust/own/retry", expect.objectContaining({ method: "POST" })])
+  })
+
+  it("the mock's records pass the page's own checks", async () => {
+    const mock = mockOwn("set", { anchor: "ann", home: "garden", person: "erin" })
+    const read = await readOwn({ ...api, trustOwn: mock.own, keysList: async () => await mock.keys() as KeysView }, "ann")
+    expect([read.approvals.state, loadApprovals("ann")?.default, loadForeign("ann")?.homes[0]?.people]).toEqual(["read", "most", ["erin"]])
+  })
+})
+
+// ---- What a click signs, and what is known over several readings.
+
+let polls = 0
+/** One more reading of the open page: a change of the key list asks for one at once. */
+const poll = async (): Promise<void> => {
+  const turn = page().foreign.own.turn
+  polls += 1
+  page().approvals.setView({ ...keys, removed: [...keys.removed, { credential_id: `gone-${polls}`, at: 1 }] })
+  page()
+  page()
+  await vi.waitFor(() => { expect(page().foreign.own.turn).toBeGreaterThan(turn) })
+}
+const signs = () => vi.spyOn(soft.credentials, "get")
+const keptApprovals = async (iat: number, over: Partial<SavedApprovals> = {}): Promise<SavedApprovals> => ({
+  default: "host", homes: [], iat, until: iat + 30 * DAY, envelope: text(await approvals(iat, { default: "host" })), exp: iat + 7 * DAY, took: ["garden"], old: {}, failed: [], ...over })
+const FAILED = new Error("down")
+/** The record with a signature that does not verify. */
+const forged = (raw: Bytes): Bytes => {
+  const env = loads(raw) as { proofs: { assertion: { signature: string } } }, sig = env.proofs.assertion.signature
+  return new TextEncoder().encode(text(raw).replace(sig, b64u(unb64u(sig).map((x, i, all) => i === all.length - 1 ? x ^ 1 : x) as Bytes)))
+}
+const drawn = (): string => { const p = page(); return renderToStaticMarkup(<GestureDialog a={p.approvals} f={p.foreign} s={p.settings} data={data} />) }
+
+describe("RT-6.52 step 1b a gesture signs what the page showed at the click, or nothing", () => {
+  /** Picks for both settings and opens the first question. */
+  const pickBoth = async (): Promise<void> => {
+    await poll()
+    page().approvals.pick("host")
+    page().foreign.pick("nobody")
+    page().settings.sign()
+    expect(page().settings.flow?.steps).toEqual(["approvals", "foreign"])
+  }
+
+  it("a setting that locks closes the open question, and an old click signs nothing", async () => {
+    await settled()
+    await pickBoth()
+    const old = page(), get = signs()
+    expect(drawn()).toContain("Host only")
+    answer = FAILED
+    await poll()
+    expect(page().settings.flow).toBeNull()
+    expect(drawn()).toBe("")
+    old.settings.gesture()
+    for (const go of [old.approvals.go("picked"), old.approvals.go("off"), old.approvals.go("renew"), old.approvals.go("again"),
+      old.foreign.sign("picked"), old.foreign.sign("renew")]) expect(await go).toBe(false)
+    expect((await old.foreign.signLast()).saved).toBeNull()
+    old.foreign.again()
+    expect([get, trustSend].map((f) => f.mock.calls.length)).toEqual([0, 0])
+    expect(page().approvals.note?.text).toBe(CHANGED_TEXT)
+  })
+
+  it("the second question closes too where foreign requests lock before it is answered", async () => {
+    await settled()
+    await pickBoth()
+    page().settings.gesture()
+    await vi.waitFor(() => { expect(page().settings.flow?.at).toBe(1) })
+    const old = page()
+    mine = [agent(NOW + 200)]
+    expect(page().settings.flow).toBeNull()
+    const sent = trustSend.mock.calls.length
+    expect(await old.foreign.sign("picked")).toBe(false)
+    expect(trustSend).toHaveBeenCalledTimes(sent)
+  })
+
+  it("\"Turn signing off?\" closes, alone and before foreign requests", async () => {
+    for (const both of [false, true]) {
+      reopen()
+      answer = came()
+      await settled()
+      await poll()
+      page().approvals.pick("none")
+      if (both) page().foreign.pick("nobody")
+      page().settings.sign()
+      const asks = () => { const p = page(); return both ? p.settings.asksOff : p.approvals.asking }
+      expect(asks()).toBe(true)
+      answer = FAILED
+      await poll()
+      expect(asks()).toBe(false)
+    }
+  })
+
+  /** What may change while the pop-up of the fresh login is open. */
+  const CHANGES: [string, () => Promise<void>][] = [
+    ["another tab signed", async () => { saveApprovals("ann", await keptApprovals(NOW - 5)); saveForeign("ann", await kept(NOW - 5)) }],
+    ["an agent states a newer number", async () => { mine = [agent(NOW - 5)]; page() }],
+    ["a newer record was read back", async () => {
+      answer = came(["garden", await approvals(NOW - 5)], ["garden", await requests(NOW - 5)])
+      await poll()
+    }],
+    ["the copy went", async () => { vi.stubGlobal("localStorage", pageGlobals().localStorage) }],
+  ]
+  it.each(CHANGES)("signs nothing after the pop-up where meanwhile %s", async (_what, change) => {
+    for (const go of [
+      () => page().approvals.go("picked"), () => page().foreign.sign("picked"),
+      () => page().approvals.go("renew"), () => page().foreign.sign("renew"),
+    ]) {
+      reopen()
+      vi.stubGlobal("localStorage", pageGlobals().localStorage)
+      answer = came(["garden", await approvals(NOW - 9)], ["garden", await requests(NOW - 9)])
+      mine = []
+      const pop = { closed: false, close: () => {} }
+      vi.stubGlobal("window", { ...window, open: () => pop })
+      await settled()
+      await poll()
+      page().approvals.pick("host")
+      page().foreign.pick("nobody")
+      const get = signs()
+      who = { ...me, loginFreshUntil: Date.now() - 1 } as Operator
+      const done = go()
+      await change()
+      get.mockClear()
+      who = me
+      pop.closed = true
+      expect(await done).toBe(false)
+      expect([get, trustSend].map((f) => f.mock.calls.length)).toEqual([0, 0])
+      const p = page()
+      expect([p.approvals.note?.text, p.foreign.note?.text]).toContain(CHANGED_TEXT)
+    }
+  })
+
+  it("goes on after the pop-up where nothing changed", async () => {
+    const pop = { closed: false, close: () => {} }
+    vi.stubGlobal("window", { ...window, open: () => pop })
+    await settled()
+    await poll()
+    page().foreign.pick("nobody")
+    who = { ...me, loginFreshUntil: Date.now() - 1 } as Operator
+    const done = page().foreign.sign("picked")
+    who = me
+    pop.closed = true
+    expect(await done).toBe(true)
+    expect(loadForeign("ann")?.default).toBe("nobody")
+  })
+
+  it("the question over approvals closes where another tab signed them meanwhile", async () => {
+    await settled()
+    await pickBoth()
+    saveApprovals("ann", await keptApprovals(NOW - 5))
+    const get = signs()
+    page().settings.gesture()
+    await vi.waitFor(() => { expect(page().settings.flow).toBeNull() })
+    expect(get).not.toHaveBeenCalled()
+    expect(page().approvals.base.def).toBe("host")
+  })
+
+  /** What may change while the passkey prompt is open; each says whether the page is still there to say so. */
+  const DURING: [string, () => Promise<void> | void, boolean][] = [
+    ...CHANGES.map(([what, change]): [string, () => Promise<void>, boolean] => [what, change, true]),
+    ["the reading failed and there is no copy", async () => { vi.stubGlobal("localStorage", pageGlobals().localStorage); answer = FAILED; await poll() }, true],
+    ["another person signed in", () => { who = { username: "bob", anchor: "bob" } as unknown as Operator; page() }, true],
+    ["the page was left", leave, false],
+  ]
+  it.each(DURING)("sends and keeps nothing after the gesture where meanwhile %s", async (_what, change, there) => {
+    for (const [pick, go] of [
+      ["host", () => page().approvals.go("picked")], ["none", () => page().approvals.go("off")], [null, () => page().approvals.go("renew")],
+      ["nobody", () => page().foreign.sign("picked")], [null, () => page().foreign.sign("renew")],
+    ] as [string | null, () => Promise<boolean>][]) {
+      leave()
+      await idle()
+      reopen()
+      vi.restoreAllMocks()
+      trustSend.mockClear()
+      vi.stubGlobal("localStorage", pageGlobals().localStorage)
+      answer = came(["garden", await approvals(NOW - 9)], ["garden", await requests(NOW - 9)])
+      mine = []
+      await settled()
+      await poll()
+      if (pick === "nobody") page().foreign.pick(pick)
+      else if (pick !== null) page().approvals.pick(pick as "host")
+      const real = soft.credentials.get
+      let after: unknown[] = []
+      signs().mockImplementationOnce(async (o) => {
+        const signed = await real(o)
+        await change()
+        after = [loadApprovals("ann"), loadForeign("ann")]
+        return signed
+      })
+      expect(await go()).toBe(false)
+      expect([after.length, trustSend.mock.calls.length]).toEqual([2, 0]) // the gesture was made
+      expect([loadApprovals("ann"), loadForeign("ann"), loadApprovals("bob"), loadForeign("bob")]).toEqual([...after, null, null])
+      const p = page()
+      if (there) expect([p.approvals.note?.text, p.foreign.note?.text]).toContain(CHANGED_TEXT)
+    }
+  })
+
+  it("a setting without a signature goes nowhere where another person came while the key list was asked", async () => {
+    keys = { rp_id: "", origin: "", keys: [], removed: [] }
+    await settled()
+    page().approvals.setView(keys)
+    page().foreign.pick("nobody")
+    page()
+    api.keysList = async () => { who = { username: "bob", anchor: "bob" } as unknown as Operator; page(); return keys }
+    expect(await page().foreign.sign("picked")).toBe(false)
+    expect([trustSend.mock.calls.length, loadForeign("ann"), loadForeign("bob")]).toEqual([0, null, null])
+  })
+
+  it("Yes, and here sends and keeps nothing after the gesture where meanwhile something changed", async () => {
+    const record = await requests(NOW - 9)
+    const foreign: ForeignInfo = { from: "person", who: "erin", home: "recipes", post: "p", iat: NOW - 9, known: NOW - 9, record: b64u(record) }
+    const homes = { ...data, names: { "s-erin": "erin" } } as HomesAnswer
+    const plan = await prepare(foreign, me, { homes, keys, own: NONE_FOUND }, NOW) as Plan
+    const start = { api, me, data: { homes, keys, own: NONE_FOUND }, ask: { id: "a", home: "recipes", foreign } as unknown as Ask & { foreign: ForeignInfo } }
+    let props = { ...start, answer: vi.fn() as never, onAnswered: () => {} }
+    const box = () => render(() => useForeignAnswer(props))
+    for (const [change, there, sends] of [
+      [() => {}, true, 2],
+      [async () => { saveForeign("ann", await kept(NOW - 5)) }, true, 0],
+      [() => { props = { ...props, data: { ...start.data, own: { ...NONE_FOUND, above: NOW - 5 } } }; box() }, true, 0],
+      [() => { props = { ...props, ask: { ...start.ask, foreign: { ...foreign, known: NOW - 5 } } }; box() }, true, 0],
+      [() => { props = { ...props, me: { username: "bob", anchor: "bob" } as unknown as Operator }; box() }, true, 0],
+      [leave, false, 0],
+    ] as [() => unknown, boolean, number][]) {
+      leave()
+      await idle()
+      reopen()
+      vi.restoreAllMocks()
+      trustSend.mockClear()
+      vi.stubGlobal("localStorage", pageGlobals().localStorage)
+      const answered = vi.fn(async () => ({ kind: "confirmed" as const }))
+      props = { ...start, api, answer: answered as never, onAnswered: () => {} }
+      const real = soft.credentials.get
+      let after: SavedForeign | null = null
+      signs().mockImplementationOnce(async (o) => { const signed = await real(o); await change(); after = loadForeign("ann"); return signed })
+      box().sign(plan)
+      await vi.waitFor(() => { expect([box().busy, box().note === null && there]).toEqual([false, false]) })
+      expect([trustSend.mock.calls.length, answered.mock.calls.length]).toEqual([sends, sends > 0 ? 1 : 0])
+      if (sends > 0) continue
+      expect([loadForeign("ann"), loadForeign("bob")]).toEqual([after, null])
+      if (there) expect(box().note?.text).toBe(CHANGED_TEXT)
+    }
+  })
+
+  it("a follow form sends and keeps nothing after the gesture where meanwhile something changed", async () => {
+    const home = data.member?.[0]
+    if (home === undefined) throw new Error("no member home")
+    const on = { ...FOLLOW_DEFAULT, on: true }
+    const second = { ...on, until: NOW + DAY, owner: "erin" }
+    let to: Parameters<typeof useFollowSave>[0]
+    const form = () => render(() => useFollowSave(to))
+    for (const change of [
+      () => { saveFollow("ann", "recipes", second) },
+      () => { to = { ...to, home: { ...home, owner_anchor: "zoe" } }; form() },
+      () => { to = { ...to, anchor: "bob" }; form() },
+      leave,
+    ]) {
+      leave()
+      await idle()
+      reopen()
+      vi.restoreAllMocks()
+      vi.stubGlobal("localStorage", pageGlobals().localStorage)
+      to = { api, anchor: "ann", home, keys: "key", onSaved: () => {} }
+      await vi.waitFor(() => { expect(form().ready).toBe(true) })
+      const real = soft.credentials.get
+      let after = {}
+      signs().mockImplementationOnce(async (o) => { const signed = await real(o); change(); after = loadFollows("ann"); return signed })
+      expect(await form().save(on)).toBe(false)
+      expect(trustSend).not.toHaveBeenCalled()
+      expect([loadFollows("ann"), loadFollows("bob")]).toEqual([after, {}])
+    }
+  })
+
+  it("a follow is saved only once the reading ended, complete or not", async () => {
+    const home = data.member?.[0]
+    if (home === undefined) throw new Error("no member home")
+    const form = () => { const { reads } = page(); return { reads, home } }
+    for (const [ends, now] of [[came(), false], [{ state: "unreadable", records: [] } as TrustOwn, false], [{ state: "reading", records: [] } as TrustOwn, true]] as const) {
+      reopen()
+      answer = ends
+      expect(form().reads).toBe(true)
+      await settled()
+      expect(form().reads).toBe(now)
+    }
+    reopen()
+    const save = (reads: boolean) => render(() => useFollowSave({ api, anchor: "ann", home, keys: "key", reads, onSaved: () => {} }))
+    await vi.waitFor(() => { expect(save(false).ready).toBe(true) })
+    expect(save(true).ready).toBe(false)
+    await save(true).save({ ...FOLLOW_DEFAULT, on: true })
+    expect(trustSend).not.toHaveBeenCalled()
+    await save(false).save({ ...FOLLOW_DEFAULT, on: true })
+    expect(trustSend).toHaveBeenCalledTimes(1)
+  })
+
+  it("a follow form saves nothing over a newer follow than it was drawn from", async () => {
+    const home = data.member?.[0]
+    if (home === undefined) throw new Error("no member home")
+    const form = () => render(() => useFollowSave({ api, anchor: "ann", home, keys: "key", onSaved: () => {} }))
+    await vi.waitFor(() => { expect(form().ready).toBe(true) })
+    const get = signs()
+    saveFollow("ann", "recipes", { ...FOLLOW_DEFAULT, on: true, until: NOW + DAY, owner: "erin" })
+    expect(await form().save({ ...FOLLOW_DEFAULT, on: true })).toBe(false)
+    expect(form().state).toBe(CHANGED_TEXT)
+    expect([get, trustSend].map((f) => f.mock.calls.length)).toEqual([0, 0])
+    await form().save({ ...FOLLOW_DEFAULT, on: true }) // the form shows the newer one now
+    expect(trustSend).toHaveBeenCalledTimes(1)
+  })
+
+  it("another person who signs in gets a page of their own; a late anchor is the same person", () => {
+    const at = (m: Partial<Operator>) => (render(() => Homes({ api, me: m as Operator })) as { key: string | null; props: { other: boolean } })
+    const first = at({ username: "ann" }).key
+    expect(at({ username: "ann", anchor: "ann" }).key).toBe(first)
+    const bob = at({ username: "bob", anchor: "bob" })
+    expect([bob.key === first, bob.props.other]).toEqual([false, true])
+    expect(at({ username: "bob", anchor: "bob" }).key).toBe(bob.key)
+    expect(at({ username: "bob", anchor: "bob-2" }).key).not.toBe(bob.key)
+  })
+
+  it("a reading that began for the former person is not shown, and says nothing of the next one", async () => {
+    answer = came(["garden", await requests(NOW - 9, { default: "friends" })])
+    await settled()
+    expect(row(FOREIGN)).toContain(ELSEWHERE_TEXT)
+    forget() // the page of the next person, in the same tab
+    who = { username: "bob", anchor: "bob" } as unknown as Operator
+    answer = came()
+    await settled()
+    expect(row(FOREIGN)).toContain(NOT_SET)
+  })
+})
+
+describe("RT-6.52 step 1f what was known stays known", () => {
+  it("a failed reading takes no newer number back, a complete one without the record neither", async () => {
+    saveForeign("ann", await kept(NOW - 50))
+    const strange = await requests(NOW - 9, { default: "friends" })
+    answer = came(["garden", strange])
+    await settled()
+    expect(row(FOREIGN)).toContain(ELSEWHERE_TEXT)
+    for (const next of [FAILED, came(), FAILED]) {
+      answer = next
+      await poll()
+      expect([row(FOREIGN).includes(ELSEWHERE_TEXT), shut(FOREIGN)]).toEqual([true, true])
+    }
+    forget() // the Manage page left and opened again, in the same tab
+    await settled()
+    expect(shut(FOREIGN)).toBe(true)
+  })
+
+  it("lowers the number only where every record it stood on came again and was judged anew", () => {
+    const was: Side = { state: "read", above: 10, full: false, from: ["a", "b"] }
+    const got: Side = { state: "read", above: 4, full: false, from: ["c"] }
+    expect(sideAfter(was, got, new Set(["a", "b", "c"]))).toEqual(got)
+    expect(sideAfter(was, got, new Set(["a", "c"]))).toMatchObject({ above: 10, from: ["a", "b"] })
+    expect(sideAfter(was, { ...got, above: 12 }, new Set(["c"])).above).toBe(12)
+    expect([sideAfter(was, UNREAD, new Set()), sideAfter(was, READING, new Set())]).toEqual([{ ...was, state: "unread" }, was])
+    const full: Side = { ...NONE_FOUND, full: true }
+    expect([sideAfter(full, UNREAD, new Set()).full, sideAfter(full, NONE_FOUND, new Set()).full, sideAfter(full, got, new Set()).full]).toEqual([true, true, false])
+  })
+
+  it("a copy whose key was removed does not count, and is neither deleted nor dropped unsaid", async () => {
+    const copy = await kept(NOW - 9, { default: "approved", homes: [{ home: "garden", level: "approved", people: ["erin"] }] })
+    const own2 = await newKey(), first = keys.keys[0]
+    saveForeign("ann", copy)
+    saveApprovals("ann", await keptApprovals(NOW - 9))
+    keys = { ...keys, keys: [first, own2] }
+    await settled()
+    expect([shut(APPROVALS), shut(FOREIGN)]).toEqual([false, false])
+    keys = { ...keys, keys: [own2], removed: [{ credential_id: first.credential_id, at: NOW }] }
+    await poll()
+    for (const label of [APPROVALS, FOREIGN]) {
+      expect([row(label).includes(ELSEWHERE_TEXT), shut(label)]).toEqual([true, true])
+    }
+    expect(loadForeign("ann")).toEqual(copy)
+    page().foreign.startOver()
+    page().foreign.pick("approved")
+    page().settings.sign()
+    expect(drawn()).toContain(UNKNOWN_EARLIER)
+    page().settings.gesture()
+    await vi.waitFor(() => { expect(loadForeign("ann")?.iat).toBeGreaterThan(NOW - 9) })
+    await poll()
+    expect([pressed(FOREIGN), shut(FOREIGN)]).toEqual([["People I approve"], false])
+  })
+
+  /** The first key was removed, and the older records are by a second one that still stands. */
+  const older = async (): Promise<[string, Bytes][]> => {
+    const second = await newKey(), by2 = { signerKey: second.credential_id }
+    const rows: [string, Bytes][] = [["garden", await approvals(NOW - 100, { ...by2, default: "none" })], ["garden", await requests(NOW - 100, by2)]]
+    keys = { ...keys, keys: [second], removed: [{ credential_id: cred, at: NOW }] }
+    return rows
+  }
+  const elsewhere = (): void => {
+    for (const label of [APPROVALS, FOREIGN]) {
+      expect([row(label).includes(ELSEWHERE_TEXT), pressed(label), shut(label)]).toEqual([true, [], true])
+    }
+  }
+  /** "Start over" and one signature for each setting. */
+  const signAnew = async (): Promise<void> => {
+    await poll()
+    page().approvals.startOver()
+    page().foreign.startOver()
+    page().approvals.pick("host")
+    page().foreign.pick("nobody")
+    expect([page().approvals.draft, page().foreign.draft.people]).toEqual([{ def: "host", homes: {} }, {}])
+    expect([await page().approvals.go("picked"), await page().foreign.sign("picked")]).toEqual([true, true])
+  }
+  const settledAgain = async (rows: [string, Bytes][]): Promise<void> => {
+    const back = [loadApprovals("ann")?.envelope, loadForeign("ann")?.envelope].map((e): [string, Bytes] => ["garden", new TextEncoder().encode(e)])
+    for (const next of [came(...rows), came(...rows, ...back)]) {
+      answer = next
+      await poll()
+      expect([pressed(APPROVALS), pressed(FOREIGN), shut(APPROVALS), shut(FOREIGN)]).toEqual([["Host only"], ["Nobody"], false, false])
+    }
+  }
+
+  it("no older record comes back for a copy whose key was removed, after a reload neither, until one is signed anew", async () => {
+    saveApprovals("ann", await keptApprovals(NOW - 9))
+    saveForeign("ann", await kept(NOW - 9))
+    const rows = await older()
+    answer = came(...rows)
+    for (const open of [() => {}, reopen]) {
+      open()
+      await settled()
+      elsewhere()
+      expect([loadApprovals("ann")?.iat, loadForeign("ann")?.iat]).toEqual([NOW - 9, NOW - 9])
+    }
+    await signAnew()
+    await settledAgain(rows)
+  })
+
+  it("in a browser without the copy the newer record by a removed key says so", async () => {
+    const newer: [string, Bytes][] = [["garden", await approvals(NOW - 9)], ["garden", await requests(NOW - 9)]]
+    const rows = [...await older(), ...newer]
+    answer = came(...rows)
+    await settled()
+    elsewhere()
+    expect([loadApprovals("ann"), loadForeign("ann")]).toEqual([null, null])
+    await signAnew()
+    await settledAgain(rows)
+  })
+
+  it("a valid record above the one by a removed key counts as usual", async () => {
+    saveForeign("ann", await kept(NOW - 200))
+    const gone = await requests(NOW - 150)
+    answer = came(...await older(), ["garden", gone])
+    await settled()
+    expect([pressed(APPROVALS), pressed(FOREIGN), loadForeign("ann")?.iat]).toEqual([["Off"], ["People I approve"], NOW - 100])
+  })
+
+  it("a refused record beside a valid one locks nothing where it cannot be the person's own", async () => {
+    const strangers = await newKey() // never on the list
+    const rows: [string, Bytes][] = [
+      ["garden", await requests(2 ** 40)], ["garden", await requests(NOW + 301)], // numbered after the removal of their key
+      ["garden", await requests(NOW - 9, { signerKey: strangers.credential_id })],
+    ]
+    answer = came(...await older(), ...rows)
+    await settled()
+    expect([pressed(FOREIGN), shut(FOREIGN)]).toEqual([["People I approve"], false])
+  })
+
+  /** What may become of the records while the key list can be read. */
+  const UNREADABLE: [string, () => void][] = [
+    ["the server says unreadable, as over an older login service", () => { answer = { state: "unreadable", records: [] } }],
+    ["the console has no such route", () => { answer = null }],
+    ["the call failed", () => { answer = FAILED }],
+    ["a record cannot be judged", () => { answer = { state: "complete", records: [{ home: "garden", envelope: "%" }] } }],
+  ]
+  it.each(UNREADABLE)("a copy whose key was removed does not count after a reload either where %s", async (_what, fails) => {
+    saveApprovals("ann", await keptApprovals(NOW - 9, { default: "none", envelope: text(await approvals(NOW - 9, { default: "none" })) }))
+    saveForeign("ann", await kept(NOW - 9, { default: "members", envelope: text(await requests(NOW - 9, { default: "members", homes: [] })) }))
+    const rows = await older()
+    for (const open of [() => {}, reopen]) {
+      open()
+      fails()
+      await settled()
+      elsewhere()
+      for (const label of [APPROVALS, FOREIGN]) {
+        for (const said of [UNREAD_TEXT, `Try again: ${label}`, `Start over: ${label}`]) expect(row(label)).toContain(said)
+      }
+    }
+    // one home changed: nothing of the lost copy goes along
+    await poll()
+    page().approvals.pickHome("garden", "host")
+    page().foreign.pickHome("garden", "nobody")
+    expect([await page().approvals.go("picked"), await page().foreign.sign("picked"), trustSend.mock.calls.length]).toEqual([false, false, 0])
+    page().approvals.startOver()
+    page().foreign.startOver()
+    page().approvals.pickHome("garden", "host")
+    page().foreign.pickHome("garden", "nobody")
+    expect([page().approvals.draft.def, page().foreign.draft.def]).toEqual(["all", "approved"])
+    expect([await page().approvals.go("picked"), await page().foreign.sign("picked")]).toEqual([true, true])
+    expect([loadApprovals("ann")?.default, loadForeign("ann")?.default]).toEqual(["all", "approved"])
+    await poll()
+    expect([shut(APPROVALS), shut(FOREIGN)]).toEqual([false, false])
+    answer = came(...rows)
+    await poll()
+    expect([pressed(APPROVALS), pressed(FOREIGN)]).toEqual([["All"], ["People I approve"]])
+  })
+
+  it("a lost copy stays lost over a later poll that reads neither records nor key list, and while the server reads anew", async () => {
+    saveForeign("ann", await kept(NOW - 9))
+    await older()
+    await settled()
+    expect(shut(FOREIGN)).toBe(true)
+    answer = FAILED
+    const list = api.keysList
+    api.keysList = async () => { throw FAILED }
+    await poll()
+    expect([row(FOREIGN).includes(ELSEWHERE_TEXT), shut(FOREIGN)]).toEqual([true, true])
+    answer = { state: "reading", records: [] }
+    await poll()
+    expect([pressed(FOREIGN), shut(FOREIGN)]).toEqual([[], true])
+    api.keysList = list
+    answer = FAILED
+    saveForeign("ann", await kept(NOW - 5, { envelope: text(await requests(NOW - 5, { default: "nobody", homes: [], signerKey: keys.keys[0].credential_id })) }))
+    await poll()
+    expect([pressed(FOREIGN), shut(FOREIGN)]).toEqual([["Nobody"], false])
+  })
+
+  it("a key removed while the server still reads ends the copy that was shown", async () => {
+    saveForeign("ann", await kept(NOW - 9))
+    await settled()
+    expect(shut(FOREIGN)).toBe(false)
+    await older()
+    answer = { state: "reading", records: [] }
+    await poll()
+    expect([row(FOREIGN).includes(ELSEWHERE_TEXT), shut(FOREIGN)]).toEqual([true, true])
+  })
+
+  it("a copy signed by a new key while the key list was asked is not judged by that list", async () => {
+    const [second, first] = [await newKey(), keys]
+    saveForeign("ann", await kept(NOW - 9))
+    answer = FAILED
+    api.keysList = async () => {
+      saveForeign("ann", await kept(NOW - 5, { envelope: text(await requests(NOW - 5, { default: "nobody", homes: [], signerKey: second.credential_id })) }))
+      return first
+    }
+    await settled()
+    expect([loadForeign("ann")?.iat, pressed(FOREIGN), shut(FOREIGN)]).toEqual([NOW - 5, ["Nobody"], false])
+  })
+
+  it("with this browser's clock slow, a record by a removed key locks as well, and one signature leads out for good", async () => {
+    const ahead = NOW + 2_000 // the login service's time at the removal
+    const newer: [string, Bytes][] = [["garden", await approvals(ahead - 9)], ["garden", await requests(ahead - 9)]]
+    const rows = [...await older(), ...newer]
+    keys = { ...keys, removed: keys.removed.map((r) => ({ ...r, at: ahead })) }
+    answer = came(...rows)
+    await settled()
+    elsewhere()
+    await signAnew()
+    expect([loadApprovals("ann")?.iat, loadForeign("ann")?.iat]).toEqual([ahead - 8, ahead - 8])
+    await settledAgain(rows)
+  })
+
+  it.each([[300, true], [301, false]])("a record by a removed key numbered %i s after the removal locks: %s", async (after, locks) => {
+    const rows = await older(), at = NOW - 50 // the removal
+    keys = { ...keys, removed: keys.removed.map((r) => ({ ...r, at })) }
+    answer = came(...rows, ["garden", await approvals(at + after)], ["garden", await requests(at + after)])
+    await settled()
+    if (locks) elsewhere()
+    else expect([pressed(APPROVALS), pressed(FOREIGN), shut(APPROVALS), shut(FOREIGN)]).toEqual([["Off"], ["People I approve"], false, false])
+  })
+
+  it.each([[-60, true], [60, false]])("a removal's time a day and %i s ahead of this browser's clock is read: %s", async (more, reads) => {
+    const rows = await older(), at = NOW + DAY + more
+    keys = { ...keys, removed: keys.removed.map((r) => ({ ...r, at })) }
+    answer = came(...rows, ["garden", await approvals(at)], ["garden", await requests(at)])
+    await settled()
+    for (const label of [APPROVALS, FOREIGN]) expect([pressed(label), shut(label)]).toEqual([[], true])
+    if (reads) { elsewhere(); return }
+    expect(html()).toContain(UNREAD_TEXT)
+    expect([loadApprovals("ann"), loadForeign("ann")]).toEqual([null, null])
+    // nor does it give a number: what is signed after "Start over" is numbered by this browser's clock
+    await signAnew()
+    for (const iat of [loadApprovals("ann")?.iat, loadForeign("ann")?.iat]) expect(Math.abs((iat ?? 0) - NOW)).toBeLessThan(60)
+    await poll()
+    expect([pressed(APPROVALS), pressed(FOREIGN)]).toEqual([["Host only"], ["Nobody"]])
+  })
+
+  it.each([["another copy", true], ["no copy", false]])("a second browser with a slow clock and %s says \"Changed elsewhere\" of the new record until its clock is there, then takes it", async (_what, copy) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: NOW * 1000 })
+    try {
+      const at = NOW + 1_000
+      if (copy) {
+        saveApprovals("ann", await keptApprovals(NOW - 9))
+        saveForeign("ann", await kept(NOW - 9))
+      }
+      const before = [loadApprovals("ann"), loadForeign("ann")]
+      answer = came(["garden", await approvals(at)], ["garden", await requests(at)])
+      await settled()
+      for (const clock of [NOW, at - 61]) {
+        vi.setSystemTime(clock * 1000)
+        await poll()
+        elsewhere()
+        expect([loadApprovals("ann"), loadForeign("ann")]).toEqual(before)
+      }
+      vi.setSystemTime((at - 60) * 1000)
+      await poll()
+      expect([pressed(APPROVALS), pressed(FOREIGN), shut(APPROVALS), shut(FOREIGN)]).toEqual([["All but routine"], ["People I approve"], false, false])
+      expect([loadApprovals("ann")?.iat, loadForeign("ann")?.iat]).toEqual([at, at])
+    } finally { vi.useRealTimers() }
+  })
+
+  it("a number beyond the removal's bound drives no number", async () => {
+    const ahead = NOW + 2_000
+    const rows = [...await older(), ["garden", await requests(ahead + 301)], ["garden", await requests(2 ** 40)]] as [string, Bytes][]
+    keys = { ...keys, removed: keys.removed.map((r) => ({ ...r, at: ahead })) }
+    answer = came(...rows)
+    await settled()
+    expect([pressed(FOREIGN), shut(FOREIGN)]).toEqual([["People I approve"], false])
+    await poll()
+    page().foreign.pick("nobody")
+    expect(await page().foreign.sign("picked")).toBe(true)
+    expect(loadForeign("ann")?.iat).toBeLessThan(NOW + 300)
+  })
+
+  it("a key list that cannot be read takes no copy away", async () => {
+    saveForeign("ann", await kept(NOW - 9))
+    api.keysList = async () => { throw FAILED }
+    await settled()
+    expect([pressed(FOREIGN), shut(FOREIGN)]).toEqual([["Nobody"], false])
+    expect(html()).toContain(UNREAD_TEXT)
+  })
+
+  it("keeps a record just signed where the browser stores nothing", async () => {
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => { throw new Error("private mode") } })
+    who = { username: "zoe", anchor: "zoe" } as unknown as Operator
+    await settled()
+    await poll()
+    page().foreign.pick("nobody")
+    expect(await page().foreign.sign("picked")).toBe(true)
+    await poll()
+    expect(pressed(FOREIGN)).toEqual(["Nobody"])
+  })
+})
+
+describe("RT-6.52 step 1f records that the hosts refuse", () => {
+  it("a wrong signature shows \"Changed elsewhere\" with Start over, never \"not set\"", async () => {
+    answer = came(["garden", forged(await requests(NOW - 9))], ["garden", forged(await approvals(NOW - 9))])
+    await settled()
+    for (const label of [APPROVALS, FOREIGN]) {
+      expect(row(label)).toContain(ELSEWHERE_TEXT)
+      expect(row(label)).toContain(`Start over: ${label}`)
+      expect([row(label).includes(NOT_SET), shut(label)]).toEqual([false, true])
+    }
+    expect([loadApprovals("ann"), loadForeign("ann")]).toEqual([null, null])
+  })
+
+  it("Start over leads out of it for good, however high its number", async () => {
+    const bad: [string, Bytes] = ["garden", forged(await requests(2 ** 40))]
+    answer = came(bad)
+    await settled()
+    await poll()
+    expect(row(FOREIGN)).toContain(ELSEWHERE_TEXT)
+    page().foreign.startOver()
+    page().foreign.pick("approved")
+    page().settings.sign()
+    expect(drawn()).toContain(UNKNOWN_EARLIER)
+    page().settings.gesture()
+    await vi.waitFor(() => { expect(loadForeign("ann")).not.toBeNull() })
+    const signed = loadForeign("ann") as SavedForeign
+    expect(signed.iat).toBeLessThan(NOW + 100)
+    const back: [string, Bytes] = ["garden", new TextEncoder().encode(signed.envelope)]
+    for (const next of [came(bad), came(bad, back)]) {
+      answer = next
+      await poll()
+      expect([page().foreign.standing, pressed(FOREIGN), shut(FOREIGN)]).toEqual(["known", ["People I approve"], false])
+    }
+  })
+
+  it("changes nothing beside a valid one, and is a floor for the next number within 300 s only", async () => {
+    answer = came(["garden", await requests(NOW - 9)], ["garden", forged(await requests(NOW + 200))])
+    await settled()
+    expect([page().foreign.standing, pressed(FOREIGN)]).toEqual(["known", ["People I approve"]])
+    reopen()
+    vi.stubGlobal("localStorage", pageGlobals().localStorage)
+    answer = came(["garden", forged(await requests(NOW + 200))])
+    await settled()
+    await poll()
+    page().foreign.startOver()
+    page().foreign.pick("nobody")
+    expect(await page().foreign.sign("picked")).toBe(true)
+    expect(loadForeign("ann")?.iat).toBe(NOW + 201)
+  })
+})
+
+describe("RT-6.52 step 1f a number an agent states", () => {
+  const FAR = 2 ** 40
+  it("of the far future locks nothing once everything was read, and does while it was not", async () => {
+    saveForeign("ann", await kept(NOW - 9))
+    saveApprovals("ann", await keptApprovals(NOW - 9))
+    mine = [agent(FAR)]
+    await settled()
+    expect([shut(APPROVALS), shut(FOREIGN)]).toEqual([false, false])
+    await poll()
+    page().foreign.pick("members")
+    expect(await page().foreign.sign("picked")).toBe(true)
+    await poll()
+    expect(shut(FOREIGN)).toBe(false)
+    reopen()
+    answer = FAILED
+    await settled()
+    expect([shut(APPROVALS), shut(FOREIGN)]).toEqual([true, true])
+  })
+
+  it("above the newest record read back and not of the future locks the setting", async () => {
+    answer = came(["garden", await approvals(NOW - 9)], ["garden", await requests(NOW - 9)])
+    mine = [agent(NOW + 200)]
+    await settled()
+    for (const label of [APPROVALS, FOREIGN]) expect([row(label).includes(ELSEWHERE_TEXT), shut(label)]).toEqual([true, true])
+  })
+})
+
+describe("RT-6.63 step 7 the Asks page reads the person's record first", () => {
+  it("offers Yes, and here only once the reading ended, and never over a newer record", async () => {
+    const record = await requests(NOW - 9)
+    const foreign = { from: "person", who: "erin", home: "recipes", post: "p", iat: NOW - 9, known: NOW - 9, record: b64u(record) } as const
+    const asks = [{ id: "a", foreign } as unknown as Ask]
+    const homes = { ...data, names: { "s-erin": "erin" } } as HomesAnswer
+    const offer = async () => {
+      const read = render(() => useForeignData(api, asks, me))
+      return read === null ? null : prepare(foreign, me, read, NOW)
+    }
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] })
+    try {
+      for (const [ends, want] of [
+        [came(["garden", record]), "a plan"], [came(["garden", await requests(NOW - 5)]), WHY.newer],
+        [came(["garden", await requests(NOW - 5, { default: "friends" })]), WHY.newer], [FAILED, "a plan"],
+      ] as const) {
+        reopen()
+        vi.stubGlobal("localStorage", pageGlobals().localStorage)
+        api.homes = async () => homes
+        answer = { state: "reading", records: [] }
+        await vi.waitFor(async () => { expect(await offer()).toBe(WHY.reading) }, { interval: 5 })
+        answer = ends
+        await vi.advanceTimersByTimeAsync(2_000)
+        const got = await vi.waitFor(async () => {
+          const plan = await offer()
+          expect(plan).not.toBe(WHY.reading)
+          return plan
+        }, { interval: 5 })
+        expect(typeof got === "string" ? got : "a plan").toBe(want)
+        // a newer one read back since the plan was made: the click signs nothing
+        if (want === "a plan") expect(signRecord(got as Plan, me, NOW * 1000, { ...NONE_FOUND, above: NOW - 5 })).toEqual({ text: WHY.newer })
+      }
+    } finally { vi.useRealTimers() }
+  })
+
+  it("offers nothing over a card older than a copy whose key was removed, where the records could not be read", async () => {
+    saveForeign("ann", await kept(NOW - 5))
+    const second = await newKey(), record = await requests(NOW - 9, { signerKey: second.credential_id })
+    keys = { ...keys, keys: [second], removed: [{ credential_id: cred, at: NOW }] }
+    answer = FAILED
+    const foreign: ForeignInfo = { from: "person", who: "erin", home: "recipes", post: "p", iat: NOW - 9, known: NOW - 9, record: b64u(record) }
+    const { requests: own } = await readOwn(api, "ann")
+    expect(own).toMatchObject({ state: "unread", lost: loadForeign("ann")?.envelope })
+    expect(await prepare(foreign, me, { homes: { ...data, names: { "s-erin": "erin" } } as HomesAnswer, keys, own }, NOW)).toBe(WHY.newer)
+  })
+})
+
+type El = { type: unknown; props: Record<string, unknown> }
+/** Every element of a tree, with what the list of the person's own homes draws. */
+function elements(node: unknown, out: El[] = []): El[] {
+  if (Array.isArray(node)) node.forEach((n) => elements(n, out))
+  else if (typeof node === "object" && node !== null && "props" in node) {
+    const el = node as El
+    out.push(el)
+    const { row, data: of } = el.props as { row?: (home: unknown, d: unknown) => unknown; data?: HomesAnswer }
+    if (typeof row === "function" && of) elements(of.owned.map((h) => row(h, of)), out)
+    elements(Object.values(el.props).filter((v) => typeof v === "object"), out)
+  }
+  return out
+}
+
+describe("the own `pattern` record, from the console's answer to the switch (RT-6.70 step 8)", () => {
+  const record = (over: Partial<Parameters<typeof patternEnvelope>[0]> = {}) => patternEnvelope({
+    ...by(NOW - 900), home: "garden", pattern: "ad-hoc", until: NOW + 30 * DAY, reviewers: true, ...over })
+
+  /** The Manage page once it read its own records: the home's row and what its switch is given. */
+  const garden = async (): Promise<{ noCoordinator: unknown; pressed: string[] }> => {
+    api = { ...api, homes: async () => data }
+    vi.stubGlobal("document", { addEventListener: () => {}, removeEventListener: () => {} })
+    const inner = () => render(() => {
+      const shell = Homes({ api, me }) as unknown as El & { type: (p: unknown) => unknown }
+      return elements(shell.type(shell.props))
+    })
+    const row = () => inner().find((e) => e.type === HomeRow && (e.props.home as { name: string }).name === "garden")
+    await vi.waitFor(() => { expect(((row()?.props.children as El | undefined)?.props.by as PatternBy | undefined)?.own).toBeDefined() })
+    const found = row() as El
+    const given = (found.props.children as El).props.by as PatternBy
+    forget()
+    const tree = elements(render(() => PatternSwitch({ home: "garden", by: given, tasks: null })))
+    const pressedIn = (label: string): string => {
+      const yes = tree.find((e) => e.props.group === `${label} of garden`)?.props.yes
+      return yes === true ? "Yes" : yes === false ? "No" : ""
+    }
+    return { noCoordinator: found.props.noCoordinator, pressed: [pressedIn("Coordinator"), pressedIn("Reviewers")] }
+  }
+
+  it("shows the record's values in the row and the switch", async () => {
+    answer = came(["garden", await record()])
+    expect(await garden()).toEqual({ noCoordinator: true, pressed: ["No", "Yes"] })
+  })
+
+  it("takes no record dated in the future, of another signer or with a broken signature", async () => {
+    const mine = text(await record()), other = JSON.parse(text(await record({ pattern: "coordinator" }))) as { object: string }
+    const broken = new TextEncoder().encode(mine.replace((JSON.parse(mine) as { object: string }).object, other.object))
+    for (const [raw, shown] of [
+      [await record({ now: NOW + 7200 }), ["", ""]],
+      [await record({ signer: "bob" }), ["Yes", "No"]],
+      [broken, ["Yes", "No"]],
+    ] as const) {
+      reopen()
+      answer = came(["garden", raw])
+      expect(await garden()).toEqual({ noCoordinator: false, pressed: shown })
+    }
+  })
+
+  it("lets no older, slower answer replace a newer one", async () => {
+    const newer = came(["garden", await record()])
+    let slow: (got: TrustOwn) => void = () => {}
+    const answers = [new Promise<TrustOwn>((go) => { slow = go }), Promise.resolve(newer)]
+    api = { ...api, trustOwn: () => answers.shift() as Promise<TrustOwn> }
+    const first = readOwn(api, "ann")
+    expect((await readOwn(api, "ann")).patterns?.found.size).toBe(1)
+    slow(came())
+    expect((await first).patterns?.found.size).toBe(1)
+  })
+})

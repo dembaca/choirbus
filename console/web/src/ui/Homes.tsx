@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
+import { FRESH_NOTES, otherPerson } from "./freshLogin"
 import type { AgentCard, AgentsBy, ChatGapWhy, ChatPeopleRow, ConsoleApi, HomeAct, HomeAgents, HomeRecord, HomesAnswer, JoinEntry, MemberHome, MyAgent, Operator } from "../api/types"
 import { SignedOutError } from "../api/http"
 import { TrustSection } from "./Trust"
@@ -916,11 +917,25 @@ export function Homes({ api, me, cards, onAddAgent, follow, onMe }: {
   /** `/v1/me` as it answered after a fresh login in the pop-up (#1594). */
   onMe?: (me: Operator) => void
 }) {
-  return me === null ? null : <HomesPage api={api} me={me} cards={cards} onAddAgent={onAddAgent} follow={follow} onMe={onMe} />
+  const turn = usePersonTurn(me)
+  return me === null ? null
+    : <HomesPage key={turn} other={turn > 0} api={api} me={me} cards={cards} onAddAgent={onAddAgent} follow={follow} onMe={onMe} />
 }
 
-function HomesPage({ api, me, cards, onAddAgent, follow, onMe }: {
-  api: ConsoleApi; me: Operator; cards?: AgentCard[]; onAddAgent?: (home: string) => void; follow?: string
+/** Counts the persons: another one who signs in while the page is open (the pop-up of a fresh login) gets a page of
+ * their own, with no pick, reading or open question of the one before. An anchor that arrives late is no other person. */
+function usePersonTurn(me: Operator | null): number {
+  const last = useRef(me), turn = useRef(0)
+  if (me !== null) {
+    if (last.current !== null && otherPerson(last.current, me)) turn.current += 1
+    last.current = me
+  }
+  return turn.current
+}
+
+/** `other`: another person was signed in on this page before. */
+function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
+  other: boolean; api: ConsoleApi; me: Operator; cards?: AgentCard[]; onAddAgent?: (home: string) => void; follow?: string
   onMe?: (me: Operator) => void
 }) {
   const on = me.homes !== false
@@ -928,7 +943,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow, onMe }: {
   const operator = me.operator !== false
   const [data, setData] = useState<HomesAnswer | null>(null)
   const mine = useMyAgents(api, on)
-  const [error, setError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(other ? FRESH_NOTES.other : null)
   const [drafts, setDrafts] = useState<Record<string, Draft>>({})
   const [agentsDrafts, setAgentsDrafts] = useState<Record<string, AgentsDraft>>({})
   const now = useNow(60_000) // the mandates' marks turn by themselves on an open page (#1264)
@@ -966,7 +981,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow, onMe }: {
 
   usePatternsKept()
   const openHome = useOpenHome(data, drafts, agentsDrafts, now)
-  const { approvals, foreign, settings, signAll, keys, inRow, notesInRow, cells, selects, pair, memberParts } =
+  const { approvals, foreign, settings, signAll, keys, reads, patterns, inRow, notesInRow, cells, selects, pair, memberParts } =
     useHomeSettings({ api, me, data, mine, open: openHome.open, onMe })
 
   const count = agentCounts(cards)
@@ -992,11 +1007,11 @@ function HomesPage({ api, me, cards, onAddAgent, follow, onMe }: {
               onMattermost={setMattermost} onAct={act} />}>
             <OwnedRows data={data} row={(home, d) => (
               <HomeRow key={home.name} home={home} names={d.names} agents={count?.(home.name)} adHoc={adHocOf(cards, home.name)}
-                noCoordinator={patternNow(loadPattern(me.anchor ?? "", home.name), cards, home.name, nowSec()) === "ad-hoc"} chat={d.chat_people?.[home.name]}
+                noCoordinator={patternNow(loadPattern(me.anchor ?? "", home.name), cards, home.name, nowSec(), patterns) === "ad-hoc"} chat={d.chat_people?.[home.name]}
                 open={openHome.open === home.name} onEdit={() => { openHome.toggle(home.name) }}
                 onAct={act} confirm={confirm} onAddAgent={onAddAgent} retiredTermSec={d.retired_term_sec} now={now}
                 approvals={cells(home.name, home.public)}>
-                <HomeForms home={home} by={{ api, anchor: me.anchor ?? "", view: approvals.view, cards }} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
+                <HomeForms home={home} by={{ api, anchor: me.anchor ?? "", view: approvals.view, cards, own: patterns }} homes={taskHomes(d, home.name)} names={d.names} draft={drafts[home.name]} agentsDraft={agentsDrafts[home.name]} onAct={act} now={now}
                   signing={selects(home.name, home.public)} pair={pair(home.name)}
                   setDraft={(patch) => { setDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? EMPTY), ...patch } })) }}
                   setAgentsDraft={(patch) => { setAgentsDrafts((was) => ({ ...was, [home.name]: { ...(was[home.name] ?? AGENTS_EMPTY), ...patch } })) }} />
@@ -1004,7 +1019,7 @@ function HomesPage({ api, me, cards, onAddAgent, follow, onMe }: {
             )} />
           </YourHomes>
           {data?.member && <OtherHomes member={data.member} names={data.names} api={api} me={me} agents={mine} open={follow} onAddAgent={onAddAgent}
-            approvals={memberParts} keys={keys} onKeys={approvals.setView} />}
+            approvals={memberParts} keys={keys} reads={reads} onKeys={approvals.setView} />}
         </div>
       )}
     </>

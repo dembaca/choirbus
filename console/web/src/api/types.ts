@@ -279,6 +279,15 @@ export interface BuildInfo {
 
 /** An agent's card (ADR-015 point 6): what the agents list and the detail
  * page show of it. */
+export type RoleName = "crown" | "reviewer"
+/** A role symbol's state (RT-6.70 step 11); `until` in ms, `why` a word for the tooltip, `note` the
+ * coordinator's reason for a decline. */
+export interface RoleMark { state: "off" | "wanted" | "active" | "ending"; until?: number; why?: string; note?: string }
+/** `mine`: the reader may click the symbols (their own agent in a home they own). */
+export interface CardRoles { mine: boolean; crown: RoleMark | null; reviewer: RoleMark | null }
+/** `POST /v1/fleet/wish`: the owner's wish for one of their own agents. */
+export interface RoleWish { home: string; agent: string; role: RoleName; want: "on" | "end" }
+
 export interface AgentCard {
   /** The agent's name on the bus: the stable key (on NATS a 25-character
    * hash without a prefix, the subject's last token, #274). */
@@ -309,6 +318,11 @@ export interface AgentCard {
   patternCounts?: boolean
   /** It wears the crown of an `ad-hoc` home of its owner and states no pattern (an older host). */
   crownDespiteAdHoc?: boolean
+  /** "Designated Reviewers" as its host states it (RT-6.70 step 8), only where it counts; null or absent:
+   * not stated, which is not No. */
+  reviewers?: boolean | null
+  /** The role symbols (RT-6.70). Absent from an older console. */
+  roles?: CardRoles
   /** null: not on the wire (an older MCP server states no card's data in its
    * presence). Harness, model, task, branch and open asks are self-stated
    * (RT-6.37): shown as text, never trusted. */
@@ -977,6 +991,13 @@ export interface ConsoleApi {
   /** `POST /v1/trust/send` (RT-6.52 step 10c): one signed envelope to a home's trust subject,
    * published under the person's own login; throws TrustRefused when nothing was sent. */
   trustSend(body: TrustSend): Promise<void>
+  /** `POST /v1/fleet/wish` (RT-6.70 step 1): the wish's `until` in ms; a refusal is an AnswerRefused with the server's `state`. */
+  wish(wish: RoleWish): Promise<number>
+  /** `GET /v1/trust/own` (RT-6.52 step 10d): the person's own signed settings as the bus holds them, not judged;
+   * null from a console before 0.134.0 (no route). */
+  trustOwn(): Promise<TrustOwn | null>
+  /** `POST /v1/trust/own/retry`: what "Try again" did; `later`: no more for now. */
+  trustOwnRetry(): Promise<TrustRetry>
   /** The person's own passkeys (RT-6.55 step 4); throws KeysRefused with the login service's word. */
   keysList(): Promise<KeysView>
   /** Registers a key (an envelope the page signed, as base64url) or removes one; answers the list after it. */
@@ -987,6 +1008,10 @@ export interface ConsoleApi {
 /** What `POST /v1/trust/send` takes: the home and the envelope's canonical JSON text (at most
  * 8 KiB), an object for the person's own key or their follow record (RT-6.54). */
 export interface TrustSend { home: string; envelope: string }
+
+/** The records of the person's own trust subjects, the envelope as base64url; only `complete` has any. */
+export interface TrustOwn { state: "reading" | "complete" | "unreadable"; records: { home: string; envelope: string }[] }
+export type TrustRetry = "waiting" | "replaced" | "failed" | "later"
 
 /** A key of a person's list as the login service states it (RT-6.55 step 4). */
 export interface PersonKey { credential_id: string; alg: "ES256" | "EdDSA" | "RS256"; public_key: string; label: string; added: number; key_added?: string }

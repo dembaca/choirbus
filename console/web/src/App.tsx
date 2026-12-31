@@ -33,6 +33,8 @@ import { promptFocusOf, agentOf, askPlace, asPlace, focusOf, loadedDeepLink, loa
   followPlace, type Place } from "./nav"
 import { DEFAULT_PREFS, linkedPrefs, loadPrefs, picked, savePrefs, type Linked, type Prefs } from "./prefs"
 import { useTheme } from "./theme"
+import { underSwitches } from "./ui/RoleMarks"
+import { nowSec } from "./ui/TrustParts"
 
 /** The whole console (the agreed design, 2026-11-25; #283): a top bar with the
  * four views Agents (the start page, with the graph strip at its right edge,
@@ -412,6 +414,8 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
     return () => { clearInterval(timer) }
   }, [loadGroups])
   useSentRefresh(readsOn, asks, loadAsks)
+  // judging every home's switch costs a pass over the cards; `view`: a switch signed on Manage counts on the way back
+  const listCards = useMemo(() => underSwitches(cards, me, nowSec()), [cards, me, view])
   const cardsMark = cards.map((c) => `${c.name}:${c.state}:${c.home}`).join(",")
   useWhile(readsOn, () => {
     const timer = setTimeout(() => { void loadGroups() }, 250)
@@ -475,7 +479,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
                   onShowAsk={showAsk} joins={joins.count} onShowJoins={() => setView("asks")} />
                 <div className="agents-page__list">
                   <JoinHint count={joins.count} onShow={() => setView("asks")} />
-                  <AgentList answer={answer} cards={cards} asks={asks} stats={agentStats}
+                  <AgentList answer={answer} cards={listCards} asks={asks} stats={agentStats}
                     prefs={prefs} onPrefs={setPrefs} query={listQuery} onQuery={setListQuery}
                     selected={agent?.name ?? null} panelFolded={panelFolded} lit={lit}
                     onOpenAgent={openAgent} onVisible={onVisible} onAddAgent={() => { openAddAgent("") }} />
@@ -509,7 +513,7 @@ export function App({ api, initialMe }: { api: ConsoleApi; initialMe: Operator |
           {threadRow
             ? <ThreadDrawer api={api} ask={threadRow} operator={me} onClose={closeDetail} onRead={onRead} onFail={fail} />
             : <Detail api={api} card={agent} ask={askRow} asks={asks} stats={agentStats} light={agentLight(agent, lit)}
-                onClose={closeDetail} onFail={fail} onShowAsk={showAsk} threads={!member} />}
+                onClose={closeDetail} onFail={fail} onShowAsk={showAsk} threads={!member} cards={cards} me={me} />}
         </aside>
       )}
       <AddAgentDrawer state={addAgent} me={me} cards={cards} reads={counts} />

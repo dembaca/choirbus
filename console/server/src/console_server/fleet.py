@@ -30,7 +30,7 @@ import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Collection, Iterable, NamedTuple
 
-from choirbus import askhint, ids, natsbus, release, usage
+from choirbus import askhint, ids, natsbus, roles, release, usage
 from choirbus.natsbus import (
     CHANNEL_RE, Attestation, agent_ok, decode_attestation,
     AskRecord, PresenceCard, card_block, card_text, decode_ask_record, decode_claim,
@@ -40,7 +40,7 @@ from choirbus.natsbus import (
     parse_ack,
 )
 
-from . import answers, foreign, notices, remarks
+from . import answers, foreign, notices, remarks, roles_view
 
 log = logging.getLogger(__name__)
 # An ask older than this is shown as expired: a hint, a yes approves nothing then (RT-6.11);
@@ -142,6 +142,15 @@ class Sent(NamedTuple):
 
 
 @dataclass
+class _RolePass:
+    """What one `cards` reads once for all agents of a home (RT-6.70)."""
+    anchor: str | None
+    ad_hoc: set[str]
+    off: set[str]
+    records: dict[tuple[str, str], tuple[bool, roles.RoleRecord | None]] = field(default_factory=dict)
+
+
+@dataclass
 class Fleet:
     """The whole tenant as one read-only view over presence deliveries."""
 
@@ -182,6 +191,8 @@ class Fleet:
     _attests: dict[str, tuple[int, float, Attestation]] = field(default_factory=dict)
     # notice key -> (the owner's anchor key of its subject, the open record) (RT-6.34)
     _notices: dict[str, tuple[str, notices.NoticeRecord]] = field(default_factory=dict)
+    # RT-6.70: the owners' wishes, the holders' role records and the reviewers' `review`
+    _roles: roles_view.RoleBook = field(default_factory=roles_view.RoleBook)
     count: Callable[[], None] | None = None   # the process-wide counter (#158, telemetry)
     # (home, agent, ask seq) -> the full card read from ASKCARDS (#667), None without a book
     card_lookup: Callable[[str, str, int], natsbus.OpenAsk | None] | None = None
@@ -243,6 +254,7 @@ class Fleet:
             self._claim_seen.clear()
             self._asks.clear()
             self._hints.clear()
+            self._roles.clear()
             self.synced = False
         if ack.pending == 0:
             self.synced = True
@@ -264,6 +276,7 @@ class Fleet:
                 else:
                     self._bots.pop(agent, None)
                 self._take_card(agent, data)
+                self._roles.on_presence(agent, data, ack.time)
                 label = decode_presence_name(data)
                 if label:
                     self._names[agent] = label
@@ -287,9 +300,9 @@ class Fleet:
                     members[t[3]] = (ack.stream_seq, ack.time)
                     return True
                 return False
-            if (len(t) == 4 and t[0] == p and t[1] in ("ask", "askhint")
+            if (len(t) in (4, 6) and t[0] == p and t[1] in ("ask", "askhint", "wish", "role")
                     and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
-                return self._on_ask_record(t[1], t[2], t[3], data, ack)
+                return self._on_home_record(t, data, ack)
             if (len(t) == 4 and t[0] == p and t[1] == "attest"
                     and t[3] == "v1" and agent_ok(t[2])):
                 att = decode_attestation(data, t[2])
@@ -305,6 +318,81 @@ class Fleet:
                 self.count()
             return False
         return False
+
+    def _on_home_record(self, t: list[str], data: bytes, ack: Any) -> bool:
+        """A record of a home: an agent's asks or hints (`ask|askhint.<home>.<agent>`), a holder's role
+        record (`role.<home>.<holder>`) or an owner's wish (`wish.<home>.<agent>.<role>.<anchor>`, RT-6.70)."""
+        kind, at = t[1], (ack.time, ack.stream_seq)
+        if len(t) == 6:
+            return kind == "wish" and self._roles.on_wish(t[2], t[3], t[4], t[5], data, at)
+        if kind == "role":
+            return self._roles.on_record(t[2], t[3], data, at)
+        return kind != "wish" and self._on_ask_record(kind, t[2], t[3], data, ack)
+
+    def ad_hoc_homes(self) -> set[str]:
+        """The homes that an agent whose statement counts says have no coordinator (RT-6.62 step 10)."""
+        return {self.home_of(a) for a in self.agents() if self._pattern_marks(a, None)["pattern"] == "ad-hoc"}
+
+    def _home_switches(self) -> tuple[set[str], set[str]]:
+        """The homes without a coordinator, and those whose live agents state "Designated Reviewers: No"
+        and none Yes, both from the statements that count."""
+        ad_hoc: set[str] = set()
+        said: dict[str, set[bool]] = {}
+        for agent in self.agents():
+            marks = self._pattern_marks(agent, None)
+            if marks["pattern"] == "ad-hoc":
+                ad_hoc.add(self.home_of(agent))
+            if marks["reviewers"] is not None and self.state_of(agent) != "offline":
+                said.setdefault(self.home_of(agent), set()).add(marks["reviewers"])
+        return ad_hoc, {home for home, values in said.items() if values == {False}}
+
+    def owns(self, agent: str, home: str, anchor: str | None) -> bool:
+        """`agent` is `anchor`'s own, in a home its attestation says `anchor` owns (RT-6.70 step 1)."""
+        att = self._fresh_attestation(agent)
+        if att is None or att.home != home or not anchor or anchor == natsbus.NO_OWNER:
+            return False
+        return anchor == owner_token(att.owner_anchor) == owner_token(att.home_owner)
+
+    def _home_owner(self, agent: str) -> str:
+        """The owner of `agent`'s home as its attestation states it, a subject token; "" unknown."""
+        att = self._fresh_attestation(agent)
+        return owner_token(att.home_owner) if att and att.home == self.home_of(agent) and att.home_owner else ""
+
+    def _counting(self, home: str, owner: str, once: _RolePass) -> tuple[bool, roles.RoleRecord | None]:
+        """Whether someone wears the home's crown, and the role record that counts; read once per home.
+        Without a coordinator no record counts, only what the reviewer's host states."""
+        got = once.records.get((home, owner))
+        if got is None:
+            holder = self.holder_of(home) or ""
+            writers = {a: owner_token(row[2].owner_anchor) for a, row in self._attests.items()}
+            record = None if home in once.ad_hoc else self._roles.record(
+                home, holder, self.claim_times(home).get(holder, 0.0), owner, writers, self.server_now)
+            got = once.records[(home, owner)] = (bool(holder), record)
+        return got
+
+    def _facts(self, agent: str, home: str, owner: str, once: _RolePass) -> roles_view.Facts:
+        stated = release.from_status(self._cards.get(agent, PresenceCard()).release or "")
+        held, record = self._counting(home, owner, once)
+        return roles_view.Facts(
+            agent, self.server_now, self.state_of(agent), roles_view.old_host(stated.get("version", "")),
+            home in once.ad_hoc, held, record, home in once.off, *self._roles.history(agent))
+
+    def _role_marks(self, agent: str, wears: bool, once: _RolePass) -> dict[str, Any]:
+        """The card's role symbols (RT-6.70 step 11): `mine` says the reader may click them."""
+        home, owner = self.home_of(agent), self._home_owner(agent)
+        if not owner:
+            return {"mine": False, "crown": {"state": "active"} if wears else None, "reviewer": None}
+        if wears:
+            self._roles.held(agent, "crown", self.server_now)
+        facts = self._facts(agent, home, owner, once)
+        att = self._fresh_attestation(agent)
+        own = att is not None and owner_token(att.owner_anchor) == owner   # another's agent takes no wish
+        wish = {r: self._roles.wish(home, agent, r, owner, facts.now) if own else None
+                for r in ("crown", "reviewer")}
+        review = self._roles.review(agent, facts.now) if own else None
+        return {"mine": self.owns(agent, home, once.anchor),
+                "crown": roles_view.crown_mark(facts, wears, wish["crown"]),
+                "reviewer": roles_view.reviewer_mark(facts, review, wish["reviewer"])}
 
     def _on_claim(self, channel: str, agent: str, data: bytes, ack: Any) -> bool:
         """A crown claim, as the hosts order it (natsbus.NatsBus._on_claim): a renewal keeps
@@ -397,6 +485,8 @@ class Fleet:
                 self._names.pop(agent, None)
                 self._cards.pop(agent, None)
                 self._foreign_iat.pop(agent, None)
+                self._roles.forget(agent)
+        self._roles.prune(self.server_now)
         self._attests = {a: row for a, row in self._attests.items()
                          if row[1] >= edge}
         self._prune_claims(edge)
@@ -603,8 +693,11 @@ class Fleet:
             holder = self.holder_of(channel)
             if holder:
                 crowns[holder] = channel
+        ad_hoc, off = self._home_switches()
+        once = _RolePass(anchor, ad_hoc, off)
         for agent in self.agents():
-            out.append(self._card_row(agent, mine=mine, crowns=crowns, for_operator=for_operator))
+            out.append(self._card_row(agent, mine=mine, crowns=crowns, for_operator=for_operator)
+                       | {"roles": self._role_marks(agent, agent in crowns, once)})
         return out
 
     def _asks_for_operator(self, anchor: str | None) -> dict[str, int] | None:
@@ -692,17 +785,19 @@ class Fleet:
         """RT-6.62 step 10, for an agent on the bus: `pattern` "ad-hoc" as its presence states it for its
         home, else null; `patternCounts`: a statement of its would count at all (`home_pattern`'s condition: the
         home's owner is its owner), so its silence says `coordinator`; `crownDespiteAdHoc`: it holds that home's crown, an agent of its owner's, and states
-        none while another there does (an older host)."""
+        none while another there does (an older host). `reviewers`: what its presence states of "Designated
+        Reviewers" (RT-6.70 step 8), only where it counts; null: nothing stated, which is not No."""
         home = self.home_of(agent)
         if self.state_of(agent) == "offline":
-            return {"pattern": None, "patternCounts": False, "crownDespiteAdHoc": False}
+            return {"pattern": None, "patternCounts": False, "crownDespiteAdHoc": False, "reviewers": None}
         att = self._fresh_attestation(agent)
         shown = home_pattern(self._cards.get(agent, PresenceCard()), att, home)
         counts = bool(home_pattern(replace(PresenceCard(), pattern="ad-hoc"), att, home))
         despite = crown == home and crown_despite_adhoc(
             agent, [a for a in self._members.get(home, {}) if self.state_of(a) != "offline"],
             lambda a: self._cards.get(a, PresenceCard()), self._fresh_attestation, home)
-        return {"pattern": shown or None, "patternCounts": counts, "crownDespiteAdHoc": despite}
+        return {"pattern": shown or None, "patternCounts": counts, "crownDespiteAdHoc": despite,
+                "reviewers": self._roles.designated(agent) if counts else None}
 
     def card(self, agent: str, anchor: str | None = None) -> dict[str, Any] | None:
         for card in self.cards(anchor):

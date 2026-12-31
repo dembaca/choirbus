@@ -3,7 +3,7 @@
  * (PatternSwitch.patternNow). */
 import type { Pattern } from "./signedobj"
 
-export interface SavedPattern { pattern: Pattern; iat: number; until: number }
+export interface SavedPattern { pattern: Pattern; iat: number; until: number; reviewers?: boolean }
 
 const KEY = (anchor: string): string => `cb.trust.pattern.${anchor}`
 
@@ -17,7 +17,7 @@ function loadAll(anchor: string): Record<string, unknown> {
 export function loadPattern(anchor: string, home: string): SavedPattern | null {
   const s = (loadAll(anchor)[home] ?? {}) as Partial<SavedPattern>
   return (s.pattern === "coordinator" || s.pattern === "ad-hoc") && typeof s.iat === "number" && typeof s.until === "number"
-    ? { pattern: s.pattern, iat: s.iat, until: s.until } : null
+    ? { pattern: s.pattern, iat: s.iat, until: s.until, ...(s.reviewers === true ? { reviewers: true } : {}) } : null
 }
 
 const readers = new Set<() => void>()

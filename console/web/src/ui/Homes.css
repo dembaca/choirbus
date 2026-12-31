@@ -154,6 +154,7 @@
 .homes-mandate-setting input[type="text"] { width: 112px; }
 .homes-pattern { flex-basis: 100%; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .homes-pattern__line { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; min-width: 0; }
+.homes-pattern__label { min-width: 13rem; }
 .homes-pattern__save { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 .homes-pattern__save .homes-primary { margin-left: auto; }
 .homes-older { display: flex; align-items: flex-start; gap: 8px; color: var(--ask-text); }
@@ -206,6 +207,7 @@
 .approvals-body > .approvals-row:first-child { flex: 0 0 420px; max-width: 100%; }
 .approvals-levels { display: inline-flex; flex-wrap: wrap; max-width: 100%; margin: 0; padding: 3px; border: 0; border-radius: 9px; background: var(--seg); }
 .homes .approvals-levels button { border: 0; background: transparent; min-height: 32px; padding: 0 20px; white-space: nowrap; font-weight: 500; }
+.homes .approvals-levels button.approvals-level--unset { box-shadow: inset 0 0 0 1px var(--muted); }
 .homes .approvals-levels button[aria-pressed="true"] { background: var(--seg-on); box-shadow: 0 1px 3px rgba(2, 6, 24, .2); }
 .homes .approvals-renew { border: 0; background: transparent; color: var(--muted); }
 .approvals-ends { color: var(--ask-text); }

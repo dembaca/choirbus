@@ -7,17 +7,20 @@ import type { HomesAnswer, MyAgent, Operator } from "../api/types"
 import { loadForeign, saveForeign, type SavedForeign } from "../trust/foreignStore"
 import { foreignRequestLevel, loads, normalAnchor, parse, unb64u, type ForeignRequests } from "../trust/signedobj"
 import {
-  ANSWERS_TO, DROPPED_TEXT, homeOf, MarkedPeople, quietGesture, ELSEWHERE_TEXT, ForeignCell, ForeignDefault, ForeignSelect, ONLY_YOU, OTHERS_LABEL,
+  ANSWERS_TO, DROPPED_TEXT, homeOf, MarkedPeople, quietGesture, ForeignCell, ForeignDefault, ForeignSelect, ONLY_YOU, OTHERS_LABEL,
   OthersGet, UNKNOWN_EARLIER,
 } from "./ForeignRequests"
 import { GestureDialog } from "./GestureDialog"
 import {
-  anchorNames, approvalLines, approvedAfter, earliestEnd, entriesOf, foreignBox, foreignElsewhere, foreignInForce, NO_FOREIGN_PICKS,
+  anchorNames, approvalLines, approvedAfter, earliestEnd, entriesOf, foreignBox, foreignInForce, foreignNumbers, NO_FOREIGN_PICKS,
   publicHome, settingOfRecord, statedForeign, type ForeignPicks,
 } from "./foreignState"
 import { SignedApprovals } from "./SignedApprovals"
 import { useApprovals, type Approvals } from "./useApprovals"
 import { signForeign, useForeign, type Foreign } from "./useForeign"
+import { NONE_FOUND, standingOf, statedTop } from "./standing"
+import { ownFound, seenAny } from "./ownInTest"
+import { ELSEWHERE_TEXT } from "./SettingState"
 import { pairOf, useSettingsSigning, type SettingsSigning } from "./useSettingsSigning"
 
 vi.mock("../trust/passkey", async (orig) => ({
@@ -54,13 +57,17 @@ afterEach(() => { vi.unstubAllGlobals() })
 function Page({ mine = null, show }: {
   mine?: readonly MyAgent[] | null; show?: (f: Foreign, s: SettingsSigning, a: Approvals) => React.ReactNode
 }) {
-  const a = useApprovals({ api: mockApi(), me, data, mine, now: NOW * 1000 })
-  const f = useForeign({ api: mockApi(), me, data, mine, view: null, now: NOW * 1000 })
+  const a = useApprovals({ own: ownFound, api: mockApi(), me, data, mine, now: NOW * 1000 })
+  const f = useForeign({ own: ownFound, api: mockApi(), me, data, mine, view: null, now: NOW * 1000 })
   const s = useSettingsSigning(a, f)
   return <>{show ? show(f, s, a) : <SignedApprovals a={a} f={f} s={s} api={mockApi()} me={me} data={data} />}</>
 }
 const html = (show?: (f: Foreign, s: SettingsSigning, a: Approvals) => React.ReactNode, mine: readonly MyAgent[] | null = null): string =>
   renderToStaticMarkup(<Page mine={mine} show={show} />)
+
+/** Whether the page says that a newer record than `last` was signed elsewhere, once everything was read. */
+const foreignElsewhere = (last: SavedForeign | null, mine: MyAgent[], over: number | null = null): boolean =>
+  standingOf({ saved: last, stated: statedTop(foreignNumbers(mine), NONE_FOUND, NOW), mine, side: NONE_FOUND, over }) === "elsewhere"
 
 describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
   it("spells an anchor as the shared vectors do", () => {
@@ -130,7 +137,9 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     storage()
     const box = html()
     expect(box).toContain(">Accept foreign requests from<")
-    expect(box).toMatch(/aria-pressed="true">People I approve</)
+    // nobody chose it: outlined, not pressed
+    expect(box).toMatch(/aria-pressed="false" class="approvals-level--unset">People I approve</)
+    expect(box).toContain(">not set<")
     expect(box).not.toContain(">Sign<")
     expect(box).not.toContain("Renew")
     const cell = html((f) => <ForeignCell f={f} home="shop" />)
@@ -152,7 +161,7 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     saveForeign("ann", saved({ default: "nobody", homes: [{ home: "acme", level: "members", people: [] }], own: ["acme"] }))
     const row = (open: boolean | undefined): string => {
       const homes = { ...data, member: [{ name: "acme", state: "active", public: open }] } as unknown as HomesAnswer
-      const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: 0 }
+      const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: seenAny }
       return html((f, s, a) => (
         <>
           <span>{f.pending ? "pending" : "as signed"}</span>
@@ -203,7 +212,7 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
       setting: foreignBox(null, picks({ def: "approved" })).draft,
     })
     expect(got.saved).toMatchObject({ iat: NOW + 51, homes: [], default: "approved" })
-    const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: 0 }
+    const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: seenAny }
     const dialog = html((f, s, a) => <GestureDialog a={a} f={{ ...f, dropped: true }} s={{ ...s, flow }} data={data} />)
     expect(dialog).toContain(DROPPED_TEXT)
   })
@@ -230,7 +239,7 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     storage()
     // nobody before or after: no line
     saveForeign("ann", saved({ default: "approved", homes: [{ home: "shop", level: "nobody", people: [] }] }))
-    const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: 0 }
+    const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: seenAny }
     const dialog = html((f, s, a) => <GestureDialog a={a} f={f} s={{ ...s, flow }} data={data} />)
     expect(dialog).toContain('shop</span><div class="sign__says"><div>Nobody</div></div>') // nobody there: no names
     expect(dialog).toContain('Other homes</span><div class="sign__says"><div>People I approve</div></div>')
@@ -282,7 +291,7 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     expect(approvalLines({ before: quietOwn, after: quietOwn }, { homes: ["shop"], open: () => false })).toEqual([])
     storage()
     saveForeign("ann", saved({ default: "approved", homes: [{ home: "old-lab", level: "members", people: [] }], own: ["old-lab"] }))
-    const flow = { steps: ["foreign" as const], at: 0, wanted: "renew" as const, seen: 0 }
+    const flow = { steps: ["foreign" as const], at: 0, wanted: "renew" as const, seen: seenAny }
     let quiet: boolean | null = null
     const dialog = html((f, s, a) => { quiet = quietGesture(f, "renew", data); return <GestureDialog a={a} f={f} s={{ ...s, flow }} data={data} /> })
     expect(quiet).toBe(false)
@@ -294,7 +303,7 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     saveForeign("ann", saved({ homes: [] })) // a record known here, nobody approved: quiet so far
     let quiet: boolean[] = []
     let picked = false
-    const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: 0 }
+    const flow = { steps: ["foreign" as const], at: 0, wanted: "picked" as const, seen: seenAny }
     const dialog = html((f, s, a) => {
       if (!picked) { picked = true; f.pickHome("shop", "members") }
       quiet = [quietGesture(f, "picked", data)]
@@ -312,8 +321,8 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
       let clicked = false
       let flowSeen: unknown = "unset"
       function Probe() {
-        const a = useApprovals({ api: mockApi(), me, data, mine: null, now: NOW * 1000 })
-        const f = useForeign({ api: mockApi(), me, data, mine: null, view: null, now: NOW * 1000 })
+        const a = useApprovals({ own: ownFound, api: mockApi(), me, data, mine: null, now: NOW * 1000 })
+        const f = useForeign({ own: ownFound, api: mockApi(), me, data, mine: null, view: null, now: NOW * 1000 })
         if (!picked) { picked = true; f.pickHome("shop", "approved") }
         const s = useSettingsSigning(a, { ...f, sign: spy }, () => quiet)
         flowSeen = s.flow
@@ -332,7 +341,9 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     let quiet: boolean[] = []
     const probe = () => html((f) => { quiet = [quietGesture(f, "picked", data), quietGesture({ ...f, dropped: true }, "picked", data)]; return null })
     probe()
-    expect(quiet).toEqual([false, false]) // no record known here: approvals signed elsewhere are not kept
+    expect(quiet).toEqual([true, false]) // never set: the first signature loses nothing
+    html((f) => { quiet = [quietGesture({ ...f, standing: "started" }, "picked", data)]; return null })
+    expect(quiet).toEqual([false]) // started over: approvals signed elsewhere are not kept
     saveForeign("ann", saved({ homes: [] }))
     probe()
     expect(quiet).toEqual([true, false])
@@ -343,9 +354,10 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
 
   it("shows before a gesture who will be approved, home by home, and where this browser knows no record", () => {
     storage()
-    const flow = { steps: ["approvals", "foreign"] as const, at: 0, wanted: "picked" as const, seen: 0 }
-    const dialog = (at = 1) => html((f, s, a) => <GestureDialog a={a} f={f} s={{ ...s, flow: { ...flow, at, steps: [...flow.steps] } }} data={data} />)
-    expect(dialog()).toContain(UNKNOWN_EARLIER)
+    const flow = { steps: ["approvals", "foreign"] as const, at: 0, wanted: "picked" as const, seen: seenAny }
+    const dialog = (at = 1, of: Partial<Foreign> = {}) => html((f, s, a) => <GestureDialog a={a} f={{ ...f, ...of }} s={{ ...s, flow: { ...flow, at, steps: [...flow.steps] } }} data={data} />)
+    expect(dialog()).not.toContain(UNKNOWN_EARLIER) // never set: nothing of another browser is lost
+    expect(dialog(1, { standing: "started" })).toContain(UNKNOWN_EARLIER)
     expect(dialog()).toContain("2 of 2")
     expect(dialog(0)).toContain("1 of 2")
     expect(dialog(0)).not.toContain(UNKNOWN_EARLIER) // the approvals' gesture signs no foreign requests
@@ -381,7 +393,7 @@ describe("foreign requests on the Manage page (ADR-045, #1495)", () => {
     const card = html((f) => <ForeignDefault f={f} />)
     item(card, "Answers", ANSWERS_TO.approved)
     // a record signed in another browser shows no level, so no column either
-    const elsewhere = html((f) => <ForeignDefault f={{ ...f, newer: true }} />)
+    const elsewhere = html((f) => <ForeignDefault f={{ ...f, standing: "elsewhere", locked: true, pressed: null }} />)
     expect(elsewhere).not.toContain(OTHERS_LABEL)
   })
 })

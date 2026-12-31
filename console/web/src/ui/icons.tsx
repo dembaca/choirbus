@@ -12,12 +12,24 @@ export function Logo({ size = 22 }: { size?: number }) {
 }
 
 /** The coordinator's mark (the crown of its channel). */
-export function CrownIcon({ size = 13, label }: { size?: number; label?: string }) {
+export function CrownIcon({ size = 13, label, outline = false }: { size?: number; label?: string; outline?: boolean }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor"
+    <svg width={size} height={size} viewBox="0 0 24 24" fill={outline ? "none" : "currentColor"}
+      stroke={outline ? "currentColor" : "none"} strokeWidth={outline ? 1.8 : 0}
       role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true}>
       {label && <title>{label}</title>}
       <path d="M3 7l4.5 4L12 4l4.5 7L21 7l-2 12H5z" />
+    </svg>
+  )
+}
+
+/** The reviewer's eye: filled, or an outline for a role nobody holds. */
+export function EyeIcon({ size = 13, outline = false }: { size?: number; outline?: boolean }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true"
+      fill={outline ? "none" : "currentColor"} stroke="currentColor" strokeWidth={1.8}>
+      <path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z" />
+      <circle cx="12" cy="12" r="3" fill={outline ? "none" : "var(--surface)"} />
     </svg>
   )
 }
