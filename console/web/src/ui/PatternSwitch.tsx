@@ -3,6 +3,7 @@ import { TrustRefused, type AgentCard, type ConsoleApi, type KeysView } from "..
 import { patternEnvelope } from "../trust/build"
 import { loadPattern, savePattern, type SavedPattern } from "../trust/patternStore"
 import { patternOf, type OwnPatterns } from "../trust/ownSettings"
+import { readOwn } from "./ownRead"
 import { TERM_MAX, type Pattern } from "../trust/signedobj"
 import { followSignerOf } from "./TrustFollow"
 import { failureText, loadKey, NoteLine, nowSec, sender } from "./TrustParts"
@@ -93,18 +94,43 @@ const dayText = (sec: number): string => {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()] ?? ""} ${d.getUTCFullYear()}`
 }
 
-/** What the switch signs with. */
-export interface PatternBy { api: ConsoleApi; anchor: string; view: KeysView | null; cards?: AgentCard[]; own?: OwnPatterns }
+/** What the switch signs with; `reread`: reads the own records anew (tests), else `readOwn`. */
+export interface PatternBy {
+  api: ConsoleApi; anchor: string; view: KeysView | null; cards?: AgentCard[]; own?: OwnPatterns
+  reread?: () => Promise<OwnPatterns | undefined>
+}
 
-/** Has the passkey sign the record, sends it and only then keeps it in this browser. */
+/** What the page showed of the own record at the click: a switch nobody picked is signed with its value read
+ * back (`readPattern`), never with a guess; `iat`: the number of the record read back. */
+export interface Unpicked { pattern?: Pattern; reviewers?: boolean; iat: number }
+
+/** Where the own record changed between the click and the send. */
+export class PatternMoved extends Error {
+  constructor() { super("Changed meanwhile: nothing was sent.") }
+}
+
+/** Reads the own record again, after the gesture: what the page co-signed must still stand (RT-6.70 step 8). */
+async function stillStands(by: PatternBy, home: string, was: Unpicked): Promise<void> {
+  if (was.pattern === undefined && was.reviewers === undefined) return // both picked: nothing co-signed
+  const own = await (by.reread ?? (async () => (await readOwn(by.api, by.anchor)).patterns))()
+  const now = own && readPattern(loadPattern(by.anchor, home), own, home, nowSec())
+  if (now === undefined || readNumber(own, home) !== was.iat) throw new PatternMoved()
+  if (was.pattern !== undefined && (now?.pattern ?? "coordinator") !== was.pattern) throw new PatternMoved()
+  if (was.reviewers !== undefined && (now?.reviewers === true) !== was.reviewers) throw new PatternMoved()
+}
+
+/** Has the passkey sign the record, sends it and only then keeps it in this browser. `unpicked`: what of it the
+ * person did not pick, checked against a fresh read between the gesture and the send. */
 export async function signPattern(by: PatternBy, home: string, pattern: Pattern, now: number,
-  reviewers: boolean): Promise<SavedPattern> {
+  reviewers: boolean, unpicked?: Unpicked): Promise<SavedPattern> {
   const signer = followSignerOf(by.view, loadKey(by.anchor)?.cred ?? null, location.hostname)
   // a pattern has no form without a signature
   if (signer.key === null || signer.unsigned || by.anchor === "") throw new Error(signer.why ?? "This needs your passkey.")
   const iat = Math.max(now, (loadPattern(by.anchor, home)?.iat ?? 0) + 1, readNumber(by.own, home) + 1), until = iat + TERM_MAX
   // nothing is awaited before the gesture: the browser asks for the passkey only right after a click
   const raw = await patternEnvelope({ signer: by.anchor, signerKey: signer.key, home, pattern, now: iat, until, rp: signer.rp, reviewers })
+  // after the gesture, never between the click and it
+  if (unpicked) await stillStands(by, home, unpicked)
   await sender(by.api)(home, raw)
   const saved = { pattern, iat, until, ...(reviewers ? { reviewers } : {}) }
   savePattern(by.anchor, home, saved)
@@ -123,16 +149,18 @@ function OlderHosts({ hosts }: { hosts: AgentCard[] }) {
   )
 }
 
-/** A line "label  Yes | No" of the two switches. */
-function YesNo({ label, group, yes, onPick }: {
-  label: string; group: string; yes: boolean | null; onPick: (yes: boolean) => void
+/** A line "label  Yes | No" of the two switches; `hint`: `yes` is what was last seen, not read back, so it is
+ * outlined, not pressed, and must be picked to be signed. */
+function YesNo({ label, group, yes, hint, onPick }: {
+  label: string; group: string; yes: boolean | null; hint: boolean; onPick: (yes: boolean) => void
 }) {
+  const look = (on: boolean) => hint && yes === on ? "approvals-level--unset" : undefined
   return (
     <>
       <span className="homes-pattern__label">{label}</span>
       <fieldset className="approvals-levels" aria-label={group}>
-        <button type="button" aria-pressed={yes === true} onClick={() => { onPick(true) }}>Yes</button>
-        <button type="button" aria-pressed={yes === false} onClick={() => { onPick(false) }}>No</button>
+        <button type="button" aria-pressed={!hint && yes === true} className={look(true)} onClick={() => { onPick(true) }}>Yes</button>
+        <button type="button" aria-pressed={!hint && yes === false} className={look(false)} onClick={() => { onPick(false) }}>No</button>
       </fieldset>
     </>
   )
@@ -170,8 +198,9 @@ function ReviewerNames({ cards, home }: { cards: AgentCard[] | undefined; home: 
 
 /** "Designated Coordinator" and "Designated Reviewers" of an own home, one signed record (RT-6.70 step 8);
  * `tasks` ("Accept tasks from") stands on the first line only with a coordinator. "Save with passkey" appears
- * once a switch differs from what stands and signs only once both have a value: an unknown "Designated
- * Coordinator" or "Designated Reviewers" is never signed as a guess. */
+ * once a switch differs from what stands and signs only once both have a value: a switch nobody picked is signed
+ * only with the value read back from the bus (`readPattern`); the hosts' word or this browser's older copy is a
+ * hint, never signed. Between the gesture and the send the record is read again: changed, nothing is sent. */
 export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy; tasks: ReactNode }) {
   const [picked, setPicked] = useState<Pattern | null>(null)
   const [pickedReviewers, setPickedReviewers] = useState<boolean | null>(null)
@@ -183,16 +212,21 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
   const stands = readPattern(saved, by.own, home, nowSec())
   const shown = picked ?? stated
   const reviewers = pickedReviewers ?? reviewersStand
+  // what is signed: the person's pick, else the value read back; null: it must be picked
+  const signs = picked ?? (stands === undefined ? null : stands?.pattern ?? "coordinator")
+  const signsReviewers = pickedReviewers ?? (stands === undefined ? null : stands?.reviewers === true)
   const none = shown === "ad-hoc"
   const term = none || reviewers === true // the record ends what it says after its term
   const switched = shown !== stated || reviewers !== reviewersStand
-  const chosen = shown !== null && reviewers !== null
+  const chosen = signs !== null && signsReviewers !== null
   const save = async (): Promise<void> => {
-    if (busy || shown === null || reviewers === null) return
+    if (busy || signs === null || signsReviewers === null) return
+    const unpicked: Unpicked = { iat: readNumber(by.own, home), ...(picked === null ? { pattern: signs } : {}),
+      ...(pickedReviewers === null ? { reviewers: signsReviewers } : {}) }
     setBusy(true)
     setNote(null)
     try {
-      await signPattern(by, home, shown, nowSec(), reviewers)
+      await signPattern(by, home, signs, nowSec(), signsReviewers, unpicked)
       setPicked(null)
       setPickedReviewers(null)
     } catch (e: unknown) {
@@ -204,13 +238,13 @@ export function PatternSwitch({ home, by, tasks }: { home: string; by: PatternBy
     <div className="homes-setting homes-pattern">
       <div className="homes-pattern__line">
         <YesNo label="Designated Coordinator" group={`Coordinator of ${home}`} yes={shown === null ? null : !none}
-          onPick={(yes) => { setPicked(yes ? "coordinator" : "ad-hoc"); setNote(null) }} />
+          hint={picked === null && stands === undefined} onPick={(yes) => { setPicked(yes ? "coordinator" : "ad-hoc"); setNote(null) }} />
         {!switched && chosen && term && <Renew saved={saved} read={stands} busy={busy} onRenew={() => { void save() }} />}
         {!none && tasks}
       </div>
       <div className="homes-pattern__line">
         <YesNo label="Designated Reviewers" group={`Reviewers of ${home}`} yes={reviewers}
-          onPick={(yes) => { setPickedReviewers(yes); setNote(null) }} />
+          hint={pickedReviewers === null && stands === undefined} onPick={(yes) => { setPickedReviewers(yes); setNote(null) }} />
         {reviewers === true && <ReviewerNames cards={by.cards} home={home} />}
       </div>
       {none && <OlderHosts hosts={olderHosts(by.cards, home)} />}

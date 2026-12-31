@@ -30,8 +30,9 @@ const text = (node: ReactNode): string => Array.isArray(node) ? node.map(text).j
   : typeof node === "string" ? node : isValidElement(node) ? all(node).slice(0, 1).map((e) =>
     text(typeof e.type === "function" ? (e.type as (p: unknown) => ReactNode)(e.props) : e.props.children)).join("") : ""
 
-function page(cards: AgentCard[] = [], sent: TrustSend[] = [], own?: OwnPatterns, view: KeysView | null = VIEW) {
-  const by: PatternBy = { api: { trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi, anchor: "hu-dion", view, cards, own }
+function page(cards: AgentCard[] = [], sent: TrustSend[] = [], own?: OwnPatterns, view: KeysView | null = VIEW,
+  reread: () => Promise<OwnPatterns | undefined> = async () => own) {
+  const by: PatternBy = { api: { trustSend: async (b: TrustSend) => { sent.push(b) } } as unknown as ConsoleApi, anchor: "hu-dion", view, cards, own, reread }
   const tree = () => all(render(() => PatternSwitch({ home: "alpha", by, tasks: <span id="tasks">Accept tasks from</span> })))
   const button = (label: string) => tree().find((e) => e.type === "button" && text(e.props.children).includes(label))
   const option = (group: string, word: string) => all(tree().find((e) => e.props["aria-label"] === `${group} of alpha`)?.props.children)
@@ -39,6 +40,7 @@ function page(cards: AgentCard[] = [], sent: TrustSend[] = [], own?: OwnPatterns
   return {
     button,
     pressed: (group: string, word: string) => option(group, word)?.props["aria-pressed"],
+    hinted: (group: string, word: string) => option(group, word)?.props.className === "approvals-level--unset",
     renew: () => tree().find((e) => e.props["aria-label"] === "Renew"),
     click: (label: string) => { (button(label)?.props.onClick as () => void)() },
     pick: (group: "Coordinator" | "Reviewers", word: "Yes" | "No") => { (option(group, word)?.props.onClick as () => void)() },
@@ -46,6 +48,13 @@ function page(cards: AgentCard[] = [], sent: TrustSend[] = [], own?: OwnPatterns
     shown: () => tree().map((e) => typeof e.props.children === "string" ? e.props.children : text(e.props.children)).join("|"),
   }
 }
+
+const record = (over: Partial<PatternRecord> = {}): PatternRecord => ({ home: "alpha", pattern: "ad-hoc", partners: "none",
+  signer: "hu.dion", signer_key: "k", iat: 1000, until: 1000 + TERM_MAX, ...over })
+/** The own record as read back from the bus, in force. */
+const ownOf = (over: Partial<PatternRecord> = {}): OwnPatterns =>
+  ({ found: new Map([["alpha", { state: "in-force", record: record(over), at: 0 }]]), full: [] })
+const fresh = Math.floor(Date.now() / 1000)
 
 beforeEach(() => {
   forget()
@@ -132,8 +141,8 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
 
   it("renews a standing \"No coordinator\" with one click, its end date the tooltip", async () => {
     const sent: TrustSend[] = []
-    const p = page([card({ pattern: "ad-hoc", patternCounts: true, reviewers: false })], sent)
-    expect(p.renew()?.props.title).toBe("Renew")
+    const p = page([card({ pattern: "ad-hoc", patternCounts: true, reviewers: false })], sent, ownOf({ iat: fresh - 10, until: fresh + 600 }))
+    expect(String(p.renew()?.props.title)).toMatch(/^until /)
     expect(p.button("Save with passkey")).toBeUndefined()
     ;(p.renew()?.props.onClick as () => void)()
     await vi.waitFor(() => { expect(loadPattern("hu-dion", "alpha")).not.toBeNull() })
@@ -162,6 +171,8 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     expect(record(0)).toMatchObject({ pattern: "coordinator", reviewers: "designated" })
     await vi.waitFor(() => { expect(p.button("Save with passkey")).toBeUndefined() })
     p.pick("Reviewers", "No")
+    expect(p.button("Save with passkey")?.props.disabled).toBe(true) // nothing read back: this browser's copy is no value
+    p.pick("Coordinator", "Yes")
     p.click("Save with passkey")
     await vi.waitFor(() => { expect(sent).toHaveLength(2) })
     expect(record(1)).not.toHaveProperty("reviewers")
@@ -205,7 +216,7 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
 
   it("renews with the reviewers as they stand", async () => {
     const sent: TrustSend[] = []
-    const p = page([card({ pattern: "ad-hoc", patternCounts: true, reviewers: true })], sent)
+    const p = page([], sent, ownOf({ iat: fresh - 10, until: fresh + 600, reviewers: "designated" }))
     ;(p.renew()?.props.onClick as () => void)()
     await vi.waitFor(() => { expect(sent).toHaveLength(1) })
     const env = loads(new TextEncoder().encode(sent[0]?.envelope)) as { object: string }
@@ -242,6 +253,50 @@ describe("the switches Designated Coordinator and Designated Reviewers of a home
     await vi.waitFor(() => { expect(sent).toHaveLength(1) })
     const env = loads(new TextEncoder().encode(sent[0]?.envelope)) as { object: string }
     expect(parse(unb64u(env.object))[1]).toMatchObject({ iat: ahead + 1 })
+  })
+
+  it("signs no switch nobody picked from a guess: the hosts' word or an older copy here is a hint, outlined (RT-6.70)", () => {
+    savePattern("hu-dion", "alpha", { pattern: "ad-hoc", iat: fresh - 80 * 86400, until: fresh + 10 * 86400 })
+    const sent: TrustSend[] = []
+    const p = page([card({ pattern: "ad-hoc", patternCounts: true, reviewers: false })], sent)
+    expect([p.pressed("Coordinator", "No"), p.hinted("Coordinator", "No"), p.hinted("Reviewers", "No")]).toEqual([false, true, true])
+    expect(p.renew()).toBeUndefined()
+    p.pick("Reviewers", "Yes")
+    expect(p.button("Save with passkey")?.props.disabled).toBe(true)
+    p.click("Save with passkey")
+    expect(sent).toEqual([])
+    p.pick("Coordinator", "No")
+    expect(p.button("Save with passkey")?.props.disabled).toBe(false)
+  })
+
+  it("reads the own record again after the gesture and sends nothing where it changed (RT-6.70)", async () => {
+    const { sign } = await import("../trust/passkey")
+    const order: string[] = []
+    vi.mocked(sign).mockImplementationOnce(async () => {
+      order.push("gesture")
+      return { authenticator_data: "AA", client_data_json: "AA", signature: "AA" } as never
+    })
+    const shown = ownOf({ pattern: "coordinator", iat: fresh - 10, until: fresh + 600 })
+    const moved = ownOf({ pattern: "ad-hoc", iat: fresh - 5, until: fresh + 600 })
+    const sent: TrustSend[] = []
+    const p = page([], sent, shown, VIEW, async () => { order.push("read"); return moved })
+    expect(p.pressed("Coordinator", "Yes")).toBe(true)
+    p.pick("Reviewers", "Yes")
+    expect(order).toEqual([])
+    p.click("Save with passkey")
+    await vi.waitFor(() => { expect(p.shown()).toContain("Changed meanwhile") })
+    expect(order).toEqual(["gesture", "read"])
+    expect(sent).toEqual([])
+    expect(loadPattern("hu-dion", "alpha")).toBeNull()
+  })
+
+  it("sends what both switches were picked to, whatever the second read says", async () => {
+    const sent: TrustSend[] = []
+    const p = page([], sent, undefined, VIEW, async () => ownOf({ iat: fresh - 5 }))
+    p.pick("Coordinator", "Yes")
+    p.pick("Reviewers", "No")
+    p.click("Save with passkey")
+    await vi.waitFor(() => { expect(sent).toHaveLength(1) })
   })
 
   it("renews nothing while Reviewers is unknown", () => {
