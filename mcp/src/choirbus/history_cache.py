@@ -572,27 +572,14 @@ async def walk(read: ReadPage, old: Known | None, since: int, pages: int, *,
     range, stop at the cap once a page reaches below it, a range already below it is not read on.
     The answer is returned. `time_of` is a raw's time, read by the port. Raises NoNewest."""
     now = _clock()
-    seen: set[str] = set()
     old = old if old is not None and old.raws else None  # an empty range is no range
     progress(_unread(old, time_of))
-    try:
-        top = await _pages(read, "", max(0, pages), old.ids if old is not None else set(), seen, deadline,
-                           _top_page(old, since, now, touched, commit, progress, time_of),
-                           _under(None if old is not None else floor, time_of))
-    except _Cancelled as c:
-        if old is None:
-            _put(commit, _bounded(Known(c.got.raws, ERROR, c.got.reason, c.got.cursor, now, since, c.got.span,
-                                        first=now, time_of=time_of)), touched)
-        raise asyncio.CancelledError from None
-    if old is not None and not top.joined and top.ended == ERROR:
-        # The newest pages failed before they met the range: the range stays as it was (its marks
-        # too), the answer is both and partial, reaching back only as far as the fresh pages do.
-        return _gap(top, old, time_of)
+    top = await _top_pages(read, old, since, pages, now, touched, commit, progress, time_of, deadline, floor)
+    gap = _gap_answer(old, top, time_of)
+    if gap is not None:
+        return gap
     if old is None or not top.joined:
-        known = _bounded(Known(top.raws, top.ended, top.reason, top.cursor, now, since, top.span,
-                               first=now, time_of=time_of))
-        _put(commit, known, touched)  # all read fresh: no mark is owed
-        return known
+        return _cold_answer(top, now, since, touched, commit, time_of)
     below, unread = await _touched_again(old, top, touched, read_thread, deadline)
     if below is None:
         return await walk(read, None, since, pages, touched=touched, commit=commit, time_of=time_of,
@@ -608,6 +595,44 @@ async def walk(read: ReadPage, old: Known | None, since: int, pages: int, *,
                                   lambda k: progress(_stale(k, unread)), lambda k: commit(k, _NONE), floor))
     commit(known, applied)
     return _stale(known, unread)
+
+
+async def _top_pages(read: ReadPage, old: Known | None, since: int, pages: int, now: float,
+                     touched: Mapping[str, int], commit: Commit, progress: Progress,
+                     time_of: Callable[[Raw], int], deadline: float | None,
+                     floor: int | None) -> _Pages:
+    """The newest pages fresh, back until the range `old`; a cancellation commits the cold pages
+    read so far and passes the cancellation on."""
+    seen: set[str] = set()
+    try:
+        return await _pages(read, "", max(0, pages), old.ids if old is not None else set(), seen, deadline,
+                            _top_page(old, since, now, touched, commit, progress, time_of),
+                            _under(None if old is not None else floor, time_of))
+    except _Cancelled as c:
+        if old is None:
+            _put(commit, _bounded(Known(c.got.raws, ERROR, c.got.reason, c.got.cursor, now, since, c.got.span,
+                                        first=now, time_of=time_of)), touched)
+        raise asyncio.CancelledError from None
+
+
+def _gap_answer(old: Known | None, top: _Pages, time_of: Callable[[Raw], int]) -> Known | None:
+    """The answer when the fresh pages `top` did not meet the range `old`: both, partial, never
+    kept; None where they met it or no range exists."""
+    if old is not None and not top.joined and top.ended == ERROR:
+        # The newest pages failed before they met the range: the range stays as it was (its marks
+        # too), the answer is both and partial, reaching back only as far as the fresh pages do.
+        return _gap(top, old, time_of)
+    return None
+
+
+def _cold_answer(top: _Pages, now: float, since: int, touched: Mapping[str, int],
+                 commit: Commit, time_of: Callable[[Raw], int]) -> Known:
+    """The answer of a walk that met no range: the fresh pages are the range, kept at once with
+    the cursor below them."""
+    known = _bounded(Known(top.raws, top.ended, top.reason, top.cursor, now, since, top.span,
+                           first=now, time_of=time_of))
+    _put(commit, known, touched)  # all read fresh: no mark is owed
+    return known
 
 
 def _under(floor: int | None, time_of: Callable[[Raw], int]) -> Callable[[list[Any]], bool]:
