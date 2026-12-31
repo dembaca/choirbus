@@ -391,7 +391,7 @@ def steps(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> ModuleType:
         _load(name, monkeypatch)
     module = _load("steps", monkeypatch)
     monkeypatch.setattr(module, "SCREENSHOTS", tmp_path / "screenshots")
-    monkeypatch.setattr(module.logcheck, "own_secrets", lambda _compose: {OWN})
+    monkeypatch.setattr(module.logcheck, "own_secrets", lambda _compose: {OWN: "a page"})
     monkeypatch.setattr(module, "person_session", lambda _user: "a session")
     monkeypatch.setattr(module.time, "sleep", lambda _sec: None)
     return module

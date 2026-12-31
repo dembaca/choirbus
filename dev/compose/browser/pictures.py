@@ -13,7 +13,7 @@ LOGIN_LINK = re.compile(r"(?i)\b(?:https?|nats|tls|wss?)://\S*(?:login|device|au
 CODE = re.compile(r"\b[A-Z0-9]{4}-[A-Z0-9]{4}\b")
 
 
-def why_not(url: str, console: str, seen: Iterable[str], secrets: set[str], frames: int = 1) -> str | None:
+def why_not(url: str, console: str, seen: Iterable[str], secrets: dict[str, str], frames: int = 1) -> str | None:
     """Why there is no picture of the page at `url` with the texts `seen` (what it shows, its fields' values, its
     title); None where there may be one. In doubt there is none. The words name no match."""
     if not url.startswith(f"{console}/"):

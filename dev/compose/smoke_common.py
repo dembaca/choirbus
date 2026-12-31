@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -26,7 +27,10 @@ from mcp.client.stdio import stdio_client
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 SECRETS = HERE / "secrets"
-RUN = SECRETS / "run"
+# The run's own homes, one per agent. Not below `secrets/`: that folder is what logcheck.py compares a log with, and
+# a home there holds lines the rows print themselves (a name, an id), so every log of the run would be withheld.
+# The name is made fresh for this process, so that no one else's folder under the temporary directory is run.
+RUN = Path(tempfile.mkdtemp(prefix="choirbus-smoke-run-"))
 SERVER = REPO / "mcp" / ".venv" / "bin" / "choirbus-mcp"
 
 HOME_CH = "web-app"
@@ -119,7 +123,27 @@ def _detail(detail: object) -> str:
     return ": " + str(detail)[:300]
 
 
+# The run's own record of its checks, for a part whose log is withheld: the row, the check's place in it and whether
+# it passed. Numbers and a boolean, no text at all, so that a part can print the record whatever its log holds.
+RECORD = "CB_SMOKE_RESULTS"
+_places: dict[str, int] = {}
+
+
+def _record(row: str, passed: bool) -> None:
+    """One line of the run's record, when the run keeps one."""
+    path = os.environ.get(RECORD)
+    if not path:
+        return
+    _places[row] = _places.get(row, 0) + 1
+    try:
+        with open(path, "a", encoding="utf-8") as out:
+            out.write(json.dumps({"row": int(row), "check": _places[row], "ok": passed}) + "\n")
+    except (OSError, ValueError):
+        _places.pop(row, None)     # a record that cannot be kept is no reason for a row to fail
+
+
 def check(row: str, cond: bool, what: str, detail: object = "") -> bool:
+    _record(row, cond)
     if cond:
         ok(row, what)
     else:
@@ -138,6 +162,8 @@ def progress(row: str, what: str) -> None:
     A check prints when it has finished, so a row that hangs says nothing; this line, one at its start and one at
     its end, names it to a part that is stopped at its limit.
     """
+    if what == "start":
+        _places.pop(row, None)     # a row asked for twice counts its checks from one again
     if os.environ.get(NO_DETAIL) == "1":
         say(f"row {row} {what}")
 

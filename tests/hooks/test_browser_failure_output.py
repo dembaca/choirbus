@@ -134,25 +134,25 @@ OWN = "made-up-value-of-this-stack"
 
 
 def test_a_page_of_the_console_may_be_shown(pictures: ModuleType) -> None:
-    assert pictures.why_not(f"{CONSOLE}/?view=homes", CONSOLE, ["Manage", "Home browser-1798669753107"], {OWN}) is None
+    assert pictures.why_not(f"{CONSOLE}/?view=homes", CONSOLE, ["Manage", "Home browser-1798669753107"], {OWN: "a page"}) is None
 
 
 @pytest.mark.parametrize("url", [
     "http://127.0.0.1:8081/realms/bus/login", f"{CONSOLE}1/", "about:blank", "http://evil.example/?x=http://127.0.0.1:8747/",
     f"{CONSOLE}/login/callback?code=abcdefgh", f"{CONSOLE}/?state=abcdefgh"])
 def test_no_picture_of_another_page_or_an_address_with_a_code(pictures: ModuleType, url: str) -> None:
-    assert pictures.why_not(url, CONSOLE, [], {OWN})
+    assert pictures.why_not(url, CONSOLE, [], {OWN: "a page"})
 
 
 @pytest.mark.parametrize("text", [
     f"it says {OWN} here", "open https://bus.example/device to go on", "http://127.0.0.1:8081/auth/x",
     "your code: ABCD-EFGH", "nats://bus.example/join"])
 def test_no_picture_of_a_login_link_a_code_or_a_secret(pictures: ModuleType, text: str) -> None:
-    assert pictures.why_not(f"{CONSOLE}/", CONSOLE, ["Manage", text], {OWN})
+    assert pictures.why_not(f"{CONSOLE}/", CONSOLE, ["Manage", text], {OWN: "a page"})
 
 
 def test_no_picture_with_another_page_in_it(pictures: ModuleType) -> None:
-    assert pictures.why_not(f"{CONSOLE}/", CONSOLE, [], {OWN}, frames=2)
+    assert pictures.why_not(f"{CONSOLE}/", CONSOLE, [], {OWN: "a page"}, frames=2)
 
 
 scrub = _module("scrub")

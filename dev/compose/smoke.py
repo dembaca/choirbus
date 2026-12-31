@@ -4,8 +4,9 @@
     ./smoke.sh 1 3        # only these rows
 
 Real MCP servers of this checkout run as sessions do, over stdio, each with a
-home directory of its own under secrets/run/ and a clean environment: nothing
-of the calling session's settings or state reaches them. Their device login is
+home directory of its own in a folder of the run under the temporary directory,
+and a clean environment: nothing of the calling session's settings or state
+reaches them. Their device login is
 answered as alice by approve.py; people post through Mattermost's API.
 
 Run by smoke.sh with mcp/.venv's Python (the MCP SDK). Each row prints PASS,

@@ -84,7 +84,8 @@ fi
 # three services' own user cannot read that - Docker Desktop hides it, so the stack has never failed on a Mac. The
 # same file the browser test lays over the stack runs those three as the runner's user (browser/run.sh:26-28);
 # opening the files instead is no way, since the bridge refuses a signing key that others can read or own.
-export BROWSER_RUN_AS="$(id -u):$(id -g)"
+export BROWSER_RUN_AS
+BROWSER_RUN_AS="$(id -u):$(id -g)"
 case $PART in
     quickstart) export COMPOSE_FILE=compose.yml:compose.quickstart.yml:browser/compose.runner.yml ;;
     *) export COMPOSE_FILE=compose.yml:browser/compose.runner.yml ;;
@@ -93,6 +94,9 @@ esac
 # server's own log or an object a row was given - the file of the run that a check prints back is what withheld the
 # whole rows log of every part (smoke_common._detail).
 export CB_SMOKE_NO_DETAIL=1
+# The run's own record of its checks: the row, the check's place in it and ok or not, one line each. It is what names
+# a red check when the log itself stays withheld, and it holds numbers and a boolean and no text at all.
+export CB_SMOKE_RESULTS="$LOGS/results"
 
 case $PART in
     plain)
@@ -166,7 +170,7 @@ seedlines() {
 # scriptedcounts <log>: a pytest run's own counts in the summary's counts line. pytest prints what it ran last,
 # and only numbers go in - the line holds no text of a row's.
 scriptedcounts() {
-    local log=$1 n
+    local log=$1
     n() { grep -Eo "[0-9]+ $1" "$log" | tail -n 1 | grep -Eo '[0-9]+' || true; }
     summary "- **scripted**: $(n passed | sed 's/^$/0/') passed, $(n failed | sed 's/^$/0/') failed, 0 known failures, $(n skipped | sed 's/^$/0/') not run"
 }
@@ -182,13 +186,39 @@ counts() {
     measures "$log"
 }
 
-# secretshape: what stands in secrets/, by name, size and mode - never a byte of a value. A withheld log needs it:
-# logcheck.py withholds everything when one of the stack's own values is shorter than it can look for, and then
-# the name of the file that holds it is the only way to the cause. Three levels, because a run of the smoke test
-# keeps its own home in secrets/run/<label>/, and its server.log is what a rows log is then checked against.
+# results <file>: the run's own record of its checks, printed whatever the log holds. Each line is read as JSON and
+# kept only when its row and place are whole numbers and its verdict is true or false: of a line that is anything
+# else, nothing is printed, so no text of a row can reach the job log through this file.
+results() {
+    python3 - "$1" <<'PY' 2> /dev/null || true
+import json
+import sys
+
+try:
+    lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+except OSError:
+    sys.exit(0)
+kept = reds = 0
+for line in lines:
+    try:
+        one = json.loads(line)
+        row, check, ok = one["row"], one["check"], one["ok"]
+    except (ValueError, KeyError, TypeError):
+        continue
+    if isinstance(row, int) and isinstance(check, int) and isinstance(ok, bool):
+        kept += 1
+        reds += not ok
+        print(f"   {'ok' if ok else 'RED'} row {row} check {check}")
+print(f"== checks: {kept} recorded, {reds} red")
+PY
+}
+
+# secretshape: what stands in secrets/, by name, size and mode - never a byte of a value. A withheld log names the
+# file its match came from; when that file is not the one to blame, this shows the rest of the folder. Two levels:
+# the run's own homes live under the temporary directory, not here.
 secretshape() {
     say "secrets/: name, size, mode (never a value)"
-    find "$COMPOSE/secrets" -maxdepth 3 -type f -printf '%P %s %m\n' 2>/dev/null | sort |
+    find "$COMPOSE/secrets" -maxdepth 2 -type f -printf '%P %s %m\n' 2>/dev/null | sort |
         while read -r name size mode; do
             say "  $name $size $mode"
         done
@@ -255,5 +285,6 @@ fi
 rc=0
 phase "rows $PART" "$ROWS_LIMIT" rows "$COMPOSE/smoke.sh" "${ROWS[@]}" || rc=$?
 counts "$LOGS/rows"
+results "$CB_SMOKE_RESULTS"
 show "smoke, part $PART" "$LOGS/rows"
 exit "$rc"

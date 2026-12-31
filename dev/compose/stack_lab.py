@@ -15,7 +15,7 @@ The seam, as far as the rows go:
 | `kill` | SIGKILL of the process group | none: `stdio_client` keeps no pid to signal (a row that kills stays on the lab) |
 
 No row prints, asserts or keeps what `smoke_common.Agent.approve()` reads (the login link and its code): the
-link stays in the server's own stderr, which `Agent` writes to a file under `secrets/run`, and no message of
+link stays in the server's own stderr, which `Agent` writes to a file in the run's folder, and no message of
 this file carries either.
 
 The stack must be up (`./seed.sh --up`) and this runs on a GitHub runner only, as `ci.sh` does.

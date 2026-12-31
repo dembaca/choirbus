@@ -6,6 +6,7 @@ On a machine, without the variable, the detail stays and no row line is added. N
 
 from __future__ import annotations
 
+import json
 import re
 import sys
 from pathlib import Path
@@ -82,12 +83,35 @@ def test_a_machine_says_nothing_of_its_rows(
     assert capsys.readouterr().out == ""
 
 
+def test_the_record_of_a_run_holds_numbers_and_a_boolean_only(
+        public: None, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A part prints this record whatever its log holds: the row, the check's place and ok or not, no text."""
+    record = tmp_path / "results"
+    monkeypatch.setenv(smoke_common.RECORD, str(record))
+    smoke_common.progress("13", "start")
+    smoke_common.check("13", True, "a check whose words must not stand in the record", DETAIL)
+    smoke_common.check("13", False, "another one", DETAIL)
+    smoke_common.progress("13", "412 s")
+    said = [json.loads(line) for line in record.read_text().splitlines()]
+    assert said == [{"row": 13, "check": 1, "ok": True}, {"row": 13, "check": 2, "ok": False}]
+    assert set().union(*(line.keys() for line in said)) == {"row", "check", "ok"}
+
+
+def test_a_run_without_a_record_writes_nothing(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.delenv(smoke_common.RECORD, raising=False)
+    smoke_common.check("13", True, "the row is fine")
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_the_run_loop_uses_both_lines_and_the_old_host_is_out_of_secrets() -> None:
     """The row lines come from the loop `smoke.py` runs, and a checkout copy under `secrets/` would withhold the
     whole log of `long`: both are the wiring that no unit test of the two functions can see."""
     smoke = (COMPOSE / "smoke.py").read_text()
     assert 'progress(key, "start")' in smoke and "progress(key, f\"{time.monotonic() - from_:.0f} s\")" in smoke
     assert "crash(exc)" in smoke and "row crashed: {type(exc).__name__}: {exc}" not in smoke
+    ci = (COMPOSE / "ci.sh").read_text()
+    assert 'export CB_SMOKE_RESULTS="$LOGS/results"' in ci and 'results "$CB_SMOKE_RESULTS"' in ci
     persondm = (COMPOSE / "smoke_rows_persondm.py").read_text()
     assert not re.search(r"secrets.*host-", persondm) and "tempfile.mkdtemp(" in persondm
     assert "tempfile.gettempdir()" not in persondm   # a name another user of /tmp can guess is not run here

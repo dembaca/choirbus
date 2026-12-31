@@ -202,9 +202,10 @@ containers: the smoke test starts real MCP servers on the host, as a session doe
 
 `./smoke.sh` runs `smoke.py`'s rows (`docs/smoke-test.md`, "Over NATS"): one module per group of
 rows (`smoke_rows_*.py`), what they share in `smoke_common.py`. Each agent
-is a real MCP server of this checkout in a home of its own under
-`secrets/run/<name>` with a clean environment (nothing of the calling session's
-settings or state), its device login answered as alice; it runs without a Mattermost bot.
+is a real MCP server of this checkout in a home of its own, in a folder of the run
+under the temporary directory, with a clean environment (nothing of the calling
+session's settings or state), its device login answered as alice; it runs without
+a Mattermost bot.
 
 | Row | What it checks | Last run |
 | --- | --- | --- |
