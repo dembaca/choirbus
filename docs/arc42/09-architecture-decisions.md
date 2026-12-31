@@ -5171,11 +5171,12 @@ a host's pattern or make the partner approve, and fail. Later: the partner (kind
 - **TLS alone, as the default.** Rejected (point 2); an explicit operator's choice only.
 - **A challenge-response key on the console.** Rejected: the key sits on the console, so whoever breaks in
   answers correctly; it adds nothing to TLS.
-- **Other DNS records: TLSA (DANE), SRV for the console and NATS, a settings document signed offline by
-  the operator with the TXT record carrying the key.** Rejected or deferred: DANE guards only against
-  misissued certificates, which Certificate Transparency covers, needs DNSSEC on the host and does not help
-  against a changed console; SRV is discovery only, and one for NATS would put an address outside the
-  fingerprint; the signed document is a later step for when changes get frequent (`v=cb2 key=…`, point 2).
+- **TLSA records (DANE).** Rejected: they guard only against misissued certificates, which Certificate
+  Transparency covers, need DNSSEC on the host, and do not help against a changed console.
+- **SRV records for the console and NATS.** Rejected: discovery only, and one for NATS would put an
+  address outside the fingerprint.
+- **A settings document signed offline by the operator, the TXT record carrying the key.** Deferred: a
+  later step when changes get frequent, so a rotation needs no new record (`v=cb2 key=…`, point 2).
 - **The login's issuer and client from DNS; a fingerprint in the join URL; the console showing the
   record's value.** Rejected (points 2 and 6).
 - **A join URL that grants something** (a token making its holder the owner or a member). Rejected: a
@@ -5184,11 +5185,13 @@ a host's pattern or make the partner approve, and fail. Later: the partner (kind
   settings file, `/choirbus:join <url>` in the session). Rejected: one injected post would redirect the
   host (point 4).
 - **Keeping `CB_HOST`.** Rejected by the owner: unused, and outside the fingerprint.
-- **The owner typed at `choirbus join`** (as first built, pre-filled from `?owner=`), or a session's own
-  first login setting and pinning the owner (the coordinator's first sketch), in the session's token store
-  or at the login service. Replaced by the owner's wish that the person who logs in becomes the owner
-  (2026-12-11); a session's own pin would be the agent's to reset under a sandbox, a steered agent can fetch
-  the code between start and approval, and the host key lies in the store the agent deletes (RISK-26).
+- **The owner typed at `choirbus join`** (as first built, pre-filled from `?owner=`). Replaced by the
+  owner's wish that the person who logs in becomes the owner (2026-12-11).
+- **A session's own first login sets and pins the owner** (the coordinator's first sketch). Rejected: under
+  a sandbox the pin would be the agent's to reset, and a steered agent can fetch the code between start and
+  approval, so whoever approved first would own it. **That pin in the session's token store, or at the
+  login service** (a host key bound to its first owner): rejected, the agent deletes the store and the host
+  key lies in it (RISK-26).
 - **The join's refresh token handed to the session.** Deferred: the command does not know whether the
   host's sessions run in a sandbox whose store it cannot reach.
 - **`?owner=` as the expected owner in a cloud session too.** Rejected for now: there every code passes
