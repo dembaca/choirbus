@@ -405,8 +405,9 @@ export function threadFailureOf(error: unknown): "gone" | "locked" | "closed" | 
  * work — "Too many reads, wait a moment" for a 429, its Try again held for
  * five seconds, for the budget refills and the same one is not spent again at
  * once — and "Could not read the thread now." with a Retry for the rest —
- * five pages of itself, then a More button that waits while a page is being
- * read, and what a later page of an earlier thread or reader shows lands
+ * five pages of itself, then a More button that waits while a page is being read or
+ * a 429's hold stands — its click would spend of the same budget at once —, and
+ * what a later page of an earlier thread or reader shows lands
  * nowhere; the pages that came stay when one behind them fails. A 503 of the
  * thread is the thread's own failure: the page does not go to "syncing" for
  * it, or a re-read of the operator would ask for the thread again and again;
@@ -515,7 +516,7 @@ export function ThreadView({ api, threadId, cards = [], askId = null, operator =
     : failed === "later" ? "Too many reads, wait a moment"
     : failed === "locked" && home !== null ? null          // the lock's own line
     : failed !== null ? "Could not read the thread now." : null
-  const more = () => { if (!busy && next !== null) { setFailed(null); void readPages(next, THREAD_PAGES) } }
+  const more = () => { if (!busy && !held && next !== null) { setFailed(null); void readPages(next, THREAD_PAGES) } }
   const retry = () => {
     if (busy || held) return
     setFailed(null)
@@ -537,7 +538,7 @@ export function ThreadView({ api, threadId, cards = [], askId = null, operator =
         <ol className="thread__posts">
           {posts.map((post) => <PostRow key={post.id} post={post} cards={cards} />)}
         </ol>
-        {next !== null && <button type="button" className="thread__more" disabled={busy} onClick={more}>More</button>}
+        {next !== null && <button type="button" className="thread__more" disabled={busy || held} onClick={more}>More</button>}
         {(failed === "failed" || failed === "later")
           && <button type="button" className="thread__more" disabled={busy || held} onClick={retry}>Try again</button>}
       </section>

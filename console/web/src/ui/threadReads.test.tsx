@@ -252,6 +252,35 @@ describe("the one thread view (#285, #796): read once, failures named, pages kep
     }
   })
 
+  it("holds the More button too while a 429's seconds stand (#796 review)", async () => {
+    vi.useFakeTimers()
+    try {
+      const thread = vi.fn(async (_root: string, next?: string | null) => {
+        const n = next === undefined || next === null ? 1 : Number(next)
+        if (n >= 6) throw new HttpError(429, "too many reads")  // the batch behind the first is refused
+        return page([post(`n1:dev:${n}`)], String(n + 1))
+      })
+      const api = { thread, chatLink: async () => null } as unknown as ConsoleApi
+      const view = drawn(api)
+      await vi.advanceTimersByTimeAsync(0)
+      const standing = view.again()
+      expect(postsOf(standing)).toBe(5)                 // the first batch came
+      const more = allOf(standing, "thread__more").find((b) => b.children === "More")
+      ;((more?.onClick ?? (() => {})) as () => void)()   // the batch behind it: a 429
+      await vi.advanceTimersByTimeAsync(0)
+      const held = view.again()
+      expect(notes(held)).toEqual(["Too many reads, wait a moment"])
+      const both = allOf(held, "thread__more")
+      expect(both.find((b) => b.children === "Try again")?.disabled).toBe(true)
+      expect(both.find((b) => b.children === "More")?.disabled).toBe(true)   // held alike
+      await vi.advanceTimersByTimeAsync(5000)            // the hold ends by itself
+      expect(allOf(view.again(), "thread__more").find((b) => b.children === "More")?.disabled)
+        .toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("tells a lock, a closed home and a gone thread in the box alone, no page notice (#796 review)", async () => {
     for (const error of [new HttpError(403, "you are not a member of this home"),
                          new HttpError(403, "the home is closed"),
