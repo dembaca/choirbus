@@ -225,37 +225,8 @@ class StatsBook:
                 "bucket": bucket, "groups": [{"id": g, "label": name} for g, name, _w in ACTIVITY_GROUPS],
                 "bars": []}}
         if bucket == "hour":
-            got = _safe(stats.hours_of, [line for at, _seq, _agent, line in lines if at >= now - DAY_SEC])
-            if not got:
-                card["activity"]["unavailable"] = HOURLY_NA
-                card["activity"]["reason"] = HOURLY_NOTE
-                return card
-            first = int(now // 3600) * 3600 - 23 * 3600
-            bars: list[dict[str, Any]] = [
-                {"start": first + 3600 * i, "groups": {g: 0 for g, _n, _w in ACTIVITY_GROUPS}, "words": {}}
-                for i in range(24)]
-            for start, words in got["hours"].items():
-                if start < first or start >= first + 24 * 3600:
-                    continue
-                bar = bars[(start - first) // 3600]
-                for word, n in words.items():
-                    bar["words"][word] = bar["words"].get(word, 0) + n
-                    bar["groups"][_GROUP_OF.get(word, "organising")] += n
-            card["activity"]["bars"] = bars
-            card["activity"]["hours"] = {"lines": got["lines"], "of": got["of"]}
-            return card
-        starts = _bucket_starts(now, bucket, BARS[bucket][range_key])
-        bars = [{"start": s, "groups": {g: 0 for g, _n, _w in ACTIVITY_GROUPS}, "words": {}}
-                for s in starts]
-        for at, _seq, _agent, line in lines:
-            if at < starts[0]:
-                continue
-            i = bisect_right(starts, at) - 1
-            for word, n in _words(line):
-                bars[i]["words"][word] = bars[i]["words"].get(word, 0) + n
-                bars[i]["groups"][_GROUP_OF.get(word, "organising")] += n
-        card["activity"]["bars"] = bars
-        return card
+            return _activity_hours(card, lines, now)
+        return _activity_buckets(card, lines, now, bucket, range_key)
 
     def _split_report(self, week: list[dict[str, Any]], rows: list[dict[str, Any]],
                       oldest: dict[str, Any], window: str) -> dict[str, Any]:
@@ -306,6 +277,52 @@ class StatsBook:
                 groups.setdefault(agent, []).append((at, line))
         return [_safe(lambda rs, a=agent: _row(a, rs, day), rows) or _row_na(agent)
                 for agent, rows in sorted(groups.items())]
+
+
+def _activity_hours(card: dict[str, Any], lines: tuple[tuple[float, int, str, dict[str, Any]], ...],
+                    now: float) -> dict[str, Any]:
+    """The 24 h card: the hours of the lines that carry them, 24 bars up to the current hour."""
+    got = _safe(stats.hours_of, [line for at, _seq, _agent, line in lines if at >= now - DAY_SEC])
+    if not got:
+        card["activity"]["unavailable"] = HOURLY_NA
+        card["activity"]["reason"] = HOURLY_NOTE
+        return card
+    first = int(now // 3600) * 3600 - 23 * 3600
+    bars: list[dict[str, Any]] = [
+        {"start": first + 3600 * i, "groups": {g: 0 for g, _n, _w in ACTIVITY_GROUPS}, "words": {}}
+        for i in range(24)]
+    _fill_hour_bars(bars, first, got["hours"])
+    card["activity"]["bars"] = bars
+    card["activity"]["hours"] = {"lines": got["lines"], "of": got["of"]}
+    return card
+
+
+def _fill_hour_bars(bars: list[dict[str, Any]], first: int, hours: dict[int, dict[str, int]]) -> None:
+    """Each hour's words into its bar, in place; an hour outside the 24 is left out."""
+    for start, words in hours.items():
+        if start < first or start >= first + 24 * 3600:
+            continue
+        bar = bars[(start - first) // 3600]
+        for word, n in words.items():
+            bar["words"][word] = bar["words"].get(word, 0) + n
+            bar["groups"][_GROUP_OF.get(word, "organising")] += n
+
+
+def _activity_buckets(card: dict[str, Any], lines: tuple[tuple[float, int, str, dict[str, Any]], ...],
+                      now: float, bucket: str, range_key: str) -> dict[str, Any]:
+    """The day/week/month card: one bar per bucket, a part in the bucket it was received in."""
+    starts = _bucket_starts(now, bucket, BARS[bucket][range_key])
+    bars = [{"start": s, "groups": {g: 0 for g, _n, _w in ACTIVITY_GROUPS}, "words": {}}
+            for s in starts]
+    for at, _seq, _agent, line in lines:
+        if at < starts[0]:
+            continue
+        i = bisect_right(starts, at) - 1
+        for word, n in _words(line):
+            bars[i]["words"][word] = bars[i]["words"].get(word, 0) + n
+            bars[i]["groups"][_GROUP_OF.get(word, "organising")] += n
+    card["activity"]["bars"] = bars
+    return card
 
 
 def _before_unavailable(sec: int, lines: tuple[tuple[float, int, str, dict[str, Any]], ...],
