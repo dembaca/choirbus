@@ -14,8 +14,9 @@ import urllib.request
 from typing import Any
 
 from smoke_common import (
-    Agent, CONSOLE, HERE, HOME_CH, ISSUER, LINK, NATS_URL, PROJECT, QUICKSTART, WALK_PERSON, _members, _mm_channel,
-    _owned, _until, check, console_browser, console_fetch, events_until, homes_act, homes_list, mm, mm_posts, say, skip,
+    Agent, CONSOLE, HERE, HOME_CH, ISSUER, LINK, NATS_URL, PROJECT, QUICKSTART, WALK_PERSON, _answer_words, _members,
+    _mm_channel, _owned, _until, check, console_browser, console_fetch, events_until, homes_act, homes_list, mm,
+    mm_posts, say, skip,
 )
 
 
@@ -320,9 +321,17 @@ async def _answer_first_ask(row: str, user: str, a: Agent, browser: Any) -> None
     shown = await _until(lambda: _shown_ask(browser, ask), 60, step=0.5)
     if not check(row, bool(shown), f"{user}: the ask shows in the console session"):
         return
-    status, doc = console_fetch(browser, "POST", "/v1/asks/answer",
-                                {"ask": ask, "choice": "go", "card": shown["card"]["sha256"]})
-    check(row, status in (200, 202), f"{user}: the answer is taken without a new login", (status, doc))
+    answer = {"ask": ask, "choice": "go", "card": shown["card"]["sha256"]}
+    status, doc = console_fetch(browser, "POST", "/v1/asks/answer", answer)
+    if not check(row, status in (200, 202), f"{user}: the answer is taken without a new login", (status, doc)):
+        # The red stays a red. Said here: the status as a number and the state as one of the console's own words,
+        # never the document, which carries the path of a fresh login; and whether a later try is taken at all.
+        say(f"   {_answer_words(status, doc)}")
+        for at, since in ((5, 0), (30, 5)):
+            await asyncio.sleep(at - since)
+            again_status, again_doc = console_fetch(browser, "POST", "/v1/asks/answer", answer)
+            said = "taken" if again_status in (200, 202) else "still refused"
+            say(f"   {said} after {at} s: {_answer_words(again_status, again_doc)}")
     ev = await events_until(a, lambda e: ask in str(e) and bool(e.get("from_trusted_human")), 30)
     check(row, ev is not None, f"{user}: the agent gets the answer from a trusted human")
 

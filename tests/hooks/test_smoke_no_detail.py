@@ -232,6 +232,21 @@ def test_a_reason_that_holds_an_address_says_only_its_kind() -> None:
         assert word not in said
 
 
+def test_an_answer_is_said_by_its_status_and_one_of_the_console_s_words() -> None:
+    """Row 21's red: the HTTP status, a number, and the state as a word the console's own code gives. The document also
+    carries the path of a fresh login, and that must not appear."""
+    for word in ("confirmed", "sent", "login_stale", "no_right", "unavailable", "unknown", "expired", "cross_site",
+                 "media_type", "body", "rate"):
+        assert word in smoke_common.ANSWER_STATES
+        assert smoke_common._answer_words(403, {"state": word}) == f"answer 403 {word}"
+    assert smoke_common._answer_words(503, {"state": "unavailable", "login": "/login?fresh=1"}) == \
+        "answer 503 unavailable"
+    assert smoke_common._answer_words(200, {"state": "surprise"}) == "answer 200 other"
+    assert smoke_common._answer_words(None, "not a document") == "answer no status other"
+    said = smoke_common._answer_words(403, {"state": "login_stale", "login": "/login?fresh=1"})
+    assert "/login" not in said and "fresh" not in said
+
+
 def test_the_fingerprint_sources_are_the_four_the_start_can_name() -> None:
     """hostsettings.State.fingerprint_source: hand, dns, tls-only, none. A TXT record is a source of its own, and a run
     that printed it as "other" hid which half of the gate it stood at."""

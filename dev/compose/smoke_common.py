@@ -331,6 +331,20 @@ def _settings_words(settings: object) -> str:
             + ", join reason " + _reason_kind(join.get("reason")))
 
 
+# The words `POST /v1/asks/answer` can put in its answer's `state` (console app._answer, _answer_refused,
+# _answer_not_sent): the answer is taken, or why it was not. The document also carries the path of a fresh login,
+# which names an address of the console and so stays out of a public log.
+ANSWER_STATES = frozenset({"confirmed", "sent", "login_stale", "no_right", "unavailable", "unknown", "expired",
+                           "cross_site", "media_type", "body", "rate"})
+
+
+def _answer_words(status: object, doc: object) -> str:
+    """An answer's outcome in fixed words: the HTTP status, a number, and its state as one of the known words."""
+    word = doc.get("state") if isinstance(doc, dict) else None
+    return ("answer " + (str(status) if isinstance(status, int) else "no status")
+            + " " + (word if isinstance(word, str) and word in ANSWER_STATES else "other"))
+
+
 def _login_words(state: object, took: int) -> str:
     """Where a login stands, in fixed words: one of the known states, and the whole seconds `bus_info` took."""
     word = state if isinstance(state, str) and state in LOGIN_STATES else "other"
