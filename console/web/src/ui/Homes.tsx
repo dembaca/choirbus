@@ -1236,6 +1236,35 @@ function usePersonTurn(me: Operator | null): number {
 /** The homes whose follow or pattern went with its passkey (#1768), none while they are not read. */
 const lostIn = (lost: OwnRead["lost"]): Partial<NonNullable<OwnRead["lost"]>> => lost ?? {}
 
+/** The page's head: the title, the tabs where the person is an operator, and Add agent where the page takes it. */
+function PageHead({ on, operator, tab, onTab, onAddAgent }: {
+  on: boolean; operator: boolean; tab: Tab; onTab: (tab: Tab) => void; onAddAgent?: (home: string) => void
+}) {
+  return (
+    <div className="page-head">
+      <div className="page-head__title">
+        <h1>Manage</h1>
+      </div>
+      {on && operator && <Tabs tab={tab} onTab={onTab} />}
+      {on && onAddAgent && (
+        <button type="button" className="homes-primary" aria-label="Add agent" onClick={() => { onAddAgent("") }}>Add agent</button>
+      )}
+    </div>
+  )
+}
+
+/** The page's error, where one stands. */
+function ErrorNote({ error }: { error: string | null }) {
+  if (error === null) return null
+  return <div className="notice" role="alert"><span>{error}</span></div>
+}
+
+/** The offered homes' inbox, where the answer offers any. */
+function OfferedInbox({ data, onAct }: { data: HomesAnswer | null; onAct: Act }) {
+  if (data === null || data.offered.length === 0) return null
+  return <Inbox offered={data.offered} names={data.names} onAct={onAct} />
+}
+
 /** `other`: another person was signed in on this page before. */
 function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
   other: boolean; api: ConsoleApi; me: Operator; cards?: AgentCard[]; onAddAgent?: (home: string) => void; follow?: string
@@ -1293,19 +1322,11 @@ function HomesPage({ other, api, me, cards, onAddAgent, follow, onMe }: {
   const count = agentCounts(cards)
   return (
     <>
-      <div className="page-head">
-        <div className="page-head__title">
-          <h1>Manage</h1>
-        </div>
-        {on && operator && <Tabs tab={tab} onTab={setTab} />}
-        {on && onAddAgent && (
-          <button type="button" className="homes-primary" aria-label="Add agent" onClick={() => { onAddAgent("") }}>Add agent</button>
-        )}
-      </div>
+      <PageHead on={on} operator={operator} tab={tab} onTab={setTab} onAddAgent={onAddAgent} />
       {!on ? <p className="homes-note">{OFF_TEXT}</p> : tab === "administration" && operator ? <div className="homes"><AdminLater /></div> : (
         <div className="homes">
-          {error && <div className="notice" role="alert"><span>{error}</span></div>}
-          {data && data.offered.length > 0 && <Inbox offered={data.offered} names={data.names} onAct={act} />}
+          <ErrorNote error={error} />
+          <OfferedInbox data={data} onAct={act} />
           <TrustSection a={approvals} f={foreign} s={settings} all={signAll} api={api} me={me} cards={cards} data={data} inRow={inRow}
             notesInRow={notesInRow} onMe={onMe} />
           <YourHomes data={data} newOpen={newOpen} onNew={() => { setNewOpen(!newOpen) }}
