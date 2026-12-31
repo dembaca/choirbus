@@ -732,26 +732,40 @@ func (b *Bridge) post(ctx context.Context, h *home, p post, caught bool, lower i
 	return b.advance(ctx, h, p.createAt)
 }
 
-// reaction carries one person's reaction or its removal once per kind: the key
-// is the post, emoji, sender and kind, and the opposite kind clears it.
-func (b *Bridge) reaction(ctx context.Context, h *home, postID, userID, emoji string, at int64,
-	added, caught bool) error {
+// reactionAccount is whose reaction it is: the person behind the sender, ok
+// false when the reaction is no person's - a malformed one, the bridge's own, a
+// bot's, or one whose sender is gone. An error is the bridge's to retry.
+func (b *Bridge) reactionAccount(ctx context.Context, h *home, postID, userID, emoji string) (mm.User, bool, error) {
 	if !mmID.MatchString(postID) || !mmID.MatchString(userID) || !emojiRE.MatchString(emoji) {
 		b.Log.Info("inbound: a reaction dropped", "home", h.name, "why", "malformed")
-		return nil
+		return mm.User{}, false, nil
 	}
 	if userID == b.me {
-		return nil
+		return mm.User{}, false, nil
 	}
 	u, err := b.user(ctx, userID)
 	if gone(err) {
 		b.Log.Info("inbound: a reaction dropped", "home", h.name, "post", postID, "why", "no such account")
-		return nil
+		return mm.User{}, false, nil
 	}
+	if err != nil {
+		return mm.User{}, false, err
+	}
+	if u.IsBot {
+		return mm.User{}, false, nil
+	}
+	return u, true, nil
+}
+
+// reaction carries one person's reaction or its removal once per kind: the key
+// is the post, emoji, sender and kind, and the opposite kind clears it.
+func (b *Bridge) reaction(ctx context.Context, h *home, postID, userID, emoji string, at int64,
+	added, caught bool) error {
+	u, ok, err := b.reactionAccount(ctx, h, postID, userID, emoji)
 	if err != nil {
 		return err
 	}
-	if u.IsBot {
+	if !ok {
 		return nil
 	}
 	kind := "unreaction"
