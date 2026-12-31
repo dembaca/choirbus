@@ -607,16 +607,16 @@ def clock(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("word,status", [("ACK", "active"), ("RESULT PR #57", "review")])
-async def test_a_silent_task_of_an_absent_agent_is_counted_not_listed(bus, monkeypatch, clock, word, status):
+async def test_a_silent_task_of_an_absent_agent_is_named_not_listed(bus, monkeypatch, clock, word, status):
     """RT-6.14 step 3 (0.135.0): coordinator("tasks") leaves an `active` or `review` row out once its
-    agent is off the roster and nobody wrote in its thread for three days, and counts it in
+    agent is off the roster and nobody wrote in its thread for three days, and names it in
     `gone_tasks`; with its agent on the roster or a younger thread the row stays listed."""
     at = -5 * DAY
     posts = [P("t", LEIT, "TASK · docs · @agent-a", at=at), P("ack", A, word, root="t", at=at + 1000)]
     bus(posts)
     _roster(monkeypatch, "agent-leit")
     gone = json.loads(await server.coordinator("tasks"))
-    assert gone["tasks"] == [] and gone["gone_tasks"] == 1
+    assert gone["tasks"] == [] and gone["gone_tasks"] == ["t"]
     _roster(monkeypatch, "agent-leit", "agent-a")  # its agent is back on the roster
     back = json.loads(await server.coordinator("tasks"))
     assert [(r["task"], r["status"]) for r in back["tasks"]] == [("t", status)]
@@ -635,22 +635,22 @@ async def test_a_word_of_anyone_in_the_thread_keeps_the_task_listed(bus, monkeyp
     task = _taken_task(silent_days=8)
     bus(task)
     _roster(monkeypatch, "agent-leit")
-    assert json.loads(await server.coordinator("tasks"))["gone_tasks"] == 1
+    assert json.loads(await server.coordinator("tasks"))["gone_tasks"] == ["t"]
     bus(task + [P("later", B, "saw the CI log, nothing from me", root="t", at=-DAY)])
     kept = json.loads(await server.coordinator("tasks"))
     assert [r["task"] for r in kept["tasks"]] == ["t"] and "gone_tasks" not in kept
 
 
 @pytest.mark.asyncio
-async def test_gone_tasks_counts_the_rows_the_list_hides(bus, monkeypatch, clock):
-    """RT-6.14 step 3 (0.135.0): what the list leaves out is counted in `gone_tasks`, as `gone_asks`
-    counts the asks: two silent tasks of absent agents give 2, the row that still stands is listed
-    beside them, and nothing hidden leaves the key away."""
+async def test_gone_tasks_names_the_rows_the_list_hides(bus, monkeypatch, clock):
+    """RT-6.14 step 3 (0.135.0): what the list leaves out is named in `gone_tasks`, its task ids
+    oldest first, where `gone_asks` counts the asks: two silent tasks of absent agents give both
+    ids, the row that still stands is listed beside them, and nothing hidden leaves the key away."""
     bus(_taken_task(root="t") + _taken_task(taker=B, root="u")
         + _taken_task(taker=B, root="v", silent_days=1))
     _roster(monkeypatch, "agent-leit")
     out = json.loads(await server.coordinator("tasks"))
-    assert [r["task"] for r in out["tasks"]] == ["v"] and out["gone_tasks"] == 2
+    assert [r["task"] for r in out["tasks"]] == ["v"] and out["gone_tasks"] == ["t", "u"]
 
 
 @pytest.mark.asyncio
@@ -696,7 +696,7 @@ async def test_the_stall_check_still_sees_a_gone_task(bus, monkeypatch, clock):
     bus(posts)
     _roster(monkeypatch, "agent-leit")
     out = json.loads(await server.coordinator("tasks"))
-    assert out["tasks"] == [] and out["gone_tasks"] == 1
+    assert out["tasks"] == [] and out["gone_tasks"] == ["t"]
     rows = tasks.build(posts, NAMES, now_ms=NOW)
     assert [(r["task"], r["status"], r["agent"]) for r in rows] == [("t", "active", "agent-a")]
     found = stall.items(posts, NAMES, [gate.AGENT] * len(posts), rows, {}, NOW, {"dembaca"})
@@ -711,9 +711,59 @@ async def test_taken_by_still_names_the_gone_agent(bus, monkeypatch, clock):
     bus(_taken_task(root=T26))
     _roster(monkeypatch, "agent-leit")
     out = json.loads(await server.coordinator("tasks"))
-    assert out["tasks"] == [] and out["gone_tasks"] == 1
+    assert out["tasks"] == [] and out["gone_tasks"] == [T26]
     taken = json.loads(await server.reply_in_thread(root_id=T26, message="ACK – I can take that too"))
     assert taken["taken_by"] == "agent-a"
+
+
+@pytest.mark.asyncio
+async def test_a_blocked_task_stays_listed_though_its_agent_is_gone(bus, monkeypatch, clock):
+    """RT-6.14 step 3 (0.135.0): a `blocked` row is not one the list hides — the work waits on
+    someone else, not on its agent — so it stays listed and the answer carries no `gone_tasks`."""
+    at = -9 * DAY
+    bus([P("t", LEIT, "TASK · docs · @agent-a", at=at), P("ack", A, "ACK", root="t", at=at + 1000),
+         P("block", A, "BLOCKED on #44's review", root="t", at=at + 2000)])
+    _roster(monkeypatch, "agent-leit")
+    out = json.loads(await server.coordinator("tasks"))
+    assert [(r["task"], r["status"]) for r in out["tasks"]] == [("t", "blocked")]
+    assert "gone_tasks" not in out
+
+
+def test_a_reply_over_nats_counts_in_the_thread_of_its_copied_root(copies_read):
+    """RT-6.14 step 3 (0.135.0): the silence counts a reply over NATS that names a root the read
+    holds only as the bridge's copy, in that copy's thread (tasks.one_thread): an `active` row
+    whose ACK is a copy five days old is gone without such a reply and stays with it."""
+    names, root, _posts = copies_read
+    nats, at = "n1:dev:30590", -5 * DAY
+    posts = [_copy(root, BOT, "\U0001F451 `TASK` · #1192 · @cb-a", nats, at=at),
+             _copy("m-ack", ABOT, "`ACK` · on it", "n1:dev:30593", root=root, at=at + 1000)]
+    bots = {BOT: "agent-leit", ABOT: "agent-a"}
+    [row] = tasks.build(posts, names, now_ms=NOW, bots=bots)
+    assert (row["task"], row["status"], row["agent"]) == (root, "active", "agent-a")
+    assert tasks.standing([row], posts, bots, {"agent-leit"}, NOW) == ([], [root])
+    later = P("n1:dev:31020", A, "still reading #1192", root=nats, at=-2 * DAY)
+    [row] = tasks.build([*posts, later], names, now_ms=NOW, bots=bots)
+    kept, gone = tasks.standing([row], [*posts, later], bots, {"agent-leit"}, NOW)
+    assert [r["task"] for r in kept] == [root] and gone == []
+
+
+@pytest.mark.asyncio
+async def test_every_task_the_stall_line_leaves_out_can_be_opened(bus, monkeypatch, clock):
+    """RT-6.19 step 2 with RT-6.14 step 3 (0.135.0): the stall alarm names MAX_ITEMS items and
+    then "… and N more (coordinator("tasks"))". The ids of the rest are in that answer, so a task
+    the line leaves out can still be opened with `get_thread`."""
+    posts = [p for i in range(12) for p in _taken_task(root=f"t{i:02d}")]
+    bus(posts)
+    _roster(monkeypatch, "agent-leit")
+    out = json.loads(await server.coordinator("tasks"))
+    ids = [f"t{i:02d}" for i in range(12)]
+    assert out["tasks"] == [] and sorted(out["gone_tasks"]) == ids
+    rows = tasks.build(posts, NAMES, now_ms=NOW)
+    found = stall.items(posts, NAMES, [gate.AGENT] * len(posts), rows, {}, NOW, {"dembaca"})
+    text = stall.digest(found, int((NOW - 1500) * 1000), NOW)
+    assert len(found) == 12 and len(rows) == 12
+    assert '- … and 4 more (coordinator("tasks"))' in text
+    assert sorted(r["task"] for r in rows if r["task"] in out["gone_tasks"]) == ids
 
 
 @pytest.mark.asyncio

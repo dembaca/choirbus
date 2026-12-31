@@ -5,8 +5,8 @@ sees work stall. The MCP server of the agent wearing the 👑 looks for it in it
 heartbeat (lease.heartbeat, watch()): no model, no tokens while it is quiet.
 
 A **stall** is something open — a task in open / active / blocked / review
-(tasks.build, as coordinator("tasks") gives them, not one that waits on
-purpose: who is next said WAITING, the coordinator as well, _waits), an ask_human ask without its answer, or a
+(tasks.build, also the rows coordinator("tasks") names in `gone_tasks`, not one
+that waits on purpose: who is next said WAITING, the coordinator as well, _waits), an ask_human ask without its answer, or a
 post in the work channel that @-mentions a reachable agent and has no reply
 by that agent in its thread after it (not an agent's fyi post, not older than
 a day) — and for CB_STALL_SEC (default 600 s) no post there by an agent or a
@@ -717,7 +717,8 @@ def _adhoc_items(found: list[dict[str, Any]], posts: Sequence[Post], names: Mapp
     """The watch's items (RT-6.62 step 9): RT-6.19 step 2's, an open task nobody took naming its author as next,
     and every trusted person's open call nobody took, its author next; each with its thread. An item is the
     watch's for one day from the last activity in its thread (`_last`), a person's never reminded for three
-    (`_awake`), then it rests until something new is written there; `coordinator("tasks")` still lists it."""
+    (`_awake`), then it rests until something new is written there; `coordinator("tasks")` still
+    lists it, or names it in `gone_tasks` where its agent is off the roster (RT-6.14 step 3)."""
     by_id = {p.id: p for p in posts}
     had = _reminders(client, posts) if client is not None else {}
     by_thread: dict[str, list[Post]] = {}

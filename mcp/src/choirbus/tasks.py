@@ -670,25 +670,41 @@ _HIDDEN = frozenset({"active", "review"})
 
 
 def standing(rows: Sequence[dict[str, Any]], posts: Sequence[Post], bots: Mapping[str, str],
-             reachable: Collection[str], now_ms: int) -> list[dict[str, Any]]:
-    """The task rows that still stand (RT-6.14 step 3): a task in `active` or `review` is left out
-    once its agent is off the roster (`reachable`) and nobody has written in its thread for
-    SILENT_MS, the last post of anyone there and not the last status change (`_thread_ends`). An
-    `open` task nobody took stays, and a task a person wrote. So does every row when nobody is known
-    off the roster (an empty `reachable`: the roster was not read, as `actionable` leaves asks
-    listed). What `build` gives is what the stall check reads, so it sees the hidden rows, and
-    `taken_by` still names the agent that holds one, so nobody takes it twice."""
+             reachable: Collection[str], now_ms: int
+             ) -> tuple[list[dict[str, Any]], list[str]]:
+    """The task rows that still stand, and the ids of those left out, oldest first (RT-6.14 step
+    3): a task in `active` or `review` is left out once its agent is off the roster (`reachable`)
+    and nobody has written in its thread for SILENT_MS, the last post of anyone there and not the
+    last status change (`_thread_ends`). An `open` task nobody took stays, and a task a person
+    wrote. So does every row when nobody is known off the roster (an empty `reachable`: the roster
+    was not read, as `actionable` leaves asks listed). What `build` gives is what the stall check
+    reads, so it sees the hidden rows, and `taken_by` still names the agent that holds one, so
+    nobody takes it twice. A hidden row comes back by its task id, which `get_thread` opens, where
+    the asks left out are counted (`gone_asks`): a reader sent to this list still finds it."""
     quiet = _thread_ends(posts, {r["task"] for r in rows}, bots)
+    at = {p.id: p.create_at for p in posts}
     out: list[dict[str, Any]] = []
+    gone: list[str] = []
     for r in rows:
-        agent, wrote = r.get("agent", ""), quiet.get(r["task"])
-        # A row a person wrote carries no agent's name by its author (`is_agent_name`): it is theirs.
-        of_person = not is_agent_name(str(r.get("by", "")).lower())
-        silent = wrote is not None and now_ms - wrote >= SILENT_MS
-        if not of_person and r.get("status") in _HIDDEN and bool(agent) and silent and agent not in reachable:
+        if _left_out(r, quiet, reachable, now_ms):
+            gone.append(r["task"])
             continue
         out.append(r)
-    return out
+    gone.sort(key=lambda task: (at.get(task, 0), task))
+    return out, gone
+
+
+def _left_out(row: Mapping[str, Any], quiet: Mapping[str, int], reachable: Collection[str],
+              now_ms: int) -> bool:
+    """Whether the list leaves this row out (`standing`, RT-6.14 step 3): a row someone took, in a
+    state of `_HIDDEN`, whose agent is off the roster and whose thread has been quiet for SILENT_MS.
+    A row a person wrote carries no agent's name by its author (`is_agent_name`): it is theirs."""
+    agent, wrote = row.get("agent", ""), quiet.get(row["task"])
+    if not is_agent_name(str(row.get("by", "")).lower()) or not agent:
+        return False
+    if row.get("status") not in _HIDDEN or wrote is None:
+        return False
+    return now_ms - wrote >= SILENT_MS and agent not in reachable
 
 
 def _thread_ends(posts: Sequence[Post], roots: Collection[str],

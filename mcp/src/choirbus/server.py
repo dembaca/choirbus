@@ -1345,18 +1345,18 @@ async def _live_asks(client: Any, posts: list[Post], names: Mapping[str, str], t
 
 async def _live_tasks(client: ChatPort, posts: list[Post], names: dict[str, str],
                       roster: Sequence[Any], *,
-                      home: bool = True) -> tuple[list[dict[str, Any]], dict[str, int]]:
-    """The task rows that still stand, and `{"gone_tasks": n}` for those left out ({} for none,
+                      home: bool = True) -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
+    """The task rows that still stand, and `{"gone_tasks": [ids]}` for those left out ({} for none,
     RT-6.14 step 3): a task in `active` or `review` whose agent is off the roster once nobody has
     written in its thread for three days (tasks.standing). An empty roster is unknown, not "nobody
-    live": every row stays listed, as with `gone_asks`. Counted, so a task gone this way is never
-    hidden without a word. Its crown is the roster's (tasks.coordinators), as `_tasks` reads it."""
+    live": every row stays listed, as with `gone_asks`. The ids are the rows' own, oldest first, so
+    a reader sent to this list opens each with `get_thread`: a task gone this way is never hidden
+    without a way to it. Its crown is the roster's (tasks.coordinators), as `_tasks` reads it."""
     bots = await lease.bot_agents(client, posts)
     rows = await _tasks(client, posts, names, tasks.coordinators(roster), home=home, bots=bots)
     if not roster:
         return rows, {}
-    live = tasks.standing(rows, posts, bots, tasks.reachable(roster), int(time.time() * 1000))
-    gone = len(rows) - len(live)
+    live, gone = tasks.standing(rows, posts, bots, tasks.reachable(roster), int(time.time() * 1000))
     return live, {"gone_tasks": gone} if gone else {}
 
 
