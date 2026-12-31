@@ -8,7 +8,8 @@ import { useFollows } from "./TrustFollow"
 import { loadKey, NoteLine } from "./TrustParts"
 import { useApprovals, type Note } from "./useApprovals"
 import { useForeign } from "./useForeign"
-import { signGate, type Mine } from "./useMyAgents"
+import { agentIn, mayWait, signGate, type Mine } from "./useMyAgents"
+import { approvalHomes } from "./approvalsSign"
 import { changedHomes } from "./approvalsState"
 import { useSettingsSigning, type SettingsSigning } from "./useSettingsSigning"
 import { useSignAll } from "./useSignAll"
@@ -71,8 +72,10 @@ export function useHomeSettings({ api, me, data, mine, open, onMe }: In) {
   const anchor = me.anchor ?? ""
   const [listed, setListed] = useState("")
   const { read, ...own } = useOwnRead(api, anchor, listed)
-  const approvals = useApprovals({ api, me, data, mine: mine.agents, onMe, own: { ...own, side: read.approvals } })
-  const foreign = useForeign({ api, me, data, mine: mine.agents, view: approvals.view, onView: approvals.setView, onMe, own: { ...own, side: read.requests } })
+  // the homes without an agent of hers that her login may write: the two settings wait there for one (#1902)
+  const waits = (data === null ? [] : approvalHomes(data)).filter((h) => agentIn(mine, h) === false && mayWait(mine, h) === true)
+  const approvals = useApprovals({ api, me, data, mine: mine.agents, waits, onMe, own: { ...own, side: read.approvals } })
+  const foreign = useForeign({ api, me, data, mine: mine.agents, waits, view: approvals.view, onView: approvals.setView, onMe, own: { ...own, side: read.requests } })
   const word = keysWord(approvals.view)
   useEffect(() => { setListed(word) }, [word])
   const keys = keyState(approvals.view, loadKey(anchor)?.cred ?? null)

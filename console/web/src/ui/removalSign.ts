@@ -19,7 +19,7 @@ import { RunStopped, StaleLogin, type SignItem } from "./signRun"
 import { CHANGED_TEXT } from "./standing"
 import { followSignerOf } from "./TrustFollow"
 import { loadKey, nowSec, sender } from "./TrustParts"
-import { agentIn, mineOf, type Mine } from "./useMyAgents"
+import { agentIn, mineOf, waitsIn, type Mine } from "./useMyAgents"
 
 /** Beside a row whose setting could not be read again after its gesture. */
 const UNREAD_TEXT = "Your settings could not be read"
@@ -232,9 +232,11 @@ export function itemsOf(by: By): SignItem[] {
 }
 
 /** Where a whole setting goes. A refusal counts in every home but a halted one and one known to have no agent of the
- * person's. */
+ * person's where the login may not write without one (a login service before 0.134.0, `waitsIn`): a record that
+ * waits in a home for an agent would end with the key too (#1902). */
 function targetsOfReading({ data, mine }: Judged, anchor: string): Targets {
   const { required, other, gone } = targetsFor(data, mine.agents, anchor)
-  const all = [...required, ...other], must = (home: string): boolean => !isHalted(data, home) && agentIn(mine, home) !== false
+  const all = [...required, ...other]
+  const must = (home: string): boolean => !isHalted(data, home) && (agentIn(mine, home) !== false || waitsIn(mine, home) === true)
   return { required: all.filter(must), other: all.filter((home) => !must(home)), gone }
 }

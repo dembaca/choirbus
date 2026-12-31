@@ -18,6 +18,8 @@ export interface ApprovalsIn {
   /** The person's own agents signed in now (`GET /v1/my-agents`): their homes must take the record, and what
    * they state shows in the rows. Undefined until it was read, null where the service has no such list. */
   mine?: readonly MyAgent[] | null
+  /** The homes without an agent of theirs that the login may write (#1902, `mayWait`): the record waits there. */
+  waits?: readonly string[]
   /** What was read back from the bus (RT-6.52 step 1f). */
   own: Own
   now?: number
@@ -62,7 +64,7 @@ export function signerNow(me: Operator, view: KeysView | null): { key: string; r
   return signer.key === null ? { text: signer.why ?? "", login: null } : { key: signer.key, rp: signer.rp }
 }
 
-const targets = ({ data, mine, me }: Signing) => targetsFor(data, mine, me.anchor ?? "")
+const targets = ({ data, mine, me, waits }: Signing) => targetsFor(data, mine, me.anchor ?? "", waits)
 
 /** The number the next record goes above. */
 const toPass = ({ mine, own: { side } }: Signing): number =>

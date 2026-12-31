@@ -4147,7 +4147,7 @@ host asked.
    `{"v":1,"kind":"verdict","agent","request","behavior","proof"}`, at most 8 KiB. *Settled:* `allow` always has a `proof`, `deny` never; a `deny` names its
    prompt by `prompt_ref` ([below](#settled-before-building-the-signed-permission-verdict)). A body with another key, a doubled one or `null` for one is dropped. Doubled keys count at every depth, here
    and in every body of this design.
-   - The right is there (the login service gives it for the homes of the person's own agents), the payload limit is
+   - The answer right is there (the login service gives it for the homes of the person's own agents), the payload limit is
      there, and the sender is the subject's anchor.
    - An older bridge refuses the kind as not the fields of an answer, logs it at a bounded rate and goes on; an
      older host does the same. The new bridge skips the kind: the host's line under the prompt is the note.
@@ -5153,7 +5153,7 @@ once.
 ### Amendment 2026-12-31: the carrier also takes a person's records for the open homes they own or belong to
 
 **Status:** Decided by the owner, 2026-12-31 (the proposal n1:ai-agent-bus-dev:71202 and the owner's answer, post `u4khywzn1fdguy7j35rgb8syyc`; [#1902](https://github.com/dembaca/choirbus/issues/1902)); the login service's part
-built for 0.134.0, the console's part not yet.
+and the console's part both built for 0.134.0.
 
 Until 0.133.x the login service gave a person the right to publish on
 `<trust>.<home>.<own anchor>` only for the homes in which an agent of theirs
@@ -5218,8 +5218,28 @@ changes nothing at a host.
 
 **Consequences:** the stream's shared total (point 8) is open to every member
 of the bus who owns or belongs to an open home, no longer only to those with an
-agent in one; the sizing and the 75 % warning stay the bound. Which settings
-the console sends to a home without an agent is the console's part.
+agent in one; the sizing and the 75 % warning stay the bound. One person can
+fill up to 64 homes × 32 places × 8 KiB, about 16 MiB of the 256 MiB default
+(`directory.TrustHomesMax`, `consumers.TrustMaxMsgsPerSubject`, the stream's
+8 KiB a message and `callout.MaxPersonPayload`, `consumers.DefaultTrustMaxBytes`),
+from 0.134.0 without an agent in any of them, and more only with agents of
+their own in more than 64 homes; when the stream is full the oldest record of
+the whole stream drops out.
+
+**The console's part** (0.134.0, RT-6.52 steps 1b and 10c, RT-6.55 step 5): the
+Manage page sends "Require Signed Approvals" and "Accept foreign requests from"
+to an open home without an agent of the person's, and the dialog before a
+passkey is removed signs them again there. A follow, a mandate and the
+coordinator switch still go only where an agent of the person's runs. No screen
+says that a record waits: a home whose record is stored is simply not listed
+under "Not updated" (a state "written, no agent yet" was rejected: a screen
+explains itself with almost no text). The page learns the homes
+from the console's server (`trust.waits` of `GET /v1/my-agents`), which mirrors
+the rule above from the login service's own list of the person's homes; it
+tells a login service of 0.134.0 by the consumer of the person's own records,
+so with an older one nothing changes. "Send again" skips a home whose subject
+holds the record already; what a subject with all 32 places in use costs is
+left to a later release ([#1903](https://github.com/dembaca/choirbus/issues/1903)).
 
 ## ADR-025: The mandate, the standing rule and the ask mode set by a person's key; the log and four eyes
 
@@ -5743,7 +5763,7 @@ the host tells them apart.
    step 10a). A home without one keeps the older record on the carrier. An agent that starts there later, on a host that acted on
    the older record and never saw the newer one, follows the older until its `until`. The page names each home the newest did not
    reach and sends it again. From 0.134.0 the login service also lets a person send to an open home they own or belong to with no
-   agent of theirs there (ADR-024's amendment of 2026-12-31, which has the limits that remain); the page still sends as before.
+   agent of theirs there (ADR-024's amendment of 2026-12-31, which has the limits that remain); from 0.134.0 the page sends "Require Signed Approvals" and "Accept foreign requests from" there too, where they wait for an agent (RT-6.52 step 1b), while a follow, a mandate and the coordinator switch still need one in the home.
 3. **The home is the one the login service attests for the session;** the ask must stand in it, and its words never name it.
    The signer must be the host's pinned owner. In a guest channel the other home's bridge would vouch for the yes, hence the
    signature there.

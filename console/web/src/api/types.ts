@@ -207,12 +207,14 @@ export interface MyAgent {
 
 /** `GET /v1/my-agents`'s answer (#927): her own agents that hold a credential now, and from 0.134.0 the
  * trust state of her login (#1812): `left`, the seconds left of the login's ten-minute window, and
- * `covered`, the homes of her own agents its credential may write. The state says what the page may
+ * `covered`, the homes its credential may write. `waits` (#1902): the open homes without an agent of
+ * hers where the login service gives the right too, so that a signed setting waits there for an agent;
+ * absent for none, and with a login service before 0.134.0. The state says what the page may
  * keep off, never a grant: the console server renews the right early, but NATS still refuses a
  * publish it does not carry. Absent from an older console server: the page gates nothing then. */
 export interface MyAgents {
   agents: MyAgent[]
-  trust?: { left: number; covered: string[] }
+  trust?: { left: number; covered: string[]; waits?: string[] }
 }
 
 /** What an agent says about signed approvals in its home: to show, never to sign from (a steered agent can

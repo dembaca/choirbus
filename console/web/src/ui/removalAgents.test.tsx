@@ -19,11 +19,12 @@ import { NOWHERE } from "./approvalsSign"
 
 removalPage(softPasskey(ORIGIN))
 
-/** An agent of the person's in each of `homes`; the login may write `covered`. */
-const agentsIn = (homes: string[], { covered = homes, left = 3600, iat }: { covered?: string[]; left?: number; iat?: () => number } = {}): void => {
+/** An agent of the person's in each of `homes`; the login may write `covered`. `waits`: the homes without an agent where
+ * the login service gives the right too (#1902), none with one before 0.134.0. */
+const agentsIn = (homes: string[], { waits, covered = [...homes, ...waits ?? []], left = 3600, iat }: { covered?: string[]; left?: number; iat?: () => number; waits?: string[] } = {}): void => {
   given.api.myAgents = async () => ({
     agents: homes.map((home) => ({ name: `a-${home}`, home, last_login: 0, ...(iat ? { approvals: { level: "most" as const, iat: iat() } } : {}) })),
-    trust: { left, covered },
+    trust: { left, covered, ...(waits ? { waits } : {}) },
   })
 }
 const halt = async (...homes: string[]): Promise<void> => {
@@ -310,5 +311,100 @@ describe("RT-6.55 step 5 a home that takes no record now (#1768, #1812)", () => 
     click(SIGN)
     await closed()
     expect(given.order.at(-1)).toBe("remove")
+  })
+})
+
+describe("RT-6.55 step 5 a setting that waits in a home without an agent (#1902)", () => {
+  it("is signed again and sent there too: nothing of it ends with the key", async () => {
+    given.answer = came(...all(await approvals(NOW - 9)), ...all(await requests(NOW - 9)))
+    agentsIn(["garden"], { waits: ["meadow", "shop"] })
+    await read()
+    expect(html()).not.toContain("No agent of yours runs")
+    expect(html()).toContain("2 signatures")
+    person()
+    click(SIGN)
+    await closed()
+    expect(given.order).toEqual(["gesture 1", "send garden", "send meadow", "send shop", "gesture 2", "send garden", "send meadow", "send shop", "remove"])
+    expect(loadApprovals("ann")).toMatchObject({ took: ["garden", "meadow", "shop"], failed: [], old: {} })
+  })
+
+  it("a refusal there keeps the passkey, and \"Try again\" sends only what is open", async () => {
+    given.answer = came(...all(await approvals(NOW - 9)))
+    agentsIn(["garden"], { waits: ["meadow", "shop"], covered: ["garden", "shop"] })   // meadow's right is still to come
+    await read()
+    expect(html()).not.toContain("not sent there")
+    person()
+    given.refuse = (home) => home === "meadow" ? refused() : null
+    await run(SIGN)
+    expect(html()).toContain("0 of 1 signed")
+    expect(given.order).toEqual(["gesture 1", "send garden", "send shop"])
+    expect(given.props.remove).not.toHaveBeenCalled()
+    given.refuse = () => null
+    click("Try again")
+    await closed()
+    expect([given.prompts, given.order.slice(3)]).toEqual([1, ["send meadow", "remove"]])
+  })
+
+  it("with a login service before 0.134.0 the bar stays: said before the click, and a refusal there stops nothing", async () => {
+    given.answer = came(...all(await approvals(NOW - 9)))
+    agentsIn(["garden"])                                    // the trust state names no home that waits
+    await read()
+    expect(html()).toContain("No agent of yours runs in meadow, shop: not sent there.")
+    person()
+    given.refuse = (home) => home === "garden" ? null : refused()
+    click(SIGN)
+    await closed()
+    expect(given.order).toEqual(["gesture 1", "send garden", "remove"])
+  })
+
+  it("a halted home takes none, also where the setting waited: the dialog says so, and its refusal stops nothing", async () => {
+    given.answer = came(...all(await approvals(NOW - 9)))
+    agentsIn(["garden"], { waits: ["meadow", "shop"] })
+    await halt("meadow")
+    await read()
+    expect(html()).toContain("meadow is halted: not sent there.")
+    expect(html()).not.toContain("No agent of yours runs")
+    person()
+    given.refuse = (home) => home === "meadow" ? refused() : null
+    click(SIGN)
+    await closed()
+    expect(given.order).toEqual(["gesture 1", "send garden", "send shop", "remove"])
+  })
+
+  it("a home with no record yet gets the setting, and the dialog says what that sets there", async () => {
+    given.answer = came(["garden", await approvals(NOW - 9, { default: "none", homes: [] })])
+    agentsIn(["garden"], { waits: ["meadow"] })
+    await read()
+    expect(html()).toContain("Signing sets meadow to “Off”.")   // shop: neither an agent nor a right, so nothing goes there
+    expect((await plan()).parts[0]?.sets?.map((s) => s.home)).toEqual(["meadow"])
+    agentsIn(["garden"])                                    // an older login service: it is not sent there, so nothing is set
+    expect((await plan()).parts[0]?.sets).toBeUndefined()
+  })
+
+  it("no agent anywhere: the setting is still signed for the homes where it waits", async () => {
+    given.answer = came(...all(await approvals(NOW - 9)))
+    agentsIn([], { waits: ["garden", "meadow", "shop"] })
+    expect((await plan()).parts[0]).toMatchObject({ signs: [{ kind: "chat-approvals" }] })
+    expect((await plan()).parts[0]?.nowhere).toBeUndefined()
+    agentsIn([])
+    expect((await plan()).parts[0]).toMatchObject({ nowhere: "agent", signs: [] })
+  })
+
+  it.each(each)("a follow, a mandate and a pattern wait nowhere: without an agent of theirs the home is not signed: %s", async (_kind, { home, raw }) => {
+    given.answer = came([home, await raw(NOW - 9)])
+    agentsIn(["meadow"], { waits: ["garden", "shop"] })
+    await read()
+    expect(html()).toContain(`No agent of yours runs in ${home}: not signed again.`)
+    expect(words()).toEqual(["Cancel", "Remove only"])
+  })
+
+  it("a pattern that is signed again keeps its reviewers beside a setting that waits (RT-6.70 step 8)", async () => {
+    given.answer = came(["garden", await pattern(NOW - 9, { reviewers: "designated" })], ...all(await approvals(NOW - 9)))
+    agentsIn(["garden"], { waits: ["meadow", "shop"] })
+    await read()
+    person()
+    click(SIGN)
+    await closed()
+    expect(loadPattern("ann", "garden")).toMatchObject({ reviewers: true })
   })
 })
