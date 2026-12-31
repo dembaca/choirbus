@@ -266,58 +266,107 @@ class Fleet:
         self.last_delivery_at = time.monotonic()
         self._see(ack.time)
         if anew:   # the caller's Dedupe says so; a step back in the sequence alone does not (#1767)
-            # The consumer was made anew (here: the console reconnected):
-            # remembered claims may not be in the replay. Forget them; the asks
-            # too: the new consumer may no longer cover a channel the person
-            # lost, and its record would linger until it ran out (RT-6.43 step 6).
-            self._claims.clear()
-            self._claim_at.clear()
-            self._claim_seen.clear()
-            self._asks.clear()
-            self._hints.clear()
-            self._roles.clear()
-            # the machine records stand (#1623): the replay re-delivers every one, and an
-            # agent that left no home behind still runs somewhere
-            self.synced = False
+            self._reset_anew()
         if ack.pending == 0:
             self.synced = True
             self.last_sync_at = time.monotonic()
-        t = subject.split(".")
-        p = self.presence_subject
         try:
-            if len(t) == 3 and t[0] == p and agent_ok(t[2]):
-                return self._take_presence(t[1], t[2], data, ack)
-            if (len(t) == 4 and t[0] == p and t[1] == "crown"
-                    and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
-                return self._on_claim(t[2], t[3], data, ack)
-            if (len(t) == 4 and t[0] == p and t[1] == "member"
-                    and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
-                decode_claim(data)
-                members = self._members.setdefault(t[2], {})
-                seq0, at0 = members.get(t[3], (0, 0.0))
-                if (ack.time, ack.stream_seq) > (at0, seq0):
-                    members[t[3]] = (ack.stream_seq, ack.time)
-                    return True
-                return False
-            if (len(t) in (4, 6) and t[0] == p and t[1] in ("ask", "askhint", "wish", "role")
-                    and CHANNEL_RE.fullmatch(t[2]) and agent_ok(t[3])):
-                return self._on_home_record(t, data, ack)
-            if (len(t) == 4 and t[0] == p and t[1] == "machine" and agent_ok(t[3])):
-                return self._on_machine(t[2], t[3], data, ack)
-            if (len(t) == 4 and t[0] == p and t[1] == "attest"
-                    and t[3] == "v1" and agent_ok(t[2])):
-                att = decode_attestation(data, t[2])
-                seq0, at0, _old = self._attests.get(t[2], (0, 0.0, att))
-                if (ack.time, ack.stream_seq) > (at0, seq0):
-                    self._attests[t[2]] = (ack.stream_seq, ack.time, att)
-                    return True
-                return False
+            return self._route(subject.split("."), data, ack)
         except Exception:
             # One unreadable message never ends the view (as NatsBus logs it);
             # a record outside the rules is dropped whole, counted, not shown.
             if self.count is not None:
                 self.count()
             return False
+
+    def _reset_anew(self) -> None:
+        """The consumer was made anew (here: the console reconnected):
+        remembered claims may not be in the replay. Forget them; the asks
+        too: the new consumer may no longer cover a channel the person
+        lost, and its record would linger until it ran out (RT-6.43 step 6).
+        The machine records stand (#1623): the replay re-delivers every one, and an
+        agent that left no home behind still runs somewhere."""
+        self._claims.clear()
+        self._claim_at.clear()
+        self._claim_seen.clear()
+        self._asks.clear()
+        self._hints.clear()
+        self._roles.clear()
+        self.synced = False
+
+    def _route(self, t: list[str], data: bytes, ack: Any) -> bool:
+        """One accepted delivery, routed by its subject: ``False`` where no route takes it."""
+        if t[0] != self.presence_subject:
+            return False
+        if len(t) == 3:
+            return self._presence_route(t, data, ack)
+        if len(t) < 2:
+            return False
+        kind = t[1]
+        if kind == "crown":
+            return self._crown_route(t, data, ack)
+        if kind == "member":
+            return self._member_route(t, data, ack)
+        if kind in ("ask", "askhint", "wish", "role"):
+            return self._home_record_route(t, data, ack)
+        if kind == "machine":
+            return self._machine_route(t, data, ack)
+        if kind == "attest":
+            return self._attest_route(t, data, ack)
+        return False
+
+    def _presence_route(self, t: list[str], data: bytes, ack: Any) -> bool:
+        """``presence.<owner>.<agent>``: the agent's presence, where its name is well formed."""
+        return self._take_presence(t[1], t[2], data, ack) if agent_ok(t[2]) else False
+
+    def _crown_route(self, t: list[str], data: bytes, ack: Any) -> bool:
+        """``presence.crown.<home>.<agent>``: a claim to the home's crown."""
+        if len(t) != 4 or not CHANNEL_RE.fullmatch(t[2]) or not agent_ok(t[3]):
+            return False
+        return self._on_claim(t[2], t[3], data, ack)
+
+    def _member_route(self, t: list[str], data: bytes, ack: Any) -> bool:
+        """``presence.member.<home>.<agent>``: a member record of the home."""
+        if len(t) != 4 or not CHANNEL_RE.fullmatch(t[2]) or not agent_ok(t[3]):
+            return False
+        return self._on_member(t[2], t[3], data, ack)
+
+    def _on_member(self, home: str, agent: str, data: bytes, ack: Any) -> bool:
+        """A member record, kept where it is newer than the one held."""
+        decode_claim(data)
+        members = self._members.setdefault(home, {})
+        seq0, at0 = members.get(agent, (0, 0.0))
+        if (ack.time, ack.stream_seq) > (at0, seq0):
+            members[agent] = (ack.stream_seq, ack.time)
+            return True
+        return False
+
+    def _home_record_route(self, t: list[str], data: bytes, ack: Any) -> bool:
+        """A record of a home: ``presence.<ask|askhint|wish|role>.<home>.<agent>``, a wish with
+        its role and anchor besides."""
+        if len(t) not in (4, 6) or not CHANNEL_RE.fullmatch(t[2]) or not agent_ok(t[3]):
+            return False
+        return self._on_home_record(t, data, ack)
+
+    def _machine_route(self, t: list[str], data: bytes, ack: Any) -> bool:
+        """``presence.machine.<owner>.<agent>``: the machine an agent runs on."""
+        if len(t) != 4 or not agent_ok(t[3]):
+            return False
+        return self._on_machine(t[2], t[3], data, ack)
+
+    def _attest_route(self, t: list[str], data: bytes, ack: Any) -> bool:
+        """``presence.attest.<agent>.v1``: the agent's attestation, version one only."""
+        if len(t) != 4 or t[3] != "v1" or not agent_ok(t[2]):
+            return False
+        return self._on_attest(t[2], data, ack)
+
+    def _on_attest(self, agent: str, data: bytes, ack: Any) -> bool:
+        """An attestation, kept where it is newer than the one held."""
+        att = decode_attestation(data, agent)
+        seq0, at0, _old = self._attests.get(agent, (0, 0.0, att))
+        if (ack.time, ack.stream_seq) > (at0, seq0):
+            self._attests[agent] = (ack.stream_seq, ack.time, att)
+            return True
         return False
 
     def _on_home_record(self, t: list[str], data: bytes, ack: Any) -> bool:
