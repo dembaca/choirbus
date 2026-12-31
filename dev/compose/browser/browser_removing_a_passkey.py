@@ -26,10 +26,11 @@ import pytest
 from playwright.sync_api import Locator, Page, expect
 from smoke_common import CONSOLE, HOME_CH
 from steps import (
-    REFILL_MS, REMOVE_ONLY, Authenticator, add_passkey, box_says, coordinator_option, count_removals, count_sent,
-    default_settings, foreign_level, foreign_ready, hold_sends, open_home, open_removal, passkey_badge, passkey_listed,
-    refuse_one_send, removal_button, removal_ended, removal_row, save_with_passkey, setting_says, sign_and_remove, sign_in,
-    sign_picked, sign_removed, wait_for_sign_locks, watch_gestures,
+    A_COORDINATOR, NO_COORDINATOR, REFILL_MS, REMOVE_ONLY, Authenticator, add_passkey, box_says, coordinator_option,
+    count_removals, count_sent, default_settings, ended_pattern, foreign_level, foreign_ready, hold_sends, open_home,
+    open_removal, passkey_badge, passkey_listed, refuse_one_send, removal_button, removal_ended, removal_row,
+    reviewers_option, save_with_passkey, setting_says, sign_and_remove, sign_ended_pattern, sign_in, sign_picked,
+    sign_removed, wait_for_sign_locks, watch_gestures,
 )
 
 if TYPE_CHECKING:
@@ -134,13 +135,23 @@ def _host_counts_the_new_signature(one: BusAgent, until: object) -> None:
     assert said.get("until") == until, "the setting signed anew ends when the old one would have"
 
 
+def _the_switches_say_what_ended(page: Page, here: str) -> None:
+    """In the home's open row: its record ended with the passkey. Nothing can be read back, so neither side is pressed,
+    and it can be signed anew only once an agent of hers runs there."""
+    expect(ended_pattern(page, here, NO_COORDINATOR)).to_be_visible(timeout=READ_MS)
+    expect(sign_ended_pattern(page, here, NO_COORDINATOR)).to_be_disabled(timeout=READ_MS)
+    for option in (coordinator_option, reviewers_option):
+        for side in (True, False):
+            expect(option(page, here, side)).to_have_attribute("aria-pressed", "false")
+
+
 def _only_removal_is_left(page: Page, passkey: Authenticator, gestures: Gestures, here: str) -> None:
     """No agent of the person's runs in any home of theirs, so nothing can be signed again: the dialog says so before a
     click, and after "Remove only" the page speaks of no signature."""
     page.wait_for_timeout(REFILL_MS)
     dialog = open_removal(page, SECOND)
     _shows_what_ends(dialog, here)
-    expect(removal_row(dialog, here, "No coordinator")).to_have_text([here, "No coordinator", "Coordinator"])
+    expect(removal_row(dialog, here, NO_COORDINATOR)).to_have_text([here, NO_COORDINATOR, A_COORDINATOR])
     expect(dialog.get_by_text("No agent of yours runs in any home: not signed again.", exact=True)).to_be_visible()
     expect(dialog.get_by_text(f"No agent of yours runs in {here}: not signed again.", exact=True)).to_be_visible()
     expect(dialog.get_by_role("button")).to_have_text(["Cancel", "Remove only"])
@@ -159,6 +170,7 @@ def _only_removal_is_left(page: Page, passkey: Authenticator, gestures: Gestures
     expect(page.get_by_role("dialog").or_(page.get_by_role("alertdialog"))).to_have_count(0)
     assert (passkey.signatures(), len(gestures()), sent()) == (before, asked, 0), "nothing was signed or sent"
     assert removals() == 1, "the page removed the passkey, and by a request that the zeros above would have counted"
+    _the_switches_say_what_ended(page, here)
 
 
 @pytest.mark.timeout(240)
