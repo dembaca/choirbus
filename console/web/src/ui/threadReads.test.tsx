@@ -281,6 +281,19 @@ describe("the one thread view (#285, #796): read once, failures named, pages kep
     }
   })
 
+  it("says \"In the chat\" for a Mattermost id, reading nothing and asking no link (#796 review)", async () => {
+    const thread = vi.fn(async () => { throw new Error("a Mattermost id was read") })
+    const chatLink = vi.fn(async () => { throw new Error("a link was asked of a Mattermost id") })
+    const api = { thread, chatLink } as unknown as ConsoleApi
+    const view = drawn(api, "zabc123def")           // no bus post id: the thread lives in the chat
+    await flushed()
+    expect(notes(view.again())).toEqual(["In the chat"])
+    expect(thread).not.toHaveBeenCalled()           // the form alone says it: no read
+    expect(chatLink).not.toHaveBeenCalled()         // and no link is to have
+    expect(buttons(view.again())).toEqual([])       // no retry: nothing to read
+    expect(onFail).not.toHaveBeenCalled()
+  })
+
   it("tells a lock, a closed home and a gone thread in the box alone, no page notice (#796 review)", async () => {
     for (const error of [new HttpError(403, "you are not a member of this home"),
                          new HttpError(403, "the home is closed"),

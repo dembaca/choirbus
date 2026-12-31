@@ -91,9 +91,10 @@ export function headlineOf(message: string): string {
 
 /** The thread's box between head and posts, one word of a failure (#796): the
  * lock alone names the home in its own line under it, so its note is null. */
-function threadNoteOf(failed: "gone" | "locked" | "closed" | "later" | "failed" | null,
+function threadNoteOf(failed: "gone" | "locked" | "closed" | "later" | "failed" | "inChat" | null,
                       home: string | null): string | null {
-  return failed === "gone" ? "No longer available"
+  return failed === "inChat" ? "In the chat"
+    : failed === "gone" ? "No longer available"
     : failed === "closed" ? "This home is closed"
     : failed === "later" ? "Too many reads, wait a moment"
     : failed === "locked" && home !== null ? null          // the lock's own line
@@ -107,7 +108,7 @@ function useThreadRead(api: ConsoleApi, threadId: string, askId: string | null,
                        operator: Operator | null, onRead: ((ask: string, others: number) => void) | undefined,
                        onFail: Fail) {
   const [pages, setPages] = useState<ThreadPage[]>([])
-  const [failed, setFailed] = useState<"gone" | "locked" | "closed" | "later" | "failed" | null>(null)
+  const [failed, setFailed] = useState<"gone" | "locked" | "closed" | "later" | "failed" | "inChat" | null>(null)
   const [held, setHeld] = useState(false)          // a 429's seconds: the Try again stays, but held
   const [chatLink, setChatLink] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)          // a page is being read: the More button waits for it
@@ -179,6 +180,10 @@ function useThreadRead(api: ConsoleApi, threadId: string, askId: string | null,
     marked.current = false
     linked.current = false
     if (threadId === "") return
+    if (homeOf(threadId) === null) {     // a Mattermost id: the thread lives in the chat alone
+      setFailed("inChat")                // no read, no chat link asked — none is to have
+      return
+    }
     void readPages(null, THREAD_PAGES)   // the chat's link is asked once its first page came
     return () => { now.current++ }
   }, [api, threadId, who, readPages])
@@ -197,7 +202,7 @@ function useThreadRead(api: ConsoleApi, threadId: string, askId: string | null,
  * empty, the failure's note, and the lock's own line, which names the home under
  * it (#796). */
 function threadNotes(pages: ThreadPage[], posts: Post[],
-                     failed: "gone" | "locked" | "closed" | "later" | "failed" | null,
+                     failed: "gone" | "locked" | "closed" | "later" | "failed" | "inChat" | null,
                      home: string | null, note: string | null) {
   return (
     <>
@@ -215,7 +220,9 @@ function threadNotes(pages: ThreadPage[], posts: Post[],
  * the head "Thread" and the home right, then "loading…" while the first page
  * comes, "No posts" once a page came empty, "No longer available" for a root
  * the stream no longer holds, the lock for a home the reader is no member of,
- * "This home is closed" for a closed one — without a retry, for no read will
+ * "In the chat" for a Mattermost id — an ask whose thread lives in the chat
+ * alone needs no read, and no link is to have — "This home is closed" for a
+ * closed one — without a retry, for no read will
  * work — "Too many reads, wait a moment" for a 429, its Try again held for
  * five seconds, for the budget refills and the same one is not spent again at
  * once — and "Could not read the thread now." with a Retry for the rest —
