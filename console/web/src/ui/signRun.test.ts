@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from "vitest"
 import { TrustRefused } from "../api/types"
+import { Busy } from "../trust/alone"
+import { NO_ANSWER_TEXT, NoAnswer } from "../trust/limit"
 import { PasskeyError } from "../trust/passkey"
-import { failed, footOf, RunStopped, signRows, StaleLogin, startOf, titleOf, type SignItem, type SignRun } from "./signRun"
+import { failureText } from "./TrustParts"
+import { failed, footOf, RunStopped, SentStopping, signRows, StaleLogin, startOf, titleOf, UnsureStopping, type SignItem, type SignRun } from "./signRun"
 
 const UNTIL = 1_807_776_000
 const cancelled = (): DOMException => new DOMException("no", "NotAllowedError")
@@ -77,6 +80,35 @@ describe("RT-6.64 step 8: signing the settings one after another", () => {
     const rows = [item("a", []), item("b", [new RunStopped("changed")]), item("c", [])]
     const { run } = await click(startOf(rows))
     expect([states(run), run.rows[1].why, rows[2].sign.mock.calls.length]).toEqual([["ok", "refused", "open"], "changed", 0])
+  })
+
+  it.each([
+    ["no answer in time", new NoAnswer(NO_ANSWER_TEXT)],
+    ["another tab that still sends", new Busy()],
+    ["the console's limit", new TrustRefused("rate", 429)],
+  ])("stops the run at the row where %s struck, the row open with its text (#1910)", async (_what, stop) => {
+    const rows = [item("a", []), item("b", [stop]), item("c", [])]
+    const { run } = await click(startOf(rows))
+    // the row keeps its place and its words: the next click asks it, not the one after it
+    expect([states(run), run.rows[1].why, rows[2].sign.mock.calls.length]).toEqual([["ok", "open", "open"], failureText(stop), 0])
+    expect(footOf(run)).toEqual({ kind: "paused", count: "2 of 3" })
+    expect(states((await click(run)).run)).toEqual(["ok", "ok", "ok"])
+  })
+
+  it("keeps a row open with its text where nothing went out and the fate is unknown (#1910)", async () => {
+    const rows = [item("a", []), item("b", [new UnsureStopping(NO_ANSWER_TEXT)]), item("c", [])]
+    const { run } = await click(startOf(rows))
+    expect([states(run), run.rows[1].why, rows[2].sign.mock.calls.length]).toEqual([["ok", "open", "open"], NO_ANSWER_TEXT, 0])
+    // a plain RunStopped is still a refusal: the removal dialog's "changed meanwhile" case
+    const changed = (await click(startOf([item("a", []), item("b", [new RunStopped("changed")])]))).run
+    expect([states(changed), changed.rows[1].why]).toEqual([["ok", "refused"], "changed"])
+  })
+
+  it("keeps a row signed where its record went to some homes, and asks for no next gesture (#1910)", async () => {
+    const rows = [item("a", []), item("b", [new SentStopping(UNTIL, NO_ANSWER_TEXT)]), item("c", [])]
+    const { run } = await click(startOf(rows))
+    expect([states(run), run.rows[1].why, run.rows[1].item.until, rows[2].sign.mock.calls.length])
+      .toEqual([["ok", "ok", "open"], NO_ANSWER_TEXT, UNTIL, 0])
   })
 
   it("waits for Continue where the browser refuses a gesture nobody clicked for, and never tries again by itself", async () => {

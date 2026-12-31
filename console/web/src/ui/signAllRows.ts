@@ -9,7 +9,8 @@ import { approvalHomes } from "./approvalsSign"
 import { anchorNames, approvedAfter, FOREIGN_NAMES, settingOfRecord } from "./foreignState"
 import { FOREIGN_LABEL } from "./ForeignRequests"
 import { loginOld } from "./freshLogin"
-import { StaleLogin, type SignItem } from "./signRun"
+import { NO_ANSWER_TEXT } from "../trust/limit"
+import { SentStopping, StaleLogin, UnsureStopping, type SignItem } from "./signRun"
 import { FOLLOW_LABEL, followLook, followSays, signFollow } from "./TrustFollow"
 import { nowSec } from "./TrustParts"
 import { signerNow } from "./useApprovals"
@@ -77,9 +78,15 @@ async function signRequests(read: Read, check: () => void): Promise<number> {
   const { me, foreign, tried } = read()
   refuseOldLogin(me)
   const before = foreign.kept()?.iat ?? 0
-  const { saved, problem, login } = await foreign.signLast({ check, person: () => { read() } })
+  const { saved, problem, login, end } = await foreign.signLast({ check, person: () => { read() } })
   if (saved !== null) tried.set(saved.iat, tried.get(before) ?? before)
-  if (login !== null) throw new StaleLogin()
+  if (login !== null || end === "login_stale") throw new StaleLogin()
+  // #1910: no answer in time or the console's limit ends the run. A record some home took stays signed — its other
+  // homes stand in the box with "Send again" — and no next gesture starts by itself; one no home took is asked again.
+  if (end === "no-answer" || end === "rate") {
+    if (saved !== null && saved.took.length > 0) throw new SentStopping(saved.until, problem ?? NO_ANSWER_TEXT)
+    throw new UnsureStopping(problem ?? NO_ANSWER_TEXT)
+  }
   if (saved === null || saved.took.length === 0) throw new Error(problem ?? "Nothing was sent.")
   return saved.until
 }

@@ -36,6 +36,14 @@ describe("the dialog after the first passkey (RT-6.64 step 8)", () => {
     expect(css).toMatch(/@media \(max-width: 420px\) \{ \.sign__list--cols [^{]*\.sign__says \{ grid-column: 1 \/ -1; \}/)
   })
 
+  it("says a stopped row's reason itself, not only in a tooltip (#1910)", () => {
+    const said = "No answer: it may have been sent."
+    // the row stayed open where the send got no answer: its own words stand beside "not signed"
+    const box = html([{ ...row("recipes", "open"), why: said }, foreign("ok")])
+    expect(box).toContain(`<span class="chip chip--danger">${said}</span>`)
+    expect(box).not.toContain(`title="${said}"`)
+  })
+
   it("lists a row per signature: a follow Off, the foreign requests On until their end, home by home", () => {
     const box = html([row("recipes", "open"), foreign("open")])
     for (const t of [
