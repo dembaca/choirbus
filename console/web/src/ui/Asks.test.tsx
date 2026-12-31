@@ -137,16 +137,21 @@ describe("Asks (#285)", () => {
     expect(none).toContain("states no decision of its own")
   })
 
-  it("the answer box hands the decision the ask's refs: the ids it names become links (#796 review)", () => {
+  it("the answer box hands the decision the ask's refs: the id stays word for word and is itself the link (#796 review)", () => {
     const refs = {
       posts: new Map([["n1:dev:3", { id: "n1:dev:3", rootId: null, author: "hu:robin", at: 1765000800000 }]]),
-      locked: new Set<string>(), cards: [], onOpen: () => {},
+      locked: new Set<string>(["x"]), cards: [], onOpen: () => {},
     }
     const html = renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...base, ...card, decision: "Approve n1:dev:3 now" }}
       fresh={0} onOpenThread={() => {}} onThread={() => {}} refs={refs} />)
-    expect(html).toContain('class="md__post"')          // the decision's id is its link
-    expect(html).toContain("robin,")
-    expect(html).toContain("Approve")                   // and the wording around it stays as written
+    expect(html).toMatch(/class="md__post"[^>]*title="robin, [^"]* · n1:dev:3"[^>]*>n1:dev:3</)   // the id is its own link
+    expect(html).not.toMatch(/>robin/)             // the name and time never replace the id (ADR-015), only the tooltip names them
+    expect(html).toContain("Approve")             // and the wording around it stays as written
+    const locked = renderToStaticMarkup(<Unfolded api={mockApi()} ask={{ ...base, ...card, decision: "Delete n1:x:12, keep n1:x:13" }}
+      fresh={0} onOpenThread={() => {}} onThread={() => {}} refs={refs} />)
+    expect(locked).toContain("n1:x:12")            // a locked home keeps the id, both stay apart
+    expect(locked).toContain("n1:x:13")
+    expect(locked).not.toContain("~x<")            // no home stands in the id's place
   })
 
   it("the card is the ask's Markdown, inert: HTML stays text (#519)", () => {

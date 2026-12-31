@@ -614,11 +614,22 @@ function emitText(sc: Scan, text: string): void {
  * "robin, 12:58" of a post the reader may open, a click opens its thread —
  * the root's when the post is a reply, its own when it heads one; the
  * lock and `~home` of one they may not read, not clickable; a post the stream
- * no longer holds, a disturbance or a page past its bound stays the plain id. */
-function postLink(id: string, refs: PostRefs, key: number): ReactNode {
+ * no longer holds, a disturbance or a page past its bound stays the plain id.
+ * `asWritten` is the decision's wording (ADR-015: "plain text exactly as
+ * written, so what is approved is what was written"): the id stays word for
+ * word and is itself the link, author and time only in the tooltip, the
+ * locked one keeps its id beside the lock — nothing is ever replaced. */
+function postLink(id: string, refs: PostRefs, key: number, asWritten = false): ReactNode {
   const info = refs.posts.get(id)
   if (info) {
     const name = authorShown(info.author, refs.cards)
+    if (asWritten) return (
+      <button type="button" key={key} className="md__post"
+        title={`${name.text}, ${clock(info.at)} · ${id}`}
+        onClick={(e) => { e.stopPropagation(); refs.onOpen(info.rootId ?? id) }}>
+        {id}
+      </button>
+    )
     return (
       <button type="button" key={key} className="md__post"
         title={`${id} · ${authorTitle(info.author, refs.cards)}`}
@@ -631,7 +642,7 @@ function postLink(id: string, refs: PostRefs, key: number): ReactNode {
   const home = homeOf(id)
   if (home !== null && refs.locked.has(home)) return (
     <span key={key} className="md__post md__post--locked" title={`Members of ~${home} may read this post`}>
-      <LockIcon /> ~{home}
+      <LockIcon /> {asWritten ? id : `~${home}`}
     </span>
   )
   return <Fragment key={key}>{id}</Fragment>
@@ -639,10 +650,11 @@ function postLink(id: string, refs: PostRefs, key: number): ReactNode {
 
 /** One post id as the reader may open it (#796, #1624): the link with the
  * author's name and the time, the lock of a home the reader may not read, or
- * the plain id. A click opens the thread and nothing around it: the ask's row
+ * the plain id — `asWritten` keeps the id itself, for a decision's wording
+ * (ADR-015). A click opens the thread and nothing around it: the ask's row
  * stays as it was. */
-export function PostRef({ id, refs }: { id: string; refs: PostRefs }) {
-  return <>{postLink(id, refs, 0)}</>
+export function PostRef({ id, refs, asWritten = false }: { id: string; refs: PostRefs; asWritten?: boolean }) {
+  return <>{postLink(id, refs, 0, asWritten)}</>
 }
 
 /** A text that is no Markdown — an ask's row (#796): its words as written,

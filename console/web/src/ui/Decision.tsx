@@ -101,7 +101,9 @@ function Count({ n, what }: { n: number; what: string }) {
 const tidiedAt = (p: string | CommandBlock | undefined): boolean => typeof p === "object" && languageOf(p.open) !== null
 
 /** A plain stretch of the decision, with the ids it names as links (#1624)
- * when the refs name them: the decision itself stays plain, never Markdown. */
+ * when the refs name them: the decision itself stays plain, never Markdown —
+ * and its wording is what is approved (ADR-015), so an id stays word for word
+ * and is itself the link, never replaced by a name or a time. */
 function plainPart(text: string, before: boolean, refs: PostRefs | null): ReactNode {
   const plain = (t: string, last: boolean): ReactNode => (last && before ? beforeBox(t) : code(t, null))
   if (refs === null) return plain(text, true)
@@ -111,7 +113,7 @@ function plainPart(text: string, before: boolean, refs: PostRefs | null): ReactN
   let m: RegExpExecArray | null
   while ((m = ids.exec(text)) !== null) {
     if (m.index > at) out.push(<Fragment key={out.length}>{plain(text.slice(at, m.index), false)}</Fragment>)
-    out.push(<Fragment key={out.length}><PostRef id={m[0]} refs={refs} /></Fragment>)
+    out.push(<Fragment key={out.length}><PostRef id={m[0]} refs={refs} asWritten /></Fragment>)
     at = m.index + m[0].length
   }
   if (out.length === 0) return plain(text, true)      // no id named: the decision stays as it was
