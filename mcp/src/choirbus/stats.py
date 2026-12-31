@@ -499,6 +499,130 @@ def _usage_tok(usage: list[dict[str, Any]], fixed: overhead.Fixed | None, rt: st
     return tok
 
 
+def _open_asks(events: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], set[int]]:
+    """The asks still open at the cut, carried into the next part (`busy` once a
+    human turn came after them), and the events this part does not count (RT-6.9
+    step 2)."""
+    # Closed: answered by a trusted human; a question to the 👑 also by its
+    # advice or when it was passed on to the human (RT-6.25).
+    closed = {e["id"] for e in events if e.get("k") in ("answer", "advice", "forwarded") and e.get("id")}
+    human = _human_turns(events)
+    carry: list[dict[str, Any]] = []
+    out: set[int] = set()
+    for e in events:
+        if e.get("k") == "ask" and e.get("id") and e["id"] not in closed:
+            busy = bool(e.get("busy")) or any(h > _t(e) for h in human)
+            carry.append(e | {"busy": 1} if busy else e)
+            out.add(id(e))
+    return carry, out
+
+
+def _carry(events: list[dict[str, Any]], final: bool) -> tuple[list[dict[str, Any]], set[int]]:
+    """What a day's part (not final) carries into the next one and does not count
+    in this one (RT-6.9 step 2): the turn still running, with what woke it as far
+    as known now, and the asks still open."""
+    carry: list[dict[str, Any]] = []
+    out: set[int] = set()  # events carried on: not counted in this part
+    if not final:
+        _, running = _turns(events)
+        if running is not None:
+            # What woke it, as far as known now: the hand-overs before it are in this part.
+            woke = _woke(events, next(i for i, e in enumerate(events) if e is running))
+            carry.append(running | {"wk": 1, "wa": int(woke[0]), "wh": int(woke[1])} if woke else running)
+            out.add(id(running))
+        asked, asked_out = _open_asks(events)
+        carry += asked
+        out |= asked_out
+    return carry, out
+
+
+def _kind_events(
+        counted: list[dict[str, Any]], events: list[dict[str, Any]]
+) -> tuple[dict[str, list[int]], list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    """The part's tool calls by name, its posts, its compactions and the transcript
+    paths (the last from all the events, the carried ones too)."""
+    tools: dict[str, list[int]] = defaultdict(lambda: [0, 0])
+    for e in counted:
+        if e.get("k") == "tool":
+            tools[e.get("name", "?")][0] += 1
+            tools[e.get("name", "?")][1] += int(e.get("chars", 0))
+    posts = [e for e in counted if e.get("k") == "post"]
+    compacts = [e for e in counted if e.get("k") == "compact"]
+    paths = [e for e in events if e.get("k") == "transcript" and e.get("path")]
+    return tools, posts, compacts, paths
+
+
+def _token_split(counted: list[dict[str, Any]], paths: list[dict[str, Any]], start: int,
+                 fixed: overhead.Fixed | None, now: float, final: bool) -> dict[str, Any] | None:
+    """The part's token split: measured on the transcript when one is noted and the
+    fixed text is known, else summed from the usage events (RT-6.9 step 2)."""
+    tok: dict[str, Any] | None = None
+    path = transcript(str(paths[-1]["path"])) if paths else None
+    if path and fixed is not None:
+        try:
+            tok = overhead.measure(path, start, fixed, None if final else now)
+        except Exception:  # noqa: BLE001 — a transcript we cannot read costs only this field
+            tok = None
+    if tok is None:
+        tok = _usage_tok([e for e in counted if e.get("k") == "usage"], fixed, harness())
+    return tok
+
+
+def _turn_keys(turns: list[tuple[bool, int]], counted: list[dict[str, Any]],
+               hooked: bool) -> dict[str, Any]:
+    """The turn timings (RT-6.9): only a runtime with turn hooks (Claude Code) sends
+    turn events; for the others the fields stay absent, never zero."""
+    bus_turns = [sec for by_bus, sec in turns if by_bus]
+    return ({
+        "turns_timed": len(turns),
+        "turn_sec": sum(sec for _, sec in turns),
+        "turn_max_sec": max((sec for _, sec in turns), default=0),
+        "bus_turns": sum(1 for e in counted if e.get("k") == "turn" and e.get("by") == "bus"),
+        "bus_turns_timed": len(bus_turns),
+        "bus_turn_sec": sum(bus_turns),
+        "bus_turn_max_sec": max(bus_turns, default=0),
+    } if hooked else {})
+
+
+def _wakes_blocks(counted: list[dict[str, Any]]) -> dict[str, Any]:
+    """The part's wakes by reason and its blocks by kind."""
+    return {"wakes": dict(Counter(e.get("reason", "?") for e in counted if e.get("k") == "wake")),
+            "blocks": dict(Counter(e.get("kind", "?") for e in counted if e.get("k") == "block"))}
+
+
+def _post_keys(posts: list[dict[str, Any]], compacts: list[dict[str, Any]]) -> dict[str, Any]:
+    """The part's posts and compactions, each as [how many, characters]."""
+    return {"posts": [len(posts), sum(int(p.get("chars", 0)) for p in posts)],
+            "compact": [len(compacts), sum(int(c.get("chars", 0)) for c in compacts)]}
+
+
+def _saved_keys(saved: dict[str, int], pending: list[int], now: float, final: bool,
+                hooked: bool) -> dict[str, Any]:
+    """Saved waiting with what is still open (RT-6.9 step 1)."""
+    # Saved waiting needs the human's turns: only with turn hooks. Answers
+    # no human turn followed by the session's end are a lower bound.
+    return (saved | {
+        "saved_open_n": len(pending) if final else 0,
+        "saved_open_sec": sum(max(0, round(now - at)) for at in pending) if final else 0,
+    } if hooked else {})
+
+
+def _carry_on(carry: list[dict[str, Any]], part: dict[str, Any], sid: str, hooked: bool,
+              crowned: bool, pending: list[int], paths: list[dict[str, Any]], now: float,
+              final: bool) -> list[dict[str, Any]]:
+    """The carry of a day's part (not final) completed (RT-6.9 step 2): the next
+    part's record first, then what `_carry` held, the crown when still held, the
+    answers still waiting for the human's next turn, and the transcript's path."""
+    if not final:
+        cut = int(now)
+        carry = [{"k": "part", "t": cut, "sid": sid, "n": part["n"] + 1, **({"hooks": 1} if hooked else {})},
+                 *carry,
+                 *([{"k": "crown", "t": cut, "on": 1}] if crowned else []),
+                 *([{"k": "saving", "t": at, "at": at} for at in pending] if hooked else []),
+                 *([paths[-1]] if paths else [])]
+    return carry
+
+
 def _summarize(events: list[dict[str, Any]], version: str, fixed: overhead.Fixed | None,
                now: float, final: bool) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """One STATS line for the part in `events`, and, for a day's part (not
@@ -509,47 +633,14 @@ def _summarize(events: list[dict[str, Any]], version: str, fixed: overhead.Fixed
     carried counts in the part where it ends, or at the session's end."""
     part = _part(events)
     start = part["start"]
-    carry: list[dict[str, Any]] = []
-    out: set[int] = set()  # events carried on: not counted in this part
-    if not final:
-        _, running = _turns(events)
-        if running is not None:
-            # What woke it, as far as known now: the hand-overs before it are in this part.
-            woke = _woke(events, next(i for i, e in enumerate(events) if e is running))
-            carry.append(running | {"wk": 1, "wa": int(woke[0]), "wh": int(woke[1])} if woke else running)
-            out.add(id(running))
-        # Closed: answered by a trusted human; a question to the 👑 also by its
-        # advice or when it was passed on to the human (RT-6.25).
-        closed = {e["id"] for e in events if e.get("k") in ("answer", "advice", "forwarded") and e.get("id")}
-        human = _human_turns(events)
-        for e in events:
-            if e.get("k") == "ask" and e.get("id") and e["id"] not in closed:
-                busy = bool(e.get("busy")) or any(h > _t(e) for h in human)
-                carry.append(e | {"busy": 1} if busy else e)
-                out.add(id(e))
+    carry, out = _carry(events, final)
     counted = [e for e in events if id(e) not in out]
     kinds = Counter(e.get("k") for e in counted)
     hooked = part["hooks"] or any(e.get("k") in ("turn", "turn_end") for e in events)
-    tools: dict[str, list[int]] = defaultdict(lambda: [0, 0])
-    for e in counted:
-        if e.get("k") == "tool":
-            tools[e.get("name", "?")][0] += 1
-            tools[e.get("name", "?")][1] += int(e.get("chars", 0))
-    posts = [e for e in counted if e.get("k") == "post"]
-    compacts = [e for e in counted if e.get("k") == "compact"]
+    tools, posts, compacts, paths = _kind_events(counted, events)
     traffic = _traffic(counted, posts, compacts)
-    paths = [e for e in events if e.get("k") == "transcript" and e.get("path")]
-    tok: dict[str, Any] | None = None
-    path = transcript(str(paths[-1]["path"])) if paths else None
-    if path and fixed is not None:
-        try:
-            tok = overhead.measure(path, start, fixed, None if final else now)
-        except Exception:  # noqa: BLE001 — a transcript we cannot read costs only this field
-            tok = None
-    if tok is None:
-        tok = _usage_tok([e for e in counted if e.get("k") == "usage"], fixed, harness())
+    tok = _token_split(counted, paths, start, fixed, now, final)
     turns, _ = _turns(counted)
-    bus_turns = [sec for by_bus, sec in turns if by_bus]
     saved, pending = _saved(events)
     crown_sec, crowned = _crown(events, start, now)
     sid = part["sid"] or secrets.token_hex(6)
@@ -566,32 +657,17 @@ def _summarize(events: list[dict[str, Any]], version: str, fixed: overhead.Fixed
         "turns": kinds["turn"],
         # Only a runtime with turn hooks (Claude Code) sends turn events; for
         # the others the fields stay absent, never zero (RT-6.9).
-        **({
-            "turns_timed": len(turns),
-            "turn_sec": sum(sec for _, sec in turns),
-            "turn_max_sec": max((sec for _, sec in turns), default=0),
-            "bus_turns": sum(1 for e in counted if e.get("k") == "turn" and e.get("by") == "bus"),
-            "bus_turns_timed": len(bus_turns),
-            "bus_turn_sec": sum(bus_turns),
-            "bus_turn_max_sec": max(bus_turns, default=0),
-        } if hooked else {}),
-        "wakes": dict(Counter(e.get("reason", "?") for e in counted if e.get("k") == "wake")),
-        "blocks": dict(Counter(e.get("kind", "?") for e in counted if e.get("k") == "block")),
+        **_turn_keys(turns, counted, hooked),
+        **_wakes_blocks(counted),
         "tools": dict(tools),
-        "posts": [len(posts), sum(int(p.get("chars", 0)) for p in posts)],
-        "compact": [len(compacts), sum(int(c.get("chars", 0)) for c in compacts)],
+        **_post_keys(posts, compacts),
         # The bus traffic by kind (RT-6.9 step 2), numbers under fixed keys only.
         **traffic,
         # Per turn: instructions and tool docs. Per load: the skill, in the
         # context only when the agent loaded it; tok.skill says whether (RT-6.9).
         **({"static": fixed.instructions + fixed.tools, "skill": fixed.skill} if fixed else {}),
         **_asks(counted, now),
-        # Saved waiting needs the human's turns: only with turn hooks. Answers
-        # no human turn followed by the session's end are a lower bound.
-        **(saved | {
-            "saved_open_n": len(pending) if final else 0,
-            "saved_open_sec": sum(max(0, round(now - at)) for at in pending) if final else 0,
-        } if hooked else {}),
+        **_saved_keys(saved, pending, now, final, hooked),
         "crown_sec": crown_sec,
         # Settled without a human (RT-6.9 step 1): who woke the bus's turns
         # (only with turn hooks), questions the 👑 settled, tasks closed
@@ -601,13 +677,7 @@ def _summarize(events: list[dict[str, Any]], version: str, fixed: overhead.Fixed
         **({"tok": tok} if tok else {}),
     }
     _fit(data)
-    if not final:
-        cut = int(now)
-        carry = [{"k": "part", "t": cut, "sid": sid, "n": part["n"] + 1, **({"hooks": 1} if hooked else {})},
-                 *carry,
-                 *([{"k": "crown", "t": cut, "on": 1}] if crowned else []),
-                 *([{"k": "saving", "t": at, "at": at} for at in pending] if hooked else []),
-                 *([paths[-1]] if paths else [])]
+    carry = _carry_on(carry, part, sid, hooked, crowned, pending, paths, now, final)
     return data, carry
 
 
