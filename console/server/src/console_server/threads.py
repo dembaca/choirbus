@@ -84,19 +84,24 @@ def parse_post_id(post_id: str) -> tuple[str, int] | None:
     return (m["channel"], int(m["seq"])) if m else None
 
 
+def _author_of(bus: str, home: str, subject: str) -> str | None:
+    """The delivery's author, this home's alone: an agent's `ch` post or a person's
+    `hu` one (never a direct message's), None for any other subject."""
+    agent = subject.removeprefix(f"{bus}.ch.{home}.")
+    if agent != subject and natsbus.AGENT_RE.fullmatch(agent):
+        return agent
+    human = subject.removeprefix(f"{bus}.hu.{home}.")
+    if human != subject and natsbus.HUMAN_TOKEN_RE.fullmatch(human):
+        return f"hu:{human}"      # a person's post shows as the bus names them
+    return None
+
+
 def decode_post(bus: str, home: str, subject: str, data: bytes) -> Post:
     """One delivery as a post of `home`, strict: the subject one of the home's two (an
     agent's `ch` post or a person's `hu` one, never a direct message's), the body the
     MCP server's decoder's, a post with text and a root that is a sequence or none.
     `Refused` for anything else."""
-    agent = subject.removeprefix(f"{bus}.ch.{home}.")
-    human = subject.removeprefix(f"{bus}.hu.{home}.")
-    if agent != subject and natsbus.AGENT_RE.fullmatch(agent):
-        author: str | None = agent
-    elif human != subject and natsbus.HUMAN_TOKEN_RE.fullmatch(human):
-        author = f"hu:{human}"      # a person's post shows as the bus names them
-    else:
-        author = None
+    author = _author_of(bus, home, subject)
     if author is None:
         raise Refused("not a post of this home")
     try:
@@ -296,19 +301,24 @@ def chat_link_body(rid: str, post_ids: list[str]) -> bytes:
                        "payload": {"v": 1, "ids": post_ids}}).encode()
 
 
+def _chat_link_envelope(rid: str, doc: Any) -> Any:
+    """The answer's `result`, or None when the envelope is not this request's one last
+    part — the request's id, the kind, no error (`requests.go`, `Answer`)."""
+    if (not isinstance(doc, dict) or doc.get("v") != 1
+            or doc.get("request") != rid or doc.get("kind") != "chatlinks"
+            or doc.get("part") != 1 or doc.get("last") is not True
+            or doc.get("error")):
+        return None
+    return doc.get("result")
+
+
 def chat_link_links(rid: str, body: bytes) -> dict[str, str] | None:
     """The bridge's answer to the console's chat link request (`requests.go`, `Answer`,
     the chat links piece's one part in `result`): the site's absolute https link per
     post id. None for an answer that is not this request's, names an error, is not the
     one last part, or holds a link that is not https — never shown then, never an error."""
     try:
-        doc = json.loads(body)
-        if (not isinstance(doc, dict) or doc.get("v") != 1
-                or doc.get("request") != rid or doc.get("kind") != "chatlinks"
-                or doc.get("part") != 1 or doc.get("last") is not True
-                or doc.get("error")):
-            raise ValueError("not this request's answer")
-        result = doc.get("result")
+        result = _chat_link_envelope(rid, json.loads(body))
         if (not isinstance(result, dict) or result.get("v") != 1
                 or not isinstance(result.get("links"), list)):
             raise ValueError("not the links' form")
@@ -331,6 +341,36 @@ def _link_row(row: Any) -> tuple[str, str] | None:
             or not row["link"].startswith("https://")):
         return None
     return row["id"], row["link"]
+
+
+def _member_lock(answer: homes.Answer) -> bool:
+    """Whether a refusal is the member's lock in the service's own words (its 403
+    "you are not a member of this home"), which the page shows as its lock; any other
+    refusal — a closed home, a home that is not, a login gone — is not."""
+    return (isinstance(answer.doc, dict)
+            and answer.doc.get("error") == "you are not a member of this home")
+
+
+def _ids_rows(found: dict[str, Post]) -> list[dict[str, Any]]:
+    """The posts the ids' reads found, as the page's wire shows them: the root's id on a
+    reply, the author and the time alone, in the order of the ids asked."""
+    return [{"id": post_id, "rootId": f"n1:{post.home}:{post.root}" if post.root else None,
+             "author": post.author, "at": int(post.at * 1000)}
+            for post_id, post in sorted(found.items())]
+
+
+def _thread_page(home: str, root: int, collect: ThreadCollect, person: str) -> homes.Answer:
+    """The thread's page of a read that came back: 404 when the stream no longer holds
+    the root, 503 when the read ran out of time with no post to show, and the page with
+    the next one's cursor — the log line names the home, the root, the count and the
+    person, never a post's text."""
+    if collect.gone:
+        return homes.Answer(404, {"error": "the thread's root is not in the stream"})
+    if not collect.complete and not collect.posts:
+        return homes.Answer(503, {"error": "the read did not finish"})
+    nxt = None if collect.pending_end else (str(collect.last_seq + 1) if collect.last_seq else None)
+    log_read("thread", home, root, len(collect.posts), person, collect.refused)
+    return homes.Answer(200, {"posts": [row(p) for p in collect.posts], "next": nxt})
 
 
 @dataclass(slots=True)
@@ -391,13 +431,7 @@ class Reads:
                                           "thread": root_id, "start": start}, collect)
         if answer.status != 200:
             return answer
-        if collect.gone:
-            return homes.Answer(404, {"error": "the thread's root is not in the stream"})
-        if not collect.complete and not collect.posts:
-            return homes.Answer(503, {"error": "the read did not finish"})
-        nxt = None if collect.pending_end else (str(collect.last_seq + 1) if collect.last_seq else None)
-        log_read("thread", home, root, len(collect.posts), self.person, collect.refused)
-        return homes.Answer(200, {"posts": [row(p) for p in collect.posts], "next": nxt})
+        return _thread_page(home, root, collect, self.person)
 
     async def latest(self, access: str, home: str, agent: str) -> homes.Answer:
         """An agent's ten latest posts in its home: one read, the service's own search,
@@ -449,10 +483,21 @@ class Reads:
             if is_locked:
                 locked.append(home)
             found.update(found_of)
-        return homes.Answer(200, {"locked": sorted(locked), "posts": [
-            {"id": post_id, "rootId": f"n1:{post.home}:{post.root}" if post.root else None,
-             "author": post.author, "at": int(post.at * 1000)}
-            for post_id, post in sorted(found.items())]})
+        return homes.Answer(200, {"locked": sorted(locked), "posts": _ids_rows(found)})
+
+    async def _ids_read(self, access: str, home: str,
+                        want: set[int]) -> IdsCollect | homes.Answer:
+        """One read of the ids still wanted, or the service's refusal whole: a read that
+        ran out of time answers 503, never ids that look found and are not."""
+        collect = IdsCollect(self.settings.bus_subject, home, want)
+        answer = await self._run(access, {"login": self.reader.login, "home": home,
+                                          "ids": [f"n1:{home}:{s}" for s in sorted(want)]},
+                                 collect)
+        if answer.status != 200:
+            return answer
+        if not collect.complete:
+            return homes.Answer(503, {"error": "the read did not finish"})
+        return collect
 
     async def _ids_of_home(self, access: str, home: str, want: set[int],
                            budget: int) -> tuple[dict[str, Post], bool, int] | homes.Answer:
@@ -466,19 +511,14 @@ class Reads:
         found: dict[str, Post] = {}
         while want and budget > 0:
             budget -= 1
-            collect = IdsCollect(self.settings.bus_subject, home, want)
-            answer = await self._run(access, {"login": self.reader.login, "home": home,
-                                             "ids": [f"n1:{home}:{s}" for s in sorted(want)]},
-                                    collect)
-            if answer.status in (403, 404):
-                # the ids the reads behind the refusal found stay: they are done, found
-                # or missing, not thrown away
-                return found, (isinstance(answer.doc, dict)
-                               and answer.doc.get("error") == "you are not a member of this home"), budget
-            if answer.status != 200:
-                return answer
-            if not collect.complete:
-                return homes.Answer(503, {"error": "the read did not finish"})
+            got = await self._ids_read(access, home, want)
+            if isinstance(got, homes.Answer):
+                if got.status in (403, 404):
+                    # the ids the reads behind the refusal found stay: they are done,
+                    # found or missing, not thrown away
+                    return found, _member_lock(got), budget
+                return got
+            collect = got
             for post in collect.posts:
                 found[post.id] = post
             # every id the read passed is done — found, or no longer in the stream:
