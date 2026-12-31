@@ -1229,3 +1229,108 @@ async def test_lab14_an_unsigned_follow_counts_at_the_host(row: str) -> None:
             await _lab14_without_a_record(q, a)
         else:
             await _lab14_with_the_record(row, obj, q, a, q2)
+
+
+# --- the crown moving between two sessions ------------------------------------------------
+
+#: how long a row gives a crown to move, and what "the first seconds" of a start may be
+CROWN_MOVE_SEC, FIRST_SECONDS = 90.0, 10.0
+
+
+def _crown_log(a: ScriptedAgent) -> list[dict[str, Any]]:
+    """The session's `crown-<key>.log`, its lines as they were written (crownlog: one JSON line
+    per move, `event` lost or gained and the way)."""
+    lines: list[dict[str, Any]] = []
+    for path in sorted(Path(a.state_dir).rglob("crown-*.log")):  # the host's state folder below XDG_STATE_HOME
+        for line in path.read_text().splitlines():
+            if line.strip():
+                lines.append(json.loads(line))
+    return lines
+
+
+def _ways(lines: list[dict[str, Any]]) -> list[str]:
+    return [f"{entry.get('event')}:{entry.get('way')}" for entry in lines]
+
+
+def _said(answer: Any) -> str:
+    """What a tool's answer says: its `result` line (the coordinator's), or the answer itself."""
+    return str(answer.get("result", "")) if isinstance(answer, dict) else str(answer)
+
+
+async def _crown_is(a: ScriptedAgent, want: Any, wait_sec: float = CROWN_MOVE_SEC) -> Any:
+    """`bus_info`'s crown once it is `want`, or as it stands after `wait_sec`."""
+    end = time.monotonic() + wait_sec
+    while (crown := (await a.call("bus_info")).get("crown")) != want and time.monotonic() < end:
+        await asyncio.sleep(0.5)
+    return crown
+
+
+@pytest.mark.bus
+async def test_lab_the_crown_moves_between_two_sessions() -> None:
+    """Two live sessions of one home: x, the first, wears the crown; y, the second, never takes it
+    beside it (one holder, RT-6.53 step 1). x releases it with a HANDOVER naming y (RT-6.38 steps 4
+    and 12, ADR-007 amendment 2 point 3), y's take makes it the taker (#588), and then the views
+    agree: y's `bus_info` names the home, x's names none. Both crown logs say how it moved, the
+    way RT-6.6 step 11 keeps for exactly this question: x `lost` by `release`, y `gained` over
+    `nats`, and y's claim is not left to the lease of a silent holder (`lapsed`)."""
+    _live()
+    async with LocalLab(["x", "y"]) as lab:
+        x, y = lab.agent("x"), lab.agent("y")
+        await x.start()
+        await x.call("wait_for_events", timeout_sec=0.5)
+        assert await _crown_of(x) == f"~{natsrig.HOME}", "x, the first session of the home, holds no crown"
+        await y.start()
+        await y.call("wait_for_events", timeout_sec=0.5)
+        assert (await y.call("bus_info")).get("crown") is False, "y wears the crown beside x"
+        # x hands it over, naming y: the claim moves behind every other and y's take steps aside
+        released = _said(await x.call("coordinator", action="release", to=y.name))
+        assert released.startswith("released"), released
+        assert y.name in released, f"the release named no one to hand the crown to: {released}"
+        took = _said(await y.call("coordinator", action="take"))
+        assert await _crown_is(y, f"~{natsrig.HOME}") == f"~{natsrig.HOME}", \
+            f"y does not wear the crown after the handover: take said {took!r}"
+        assert await _crown_is(x, False) is False, "x still wears the crown after the handover"
+        # RT-6.6 step 11: how it moved, on both sides, before a lease could lapse
+        assert "lost:release" in _ways(_crown_log(x)), _ways(_crown_log(x))
+        assert "gained:nats" in _ways(_crown_log(y)), _ways(_crown_log(y))
+        assert not [w for w in _ways(_crown_log(x)) + _ways(_crown_log(y)) if w.endswith(":lapsed")], \
+            _ways(_crown_log(x)) + _ways(_crown_log(y))
+
+
+# --- an answer in the first seconds after a start -----------------------------------------
+
+
+@pytest.mark.bus
+async def test_lab_an_answer_in_the_first_seconds_after_a_start() -> None:
+    """a asks its person, ends cleanly, and starts again; the person's yes goes onto the bus as the
+    new process comes up — in the first seconds after its start, before a's first `wait_for_events`
+    and so before the process has read anything. The answer arrives once and counts (trusted,
+    nothing expired, unsigned, not an approver's or gated), the ask record names it chosen, and a
+    read hands it over once: a start's reads swallow nothing and hold nothing twice (RT-6.65
+    step 5)."""
+    _live()
+    async with LocalLab(["a"]) as lab:
+        a, bridge, login = lab.agent("a"), lab.bridge, lab.login
+        assert bridge is not None and login is not None
+        await a.start()
+        await a.call("wait_for_events", timeout_sec=0.5)  # the inbox opens: from here a reads
+        asked = await a.call("ask_human", need="lab the first seconds?", context="lab, first seconds",
+                             answers=GO_HOLD)
+        ask = _seq(asked["id"])
+        await a.end()  # a clean end: `bye`
+        # the person's events are pushed once nothing holds the ended process's interest (#213)
+        await login.unbound(a.name, [f"hu_{natsrig.HOME}"])
+        # the yes goes out as the new process starts: its first seconds, before its first read
+        started = time.monotonic()
+        await a.start()
+        await bridge.react(ask, "+1")
+        answered = time.monotonic() - started
+        assert answered <= FIRST_SECONDS, f"the answer went out {answered:.1f} s after the start, no first seconds"
+        got = await a.drain(quiet_sec=5)
+        yes = _one(got, "the person's yes after the start", _ask_answer(ask))
+        assert not _not_counted(yes, "yes"), _not_counted(yes, "yes")
+        entry = await _chosen_after(lab, a.name, ask, GO_HOLD[0])
+        assert entry.get("answered") is True and entry.get("chosen") == GO_HOLD[0], entry
+        # once: the same read hands it over no second time, and nothing else of the ask comes
+        assert not [x for x in got if x.post_id == yes.post_id and x is not yes], \
+            f"the yes came twice: {[x.item for x in got]}"
