@@ -1055,7 +1055,8 @@ def test_instructions_budget(monkeypatch, variant, mode):
 # shortened), coordinator.md names ("all_tasks") in a shortened line, the read notes say a read cut by time; recomputed.
 # #1862 (ADR-047): the coordinator tool doc names `days` and the window by role instead of `older` and "all_tasks",
 # coordinator.md and SKILL.md name the window and `days`; recomputed.
-_MODEL_TEXT_SHA256 = "fbb69e519bdae64e2a40083319b7a0580e483761298e811d7020983ebba1605f"
+# #1862 review: SKILL.md names the 👑's day beside the member's 6 h; recomputed.
+_MODEL_TEXT_SHA256 = "30472252a2419658060a51932c76581f7aa0ac805a6f4b1ad9a1292afdeae958"
 # 0.119.0 (the version in the instructions, the bump).
 # RT-6.2 step 1: `wait_for_events` says `catching_up`, `list_recent` says `partial` (docstrings, SKILL.md).
 # #869: the IDLE request is rarer and shorter (SKILL.md, the Stop hook, turnend.signoff).

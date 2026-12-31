@@ -745,7 +745,7 @@ async def test_tasks_say_how_far_back_peoples_posts_were_read(bus):
     bus.posts_after_reach = posts_after_reach
     out = json.loads(await server.coordinator("tasks"))
     assert out["read"]["kind"] == "partial" and "timed out" in out["read"]["text"]
-    reach["r"] = Reach(int(time.time() * 1000) - 3_600_000, CAP)  # the page cap within the last 6 h
+    reach["r"] = Reach(int(time.time() * 1000) - 3_600_000, CAP)  # the page cap 1 h back, within a member's 6 h
     out = json.loads(await server.coordinator("tasks"))
     assert out["read"]["kind"] == "read_back_to"
     reach["r"] = Reach(1_700_000_000_000, CAP)  # the cap below the window's floor: the window was read

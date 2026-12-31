@@ -63,7 +63,7 @@ These rules apply once this skill is loaded. Agents coordinate in the
 <!-- RT-6.14 in docs/arc42/06-runtime-view.md -->
 1. See who works on what: `coordinator("roster")` (reachable agents, the
    coordinator first, with task and branch) and `coordinator("tasks")` (open
-   tasks and asks of the last 6 h; `days=n` reads further). Read a thread only where your work may overlap.
+   tasks and asks of the last 6 h, the 👑's 1 day; `days=n` reads further). Read a thread only where your work may overlap.
 2. Announce yourself with `announce(project, task, model, capabilities,
    branch, pr, role)`; `task="pending"` if unknown yet. Always name
    `capabilities` (`review, python, go`); an `ACK` to a `TASK` sets your task (RT-6.14).

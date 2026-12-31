@@ -210,7 +210,8 @@ async def test_each_row_reads_its_window(homes, monkeypatch, crown):
     homes.posts_after_reach = recorded
     monkeypatch.setattr(server.lease, "crown_held", lambda _uid: crown)
     now = time.time() * 1000
-    await server.coordinator("tasks", scope="all")
+    rows = json.loads(await server.coordinator("tasks", scope="all"))["channels"]
+    assert {r["read"]["kind"] for r in rows if "error" not in r} == {"window"}  # each row names its window
     hours = {ch: round((now - f) / 3_600_000) for ch, f in floors.items()}
     assert hours[GUEST] == hours[LOBBY] == 6 and hours[WORK] == (24 if crown else 6)
     await server.coordinator("roster", scope="all", days=3)
