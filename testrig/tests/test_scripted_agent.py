@@ -50,6 +50,7 @@ import json
 import os
 import re
 import time
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -1356,10 +1357,16 @@ async def test_lab_an_answer_in_the_first_seconds_after_a_start(lab_provider: An
         _step("agent resumed")
         await bridge.react(ask, "+1")
         _step("person reacted")
-        # the real bridge carries a person's reaction on its own time, so the drain waits for the yes itself
-        # (at most its 60 s), not only for the quiet: the lab's answer comes at once and is unchanged
+        # The real bridge carries a person's reaction on its own time, so the drain waits for the yes itself (at
+        # most its 60 s) and says when it came, or that it did not: on the lab the answer is there at once.
         is_yes = _ask_answer(ask, home=lab.home)
+        clicked = time.monotonic()
         got = await a.drain(quiet_sec=5, until=lambda g: any(is_yes(x) for x in g))
+        yes = [x for x in got if is_yes(x)]
+        print(f"STEP yes after {yes[0].at - clicked:.0f} s" if yes else "STEP no yes in 60 s", flush=True)
+        kinds = Counter(str(x.item.get("kind") or "?") for x in got)  # the kinds and their counts, no values
+        for kind, n in sorted(kinds.items()):
+            print(f"STEP event {kind} {n}", flush=True)
         _step("answer drained")
         yes = _one(got, "the person's yes after the start", _ask_answer(ask, home=lab.home))
         assert not _not_counted(yes, "yes"), _not_counted(yes, "yes")
