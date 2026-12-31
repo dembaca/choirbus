@@ -407,8 +407,10 @@ PROVEN = {
         # RT-6.70 (#1643, review): reviewhost's hour, cut and wish edges and roleholder.written_of, which the walk
         # reaches; no reader of a bridge record changed: the tags pass again; #1643 (RT-6.70 steps 5 to 7): the
         # card decodes `review`, NatsBus.presence_at, the state file's `listed` and `wish_want`, which this walk
-        # reaches: the tags pass again
-        "b524708f8e05baf594ee50291cdf445efa8d16e433988c123a5477bc648ac536",
+        # reaches: the tags pass again; #1643 (RT-6.70 steps 5, 7 and 8, the second review round): the trust
+        # carrier hands a record's server time to pattern.offer, the switch off per role, server_clock for an
+        # `until`, an end's rule at the reviewer's host, which this walk reaches: the tags pass again
+        "172a4548dddcc8d2f1bd4dd44d224f483db7403f6d5b3f8a80aa53aa6d0d5656",
     "attest.py pinned+verify_mode+verify_mandate+verify_debug+verify_crown":
         # #1016 (0.122.0): the walk reaches config, whose #815 grace ended; the tags pass again;
         # 0.125.0 (RT-6.55): config.check also checks the owner's fixed pin (`CB_OWNER_PIN*`), no reader of
