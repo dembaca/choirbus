@@ -619,6 +619,34 @@ async def test_a_quoted_question_is_no_second_question(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_an_answer_counts_only_for_an_ask_that_was_put_before_it(monkeypatch):
+    """RT-6.11 step 5: a yes whose own time lies more than 10 minutes before the ask approves nothing and comes
+    expired; one within the clocks' margin and one without a time are judged as before; a no is told all the
+    same."""
+    c = _Client()
+    monkeypatch.setattr(server, "_get_client", lambda: c)
+    inbox = _inbox(c)
+    monkeypatch.setattr(server, "_get_inbox", lambda: inbox)
+    now = time.time()
+    posts = {"early": "e" * 26, "margin": "g" * 26, "timeless": "t" * 26, "no": "n" * 26}
+    asks._write(BOT, {p: now - 60 for p in posts.values()}, set(),
+                {p: f"human{i}" for i, p in enumerate(posts.values())})
+    asked = int((now - 60) * 1000)
+    before, within = asked - (asks.BEFORE_ASK_SEC + 60) * 1000, asked - (asks.BEFORE_ASK_SEC - 60) * 1000
+    await read_frames(inbox, _reaction_event("+1", post_id=posts["early"], at=before))
+    await read_frames(inbox, _reaction_event("+1", post_id=posts["margin"], at=within))
+    await read_frames(inbox, _reaction_event("+1", post_id=posts["timeless"], at=0))
+    await read_frames(inbox, _reaction_event("-1", post_id=posts["no"], at=before))
+    items = {i["ask"]: i for i in json.loads(await server.wait_for_events(timeout_sec=1)) if i["kind"] == "reaction"}
+    assert {k: items[p].get("expired", False) for k, p in posts.items()} == {
+        "early": True, "margin": False, "timeless": False, "no": True}
+    assert items[posts["no"]]["answer"] == "no" and items[posts["early"]]["answer"] == "yes"
+    assert asks.expired(BOT, posts["early"], now - 3600) and not asks.expired(BOT, posts["early"])
+    assert not asks.expired(BOT, posts["early"], 0)
+    assert not asks.expired(BOT, posts["early"], now - 60 - asks.BEFORE_ASK_SEC)
+
+
+@pytest.mark.asyncio
 async def test_an_answer_more_than_24_hours_after_the_ask_comes_expired(monkeypatch):
     """RT-6.11 step 5: a yes approves only within 24 h of the ask; a later
     reaction or reply reaches the agent marked expired, a timely one does not."""

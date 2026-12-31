@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -57,6 +58,10 @@ type Msg struct {
 	// Plan B piece 8 (RT-6.33): the Mattermost file ids a post carries, nil
 	// for none.
 	Files []string
+	// At is the stream's timestamp of the message, set by the reader from the delivery, never
+	// read from the body; zero where it is not known. The mirror keeps it beside the copy
+	// (mirror.Post.At, ADR-046).
+	At time.Time
 }
 
 // mmPost is a Mattermost post id: 26 characters of [a-z0-9].
