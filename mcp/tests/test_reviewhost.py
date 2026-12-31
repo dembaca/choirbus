@@ -502,6 +502,22 @@ async def test_a_wish_the_coordinator_carried_out_and_ended_is_not_taken_again_w
     assert await _tick(T0 + 300, holder="") is None
 
 
+async def test_a_wish_made_while_the_role_was_ending_acts_once_the_home_has_no_coordinator(bus: ReviewerBus,
+                                                                                         home: Home) -> None:
+    """Only a wish from before the role's start is marked as acted on when the role ends: the owner's new click
+    while it was `ending` is the owner's new word (RT-6.70 step 7)."""
+    _offer(ME, "reviewer", iat=T0, at=T0, term=EIGHT_H)
+    _record(_me(since=T0 + 10), at=T0 + 10, seq=1)                    # the holder assigns it
+    assert await _tick(T0 + 11) == {"state": "active"}
+    _record(_me("ending", since=T0 + 10, until=T0 + 200), at=T0 + 20, seq=2)   # and ends it
+    assert (await _tick(T0 + 21))["state"] == "ending"  # type: ignore[index]
+    _offer(ME, "reviewer", iat=T0 + 100, at=T0 + 100, seq=2, term=EIGHT_H)    # the owner wants it again
+    assert (await _tick(T0 + 101))["state"] == "ending"  # type: ignore[index]
+    assert await _tick(T0 + 200) is None
+    home.adhoc = True                                                 # "Designated Coordinator: No"
+    assert await _tick(T0 + 300, holder="") == {"state": "active"}
+
+
 async def test_a_wish_the_record_lists_done_is_not_taken_again_without_a_coordinator(bus: ReviewerBus,
                                                                                     home: Home) -> None:
     _offer(ME, "reviewer", iat=T0, at=T0, term=EIGHT_H)

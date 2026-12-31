@@ -266,11 +266,14 @@ def by_wish(k: Kept, reviewers: str | None, now: float) -> Kept:
 
 def _seen(before: Kept, new: Kept, now: float) -> Kept:
     """A role that ends here (its `until`, the record dropping its entry) marks the owner's newest valid wish
-    for this agent as acted on, so a wish the coordinator carried out and ended is not taken again (step 7)."""
+    for this agent as acted on, so a wish the coordinator carried out and ended is not taken again (step 7);
+    only one from before the role's start: a wish made while it ran or was `ending` is the owner's new word."""
     if not before.state or new.state or _bus is None:
         return new
     held = roleholder.own_wish(_bus.name, now)
-    return new if held is None else replace(new, wish_iat=held.wish.iat, wish_want=held.wish.want)
+    if held is None or held.wish.iat > max(before.since, before.wish_iat):
+        return new
+    return replace(new, wish_iat=held.wish.iat, wish_want=held.wish.want)
 
 
 def _entry(view: CrownView, now: float) -> tuple[roles.Reviewer | None, int]:
