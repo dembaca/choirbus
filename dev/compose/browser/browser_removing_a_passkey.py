@@ -100,7 +100,8 @@ def _signed_again_then_removed(page: Page, passkey: Authenticator, gestures: Ges
     _shows_what_ends(others, here)
     page.wait_for_timeout(REFILL_MS)
 
-    before, asked, removals = passkey.signatures(), len(gestures()), count_removals(page.context)
+    before, asked = passkey.signatures(), len(gestures())
+    removals, others_removals = count_removals(page), count_removals(other)
     release = hold_sends(page)
     with page.expect_request(lambda r: r.method == "POST" and r.url.endswith("/v1/trust/send"), timeout=30_000):
         sign_and_remove(dialog, SECOND).click()
@@ -108,13 +109,14 @@ def _signed_again_then_removed(page: Page, passkey: Authenticator, gestures: Ges
     removal_button(others, REMOVE_ONLY).click()
     wait_for_sign_locks(other, held=1, waiting=1)
     page.wait_for_timeout(REFILL_MS)    # the page reads everything anew after this; and the second one has time to go wrong
-    assert removals() == 0, "no page removes the passkey while the other one signs"
+    assert (removals(), others_removals()) == (0, 0), "no page removes the passkey while the other one signs"
     # The one that waits would come next and remove it. It goes, so that the page that signed has to do that itself.
     other.close()
     wait_for_sign_locks(page, held=1, waiting=0)
     assert release() == 1, "one setting was on its way"
     removal_ended(page, dialog)
     assert removals() == 1, "the page that signed removed the passkey, once"
+    assert others_removals() == 0, "the page that waited removed nothing"
     assert passkey.signatures() == before + 1, "the passkey that stays signed once"
     _asked_at_once(gestures, asked)
     wait_for_sign_locks(page, held=0, waiting=0)

@@ -16,7 +16,7 @@ from playwright.sync_api import Page
 from smoke_common import CONSOLE
 from steps import (
     StepFailed, agent_row, agent_title, answer_button, ask_item, asks_card, coordinator_option, goal, home_row,
-    open_home, save_button, send_answer, show_asks, show_range, show_view, sign_in, unfold_ask, view_heading,
+    open_home, save_button, send_answer, show_asks, show_range, show_theme, show_view, sign_in, unfold_ask, view_heading,
 )
 
 PICTURES_SEC = 320      # twice what the nine views took, each loaded twice and pictured four times
@@ -117,6 +117,5 @@ def test_every_view_has_its_picture(page: Page, home: Callable[[str], str], agen
             ready()
             page.wait_for_timeout(SETTLED_MS)
             for theme in THEMES:
-                page.emulate_media(color_scheme=theme)
-                page.wait_for_timeout(300)
+                show_theme(page, theme)
                 screenshot(page, f"{name}-{width}-{theme}")

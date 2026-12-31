@@ -16,7 +16,7 @@ What counts as a match:
   device login's code, a Mattermost token and any other long random word. A Mattermost id has the form of a
   Mattermost token, so Mattermost's own log is as good as always withheld: that is meant.
 
-It fails closed: a missing `.env` or `secrets/`, an unreadable file, a secret too short to look for or any
+It fails closed: a missing `.env` or `secrets/`, an unreadable file or one that is not UTF-8 throughout, a secret too short to look for or any
 error withholds the text. Exit 0 when the text was printed, 3 when it was withheld. Standard library only.
 """
 
@@ -175,7 +175,7 @@ def main(argv: list[str]) -> int:
         return 2
     compose, what, file = Path(args[0]), args[1], Path(args[2])
     try:
-        text = file.read_text(errors="replace")
+        text = file.read_text(encoding="utf-8")     # what cannot be read cannot be checked
         kinds = found(text, own_secrets(compose))
     except Unsure as why:
         print(f"[{what}: withheld, it could not be checked for secrets: {why}]")

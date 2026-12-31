@@ -804,6 +804,15 @@ def _picture(page: Page, name: str, **how: Any) -> str | None:
     return None
 
 
+def show_theme(page: Page, theme: str) -> None:
+    """The system's theme is `theme` from now on, and the page follows it: a pick of the top bar that this browser keeps
+    would beat the system's (theme.ts)."""
+    page.emulate_media(color_scheme=theme)
+    page.wait_for_timeout(300)
+    if (shown := page.evaluate("getComputedStyle(document.documentElement).colorScheme")) != theme:
+        raise StepFailed(f"the page is not shown in the {theme} theme but in {shown!r}")
+
+
 def screenshot(page: Page, name: str) -> Path:
     """The whole page as screenshots/<name>.png. A page that may not be shown fails the test."""
     if why := _picture(page, name, full_page=True):

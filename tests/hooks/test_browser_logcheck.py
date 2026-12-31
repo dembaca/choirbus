@@ -192,6 +192,14 @@ def test_what_cannot_be_checked_is_withheld(compose: Path, capsys: pytest.Captur
     assert "Server is ready" not in out and "short\n" not in out
 
 
+def test_a_log_that_is_not_utf_8_throughout_is_withheld(compose: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    log = compose / "log"
+    log.write_bytes(ORDINARY.encode() + b"\xff\n")
+    assert logcheck.main([str(compose), "a log", str(log)]) == logcheck.WITHHELD
+    out = capsys.readouterr().out
+    assert "UnicodeDecodeError" in out and "Server is ready" not in out
+
+
 def test_a_missing_log_is_no_error(compose: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert logcheck.main([str(compose), "a log", str(compose / "none")]) == logcheck.WITHHELD
     assert "FileNotFoundError" in capsys.readouterr().out

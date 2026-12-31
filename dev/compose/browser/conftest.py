@@ -29,7 +29,7 @@ WATCH: pytest.StashKey[Watch] = pytest.StashKey()       # and what went wrong in
 # coordinator of another home: the pictures begin after 3:25, the removed passkey after 5:20, the next of 180 s after 8:10,
 # the last, of 150 s, after 9:25, and all end after 10:00. That last one has 2:25 to spare.
 ALL_SEC = 950       # the 16 minutes, less what pytest needs to start
-PICTURE_SEC = 30
+PICTURE_SEC = 30    # for all pictures of a failed test together
 TEARDOWN_SEC = 60
 BEGAN = time.monotonic()
 
@@ -97,10 +97,10 @@ def pytest_runtest_makereport(item: pytest.Item) -> Iterator[None]:
 
 def _pictures(item: pytest.Item) -> None:
     pages = [page for context in item.stash.get(CONTEXTS, []) for page in context.pages]
+    _limit(item, PICTURE_SEC)       # the test's own would strike here, outside of any test
     for number, page in enumerate(pages, 1):
         from steps import picture_of_failure
 
-        _limit(item, PICTURE_SEC)       # the test's own would strike here, outside of any test
         try:
             print(picture_of_failure(page, f"failure-{item.name}-{number}"))
         except pytest.fail.Exception:
@@ -233,7 +233,8 @@ def agent(stack: None, request: pytest.FixtureRequest) -> Iterator[Callable[...,
         return running[-1].start()
 
     yield start
-    _end_all(request.node, [one.stop for one in running])
+    # all told first: they end side by side, so that several that hang still fit into TEARDOWN_SEC
+    _end_all(request.node, [one.end for one in running] + [one.stop for one in running])
 
 
 @pytest.fixture
