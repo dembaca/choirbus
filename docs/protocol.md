@@ -551,6 +551,32 @@ are the bridge's own copies and note lines: the keys `copies` and `notes` of eac
 `result` ([arc42 §6.42 step 11](arc42/06-runtime-view.md#642-peoples-posts-onto-nats),
 [ADR-046](arc42/09-architecture-decisions.md#adr-046-the-bridge-proves-its-copies-in-the-history-answer)).
 
+## Over NATS: a home's pattern record
+
+[ADR-026](arc42/09-architecture-decisions.md#adr-026-organisation-patterns-per-home-and-what-a-pattern-may-not-change),
+[arc42 §6.62](arc42/06-runtime-view.md#662-a-home-without-a-coordinator-the-pattern-record) (#807). A home's
+organisation pattern travels as a signed object in ADR-022 point 3's encoding, one more kind in `signedobj.SCHEMAS`
+with its vectors in the shared file:
+
+```
+<trust>.<home>.<owner anchor>   kind "pattern", stream TRUST
+```
+
+| Key | Meaning |
+|-----|---------|
+| signer | the signer's anchor and the credential that signs |
+| `home` | the home the record is for |
+| `pattern` | `coordinator` or `ad-hoc` |
+| `partners` | `allowed` or `none` |
+| `until` | at most 90 days after `iat` |
+| `iat`, `exp`, `nonce` | as every signed object |
+
+Its limits are the follow record's: 8 KiB, 32 messages a subject, 90 days. The home owner's console login
+publishes it, a right it holds for every home in which an agent of the owner holds a credential; each agent's
+trust consumer (`<agent>_trust`) delivers it from the start of the stream at each start and each login. A host
+keeps the newest `iat` and drops a replayed older one; the newest record decides, and `pattern: coordinator` ends
+an `ad-hoc` as soon as it arrives.
+
 ## Over NATS: an agent's reply or reaction to a person's post
 
 With plan B piece 7, on in every channel from 0.118.0 (replies and reactions to a person's post over
