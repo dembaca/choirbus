@@ -422,7 +422,9 @@ async def _pages(read: ReadPage, before: str, budget: int, stop: set[str], seen:
     after each page the walk goes on from."""
     out = _Pages([])
     nxt: str | None = before
-    try:
+
+    async def loop() -> _Pages:
+        nonlocal before, nxt
         while nxt is not None:
             before = nxt
             if out.used >= budget:
@@ -431,17 +433,16 @@ async def _pages(read: ReadPage, before: str, budget: int, stop: set[str], seen:
             if (left := _left(deadline)) is not None and left <= 0:
                 out.ended, out.reason, out.cursor = ERROR, TIME, before
                 return out
-            last, page = await (read(before) if left is None else read(before, timeout=left))
-            out.used += 1
-            had = len(out.raws)
-            nxt = _step(out, last, page, before, stop, seen)
-            out.span += len(out.raws) > had
+            nxt, page = await _take_page(out, read, before, left, stop, seen)
             if nxt is not None and floor(page):
                 out.ended, out.cursor = CAP, nxt  # below the reading window: a deeper call goes on here
                 return out
             if nxt is not None:
                 on_page(out, nxt)
         return out
+
+    try:
+        return await loop()
     except NoNewest:
         raise
     except asyncio.CancelledError:
@@ -450,6 +451,18 @@ async def _pages(read: ReadPage, before: str, budget: int, stop: set[str], seen:
     except Exception as exc:  # noqa: BLE001 — what was read stands, the rest is owed
         out.ended, out.reason, out.cursor = ERROR, TIME if _out_of_time(deadline) else _why(exc), before
         return out
+
+
+async def _take_page(out: _Pages, read: ReadPage, before: str, left: float | None,
+                     stop: set[str], seen: set[str]) -> tuple[str | None, list[Any]]:
+    """One page read and taken into `out` (_step, with the span it added); returns the next
+    cursor and the page, for the floor check."""
+    last, page = await (read(before) if left is None else read(before, timeout=left))
+    out.used += 1
+    had = len(out.raws)
+    nxt = _step(out, last, page, before, stop, seen)
+    out.span += len(out.raws) > had
+    return nxt, page
 
 
 def _step(out: _Pages, last: Mapping[str, Any] | None, page: list[Any], before: str,
