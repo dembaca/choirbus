@@ -442,6 +442,38 @@ async def test_no_post_is_lost_while_an_agent_writes_on_across_three_leaves(push
     assert len(texts) > 100 and sum(pushed.times(t) - 1 for t in texts) <= 3
 
 
+async def test_a_post_pushed_while_the_leave_starts_comes_once_more(
+        pushed: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RT-6.59 steps 2 and 4 (#1879): the push is out, and the leave runs before the read mark moves — the mark
+    stands still once the inbox is closed (WebSocketInbox.handled, `_live`), so the hello after the join names the
+    sequence before it and the host hands the post on once more. The few ms of that window slowed down here: no
+    post is lost by it, and past it the session reads on as before."""
+    hold, held = asyncio.Event(), WebSocketInbox.ack
+
+    async def ack_held(inbox: WebSocketInbox, events: list[Any]) -> None:
+        await hold.wait()  # the step between the push and its mark: the leave fits in here
+        await held(inbox, events)
+
+    monkeypatch.setattr(WebSocketInbox, "ack", ack_held)
+    await pushed.mention("raced")
+    await until(lambda: pushed.times("raced") == 1, what="the push")
+    await pushed.leave()  # the inbox is closed now, and the mark cannot move any more
+    hold.set()
+    await asyncio.sleep(0.2)
+    assert pushed.times("raced") == 1
+    await pushed.back()
+    await until(lambda: pushed.times("raced") == 2, what="the post once more")
+    await asyncio.sleep(0.3)  # not a third time
+    assert [pushed.times(t) for t in ("before-mention", "raced")] == [1, 2]
+    monkeypatch.setattr(WebSocketInbox, "ack", held)  # the mark moves before the leave: once, as ever
+    await pushed.mention("unraced")
+    await pushed.arrived("unraced")
+    await pushed.leave()
+    await pushed.back()
+    await asyncio.sleep(RETRY + 0.3)
+    assert pushed.times("unraced") == 1
+
+
 async def test_a_session_without_a_channel_is_woken_and_reads_all(world: World) -> None:
     """RT-6.59 steps 2 and 4: a wait_for_events under way ends with the leave and returns nothing; after the join
     /v1/wake wakes at once and the next call brings what waits, once."""
