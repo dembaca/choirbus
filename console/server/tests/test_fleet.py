@@ -104,6 +104,123 @@ def test_subjects_outside_the_routes_are_dropped_before_any_handler() -> None:
     assert counted == []  # no handler ran: the guards dropped them, nothing unreadable was counted
 
 
+def test_a_subject_outside_the_presence_prefix_is_dropped() -> None:
+    """The first segment is `presence_subject`'s own: a delivery for any other subject is no part
+    of this view, whatever it carries (#1892, the `_route` guard)."""
+    counted: list[int] = []
+    f = Fleet(count=lambda: counted.append(1))
+    good = ack("PRESENCE", "console", 1, 1, 1000.0)
+    for subject in (
+        "other.dion.agent-a",             # another prefix, the presence route's own shape
+        "stats.import.agent-demo-1",      # another consumer's subject on the same stream
+        "Presence.dion.agent-a",          # the prefix is exact, not case-folded
+    ):
+        assert not f.on_delivery(subject, encode_presence("online"), good, "PRESENCE", "console"), subject
+    assert f._presence == {} and counted == []  # no presence taken, no handler reached
+
+
+@pytest.mark.parametrize("subject, why", [
+    # the agent's name, one route at a time (natsbus.agent_ok)
+    ("presence.dion._agent", "the presence route's agent"),
+    ("presence.crown.dev._agent", "the crown route's agent"),
+    ("presence.ask.dev._agent", "the ask route's agent"),
+    ("presence.askhint.dev._agent", "the hint route's agent"),
+    ("presence.wish.dev._agent", "the wish route's agent"),
+    ("presence.role.dev._agent", "the role route's agent"),
+    ("presence.machine.dion._agent", "the machine route's agent"),
+    ("presence.attest._agent.v1", "the attestation route's agent"),
+    # the home's form, one route at a time (natsbus.CHANNEL_RE)
+    ("presence.member.Dev.agent-a", "the member route's channel"),
+    ("presence.ask.Dev.agent-a", "the ask route's channel"),
+    ("presence.askhint.Dev.agent-a", "the hint route's channel"),
+    ("presence.wish.Dev.agent-a", "the wish route's channel"),
+    ("presence.role.Dev.agent-a", "the role route's channel"),
+    # the segment count, one route at a time: a route never reads past its own length
+    ("presence.crown.dev.agent-a.x", "the crown route's length"),
+    ("presence.member.dev.agent-a.x.y", "the member route's length"),
+    ("presence.ask.dev.agent-a.x", "the ask route's length"),
+    ("presence.askhint.dev.agent-a.x", "the hint route's length"),
+    ("presence.wish.dev.agent-a.x", "the wish route's length"),
+    ("presence.role.dev.agent-a.x", "the role route's length"),
+    ("presence.machine.dion.agent-a.x", "the machine route's length"),
+    ("presence.attest.agent-a.v1.x", "the attestation route's length"),
+])
+def test_each_route_drops_a_subject_that_breaks_its_own_guard(subject: str, why: str) -> None:
+    """The guards stand in the route that reads the token, not in the dispatch: broken one at a
+    time, the delivery is dropped before the handler, and nothing unreadable is counted (#1892).
+    A three-segment subject is not in the table: `presence.<kind>.<x>` is the presence route's own
+    shape, and reads as the presence of `<x>` in `<kind>` — the fall-through as it was."""
+    counted: list[int] = []
+    f = Fleet(count=lambda: counted.append(1))
+    assert not f.on_delivery(subject, b'{"v": 1}', ack("PRESENCE", "console", 1, 1, 1000.0),
+                             "PRESENCE", "console"), why
+    assert counted == [], why  # the guard dropped it: no handler ran, nothing was counted
+
+
+def test_a_consumer_made_anew_forgets_the_claims() -> None:
+    """#1767: a claim may not be in the replay of a consumer made anew, so the crown goes with it
+    — the reset clears `_claims`, and the holder is read from there."""
+    f = Fleet()
+    s_b, d_b = presence("b", "dion", "online")
+    feed(f, (s_b, d_b, ack("PRESENCE", "console", 1, 1, 1000.0)),
+            ("presence.crown.dev.b", encode_claim(), ack("PRESENCE", "console", 2, 2, 1001.0)))
+    assert f.holder_of("dev") == "b"
+    anew = f"$JS.ACK.PRESENCE.console.1.10.1.{int(1002.0 * 1e9)}.0"
+    f.on_delivery(s_b, d_b, anew, "PRESENCE", "console", anew=True)
+    assert f.holder_of("dev") is None
+
+
+def test_a_consumer_made_anew_forgets_the_claim_books() -> None:
+    """`_claim_at` is the claim's place in the order and `_claim_seen` its newest renewal; both
+    decide the crown with it, so neither may survive the reset of a consumer made anew (#1767)."""
+    f = Fleet()
+    s_b, d_b = presence("b", "dion", "online")
+    feed(f, (s_b, d_b, ack("PRESENCE", "console", 1, 1, 1000.0)),
+            ("presence.crown.dev.b", encode_claim(), ack("PRESENCE", "console", 2, 2, 1001.0)),
+            # a renewal keeps the place and moves the newest renewal (RT-6.38 step 1)
+            ("presence.crown.dev.b", encode_claim(since=1001.0), ack("PRESENCE", "console", 3, 3, 1030.0)))
+    assert f._claim_at == {("dev", "b"): 1001.0}
+    assert f._claim_seen == {("dev", "b"): 1030.0}
+    anew = f"$JS.ACK.PRESENCE.console.1.10.1.{int(1040.0 * 1e9)}.0"
+    f.on_delivery(s_b, d_b, anew, "PRESENCE", "console", anew=True)
+    assert f._claim_at == {} and f._claim_seen == {}
+
+
+def test_an_anew_first_delivery_with_nothing_pending_ends_synced() -> None:
+    """The reset runs before the synced mark, so a consumer made anew whose first delivery has
+    nothing pending is in step, not out of it — and its forgotten claims stay forgotten
+    (`d17533837`'s order, measured there for #1892)."""
+    f = Fleet()
+    s_b, d_b = presence("b", "dion", "online")
+    feed(f, ("presence.crown.dev.b", encode_claim(), ack("PRESENCE", "console", 2, 2, 1000.0, 3)))
+    assert not f.synced and f.last_sync_at is None  # two more behind: not caught up yet
+    anew = f"$JS.ACK.PRESENCE.console.1.10.1.{int(1002.0 * 1e9)}.0"  # nothing pending
+    assert f.on_delivery(s_b, d_b, anew, "PRESENCE", "console", anew=True)
+    assert f.synced is True and f.last_sync_at is not None
+    assert f._claims == {}  # the reset ran first, and did not undo the mark
+
+
+def test_an_acked_delivery_no_route_takes_still_stamps() -> None:
+    """The stamp and the server clock move before the route: a delivery no route takes still
+    proves the consumer alive, which is what the /healthz floor reads (#108, #1892)."""
+    f = Fleet()
+    assert not f.on_delivery("other.dev.agent-a", b"{}",
+                             ack("PRESENCE", "console", 3, 3, 1100.0), "PRESENCE", "console")
+    assert f.last_delivery_at > 0.0
+    assert abs(f.server_now - 1100.0) < 0.5
+
+
+def test_an_anew_delivery_no_route_takes_still_resets() -> None:
+    """The reset stands before the route too: a consumer made anew forgets its claims even where
+    the delivery it replays is no route's (it may be the only one the new consumer delivers)."""
+    f = Fleet()
+    feed(f, ("presence.crown.dev.b", encode_claim(), ack("PRESENCE", "console", 2, 2, 1000.0)))
+    assert f._claims
+    assert not f.on_delivery("other.dev.agent-a", b"{}",
+                             ack("PRESENCE", "console", 3, 3, 1100.0, 2), "PRESENCE", "console", anew=True)
+    assert f._claims == {} and f.synced is False  # nothing pending: the mark stands as the reset left it
+
+
 def test_an_attestation_outside_v1_or_older_than_the_kept_one_is_dropped() -> None:
     f = Fleet()
     subject, data = atestation("agent-a", "dion", [("dion", "dion")], exp=2000.0)
