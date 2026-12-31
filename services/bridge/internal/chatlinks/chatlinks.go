@@ -66,7 +66,8 @@ type People interface {
 // to the chat is carried (homes.Set.Has) — a halted or retired home, or one whose
 // records the bridge has not read yet, is closed, and its posts get no link, whoever
 // asks. The console's own check is not back: this one is the bridge's alone, for only
-// it knows what it carries.
+// it knows what it carries. Without it the bridge carries no home: the direction stays
+// closed, the link is none.
 type Homes interface {
 	Has(name string) bool
 }
@@ -104,9 +105,10 @@ func (h *Handler) Piece(ctx context.Context, _ string, req requests.Request) ([]
 	}
 	// a home the bridge does not carry is closed — halted, retired, or one whose
 	// records it has not read yet — and its posts get no link: the piece asks
-	// nobody, not the login service and not the store, and answers empty
+	// nobody, not the login service and not the store, and answers empty. Without
+	// a set no home is carried: fail closed, the link is none
 	links := []link{}
-	if h.Homes == nil || h.Homes.Has(home) {
+	if h.Homes != nil && h.Homes.Has(home) {
 		ctx, cancel := context.WithTimeout(ctx, WholeTimeout)
 		defer cancel()
 		if links, err = h.linksOf(ctx, home, anchor, ids); err != nil {

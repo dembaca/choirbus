@@ -200,10 +200,10 @@ func TestTheSweepsAgeIsTheServersNotTheManagers(t *testing.T) {
 	}
 }
 
-// TestWatchBrakeSweepsTheReadsAtItsStartAndWithEveryLook: the reads' sweep runs with
-// every look at
-// the brake after it — each time only what is past its read's life on the
-// server's clock: a young read stands the looks, one past its life goes with one.
+// TestWatchBrakeSweepsTheReadsAtItsStartAndWithEveryLook: the reads' sweep runs at
+// the brake's start and with every look after it — each time only what is past its
+// read's life on the server's clock: a young read stands the looks, one past its life
+// goes with one.
 func TestWatchBrakeSweepsTheReadsAtItsStartAndWithEveryLook(t *testing.T) {
 	nc, m, _, _ := readClockManager(t, 50*time.Millisecond)
 	if err := m.Reconcile(ctx20(t), "agent-a", "alice", "alice", []string{"dev"}, "dev", nil); err != nil {
