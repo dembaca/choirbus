@@ -502,6 +502,17 @@ def _wellformed(s: str) -> bool:
 
 
 def _check(m: Message, props_prefix: str = a2a.DEFAULT_PREFIX) -> None:
+    """One message's form, refused whole with the first fault's text; the order of the checks
+    below is the wire's order, and a message with two faults fails with the first one's text."""
+    _check_head(m)
+    _check_props(m, props_prefix)
+    _check_mm(m)
+    _check_files(m)
+    _check_shape(m)
+
+
+def _check_head(m: Message) -> None:
+    """Kind, text and root: the message's own fields, in the wire's order."""
     if m.kind not in _KINDS:
         raise MessageError("unknown kind")
     if not isinstance(m.text, str):
@@ -510,6 +521,10 @@ def _check(m: Message, props_prefix: str = a2a.DEFAULT_PREFIX) -> None:
         raise MessageError("root is not a sequence")
     if not _wellformed(m.text):
         raise MessageError("text is not valid Unicode")
+
+
+def _check_props(m: Message, props_prefix: str) -> None:
+    """The props: simple values only, keys under the bus's prefix, all valid Unicode."""
     for k, v in m.props.items():
         if not isinstance(k, str) or not isinstance(v, str | int | float | bool):
             raise MessageError("props hold only strings and simple values")
@@ -517,10 +532,18 @@ def _check(m: Message, props_prefix: str = a2a.DEFAULT_PREFIX) -> None:
             raise MessageError("props keys start with the bus's props prefix (CB_PROPS_PREFIX)")
         if not _wellformed(k) or (isinstance(v, str) and not _wellformed(v)):
             raise MessageError("props are not valid Unicode")
+
+
+def _check_mm(m: Message) -> None:
+    """The Mattermost ids: mm_root on a post without root, mm_ref on a reaction without ref."""
     if m.mm_root is not None and (m.kind != "post" or m.root is not None or not _mm_post(m.mm_root)):
         raise MessageError("mm_root is a Mattermost post id, on a post without root")
     if m.mm_ref is not None and (m.kind == "post" or m.ref is not None or not _mm_post(m.mm_ref)):
         raise MessageError("mm_ref is a Mattermost post id, on a reaction without ref")
+
+
+def _check_files(m: Message) -> None:
+    """The files: a tuple, on a post only, at most MAX_FILES distinct Mattermost ids."""
     if not isinstance(m.files, tuple):
         raise MessageError("files is not a list")
     if m.files:
@@ -532,20 +555,34 @@ def _check(m: Message, props_prefix: str = a2a.DEFAULT_PREFIX) -> None:
             raise MessageError("files holds Mattermost file ids")
         if len(set(m.files)) != len(m.files):
             raise MessageError("files names a file twice")
+
+
+def _check_shape(m: Message) -> None:
+    """What a post may not carry, and what a reaction needs."""
     if m.kind == "post":
         if m.ref is not None or m.emoji is not None:
             raise MessageError("a post has no ref or emoji")
     else:
-        if not _seq(m.ref) and m.mm_ref is None:
-            raise MessageError("a reaction needs ref")
-        if not isinstance(m.emoji, str) or not m.emoji:
-            raise MessageError("a reaction needs an emoji")
-        if len(m.emoji) > 64 or m.emoji.splitlines() != [m.emoji]:
-            raise MessageError("an emoji is one line of at most 64 characters")
-        if not _wellformed(m.emoji):
-            raise MessageError("emoji is not valid Unicode")
-        if m.text != "" or m.root is not None:
-            raise MessageError("a reaction has no text or root")
+        _check_reaction_shape(m)
+
+
+def _check_reaction_shape(m: Message) -> None:
+    """A reaction needs its ref and its emoji, and carries no text or root."""
+    if not _seq(m.ref) and m.mm_ref is None:
+        raise MessageError("a reaction needs ref")
+    _check_emoji(m)
+    if m.text != "" or m.root is not None:
+        raise MessageError("a reaction has no text or root")
+
+
+def _check_emoji(m: Message) -> None:
+    """The emoji: present, one line of at most 64 characters, valid Unicode."""
+    if not isinstance(m.emoji, str) or not m.emoji:
+        raise MessageError("a reaction needs an emoji")
+    if len(m.emoji) > 64 or m.emoji.splitlines() != [m.emoji]:
+        raise MessageError("an emoji is one line of at most 64 characters")
+    if not _wellformed(m.emoji):
+        raise MessageError("emoji is not valid Unicode")
 
 
 def _dumps(obj: object, ensure_ascii: bool = True) -> str:
