@@ -479,8 +479,10 @@ async def _take_page(out: _Pages, read: ReadPage, before: str, left: float | Non
 def _step(out: _Pages, last: Mapping[str, Any] | None, page: list[Any], before: str,
           stop: set[str], seen: set[str]) -> str | None:
     """One page taken into `out`: the next page's cursor, None where the walk ends here. No page
-    at all — None where the page's result should be — is an error with a reason of its own, not a
-    quiet end that would say the window was read; the cursor is the page that was asked for."""
+    at all — None where the page's result should be — and a page that says `more` while naming no
+    cursor to go on from are errors, each with a reason of its own, not a quiet end that would say
+    the window was read; the cursor of both is the page that was asked for, so that what is kept of
+    the error is a range a later call can go on from."""
     if last is None:
         out.ended, out.reason, out.cursor = ERROR, "the bridge said no page", before
         return None
@@ -492,7 +494,7 @@ def _step(out: _Pages, last: Mapping[str, Any] | None, page: list[Any], before: 
         return None
     nxt = last.get("before")
     if not isinstance(nxt, str) or not _ID.fullmatch(nxt) or nxt == before:
-        out.ended, out.reason = ERROR, "the bridge said more but named no cursor"
+        out.ended, out.reason, out.cursor = ERROR, "the bridge said more but named no cursor", before
         return None
     return nxt
 

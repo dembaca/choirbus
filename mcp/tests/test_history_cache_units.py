@@ -211,17 +211,38 @@ def _one_page(before: str) -> Any:
 
 def test_the_bridge_saying_more_with_no_cursor_is_an_error_not_a_silent_end() -> None:
     """`_step`: a page that says `more` but names no cursor, or the cursor it was asked for, ends
-    the walk as an error — never as a quiet end at the cap, which would say the window is read."""
+    the walk as an error — never as a quiet end at the cap, which would say the window is read —
+    and the cursor of that error is the page that was asked for."""
     out = history_cache._Pages([])
     assert history_cache._step(out, {"more": True}, [_raw(1)], _id(9), set(), set()) is None
-    assert (out.ended, out.reason) == (ERROR, "the bridge said more but named no cursor")
+    assert (out.ended, out.reason, out.cursor) == (ERROR, "the bridge said more but named no cursor", _id(9))
     for bad in ({"more": True, "before": _id(9)}, {"more": True, "before": 7}):
         out = history_cache._Pages([])
         assert history_cache._step(out, bad, [_raw(1)], _id(9), set(), set()) is None
-        assert out.ended == ERROR
+        assert (out.ended, out.cursor) == (ERROR, _id(9))
     out = history_cache._Pages([])
     assert history_cache._step(out, {"more": False}, [_raw(1)], "", set(), set()) is None
     assert (out.ended, out.raws) == (history_cache.DONE, [_raw(1)])   # the window's end, no error
+
+
+def test_a_later_page_saying_more_with_no_cursor_ends_the_walk_on_the_page_it_asked_for() -> None:
+    """`_pages`, `_step`: a page saying `more` but naming no cursor the walk could go on from ends
+    the walk as an error with what was read before it kept; its cursor is the page that was asked
+    for, so a range kept of it is one a later call can go on from. That page is asked once — the
+    step that ends the walk ends it, never the same page again and again within it."""
+    asked: list[str] = []
+
+    async def read(before: str, timeout: float | None = None) -> Any:
+        asked.append(before)
+        if not before:
+            return {"more": True, "before": _id(7)}, [_raw(9), _raw(8)]
+        return {"more": True}, [_raw(6), _raw(5)]
+
+    got = asyncio.run(history_cache._pages(read, "", 25, set(), set()))
+    assert (got.ended, got.reason) == (ERROR, "the bridge said more but named no cursor")
+    assert [r["id"] for r in got.raws] == [_id(9), _id(8), _id(6), _id(5)]   # what was read stands
+    assert got.cursor == _id(7)                                # the page that was asked for
+    assert (asked, got.used) == (["", _id(7)], 2)              # asked once, not over again
 
 
 def test_no_page_on_the_first_read_is_an_error_not_a_quiet_empty() -> None:
@@ -360,6 +381,33 @@ def test_a_later_page_answering_no_page_over_a_kept_range_leaves_its_posts_in_th
     assert [r["id"] for r in got.raws] == [_id(9), _id(8), _id(2), _id(1)]   # the older posts stay
     assert got.reach(0).partial                                # and the answer says it is not whole
     assert not kept                                            # never kept: a gap may lie between
+
+
+def test_a_page_saying_more_with_no_cursor_below_a_kept_range_leaves_the_cursor_a_call_goes_on_from() -> None:
+    """`walk`, `_below` (#1862): a walk that goes on below a range kept from before and meets a
+    page saying `more` but naming no cursor ends as an error with the pages read kept — and its
+    cursor is the page just asked for, never none: a range whose cursor is '' is one `_below_done`
+    calls done, so nothing below it would ever be read again."""
+    old = Known([_raw(4), _raw(3)], ERROR, TIME, _id(3), 0.0, 0, 1, time_of=_at)
+    kept: list[Known] = []
+    asked: list[str] = []
+
+    async def read(before: str, timeout: float | None = None) -> Any:
+        asked.append(before)
+        if not before:
+            return {"more": True, "before": _id(4)}, [_raw(9), _raw(4)]
+        return {"more": True}, [_raw(2), _raw(1)]
+
+    def commit(known: Known, _applied: Any) -> None:
+        kept.append(known)
+
+    got = asyncio.run(history_cache.walk(read, old, 0, 25, commit=commit, time_of=_at))
+    assert asked == ["", _id(3)]                               # the fresh page, then the range's cursor
+    assert (got.ended, got.reason) == (ERROR, "the bridge said more but named no cursor")
+    assert [r["id"] for r in got.raws] == [_id(9), _id(4), _id(3), _id(2), _id(1)]
+    assert got.cursor == _id(3)                                # the page just asked for
+    assert not history_cache._below_done(got, 0)               # a call can go on below the range
+    assert kept and kept[-1].cursor == _id(3)                  # and the range kept says where
 
 
 # --- the shared walk: `Flights.run` ------------------------------------------------------
