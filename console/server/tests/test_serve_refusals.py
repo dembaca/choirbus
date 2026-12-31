@@ -108,3 +108,59 @@ async def test_a_client_that_hangs_up_in_the_middle_of_the_head(server) -> None:
     status, answer, rest = await raw(server, b"GET /x HTTP/1.1\r\nHost: x\r\n")
     assert status == b"200" and answer == b"ok" and rest == b""
     await drained(server)
+
+
+async def test_a_client_that_goes_silent_is_answered_and_drained(server, monkeypatch) -> None:
+    """A client that stops writing — not away, silent — waits only HEAD_DEADLINE: a 400 when
+    it stops in the request line, in the headers and in the body, and no connection stays
+    open. Without the deadline such a connection would stay open for good."""
+    monkeypatch.setattr(httpd, "HEAD_DEADLINE", 0.05)
+
+    async def silent(head: bytes) -> bytes:
+        """One connection that writes `head` and then says nothing (no EOF): what the server
+        answers before it closes."""
+        reader, writer = await asyncio.open_connection("127.0.0.1", server.bound_port)
+        writer.write(head)
+        try:
+            return await asyncio.wait_for(reader.read(), 5.0)
+        finally:
+            writer.close()
+
+    answer = await silent(b"GET /x HTTP/1.1")                     # stops in the request line
+    assert answer.startswith(b"HTTP/1.1 400")
+    answer = await silent(b"GET /x HTTP/1.1\r\nHost: x\r\n")       # stops in the headers
+    assert answer.startswith(b"HTTP/1.1 400")
+    answer = await silent(b"POST /x HTTP/1.1\r\nContent-Length: 10\r\n\r\nab")  # in the body
+    assert answer.startswith(b"HTTP/1.1 400")
+    await drained(server)
+
+
+async def test_a_three_part_request_line_over_max_line_is_a_400(server) -> None:
+    """A request line over MAX_LINE with all three of its parts is refused for its length:
+    the one-part line of the first row would be refused for its parts either way, so it
+    holds no length check."""
+    line = b"GET /" + b"a" * httpd.MAX_LINE + b" HTTP/1.1\r\n"
+    assert len(line) > httpd.MAX_LINE
+    status, _answer, rest = await raw(server, line + b"\r\n")
+    assert status == b"400" and rest == b""
+    await drained(server)
+
+
+async def test_a_content_length_int_would_take_is_still_a_400(server) -> None:
+    """`+4` and `1_0` are numbers to `int()` but not digits: the isdigit refusal is what
+    holds them — `ten` would be refused by the int() anyway, so that row holds nothing."""
+    for length, body in ((b"+4", b"abcd"), (b"1_0", b"0123456789")):
+        status, _answer, rest = await raw(
+            server, b"POST /x HTTP/1.1\r\nContent-Length: " + length + b"\r\n\r\n", body)
+        assert status == b"400" and rest == b""
+    await drained(server)
+
+
+async def test_a_body_of_exactly_the_cap_is_read(server) -> None:
+    """A body of exactly MAX_POST_BODY is within the cap — over it is the 413 of the row
+    above — so the boundary holds at the cap, not one byte under it."""
+    body = b"x" * httpd.MAX_POST_BODY
+    status, answer, rest = await raw(
+        server, b"POST /x HTTP/1.1\r\nContent-Length: %d\r\n\r\n" % httpd.MAX_POST_BODY, body)
+    assert status == b"200" and answer == b"ok" and rest == b""
+    await drained(server)

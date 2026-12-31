@@ -1588,3 +1588,13 @@ def test_two_people_of_one_name_stay_two_nodes_and_only_one_is_you() -> None:
     other = [p for p in f.graph("sam~two")["nodes"] if p["kind"] == "person" and p.get("you") is True]
     assert len(other) == 1 and other[0]["id"] == person_id("sam~two")
     assert not any(p.get("you") for p in f.graph(None)["nodes"] if p["kind"] == "person")
+
+
+def test_an_agent_without_an_owner_is_one_node_and_no_edge() -> None:
+    """An agent whose presence names an owner outside OWNER_RE's form (`_`): the graph shows
+    its own node and no person, no `trusts` edge — no owner is attested, so none is named."""
+    f = Fleet()
+    feed(f, (*presence("agent-a", "_", "online"), ack("PRESENCE", "console", 1, 1, 1000.0)))
+    graph = f.graph(None)
+    assert [n["id"] for n in graph["nodes"]] == ["agent:agent-a"]
+    assert graph["edges"] == []
