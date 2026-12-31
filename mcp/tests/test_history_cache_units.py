@@ -121,6 +121,31 @@ def test_a_root_below_the_window_is_read_back_or_counted_missing() -> None:
     assert missing == len(many)                               # past the cap they stay missing
 
 
+def test_roots_back_takes_no_reply_older_than_since_ms() -> None:
+    """`roots_back` (#1862): a thread read back for a root below the floor contributes only its
+    posts from `since_ms` on — the window's bound — never an older reply, though the thread
+    holds it."""
+    since = 5_000
+    reply_new = Post(_id(10), 6_000, root_id=_id(90))
+    reply_old = Post(_id(11), 4_000, root_id=_id(90))       # in the thread, older than since_ms
+
+    class Thread:
+        def __init__(self, posts: list[Any]) -> None:
+            self.posts = posts
+
+        def has_root(self) -> bool:
+            return bool(self.posts)
+
+    class Threads:
+        async def thread(self, root: str) -> Any:
+            return Thread([Post(root, 5_500), reply_new, reply_old])
+
+    got, missing = asyncio.run(history_cache.roots_back(Threads(), [reply_new], since))
+    assert [p.id for p in got] == [_id(90), _id(10)]         # the root and the new reply, by time
+    assert _id(11) not in {p.id for p in got}                 # the older reply is not taken
+    assert missing == 0                                       # the root was read and is from since on
+
+
 # --- the page walk: `_pages` and `_step` --------------------------------------------------
 
 def _channel(n: int, size: int = 2) -> Any:
@@ -277,6 +302,18 @@ def test_no_page_on_a_later_read_keeps_the_pages_read_and_goes_on_from_the_page_
     assert asked == ["", _id(7)]
 
 
+def test_a_last_page_below_the_floor_ends_the_walk_as_done_not_cap() -> None:
+    """`_pages` (#1862, ADR-047): the floor cuts a walk that would go on — a page that reaches
+    below it ends the walk at the cap with the next cursor. The LAST page lies below the floor
+    too, but there is nothing to go on to: the window's end was reached, and the walk ends as
+    `done`, not `cap`."""
+    read = _channel(4, 2)                                     # pages [3,2], [1,0]; the last holds no more
+    floor = _at(_raw(1)) + 1                                  # only the last page lies below it
+    got = asyncio.run(history_cache._pages(read, "", 25, set(), set(),
+                                           floor=lambda page: any(_at(r) < floor for r in page)))
+    assert got.ended == DONE and [r["id"] for r in got.raws] == [_id(3), _id(2), _id(1), _id(0)]
+
+
 # --- the live marks: `_refresh` -----------------------------------------------------------
 
 def test_a_touched_post_left_unread_by_the_deadline_stays_owed_and_a_gone_one_reads_the_range_anew() -> None:
@@ -297,6 +334,23 @@ def test_a_touched_post_left_unread_by_the_deadline_stays_owed_and_a_gone_one_re
 
     gone, marks = asyncio.run(history_cache._refresh([_raw(1), _raw(3)], {_id(3)}, read_thread))
     assert (gone, marks) == (None, set())
+
+
+def test_a_marked_posts_thread_is_read_with_the_time_left_as_its_timeout() -> None:
+    """`_refresh`, `_thread_fresh` (#1862): with a deadline, a marked post's thread is read with
+    `timeout` set to the time left — never without it, which could read past the deadline."""
+    raws = [_raw(1)]
+    asked: list[dict[str, Any]] = []
+
+    async def read_thread(pid: str, **kw: Any) -> Any:
+        asked.append(kw)
+        return {}, [dict(r) for r in raws if r["id"] == pid]
+
+    out, unread = asyncio.run(history_cache._refresh(raws, {_id(1)}, read_thread,
+                                                     deadline=time.monotonic() + 30))
+    assert unread == set() and out == raws
+    assert len(asked) == 1 and set(asked[0]) == {"timeout"}   # read with the time left…
+    assert 0 < asked[0]["timeout"] <= 30                      # …never past the deadline
 
 
 # --- the pages below a range that ended early: `_below` ----------------------------------
@@ -408,6 +462,67 @@ def test_a_page_saying_more_with_no_cursor_below_a_kept_range_leaves_the_cursor_
     assert got.cursor == _id(3)                                # the page just asked for
     assert not history_cache._below_done(got, 0)               # a call can go on below the range
     assert kept and kept[-1].cursor == _id(3)                  # and the range kept says where
+
+
+def test_a_cap_reached_before_the_fresh_pages_meet_the_range_keeps_the_fresh_pages() -> None:
+    """`walk`, `_gap_answer` (#1861): the page cap reached before the fresh pages meet the kept
+    range is no gap answer — the fresh pages are contiguous from the newest, so they are the
+    range kept and the answer, at the cap with the cursor of the page not read; the gap answer
+    (both, partial, never kept) is for an error ended walk only."""
+    old = Known([_raw(2), _raw(1)], ERROR, TIME, _id(1), 0.0, 0, 1, time_of=_at)
+    kept: list[Known] = []
+
+    def commit(known: Known, _applied: Any) -> None:
+        kept.append(known)
+
+    got = asyncio.run(history_cache.walk(_channel(10, 2), old, 0, 2, commit=commit, time_of=_at))
+    assert (got.ended, got.cursor) == (CAP, _id(6))           # the page the budget did not read
+    assert [r["id"] for r in got.raws] == [_id(9), _id(8), _id(7), _id(6)]
+    assert _id(2) not in {r["id"] for r in got.raws}           # the unmet range is not in the answer
+    assert kept and [r["id"] for r in kept[-1].raws] == [_id(9), _id(8), _id(7), _id(6)]
+
+
+def test_the_floor_does_not_stop_the_fresh_pages_before_they_meet_the_range() -> None:
+    """`walk`, `_top_pages` (#1862, ADR-047): with a kept range, the reading window's floor does
+    not cut the fresh pages — they walk on until they meet the range, however far below the
+    floor the pages on the way lie; the floor cuts only a cold walk and the read below."""
+    old = Known([_raw(2), _raw(1)], ERROR, TIME, _id(1), 0.0, 0, 1, time_of=_at)
+    asked: list[str] = []
+    base = _channel(10, 2)
+
+    async def read(before: str, timeout: float | None = None) -> Any:
+        asked.append(before)
+        return await base(before, timeout)
+
+    floor = _at(_raw(5)) + 1                  # the third fresh page already lies below it
+    got = asyncio.run(history_cache.walk(read, old, 0, 25, commit=lambda _k, _a: None,
+                                         time_of=_at, floor=floor))
+    assert asked == ["", _id(8), _id(6), _id(4)]               # on to the page that holds the range
+    assert [r["id"] for r in got.raws] == [_id(i) for i in range(9, 0, -1)]
+    assert (got.ended, got.cursor) == (CAP, _id(1))            # the read below stops at the floor
+
+
+def test_a_walk_cancelled_above_a_kept_range_commits_nothing() -> None:
+    """`walk`, `_top_pages` (#1861): a cancellation while the fresh pages are read above a kept
+    range commits nothing — the range stays as it was; only a cold walk keeps the pages it read
+    before the cancellation."""
+    old = Known([_raw(2), _raw(1)], ERROR, TIME, _id(1), 0.0, 0, 1, time_of=_at)
+    kept: list[Known] = []
+    calls = 0
+
+    def commit(known: Known, _applied: Any) -> None:
+        kept.append(known)
+
+    async def read(before: str, timeout: float | None = None) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise asyncio.CancelledError
+        return {"more": True, "before": _id(8)}, [_raw(9), _raw(8)]
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(history_cache.walk(read, old, 0, 25, commit=commit, time_of=_at))
+    assert kept == []                                          # the range stays as it was
 
 
 # --- the cold walk's answer and what it keeps: `walk` and `_cold_answer` -----------------
