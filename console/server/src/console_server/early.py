@@ -161,7 +161,7 @@ class Trigger:
         self._credential: tuple[int, int] | None = None   # (iat, exp) of the record last taken
         self._covered: set[str] | None = None              # None: no record yet
         self._tried: dict[str, int] = {}                   # home: the connect its renewal is
-        self._wished: set[tuple[str, str]] = set()         # (home, agent) a wish renewed for
+        self._wished: dict[tuple[str, str], int] = {}      # (home, agent) a wish renewed for: the connect
         self._last = -math.inf
         self._task: asyncio.Task[None] | None = None
 
@@ -279,14 +279,14 @@ class Trigger:
             return False
         if self.standing > since:
             return True
-        if (home, agent) in self._wished:
-            return False
+        deadline = time.monotonic() + ANSWER_WAIT_SEC
+        asked = self._wished.get((home, agent))
+        if asked is not None:   # a second wish waits for the renewal the first asked for, as `renew_for` does
+            return False if self.standing >= asked else await self._until_standing(asked, deadline)
         wait = self.limits.wish.reserve(ANSWER_WAIT_SEC)
         if wait is None:
             return False
-        deadline = time.monotonic() + ANSWER_WAIT_SEC
-        dial = self.dials + 1
-        self._wished.add((home, agent))
+        dial = self._wished[(home, agent)] = self.dials + 1
         asyncio.get_running_loop().call_later(wait, self._fire, dial)
         return await self._until_standing(dial, deadline)
 

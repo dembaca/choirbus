@@ -4185,7 +4185,7 @@ A `hooks.json` of 0.131.0 also shows the failed hook at a launch with `--resume`
 | Step | Failure | System Response |
 |------|---------|----------------|
 | 2 | A forged wish by someone else | Refused by NATS; a reader also drops an anchor that is not the home's owner |
-| 1 | A just-started agent is not in the login's current credential, so NATS refuses the wish | The console server fetches a fresh credential once, without a new login, and publishes once more; refused again, the card shows the reason |
+| 1 | A just-started agent is not in the login's current credential, so NATS refuses the wish | The console server fetches a fresh credential once, without a new login, and publishes once more; a second wish for that agent meanwhile (crown, then reviewer) waits for the same credential; refused again, the card shows the reason |
 | 1 | A crown `on` in a home without a coordinator, a reviewer `on` while the home's hosts state "Designated Reviewers: No" | The console server answers 409 `no_coordinator` or `no_reviewers` and publishes nothing; a `want: end` passes either way |
 | 8 | The owner signs the switch record anew with the same values (Renew, a passkey removed, #1768), or changes only the other switch | Nothing lapses: only a switch turned off for a role lapses that role's open `on` wishes written before it; a running role stays |
 | 8 | A host or the console did not see the "No" (it restarted, or was not connected meanwhile) | Known limit: it treats an open `on` wish as open until it expires |

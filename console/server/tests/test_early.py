@@ -540,3 +540,17 @@ async def test_the_ask_is_checked_again_after_the_wait(console, monkeypatch) -> 
     reader.early = Trigger()  # type: ignore[attr-defined]
     assert (await post(console, body_of()))[0] == 404
     assert reader.sent == []
+
+
+async def test_a_second_wish_for_a_fresh_agent_waits_for_the_renewal_the_first_asked_for() -> None:
+    """RT-6.70: two clicks in quick succession (crown, then reviewer) for an agent that started after the connect:
+    the second waits for the credential the first asked for instead of being refused at once."""
+    trig = early.Trigger(early.Limits(wish=early.Limit(gap=0.0)), lambda: {"dev"})
+    first = asyncio.create_task(trig.renew_for_wish("dev", "a", 0))
+    await settle()
+    second = asyncio.create_task(trig.renew_for_wish("dev", "a", 0))
+    await settle()
+    assert not second.done() and trig.due.is_set()
+    trig.ready(trig.dialing())
+    assert await first and await second
+    assert await trig.renew_for_wish("dev", "a", trig.standing) is False   # that renewal came: no second one
