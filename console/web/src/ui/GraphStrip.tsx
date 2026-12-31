@@ -82,7 +82,8 @@ function HeightNow() {
 /** The fullscreen mode (#1878) as the strip needs it: App holds it (useGraphFull). */
 export type FullMode = {
   on: boolean
-  onToggle: () => void
+  /** `byMouse`: a click with the mouse (Enter and Space give detail 0), which leaves no focus frame behind. */
+  onToggle: (byMouse: boolean) => void
   /** A click on empty space: the detail closes. */
   onEmpty: () => void
   openAsks: number
@@ -94,7 +95,7 @@ function FullButton({ full }: { full?: FullMode }) {
   const label = full.on ? "Leave fullscreen" : "Fullscreen"
   return (
     <button type="button" className="graph-strip__toggle graph-strip__full" aria-label={label} title={label}
-      onClick={full.onToggle}>
+      onClick={(event) => full.onToggle(event.detail > 0)}>
       {full.on ? <Minimize2 size={15} aria-hidden="true" /> : <Maximize2 size={15} aria-hidden="true" />}
     </button>
   )

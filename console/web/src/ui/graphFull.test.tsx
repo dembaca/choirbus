@@ -95,22 +95,33 @@ describe("the fullscreen mode (#1878)", () => {
       expect(p.classes.has("graph-full")).toBe(false)
     })
 
-  it("takes the focus off the fullscreen toggle when Esc leaves, and leaves another focus alone", () => {
+  it("takes the focus off the fullscreen toggle when a mouse click entered it, and leaves another focus alone", () => {
     const p = page(() => Promise.resolve())
-    now().toggle()
+    now().toggle(true)               // the click on the strip's toggle left the focus on it
     expect(now().on).toBe(true)
-    p.doc.activeElement = p.toggle   // the click on the strip's toggle left the focus on it
+    p.doc.activeElement = p.toggle
     p.fire("keydown", "Escape")
     expect(now().on).toBe(false)
     expect(document.activeElement).not.toBe(p.toggle)   // where a page puts it: nowhere, on its body
     expect(p.toggle.blur).toHaveBeenCalledTimes(1)
     // a focus somewhere else is not the mode's to take
-    now().toggle()
+    now().toggle(true)
     expect(now().on).toBe(true)
     p.doc.activeElement = { classList: { contains: () => false }, blur: vi.fn() }
     p.fire("keydown", "Escape")
     expect(now().on).toBe(false)
     expect(p.toggle.blur).toHaveBeenCalledTimes(1)
+  })
+
+  it("leaves the focus on the fullscreen toggle when Enter entered it, its frame too", () => {
+    const p = page(() => Promise.resolve())
+    now().toggle()                   // Enter or Space: detail 0, and the button keeps the focus
+    expect(now().on).toBe(true)
+    p.doc.activeElement = p.toggle
+    p.fire("keydown", "Escape")
+    expect(now().on).toBe(false)
+    expect(p.toggle.blur).not.toHaveBeenCalled()
+    expect(document.activeElement).toBe(p.toggle)   // back where the keyboard came in
   })
 
   it("is left when the Agents page goes, and does not come back with it", () => {
