@@ -168,6 +168,39 @@ func Load(env *Env) (Config, error) {
 	if err := refuseGone(env); err != nil {
 		return Config{}, err
 	}
+	setDefaults(&c)
+	if err := checkPrefixes(&c); err != nil {
+		return Config{}, err
+	}
+	if err := checkPropsPrefix(&c); err != nil {
+		return Config{}, err
+	}
+	if c.Listen == "" {
+		c.Listen = "127.0.0.1:8095"
+	}
+	if err := lists(&c, trustedProxies, homes); err != nil {
+		return Config{}, err
+	}
+	if err := checkRequired(c); err != nil {
+		return Config{}, err
+	}
+	if err := setBotKeep(&c, botKeep); err != nil {
+		return Config{}, err
+	}
+	if err := setBools(&c, hideBotDM, allowHTTP); err != nil {
+		return Config{}, err
+	}
+	if err := checkMMURL(&c); err != nil {
+		return Config{}, err
+	}
+	if err := c.checkLast(consoleURL); err != nil {
+		return Config{}, err
+	}
+	return c, nil
+}
+
+// setDefaults applies the defaults of the settings that may stay empty.
+func setDefaults(c *Config) {
 	if c.KVBucket == "" {
 		c.KVBucket = "BUS_BRIDGE"
 	}
@@ -189,26 +222,31 @@ func Load(env *Env) (Config, error) {
 	if c.Inbox == "" {
 		c.Inbox = "_INBOX_bridge"
 	}
-	if err := checkPrefixes(&c); err != nil {
-		return Config{}, err
-	}
+}
+
+// checkPropsPrefix defaults the props prefix and refuses one that is no props
+// prefix of the homes' rule or longer than their limit.
+func checkPropsPrefix(c *Config) error {
 	if c.Prefix == "" {
 		c.Prefix = "x_"
 	}
 	if !propsPrefix.MatchString(c.Prefix) || reservedPrefixes[c.Prefix] {
-		return Config{}, fmt.Errorf("CB_BRIDGE_PROPS_PREFIX %q is no props prefix: lower-case letters and "+
+		return fmt.Errorf("CB_BRIDGE_PROPS_PREFIX %q is no props prefix: lower-case letters and "+
 			"digits, starting with a letter, ending with _ (for example x_ or abc_), and none the bus "+
 			"or Mattermost writes (a2a_, agent_, from_, override_, webhook_, channel_, disable_, icon_)", c.Prefix)
 	}
 	// The homes' servers refuse a prefix longer than this (a2a.PREFIX_MAX): the
 	// per-turn instructions name it, so the two sides must agree on one limit.
 	if len(c.Prefix) > prefixMax {
-		return Config{}, fmt.Errorf("CB_BRIDGE_PROPS_PREFIX %q is longer than %d characters, the homes' limit",
+		return fmt.Errorf("CB_BRIDGE_PROPS_PREFIX %q is longer than %d characters, the homes' limit",
 			c.Prefix, prefixMax)
 	}
-	if c.Listen == "" {
-		c.Listen = "127.0.0.1:8095"
-	}
+	return nil
+}
+
+// lists reads the two comma-separated lists: the trusted proxies, each an IP
+// or CIDR, and the homes to carry.
+func lists(c *Config, trustedProxies, homes string) error {
 	if trustedProxies != "" {
 		for _, raw := range strings.Split(trustedProxies, ",") {
 			raw = strings.TrimSpace(raw)
@@ -220,7 +258,7 @@ func Load(env *Env) (Config, error) {
 				continue
 			}
 			if _, err := netip.ParsePrefix(raw); err != nil {
-				return Config{}, fmt.Errorf("CB_BRIDGE_TRUSTED_PROXIES %q is no IP or CIDR", raw)
+				return fmt.Errorf("CB_BRIDGE_TRUSTED_PROXIES %q is no IP or CIDR", raw)
 			}
 			c.TrustedProxies = append(c.TrustedProxies, raw)
 		}
@@ -230,78 +268,98 @@ func Load(env *Env) (Config, error) {
 			c.Homes = append(c.Homes, h)
 		}
 	}
+	return nil
+}
+
+// checkRequired refuses a missing required setting, then a bot prefix that
+// does not pair with the admin token or is no username's start.
+func checkRequired(c Config) error {
 	switch {
 	case c.NATSURL == "":
-		return Config{}, fmt.Errorf("CB_BRIDGE_NATS_URL is required")
+		return fmt.Errorf("CB_BRIDGE_NATS_URL is required")
 	case c.SeedFile == "":
-		return Config{}, fmt.Errorf("CB_BRIDGE_NATS_SEED_FILE is required")
+		return fmt.Errorf("CB_BRIDGE_NATS_SEED_FILE is required")
 	case c.MMURL == "":
-		return Config{}, fmt.Errorf("CB_BRIDGE_MM_URL is required")
+		return fmt.Errorf("CB_BRIDGE_MM_URL is required")
 	case c.MMToken == "":
-		return Config{}, fmt.Errorf("CB_BRIDGE_MM_TOKEN_FILE is required")
+		return fmt.Errorf("CB_BRIDGE_MM_TOKEN_FILE is required")
 	case c.MMTeam == "":
-		return Config{}, fmt.Errorf("CB_BRIDGE_MM_TEAM is required")
+		return fmt.Errorf("CB_BRIDGE_MM_TEAM is required")
 	}
 	switch {
 	case c.AdminToken != "" && c.BotPrefix == "":
-		return Config{}, fmt.Errorf("CB_BRIDGE_MM_BOT_PREFIX is required with CB_BRIDGE_MM_ADMIN_TOKEN_FILE")
+		return fmt.Errorf("CB_BRIDGE_MM_BOT_PREFIX is required with CB_BRIDGE_MM_ADMIN_TOKEN_FILE")
 	case c.AdminToken == "" && c.BotPrefix != "":
-		return Config{}, fmt.Errorf("CB_BRIDGE_MM_BOT_PREFIX is set without CB_BRIDGE_MM_ADMIN_TOKEN_FILE: " +
+		return fmt.Errorf("CB_BRIDGE_MM_BOT_PREFIX is set without CB_BRIDGE_MM_ADMIN_TOKEN_FILE: " +
 			"the agents' own bots need the admin token")
 	case len(c.BotPrefix) == 1:
-		return Config{}, fmt.Errorf("CB_BRIDGE_MM_BOT_PREFIX %q is one character: with the 25-character NATS name it "+
+		return fmt.Errorf("CB_BRIDGE_MM_BOT_PREFIX %q is one character: with the 25-character NATS name it "+
 			"would make a username of a Mattermost id's form; use at least two", c.BotPrefix)
 	case c.BotPrefix != "" && !BotPrefix.MatchString(c.BotPrefix):
-		return Config{}, fmt.Errorf("CB_BRIDGE_MM_BOT_PREFIX %q is no username's start: a lower-case letter, "+
+		return fmt.Errorf("CB_BRIDGE_MM_BOT_PREFIX %q is no username's start: a lower-case letter, "+
 			"then at most 31 of a-z, 0-9, '.', '_' and '-'", c.BotPrefix)
 	}
+	return nil
+}
+
+// setBotKeep reads the sweep's keep time: the default, and only with the
+// admin token a duration of at least the minimum.
+func setBotKeep(c *Config, botKeep string) error {
 	c.BotKeep = DefaultBotKeep
 	if v := botKeep; v != "" {
 		if c.AdminToken == "" {
-			return Config{}, fmt.Errorf("CB_BRIDGE_MM_BOT_KEEP is set without CB_BRIDGE_MM_ADMIN_TOKEN_FILE: " +
+			return fmt.Errorf("CB_BRIDGE_MM_BOT_KEEP is set without CB_BRIDGE_MM_ADMIN_TOKEN_FILE: " +
 				"only the agents' own bots are swept")
 		}
 		keep, err := time.ParseDuration(v)
 		if err != nil || keep < MinBotKeep {
-			return Config{}, fmt.Errorf("CB_BRIDGE_MM_BOT_KEEP %q is no duration of at least %s (for example 24h)", v, MinBotKeep)
+			return fmt.Errorf("CB_BRIDGE_MM_BOT_KEEP %q is no duration of at least %s (for example 24h)", v, MinBotKeep)
 		}
 		c.BotKeep = keep
 	}
+	return nil
+}
+
+// setBools reads the two boolean settings, each true or false when set.
+func setBools(c *Config, hideBotDM, allowHTTP string) error {
 	if v := hideBotDM; v != "" {
 		hide, err := strconv.ParseBool(v)
 		if err != nil {
-			return Config{}, fmt.Errorf("CB_BRIDGE_MM_HIDE_BOT_DM %q is neither true nor false", v)
+			return fmt.Errorf("CB_BRIDGE_MM_HIDE_BOT_DM %q is neither true nor false", v)
 		}
 		c.HideBotDM = hide
 	}
 	if v := allowHTTP; v != "" {
 		allow, err := strconv.ParseBool(v)
 		if err != nil {
-			return Config{}, fmt.Errorf("CB_BRIDGE_MM_ALLOW_HTTP %q is neither true nor false", v)
+			return fmt.Errorf("CB_BRIDGE_MM_ALLOW_HTTP %q is neither true nor false", v)
 		}
 		c.MMAllowHTTP = allow
 	}
+	return nil
+}
+
+// checkMMURL refuses a Mattermost URL that is no http(s) URL, and an http one
+// to a host that is not loopback without the explicit opt-in.
+func checkMMURL(c *Config) error {
 	// The bot token goes to Mattermost with every REST call and in the
 	// WebSocket's auth challenge: over http it crosses the network in clear
 	// text. Only a loopback host (a local lab) or the explicit opt-in may
 	// have it (#131).
 	u, err := url.Parse(c.MMURL)
 	if err != nil {
-		return Config{}, fmt.Errorf("CB_BRIDGE_MM_URL does not parse: %w", err)
+		return fmt.Errorf("CB_BRIDGE_MM_URL does not parse: %w", err)
 	}
 	if u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return Config{}, fmt.Errorf("CB_BRIDGE_MM_URL %s is no http(s) URL", u.Redacted())
+		return fmt.Errorf("CB_BRIDGE_MM_URL %s is no http(s) URL", u.Redacted())
 	}
 	c.MMPlainHTTP = u.Scheme == "http" && !netloc.Loopback(u.Hostname())
 	if c.MMPlainHTTP && !c.MMAllowHTTP {
-		return Config{}, fmt.Errorf("CB_BRIDGE_MM_URL %s is http to a host that is not loopback: the bot "+
+		return fmt.Errorf("CB_BRIDGE_MM_URL %s is http to a host that is not loopback: the bot "+
 			"token would cross the network in clear text; use https, or set CB_BRIDGE_MM_ALLOW_HTTP=true "+
 			"on a network you trust", u.Redacted())
 	}
-	if err := c.checkLast(consoleURL); err != nil {
-		return Config{}, err
-	}
-	return c, nil
+	return nil
 }
 
 // checkLast checks the bridge's own names (checkCalloutNames) and the release
