@@ -66,19 +66,34 @@ export function useFollowOffer(ask: Ask, answers: readonly string[]): FollowOffe
   return offerFor(ask, answers, useContext(FollowOffersContext), Math.floor(Date.now() / 1000))
 }
 
+/** What the read comes back with: the homes of other people with their names, the person's own agents signed in
+ * now, and what the key list says. */
+type OffersRead = { member: MemberHome[]; names: Record<string, string>; mine: ReadonlySet<string>; keys: KeyState }
+
+/** The offers' read, once: the three lists together, the key list asked only where an unsigned follow depends on
+ * it (`keysFor`). */
+async function readOffers(api: ConsoleApi, anchor: string): Promise<OffersRead> {
+  const [h, agents, keys] = await Promise.all([api.homes(), api.myAgents(), keysFor(api, anchor)])
+  return { member: h.member ?? [], names: h.names, mine: new Set((agents?.agents ?? []).map((a) => a.name)), keys }
+}
+
+/** Whether the Manage page is on and the anchor known, and the anchor itself. */
+function offersGate(me: Operator | null): { anchor: string; on: boolean } {
+  const anchor = me?.anchor ?? ""
+  return { anchor, on: me !== null && me.homes !== false && anchor !== "" }
+}
+
 /** The Asks page's read for the offers: the person's homes list and her own agents, once; none
  * while the Manage page is off, the anchor is not known, or either list does not come (an offer
  * is never an error). */
 export function useFollowOffers(api: ConsoleApi, me: Operator | null, onFollow: ((home: string) => void) | undefined): FollowOffers | null {
-  const anchor = me?.anchor ?? ""
-  const on = me !== null && me.homes !== false && anchor !== "" && onFollow !== undefined
-  const [got, setGot] = useState<{ member: MemberHome[]; names: Record<string, string>; mine: ReadonlySet<string>; keys: KeyState } | null>(null)
+  const { anchor, on: pageOn } = offersGate(me)
+  const on = pageOn && onFollow !== undefined
+  const [got, setGot] = useState<OffersRead | null>(null)
   useEffect(() => {
     if (!on) return
     let live = true
-    Promise.all([api.homes(), api.myAgents(), keysFor(api, anchor)]).then(([h, agents, keys]) => {
-      if (live) setGot({ member: h.member ?? [], names: h.names, mine: new Set((agents?.agents ?? []).map((a) => a.name)), keys })
-    }).catch(() => { /* no offer */ })
+    readOffers(api, anchor).then((read) => { if (live) setGot(read) }).catch(() => { /* no offer */ })
     return () => { live = false }
   }, [api, on, anchor])
   if (!on || got === null || got.member.length === 0) return null
