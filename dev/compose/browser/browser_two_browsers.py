@@ -149,6 +149,7 @@ def test_after_the_passkey_is_gone_only_start_over_signs_anew(
     passkey.refuse(False)
     sign_picked(page, default_settings(page), asks)     # what was picked is still picked
     assert passkey.signatures() == before + 1, "the passkey signed once"
+    assert sent() >= 1, "the page sent the setting where the test counts: so the 0 above says something"
     _stands(page, "Nobody")
     expect(setting_says(page, CANCELLED)).to_have_count(0)
     one.info_until("foreign_requests", lambda f: f.get("level") == "nobody")
@@ -161,6 +162,7 @@ def test_after_the_passkey_is_gone_only_start_over_signs_anew(
     remove_passkey(page, DEVICE)
     expect(setting_says(page, CHANGED)).to_be_visible(timeout=READ_MS)
     _locked(page)
+    expect(start_over(page)).to_be_enabled()
 
     # the same in a browser that never had a copy
     second = new_context().new_page()
