@@ -32,8 +32,8 @@ is still printed. No test begins so late that `run.sh`'s limit for all of them c
 
 **It runs only on a GitHub Actions runner.** `run.sh` and the tests refuse to start anywhere else: the script
 seeds and throws away the default stack, and a browser does not start in the sandboxes agents run in.
-[`browser.yml`](../../../.github/workflows/browser.yml) calls it for a push to `test/1810-browser` and uploads
-the screenshots; everything that may change is here, not in the workflow.
+[`browser.yml`](../../../.github/workflows/browser.yml) calls it once a night on `dev`, by hand
+(`gh workflow run browser.yml --ref <branch>`) and for a push to `test/1810-browser`, and uploads the screenshots; everything that may change is here, not in the workflow.
 
 | File | What it is |
 | --- | --- |
