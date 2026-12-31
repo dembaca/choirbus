@@ -751,6 +751,22 @@ def terminal_line(item: Locator) -> Locator:
     return item.get_by_text("answer at the agent's terminal")
 
 
+# The console's own route for a permission prompt's answer (#1380): one section for the person's prompts, each row
+# named by the tool, the agent and the request's id. A test finds a row by what the prompt says instead, since that is
+# the one word of it the test wrote itself.
+PROMPTS = "Permission prompts"
+
+
+def prompt_row(page: Page, says: str) -> Locator:
+    """One permission prompt on the Asks page, by the description the asking host gave it."""
+    return page.get_by_role("region", name=PROMPTS, exact=True).get_by_role("listitem").filter(has_text=says)
+
+
+def prompt_button(item: Locator, name: str) -> Locator:
+    """"Allow" or "Deny" on a prompt's row."""
+    return item.get_by_role("button", name=name, exact=True)
+
+
 def show_asks(page: Page, state: str) -> None:
     """The Asks page's filter: "Open", "Answered" or "All"."""
     page.get_by_role("group", name="Show the asks").get_by_role("button", name=state, exact=True).click()

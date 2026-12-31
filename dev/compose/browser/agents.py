@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import shutil
 import tempfile
 import threading
@@ -17,6 +18,11 @@ from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
+from choirbus import permission
+from mcp import ClientSession
+from mcp.client.extension import NotificationBinding
+from mcp_types import Implementation
+from pydantic import BaseModel
 from scrub import no_ids
 from smoke_common import BRIDGE_SILENT, Agent, events_until
 from smoke_rows_signed import MERGE
@@ -27,17 +33,54 @@ NO_WORD_YET = "no fresh word from the bridge"
 FIRST_LOOK_SEC = 2      # past the second in which a host first looked for a signed setting
 END_SEC = 30            # for an agent's server to end, from when it is told to
 JOIN_SEC = 10           # and then for its thread
+PROMPT_SEC = 90         # for a host's own permission prompt to reach the person's page
+
+
+class _Verdict(BaseModel):
+    """What the server sends its host once the person answered: these two keys and no other."""
+    model_config = {"extra": "forbid"}
+    request_id: str
+    behavior: str
+
+
+class _Notice(BaseModel):
+    """Any notification a client sends: the host's word that it opened a prompt for a tool."""
+    method: str = ""
+    params: dict[str, Any] = {}
 
 
 class _Elsewhere(Agent):
-    """Its files in a folder of their own."""
+    """Its files in a folder of their own; `host`: it plays Claude Code, the host of the session, and not only the
+    MCP server's client — it opens permission prompts and keeps every verdict the server sends it."""
 
-    def __init__(self, name: str, person: str, home: str, **env: str) -> None:
-        super().__init__(name, approver=person, CB_AGENT_HOMES=home, CB_TRUSTED_HUMANS=person, **env)
+    def __init__(self, name: str, person: str, home: str, host: bool = False, **env: str) -> None:
+        super().__init__(name, approver=person, CB_AGENT_HOMES=home, CB_TRUSTED_HUMANS=person,
+                         **({"CB_CHANNEL_PUSH": "1"} if host else {}), **env)
         self.folder = Path(tempfile.mkdtemp(prefix="cb-"))
         self.home = self.folder / name
         self.work = self.home / "work"
         self.log_path = self.home / "server.log"
+        self.host = host
+        self.verdicts: list[tuple[str, str]] = []     # (request id, behavior), in the order they came
+
+    def client(self, read: Any, write: Any) -> ClientSession:
+        if not self.host:
+            return super().client(read, write)
+
+        async def verdict(got: _Verdict) -> None:
+            self.verdicts.append((got.request_id, got.behavior))
+
+        return ClientSession(read, write, client_info=Implementation(name="claude-code", version="2.1.300"),
+                             notification_bindings=[
+                                 NotificationBinding(method=permission.VERDICT, params_type=_Verdict, handler=verdict)])
+
+    async def asks(self, rid: str, says: str, command: str) -> None:
+        """The host opens a prompt for a `Bash` call: the tool, a description, and the call's arguments as JSON.
+        `input_preview` is what the person's page shows, so it holds nothing of a secret."""
+        assert self.session is not None
+        await self.session.send_notification(_Notice(method=permission.REQUEST, params={   # type: ignore[arg-type]
+            "request_id": rid, "tool_name": "Bash", "description": says,
+            "input_preview": json.dumps({"command": command, "description": says}, ensure_ascii=False)}))
 
     async def start_again(self, home: str) -> None:
         """Its server ends and starts anew in another home, with the same files: the login that is kept there needs no
@@ -52,12 +95,12 @@ class _Elsewhere(Agent):
 class BusAgent:
     """An agent of `person`'s in `home`, on the bus once `start` returns; `env`: further settings of its host."""
 
-    def __init__(self, name: str, person: str, home: str, **env: str) -> None:
+    def __init__(self, name: str, person: str, home: str, host: bool = False, **env: str) -> None:
         self.person = person
         self.home = home
         self.name = ""      # the name people see: its bot's, or its bus name while the bridge's record of the bot is not read
         self.ident = ""     # its name on the bus, which stays the same in every home
-        self._agent = _Elsewhere(name, person, home, **env)
+        self._agent = _Elsewhere(name, person, home, host=host, **env)
         self._loop = asyncio.new_event_loop()
         self._thread = threading.Thread(target=self._loop.run_forever, name=f"agent {name}", daemon=True)
         self._up: Future[None] = Future()
@@ -191,6 +234,21 @@ class BusAgent:
         need = f"Merge PR {number} into dev?"
         return self.ask(**{**MERGE, "need": need, "object": f"org/app#{number}"}, answers=["go", "no-go"],
                         context="All checks passed."), need
+
+    def asks(self, rid: str, says: str, command: str) -> str:
+        """The host opens a permission prompt for a `Bash` call and gives the request's id: five letters, as Claude
+        Code makes them. `says` is what the person reads on their page."""
+        self._run(self._agent.asks(rid, says, command), 30)
+        return rid
+
+    def verdict(self, rid: str, behavior: str, timeout: float = PROMPT_SEC) -> None:
+        """Whether the host got the verdict of that request: the answer the person gave, back over its own session.
+        This is what "the host really got it" means, and it is the server's word, not the page's."""
+        end = time.monotonic() + timeout
+        while (rid, behavior) not in self._agent.verdicts:
+            if time.monotonic() > end:
+                raise StepFailed(f"the host got no verdict for its prompt within {timeout:.0f} s")
+            time.sleep(1)
 
     def answer_to(self, ask: str, timeout: float = 45) -> dict[str, Any]:
         """The answer to `ask` as the agent gets it, {} when none comes."""
