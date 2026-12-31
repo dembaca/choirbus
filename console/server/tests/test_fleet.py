@@ -79,6 +79,49 @@ def test_presence_and_freshness_by_the_servers_clock() -> None:
     assert abs(f.server_now - 1090.0) < 0.05
 
 
+def test_the_last_delivery_stamp_moves_only_on_an_accepted_delivery() -> None:
+    f = Fleet()
+    subject, data = presence("agent-a", "dion", "online")
+    assert f.last_delivery_at == 0.0
+    assert not f.on_delivery(subject, data, None, "PRESENCE", "console")  # dropped: no metadata
+    assert f.last_delivery_at == 0.0  # a dropped delivery leaves no stamp
+    assert f.on_delivery(subject, data, ack("PRESENCE", "console", 1, 1, 1000.0), "PRESENCE", "console")
+    assert f.last_delivery_at > 0.0  # the accepted one stamps it
+
+
+def test_subjects_outside_the_routes_are_dropped_before_any_handler() -> None:
+    counted: list[int] = []
+    f = Fleet(count=lambda: counted.append(1))
+    good = ack("PRESENCE", "console", 1, 1, 1000.0)
+    for subject in (
+        "presence.dion",                     # too few segments for any route
+        "presence.dion.agent-a.extra",        # too many for the presence route, no kind matches
+        "presence.strange.dion.agent-a",      # a kind no route knows
+        "presence.crown.Dev.agent-a",         # the channel is not CHANNEL_RE's form
+        "presence.member.dev._agent",         # the agent is not agent_ok's form
+    ):
+        assert not f.on_delivery(subject, b"{}", good, "PRESENCE", "console"), subject
+    assert counted == []  # no handler ran: the guards dropped them, nothing unreadable was counted
+
+
+def test_an_attestation_outside_v1_or_older_than_the_kept_one_is_dropped() -> None:
+    f = Fleet()
+    subject, data = atestation("agent-a", "dion", [("dion", "dion")], exp=2000.0)
+    assert f.on_delivery(subject, data, ack("PRESENCE", "console", 1, 1, 1000.0), "PRESENCE", "console")
+    # an older redelivery of the same record changes nothing and says so
+    assert not f.on_delivery(subject, data, ack("PRESENCE", "console", 1, 1, 900.0), "PRESENCE", "console")
+    # another version of the record is not this route's
+    assert not f.on_delivery("presence.attest.agent-a.v2", data,
+                             ack("PRESENCE", "console", 2, 2, 1100.0), "PRESENCE", "console")
+
+
+def test_an_older_member_record_is_dropped_and_says_so() -> None:
+    f = Fleet()
+    subject = "presence.member.dev.agent-a"
+    assert f.on_delivery(subject, b'{"v": 1}', ack("PRESENCE", "console", 2, 2, 1002.0), "PRESENCE", "console")
+    assert not f.on_delivery(subject, b'{"v": 1}', ack("PRESENCE", "console", 1, 1, 1001.0), "PRESENCE", "console")
+
+
 def test_bye_is_offline_and_cards_mark_unknown() -> None:
     f = Fleet()
     subject, data = presence("agent-demo-a1b2c3", "dion", "bye")

@@ -329,6 +329,23 @@ def test_a_consumer_made_anew_forgets_the_held_asks() -> None:
     assert [r["id"] for r in f.asks()] == [mm(3)]
 
 
+def test_a_consumer_made_anew_forgets_the_hints_too() -> None:
+    """RT-6.43 step 6: the hints go with the asks — a replayed ask is not marked by a hint
+    the new consumer may never re-deliver."""
+    from choirbus import askhint
+    rec = encode_ask_record([OpenAsk(mm(1), "approval", "dion", "Merge?", int(NOW) - 60)], int(NOW))
+    f = fleet_with((A, "dev", rec, NOW))
+    body = askhint.encode([askhint.AskHint(mm(1), "+1", int(NOW) - 5)], int(NOW))
+    f.on_delivery(f"presence.askhint.dev.{A}", body, ack("PRESENCE", "console", 90, NOW), "PRESENCE", "console")
+    rows = {r["id"]: r for r in f.asks("dion")}
+    assert rows[mm(1)]["unsigned_reaction"] == {"emoji": "+1", "at": (int(NOW) - 5) * 1000}
+    # the consumer is made anew and replays the ask, but not the hint
+    anew = f"$JS.ACK.PRESENCE.console.1.10.1.{int((NOW + 1) * 1e9)}.0"
+    f.on_delivery(f"presence.ask.dev.{A}", rec, anew, "PRESENCE", "console", anew=True)
+    rows = {r["id"]: r for r in f.asks("dion")}
+    assert "unsigned_reaction" not in rows[mm(1)]
+
+
 def test_an_answered_ask_stays_answered_past_24_hours() -> None:
     """#1820, RT-6.43 step 6: `expired` is an ask nobody answered in time; one answered before its
     agent ended it says `answered` at any age."""
