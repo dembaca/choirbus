@@ -83,10 +83,13 @@ class AppServer:
         await self.request("initialize", {"clientInfo": {"name": "choirbus", "version": "1"}})
         await self.socket.send(json.dumps({"method": "initialized"}))
 
-    async def status(self) -> str:
+    async def read_thread(self) -> dict[str, Any]:
         reply = await self.request("thread/read", {"threadId": self.thread})
         thread = reply["thread"]
-        return str(thread["status"]["type"]) if thread["id"] == self.thread else ""
+        return thread if thread["id"] == self.thread else {}
+
+    async def set_name(self, name: str) -> None:
+        await self.request("thread/name/set", {"threadId": self.thread, "name": name})
 
     async def wake(self) -> None:
         await self.request("turn/start", {"threadId": self.thread, "input": [], "toolOutput": {
@@ -95,8 +98,10 @@ class AppServer:
 
 
 class Listener:
-    def __init__(self) -> None:
+    def __init__(self, joined_name: Callable[[], str] = str) -> None:
         self.thread = ""
+        self._joined_name = joined_name
+        self._named = False
         self.task: asyncio.Task[None] | None = None
         self.paused = False
         self.state = "waiting for a trusted Codex Stop hook"
@@ -138,14 +143,31 @@ class Listener:
             self.state = "local Codex app server unavailable; checking by polling"
             log.debug("Codex wake unavailable: %s", type(exc).__name__)
 
+    async def _inspect(self, app: AppServer) -> str:
+        thread = await app.read_thread()
+        if not thread:
+            return ""
+        status = str(thread["status"]["type"])
+        if status in ("active", "idle") and not self._named and (alias := self._joined_name()):
+            title = thread.get("name") or ""
+            prefix = f"{alias} · "
+            if title != alias and not title.startswith(prefix):
+                try:
+                    await app.set_name(prefix + title if title else alias)
+                except (OSError, TimeoutError, WebSocketException) as exc:
+                    log.debug("Codex thread name unavailable: %s", type(exc).__name__)
+                    return status
+            self._named = True
+        return status
+
     async def _listen(self, app: AppServer, check: WakeCheck) -> None:
         # Stop runs before the turn ends, so the first read may still report active.
-        status = await app.status()
+        status = await self._inspect(app)
         while status in ("active", "idle"):
             self.state = "listening"
             life.sign()
             pending = await check()
-            status = await app.status()
+            status = await self._inspect(app)
             if not pending.get("wake"):
                 self.drained()
                 continue

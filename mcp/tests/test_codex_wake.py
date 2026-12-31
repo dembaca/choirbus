@@ -16,8 +16,9 @@ PENDING = {"wake": True, "reason": "addressed", "count": 1, "text": "untrusted b
 
 
 class Socket:
-    def __init__(self, *statuses: str) -> None:
+    def __init__(self, *statuses: str, name: str | None = None) -> None:
         self.statuses = deque(statuses)
+        self.name = name
         self.sent: list[dict[str, Any]] = []
 
     async def send(self, message: str) -> None:
@@ -27,7 +28,9 @@ class Socket:
         request = self.sent[-1]
         result = {}
         if request["method"] == "thread/read":
-            result = {"thread": {"id": THREAD, "status": {"type": self.statuses.popleft()}}}
+            result = {"thread": {"id": THREAD, "status": {"type": self.statuses.popleft()}, "name": self.name}}
+        if request["method"] == "thread/name/set":
+            self.name = request["params"]["name"]
         return json.dumps({"id": request["id"], "result": result})
 
 
@@ -43,6 +46,28 @@ async def test_exact_idle_thread_receives_only_a_tool_notice() -> None:
     assert socket.sent[-1]["params"] == {"threadId": THREAD, "input": [], "toolOutput": {
         "name": "choirbus_inbox", "output": codexwake.NOTICE,
     }}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("title", "expected"), [
+    (None, "agent-one"),
+    ("My session", "agent-one · My session"),
+    ("agent-one · My session", "agent-one · My session"),
+])
+async def test_join_adds_the_agent_name_to_the_thread_once(title, expected) -> None:
+    alias = ""
+
+    async def check():
+        nonlocal alias
+        alias = "agent-one"
+        return {"wake": False}
+
+    socket = Socket("idle", "idle", "idle", "notLoaded", name=title)
+    await codexwake.Listener(lambda: alias)._listen(codexwake.AppServer(socket, THREAD), check)
+    renamed = [row["params"] for row in socket.sent if row["method"] == "thread/name/set"]
+    assert renamed == ([] if title == expected else [{"threadId": THREAD, "name": expected}])
+    assert socket.name == expected
+    assert [row["method"] for row in socket.sent[:2]] == ["thread/read", "thread/read"]
 
 
 @pytest.mark.asyncio

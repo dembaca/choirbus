@@ -59,7 +59,6 @@ from .sandbox import corral_sandbox, sandbox_refusal
 from .websocket_inbox import FYI_EVENTS, OWN_EVENTS, REMARK, WebSocketInbox, channel_type
 
 log = logging.getLogger(__name__)
-_codex_listener = codexwake.Listener()
 
 CROWN = a2a.symbol(Mark.CROWN)
 
@@ -1835,6 +1834,16 @@ def _on_the_bus(client: BusClient) -> bool:
     on the bus, and `for_person` says why once the start gave up the first time (RT-6.48 step 20)."""
     port = compose.nats_port_of(client)
     return bool(identity.key_now(client)) and (port is None or port.started) and not _offline(client)
+
+
+def _codex_joined_name() -> str:
+    client = _client
+    if client is not None and not lease.has_left() and _on_the_bus(client):
+        return session_file.nats_alias() or identity.nats_name(client) or ""
+    return ""
+
+
+_codex_listener = codexwake.Listener(_codex_joined_name)
 
 
 def _link_line(client: BusClient | None) -> dict[str, Any]:

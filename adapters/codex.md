@@ -58,6 +58,21 @@ If your Codex client does not advertise URL elicitation, set
 `CB_RESPONSIBLE_HUMAN` to the same username as `?owner=` and restart. In that
 case, the existing device-login flow shows its link and code in the reply.
 
+## Show the agent name in the terminal title
+
+With the trusted Choirbus hooks and the local shared app server, the plugin
+automatically adds the Choirbus agent name to the Codex thread title after
+joining. It keeps any existing title after the name and updates the thread
+once per running Choirbus server. To show that title in the terminal tab, add
+this setting to your existing `[tui]` section in `~/.codex/config.toml`:
+
+```toml
+[tui]
+terminal_title = ["thread-title"]
+```
+
+Use the `thread-id` title setting below if you use the live tmux segment.
+
 ## Choirbus in the tmux status bar
 
 In `~/.codex/config.toml`, set the terminal title to the thread ID. If you already
