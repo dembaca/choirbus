@@ -6,6 +6,7 @@
 #   ./ci.sh plain                # rows 1-12, 15-20 and 25: what a person checks in the lab, no profile
 #   ./ci.sh long                 # rows 22, 23, 24 and 26: the ones that take minutes each
 #   ./ci.sh quickstart           # rows 13, 14 and 21: the quick start profile, its own stack
+#   ./ci.sh scripted            # the testrig's scripted rows on the stack (#1810: the same lab, real services)
 #   ./ci.sh browser-alone        # the browser part of that name: browser/run.sh takes its own stack up and down
 #   ./ci.sh browser-quickstart   # the same on the quick start profile
 #
@@ -25,9 +26,9 @@ fi
 
 PART=${1:-}
 case $PART in
-    plain | long | quickstart | browser-alone | browser-quickstart) ;;
+    plain | long | quickstart | scripted | browser-alone | browser-quickstart) ;;
     *)
-        echo "ci.sh takes a part: plain, long, quickstart, browser-alone, browser-quickstart (got '${PART:-}')" >&2
+        echo "ci.sh takes a part: plain, long, quickstart, scripted, browser-alone, browser-quickstart (got '${PART:-}')" >&2
         exit 2
         ;;
 esac
@@ -108,6 +109,10 @@ case $PART in
         ROWS=(13 14 21)
         SEED=--quickstart
         ;;
+    scripted)
+        ROWS=()  # its rows are the testrig's, run below; the seed is the plain stack
+        SEED=--up
+        ;;
 esac
 
 # The limits are guesses, and stand beside the phase they bound: only two rows have a measured time (24 about
@@ -118,6 +123,7 @@ case $PART in
     plain) SEED_LIMIT=10 ROWS_LIMIT=30 ;;
     long) SEED_LIMIT=10 ROWS_LIMIT=60 ;;
     quickstart) SEED_LIMIT=12 ROWS_LIMIT=30 ;;
+    scripted) SEED_LIMIT=12 ROWS_LIMIT=30 ;;
 esac
 DOWN_LIMIT=3
 
@@ -157,6 +163,14 @@ seedlines() {
 
 # The counts of a smoke run and the measures its rows printed, from the raw log - only these two forms, which
 # hold no secret. A run that stopped before its last line shows no counts, and that is that.
+# scriptedcounts <log>: a pytest run's own counts in the summary's counts line. pytest prints what it ran last,
+# and only numbers go in - the line holds no text of a row's.
+scriptedcounts() {
+    local log=$1 n
+    n() { grep -Eo "[0-9]+ $1" "$log" | tail -n 1 | grep -Eo '[0-9]+' || true; }
+    summary "- **scripted**: $(n passed | sed 's/^$/0/') passed, $(n failed | sed 's/^$/0/') failed, 0 known failures, $(n skipped | sed 's/^$/0/') not run"
+}
+
 counts() {
     local log=$1 line
     line=$(grep -Eo '[0-9]+ passed, [0-9]+ failed, [0-9]+ known failures, [0-9]+ not run' "$log" | tail -n 1 || true)
@@ -210,6 +224,33 @@ phase "stack up ($PART)" "$SEED_LIMIT" seed "$COMPOSE/seed.sh" "$SEED" ||
 say "memory with the stack up"
 free -m || true
 docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' || true
+
+if [ "$PART" = scripted ]; then
+    # The testrig's rows, not smoke.sh's: they take the stack as their lab (CB_STACK_LAB=1, dev/compose/stack_lab.py)
+    # and bring their own nats-server only when it is no stack. Their results go through logcheck.py as the rows do.
+    rc=0
+    # The interpreter is the MCP server's own environment, as it is for the smoke rows (smoke.sh:13-16):
+    # smoke_common imports the mcp SDK and approve.py beside it, and each agent is mcp/.venv/bin/choirbus-mcp,
+    # which this sync makes. The testrig's own environment has neither (testrig/pyproject.toml) and serves the
+    # rows on a laptop, where CB_STACK_LAB is not set. Its src goes on the path for bus_testrig, dev/compose for
+    # smoke_common and approve.
+    phase "mcp env" 6 mcpenv uv sync --locked --directory "$REPO/mcp" || {
+        rc=$?
+        show "uv sync, the MCP server's environment" "$LOGS/mcpenv" --tail 40
+        exit "$rc"
+    }
+    # Only the rows that take their lab as an argument run here: the others bring a lab of their own.
+    # `--tb=short`: a long traceback prints a frame's arguments, and `approve()` hands the login's link and
+    # code to `subprocess.run` as arguments (jm53, n1:ai-agent-bus-dev:76399). `--assert=plain`: a rewritten
+    # assertion prints the values it compared, and this log is public (7dw7, n1:ai-agent-bus-dev:76412).
+    phase "rows scripted" "$ROWS_LIMIT" rows \
+        env CB_STACK_LAB=1 PYTHONPATH="$COMPOSE:$REPO/testrig/src" \
+        uv run --directory "$REPO/mcp" --no-sync python -m pytest -q --tb=short --assert=plain \
+        "$REPO/testrig/tests/test_scripted_agent.py" -k first_seconds || rc=$?
+    scriptedcounts "$LOGS/rows"
+    show "scripted rows, part $PART" "$LOGS/rows" --tail 120
+    exit "$rc"
+fi
 
 rc=0
 phase "rows $PART" "$ROWS_LIMIT" rows "$COMPOSE/smoke.sh" "${ROWS[@]}" || rc=$?

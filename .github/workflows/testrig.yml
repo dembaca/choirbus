@@ -1,8 +1,9 @@
 name: testrig
 
 # A dispatched run names its stops, so nightly-dev.yml on main can tell a run with 50
-# (the nightly statistic) from one with 5; every other run keeps its default name.
-run-name: ${{ github.event_name == 'workflow_dispatch' && format('testrig full run, {0} stops', inputs.stops) || '' }}
+# (the nightly statistic) from one with 5; every other run keeps its default name. A run of one
+# compose part names that part instead, since one part of ninety minutes is not a full run.
+run-name: ${{ github.event_name == 'workflow_dispatch' && (inputs.part != 'all' && format('testrig {0} part, {1} stops', inputs.part, inputs.stops) || format('testrig full run, {0} stops', inputs.stops)) || '' }}
 
 # The fault-run harness has its own project and its own job (condition 1 of
 # the build order's approval): a move that touches mcp/pyproject.toml does not
@@ -43,6 +44,15 @@ on:
         type: choice
         options: ["5", "50"]
         default: "5"
+      part:
+        # The choice of one compose part (dev/compose/ci.sh), for a run that proves one of them: `all`
+        # is everything a dispatch runs today, and it is what a dispatch without a part gets, nightly's
+        # included. A named part runs alone and leaves the harness jobs and the full NATS run aside.
+        # A fixed list, so that no free text reaches a shell line.
+        description: "one compose part alone, or all of them"
+        type: choice
+        options: [all, plain, long, quickstart, scripted, browser-alone, browser-quickstart]
+        default: "all"
 
 permissions:
   contents: read
@@ -63,7 +73,7 @@ jobs:
   harness-suite:
     # A PR, a push and a dispatch (by hand or by nightly-dev.yml on main) run the
     # small harness; a dispatch runs the full job below beside it.
-    if: ${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (github.event_name != 'pull_request' || github.base_ref != 'dev' || contains(github.event.pull_request.labels.*.name, 'ci')) }}
+    if: ${{ (github.event_name != 'workflow_dispatch' || inputs.part == 'all') && (github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (github.event_name != 'pull_request' || github.base_ref != 'dev' || contains(github.event.pull_request.labels.*.name, 'ci')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
@@ -106,7 +116,7 @@ jobs:
 
   harness-rigs:
     # The same gate as the suite's job: the rigs are part of the small harness.
-    if: ${{ (github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (github.event_name != 'pull_request' || github.base_ref != 'dev' || contains(github.event.pull_request.labels.*.name, 'ci')) }}
+    if: ${{ (github.event_name != 'workflow_dispatch' || inputs.part == 'all') && (github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch') && (github.event_name != 'pull_request' || github.base_ref != 'dev' || contains(github.event.pull_request.labels.*.name, 'ci')) }}
     runs-on: ubuntu-latest
     # The NATS rigs take a few minutes (the take-over's staleness waits are the
     # finding, ~90-150 s each); 20 keeps room for a slow runner.
@@ -151,7 +161,7 @@ jobs:
   # holder's presence to go stale (about 90-150 s each), so 50 stops are long; it
   # runs nightly and on demand only.
   full-nats:
-    if: github.event_name == 'workflow_dispatch'
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.part == 'all' }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     defaults:
@@ -246,7 +256,9 @@ jobs:
       # then names every part that broke, not the first.
       fail-fast: false
       matrix:
-        part: [plain, long, quickstart, browser-alone, browser-quickstart]
+        # A dispatched run names one part (`inputs.part`, above) and runs that one alone, about as long as
+        # the part takes; `all` - which a dispatch without a part gets too - runs the six, on a runner each.
+        part: ${{ github.event_name == 'workflow_dispatch' && inputs.part != 'all' && fromJSON(format('["{0}"]', inputs.part)) || fromJSON('["plain", "long", "quickstart", "scripted", "browser-alone", "browser-quickstart"]') }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:

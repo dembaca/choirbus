@@ -881,6 +881,34 @@ class LocalLab:
         """Every process the lab started: each agent's processes and each nats-server."""
         return [*(p for agent in self.agents.values() for p in agent.pids), *self.server_pids]
 
+    #: the home the rows name (`n1:<home>:<seq>`); the stack's provider has its own
+    home = HOME
+
+    async def unbound(self, agent: str, names: Collection[str] | None = None, timeout: float = 30.0) -> None:
+        """Until no ended process's subscription holds a consumer of this agent (#213), as the rows wait before a
+        person's event is pushed: the stand-in keeps what a `bye` would remove (`Login.unbound`)."""
+        login = self.login
+        assert login is not None
+        await login.unbound(agent, names or [], timeout)
+
+    async def chosen(self, agent: str, ask: int, want: str, wait_sec: float = 5.0) -> dict[str, Any]:
+        """The ask's entry in the session's ask record once it names `want` as chosen, or as it stands after
+        `wait_sec` (`presence.ask.<home>.<agent>`, RT-6.43 step 5; {} when the record does not name it)."""
+        deadline = time.monotonic() + wait_sec
+        while True:
+            entry = await self._ask_record(agent, ask)
+            if entry.get("chosen") == want or time.monotonic() > deadline:
+                return entry
+            await asyncio.sleep(0.25)
+
+    async def _ask_record(self, agent: str, ask: int) -> dict[str, Any]:
+        login = self.login
+        assert login is not None
+        got = await login.api("$JS.API.STREAM.MSG.GET.PRESENCE",
+                              {"last_by_subj": f"presence.ask.{HOME}.{agent}"})
+        body = json.loads(_b64(got["message"]["data"]))
+        return next((x for x in body.get("asks") or () if x.get("mm") == f"n1:{HOME}:{ask}"), {})
+
     async def __aenter__(self) -> LocalLab:
         try:
             await self._up()
