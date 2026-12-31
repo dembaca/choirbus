@@ -878,6 +878,42 @@ The server adds `v` and `kind`, publishes the rest unchanged, and takes the home
 - **A try that reached nobody** (503, or 403 from NATS) is no repeat, but it counts for both limits, as for an ask: the same body goes again after ten seconds.
 - **A late `refused`** of an earlier try may show for a moment as the result of the new one: the messages name no try.
 
+## Over HTTP: a waiting join in the console
+
+[ADR-040](arc42/09-architecture-decisions.md#adr-040-a-join-through-the-harnesss-sign-in-dialog-the-console-showing-a-waiting-device-login)
+(#1302; the JSON agreed in the thread of n1:ai-agent-bus-dev:28145). A host that has passed its settings check
+announces itself here, so the person sees the join waiting in the console. No login:
+
+```
+POST /join/v1/pending   application/json (else 415), at most 1 KiB (413)
+```
+
+Every key exact and none twice (400 with `{"error":"bad_request","field":"<key>"}`, never the value):
+
+| Request | Body | Answer |
+|---------|------|--------|
+| create | `{"v":1,"owner","home","host","project","harness"}` | `{"id":"<32 hex>","renew_sec":120,"ttl_sec":600}` |
+| renew | `{"v":1,"id"}` | `{"ttl_sec":600}`, or 410 `{"error":"gone"}` for an entry that ended or ran out, which the host answers with a new one |
+| end | `{"v":1,"id","end":true}` | 200 `{}` for any id, known or not |
+
+The owner is `[A-Za-z0-9._@-]{1,64}`, the home a channel name, host and project 1 to 64 printable characters, the
+harness one of `claude-code`, `opencode`, `pi`, `codex`, `cursor`, `vibe`, `other`.
+
+Bounds: 3 open entries per owner, 10 per source network (the /24 of an IPv4 address, the /64 of an IPv6 one) and
+30 posts a minute per source network, a bad post counted; 429 `{"error":"limit"}` carries `Retry-After`. The source
+address is the connection's peer, or, from a peer in `CB_CONSOLE_TRUSTED_PROXIES`, the client its
+`X-Forwarded-For` names (the rule of the served settings' bound, as the bridge reads it), so hosts behind an
+ingress do not share one network; a forged header from any other peer counts for nothing. The route answers 404 only
+where it does not exist (a console before 0.131.0). A refusal at the console (429, 410, 400) never stops the host's
+login: the row is missing, nothing more.
+
+The owner's page reads `GET /v1/join-pending` (a login required): the entries whose owner is the person's username,
+each with home, host, project, harness, source address and time but never its id, and `sign_in`, the console's own
+`CB_LOGIN_ISSUER` + `/device` (null where none is served), and since 0.132.0 (#1378) `agent_logins`: `page`, the
+same issuer + `/account/applications`, and `client_id`, the served `CB_LOGIN_CLIENT_ID` (null unless both are
+served), which the notice of a copied login shows. It polls every 15 s while the console is open, on every view; no
+dismiss in 0.131.0.
+
 ## Over NATS: the bridge's bot record
 
 Which Mattermost bot the central bridge made for an agent

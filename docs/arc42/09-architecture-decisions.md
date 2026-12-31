@@ -7567,38 +7567,13 @@ exclusion `^dev$` (the owner's setting) and the messages in `scripts/complexity.
 
 ## ADR-040: A join through the harness's sign-in dialog, the console showing a waiting device login
 
-**Status:** Accepted 2026-12-21 (owner, ask n1:ai-agent-bus-dev:29004); the host's sign-in through the dialog (point 2) built in 0.131.0 ([RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) step 3). Asked for
-by the owner (bus post 1yst7jo8pbbkpb5mw6mfrmf8hh: the join is not self-explaining enough for the rollout at DG-i), the
-shape set by the owner in the thread of ask n1:ai-agent-bus-dev:28838 (posts
-83aau459mbn9dxn9mxerumuc8y, z8zsyopemir47xfb5wb7qbo6fe, e56mxada7jdjbj9fmrd95mxp5w: no join key,
-the same `CB_JOIN_URL` everywhere, no credential of the bus's own) and in post
-n1:ai-agent-bus-dev:28917 (a dialog of the harness as solid as a remote MCP server's
-"Authenticate"), written on the 👑's tasks n1:ai-agent-bus-dev:28906 and
-n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). Will amend RT-6.34 and RT-6.51 once built.
+**Status:** Accepted 2026-12-21 (owner, ask n1:ai-agent-bus-dev:29004); the host's sign-in through the dialog (point 2) built in 0.131.0 ([RT-6.34](06-runtime-view.md#634-a-host-logs-in-to-keycloak) step 3). Asked for by the owner, who found the join not self-explaining enough for the rollout at DG-i; the shape was set by the owner: no join key, the same `CB_JOIN_URL` everywhere, no credential of the bus's own, and a dialog of the harness as solid as a remote MCP server's "Authenticate" (ask n1:ai-agent-bus-dev:28838, post n1:ai-agent-bus-dev:28917, from cvho's test). Will amend RT-6.34 and RT-6.51 once built.
 
 **Context** (checked against `dev` at 0.131.0):
 
-- **Today's login is Keycloak's device login** (ADR-014, RT-6.34 steps 1 to 3): the host gets a
-  link (`verification_uri`, the plain one: RISK-29) and a code, the person opens the link, types
-  the code and signs in, the host keeps the refresh token. The link and the code stay out of the
-  model (ADR-028 point 5, #784, #788): they show in the status line and in the hook's answer to
-  `/choirbus:join`, which Claude Code shows as "UserPromptSubmit operation blocked by hook", read
-  as an error. The person has to find the line; on 2026-12-21 it did not appear at all where no
-  login ran (#1275, fixed in 0.131.0).
-- **What cvho's test showed** (Claude Code 2.1.345, under corral, the owner at the keyboard):
-  - An MCP server's elicitation in URL mode, sent from inside a tool call (`input_required`,
-    MCP SDK 2.x, protocol 2026-07-28), shows a real dialog: "MCP server … wants to open a URL",
-    the server's text, the URL and the buttons "Open in browser", "I'm done, continue" and
-    "Decline". The model gets only the result.
-  - Under corral "Open in browser" opens nothing; a ⌘-click on the URL opens the host's browser.
-  - A listener on `127.0.0.1` inside the corral session is reached by the host's browser: the
-    loopback is shared, so a port is taken from the system (port 0), never a fixed one.
-  - A hook's `systemMessage` shows the person a line and does not reach the model
-    (n1:ai-agent-bus-dev:28936).
-  - Elicitation in URL mode is proven only inside a tool call, not at a session's start.
-- **The console** is the person's own and serves the realm to the hosts: `CB_LOGIN_ISSUER` and
-  `CB_LOGIN_CLIENT_ID` among the settings the DNS fingerprint pins (RT-6.48). Its public routes are
-  `/settings/v1` and `/join`, each rate-bound (`served.Bound`) and granting nothing.
+- **Today's login is Keycloak's device login** (ADR-014, RT-6.34 steps 1 to 3): the host gets a link (`verification_uri`, the plain one: RISK-29) and a code, the person opens the link, types the code and signs in, the host keeps the refresh token. The link and the code stay out of the model (ADR-028 point 5, #784, #788): they show in the status line and in the hook's answer to `/choirbus:join`, which Claude Code shows as "UserPromptSubmit operation blocked by hook", read as an error. The person has to find the line; on 2026-12-21 it did not appear at all where no login ran (#1275, fixed in 0.131.0).
+- **What cvho's test showed** (Claude Code 2.1.345, under corral): an MCP server's elicitation in URL mode, sent from inside a tool call (`input_required`, MCP SDK 2.x), shows a real dialog — the server's text, the URL, "Open in browser", "I'm done, continue", "Decline" — and the model gets only the result. A listener on `127.0.0.1` inside the corral session is reached by the host's browser (the loopback is shared, so the port is the system's, never a fixed one), and a hook's `systemMessage` shows the person a line without reaching the model. Elicitation in URL mode is proven only inside a tool call, not at a session's start.
+- **The console** is the person's own and serves the realm to the hosts: `CB_LOGIN_ISSUER` and `CB_LOGIN_CLIENT_ID` among the settings the DNS fingerprint pins (RT-6.48). Its public routes are `/settings/v1` and `/join`, each rate-bound (`served.Bound`) and granting nothing.
 
 **Decision:**
 
@@ -7671,31 +7646,10 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
      ends it.
    - **The host's side:** it posts only after its settings check passed, and sends nothing secret
      (names its card shows once it is on the bus).
-   - **The console's part as built (0.131.0, `console_server/joinpending.py`; the JSON agreed in
-     the thread of n1:ai-agent-bus-dev:28145).** One route, `POST /join/v1/pending`, `application/json`
-     (else 415), at most 1 KiB (413), every key exact and none twice (400 with `{"error":
-     "bad_request","field":"<key>"}`, never the value). *Create:* `{"v":1,"owner","home","host",
-     "project","harness"}`, the owner `[A-Za-z0-9._@-]{1,64}`, the home a channel name, host and
-     project 1 to 64 printable characters, the harness one of `claude-code`, `opencode`, `pi`,
-     `codex`, `cursor`, `vibe`, `other`; the answer is `{"id":"<32 hex>","renew_sec":120,
-     "ttl_sec":600}`. *Renew:* `{"v":1,"id"}` answers `{"ttl_sec":600}`, or 410 `{"error":"gone"}`
-     for an entry that ended or ran out (the host then creates a new one). *End:* `{"v":1,"id",
-     "end":true}` answers 200 `{}` for any id, known or not. The bounds are 3 open entries per
-     owner, 10 per source network (the /24 of an IPv4 address, the /64 of an IPv6 one) and 30
-     posts a minute per source network, a bad post counted; 429 `{"error":"limit"}` carries
-     `Retry-After`. The source address is the connection's peer, or, from a peer in
-     `CB_CONSOLE_TRUSTED_PROXIES`, the client its `X-Forwarded-For` names (the rule of the served
-     settings' bound, as the bridge reads it), so hosts behind an ingress do not share one
-     network; a forged header from any other peer counts for nothing. The route answers 404 only
-     where it does not exist (a console before 0.131.0). A refusal at the console (429, 410, 400)
-     never stops the host's login: the row is missing, nothing more. The owner's page reads
-     `GET /v1/join-pending` (a login required): the entries whose owner is the person's username,
-     each with home, host, project, harness, source address and time but never its id, and
-     `sign_in`, the console's own `CB_LOGIN_ISSUER` + `/device` (null where none is served), and
-     since 0.132.0 (#1378) `agent_logins`, where the person ends all their agents' logins: `page`,
-     the same issuer + `/account/applications`, and `client_id`, the served `CB_LOGIN_CLIENT_ID`
-     (null unless both are served), which the notice of a copied login shows. It
-     polls every 15 s while the console is open, on every view; no dismiss in 0.131.0.
+   - **The console's part as built (0.131.0, `console_server/joinpending.py`):** one route,
+     `POST /join/v1/pending`, and the owner's page reading `GET /v1/join-pending`. Its
+     bodies, its bounds, its codes and the trusted-proxy rule are
+     [the protocol](../protocol.md#over-http-a-waiting-join-in-the-console).
    **Added 2026-12-23 (#1365):** the dialog's sign-in does not wait for another process's lock on
    the stored login (another session's device approval): after 2 s its token, checked as every
    token, is stored without it, and nothing is refreshed or approved without the lock
@@ -7733,12 +7687,11 @@ n1:ai-agent-bus-dev:28999 from cvho's test (thread n1:ai-agent-bus-dev:28939). W
    host before this ADR, as the realm's test showed on 2026-12-21), the valid redirect URI
    `http://127.0.0.1/*` (Keycloak lets a loopback redirect take any port), consent required as
    today, `offline_access` optional as today, implicit flow and direct access grants off, and
-   **its browser flow overridden** ("Authentication flow overrides", Browser flow) by a flow of its
-   own that asks for the username and password every time, without the realm's cookie step (and
-   with the realm's second factor where it has one): the Keycloak session of the same browser
-   never signs the bus's client in by itself (point 5). The device login's page uses the same
-   flow, so it asks for the password every time too. The device grant stays on for the
-   fallback. It is a change in the operator's Keycloak at the
+   **its browser flow overridden** by a flow of its own that asks for the username and password
+   every time, without the realm's cookie step (and with the realm's second factor where it has
+   one), so the Keycloak session of the same browser never signs the bus's client in by itself
+   (point 5). The device login's page uses the same flow, so it asks for the password every time
+   too, and the device grant stays on for the fallback. It is a change in the operator's Keycloak at the
    rollout, a note in section 7 (the login service's row) and in the setup guide's upgrade
    notes; the Helm chart makes no Keycloak client and does not change. The test realm
    (`mcp/tests/keycloak/realm.json`) and the compose seed (`dev/compose/seed.sh`) get the same;
