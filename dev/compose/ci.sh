@@ -1,0 +1,162 @@
+#!/usr/bin/env bash
+# The compose smoke test's parts, one per GitHub Actions runner (#1810, the last piece): the stack up, the
+# part's rows, the stack thrown away again, and the counts into the run's summary. The `compose` job of
+# .github/workflows/testrig.yml calls it once per part; what may change stands here, not there.
+#
+#   ./ci.sh plain                # rows 1-12, 15-20 and 25: what a person checks in the lab, no profile
+#   ./ci.sh long                 # rows 22, 23, 24 and 26: the ones that take minutes each
+#   ./ci.sh quickstart           # rows 13, 14 and 21: the quick start profile, its own stack
+#   ./ci.sh browser-alone        # the browser part of that name: browser/run.sh takes its own stack up and down
+#   ./ci.sh browser-quickstart   # the same on the quick start profile
+#
+# Only on a GitHub Actions runner: it seeds and throws away the default stack of dev/compose, which on a machine
+# would be somebody's own. Locally, run ./smoke.sh against the stack you have.
+#
+# The job log is public, as in browser/run.sh: what the stack, the seed and the rows say goes to a file, and
+# browser/logcheck.py prints that file or withholds it; only this script's own lines go to the log directly.
+# The summary takes two forms and nothing else, since neither can hold a secret: the counts of a run
+# ("N passed, M failed, ...") and a row's "MEASURE <name> <n> of <m>".
+set -euo pipefail
+
+if [ "${GITHUB_ACTIONS:-}" != true ]; then
+    echo "dev/compose/ci.sh runs only on a GitHub Actions runner (README.md, 'CI'): locally ./smoke.sh instead" >&2
+    exit 2
+fi
+
+PART=${1:-}
+case $PART in
+    plain | long | quickstart | browser-alone | browser-quickstart) ;;
+    *)
+        echo "ci.sh takes a part: plain, long, quickstart, browser-alone, browser-quickstart (got '${PART:-}')" >&2
+        exit 2
+        ;;
+esac
+
+cd "$(dirname "$0")"
+COMPOSE=$PWD
+REPO=$(cd ../.. && pwd)
+SERVICES=(keycloak nats authd console loopback bridge gateway mattermost mm-db)
+LOGS=$(mktemp -d "${RUNNER_TEMP:-/tmp}/compose-ci.XXXXXX")
+SUMMARY=${GITHUB_STEP_SUMMARY:-/dev/null}
+START=$SECONDS
+
+say() { printf '== %s\n' "$*"; }
+# show <what> <file> [--tail n]: the file, or that it was withheld; never a reason to stop
+show() { python3 "$COMPOSE/browser/logcheck.py" "$COMPOSE" "$@" || true; }
+# summary <line>: one line of the run's summary
+summary() { printf '%s\n' "$1" >> "$SUMMARY"; }
+
+# A browser part runs a script that seeds and throws away its own stack, with its own limits and its own log
+# checks (browser/run.sh, the parts of tmzu's reorder): nothing of the stack is this script's there.
+if [ "$PART" = browser-alone ] || [ "$PART" = browser-quickstart ]; then
+    say "browser part $PART: browser/run.sh takes its stack up and down"
+    rc=0
+    "$COMPOSE/browser/run.sh" "$PART" || rc=$?
+    summary "- **$PART** (browser): exit $rc, $((SECONDS - START)) s"
+    say "browser part $PART: exit $rc, $((SECONDS - START)) s"
+    exit "$rc"
+fi
+
+# The rows of each part, and its seed: one place, so a row cannot drift between the parts. Row 6 is not listed -
+# gone since 0.118.0, and smoke.py skips it - and rows 13, 14 and 21 are the quick start profile's alone, since a
+# stack is seeded under one profile for good (seed.sh).
+case $PART in
+    plain)
+        ROWS=(1 2 3 4 5 7 8 9 10 11 12 15 16 17 18 19 20 25)
+        SEED=--up
+        ;;
+    long)
+        ROWS=(22 23 24 26)
+        SEED=--up
+        ;;
+    quickstart)
+        ROWS=(13 14 21)
+        SEED=--quickstart
+        ;;
+esac
+
+# The limits are guesses, and stand beside the phase they bound: only two rows have a measured time (24 about
+# 22 min, 26 about 10), a warm seed.sh --up was 39 s and a cold runner adds the first pull and the three builds.
+# Each part's sum stays below the job's 90 minutes (.github/workflows/testrig.yml), so that this script and not
+# GitHub ends a run that hangs - only then its logs are shown.
+case $PART in
+    plain) SEED_LIMIT=10 ROWS_LIMIT=30 ;;
+    long) SEED_LIMIT=10 ROWS_LIMIT=60 ;;
+    quickstart) SEED_LIMIT=12 ROWS_LIMIT=30 ;;
+esac
+DOWN_LIMIT=3
+
+# phase <name> <minutes> <log> <command…>: the command within its time, its output in the log file, the time it took
+phase() {
+    local name=$1 minutes=$2 log=$LOGS/$3 from=$SECONDS rc=0
+    shift 3
+    say "$name ..."
+    timeout --kill-after=20s "${minutes}m" "$@" > "$log" 2>&1 < /dev/null || rc=$?
+    case $rc in
+        0) say "$name: $((SECONDS - from)) s" ;;
+        124 | 137) say "$name: STOPPED after its limit of $minutes min" ;;
+        *) say "$name: FAILED (exit $rc) after $((SECONDS - from)) s" ;;
+    esac
+    return "$rc"
+}
+
+service_logs() {
+    local s
+    timeout 10s docker compose ps -a --format '{{.Service}}: {{.State}}, exit code {{.ExitCode}}' 2> /dev/null || true
+    for s in "${SERVICES[@]}"; do
+        timeout 10s docker compose logs --no-color --no-log-prefix "$s" > "$LOGS/service-$s" 2>&1 < /dev/null || true
+        # a few fields of its lines and never their free text, whichever service it is
+        python3 "$COMPOSE/browser/logfields.py" "$s" "$LOGS/service-$s" "$LOGS/fields-$s" 2> /dev/null &&
+            show "log of $s, only time, level and event" "$LOGS/fields-$s" --tail 80 ||
+            say "log of $s: withheld, its fields could not be read"
+    done
+}
+
+# The counts of a smoke run and the measures its rows printed, from the raw log - only these two forms, which
+# hold no secret. A run that stopped before its last line shows no counts, and that is that.
+counts() {
+    local log=$1 line
+    line=$(grep -Eo '[0-9]+ passed, [0-9]+ failed, [0-9]+ known failures, [0-9]+ not run' "$log" | tail -n 1 || true)
+    if [ -n "$line" ]; then
+        summary "- **$PART**: $line"
+    else
+        summary "- **$PART**: no counts, the run did not reach its last line"
+    fi
+    sed -n 's/^[[:space:]]*\(MEASURE .*\)$/\1/p' "$log" | while read -r measure; do
+        summary "  - $measure"
+    done
+}
+
+STACK=0
+finish() {
+    local rc=$?
+    trap - EXIT
+    set +e
+    if [ "$STACK" = 1 ]; then
+        # the logs before the stack goes: the check needs its secrets/
+        [ "$rc" = 0 ] || service_logs
+        phase "stack down" "$DOWN_LIMIT" down "$COMPOSE/seed.sh" --down
+    fi
+    rm -rf "$LOGS"
+    summary "- **$PART**: exit $rc, $((SECONDS - START)) s"
+    say "part $PART: exit $rc, $((SECONDS - START)) s"
+    exit "$rc"
+}
+trap finish EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# seed.sh builds nk and authd, and needs uv for the MCP server's environment (the job installs both).
+STACK=1
+phase "stack up ($PART)" "$SEED_LIMIT" seed "$COMPOSE/seed.sh" "$SEED" ||
+    { rc=$?; show "seed.sh" "$LOGS/seed" --tail 80; exit "$rc"; }
+
+say "memory with the stack up"
+free -m || true
+docker stats --no-stream --format '{{.Name}}: {{.MemUsage}}' || true
+
+rc=0
+phase "rows $PART" "$ROWS_LIMIT" rows "$COMPOSE/smoke.sh" "${ROWS[@]}" || rc=$?
+counts "$LOGS/rows"
+show "smoke, part $PART" "$LOGS/rows"
+exit "$rc"

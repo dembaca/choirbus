@@ -337,9 +337,13 @@ Still open:
    reads the bridge's signed record in a session.
 3. **The console's unattended metrics page**: the scrape token is not seeded. The stats
    channel is gone from the stack with ADR-032: stats go on NATS alone.
-4. **CI.** Only the browser test ([`browser/`](browser/README.md)) starts this stack on a GitHub
-   runner; the smoke rows run in no workflow. One (`testrig.yml` or its own) needs the image builds, an amd64
-   runner for Mattermost and a timeout that fits a cold `seed.sh --up`: 39 s
-   here with the images pulled and built, several minutes more for the first
-   pull and the three builds; `smoke.sh` takes about four minutes (each row's
-   agents log in anew).
+4. **CI.** The smoke rows run in the `compose` job of
+   [`.github/workflows/testrig.yml`](../../.github/workflows/testrig.yml), by dispatch only (nightly-dev.yml on
+   `main` starts it on `dev` every night) and once per part, each on its own runner: [`ci.sh`](ci.sh) takes
+   `plain` (rows 1-12, 15-20, 25), `long` (22, 23, 24, 26), `quickstart` (13, 14, 21, its own stack under that
+   profile) and the browser test's two parts, which [`browser/run.sh`](browser/run.sh) runs with its own stack.
+   The job needs the image builds, an amd64 runner for Mattermost (ubuntu-latest is amd64; on an arm64 machine
+   the image is emulated) and a timeout that fits a cold `seed.sh --up`: 39 s here with the images pulled and
+   built, several minutes more for the first pull and the three builds. The parts' own limits are guesses and
+   stand beside each phase in `ci.sh`; row 24 takes about 22 minutes and row 26 about 10, which is why they are
+   a part of their own, and the note that `smoke.sh` "takes about four minutes" was the 13 rows of 0.108.0.
