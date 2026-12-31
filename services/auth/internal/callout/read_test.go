@@ -47,10 +47,27 @@ func (c *cl) putRecord(t *testing.T, login, person string, exp time.Time) {
 	t.Helper()
 	body := `{"v":1,"name":"` + person + `","anchor":"hu~x.k","iat":` +
 		strconv.FormatInt(time.Now().Unix(), 10) + `,"exp":` + strconv.FormatInt(exp.Unix(), 10) + `}`
-	// through JetStream with its ack: the record is stored before the read asks for it (a
-	// flush says only that the server took it)
-	if _, err := c.js.Publish(consumers.PersonRecordSubject("presence", login), []byte(body)); err != nil {
+	// the streams take no acks, and a flush says only that the server took the record: wait
+	// until PRESENCE holds it before the read asks for it
+	subject := consumers.PersonRecordSubject("presence", login)
+	before := c.last(consumers.PresenceStream)
+	if err := c.nc.Publish(subject, []byte(body)); err != nil {
 		t.Fatal(err)
+	}
+	c.flush(t)
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		m, err := c.js.GetLastMsg(consumers.PresenceStream, subject)
+		if err == nil && m.Sequence > before {
+			return
+		}
+		if err != nil && !errors.Is(err, nats.ErrMsgNotFound) {
+			t.Fatal(err)
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the login's record never reached PRESENCE")
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }
 
