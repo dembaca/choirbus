@@ -42,7 +42,7 @@ func person(t *testing.T, e *env, sub, name string) {
 	if _, err := e.store.Login(ctx(t), sub, name, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.store.ClaimAccount(ctx(t), sub, "mattermost", name); err != nil {
+	if _, err := e.store.ClaimFreeAccount(ctx(t), sub, "mattermost", name); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -182,7 +182,7 @@ func TestMembersMovingNameIsRefused(t *testing.T) {
 		}
 		return nil
 	})
-	if _, err := e.store.ClaimAccount(ctx(t), "sub-bob2", "mattermost", "bob"); err == nil {
+	if err := moveAccount(t, e.store, "sub-bob2", "bob"); err == nil {
 		t.Fatal("the move did not stop")
 	}
 	restore()
@@ -308,7 +308,7 @@ func TestMembersRemoveAfterTheNameMovedOrLeft(t *testing.T) {
 	if _, err := e.store.Login(ctx(t), "sub-new", "x", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.store.ClaimAccount(ctx(t), "sub-new", "mattermost", "bob"); err != nil {
+	if err := moveAccount(t, e.store, "sub-new", "bob"); err != nil {
 		t.Fatal(err)
 	}
 	code, body = e.patch(t, e.carol, `{"remove_names":["bob"]}`)

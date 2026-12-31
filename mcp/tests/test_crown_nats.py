@@ -96,11 +96,9 @@ def _fill_in(fake: FakeNats) -> None:
         "goal_record": lambda home: None,
         "notice_teller": lambda agent: agent,
         "publish_stats": publish_stats,
-        "accounts_of": lambda anchor: [ACCOUNT + anchor] if anchor else [],
-        "account_person": lambda account: None,
     }
     for name, shim in shims.items():
-        if not hasattr(fake, name) or name in ("bot_record", "accounts_of"):  # the bridge's records of fake.bots
+        if not hasattr(fake, name) or name == "bot_record":  # the bridge's records of fake.bots
             setattr(fake, name, shim)
     fake.prefixes.setdefault(HOME, PREFIX)
 
@@ -1728,9 +1726,8 @@ def _post_by(author: str, pid: str) -> Any:
 
 async def test_the_circles_agent_types_and_owes_an_answer_for_its_post(
         w: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.53 step 6: for a post its circle takes (for_circle), the second claimant shows typing
-    in its home (RT-6.5), the delivery counts for its sign-off (RT-6.2 step 2) and the post waits
-    for its answer (unanswered)."""
+    """RT-6.53 step 6: for a post its circle takes (for_circle), the second claimant's delivery counts
+    for its sign-off (RT-6.2 step 2) and the post waits for its answer (unanswered)."""
     from choirbus import ownpost, unanswered
 
     claimant(w.fake, NAME_ME, 20)
@@ -1740,7 +1737,6 @@ async def test_the_circles_agent_types_and_owes_an_answer_for_its_post(
     await lease.home_id(w.port)  # type: ignore[arg-type]
     events, items, woke = await _person_post(w, monkeypatch, "hu:bob")
     assert woke and items[0].get("for_circle") is True
-    assert await server._plain_post_mine(w.port, NAME_ME, events[0])  # type: ignore[arg-type]
     delivered: list[str] = []
     waiting: list[str] = []
     monkeypatch.setattr(ownpost, "delivered", lambda uid, _events: delivered.append(uid))
@@ -1750,10 +1746,10 @@ async def test_the_circles_agent_types_and_owes_an_answer_for_its_post(
     assert delivered == [NAME_ME] and waiting == [events[0].post.id]
 
 
-async def test_the_holder_neither_types_nor_yields_over_another_circles_post(
+async def test_the_holder_does_not_yield_over_another_circles_post(
         w: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.53 step 6, RT-6.38 step 5: this session holds; a post agent-a's circle takes shows no
-    typing here and is owed no receipt, so the silent holder's self-yield never fires over it; a
+    """RT-6.53 step 6, RT-6.38 step 5: this session holds; a post agent-a's circle takes does not
+    wake it and is owed no receipt, so the silent holder's self-yield never fires over it; a
     post of its own circle is owed as the crown's, as before."""
     from choirbus import life
 
@@ -1764,7 +1760,7 @@ async def test_the_holder_neither_types_nor_yields_over_another_circles_post(
     await lease.home_id(w.port)  # type: ignore[arg-type]
     _file_crown()
     events, _, woke = await _person_post(w, monkeypatch, "hu:dave")
-    assert not woke and not await server._plain_post_mine(w.port, NAME_ME, events[0])  # type: ignore[arg-type]
+    assert not woke
     theirs, mine = _post_by("hu:dave", "q"), _post_by("hu:bob", "r")
     await receipt.arrived(w.port, theirs, NAME_ME, False)  # type: ignore[arg-type]
     await receipt.arrived(w.port, mine, NAME_ME, False)  # type: ignore[arg-type]
@@ -2127,22 +2123,20 @@ async def test_a_failing_wait_before_the_hand_over_does_not_keep_the_events_back
 # --- what a cancelled wait_for_events leaves behind: nothing (#1582) --------------------------------
 
 def _booked(monkeypatch: pytest.MonkeyPatch, inbox: Any) -> dict[str, list[Any]]:
-    """What a hand-over books: the 👀, the post to answer, the typing shown and ended."""
-    seen: dict[str, list[Any]] = {"eyes": [], "to_answer": [], "typing": [], "stopped": []}
+    """What a hand-over books: the 👀 and the post to answer."""
+    seen: dict[str, list[Any]] = {"eyes": [], "to_answer": []}
     monkeypatch.setattr(receipt, "delivered", lambda ids: seen["eyes"].extend(ids))
     monkeypatch.setattr(unanswered, "add", lambda uid, post, **_: seen["to_answer"].append(post.id))
-    monkeypatch.setattr(inbox, "start_typing", lambda cid, root="": seen["typing"].append(root))
-    monkeypatch.setattr(inbox, "stop_typing", lambda: seen["stopped"].append(True))
     return seen
 
 
-@pytest.mark.parametrize("kind", ["watched_channel", "mention"])  # typing: by the result, or by the hand-over
-@pytest.mark.parametrize("at", ["_event_items", "_typing_for_task", "_crown_events", "_note_unanswered",
+@pytest.mark.parametrize("kind", ["watched_channel", "mention"])
+@pytest.mark.parametrize("at", ["_event_items", "_crown_events", "_note_unanswered",
                                 "_note_delivered"])
 async def test_a_wait_for_events_cancelled_while_the_result_is_built_books_nothing(
         w: World, monkeypatch: pytest.MonkeyPatch, at: str, kind: str) -> None:
     """RT-6.2 step 2 (#1582): Esc while the result is built, at each step that waits: nothing is
-    handed over, no 👀, no typing left; the next call returns the post once and books it once."""
+    handed over, no 👀; the next call returns the post once and books it once."""
     inbox, handed = await _inbox_with_a_persons_post(w, monkeypatch, kind)
     seen = _booked(monkeypatch, inbox)
     real = getattr(server, at)
@@ -2155,12 +2149,10 @@ async def test_a_wait_for_events_cancelled_while_the_result_is_built_books_nothi
     monkeypatch.setattr(server, at, hang)
     call = asyncio.create_task(server.wait_for_events(timeout_sec=1))
     await asyncio.wait_for(reached.wait(), 5)
-    stops = len(seen["stopped"])
     call.cancel()
     with pytest.raises(asyncio.CancelledError):
         await call
     assert not handed and not seen["eyes"] and inbox._queue.qsize() == 1 and not inbox._out
-    assert len(seen["stopped"]) == stops + 1
     if at != "_note_delivered":  # the step after the post to answer is written
         assert not seen["to_answer"]
 
@@ -2170,7 +2162,7 @@ async def test_a_wait_for_events_cancelled_while_the_result_is_built_books_nothi
     out = json.loads(await server.wait_for_events(timeout_sec=1))
     assert [i["post"]["message"] for i in out if "post" in i] == ["deploy now?"]
     assert handed == seen["eyes"] == seen["to_answer"] == ["p" * 26]
-    assert seen["typing"] == ["p" * 26] and inbox._queue.empty() and not inbox._out
+    assert inbox._queue.empty() and not inbox._out
 
 
 async def test_a_wait_for_events_that_fails_while_building_hands_the_events_over(

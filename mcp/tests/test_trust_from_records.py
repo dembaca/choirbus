@@ -1,11 +1,11 @@
 """Plan B piece 4 (ADR-014 phase 5, RT-6.41 step 6; always on since ADR-032): every check of a
-trusted human and every agent's owner come from the login service's attestation and account
-records, compared by anchor; nothing from the host's Mattermost ids, a lookup with the bot
-token or a bot's description.
+trusted human and every agent's owner come from the login service's attestation, compared by
+anchor; nothing from the host's Mattermost ids, a lookup with the bot token or a bot's
+description, and a Mattermost account is never a trusted human.
 
-Unit tests on the fakes of test_nats_port.py, the natsbus reading of the account records, and,
-with CB_TEST_NATS=1 and CB_NATS_SERVER, tests against a real nats-server where the attestation
-and the account record come from the PRESENCE stream as the login service writes them.
+Unit tests on the fakes of test_nats_port.py and, with CB_TEST_NATS=1 and CB_NATS_SERVER, tests
+against a real nats-server where the attestation comes from the PRESENCE stream as the login
+service writes it.
 """
 
 from __future__ import annotations
@@ -16,16 +16,14 @@ import time
 from typing import Any
 
 import pytest
-from fakes import BOT
 from test_crown_nats import claimant
-from test_nats_port import OTHER, FakeNats
-from test_natsbus import T0, FakeMsg, Rig, _presence_reply, _unit_bus, until  # the rig fixture comes from conftest.py
+from test_nats_port import FakeNats
+from test_natsbus import Rig, until  # the rig fixture comes from conftest.py
 
 from choirbus import gate, lease, owners, server
-from choirbus.events import PostEvent, ReactionEvent
-from choirbus.model import Post, Reaction
+from choirbus.model import Post
 from choirbus.nats_port import NatsPort, person_id
-from choirbus.natsbus import UNBOUND, Attestation, BotRecord
+from choirbus.natsbus import Attestation, BotRecord
 from choirbus.websocket_inbox import ClassifiedEvent
 from trust_world import ALICE, HUMAN, NAME_A, PEERBOT, VISITOR, _agent4, _attest, _boom, _linked_bot, _no_mattermost_trust, _publish, _world
 
@@ -45,7 +43,7 @@ async def test_the_hooks_ids_are_ignored(monkeypatch: pytest.MonkeyPatch) -> Non
     port, inner, _fake = _world()
     inner.trusted = {"z" * 26: "zed"}  # what the client reads from those variables
     _no_mattermost_trust(monkeypatch, inner)
-    assert await port.trusted_humans() == {HUMAN: "alice", person_id("u1"): "alice"}
+    assert await port.trusted_humans() == {person_id("u1"): "alice"}
 
 
 # --- the trusted humans -------------------------------------------------------------------------------
@@ -53,12 +51,10 @@ async def test_the_hooks_ids_are_ignored(monkeypatch: pytest.MonkeyPatch) -> Non
 async def test_on_the_trusted_humans_are_the_attested_anchors_with_no_mattermost_read(
         monkeypatch: pytest.MonkeyPatch) -> None:
     """RT-6.41 step 6: the trusted humans are the anchors of this session's own fresh
-    attestation: each as a person over NATS, and each Mattermost account the login service's
-    record binds to one of them; never the host's ids, never a lookup."""
+    attestation, each as a person over NATS; never the host's ids, never a lookup."""
     port, inner, _fake = _world()
     _no_mattermost_trust(monkeypatch, inner)
-    assert await port.trusted_humans() == {HUMAN: "alice", person_id("u1"): "alice"}
-    assert list(await port.trusted_humans())[0] == HUMAN  # a Mattermost account first, for a DM
+    assert await port.trusted_humans() == {person_id("u1"): "alice"}
     assert "login service" in port.trusted_source
 
 
@@ -80,179 +76,43 @@ async def test_on_without_a_fresh_own_attestation_nobody_is_trusted(
     caplog.set_level(logging.WARNING)
     assert await port.trusted_humans() == {}
     assert await port.trusted_humans() == {}
-    assert await port.may_approve(HUMAN) is False
+    assert await port.may_approve(person_id("u1")) is False
     assert "none yet" in port.trusted_source
     if state != "no-bus":
         assert sum("no fresh attestation of this session" in r.getMessage() for r in caplog.records) == 1
 
 
-async def test_on_an_unbound_or_erased_account_is_no_trusted_human() -> None:
-    """An account without a record, one bound to a person this session does not trust, and
-    one whose record a stray message erased (the keys still know its anchor) are trusted by
-    no one: trust comes only from a record that decodes."""
-    port, _inner, fake = _world()
-    fake.accounts[LOOSE] = UNBOUND
+async def test_on_a_mattermost_account_is_no_trusted_human() -> None:
+    """RT-6.41 step 6: no account record binds a Mattermost account to a person (ADR-032 point
+    4), so no account, the trusted person's own included, is a trusted human or approves."""
+    port, _inner, _fake = _world()
     trusted = await port.trusted_humans()
-    assert VISITOR not in trusted and LOOSE not in trusted
-    assert await port.may_approve(VISITOR) is False and await port.may_approve(LOOSE) is False
-
-
-async def test_the_bus_binds_an_account_only_by_a_record_that_decodes() -> None:
-    """natsbus.bound_accounts (RT-6.42 step 3): a record that decodes binds its account to its
-    anchor, a stale one too (only `approver` needs it fresh); an erased record (a stray
-    message) and `anchor` null bind none, although the keys still know the last anchor."""
-    from test_people_over_nats import ACCOUNT, _account
-    bus, _ = _unit_bus()
-    bus._connected, bus._nc = True, object()  # type: ignore[assignment]
-
-    async def presence(subject: str, seq: int, t: float, data: bytes) -> None:
-        await bus._on_presence_msg(FakeMsg(subject, _presence_reply(bus, seq, seq, t), data))
-
-    acct = f"presence.account.mattermost.{ACCOUNT}.v1"
-    assert bus.bound_accounts() == {}
-    await presence(acct, 1, T0, _account(exp=int(T0) + 900))
-    assert bus.bound_accounts() == {ACCOUNT: "dembaca"}
-    await presence(f"presence.-.{bus.name}", 2, T0 + 901, b'{"v":1,"status":"online"}')  # stale now
-    assert bus.bound_accounts() == {ACCOUNT: "dembaca"} and not bus.approver("dembaca")
-    await presence(acct, 3, T0 + 902, b"")  # erased
-    assert bus.bound_accounts() == {} and bus.anchor_of_account(ACCOUNT) == "dembaca"
-    await presence(acct, 4, T0 + 903, _account(anchor=None, name=None))
-    assert bus.bound_accounts() == {}
+    assert not {HUMAN, VISITOR, LOOSE} & set(trusted)
+    for account in (HUMAN, VISITOR, LOOSE):
+        assert await port.may_approve(account) is False
 
 
 # --- approvals ------------------------------------------------------------------------------------------
 
-async def test_on_an_approval_needs_the_binding_to_a_trusted_anchor_and_no_approver_flag() -> None:
-    """RT-6.41 step 6, the owner's decision of 2026-11-27 (#266): a Mattermost account approves
-    when the login service's record binds it to one of the attested trusted anchors, and a
-    person over NATS when its anchor is one of them; no approver record, so no 15 minutes
-    after a login. An account bound to an untrusted anchor, an unbound one and `hu:-` never;
-    without a fresh own attestation nobody (fail closed)."""
+async def test_on_an_approval_needs_a_trusted_anchor_and_no_approver_flag() -> None:
+    """RT-6.41 step 6, the owner's decision of 2026-11-27 (#266): a person over NATS approves
+    when its anchor is one of the attested trusted anchors; no approver record, so no 15 minutes
+    after a login. An untrusted anchor, `hu:-` and a Mattermost account never; without a fresh
+    own attestation nobody (fail closed)."""
     port, _inner, fake = _world()
     assert not fake.approvers
-    assert await port.may_approve(HUMAN) is True
-    assert await port.may_approve(person_id("u1")) is True  # a person over NATS alike
+    assert await port.may_approve(person_id("u1")) is True
     fake.approvers = {"u1", "u9"}
-    assert await port.may_approve(VISITOR) is False  # an approver, but no trusted human here
-    assert await port.may_approve(person_id("u9")) is False
+    assert await port.may_approve(person_id("u9")) is False  # an approver, but no trusted human here
     assert await port.may_approve(LOOSE) is False and await port.may_approve(person_id("-")) is False
     fake.attestations.pop(fake.name)
-    assert await port.may_approve(HUMAN) is False and await port.may_approve(person_id("u1")) is False
-
-
-async def test_on_an_untrusted_persons_event_on_mattermost_is_marked_for_the_reads() -> None:
-    """A bound account's post or reaction that comes on Mattermost (a channel not over NATS: in
-    one over NATS a person's event comes over NATS alone, plan B piece 11) is judged as it comes: the
-    reads mark it not_approver when its anchor is not a trusted one, or while the session had
-    no fresh own attestation; a trusted human's is approved, with no approver record (#266)."""
-    port, _inner, fake = _world()
-    fake.attestations.pop(fake.name)  # no own attestation yet: judged without approval
-    post = Post(id="q" * 26, channel_id=OTHER, user_id=HUMAN, message="yes")
-    other = Post(id="r" * 26, channel_id=OTHER, user_id=VISITOR, message="yes")
-    assert not await port.skip(PostEvent(post=post, channel_type=None, edited=False))
-    assert not await port.skip(PostEvent(post=other, channel_type=None, edited=False))
-    react = Reaction(user_id=HUMAN, post_id="a" * 26, emoji_name="+1", create_at=1)
-    assert not await port.skip(ReactionEvent(react, OTHER))
-    asked = Post(id="a" * 26, channel_id=OTHER, user_id=BOT, message="ask", reactions=(react,))
-    assert await port.unapproved([post, other, asked]) == {
-        ("post", post.id), ("post", other.id), ("reaction", asked.id, "+1", HUMAN)}
-    _attest(fake, fake.name, ("u1", "alice"), ALICE)
-    later = Post(id="s" * 26, channel_id=OTHER, user_id=HUMAN, message="yes")
-    stranger = Post(id="t" * 26, channel_id=OTHER, user_id=VISITOR, message="yes")
-    assert not await port.skip(PostEvent(post=later, channel_type=None, edited=False))
-    assert not await port.skip(PostEvent(post=stranger, channel_type=None, edited=False))
-    # the visitor is bound to a person this session does not trust: no approval (the reads
-    # show not_approver only on a trusted human's, slim.py)
-    assert await port.unapproved([later, stranger]) == {("post", stranger.id)}
-
-
-@pytest.mark.parametrize("gap", ["down", "no-attestation"])
-async def test_on_an_answer_the_session_did_not_see_come_is_judged_by_the_binding(gap: str) -> None:
-    """RT-6.42 step 9 at the read (the unmarked reads of the #264 review): a reaction or reply of a
-    bound account that the session did not judge as it came, because it was down or reconnecting
-    or read the thread from history, is judged by that account's record at the read: bound to a
-    trusted anchor, it answers the ask with no approver record (#266; tasks.ask_answered, as
-    remind and the open asks use it). One that came while the session had no own attestation
-    was judged then, without approval, and stays so."""
-    from choirbus import tasks
-    port, _inner, fake = _world()
-    ask = Post(id="a" * 26, channel_id=OTHER, user_id=BOT, message="ask", create_at=1)
-    react = Reaction(user_id=HUMAN, post_id=ask.id, emoji_name="+1", create_at=2)
-    reply = Post(id="b" * 26, channel_id=OTHER, user_id=HUMAN, message="yes", root_id=ask.id, create_at=3)
-    names = {HUMAN: "alice"}
-    if gap == "no-attestation":  # it came, but this session had no attestation of its own then
-        att = fake.attestations.pop(fake.name)
-        assert not await port.skip(ReactionEvent(react, ask.channel_id))
-        assert not await port.skip(PostEvent(post=reply, channel_type=None, edited=False))
-        fake.attestations[fake.name] = att
-    asked = Post(**{**ask.__dict__, "reactions": (react,)})
-
-    async def answered() -> bool:
-        unapproved = await port.unapproved([asked, reply])
-        return tasks.ask_answered(asked, [asked, reply], [react], names, "alice",
-                                  await port.trusted_humans(), unapproved)
-
-    assert HUMAN in await port.trusted_humans() and not fake.approvers
-    # unseen: judged now by the binding; seen without an own attestation: stays unapproved
-    seen = {("post", reply.id), ("reaction", ask.id, "+1", HUMAN)}
-    assert await port.unapproved([asked, reply]) == (set() if gap == "down" else seen)
-    assert await answered() is (gap == "down")
-    # a reply that comes now approves, with no approver record
-    later = Post(id="d" * 26, channel_id=OTHER, user_id=HUMAN, message="yes", root_id=ask.id, create_at=4)
-    assert not await port.skip(PostEvent(post=later, channel_type=None, edited=False))
-    assert ("post", later.id) not in await port.unapproved([later])
-    assert tasks.ask_answered(ask, [ask, later], [], names, "alice", await port.trusted_humans(),
-                              await port.unapproved([ask, later]))
-
-
-async def test_on_each_account_bound_to_a_trusted_person_approves_without_a_flag() -> None:
-    """The owner's decision of 2026-11-27 (#266) in place of the #264 review's fresh record of the
-    account itself: two Mattermost accounts bound to one trusted person (u1), neither with an
-    approver flag. Both are trusted humans and both approve: the record binds an account as
-    long as the login service keeps it (a stale one too, natsbus.bound_accounts; it unbinds
-    one that Mattermost no longer shows as proven), and the 15 minutes of the approver flag
-    count for nothing here."""
-    port, _inner, fake = _world()
-    second = "k" * 26
-    fake.accounts[second] = "u1"
-    assert not fake.approver("u1")
-    assert await port.may_approve(HUMAN) is True
-    assert await port.may_approve(second) is True
-    assert HUMAN in await port.trusted_humans() and second in await port.trusted_humans()
-    post = Post(id="q" * 26, channel_id=OTHER, user_id=HUMAN, message="yes")
-    other = Post(id="r" * 26, channel_id=OTHER, user_id=second, message="yes")
-    assert not await port.skip(PostEvent(post=post, channel_type=None, edited=False))
-    assert not await port.skip(PostEvent(post=other, channel_type=None, edited=False))
-    assert await port.unapproved([post, other]) == set()
-
-
-async def test_the_bus_binds_a_stale_record_and_approves_off_only_by_a_fresh_one() -> None:
-    """natsbus.bound_accounts binds by a stale record too (plan B piece 4 approves by it, #266);
-    natsbus.approver(anchor), the path with the piece off, stays true by any fresh record with
-    `approver` of the anchor, and false once none is."""
-    from test_people_over_nats import ACCOUNT, _account
-    bus, _ = _unit_bus()
-    bus._connected, bus._nc = True, object()  # type: ignore[assignment]
-    second = "k" * 26
-
-    async def presence(subject: str, seq: int, t: float, data: bytes) -> None:
-        await bus._on_presence_msg(FakeMsg(subject, _presence_reply(bus, seq, seq, t), data))
-
-    await presence(f"presence.account.mattermost.{ACCOUNT}.v1", 1, T0, _account(exp=int(T0) + 900))
-    await presence(f"presence.account.mattermost.{second}.v1", 2, T0 + 600,
-                   _account(account=second, exp=int(T0) + 1500))
-    assert bus.approver("dembaca")
-    await presence(f"presence.-.{bus.name}", 3, T0 + 901, b'{"v":1,"status":"online"}')  # the first stale
-    assert bus.approver("dembaca") and bus.bound_accounts() == {ACCOUNT: "dembaca", second: "dembaca"}
-    await presence(f"presence.account.mattermost.{second}.v1", 4, T0 + 902, _account(account=second, approver=False,
-                                                                                     exp=int(T0) + 1500))
-    assert not bus.approver("dembaca") and bus.bound_accounts() == {ACCOUNT: "dembaca", second: "dembaca"}
+    assert await port.may_approve(person_id("u1")) is False
 
 
 async def test_on_the_events_say_from_trusted_human_by_anchor(monkeypatch: pytest.MonkeyPatch) -> None:
-    """RT-6.8 step 3 by anchor: a post by the account bound to a trusted anchor is
-    from_trusted_human and approves with no approver record (#266); the visitor's and an
-    unbound account's are not; nothing reads the Mattermost trust."""
+    """RT-6.8 step 3 by anchor: a post by a trusted anchor's person over NATS is
+    from_trusted_human and approves with no approver record (#266); a Mattermost account's,
+    the visitor's and an unbound one's are not; nothing reads the Mattermost trust."""
     from choirbus import gate
     from choirbus.websocket_inbox import ClassifiedEvent
     port, inner, fake = _world()
@@ -260,7 +120,7 @@ async def test_on_the_events_say_from_trusted_human_by_anchor(monkeypatch: pytes
     monkeypatch.setattr(server, "_get_client", lambda: port)
     monkeypatch.setattr(gate, "_coord", None)
     posts = [Post(id=c * 26, channel_id="c" * 26, user_id=u, message="hello")
-             for c, u in (("1", HUMAN), ("2", VISITOR), ("3", LOOSE))]
+             for c, u in (("1", person_id("u1")), ("2", HUMAN), ("3", VISITOR))]
     items = await server._event_items([ClassifiedEvent(kind="watched_channel", post=p) for p in posts])
     assert [i["from_trusted_human"] for i in items] == [True, False, False]
     assert not fake.approvers
@@ -535,10 +395,10 @@ async def test_against_a_real_server_no_records_give_no_crown_and_their_arrival_
 
 async def test_against_a_real_server_the_records_decide(
         rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """This session's attestation and a person's account record, on the PRESENCE stream as the
-    login service writes them: the trusted humans are the attested anchor and the bound account,
-    which approves without an approver flag (#266) while an account bound to an untrusted anchor
-    does not, and no Mattermost trust is read."""
+    """This session's attestation on the PRESENCE stream as the login service writes it: the
+    trusted humans are the attested anchor alone, which approves without an approver flag (#266);
+    an account record of before 0.118.0 beside it binds no Mattermost account, and no Mattermost
+    trust is read."""
     now = int(time.time())
     port, inner = await _agent4(rig, "alice")
     try:
@@ -553,11 +413,11 @@ async def test_against_a_real_server_the_records_decide(
                 "token_iat": now, "iat": now, "exp": now + 900})
         bus = port._bus
         assert bus is not None
-        await until(lambda: bus.attestation_of(name) is not None and len(bus.bound_accounts()) == 2,
-                    what="the attestation and the account records")
+        await until(lambda: bus.attestation_of(name) is not None, what="the attestation")
         _no_mattermost_trust(monkeypatch, inner)
-        assert await port.trusted_humans() == {HUMAN: "alice", person_id("alice"): "alice"}
-        assert await port.may_approve(HUMAN) is True and await port.may_approve(VISITOR) is False
+        assert await port.trusted_humans() == {person_id("alice"): "alice"}
+        assert await port.may_approve(person_id("alice")) is True
+        assert await port.may_approve(HUMAN) is False and await port.may_approve(VISITOR) is False
     finally:
         await port.stop()
 

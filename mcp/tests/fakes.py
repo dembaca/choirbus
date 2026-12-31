@@ -386,9 +386,6 @@ class FakeChat:
     async def attested_circle(self, user_id: str, *, at: float | None = None) -> AttestedCircle | None:
         return None
 
-    async def agent_anchor(self, user_id: str) -> str | None:
-        return None  # nothing is relayed to a session with a Mattermost bot (RT-6.47)
-
     async def own_anchors(self) -> frozenset[str] | None:
         return None
 
@@ -734,8 +731,7 @@ class FakeEvents:
     raises `error`; its end, and aclose(), leave it not connected, as a
     real source's do. held: the stream does not end when `pending` runs
     out but waits for push(), as an open socket does, until close().
-    opens: how often open() ran; closed: close() ran;
-    typed: each typing indicator sent, as {channel_id, parent_id}."""
+    opens: how often open() ran; closed: close() ran."""
 
     def __init__(self, *events: ChatEvent, connected: bool = True,
                  error: BaseException | None = None, held: bool = False) -> None:
@@ -746,7 +742,6 @@ class FakeEvents:
         self.more = asyncio.Event()
         self.opens = 0
         self.closed = False
-        self.typed: list[dict[str, str]] = []
 
     def push(self, *events: ChatEvent) -> None:
         """Events arriving on the open stream."""
@@ -759,9 +754,6 @@ class FakeEvents:
 
     def events(self) -> _FakeStream:
         return _FakeStream(self)
-
-    async def typing(self, channel_id: str, parent_id: str) -> None:
-        self.typed.append({"channel_id": channel_id, "parent_id": parent_id})
 
     async def close(self) -> None:
         self.closed = True

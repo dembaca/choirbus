@@ -13,8 +13,8 @@ The central bridge and the hosts it serves are updated apart, so a record the
 bridge writes is also read by hosts of older releases, each with the strict reader
 of its own release. Each plain-JSON record has a fixture in
 `mcp/tests/testdata/bridge_records/` that its Go writer's test compares byte for
-byte (`go test ./internal/agentbots ./internal/inbound ./internal/dmrelay
-./internal/goal ./internal/requests ./internal/history -run HostFixture -update-bridge-records`
+byte (`go test ./internal/agentbots ./internal/inbound ./internal/mirror
+./internal/goal ./internal/requests ./internal/history -run 'HostFixture|FixtureTheHostReads' -update-bridge-records`
 rewrites them). The MCP server's rows
 ([`test_bridge_records_older_hosts.py`](../../mcp/tests/test_bridge_records_older_hosts.py),
 [#566](https://github.com/dembaca/choirbus/issues/566)) run every fixture
@@ -32,8 +32,7 @@ tags (`mcp/tests/older_hosts.py`).
 | Bot record of a bot that is gone (`bot`, `username`, `owner_account` null) | `agentbots`, `announce` | JSON on `presence.bot.<agent>.v1` | `natsbus.decode_bot_record` | 0.108.0, 0.109.0 | read by all |
 | The bridge's signal, without and with `bot_prefix` and `pieces` | `inbound`, `signal` | JSON on `presence.bridge.<home>.v1` | `natsbus.decode_bridge_signal_pieces` | 0.108.0, 0.109.0 | read by all |
 | A person's post and reaction; a permission prompt's answer from the DM, which is the same body | `inbound.EncodePost`, `inbound.EncodeReaction` (`permission` uses both) | JSON on `<bus>.hu.<home>.<sender>` | `natsbus.decode_person` | 0.108.0, 0.109.0 | read by all |
-| A relayed DM reply | `dmrelay`, `encode` | JSON on `<bus>.relay.dm.<agent>.<user id>` | `natsbus.decode_relay` | 0.108.0, 0.109.0 | read by all |
-| The report of a refused post (#1354), from 0.132.0 | `mirror`, `report` | JSON on `<bus>.relay.dm.<agent>.<bridge bot id>`, `v` 2 | `natsbus.decode_relay_or_refusal` | 0.108.0, 0.109.0, their own `decode_relay` and `_on_relay_dm_deliver` | read by today's host; **dropped by the older ones** as an unknown version, their DM cursor passes it; no `Needs:` line, since only the report goes unshown |
+| The report of a refused post (#1354), from 0.132.0 | `mirror`, `report` | JSON on `<bus>.relay.dm.<agent>.<bridge bot id>`, `v` 2 | `natsbus.decode_refusal` (0.133.0's `decode_relay_or_refusal`) | 0.108.0, 0.109.0, their own `decode_relay` and `_on_relay_dm_deliver` | read by today's host; **dropped by the older ones** as an unknown version, their DM cursor passes it; no `Needs:` line, since only the report goes unshown |
 | The goal record | `goal`, `record` | JSON on `<goals>.<home>…` | `natsbus.decode_goal` | 0.108.0, 0.109.0 | read by all |
 | A request's answer, with a result and with a coded error | `requests`, `sendAnswer` | JSON on `deliver.<agent>.req.<request id>` | `requests._decode_answer` | 0.108.0, 0.109.0 | read by all |
 | The mode, mandate, debug and crown records | `records`, signed | JWS from the bridge's `/register/v1/…` routes | `attest.verify_mode`, `verify_mandate`, `verify_debug`, `verify_crown` | 0.108.0, 0.109.0 | verified by all |
@@ -74,8 +73,8 @@ keeps it.
   an ask state (`presence.askstate.<home>.<agent>`, #1295), a crown claim, an agent's post, a request and a goal payload.
 - **The login service's other records that hosts read** (the home state record has its row):
   the channel record
-  (`presence.directory.<agent>.v1`, `decode_channel_record_full`), the account
-  record (`presence.account.mattermost.<account>`, `decode_account`) and the notices
+  (`presence.directory.<agent>.v1`, `decode_channel_record_full`), the anchor
+  record (`presence.anchor.<anchor>.v1`, `decode_anchor`) and the notices
   (`presence.notice.<owner anchor>.<verdict>.v1`, `decode_notice`). The login
   service writes them, not the bridge.
 - **A request answer's result per kind** (a file, a goal): the answer's envelope
@@ -139,7 +138,7 @@ step 6): a session's trusted humans are the anchors of its own
 attestation by the login service alone (`NatsPort._attested_humans`), and one of
 them approves an ask, an answer read back from history and a permission prompt
 by being trusted: no approver flag is read (`NatsPort._person_approves`,
-`_account_approves`, `_history_approves`, `permission_approves`); on a host that pins keys a permission prompt takes a yes only with
+`_history_approves`, `permission_approves`); on a host that pins keys a permission prompt takes a yes only with
 the owner's signature, checked against those keys (RT-6.13 step 11). Neither the attestation
 nor a person's event is signed: the attestation is plain JSON on
 `presence.attest.<agent>.v1` (`services/auth/internal/callout/attest.go`,
@@ -242,7 +241,7 @@ login's error. The bridge's two buckets have their own configuration
 | `<bus>.dm.<recipient>.<sender>` | `BUS` | a DM between agents | the sending agent | the recipient (`<agent>_dm`) | as `BUS` | [RT-6.36](06-runtime-view.md#636-a-home-runs-over-nats) |
 | `<bus>.hu.<home>.<anchor>` | `BUS` | a person's post or reaction from the chat; a post the catch-up read after it was edited carries the NATS header `Cb-Edited` (its `edit_at`, ms on Mattermost's clock), never a body field: a host reads it past this subject alone and shows the post edited, approving nothing (RT-6.42 steps 1 and 9) | the bridge, per carried home | the channel's agents (`<agent>_hu_<ch>`), the bridge | as `BUS` | [RT-6.42](06-runtime-view.md#642-peoples-posts-onto-nats) |
 | `<bus>.hu.dm.<agent>.<anchor>` | `BUS` | a person's DM to one agent: a prompt's answer or a message to it; a post carries the NATS header `Cb-Written` (its `create_at`) and, edited before the bridge read it, `Cb-Edited` (its `edit_at`), ms on Mattermost's clock, never body fields: a host reads them past this subject alone (RT-6.13 step 7, RT-6.67 step 7) | the bridge | that agent (`<agent>_dm`) | as `BUS` | [RT-6.13](06-runtime-view.md#613-permission-prompts-answered-from-mattermost), [RT-6.67](06-runtime-view.md#667-a-persons-dm-to-an-agent) |
-| `<bus>.relay.dm.<agent>.<user id>` | `BUS` | a Mattermost bot's reply the DM relay carries (`v` 1), and the bridge's report that a post of the agent was not written to Mattermost (`v` 2 `mirror_refused`, under the bridge bot's id, RT-6.47 step 13) | the bridge | that agent (`<agent>_dm`) | as `BUS` | [RT-6.47](06-runtime-view.md#647-a-dm-through-the-bridge-for-a-session-without-a-bot) |
+| `<bus>.relay.dm.<agent>.<user id>` | `BUS` | the bridge's report that a post of the agent was not written to Mattermost (`v` 2 `mirror_refused`, under the bridge bot's id, RT-6.47 step 13); until 0.133.0 also a Mattermost bot's reply the DM through the bridge carried (`v` 1) | the bridge | that agent (`<agent>_dm`) | as `BUS` | [RT-6.47](06-runtime-view.md#647-the-report-of-a-refused-post) |
 | `<bus>.ans.<home>.<anchor>` | `BUS` | a person's answer from the console: to an ask, and since 0.132.0 to a permission prompt (`kind` `verdict`), which only the prompt's own host reads as one and the bridge skips | a person's console login | every agent the channel is granted to, guests included (`<agent>_hu_<ch>`), the bridge for a carried home | as `BUS`; 8 KiB by the person's payload | [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) steps 14 and 15 |
 | `<bus>.note.<home>.<anchor>` | `BUS` | a person's remark in an ask's thread (ADR-031) | an operator's console login | the channel's agents whose host's hello says `"remarks": true` (`<agent>_hu_<ch>`), the bridge for a carried home (an existing `bridge_<home>` consumer keeps the old filter `<bus>.remark.<home>.*`, which is harmless, since nobody may publish on the old word) | as the answer | [RT-6.43](06-runtime-view.md#643-the-console-on-the-bus-as-its-operator) |
 | `<presence>.<owner>.<agent>` | `PRESENCE` | an agent's presence; on a host with pins also the level of signed approvals in its home, until when, the setting's number and the ids of the agent's open asks for which an unsigned approval is enough (RT-6.52 step 13); `foreign_requests.iat`, the number of the owner's `foreign-requests` record in force at the host (#1495, from 0.132.0): the agent's own word, read by no decision; from 0.134.0 also how many posts it made in its home in the last 24 hours and the last hour's curve, numbers only (`posts`, `post_curve`, #1644, RT-6.37 step 6); from 0.134.0 since when a push waits untaken, once three minutes (`untaken`, #201, RT-6.6 step 1); from 0.134.0 the pull request the last announce named, a number and the `owner/repo` of the workspace's GitHub remote (`pr`, `pr_repo`, #201): the agent's own word, read by no decision; from 0.134.0 `pattern`, the literal `"ad-hoc"` while the home's pattern counts at the agent's host, else absent (#807, RT-6.62 step 10): the agent's own word, for the roster, the console and the watch of an `ad-hoc` home; from 0.133.0 the message carries the NATS header `Cb-Send`, a random id of that one sending, by which the connection that sent it knows its echo (RT-6.13 step 7): no body key, read by nobody else, never `Nats-Msg-Id` | the agent | every agent, every operator, a member's reader for its sphere's agents, the bridge (`bridge_presence`), the console's metrics | `PRESENCE`: last per subject, 24 h, 16 MiB, 4 KiB a message | [RT-6.37](06-runtime-view.md#637-a-nats-senders-owner-and-presence) |

@@ -237,9 +237,9 @@ const AnswerToken = "ans"
 // last token, the person's anchor.
 const RemarkToken = consumers.RemarkToken
 
-// RelayToken is the second token of the DM relay's replies,
-// <prefix>.relay.dm.<agent>.<user id> (#460, RT-6.47): the bridge's credential
-// publishes them, and every agent's credential denies them.
+// RelayToken is the second token of the bridge's report of an agent's refused
+// post, <prefix>.relay.dm.<agent>.<the bridge bot's id> (RT-6.47 step 13): the
+// bridge's credential publishes it, and every agent's credential denies it.
 const RelayToken = "relay"
 
 // MachineToken is the second token of the machine record's subject,
